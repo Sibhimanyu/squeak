@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.35.8
+
+**Compact when a chat is done.**
+
+- Compact works as soon as a Duck's reply ends, instead of saying the chat is still working for a while afterwards.
+
 ## 2.35.7
 
 **Pictures a Duck shows appear right away.**
