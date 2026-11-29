@@ -797,6 +797,18 @@ describe("pending items (the queue stack and steers in flight)", () => {
     expect(runners[0]!.sent.at(-1)).toMatch(/^\/compact /);
   });
 
+  it("compacts an idle chat at once, even while the runner says it streamed moments ago", async () => {
+    const { host, runners } = setup();
+    const s = await host.create({ ...spec, text: "go" });
+    runners[0]!.hooks.onTurnEnd("idle");
+    await tick();
+    (runners[0] as unknown as { activity: () => { busy: boolean; lastAt: number } }).activity = () => ({
+      busy: true,
+      lastAt: Date.now(),
+    });
+    expect(await host.compact(s.id)).toEqual({ ok: true });
+  });
+
   it("compacts a Codex chat through the runner's own compact, and refuses one that has none", async () => {
     const { host, runners } = setup();
     const s = await host.create({ ...spec, agent: "codex", text: "go" });

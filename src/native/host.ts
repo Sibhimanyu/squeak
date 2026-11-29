@@ -977,8 +977,10 @@ export class SessionHost extends EventEmitter {
    */
   async compact(id: string): Promise<{ ok: true }> {
     const s = this.require(id);
-    if (BUSY.has(s.status) || this.runners.get(id)?.activity?.().busy === true)
-      throw new HostError("The chat is working. Compact it when it finishes.", 409);
+    // The chat's own status decides: the runner's "streamed in the last 30 s" or a background helper still going does
+    // not make an idle chat busy (owner, 2026-11-29: Compact was refused right after a reply ended). /compact queues
+    // behind anything Claude is still finishing, like any message.
+    if (BUSY.has(s.status)) throw new HostError("The chat is working. Compact it when it finishes.", 409);
     if (s.agent === "claude") {
       await this.send(id, COMPACT_COMMAND);
       return { ok: true };
