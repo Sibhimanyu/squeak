@@ -13,7 +13,9 @@ public enum TimelineSteps {
         for s in turn.steps {
             switch s.kind {
             case .tool:
-                out.append(ActivityStep(kind: "tool", text: s.label, at: s.at, toolId: s.id, detail: details[s.id]))
+                // Squeak's show_image carries its picture on the step: the card draws live, not only once the turn is reread.
+                let shown = s.detail["image"]?.string.map { ToolDetail.image(path: $0, caption: s.detail["caption"]?.string, card: true) }
+                out.append(ActivityStep(kind: "tool", text: s.label, at: s.at, toolId: s.id, detail: details[s.id] ?? shown))
             case .thinking:
                 // A thought the model did not show a summary of has no words: it lists no row once it is over.
                 let full = s.detail["text"]?.string ?? ""

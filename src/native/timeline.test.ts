@@ -389,6 +389,23 @@ describe("timeline projector", () => {
     });
   });
 
+  it("a shown image carries its picture on the live step, so the card draws while the turn runs", () => {
+    const p = new TimelineProjector();
+    p.begin({ promptSeq: 1, text: "x", at: "t" });
+    const out = p.message({
+      seq: 2,
+      role: "agent",
+      kind: "squeak/image",
+      payload: { path: "/tmp/m1.png", name: "m1.png", caption: "The new editor", bytes: 10 },
+      createdAt: "t",
+    });
+    expect(out[0]).toMatchObject({
+      stepId: "squeak-2",
+      label: "Show image m1.png",
+      detail: { image: "/tmp/m1.png", caption: "The new editor" },
+    });
+  });
+
   it("a subagent's own messages never become steps of the chat", () => {
     const p = new TimelineProjector();
     p.begin({ promptSeq: 1, text: "x", at: "t" });

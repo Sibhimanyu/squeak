@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.35.7
+
+**Pictures a Duck shows appear right away.**
+
+- When a Duck shows you an image or mockup, its card with the picture appears in the chat as it works, not only after you reopen the chat. Click it to open it in a tab.
+
 ## 2.35.6
 
 **Ponds you control.**

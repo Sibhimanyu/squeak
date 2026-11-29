@@ -456,7 +456,11 @@ export class TimelineProjector {
         step("step.added", `squeak-${m.seq}`, "tool", `Comment ${str(p.file) ?? "a file"}:${p.line ?? 0}`, "done");
         return out;
       case "squeak/image":
-        step("step.added", `squeak-${m.seq}`, "tool", `Show image ${str(p.name) ?? ""}`.trim(), "done");
+        // The picture rides on the step, so a live turn draws its card as a finished one does (path, caption).
+        step("step.added", `squeak-${m.seq}`, "tool", `Show image ${str(p.name) ?? ""}`.trim(), "done", {
+          ...(str(p.path) ? { image: str(p.path) } : {}),
+          ...(str(p.caption) ? { caption: str(p.caption) } : {}),
+        });
         return out;
       case "squeak/show":
         step("step.added", `squeak-${m.seq}`, "tool", `Show ${str(p.name) ?? "file"}`.trim(), "done");
