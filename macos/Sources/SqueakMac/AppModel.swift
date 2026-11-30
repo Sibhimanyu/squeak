@@ -1155,7 +1155,7 @@ final class AppModel {
         guard !demoMode, !captureMode else { return }
         let before = asks
         let hosted = hostProviders
-        let blocked = sessions.filter { $0.state == .blocked && $0.alive != false && hosted.contains($0.key.provider) }
+        let blocked = sessions.filter { $0.isBlockedOnAsk && hosted.contains($0.key.provider) }
         askFetchedAt = askFetchedAt.filter { k, _ in blocked.contains { $0.key == k } }
         for s in blocked where askFetchedAt[s.key] != .some(s.lastActivityAt) {
             askFetchedAt[s.key] = .some(s.lastActivityAt)
@@ -1192,7 +1192,7 @@ final class AppModel {
     }
 
     private func refreshNeedsYouText() async {
-        let blocked = sessions.filter { $0.state == .blocked && $0.alive != false }
+        let blocked = sessions.filter { $0.isBlockedOnAsk }
         needsYouFetchedAt = needsYouFetchedAt.filter { k, _ in blocked.contains { $0.key == k } }
         for s in blocked where needsYouFetchedAt[s.key] != .some(s.lastActivityAt) {
             needsYouFetchedAt[s.key] = .some(s.lastActivityAt)
@@ -1232,7 +1232,7 @@ final class AppModel {
     func rememberStarted(_ s: HostSession) { startedChats.add(s, at: Date()) }
 
     var selectedSession: HostSession? { session(lastChat) }
-    var attentionCount: Int { _ = derivedRevision; return derived.attention.value { sessions.filter { ($0.state == .blocked && $0.alive != false) || $0.isLoopingNow }.count } }
+    var attentionCount: Int { _ = derivedRevision; return derived.attention.value { sessions.filter(\.needsYouNow).count } }
 
     func canSend(_ s: HostSession) -> Bool {
         guard s.capabilities.send.isOffered else { return false }
@@ -1566,7 +1566,7 @@ final class AppModel {
     /// The open chat's step feed: one append-only merge of the transcript read and the stream's live step, so a read that
     /// is empty, failed or older than the screen never removes a row (`ActivityFeedMerge`). `incoming` nil = no new read.
     private func mergedActivity(incoming: [ActivityStep]?) -> [ActivityStep] {
-        let working = selectedSession.map { effectiveState($0) == .working } ?? false
+        let working = selectedSession.map { effectiveWorking($0) } ?? false
         let live = native.key == lastChat ? native.liveStep : nil
         let r = activityFeed.apply(incoming: incoming, live: live, working: working, turn: openTurnId)
         return r.steps
@@ -2071,8 +2071,8 @@ final class AppModel {
         let turn = answering ? await broker.currentTurnId(for: key) : nil
         // The chat reads working the instant Send is pressed, before any word from the host.
         let target = session(key)
-        let midTurn = target.map { effectiveState($0) == .working || $0.turnOpen == true } ?? false
-        if !midTurn { beginOptimistic(key, native: target?.source == .squeak, answeringBlocked: target?.state == .blocked) }
+        let midTurn = target.map { effectiveWorking($0) || $0.turnOpen == true } ?? false
+        if !midTurn { beginOptimistic(key, native: target?.source == .squeak, answeringBlocked: target?.isBlockedOnAsk == true) }
         // The watchdog and the timings start at the press, not once the POST has come back.
         let sentAtPress = ContinuousClock.now
         if target?.source == .squeak, native.key == key {
@@ -2084,7 +2084,7 @@ final class AppModel {
         // What this press draws is decided in the core (PressLedger): a timeline row, a local card or an add-on's queue
         // card, each only "just pressed, not confirmed" until the host answers.
         let onTimeline = usesTimeline(key) && native.key == key
-        let addonWorking = session(key).map { hostProviders.contains($0.key.provider) && $0.state == .working } ?? false
+        let addonWorking = session(key).map { hostProviders.contains($0.key.provider) && $0.isWorkingNow } ?? false
         let plan = pressLedger.press(
             PressLedger.Context(
                 mode: mode, midTurn: midTurn, isOpenSqueakChat: target?.source == .squeak && native.key == key,
@@ -2156,6 +2156,12 @@ final class AppModel {
 
     /// The press of Stop: the chat no longer reads working on our word alone.
     func endOptimistic(_ key: SessionKey) { if optimistic[key] != nil { optimistic[key] = nil } }
+
+    /// Whether the chat reads working: the daemon's `chatStatus`, or the press of Send until its next row (one overlay with every list).
+    func effectiveWorking(_ s: HostSession) -> Bool {
+        guard let work = optimistic[s.key] else { return s.isWorkingNow }
+        return work.isWorking(s, now: Date())
+    }
 
     /// The state the chat shows: the host's, but working from the moment of a send newer than what the host last said.
     func effectiveState(_ s: HostSession) -> SessionState {
@@ -2265,7 +2271,7 @@ final class AppModel {
         defer { previewsRefreshing = false }
         let now = Date()
         let eligible = sessions
-            .filter { ($0.state == .finished || $0.state == .error) && now.timeIntervalSince($0.lastActivityAt ?? .distantPast) < 6 * 3600 }
+            .filter { $0.hasRecentReply(now: now, within: 6 * 3600) }
             .sorted { ($0.lastActivityAt ?? .distantPast) > ($1.lastActivityAt ?? .distantPast) }
             .prefix(6)
         var out = menuReplyPreviews.filter { k, _ in eligible.contains { $0.key == k } }
