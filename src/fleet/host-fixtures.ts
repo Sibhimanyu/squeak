@@ -1,6 +1,6 @@
 import type { SourceRules } from "./types.js";
 
-/** What a test host that behaves like Conductor declares (the add-on's observer declares the real one). */
+/** What a test host that behaves like the host declares (the add-on's observer declares the real one). */
 const CONDUCTOR_RULES: SourceRules = {
   label: "Conductor",
   authoritative: { precedence: 10, graceMs: 30_000 },
@@ -17,7 +17,7 @@ interface HostLike {
   rules?: SourceRules;
 }
 
-/** Test support: what the Conductor observer adds, derived from the host* fields of a fixture. */
+/** Test support: what the host observer adds, derived from the host* fields of a fixture. */
 export function withHost<T extends HostLike>(fixture: T): T {
   if (fixture.hostId) return fixture;
   if (!fixture.hostSessionId && fixture.origin !== "conductor" && fixture.source !== "conductor") return fixture;

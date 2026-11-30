@@ -330,7 +330,10 @@ export class CliqChannel {
     // Look again now, so the turn this starts registers and its finish pushes a new card.
     void this.deps.monitor.refresh().catch(() => undefined);
     const sent = letter ? `Sent **${letter}** to **${card.label}**` : `Sent to **${card.label}**`;
-    await this.post(deliveredText(sent, outcome));
+    const hostLabel = inbound
+      .sessions()
+      .find((candidate) => candidate.hostSessionId === card.target || candidate.key === card.target)?.rules?.label;
+    await this.post(deliveredText(sent, outcome, hostLabel));
   }
 
   private async fullMessage(card: Card, inbound: CliqInbound): Promise<void> {

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * A photo from the phone, to give an agent. Conductor hands agents their attachments as files under the
+ * A photo from the phone, to give an agent. The host hands agents their attachments as files under the
  * workspace's `.context/attachments/<id>/` and names the paths in the message, so this does the same: the
  * phone sends the image in signed chunks, this assembles and checks it, writes it there, and says the path.
  *

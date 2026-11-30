@@ -227,14 +227,14 @@ export class FleetStore {
   }
 
   /**
-   * Remember which Conductor chat a message belongs to, so a swipe-reply to it
+   * Remember which host chat a message belongs to, so a swipe-reply to it
    * — which carries only the message id — can be routed. Stored rather than
    * held in memory so a card still answers after Squeak restarts.
    */
   /**
-   * `target` is `replyTargetFor(session)`: a Conductor chat id or a fleet key.
+   * `target` is `replyTargetFor(session)`: a host chat id or a fleet key.
    * The column keeps its first name; every row written before terminals could
-   * be answered holds a Conductor id, which is still a valid target.
+   * be answered holds a host id, which is still a valid target.
    */
   setReplyTarget(
     chatId: number,

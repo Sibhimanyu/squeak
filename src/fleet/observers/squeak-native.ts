@@ -33,7 +33,7 @@ export function claudeProjectFolder(cwd: string): string {
 }
 
 /**
- * Reads Squeak's own session host's database (native.db) the way ConductorObserver reads Conductor's: a
+ * Reads Squeak's own session host's database (native.db) the way a host app's observer reads its own: a
  * straight translation of first-hand status. It never writes, and never talks to the host, so it works with
  * the host down.
  */

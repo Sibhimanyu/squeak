@@ -95,7 +95,7 @@ export interface FleetMonitorOptions {
   codexQuotaWarnPercent?: number;
   now?: () => number;
   /**
-   * Files whose changes should trigger a refresh right away (Conductor's
+   * Files whose changes should trigger a refresh right away (the host's
    * database, transcript folders). The periodic poll stays as the safety net.
    */
   /** Folders to watch; a function is read again by `rewatch()` (an add-on turned on or off changes what to watch). */
@@ -104,7 +104,7 @@ export interface FleetMonitorOptions {
   watchDelayMs?: number;
   /** Never refresh from watch events more often than this. */
   watchMinGapMs?: number;
-  /** Re-reads after a Stop hook for a chat Conductor still calls working. */
+  /** Re-reads after a Stop hook for a chat the host still calls working. */
   stopFollowUpsMs?: number[];
   timers?: Timers;
   watchDeps?: WatchDeps;
@@ -113,11 +113,11 @@ export interface FleetMonitorOptions {
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
 const DEFAULT_WATCH_DELAY_MS = 250;
 // A working agent writes all the time and a refresh costs ~440 ms (mostly the
-// Conductor query), so file-change refreshes are at least 2 s apart: ~20% of a
+// The host query), so file-change refreshes are at least 2 s apart: ~20% of a
 // core at worst instead of ~40% at 600 ms. A finish still lands within ~2 s,
-// and Stop-hook follow-ups catch Conductor's status flip.
+// and Stop-hook follow-ups catch the host's status flip.
 const DEFAULT_WATCH_MIN_GAP_MS = 2_000;
-/** Conductor flips status a moment after the turn-end row; look again soon, then less eagerly. */
+/** The host flips status a moment after the turn-end row; look again soon, then less eagerly. */
 const DEFAULT_STOP_FOLLOW_UPS_MS = [500, 1_500, 4_000];
 const DEFAULT_HOOK_DEBOUNCE_MS = 400;
 const DEFAULT_SNAPSHOT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -201,7 +201,7 @@ export class FleetMonitor {
     this.watchDeps = options.watchDeps ?? realWatchDeps;
   }
 
-  /** Whether any channel wants finishes from every agent, not only Conductor's. Absent: none does. */
+  /** Whether any channel wants finishes from every agent, not only the host's. Absent: none does. */
   setWidenFinishes(widen: (() => boolean) | null): void {
     this.widenFinishes = widen;
   }
@@ -337,10 +337,10 @@ export class FleetMonitor {
   }
 
   /**
-   * A Stop hook is instant, but Conductor writes the turn-end row and flips
+   * A Stop hook is instant, but the host writes the turn-end row and flips
    * its status a moment later — and while it still says working the hook is
    * rightly held (merge.ts). So look again shortly after, rather than waiting
-   * for the next poll, so the finish lands as soon as Conductor lets it.
+   * for the next poll, so the finish lands as soon as the host lets it.
    */
   private scheduleStopFollowUps(event: HookEvent): void {
     if (stateFromHookEvent(event) !== "finished") {
@@ -788,7 +788,7 @@ export class FleetMonitor {
 
   /**
    * Fills in a session's cost when Claude Code never reported one itself —
-   * the common case for anything Conductor drives. Reading a whole transcript
+   * the common case for anything the host drives. Reading a whole transcript
    * to sum it is real work, so this runs only for the sessions about to be
    * rendered, the same discipline attachGitState uses.
    */

@@ -19,7 +19,7 @@ export interface VoiceFavorite {
 export const MAX_FAVORITES = 9;
 const MAX_KEY = 200;
 
-/** Which workspace a session belongs to: Conductor's workspace id, else its folder. */
+/** Which workspace a session belongs to: the host's workspace id, else its folder. */
 export function workspaceKeyOf(session: Pick<FleetSession, "hostWorkspaceId" | "cwd">): string | null {
   return session.hostWorkspaceId ?? session.cwd ?? null;
 }

@@ -52,7 +52,7 @@ export function classifySession(session: FleetSession, nowMs: number): ChatClass
 /**
  * The turn has ended and the chat is quiet: what the Mac's detector calls `.finished` (`NotificationPolicy.detect`,
  * `effective`). Running helpers keep a chat working (`busy`), a question or a failure is a needs-you reason, and only
- * Squeak's own chats and an add-on host's (Conductor) count (`provider == "conductor" || source == .squeak`).
+ * Squeak's own chats and an add-on host app count, as in the Mac's notification policy.
  */
 function hasEnded(session: FleetSession, c: ChatClassification): boolean {
   if (session.state !== "finished" || c.busy || c.needsYou) return false;

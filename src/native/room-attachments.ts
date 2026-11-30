@@ -8,7 +8,7 @@ import type { NativeStore, RoomAttachmentRow } from "./store.js";
  * What a person attaches to a room message. The format is a chat message's: pictures are PNG or JPEG judged by their
  * bytes (the Mac re-encodes to the phone's limits, 1.2 MB each; the host takes up to 2 MB), at most four, and when a
  * message becomes work for a duck they are written under the duck's folder at `.context/attachments/<id>/image-N.ext`
- * and named in Conductor's image token `@⟦name⟧(path)`. Other files (up to four, 5 MB each) are written there under
+ * and named in the host's image token `@⟦name⟧(path)`. Other files (up to four, 5 MB each) are written there under
  * their own cleaned name and named on a line `Attached file: <path>`. The bytes live in the support dir, one file per
  * attachment; the database only names them.
  */

@@ -172,7 +172,7 @@ export function parsePsOutput(stdout: string): Omit<LiveAgentProcess, "cwd">[] {
  * claude` and every editor holding a file called codex.md counts as an agent.
  *
  * `ps` joins argv with spaces, so argv[0] is not simply the first token:
- * Conductor keeps its binaries under "Application Support", whose space would
+ * The host keeps its binaries under "Application Support", whose space would
  * truncate the path to "/Users/…/Library/Application". Rebuild argv[0] by
  * extending across tokens, but only while the extra tokens still look like
  * parts of one path — the moment one starts with `/` or `-` it is an argument,

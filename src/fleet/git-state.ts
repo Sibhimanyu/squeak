@@ -11,7 +11,7 @@ export interface GitState {
   behind: number;
   hasUpstream: boolean;
   /**
-   * Commits this branch has that the base branch does not. Conductor branches
+   * Commits this branch has that the base branch does not. The host branches
    * usually have no upstream at all, so without this "unpushed" would read as
    * zero on a workspace holding a day of work.
    */
@@ -138,7 +138,7 @@ export class GitStateReader {
       return await this.runGit(dir, args);
     } catch {
       // `@{upstream}` exits non-zero when the branch has no tracking branch,
-      // which is the normal state of a fresh Conductor branch rather than an
+      // which is the normal state of a fresh host branch rather than an
       // error worth reporting.
       return null;
     }

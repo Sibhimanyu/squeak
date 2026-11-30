@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { withHost } from "../fleet/host-fixtures.js";
 import type { FleetSnapshot } from "../fleet/fleet-monitor.js";
 import type { AssistantAnswer } from "../fleet/assistant.js";
 import type { AttentionItem, FleetSession } from "../fleet/types.js";
@@ -13,7 +14,7 @@ const OWNER = "60073992757";
 const TURN = "Which one?\n\nA) Keep it\nB) Drop it\n\nRecommendation: A";
 
 function session(overrides: Partial<FleetSession> = {}): FleetSession {
-  return {
+  return withHost({
     key: "conductor:abc",
     source: "conductor",
     agent: "claude",
@@ -38,7 +39,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     costUsd: null,
     git: null,
     ...overrides,
-  };
+  });
 }
 
 function finished(overrides: Partial<FleetSession> = {}): AttentionItem {

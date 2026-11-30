@@ -9,7 +9,7 @@ import { logger } from "../utils/logger.js";
 import type { FleetSession } from "./types.js";
 
 /**
- * What a reply is addressed to: a host app's chat id (Conductor's, an add-on's), or — for a session no host
+ * What a reply is addressed to: a host app's chat id (the host's, an add-on's), or — for a session no host
  * knows — its fleet key. The two cannot collide: fleet keys always carry their observer's prefix
  * (`claude-transcript:…`), and a host's ids are bare UUIDs. Stored as-is in `fleet_reply_target`
  * (its column is still named `conductor_session_id`), so a swipe-reply still finds its chat after a restart.

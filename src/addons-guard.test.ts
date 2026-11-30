@@ -60,6 +60,39 @@ describe("core and add-ons", () => {
     ).toEqual(ADDON_SRC_IMPORTS);
   });
 
+  it("core fleet code and the daemon speak of a host, not of Conductor, outside named compatibility spots", () => {
+    const files = [
+      ...walk(path.join(SRC, "fleet")).filter((file) => !file.endsWith(".test.ts")),
+      ...["squeak/app.ts", "squeak/uninstall.ts", "voice/favorites.ts", "voice/fixtures.ts"].map((file) =>
+        path.join(SRC, file),
+      ),
+    ];
+    const offenders: string[] = [];
+    for (const file of files) {
+      const rel = path.relative(SRC, file);
+      const allowed = CONDUCTOR_ALLOWLIST.filter((entry) => entry.file === rel);
+      fs.readFileSync(file, "utf8")
+        .split("\n")
+        .forEach((line, index) => {
+          if (!/conductor/i.test(line)) return;
+          if (allowed.some((entry) => entry.line.test(line))) return;
+          offenders.push(`${rel}:${index + 1}: ${line.trim()}`);
+        });
+    }
+    expect(
+      offenders,
+      "Core says 'host' or 'a chat'; a host's name reaches people through the add-on's rules.label. " +
+        "Keep a compatibility spot only by adding it to CONDUCTOR_ALLOWLIST with its reason.",
+    ).toEqual([]);
+    for (const entry of CONDUCTOR_ALLOWLIST) {
+      const text = fs.readFileSync(path.join(SRC, entry.file), "utf8");
+      expect(
+        text.split("\n").some((line) => entry.line.test(line)),
+        `stale allowlist entry: ${entry.file} ${entry.line} (${entry.reason})`,
+      ).toBe(true);
+    }
+  });
+
   it("Conductor-only helpers live in the add-on, not in core", () => {
     for (const gone of ["utils/branch-name.ts", "utils/workspace-priority.ts", "adapters/claude-code.ts"]) {
       expect(fs.existsSync(path.join(SRC, gone)), gone).toBe(false);
@@ -113,4 +146,61 @@ const ADDON_SRC_IMPORTS: string[] = [
   "src/types",
   "src/utils/logger",
   "src/workflows/types",
+];
+
+// Lines in core that may still say "conductor": each is a stored value, a wire key, a script name or a file moving
+// out in another slice. A new one needs a reason a reader can check.
+const CONDUCTOR_ALLOWLIST: Array<{ file: string; line: RegExp; reason: string }> = [
+  {
+    file: "fleet/types.ts",
+    line: /SessionOrigin = /,
+    reason: "stored and wire origin value `conductor` (aliases until the iPhone's next release)",
+  },
+  { file: "fleet/notice-log.ts", line: /origin === "conductor"/, reason: "compares the stored origin value" },
+  { file: "fleet/radar.ts", line: /case "conductor":/, reason: "switch over the stored origin value" },
+  {
+    file: "fleet/reply-types.ts",
+    line: /via: "conductor"/,
+    reason: "wire value of ReplyOutcome.via the phone and the add-on replier send",
+  },
+  { file: "fleet/answer.ts", line: /via: "host" \| "conductor"/, reason: "wire value of AnswerResult.via" },
+  {
+    file: "fleet/fleet-controller.ts",
+    line: /via === "conductor"/,
+    reason: "compares the wire value of ReplyOutcome.via",
+  },
+  {
+    file: "fleet/notify-settings.ts",
+    line: /conductor/,
+    reason: "old settings files and phones still send `conductor` for `replyable`",
+  },
+  {
+    file: "fleet/pending-question.ts",
+    line: /mcp__conductor__AskUserQuestion/,
+    reason: "the tool name the other host's agents call",
+  },
+  { file: "fleet/fleet-store.ts", line: /conductor_session_id/, reason: "existing DB column, kept (no migration)" },
+  { file: "fleet/reply-router.ts", line: /conductor_session_id/, reason: "comment naming the existing DB column" },
+  {
+    file: "fleet/runtime.ts",
+    line: /conductor(Waiting|SessionId|WorkspaceId|\*)/,
+    reason: "/state wire keys kept as aliases until the iPhone's next release (06.1a)",
+  },
+  {
+    file: "fleet/window-tabs.ts",
+    line: /result\.conductor/,
+    reason: "key Squeak Hands (the Swift helper) reports its route under",
+  },
+  {
+    file: "fleet/host-fixtures.ts",
+    line: /onductor|CONDUCTOR/,
+    reason: "test support standing in for the add-on's own declaration",
+  },
+  { file: "voice/fixtures.ts", line: /"conductor/, reason: "fixture session carries the stored origin and key prefix" },
+  { file: "squeak/uninstall.ts", line: /restartConductor/, reason: "event key the Mac app decodes" },
+  {
+    file: "squeak/app.ts",
+    line: /Conductor/,
+    reason: "agent help text kept as is (brief 06.1b)",
+  },
 ];

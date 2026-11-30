@@ -22,7 +22,7 @@ export interface NativeReplierDependencies {
 }
 
 /**
- * Answers a chat Squeak's own session host runs. Unlike Conductor's, the host queues a message while the chat
+ * Answers a chat Squeak's own session host runs. Unlike the host's, the host queues a message while the chat
  * works and answers a blocked one, so every native session can be replied to, whatever it is doing.
  */
 export class NativeReplier {

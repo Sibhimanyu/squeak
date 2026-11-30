@@ -255,7 +255,7 @@ export function addonConfigFor(
 
 /**
  * Call once before `new SqueakApp` (after the config has put `.env` into `process.env`). Loads the add-ons and runs
- * their start-up maintenance, enabled or not (the Conductor add-on puts back what Squeak's old relay changed, which
+ * their start-up maintenance, enabled or not (the host add-on puts back what Squeak's old relay changed, which
  * protects installs whose relay add-on is gone).
  */
 export async function loadSqueakAddons(config: Parameters<typeof addonConfigFor>[0]): Promise<void> {
@@ -264,7 +264,7 @@ export async function loadSqueakAddons(config: Parameters<typeof addonConfigFor>
 }
 
 /** What a surface hears when it asks for a host app's feature and no add-on offers it. */
-const HOST_OFF = "That needs an app Squeak reads (Conductor). Add it in Squeak › Settings › Extensions.";
+const HOST_OFF = "That needs an app Squeak reads. Add it in Squeak › Settings › Extensions.";
 
 export class SqueakApp {
   private readonly config: SqueakConfig;
@@ -287,7 +287,7 @@ export class SqueakApp {
   private readonly pushCounter = new PushCounter();
   private readonly runtime: FleetRuntime;
   private readonly controller: FleetController;
-  /** The add-ons (Conductor...): which are loaded and enabled, and the registries core consumes. */
+  /** The add-ons (host add-ons...): which are loaded and enabled, and the registries core consumes. */
   private readonly addons: AddonHost;
   /** Host app chats through their add-on's replier, terminal agents typed into; what every Mac-side surface uses. */
   private readonly router: FleetReplyRouter;
@@ -1223,7 +1223,7 @@ export class SqueakApp {
       diff: this.runtime.diff,
       // No conversation view to hand a chat to — but a finished chat can be
       // answered in place, which is what the replier is for.
-      openConductorSession: null,
+      openHostSession: null,
       replier: this.router,
       nativeResponder: {
         respond: (requestId, decision, message) => this.nativeHost.respond(requestId, decision, message),
@@ -1231,7 +1231,7 @@ export class SqueakApp {
       roomMoments: this.roomMoments,
       // Telegram buttons only open https links, so the card points at a static page on GitHub Pages
       // (published by ios/scripts/release.sh) that hands off to the phone app.
-      phoneLink: (conductorSessionId) => (this.remote?.hasPairedPhone() ? openInSqueakLink(conductorSessionId) : null),
+      phoneLink: (hostSessionId) => (this.remote?.hasPairedPhone() ? openInSqueakLink(hostSessionId) : null),
       notify: channelFilter(this.notifySettings, "telegram", Date.now, this.pushCounter),
       fallbackChatIds: config.allowedChatIds ? Array.from(config.allowedChatIds) : [],
     });
@@ -1290,7 +1290,7 @@ export class SqueakApp {
       if (this.localChannel?.hasPhone() && this.remote?.isPhoneOpen()) void this.controls.refresh();
     }, 2_000);
     this.liveControlsTimer.unref?.();
-    // Conductor's repository icons, read now and every few minutes (they change when someone sets one).
+    // The host's repository icons, read now and every few minutes (they change when someone sets one).
     void this.refreshProjectIcons();
     this.projectIconsTimer = setInterval(() => void this.refreshProjectIcons(), 5 * 60_000);
     this.projectIconsTimer.unref?.();
@@ -1434,7 +1434,7 @@ export class SqueakApp {
     return agents.claude || agents.codex;
   }
 
-  /** A session's change list for the Mac inspector, by fleet key (or its Conductor / agent id); null when unknowable. */
+  /** A session's change list for the Mac inspector, by fleet key (or its host / agent id); null when unknowable. */
   private async readChanges(
     key: string,
   ): Promise<{ session: FleetSession; folder: string; changes: ChangeSet } | null> {
@@ -1606,7 +1606,7 @@ export class SqueakApp {
     });
   }
 
-  /** The "New chats from calls use" pick as a preset Conductor still offers; null (the workspace's usual model) when unset or gone. */
+  /** The "New chats from calls use" pick as a preset the host still offers; null (the workspace's usual model) when unset or gone. */
   private newChatCallModel(): { id: string; level?: string; agent: "claude" | "codex"; label: string } | null {
     const pick = this.voiceSettings.settings.newChatModel;
     if (!pick) return null;
@@ -1620,7 +1620,7 @@ export class SqueakApp {
     }
   }
 
-  /** The model presets for the picker in both apps (`voiceView().chatModels`); empty when Conductor cannot be read. */
+  /** The model presets for the picker in both apps (`voiceView().chatModels`); empty when the host cannot be read. */
   private callChatModels() {
     try {
       return this.addons.chatModels().map((model) => ({

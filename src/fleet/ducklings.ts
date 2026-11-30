@@ -1,7 +1,7 @@
 import type { BackgroundTask } from "./background-work.js";
 import type { FleetDucklings, FleetSession } from "./types.js";
 
-/** A shell must have run this long before it stops counting as work: a fresh `npm serve` is still being set up (the same rule as `addons/conductor/waiting-resolve.ts`). */
+/** A shell must have run this long before it stops counting as work: a fresh `npm serve` is still being set up (the same rule as the host add-on's waiting-resolve). */
 export const SHELL_SETTLED_MS = 60_000;
 /** A finished subagent keeps the chat working this long while its report has not been taken in (the follow-up turn starts within seconds). */
 export const REPORT_GRACE_MS = 2 * 60_000;

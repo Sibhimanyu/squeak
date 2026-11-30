@@ -1,14 +1,14 @@
 import { runHands } from "./hands.js";
 
 /**
- * The front app's tabs, for the phone's Mac controls page: in a host app an add-on supplies (Conductor) its recent
+ * The front app's tabs, for the phone's Mac controls page: in a host app an add-on supplies its recent
  * workspaces and their open chats from its own records, anywhere else the tabs of its front window (Safari,
  * Chrome, Terminal, Finder),
  * read and pressed by Squeak Hands' `tabs` mode through the Accessibility grant it already holds. Never a
  * page's content, never typing.
  *
  * A tab is chosen by its index *and* the title the phone saw: a tab that moved or closed in between is
- * refused, not some other tab pressed. A Conductor chat is chosen by its id alone; the Mac looks its
+ * refused, not some other tab pressed. A host chat is chosen by its id alone; the Mac looks its
  * workspace up itself, and Squeak Hands proves the route names it before leaving it on screen.
  */
 
@@ -26,16 +26,16 @@ export interface HostPlace {
   name: string;
   /** The repo alone: the phone draws its project icon from it. */
   repo?: string;
-  /** On screen in Conductor now (read from its window's route, so only when that window is on this desktop). */
+  /** On screen in the host now (read from its window's route, so only when that window is on this desktop). */
   current?: boolean;
   chats: Array<{ id: string; title: string; working: boolean; current?: boolean }>;
 }
 
 export interface FrontTabs {
   app: { id: string; name: string } | null;
-  /** `tabs` for an ordinary app, `none`, or a host's own kind ("conductor"): then `workspaces` is set. */
+  /** `tabs` for an ordinary app, `none`, or a host's own kind: then `workspaces` is set. */
   kind: string;
-  /** What the person calls the host app ("Conductor") when `kind` is a host's own; the phone's heading. */
+  /** What the person calls the host app (its label) when `kind` is a host's own; the phone's heading. */
   title?: string;
   tabs?: WindowTab[];
   workspaces?: HostPlace[];
@@ -48,7 +48,7 @@ export interface FrontAppHost {
   bundleId: string;
   /** The kind `FrontTabs` carries for it. */
   kind: string;
-  /** What the person calls it ("Conductor"), for sentences. */
+  /** What the person calls it ("a host app"), for sentences. */
   label: string;
   /** Its recent workspaces with their open chats. */
   places(): HostPlace[];
@@ -86,7 +86,7 @@ export function readSelectTab(value: unknown): { index: number; title: string } 
   return { index, title };
 }
 
-/** A showChat change's payload: a Conductor chat id; null for anything else. */
+/** A showChat change's payload: a host chat id; null for anything else. */
 export function readShowChat(value: unknown): { sessionId: string } | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;

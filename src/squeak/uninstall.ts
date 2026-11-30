@@ -24,12 +24,12 @@ import { defaultSqueakSupportDir } from "./paths.js";
  * `squeak uninstall`: the one implementation of removing Squeak from a Mac, run by the terminal and by
  * Squeak for Mac. Contract: `.context/uninstall-contract.md`. It runs in its own process (never the
  * daemon, which it stops), and every outside effect goes through `UninstallSystem` so a test runs in a
- * temp HOME with no launchd, Keychain, sudo, admin prompt or real Conductor.
+ * temp HOME with no launchd, Keychain, sudo, admin prompt or real host app.
  *
  * Nothing here prints a token, key or Keychain value: notes are fixed sentences, items are paths and names.
  */
 
-/** `stop`, `system`, `hooks`, `admin`, `keychain`, `files`, `app`, or an add-on step's own id ("conductor"). */
+/** `stop`, `system`, `hooks`, `admin`, `keychain`, `files`, `app`, or an add-on step's own id. */
 export type StepId = string;
 export type StepStatus = "start" | "done" | "skipped" | "failed";
 
@@ -53,7 +53,7 @@ export type UninstallEvent =
   | {
       event: "done";
       ok: boolean;
-      /** Kept for the Mac app: true when an add-on step asked for a restart of Conductor. */
+      /** Kept for the Mac app: true when an add-on step asked for a restart of the host. */
       restartConductor: boolean;
       appToTrash: string | null;
       offMac: OffMacItem[];
@@ -73,7 +73,7 @@ export interface UninstallSystem {
   /** Squeak's support folder (`~/Library/Application Support/squeak`, or where SQUEAK_ENV_PATH points). */
   supportDir: string;
   env: NodeJS.ProcessEnv;
-  /** Steps add-ons own (the Conductor add-on hands Conductor's relay settings back); run first, in order. */
+  /** Steps add-ons own (the host add-on hands the host's relay settings back); run first, in order. */
   addonSteps?(): Promise<AddonUninstallStep[]> | AddonUninstallStep[];
   /** Loaded `com.squeak.*` launchd labels in the user's domain. */
   loadedLaunchLabels(): Promise<string[]>;
@@ -155,7 +155,7 @@ function exists(p: string): boolean {
 }
 
 // ---------------------------------------------------------------------------------------------
-// 1. add-ons (Conductor's relay settings, when its add-on is present)
+// 1. add-ons (the host's relay settings, when its add-on is present)
 
 async function addonStep(step: AddonUninstallStep, state: { restart: Set<string> }): Promise<Step> {
   let items: string[] = [];
@@ -347,7 +347,7 @@ async function keychainStep(sys: UninstallSystem): Promise<Step> {
   return {
     id: "keychain",
     title: "Delete Keychain items",
-    detail: "Deletes the Keychain items Squeak created. Conductor's and every other app's items are not touched.",
+    detail: "Deletes the Keychain items Squeak created. No other app's items are touched.",
     needsAdmin: false,
     items,
     async run() {
@@ -562,7 +562,7 @@ export async function runUninstall(
         if (addonStepIds.has(step.id)) break;
       }
     }
-    result.restartConductor = flags.restart.has("Conductor");
+    result.restartConductor = flags.restart.size > 0;
   }
   emit({
     event: "done",
@@ -641,7 +641,7 @@ export async function runUninstallCommand(args: string[], io: UninstallIO, sys: 
       human(`${event.id}: ${event.status} - ${event.note}`);
     } else if (event.event === "done") {
       human(event.ok ? "Done." : "Some steps failed; run it again to finish.");
-      if (event.restartConductor) human("Restart Conductor once so it goes back to its own servers.");
+      if (event.restartConductor) human("Restart the app Squeak was reading once so it goes back to its own servers.");
       if (event.ok && !dryRun) {
         human("Still to do by hand:");
         for (const item of event.offMac) human(`- ${item.title}: ${item.detail}${item.url ? ` ${item.url}` : ""}`);

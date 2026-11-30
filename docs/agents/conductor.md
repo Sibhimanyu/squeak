@@ -1,5 +1,7 @@
 # Conductor add-on gotchas
 
+- **Host wording comes from the add-on.** Core (`src/fleet`, `src/squeak/app.ts`, `uninstall.ts`, `src/voice/{favorites,fixtures}.ts`) says "a chat" or "the host app"; a host's name reaches people only through its observer's `rules.label` (on `/state` as `rules`/`source`; `deliveredText` takes it as `hostLabel`, falling back to "the host app"). `src/addons-guard.test.ts` scans for the word and lists every kept compatibility spot with its reason: stored/wire values, `conductorSessionId`/`conductorWorkspaceId` aliases, `conductor_session_id`, `conductor.json`, `CONDUCTOR_*`, `imported_conductor_sessions`.
+
 Read before touching `addons/conductor/` or anything that reads `conductor.db`. Fleet-side Conductor rules (timestamps, turn ends, waiting, hidden chats) are in fleet.md.
 
 - **Conductor's model aliases are not CLI model ids.** `sessions.model` holds

@@ -8,7 +8,7 @@ import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import type { FleetSession } from "./types.js";
 
 /**
- * Which project (pond) a local session belongs to (Heresay Plan 12). Native chats carry a `projectId`; Conductor and
+ * Which project (pond) a local session belongs to (Heresay Plan 12). Native chats carry a `projectId`; the host and
  * terminal sessions do not, so it is inferred here, after the merge, never inside an observer:
  *   1. the person's correction, 2. the native chat's own project, 3. the cwd's git remote matching a pond's remote,
  *   4. the cwd inside a pond's project folder, else none.

@@ -1,9 +1,9 @@
-// Reply types shared by every replier (Conductor, terminal, native) and the surfaces over them.
+// Reply types shared by every replier (host, terminal, native) and the surfaces over them.
 
 /**
- * `conductor`: typed into Conductor's window, so it shows and streams there.
+ * a host app's own value: typed into its window, so it shows and streams there.
  * `terminal`: typed into the Terminal tab running the agent, likewise live.
- * `background`: run by the local CLI and mirrored, so Conductor shows it on
+ * `background`: run by the local CLI and mirrored, so the host shows it on
  * its next reload — `fallbackReason` says why the window was not used.
  */
 export type ReplyOutcome =
@@ -20,7 +20,7 @@ export type ReplyOutcome =
 
 /**
  * How a message was meant to meet a working agent. `queue` waits for the turn
- * to end; `steer` goes into the turn in progress. Only Conductor's own
+ * to end; `steer` goes into the turn in progress. Only the host's own
  * composer (the relay) can steer.
  */
 export type ReplyMode = "queue" | "steer";
@@ -37,13 +37,13 @@ export interface DeliveryInfo {
   note?: string;
 }
 
-export const STEER_UNAVAILABLE_NOTE = "Steer needs Conductor's relay, so this was queued instead.";
+export const STEER_UNAVAILABLE_NOTE = "Steer isn't available for this chat, so this was queued instead.";
 
 export interface ReplyOptions {
   mode?: ReplyMode;
   /**
    * The caller's id for the message (a lowercase UUID), used only by the
-   * relay route, so the sender can recognise it in Conductor's queue. The
+   * relay route, so the sender can recognise it in the host's queue. The
    * window and the background CLI have no such id and ignore it.
    */
   messageId?: string;
@@ -51,7 +51,7 @@ export interface ReplyOptions {
   urgent?: boolean;
 }
 
-/** A message waiting in a Conductor chat's queue, oldest first by `position`. */
+/** A message waiting in a host chat's queue, oldest first by `position`. */
 export interface QueueItem {
   id: string;
   text: string;
@@ -63,7 +63,7 @@ export interface QueueItem {
 
 export type QueueAction = "promote" | "cancel";
 
-/** Conductor statuses (and Squeak's native "stopping", whose old name "cancelling" is Conductor's too) in which an agent is mid-turn, so a message waits or steers. */
+/** The host statuses (and Squeak's native "stopping", whose old name "cancelling" is the host's too) in which an agent is mid-turn, so a message waits or steers. */
 export function isInFlight(status: string): boolean {
   return status === "working" || status === "waiting" || status === "cancelling" || status === "stopping";
 }

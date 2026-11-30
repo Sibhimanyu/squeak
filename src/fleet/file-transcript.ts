@@ -7,7 +7,7 @@ import type { AgentKind } from "./types.js";
 
 /**
  * Readable history for a session Squeak only watches (a `claude` or `codex` in Terminal), read from its
- * transcript file. Conductor and native chats have their own stores; this is the same shape
+ * transcript file. The host and native chats have their own stores; this is the same shape
  * (`TranscriptResult`) so the Mac pages it the same way.
  *
  * The cursor is the byte offset of the message's line, plus one (a cursor is a positive integer). A page

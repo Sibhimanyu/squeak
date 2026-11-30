@@ -252,7 +252,7 @@ export interface RemoteNative {
   allowBypass(): boolean;
   /**
    * A Squeak chat's readable messages for the phone's history (the person's prompts and the agent's words, oldest
-   * first, cursor = the row's seq), paged like Conductor's: the newest `limit` before `before`. Read from native.db
+   * first, cursor = the row's seq), paged like the host's: the newest `limit` before `before`. Read from native.db
    * read-only. Optional: tests omit it.
    */
   history?(nativeSessionId: string, limit: number, before?: number | null): TranscriptResult;

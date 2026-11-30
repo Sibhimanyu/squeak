@@ -4,7 +4,7 @@
  * Claude Code's own `cost-state` transcript entry is the authoritative
  * number when it exists, but it is written almost exclusively by the
  * interactive CLI — 1/37 and 1/18 SDK-driven transcripts on a real machine
- * had one, against 2/3 for terminal sessions — and Conductor drives Claude
+ * had one, against 2/3 for terminal sessions — and the host drives Claude
  * through the SDK. So for the overwhelming majority of real usage there is
  * no dollar figure to read.
  *
@@ -52,7 +52,7 @@ const CACHE_WRITE_1H_MULTIPLIER = 2;
 const CACHE_READ_MULTIPLIER = 0.1;
 
 /**
- * Model ids on a message strip cleanly to a rate key: Conductor sometimes
+ * Model ids on a message strip cleanly to a rate key: the host sometimes
  * appends a context-window alias (`claude-opus-5[1m]`) and a dated snapshot
  * looks like `claude-haiku-4-5-20251001`. Both mean the same billing rate as
  * the bare id, so both are matched down to it.
