@@ -59,6 +59,8 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
     public var stalled: DaemonStall?
     /// Repeating the same failing step again and again (the daemon's `looping`). Nil otherwise or from an older daemon.
     public var looping: DaemonLoop?
+    /// The daemon's one rule for this chat's status (`chatStatus`); nil from an older daemon.
+    public var chatStatus: ChatStatus?
     /// A Conductor chat whose own turn ended while background work runs (the quiet loader). Nil from an older daemon.
     public var conductorWaiting: Bool?
     /// Background helpers; nil from an older daemon.
@@ -72,7 +74,7 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
         case key, agent, origin, originLabel, source, state, title, repoName, branch, cwd, pondId, duckId
         case lastActivityAt, contextPercent, alive, conductorSessionId, conductorWorkspaceId
         case replyTarget, distinctTitle, costUsd, asks
-        case model, effort, fast, modelId, effortId, stalled, looping, conductorWaiting, ducklings
+        case model, effort, fast, modelId, effortId, stalled, looping, conductorWaiting, ducklings, chatStatus
     }
 
     public init(from decoder: Decoder) throws {
@@ -110,6 +112,7 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
         stalled = c.lenient(DaemonStall.self, .stalled)
         if c.lenient(Bool.self, .archived) == true { archivedAt = c.lenient(String.self, .archivedAt).flatMap(DaemonDate.parse) ?? Date(timeIntervalSince1970: 0) }
         looping = c.lenient(DaemonLoop.self, .looping)
+        chatStatus = c.lenient(ChatStatus.self, .chatStatus)
         conductorWaiting = c.lenient(Bool.self, .conductorWaiting)
         ducklings = c.lenient(DucklingSet.self, .ducklings)
     }

@@ -100,6 +100,10 @@ public struct OptimisticWork: Equatable, Sendable {
             guard let w = work[s.key] else { return s }
             var out = s
             out.state = w.resolve(host: s.state, now: now)
+            // What the Mac just did reads working at once, over a failure or an idle row, until the daemon's next update.
+            if out.state == .working, s.state != .working {
+                out.chatStatus = ChatStatus(working: true, busy: true, needsYou: nil, recent: s.chatStatus?.recent ?? true)
+            }
             return out
         }
     }
@@ -119,10 +123,10 @@ public struct OverlayCache: Sendable {
     public mutating func invalidate() { cached = nil }
 
     public mutating func value(
-        _ sessions: [HostSession], work: [SessionKey: OptimisticWork], now: Date, claude: ClaudeActivity.Open? = nil
+        _ sessions: [HostSession], work: [SessionKey: OptimisticWork], now: Date
     ) -> [HostSession] {
         if let cached { return cached }
-        let out = ClaudeActivity.apply(OptimisticWork.overlay(sessions, work: work, now: now), open: claude)
+        let out = ClaudeActivity.apply(OptimisticWork.overlay(sessions, work: work, now: now))
         cached = out
         recomputes += 1
         return out

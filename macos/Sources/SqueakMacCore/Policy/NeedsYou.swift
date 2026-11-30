@@ -1,15 +1,23 @@
 import Foundation
 
-/// The one rule for "needs you" (the Mac's copy of the host's `src/fleet/needs-you.ts`, same cases, same tests): a chat
-/// needs the person when it waits on an approval, an answer or a plan, repeats a failing step, or failed and the person has
-/// not yet seen it. The sidebar's pond mark, the Pond Dashboard's tile, the board, the Duck badges and the lists all read
-/// this, so they cannot count differently.
-///
-/// A failure stops counting when the person opens the chat or dismisses it (the host's `errorSeenAt`), when the chat is sent
-/// anything (it leaves the error state), and after `failedStaysFor` (24 h) untouched, so an old failure never holds a red
-/// mark on a Pond for ever. The failure's own row stays in the transcript either way.
+/// What needs the person, as a list words it. The reason is the daemon's (`chatStatus.needsYou.reason`, the one rule in
+/// `src/shared/chat-status.ts`): the Mac only maps it to words. The sidebar's pond mark, the Pond Dashboard's tile, the
+/// board, the Duck badges and the lists all read it, so they cannot count differently. A row with no `chatStatus` (an
+/// older daemon) needs nobody.
 public enum NeedsYouReason: Equatable, Sendable {
-    case approval, answer, plan, looping, failed
+    case approval, answer, plan, looping, stalled, failed
+
+    /// The daemon's reason: its `question` is the Mac's `answer`.
+    public init(_ reason: ChatStatus.Reason) {
+        switch reason {
+        case .approval: self = .approval
+        case .question: self = .answer
+        case .plan: self = .plan
+        case .looping: self = .looping
+        case .stalled: self = .stalled
+        case .failed: self = .failed
+        }
+    }
 
     /// The words a list, a tooltip and VoiceOver use.
     public var words: String {
@@ -18,33 +26,21 @@ public enum NeedsYouReason: Equatable, Sendable {
         case .answer: WaitingKind.answer.words
         case .plan: WaitingKind.plan.words
         case .looping: WaitingKind.looping.words
+        case .stalled: WaitingKind.stalled.words
         case .failed: "Failed"
         }
     }
 }
 
+public extension HostSession {
+    /// Why this chat needs the person, as the daemon said; nil when it does not (or an older daemon said nothing).
+    var needsYouReason: NeedsYouReason? { chatStatus?.needsYou.map { NeedsYouReason($0.reason) } }
+}
+
 public enum NeedsYou {
-    /// How long an unseen failure keeps counting (the same window finished and failed chats stay recent in the lists).
-    public static let failedStaysFor: TimeInterval = SessionGrouping.recentWindow
-
-    public static func reason(of s: HostSession, now: Date = Date()) -> NeedsYouReason? {
-        if s.isLoopingNow { return .looping }
-        switch s.state {
-        case .blocked where s.alive != false:
-            if s.awaitingApproval == true { return .approval }
-            return s.pendingQuestion == PendingQuestion.planDetail ? .plan : .answer
-        case .error where failureCounts(s, now: now): return .failed
-        default: return nil
-        }
-    }
-
-    /// A failure the person has not seen, still young enough to count.
-    public static func failureCounts(_ s: HostSession, now: Date = Date()) -> Bool {
-        guard s.state == .error, s.errorSeenAt == nil, s.archivedAt == nil else { return false }
-        // No date to judge by: count it, never hide a failure for want of one.
-        guard let at = s.lastActivityAt else { return true }
-        return now.timeIntervalSince(at) <= failedStaysFor
-    }
+    /// A failure the person has not seen, still young enough to count: the daemon's word (`chatStatus.needsYou.reason`
+    /// is `failed`; it stops saying so once the failure is seen, dismissed or a day old).
+    public static func failureCounts(_ s: HostSession) -> Bool { s.chatStatus?.needsYou?.reason == .failed }
 }
 
 /// One chat that needs the person, as a list draws it.
@@ -70,9 +66,9 @@ public enum PondNeedsYou {
         case list
     }
 
-    public static func items(_ chats: [HostSession], title: (HostSession) -> String, now: Date = Date()) -> [NeedsYouItem] {
+    public static func items(_ chats: [HostSession], title: (HostSession) -> String) -> [NeedsYouItem] {
         chats.compactMap { s -> NeedsYouItem? in
-            guard let reason = NeedsYou.reason(of: s, now: now) else { return nil }
+            guard let reason = s.needsYouReason else { return nil }
             return NeedsYouItem(key: s.key, title: title(s), reason: reason, text: reason == .failed ? s.failureText : nil, at: s.lastActivityAt)
         }
         .sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }

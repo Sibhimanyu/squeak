@@ -24,7 +24,7 @@ const ID = "00000000-0000-4000-8000-000000000001";
 const spec = { cwd: "/w", agent: "claude" as const, model: "m", permissionMode: "default" };
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
-function setup() {
+function setup(activity?: () => { busy: boolean; lastAt: number; toolOpen?: boolean }) {
   const store = new NativeStore(":memory:");
   const hooks: RunnerHooks[] = [];
   const host = new SessionHost({
@@ -34,6 +34,7 @@ function setup() {
       hooks.push(h);
       return {
         canSteer: false,
+        ...(activity ? { activity } : {}),
         send: async () => h.onStatus("working"),
         steer: async () => false,
         interrupt: async () => {},
@@ -75,6 +76,48 @@ describe("chatStatus fixtures for the Mac decoder", () => {
     check("awaiting-plan", row);
   });
 
+  it("status-awaiting-approval", async () => {
+    const { host, hooks } = setup();
+    const s = await host.create({ ...spec, text: "go" });
+    void hooks[0]!.onRequest("tool", { name: "Bash" });
+    hooks[0]!.onStatus("awaiting_approval");
+    await tick(0);
+    const row = rowOf(host, s.id);
+    expect(row.chatStatus?.needsYou?.reason).toBe("approval");
+    check("awaiting-approval", row);
+  });
+
+  it("status-awaiting-answer", async () => {
+    const { host, hooks } = setup();
+    const s = await host.create({ ...spec, text: "go" });
+    void hooks[0]!.onRequest("question", {});
+    hooks[0]!.onStatus("awaiting_answer");
+    await tick(0);
+    const row = rowOf(host, s.id);
+    expect(row.chatStatus?.needsYou?.reason).toBe("question");
+    check("awaiting-answer", row);
+  });
+
+  it("status-working", async () => {
+    const { host } = setup();
+    const s = await host.create({ ...spec, text: "go" });
+    await tick(0);
+    const row = rowOf(host, s.id);
+    expect(row.chatStatus).toEqual({ working: true, busy: true, recent: true });
+    check("working", row);
+  });
+
+  it("status-failed-seen", async () => {
+    const { host, hooks, store } = setup();
+    const s = await host.create({ ...spec, text: "go" });
+    hooks[0]!.onTurnEnd("error", "error_max_turns");
+    for (let i = 0; i < 50 && store.getSession(s.id)?.status !== "error"; i++) await tick(5);
+    host.dismissError(s.id);
+    const row = rowOf(host, s.id);
+    expect(row.chatStatus?.needsYou).toBeUndefined();
+    check("failed-seen", row);
+  });
+
   it("status-duckling-only-working", async () => {
     const { host, hooks } = setup();
     const s = await host.create({ ...spec, text: "go" });
@@ -112,15 +155,28 @@ describe("chatStatus fixtures for the Mac decoder", () => {
   });
 
   it("status-stalled", async () => {
-    // The host measures no stall on a row today (`stalled` is an input only callers that time a turn pass), so the row
-    // is a real working row with the wire the one rule gives it for a hanging turn.
+    // A real working row: the runner's last event of any kind was 4 minutes ago (stalled after 3, `stalledOf`).
+    const { host } = setup(() => ({ busy: true, lastAt: T0 - 4 * 60_000 }));
+    const s = await host.create({ ...spec, text: "go" });
+    await tick(0);
+    const row = rowOf(host, s.id);
+    expect(row.chatStatus?.needsYou?.reason).toBe("stalled");
+    check("stalled", row);
+  });
+
+  it("status-looping", async () => {
+    // The host feeds no looping input to a native row yet (the fleet's `/state` row does), so the wire is the one rule's
+    // answer for a working chat repeating a failing step, on a real working row.
     const { host } = setup();
     const s = await host.create({ ...spec, text: "go" });
     const base = rowOf(host, s.id);
-    const c = classify({ status: "working", updatedAt: base.updatedAt, stalled: true }, { nowMs: T0 });
+    const c = classify(
+      { status: "working", updatedAt: base.updatedAt, looping: { label: "Run npm test", count: 4 } },
+      { nowMs: T0 },
+    );
     const row = { ...base, chatStatus: chatStatusWire(c) };
-    expect(row.chatStatus.needsYou?.reason).toBe("stalled");
-    check("stalled", row);
+    expect(row.chatStatus.needsYou?.reason).toBe("looping");
+    check("looping", row);
   });
 
   it("status-idle-old", async () => {

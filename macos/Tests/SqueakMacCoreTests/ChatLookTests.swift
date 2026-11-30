@@ -9,7 +9,7 @@ import Testing
         var s = HostSession(key: SessionKey(provider: "squeak", workspaceId: nil, hostSessionId: id), title: id, repoName: "r", branch: nil, cwd: "/w/r/\(id)",
                             agent: "claude", state: .finished, lastActivityAt: t0.addingTimeInterval(ended), alive: true)
         s.lastTurnEndedAt = t0.addingTimeInterval(ended)
-        return s
+        return s.asTheDaemonWouldSay()
     }
 
     /// A chat's id as the lists see it.
@@ -117,7 +117,7 @@ import Testing
         let list = PondForYou.build([chat(a), chat(b)])
         #expect(list.items.map(\.sessionId) == ["b"])
         #expect(list.marks().badge == 1)
-        #expect(ChatMark.of(a, unread: m.unread(a, on, now: now), now: now) == nil)
-        #expect(ChatMark.of(b, unread: m.unread(b, on, now: now), now: now)?.kind == .unread)
+        #expect(ChatMark.of(a, unread: m.unread(a, on, now: now)) == nil)
+        #expect(ChatMark.of(b, unread: m.unread(b, on, now: now))?.kind == .unread)
     }
 }

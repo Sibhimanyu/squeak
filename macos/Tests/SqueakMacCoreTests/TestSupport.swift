@@ -122,7 +122,7 @@ func makeSession(
         alive: alive,
         replyTarget: canSend ? id : nil,
         capabilities: caps
-    )
+    ).asTheDaemonWouldSay()
 }
 
 func tempDirectory() -> URL {

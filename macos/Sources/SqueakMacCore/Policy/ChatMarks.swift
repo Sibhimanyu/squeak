@@ -11,7 +11,7 @@ public enum ChatMarkKind: Int, Comparable, Sendable, CaseIterable {
 }
 
 public enum WaitingKind: Sendable, Equatable {
-    case approval, answer, plan, looping
+    case approval, answer, plan, looping, stalled
 
     public var words: String {
         switch self {
@@ -19,6 +19,7 @@ public enum WaitingKind: Sendable, Equatable {
         case .answer: "Waiting for your answer"
         case .plan: "Plan ready for your review"
         case .looping: "Repeating a failing step"
+        case .stalled: "Stopped responding"
         }
     }
 }
@@ -49,24 +50,22 @@ public struct ChatMark: Equatable, Sendable {
         }
     }
 
-    /// The mark a chat shows, or nil (the age shows): finished and read, idle, or not alive.
-    /// `unread` is the person's own record (`ChatSeenLog`), not the daemon's.
-    public static func of(_ s: HostSession, unread: Bool, now: Date = Date()) -> ChatMark? {
-        if s.isLoopingNow { return ChatMark(.waiting, waiting: .looping) }
-        switch s.state {
-        case .blocked where s.alive != false: return ChatMark(.waiting, waiting: waitingKind(s))
-        case .working where s.alive != false: return ChatMark(.working, quiet: s.backgroundWaiting == true)
-        case _ where s.helpersKeepWorking: return ChatMark(.working, quiet: true)
-        case .error where NeedsYou.failureCounts(s, now: now): return ChatMark(.failed)
-        case .finished where unread: return ChatMark(.unread)
-        default: return nil
+    /// The mark a chat shows, or nil (the age shows): read from the daemon's `chatStatus`, never derived. A row with no
+    /// `chatStatus` (an older daemon) shows none. `unread` is the person's own record (`ChatSeenLog`), not the daemon's.
+    public static func of(_ s: HostSession, unread: Bool) -> ChatMark? {
+        guard let status = s.chatStatus else { return nil }
+        if let reason = s.needsYouReason {
+            switch reason {
+            case .failed: return ChatMark(.failed)
+            case .approval: return ChatMark(.waiting, waiting: .approval)
+            case .answer: return ChatMark(.waiting, waiting: .answer)
+            case .plan: return ChatMark(.waiting, waiting: .plan)
+            case .looping: return ChatMark(.waiting, waiting: .looping)
+            case .stalled: return ChatMark(.waiting, waiting: .stalled)
+            }
         }
-    }
-
-    public static func waitingKind(_ s: HostSession) -> WaitingKind {
-        if s.awaitingApproval == true { return .approval }
-        if s.pendingQuestion == PendingQuestion.planDetail { return .plan }
-        return .answer
+        if status.working { return ChatMark(.working, quiet: s.onlyHelpersWork) }
+        return unread ? ChatMark(.unread) : nil
     }
 
     /// The words for a folded row's mark: the same sentence, plus the count when several chats share it.

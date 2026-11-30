@@ -157,9 +157,11 @@ public struct NativeSession: Sendable, Equatable, Decodable, Identifiable {
         id: String, cwd: String = "", agent: String = "claude", title: String? = nil, model: String = "", effort: String? = nil,
         permissionMode: String = "default", status: String = "idle", workspaceId: String? = nil, updatedAt: Date? = nil,
         lastTurnEndedAt: Date? = nil, backgroundCount: Int? = nil,
-        contextTokens: Int? = nil, contextLimit: Int? = nil, ducklings: DucklingSet? = nil, archivedAt: Date? = nil, helpersWorking: Bool = false
+        contextTokens: Int? = nil, contextLimit: Int? = nil, ducklings: DucklingSet? = nil, archivedAt: Date? = nil, helpersWorking: Bool = false,
+        chatStatus: ChatStatus? = nil
     ) {
         self.helpersWorking = helpersWorking
+        self.chatStatus = chatStatus
         self.archivedAt = archivedAt
         self.ducklings = ducklings
         self.contextTokens = contextTokens; self.contextLimit = contextLimit

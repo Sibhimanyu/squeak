@@ -7,7 +7,7 @@ private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 private func chat(_ id: String, age: Double, branch: String? = nil, state: SessionState = .idle) -> HostSession {
     HostSession(
         key: SessionKey(provider: "squeak", hostSessionId: id), title: id, repoName: "p", branch: branch, cwd: "/w/\(id)", state: state,
-        lastActivityAt: t0.addingTimeInterval(-age), workspaceName: "ws-\(id)")
+        lastActivityAt: t0.addingTimeInterval(-age), workspaceName: "ws-\(id)").asTheDaemonWouldSay()
 }
 
 private func project(_ chats: [HostSession]) -> SidebarProject {
@@ -130,7 +130,7 @@ struct PondDashboardDiscoveryTests {
         #expect(l.count(in: .working) == 1)
         #expect(l.filtered(query: "", scope: .needsYou).threads.map(\.title) == ["waiting", "failed"])
         #expect(l.filtered(query: "failed", scope: .needsYou).threads.map(\.title) == ["failed"])
-        var seen = chat("failed", age: 30, state: .error); seen.errorSeenAt = Date()
+        var seen = chat("failed", age: 30, state: .error); seen.errorSeenAt = Date(); seen = seen.asTheDaemonWouldSay()
         let after = PondHomeLayout.build(project: project([chat("waiting", age: 10, state: .blocked), seen]), detail: nil, me: "Me", hostIdFor: hostId)
         #expect(after.count(in: .needsYou) == 1)
     }

@@ -255,6 +255,22 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
         ]
         if let d = c.ducklings { j["ducklings"] = d }
         if let t = c.lastTurnEndedAt { j["lastTurnEndedAt"] = Self.iso(t) }
+        j["chatStatus"] = Self.chatStatus(of: c)
+        return j
+    }
+
+    /// What the daemon would send beside a row in this status (the fake stands in for the daemon; the Mac only decodes it).
+    private static func chatStatus(of c: Chat) -> [String: Any] {
+        let helpers = (c.ducklings?["running"] as? Int ?? 0) > 0
+        var j: [String: Any] = ["working": ["working", "stopping", "cancelling"].contains(c.status) || helpers, "recent": true]
+        j["busy"] = j["working"]
+        switch c.status {
+        case "needs_user_permission", "awaiting_approval": j["needsYou"] = ["reason": "approval"]; j["busy"] = true
+        case "needs_plan_response", "awaiting_plan": j["needsYou"] = ["reason": "plan"]; j["busy"] = true
+        case "needs_user_input", "awaiting_answer": j["needsYou"] = ["reason": "question"]; j["busy"] = true
+        case "error": j["needsYou"] = ["reason": "failed"]
+        default: break
+        }
         return j
     }
 

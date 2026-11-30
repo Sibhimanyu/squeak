@@ -95,6 +95,7 @@ public struct DaemonAdapter: HostAdapter {
             pondId: nonEmpty(d.pondId)
         )
         mapped.duckId = nonEmpty(d.duckId)
+        mapped.chatStatus = d.chatStatus
         return mapped
     }
 

@@ -1,13 +1,13 @@
 import SqueakMacCore
 import SwiftUI
 
-// DESIGN.md §3.3, "Needs you": one rule (`NeedsYou`, the host's `needs-you.ts`) names the chats that want the person, and a
+// DESIGN.md §3.3, "Needs you": one rule (the daemon's `chatStatus.needsYou`) names the chats that want the person, and a
 // failure stops counting once it is seen or dismissed. This file is the two ways of seeing it: opening the chat (reported once)
 // and "Dismiss" on the item.
 extension AppModel {
     /// Tells the host the failure was seen, then refreshes what draws it. `userAction` is Dismiss; otherwise the chat was opened.
     func dismissFailure(_ s: HostSession, userAction: Bool = true) {
-        guard !demoMode, !captureMode, let id = NativeAdapter.nativeId(s), s.state == .error, s.errorSeenAt == nil else { return }
+        guard !demoMode, !captureMode, let id = NativeAdapter.nativeId(s), NeedsYou.failureCounts(s) else { return }
         if !userAction, !failuresReported.insert(s.key.stringValue).inserted { return }
         Task { [weak self] in
             guard let self else { return }
@@ -22,7 +22,7 @@ extension AppModel {
 
     /// The pond's chats the one rule names, newest first: what its mark's tooltip says and where its click goes.
     func needsYouItems(_ chats: [HostSession]) -> [NeedsYouItem] {
-        PondNeedsYou.items(chats.map { withHostBackground($0) }, title: { [self] in workbenchTitle($0) })
+        PondNeedsYou.items(chats, title: { [self] in workbenchTitle($0) })
     }
 
     /// A pond's mark was clicked: the one chat that needs the person, or the Pond's Needs-you list.
