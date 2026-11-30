@@ -1815,7 +1815,7 @@ export class NativeStore {
     if (this.ducksReady) return;
     // Created here, not as a migration (like room_jobs): a duck is the pond's own person-like identity (name, role,
     // notebook) that moves between streams, so it lives beside the room, not in the session schema.
-    // `session_ducks` is the older per-session table; it is only read once, to turn its rows into ducks.
+    // `session_ducks` is the older per-session table: no longer read since phase 2, left in place (not dropped).
     this.db.exec(
       `CREATE TABLE IF NOT EXISTS session_ducks (
          session_id TEXT PRIMARY KEY, name TEXT, role TEXT, state TEXT NOT NULL DEFAULT 'open');
@@ -1838,16 +1838,15 @@ export class NativeStore {
       this.db.exec("ALTER TABLE ducks ADD COLUMN last_name TEXT");
     }
     this.migrateLegacyStateColumn("ducks");
-    this.migrateLegacyStateColumn("session_ducks");
     this.ducksReady = true;
   }
 
   /**
-   * Once per table, idempotent: an older native.db keeps a `duty` column holding 'on' / 'off'. It becomes `state`
+   * Idempotent, `ducks` only: an older native.db keeps a `duty` column holding 'on' / 'off'. It becomes `state`
    * holding 'open' / 'closed' (rename, then rewrite the values in the same transaction), so no row is lost and a
    * second run finds nothing to do. A table that already has `state` is left alone.
    */
-  private migrateLegacyStateColumn(table: "ducks" | "session_ducks"): void {
+  private migrateLegacyStateColumn(table: "ducks"): void {
     const cols = (this.db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).map((c) => c.name as string);
     if (!cols.includes("duty") || cols.includes("state")) return;
     this.db.transaction(() => {
@@ -2111,8 +2110,8 @@ export class NativeStore {
   }
 
   /**
-   * One duck per session that has none: the session's own pond, its first session id as the colour seed, and the
-   * older `session_ducks` row's name, role and state when it has one. Idempotent. Returns the duck.
+   * One duck per session that has none: the session's own pond, its first session id as the colour seed.
+   * Idempotent. Returns the duck.
    */
   duckForSession(sessionId: string, projectId: string): DuckRow | null {
     const had = this.duckBySession(sessionId);
@@ -2122,14 +2121,13 @@ export class NativeStore {
     }
     const s = this.getSession(sessionId);
     if (!s) return null;
-    const old = this.db.prepare("SELECT * FROM session_ducks WHERE session_id=?").get(sessionId) as Row | undefined;
     const duck = this.createDuck({
       projectId,
-      name: (old?.name as string | null | undefined) ?? null,
-      role: (old?.role as string | null | undefined) ?? null,
+      name: null,
+      role: null,
       colourSeed: sessionId,
       currentSessionId: sessionId,
-      state: old?.state === "closed" ? "closed" : "open",
+      state: "open",
       createdAt: s.createdAt,
     });
     this.db
@@ -2147,12 +2145,6 @@ export class NativeStore {
   setOpen(sessionId: string, on: boolean): void {
     const d = this.duckForSession(sessionId, "");
     if (d) this.updateDuck(d.id, { state: on ? "open" : "closed" });
-  }
-
-  /** Sessions the older per-session duck table has a row for (read once, to migrate them). */
-  legacyDuckSessionIds(): string[] {
-    this.ducksTable();
-    return (this.db.prepare("SELECT session_id FROM session_ducks").all() as Row[]).map((r) => r.session_id as string);
   }
 
   /** Every session of a closed duck. */

@@ -367,14 +367,9 @@ export class Room extends EventEmitter {
     }
   }
 
-  /** Every session in a pond, and every one with an older duck row, becomes a duck once (idempotent). */
+  /** Every session in a pond becomes a duck once (idempotent; `sessionsOf` makes the ducks). */
   private migrateDucks(): void {
     for (const p of this.store.listProjects()) this.sessionsOf(p.id);
-    for (const id of this.store.legacyDuckSessionIds()) {
-      const s = this.store.getSession(id);
-      const pond = s ? projectOfSession(this.store, s) : null;
-      if (s && pond) this.store.duckForSession(s.id, pond.id);
-    }
   }
 
   /** The duck a chat belongs to, made when it has none. */
