@@ -17,52 +17,13 @@ public enum ClaudeActivity: Equatable, Sendable {
     /// Claude's turn is still open although only a duckling works: a foreground duckling it waits on.
     public var turnOpen: Bool { self == .ducklingsOnly(turnOpen: true) }
 
-    /// The step kinds that are Claude doing something. A steer waiting to be read, a note, an error and the progress
-    /// tracker are not.
-    static func isClaudeWork(_ kind: TimelineStepKind) -> Bool {
-        switch kind {
-        case .thinking, .tool, .waiting, .retrying, .other: true
-        case .note, .steer, .error, .progress: false
-        }
-    }
-
-    /// The ids of the chat's running Agent/Task calls: a duckling's id is its tool-use id, which is the step's id.
-    static func runningAgentIds(_ s: HostSession) -> Set<String> {
-        Set((s.ducklings?.items ?? []).filter { $0.kind == .agent && $0.status == .running }.map(\.id))
-    }
-
-    /// A tool step that is a duckling running. A call still streaming its input ("Starting a duckling") has no duckling
-    /// yet: that is Claude writing it.
-    public static func isDucklingStep(_ step: TimelineStep, agentIds: Set<String>) -> Bool {
-        step.kind == .tool && step.status == .running && agentIds.contains(step.id)
-    }
-
-    /// - `turn`: the open chat's newest turn from its timeline; nil for a chat whose timeline is not held.
-    /// - `session`: the host's row (its `state` is the host's word, `ducklings` the helpers).
-    public static func resolve(turn: TimelineTurn?, session s: HostSession) -> ClaudeActivity {
-        if let turn, turn.isRunning {
-            // A press not yet named by the host, or queued behind a turn: Claude's own turn.
-            guard turn.state == .running else { return .claude }
-            if turn.streaming != nil { return .claude }
-            let live = turn.steps.filter { $0.status == .running && isClaudeWork($0.kind) }
-            if live.isEmpty { return .claude }
-            let ids = runningAgentIds(s)
-            return live.allSatisfy { isDucklingStep($0, agentIds: ids) } ? .ducklingsOnly(turnOpen: true) : .claude
-        }
-        if s.state == .working {
-            // No timeline to read (or it lags the host): the host's own flag, else the host's word that it works.
-            if turn == nil, s.hostDucklingsOnly == true { return .ducklingsOnly(turnOpen: true) }
-            return .claude
-        }
-        let helpers = s.backgroundRunning > 0 || (s.ducklings?.running ?? 0) > 0
-        return helpers ? .ducklingsOnly(turnOpen: false) : .none
-    }
-
-    /// What the open chat resolved to, for the pipeline below.
-    public struct Open: Equatable, Sendable {
-        public var key: SessionKey
-        public var activity: ClaudeActivity
-        public init(key: SessionKey, activity: ClaudeActivity) { self.key = key; self.activity = activity }
+    /// What the chat is doing, from the daemon's own words: `chatStatus.working` says something works, and the host's
+    /// `ducklings.onlyDucklings` says Claude waits on a foreground duckling (`hostDucklingsOnly`). A row with no
+    /// `chatStatus` (an older daemon) reads as nothing running.
+    public static func of(_ s: HostSession) -> ClaudeActivity {
+        guard s.chatStatus?.working == true else { return .none }
+        guard s.state == .working else { return .ducklingsOnly(turnOpen: false) }
+        return s.hostDucklingsOnly == true ? .ducklingsOnly(turnOpen: true) : .claude
     }
 
     /// A Squeak chat the host calls working while only a duckling it waits on works is read as ready with ducklings at
@@ -76,15 +37,10 @@ public enum ClaudeActivity: Equatable, Sendable {
         return out
     }
 
-    /// The pipeline's step: the open chat uses what its timeline resolved to, every other chat the host's flag.
-    public static func apply(_ sessions: [HostSession], open: Open?) -> [HostSession] {
-        func activity(_ s: HostSession) -> ClaudeActivity? {
-            guard s.source == .squeak, s.state == .working else { return nil }
-            if let open, open.key == s.key { return open.activity }
-            return resolve(turn: nil, session: s)
-        }
-        guard sessions.contains(where: { activity($0)?.turnOpen == true }) else { return sessions }
-        return sessions.map { s in activity(s).map { apply(to: s, activity: $0) } ?? s }
+    /// The pipeline's step: every chat uses the host's flag.
+    public static func apply(_ sessions: [HostSession]) -> [HostSession] {
+        guard sessions.contains(where: { $0.source == .squeak && of($0).turnOpen }) else { return sessions }
+        return sessions.map { apply(to: $0, activity: of($0)) }
     }
 }
 
@@ -113,7 +69,7 @@ public struct DucklingSurface: Equatable, Sendable {
         timeline: TurnTimeline, host: HostSession, agent: String = "Claude", model: String? = nil, now: Date = Date(), duck: String? = nil
     ) -> DucklingSurface {
         let turn = timeline.current ?? timeline.turns.last
-        let activity = ClaudeActivity.resolve(turn: turn, session: host)
+        let activity = ClaudeActivity.of(host)
         let session = ClaudeActivity.apply(to: host, activity: activity)
         let steps = turn.map { TimelineSteps.activity(of: $0, now: now) } ?? []
         let dock = ChatDock.resolve(
@@ -125,6 +81,6 @@ public struct DucklingSurface: Equatable, Sendable {
         return DucklingSurface(
             activity: activity, session: session, dock: dock,
             placeholder: ComposerPrompt.placeholder(agent: agent, workspace: nil, phase: phase, waitingOnDuckling: session.turnOpen == true, duck: duck),
-            mark: ChatMark.of(session, unread: false, now: now))
+            mark: ChatMark.of(session, unread: false))
     }
 }

@@ -4,7 +4,7 @@ import Testing
 
 private func chat(_ id: String, repo: String = "squeak", cwd: String, state: SessionState = .finished, ago: TimeInterval = 60, now: Date) -> HostSession {
     HostSession(key: SessionKey(provider: "conductor", workspaceId: nil, hostSessionId: id), title: id, repoName: repo, branch: nil, cwd: cwd,
-                agent: "claude", state: state, lastActivityAt: now.addingTimeInterval(-ago), alive: true)
+                agent: "claude", state: state, lastActivityAt: now.addingTimeInterval(-ago), alive: true).asTheDaemonWouldSay()
 }
 
 @Suite struct WorkspaceNavigationTests {
@@ -18,7 +18,7 @@ private func chat(_ id: String, repo: String = "squeak", cwd: String, state: Ses
         ], now: now, isUnread: { unread.contains($0.key.hostSessionId) })
     }
     private func key(_ id: String) -> SessionKey { SessionKey(provider: "conductor", workspaceId: nil, hostSessionId: id) }
-    private func mark(_ unread: Set<String>) -> (HostSession) -> ChatMark? { { ChatMark.of($0, unread: unread.contains($0.key.hostSessionId), now: self.now) } }
+    private func mark(_ unread: Set<String>) -> (HostSession) -> ChatMark? { { ChatMark.of($0, unread: unread.contains($0.key.hostSessionId)) } }
 
     @Test func homeListsWorkspacesNewestFirstAcrossProjects() {
         #expect(WorkspaceNavigation.recent(tree()).map(\.workspace.name) == ["x", "heron", "mallard", "teal"])
@@ -111,7 +111,7 @@ private func chat(_ id: String, repo: String = "squeak", cwd: String, state: Ses
 
     private func chat(_ id: String, _ state: SessionState, ago: TimeInterval) -> HostSession {
         HostSession(key: SessionKey(provider: "conductor", workspaceId: nil, hostSessionId: id), title: id, repoName: "r", branch: nil, cwd: "/w/r/\(id)",
-                    agent: "claude", state: state, lastActivityAt: now.addingTimeInterval(-ago), alive: true)
+                    agent: "claude", state: state, lastActivityAt: now.addingTimeInterval(-ago), alive: true).asTheDaemonWouldSay()
     }
 
     @Test func streamAndPondAreUnreadWhenAnyThreadIs() {
@@ -125,12 +125,12 @@ private func chat(_ id: String, repo: String = "squeak", cwd: String, state: Ses
         let list = [chat("old", .finished, ago: 500), chat("new", .finished, ago: 20), chat("ask", .blocked, ago: 900), chat("cur", .finished, ago: 5)]
         let tree = SidebarTreeBuilder.build(list, now: now)
         let unread: Set<String> = ["old", "new", "cur"]
-        let mark: (HostSession) -> ChatMark? = { ChatMark.of($0, unread: unread.contains($0.key.hostSessionId), now: self.now) }
+        let mark: (HostSession) -> ChatMark? = { ChatMark.of($0, unread: unread.contains($0.key.hostSessionId)) }
         let cur = list[3].key
         let order = WorkspaceNavigation.attentionTargets(excluding: cur, in: tree, mark: mark).map(\.chat.key.hostSessionId)
         #expect(order == ["ask", "new", "old"])
-        #expect(AttentionJump.make(after: cur, in: tree, mark: { ChatMark.of($0, unread: false, now: self.now) })?.kind == .waiting)
+        #expect(AttentionJump.make(after: cur, in: tree, mark: { ChatMark.of($0, unread: false) })?.kind == .waiting)
         let seen = SidebarTreeBuilder.build(Array(list.dropFirst(0).filter { $0.state != .blocked }), now: now)
-        #expect(AttentionJump.make(after: cur, in: seen, mark: { ChatMark.of($0, unread: false, now: self.now) }) == nil)
+        #expect(AttentionJump.make(after: cur, in: seen, mark: { ChatMark.of($0, unread: false) }) == nil)
     }
 }

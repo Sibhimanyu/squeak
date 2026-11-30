@@ -8,7 +8,7 @@ import Testing
     private func chat(_ id: String, workspace: String, state: SessionState, ago: TimeInterval = 30, alive: Bool = true) -> HostSession {
         HostSession(key: SessionKey(provider: "conductor", hostSessionId: id), title: id, repoName: "squeak",
                     branch: workspace, cwd: "/w/\(workspace)", agent: "claude", state: state,
-                    lastActivityAt: now.addingTimeInterval(-ago), alive: alive)
+                    lastActivityAt: now.addingTimeInterval(-ago), alive: alive).asTheDaemonWouldSay()
     }
 
     @Test func runningWorkDoesNotDisappearBehindAnUnreadFinish() {
@@ -47,10 +47,10 @@ import Testing
         let dest = try? #require(DashboardBoard.destination(in: workspace, now: now))
         #expect(dest?.key.hostSessionId == "failed")
         // The rollup would read working (a sibling works): that is exactly what the card must not draw.
-        let rollup = StreamGlyphState.of(chats: workspace.chats, mark: { ChatMark.of($0, unread: false, now: now) })
-        #expect(rollup == .working)
+        let rollup = StatusRollup.counting(workspace.chats.map(\.chatStatus))
+        #expect(rollup.working == 2)
         // What the card does draw: the destination chat's own mark, failed, not animated.
-        let mark = dest.flatMap { ChatMark.of($0, unread: false, now: now) }
+        let mark = dest.flatMap { ChatMark.of($0, unread: false) }
         #expect(mark?.kind == .failed)
         #expect(StreamGlyphState.failed.glyph(reduceMotion: false) == StreamGlyphState.idle.glyph(reduceMotion: false))
         #expect(DashboardBoard.streamLine(in: workspace) == "greenroom")

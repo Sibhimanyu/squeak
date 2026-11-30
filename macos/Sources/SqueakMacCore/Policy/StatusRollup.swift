@@ -13,16 +13,16 @@ public struct StatusRollup: Equatable, Sendable {
         self.state = state; self.working = working; self.needsYou = needsYou
     }
 
-    /// From threads' marks; a running duckling counts its chat as working.
-    public static func of(marks: [ChatMark?], ducklingsRunning: [Int] = []) -> StatusRollup {
-        var working = 0, waiting = 0
-        for (i, mark) in marks.enumerated() {
-            let held = i < ducklingsRunning.count && ducklingsRunning[i] > 0
-            // The one rule (`NeedsYou`): waiting and a failure not yet seen both need the person; the mark still tells them apart.
-            if mark?.kind == .waiting || mark?.kind == .failed { waiting += 1 } else if mark?.kind == .working || held { working += 1 }
-        }
-        let overall = StreamGlyphState.of(marks: marks, ducklingsRunning: ducklingsRunning.reduce(0, +))
-        return StatusRollup(state: overall, working: working, needsYou: waiting)
+    /// A trivial count over the rows' `chatStatus` (the daemon's own `rollup` word is read where it sends one): the chats
+    /// that need the person, the chats that work. Which word wins is the daemon's order (needs you, working, error), drawn
+    /// here without a rule of its own: it only reads the counts.
+    public static func counting(_ statuses: [ChatStatus?]) -> StatusRollup {
+        let needs = statuses.compactMap { $0?.needsYou }
+        let failed = needs.filter { $0.reason == .failed }.count
+        let waiting = needs.count - failed
+        let working = statuses.filter { $0?.needsYou == nil && $0?.working == true }.count
+        let state: StreamGlyphState = waiting > 0 ? .waiting : (working > 0 ? .working : (failed > 0 ? .failed : .idle))
+        return StatusRollup(state: state, working: working, needsYou: needs.count)
     }
 
     /// From the daemon's `activity` word (`working`, `needs_you`, `error`, `idle`); nil for a word this app does not know.

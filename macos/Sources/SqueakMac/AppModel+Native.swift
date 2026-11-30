@@ -97,9 +97,7 @@ final class NativeChatModel {
     @ObservationIgnored var cutStream: (() -> Void)?
     /// The open chat's feed: the host's ordered event log reduced (SqueakMacCore `TurnTimeline`). Everything the transcript
     /// shows for a Squeak chat is made from this and nothing else.
-    var timeline = TurnTimeline() { didSet { onTimelineChanged?() } }
-    /// Told after every change of `timeline`: what Claude itself is doing is read from it (`ClaudeActivity`).
-    @ObservationIgnored var onTimelineChanged: (() -> Void)?
+    var timeline = TurnTimeline()
     /// The first page of the log has been read.
     var timelineReady = false
     var olderLoading = false
@@ -135,7 +133,6 @@ final class NativeChatModel {
         if self.key != key, let key { restoreTimeline(for: key) }
         self.key = key; info = nil; card = nil; stream.clear(); retry = nil; pending.reset(); hostSendsPending = false; editingPendingId = nil; note = nil; queueNote = nil
         busy = false; flow = nil; modeOverride = nil; rules = nil; rulesNote = nil
-        onTimelineChanged?()
     }
 
     func show(requests: [NativeRequest], agent: String) {
@@ -270,7 +267,6 @@ extension AppModel {
                 // The host's word reaches the working line and Stop at once, not only after the info read below (which can fail).
                 if native.info != nil, native.info?.status != st { native.info?.status = st }
                 noteOptimistic(key) { $0.observe(status: Self.sessionState(hostStatus: st)) }
-                applyHostStatus(key, Self.sessionState(hostStatus: st))
             }
             if let change = event.pendingChange {
                 native.hostSendsPending = true

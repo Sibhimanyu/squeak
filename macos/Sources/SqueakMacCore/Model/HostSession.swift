@@ -82,6 +82,8 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
     /// subagent, an unreported one, a shell started in the last minute; an old shell, a dev server left up, does not).
     /// nil: the host says nothing (an older host, a daemon row), so a running helper counts as it used to.
     public var helpersWorking: Bool? = nil
+    /// The chat's own turn is over and only helpers (or a background wait) keep it working: the quiet mark, no Working line.
+    public var onlyHelpersWork: Bool { chatStatus?.working == true && (state != .working || backgroundWaiting == true) }
     /// Set by `ClaudeActivity.apply`: the chat reads as ready (its state) but Claude's turn is still open, waiting on a
     /// foreground duckling, so a message is queued or steered, never started as a new turn.
     public var turnOpen: Bool? = nil
@@ -93,7 +95,7 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
     public var errorSeenAt: Date? = nil
     /// A failed chat: the failure's own words (the host's `needsYou.text`); nil when it sent none.
     public var failureText: String? = nil
-    /// The daemon's one rule for this chat's status (`chatStatus` on its row); nil from an older daemon. No view reads it yet.
+    /// The daemon's one rule for this chat's status (`chatStatus` on its row); nil from an older daemon, which draws as not working and not needing you.
     public var chatStatus: ChatStatus? = nil
 
     public var id: SessionKey { key }
@@ -114,9 +116,9 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
         return backgroundRunning > 0
     }
 
-    /// Working and repeating a failing step: the daemon's `looping` counts as the person's to act on, so it sits under
-    /// Needs you (one rule for every list, count and mark). Clears with the flag, or when the chat stops working.
-    public var isLoopingNow: Bool { state == .working && alive != false && looping != nil }
+    /// Repeating a failing step: the daemon's `chatStatus` says `looping` (and `looping` carries the step's words), so it
+    /// sits under Needs you (one rule for every list, count and mark). Clears when the daemon stops saying it.
+    public var isLoopingNow: Bool { chatStatus?.needsYou?.reason == .looping && looping != nil }
 
     /// "Repeating a failing step: <label> ×N", the Needs you row's words; nil unless `isLoopingNow`.
     public var loopingSentence: String? {

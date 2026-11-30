@@ -6,32 +6,26 @@ import Testing
 struct OrderingTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    @Test func groupsPinnedActiveRecent() {
-        let pinned = makeSession("pin", state: .idle, at: now.addingTimeInterval(-9000))
-        let working = makeSession("w", state: .working, at: now.addingTimeInterval(-30))
-        let blocked = makeSession("b", state: .blocked, at: now.addingTimeInterval(-10))
-        let freshFinish = makeSession("f", state: .finished, at: now.addingTimeInterval(-300))
-        let oldFinish = makeSession("of", state: .finished, at: now.addingTimeInterval(-25 * 3600))
-        let idle = makeSession("i", state: .idle, at: now.addingTimeInterval(-60))
-        let unknownTime = makeSession("u", state: .idle, at: nil)
-        let deadWorking = makeSession("dead", state: .working, at: now, alive: false)
+    @Test func groupsActiveThenRecentByTheDaemonsFlags() {
+        let working = makeSession("w", state: .working, at: now.addingTimeInterval(-30)).saying(.workingNow)
+        let blocked = makeSession("b", state: .blocked, at: now.addingTimeInterval(-10)).saying(.needs(.question))
+        let freshFinish = makeSession("f", state: .finished, at: now.addingTimeInterval(-300)).saying(.quiet)
+        let oldFinish = makeSession("of", state: .finished, at: now.addingTimeInterval(-25 * 3600)).saying(ChatStatus(working: false, busy: false, recent: false))
+        let unknownTime = makeSession("u", state: .idle, at: nil).saying(ChatStatus(working: false, busy: false, recent: false))
+        let fromAnOlderDaemon = makeSession("old", state: .working, at: now).saying(nil)
 
-        let o = SessionOrdering.order(
-            [unknownTime, idle, oldFinish, freshFinish, working, blocked, pinned, deadWorking],
-            pinned: [pinned.key], now: now
-        )
-        #expect(o.pinned.map(\.key.hostSessionId) == ["pin"])
+        let o = SessionOrdering.order([unknownTime, oldFinish, freshFinish, working, blocked, fromAnOlderDaemon])
         #expect(o.active.map(\.key.hostSessionId) == ["b", "w", "f"])
-        // Newest first; unknown time last.
-        #expect(o.recent.map(\.key.hostSessionId) == ["dead", "i", "of", "u"])
-        #expect(o.flattened.count == 8)
+        // Newest first; unknown time last; a row with no `chatStatus` is not active.
+        #expect(o.recent.map(\.key.hostSessionId) == ["old", "of", "u"])
+        #expect(o.flattened.count == 6)
     }
 
     @Test func orderIsStableForEqualTimes() {
         let a = makeSession("a", state: .idle, at: now)
         let b = makeSession("b", state: .idle, at: now)
-        #expect(SessionOrdering.order([b, a], now: now).recent.map(\.key.hostSessionId)
-            == SessionOrdering.order([a, b], now: now).recent.map(\.key.hostSessionId))
+        #expect(SessionOrdering.order([b, a]).recent.map(\.key.hostSessionId)
+            == SessionOrdering.order([a, b]).recent.map(\.key.hostSessionId))
     }
 }
 

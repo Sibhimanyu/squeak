@@ -2,82 +2,100 @@ import Foundation
 import Testing
 @testable import SqueakMacCore
 
-/// The owner's greenroom report (2026-11-26): the sidebar mark, the Pond Dashboard tile, the Duck badge and the board each
-/// counted a failed chat differently, and the red mark led nowhere. One rule (`NeedsYou`, the host's `needs-you.ts`) now
-/// names what needs the person; every surface below is a mapping of it.
-@Suite("Needs you: the one rule and each surface's mapping")
+/// The owner's greenroom report (2026-11-26): the sidebar mark, the Pond Dashboard's tile, the Duck badge and the board each
+/// counted a failed chat differently, and the red mark led nowhere. The daemon now decides what needs the person
+/// (`chatStatus.needsYou`, `src/shared/chat-status.ts`); these tests decode the rows its own test wrote and check that every
+/// surface below is a mapping of that one word.
+@Suite("Needs you: the daemon's word and each surface's mapping")
 struct NeedsYouTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     static let zoom = "Zoom SDK Video Subscription Instability"
 
+    /// A hand-built row for layout tests: it carries the daemon's word for it (a failure not yet seen or a question needs the
+    /// person, anything else does not), since the rule itself is the daemon's.
     private func chat(_ id: String, _ state: SessionState, title: String? = nil, ago: TimeInterval = 600, seen: Bool = false, why: String? = nil) -> HostSession {
         var s = HostSession(
             key: SessionKey(provider: "squeak", hostSessionId: id), title: title ?? id, repoName: "greenroom", branch: "main", cwd: "/w/greenroom",
             agent: "claude", state: state, lastActivityAt: now.addingTimeInterval(-ago), alive: true)
         if seen { s.errorSeenAt = now.addingTimeInterval(-60) }
         s.failureText = why
+        switch state {
+        case .blocked: s.chatStatus = .needs(.question)
+        case .error: s.chatStatus = seen ? .quiet : .needs(.failed)
+        case .working: s.chatStatus = .workingNow
+        default: s.chatStatus = .quiet
+        }
         return s
     }
 
-    // MARK: the rule
+    // MARK: the daemon's word
 
-    @Test func namesEachReasonAndNothingElse() {
-        #expect(NeedsYou.reason(of: chat("a", .blocked), now: now) == .answer)
-        var approval = chat("b", .blocked); approval.awaitingApproval = true
-        #expect(NeedsYou.reason(of: approval, now: now) == .approval)
-        var plan = chat("c", .blocked); plan.pendingQuestion = PendingQuestion.planDetail
-        #expect(NeedsYou.reason(of: plan, now: now) == .plan)
-        #expect(NeedsYou.reason(of: chat("d", .error), now: now) == .failed)
-        for quiet in [SessionState.finished, .working, .idle] { #expect(NeedsYou.reason(of: chat("e", quiet), now: now) == nil) }
+    @Test func namesEachReasonAndNothingElse() throws {
+        #expect(try StatusFixture.session("awaiting-answer").needsYouReason == .answer)
+        #expect(try StatusFixture.session("awaiting-approval").needsYouReason == .approval)
+        #expect(try StatusFixture.session("awaiting-plan").needsYouReason == .plan)
+        #expect(try StatusFixture.session("failed-unseen").needsYouReason == .failed)
+        #expect(try StatusFixture.session("stalled").needsYouReason == .stalled)
+        #expect(try StatusFixture.session("looping").needsYouReason == .looping)
+        for quiet in ["working", "duckling-only-working", "idle-old"] { #expect(try StatusFixture.session(quiet).needsYouReason == nil) }
+        #expect(NeedsYouReason.stalled.words == "Stopped responding")
     }
 
-    @Test func aFailureStopsCountingWhenSeenAndAfterADayUntouched() {
-        #expect(NeedsYou.reason(of: chat("a", .error, seen: true), now: now) == nil)
-        let edge = NeedsYou.failedStaysFor
-        #expect(NeedsYou.reason(of: chat("b", .error, ago: edge - 60), now: now) == .failed)
-        #expect(NeedsYou.reason(of: chat("c", .error, ago: edge + 60), now: now) == nil)
-        // No date to judge by: never hide a failure for want of one.
-        var undated = chat("d", .error); undated.lastActivityAt = nil
-        #expect(NeedsYou.reason(of: undated, now: now) == .failed)
+    @Test func aFailureStopsCountingWhenSeen() throws {
+        #expect(try StatusFixture.session("failed-unseen").needsYouReason == .failed)
+        let seen = try StatusFixture.session("failed-seen")
+        #expect(seen.errorSeenAt != nil && seen.needsYouReason == nil && !NeedsYou.failureCounts(seen))
+    }
+
+    @Test func aRowFromAnOlderDaemonNeedsNobodyAndDrawsNothing() {
+        // No `chatStatus`: not working, not needing you, no mark, no crash.
+        let old = HostSession(key: SessionKey(provider: "squeak", hostSessionId: "o"), state: .blocked, lastActivityAt: now, alive: true)
+        #expect(old.chatStatus == nil && old.needsYouReason == nil && !NeedsYou.failureCounts(old) && !old.isLoopingNow)
+        #expect(ChatMark.of(old, unread: false) == nil)
+        #expect(StatusRollup.counting([old.chatStatus]).state == .idle)
+        #expect(ClaudeActivity.of(old) == .none && !SessionOrdering.isActive(old))
     }
 
     // MARK: sidebar mark, rollup, board
 
-    @Test func theSidebarMarkAndItsRollupFollowTheRule() {
-        let fresh = chat("a", .error)
-        let seen = chat("b", .error, seen: true)
-        #expect(ChatMark.of(fresh, unread: false, now: now)?.kind == .failed)
-        #expect(ChatMark.of(seen, unread: false, now: now) == nil)
-        let rollup = StatusRollup.of(marks: [fresh, seen, chat("c", .finished)].map { ChatMark.of($0, unread: false, now: now) })
+    @Test func theSidebarMarkAndItsRollupFollowTheDaemonsWord() throws {
+        let fresh = try StatusFixture.session("failed-unseen")
+        let seen = try StatusFixture.session("failed-seen")
+        #expect(ChatMark.of(fresh, unread: false)?.kind == .failed)
+        #expect(ChatMark.of(seen, unread: false) == nil)
+        let rollup = StatusRollup.counting([fresh, seen, try StatusFixture.session("idle-old")].map(\.chatStatus))
         // The pond says "1 needs you" and draws the failed mark (nothing waits, so no triangle).
         #expect(rollup.state == .failed && rollup.needsYou == 1)
         #expect(rollup.label(for: "greenroom") == "greenroom, 1 failed")
-        let mixed = StatusRollup.of(marks: [fresh, chat("w", .blocked)].map { ChatMark.of($0, unread: false, now: now) })
+        let mixed = StatusRollup.counting([fresh, try StatusFixture.session("awaiting-approval")].map(\.chatStatus))
         #expect(mixed.state == .waiting && mixed.needsYou == 2)
         #expect(PondRowMark.of(rollup, count: 4) == .error)
+        let busy = StatusRollup.counting([try StatusFixture.session("working"), try StatusFixture.session("idle-old")].map(\.chatStatus))
+        #expect(busy.state == .working && busy.working == 1)
     }
 
-    @Test func theBoardPutsAnUnseenFailureUnderNeedsYouAndReleasesASeenOne() {
+    @Test func theBoardPutsAnUnseenFailureUnderNeedsYouAndReleasesASeenOne() throws {
+        let fresh = try StatusFixture.session("failed-unseen")
+        let at = fresh.lastActivityAt ?? now
         func lane(_ s: HostSession) -> DashboardLane {
-            DashboardBoard.lane(for: SidebarTreeBuilder.build([s], now: now, includeEarlier: true).projects[0].workspaces[0], now: now)
+            DashboardBoard.lane(for: SidebarTreeBuilder.build([s], now: at, includeEarlier: true).projects[0].workspaces[0], now: at)
         }
-        #expect(lane(chat("a", .error, title: Self.zoom)) == .needsYou)
-        #expect(lane(chat("a", .error, title: Self.zoom, seen: true)) != .needsYou)
-        #expect(lane(chat("a", .error, ago: NeedsYou.failedStaysFor + 60)) != .needsYou)
+        #expect(lane(fresh) == .needsYou)
+        #expect(lane(try StatusFixture.session("failed-seen")) != .needsYou)
     }
 
     // MARK: the sidebar mark's tooltip and click
 
     @Test func theMarkSaysWhichChatFailedAndWhereAClickGoes() {
         let failed = chat("z", .error, title: Self.zoom, why: "Squeak couldn't load this chat's earlier conversation.")
-        let items = PondNeedsYou.items([chat("ok", .finished), failed, chat("seen", .error, seen: true)], title: { $0.title }, now: now)
+        let items = PondNeedsYou.items([chat("ok", .finished), failed, chat("seen", .error, seen: true)], title: { $0.title })
         #expect(items.map(\.key.hostSessionId) == ["z"])
         #expect(PondNeedsYou.help(items) == "1 chat failed: \(Self.zoom)")
         #expect(items[0].sentence == "Failed: Squeak couldn't load this chat's earlier conversation.")
         #expect(PondNeedsYou.target(items) == .chat(failed.key))
 
         let several = PondNeedsYou.items(
-            [chat("a", .error, ago: 30), chat("b", .error, ago: 20), chat("c", .blocked, ago: 10), chat("d", .error, ago: 5)], title: { $0.title }, now: now)
+            [chat("a", .error, ago: 30), chat("b", .error, ago: 20), chat("c", .blocked, ago: 10), chat("d", .error, ago: 5)], title: { $0.title })
         #expect(several.map(\.title) == ["d", "c", "b", "a"], "newest first")
         #expect(PondNeedsYou.target(several) == .list)
         #expect(PondNeedsYou.help(several) == "4 chats need you: d, c, b and 1 more")
@@ -155,7 +173,7 @@ struct NeedsYouTests {
         #expect(s.errorSeenAt != nil && s.failureText == "Couldn't load")
         let h = NativeAdapter.map(s, overlay: nil, workspaceName: nil, workspaceTitle: nil)
         #expect(h.errorSeenAt != nil && h.failureText == "Couldn't load" && h.state == .error)
-        #expect(NeedsYou.reason(of: h, now: h.lastActivityAt ?? now) == nil, "seen: no longer counts")
+        #expect(h.needsYouReason == nil, "an older daemon says nothing: no reason")
         let plain = try JSONDecoder().decode(NativeSession.self, from: Data(#"{"id":"b","status":"error"}"#.utf8))
         #expect(plain.errorSeenAt == nil && plain.failureText == nil)
     }

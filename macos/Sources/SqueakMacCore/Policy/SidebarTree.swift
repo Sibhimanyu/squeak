@@ -126,7 +126,7 @@ public enum SidebarTreeBuilder {
                 let branch = isMain ? (main?.branch ?? sorted.compactMap { $0.branch }.first { !$0.isEmpty }) : sorted.compactMap { $0.branch }.first { !$0.isEmpty }
                 var w = SidebarWorkspace(
                     id: "\(p.name)/\(key)", name: workspaceName(sorted), title: chatsTitle(sorted), branch: branch, chats: sorted, repo: p.name,
-                    foldedMark: FoldedMark.top(sorted.compactMap { ChatMark.of($0, unread: isUnread($0), now: now) }))
+                    foldedMark: FoldedMark.top(sorted.compactMap { ChatMark.of($0, unread: isUnread($0)) }))
                 w.isMain = isMain
                 return w
             }

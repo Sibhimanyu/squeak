@@ -8,9 +8,9 @@ import Testing
     }
 
     @Test func conductorWaitingIsOptionalAndReachesTheMark() throws {
-        let plain = try session("")
+        let plain = try session(#","chatStatus":{"working":true,"busy":true,"recent":true}"#)
         #expect(plain.conductorWaiting == nil)
-        let waiting = try session(#","conductorWaiting":true"#)
+        let waiting = try session(#","conductorWaiting":true,"chatStatus":{"working":true,"busy":true,"recent":true}"#)
         #expect(waiting.conductorWaiting == true)
         let mapped = DaemonAdapter.map(waiting)
         #expect(mapped.backgroundWaiting == true)

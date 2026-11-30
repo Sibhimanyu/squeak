@@ -79,7 +79,7 @@ local-agent-mode-sessions/<account>/<org>/local_<id>/`, so its transcripts
   (`/native/pond-order`, mode manual) when they choose it; every other list stays newest first.
 - **Only _active_ sessions reach a screen** — running, blocked, finished in the
   last 24 hours (`DEFAULT_RECENTLY_FINISHED_MS`; the Mac app's `ConductorStatus`
-  and `SessionOrdering` mirror it), or quiet with a live process. Everything else stays
+  mirrors it; the Mac's `SessionOrdering` reads the row's `chatStatus.recent`), or quiet with a live process. Everything else stays
   tracked but hidden. On this machine that is 4 of 26; without the filter the
   radar is an archive rather than a status display.
 - **Telegram and Cliq push approvals, questions and plans only** (`PUSH_KINDS` in `attention.ts`: blocked approval,

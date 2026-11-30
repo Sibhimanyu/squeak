@@ -15,7 +15,10 @@ final class DucklingOnlyTests: XCTestCase {
         let page = try JSONDecoder().decode(TimelinePage.self, from: try fixture("\(name)-timeline"))
         var t = TurnTimeline()
         t.load(page.events, hasEarlier: page.hasEarlier)
-        return (NativeAdapter.map(row, overlay: nil), t, page.events)
+        // These chats were captured while working (a duckling runs): the daemon's word for them is `working`.
+        var host = NativeAdapter.map(row, overlay: nil).saying(.workingNow)
+        host.hostDucklingsOnly = name == "duckling-only-foreground"  // the host's tracker says Claude waits on a foreground duckling
+        return (host, t, page.events)
     }
 
     private let now = Log.t0.addingTimeInterval(10_000)
@@ -58,6 +61,7 @@ final class DucklingOnlyTests: XCTestCase {
         // The duckling's tool result arrives: nothing runs for a moment, which is Claude's to do.
         t.apply(Log.step(next(), "t317648", "toolu_0124EKrK6HG87M5KHHeu3A17", .tool, "Start Fix meeting UI polish items", .done))
         host.ducklings = DucklingSet(running: 0, items: [Duckling(id: "toolu_0124EKrK6HG87M5KHHeu3A17", title: "Fix", status: .done)])
+        host.hostDucklingsOnly = false  // the host's word once the duckling reported: Claude's own turn again
         var s = surface(t, host)
         XCTAssertEqual(s.activity, .claude)
         XCTAssertTrue(s.showsRunningRow)
@@ -112,106 +116,52 @@ final class DucklingOnlyTests: XCTestCase {
     func testEveryListReadsTheHostFlagForAChatItDoesNotHaveOpen() throws {
         var (host, _, _) = try load("duckling-only-foreground")
         host.hostDucklingsOnly = true
-        let out = ClaudeActivity.apply([host], open: nil)[0]
+        let out = ClaudeActivity.apply([host])[0]
         XCTAssertEqual(out.state, .finished)
         XCTAssertEqual(out.turnOpen, true)
-        XCTAssertTrue(ChatMark.of(out, unread: true, now: now)?.quiet == true, "still, even when unread")
+        XCTAssertTrue(ChatMark.of(out, unread: true)?.quiet == true, "still, even when unread")
         XCTAssertEqual(SessionGrouping.kind(of: out, now: now), .working)
         // Without the flag (an older host) the chat is working, as before.
         host.hostDucklingsOnly = nil
-        XCTAssertEqual(ClaudeActivity.apply([host], open: nil)[0].state, .working)
+        XCTAssertEqual(ClaudeActivity.apply([host])[0].state, .working)
         // A chat that is not Squeak's is untouched.
         var other = host
         other.hostDucklingsOnly = true
         other.key = SessionKey(provider: "conductor", workspaceId: nil, hostSessionId: "x")
-        XCTAssertEqual(ClaudeActivity.apply([other], open: nil)[0].state, .working)
+        XCTAssertEqual(ClaudeActivity.apply([other])[0].state, .working)
     }
 
     func testBlockedAndErroredChatsAreNeverReadAsDucklingsOnly() throws {
-        var (host, t, _) = try load("duckling-only-foreground")
+        var (host, _, _) = try load("duckling-only-foreground")
         host.state = .blocked
-        XCTAssertEqual(ClaudeActivity.apply(to: host, activity: ClaudeActivity.resolve(turn: t.current, session: host)).state, .blocked)
+        host.chatStatus = .needs(.question)
+        XCTAssertEqual(ClaudeActivity.apply(to: host, activity: ClaudeActivity.of(host)).state, .blocked)
     }
 
-    // MARK: Randomised interleavings
+    // MARK: Every combination of the host's words
 
-    private struct SplitMix: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-    }
-
-    func testRandomInterleavingsMatchTheReferenceRuleAndRowsOnlyGrow() {
-        for seed in 0..<300 {
-            var rng = SplitMix(state: UInt64(seed) &* 7919 &+ 1)
-            var t = TurnTimeline()
-            var seq = 1
-            t.load([Log.start(seq, "t1", "go")])
-            let host0 = HostSession(key: SessionKey(provider: "claude-squeak", workspaceId: nil, hostSessionId: "native:c1"), state: .working)
-            var host = host0
-            host.state = .working
-            // Reference bookkeeping, independent of the timeline: how many of each kind are running.
-            var runningOther = 0
-            var runningDucklings: [String] = []
-            var openOther: [(id: String, kind: TimelineStepKind)] = []
-            var items: [Duckling] = []
-            var counter = 0
-            var order: [String] = []
-            for _ in 0..<Int.random(in: 6...40, using: &rng) {
-                counter += 1
-                seq += 1
-                switch Int.random(in: 0..<6, using: &rng) {
-                case 0:  // a duckling launches (foreground or background-style, both are running steps until their result)
-                    let id = "toolu_d\(counter)"
-                    t.apply(Log.step(seq, "t1", id, .tool, "Start duckling \(counter)", .running))
-                    runningDucklings.append(id)
-                    items.append(Duckling(id: id, title: "d\(counter)", status: .running))
-                case 1:  // a duckling's result
-                    guard !runningDucklings.isEmpty else { seq -= 1; continue }
-                    let id = runningDucklings.remove(at: Int.random(in: 0..<runningDucklings.count, using: &rng))
-                    t.apply(Log.step(seq, "t1", id, .tool, "Start duckling", .done))
-                    if let i = items.firstIndex(where: { $0.id == id }) { items[i].status = .done }
-                case 2:  // thinking, a tool or a wait begins
-                    let kind: TimelineStepKind = [.thinking, .tool, .waiting].randomElement(using: &rng)!
-                    let id = "s\(counter)"
-                    t.apply(Log.step(seq, "t1", id, kind, kind == .tool ? "Run ls" : "x", .running))
-                    openOther.append((id, kind))
-                    runningOther += 1
-                case 3:  // one of them ends
-                    guard !openOther.isEmpty else { seq -= 1; continue }
-                    let s = openOther.remove(at: Int.random(in: 0..<openOther.count, using: &rng))
-                    t.apply(Log.step(seq, "t1", s.id, s.kind, "x", .done))
-                    runningOther -= 1
-                case 4:  // a note and a steer: never Claude work
-                    t.apply(Log.step(seq, "t1", "n\(counter)", [.note, .steer].randomElement(using: &rng)!, "n", .running))
-                default:  // a finished reply
-                    t.apply(Log.reply(seq, "t1", "native-\(counter)", "text"))
+    func testTheSurfaceFollowsTheHostsWordsForEveryCombination() throws {
+        let (base, t, _) = try load("duckling-only-foreground")
+        for working in [false, true] {
+            for finishedState in [false, true] {
+                for onlyDucklings in [false, true] {
+                    for running in [0, 2] {
+                        var host = base
+                        host.state = finishedState ? .finished : .working
+                        host.chatStatus = working ? .workingNow : .quiet
+                        host.hostDucklingsOnly = onlyDucklings
+                        host.ducklings = DucklingSet(running: running, items: [])
+                        let expected: ClaudeActivity
+                        if !working { expected = .none }
+                        else if finishedState { expected = .ducklingsOnly(turnOpen: false) }
+                        else { expected = onlyDucklings ? .ducklingsOnly(turnOpen: true) : .claude }
+                        let screen = DucklingSurface.make(timeline: t, host: host, now: Log.t0.addingTimeInterval(1000))
+                        let tag = "working=\(working) finished=\(finishedState) only=\(onlyDucklings) running=\(running)"
+                        XCTAssertEqual(screen.activity, expected, tag)
+                        XCTAssertEqual(screen.stopOnBar, expected.turnOpen, tag)
+                    }
                 }
-                host.ducklings = DucklingSet(running: runningDucklings.count, items: items)
-                let got = ClaudeActivity.resolve(turn: t.current, session: host)
-                // Reference: only a duckling works when something runs and every running thing is a duckling.
-                let expected: ClaudeActivity = runningOther == 0 && !runningDucklings.isEmpty ? .ducklingsOnly(turnOpen: true) : .claude
-                XCTAssertEqual(got, expected, "seed \(seed) step \(counter)")
-                // Rows only grow and never move.
-                let ids = t.current!.steps.map(\.id)
-                XCTAssertEqual(Array(ids.prefix(order.count)), order, "seed \(seed): a row moved or vanished")
-                order = ids
-                // The window agrees with the definition.
-                let screen = DucklingSurface.make(timeline: t, host: host, now: Log.t0.addingTimeInterval(1000))
-                XCTAssertEqual(screen.showsRunningRow, !expected.onlyDucklings, "seed \(seed)")
-                XCTAssertEqual(screen.stopInComposer, !expected.onlyDucklings, "seed \(seed)")
-                XCTAssertEqual(screen.stopOnBar, expected.turnOpen, "seed \(seed)")
             }
-            // The turn ends: ducklings that still run are the only thing left; none, and nothing is.
-            t.apply(Log.end(seq + 1, "t1"))
-            host.state = .finished
-            let got = ClaudeActivity.resolve(turn: t.turns.last, session: host)
-            XCTAssertEqual(got, runningDucklings.isEmpty ? .none : .ducklingsOnly(turnOpen: false), "seed \(seed) ended")
         }
     }
 }

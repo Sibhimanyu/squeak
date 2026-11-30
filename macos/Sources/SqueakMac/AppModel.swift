@@ -84,20 +84,7 @@ final class AppModel {
 
     // MARK: Catalog and connection
     /// What the host's catalog last said, untouched: the optimistic overlay and the status observers read this.
-    private(set) var hostSessions: [HostSession] = [] { didSet { overlayCache.invalidate(); refreshClaudeActivity(); inputsChanged(); sessionsListChanged() } }
-    /// What Claude itself is doing in the open Squeak chat, read from its timeline (`ClaudeActivity`, one definition).
-    /// Held as a small value so the lists below re-read only when it changes, not on every step of the turn.
-    private(set) var openClaudeActivity: ClaudeActivity.Open? { didSet { if openClaudeActivity != oldValue { overlayCache.invalidate(); inputsChanged() } } }
-
-    /// Reads the open chat's timeline through `ClaudeActivity.resolve`: while the host calls the chat working and only a
-    /// duckling it waits on works, every surface reads the chat as ready with ducklings at work.
-    func refreshClaudeActivity() {
-        var next: ClaudeActivity.Open?
-        if let key = native.key, let raw = hostSessions.first(where: { $0.key == key }), raw.state == .working {
-            next = ClaudeActivity.Open(key: key, activity: ClaudeActivity.resolve(turn: native.timeline.current ?? native.timeline.turns.last, session: raw))
-        }
-        if next != openClaudeActivity { openClaudeActivity = next }
-    }
+    private(set) var hostSessions: [HostSession] = [] { didSet { overlayCache.invalidate(); inputsChanged(); sessionsListChanged() } }
     @ObservationIgnored private var overlayCache = OverlayCache()
     /// The keys (and archived keys) of the host's list, and a revision that moves only when they do (a swap counts,
     /// a state change does not): pruning, the directory read and the tab strip's chat-open check key on it.
@@ -127,7 +114,7 @@ final class AppModel {
         return listed
     }
     /// Every chat the host knows, archived ones included: only the archived views and `session(_:)` read this.
-    var allSessions: [HostSession] { overlayCache.value(hostSessions, work: optimistic, now: Date(), claude: openClaudeActivity) }
+    var allSessions: [HostSession] { overlayCache.value(hostSessions, work: optimistic, now: Date()) }
     /// Archived Squeak chats, newest archived first (the sidebar's Archived entry and the pond's archived section).
     var archivedSessions: [HostSession] { ThreadArchive.archived(allSessions) }
     @ObservationIgnored private var listedCache: (source: [HostSession], listed: [HostSession])?
@@ -627,7 +614,6 @@ final class AppModel {
         channels.onDeviceWaiting = { [weak self] p in Notifier.shared.postDeviceRequest(id: p.id, name: p.name, email: p.email ?? self?.channels.remote?.account?.email) }
         if !demoMode, !captureMode, Bundled.isApp { Task { [weak self] in await self?.channels.watchDevices() } }
         updater.onChange = { [weak self] in self?.updateStateChanged() }
-        native.onTimelineChanged = { [weak self] in self?.refreshClaudeActivity() }
         native.onProjectsChanged = { [weak self] in self?.nativeProjectsChanged() }
         startLoops()
         if !demoMode, !captureMode, Bundled.isApp { watchShownFiles() }
@@ -861,7 +847,7 @@ final class AppModel {
         let s = withHostBackground(session)
         _ = derivedRevision
         let now = Date()
-        return derived.marks.value(s.key, bucket: TimeBucket.of(now), fresh: { $0.session == s }) { .init(session: s, value: ChatMark.of(s, unread: isUnread(s), now: now)) }.value
+        return derived.marks.value(s.key, bucket: TimeBucket.of(now), fresh: { $0.session == s }) { .init(session: s, value: ChatMark.of(s, unread: isUnread(s))) }.value
     }
 
     /// A sidebar row's VoiceOver label, built once per change (the date formatter is shared, not made per row).
@@ -1215,7 +1201,7 @@ final class AppModel {
         needsYouText = needsYouText.filter { k, _ in blocked.contains { $0.key == k } }
     }
 
-    var ordered: OrderedSessions { _ = derivedRevision; return derived.ordered.value(bucket: TimeBucket.of(Date())) { SessionOrdering.order(visibleSessions, pinned: pinned) } }
+    var ordered: OrderedSessions { _ = derivedRevision; return derived.ordered.value(bucket: TimeBucket.of(Date())) { SessionOrdering.order(visibleSessions) } }
     var providers: [String] { _ = derivedRevision; return derived.providers.value { Array(Set(sessions.map(\.key.provider))).sorted() } }
     var repos: [String] { _ = derivedRevision; return derived.repos.value { Array(Set(sessions.compactMap(\.repoName))).sorted() } }
 
@@ -2170,15 +2156,6 @@ final class AppModel {
 
     /// The press of Stop: the chat no longer reads working on our word alone.
     func endOptimistic(_ key: SessionKey) { if optimistic[key] != nil { optimistic[key] = nil } }
-
-    /// A native chat's status from its stream, in the sidebar at once (the catalog read it triggers lands later).
-    func applyHostStatus(_ key: SessionKey, _ state: SessionState) {
-        guard let i = hostSessions.firstIndex(where: { $0.key == key }) else { return }
-        // A stream "idle" (also sent on every reconnect) must not turn a finished chat back into an idle one.
-        let next = HostStatusMerge.next(current: hostSessions[i].state, fromStream: state)
-        guard hostSessions[i].state != next else { return }
-        hostSessions[i].state = next
-    }
 
     /// The state the chat shows: the host's, but working from the moment of a send newer than what the host last said.
     func effectiveState(_ s: HostSession) -> SessionState {

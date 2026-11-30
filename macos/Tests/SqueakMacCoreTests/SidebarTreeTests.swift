@@ -7,7 +7,7 @@ private func chat(_ id: String, _ title: String, provider: String = "conductor",
                   now: Date) -> HostSession {
     HostSession(key: SessionKey(provider: provider, workspaceId: workspace, hostSessionId: id), title: title, repoName: repo,
                 branch: branch, cwd: cwd, agent: provider.hasPrefix("codex") ? "codex" : "claude", state: state,
-                lastActivityAt: now.addingTimeInterval(-ago), alive: true, conductorWorkspaceId: workspace)
+                lastActivityAt: now.addingTimeInterval(-ago), alive: true, conductorWorkspaceId: workspace).asTheDaemonWouldSay()
 }
 
 @Suite("Sidebar tree")
@@ -146,23 +146,24 @@ struct ChatMarkTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     func s(_ state: SessionState, ago: TimeInterval = 60, alive: Bool? = true, approval: Bool? = nil, ask: String? = nil) -> HostSession {
         HostSession(key: SessionKey(provider: "t", hostSessionId: "x"), title: "x", state: state,
-                    lastActivityAt: now.addingTimeInterval(-ago), alive: alive, awaitingApproval: approval, pendingQuestion: ask)
+                    lastActivityAt: now.addingTimeInterval(-ago), alive: alive, awaitingApproval: approval, pendingQuestion: ask).asTheDaemonWouldSay()
     }
 
     @Test func eachStateHasItsMarkAndExactWords() {
-        #expect(ChatMark.of(s(.blocked, approval: true), unread: false, now: now)?.words == "Waiting for your approval")
-        #expect(ChatMark.of(s(.blocked, ask: "Which one?"), unread: false, now: now)?.words == "Waiting for your answer")
-        #expect(ChatMark.of(s(.blocked, ask: PendingQuestion.planDetail), unread: false, now: now)?.words == "Plan ready for your review")
-        #expect(ChatMark.of(s(.working), unread: false, now: now)?.words == "Working")
-        #expect(ChatMark.of(s(.error), unread: false, now: now)?.words == "Failed")
-        #expect(ChatMark.of(s(.finished), unread: true, now: now)?.words == "Finished, not opened yet")
+        #expect(ChatMark.of(s(.blocked, approval: true), unread: false)?.words == "Waiting for your approval")
+        #expect(ChatMark.of(s(.blocked, ask: "Which one?"), unread: false)?.words == "Waiting for your answer")
+        #expect(ChatMark.of(s(.blocked, ask: PendingQuestion.planDetail), unread: false)?.words == "Plan ready for your review")
+        #expect(ChatMark.of(s(.working), unread: false)?.words == "Working")
+        #expect(ChatMark.of(s(.error), unread: false)?.words == "Failed")
+        #expect(ChatMark.of(s(.finished), unread: true)?.words == "Finished, not opened yet")
     }
 
     @Test func readIdleAndDeadChatsShowTheAge() {
-        #expect(ChatMark.of(s(.finished), unread: false, now: now) == nil)
-        #expect(ChatMark.of(s(.idle), unread: false, now: now) == nil)
-        #expect(ChatMark.of(s(.working, alive: false), unread: false, now: now) == nil)
-        #expect(ChatMark.of(s(.error, ago: 3 * 86_400), unread: false, now: now) == nil)
+        #expect(ChatMark.of(s(.finished), unread: false) == nil)
+        #expect(ChatMark.of(s(.idle), unread: false) == nil)
+        // A failure the daemon no longer counts (seen, or a day old) carries no needs-you word: no mark.
+        #expect(ChatMark.of(s(.error).saying(.quiet), unread: false) == nil)
+        #expect(ChatMark.of(s(.working).saying(ChatStatus(working: false, busy: false, recent: false)), unread: false) == nil)
     }
 
     @Test func foldedPriorityAndCount() {
@@ -247,7 +248,7 @@ struct LiveStepLineTests {
 
 @Suite struct QuietWorkingMarkTests {
     @Test func aBackgroundWaitingChatShowsTheQuietLoader() {
-        var s = HostSession(key: SessionKey(provider: "conductor", hostSessionId: "q"), state: .working, alive: true)
+        var s = HostSession(key: SessionKey(provider: "conductor", hostSessionId: "q"), state: .working, alive: true).saying(.workingNow)
         #expect(ChatMark.of(s, unread: false)?.quiet == false)
         s.backgroundWaiting = true
         let mark = ChatMark.of(s, unread: false)
