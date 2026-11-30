@@ -1,7 +1,4 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import { defaultGit } from "../utils/git.js";
 
 export interface DiffFile {
   path: string;
@@ -262,11 +259,13 @@ export class DiffReader {
 }
 
 async function defaultRunGit(dir: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync("git", ["-C", dir, "-c", "core.quotepath=off", ...args], {
+  // `-C dir` (not cwd) as before; a failed run throws with its stdout attached (`diff --no-index` exits 1 on a diff).
+  const r = await defaultGit.run(process.cwd(), ["-C", dir, "-c", "core.quotepath=off", ...args], {
     maxBuffer: 16 * 1024 * 1024,
     timeout: 10_000,
   });
-  return stdout;
+  if (!r.ok) throw Object.assign(new Error(r.stderr || `git exited ${String(r.code)}`), { stdout: r.stdout });
+  return r.stdout;
 }
 
 /** `120\t8\tsrc/a.ts`, with `-` for binary files. */

@@ -1,9 +1,10 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 
+import { runGitSync } from "../utils/git.js";
 import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
 import { classifyCommand, parseLsofOutput } from "./observers/process-liveness.js";
@@ -161,18 +162,10 @@ const branchCache = new Map<string, { branch: string | null; at: number }>();
 export function readGitBranch(cwd: string, now = Date.now()): string | null {
   const hit = branchCache.get(cwd);
   if (hit && now - hit.at < 60_000) return hit.branch;
-  let branch: string | null;
-  try {
-    const out = execFileSync("git", ["-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"], {
-      timeout: 1500,
-      stdio: ["ignore", "pipe", "ignore"],
-    })
-      .toString()
-      .trim();
-    branch = out && out !== "HEAD" ? out : null;
-  } catch {
-    branch = null;
-  }
+  // `-C cwd` (not cwd) as before; the process cwd is only the spawn's required cwd.
+  const r = runGitSync(process.cwd(), ["-C", cwd, "rev-parse", "--abbrev-ref", "HEAD"], { timeout: 1500 });
+  const out = r.ok ? r.stdout.trim() : "";
+  const branch: string | null = out && out !== "HEAD" ? out : null;
   branchCache.set(cwd, { branch, at: now });
   return branch;
 }

@@ -1,6 +1,6 @@
 // Owns spawning `git` with uniform results ({ok, stdout, stderr, code}) over an injectable runner. Must not interpret
 // output or decide what a failure means: each caller keeps its own null/throw/trim contract in a small adapter.
-import { execFile } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 
 export interface GitResult {
   ok: boolean;
@@ -75,3 +75,42 @@ export class Git {
 }
 
 export const defaultGit = new Git();
+
+export type SyncGitRunner = (
+  file: string,
+  args: string[],
+  opts: { cwd: string; timeout: number; maxBuffer?: number | undefined; env?: NodeJS.ProcessEnv | undefined },
+) => RawRun;
+
+/** stderr is not captured (ignored), as the one synchronous caller always did. */
+export const spawnSyncRunner: SyncGitRunner = (file, args, opts) => {
+  const r = spawnSync(file, args, {
+    cwd: opts.cwd,
+    timeout: opts.timeout,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    ...(opts.maxBuffer !== undefined ? { maxBuffer: opts.maxBuffer } : {}),
+    ...(opts.env ? { env: opts.env } : {}),
+  });
+  const err = r.error as NodeJS.ErrnoException | undefined;
+  // A timeout or buffer overflow surfaces as an ETIMEDOUT/ENOBUFS error plus a signal kill.
+  const killed = err?.code === "ETIMEDOUT" || err?.code === "ENOBUFS" || r.signal !== null;
+  if (err && !killed) return { code: err.code ?? 1, stdout: r.stdout ?? "", stderr: "", killed: false };
+  return { code: r.status ?? 1, stdout: r.stdout ?? "", stderr: "", killed };
+};
+
+/** The synchronous twin of `Git.run`, for the rare caller that cannot await (a per-row lookup). Same result shape. */
+export function runGitSync(
+  cwd: string,
+  args: string[],
+  options: GitRunOptions & { runner?: SyncGitRunner } = {},
+): GitResult {
+  const r = (options.runner ?? spawnSyncRunner)("git", args, {
+    cwd,
+    timeout: options.timeout ?? DEFAULT_GIT_TIMEOUT_MS,
+    maxBuffer: options.maxBuffer,
+    env: options.env,
+  });
+  if (r.killed) return { ok: false, stdout: r.stdout, stderr: r.stderr, code: "ETIMEDOUT" };
+  return { ok: r.code === 0, stdout: r.stdout, stderr: r.stderr, code: r.code };
+}

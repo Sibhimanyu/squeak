@@ -1,7 +1,4 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
+import { defaultGit } from "../utils/git.js";
 
 export interface GitState {
   branch: string | null;
@@ -149,11 +146,10 @@ export class GitStateReader {
 }
 
 async function defaultRunGit(dir: string, args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync("git", ["-C", dir, ...args], {
-    maxBuffer: 4 * 1024 * 1024,
-    timeout: 5_000,
-  });
-  return stdout;
+  // `-C dir` (not cwd) as before; the process cwd is only the spawn's required cwd.
+  const r = await defaultGit.run(process.cwd(), ["-C", dir, ...args], { maxBuffer: 4 * 1024 * 1024, timeout: 5_000 });
+  if (!r.ok) throw Object.assign(new Error(r.stderr || `git exited ${String(r.code)}`), { stdout: r.stdout });
+  return r.stdout;
 }
 
 /** `3 files changed, 120 insertions(+), 8 deletions(-)` */
