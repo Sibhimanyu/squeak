@@ -114,7 +114,7 @@ struct PondPanel: View {
                         .padding(.horizontal, Space.s).padding(.vertical, 4).frame(minHeight: Metrics.chatRow)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.squeakPlain)
                     .accessibilityHint("Opens the duck")
                 }
             }
@@ -172,7 +172,7 @@ struct PondPanel: View {
                             .padding(.horizontal, Space.s).padding(.vertical, 4).frame(minHeight: Metrics.chatRow)
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.squeakPlain)
                         .accessibilityHint("Opens the duck")
                     }
                 }

@@ -73,7 +73,7 @@ struct MenuRow: View {
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Theme.ink.opacity(hovering && !disabled ? 0.09 : 0)).padding(.horizontal, -6))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .disabled(disabled)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)

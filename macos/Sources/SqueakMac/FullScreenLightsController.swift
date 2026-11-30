@@ -147,7 +147,7 @@ struct FullScreenLightsView: View {
             }
             .frame(width: FullScreenLights.diameter, height: FullScreenLights.diameter)
         }
-        .buttonStyle(.plain).disabled(!enabled).accessibilityLabel(label)
+        .buttonStyle(.squeakPlain).disabled(!enabled).accessibilityLabel(label)
     }
 }
 

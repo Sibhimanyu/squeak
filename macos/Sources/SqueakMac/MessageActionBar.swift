@@ -32,7 +32,7 @@ struct MessageActionBar: View {
                 Lucide(copied ? .check : .copy, size: 14, color: copied ? Theme.ink : Theme.muted)
                     .frame(width: 26, height: 26).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).pointerHand().focused($focus, equals: .copy)
+            .buttonStyle(.squeakPlain).focused($focus, equals: .copy)
             .help(copied ? "Copied" : "Copy this message").accessibilityLabel("Copy this message")
             SqueakMenu {
                 Button("Copy whole turn") { copy(footer.turnText) }

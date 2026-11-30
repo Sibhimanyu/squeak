@@ -54,7 +54,7 @@ struct PondWorkspaceTabStrip: View {
                     Lucide(.ellipsis, size: 16, color: Theme.muted)
                         .frame(width: 28, height: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .help("Show all tabs").accessibilityLabel("Show all tabs")
                 .popover(isPresented: $showingList, arrowEdge: .bottom) { tabList }
             }
@@ -117,7 +117,7 @@ struct PondWorkspaceTabStrip: View {
             .frame(minWidth: 276, minHeight: 26, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .accessibilityAddTraits(tab == selected ? .isSelected : [])
     }
 
@@ -245,7 +245,7 @@ struct PondOvalTab: View {
     var body: some View {
         let isDuck = tab.duck != nil || tab.item.kind == .duckling
         content.contentShape(Rectangle())
-            .onTapGesture { if tab.duck?.opensChat != false { select() } }
+            .clickable { if tab.duck?.opensChat != false { select() } }
             .frame(minWidth: isDuck ? nil : CGFloat(PondBarMetrics.itemTabWidth.lowerBound), alignment: .leading)
             .frame(maxWidth: CGFloat(isDuck ? PondBarMetrics.duckTabMaxWidth : PondBarMetrics.itemTabWidth.upperBound), alignment: .leading)
             .fixedSize(horizontal: true, vertical: false)
@@ -258,7 +258,7 @@ struct PondOvalTab: View {
                         Lucide(.x, size: 12, color: Theme.muted).frame(width: 22, height: 22)
                             .background(TopSurfaceGlass.tabHover, in: Circle()).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).padding(.trailing, 6)
+                    .buttonStyle(.squeakPlain).padding(.trailing, 6)
                     .help("Close").accessibilityLabel("Close \(tab.title ?? label?.title ?? "tab")")
                 }
             }

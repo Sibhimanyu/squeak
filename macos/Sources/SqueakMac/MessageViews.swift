@@ -116,7 +116,7 @@ struct MessageView: View {
                 }
                 if look == .failed {
                     Button("Retry") { model.retryFailed(message) }
-                        .buttonStyle(.plain).pointerHand().font(Typo.meta.weight(.semibold)).foregroundStyle(Theme.negative)
+                        .buttonStyle(.squeakPlain).font(Typo.meta.weight(.semibold)).foregroundStyle(Theme.negative)
                         .accessibilityHint(message.failureReason ?? "This message was not sent")
                 } else if let time {
                     Text(verbatim: time).font(Typo.meta).monospacedDigit().foregroundStyle(Theme.muted).opacity(hovering ? 1 : 0)
@@ -186,7 +186,7 @@ struct AnswerCard: View {
             .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
             .contentShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         }
-        .buttonStyle(CardPressStyle(hovering: hovering)).pointerHand(isEnabled)
+        .buttonStyle(CardPressStyle(hovering: hovering))
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.5)
         .onHover { hovering = $0 }
@@ -196,6 +196,7 @@ struct AnswerCard: View {
 }
 
 struct CardPressStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     var hovering: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -205,6 +206,7 @@ struct CardPressStyle: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(hovering ? Theme.lineStrong : Theme.line))
             .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
             .pressFeedback(configuration.isPressed)
+            .pointerHand(isEnabled)
     }
 }
 
@@ -231,12 +233,12 @@ struct EarlierRow: View {
             case .failed:
                 let error = paging.error ?? ""
                 Text(verbatim: error).font(Typo.meta).foregroundStyle(Theme.negative)
-                Button("Try again", action: onLoad).buttonStyle(.plain).font(Typo.meta.weight(.medium))
+                Button("Try again", action: onLoad).buttonStyle(.squeakPlain).font(Typo.meta.weight(.medium))
                 ReportProblemButton(problem: error, place: "Conversation › Earlier messages", title: "Report")
             case .start:
                 Text("Start of chat").font(Typo.meta).foregroundStyle(Theme.subtle)
             case .load:
-                Button("Load earlier messages", action: onLoad).buttonStyle(.plain)
+                Button("Load earlier messages", action: onLoad).buttonStyle(.squeakPlain)
                     .font(Typo.meta.weight(.medium)).foregroundStyle(Theme.muted)
             }
         }
@@ -275,7 +277,7 @@ struct TurnFooterView: View {
             Button { copy(messageText) } label: {
                 Lucide(copied ? .check : .copy, size: 14, color: Theme.muted).frame(width: 24, height: 24).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).pointerHand().help("Copy this message").accessibilityLabel("Copy this message")
+            .buttonStyle(.squeakPlain).help("Copy this message").accessibilityLabel("Copy this message")
             SqueakMenu {
                 Button("Copy whole turn") { copy(footer.turnText) }
             } label: {
@@ -371,7 +373,7 @@ struct SteerCard: View {
                     Text(verbatim: "Waiting for \(helper)…").font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1)
                     if let sendNow {
                         Button("Send now") { sending = true; Task { await sendNow(); sending = false } }
-                            .buttonStyle(.plain).pointerHand(!sending).disabled(sending)
+                            .buttonStyle(.squeakPlain).disabled(sending)
                             .font(Typo.meta.weight(.semibold)).foregroundStyle(Theme.ink)
                             .help("Stops the helper and sends this now")
                     }

@@ -163,7 +163,7 @@ struct AskCard: View {
             .overlay(RoundedRectangle(cornerRadius: framed ? 10 : Radius.card, style: .continuous).strokeBorder(selected ? Theme.lineStrong : Theme.line))
             .contentShape(RoundedRectangle(cornerRadius: Radius.card))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .accessibilityLabel(option.label)
         .accessibilityHint(option.description ?? "")
         .accessibilityValue(selected ? "Selected" : "")
@@ -185,7 +185,7 @@ struct AskCard: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .accessibilityValue(on ? "Selected" : "")
             if on {
                 TextField("Your answer", text: Binding(get: { form.other[q] }, set: { form.setOther($0, in: q) }), axis: .vertical)
@@ -282,7 +282,7 @@ struct AskCard: View {
             .padding(.horizontal, 12).frame(height: Metrics.button)
             .background(enabled ? Theme.primaryFill : Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.control))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .disabled(!enabled || sending)
         .accessibilityLabel(title)
     }
@@ -292,7 +292,7 @@ struct AskCard: View {
             Text(title).font(Typo.label).foregroundStyle(Theme.muted)
                 .padding(.horizontal, Space.s).frame(height: Metrics.button).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
     }
 
     private func send() {

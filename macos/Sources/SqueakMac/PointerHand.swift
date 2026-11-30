@@ -29,3 +29,23 @@ private struct HandCursor: ViewModifier {
             .onDisappear { if inside { NSCursor.pop(); inside = false } }
     }
 }
+
+extension View {
+    /// A tap that acts: `onTapGesture` plus the hand. Use this, never a bare `onTapGesture` (CursorRuleTests).
+    func clickable(_ enabled: Bool = true, perform action: @escaping () -> Void) -> some View {
+        onTapGesture(perform: action).pointerHand(enabled)
+    }
+}
+
+/// Looks exactly like `.plain` (label only, no chrome) but shows the pointing hand while enabled.
+struct SqueakPlainButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.pointerHand(isEnabled)
+    }
+}
+
+extension ButtonStyle where Self == SqueakPlainButtonStyle {
+    /// `.buttonStyle(.squeakPlain)`: the plain look with the hand.
+    static var squeakPlain: SqueakPlainButtonStyle { SqueakPlainButtonStyle() }
+}

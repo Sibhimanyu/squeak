@@ -43,7 +43,7 @@ struct PaneToggleButton: View {
                 .background(hovering ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
         .animation(Motion.quick, value: hovering)
         .accessibilityLabel(PaneToggle.label(side, open: open))

@@ -108,7 +108,7 @@ struct CanvasDesignView: View {
                         .foregroundStyle(i.textAlign == a ? Theme.ink : Theme.muted).frame(width: 26, height: 26)
                         .background(i.textAlign == a ? Theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: Radius.chip))
                 }
-                .buttonStyle(.plain).help("Align \(a)").accessibilityLabel("Align \(a)")
+                .buttonStyle(.squeakPlain).help("Align \(a)").accessibilityLabel("Align \(a)")
             }
         }
     }
@@ -205,7 +205,7 @@ private struct ColorField: View {
                 }
             if allowNone, !hex.isEmpty {
                 Button { commit("none", false) } label: { Image(systemName: "xmark").font(.system(size: 9)).foregroundStyle(Theme.subtle) }
-                    .buttonStyle(.plain).help("No fill").accessibilityLabel("No fill")
+                    .buttonStyle(.squeakPlain).help("No fill").accessibilityLabel("No fill")
             }
         }
         .padding(.horizontal, Space.s).frame(height: 28).frame(maxWidth: .infinity)

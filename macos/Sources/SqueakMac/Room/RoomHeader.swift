@@ -41,7 +41,7 @@ struct RoomSegmented<T: Hashable>: View {
                         .background(on ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .accessibilityLabel(title(item)).accessibilityAddTraits(on ? .isSelected : [])
             }
         }
@@ -111,7 +111,7 @@ struct PondPageSwitch: View {
                 .frame(width: width, height: height)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .accessibilityLabel(page.title).accessibilityAddTraits(selection == page ? .isSelected : [])
     }
 }
@@ -154,7 +154,7 @@ struct RoomHeader: View {
             if !(MacLayoutPreference.shared.isNew && DuckAvatarRowView.isAvailable(pond: key)) {
                 HStack(spacing: 14) {
                     ForEach(ducks.prefix(8)) { d in
-                        Button { open(d.sessionId) } label: { HeaderDuck(duck: d) }.buttonStyle(.plain).help("\(d.name) \u{00B7} \(d.presenceLine)")
+                        Button { open(d.sessionId) } label: { HeaderDuck(duck: d) }.buttonStyle(.squeakPlain).help("\(d.name) \u{00B7} \(d.presenceLine)")
                     }
                 }
                 .padding(.trailing, 6)

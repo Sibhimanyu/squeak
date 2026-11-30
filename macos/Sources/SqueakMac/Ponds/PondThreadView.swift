@@ -239,13 +239,13 @@ struct PondThreadView: View {
                 Button { showChanges.toggle() } label: {
                     Lucide(.layers, size: 14, color: showChanges ? Theme.ink : Theme.subtle).frame(width: 28, height: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).disabled(!view.enabled).help(showChanges ? "Hide changes" : "Show changes")
+                .buttonStyle(.squeakPlain).disabled(!view.enabled).help(showChanges ? "Hide changes" : "Show changes")
                 .accessibilityLabel(showChanges ? "Hide changes" : "Show changes")
             }
             if !access.isMine {
                 let stop = access.gate(.stop)
                 Button { } label: { Lucide(.square, size: 14, color: Theme.subtle).frame(width: 28, height: 28).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).disabled(!stop.enabled).help(stop.tooltip ?? "Stop")
+                    .buttonStyle(.squeakPlain).disabled(!stop.enabled).help(stop.tooltip ?? "Stop")
                     .accessibilityLabel("Stop").accessibilityHint(stop.tooltip ?? "")
             }
             let priv = access.gate(.togglePrivate)
@@ -375,8 +375,8 @@ struct PondThreadView: View {
                     Text(verbatim: o.line(starter: starterName, now: ctx.date)).font(Typo.footnote)
                         .foregroundStyle(o.isRefused ? Theme.negative : Theme.muted).fixedSize(horizontal: false, vertical: true)
                     if o.isRefused {
-                        Button("Put it back") { draft = o.text; ponds.dismissOutgoing(thread: threadId, id: o.id); focusToken += 1 }.buttonStyle(.plain).font(Typo.footnote).foregroundStyle(Theme.ink)
-                        Button("Dismiss") { ponds.dismissOutgoing(thread: threadId, id: o.id) }.buttonStyle(.plain).font(Typo.footnote).foregroundStyle(Theme.muted)
+                        Button("Put it back") { draft = o.text; ponds.dismissOutgoing(thread: threadId, id: o.id); focusToken += 1 }.buttonStyle(.squeakPlain).font(Typo.footnote).foregroundStyle(Theme.ink)
+                        Button("Dismiss") { ponds.dismissOutgoing(thread: threadId, id: o.id) }.buttonStyle(.squeakPlain).font(Typo.footnote).foregroundStyle(Theme.muted)
                     }
                 }
             }
@@ -576,6 +576,6 @@ struct CrumbLink: View {
 
     var body: some View {
         Button(action: action) { Text(verbatim: title).lineLimit(1).foregroundStyle(Theme.muted).contentShape(Rectangle()) }
-            .buttonStyle(.plain).accessibilityLabel(label).help(label)
+            .buttonStyle(.squeakPlain).accessibilityLabel(label).help(label)
     }
 }

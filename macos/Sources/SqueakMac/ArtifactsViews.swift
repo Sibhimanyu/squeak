@@ -208,7 +208,7 @@ private struct ArtifactRow: View {
         .background(hovering || selected ? Theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: Radius.row))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
-        .onTapGesture(perform: select)
+        .clickable(perform: select)
         .simultaneousGesture(TapGesture(count: 2).onEnded { pin() })
         .contextMenu {
             if !remote {
@@ -223,7 +223,7 @@ private struct ArtifactRow: View {
 
     private func iconButton(_ name: LucideName, _ help: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Lucide(name, size: 14, color: Theme.muted).frame(width: 24, height: 24).contentShape(Rectangle()) }
-            .buttonStyle(.plain).help(help).accessibilityLabel(help)
+            .buttonStyle(.squeakPlain).help(help).accessibilityLabel(help)
     }
 
     private func copy() {

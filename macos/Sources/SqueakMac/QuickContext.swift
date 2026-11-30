@@ -240,13 +240,13 @@ struct QuickContextView: View {
                     }
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .accessibilityLabel("Open this chat in \(host)")
             }
             Button(action: close) {
                 Lucide(.x, size: 14, color: Theme.muted).frame(width: 22, height: 22).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .accessibilityLabel("Close")
         }
     }
@@ -401,7 +401,7 @@ struct QuickContextView: View {
             .font(.system(size: 12)).foregroundStyle(Theme.link)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .accessibilityValue(expanded ? "Expanded" : "Collapsed")
     }
 

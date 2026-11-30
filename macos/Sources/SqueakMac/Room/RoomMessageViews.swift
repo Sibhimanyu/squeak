@@ -100,7 +100,7 @@ struct DuckHitAvatar: View {
                 .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Theme.lineStrong, lineWidth: 1.5).opacity(hovering ? 1 : 0))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).pointerHand().onHover(perform: set)
+        .buttonStyle(.squeakPlain).onHover(perform: set)
         .help("Open \(name)'s chat").accessibilityLabel("Open \(name)'s chat").accessibilityAddTraits(.isButton)
     }
 }
@@ -115,7 +115,7 @@ struct DuckHitName<Label: View>: View {
 
     var body: some View {
         Button { openTarget(target) } label: { label().underline(hovering, color: Theme.muted).contentShape(Rectangle()) }
-            .buttonStyle(.plain).pointerHand().onHover(perform: set)
+            .buttonStyle(.squeakPlain).onHover(perform: set)
             .help("Open \(name)'s chat").accessibilityLabel("Open \(name)'s chat").accessibilityAddTraits(.isButton)
     }
 }
@@ -146,7 +146,7 @@ struct FilesChip: View {
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).onHover { hover = $0 }
+        .buttonStyle(.squeakPlain).onHover { hover = $0 }
         .help("Open the duck").accessibilityLabel("\(text). Opens the duck")
     }
 }
@@ -166,12 +166,12 @@ struct DucklingsDisclosure: View {
                     Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).rotationEffect(.degrees(open ? 90 : 0))
                         .frame(width: 16, height: 16).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).accessibilityLabel(open ? "Hide the pieces" : "Show the pieces")
+                .buttonStyle(.squeakPlain).accessibilityLabel(open ? "Hide the pieces" : "Show the pieces")
                 .accessibilityValue(open ? "Expanded" : "Collapsed")
                 Button { openAll?() ?? open.toggle() } label: {
                     Text(verbatim: RoomMessages.ducklingsLine(ducklings)).font(.system(size: 12)).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).pointerHand().help("Open the ducklings")
+                .buttonStyle(.squeakPlain).help("Open the ducklings")
             }
             .foregroundStyle(Theme.subtle)
             if open {
@@ -188,7 +188,7 @@ struct DucklingsDisclosure: View {
                             }
                             Text(verbatim: d.label).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
                         }.contentShape(Rectangle()) }
-                        .buttonStyle(.plain).pointerHand(openOne(d) != nil).disabled(openOne(d) == nil)
+                        .buttonStyle(.squeakPlain).disabled(openOne(d) == nil)
                     }
                 }
                 .padding(.leading, 14)
@@ -222,14 +222,14 @@ struct AskCardView: View {
             if card.requestId != nil {
                 // A question asked with the question tool is answered by an option; words of one's own go to the chat.
                 Button("Write a different message instead") { open(card.sessionId) }
-                    .buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 8)
+                    .buttonStyle(.squeakPlain).font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 8)
             } else {
             HStack(spacing: 8) {
                 TextField("Or tell \(card.name) something else\u{2026}", text: $text).textFieldStyle(.plain).font(.system(size: 14))
                     .onSubmit(sendText).disabled(sent).accessibilityLabel("Your own answer")
                 if !text.trimmingCharacters(in: .whitespaces).isEmpty {
                     Button(action: sendText) { Image(systemName: "return").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted).frame(width: 26, height: 22) }
-                        .buttonStyle(.plain).accessibilityLabel("Send answer")
+                        .buttonStyle(.squeakPlain).accessibilityLabel("Send answer")
                 }
             }
             .padding(.horizontal, 11).frame(height: 30)
@@ -274,7 +274,7 @@ private struct OptionRow: View {
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(option.recommended ? Theme.lineStrong : Theme.line))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(disabled).onHover { hover = $0 }
+        .buttonStyle(.squeakPlain).disabled(disabled).onHover { hover = $0 }
         .accessibilityLabel("\(option.letter). \(option.text)" + (option.recommended ? ", recommended" : ""))
     }
 }
@@ -354,7 +354,7 @@ private struct RoomSystemView: View {
                     }
                     .frame(maxWidth: .infinity, minHeight: 24).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).pointerHand()
+                .buttonStyle(.squeakPlain)
                 .accessibilityLabel(foldLabel + (showEarlier ? ", open" : ", closed"))
                 if showEarlier {
                     ForEach(line.earlier) { e in RoomSystemView(line: e, act: act, comment: comment, open: open) }
@@ -375,7 +375,7 @@ private struct RoomSystemView: View {
         VStack(spacing: 4) {
             HStack(spacing: 8) {
                 Text(verbatim: line.text).font(.system(size: 12)).foregroundStyle(Theme.subtle)
-                    .onTapGesture { open?() }.pointerHand(open != nil)
+                    .clickable(open != nil) { open?() }
                 if let n = line.note { Text(verbatim: n).font(.system(size: 12)).foregroundStyle(Theme.muted) }
                 if let id = line.jobId, let c = line.place, line.note == nil { RoomPlaceChipView(jobId: id, chip: c) }
                 if let id = line.jobId {
@@ -490,7 +490,7 @@ private struct RoomHandoffBody: View {
                     Text(RoomHandoff.disclosureLabel(open: disclosure.isOpen)).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
                         .frame(minHeight: 22).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).pointerHand()
+                .buttonStyle(.squeakPlain)
                 if disclosure.isOpen {
                     MessageText(markdown: whole, style: .reading).frame(maxWidth: 640, alignment: .leading)
                 }
@@ -547,7 +547,7 @@ struct RoomCanvasCardView: View {
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).pointerHand().onHover { hovering = $0 }
+        .buttonStyle(.squeakPlain).onHover { hovering = $0 }
         .accessibilityLabel("Open canvas \(card.title)\(memberView ? ", view only" : "")")
     }
 }
@@ -586,7 +586,7 @@ private struct RoomStatusLineView: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 24).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).pointerHand(target != nil).onHover { hover = $0 }
+            .buttonStyle(.squeakPlain).pointerHand(target != nil).onHover { hover = $0 }
             .help(target != nil ? "Open \(status.name)'s chat" : "").accessibilityLabel(text + (target != nil ? ". Opens \(status.name)'s chat" : ""))
             ForEach(status.canvases) { RoomCanvasCardView(card: $0, memberView: memberView) }
             if status.isExpandable {
@@ -594,7 +594,7 @@ private struct RoomStatusLineView: View {
                     Text(disclosure.isOpen ? "Hide detail" : "Show detail").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
                         .frame(minHeight: 22).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).pointerHand()
+                .buttonStyle(.squeakPlain)
             }
             if disclosure.isOpen, let d = status.detail {
                 MessageText(markdown: d, style: .reading).frame(maxWidth: 640, alignment: .leading)
@@ -615,7 +615,7 @@ private struct RoomStatusLineView: View {
                     Text(disclosure.isOpen ? "Hide detail" : "Show detail").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
                         .frame(minHeight: 22).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).pointerHand()
+                .buttonStyle(.squeakPlain)
             }
             if disclosure.isOpen, let d = status.detail {
                 MessageText(markdown: d, style: .reading).frame(maxWidth: 640, alignment: .leading)
@@ -658,7 +658,7 @@ struct RoomWorkingRow: View {
 
     var body: some View {
         HStack(spacing: CGFloat(RoomRowPlan.gutterGap)) {
-            Button { open(line.sessionId) } label: { DuckAvatar(sessionId: line.sessionId, agent: line.agent) }.buttonStyle(.plain).pointerHand().help("Open \(line.name)'s chat").accessibilityLabel("Open \(line.name)'s chat")
+            Button { open(line.sessionId) } label: { DuckAvatar(sessionId: line.sessionId, agent: line.agent) }.buttonStyle(.squeakPlain).help("Open \(line.name)'s chat").accessibilityLabel("Open \(line.name)'s chat")
             WorkingGlyph(slot: TideGlyph.Grid.mark.size.width, alignment: .leading, grid: .mark)
             (Text(verbatim: line.name).fontWeight(.semibold).foregroundStyle(Theme.ink)
                 + Text(verbatim: " is working" + (line.detail.map { " \u{00B7} " + $0 } ?? "")).foregroundStyle(Theme.muted))

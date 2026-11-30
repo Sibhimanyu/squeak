@@ -251,7 +251,7 @@ struct DictationBar: View {
             Button { dictation.cancel() } label: {
                 Lucide(.x, size: 16, color: Theme.muted).frame(width: 28, height: 28).contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .keyboardShortcut(.escape, modifiers: [])
             .help("Cancel dictation (esc)")
             .accessibilityLabel("Cancel dictation")
@@ -277,7 +277,7 @@ struct DictationBar: View {
                     .background(Circle().fill(Theme.primaryFill))
                     .contentShape(Circle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .disabled(dictation.state.phase != .recording)
             .help("Finish dictation. Nothing is sent.")
             .accessibilityLabel("Finish dictation")
@@ -298,11 +298,11 @@ struct DictationNotice: View {
                     .foregroundStyle(dictation.state.phase.isTrouble ? Theme.negative : Theme.muted)
                 if case .denied = dictation.state.phase {
                     Button("Open System Settings") { dictation.openSettings() }
-                        .buttonStyle(.plain).font(Typo.meta.weight(.semibold)).foregroundStyle(Theme.ink)
+                        .buttonStyle(.squeakPlain).font(Typo.meta.weight(.semibold)).foregroundStyle(Theme.ink)
                 }
                 if dictation.state.phase.isTrouble {
                     Button { dictation.dismiss() } label: { Lucide(.x, size: 12, color: Theme.muted) }
-                        .buttonStyle(.plain).accessibilityLabel("Dismiss")
+                        .buttonStyle(.squeakPlain).accessibilityLabel("Dismiss")
                 }
                 Spacer(minLength: 0)
             }

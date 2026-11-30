@@ -162,7 +162,7 @@ struct PondSettingsView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).keyboardShortcut(.cancelAction).accessibilityLabel("Back to \(project)")
+            .buttonStyle(.squeakPlain).keyboardShortcut(.cancelAction).accessibilityLabel("Back to \(project)")
             Spacer(minLength: 0)
             Text("Changes save automatically").font(Typo.meta).foregroundStyle(Theme.muted)
         }
@@ -214,7 +214,7 @@ struct PondSettingsView: View {
                             .background(Theme.selected, in: Capsule())
                             .overlay(Capsule().stroke(Theme.line, lineWidth: 1))
                         }
-                        .buttonStyle(.plain).help("Remove \(l)").accessibilityLabel("Remove label \(l)")
+                        .buttonStyle(.squeakPlain).help("Remove \(l)").accessibilityLabel("Remove label \(l)")
                     }
                 }
                 HStack(spacing: 8) {

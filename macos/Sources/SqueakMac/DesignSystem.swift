@@ -281,7 +281,7 @@ private struct ChoiceChip: View {
             .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.5)
         .onHover { hovering = $0 }
@@ -306,7 +306,7 @@ struct SearchField: View {
                 Button { text = "" } label: {
                     Lucide(.circleX, size: 16, color: Theme.subtle)
                 }
-                .buttonStyle(.plain).accessibilityLabel("Clear search")
+                .buttonStyle(.squeakPlain).accessibilityLabel("Clear search")
             } else if let hint {
                 Text(hint).font(.system(size: 11)).foregroundStyle(Theme.subtle)
             }

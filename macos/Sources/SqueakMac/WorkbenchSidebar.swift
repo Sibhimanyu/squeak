@@ -87,7 +87,7 @@ struct WorkbenchSidebar: View {
                         Button { model.openNewPond() } label: {
                             Text("No ponds yet. New pond (\u{2318}N) makes one.").font(Typo.meta).foregroundStyle(Theme.muted)
                                 .multilineTextAlignment(.leading).padding(.horizontal, Space.s).padding(.vertical, Space.s)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.squeakPlain)
                     }
                     InvitationsBlock()
                     waitingPonds
@@ -338,7 +338,7 @@ struct WorkbenchSidebar: View {
                 .padding(.horizontal, Space.s).frame(minHeight: 30).contentShape(Rectangle())
                 .opacity(0.7)
             }
-            .buttonStyle(.plain).pointerHand()
+            .buttonStyle(.squeakPlain)
             .accessibilityLabel(PondStates.rowTitle(pond))
             .help(PondSidebar.tooltip(pond) ?? "")
         }
@@ -540,7 +540,7 @@ struct WorkbenchSidebar: View {
                 Text(showHiddenPonds ? "Hide hidden ponds" : "\(filtered.hiddenCount) hidden").font(Typo.meta).foregroundStyle(Theme.subtle)
                     .padding(.horizontal, Space.s + 2).frame(height: 28, alignment: .leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).padding(.top, 4)
+            .buttonStyle(.squeakPlain).padding(.top, 4)
             .accessibilityLabel(showHiddenPonds ? "Stop showing hidden ponds" : "\(filtered.hiddenCount) hidden ponds, show them")
         }
         if names.isEmpty && sections.otherSessions.isEmpty {
@@ -586,7 +586,7 @@ struct WorkbenchSidebar: View {
                 }
                 .padding(.horizontal, Space.s).frame(height: 32).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).padding(.top, 10)
+            .buttonStyle(.squeakPlain).padding(.top, 10)
             .accessibilityLabel("\(SidebarSections.otherTitle), \(sessions.count), \(otherOpen ? "expanded" : "folded")")
             if otherOpen {
                 ForEach(sessions) { WorkbenchChatRow(session: $0, indent: 1).heresayPrivate() }
@@ -687,7 +687,7 @@ private struct FoldRow: View {
         let help = needsItems.isEmpty ? fallback : PondNeedsYou.help(needsItems)
         if onNeeds != nil, !needsItems.isEmpty {
             Button { onNeeds?() } label: { mark.frame(width: 24, height: 24, alignment: .trailing).contentShape(Rectangle()) }
-                .buttonStyle(.plain).pointerHand().help(help).accessibilityLabel(help)
+                .buttonStyle(.squeakPlain).help(help).accessibilityLabel(help)
                 .accessibilityHint(PondNeedsYou.target(needsItems) == .list ? "Opens the pond's Needs you list" : "Opens the chat")
         } else {
             mark.frame(width: 24, alignment: .trailing).help(help).accessibilityLabel(help)
@@ -726,7 +726,7 @@ private struct FoldRow: View {
             Button(action: onDisclose) {
                 HoverIcon(folded ? .chevronRight : .chevronDown, size: 12, rowHovering: hovering).frame(width: 38, height: 38).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .help(folded ? "Show ducks" : "Hide ducks")
             .accessibilityLabel(folded ? "Show \(title)'s ducks" : "Hide \(title)'s ducks")
         }
@@ -740,7 +740,7 @@ private struct FoldRow: View {
                 }
                 .frame(width: 28, height: 28).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .disabled(adding)
             .padding(.trailing, 6)
             .help(addHelp)
@@ -811,21 +811,20 @@ private struct FoldRow: View {
     @ViewBuilder private var rowBody: some View {
         if depth == 0 {
             rowContent
-                .onTapGesture {
+                .clickable {
                     focused = true
                     if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { onDisclose?() } else { action() }
                 }
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { focused = true; action() }
         } else {
-            Button(action: { focused = true; action() }) { rowContent }.buttonStyle(.plain)
+            Button(action: { focused = true; action() }) { rowContent }.buttonStyle(.squeakPlain)
         }
     }
 
     private var row: some View {
         rowBody
         .help(help ?? (depth == 0 ? "Open \(title)" : ""))
-        .pointerHand()
         .accessibilityLabel(depth == 0 && rollup != nil && (rollup!.working > 0 || rollup!.needsYou > 0)
             ? rollup!.label(for: title) : [title, depth == 0 ? "pond" : "stream", depth == 0 ? (running ? "Working" : (unread ? "Finished, not opened yet" : nil)) : streamState.words].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -898,7 +897,7 @@ struct WorkbenchChatRow: View {
             .background(selected ? PondColour.wash(PondsModel.shared.key(of: session), .selectedRow) : .clear, in: RoundedRectangle(cornerRadius: Radius.control)).animation(Motion.quick, value: hovering)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
         .simultaneousGesture(TapGesture(count: 2).onEnded { model.renameThread(session) })
         .help(snippet ?? "")
@@ -939,7 +938,7 @@ struct SharedThreadRowView: View {
             .background(selected ? PondColour.wash(row.pondId, .selectedRow) : .clear, in: RoundedRectangle(cornerRadius: Radius.control)).animation(Motion.quick, value: hovering)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
         .help(row.help)
         .squeakContextMenu {
@@ -1049,7 +1048,7 @@ struct SidebarSectionHeader: View {
 
 extension View {
     /// The one sidebar row look, shared by ponds, the nav rows and the Mac switcher: the rounded wash when selected,
-    /// half of it under the pointer. Pair with `.pointerHand()`.
+    /// half of it under the pointer. The row carries the hand (clickable or squeakPlain).
     func sidebarRowWash(selected: Bool, hovering: Bool) -> some View {
         background(selected ? Theme.selected : (hovering ? Theme.selected.opacity(0.5) : .clear), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .animation(Motion.quick, value: hovering)
@@ -1068,9 +1067,8 @@ struct SidebarNavRow<Icon: View>: View {
             SidebarNavLabel(title: title) { icon }
                 .sidebarRowWash(selected: selected, hovering: hovering)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
-        .pointerHand()
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

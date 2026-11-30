@@ -515,7 +515,7 @@ struct QuickComposerView: View {
             Lucide(.mic, size: 15, color: Theme.muted)
                 .frame(width: 30, height: 30).contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .disabled(state.sending || dictation.isActive || model.sendableSessions.isEmpty)
         .keyboardShortcut("d", modifiers: [.command, .shift])
         .help("Dictate (⇧⌘D). Spoken on this Mac; nothing is sent until you press Send")
@@ -534,7 +534,7 @@ struct QuickComposerView: View {
                 .background(Circle().fill(canSend ? Theme.primaryFill : Theme.surfaceRaised.opacity(0.8)))
                 .contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .disabled(!canSend)
         .accessibilityLabel(target?.state == .working ? SendDefault.title(model.sendDefault.primary) : "Send")
     }
@@ -584,7 +584,7 @@ struct QuickComposerView: View {
             .contentShape(Capsule())
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .menuIndicator(.hidden)
         .fixedSize()
         // The menu's own bezel draws past the chip's ends; only the capsule shows.

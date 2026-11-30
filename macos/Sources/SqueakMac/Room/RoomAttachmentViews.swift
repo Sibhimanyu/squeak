@@ -140,7 +140,7 @@ struct RoomAttachmentStrip: View {
                 .background(Circle().fill(Theme.surfaceRaised))
                 .overlay(Circle().strokeBorder(Theme.lineStrong))
         }
-        .buttonStyle(.plain).offset(x: 5, y: -5)
+        .buttonStyle(.squeakPlain).offset(x: 5, y: -5)
         .accessibilityLabel("Remove \(item.kind == .image ? "image" : item.name)")
     }
 }
@@ -153,7 +153,7 @@ struct RoomAttachButton: View {
         Button { tray.pick() } label: {
             Lucide(.paperclip, size: 15, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .help("Attach pictures or files")
         .shortcutHint("Attach", .attach)
         .accessibilityLabel("Attach pictures or files")
@@ -247,7 +247,7 @@ struct RoomAttachmentsView: View {
             .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).pointerHand().disabled(a.isLocal)
+        .buttonStyle(.squeakPlain).disabled(a.isLocal)
         .contextMenu { if !a.isLocal { Button("Show in Finder") { reveal(a) } } }
         .help("Open \(a.name)")
         .accessibilityLabel(RoomAttachmentText.label(a))
@@ -291,7 +291,7 @@ private struct RoomPicture: View {
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).pointerHand().disabled(attachment.isLocal)
+        .buttonStyle(.squeakPlain).disabled(attachment.isLocal)
         .help("Open \(attachment.name)")
         .accessibilityLabel(RoomAttachmentText.label(attachment))
         .accessibilityHint("Opens a preview")
@@ -312,7 +312,7 @@ private struct RoomAttachmentPreview: View {
             HStack {
                 Text(verbatim: url.lastPathComponent).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1)
                 Spacer()
-                Button("Open") { NSWorkspace.shared.open(url) }.buttonStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Button("Open") { NSWorkspace.shared.open(url) }.buttonStyle(.squeakPlain).font(.system(size: 13)).foregroundStyle(Theme.muted)
                 Button("Done", action: close).keyboardShortcut(.cancelAction)
             }
             .padding(12)

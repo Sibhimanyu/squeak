@@ -69,6 +69,7 @@ struct PopupButtonStyle: ButtonStyle {
             .opacity(isEnabled ? 1 : (kind == .primary ? 1 : 0.5))
             .contentShape(shape)
             .pressFeedback(configuration.isPressed)
+            .pointerHand(isEnabled)
     }
 
     private var foreground: Color {
@@ -130,7 +131,7 @@ struct PopupSegmented<ID: Hashable>: View {
                         }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .disabled(!enabled)
                 .accessibilityAddTraits(on ? .isSelected : [])
                 if i + 1 < items.count {
@@ -201,7 +202,7 @@ struct PopupSwitch: View {
             .opacity(enabled ? 1 : 0.45)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .disabled(!enabled)
         .accessibilityLabel(label)
         .accessibilityValue(isOn ? "on" : "off")
@@ -290,7 +291,7 @@ struct PopupBackButton: View {
                 .overlay { if bordered { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.wash(0.12)) } }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .keyboardShortcut(.leftArrow, modifiers: .command)
     }
 }

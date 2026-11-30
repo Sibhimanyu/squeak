@@ -141,7 +141,7 @@ struct ComposerPickerList: View {
                         in: RoundedRectangle(cornerRadius: Radius.chip))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .id(i)
     }
 }

@@ -165,10 +165,10 @@ struct OnboardingView: View {
     private func footer(_ s: SetupStage, _ flow: SetupFlow) -> some View {
         HStack(spacing: Space.s) {
             if let p = flow.previous(before: s) {
-                Button("Back") { go(p) }.buttonStyle(.plain).foregroundStyle(Theme.muted)
+                Button("Back") { go(p) }.buttonStyle(.squeakPlain).foregroundStyle(Theme.muted)
                     .accessibilityLabel("Back to \(p.title)")
             } else if s == .welcome {
-                Button("Set up later") { finish() }.buttonStyle(.plain).foregroundStyle(Theme.muted)
+                Button("Set up later") { finish() }.buttonStyle(.squeakPlain).foregroundStyle(Theme.muted)
                     .accessibilityLabel("Close and set up Squeak later")
             }
             Spacer()
@@ -240,7 +240,7 @@ private struct SetupSidebar: View {
             .background(current ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(item.title), \(item.isRequired ? "required, " : item.canSkip ? "optional, " : "")\(state == .done ? "done" : state == .skipped ? "skipped" : "not done")")
         .accessibilityAddTraits(current ? .isSelected : [])

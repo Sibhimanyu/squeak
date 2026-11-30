@@ -65,7 +65,7 @@ struct RoomInspector: View {
                     }
                     .padding(.horizontal, 6).padding(.vertical, 7).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .accessibilityLabel("\(r.name), \(r.text)").accessibilityHint("Opens the duck")
             }
         }
@@ -114,7 +114,7 @@ struct RoomInspector: View {
                         .padding(.horizontal, 8).frame(height: 24)
                         .background(Theme.selected, in: RoundedRectangle(cornerRadius: 6, style: .continuous)).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).accessibilityLabel("New duck")
+                .buttonStyle(.squeakPlain).accessibilityLabel("New duck")
             }
             if all.count > 0 {
                 HStack(spacing: 6) {
@@ -170,7 +170,7 @@ struct RoomInspector: View {
             }
             .padding(.horizontal, 6).frame(height: 24).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).padding(.top, 4)
+        .buttonStyle(.squeakPlain).padding(.top, 4)
         .accessibilityLabel(RoomRoster.closedLabel(total)).accessibilityValue(closedOpen ? "expanded" : "collapsed")
         if closedOpen {
             ForEach(g.rows) { d in duckRow(d) }
@@ -243,7 +243,7 @@ private struct DuckRow: View {
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
             Button(action: open) { info.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .accessibilityLabel("\(duck.heading). \(duck.role ?? ""). \(duck.streamLabels.joined(separator: ", ")). \(duck.presenceLine)")
                 .accessibilityHint(duck.hasJob ? "Opens the duck" : "Has no job yet")
             if hover || !duck.isOpen {
@@ -298,7 +298,7 @@ private struct DuckRow: View {
             Text(verbatim: title).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.ink).padding(.horizontal, 7).frame(height: 22)
                 .background(Theme.selectedStrong, in: RoundedRectangle(cornerRadius: 6, style: .continuous)).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityLabel("\(title) \(duck.name)")
+        .buttonStyle(.squeakPlain).accessibilityLabel("\(title) \(duck.name)")
     }
 }
 

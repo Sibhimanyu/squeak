@@ -122,7 +122,7 @@ struct AwakeRow: View {
             Button { model.openSettings(.awake) } label: {
                 Text("Awake settings…").font(Typo.meta)
             }
-            .buttonStyle(.plain).foregroundStyle(Theme.muted)
+            .buttonStyle(.squeakPlain).foregroundStyle(Theme.muted)
             .padding(.leading, 17)
         }
         .padding(.horizontal, PopoverMetrics.inset)

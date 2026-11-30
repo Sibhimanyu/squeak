@@ -200,7 +200,7 @@ struct NewPondPage: View {
                 }
                 .frame(minHeight: 32).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .accessibilityAddTraits(on ? .isSelected : [])
             if on { content() }
         }
@@ -422,7 +422,7 @@ struct NewBranchPage: View {
                         .padding(.horizontal, 10).frame(minHeight: 30).contentShape(Rectangle())
                         .background(r.selected ? Theme.selected : Color.clear)
                     }
-                    .buttonStyle(.plain).disabled(r.disabled)
+                    .buttonStyle(.squeakPlain).disabled(r.disabled)
                     .accessibilityAddTraits(r.selected ? .isSelected : [])
                 }
             }
@@ -448,7 +448,7 @@ struct NewBranchPage: View {
                                 Button { state.suggestName(model: model, projectId: project.id, force: true) } label: {
                                     Lucide(.refreshCw, size: Metrics.icon, color: Theme.muted)
                                 }
-                                .buttonStyle(.plain).disabled(state.rolling)
+                                .buttonStyle(.squeakPlain).disabled(state.rolling)
                                 .help("Another name").accessibilityLabel("Another name")
                             }
                         }

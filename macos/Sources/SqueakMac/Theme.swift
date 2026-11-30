@@ -158,6 +158,7 @@ struct PrimaryButtonStyle: ButtonStyle {
             )
             .overlay { if !isEnabled { RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line) } }
             .pressFeedback(configuration.isPressed)
+            .pointerHand(isEnabled)
     }
 }
 
@@ -174,11 +175,12 @@ struct SecondaryButtonStyle: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
             .opacity(isEnabled ? 1 : 0.5)
             .pressFeedback(configuration.isPressed)
+            .pointerHand(isEnabled)
     }
 }
 
 /// Every update action (footer, menu-bar banner, Settings): plain text, `ink` medium for the first, `muted` for the rest.
-/// Never a filled or bordered button. Use with `.buttonStyle(.plain)`.
+/// Never a filled or bordered button. Use with `.buttonStyle(.squeakPlain)`.
 struct QuietAction: ViewModifier {
     let primary: Bool
     var size: CGFloat? = 12
@@ -190,6 +192,7 @@ struct QuietAction: ViewModifier {
 
 /// Quiet (§8.9): text only, `muted`.
 struct QuietButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(Typo.meta)
@@ -198,6 +201,7 @@ struct QuietButtonStyle: ButtonStyle {
             .frame(minHeight: 26)
             .opacity(configuration.isPressed ? 0.6 : 1)
             .pressFeedback(configuration.isPressed)
+            .pointerHand(isEnabled)
     }
 }
 

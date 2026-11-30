@@ -274,7 +274,7 @@ struct CommandPaletteView: View {
             .background(selected ? Theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: Radius.control))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { if $0, let i = flat.firstIndex(where: { $0.id == item.id && $0.group == item.group }) { index = i } }
     }
 

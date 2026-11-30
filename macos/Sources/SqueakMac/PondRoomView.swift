@@ -443,7 +443,7 @@ struct PondRoomView: View {
                             .padding(.horizontal, 12).frame(height: Metrics.pill + 4)
                             .background(Theme.surfaceRaised, in: Capsule()).overlay(Capsule().strokeBorder(Theme.lineStrong))
                     }
-                    .buttonStyle(.plain).padding(.bottom, Space.s).transition(.opacity)
+                    .buttonStyle(.squeakPlain).padding(.bottom, Space.s).transition(.opacity)
                     .accessibilityLabel("Scroll to new activity")
                 }
             }

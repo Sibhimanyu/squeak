@@ -57,3 +57,5 @@ visibility, Ducks order, Needs you items) is in `PondDashboardPlan.swift` (Squea
 name. Both pages carry the Pond-scoped rail and work pane (`PondWorkScope`, `WorkPaneScope.pond`; the header and Duck row are
 one shared view above the pages, `PondPageChrome`). Esc steps back one level (`EscapeRule`, `WindowEscape`). The sidebar's yellow badge comes from `PondForYou` (SqueakMacCore). Room messages are bubbles (`RoomBubblePlan`), moments compact lines (`RoomMoment`); fold rows come from
 `RoomFold`. Senders are Duck names, resolved by the host (`Room.senderName`).
+
+- Cursors: the hand comes from shared styles. Use `.buttonStyle(.squeakPlain)` (never `.plain`), `.clickable { }` (never `onTapGesture`), and apply `pointerHand(isEnabled)` in every custom ButtonStyle. `CursorRuleTests` scans the source and fails otherwise (docs/specs/14-cursors.md).

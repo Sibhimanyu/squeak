@@ -162,7 +162,7 @@ struct PondFilterChip: View {
     var body: some View {
         HStack(spacing: 6) {
             Text(verbatim: label).font(Typo.meta).foregroundStyle(Theme.ink).lineLimit(1)
-            Button(action: clear) { Lucide(.x, size: 10, color: Theme.muted) }.buttonStyle(.plain)
+            Button(action: clear) { Lucide(.x, size: 10, color: Theme.muted) }.buttonStyle(.squeakPlain)
                 .help("Show all ponds").accessibilityLabel("Clear the \(label) filter")
         }
         .padding(.horizontal, 8).frame(height: 22)
@@ -198,7 +198,7 @@ struct PondLabelsPopover: View {
                             .padding(.horizontal, 8).frame(height: 22)
                             .background(on ? Theme.selected : .clear, in: Capsule())
                             .overlay(Capsule().stroke(Theme.line, lineWidth: 1))
-                    }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+                    }.buttonStyle(.squeakPlain).accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
             TextField("Add a label", text: $draft).textFieldStyle(.roundedBorder).onSubmit(add)
@@ -318,7 +318,7 @@ struct PondLookSection: View {
                 }
                 .frame(width: 30, height: 30).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).help(label).accessibilityLabel("\(label) colour").accessibilityAddTraits(on ? .isSelected : [])
+        .buttonStyle(.squeakPlain).help(label).accessibilityLabel("\(label) colour").accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func setColour(_ name: String?) {

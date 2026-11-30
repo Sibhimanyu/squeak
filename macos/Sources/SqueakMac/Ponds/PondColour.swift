@@ -96,5 +96,6 @@ struct PondPrimaryButtonStyle: ButtonStyle {
             .background(
                 isEnabled ? (configuration.isPressed ? PondColour.primaryPressed : PondColour.primaryFill) : Theme.surfaceRaised,
                 in: RoundedRectangle(cornerRadius: Radius.control))
+            .pointerHand(isEnabled)
     }
 }

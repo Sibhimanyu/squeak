@@ -44,7 +44,7 @@ struct WorkbenchNavigation: View {
             Lucide(icon, size: 16, color: enabled ? Theme.muted : Theme.subtle.opacity(0.5))
                 .frame(width: PaneToggle.size, height: PaneToggle.size).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).disabled(!enabled).help(label).accessibilityLabel(label)
+        .buttonStyle(.squeakPlain).disabled(!enabled).help(label).accessibilityLabel(label)
     }
 }
 

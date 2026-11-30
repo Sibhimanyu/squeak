@@ -166,7 +166,7 @@ private struct FilesBrowser: View {
                 }
             if files.isFiltering {
                 Button { files.filter = "" } label: { Lucide(.x, size: 12, color: Theme.muted).frame(width: 20, height: 20) }
-                    .buttonStyle(.plain).accessibilityLabel("Clear the filter")
+                    .buttonStyle(.squeakPlain).accessibilityLabel("Clear the filter")
             }
             Button { files.searchMode = files.searchMode == .names ? .contents : .names } label: {
                 Text(files.searchMode.rawValue).font(Typo.meta).foregroundStyle(Theme.muted)
@@ -174,7 +174,7 @@ private struct FilesBrowser: View {
                     .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.control))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help("Search file names or file contents")
+            .buttonStyle(.squeakPlain).help("Search file names or file contents")
             .accessibilityLabel("Search in \(files.searchMode.rawValue.lowercased())").accessibilityHint("Switches between names and contents")
             SqueakMenu {
                 Button("New file") { files.beginCreate(in: files.targetFolder(), folder: false) }
@@ -237,7 +237,7 @@ private struct TreeRow: View {
                 .padding(.horizontal, 4)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .simultaneousGesture(TapGesture(count: 2).onEnded { if !e.isDirectory { files.openFile(e.path, pin: true) } })
             .onHover { hovering = $0 }
             .squeakContextMenu { FileContextMenu(files: files, path: e.path, isDirectory: e.isDirectory) }
@@ -319,7 +319,7 @@ private struct HitRow: View {
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
         .accessibilityLabel("\(ChangesPresentation.fileName(hit.path)), line \(hit.line): \(hit.snippet)")
     }
@@ -388,7 +388,7 @@ private struct FoundRow: View {
             .padding(.horizontal, 4)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
         .squeakContextMenu { FileContextMenu(files: files, path: path, isDirectory: false) }
     }

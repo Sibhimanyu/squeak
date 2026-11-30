@@ -17,6 +17,7 @@ struct DestructiveButtonStyle: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
             .opacity(isEnabled ? 1 : 0.5)
             .pressFeedback(configuration.isPressed)
+            .pointerHand(isEnabled)
     }
 }
 
@@ -153,7 +154,7 @@ struct TelegramSettings: View {
                     }
                     Spacer()
                     Button { m.unlink(id) } label: { Lucide(.x, size: 14, color: Theme.muted) }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.squeakPlain)
                         .help("Remove this chat")
                         .accessibilityLabel("Remove chat \(m.name(for: id) ?? String(id))")
                 }

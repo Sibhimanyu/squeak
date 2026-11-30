@@ -277,7 +277,7 @@ struct SidebarBrandHeader: View {
                 Button { NewChatController.shared.showQuickMessage() } label: {
                     Lucide(.squarePen, size: Metrics.sidebarIcon, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .accessibilityLabel("Quick message")
                 .help("Quick message")
             }
@@ -299,7 +299,7 @@ struct SidebarCollapseButton: View {
                 .frame(width: 28, height: 28)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .accessibilityLabel(isCollapsed ? "Expand sidebar" : "Collapse sidebar")
         .help(isCollapsed ? "Expand sidebar (⌘B or ⌘\\)" : "Collapse sidebar (⌘B or ⌘\\)")
     }
@@ -321,7 +321,7 @@ struct SidebarSearchField: View {
                 Text("⌘ K").font(.system(size: 11)).foregroundStyle(Theme.subtle).accessibilityHidden(true)
             } else {
                 Button { text = "" } label: { Lucide(.x, size: 12, color: Theme.muted) }
-                    .buttonStyle(.plain).accessibilityLabel("Clear \(accessibilityLabel.lowercased())")
+                    .buttonStyle(.squeakPlain).accessibilityLabel("Clear \(accessibilityLabel.lowercased())")
             }
         }
         .padding(.horizontal, 10).frame(height: Metrics.sidebarField)

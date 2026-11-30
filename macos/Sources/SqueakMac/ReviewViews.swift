@@ -120,7 +120,7 @@ struct ReviewView: View {
                         .background(selected ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.squeakPlain)
                     .accessibilityLabel("\(f.path), +\(f.added) −\(f.removed)")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
@@ -173,7 +173,7 @@ struct DiffFileSection: View {
                 }
                 .padding(.horizontal, Space.m).frame(height: 36).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).disabled(!collapsible)
+            .buttonStyle(.squeakPlain).disabled(!collapsible)
             .accessibilityLabel("\(path), +\(file?.added ?? 0) −\(file?.removed ?? 0)\(collapsible ? (folded ? ", folded" : ", open") : "")")
             if !folded {
                 Rectangle().fill(Theme.line).frame(height: 1)

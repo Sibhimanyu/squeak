@@ -89,7 +89,7 @@ struct GitCluster: View {
                 .overlay { if !ghost { RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line) } }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .disabled(model.git.busy != nil)
             .modifier(GitHint(kind: kind))
             .accessibilityLabel(kind.title)

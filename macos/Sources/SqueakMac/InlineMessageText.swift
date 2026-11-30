@@ -67,7 +67,7 @@ struct InlineChipView: View {
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.lineStrong, lineWidth: 0.5))
             .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        .buttonStyle(.plain).pointerHand()
+        .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
         .help("Show \(token.name)")
         .accessibilityLabel("Picture \(token.name). Press to show")

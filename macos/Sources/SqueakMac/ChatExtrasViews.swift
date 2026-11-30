@@ -165,7 +165,7 @@ struct BackgroundStrip: View {
                                 Button { expanded = expanded == task.id ? nil : task.id } label: {
                                     row(task, now: context.date, expandable: true, isExpanded: expanded == task.id)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.squeakPlain)
                                 .accessibilityHint(expanded == task.id ? "Hides the duckling's steps" : "Shows the duckling's steps")
                                 if expanded == task.id {
                                     SubagentFeedView(sessionKey: key, task: task).transition(.opacity)
@@ -200,7 +200,7 @@ struct BackgroundStrip: View {
             Lucide(.chevronDown, size: 12, color: Theme.muted).rotationEffect(.degrees(open ? 180 : 0)).accessibilityHidden(true)
         }
         .padding(.horizontal, Space.m).frame(height: 32).contentShape(Rectangle())
-        .onTapGesture { withAnimation(Motion.quick) { open.toggle() } }
+        .clickable { withAnimation(Motion.quick) { open.toggle() } }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel("Background work: \(summary)")

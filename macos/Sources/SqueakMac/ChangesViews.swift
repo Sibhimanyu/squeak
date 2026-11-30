@@ -162,7 +162,7 @@ struct ChangeRow: View {
             .background(open || hovering ? Theme.selected.opacity(open ? 1 : 0.5) : .clear)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(file.path), +\(file.added) −\(file.removed)")
@@ -296,7 +296,7 @@ struct DiffLineView: View {
                 }
                 .frame(width: 30, alignment: .trailing).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .help("Comment on this line (shift-click another line for a range)")
             .accessibilityLabel("Comment on line \(number)")
         } else {
@@ -376,7 +376,7 @@ struct HostCommentCard: View {
             Button { store.resolveHostComment(comment.id) } label: {
                 Lucide(.check, size: 11, color: Theme.muted).frame(width: 18, height: 18).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help("Resolve this comment").accessibilityLabel("Resolve comment")
+            .buttonStyle(.squeakPlain).help("Resolve this comment").accessibilityLabel("Resolve comment")
         }
         .padding(8).frame(width: 280, alignment: .leading)
         .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.control))
@@ -398,7 +398,7 @@ struct DiffCommentCard: View {
             Button { store.removeComment(comment.id) } label: {
                 Lucide(.x, size: 11, color: Theme.muted).frame(width: 18, height: 18).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help("Remove this comment").accessibilityLabel("Remove comment")
+            .buttonStyle(.squeakPlain).help("Remove this comment").accessibilityLabel("Remove comment")
         }
         .padding(8).frame(width: 280, alignment: .leading)
         .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.control))
@@ -439,7 +439,7 @@ struct CommentTray: View {
                                 Button { store.removeComment(c.id) } label: {
                                     Lucide(.x, size: 11, color: Theme.muted).frame(width: 18, height: 18).contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain).accessibilityLabel("Remove comment")
+                                .buttonStyle(.squeakPlain).accessibilityLabel("Remove comment")
                             }
                         }
                     }
@@ -455,7 +455,7 @@ struct CommentTray: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 Spacer(minLength: 0)
                 Button("Clear") { store.clearTray() }.buttonStyle(QuietButtonStyle()).disabled(store.sending)
                 Button { send() } label: {

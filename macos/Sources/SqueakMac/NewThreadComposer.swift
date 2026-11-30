@@ -467,8 +467,8 @@ struct NewThreadComposer: View {
             Text(verbatim: MainPlace.busyOffer(title: model.workbenchTitle(busy))).font(Typo.meta).foregroundStyle(Theme.muted)
                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 4)
-            Button(MainPlace.offerNewStream) { state.choose(.new) }.buttonStyle(.plain).font(Typo.meta).foregroundStyle(Theme.ink)
-            Button(MainPlace.offerStay) { state.offer.dismissed = true }.buttonStyle(.plain).font(Typo.meta).foregroundStyle(Theme.muted)
+            Button(MainPlace.offerNewStream) { state.choose(.new) }.buttonStyle(.squeakPlain).font(Typo.meta).foregroundStyle(Theme.ink)
+            Button(MainPlace.offerStay) { state.offer.dismissed = true }.buttonStyle(.squeakPlain).font(Typo.meta).foregroundStyle(Theme.muted)
         }
     }
 
@@ -701,7 +701,7 @@ struct NewThreadComposer: View {
 
     private var optionsChip: some View {
         Button { optionsOpen.toggle() } label: { chip("Options") {} }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .accessibilityLabel("Options")
             .popover(isPresented: $optionsOpen, arrowEdge: .top) { options.padding(14).frame(width: 300) }
     }
@@ -824,7 +824,7 @@ struct QuickNewThreadView: View {
                     Lucide(.chevronLeft, size: 17, color: Theme.ink).frame(width: 30, height: 30)
                         .background(Theme.surfaceRaised.opacity(0.6), in: Circle())
                 }
-                .buttonStyle(.plain).accessibilityLabel("Back to quick message")
+                .buttonStyle(.squeakPlain).accessibilityLabel("Back to quick message")
                 Text("New duck").font(.system(size: 17, weight: .semibold))
                 Spacer()
                 Text("Quick message").font(.system(size: 12)).foregroundStyle(Theme.muted)

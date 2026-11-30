@@ -246,7 +246,7 @@ struct ChatComposerBox<Setup: View>: View {
         let ready = canSend && !dictation.isActive
         if ComposerPrompt.button(phase: phase, hasContent: canSend, canStop: canStop) == .stop {
             Button(action: onStop) { RoundStopLabel().frame(width: 32, height: 32) }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .accessibilityLabel("Stop")
                 .shortcutHint("Stop this turn", .stop)
         } else if working {
@@ -268,7 +268,7 @@ struct ChatComposerBox<Setup: View>: View {
             shortcut(other, [.command, .shift], ready)
         } else {
             Button { onSend(.queue) } label: { DuckSendDisc(enabled: ready) }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!ready)
                 .accessibilityLabel("Send message")
@@ -351,7 +351,7 @@ struct ChatComposerBox<Setup: View>: View {
             Lucide(.mic, size: 15, color: editable ? Theme.muted : Theme.subtle)
                 .frame(width: 28, height: 28).contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .disabled(!editable || dictation.isActive)
         .keyboardShortcut("d", modifiers: [.command, .shift])
         .shortcutHint("Dictate", .dictate)
@@ -362,7 +362,7 @@ struct ChatComposerBox<Setup: View>: View {
         let ready = canSend && !dictation.isActive
         if ComposerPrompt.button(phase: phase, hasContent: canSend, canStop: canStop) == .stop {
             Button(action: onStop) { RoundStopLabel() }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .accessibilityLabel("Stop")
                 .shortcutHint("Stop this turn", .stop)
         } else if working {
@@ -378,7 +378,7 @@ struct ChatComposerBox<Setup: View>: View {
             }
             .menuStyle(.button)
             .menuIndicator(.hidden)
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .fixedSize()
             .disabled(!ready)
             .accessibilityLabel("\(SendDefault.title(primary)) message")
@@ -388,7 +388,7 @@ struct ChatComposerBox<Setup: View>: View {
             shortcut(other, [.command, .shift], ready)
         } else {
             Button { onSend(.queue) } label: { RoundSendLabel(enabled: ready) }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(!ready)
                 .accessibilityLabel("Send message")
@@ -445,7 +445,7 @@ struct ContextRing: View {
     var body: some View {
         if let popover {
             Button { open.toggle() } label: { ring }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .help(words ?? "")
                 .accessibilityLabel(words ?? "Context used \(Int(used.rounded())) percent")
                 .accessibilityHint("Shows the context window")

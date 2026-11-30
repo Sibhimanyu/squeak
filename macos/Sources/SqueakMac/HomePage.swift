@@ -96,7 +96,7 @@ struct DashboardPage: View {
                             Lucide(.x, size: 12, color: Theme.muted)
                         }
                     }
-                    .buttonStyle(.plain).font(Typo.body).foregroundStyle(Theme.muted)
+                    .buttonStyle(.squeakPlain).font(Typo.body).foregroundStyle(Theme.muted)
                     .accessibilityLabel(model.ducksMode ? "Show all work" : "Show all streams")
                 } else {
                     Text(model.ducksMode ? "Your ducks' work, at a glance." : "Your streams, at a glance.").font(Typo.body).foregroundStyle(Theme.muted)
@@ -196,7 +196,7 @@ private struct DashboardWorkspaceCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .disabled(chat == nil)
         if let chat, let set = chat.ducklings, !set.items.isEmpty {
             VStack(alignment: .leading, spacing: 2) {
@@ -209,7 +209,7 @@ private struct DashboardWorkspaceCard: View {
                         }
                         .frame(height: 22).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.squeakPlain)
                     .accessibilityLabel("\(d.title), \(d.statusWord)")
                     .help("Open this duck and watch the duckling")
                 }

@@ -15,7 +15,7 @@ struct ChatNoticeBar: View {
                 Button(action: action.run) {
                     Text(verbatim: action.title).font(Typo.meta.weight(.semibold)).foregroundStyle(Theme.ink)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
             }
         }
         .padding(.horizontal, 4)

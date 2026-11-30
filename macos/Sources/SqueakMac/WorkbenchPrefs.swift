@@ -140,7 +140,7 @@ struct NextAttentionPill: View {
                 .fixedSize()
                 .contentShape(RoundedRectangle(cornerRadius: Radius.control))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .help("Go to the next chat that needs you (⌥⌘L)")
             .accessibilityLabel(jump.label)
         }

@@ -32,7 +32,7 @@ struct PopupTabBar: View {
                         }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
             Spacer(minLength: 0)
@@ -112,7 +112,7 @@ struct PopupMoreMenu: View {
                 .frame(width: 26, height: 28).contentShape(Rectangle())
         }
         .menuStyle(.button)
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("More options")
@@ -143,7 +143,7 @@ struct PopupHomeTop: View {
                     Lucide(.search, size: 15, label: searching ? "Hide search" : "Search chats", color: Theme.muted)
                         .frame(width: 26, height: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .keyboardShortcut("f")
                 .help("Search chats (⌘F)")
                 Button { PopupNav.shared.openNewChat() } label: {
@@ -170,7 +170,7 @@ struct PopupHomeTop: View {
             Text(text).font(.system(size: 12)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 6)
-            Button(action, action: perform).buttonStyle(.plain)
+            Button(action, action: perform).buttonStyle(.squeakPlain)
                 .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
         }
     }
@@ -214,7 +214,7 @@ struct PopupHomeTop: View {
                 if showHelp, let help = model.connectionHelp {
                     HStack(alignment: .top, spacing: Space.s) {
                         Text(help).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(3).fixedSize(horizontal: false, vertical: true)
-                        Button("Check again") { model.recheck() }.buttonStyle(.plain)
+                        Button("Check again") { model.recheck() }.buttonStyle(.squeakPlain)
                             .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
                     }
                 }
@@ -266,7 +266,7 @@ struct PopupMacStrip: View {
             .padding(.vertical, 2)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .accessibilityLabel(label + " " + text)
     }
 }
@@ -416,7 +416,7 @@ struct PopupSessionCard: View {
             PopupChatLabel(session: session, detail: preview)
                 .background(hovered ? Theme.selected.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 6))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { hovered = $0 }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
@@ -447,7 +447,7 @@ struct PopupAskCard: View {
                 PopupChatLabel(session: session, detail: expanded ? nil : question,
                                disclosure: choices.isEmpty ? nil : expanded)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .accessibilityLabel(SessionText.accessibility(title: SessionText.headline(session), mark: model.mark(for: session), last: session.lastActivityAt) + (question.map { ", " + $0 } ?? ""))
             .accessibilityValue(choices.isEmpty ? "" : expanded ? "Expanded" : "Collapsed")
             .accessibilityHint(choices.isEmpty ? "Opens chat" : "Shows or hides answer choices")
@@ -465,7 +465,7 @@ struct PopupAskCard: View {
                         if let note { Text(verbatim: note).font(.popup(11)).foregroundStyle(Theme.muted) }
                         Spacer(minLength: 0)
                         Button("Open chat") { PopupNav.shared.openSession(session.key) }
-                            .buttonStyle(.plain).font(.popup(11)).foregroundStyle(Theme.muted)
+                            .buttonStyle(.squeakPlain).font(.popup(11)).foregroundStyle(Theme.muted)
                     }
                     .padding(.top, 3)
                 }
@@ -518,7 +518,7 @@ struct PopupOptionRow: View {
             .popupCard(radius: 6, fill: busy ? 0.08 : 0.025, stroke: 0.08)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .accessibilityLabel("Answer \(choice.letter): \(choice.label)")
     }
 }
@@ -541,7 +541,7 @@ struct PopupHomeFooter: View {
                     }
                     .frame(height: 30).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 Spacer(minLength: 0)
                 Button { dismiss(); QuickComposerController.shared.show(fromPopup: true) } label: {
                     HStack(spacing: 6) {
@@ -554,7 +554,7 @@ struct PopupHomeFooter: View {
                     }
                     .frame(height: 30).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
             }
             .padding(.horizontal, 4).padding(.vertical, 6)
         }
@@ -580,13 +580,13 @@ struct PopupPondStates: View {
         if !others.isEmpty || !problems.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(others) { pond in
-                    Button { open(pond) } label: { PondStateCardView(pond: pond, compact: true) }.buttonStyle(.plain)
+                    Button { open(pond) } label: { PondStateCardView(pond: pond, compact: true) }.buttonStyle(.squeakPlain)
                 }
                 ForEach(problems) { pond in
                     Button { open(pond) } label: {
                         Text(verbatim: "\(pond.name): \(ponds.freshness(pond).line ?? "")").font(.popup(12.5)).foregroundStyle(Theme.muted)
                             .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(.squeakPlain)
                 }
             }
             .padding(.horizontal, 10).padding(.top, 8)

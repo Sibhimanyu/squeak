@@ -23,7 +23,7 @@ struct BacklogSection: View {
                     Spacer(minLength: 0)
                     Button("Start") { start(item) }.buttonStyle(QuietButtonStyle())
                     Button { remove(item) } label: { Lucide(.trash2, size: 13, color: Theme.muted) }
-                        .buttonStyle(.plain).help("Remove from the backlog").accessibilityLabel("Remove \(item.title)")
+                        .buttonStyle(.squeakPlain).help("Remove from the backlog").accessibilityLabel("Remove \(item.title)")
                 }
                 .frame(height: 28)
             }
@@ -106,7 +106,7 @@ struct RoutinesSection: View {
             Spacer(minLength: 0)
             Button("Run now") { run(r) }.buttonStyle(QuietButtonStyle())
             Button { remove(r) } label: { Lucide(.trash2, size: 13, color: Theme.muted) }
-                .buttonStyle(.plain).help("Delete this routine").accessibilityLabel("Delete \(r.title)")
+                .buttonStyle(.squeakPlain).help("Delete this routine").accessibilityLabel("Delete \(r.title)")
         }
         .frame(minHeight: 32)
     }

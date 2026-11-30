@@ -85,7 +85,7 @@ private struct PondWorkspaceCardView: View {
                     .foregroundStyle(Theme.muted)
                     .padding(.horizontal, 16).padding(.vertical, 10).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
             }
             if let m = card.emptyMain {
                 HStack(spacing: Space.s) {
@@ -247,6 +247,7 @@ private struct PondThreadRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         PondThreadRowSurface(pressed: configuration.isPressed, content: configuration.label)
             .opacity(isEnabled ? 1 : 0.5)
+            .pointerHand(isEnabled)
     }
 }
 

@@ -457,7 +457,7 @@ struct VoiceSettingsPage: View {
                         }
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.squeakPlain)
                     .disabled(m.pauseBusy)
                     .accessibilityAddTraits(inUse ? .isSelected : [])
                 } else {
@@ -1104,7 +1104,7 @@ struct CallsSheet: View {
                         Button { selectedID = entry.id } label: {
                             CallSummaryRow(entry: entry, selected: selectedCall?.id == entry.id)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.squeakPlain)
                         .accessibilityLabel(CallText.callRow(entry))
                         .accessibilityAddTraits(selectedCall?.id == entry.id ? .isSelected : [])
                     }

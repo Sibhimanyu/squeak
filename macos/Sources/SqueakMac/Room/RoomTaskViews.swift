@@ -22,6 +22,7 @@ struct SmallButtonStyle: ButtonStyle {
             }
             .overlay { if role != .primary { RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line) } }
             .opacity(isEnabled ? 1 : 0.5)
+            .pointerHand(isEnabled)
     }
 }
 
@@ -171,7 +172,7 @@ struct RoomTaskCardView: View {
                         Button { trimming = true } label: {
                             Text(verbatim: card.discussionSummary).font(.system(size: 12)).foregroundStyle(Theme.muted)
                         }
-                        .buttonStyle(.plain).pointerHand().accessibilityLabel("Choose the messages this task carries")
+                        .buttonStyle(.squeakPlain).accessibilityLabel("Choose the messages this task carries")
                         .popover(isPresented: $trimming, arrowEdge: .bottom) { trimList }
                     }
                     if card.canDrop { Button("Drop") { act(card.taskId, .drop, nil) }.buttonStyle(SmallButtonStyle(role: .quiet)) }
