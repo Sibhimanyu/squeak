@@ -20,6 +20,51 @@ struct SelectableTextTests {
         #expect(s == "Title\nFirst para.\n•\tone\n•\ttwo\n1.\tnext")
     }
 
+    // MARK: cursor for a point (the text view sets the cursor itself; SwiftUI scroll views drop cursor rects)
+
+    private func laidOut(_ md: String, links: PathLinks? = nil) -> (SelectableTextView, NSAttributedString) {
+        let a = build(md, links: links)
+        let v = SelectableTextView()
+        v.setFrameSize(NSSize(width: 400, height: 200))
+        v.setText(a)
+        v.layoutManager?.ensureLayout(for: v.textContainer!)
+        return (v, a)
+    }
+
+    /// The centre of the glyph at character `index`, in the view's coordinates.
+    private func centre(_ v: SelectableTextView, _ index: Int) -> NSPoint {
+        let m = v.layoutManager!
+        let g = m.glyphIndexForCharacter(at: index)
+        let r = m.boundingRect(forGlyphRange: NSRange(location: g, length: 1), in: v.textContainer!)
+        return NSPoint(x: r.midX, y: r.midY)
+    }
+
+    @Test func cursorIsHandOverALinkAndIBeamOverPlainText() {
+        let (v, a) = laidOut("plain [site](https://example.com) tail")
+        let link = (a.string as NSString).range(of: "site").location
+        #expect(v.cursorKind(at: centre(v, link)) == .hand)
+        #expect(v.cursorKind(at: centre(v, 1)) == .iBeam)
+        #expect(v.cursorKind(at: centre(v, a.length - 2)) == .iBeam)
+    }
+
+    @Test func cursorIsHandOverAFilePathAndABareURLAsProduced() {
+        let links = PathLinks(resolve: { $0 == "~/a.log" ? URL(string: "squeak-path://open?p=x") : nil }, menu: { _ in [] })
+        let (v, a) = laidOut("See `~/a.log` and https://example.com/x and `nope.txt`", links: links)
+        let s = a.string as NSString
+        #expect(v.cursorKind(at: centre(v, s.range(of: "~/a.log").location + 2)) == .hand)
+        #expect(v.cursorKind(at: centre(v, s.range(of: "https://example.com/x").location + 3)) == .hand)
+        // An unresolved code span is a chip but does not act.
+        #expect(v.cursorKind(at: centre(v, s.range(of: "nope.txt").location + 2)) == .iBeam)
+    }
+
+    @Test func cursorIsArrowBeyondTheText() {
+        let (v, _) = laidOut("short")
+        #expect(v.cursorKind(at: NSPoint(x: 350, y: 5)) == .arrow)
+        #expect(v.cursorKind(at: NSPoint(x: 5, y: 150)) == .arrow)
+        let (empty, _) = laidOut("")
+        #expect(empty.cursorKind(at: NSPoint(x: 5, y: 5)) == .arrow)
+    }
+
     @Test func codeBlocksAndTablesSplitTheRuns() {
         let blocks = MessageMarkup.parse("Intro\n\n```\nlet a = 1\n```\n\nOutro\nmore")
         let g = SelectableText.groups(blocks)
