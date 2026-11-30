@@ -201,7 +201,6 @@ const CONDUCTOR_ALLOWLIST: Array<{ file: string; line: RegExp; reason: string }>
   {
     file: "squeak/app.ts",
     line: /Conductor/,
-    reason: "agent help text kept as is (brief 06.1b); also edited in 06.3b near line 75",
+    reason: "agent help text kept as is (brief 06.1b)",
   },
-  { file: "fleet/terminal-process.ts", line: /Conductor/, reason: "moving in 06.3b" },
 ];
