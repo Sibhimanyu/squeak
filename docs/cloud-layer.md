@@ -25,6 +25,8 @@ Database implementation for older installs (see "What is still on Firebase").
   key strings come from `relay-keys.js`. To change any of it, edit `src/shared/pond-wire.ts` (the tags live on
   `RELAY_KINDS`) and run `npx tsx scripts/gen-relay-wire.ts`; `src/shared/pond-wire.test.ts` fails on drift and
   `cloud/catalyst-relay/test/kinds.test.ts` pins the derived sets.
+- Leaving a Pond (leave, Owner removes, delete-pond, revoke) is `squeak_relay/pond-access.js` (`createPondAccess`), one order across the people
+  tables, the `acctponds` pointer, `revoked/<pond>` and the `devreqs` note, each idempotent; `handler.js` only routes. Entering (invite, join, add, role, devices) follows in 02.8b.
 
 ## Devices and migration
 
