@@ -55,6 +55,24 @@ describe("the Pond roster", () => {
     expect(r.room.threads(r.project.id).find((t) => t.sessionId === pickle.s.id)?.state).toBe("working");
   });
 
+  it("gives every Duck a chatStatus rollup: working for Ducklings alone, idle when 25 h old, none when it has no chat", () => {
+    const r = rig();
+    const pickle = r.duck("Pickle", "Ducklings");
+    const quiet = r.duck("Quiet", "Quiet");
+    r.helpers.set(pickle.s.id, { running: 1, keepWorking: true, task: "audit" });
+    const ancient = new Date(Date.now() - 25 * 3_600_000).toISOString();
+    r.store.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(ancient, quiet.s.id);
+    const fresh = r.store.createDuck({ projectId: r.project.id, name: "Fresh" });
+    const list = r.room.listDucks(r.project.id);
+    expect(list.find((d) => d.name === "Pickle")!.chatStatus).toEqual({ activity: "working", working: 1, needsYou: 0 });
+    expect(list.find((d) => d.name === "Quiet")!.chatStatus).toEqual({ activity: "idle", working: 0, needsYou: 0 });
+    expect(r.room.duckView(r.store.duckRow(fresh.id)!).chatStatus).toEqual({
+      activity: "idle",
+      working: 0,
+      needsYou: 0,
+    });
+  });
+
   it("lists every Duck, nameless old closed imports included, Closed, and counts exactly the listed rows", () => {
     const r = rig();
     r.duck("Pip", "Task");

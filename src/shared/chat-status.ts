@@ -135,6 +135,24 @@ export function classify(input: ChatStatusInput, ctx: ChatStatusContext): ChatCl
   return out;
 }
 
+/** What a row carries on the wire: the classification without `activity` (a row says `working`, a rollup says the word). */
+export interface ChatStatusWire {
+  working: boolean;
+  busy: boolean;
+  needsYou?: { reason: ChatNeedsYouReason; since?: string };
+  recent: boolean;
+}
+
+/** One chat's classification as the row field `chatStatus`; the same shape on `/state`, `/native/sessions` and Ducks. */
+export function chatStatusWire(c: ChatClassification): ChatStatusWire {
+  return {
+    working: c.activity === "working",
+    busy: c.busy,
+    ...(c.needsYou ? { needsYou: c.needsYou } : {}),
+    recent: c.recent,
+  };
+}
+
 export interface ChatRollup {
   activity: ChatActivity;
   working: number;

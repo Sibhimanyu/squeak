@@ -1,5 +1,5 @@
 import { flag } from "../squeak/flags.js";
-import { isBusyStatus, isWaitingStatus } from "../shared/chat-status.js";
+import { classify, isBusyStatus, isWaitingStatus } from "../shared/chat-status.js";
 import { buildDirectory, mapOrder, type DirSession, type PondDirectory } from "../flotilla/directory.js";
 import { toFleetState } from "../fleet/observers/squeak-native.js";
 import { AgentSettings } from "./agent-settings.js";
@@ -555,10 +555,21 @@ export class NativeServer {
     const workspaces = projects.flatMap((p) => store.listWorkspaces(p.id));
     const records = (await this.options.flotilla?.records?.().catch(() => [])) ?? [];
     const order = this.prefs?.getOrder() ?? { mode: "recent" as const, order: [] };
+    const nowMs = Date.now();
     const sessions: DirSession[] = store
       .listSessions()
       .filter((s) => !s.archivedAt)
       .map((s) => ({
+        chat: classify(
+          {
+            status: s.status,
+            errorSeenAt: s.errorSeenAt,
+            updatedAt: s.updatedAt,
+            // Same input as the row's own chatStatus (host.ts): Ducklings that keep the chat working.
+            ducklingsRunning: this.options.host.helpersOf(s.id)?.keepWorking ? 1 : 0,
+          },
+          { nowMs },
+        ),
         key: `squeak-native:${s.id}`,
         native: true,
         workspaceId: s.workspaceId,
