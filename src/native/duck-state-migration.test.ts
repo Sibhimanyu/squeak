@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 /** A native.db as an older host left it: the ducks tables hold a `duty` column of 'on' / 'off'. */
-function olderDb(): { dbPath: string; ids: { open: string; closed: string; legacy: string } } {
+function olderDb(): { dbPath: string; ids: { open: string; closed: string } } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "duck-state-migration-"));
   dirs.push(dir);
   const dbPath = path.join(dir, "native.db");
@@ -21,18 +21,15 @@ function olderDb(): { dbPath: string; ids: { open: string; closed: string; legac
   const project = first.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
   const open = first.createDuck({ projectId: project.id, name: "Pip" });
   const closed = first.createDuck({ projectId: project.id, name: "Moss", state: "closed" });
-  first.db
-    .prepare("INSERT INTO session_ducks (session_id, name, role, state) VALUES ('legacy-chat', 'Old', 'r', 'closed')")
-    .run();
   first.close();
 
   const raw = new Database(dbPath);
-  for (const table of ["ducks", "session_ducks"]) {
+  for (const table of ["ducks"]) {
     raw.exec(`ALTER TABLE ${table} RENAME COLUMN state TO duty`);
     raw.exec(`UPDATE ${table} SET duty = CASE duty WHEN 'closed' THEN 'off' ELSE 'on' END`);
   }
   raw.close();
-  return { dbPath, ids: { open: open.id, closed: closed.id, legacy: "legacy-chat" } };
+  return { dbPath, ids: { open: open.id, closed: closed.id } };
 }
 
 const columns = (store: NativeStore, table: string): string[] =>
@@ -45,14 +42,9 @@ describe("the Duck state column (an older native.db has a column of 'on' / 'off'
 
     expect(store.duckRow(ids.open)).toMatchObject({ name: "Pip", state: "open" });
     expect(store.duckRow(ids.closed)).toMatchObject({ state: "closed", lastName: "Moss" });
-    for (const table of ["ducks", "session_ducks"]) {
-      expect(columns(store, table)).toContain("state");
-      expect(columns(store, table)).not.toContain("duty");
-    }
+    expect(columns(store, "ducks")).toContain("state");
+    expect(columns(store, "ducks")).not.toContain("duty");
     expect(store.db.prepare("SELECT COUNT(*) AS n FROM ducks").get()).toEqual({ n: 2 });
-    expect(store.db.prepare("SELECT state FROM session_ducks WHERE session_id = ?").get(ids.legacy)).toEqual({
-      state: "closed",
-    });
     store.close();
   });
 

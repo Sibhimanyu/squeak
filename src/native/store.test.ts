@@ -8,6 +8,30 @@ import type { MessageRow } from "./types.js";
 import { Room } from "./room.js";
 import { MIGRATIONS, NativeStore } from "./store.js";
 
+describe("the old session_ducks table", () => {
+  it("is no longer read: a DB with rows (even a `duty` column) opens, a Room builds, the row is ignored", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-store-legacy-ducks-"));
+    const file = path.join(dir, "native.db");
+    const first = new NativeStore(file);
+    const s = first.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default" });
+    first.db.exec(
+      "DROP TABLE session_ducks; CREATE TABLE session_ducks (session_id TEXT PRIMARY KEY, name TEXT, role TEXT, duty TEXT)",
+    );
+    first.db
+      .prepare("INSERT INTO session_ducks (session_id, name, role, duty) VALUES (?,?,?,?)")
+      .run(s.id, "Old", "r", "off");
+    first.close();
+
+    const store = new NativeStore(file);
+    expect(() => new Room({ store })).not.toThrow();
+    const duck = store.duckForSession(s.id, "");
+    expect(duck).toMatchObject({ role: null, state: "open" });
+    expect(duck?.name).not.toBe("Old");
+    expect(store.db.prepare("SELECT COUNT(*) AS n FROM session_ducks").get()).toEqual({ n: 1 });
+    store.close();
+  });
+});
+
 describe("NativeStore", () => {
   const REMOVED = [
     "duck-names-no-digits",
