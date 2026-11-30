@@ -86,14 +86,12 @@ afterAll(() => {
 
 describe("people tables", () => {
   it("run ZCQL through Datastore, never @zcatalyst/zcql", async () => {
-    process.env.SQUEAK_PEOPLE_TABLES = "on";
     const people = wiring.peopleFor(() => new FakeApp("admin"), { removalNotice: false });
     await expect(people.membersOf("P".repeat(32))).resolves.toBeDefined();
     expect(built).toContain("datastore:admin");
   });
 
   it("build nothing when wired, so a bad credential fails the call and not the request", async () => {
-    process.env.SQUEAK_PEOPLE_TABLES = "on";
     built.length = 0;
     const bad = { not: "an app" };
     const people = wiring.peopleFor(bad, { removalNotice: false });
@@ -102,7 +100,6 @@ describe("people tables", () => {
   });
 
   it("read the app at the moment of use (a long-lived service refreshes it per request)", async () => {
-    process.env.SQUEAK_PEOPLE_TABLES = "on";
     let current: any = null;
     const people = wiring.peopleFor(
       () => {
@@ -116,9 +113,10 @@ describe("people tables", () => {
     await expect(people.membersOf("P".repeat(32))).resolves.toBeDefined();
   });
 
-  it("stay off unless asked", () => {
-    process.env.SQUEAK_PEOPLE_TABLES = "off";
-    expect(wiring.peopleFor(new FakeApp("admin"))).toBeUndefined();
+  it("are always wired: no switch, so a relay without them cannot be built", () => {
+    delete process.env.SQUEAK_PEOPLE_TABLES;
+    expect(wiring.peopleFor(new FakeApp("admin"), { removalNotice: false })).toBeDefined();
+    expect(() => require(`${fn}handler.js`).createRelay({ store: {}, streams: {} })).toThrow(/deps\.people/);
   });
 });
 

@@ -236,11 +236,9 @@ const mailerFor = (app) => {
 };
 
 /**
- * The people tables (docs/cloud-layer.md, "People data"): wired only when SQUEAK_PEOPLE_TABLES=on, so a relay deployed before
- * the tables exist behaves exactly as it did. `new Datastore(app).table(name)` and `.executeZCQLQuery(sql)`.
+ * The people tables (docs/cloud-layer.md, "People data"): always wired. `new Datastore(app).table(name)` and `.executeZCQLQuery(sql)`.
  */
 const peopleFor = (appOrGetter, { removalNotice = true } = {}) => {
-  if (process.env.SQUEAK_PEOPLE_TABLES !== "on") return undefined;
   // Datastore does ZCQL itself (`executeZCQLQuery`); @zcatalyst/zcql@0.0.2 nests its own @zcatalyst/auth, so any app from ours fails its
   // `instanceof` check with INVALID_PROJECT_CREDENTIALS (found live 2026-11-27). The SDK objects are built per call, from the app at
   // that moment, so a missing credential fails one call and never the whole request.

@@ -90,8 +90,7 @@ Who is in a Pond lives in server-readable Catalyst Data Store tables; what peopl
 - Names (accounts, devices, Ponds) are stored escaped (backslash doubled, characters above U+FFFF as `\u{hex}`) because Data
   Store turns 4-byte UTF-8 into `?`; `people.js` encodes and decodes, so callers see plain text. Times are epoch-ms bigint
   columns, never `CREATEDTIME`. Lookup values in ZCQL may not contain `'`, `\` or control characters (refused, never escaped).
-- Wiring: `index.js` builds `people` only when `SQUEAK_PEOPLE_TABLES=on`, so a relay deployed before the tables exist behaves
-  as before. No existing route reads the tables yet. The Data Store duplicate error shape, the ZCQL value escaping and the
+- Wiring: `index.js` always builds `people` (no switch since 02.9a; `createRelay` throws without it), so the tables must exist before a relay deploys. No existing route reads the tables yet. The Data Store duplicate error shape, the ZCQL value escaping and the
   SDK calls (`new Datastore(app).table()`, `new Datastore(app).executeZCQLQuery()`) are **unmeasured against a live project**; `@zcatalyst/zcql` is not used (0.0.2 nests its own `@zcatalyst/auth`, so every app of ours fails its `instanceof` check: `INVALID_PROJECT_CREDENTIALS`, found live 2026-11-27); the people tables and Stratus use an admin-scoped app (`app-access.js`), built per call;
   the live test plan in `cloud-spike-2026-11.md` covers them.
 
@@ -262,8 +261,7 @@ Owner steps (nothing here is deployed; Development environment first):
 2. Deploy the relay function with this change (`deploy-hosted.sh`), and, if the relay runs on AppSail, that app too.
 3. Stage and deploy the service: `cloud/catalyst-relay/live/build.sh /tmp/live-build`, then from a Catalyst project directory
    `catalyst deploy appsail --name squeak-live --build-path /tmp/live-build --stack node22 --command "node server.js"`
-   with the env of `live/app-config.json` (`RELAY_KEY` the same as the relay's, `SQUEAK_RELAY_URL` the relay's base URL,
-   `SQUEAK_PEOPLE_TABLES=on`). Check `GET <service>/health`.
+   with the env of `live/app-config.json` (`RELAY_KEY` the same as the relay's, `SQUEAK_RELAY_URL` the relay's base URL). Check `GET <service>/health`.
 4. Unverified live (list for the live test): the project app taken from each request's `x-zc-*` headers (`live/server.js`: `zcAuth.init` with no
    headers throws, so nothing is built at boot), the people-table and NoSQL reads from `squeak-live`, the Data Streams WebSocket from an
    AppSail instance, and the 500-stream cap (ask Zoho, see the spike's draft email).
@@ -368,7 +366,7 @@ adds `emailFailed: true` when the send gave up (below).
 **Owner routes** (an account token, or the Owner's Mac's own key; the caller's account must own the Pond, else 403):
 
 - `POST /ponds/<id>/invites { emails: [1..10], role, pondName }` (a single `email` is still accepted) answers `200 { results: [{
-  email, ok, status, invitation, invite, queued } | { email, ok: false, status, error, message, invitation? }] }`. `invite` is the
+email, ok, status, invitation, invite, queued } | { email, ok: false, status, error, message, invitation? }] }`. `invite` is the
   same object as `invitation` (older apps read that name). The emails are queued and sent after the answer, each tried up to
   three times; the outcome is kept so `emailFailed` shows on the Owner's list ("Email not delivered · Resend").
 - `GET /ponds/<id>/invites` -> `{ invites, invitations }` (the same views), one per address.

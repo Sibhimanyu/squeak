@@ -12,6 +12,7 @@ import type { CloudStore } from "../cloud/store.js";
 import { HttpPondRelay } from "./relay.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { FlotillaService, SIGNED_OUT_MEMBER, type AccountPort } from "./service.js";
+import { memoryPeople } from "./relay-people.test-fixture.js";
 
 // Names come only from sign-in (docs/ponds.md, "Names"), against the real relay handler over an in-memory store.
 const require = createRequire(import.meta.url);
@@ -26,6 +27,7 @@ function world() {
   const rows = new Map<string, string>();
   const deps = {
     key: KEY,
+    people: memoryPeople(),
     currentUser: async () => null,
     store: {
       ready: async () => true,

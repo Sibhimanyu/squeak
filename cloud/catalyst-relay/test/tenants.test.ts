@@ -6,6 +6,9 @@ import { wrapCreateRelay } from "./transport";
 const require = createRequire(import.meta.url);
 const fn = new URL("../functions/squeak_relay/", import.meta.url).pathname;
 const createRelay = wrapCreateRelay(require(`${fn}handler.js`).createRelay);
+const { createPeople } = require(`${fn}people.js`);
+const { createMemoryTables } = require(`${fn}people-memory.js`);
+const schema = require(`${fn}people-schema.json`);
 const { noticeTag } = require(`${fn}scoped.js`);
 const crypto = require("node:crypto");
 
@@ -24,6 +27,7 @@ function setup(opts: { limits?: { requests: number; bytes: number }; hosted?: bo
   const state: { who: User } = { who: U1 };
   const deps: any = {
     key: KEY,
+    people: createPeople({ tables: createMemoryTables(schema) }),
     now: () => clock.t,
     limits: opts.limits,
     hosted: opts.hosted,

@@ -8,6 +8,9 @@ const require = createRequire(import.meta.url);
 const fn = new URL("../functions/squeak_relay/", import.meta.url).pathname;
 const { VERSION, createRelay: createRelayDirect } = require(`${fn}handler.js`);
 const createRelay = wrapCreateRelay(createRelayDirect);
+const { createPeople } = require(`${fn}people.js`);
+const { createMemoryTables } = require(`${fn}people-memory.js`);
+const schema = require(`${fn}people-schema.json`);
 const { parseDocPath, parseKindPath, validDoc, KINDS } = require(`${fn}rules.js`);
 
 const KEY = "k".repeat(43);
@@ -21,6 +24,7 @@ function fakes(opts: { channel?: string | null; store?: boolean; publishFails?: 
   const deps = {
     key: KEY,
     cliqKey: CLIQ,
+    people: createPeople({ tables: createMemoryTables(schema) }),
     store: {
       ready: async () => opts.store !== false,
       get: async (pk: string, doc: string) => rows.get(`${pk}|${doc}`) ?? null,

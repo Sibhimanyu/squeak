@@ -92,7 +92,7 @@ All data is in three Catalyst services plus Data Streams. Nothing is on disk.
 - **People tables (Data Store, source of truth for who is in a Pond).** Eight tables (`people-schema.json`, names in
   `people.js:34`): `people_accounts`, `people_devices`, `people_push_tokens`, `people_ponds`, `people_memberships`,
   `people_slots`, `people_invites`, `people_invite_locks`. Written only through `createPeople`. Read by handler.js, `live/hub.js`.
-  Present only when `SQUEAK_PEOPLE_TABLES=on` (`index.js:243`); without it the relay behaves as before the tables.
+  Always present (02.9a dropped the `SQUEAK_PEOPLE_TABLES` switch); `createRelay` throws without it.
 - **Sealed store (NoSQL table `squeak_docs`, keyed `pk` + `doc`, JSON in `data`).** Two families.
   - Pond content under `channels/<pond>/<kind>`: `members`, `keys`, `threads`, `tevents`, `room`, `rposts`, `rtasks`, `pond`,
     `joins`, `holds`, `tcmds`, plus relay-written `devreqs` (account-device requests and removal notes) and `roomnote`.
@@ -197,7 +197,7 @@ v.role === "viewer" ? "viewer" : "member"`. Two sources answer "who owns it" and
   a Mac key (`x-squeak-mac-key` and a non-operator `x-squeak-relay`, `:1960`-`:1962`), and `/changes` has its own early branch
   for account tokens (`:2086`) before the general one (`:2287`). The model works but is only readable by reading all of `handle`.
 - `deps.people` is optional on 65 lines. Most invitation and People routes assume it and a few silently fall back (overview,
-  `/changes`, leave); two relays (with and without tables) are both supported forever by `SQUEAK_PEOPLE_TABLES`.
+  `/changes`, leave); a relay without the people tables is no longer supported (02.9a).
 - `invitesChanged` is passed to `people.onChange` and fans out a notice in handler.js, while `withRemovalNotice` wraps people in
   index.js. The relay publishes through two layers for one concern (`live-notice.js` and `publishNotice`).
 

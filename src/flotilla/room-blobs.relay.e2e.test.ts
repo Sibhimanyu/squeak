@@ -24,6 +24,7 @@ import { RoomSync } from "./room-sync.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { FlotillaService } from "./service.js";
 import { FlotillaError } from "./types.js";
+import { memoryPeople } from "./relay-people.test-fixture.js";
 
 const require = createRequire(import.meta.url);
 const fn = new URL("../../cloud/catalyst-relay/functions/squeak_relay/", import.meta.url).pathname;
@@ -98,6 +99,7 @@ const listen = async (server: ReturnType<typeof createServer>) => {
 beforeAll(async () => {
   const common = {
     key: RELAY_KEY,
+    people: memoryPeople(),
     store: numberingStore(),
     streams: streams.deps,
     hosted: true,

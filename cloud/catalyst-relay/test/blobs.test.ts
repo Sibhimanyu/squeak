@@ -185,8 +185,6 @@ describe("who may fetch", () => {
     expect((await call(deps, "GET", blobUrl(), {})).status).toBe(401);
     expect((await call(deps, "GET", blobUrl(), { "x-squeak-relay": "wrong" })).status).toBe(401);
     expect((await call(deps, "GET", blobUrl(), { "x-squeak-account": "at.bad" })).status).toBe(401);
-    const noTables = { ...deps, people: undefined };
-    expect((await call(noTables, "GET", blobUrl(), account("u2"))).status).toBe(403);
   });
 
   it("a removed member can no longer fetch: their token is revoked and their account is out of the Pond", async () => {

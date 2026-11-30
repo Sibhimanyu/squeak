@@ -132,13 +132,4 @@ describe("POST /admin/clean-start", () => {
     expect((await post(w.deps, CONFIRM, { "x-squeak-pond-token": "pt.x.y.1.z" })).status).toBe(401);
     expect(w.has(`channels/${POND}/room`, "r1")).toBe(true);
   });
-
-  it("still clears the document store when no people tables are wired", async () => {
-    const w = world({ people: undefined });
-    w.put(`channels/${OLD_POND}/room`, "r2");
-    const r = await post(w.deps, { ...CONFIRM, pondIds: [OLD_POND] });
-    expect(r.status).toBe(200);
-    expect(r.json.people).toBeNull();
-    expect(w.has(`channels/${OLD_POND}/room`, "r2")).toBe(false);
-  });
 });

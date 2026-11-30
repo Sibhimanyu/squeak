@@ -202,7 +202,7 @@ describe("GET /changes", () => {
     expect((await changes(deps, `pond=${POND}&since=abc`)).status).toBe(400);
   });
 
-  it("refuses a non-member: another account, a removed member, a Relay without the tables, a guest of another Pond", async () => {
+  it("refuses a non-member: another account, a removed member, a guest of another Pond", async () => {
     const { deps, people } = world();
     await people.upsertAccount({ userId: "u1", email: "owner@example.com", name: "Owner" });
     await people.upsertAccount({ userId: "u2", email: "guest@example.com", name: "Guest" });
@@ -224,9 +224,6 @@ describe("GET /changes", () => {
 
     await people.removeMember({ pondId: POND, userId: "u2", reason: "removed" });
     expect((await changes(deps, q, token("u2", "guest@example.com"))).status).toBe(403);
-
-    const noTables = { ...deps, people: undefined };
-    expect((await changes(noTables, q, token("u1", "owner@example.com"))).status).toBe(403);
 
     const guest = { "x-squeak-pond-token": scoped.issue(KEY, POND, "m1", Date.now(), 600, "member").token };
     expect((await changes(deps, q, guest)).status).toBe(200);
