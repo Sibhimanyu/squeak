@@ -20,7 +20,7 @@ const SEALED_HEAD = /^[A-Za-z0-9]{1,8}\./;
 /** nonce (12) + tag (16): the least a sealed blob can hold besides the head. */
 const BOX_OVERHEAD = 28;
 /** Kinds a blob may be referenced from: the Owner's posts and a Member's own. */
-const REF_KINDS = new Set(["room", "rposts"]);
+const { ROOM_KINDS: REF_KINDS } = require("./kinds");
 /** A blob whose post never arrived is an orphan after this long, and may be swept when the Pond is full. */
 const ORPHAN_MS = 60 * 60 * 1000;
 

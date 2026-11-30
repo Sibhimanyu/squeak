@@ -10,10 +10,11 @@
 // Reads are of sealed documents in the pond's own channel for every scope; writes never reach members, keys or pond.
 const crypto = require("node:crypto");
 
-const POND = /^[A-Za-z0-9_-]{22,64}$/;
+const { POND_ID: POND } = require("./ids");
+const { WRITE_SCOPE_KINDS } = require("./kinds");
 const MEMBER = /^[A-Za-z0-9_-]{1,64}$/;
 /** What a guest's token may write: its commands, join request and holds. Room posts (rposts) are the inbox the owner Mac applies; never room, rtasks, members, keys, threads or tevents. */
-const GUEST_WRITE = new Set(["tcmds", "joins", "holds", "rposts"]);
+const GUEST_WRITE = WRITE_SCOPE_KINDS;
 /** A Mac member also starts threads, so it writes its threads and their event batches. */
 const MEMBER_WRITE = new Set([...GUEST_WRITE, "threads", "tevents"]);
 /** A joining device's token (an account's new device) only reads: what the Owner's Mac seals for it is read, nothing is written. */

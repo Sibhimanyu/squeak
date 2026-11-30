@@ -1,0 +1,34 @@
+// Names the relay-owned partition and table key strings the relay uses, so a key is spelled once. Owns names only: no
+// logic. The relay-owned partitions are never reachable through /doc or /list (parseDocPath only names channels/...).
+module.exports = {
+  // Partitions of the squeak_docs store.
+  FEED_PK: "feed",
+  HEAD_PK: "feedhead",
+  ACCT_PONDS_PK: "acctponds",
+  AVATAR_PK: "avatars",
+  NAMES_PK: "names",
+  AVATAR_RATE_PK: "avatar-writes",
+  ZOHO_PK: "zoho-photo",
+  DEVREQ_RATE_PK: "devreq-rate",
+  PONDDEV_RATE_PK: "ponddev-rate",
+  SEEN_PK: "macseen",
+  ASK_PK: "macask",
+  INVITE_PREVIEW_PK: "invite-preview",
+  INVITE_MAIL_PK: "invite-mail",
+  INVITE_MAIL_STATE_PK: "invite-mail-state",
+  COUNTER_PK: "roombytes",
+  MACLINKS_PK: "maclinks",
+  // Tenant tables (tenants.js).
+  MAC_KEYS: "mac-keys",
+  MAC_OWNERS: "mac-owners",
+  CHANNEL_OWNERS: "channel-owners",
+  USAGE: "usage",
+  CLIQ_TOKENS: "cliq-tokens",
+  HIST_TOKENS: "hist-tokens",
+  HIST_USAGE: "hist-usage",
+  /** `channels/<channel>/<kind>`: the partition of one kind in a channel. */
+  kindPk: (channel, kind) => `channels/${channel}/${kind}`,
+  /** `pins/<pondId>` and `revoked/<pondId>`: a Pond's pinned and revoked tokens. */
+  pinsPk: (pondId) => `pins/${pondId}`,
+  revokedPk: (pondId) => `revoked/${pondId}`,
+};

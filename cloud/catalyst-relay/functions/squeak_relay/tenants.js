@@ -11,14 +11,8 @@
 const crypto = require("node:crypto");
 const { CHANNEL } = require("./rules");
 
-const MAC_KEYS = "mac-keys";
-const MAC_OWNERS = "mac-owners";
-const CHANNEL_OWNERS = "channel-owners";
-const USAGE = "usage";
-const CLIQ_TOKENS = "cliq-tokens";
+const { MAC_KEYS, MAC_OWNERS, CHANNEL_OWNERS, USAGE, CLIQ_TOKENS, HIST_TOKENS, HIST_USAGE } = require("./relay-keys");
 const CLIQ_TOKEN_SHAPE = /^[A-Za-z0-9_-]{43}$/;
-const HIST_TOKENS = "hist-tokens";
-const HIST_USAGE = "hist-usage";
 /** What one account may keep sealed in the cloud as history, all its Macs together. */
 const HIST_MAX_BYTES = 50 * 1024 * 1024;
 const HIST_MAX_DOCS = 4000;

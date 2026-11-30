@@ -10,20 +10,7 @@ const UPDATE_MESSAGE = "Update Squeak to keep using shared Ponds";
 const CLIENT_HEADER = "x-squeak-client";
 
 /** The kinds that belong to Ponds. Every other kind in kinds.json is the iPhone's or the voice add-on's channel (docs/cloud-layer.md). */
-const POND_KINDS = new Set([
-  "pond",
-  "members",
-  "joins",
-  "threads",
-  "tevents",
-  "holds",
-  "tcmds",
-  "keys",
-  "room",
-  "rposts",
-  "rtasks",
-  "roomnote",
-]);
+const { POND_KINDS } = require("./kinds");
 
 /** "mac/2.34.8" -> { kind: "mac", version: [2, 34, 8] }; a version that is not dotted numbers (a dev build) has none. */
 function parseClient(value) {

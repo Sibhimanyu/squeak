@@ -103,12 +103,12 @@ const sameKey = (given, expected) =>
  * Kinds no pond token may touch. devreqs (a signed-in account's
  * request to add a device to its Mac) are written only by the relay itself; devresults is written by the Mac (relay key).
  */
-const RELAY_OWNED_KINDS = new Set(["devreqs", "devresults"]);
+const { RELAY_OWNED_KINDS, NO_KEY_PUT_KINDS } = require("./kinds");
 const isRelayOwned = (kind) => RELAY_OWNED_KINDS.has(kind);
 /** The relay key itself never PUTs these two: the relay alone writes them (devresults is the Mac's answer, so it may). */
 /** The one history document that wakes readers (the index); pages are read by id from it, so they stay quiet. */
 const HIST_INDEX = "idx";
-const NO_KEY_PUT = new Set(["devreqs", "roomnote"]);
+const NO_KEY_PUT = NO_KEY_PUT_KINDS;
 const TICKET_TTL_MS = 10 * 60 * 1000;
 const NAMES_MAX = 50;
 const APP_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -116,15 +116,12 @@ const REQUEST_TTL_MS = 10 * 60 * 1000;
 const MAX_OPEN_REQUESTS = 3;
 /** Device requests one account may make per minute, across all its Macs: a stolen token cannot spray device keys. */
 const DEVREQ_PER_MINUTE = 5;
-const DEVREQ_RATE_PK = "devreq-rate";
 /** The last time a Mac's own key called the relay (`macseen/<macId>`), stamped at most this often, for "Your Macs". */
-const SEEN_PK = "macseen";
 const SEEN_STAMP_MS = 60 * 1000;
 /** Online within this long of the last call, asleep within `ASLEEP_MS`, offline beyond (the web and iPhone word it the same). */
 const ONLINE_MS = 3 * 60 * 1000;
 const ASLEEP_MS = 12 * 60 * 60 * 1000;
 /** `macask/<macId>` = `{ ask: boolean }`: the Mac's own word on "Ask before adding my own devices", for the list. */
-const ASK_PK = "macask";
 /** Per process, not per request: a request builds its own relay. */
 const seenStamped = new Map();
 const USER_ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -137,8 +134,6 @@ const NO_STORE = { "Cache-Control": "no-store" };
  * account reads it (\`GET /account/ponds\`). A device of the account asks to be added with \`POST /account/pond-devices\`,
  * which writes the relay-owned \`devreqs\` document in the pond's channel: its presence is the relay's attestation.
  */
-const ACCT_PONDS_PK = "acctponds";
-const PONDDEV_RATE_PK = "ponddev-rate";
 const PONDDEV_PER_MINUTE = 10;
 const PONDDEV_TOKEN_TTL_SEC = 24 * 60 * 60;
 const ACCT_INDEX_MAX = 50;
@@ -147,9 +142,6 @@ const DEVICE_CLIENTS = new Set(["mac", "web", "ios"]);
 /** The most devices one account lists in Settings > Your devices. */
 const DEVICES_PER_ACCOUNT = 20;
 /** The profile photo: relay-owned partition keys (not channels/..., so parseDocPath/parseKindPath can never name them). */
-const AVATAR_PK = "avatars";
-const NAMES_PK = "names";
-const AVATAR_RATE_PK = "avatar-writes";
 const AVATAR_MAX_BYTES = 64 * 1024;
 /** base64 of the largest photo, plus the JSON around it. */
 const AVATAR_MAX_BODY = Math.ceil((AVATAR_MAX_BYTES * 4) / 3) + 1024;
@@ -157,7 +149,6 @@ const AVATAR_WRITES_PER_HOUR = 20;
 const HOUR_MS = 60 * 60 * 1000;
 const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 /** The Zoho photo hand-over: a relay-owned pk (like "avatars", no /doc or /list path names it), kept ten minutes. */
-const ZOHO_PK = "zoho-photo";
 const ZOHO_TTL_MS = 10 * 60 * 1000;
 const ZOHO_PHOTO_MAX_BYTES = 256 * 1024; // base64 of this stays under a NoSQL item's ~400 KB
 const ZOHO_FETCH_MS = 10_000;
@@ -181,21 +172,31 @@ const handoffReturn = (value) => {
   }
 };
 /** Invite email (docs/cloud-layer.md): limits and the fixed sentences a failure may carry. */
-const INVITE_PREVIEW_PK = "invite-preview";
 const INVITE_PREVIEW_PER_MIN = 60;
 const INVITE_PREVIEW_MEMBERS = 10;
-const INVITE_MAIL_PK = "invite-mail";
-const INVITE_MAIL_STATE_PK = "invite-mail-state";
 const INVITE_MAIL_MAX = 10;
 const INVITE_MAIL_PER_MAC_DAY = 20;
 const INVITE_PAGE = "https://squeak.onslate.in/invite";
 const DAY_MS = 24 * HOUR_MS;
-/** An invitation lives a week (people.js clears finished ones a week after they were reached). */
-const INVITE_TTL_MS = 7 * DAY_MS;
+/** The relay-owned partition keys (relay-keys.js), the invitation lifetime (people.js) and the one email normaliser and shape (ids.js). */
+const {
+  DEVREQ_RATE_PK,
+  SEEN_PK,
+  ASK_PK,
+  ACCT_PONDS_PK,
+  PONDDEV_RATE_PK,
+  AVATAR_PK,
+  NAMES_PK,
+  AVATAR_RATE_PK,
+  ZOHO_PK,
+  INVITE_PREVIEW_PK,
+  INVITE_MAIL_PK,
+  INVITE_MAIL_STATE_PK,
+} = require("./relay-keys");
+const { INVITE_TTL_MS } = require("./people");
+const { normEmail, EMAIL_SHAPE: EMAIL } = require("./ids");
 const MAIL_NOT_SET = "Squeak's email isn't set up yet.";
 const MAIL_FAILED = "Squeak couldn't send the email right now. Try again later.";
-const normEmail = (e) => String(e).trim().toLowerCase();
-const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
 
 const send = (res, status, body, headers) => {
   if (body === undefined) {

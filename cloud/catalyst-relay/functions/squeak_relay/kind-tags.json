@@ -1,0 +1,34 @@
+{
+  "feed": [
+    "pond",
+    "members",
+    "joins",
+    "threads",
+    "tevents",
+    "holds",
+    "tcmds",
+    "keys",
+    "room",
+    "rposts",
+    "rtasks",
+    "roomnote"
+  ],
+  "pond": [
+    "pond",
+    "members",
+    "joins",
+    "threads",
+    "tevents",
+    "holds",
+    "tcmds",
+    "keys",
+    "room",
+    "rposts",
+    "rtasks",
+    "roomnote"
+  ],
+  "write-scope": ["joins", "holds", "tcmds", "rposts"],
+  "relay-owned": ["devreqs", "devresults"],
+  "room-content": ["room", "rposts"],
+  "no-key-put": ["roomnote", "devreqs"]
+}
