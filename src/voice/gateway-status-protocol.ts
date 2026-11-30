@@ -1,6 +1,6 @@
 import type { ChannelDoc } from "../cloud/store.js";
 import { openBody, sealBody } from "./relay-protocol.js";
-import { cleanVersion } from "./addon-update.js";
+import { cleanVersion } from "./gateway-update.js";
 
 /**
  * What the Home Assistant add-on tells the Mac about itself (docs: .context/gateway-pairing-contract.md): a sealed doc

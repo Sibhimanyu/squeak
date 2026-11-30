@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { chooseSpeaker, envFromAddonOptions } from "./gateway-main.js";
+import { chooseSpeaker, envFromGatewayOptions } from "./gateway-main.js";
 import { EspeakSpeaker } from "./tts.js";
 import { wavDurationMs } from "./tts.js";
 
-describe("envFromAddonOptions", () => {
+describe("envFromGatewayOptions", () => {
   it("maps add-on options to the settings the Mac reads, skipping blanks and non-strings", () => {
     expect(
-      envFromAddonOptions({
+      envFromGatewayOptions({
         sip_host: "1348.3cx.cloud",
         sip_proxy: " 192.168.68.114:5060 ",
         pin: "",
@@ -20,11 +20,11 @@ describe("envFromAddonOptions", () => {
       SQUEAK_VOICE_PROXY: "192.168.68.114:5060",
       SQUEAK_VOICE_PASSWORD: "pw",
     });
-    expect(envFromAddonOptions(null)).toEqual({});
+    expect(envFromGatewayOptions(null)).toEqual({});
   });
 
   it("ignores a leftover pin or callee option: both are set from the app", () => {
-    expect(envFromAddonOptions({ pin: "2008", callee: "101", sip_host: "h" })).toEqual({ SQUEAK_VOICE_HOST: "h" });
+    expect(envFromGatewayOptions({ pin: "2008", callee: "101", sip_host: "h" })).toEqual({ SQUEAK_VOICE_HOST: "h" });
   });
 });
 

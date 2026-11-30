@@ -1,5 +1,5 @@
 /**
- * The add-on updating itself on the Mac's word (docs: .context/addon-update-contract.md). It learns the newest
+ * The add-on updating itself on the Mac's word (docs: .context/gateway-update-contract.md). It learns the newest
  * version on its own, from a fixed address, and only ever asks Home Assistant's Supervisor (a fixed address too) to
  * update it when that version is newer than the running one. Nothing in a message chooses a URL, a version or a
  * token; the Supervisor token comes from the environment and is never logged, stored or sent anywhere else.
@@ -53,38 +53,38 @@ export function isNewer(latest: string | null | undefined, current: string | nul
 }
 
 /** The add-on that takes the Mac's call clips after the call is placed, and speaks the question flow (docs/voice.md). */
-export const LATE_CLIPS_ADDON = "0.11.0";
+export const LATE_CLIPS_GATEWAY = "0.11.0";
 
 /** The add-on that offers 9 (a message for the chat that asked) and 0 (its status) on a call out. */
-export const FOLLOW_UP_ADDON = "0.11.7";
+export const FOLLOW_UP_GATEWAY = "0.11.7";
 
 /** The add-on that talks a call out through by voice (`talk`): listens after the question, answers, reads back, sends. */
-export const VOICE_FIRST_ADDON = "0.12.0";
+export const VOICE_FIRST_GATEWAY = "0.12.0";
 
 /** The add-on whose dialog talks a call with no options through (a call back: "call me back when you're done"). */
-export const CALLBACK_ADDON = "0.14.0";
+export const CALLBACK_GATEWAY = "0.14.0";
 
 /** The add-on that can stay on the line while a chat works (`hold`: check-ins, and a key for what it is thinking). */
-export const HOLD_ADDON = "0.15.0";
+export const HOLD_GATEWAY = "0.15.0";
 
 /** The add-on that plays a spoken answer sentence by sentence as the Mac makes it (`audioFollows` on an answer). */
-export const ANSWER_STREAM_ADDON = "0.17.0";
+export const ANSWER_STREAM_GATEWAY = "0.17.0";
 
 /** The add-on whose call-in menu offers "a new chat" (key 0 in a workspace's chat menu: `newchat` and `start` messages). */
-export const NEW_CHAT_ADDON = "0.18.0";
+export const NEW_CHAT_GATEWAY = "0.18.0";
 
 /** The add-on that plays a read-back sentence by sentence as the Mac makes it (`audioFollows` on a `transcript`), and waits for a late sentence. */
-export const READBACK_STREAM_ADDON = "0.19.0";
+export const READBACK_STREAM_GATEWAY = "0.19.0";
 
 /**
  * The add-on that plays the Mac's clip on a refusal (`audio` on `refused`), says varied waiting lines in the owner's
  * persona (`fillers` in the directory), and takes a menu answer by voice (`pickByVoice`, `pick` up and down). The Mac
  * sends each only to an add-on at least this new; an older one ignores the fields and works as before.
  */
-export const VOICE_MENU_ADDON = "0.20.0";
+export const VOICE_MENU_GATEWAY = "0.20.0";
 
 /** Whether an add-on reporting `version` is at least `minimum`; false when its version is unknown. */
-export function addonSupports(version: string | null | undefined, minimum: string): boolean {
+export function gatewaySupports(version: string | null | undefined, minimum: string): boolean {
   return cleanVersion(version) !== null && !isNewer(minimum, version);
 }
 
@@ -104,7 +104,7 @@ export type FetchLike = (
   text(): Promise<string>;
 }>;
 
-export interface AddonUpdaterOptions {
+export interface GatewayUpdaterOptions {
   /** The running version (config.yaml's). */
   version: string;
   fetch?: FetchLike;
@@ -153,13 +153,13 @@ export function pickUpdateEntity(states: unknown, info: Pick<SelfInfo, "slug" | 
   return (candidates.find((c) => c.byIcon) ?? candidates[0])?.id ?? null;
 }
 
-export class AddonUpdater {
+export class GatewayUpdater {
   private latestSeen: string | null = null;
   private timer: NodeJS.Timeout | null = null;
   private updating = false;
   private readonly fetchFn: FetchLike;
 
-  constructor(private readonly options: AddonUpdaterOptions) {
+  constructor(private readonly options: GatewayUpdaterOptions) {
     this.fetchFn = options.fetch ?? ((url, init) => fetch(url, init));
   }
 

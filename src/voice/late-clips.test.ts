@@ -11,7 +11,7 @@ import type { Clip } from "./clips.js";
 import type { CallScript } from "./dialog.js";
 import { VoiceGateway } from "./gateway.js";
 import { renderCallClips } from "./natural-voice.js";
-import { addonSupports } from "./addon-update.js";
+import { gatewaySupports } from "./gateway-update.js";
 import { RelayLine } from "./relay-line.js";
 import { CachedSpeaker, type Speaker } from "./tts.js";
 
@@ -209,10 +209,10 @@ describe("rendering and versions", () => {
   });
 
   it("knows which add-on versions take clips late", () => {
-    expect(addonSupports("0.11.0", "0.11.0")).toBe(true);
-    expect(addonSupports("0.12.3", "0.11.0")).toBe(true);
-    expect(addonSupports("0.10.0", "0.11.0")).toBe(false);
-    expect(addonSupports(undefined, "0.11.0")).toBe(false);
-    expect(addonSupports("junk", "0.11.0")).toBe(false);
+    expect(gatewaySupports("0.11.0", "0.11.0")).toBe(true);
+    expect(gatewaySupports("0.12.3", "0.11.0")).toBe(true);
+    expect(gatewaySupports("0.10.0", "0.11.0")).toBe(false);
+    expect(gatewaySupports(undefined, "0.11.0")).toBe(false);
+    expect(gatewaySupports("junk", "0.11.0")).toBe(false);
   });
 });

@@ -181,7 +181,7 @@ An add-on from before `pinctl` never answers, and the Mac then says "The Home As
 update it." The Mac asks `status` at start and when the voice view is read with a cache older than a minute; until
 the first answer the view says `unknown`.
 
-**Updating the add-on from the Mac** (`addon-update.ts`; Home Assistant docs: contributors.home-assistant.io/apps/guides/communication/,
+**Updating the add-on from the Mac** (`gateway-update.ts`; Home Assistant docs: contributors.home-assistant.io/apps/guides/communication/,
 /apps/supervisor-api/, /apps/reference/configuration/). The Supervisor refuses any add-on updating itself
 (`POST /addons/self/update` and `/store/addons/self/update` answer 403 "can't update itself", whatever `hassio_role`;
 `supervisor/api/store.py`), so the add-on asks Home Assistant **Core** instead. The sequence, on the Mac's `gwcmd update`:
@@ -301,7 +301,7 @@ have no new chat.
 - `voicedir`: a directory workspace gains `newChat`, a 1-based index (1 to 9) into that version's list of workspaces a chat
   may be started in. The Mac keeps the Conductor workspace ids behind the indices (`newChatSpaces`, per kept version)
   and the add-on can only say "workspace number 2". A workspace gets one only if Conductor knows it (`findNewChatWorkspace`)
-  and the add-on is 0.18.0 or newer (`NEW_CHAT_ADDON`, `addonSupports` as for `audioFollows`): an older add-on never
+  and the add-on is 0.18.0 or newer (`NEW_CHAT_GATEWAY`, `gatewaySupports` as for `audioFollows`): an older add-on never
   sees `newChat`, and the list's version changes with the ids, so it is published again when the add-on updates.
 - `voiceup` `newchat`: `{ dirVersion, workspace, audio }` (`audio` non-empty base64 Opus, at most `MAX_AUDIO_CHARS`; from add-on 0.19.0 `audioParts` instead, see "The recording goes up while you speak").
   Answered by `voicedown` `transcript` (+ optional `model`).
@@ -337,7 +337,7 @@ when each clip was sent, and what played first.
 ### Spoken answers play as they are made (add-on 0.17.0)
 
 An answer or a conversation turn used to wait for the Mac to render the whole text before replying, 7-9 s on a real
-call. For an add-on from 0.17.0 (`ANSWER_STREAM_ADDON`, read from the add-on's status like the others) and a text of two
+call. For an add-on from 0.17.0 (`ANSWER_STREAM_GATEWAY`, read from the add-on's status like the others) and a text of two
 or more sentences, the Mac replies as soon as the first sentence's clip is ready (or the usual 20 s budget ends, then
 text only as before). The `answer` / `talk` message carries the full `text`, `audio` (the clip of the first sentence
 only) and `audioFollows: { parts }`: every sentence in order, each exactly the words its clip says
@@ -350,7 +350,7 @@ add-on deletes the documents when the answer is done; the Mac deletes any left a
 recording behave as before, after the whole answer. An older add-on never gets `audioFollows` and keeps the single full
 clip; an older Mac never sends it, so a newer add-on speaks the whole answer as before.
 
-**Add-on 0.19.0 (`READBACK_STREAM_ADDON`).** Two changes on the same machinery.
+**Add-on 0.19.0 (`READBACK_STREAM_GATEWAY`).** Two changes on the same machinery.
 
 - _The read-back plays as it is made._ The `transcript` message (a memo's read-back and a new chat's) gains `audio` (the
   clip of the first part) and `audioFollows: { parts }`, later parts as `replyaudio-<memo id>-<n>` documents, written by
@@ -544,7 +544,7 @@ answers) hangs up; a call back asked for with the send hangs up too, since that 
   question, and the call goes back to listening, so the conversation carries on. A chat that never starts working is
   waited for 60 s, then reported ("I don't see it working yet."). The hold ends after 10 minutes ("You'll get a card
   when it's done") or when the chat disappears. Hash hangs up at any time.
-- Offered only to an add-on that runs the hold loop (`HOLD_ADDON`, 0.15.0); older ones hang up after the send as
+- Offered only to an add-on that runs the hold loop (`HOLD_GATEWAY`, 0.15.0); older ones hang up after the send as
   before. `MemoInbox` `hold` dependency: `supported`, `state`, `ended`, `peek`.
 
 ## Terse by default, and a character you set (Squeak for Mac 2.12.32)
@@ -603,7 +603,7 @@ Two kinds of fixed line, two routes (add-on 0.20.0 for the second):
 - **What comes from the Mac** (a refusal, a talk reply, a new chat's outcome, the lines that name a chat: `mac-says.ts`) is not
   uploaded. Each rides in the message that carries it: answers, talk replies and new-chat outcomes already had `audio`; `refused`
   now has an optional `audio` (the clip of exactly `reason`, dropped on read if it says anything else), attached by the Mac within
-  1.5 s (`REFUSAL_AUDIO_BUDGET_MS`) and only to an add-on that reports 0.20.0 or newer (`VOICE_MENU_ADDON`). The add-on hands it
+  1.5 s (`REFUSAL_AUDIO_BUDGET_MS`) and only to an add-on that reports 0.20.0 or newer (`VOICE_MENU_GATEWAY`). The add-on hands it
   to the phone (`refusalWords`) and then says the reason. The Mac makes all of these sentences ahead of any call
   (`prepareMacSays`: `NaturalVoice.prewarm`, background priority, local only), so attaching is a cache hit. The add-on says a
   refusal and "Goodbye." as two lines (it used to join them).

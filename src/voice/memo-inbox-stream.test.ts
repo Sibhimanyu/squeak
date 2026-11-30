@@ -192,12 +192,12 @@ describe("MemoInbox: an answer goes out after its first sentence", () => {
 
 describe("the version gate and the wire shape", () => {
   it("streams answers only to an add-on from 0.17.0", async () => {
-    const { addonSupports, ANSWER_STREAM_ADDON } = await import("./addon-update.js");
-    expect(ANSWER_STREAM_ADDON).toBe("0.17.0");
-    expect(addonSupports("0.16.1", ANSWER_STREAM_ADDON)).toBe(false);
-    expect(addonSupports("0.17.0", ANSWER_STREAM_ADDON)).toBe(true);
-    expect(addonSupports("0.18.2", ANSWER_STREAM_ADDON)).toBe(true);
-    expect(addonSupports(null, ANSWER_STREAM_ADDON)).toBe(false);
+    const { gatewaySupports, ANSWER_STREAM_GATEWAY } = await import("./gateway-update.js");
+    expect(ANSWER_STREAM_GATEWAY).toBe("0.17.0");
+    expect(gatewaySupports("0.16.1", ANSWER_STREAM_GATEWAY)).toBe(false);
+    expect(gatewaySupports("0.17.0", ANSWER_STREAM_GATEWAY)).toBe(true);
+    expect(gatewaySupports("0.18.2", ANSWER_STREAM_GATEWAY)).toBe(true);
+    expect(gatewaySupports(null, ANSWER_STREAM_GATEWAY)).toBe(false);
   });
 
   it("drops audioFollows that does not match its first clip", async () => {

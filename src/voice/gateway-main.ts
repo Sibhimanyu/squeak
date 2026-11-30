@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { createCloudStore } from "../cloud/config.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
-import { watchAddonMove } from "../cloud/move.js";
+import { watchGatewayMove } from "../cloud/move.js";
 import { SwitchableStore } from "../cloud/switchable-store.js";
 import { readPairingCode, realtimeDatabaseOrigin } from "./pair-protocol.js";
 import {
@@ -17,7 +17,7 @@ import {
   writeSavedPairing,
   type PairingStore,
   type SavedPairing,
-} from "./addon-pairing.js";
+} from "./gateway-pairing.js";
 import { logger } from "../utils/logger.js";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -35,10 +35,10 @@ import { SipPhone, wavOf } from "./sip-phone.js";
 import { RelayUplink } from "./uplink.js";
 import type { CallQuality } from "./line-quality.js";
 import { EspeakSpeaker, PiperSpeaker, setSpeechSlowHook, type Speaker } from "./tts.js";
-import { GatewayEventLog, startLogPublisher } from "./addon-event-log.js";
-import { claimWithMac } from "./addon-claim.js";
-import { startPanel } from "./addon-panel.js";
-import { AddonUpdater } from "./addon-update.js";
+import { GatewayEventLog, startLogPublisher } from "./gateway-event-log.js";
+import { claimWithMac } from "./gateway-claim-request.js";
+import { startPanel } from "./gateway-panel.js";
+import { GatewayUpdater } from "./gateway-update.js";
 import { RENDEZVOUS_DATABASE } from "./claim-protocol.js";
 import type { CloudLocation } from "../cloud/location.js";
 import type { Clip } from "./clips.js";
@@ -48,13 +48,13 @@ import type { Clip } from "./clips.js";
 const PREWARM_WAIT_MS = 20_000;
 /** The same wait once the Mac is known to send recordings. */
 const MAC_AUDIO_WAIT_MS = 5 * 60_000;
-const ADDON_OPTIONS = "/data/options.json";
+const GATEWAY_OPTIONS = "/data/options.json";
 /** Channel, key and database address once paired (0600): what the removed database_url/channel/key options held. */
 const PAIRING_FILE = "/data/pairing.json";
 /** The fingerprint of the last code tried, so a restart never spends a used or expired code again. */
 const PAIR_TRIED_FILE = "/data/pairing-tried.json";
 /** The add-on's own config.yaml is copied into the image; its `version:` line is the one source of the version. */
-const ADDON_CONFIG = "/app/config.yaml";
+const GATEWAY_CONFIG = "/app/config.yaml";
 
 // database_url, channel and key are legacy: an old options.json that still has them wins over pairing.json.
 const OPTION_TO_ENV: Record<string, keyof VoiceEnv | "SQUEAK_REMOTE_DATABASE_URL" | "SQUEAK_VOICE_PAIRING_CODE"> = {
@@ -73,7 +73,7 @@ const OPTION_TO_ENV: Record<string, keyof VoiceEnv | "SQUEAK_REMOTE_DATABASE_URL
 };
 
 /** An add-on's options file, as the same settings the Mac reads from `.env`. */
-export function envFromAddonOptions(options: unknown): Record<string, string> {
+export function envFromGatewayOptions(options: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (typeof options !== "object" || options === null) return out;
   for (const [option, name] of Object.entries(OPTION_TO_ENV)) {
@@ -100,7 +100,7 @@ function databaseUrl(value: string | undefined): string {
 }
 
 /** The add-on's version from its config.yaml, or "unknown". */
-export function addonVersion(file = ADDON_CONFIG): string {
+export function gatewayVersion(file = GATEWAY_CONFIG): string {
   try {
     return /^version:\s*"?([^"\s]+)"?/m.exec(fs.readFileSync(file, "utf8"))?.[1] ?? "unknown";
   } catch {
@@ -364,11 +364,11 @@ export function chooseSpeaker(env: Record<string, string | undefined>): Speaker 
 
 /** `squeak voice-gateway`: runs until stopped. Returns the exit code if it cannot start. */
 export async function runGateway(): Promise<number> {
-  let env: Record<string, string | undefined> = fs.existsSync(ADDON_OPTIONS)
-    ? { ...process.env, ...envFromAddonOptions(JSON.parse(fs.readFileSync(ADDON_OPTIONS, "utf8"))) }
+  let env: Record<string, string | undefined> = fs.existsSync(GATEWAY_OPTIONS)
+    ? { ...process.env, ...envFromGatewayOptions(JSON.parse(fs.readFileSync(GATEWAY_OPTIONS, "utf8"))) }
     : process.env;
   let started: { stop(): void } = { stop: () => undefined };
-  const version = addonVersion();
+  const version = gatewayVersion();
   const events = new GatewayEventLog();
   const note = (level: "info" | "warn", text: string): void => events.note(level, text);
   events.note("info", `Add-on ${version} started`);
@@ -380,7 +380,7 @@ export async function runGateway(): Promise<number> {
   let phoneLive: SipPhone | null = null;
   let pinLive: PinKeeper | null = null;
   // Asks Home Assistant's Supervisor for an update only on the paired Mac's word; the token stays in this call's env read.
-  const updater = new AddonUpdater({ version, token: process.env.SUPERVISOR_TOKEN });
+  const updater = new GatewayUpdater({ version, token: process.env.SUPERVISOR_TOKEN });
   const panel = await startPanel({
     version,
     latestVersion: () => updater.latest(),
@@ -644,7 +644,7 @@ export async function runGateway(): Promise<number> {
       publishStatus = () => status.poke();
       // The Mac says where the channel lives next: verified, newer than the last, then this add-on follows and
       // announces itself on the new store.
-      const stopMove = watchAddonMove({
+      const stopMove = watchGatewayMove({
         store,
         channel: relay.channel,
         key: relay.key,

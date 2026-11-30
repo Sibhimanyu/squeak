@@ -46,7 +46,7 @@ const AUDIO_WRITE_MS = 90_000;
 const PIN_WAIT_MS = 25_000;
 
 /** What a pin control says when nothing answers: an add-on from before `pinctl` ignores it. */
-export const OLD_ADDON = "The Home Assistant add-on is too old to do that: update it.";
+export const OLD_GATEWAY = "The Home Assistant add-on is too old to do that: update it.";
 
 export type RelayStore = Pick<CloudStore, "get" | "set" | "delete" | "watch">;
 
@@ -222,7 +222,7 @@ export class RelayLine implements VoiceLine {
       kind: "pinctl",
       ...request,
     });
-    const result = await this.roundTrip(id, doc, [], at + PIN_WAIT_MS, OLD_ADDON);
+    const result = await this.roundTrip(id, doc, [], at + PIN_WAIT_MS, OLD_GATEWAY);
     if (result.status === "pinctl")
       return result.ok
         ? { ok: true, state: result.state, ...(result.policy ? { policy: result.policy } : {}) }
@@ -252,7 +252,7 @@ export class RelayLine implements VoiceLine {
       kind: "gwcmd",
       action,
     });
-    const result = await this.roundTrip(id, doc, [], at + waitMs, OLD_ADDON);
+    const result = await this.roundTrip(id, doc, [], at + waitMs, OLD_GATEWAY);
     if (result.status === "gwcmd") return result.ok ? { ok: true } : { ok: false, reason: result.reason };
     return {
       ok: false,

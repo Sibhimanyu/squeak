@@ -10,7 +10,7 @@ import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { makePairingCode, readPairGrant, readPairingCode, sealPairGrant } from "../voice/pair-protocol.js";
 import { readClaimGrant, sealClaimGrant } from "../voice/claim-protocol.js";
-import { pairingFor, readSavedPairing, savedLocation, writeSavedPairing } from "../voice/addon-pairing.js";
+import { pairingFor, readSavedPairing, savedLocation, writeSavedPairing } from "../voice/gateway-pairing.js";
 import {
   activeLocation,
   catalystLocation,
@@ -22,7 +22,7 @@ import {
 import { CloudControl } from "./control.js";
 import { CatalystStore } from "./catalyst-store.js";
 import { readLocation, relayBaseUrl, sameLocation, type CloudLocation } from "./location.js";
-import { movePath, readAddonMove, readPhoneMove, sealAddonMove, sealPhoneMove, watchAddonMove } from "./move.js";
+import { movePath, readGatewayMove, readPhoneMove, sealGatewayMove, sealPhoneMove, watchGatewayMove } from "./move.js";
 import { SwitchableStore } from "./switchable-store.js";
 
 const dirs: string[] = [];
@@ -167,11 +167,11 @@ describe("the move document", () => {
     expect(phone.at).toBe(123);
     expect(readPhoneMove(CHANNEL_KEY, phone)).toEqual({ location: CATALYST, at: 123 });
     expect(readPhoneMove(crypto.randomBytes(32).toString("base64"), phone)).toBeNull();
-    const addon = sealAddonMove(CHANNEL_KEY, FIREBASE, 456);
-    expect(readAddonMove(CHANNEL_KEY, addon)).toEqual({ location: FIREBASE, at: 456 });
+    const moved = sealGatewayMove(CHANNEL_KEY, FIREBASE, 456);
+    expect(readGatewayMove(CHANNEL_KEY, moved)).toEqual({ location: FIREBASE, at: 456 });
     // The phone's copy has no HMAC; the add-on refuses it. A doc forged under another id is refused too.
-    expect(readAddonMove(CHANNEL_KEY, phone)).toBeNull();
-    expect(readAddonMove(CHANNEL_KEY, { ...addon, sig: "0".repeat(64) })).toBeNull();
+    expect(readGatewayMove(CHANNEL_KEY, phone)).toBeNull();
+    expect(readGatewayMove(CHANNEL_KEY, { ...moved, sig: "0".repeat(64) })).toBeNull();
     expect(movePath(CHANNEL)).toBe(`channels/${CHANNEL}/state/move`);
   });
 
@@ -188,7 +188,7 @@ describe("the move document", () => {
     const { fake, store } = await fakeStore();
     const moves: number[] = [];
     let last = 0;
-    const stop = watchAddonMove({
+    const stop = watchGatewayMove({
       store,
       channel: CHANNEL,
       key: CHANNEL_KEY,
@@ -200,14 +200,14 @@ describe("the move document", () => {
       pollMs: 20,
     });
     // Unverified: another key's seal, and a plain phone-style doc.
-    fake.tree.set(movePath(CHANNEL), sealAddonMove(crypto.randomBytes(32).toString("base64"), CATALYST, 10));
+    fake.tree.set(movePath(CHANNEL), sealGatewayMove(crypto.randomBytes(32).toString("base64"), CATALYST, 10));
     await new Promise((r) => setTimeout(r, 80));
     expect(moves).toEqual([]);
-    fake.tree.set(movePath(CHANNEL), sealAddonMove(CHANNEL_KEY, CATALYST, 20));
+    fake.tree.set(movePath(CHANNEL), sealGatewayMove(CHANNEL_KEY, CATALYST, 20));
     await until(() => moves.length === 1);
     // The same or an older move is not replayed.
-    fake.tree.set(movePath(CHANNEL), sealAddonMove(CHANNEL_KEY, FIREBASE, 20));
-    fake.tree.set(movePath(CHANNEL), sealAddonMove(CHANNEL_KEY, FIREBASE, 5));
+    fake.tree.set(movePath(CHANNEL), sealGatewayMove(CHANNEL_KEY, FIREBASE, 20));
+    fake.tree.set(movePath(CHANNEL), sealGatewayMove(CHANNEL_KEY, FIREBASE, 5));
     await new Promise((r) => setTimeout(r, 80));
     expect(moves).toEqual([20]);
     stop();

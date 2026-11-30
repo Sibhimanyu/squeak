@@ -16,7 +16,7 @@ import {
 } from "./pair-protocol.js";
 import { GATEWAY_STATUS_ID, sealGatewayStatus, type GatewayStatusDoc } from "./gateway-status-protocol.js";
 import { resultPath } from "./relay-protocol.js";
-import { cleanVersion } from "./addon-update.js";
+import { cleanVersion } from "./gateway-update.js";
 
 /** What pairing leaves behind in the add-on's own storage: the three things the old options used to hold. */
 export interface SavedPairing {

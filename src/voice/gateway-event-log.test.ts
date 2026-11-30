@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ChannelDoc } from "../cloud/store.js";
 import { DocTree } from "../remote/mirror-store.js";
-import { GatewayEventLog, startLogPublisher } from "./addon-event-log.js";
+import { GatewayEventLog, startLogPublisher } from "./gateway-event-log.js";
 import { phoneLine } from "./gateway-main.js";
 import { readGatewayLog } from "./gateway-log-protocol.js";
 import { VoiceGateway } from "./gateway.js";

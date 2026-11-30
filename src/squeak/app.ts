@@ -77,7 +77,7 @@ import { RtdbRest } from "../remote/rtdb-rest.js";
 import { CloudControl } from "../cloud/control.js";
 import { HostedCloud, deferMoveRequested, hostedRelayUrl } from "../cloud/hosted.js";
 import { activeLocation, createCloudStore, readCloudConfig } from "../cloud/config.js";
-import { movePath, sealAddonMove } from "../cloud/move.js";
+import { movePath, sealGatewayMove } from "../cloud/move.js";
 import { SwitchableStore } from "../cloud/switchable-store.js";
 import { RemoteBridge } from "../remote/remote-bridge.js";
 import { LocalAdvertiser, LocalChannelServer } from "../remote/local-channel.js";
@@ -95,19 +95,19 @@ import { VoiceFillers } from "../voice/fillers.js";
 import { DirectLine } from "../voice/direct-line.js";
 import { PinKeeper, type PinPolicy, type PinState } from "../voice/pin-keeper.js";
 import { parsePinAction, type PinAction } from "../voice/relay-protocol.js";
-import { OLD_ADDON, relayLineFor, type RelayLine } from "../voice/relay-line.js";
+import { OLD_GATEWAY, relayLineFor, type RelayLine } from "../voice/relay-line.js";
 import {
-  addonSupports,
-  CALLBACK_ADDON,
-  FOLLOW_UP_ADDON,
-  HOLD_ADDON,
-  ANSWER_STREAM_ADDON,
-  VOICE_MENU_ADDON,
-  READBACK_STREAM_ADDON,
-  NEW_CHAT_ADDON,
-  LATE_CLIPS_ADDON,
-  VOICE_FIRST_ADDON,
-} from "../voice/addon-update.js";
+  gatewaySupports,
+  CALLBACK_GATEWAY,
+  FOLLOW_UP_GATEWAY,
+  HOLD_GATEWAY,
+  ANSWER_STREAM_GATEWAY,
+  VOICE_MENU_GATEWAY,
+  READBACK_STREAM_GATEWAY,
+  NEW_CHAT_GATEWAY,
+  LATE_CLIPS_GATEWAY,
+  VOICE_FIRST_GATEWAY,
+} from "../voice/gateway-update.js";
 import { GatewayPairing } from "../voice/pairing-window.js";
 import { GatewayClaim } from "../voice/gateway-claim.js";
 import { RENDEZVOUS_DATABASE } from "../voice/claim-protocol.js";
@@ -115,10 +115,10 @@ import { CallHistory } from "../voice/call-history.js";
 import { CallTrace } from "../voice/call-trace.js";
 import { GatewayLogReader } from "../voice/gateway-log.js";
 import { GatewayStatusReader, gatewayRouteView } from "../voice/gateway-status.js";
-import { isNewer } from "../voice/addon-update.js";
+import { isNewer } from "../voice/gateway-update.js";
 import { claimPath, OrphanWatch, realOrphanWatchDeps } from "./orphan-watch.js";
 import { loadMacVersion } from "../cloud/client-version.js";
-import { AddonVersionCheck } from "../voice/addon-version-check.js";
+import { GatewayVersionCheck } from "../voice/gateway-version-check.js";
 import { setEnvValues } from "../cliq/setup.js";
 import { ChannelsSetup, RESTART_DELAY_MS } from "./channels-setup.js";
 import { flags } from "./flags.js";
@@ -137,7 +137,7 @@ import {
   ReadBackClips,
   renderCallClips,
   CLIPS_BUDGET_MS,
-  OLD_ADDON_CLIPS_BUDGET_MS,
+  OLD_GATEWAY_CLIPS_BUDGET_MS,
 } from "../voice/natural-voice.js";
 import type { VoiceLine } from "../voice/relay-line.js";
 import { ensureReferenceClips, NaturalInstaller } from "../voice/natural-setup.js";
@@ -389,7 +389,7 @@ export class SqueakApp {
   private lastUpdateId = 0;
   private stopped = false;
   /** The newest add-on version, looked up by the daemon itself (the add-on's own look is 6-hourly). */
-  private readonly addonVersions = new AddonVersionCheck();
+  private readonly gatewayVersions = new GatewayVersionCheck();
   /** Cleans up if Squeak.app is dragged to the Trash; armed only for an app-managed daemon (app-install.json). */
   private orphanWatch: OrphanWatch | null = null;
 
@@ -685,7 +685,7 @@ export class SqueakApp {
         await this.remote?.announceMove(target);
         const relay = this.config.voiceRelay;
         if (relay && this.cloud)
-          await this.cloud.set(movePath(relay.channel), sealAddonMove(relay.key, target, Date.now()));
+          await this.cloud.set(movePath(relay.channel), sealGatewayMove(relay.key, target, Date.now()));
       },
     });
     const cloudStore = bridgeProjectId ? this.cloud : null;
@@ -1497,11 +1497,11 @@ export class SqueakApp {
       // An add-on from 0.19.0 plays the read-back part by part as it is made: head and tail are made ahead.
       speechParts: (parts, onPart) => this.naturalVoice.partClips(parts, onPart),
       streamsReadBack: () =>
-        this.naturalVoice.usable && addonSupports(this.gatewayStatusReader().peek().version, READBACK_STREAM_ADDON),
+        this.naturalVoice.usable && gatewaySupports(this.gatewayStatusReader().peek().version, READBACK_STREAM_GATEWAY),
       prepareSpeech: (texts) => this.readBackClips.prepareTexts(texts),
       // An add-on from 0.20.0 plays the Mac's clip on a refusal: the lines the Mac says are made ahead, locally.
       refusalAudio: () =>
-        this.naturalVoice.usable && addonSupports(this.gatewayStatusReader().peek().version, VOICE_MENU_ADDON),
+        this.naturalVoice.usable && gatewaySupports(this.gatewayStatusReader().peek().version, VOICE_MENU_GATEWAY),
       prepareMacSays: (texts) => this.naturalVoice.prewarm(texts).then(() => undefined),
       // Questions and status by phone: read-only, from the chat's own transcript; nothing reaches the replier.
       describe: (target, label) => {
@@ -1528,18 +1528,19 @@ export class SqueakApp {
       terse: () => isTerse(this.voiceSettings.settings.persona),
       // Waiting lines in the owner's character, for an add-on from 0.20.0 (it ignores them before).
       fillers: () =>
-        addonSupports(this.gatewayStatusReader().peek().version, VOICE_MENU_ADDON)
+        gatewaySupports(this.gatewayStatusReader().peek().version, VOICE_MENU_GATEWAY)
           ? this.voiceFillers.current(this.voiceSettings.settings.persona)
           : null,
       // Menus answered by voice: an add-on from 0.20.0 listens and sends the recording up; Whisper is this Mac's (calling in
       // is off without it), and the match is deterministic.
       pickByVoice: () =>
-        this.voiceSettings.menusByVoice() && addonSupports(this.gatewayStatusReader().peek().version, VOICE_MENU_ADDON),
+        this.voiceSettings.menusByVoice() &&
+        gatewaySupports(this.gatewayStatusReader().peek().version, VOICE_MENU_GATEWAY),
       // The newest chat waiting on the person offered first on a call in (an owner's setting, off by default).
       offerWaitingChat: () => this.voiceSettings.offerWaitingChat(),
       // A new chat from a call in: the same `startChat` as the phone app, with the owner's model pick for calls.
       newChat: {
-        supported: () => addonSupports(this.gatewayStatusReader().peek().version, NEW_CHAT_ADDON),
+        supported: () => gatewaySupports(this.gatewayStatusReader().peek().version, NEW_CHAT_GATEWAY),
         workspaceId: (key) => {
           try {
             return this.newChatHost()?.find(key)?.id ?? null;
@@ -1565,7 +1566,7 @@ export class SqueakApp {
       },
       // Offered after a message the person approved: stay on the line while it works, a key for its thinking.
       hold: {
-        supported: () => addonSupports(this.gatewayStatusReader().peek().version, HOLD_ADDON),
+        supported: () => gatewaySupports(this.gatewayStatusReader().peek().version, HOLD_GATEWAY),
         state: (target, label) => {
           const input = this.chatBriefInputs(target, label);
           return input ? (input.session.state === "working" ? "working" : "stopped") : null;
@@ -1586,7 +1587,7 @@ export class SqueakApp {
         this.naturalVoice.sentenceClips(text, onPart, laterMin === undefined ? {} : { laterMin }),
       speechPace: () => this.naturalVoice.pace(),
       streamsAnswers: () =>
-        this.naturalVoice.usable && addonSupports(this.gatewayStatusReader().peek().version, ANSWER_STREAM_ADDON),
+        this.naturalVoice.usable && gatewaySupports(this.gatewayStatusReader().peek().version, ANSWER_STREAM_GATEWAY),
       note: (text) => this.announceCallNote(text),
       trace: (kind, text, extra) => this.traceMac(kind, text, extra),
     });
@@ -2080,9 +2081,9 @@ export class SqueakApp {
   private gatewayView() {
     const { state, version, latestVersion: reported, sipRegistered, sipError } = this.gatewayStatusReader().peek();
     // Look in the background when the last look is old; the view never waits for it.
-    const checkedAt = this.addonVersions.checkedAt();
-    if (checkedAt === undefined || Date.now() - checkedAt > 30 * 60_000) void this.addonVersions.latest();
-    const fetched = this.addonVersions.peek();
+    const checkedAt = this.gatewayVersions.checkedAt();
+    if (checkedAt === undefined || Date.now() - checkedAt > 30 * 60_000) void this.gatewayVersions.latest();
+    const fetched = this.gatewayVersions.peek();
     const latestVersion = isNewer(fetched, reported) || (reported === undefined && fetched) ? fetched : reported;
     return {
       state,
@@ -2107,12 +2108,12 @@ export class SqueakApp {
     // Best effort, in parallel with the daemon's own look: the add-on asks Home Assistant to refresh and reads the
     // repo itself. A silent or old add-on changes nothing here; its answer is never the route's.
     const asked = this.voiceRelayLine.gatewayCommand("check", 10_000).catch(() => ({ ok: false as const }));
-    await this.addonVersions.latest(true);
+    await this.gatewayVersions.latest(true);
     if ((await asked).ok)
       await this.gatewayStatusReader()
         .read(true)
         .catch(() => undefined);
-    if (!this.addonVersions.lastOk()) {
+    if (!this.gatewayVersions.lastOk()) {
       return {
         ok: false,
         reason: "Could not look up the newest version. Check your internet connection.",
@@ -2145,7 +2146,7 @@ export class SqueakApp {
     // updating": the Mac confirms by the add-on coming back with the new version, and says so after ~2 minutes if not.
     const outcome = await line.gatewayCommand("update", 60_000);
     if (outcome.ok) return outcome;
-    if (outcome.reason === OLD_ADDON) return { ok: true };
+    if (outcome.reason === OLD_GATEWAY) return { ok: true };
     return { ok: false, reason: outcome.reason, status: 400 };
   }
 
@@ -2780,7 +2781,7 @@ export class SqueakApp {
     if (voiceRelay && this.cloud) {
       // An add-on from 0.11.0 takes the Mac's voice while the phone rings; an older one needs it in the request, so
       // that render is kept short (the ring is silent for as long as it takes).
-      const lateClips = (): boolean => addonSupports(this.gatewayStatusReader().peek().version, LATE_CLIPS_ADDON);
+      const lateClips = (): boolean => gatewaySupports(this.gatewayStatusReader().peek().version, LATE_CLIPS_GATEWAY);
       const line = relayLineFor(
         this.cloud,
         voiceRelay,
@@ -2793,7 +2794,7 @@ export class SqueakApp {
             this.naturalVoice,
             script,
             pin === "set" ? "ask" : pin === "unknown" ? "both" : "none",
-            onClip ? CLIPS_BUDGET_MS : OLD_ADDON_CLIPS_BUDGET_MS,
+            onClip ? CLIPS_BUDGET_MS : OLD_GATEWAY_CLIPS_BUDGET_MS,
             Date.now,
             onClip,
           );
@@ -2821,17 +2822,17 @@ export class SqueakApp {
         canTakeKeys: true,
         idleSeconds: () => readIdleSeconds(),
         followUp: () =>
-          this.memoInbox !== null && addonSupports(this.gatewayStatusReader().peek().version, FOLLOW_UP_ADDON),
+          this.memoInbox !== null && gatewaySupports(this.gatewayStatusReader().peek().version, FOLLOW_UP_GATEWAY),
         // Talking a call through needs the inbox (and whisper), its model, and an add-on that runs the talk loop.
         voiceFirst: () =>
-          this.memoInbox !== null && addonSupports(this.gatewayStatusReader().peek().version, VOICE_FIRST_ADDON),
+          this.memoInbox !== null && gatewaySupports(this.gatewayStatusReader().peek().version, VOICE_FIRST_GATEWAY),
         policy: new CallPolicy({ minGapMs: DEFAULT_MIN_GAP_MIN_MS, quiet: voiceRelay.quiet }),
         // "Call me back when you're done" is taken on a call (needs the inbox); an older add-on is told by a call.
         terse: () => isTerse(this.voiceSettings.settings.persona),
         hold: () => this.voiceSettings.hold(),
         callbacks: this.voiceCallbacks,
         callbackVoice: () =>
-          this.memoInbox !== null && addonSupports(this.gatewayStatusReader().peek().version, CALLBACK_ADDON),
+          this.memoInbox !== null && gatewaySupports(this.gatewayStatusReader().peek().version, CALLBACK_GATEWAY),
       });
     }
     if (voiceRelay) {

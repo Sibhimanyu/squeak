@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { generateChannel } from "../remote/remote-crypto.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
-import { addonSupports, NEW_CHAT_ADDON } from "./addon-update.js";
+import { gatewaySupports, NEW_CHAT_GATEWAY } from "./gateway-update.js";
 import {
   handleIncoming,
   inboundPrompts,
@@ -40,13 +40,13 @@ const NOW = 1_800_000_000_000;
 
 describe("the version gate", () => {
   it("offers a new chat only to an add-on of 0.18.0 or newer", () => {
-    expect(NEW_CHAT_ADDON).toBe("0.18.0");
-    expect(addonSupports("0.17.0", NEW_CHAT_ADDON)).toBe(false);
-    expect(addonSupports("0.17.9", NEW_CHAT_ADDON)).toBe(false);
-    expect(addonSupports("0.18.0", NEW_CHAT_ADDON)).toBe(true);
-    expect(addonSupports("0.19.1", NEW_CHAT_ADDON)).toBe(true);
-    expect(addonSupports(null, NEW_CHAT_ADDON)).toBe(false);
-    expect(addonSupports("unknown", NEW_CHAT_ADDON)).toBe(false);
+    expect(NEW_CHAT_GATEWAY).toBe("0.18.0");
+    expect(gatewaySupports("0.17.0", NEW_CHAT_GATEWAY)).toBe(false);
+    expect(gatewaySupports("0.17.9", NEW_CHAT_GATEWAY)).toBe(false);
+    expect(gatewaySupports("0.18.0", NEW_CHAT_GATEWAY)).toBe(true);
+    expect(gatewaySupports("0.19.1", NEW_CHAT_GATEWAY)).toBe(true);
+    expect(gatewaySupports(null, NEW_CHAT_GATEWAY)).toBe(false);
+    expect(gatewaySupports("unknown", NEW_CHAT_GATEWAY)).toBe(false);
   });
 });
 
