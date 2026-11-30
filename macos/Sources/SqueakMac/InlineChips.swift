@@ -48,7 +48,10 @@ final class InlineChipSource {
 
     func open(_ token: InlineAttachments.Token) {
         guard let url = previewURL(token) else { NSSound.beep(); return }
-        QuickLookPanel.shared.show(url)
+        switch ImageChipOpen.route(path: url.path) {
+        case .pondTab: if !AppModel.shared.openImage(path: url.path) { NSWorkspace.shared.open(url) }
+        case .quickLook: QuickLookPanel.shared.show(url)
+        }
     }
 }
 

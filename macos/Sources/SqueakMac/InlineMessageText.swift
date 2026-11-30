@@ -3,7 +3,7 @@ import SqueakMacCore
 import SwiftUI
 
 /// A sent message whose pictures sit inside its words (`InlineAttachments`): each token drawn as the same chip the composer
-/// showed, where it was typed, so what you sent looks like what you wrote. A click on a chip opens the picture in Quick Look.
+/// showed, where it was typed, so what you sent looks like what you wrote. A click on a chip opens the picture as a Pond tab.
 /// The words wrap word by word around the chips; line breaks are kept.
 struct InlineMessageText: View {
     let text: String
@@ -27,7 +27,7 @@ struct InlineMessageText: View {
                 switch piece {
                 case .word(let w): Text(verbatim: w).font(font).foregroundStyle(color).fixedSize()
                 case .newline: Color.clear.frame(width: 0, height: 0).layoutValue(key: WordFlowBreak.self, value: true)
-                case .token(let t): InlineChipView(token: t, source: source)
+                case .token(let t): ImageChip(token: t, source: source)
                 }
             }
         }
@@ -39,38 +39,6 @@ struct InlineMessageText: View {
             case .token(let t): " picture \(t.name) "
             }
         }.joined())
-    }
-}
-
-/// One chip in a sent message: the thumbnail and the name on a `selected` pill, 22pt, like the composer's.
-struct InlineChipView: View {
-    let token: InlineAttachments.Token
-    let source: InlineChipSource
-    @State private var hovering = false
-
-    var body: some View {
-        Button { source.open(token) } label: {
-            HStack(spacing: 6) {
-                Group {
-                    if let image = source.thumb(token) {
-                        Image(nsImage: image).resizable().scaledToFill()
-                    } else {
-                        Image(systemName: token.isImage ? "photo" : "doc").font(.system(size: 10)).foregroundStyle(Theme.muted)
-                    }
-                }
-                .frame(width: 16, height: 16)
-                .clipShape(RoundedRectangle(cornerRadius: 3, style: .continuous))
-                Text(verbatim: InlineAttachments.chipName(token.name)).font(.system(size: 12)).foregroundStyle(Theme.ink).lineLimit(1)
-            }
-            .padding(.leading, 4).padding(.trailing, 8).frame(height: 22)
-            .background(Theme.selectedStrong.opacity(hovering ? 1 : 0.85), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.lineStrong, lineWidth: 0.5))
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-        }
-        .buttonStyle(.squeakPlain)
-        .onHover { hovering = $0 }
-        .help("Show \(token.name)")
-        .accessibilityLabel("Picture \(token.name). Press to show")
     }
 }
 
