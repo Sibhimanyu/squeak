@@ -246,7 +246,14 @@ export class NativeServer {
     this.placement = options.placement ?? new Placement({ store: options.store, workspaces, sources: this.sources });
     this.starter =
       options.starter ??
-      new ChatStarter({ store: options.store, host, workspaces, placement: this.placement, room: this.room });
+      new ChatStarter({
+        store: options.store,
+        host,
+        workspaces,
+        placement: this.placement,
+        room: this.room,
+        ...(options.supportDir ? { supportDir: options.supportDir } : {}),
+      });
     this.jobs =
       options.jobs ??
       new RoomTasks({
@@ -1517,6 +1524,11 @@ export class NativeServer {
       // What this pond's ducks made for the person to look at: files they showed, plus design files found in its folders.
       if (!store.getProject(id)) throw new HttpError(404, "no such project");
       return this.json(res, 200, this.artifacts.list(id));
+    }
+    if (area === "projects" && id && sub === "roles" && parts.length === 4 && method === "GET") {
+      // Duck roles for the picker (spec 22.7): the Pond's files first, then the person's own, and the files skipped.
+      if (!store.getProject(id)) throw new HttpError(404, "no such project");
+      return this.json(res, 200, this.starter.roles(id));
     }
     if (area === "projects" && id && sub === "notebook" && parts.length === 4) {
       // The pond's shared Notebook: the owner reads and edits it (a duck adds through the note_to_notebook tool).

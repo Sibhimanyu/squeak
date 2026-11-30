@@ -154,6 +154,8 @@ export interface CreateSpec {
   text?: string;
   /** Put in front of the first message for the agent only (Claude's split-the-work brief); the chat shows `text`. */
   agentPrefix?: string;
+  /** A Duck role (spec 22.7) by name; `ChatStarter.create` applies it and strips it, the host never sees it. */
+  role?: string;
   /** A duck taking this session as its current place (made before the agent starts, so its note carries the duck). */
   duckId?: string;
   /** The first message comes from the pond's room (a job): its turn is a room turn. */
