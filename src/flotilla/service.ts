@@ -10,7 +10,16 @@ import { newBlobId, openBlob, sealBlob } from "./blobs.js";
 import { logger } from "../utils/logger.js";
 import { Quota } from "../utils/quota.js";
 import { flag } from "../squeak/flags.js";
-import { type PondStanding, standingOf } from "./pond-standing.js";
+import {
+  hasRole,
+  isGrantableRole,
+  isOwnerMember,
+  isOwnerRole,
+  isPlainMember,
+  isViewerMember,
+  type PondStanding,
+  standingOf,
+} from "./pond-standing.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import {
   generateMemberKey,
@@ -28,10 +37,7 @@ import {
   verifyText,
 } from "./crypto.js";
 import {
-  askableOf,
-  canMap,
   capsOf,
-  decide,
   DEFAULT_POLICY,
   isReachDucks,
   isStartDucks,
@@ -42,7 +48,6 @@ import {
   effectivePolicy,
   TALK_IN_ROOM,
   type Action,
-  type Actor,
   type CanMap,
   type Caps,
   type Context,
@@ -858,7 +863,7 @@ export class FlotillaService extends EventEmitter {
     this.identityFile.save();
     const me = this.identity;
     for (const pond of Object.values(this.pondsFile.data.ponds)) {
-      if (pond.role !== "owner" || pond.local || pond.status !== "active") continue;
+      if (!this.standing(pond).owner || pond.local || pond.status !== "active") continue;
       try {
         const mine = (await this.members(pond)).get(me.id);
         if (mine) await this.writeMember(pond, { ...mine, name: me.name, ...this.emailField(), nest: me.nest });
@@ -1055,7 +1060,7 @@ export class FlotillaService extends EventEmitter {
   /** What this Mac's person may do in the pond: the same answer the directory gives (`joinedAccess`). */
   accessOf(pondId: string): "owner" | "remote" | "git" {
     const pond = this.pond(pondId);
-    return pond.role === "owner" ? "owner" : joinedAccess(flag("pondOwnThreads"), pond.gitRemote);
+    return this.standing(pond).owner ? "owner" : joinedAccess(flag("pondOwnThreads"), pond.gitRemote);
   }
 
   /** Whether this Mac starts the person's own Ducks for the pond (the Owner's Mac, a local pond, or the stashed own-Mac mode). */
@@ -1063,12 +1068,28 @@ export class FlotillaService extends EventEmitter {
     return this.standing(this.pond(pondId)).hostMac;
   }
 
-  /** What this Mac's person is to the Pond, asked once (`standingOf`): the Host Mac gates read `.hostMac`. */
-  private standing(pond: LocalPond): PondStanding {
+  /**
+   * What this Mac's person is to the Pond, asked once (`standingOf`): `.hostMac` gates who starts Ducks here, `.owner` says
+   * this person holds the Pond's keys, `.can(action)` is every "may this person" check. `live` is the member list read now:
+   * the role it says wins over the one this Mac cached at its last refresh, so the Owner's change (a Member made a Viewer, or
+   * back) holds on the very next thing someone does.
+   */
+  private standing(pond: LocalPond, live?: Map<string, MemberDoc>): PondStanding {
     return standingOf({
-      role: pond.role,
+      role: live?.get(this.selfId(pond))?.role ?? pond.role,
       local: pond.local === true,
       memberId: this.selfId(pond),
+      policy: this.policyOf(pond),
+      ownThreads: flag("pondOwnThreads"),
+    });
+  }
+
+  /** What ANOTHER member (a signed sender, a row of the member list) is to the Pond; this Mac's own Owner document is the Owner. */
+  private standingOfMember(pond: LocalPond, m: { id: string; role: Role }): PondStanding {
+    return standingOf({
+      role: m.id === this.identity.id && this.standing(pond).owner ? "owner" : m.role,
+      local: pond.local === true,
+      memberId: m.id,
       policy: this.policyOf(pond),
       ownThreads: flag("pondOwnThreads"),
     });
@@ -1099,12 +1120,15 @@ export class FlotillaService extends EventEmitter {
     const pond = this.pondOfProject({ projectId });
     if (!pond) return { ok: true };
     const requester = Object.values(pond.threads).find((t) => t.sessionId === sessionId)?.requester;
-    const actor: Actor = requester
-      ? { kind: "agent", memberId: requester.memberId, role: "member" }
-      : { kind: "agent", memberId: this.selfId(pond), role: pond.role };
-    const verdict = decide(actor, "start-duck", { via: "direct" }, this.policyOf(pond));
+    const standing = standingOf({
+      kind: "agent",
+      role: requester ? "member" : pond.role,
+      memberId: requester ? requester.memberId : this.selfId(pond),
+      policy: this.policyOf(pond),
+    });
+    const verdict = standing.verdict("start-duck", { via: "direct" });
     if (verdict.ok) return { ok: true };
-    return { ok: false, sentence: actor.role === "viewer" ? VIEWERS_CANT_START : verdict.reason };
+    return { ok: false, sentence: standing.viewer ? VIEWERS_CANT_START : verdict.reason };
   }
 
   gitRemoteOf(pondId: string): string | null {
@@ -1113,49 +1137,19 @@ export class FlotillaService extends EventEmitter {
 
   // permissions (permissions.ts: the one place a role, a grant or an authority is decided)
 
-  private actorOf(pond: LocalPond): Actor {
-    return { kind: "human", memberId: this.selfId(pond), role: pond.role };
-  }
-
-  private memberActor(pond: LocalPond, m: MemberDoc): Actor {
-    return {
-      kind: "human",
-      memberId: m.id,
-      role: m.id === this.identity.id && pond.role === "owner" ? "owner" : m.role,
-    };
-  }
-
   /** The Pond policy as this Mac knows it: the Owner's own setting, or a Member's last read of the meta document. */
   private policyOf(pond: LocalPond): PondPolicy {
     return pond.policy ?? DEFAULT_POLICY;
   }
 
-  /** Throws the refusal `decide` gives (or `message` when the caller keeps an older sentence); 404 for "no such thread". */
-  private allow(pond: LocalPond, action: Action, ctx: Context, message?: string): void {
-    const verdict = decide(this.actorOf(pond), action, ctx, this.policyOf(pond));
-    if (verdict.ok) return;
-    throw new FlotillaError(refusalSentence(verdict.reason, message), verdict.reason === "no such thread" ? 404 : 403);
-  }
-
   /**
-   * `allow` with the role the member list says now, not the one this Mac cached at its last refresh: the Owner's change
-   * (a Member made a Viewer, or back) holds on the very next thing someone does. Returns the member list it read.
+   * Throws the refusal standing gives (or `message` when the caller keeps an older sentence); 404 for "no such thread". With
+   * `live` (the member list just read) the role it says now decides, not the one cached at the last refresh.
    */
-  private async allowLive(
-    pond: LocalPond,
-    action: Action,
-    ctx: Context,
-    message?: string,
-  ): Promise<Map<string, MemberDoc>> {
-    const members = await this.members(pond);
-    const role = members.get(this.selfId(pond))?.role ?? pond.role;
-    const verdict = decide({ kind: "human", memberId: this.selfId(pond), role }, action, ctx, this.policyOf(pond));
-    if (!verdict.ok)
-      throw new FlotillaError(
-        refusalSentence(verdict.reason, message),
-        verdict.reason === "no such thread" ? 404 : 403,
-      );
-    return members;
+  private allow(pond: LocalPond, action: Action, ctx: Context, message?: string, live?: Map<string, MemberDoc>): void {
+    const verdict = this.standing(pond, live).can(action, ctx);
+    if (verdict === true) return;
+    throw new FlotillaError(refusalSentence(verdict, message), verdict === "no such thread" ? 404 : 403);
   }
 
   // sealed, signed documents
@@ -1450,13 +1444,13 @@ export class FlotillaService extends EventEmitter {
         break;
     }
     if (pond.local) return "Only on this Mac. Invite someone to share it.";
-    if (pond.role === "owner") {
+    if (this.standing(pond).owner) {
       const others = Math.max(0, members - 1);
       return others === 0
         ? "Shared, and nobody has joined yet."
         : `Shared with ${others} ${others === 1 ? "person" : "people"}.`;
     }
-    return `You're ${pond.role === "viewer" ? "a viewer" : "a member"} of ${pond.name}.`;
+    return `You're ${this.standing(pond).viewer ? "a viewer" : "a member"} of ${pond.name}.`;
   }
 
   /** "Can't reach Squeak's cloud. Showing what was here at 10:42." */
@@ -1493,12 +1487,7 @@ export class FlotillaService extends EventEmitter {
   /** What needs this person: a question anyone but a viewer may answer, or an approval on their own thread. */
   private needsCount(pond: LocalPond, threads: PondThread[]): number {
     const me = this.selfId(pond);
-    const mayAnswer = decide(
-      this.actorOf(pond),
-      "answer-question",
-      { thread: { starter: "", private: false } },
-      this.policyOf(pond),
-    ).ok;
+    const mayAnswer = this.standing(pond).can("answer-question", { thread: { starter: "", private: false } }) === true;
     return threads.filter((t) => {
       if (t.state !== "waiting") return false;
       if (t.starter === me) return true;
@@ -1527,7 +1516,7 @@ export class FlotillaService extends EventEmitter {
     }
     try {
       const members = await this.members(pond);
-      if (members.size === 0 || (pond.role !== "owner" && !memberOfDevice(members, this.identity.id))) {
+      if (members.size === 0 || (!this.standing(pond).owner && !memberOfDevice(members, this.identity.id))) {
         throw new FlotillaError(ACCESS_ENDED, 403, { access: "ended" });
       }
       const threads = await this.threadsOf(pond, members);
@@ -1589,7 +1578,7 @@ export class FlotillaService extends EventEmitter {
       stream: this.options.liveState?.() ?? null,
       updateRequired: this.options.updateRequired?.() ?? false,
       reachable: row.offline !== true,
-      owner: row.role === "owner",
+      owner: isOwnerRole(row.role),
       ...(this.ownerSeen.has(row.id) ? { ownerOnline: this.ownerSeen.get(row.id)! } : {}),
       ...(row.ownerName ? { ownerName: row.ownerName } : {}),
     });
@@ -1599,7 +1588,7 @@ export class FlotillaService extends EventEmitter {
   /** The whole Mac in one word, for the list's header (the Ponds that have a connection of their own). */
   overallConnection(rows: PondSummary[]): Connection {
     return overallConnection(
-      rows.map((r) => ({ owner: r.role === "owner", ...(r.connection ? { connection: r.connection } : {}) })),
+      rows.map((r) => ({ owner: isOwnerRole(r.role), ...(r.connection ? { connection: r.connection } : {}) })),
     );
   }
 
@@ -1632,7 +1621,7 @@ export class FlotillaService extends EventEmitter {
    * `removed` when the relay still refuses, or the members are readable and this key is not among them.
    */
   private async onAccessEnded(pond: LocalPond): Promise<"ok" | "removed" | "waiting" | "offline"> {
-    if (pond.role === "owner" || pond.status !== "active") return "ok";
+    if (this.standing(pond).owner || pond.status !== "active") return "ok";
     const me = this.meIn(pond);
     try {
       await this.syncKeys(pond);
@@ -1645,7 +1634,7 @@ export class FlotillaService extends EventEmitter {
       const mine = memberOfDevice(read.members, this.identity.id);
       void me;
       if (mine) {
-        if (pond.role !== mine.role) {
+        if (!hasRole(pond, mine.role)) {
           pond.role = mine.role;
           this.save();
         }
@@ -1732,7 +1721,7 @@ export class FlotillaService extends EventEmitter {
   async inviteEmails(pondId: string, emails: string[], role: Role): Promise<{ results: InviteResult[] }> {
     const pond = this.activePond(pondId);
     this.allow(pond, "invite", {}, "Only an owner can invite.");
-    if (role !== "member" && role !== "viewer") throw new FlotillaError("An invite is for a member or a viewer.");
+    if (!isGrantableRole(role)) throw new FlotillaError("An invite is for a member or a viewer.");
     if (emails.length < 1 || emails.length > MAX_EMAILS_PER_SEND)
       throw new FlotillaError(`Invite between 1 and ${MAX_EMAILS_PER_SEND} people at a time.`);
     const port = this.invitePort();
@@ -1752,7 +1741,7 @@ export class FlotillaService extends EventEmitter {
     const pond = this.activePond(pondId);
     const view = await this.view(pondId);
     let invites: InviteRecord[] = [];
-    if (pond.role === "owner" && !pond.local && this.options.invites) {
+    if (this.standing(pond).owner && !pond.local && this.options.invites) {
       invites = await this.viaRelay(() => this.options.invites!.list(pond.id));
       await this.tellInvites(pond, invites);
     }
@@ -1776,8 +1765,7 @@ export class FlotillaService extends EventEmitter {
   async inviteAgain(pondId: string, inviteId: string, role?: Role): Promise<{ invite: InviteRecord; mailed: boolean }> {
     const pond = this.activePond(pondId);
     this.allow(pond, "invite", {}, "Only an owner can invite.");
-    if (role !== undefined && role !== "member" && role !== "viewer")
-      throw new FlotillaError("An invite is for a member or a viewer.");
+    if (role !== undefined && !isGrantableRole(role)) throw new FlotillaError("An invite is for a member or a viewer.");
     const made = await this.viaRelay(() => this.invitePort().again(pond.id, inviteId, role));
     this.emit("changed", pond.id);
     return made;
@@ -1794,7 +1782,7 @@ export class FlotillaService extends EventEmitter {
 
   /** The Owner's own pass over the record (the relay wakes it on every change), so the Room lines come without a sheet open. */
   private async syncInvites(pond: LocalPond): Promise<InviteRecord[]> {
-    if (pond.role !== "owner" || pond.local || !this.options.invites) return [];
+    if (!this.standing(pond).owner || pond.local || !this.options.invites) return [];
     const invites = await this.options.invites.list(pond.id);
     await this.tellInvites(pond, invites);
     await this.openToJoined(pond, invites);
@@ -2114,7 +2102,7 @@ export class FlotillaService extends EventEmitter {
   /** A member removes one of their own devices (any of them, this one included): the owner's Mac does it when it reads this. */
   async removeOwnDevice(pondId: string, deviceId: string): Promise<void> {
     const pond = this.activePond(pondId);
-    if (pond.role === "owner") throw new FlotillaError("An owner has one Mac here: delete the pond instead.", 409);
+    if (this.standing(pond).owner) throw new FlotillaError("An owner has one Mac here: delete the pond instead.", 409);
     const members = await this.members(pond);
     const me = memberOfDevice(members, this.identity.id);
     if (!me || !devicesOf(me).some((d) => d.id === deviceId)) throw new FlotillaError("No such device.", 404);
@@ -2135,7 +2123,7 @@ export class FlotillaService extends EventEmitter {
   ): Promise<void> {
     const relay = this.options.relay;
     if (!relay?.indexAccounts || (pond.location as { provider?: string } | null)?.provider !== "catalyst") return;
-    const own = pond.role === "owner" ? await this.ownAccountId() : null;
+    const own = this.standing(pond).owner ? await this.ownAccountId() : null;
     // A person who joined and is not a Member document yet is listed with the role they were invited with.
     const roles: Record<string, "owner" | "member" | "viewer"> = { ...invited };
     if (add.length > 0) {
@@ -2166,10 +2154,10 @@ export class FlotillaService extends EventEmitter {
     this.indexChecks.set(pond.id, at);
     const members = await this.members(pond);
     const ids = [
-      ...new Set([...members.values()].filter((m) => m.role !== "owner" && m.accountId).map((m) => m.accountId!)),
+      ...new Set([...members.values()].filter((m) => !isOwnerMember(m) && m.accountId).map((m) => m.accountId!)),
     ];
     // The Owner's own account is listed too, so their other devices (the browser) can ask to be added.
-    const own = pond.role === "owner" ? await this.ownAccountId() : null;
+    const own = this.standing(pond).owner ? await this.ownAccountId() : null;
     if (own && !ids.includes(own)) ids.push(own);
     if (ids.length > 0) await this.indexAccounts(pond, ids, []);
   }
@@ -2204,10 +2192,10 @@ export class FlotillaService extends EventEmitter {
     if (rows.length === 0) return;
     const members = await this.members(pond);
     const byAccount = new Map<string, MemberDoc>();
-    for (const m of members.values()) if (m.accountId && m.role !== "owner") byAccount.set(m.accountId, m);
+    for (const m of members.values()) if (m.accountId && !isOwnerMember(m)) byAccount.set(m.accountId, m);
     // The Owner's own devices (their browser, another Mac) are adopted too, by the same rule: the relay says which account
     // asked, and that account is this Mac's own (relay-attested). The signing key stays on this one Mac.
-    const ownerMember = pond.role === "owner" ? members.get(this.identity.id) : undefined;
+    const ownerMember = this.standing(pond).owner ? members.get(this.identity.id) : undefined;
     const ownAccount = ownerMember ? await this.ownAccountId() : null;
     if (ownerMember && ownAccount) byAccount.set(ownAccount, ownerMember);
     const now = this.now();
@@ -2216,7 +2204,7 @@ export class FlotillaService extends EventEmitter {
       if (note && note.reqId === row.id) {
         await this.applyPeopleNote(pond, members, note);
         for (const [id, m] of [...members])
-          if (m.accountId === note.userId && m.role !== "owner" && note.act !== "role") members.delete(id);
+          if (m.accountId === note.userId && !isOwnerMember(m) && note.act !== "role") members.delete(id);
         if (note.act !== "role") byAccount.delete(note.userId);
         await this.dropDeviceRequest(pond, row.id);
         continue;
@@ -2331,7 +2319,7 @@ export class FlotillaService extends EventEmitter {
       );
       return;
     }
-    const target = [...members.values()].find((m) => m.accountId === note.userId && m.role !== "owner");
+    const target = [...members.values()].find((m) => m.accountId === note.userId && !isOwnerMember(m));
     if (!target) return;
     if (note.act === "role") {
       await this.changeRole(pond.id, target.id, note.role!).catch(() => undefined);
@@ -2352,7 +2340,7 @@ export class FlotillaService extends EventEmitter {
     const member = memberOfDevice(members, deviceId);
     const device = member ? devicesOf(member).find((d) => d.id === deviceId) : undefined;
     // The Owner's own signing Mac is never dropped by a note about it: the Pond lives there. Only a device they added.
-    if (member && device && !(member.role === "owner" && device.id === member.id)) {
+    if (member && device && !(isOwnerMember(member) && device.id === member.id)) {
       await this.revokeToken(pond, device.id, "Squeak couldn't end that device's access. Try again.");
       await this.sendRemoval(pond, member, device).catch(() => undefined);
       const left: MemberDoc =
@@ -2474,13 +2462,14 @@ export class FlotillaService extends EventEmitter {
         if (entry.deleted) {
           // The Owner deleted the pond and this device missed the Owner's note: it still reads "<Pond> was deleted".
           const mine = this.pondsFile.data.ponds[entry.pondId];
-          if (mine && mine.role !== "owner" && !TERMINAL.includes(mine.status)) this.markEnded(mine, "removed", true);
+          if (mine && !this.standing(mine).owner && !TERMINAL.includes(mine.status))
+            this.markEnded(mine, "removed", true);
           continue;
         }
         if (entry.left) {
           // This account left the pond on another device: drop it here and never ask for it again.
           const mine = this.pondsFile.data.ponds[entry.pondId];
-          if (mine && mine.role !== "owner") {
+          if (mine && !this.standing(mine).owner) {
             this.forgetPond(entry.pondId);
             this.emit("changed", entry.pondId);
           }
@@ -2552,10 +2541,8 @@ export class FlotillaService extends EventEmitter {
    */
   async applyAccountGone(pondId: string, accountId: string, reason: "left" | "removed" | "deleted"): Promise<void> {
     const pond = this.activePond(pondId);
-    if (pond.role !== "owner" || pond.local) return;
-    const member = [...(await this.members(pond)).values()].find(
-      (m) => m.accountId === accountId && m.role !== "owner",
-    );
+    if (!this.standing(pond).owner || pond.local) return;
+    const member = [...(await this.members(pond)).values()].find((m) => m.accountId === accountId && !isOwnerMember(m));
     if (!member) return;
     await this.removeAndRotate(
       pondId,
@@ -2668,11 +2655,11 @@ export class FlotillaService extends EventEmitter {
   /** Throws the calm refusal when this Mac may not start its own Ducks in the pond (before anything is started). */
   async assertCanStart(pondId: string): Promise<void> {
     const pond = this.activePond(pondId);
-    if (pond.role === "owner" || pond.local) return;
+    if (this.standing(pond).owner || pond.local) return;
     if (!flag("pondOwnThreads")) throw new FlotillaError(OWN_THREADS_OFF, 403);
     // The stashed own-Mac mode (flag on) runs on the Member's own Mac with their own account, so it spends nothing of
     // the Owner's; a Duck that runs on the Owner's Mac is asked for with `requestStart` and waits for approval.
-    await this.allowLive(pond, "start-thread", {}, VIEWERS_CANT_START);
+    this.allow(pond, "start-thread", {}, VIEWERS_CANT_START, await this.members(pond));
   }
 
   /** A Member's Mac takes the policy the Owner's meta document carries. True when it changed. */
@@ -2711,7 +2698,7 @@ export class FlotillaService extends EventEmitter {
       for (const [memberId, raw] of Object.entries(input.overrides)) {
         const found = members.get(memberId);
         if (!found && !pond.local) throw new FlotillaError("No such member.", 404);
-        if (found?.role === "owner") throw new FlotillaError("The Owner's place can't be limited.", 409);
+        if (isOwnerMember(found)) throw new FlotillaError("The Owner's place can't be limited.", 409);
         if (raw === null) {
           delete overrides[memberId];
           continue;
@@ -2761,7 +2748,7 @@ export class FlotillaService extends EventEmitter {
 
   /** What a member may do in this pond now (derived from their role; the owner always may). */
   private capsIn(pond: LocalPond, members: Map<string, MemberDoc>, memberId: string): Caps {
-    if (pond.role === "owner" && memberId === this.identity.id) return capsOf("owner");
+    if (this.standing(pond).owner && memberId === this.identity.id) return capsOf("owner");
     return capsOf(members.get(memberId)?.role ?? pond.role);
   }
 
@@ -2769,17 +2756,17 @@ export class FlotillaService extends EventEmitter {
   async changeRole(pondId: string, memberId: string, role: Role): Promise<void> {
     const pond = this.activePond(pondId);
     this.allow(pond, "change-role", {}, "Only an owner can change a role.");
-    if (role !== "member" && role !== "viewer") throw new FlotillaError("A role is member or viewer.");
+    if (!isGrantableRole(role)) throw new FlotillaError("A role is member or viewer.");
     if (memberId === this.identity.id) throw new FlotillaError("An owner's role can't be changed.");
     if (pond.local) throw new FlotillaError(LOCAL_ONLY, 409);
     const found = (await this.members(pond)).get(memberId);
     if (!found) throw new FlotillaError("No such member.", 404);
-    if (found.role === role) return;
+    if (hasRole(found, role)) return;
     const changed: MemberDoc = { ...found, role };
     await this.writeMember(pond, changed);
     // The account index carries each account's role (the web's overview draws it): say the new one.
     if (found.accountId) await this.indexAccounts(pond, [found.accountId], []).catch(() => undefined);
-    await this.ripple(pondId, `made ${found.name} ${role === "viewer" ? "a viewer" : "a member"}`).catch(
+    await this.ripple(pondId, `made ${found.name} ${isViewerMember({ role }) ? "a viewer" : "a member"}`).catch(
       () => undefined,
     );
     this.emit("changed", pondId);
@@ -2929,7 +2916,7 @@ export class FlotillaService extends EventEmitter {
         return;
       }
       case "forget": {
-        const leaving = pond.role !== "owner" && pond.status === "active";
+        const leaving = !this.standing(pond).owner && pond.status === "active";
         this.forgetPond(pondId);
         if (leaving) {
           // Kept on disk: a restart inside the day must not ask to be added back.
@@ -2962,7 +2949,7 @@ export class FlotillaService extends EventEmitter {
         return;
       }
       case "cloud": {
-        if (pond.role === "owner") {
+        if (this.standing(pond).owner) {
           // The cloud's people records end with the Pond, so a browser or another device of a Member reads "<Pond> was
           // deleted" too. A relay without the route, or one that already ended it (the web asked first), is done.
           try {
@@ -3043,7 +3030,7 @@ export class FlotillaService extends EventEmitter {
   /** Owner only: a new pond key sealed to every current member, whose old tokens are ended and issued again. */
   async rotateKey(pondId: string): Promise<void> {
     const pond = this.activePond(pondId);
-    if (pond.role !== "owner") throw new FlotillaError("Only an owner can change the pond key.", 403);
+    if (!this.standing(pond).owner) throw new FlotillaError("Only an owner can change the pond key.", 403);
     if (pond.local) throw new FlotillaError(LOCAL_ONLY, 409);
     const members = await this.members(pond);
     // Every other member's old token ends first; if the relay refuses, nothing has changed and it can be retried.
@@ -3179,7 +3166,7 @@ export class FlotillaService extends EventEmitter {
       if (!FlotillaService.isAccessEnded(error)) throw error;
       if ((await this.onAccessEnded(pond)) === "removed") return;
     }
-    if (pond.role !== "owner") {
+    if (!this.standing(pond).owner) {
       const read = await this.membersRead(pond).catch((error: unknown) => {
         if (FlotillaService.isAccessEnded(error)) return "ended" as const;
         throw error;
@@ -3212,7 +3199,7 @@ export class FlotillaService extends EventEmitter {
     }
     // This Mac's account may be a member of ponds it has not opened yet (it joined in a browser first).
     this.syncAccountPondsSoon();
-    if (pond.role === "owner") {
+    if (this.standing(pond).owner) {
       await this.applyQueuedActs(pond).catch(() => undefined);
       // The relay's invite record first: a person who joined is listed so their devices can ask, and is made a Member when one does.
       await this.syncInvites(pond).catch(() => undefined);
@@ -3225,7 +3212,7 @@ export class FlotillaService extends EventEmitter {
 
   /** What the flock sees for a member: their account's name, "Signed-out member" for a Catalyst member with no account. */
   private shownName(pond: LocalPond, m: MemberDoc): string {
-    if (m.accountId || m.role === "owner") return m.name;
+    if (m.accountId || isOwnerMember(m)) return m.name;
     return (pond.location as { provider?: string } | null)?.provider === "catalyst" ? SIGNED_OUT_MEMBER : m.name;
   }
 
@@ -3499,7 +3486,7 @@ export class FlotillaService extends EventEmitter {
       if (!thread || thread.id !== id || thread.starter !== read!.device || thread.private) continue;
       const mine = this.localThread(pond.id, id);
       // Stashed: a member's own-Mac thread is not shown while SQUEAK_POND_OWN_THREADS is off.
-      if (thread.mode === "own" && !flag("pondOwnThreads") && members.get(thread.starter)?.role !== "owner") continue;
+      if (thread.mode === "own" && !flag("pondOwnThreads") && !isOwnerMember(members.get(thread.starter))) continue;
       // Your own threads carry the freshest running set; someone else's carries what their Mac last published.
       out.push(
         mine
@@ -3515,7 +3502,7 @@ export class FlotillaService extends EventEmitter {
     // Your own private threads show to you only.
     for (const [id, local] of Object.entries(pond.threads)) {
       if (!local.private) continue;
-      if (local.mode === "own" && pond.role !== "owner" && !flag("pondOwnThreads")) continue;
+      if (local.mode === "own" && !this.standing(pond).owner && !flag("pondOwnThreads")) continue;
       const me = this.meIn(pond);
       out.push({
         id,
@@ -3695,19 +3682,19 @@ export class FlotillaService extends EventEmitter {
           name: me.name,
           role: pond.role,
           nest: me.nest,
-          can: canMap(this.actorOf(pond), this.policyOf(pond)),
-          askable: askableOf(this.actorOf(pond), this.policyOf(pond)),
+          can: this.standing(pond).canAll(),
+          askable: this.standing(pond).askableAll(),
           policy: memberPolicyView(this.policyOf(pond), this.selfId(pond)),
         },
         policy: this.policyOf(pond),
       };
     }
     const members = await this.members(pond);
-    if (members.size === 0 || (pond.role !== "owner" && !memberOfDevice(members, this.identity.id))) {
+    if (members.size === 0 || (!this.standing(pond).owner && !memberOfDevice(members, this.identity.id))) {
       throw new FlotillaError(ACCESS_ENDED, 403, { access: "ended" });
     }
     this.rememberOwnerName(pond, members);
-    if (pond.role === "owner" && pond.rotationPending) {
+    if (this.standing(pond).owner && pond.rotationPending) {
       // A removal whose new key did not finish going out: finished here, quietly, the next time anyone looks.
       try {
         await this.rotate(pond, members);
@@ -3732,7 +3719,7 @@ export class FlotillaService extends EventEmitter {
       if (!members.has(l.memberId)) continue;
       if (l.online) online.add(l.memberId);
       if (l.lastSeenAt) beat.set(l.memberId, l.lastSeenAt);
-      this.ownerSeen.set(pond.id, pond.role === "owner" || online.has(memberIdOf(pond.ownerKey)));
+      this.ownerSeen.set(pond.id, this.standing(pond).owner || online.has(memberIdOf(pond.ownerKey)));
     }
     // The Ripples feed is this Owner's Mac's own record of what happened (the Room carries the same lines).
     const ripples: Ripple[] = [...(pond.recent ?? [])];
@@ -3756,7 +3743,7 @@ export class FlotillaService extends EventEmitter {
         // Derived from the role, in the shape older clients read.
         caps: capsOf(m.role),
         policy: memberPolicyView(this.policyOf(pond), m.id),
-        can: canMap(this.memberActor(pond, m), this.policyOf(pond)),
+        can: this.standingOfMember(pond, m).canAll(),
         online: online.has(m.id),
         // A person once. Nothing about their devices is in a pond (docs/ponds.md, "Members are accounts").
         ...(m.id === me.id ? { lastSeenAt: now } : beat.has(m.id) ? { lastSeenAt: beat.get(m.id)! } : {}),
@@ -3775,8 +3762,8 @@ export class FlotillaService extends EventEmitter {
         role: pond.role,
         nest: me.nest,
         caps: this.capsIn(pond, members, me.id),
-        can: canMap(this.actorOf(pond), this.policyOf(pond)),
-        askable: askableOf(this.actorOf(pond), this.policyOf(pond)),
+        can: this.standing(pond).canAll(),
+        askable: this.standing(pond).askableAll(),
         policy: memberPolicyView(this.policyOf(pond), this.selfId(pond)),
       },
       policy: this.policyOf(pond),
@@ -3833,7 +3820,7 @@ export class FlotillaService extends EventEmitter {
     const pond = this.activePond(pondId);
     const at = this.now();
     const id = `${at.toString(36).padStart(9, "0")}-${randomId(3)}`;
-    if (pond.role !== "owner") return id;
+    if (!this.standing(pond).owner) return id;
     const ripple: Ripple = {
       id,
       at,
@@ -3861,12 +3848,8 @@ export class FlotillaService extends EventEmitter {
       if (
         hold &&
         holder &&
-        decide(
-          { kind: "human", memberId: holder.id, role: holder.role },
-          "answer-question",
-          { thread: { starter: "", private: false } },
-          this.policyOf(pond),
-        ).ok &&
+        this.standingOfMember(pond, holder).can("answer-question", { thread: { starter: "", private: false } }) ===
+          true &&
         hold.requestId === id &&
         hold.by === read.device &&
         hold.until > this.now()
@@ -3882,11 +3865,13 @@ export class FlotillaService extends EventEmitter {
    */
   async hold(pondId: string, requestId: string): Promise<{ ok: true; heldBy: string } | { ok: false; heldBy: string }> {
     const pond = this.activePond(pondId);
-    const members = await this.allowLive(
+    const members = await this.members(pond);
+    this.allow(
       pond,
       "answer-question",
       { thread: { starter: "", private: false } },
       "Viewers can read but not send.",
+      members,
     );
     const me = this.meIn(pond);
     const existing = (await this.holdsOf(pond, members)).find((h) => h.requestId === requestId);
@@ -3915,12 +3900,12 @@ export class FlotillaService extends EventEmitter {
    */
   projectOfPond(pondId: string): string | null {
     const p = this.pondsFile.data.ponds[pondId];
-    return p && p.role === "owner" && !p.local ? (p.projectId ?? null) : null;
+    return p && this.standing(p).owner && !p.local ? (p.projectId ?? null) : null;
   }
 
   sharedPondOfProject(projectId: string): string | null {
     const found = Object.values(this.pondsFile.data.ponds).find(
-      (p) => p.projectId === projectId && p.role === "owner" && p.status === "active" && !p.local,
+      (p) => p.projectId === projectId && this.standing(p).owner && p.status === "active" && !p.local,
     );
     return found ? found.id : null;
   }
@@ -3953,8 +3938,7 @@ export class FlotillaService extends EventEmitter {
           role: member.role,
           name: this.shownName(pond, member),
           caps: capsOf(member.role),
-          can: (action, ctx = {}) =>
-            decide({ kind: "human", memberId: member.id, role: member.role }, action, ctx, this.policyOf(pond)),
+          can: (action, ctx = {}) => this.standingOfMember(pond, member).verdict(action, ctx),
           ...(doc.seq !== undefined ? { seq: doc.seq } : {}),
           ...(doc.at !== undefined ? { at: doc.at } : {}),
         });
@@ -4048,7 +4032,7 @@ export class FlotillaService extends EventEmitter {
       },
       noteAnswered: (ids) => this.noteAnswered(pondId, ids),
       caps: async () => this.capsIn(pond, await this.members(pond), this.selfId(pond)),
-      can: (action, ctx = {}) => decide(this.actorOf(pond), action, ctx, this.policyOf(pond)),
+      can: (action, ctx = {}) => this.standing(pond).verdict(action, ctx),
       owner: async () => this.ownerStanding(pond, await this.members(pond)),
     };
   }
@@ -4061,7 +4045,7 @@ export class FlotillaService extends EventEmitter {
     const ownerId = memberIdOf(pond.ownerKey);
     const owner = members.get(ownerId);
     const ownerName = owner ? owner.name : this.ownerLabel(pond);
-    if (pond.role === "owner") return { name: ownerName, online: true };
+    if (this.standing(pond).owner) return { name: ownerName, online: true };
     // Without a live-connection source there is nothing to say the Owner's Mac is away: say nothing.
     const live = this.options.presenceOf ? await this.options.presenceOf(pond.id).catch(() => null) : null;
     if (!live) return { name: ownerName, online: true };
@@ -4092,7 +4076,7 @@ export class FlotillaService extends EventEmitter {
     const pond = this.activePond(pondId);
     this.allow(pond, "start-thread", {}, VIEWERS_READ);
     // Stashed: a member's own thread (their agent on their Mac) is never published unless SQUEAK_POND_OWN_THREADS is on.
-    if (input.mode === "own" && !input.requester && pond.role !== "owner" && !flag("pondOwnThreads")) {
+    if (input.mode === "own" && !input.requester && !this.standing(pond).owner && !flag("pondOwnThreads")) {
       throw new FlotillaError(OWN_THREADS_OFF, 403);
     }
     if (this.identity.nest === null) throw new FlotillaError("A web guest has no machine to run a thread on.", 403);
@@ -4384,11 +4368,12 @@ export class FlotillaService extends EventEmitter {
     lifeMs = 5 * 60_000,
   ): Promise<{ id: string; starterName: string }> {
     const pond = this.activePond(pondId);
-    await this.allowLive(
+    this.allow(
       pond,
       COMMAND_ACTION[input.kind],
       { thread: { starter: "", private: false }, via: "direct" },
       VIEWERS_READ,
+      await this.members(pond),
     );
     const me = this.meIn(pond);
     const threads = await this.threadsOf(pond);
@@ -4501,7 +4486,7 @@ export class FlotillaService extends EventEmitter {
   /** A member's Mac asks the pond owner's Mac for its artifacts (`kind: "artifacts"`) or one file (`"artifact"`). */
   async requestArtifacts(pondId: string, id?: string): Promise<{ requestId: string; ownerName: string }> {
     const pond = this.activePond(pondId);
-    if (pond.role === "owner") throw new FlotillaError("That is your own Mac: its artifacts are here.");
+    if (this.standing(pond).owner) throw new FlotillaError("That is your own Mac: its artifacts are here.");
     if (id !== undefined && !ARTIFACT_ID.test(id)) throw new FlotillaError("not an artifact");
     this.allow(pond, "view-pond", {}, VIEWERS_READ);
     const members = await this.members(pond);
@@ -4537,7 +4522,7 @@ export class FlotillaService extends EventEmitter {
   ): Promise<ArtifactsResult> {
     const pond = this.activePond(pondId);
     const doc = `art-r${input.id}`;
-    if (!DOC_ID.test(doc) || pond.role !== "owner") throw new FlotillaError("not a command this Mac runs");
+    if (!DOC_ID.test(doc) || !this.standing(pond).owner) throw new FlotillaError("not a command this Mac runs");
     const at = this.now();
     const expiresAt = at + ARTIFACT_RESULT_TTL_MS;
     const docs: string[] = [];
@@ -4587,7 +4572,7 @@ export class FlotillaService extends EventEmitter {
   async publishArtifactsRefusal(pondId: string, id: string, to: string, error: string): Promise<void> {
     const pond = this.activePond(pondId);
     const doc = `art-r${id}`;
-    if (!DOC_ID.test(doc) || pond.role !== "owner") return;
+    if (!DOC_ID.test(doc) || !this.standing(pond).owner) return;
     const at = this.now();
     const result: ArtifactsResult = {
       id,
@@ -4737,8 +4722,9 @@ export class FlotillaService extends EventEmitter {
     input: { text: string; title?: string; agent: string; model: string },
   ): Promise<{ requestId: string; ownerName: string }> {
     const pond = this.activePond(pondId);
-    if (pond.role === "owner") throw new FlotillaError("That is your own Mac: start the thread here.");
-    const members = await this.allowLive(pond, "start-duck", { via: "direct" }, VIEWERS_CANT_START);
+    if (this.standing(pond).owner) throw new FlotillaError("That is your own Mac: start the thread here.");
+    const members = await this.members(pond);
+    this.allow(pond, "start-duck", { via: "direct" }, VIEWERS_CANT_START, members);
     const ownerId = memberIdOf(pond.ownerKey);
     const owner = members.get(ownerId);
     if (!owner) throw new FlotillaError("Can't reach Squeak's cloud.", 503);
@@ -4770,7 +4756,7 @@ export class FlotillaService extends EventEmitter {
    */
   async queueForOwner(pondId: string, act: Record<string, unknown>): Promise<string> {
     const pond = this.activePond(pondId);
-    if (pond.role === "owner") throw new FlotillaError("That is your own Mac.", 400);
+    if (this.standing(pond).owner) throw new FlotillaError("That is your own Mac.", 400);
     const at = this.now();
     const id = `${at.toString(36).padStart(9, "0")}-${randomId(6)}`;
     await this.put(pond, "rposts", id, { v: 1, id, text: "", at, key: newKey(), ...act });
@@ -4785,7 +4771,7 @@ export class FlotillaService extends EventEmitter {
    */
   async applyQueuedActsOf(pondId: string): Promise<void> {
     const pond = this.pondsFile.data.ponds[pondId];
-    if (pond && pond.role === "owner" && pond.status === "active" && !pond.local) await this.applyQueuedActs(pond);
+    if (pond && this.standing(pond).owner && pond.status === "active" && !pond.local) await this.applyQueuedActs(pond);
   }
 
   private async applyQueuedActs(pond: LocalPond): Promise<void> {
@@ -4825,7 +4811,7 @@ export class FlotillaService extends EventEmitter {
    */
   async applyMemberAct(pondId: string, from: { id: string; name: string; role: Role }, act: MemberAct): Promise<void> {
     const pond = this.activePond(pondId);
-    if (pond.role !== "owner") return;
+    if (!this.standing(pond).owner) return;
     if (act.leave) {
       if (from.id === this.identity.id) return;
       await this.removeAndRotate(pondId, from.id, () => "left", true).catch(() => undefined);
@@ -4836,7 +4822,7 @@ export class FlotillaService extends EventEmitter {
     } else if (act.start) {
       const r = act.start;
       // The Owner's own device (their browser) asks for a Duck: no approval, it starts at once, as it would on this Mac.
-      if (from.role === "owner" && from.id === this.identity.id) {
+      if (isOwnerMember(from) && from.id === this.identity.id) {
         if (!this.takeStartSlot(pondId, from.id)) return;
         await this.ownerStarter?.(pondId, {
           requestId: r.requestId,
@@ -4850,7 +4836,7 @@ export class FlotillaService extends EventEmitter {
         }).catch(() => undefined);
         return;
       }
-      if (from.role !== "member" || !this.takeStartSlot(pondId, from.id)) return;
+      if (!isPlainMember(from) || !this.takeStartSlot(pondId, from.id)) return;
       await this.receiveStart(pondId, from, {
         id: r.requestId,
         kind: "start",
@@ -4876,7 +4862,7 @@ export class FlotillaService extends EventEmitter {
   /** A Member's Mac learns the Owner answered (declined) these start requests: they stop saying "Waiting". */
   noteAnswered(pondId: string, requestIds: string[]): void {
     const pond = this.pondsFile.data.ponds[pondId];
-    if (!pond || pond.role === "owner" || requestIds.length === 0) return;
+    if (!pond || this.standing(pond).owner || requestIds.length === 0) return;
     const have = new Set(pond.answered ?? []);
     const fresh = requestIds.filter((id) => !have.has(id));
     if (fresh.length === 0) return;
@@ -4892,15 +4878,11 @@ export class FlotillaService extends EventEmitter {
    */
   async receiveStart(pondId: string, from: { id: string; name: string; role: Role }, cmd: CommandDoc): Promise<void> {
     const pond = this.activePond(pondId);
-    if (pond.role !== "owner") throw new FlotillaError("Only the Owner's Mac holds a Duck for approval.", 403);
+    if (!this.standing(pond).owner) throw new FlotillaError("Only the Owner's Mac holds a Duck for approval.", 403);
     // The same sentence the start answer (`planStart`) gives a Viewer, then the policy's own for the rest.
-    if (from.role === "viewer") throw new FlotillaError(VIEWERS_CANT_START, 403);
-    const verdict = decide(
-      { kind: "human", memberId: from.id, role: from.role },
-      "start-duck",
-      { via: "direct" },
-      this.policyOf(pond),
-    );
+    const sender = this.standingOfMember(pond, from);
+    if (sender.viewer) throw new FlotillaError(VIEWERS_CANT_START, 403);
+    const verdict = sender.verdict("start-duck", { via: "direct" });
     if (!verdict.ok) throw new FlotillaError(verdict.reason, 403);
     if (verdict.approval) return this.holdStart(pondId, from, cmd);
     const text = cmd.text?.trim();
@@ -4924,7 +4906,7 @@ export class FlotillaService extends EventEmitter {
    */
   async holdStart(pondId: string, from: { id: string; name: string }, cmd: CommandDoc): Promise<void> {
     const pond = this.activePond(pondId);
-    if (pond.role !== "owner") throw new FlotillaError("Only the Owner's Mac holds a Duck for approval.", 403);
+    if (!this.standing(pond).owner) throw new FlotillaError("Only the Owner's Mac holds a Duck for approval.", 403);
     const text = cmd.text?.trim();
     const agent = cmd.agent === "codex" ? "codex" : cmd.agent === "claude" ? "claude" : null;
     if (!text || !agent || !cmd.model) throw new FlotillaError("choose Claude or Codex and a model");
@@ -4960,7 +4942,7 @@ export class FlotillaService extends EventEmitter {
     const found = (pond.pendingStarts ?? []).find((p) => p.requestId === requestId);
     if (!found) throw new FlotillaError("That duck is no longer waiting.", 404);
     const from = (await this.members(pond)).get(found.memberId);
-    if (!from || from.role !== "member") {
+    if (!from || !isPlainMember(from)) {
       pond.pendingStarts = (pond.pendingStarts ?? []).filter((p) => p.requestId !== requestId);
       this.save();
       this.emit("changed", pondId);
@@ -5009,9 +4991,9 @@ export class FlotillaService extends EventEmitter {
     threads: PondThread[],
   ): PendingStartView[] {
     const now = this.now();
-    if (pond.role === "owner") {
+    if (this.standing(pond).owner) {
       const live = (pond.pendingStarts ?? []).filter(
-        (p) => now - p.at < PENDING_START_LIFE_MS && members.get(p.memberId)?.role === "member",
+        (p) => now - p.at < PENDING_START_LIFE_MS && isPlainMember(members.get(p.memberId)),
       );
       return live
         .map((p) => ({
@@ -5079,7 +5061,7 @@ export class FlotillaService extends EventEmitter {
   ): Promise<CommandOutcome[]> {
     const pond = this.pondsFile.data.ponds[pondId];
     // An owner's Mac also answers `start`, which names no thread; any other Mac needs a thread of its own to answer for.
-    if (!pond || pond.status !== "active" || (Object.keys(pond.threads).length === 0 && pond.role !== "owner"))
+    if (!pond || pond.status !== "active" || (Object.keys(pond.threads).length === 0 && !this.standing(pond).owner))
       return [];
     this.sweepResults(pond);
     const store = this.storeOf(pond);
@@ -5140,7 +5122,7 @@ export class FlotillaService extends EventEmitter {
     // `artifacts` / `artifact` are pond-level too: only the owner's Mac holds the outputs, and it answers.
     const podLevel = starting || raw?.kind === "artifacts" || raw?.kind === "artifact";
     if (podLevel) {
-      if (pond.role !== "owner") return "not-mine";
+      if (!this.standing(pond).owner) return "not-mine";
     } else if (typeof raw?.threadId === "string" && !pond.threads[raw.threadId]) return "not-mine";
     const cmd = readCommand(value);
     if (!cmd || cmd.id !== id) return "not a command this Mac runs";
@@ -5148,18 +5130,16 @@ export class FlotillaService extends EventEmitter {
     if (!podLevel && !thread) return "not-mine";
     // The only things a member can ask of a starter are COMMAND_ACTION's: approving is not among them, and stopping is the Owner's.
     if (thread?.private) return "that thread is private";
-    const verdict = decide(
-      { kind: "human", memberId: from.id, role: from.role },
-      COMMAND_ACTION[cmd.kind],
-      { thread: { starter: this.selfId(pond), private: false }, via: "direct" },
-      this.policyOf(pond),
-    );
+    const verdict = this.standingOfMember(pond, from).verdict(COMMAND_ACTION[cmd.kind], {
+      thread: { starter: this.selfId(pond), private: false },
+      via: "direct",
+    });
     if (!verdict.ok) return this.commandRefusal(cmd.kind, verdict.reason);
     // Code (changed files, patches) leaves this Mac only for a member at the "git" level: the owner's own flag is on, the
     // pond has a Git remote and the member has a machine of their own. Anyone else is remote, whatever their client claims.
     if (
       cmd.kind === "diff" &&
-      from.role !== "owner" &&
+      !isOwnerMember(from) &&
       !(flag("pondOwnThreads") && pond.gitRemote && from.nest !== null)
     )
       return REMOTE_NO_CODE;
@@ -5191,7 +5171,7 @@ export class FlotillaService extends EventEmitter {
     if (this.pondsFile.data.cleanStartedAt) return done;
     for (const pond of Object.values(this.pondsFile.data.ponds)) {
       if (pond.local) continue;
-      if (pond.role !== "owner" || !pond.projectId || pond.kind === "joined" || pond.deviceJoin) {
+      if (!this.standing(pond).owner || !pond.projectId || pond.kind === "joined" || pond.deviceJoin) {
         this.forgetPond(pond.id);
         done.dropped++;
         continue;

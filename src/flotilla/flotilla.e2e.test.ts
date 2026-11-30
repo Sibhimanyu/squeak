@@ -12,6 +12,7 @@ import { FlotillaBridge, type HostPort } from "./bridge.js";
 import { openAt, randomId, sealAt, signedText, signText } from "./crypto.js";
 import { FlotillaService } from "./service.js";
 import { FlotillaError, readCommand } from "./types.js";
+import { VIEWERS_CANT_START } from "../shared/pond-policy.js";
 import { IDEMPOTENCY_KEY } from "../shared/pond-wire.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
@@ -554,6 +555,34 @@ describe("the Pond policy on the wire (docs/adr/0006-pond-policy.md)", () => {
     await A.service.applyQueuedActsOf(pondId);
     expect(started).toEqual(["Second Duck"]);
     A.service.setOwnerStarter(null);
+  });
+
+  it("a Member overridden to startDucks members starts a Duck directly; the others stay held (through standing)", async () => {
+    await A.service.setPolicy(pondId, { startDucks: "room" });
+    await A.service.setPolicy(pondId, { overrides: { [B.service.me.id]: { startDucks: "members" } } });
+    await B.service.refresh(pondId);
+    await C.service.refresh(pondId);
+    const started: string[] = [];
+    A.service.setOwnerStarter(async (_pond, request) => void started.push(request.text));
+    await B.service.requestStart(pondId, { text: "Direct Duck", agent: "claude", model: "m" });
+    await A.service.applyQueuedActsOf(pondId);
+    expect(started).toEqual(["Direct Duck"]);
+    await expect(C.service.requestStart(pondId, { text: "Nope", agent: "claude", model: "m" })).rejects.toThrow(/Room/);
+    A.service.setOwnerStarter(null);
+    await A.service.setPolicy(pondId, { overrides: { [B.service.me.id]: null } });
+  });
+});
+
+describe("a Viewer's start command (through standing)", () => {
+  it("is refused with the Viewer sentence by the Owner's Mac", async () => {
+    const A = mac("Olive");
+    const V = mac("Vic");
+    const pond = await A.service.createPond({ name: "Viewing", projectId: "proj-Viewing" });
+    await admitMember(A.service, V.service, pond.id, "viewer");
+    await rawCommand(V, pond.id, { kind: "start", threadId: "", text: "forged", agent: "claude", model: "m" });
+    expect(await A.bridge.runCommands(pond.id)).toEqual([
+      expect.objectContaining({ ok: false, reason: VIEWERS_CANT_START }),
+    ]);
   });
 });
 
