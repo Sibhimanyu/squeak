@@ -15,13 +15,13 @@ extension AppModel {
         }
         func sid(_ s: HostSession) -> String { NativeAdapter.nativeId(s) ?? s.key.hostSessionId }
         func duck(for s: HostSession) -> RosterDuck? { ducks.first { $0.sessionId == sid(s) || (s.duckId != nil && $0.id == s.duckId) } }
-        var input: [ForYouChat] = ducks.filter { $0.presence == .waiting && $0.sessionId != nil }.map {
+        var input: [ForYouChat] = ducks.filter { $0.waitsOnPerson && $0.sessionId != nil }.map {
             ForYouChat(sessionId: $0.sessionId!, duckName: $0.name, title: "", unread: false, waiting: true)
         }
         // Only a chat that is a listed Duck can be for you: a chat the roster does not list is not a Duck of this Pond.
         input += chats.sorted { ($0.lastActivityAt ?? .distantPast) > ($1.lastActivityAt ?? .distantPast) }.compactMap { s in
             guard let d = duck(for: s) else { return nil }
-            return ForYouChat(sessionId: sid(s), duckName: d.name, title: s.title, unread: isUnread(s), waiting: d.presence == .waiting)
+            return ForYouChat(sessionId: sid(s), duckName: d.name, title: s.title, unread: isUnread(s), waiting: d.waitsOnPerson)
         }
         return PondForYou.build(input)
     }

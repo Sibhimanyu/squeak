@@ -105,7 +105,7 @@ struct PondPanel: View {
                         HStack(spacing: 6) {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(verbatim: r.title).font(Typo.body).foregroundStyle(Theme.ink).lineLimit(1)
-                                Text(verbatim: "\(r.owner) \u{00B7} \(PondSentence.stateWord(r.state.session).lowercased())").font(Typo.meta)
+                                Text(verbatim: "\(r.owner) \u{00B7} \(r.state.word.lowercased())").font(Typo.meta)
                                     .foregroundStyle(Theme.muted).lineLimit(1)
                             }
                             Spacer(minLength: 0)

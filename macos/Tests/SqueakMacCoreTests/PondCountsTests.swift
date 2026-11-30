@@ -17,8 +17,8 @@ struct PondCountsTests {
         let chats = [chat("a", state: .working), chat("b", state: .blocked), chat("c"), chat("d"), chat("e", state: .working)]
         func duck(_ id: String, _ activity: PondDuckActivity, off: Bool = false) -> PondDuck {
             var d = PondDuck(id: "duck-\(id)", name: id.uppercased(), isOpen: !off, currentSessionId: id)
-            d.activity = activity
-            d.needsYou = activity == .needsYou  // the host sends its one rule with the activity
+            // The host sends its one rule as the Duck's `chatStatus` rollup.
+            d.chatStatus = activity == .working ? StatusRollup(state: .working, working: 1) : (activity == .needsYou ? StatusRollup(state: .waiting, needsYou: 1) : nil)
             return d
         }
         let ducks = [duck("a", .working), duck("b", .needsYou), duck("c", .idle), duck("d", .idle, off: true), duck("e", .working, off: true)]

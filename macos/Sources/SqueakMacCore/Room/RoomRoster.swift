@@ -14,16 +14,20 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
     public var currentSessionId: String?
     /// The Streams it has joined, in join order; empty when none.
     public var streams: [RoomStream] = []
-    /// What the host's roster says it is doing: working includes Ducklings still working; the one rule for every surface.
-    public var activity: PondDuckActivity = .idle
+    /// The Duck's chat by the daemon's one rule (`chatStatus` on the Duck route, a rollup of the chat and its Ducklings); nil from
+    /// an older daemon, which draws as nothing: idle, not needing you.
+    public var chatStatus: StatusRollup?
+    /// What the roster says it is doing, read from `chatStatus` (working includes Ducklings still working): the one rule for
+    /// every surface. A failure is `.error`, which draws no mark of its own here (it is a Needs you entry).
+    public var activity: PondDuckActivity { PondDuckActivity(chatStatus) }
     /// How many Ducklings run for it now.
     public var ducklingsRunning = 0
     /// The host-written status line ("Working \u{00B7} 1 duckling on x", "Needs you", "Idle \u{00B7} 4m", "Closed 3d ago").
     public var statusLine: String?
     /// The host's heading: the name while open, the chat title when closed.
     public var hostHeading: String?
-    /// The host says this Duck needs the person by the one rule (`needs-you.ts`): waiting, or a failure not yet seen. Open or closed.
-    public var needsYou = false
+    /// The daemon says this Duck needs the person by the one rule: waiting, or a failure not yet seen. Open or closed.
+    public var needsYou: Bool { (chatStatus?.needsYou ?? 0) > 0 }
     /// Why (`approval`, `question`, `looping`, `stalled`, `failed`); nil when it does not.
     public var needsYouReason: String?
     /// The failure's own words when `needsYouReason` is `failed`, so a badge says why without opening the chat.
@@ -46,18 +50,20 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
         id: String, name: String, role: String? = nil, colourSeed: String? = nil, isOpen: Bool = true, currentSessionId: String? = nil,
         state: RoomThreadState = .idle, lastActiveAt: Int64? = nil, createdAt: Int64? = nil,
         streams: [RoomStream] = [], title: String? = nil, wearsName: Bool = true, chatTitle: String? = nil, lastSummary: String? = nil,
-        ducklingsRunning: Int = 0, statusLine: String? = nil, heading: String? = nil, streamLabels: [String] = []
+        ducklingsRunning: Int = 0, statusLine: String? = nil, heading: String? = nil, streamLabels: [String] = [],
+        chatStatus: StatusRollup? = nil
     ) {
         self.ducklingsRunning = ducklingsRunning; self.statusLine = statusLine; self.hostHeading = heading
         self.streamLabels = streamLabels.isEmpty ? Self.labels(of: streams) : streamLabels
-        self.activity = Self.activity(of: state)
+        // A fixture built from a room thread's `state` word reads as that state's rollup unless the caller gives one.
+        self.chatStatus = chatStatus ?? Self.rollup(of: state)
         self.title = title ?? chatTitle; self.wearsName = wearsName; self.chatTitle = chatTitle ?? title; self.lastSummary = lastSummary
         self.streams = streams
         self.id = id; self.name = name; self.role = role; self.colourSeed = colourSeed ?? id; self.isOpen = isOpen
         self.currentSessionId = currentSessionId; self.state = state; self.lastActiveAt = lastActiveAt; self.createdAt = createdAt
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, role, colourSeed, open, olderDuty = "duty", currentSessionId, streams, state, activity, ducklingsRunning, statusLine, heading, streamLabels, lastActiveAt, createdAt, title, chatTitle, lastSummary, needsYou, needsYouReason, failure }
+    private enum CodingKeys: String, CodingKey { case id, name, role, colourSeed, open, olderDuty = "duty", currentSessionId, streams, state, ducklingsRunning, statusLine, heading, streamLabels, lastActiveAt, createdAt, title, chatTitle, lastSummary, chatStatus, needsYouReason, failure }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -71,10 +77,8 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
         currentSessionId = (try? c.decode(String.self, forKey: .currentSessionId)).flatMap { $0.isEmpty ? nil : $0 }
         streams = c.streams(forKey: .streams)
         state = (try? c.decode(String.self, forKey: .state)).flatMap(RoomThreadState.init(rawValue:)) ?? .idle
-        activity = (try? c.decode(String.self, forKey: .activity)).flatMap(PondDuckActivity.init(rawValue:)) ?? Self.activity(of: state)
+        chatStatus = c.lenient(StatusRollup.self, .chatStatus)
         ducklingsRunning = (try? c.decode(Int.self, forKey: .ducklingsRunning)) ?? 0
-        // An older host does not say: only a chat waiting on the person counts, as it always did.
-        needsYou = (try? c.decode(Bool.self, forKey: .needsYou)) ?? (activity == .needsYou)
         needsYouReason = (try? c.decode(String.self, forKey: .needsYouReason)).flatMap { $0.isEmpty ? nil : $0 }
         failure = (try? c.decode(String.self, forKey: .failure)).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
         statusLine = (try? c.decode(String.self, forKey: .statusLine)).flatMap { $0.isEmpty ? nil : $0 }
@@ -88,8 +92,14 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
         lastSummary = (try? c.decode(String.self, forKey: .lastSummary)).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
     }
 
-    static func activity(of state: RoomThreadState) -> PondDuckActivity {
-        state == .working ? .working : (state == .waiting ? .needsYou : (state == .error ? .error : .idle))
+    /// Fixtures and demo data only: the rollup a room thread's `state` word stands for. A host's Duck always sends its own.
+    static func rollup(of state: RoomThreadState) -> StatusRollup? {
+        switch state {
+        case .working: StatusRollup(state: .working, working: 1)
+        case .waiting: StatusRollup(state: .waiting, needsYou: 1)
+        case .error: StatusRollup(state: .failed, needsYou: 1)
+        case .idle: nil
+        }
     }
 
     static func labels(of streams: [RoomStream]) -> [String] {
@@ -98,7 +108,19 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
 }
 
 /// A Duck's activity as the host decides it: working means its turn runs or its Ducklings still work.
-public enum PondDuckActivity: String, Sendable, Equatable { case working, needsYou, idle, error }
+public enum PondDuckActivity: String, Sendable, Equatable {
+    case working, needsYou, idle, error
+
+    /// The rollup's word; no rollup (an older daemon) is idle.
+    init(_ rollup: StatusRollup?) {
+        switch rollup?.state {
+        case .working?: self = .working
+        case .waiting?: self = .needsYou
+        case .failed?: self = .error
+        default: self = .idle
+        }
+    }
+}
 
 /// One roster row, ready to draw.
 public struct RosterDuck: Sendable, Equatable, Identifiable {
@@ -133,6 +155,8 @@ public struct RosterDuck: Sendable, Equatable, Identifiable {
     public var needsYouReason: String?
     public var failure: String?
     public var isOpen: Bool { presence != .off }
+    /// An open Duck that waits on the person (an approval, an answer, a plan, a stalled or looping chat): the For You list.
+    public var waitsOnPerson: Bool { presence == .waiting }
     /// The row's heading: the host's; else an open Duck's name or a Closed Duck's chat title (it wears no name).
     public var heading: String { hostHeading ?? (isOpen ? name : RoomRoster.closedHeading(title: chatTitle)) }
     public var hasJob: Bool { sessionId != nil }
@@ -196,7 +220,7 @@ public enum RoomRoster {
             return "Working"
         case .idle:
             if d.currentSessionId == nil { return "Ready for a job" }
-            let lead = d.state == .error ? "Hit an error" : "Idle"
+            let lead = d.chatStatus?.state == .failed ? "Hit an error" : "Idle"
             guard let at = d.lastActiveAt, at > 0 else { return lead }
             return "\(lead) \u{00B7} \(RoomDucks.ago(at, now: now))"
         }

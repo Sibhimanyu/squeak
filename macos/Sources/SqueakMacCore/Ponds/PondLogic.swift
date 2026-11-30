@@ -29,12 +29,25 @@ public enum PondThreadState: Sendable, Equatable {
         }
     }
 
-    /// A chat on this Mac: repeating a failing step reads as needing you; a failure the person has seen (or an old one) reads
-    /// as finished, so it carries no red mark (`NeedsYou`).
+    /// A chat on this Mac, from the daemon's `chatStatus`: a failure the person has not seen is failed, any other reason
+    /// (approval, answer, plan, a looping step, a stalled turn) needs you, working is working, the rest is finished. A failure the
+    /// person has seen carries no red mark (the daemon stops saying it); an older daemon's row draws as finished.
     public init(_ s: HostSession) {
-        if s.isLoopingNow { self = .needsYou }
-        else if s.state == .error { self = NeedsYou.failureCounts(s) ? .failed : .finished }
-        else { self = PondThreadState(s.state) }
+        switch s.chatStatus?.needsYou?.reason {
+        case .failed?: self = .failed
+        case _?: self = .needsYou
+        case nil: self = s.isWorkingNow ? .working : .finished
+        }
+    }
+
+    /// The word a Now line and a card say for the state ("Needs you", not the chat's own sentence).
+    public var word: String {
+        switch self {
+        case .needsYou: "Needs you"
+        case .working: "Working"
+        case .finished: "Finished"
+        case .failed: "Failed"
+        }
     }
 
     public var group: PondHomeGroup {
