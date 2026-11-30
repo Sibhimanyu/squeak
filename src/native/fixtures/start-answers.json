@@ -1,0 +1,90 @@
+{
+  "cases": [
+    {
+      "name": "git, local, owner (no remote)",
+      "pond": { "kind": "git", "remote": false, "shared": false, "role": "owner", "heldHere": true },
+      "answer": { "may": true, "runsOn": "here", "where": "pond", "refusal": null }
+    },
+    {
+      "name": "folder, local, owner (StuTalk)",
+      "pond": { "kind": "folder", "remote": false, "shared": false, "role": "owner", "heldHere": true },
+      "answer": { "may": true, "runsOn": "here", "where": "pond", "refusal": null }
+    },
+    {
+      "name": "git with remote, shared, owner",
+      "pond": { "kind": "git", "remote": true, "shared": true, "role": "owner", "heldHere": true },
+      "answer": { "may": true, "runsOn": "here", "where": "pond", "refusal": null }
+    },
+    {
+      "name": "folder, shared, owner (no remote)",
+      "pond": { "kind": "folder", "remote": false, "shared": true, "role": "owner", "heldHere": true },
+      "answer": { "may": true, "runsOn": "here", "where": "pond", "refusal": null }
+    },
+    {
+      "name": "git with remote, shared, member (project not on this Mac), Members may start",
+      "pond": {
+        "kind": "git",
+        "remote": true,
+        "shared": true,
+        "role": "member",
+        "heldHere": false,
+        "startDucks": "members"
+      },
+      "answer": { "may": true, "runsOn": "owner", "where": "pond", "refusal": null }
+    },
+    {
+      "name": "folder, shared, member (no remote), Members may start",
+      "pond": {
+        "kind": "folder",
+        "remote": false,
+        "shared": true,
+        "role": "member",
+        "heldHere": false,
+        "startDucks": "members"
+      },
+      "answer": { "may": true, "runsOn": "owner", "where": "pond", "refusal": null }
+    },
+    {
+      "name": "git with remote, shared, member, the Owner approves Members' Ducks",
+      "pond": {
+        "kind": "git",
+        "remote": true,
+        "shared": true,
+        "role": "member",
+        "heldHere": false,
+        "startDucks": "members-approval"
+      },
+      "answer": { "may": true, "runsOn": "owner", "where": "pond", "refusal": null }
+    },
+    {
+      "name": "folder, shared, member, Room first (the default policy)",
+      "pond": {
+        "kind": "folder",
+        "remote": false,
+        "shared": true,
+        "role": "member",
+        "heldHere": false,
+        "startDucks": "room"
+      },
+      "answer": {
+        "may": false,
+        "runsOn": null,
+        "where": null,
+        "refusal": {
+          "reason": "policy",
+          "sentence": "Ducks start from the Room here: say what you need there and one will be started."
+        }
+      }
+    },
+    {
+      "name": "git with remote, shared, viewer",
+      "pond": { "kind": "git", "remote": true, "shared": true, "role": "viewer", "heldHere": false },
+      "answer": {
+        "may": false,
+        "runsOn": null,
+        "where": null,
+        "refusal": { "reason": "viewer", "sentence": "Viewers can’t start ducks." }
+      }
+    }
+  ]
+}

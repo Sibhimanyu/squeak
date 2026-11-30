@@ -12,6 +12,7 @@ import { FlotillaBridge, type BridgeOptions, type HostPort } from "./bridge.js";
 import { randomId, sealAt, signedText, signText } from "./crypto.js";
 import { FlotillaService } from "./service.js";
 import { MAX_DIFF_RESULT_BYTES, START_PER_HOUR, type ChangedFiles } from "./types.js";
+import { START_FROM_ROOM } from "../shared/pond-policy.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 
@@ -456,4 +457,50 @@ describe("a member starts a thread on the owner's Mac", () => {
     expect(((await A.service.view(pondId)).starts ?? []).map((s) => s.requestId)).not.toContain("v-1");
     expect(started).toHaveLength(before + 2);
   });
+});
+
+// The start answer per Pond kind for a Member and a Viewer (spec 22; the Owner's cases are in mount.test.ts). Today's real
+// path is the Member's signed `start` ask, `FlotillaService.requestStart`: it is accepted or refused by the Pond policy.
+describe("start answers: a Member's or Viewer's ask, as requestStart answers it today", () => {
+  interface Case {
+    name: string;
+    pond: { kind: string; remote: boolean; role: string; startDucks?: "room" | "members-approval" | "members" };
+    answer: { may: boolean; runsOn: string | null; refusal: null | { reason: string; sentence: string } };
+  }
+  const cases = (
+    JSON.parse(fs.readFileSync(new URL("../native/fixtures/start-answers.json", import.meta.url), "utf8")) as {
+      cases: Case[];
+    }
+  ).cases.filter((c) => c.pond.role !== "owner");
+
+  /** What the daemon says today, in the fixture's words: a refusal's reason is named from the sentence it threw. */
+  async function ask(c: Case) {
+    const A = mac("Owner");
+    const B = mac("Person");
+    const created = await A.service.createPond({
+      name: "Notes",
+      projectId: "proj1",
+      ...(c.pond.remote ? { gitRemote: "git@github.com:a/b.git" } : {}),
+    });
+    await A.service.setPolicy(created.id, { reachDucks: "direct", startDucks: c.pond.startDucks ?? "room" });
+    await admitMember(A.service, B.service, created.id, c.pond.role as "member" | "viewer");
+    await B.service.refresh(created.id);
+    try {
+      await B.service.requestStart(created.id, { text: "hi", agent: "claude", model: "m" });
+      return { may: true, runsOn: "owner", refusal: null };
+    } catch (error) {
+      const sentence = (error as Error).message;
+      const reason = sentence === START_FROM_ROOM ? "policy" : /viewer/i.test(sentence) ? "viewer" : "other";
+      return { may: false, runsOn: null, refusal: { reason, sentence } };
+    }
+  }
+
+  for (const c of cases) {
+    // A Viewer's refusal says "Viewers can read but not send." today; the fixture's one sentence is "Viewers can’t start
+    // ducks." Expected failing until 22.2 makes the daemon answer with the shared sentence.
+    const run = c.pond.role === "viewer" ? it.fails : it;
+    run(`${c.name}: ${c.answer.may ? "may, on the owner's Mac" : "refused with its reason"}`, async () => {
+      expect(await ask(c)).toEqual({ may: c.answer.may, runsOn: c.answer.runsOn, refusal: c.answer.refusal });
+    });
+  }
 });

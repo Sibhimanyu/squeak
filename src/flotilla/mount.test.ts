@@ -440,3 +440,92 @@ describe("the host's allow rules do not cover a member's turn", () => {
     expect(hooks.tryAutoAllow?.("tool", { toolName: "Read", input: {} })).toBe(true);
   });
 });
+
+// The start answer per Pond kind (spec 22, docs/specs/22-start-a-duck.md): one fixture, read by the daemon and the Mac
+// tests. These are the Owner's cases, asked of today's real route: the ponds list's `canStartHere` (what the Mac's
+// "Start a duck" reads). Member and Viewer cases are in shared-diff-start.test.ts.
+interface StartCase {
+  name: string;
+  pond: {
+    kind: "git" | "folder";
+    remote: boolean;
+    shared: boolean;
+    role: "owner" | "member" | "viewer";
+    heldHere: boolean;
+  };
+  answer: {
+    may: boolean;
+    runsOn: "here" | "owner" | null;
+    where: string | null;
+    refusal: null | { reason: string; sentence: string };
+  };
+}
+const startCases = (
+  JSON.parse(fs.readFileSync(new URL("../native/fixtures/start-answers.json", import.meta.url), "utf8")) as {
+    cases: StartCase[];
+  }
+).cases;
+
+describe("start answers: the Owner's Pond kinds, as the ponds list answers them today", () => {
+  it("the fixture is well formed: a stream is never required, a refusal has a reason and a sentence", () => {
+    expect(startCases.length).toBeGreaterThanOrEqual(9);
+    for (const c of startCases) {
+      expect(c.answer.where === "pond" || (!c.answer.may && c.answer.where === null), c.name).toBe(true);
+      expect(Boolean(c.answer.refusal), c.name).toBe(!c.answer.may);
+      if (c.answer.refusal) expect(c.answer.refusal.sentence.length, c.name).toBeGreaterThan(10);
+    }
+    const viewer = startCases.filter((c) => c.pond.role === "viewer");
+    expect(new Set(viewer.map((c) => c.answer.refusal?.sentence)).size).toBe(1);
+  });
+
+  for (const c of startCases.filter((k) => k.pond.role === "owner")) {
+    it(`${c.name}: may start, on this Mac, in the Pond's folder`, async () => {
+      const h = await boot(true, c.pond.remote ? "git@github.com:a/b.git" : null, ({ store }) => ({
+        projects: () => store.listProjects(),
+      }));
+      const project = h.store.createProject({
+        name: "Pond",
+        rootPath: os.tmpdir(),
+        defaultBranch: "main",
+        kind: c.pond.kind,
+      });
+      // Shared = published to the cloud with the Owner in it; not shared = the local Pond the list makes for any project.
+      if (c.pond.shared) await h.call("POST", "/native/ponds", { name: "Pond", projectId: project.id });
+      const listed = (await h.call("GET", "/native/ponds")).json.ponds[0];
+      expect(Boolean(listed.local)).toBe(!c.pond.shared);
+      const may = listed.canStartHere === true;
+      expect({ may, runsOn: may ? "here" : null }).toEqual({ may: c.answer.may, runsOn: c.answer.runsOn });
+    });
+  }
+});
+
+describe("starting a Duck in a local folder Pond (the owner's StuTalk)", () => {
+  // Bug B (second report, spec 22): the Duck starts, then publishing it reaches the cloud-only store of a Pond that is only
+  // on this Mac and throws LOCAL_ONLY ("This pond is only on this Mac until you invite someone."), which the Mac shows as
+  // the start's failure with Try again. `FlotillaService.publishThread` (service.ts, `await this.put(pond, "threads", ...)`)
+  // writes the thread document through `storeOf`, which refuses a local Pond.
+  // Expected failing today: flips in 22.3, when a start is one operation and cloud-only steps are skipped for a local Pond.
+  it.fails("reports no error: the start answers 201 with the thread, and the Duck is in the Pond's list", async () => {
+    const h = await boot(true, null, ({ host, store }) => ({
+      projects: () => store.listProjects(),
+      startInProject: async () => {
+        const s = await host.create({ cwd: os.tmpdir(), agent: "claude", model: "m", permissionMode: "default" });
+        return { sessionId: s.id };
+      },
+    }));
+    h.store.createProject({ name: "StuTalk", rootPath: os.tmpdir(), defaultBranch: "main", kind: "folder" });
+    const pond = (await h.call("GET", "/native/ponds")).json.ponds[0];
+    expect(pond.local).toBe(true);
+    expect(pond.canStartHere).toBe(true);
+    const r = await h.call("POST", `/native/ponds/${pond.id}/threads`, {
+      text: "hi",
+      agent: "claude",
+      model: "m",
+      main: true,
+    });
+    expect(r.json?.error ?? null).toBeNull();
+    expect(r.status).toBe(201);
+    const view = await h.call("GET", `/native/ponds/${pond.id}`);
+    expect(view.json.threads).toHaveLength(1);
+  });
+});
