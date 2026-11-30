@@ -1,5 +1,7 @@
 import crypto from "node:crypto";
 
+import { NONCE_BYTES, TAG_BYTES } from "../shared/box-layout.js";
+
 /**
  * Pictures and files of a Room post, as the cloud keeps them (docs/cloud-layer.md, "Pictures and files"; issue #123). The
  * bytes are sealed here, on the device, under the Pond key and uploaded to the relay's Stratus bucket; the post names each by
@@ -7,9 +9,6 @@ import crypto from "node:crypto";
  * document, as raw bytes, with the blob's own path as the additional authenticated data so the cloud cannot hand one blob
  * out as another.
  */
-
-const NONCE = 12;
-const TAG = 16;
 
 /** What a post carries for each picture or file: enough to lay it out before it loads. The bytes are not in the post. */
 export interface BlobRef {
@@ -34,7 +33,7 @@ export function sealBlob(
   blobId: string,
   bytes: Buffer,
 ): Buffer {
-  const nonce = crypto.randomBytes(NONCE);
+  const nonce = crypto.randomBytes(NONCE_BYTES);
   const cipher = crypto.createCipheriv("aes-256-gcm", Buffer.from(keyBase64, "base64"), nonce);
   cipher.setAAD(Buffer.from(blobAad(pondId, blobId), "utf8"));
   const body = Buffer.concat([cipher.update(bytes), cipher.final()]);
@@ -53,11 +52,11 @@ export function openBlob(keys: Record<string, string>, pondId: string, blobId: s
   const key = version === null ? undefined : keys[version];
   if (version === null || !key) throw new Error("sealed with a key this Mac does not have");
   const raw = sealed.subarray(version.length + 1);
-  if (raw.length < NONCE + TAG) throw new Error("blob too short");
-  const decipher = crypto.createDecipheriv("aes-256-gcm", Buffer.from(key, "base64"), raw.subarray(0, NONCE));
+  if (raw.length < NONCE_BYTES + TAG_BYTES) throw new Error("blob too short");
+  const decipher = crypto.createDecipheriv("aes-256-gcm", Buffer.from(key, "base64"), raw.subarray(0, NONCE_BYTES));
   decipher.setAAD(Buffer.from(blobAad(pondId, blobId), "utf8"));
-  decipher.setAuthTag(raw.subarray(raw.length - TAG));
-  return Buffer.concat([decipher.update(raw.subarray(NONCE, raw.length - TAG)), decipher.final()]);
+  decipher.setAuthTag(raw.subarray(raw.length - TAG_BYTES));
+  return Buffer.concat([decipher.update(raw.subarray(NONCE_BYTES, raw.length - TAG_BYTES)), decipher.final()]);
 }
 
 const rec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

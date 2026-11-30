@@ -105,3 +105,47 @@ describe("src/shared stays portable", () => {
     }
   });
 });
+
+describe("box layout: one sealing layout for every sealer", () => {
+  const vectors = JSON.parse(readFileSync(new URL("../flotilla/fixtures/web-vectors.json", import.meta.url), "utf8"));
+
+  it("signedText is one function, and no sealer declares its own layout constants", async () => {
+    const layout = await import("./box-layout.js");
+    const { signedText: fromCrypto } = await import("../flotilla/crypto.js");
+    const { signedText: fromMember } = await import("./member-box.js");
+    expect(fromCrypto).toBe(layout.signedText);
+    expect(fromMember).toBe(layout.signedText);
+    expect([layout.NONCE_BYTES, layout.TAG_BYTES, layout.X963_BYTES]).toEqual([12, 16, 65]);
+    for (const file of ["../flotilla/crypto.ts", "../flotilla/blobs.ts", "./member-box.ts", "./box.ts"]) {
+      const source = readFileSync(new URL(file, import.meta.url), "utf8");
+      expect(source, file).not.toMatch(/\bconst (NONCE|TAG|POINT_BYTES|WRAP_INFO|NONCE_BYTES|TAG_BYTES)\b/);
+    }
+    expect(readFileSync(new URL("../flotilla/crypto.ts", import.meta.url), "utf8")).toContain("NONCE_BYTES");
+  });
+
+  it("the web-vectors signature verifies on the web path and on the Node path", async () => {
+    const { verifyText: webVerify } = await import("./member-box.js");
+    const { verifyText: nodeVerify } = await import("../flotilla/crypto.js");
+    const { signedText } = await import("./box-layout.js");
+    const { signing } = vectors;
+    expect(signing.message).toBe(signedText(signing.path, signing.box));
+    expect(await webVerify(signing.publicKey, signing.message, signing.signature)).toBe(true);
+    expect(nodeVerify(signing.publicKey, signing.message, signing.signature)).toBe(true);
+    expect(await webVerify(signing.publicKey, `${signing.message}x`, signing.signature)).toBe(false);
+  });
+
+  it("the web-vectors envelope opens on the web path and on the Node path", async () => {
+    const { openFromMember: nodeOpenFrom } = await import("../flotilla/crypto.js");
+    const { openFromMember: webOpenFrom } = await import("./member-box.js");
+    const { ecies } = vectors;
+    const priv = await globalThis.crypto.subtle.importKey(
+      "pkcs8",
+      fromBase64(ecies.privateKey) as Uint8Array<ArrayBuffer>,
+      { name: "ECDH", namedCurve: "P-256" },
+      false,
+      ["deriveBits"],
+    );
+    expect(JSON.stringify(await webOpenFrom(priv, ecies.box))).toBe(ecies.plaintext);
+    expect(JSON.stringify(nodeOpenFrom(ecies.privateKey, ecies.box))).toBe(ecies.plaintext);
+  });
+});

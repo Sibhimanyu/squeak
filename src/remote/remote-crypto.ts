@@ -17,7 +17,8 @@ import zlib from "node:zlib";
  *   alone — a photographed QR code, say — can read, but never command.
  */
 
-import { COMPRESSED, NONCE_BYTES, TAG_BYTES } from "../shared/box.js";
+import { COMPRESSED } from "../shared/box.js";
+import { NONCE_BYTES, TAG_BYTES } from "../shared/box-layout.js";
 
 export interface ChannelSecret {
   /** 128 random bits, base64url: the Firestore path, and nothing more. */

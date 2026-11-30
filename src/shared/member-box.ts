@@ -9,14 +9,11 @@
 //   AES-256-GCM; layout ephemeral public key (65) || nonce (12) || ciphertext || tag (16).
 // - A signature is `r || s` (IEEE P1363) over SHA-256 of the text; a document signs `<path>\n<box>`.
 
+import { NONCE_BYTES, POND_WRAP_INFO, TAG_BYTES, X963_BYTES, signedText } from "./box-layout.js";
 import { fromBase64, fromUtf8, toBase64, utf8 } from "./encoding.js";
 
 const subtle = (): SubtleCrypto => globalThis.crypto.subtle;
 const buf = (bytes: Uint8Array): Uint8Array<ArrayBuffer> => bytes as Uint8Array<ArrayBuffer>;
-const POINT_BYTES = 65;
-const NONCE = 12;
-const TAG = 16;
-const WRAP_INFO = "squeak-pond-key-v1";
 
 export interface DeviceKeys {
   sign: CryptoKeyPair;
@@ -46,7 +43,7 @@ const importPublic = (publicKey: string, algorithm: "ECDSA" | "ECDH", usages: Ke
 async function wrapKey(shared: ArrayBuffer, ephemeral: Uint8Array, usage: "encrypt" | "decrypt"): Promise<CryptoKey> {
   const material = await subtle().importKey("raw", shared, "HKDF", false, ["deriveBits"]);
   const bits = await subtle().deriveBits(
-    { name: "HKDF", hash: "SHA-256", salt: buf(ephemeral), info: buf(utf8(WRAP_INFO)) },
+    { name: "HKDF", hash: "SHA-256", salt: buf(ephemeral), info: buf(utf8(POND_WRAP_INFO)) },
     material,
     256,
   );
@@ -56,16 +53,16 @@ async function wrapKey(shared: ArrayBuffer, ephemeral: Uint8Array, usage: "encry
 /** Opens a box sealed to this device's box key. Throws when it was sealed to another key or altered. */
 export async function openFromMember<T = unknown>(boxPrivate: CryptoKey, box: string): Promise<T> {
   const raw = fromBase64(box);
-  if (raw.length < POINT_BYTES + NONCE + TAG) throw new Error("box too short");
-  const ephemeral = raw.subarray(0, POINT_BYTES);
+  if (raw.length < X963_BYTES + NONCE_BYTES + TAG_BYTES) throw new Error("box too short");
+  const ephemeral = raw.subarray(0, X963_BYTES);
   const shared = await subtle().deriveBits(
     { name: "ECDH", public: await importPublic(toBase64(ephemeral), "ECDH", []) },
     boxPrivate,
     256,
   );
   const key = await wrapKey(shared, ephemeral, "decrypt");
-  const iv = buf(raw.subarray(POINT_BYTES, POINT_BYTES + NONCE));
-  const plain = await subtle().decrypt({ name: "AES-GCM", iv }, key, buf(raw.subarray(POINT_BYTES + NONCE)));
+  const iv = buf(raw.subarray(X963_BYTES, X963_BYTES + NONCE_BYTES));
+  const plain = await subtle().decrypt({ name: "AES-GCM", iv }, key, buf(raw.subarray(X963_BYTES + NONCE_BYTES)));
   return JSON.parse(fromUtf8(new Uint8Array(plain))) as T;
 }
 
@@ -79,18 +76,17 @@ export async function sealToMember(publicKey: string, value: unknown): Promise<s
     256,
   );
   const key = await wrapKey(shared, ephemeral, "encrypt");
-  const nonce = globalThis.crypto.getRandomValues(new Uint8Array(NONCE));
+  const nonce = globalThis.crypto.getRandomValues(new Uint8Array(NONCE_BYTES));
   const plain = buf(utf8(JSON.stringify(value)));
   const body = new Uint8Array(await subtle().encrypt({ name: "AES-GCM", iv: nonce }, key, plain));
-  const out = new Uint8Array(POINT_BYTES + NONCE + body.length);
+  const out = new Uint8Array(X963_BYTES + NONCE_BYTES + body.length);
   out.set(ephemeral, 0);
-  out.set(nonce, POINT_BYTES);
-  out.set(body, POINT_BYTES + NONCE);
+  out.set(nonce, X963_BYTES);
+  out.set(body, X963_BYTES + NONCE_BYTES);
   return toBase64(out);
 }
 
-/** What a signature covers: the document's path and its box, so neither can be swapped. */
-export const signedText = (docPath: string, box: string): string => `${docPath}\n${box}`;
+export { signedText };
 
 export async function signText(signPrivate: CryptoKey, text: string): Promise<string> {
   const sig = await subtle().sign({ name: "ECDSA", hash: "SHA-256" }, signPrivate, buf(utf8(text)));
