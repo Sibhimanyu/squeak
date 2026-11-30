@@ -30,7 +30,8 @@ import {
 import { ChatStarter } from "./chat-starter.js";
 import { AgentTools, handleMcpMessage, mcpTokenFor, mcpTokenValid, type McpEndpoint } from "./agent-tools.js";
 import { GitActionError, GitActions } from "./git-actions.js";
-import { patchSettings, SettingsError } from "./project-settings.js";
+import { CheckWorkCache } from "./check-work.js";
+import { patchSettings, readConductorJson, SettingsError } from "./project-settings.js";
 import { GIT_ACTIONS, type GitAction } from "./types.js";
 import { HostError, logHostError, type HostEvent, type SessionHost } from "./host.js";
 import type { NativeStore, RoomPostRow } from "./store.js";
@@ -499,6 +500,8 @@ export class NativeServer {
   private directoryLast: { at: number; gen: number; value: PondDirectory } | null = null;
   private directoryBuilding: { gen: number; promise: Promise<PondDirectory> } | null = null;
   private directoryGen = 0;
+  /** Per-folder "can Ducks check their work" answers, rescanned at most once a minute. */
+  private readonly checkWork = new CheckWorkCache();
 
   /**
    * How many other people are members of a pond, from the last directory snapshot (never waits: 0 until one exists,
@@ -582,6 +585,14 @@ export class NativeServer {
       order: { mode: order.mode === "manual" ? "manual" : "newest", ids: order.order },
       sessions,
       ownThreads: flag("pondOwnThreads"),
+      checkWork: (project) => {
+        // The Pond's own run script is read every time (sqlite); conductor.json only when the folder is rescanned.
+        return this.checkWork.get(
+          project.rootPath,
+          store.getProjectSettings(project.id).runScript,
+          () => readConductorJson(project.rootPath).run,
+        );
+      },
       ducks: (id) =>
         this.room
           .listDucks(id)
