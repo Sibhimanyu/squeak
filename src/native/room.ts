@@ -34,7 +34,13 @@ import type { SessionRow } from "./types.js";
 
 import { artifactWireId } from "./artifacts.js";
 import { summarize as summarizeCanvas, type CanvasKind } from "./canvases.js";
-import { bodyOf, cleanSummary, localSummary, writeSummary, type SummaryWriterPort } from "./room-handoff-summary.js";
+import {
+  bodyOf,
+  cleanHandoffSummary,
+  localSummary,
+  writeSummary,
+  type SummaryWriterPort,
+} from "./room-handoff-summary.js";
 import { stripNumberSuffix } from "./store.js";
 import { AttachmentError, checkAttachments, RoomAttachments, type RoomAttachment } from "./room-attachments.js";
 
@@ -431,7 +437,7 @@ export class Room extends EventEmitter {
       const verdict = checkVoice(text);
       if (!verdict.ok) throw new RoomError(refusal(verdict.rewrite));
     }
-    const summary = duckToDuck && input.summary?.trim() ? cleanSummary(input.summary) : null;
+    const summary = duckToDuck && input.summary?.trim() ? cleanHandoffSummary(input.summary) : null;
     const fullBody = duckToDuck && input.fullBody?.trim() ? input.fullBody.trim().slice(0, ROOM_FULL_BODY_MAX) : null;
     const replyTo = input.replyTo ? this.cardOf(input.projectId, input.replyTo) : null;
     if (input.replyTo && !replyTo) throw new RoomError("That card isn't in this room.");

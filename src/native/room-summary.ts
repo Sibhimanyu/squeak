@@ -37,7 +37,7 @@ export function summaryPrompt(prompt: string, labels: string[]): string {
 }
 
 /** The model's answer as a status line, or null: one line, at most 12 words. */
-export function cleanSummary(raw: string): string | null {
+export function cleanStatusLine(raw: string): string | null {
   const first = raw.split(/\r?\n/).find((l) => l.trim()) ?? "";
   const t = first
     .replace(/[`*_#>"“”]+/g, "")
@@ -161,7 +161,7 @@ export class RoomSummariser {
       const timedOut = new Promise<never>((_, reject) =>
         abort.signal.addEventListener("abort", () => reject(new Error("summary timed out")), { once: true }),
       );
-      const text = cleanSummary(
+      const text = cleanStatusLine(
         await Promise.race([
           this.call({ prompt: summaryPrompt(prompt, labels), system: SUMMARY_SYSTEM, signal: abort.signal }),
           timedOut,
