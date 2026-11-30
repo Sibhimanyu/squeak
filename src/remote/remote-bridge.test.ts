@@ -6592,6 +6592,14 @@ describe("RemoteBridge generic chats (add-on split)", () => {
     expect(row.actions).toEqual(["reply", "stop", "rename", "close", "queue", "photos", "diff"]);
   });
 
+  it("sends hostSessionId beside conductorSessionId with the same value (06.1c)", () => {
+    const [row] = viewOf(fixture({ session: hosted() })).sessions;
+    expect(row.hostSessionId).toBe("s1");
+    expect(row.conductorSessionId).toBe("s1");
+    const [squeakRow] = viewOf(fixture({ session: native(), canReply: () => true })).sessions;
+    expect(squeakRow).toMatchObject({ hostSessionId: null, conductorSessionId: null });
+  });
+
   it("derives actions from what this Mac can do, not from the chat's source alone", () => {
     const f = fixture({ session: hosted(), stopOutcome: "none", queue: "none" });
     const [row] = viewOf(f).sessions;
