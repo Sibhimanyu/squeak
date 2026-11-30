@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * The watchdog for an app-managed daemon whose Squeak.app was dragged to the Trash: when the app is
@@ -205,9 +206,7 @@ export function realOrphanWatchDeps(
       }
     },
     writeClaim: (claim) => {
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(claim), { mode: 0o600 });
-      fs.renameSync(tmp, file);
+      writeJsonAtomic(file, claim, { mode: 0o600 });
     },
     appPresent: async (appPath) => {
       try {

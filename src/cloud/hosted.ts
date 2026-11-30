@@ -18,6 +18,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { logger } from "../utils/logger.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 import { hostedLocation, readCloudConfig, writeCloudConfig, type CloudConfig, type HostedConfig } from "./config.js";
 import {
   ACCOUNT_RELAY_URL,
@@ -142,9 +143,7 @@ export class HostedCloud {
 
   private writeAccount(account: AccountFile): void {
     fs.mkdirSync(this.deps.supportDir, { recursive: true });
-    const temp = `${this.accountPath()}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(account), { mode: 0o600 });
-    fs.renameSync(temp, this.accountPath());
+    writeJsonAtomic(this.accountPath(), account, { mode: 0o600 });
   }
 
   /** The account's display name, kept with the Mac's key so ponds can call this person by it. */

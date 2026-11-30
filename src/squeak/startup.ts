@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * What `squeak start` says about itself while it comes up, in `<support dir>/startup.json`, so the Mac app can show
@@ -63,17 +64,11 @@ export class StartupReporter {
       at: this.now().toISOString(),
       ...(phase === "failed" ? { error: shortError(error) } : {}),
     };
-    const temp = `${this.file}.${this.pid}.tmp`;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(temp, `${JSON.stringify(record)}\n`, { mode: 0o600 });
-      fs.renameSync(temp, this.file);
+      writeJsonAtomic(this.file, record, { mode: 0o600, newline: true });
     } catch {
-      try {
-        fs.rmSync(temp, { force: true });
-      } catch {
-        // nothing more to do
-      }
+      // reporting must not stop the daemon from starting
     }
   }
 }

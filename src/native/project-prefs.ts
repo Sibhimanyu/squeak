@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { trimTransparentMargins } from "./icon-trim.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 const run = promisify(execFile);
 
@@ -148,9 +149,7 @@ export class ProjectPrefs {
 
   private write(all: Record<string, unknown>): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    writeJsonAtomic(this.file, all, { mode: 0o600 });
   }
 
   /** The sidebar's pond order: newest first ("recent") or the person's own ("manual"). */
@@ -230,9 +229,7 @@ export class ProjectPrefs {
     if (!next.hidden && next.labels.length === 0 && !next.colour) delete all[key];
     else all[key] = next;
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(all), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    writeJsonAtomic(this.file, all, { mode: 0o600 });
     return next;
   }
 

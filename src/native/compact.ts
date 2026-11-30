@@ -3,6 +3,7 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type Database from "better-sqlite3";
 import { logger } from "../utils/logger.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * What a chat row keeps of a tool result. The agent's own transcript (`~/.claude/projects`) holds every byte the
@@ -99,8 +100,7 @@ export function readCompactJournal(supportDir: string): CompactJournal | null {
 
 function writeJournal(supportDir: string, j: CompactJournal): void {
   const file = compactJournalPath(supportDir);
-  fs.writeFileSync(`${file}.tmp`, JSON.stringify(j));
-  fs.renameSync(`${file}.tmp`, file);
+  writeJsonAtomic(file, j, { mode: 0o666 });
 }
 
 export function freeDiskBytes(dir: string): number {

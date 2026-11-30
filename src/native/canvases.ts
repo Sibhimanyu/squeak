@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
+import { writeJsonAtomic, writeTextAtomic } from "../utils/json-file.js";
 
 /**
  * Canvases: a folder `<slug>.canvas/` in a pond (under `canvases/`) holding `canvas.json` and one self-contained HTML
@@ -283,9 +284,7 @@ export function readCanvasDoc(dir: string): CanvasDoc {
 function writeDoc(dir: string, doc: CanvasDoc): void {
   // Write then rename so a watcher or reader never sees half a file.
   const file = canvasJsonPath(dir);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, `${JSON.stringify(doc, null, 2)}\n`);
-  fs.renameSync(tmp, file);
+  writeJsonAtomic(file, doc, { mode: 0o666, space: 2, newline: true });
 }
 
 function writeHtml(dir: string, id: string, html: string): void {
@@ -293,9 +292,7 @@ function writeHtml(dir: string, id: string, html: string): void {
   if (Buffer.byteLength(html) > CANVAS_MAX_HTML_BYTES) throw new CanvasError("That artboard is over 1 MB of HTML.");
   const file = artboardPath(dir, id);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, html);
-  fs.renameSync(tmp, file);
+  writeTextAtomic(file, html, 0o666);
 }
 
 /** The canvas folder behind `dir` with each artboard's file and age. Missing artboard files are created blank. */
