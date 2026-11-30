@@ -1,0 +1,32 @@
+{
+  "autoCompactAt": 180000,
+  "id": "00000000-0000-4000-8000-000000000001",
+  "workspaceId": null,
+  "cwd": "/w",
+  "agent": "claude",
+  "agentSessionId": null,
+  "title": null,
+  "model": "m",
+  "effort": null,
+  "permissionMode": "default",
+  "status": "error",
+  "createdAt": "2026-12-01T09:00:00.000Z",
+  "updatedAt": "2026-12-01T09:00:00.000Z",
+  "lastTurnEndedAt": "2026-12-01T09:00:00.000Z",
+  "prunedThrough": 0,
+  "archivedAt": null,
+  "titleAuto": false,
+  "needsYou": {
+    "reason": "failed",
+    "text": "error_max_turns"
+  },
+  "chatStatus": {
+    "working": false,
+    "busy": false,
+    "needsYou": {
+      "reason": "failed",
+      "since": "2026-12-01T09:00:00.000Z"
+    },
+    "recent": true
+  }
+}
