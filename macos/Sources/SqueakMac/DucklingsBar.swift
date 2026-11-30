@@ -394,9 +394,18 @@ extension AppModel {
 
     /// Cancel on a Duck's own wait: the host stops that one task; the next status event drops the line.
     func cancelWait(_ wait: Duckling, in session: HostSession) async {
-        if demoMode { native.note = "Demo data: nothing is stopped."; return }
-        guard let id = hostId(session) else { return }
-        do { try await nativeHost.stopDuckling(sessionId: id, taskId: wait.id) } catch { native.note = "Couldn\u{2019}t cancel the wait: \(error.localizedDescription)" }
+        if let failure = await stopDuckling(session: session, taskId: wait.id) { native.note = "Couldn\u{2019}t cancel the wait: \(failure)" }
+    }
+
+    /// Stop one Duckling. Nil when the host took it; otherwise the sentence to show (the route's own refusal, e.g.
+    /// "This helper cannot be stopped from here."). The next status event moves its row on.
+    func stopDuckling(session: HostSession, taskId: String) async -> String? {
+        if demoMode { return "Demo data: nothing is stopped." }
+        guard let id = hostId(session) else { return DucklingStepsPresentation.fallbackFailure }
+        do { try await nativeHost.stopDuckling(sessionId: id, taskId: taskId); return nil } catch {
+            if case NativeHostError.http(_, let m?) = error, !m.isEmpty { return m }
+            return error.localizedDescription
+        }
     }
 
     /// One duckling from the host; a failure is returned, never thrown. A chat that is not Squeak's has no route (nil).
