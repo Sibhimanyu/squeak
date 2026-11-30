@@ -27,6 +27,7 @@ export {
   type PondThread,
   type ThreadEvent,
   type ThreadEventBody,
+  type ThreadNeedsYou,
   type ThreadParticipant,
 } from "../shared/pond-documents.js";
 

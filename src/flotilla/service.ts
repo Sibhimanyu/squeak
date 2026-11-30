@@ -123,6 +123,7 @@ import {
   type MemberDoc,
   type PondMeta,
   type PondThread,
+  type ThreadNeedsYou,
   type ThreadParticipant,
   type PresenceDoc,
   type Ripple,
@@ -184,6 +185,8 @@ export interface LocalThread {
   state?: PondThread["state"];
   /** What a waiting chat waits on, kept so a state-only update keeps it on the thread document. */
   waitingFor?: "approval" | "question";
+  /** Why a waiting chat needs the person (approval, question or plan), written to the Duck document's `status`. */
+  needsYou?: ThreadNeedsYou;
   /** A thread a member asked this Mac to start: who, and the id their Mac made the request under. */
   requester?: { memberId: string; requestId: string };
   /** The "shared <title>" Ripple, so making the thread private can take it away again (a title must not linger). */
@@ -4162,6 +4165,7 @@ export class FlotillaService extends EventEmitter {
       updatedAt: this.now(),
       ...(permissionMode ? { permissionMode } : {}),
       ...(state === "waiting" && local.waitingFor ? { waitingFor: local.waitingFor } : {}),
+      ...(state === "waiting" && local.needsYou ? { status: { needsYou: { reason: local.needsYou } } } : {}),
       ...this.shape(local),
     };
   }
@@ -4221,6 +4225,7 @@ export class FlotillaService extends EventEmitter {
       title?: string;
       permissionMode?: string;
       waitingFor?: "approval" | "question" | null;
+      needsYou?: ThreadNeedsYou | null;
     },
   ): Promise<void> {
     const pond = this.activePond(pondId);
@@ -4230,6 +4235,8 @@ export class FlotillaService extends EventEmitter {
     local.state = patch.state;
     if (patch.waitingFor === null || patch.state !== "waiting") delete local.waitingFor;
     else if (patch.waitingFor) local.waitingFor = patch.waitingFor;
+    if (patch.needsYou === null || patch.state !== "waiting") delete local.needsYou;
+    else if (patch.needsYou) local.needsYou = patch.needsYou;
     if (patch.permissionMode) local.permissionMode = patch.permissionMode;
     this.save();
     if (!local.private)
