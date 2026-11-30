@@ -72,7 +72,7 @@ import {
 import { compactRequest } from "./slash-commands.js";
 import { DEFAULT_PAGE_TURNS, TimelineLog, TimelineRecorder } from "./timeline-log.js";
 import type { ReplyDelta, TimelineEvent } from "./timeline.js";
-import { classify, isBusyStatus, isWaitingStatus } from "../shared/chat-status.js";
+import { chatStatusWire, classify, isBusyStatus, isWaitingStatus } from "../shared/chat-status.js";
 import type { NativeStore } from "./store.js";
 import { PendingInput } from "./pending-input.js";
 import { FileLocks, lockedMessage, type FileClash } from "./file-locks.js";
@@ -811,12 +811,7 @@ export class SessionHost extends EventEmitter {
       { status: s.status, errorSeenAt: s.errorSeenAt, updatedAt: s.updatedAt, ducklingsRunning: helpers },
       { nowMs: Date.now() },
     );
-    row.chatStatus = {
-      working: c.activity === "working",
-      busy: c.busy,
-      ...(c.needsYou ? { needsYou: c.needsYou } : {}),
-      recent: c.recent,
-    };
+    row.chatStatus = chatStatusWire(c);
     return busy ? { ...row, busy: true } : row;
   }
 
