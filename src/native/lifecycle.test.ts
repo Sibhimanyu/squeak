@@ -769,7 +769,8 @@ describe("backlog and routines over the routes", () => {
       model: "m",
     });
     expect(started.status).toBe(201);
-    expect(started.body.session.workspaceId).toBeTruthy();
+    // A Planner start is Pond-wide (spec 22.4): no Stream of its own; the Duck opens one itself.
+    expect(started.body.session.workspaceId).toBeNull();
     expect(h.sent.at(-1)).toBe("Write docs");
     const r = await call(h, "POST", `/native/projects/${h.projectId}/routines`, {
       prompt: "Check CI",

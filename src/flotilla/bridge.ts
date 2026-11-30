@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { NO_PROJECT_HERE } from "../native/chat-starter.js";
 import type { HostEvent } from "../native/host.js";
 import { CanvasError, isCanvasDir, packCanvasBundle } from "../native/canvases.js";
 import type {
@@ -687,7 +688,7 @@ export class FlotillaBridge {
       throw new FlotillaError("choose Claude or Codex and a model");
     }
     const projectId = this.service.projectIdOf(pondId);
-    if (!projectId || !this.options.startChat) throw new FlotillaError("this pond's folder is not on this Mac");
+    if (!projectId || !this.options.startChat) throw new FlotillaError(NO_PROJECT_HERE, 409);
     const wanted = this.options.permissionModeFor?.(pondId);
     const permissionMode = !wanted || wanted === "bypassPermissions" ? "default" : wanted;
     const started = await this.options.startChat(projectId, {
@@ -697,7 +698,7 @@ export class FlotillaBridge {
       permissionMode,
       main: true,
     });
-    if (!started) throw new FlotillaError("this pond's folder is not on this Mac");
+    if (!started) throw new FlotillaError(NO_PROJECT_HERE, 409);
     // The first message is theirs: match it to the host's user row, and say who sent it in the owner's transcript. The
     // Owner's own Duck is just theirs: no note, and not a guest's turn (the chat's own rules apply).
     if (!own) {

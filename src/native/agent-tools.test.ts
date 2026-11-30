@@ -15,7 +15,9 @@ import {
   mcpTokenValid,
   TOOLS,
 } from "./agent-tools.js";
+import { builtinChatModels } from "./model-catalog.js";
 import { codexMcpConfig } from "./codex-runner.js";
+import { START_FROM_ROOM } from "../shared/pond-policy.js";
 import { SessionHost } from "./host.js";
 import { mcpEndpointAt, NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
@@ -194,19 +196,51 @@ describe("agent tools over MCP", () => {
     expect(h.sent.at(-1)!.text).toContain("Write tests");
   });
 
+  it("start_chat with another agent that has no chat yet takes the catalog's default, not an error", async () => {
+    const h = await start();
+    const a = chat(h, h.dir, "A");
+    const first = await callTool(h, a.id, "start_chat", { message: "x", agent: "codex" });
+    expect(first.isError).toBeFalsy();
+    const child = h.store.listSessions().find((s) => s.id !== a.id)!;
+    expect(child.agent).toBe("codex");
+    const models = builtinChatModels().filter((m) => m.agent === "codex");
+    expect(child.model).toBe((models.find((m) => m.favorite) ?? models[0]!).id);
+  });
+
   it("start_chat with another agent and no model uses a model that agent already runs, never 'default'", async () => {
     const h = await start();
     const a = chat(h, h.dir, "A");
-    const refused = await callTool(h, a.id, "start_chat", { message: "x", agent: "codex" });
-    expect(refused.isError).toBe(true);
-    expect(refused.content[0]!.text).toMatch(/pass model/);
-    expect(h.store.listSessions()).toHaveLength(1);
     h.store.createSession({ cwd: h.dir, agent: "codex", model: "gpt-5.6-terra", permissionMode: "default" });
     const ok = await callTool(h, a.id, "start_chat", { message: "x", agent: "codex" });
     expect(ok.isError).toBeFalsy();
     const models = h.store.listSessions().map((s) => s.model);
     expect(models).not.toContain("default");
     expect(models.filter((m) => m === "gpt-5.6-terra")).toHaveLength(2);
+  });
+
+  it("start_chat asks the Pond's start answer: refused with the policy's sentence, allowed for the Owner's own Pond", async () => {
+    const h = await start();
+    const project = h.store.createProject({ name: "Shared", rootPath: h.dir, defaultBranch: "main", kind: "folder" });
+    const a = chat(h, h.dir, "A");
+    const asked: [string, string][] = [];
+    let verdict: { ok: true } | { ok: false; sentence: string } = {
+      ok: false,
+      sentence: START_FROM_ROOM,
+    };
+    const tools = new AgentTools({
+      store: h.store,
+      send: async () => ({ queued: false }),
+      create: async (spec) => h.store.createSession({ ...spec, title: spec.title ?? null }),
+      post: () => undefined,
+      startGate: (projectId, sessionId) => (asked.push([projectId, sessionId]), verdict),
+    });
+    await expect(tools.call(a.id, "start_chat", { message: "x" })).rejects.toThrow(START_FROM_ROOM);
+    expect(asked).toEqual([[project.id, a.id]]);
+    expect(h.store.listSessions()).toHaveLength(1);
+    // The Owner's own Pond (or a project with no Pond record) is always allowed.
+    verdict = { ok: true };
+    await expect(tools.call(a.id, "start_chat", { message: "x" })).resolves.toMatch(/Started chat/);
+    expect(h.store.listSessions()).toHaveLength(2);
   });
 
   it("terminal_output reads the run and setup scripts and refuses a chat without a workspace", async () => {

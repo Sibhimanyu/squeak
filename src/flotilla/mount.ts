@@ -410,19 +410,26 @@ export class FlotillaRoutes {
         ...(agentPrefix ? { agentPrefix } : {}),
         ...(role ? { role } : {}),
       };
-      await service.assertCanStart(pondId);
+      // The one start answer (`planStart`, spec 22): the same one the Ponds list carries. Its sentence is the refusal.
       const projectId = service.projectIdOf(pondId);
+      const project = projectId ? (this.deps.projects?.() ?? []).find((p) => p.id === projectId) : undefined;
+      const plan = this.startAnswer(pondId, {
+        heldHere: Boolean(project),
+        remote: Boolean(service.gitRemoteOf(pondId)),
+        kind: project?.kind ?? null,
+        projectId,
+      });
+      if (!plan.may) {
+        throw new FlotillaError(plan.refusal!.sentence, plan.refusal!.reason === "not-held" ? 409 : 403);
+      }
+      // A Member whose Duck runs on the Owner's Mac asks with `requestStart`; this route starts on this Mac only.
+      await service.assertCanStart(pondId);
       let started = projectId && this.deps.startInProject ? await this.deps.startInProject(projectId, spec) : null;
       if (!started && workspaceId) {
         throw new FlotillaError("That stream is not in a project on this Mac.", 404);
       }
-      if (!started) {
-        const remote = service.gitRemoteOf(pondId);
-        if (!remote) {
-          throw new FlotillaError("This pond has no project on this Mac and no Git remote; share a chat instead.");
-        }
-        started = await this.deps.startOwn(remote, spec);
-      }
+      // The plan allowed it without the project here: this Mac clones the Pond's remote (`remote` is set then).
+      started ??= await this.deps.startOwn(service.gitRemoteOf(pondId)!, spec);
       const sessionId = started.sessionId;
       // From here the Duck is running: the answer is 201 whatever a later step does. A step that failed (the cloud copy of a
       // shared Pond) rides along as `warning`, to be shown on its own control, never as "couldn't start".

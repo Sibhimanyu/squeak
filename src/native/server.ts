@@ -290,21 +290,7 @@ export class NativeServer {
     });
     host.beforeTurn = (session, text) => void workspaces.renameBranchFromMessage(session, text);
     this.pickers = new RepoPickers({ store: options.store });
-    this.planner = new Planner(options.store, async (spec) => {
-      const project = options.store.getProject(spec.projectId);
-      if (!project) throw new PlannerError("no such project", 404);
-      // A plain-folder pond has no streams: the work runs in the folder.
-      const ws = spec.newWorkspace && project.kind === "git" ? workspaces.createWorkspace(spec.projectId) : null;
-      return this.starter.create({
-        cwd: ws?.path ?? project.rootPath,
-        agent: spec.agent,
-        model: spec.model,
-        permissionMode: spec.permissionMode,
-        workspaceId: ws?.id ?? null,
-        title: spec.title,
-        text: spec.text,
-      });
-    });
+    this.planner = new Planner(options.store, (spec) => this.starter.startPlanned(spec));
     this.tools =
       options.tools ??
       new AgentTools({
@@ -312,6 +298,7 @@ export class NativeServer {
         workspaces,
         send: (id, text) => host.send(id, text),
         create: (spec) => this.starter.create(spec),
+        defaultsFor: (projectId) => this.starter.defaultsFor(projectId),
         post: (id, kind, payload) => host.post(id, kind, payload),
         room: this.room,
         jobs: this.jobs,

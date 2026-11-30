@@ -362,3 +362,40 @@ describe("Duck roles (22.7): plan and start take a role", () => {
     expect(r.created[0]).not.toHaveProperty("role");
   });
 });
+
+describe("22.4: every daemon start path asks the one answer", () => {
+  it("a brand-new Pond with no chats starts a Duck from the Room decider with the newest Claude", async () => {
+    flagOn(true);
+    const h = await start();
+    expect(h.store.listSessions()).toHaveLength(0);
+    const duck = h.store.createDuck({ projectId: h.folderPond.id });
+    const hatched = await h.server.starter.startDuck({
+      projectId: h.folderPond.id,
+      duck,
+      text: "Fix the bug",
+      title: "Fix",
+    });
+    expect({ agent: hatched.agent, model: hatched.model }).toEqual(newestClaude());
+    expect(hatched.cwd).toBe(h.folderPond.rootPath);
+  });
+
+  it("a brand-new Pond with no chats starts a Task's thread with the newest Claude", async () => {
+    flagOn(true);
+    const h = await start();
+    expect(h.store.listSessions()).toHaveLength(0);
+    const task = await h.server.starter.jobThread(h.pond.id, "Do the task", "Task");
+    expect({ agent: task.agent, model: task.model }).toEqual(newestClaude());
+  });
+
+  it("a Planner start runs in a folder Pond's folder and is Pond-wide in a git Pond", async () => {
+    flagOn(true);
+    const h = await start();
+    for (const pond of [h.folderPond, h.pond]) {
+      const item = h.server.planner.addBacklog(pond.id, { prompt: "do it" });
+      // newWorkspace defaults to true: it no longer makes a Stream of its own.
+      const s = await h.server.planner.startBacklog(item.id, { agent: "claude", model: "m" });
+      expect(s.cwd).toBe(pond.rootPath);
+      expect(s.workspaceId).toBeNull();
+    }
+  });
+});
