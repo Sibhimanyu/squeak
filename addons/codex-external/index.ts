@@ -4,7 +4,7 @@ import type { Addon, AddonContext, AddonHandle } from "../../src/addons.js";
 import { reconcileExternalHooks } from "../../src/fleet/external-hooks.js";
 import { CodexRolloutObserver } from "../../src/fleet/observers/codex-rollout.js";
 import { ProcessLivenessObserver } from "../../src/fleet/observers/process-liveness.js";
-import { createTerminalAddonReplier } from "../../src/fleet/terminal-addon-replier.js";
+import { createTerminalAddonReplier } from "../external-shared/terminal-addon-replier.js";
 import { logger } from "../../src/utils/logger.js";
 
 /**

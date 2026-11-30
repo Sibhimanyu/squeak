@@ -72,7 +72,7 @@ import { newChatControl } from "../fleet/new-chat.js";
 import type { IngressControl } from "../fleet/hook-ingress.js";
 import { AddonHost } from "../addon-host.js";
 import type { AddonConfig } from "../addons.js";
-import { lastAgentMessage } from "../fleet/terminal-reply.js";
+import { lastAgentMessage } from "../fleet/last-agent-message.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { CloudControl } from "../cloud/control.js";
 import { HostedCloud, deferMoveRequested, hostedRelayUrl } from "../cloud/hosted.js";

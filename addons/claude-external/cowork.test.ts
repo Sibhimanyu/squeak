@@ -4,7 +4,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ClaudeCoworkObserver } from "./claude-cowork.js";
+import { ClaudeCoworkObserver } from "./cowork.js";
 
 const now = Date.parse("2026-09-25T12:00:00.000Z");
 const temporaryDirs: string[] = [];

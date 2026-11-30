@@ -60,6 +60,12 @@ if grep -rnE "^import .*addons/|^export .*from .*addons/" "$STAGE/dist" --includ
 fi
 ADDONS_OUT="$WORK/addons-out"
 mkdir -p "$ADDONS_OUT" "$STAGE/addons"
+# Shared add-on code (a folder with no addon.json, e.g. external-shared) is staged so the add-ons' relative imports resolve; it is never bundled or shipped on its own.
+for SHARED_DIR in "$REPO"/addons/*/; do
+  [ ! -f "$SHARED_DIR/addon.json" ] || continue
+  mkdir -p "$STAGE/addons/$(basename "$SHARED_DIR")"
+  rsync -a --exclude '*.test.ts' --exclude scripts "$SHARED_DIR" "$STAGE/addons/$(basename "$SHARED_DIR")/"
+done
 for ADDON_DIR in "$REPO"/addons/*/; do
   ADDON="$(basename "$ADDON_DIR")"
   [ -f "$ADDON_DIR/addon.json" ] || continue

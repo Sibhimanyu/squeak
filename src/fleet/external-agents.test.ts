@@ -194,4 +194,19 @@ describe("external agents are add-ons", () => {
       ["codex-external", false],
     ]);
   });
+
+  it("core keeps no Cowork or Terminal replier of its own: they come only from an enabled add-on", () => {
+    // addons/claude-external/index.test.ts proves the add-on side (off: nothing; on: both).
+    const monitorSource = fs.readFileSync(path.join(import.meta.dirname, "fleet-monitor.ts"), "utf8");
+    expect(monitorSource).not.toMatch(/cowork/i);
+    for (const gone of [
+      "terminal-reply.ts",
+      "terminal-process.ts",
+      "terminal-screen.ts",
+      "terminal-addon-replier.ts",
+    ]) {
+      expect(fs.existsSync(path.join(import.meta.dirname, gone)), gone).toBe(false);
+    }
+    expect(fs.existsSync(path.join(import.meta.dirname, "observers", "claude-cowork.ts"))).toBe(false);
+  });
 });

@@ -2,9 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import type { ObservedSession } from "../types.js";
-import { readClaudeTranscript } from "./claude-transcript.js";
-import { asString } from "./tail.js";
+import type { ObservedSession } from "../../src/fleet/types.js";
+import { readClaudeTranscript } from "../../src/fleet/observers/claude-transcript.js";
+import { asString } from "../../src/fleet/observers/tail.js";
 
 export interface ClaudeCoworkObserverOptions {
   /** Claude Desktop's Cowork store: `<account>/<org>/local_<id>.json` plus a `local_<id>/` folder. */
