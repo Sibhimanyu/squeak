@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
 const fn = new URL("../functions/squeak_relay/", import.meta.url).pathname;
-const { createPondAccess } = require(`${fn}pond-access.js`);
+const { createPondAccess, pointerOf } = require(`${fn}pond-access.js`);
 const { createPeople } = require(`${fn}people.js`);
 const { createMemoryTables } = require(`${fn}people-memory.js`);
 const scoped = require(`${fn}scoped.js`);
@@ -256,5 +256,46 @@ describe("devices", () => {
     expect(await devices(w)).toEqual([]);
     expect(w.rows.has(`revoked/${POND}\u0000${DEVICE}`)).toBe(true);
     expect(JSON.parse(w.rows.get(`channels/${POND}/devreqs\u0000${DEVICE}`)!).gone).toBe(true);
+  });
+});
+
+describe("the acctponds pointer (02.9b)", () => {
+  it("an old fat row reads back as a pointer: its names first, the role from the tables", async () => {
+    const w = await world("viewer");
+    // The table says viewer and "Greenroom"; the old row claims otherwise: the row's names win (today), the table's role.
+    const fat = JSON.stringify({
+      v: 1,
+      ownerKey: "owner-key",
+      name: "Old",
+      ownerName: "Old",
+      ownerUserId: OWNER,
+      role: "owner",
+      at: 7,
+      left: true,
+    });
+    const p = pointerOf(fat);
+    expect(p).toMatchObject({ ownerKey: "owner-key", left: true, deleted: false });
+    expect(await w.access.describe(POND, USER, p)).toEqual({
+      name: "Old",
+      ownerName: "Old",
+      ownerUserId: OWNER,
+      role: "viewer",
+    });
+    // A pointer-only row takes everything from the tables.
+    const bare = pointerOf(JSON.stringify({ v: 1, ownerKey: "owner-key" }));
+    expect(await w.access.describe(POND, USER, bare)).toEqual({
+      name: "Greenroom",
+      ownerName: "Sam",
+      ownerUserId: OWNER,
+      role: "viewer",
+    });
+  });
+
+  it("a pointer without the tables falls back to the old fields, and a bad row is no pointer", async () => {
+    const w = await world("deleted");
+    const p = pointerOf(JSON.stringify({ v: 1, ownerKey: "k", name: "Gone", ownerName: "Sam", role: "member", at: 3 }));
+    expect(await w.access.describe(POND, USER, p)).toMatchObject({ name: "Gone", ownerName: "Sam", role: "member" });
+    expect(pointerOf("{")).toBeNull();
+    expect(pointerOf(JSON.stringify({ v: 1 }))).toBeNull();
   });
 });

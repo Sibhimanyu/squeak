@@ -9,6 +9,52 @@
 const { ACCT_PONDS_PK, revokedPk } = require("./relay-keys");
 
 /**
+ * `acctponds/<userId>/<pondId>` is a per-account POINTER (02.9b): `{ v: 1, ownerKey, left?, leftAt?, deleted?, deletedAt? }`.
+ * A Pond's name, its owner's name and the account's role are read through `describe`: the row's own name, ownerName and
+ * ownerUserId first (today's answer), the tables when the row lacks them; the role from the tables first.
+ * Rows written before 02.9b are fat (they also carry name, ownerName, ownerUserId, role and at) and read the same way: the
+ * pointer fields are taken and the rest is kept apart as `legacy`, used only where the tables cannot answer (below).
+ *
+ * ROLLBACK SAFETY: a relay rollback does not undo a rewritten row, so for one release `addToIndex` still writes the fat fields
+ * BESIDE the pointer fields (the fat row is a superset of the pointer; an old relay reads it unchanged) and nothing reads them
+ * except as the fallbacks listed here. `v` stays 1 for that reason: the shape is only ever added to, never changed, and nothing
+ * reads `v`.
+ * TODO(02.9c, the release after 02.9b has been live): stop writing name, ownerName, ownerUserId and role in `addToIndex` and
+ * `indexRole`; keep `at` until the feed head always exists. Old rows then shrink as they are next written.
+ *
+ * Precedence, field by field (today's answers; the routes must not change):
+ * - `name`, `ownerName`, `ownerUserId`: the row's own value first (the Owner's Mac wrote it; the tables hold the account's
+ *   sign-in name, which can differ, e.g. "Owen Reyes" against the Mac's "Owen"); the tables only when the row lacks it, and
+ *   alone for a Pond that has no row value.
+ * - `role`: the tables first (the account's membership), the row only when the tables say nothing (a deleted Pond, one never
+ *   entered in the tables).
+ * - `at`: the overview's `lastActivityAt` only when the Pond's feed has no row yet.
+ * TODO(02.9c): give the tables the Mac's display name for the owner and the Pond before the row fields can go.
+ */
+function pointerOf(json) {
+  let v;
+  try {
+    v = typeof json === "string" ? JSON.parse(json) : json;
+  } catch {
+    return null;
+  }
+  if (!v || typeof v.ownerKey !== "string") return null;
+  return {
+    ownerKey: v.ownerKey,
+    left: v.left === true,
+    deleted: v.deleted === true,
+    deletedAt: Number(v.deletedAt || 0),
+    legacy: {
+      name: typeof v.name === "string" ? v.name : "",
+      ownerName: typeof v.ownerName === "string" ? v.ownerName : "",
+      ownerUserId: typeof v.ownerUserId === "string" ? v.ownerUserId : "",
+      role: v.role === "owner" || v.role === "member" || v.role === "viewer" ? v.role : "",
+      at: typeof v.at === "number" ? v.at : 0,
+    },
+  };
+}
+
+/**
  * deps: { store, people, scoped (POND, MEMBER), publishNotice(pk, doc) }.
  * The functions return plain results; they never touch HTTP.
  */
@@ -92,6 +138,33 @@ function createPondAccess(deps) {
         await deps.publishNotice(pk, id);
       }
     }
+  }
+
+  /**
+   * What a pointer says about its Pond. PRECEDENCE is today's, field by field (the routes' answers must not change):
+   * name, ownerName, ownerUserId: the row's own value first (the Owner's Mac wrote it), the tables only when the row has none;
+   * role: the tables first (the caller's `people.pondsOf` entry or its membership), the row only when the tables say nothing.
+   * `known` is the account's `people.pondsOf` entry for this Pond when the caller already has it ({ name, ownerUserId, role }).
+   * Answers { name, ownerName, ownerUserId, role }, each "" when nothing has it.
+   */
+  async function describe(pondId, userId, pointer, known) {
+    const pond = known || (await people.getPond(pondId).catch(() => null));
+    let ownerName = pointer.legacy.ownerName;
+    if (!ownerName && pond && pond.ownerUserId) {
+      const owner = await people.getAccount(pond.ownerUserId).catch(() => null);
+      ownerName = (owner && owner.name) || "";
+    }
+    let role = known ? known.role : "";
+    if (!role && pond) {
+      const m = await people.membershipOf(pondId, userId).catch(() => null);
+      role = m && m.leftAt === 0 && m.slot >= 0 ? m.role : "";
+    }
+    return {
+      name: pointer.legacy.name || (pond && pond.name) || "",
+      ownerName,
+      ownerUserId: pointer.legacy.ownerUserId || (pond && pond.ownerUserId) || "",
+      role: role || pointer.legacy.role,
+    };
   }
 
   /**
@@ -266,6 +339,7 @@ function createPondAccess(deps) {
   const admitMember = (pondId, deviceId) => gone(revokedPk(pondId), deviceId);
 
   return {
+    describe,
     eject,
     revoke,
     restore,
@@ -286,4 +360,4 @@ function createPondAccess(deps) {
   };
 }
 
-module.exports = { createPondAccess };
+module.exports = { createPondAccess, pointerOf };

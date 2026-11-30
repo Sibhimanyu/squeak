@@ -189,7 +189,7 @@ const {
   INVITE_MAIL_PK,
   INVITE_MAIL_STATE_PK,
 } = require("./relay-keys");
-const { createPondAccess } = require("./pond-access");
+const { createPondAccess, pointerOf } = require("./pond-access");
 const { INVITE_TTL_MS } = require("./people");
 const { normEmail, EMAIL_SHAPE: EMAIL } = require("./ids");
 const MAIL_NOT_SET = "Squeak's email isn't set up yet.";
@@ -1066,37 +1066,32 @@ function createRelay(deps) {
     const roleIn = new Map(known.map((p) => [p.pondId, p]));
     const ponds = [];
     for (const r of rows) {
-      const v = parseOr(r.json);
-      if (!v || typeof v.ownerKey !== "string" || !scoped.POND.test(r.doc) || v.left === true) continue;
+      const v = pointerOf(r.json);
+      if (!v || !scoped.POND.test(r.doc) || v.left) continue;
       if (ponds.length >= ACCT_PONDS_MAX) break;
       const pondId = r.doc;
       const inPeople = roleIn.get(pondId);
-      const mine =
-        (inPeople && inPeople.role === "owner") || (typeof v.ownerUserId === "string" && v.ownerUserId === user.userId);
-      const role = mine ? "owner" : inPeople ? inPeople.role : v.role === "viewer" ? "viewer" : "member";
+      const said = await pondAccess.describe(pondId, user.userId, v, inPeople);
+      const mine = (inPeople && inPeople.role === "owner") || (!!said.ownerUserId && said.ownerUserId === user.userId);
+      const role = mine ? "owner" : inPeople ? inPeople.role : said.role === "viewer" ? "viewer" : "member";
       let members;
       if (inPeople) members = (await deps.people.membersOf(pondId).catch(() => [])).length;
       else members = (await deps.store.list(`channels/${pondId}/members`).catch(() => [])).length;
       const ducks = (await deps.store.list(`channels/${pondId}/threads`).catch(() => [])).length;
       const head = await feed.newest(pondId).catch(() => ({ seq: 0, at: 0 }));
-      let ownerName = typeof v.ownerName === "string" ? v.ownerName : "";
-      if (!ownerName && inPeople) {
-        const owner = await deps.people.getAccount(inPeople.ownerUserId).catch(() => null);
-        ownerName = (owner && owner.name) || "";
-      }
       ponds.push({
         pondId,
-        name: (typeof v.name === "string" && v.name) || (inPeople && inPeople.name) || "A pond",
-        ownerName: ownerName || "Someone",
+        name: said.name || "A pond",
+        ownerName: said.ownerName || "Someone",
         ownerKey: v.ownerKey,
         mine,
         role,
         shared: members > 1,
-        lastActivityAt: head.at || (typeof v.at === "number" ? v.at : 0),
+        lastActivityAt: head.at || v.legacy.at,
         seqHead: head.seq,
         counts: { members, ducks },
         // The Owner ended it: the index row stays a week so a device that missed the note reads "<Pond> was deleted".
-        ...(v.deleted === true ? { deleted: true } : {}),
+        ...(v.deleted ? { deleted: true } : {}),
       });
     }
     ponds.sort((a, b) => b.lastActivityAt - a.lastActivityAt || (a.pondId < b.pondId ? -1 : 1));
@@ -1205,19 +1200,20 @@ function createRelay(deps) {
     const rows = await deps.store.list(`${ACCT_PONDS_PK}/${user.userId}`);
     const ponds = [];
     for (const r of rows) {
-      const v = parseOr(r.json);
-      if (!v || typeof v.ownerKey !== "string" || !scoped.POND.test(r.doc)) continue;
-      if (v.deleted === true && !(Date.now() - Number(v.deletedAt || 0) < DELETED_KEEP_MS)) {
+      const v = pointerOf(r.json);
+      if (!v || !scoped.POND.test(r.doc)) continue;
+      if (v.deleted && !(Date.now() - v.deletedAt < DELETED_KEEP_MS)) {
         await gone(`${ACCT_PONDS_PK}/${user.userId}`, r.doc);
         continue;
       }
+      const said = await pondAccess.describe(r.doc, user.userId, v);
       ponds.push({
         pondId: r.doc,
         ownerKey: v.ownerKey,
-        ...(typeof v.name === "string" && v.name ? { name: v.name } : {}),
-        ...(typeof v.ownerName === "string" && v.ownerName ? { ownerName: v.ownerName } : {}),
-        ...(v.left === true ? { left: true } : {}),
-        ...(v.deleted === true ? { deleted: true } : {}),
+        ...(said.name ? { name: said.name } : {}),
+        ...(said.ownerName ? { ownerName: said.ownerName } : {}),
+        ...(v.left ? { left: true } : {}),
+        ...(v.deleted ? { deleted: true } : {}),
       });
       if (ponds.length >= ACCT_PONDS_MAX) break;
     }
