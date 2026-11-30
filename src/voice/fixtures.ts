@@ -1,7 +1,7 @@
 import { withHost } from "../fleet/host-fixtures.js";
 import type { AttentionItem, AttentionKind, FleetSession } from "../fleet/types.js";
 
-/** A Conductor chat that can be answered, for the voice tests. */
+/** A host chat that can be answered, for the voice tests. */
 export function session(overrides: Partial<FleetSession> = {}): FleetSession {
   return withHost({
     key: "conductor:1",

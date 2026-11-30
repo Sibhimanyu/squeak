@@ -143,7 +143,7 @@ export function localDate(ms: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** A project's name from a working folder: Conductor's `workspaces/<repo>/<city>` is the repo, else the folder. */
+/** A project's name from a working folder: the host's `workspaces/<repo>/<city>` is the repo, else the folder. */
 export function projectName(cwd: string | null | undefined): string | null {
   if (!cwd) return null;
   const parts = cwd.split("/").filter(Boolean);

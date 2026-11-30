@@ -1,8 +1,8 @@
 import type { NewChatAgent } from "../fleet/chat-starter.js";
 
 /**
- * Squeak's own model catalog: what a new chat may use when Conductor's picker data is not there
- * (Conductor uninstalled, or its database unreadable). Ids are Conductor-style aliases because that is
+ * Squeak's own model catalog: what a new chat may use when the host's picker data is not there
+ * (the host uninstalled, or its database unreadable). Ids are host-style aliases because that is
  * what a chat stores; `toClaudeCliModel` turns a Claude alias into the CLI's catalog id
  * (`opus-5-5-1m` -> `claude-opus-5-5[1m]`). Update with `claude-pricing.ts` when a model ships.
  */

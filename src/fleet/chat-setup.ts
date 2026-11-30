@@ -1,7 +1,7 @@
 import type { ChatModel } from "./chat-models.js";
 
 /**
- * A change to what a Conductor chat runs, checked against the models this Mac offers for the chat's own agent
+ * A change to what a host chat runs, checked against the models this Mac offers for the chat's own agent
  * (so never another provider's). Shared by the phone's signed `setup` command and the Mac app's control route.
  * An absent level keeps the chat's own when the new model takes it, else the model's default; an absent fast
  * mode keeps the chat's.

@@ -67,8 +67,8 @@ export interface IngressControl {
   transcript?(replyTarget: string, limit: number, before?: number | null): unknown;
   reply(replyTarget: string, text: string, mode?: "queue" | "steer", answersTurn?: string | null): Promise<unknown>;
   /**
-   * A Conductor chat's queue of messages waiting for the turn to end (ConductorReplier.queue); null when it
-   * cannot be read (relay down, not a Conductor chat). Token-gated: queued text is conversation content.
+   * A host chat's queue of messages waiting for the turn to end (the host replier's queue); null when it
+   * cannot be read (relay down, not a host chat). Token-gated: queued text is conversation content.
    */
   queue?(sessionId: string): Promise<Array<{ id: string; text: string; mode: string; position: number }> | null>;
   /** Steer a queued message in now (`promote`) or delete it (`cancel`); the same path the phone's signed command takes. */
@@ -138,7 +138,7 @@ export interface IngressControl {
    */
   hotspot?(request: unknown): Promise<{ ok: true; state: unknown } | { ok: false; reason: string }>;
   /**
-   * Control routes an add-on serves (src/addons.ts `AddonRoute`; the Conductor relay's `/control/relay*` are the
+   * Control routes an add-on serves (src/addons.ts `AddonRoute`; the host relay's `/control/relay*` are the
    * first). Token-gated, no CORS header; a wrong method on a known path is 405, 400 for a body that is not a JSON
    * object, 413 over the size cap. The route's own `{ status, body }` is answered as JSON. Absent without add-ons.
    */
@@ -310,18 +310,18 @@ export interface IngressControl {
   /** Send a hello to every allowed Telegram chat. */
   telegramTest?(): Promise<unknown>;
   /**
-   * A Conductor chat's pending question or plan, whole, with how an answer
+   * A host chat's pending question or plan, whole, with how an answer
    * would be delivered; null when nothing waits. Token-gated: it is content.
    */
-  question?(conductorSessionId: string): unknown;
+  question?(hostSessionId: string): unknown;
   /** Answer that pending question or plan (body validated by the implementation). */
-  answer?(conductorSessionId: string, body: unknown): Promise<unknown>;
+  answer?(hostSessionId: string, body: unknown): Promise<unknown>;
   /** Workspaces that can take a new chat, recent first. */
   workspaces?(): unknown;
   /** Start a new chat in a workspace (validated by the implementation). */
   startChat?(body: { workspaceId?: unknown; agent?: unknown; text?: unknown }): Promise<unknown>;
   /**
-   * A chat action from the Mac app: `stop` (Conductor's Stop), `setup` (`{ model, thinking?, fast? }`), `pr`
+   * A chat action from the Mac app: `stop` (the host's Stop), `setup` (`{ model, thinking?, fast? }`), `pr`
    * (ask a resting chat to open a pull request). The models it may pick from are `GET /control/models`.
    */
   /**
@@ -330,13 +330,13 @@ export interface IngressControl {
    */
   stopRetrying?(sessionId: string): Promise<unknown>;
   sessionAction?(sessionId: string, action: "stop" | "setup" | "pr", body: Record<string, unknown>): Promise<unknown>;
-  /** The models a chat can run, as Conductor's picker lists them. */
+  /** The models a chat can run, as the host's picker lists them. */
   chatModels?(): unknown;
   /** `GET /control/flags`: every feature flag as `{ flags: [{ name, env, value, source, ... }] }` (squeak/flags.ts). Read-only. */
   flags?(): unknown;
   /** Repositories a new workspace can be made in. */
   workspaceRepos?(): unknown;
-  /** `{ action: "archive", workspaceId }` or `{ action: "create", repoId }`, through Conductor's relay. */
+  /** `{ action: "archive", workspaceId }` or `{ action: "create", repoId }`, through the host's relay. */
   workspaceAction?(body: Record<string, unknown>): Promise<unknown>;
 }
 
@@ -527,13 +527,13 @@ export class HookIngressServer {
    * `GET  /control/session/<sessionKey>/changes/file?path=<listed path>` -> `{ path, patch, truncated }`
    * `GET  /control/session/<sessionKey>/subagent/<toolUseId>/activity`
    * `GET  /control/session/<replyTarget>/transcript?limit=N&before=<cursor>`
-   * `GET  /control/session/<conductorSessionId>/queue` -> `{ items: [{ id, text, mode, position }] }` (503 when unwired, 404 when unreadable)
-   * `POST /control/session/<conductorSessionId>/queue/<messageId>/promote` steers a queued message in now
-   * `POST /control/session/<conductorSessionId>/queue/<messageId>/cancel` deletes it (`{ ok }` or 409 `{ ok:false, reason }`)
-   * `GET  /control/session/<conductorSessionId>/question`
-   * `POST /control/session/<conductorSessionId>/answer` with `{ toolUseId, answers?, plan? }`
+   * `GET  /control/session/<hostSessionId>/queue` -> `{ items: [{ id, text, mode, position }] }` (503 when unwired, 404 when unreadable)
+   * `POST /control/session/<hostSessionId>/queue/<messageId>/promote` steers a queued message in now
+   * `POST /control/session/<hostSessionId>/queue/<messageId>/cancel` deletes it (`{ ok }` or 409 `{ ok:false, reason }`)
+   * `GET  /control/session/<hostSessionId>/question`
+   * `POST /control/session/<hostSessionId>/answer` with `{ toolUseId, answers?, plan? }`
    *
-   * `replyTarget` is a Conductor chat id or a terminal agent's fleet key, as
+   * `replyTarget` is a host chat id or a terminal agent's fleet key, as
    * `/state` hands it out.
    */
   private handleControl(request: http.IncomingMessage, response: http.ServerResponse): void {
@@ -2126,7 +2126,7 @@ export class HookIngressServer {
       return;
     }
 
-    // A Conductor chat id, or the fleet key of a terminal agent (`claude-transcript:<uuid>`).
+    // A host chat id, or the fleet key of a terminal agent (`claude-transcript:<uuid>`).
     const match =
       /^\/control\/session\/([A-Za-z0-9_:-]{1,120})\/(message|reply|activity|transcript|question|answer|stop|setup|pr|stop-retrying)$/.exec(
         (request.url ?? "").split("?")[0] ?? "",

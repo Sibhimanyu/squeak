@@ -3,7 +3,7 @@ import path from "node:path";
 
 /**
  * Pictures named inside a message, where the person put them. The Mac writes each pasted or dropped image under the chat's
- * folder (`.context/attachments/<id>/image-N.png`) and leaves Conductor's token `@⟦name⟧(<url-encoded path>)` at the place
+ * folder (`.context/attachments/<id>/image-N.png`) and leaves the host's token `@⟦name⟧(<url-encoded path>)` at the place
  * in the text it was pasted. The text the agent gets is unchanged (the token stays where it was); after each token comes
  * the picture itself, so the agent sees the image and knows which words it sits between.
  *

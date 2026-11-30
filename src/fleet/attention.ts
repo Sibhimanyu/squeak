@@ -60,7 +60,7 @@ export const PUSH_FINISH_WITHIN_MS = 15 * 60 * 1000;
 export const STALLED_AFTER_MS = { model: 10 * 60_000, api: 5 * 60_000 } as const;
 
 /**
- * Working, by Squeak's or Conductor's word, but waiting on the model (or an
+ * Working, by Squeak's or the host's word, but waiting on the model (or an
  * API retry) for longer than `STALLED_AFTER_MS` allows. A hook heard since the
  * transcript's last entry is a sign of life, so it does not count as quiet.
  */
@@ -167,9 +167,9 @@ export function classifyAttentions(
 /**
  * Whether this reason is worth an unsolicited message, for this session.
  *
- * A finish only interrupts when it is a Conductor chat. Every agent on the Mac
+ * A finish only interrupts when it is a host chat. Every agent on the Mac
  * ends turns all day — a scratch session in a terminal finishing is not news,
- * and it was the bulk of what arrived. A Conductor session finishing is work
+ * and it was the bulk of what arrived. A host session finishing is work
  * the user handed off and is waiting on, and it is the only kind they can open
  * and review from the phone. Blocked sessions still always push: being stuck
  * is urgent wherever it happens.

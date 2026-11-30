@@ -6,7 +6,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TelegramClient } from "../telegram/client.js";
 import type { TelegramInlineKeyboard, TelegramInlineKeyboardButton } from "../types.js";
-import { FleetController, type FleetControllerDependencies, type FleetReplier } from "./fleet-controller.js";
+import {
+  deliveredText,
+  FleetController,
+  type FleetControllerDependencies,
+  type FleetReplier,
+} from "./fleet-controller.js";
 import type { FleetMonitor } from "./fleet-monitor.js";
 import { FleetStore } from "./fleet-store.js";
 import { NativeHostError } from "../native/client.js";
@@ -135,7 +140,7 @@ async function fixture(
     store,
     monitor: monitor as unknown as FleetMonitor,
     ingress: null,
-    openConductorSession: null,
+    openHostSession: null,
     replier,
     phoneLink: options.phoneLink ?? null,
     notify: options.notify ?? null,
@@ -511,5 +516,17 @@ describe("FleetController Room moment cards", () => {
     const f = await fixture();
     await f.controller.pushRoomCard("**Shop** · Maple asks\nWhich?", []);
     expect(f.sent[0]!.keyboard).toBeNull();
+  });
+});
+
+describe("deliveredText host wording", () => {
+  const outcome = { status: "started", via: "conductor" } as Extract<ReplyOutcome, { status: "started" }>;
+
+  it("names the host app from the add-on's label, and falls back to neutral words without one", () => {
+    expect(deliveredText("Sent", outcome, "Acme")).toBe("Sent in Acme. I'll message you when it answers.");
+    expect(deliveredText("Sent", outcome)).toBe("Sent in the host app. I'll message you when it answers.");
+    const background = { status: "started", via: "background" } as Extract<ReplyOutcome, { status: "started" }>;
+    expect(deliveredText("Sent", background, "Acme")).toContain("Acme will show it the next time it loads the chat");
+    expect(deliveredText("Sent", background)).not.toMatch(/conductor/i);
   });
 });

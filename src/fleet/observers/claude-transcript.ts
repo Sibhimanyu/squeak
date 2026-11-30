@@ -45,7 +45,7 @@ function readLatestCost(entries: Record<string, unknown>[]): number | null {
 /**
  * Claude Code writes an append-only JSONL transcript per session under
  * `~/.claude/projects/<slugified-cwd>/<session-id>.jsonl`. That file is the
- * only thing a session started outside Conductor shares with us, so it is how
+ * only thing a session started outside the host shares with us, so it is how
  * we discover it. Hooks give exact state when they are installed; this is the
  * fallback, and the only source for sessions that predate the hooks.
  */
@@ -202,7 +202,7 @@ export function readClaudeTranscript(
     detail: pendingQuestion ? pendingQuestion.detail : describe(last, state),
     lastActivityAt,
     transcriptPath,
-    // Only Conductor knows these; a transcript cannot see either.
+    // Only the host knows these; a transcript cannot see either.
     contextPercent: null,
     retired: false,
     baseRef: null,
@@ -450,8 +450,8 @@ function firstUserPrompt(entries: Record<string, unknown>[]): string | null {
 
 /**
  * The transcript records which program ran Claude Code. `sdk-*` is any
- * harness driving it — Conductor's among them, but not only Conductor's, so
- * a Conductor chat is recognised by joining its row, never from here.
+ * harness driving it — the host's among them, but not only the host's, so
+ * a host chat is recognised by joining its row, never from here.
  */
 export function originFromEntrypoint(entrypoint: string | null): SessionOrigin {
   if (!entrypoint) {

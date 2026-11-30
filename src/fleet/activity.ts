@@ -11,7 +11,7 @@ import type { AgentKind } from "./types.js";
  *
  * The card's `detail` is one line about the newest step; this is the turn so
  * far, for the window to show while a session works. Claude writes thinking
- * as summaries when the host asks for them (Conductor does); Codex's reasoning
+ * as summaries when the host asks for them (a host app does); Codex's reasoning
  * is encrypted and its summary usually empty, so a Codex feed is its notes
  * and commands. Everything here is the agent's own output and stays untrusted.
  *
@@ -100,8 +100,8 @@ const CLAUDE_TURN_ENDS = new Set(["end_turn", "stop_sequence", "refusal"]);
 const CONTINUATION_PREFIX = "This session is being continued from a previous conversation";
 
 /**
- * Conductor sends a message with files as `\n<system_instruction>…files…</system_instruction>\n\n\n<what was typed>`.
- * The block is for the agent; the person's text is what follows it, and that is what Conductor's
+ * The host sends a message with files as `\n<system_instruction>…files…</system_instruction>\n\n\n<what was typed>`.
+ * The block is for the agent; the person's text is what follows it, and that is what the host's
  * `session_messages` keeps and the phone shows. Only a leading block is removed.
  */
 export function stripSystemInstruction(text: string): string {
@@ -111,7 +111,7 @@ export function stripSystemInstruction(text: string): string {
 /**
  * The text of a human message queued mid-turn (`attachment.type: "queued_command"`), else null. Only a
  * plain prompt counts: `commandMode` is exactly "prompt", it is not `isMeta`, and its `origin` is absent
- * (Conductor's own sends) or human; task notifications, peers and the coordinator are not the person.
+ * (the host's own sends) or human; task notifications, peers and the coordinator are not the person.
  */
 export function queuedPromptText(entry: Record<string, unknown>): string | null {
   const attachment = asRecord(entry.attachment);

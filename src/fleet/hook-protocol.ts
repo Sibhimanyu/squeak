@@ -69,7 +69,7 @@ export function stateFromHookEvent(event: HookEvent): FleetState | null {
     case "PostToolUse":
     case "PermissionDenied":
       return "working";
-    // A process starting is not a turn starting. Conductor starts (or
+    // A process starting is not a turn starting. The host starts (or
     // resumes) a chat's `claude` as soon as you open it or begin typing, and
     // each start fires SessionStart: read as "working", a chat nobody had
     // sent anything to showed as running on the phone. A turn begins with

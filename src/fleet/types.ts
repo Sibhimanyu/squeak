@@ -2,11 +2,11 @@
  * The fleet model: one normalized view of every coding agent session on this
  * Mac, regardless of who launched it.
  *
- * The bridge used to only know about sessions Conductor spawned, because those
+ * The bridge used to only know about sessions the host spawned, because those
  * were the only ones it had a pipe to. A session started by hand in a terminal
  * was invisible even though its transcript sits on the same disk. The fleet
  * layer reads those transcripts, so "what is running right now" stops being a
- * question only Conductor can answer.
+ * question only the host can answer.
  */
 
 import { classify } from "../shared/chat-status.js";
@@ -18,8 +18,8 @@ export type AgentKind = "claude" | "codex";
 /**
  * Who started the session. Decides which actions we can offer for it.
  *
- * `squeak` is a chat Squeak's own session host runs (src/native/); its row is the authority, like Conductor's.
- * Only `mergeObservations` assigns `conductor`, and only when a Conductor row
+ * `squeak` is a chat Squeak's own session host runs (src/native/); its row is the authority, like the host's.
+ * Only `mergeObservations` assigns the host origin, and only when a host row
  * joins: a transcript can say it was driven through an SDK (`sdk`), but so
  * are Superset's, gstack's and every other harness's, so it cannot say whose.
  */
@@ -49,7 +49,7 @@ export function isBlockedState(state: FleetState): boolean {
  * Wants a person right now: blocked, or finished on a question put to them
  * ("Want me to open a PR?"). The one rule every surface counts "needs you" by,
  * so the duck, the radar, the Mac app and the phone cannot disagree. A session
- * that asks stays `finished`, so replying to it is allowed (a blocked Conductor
+ * that asks stays `finished`, so replying to it is allowed (a blocked host
  * chat refuses one); only the word and the colour say it is waiting.
  */
 export function needsYou(
@@ -99,7 +99,7 @@ export function isLoopingSession(
  * Absent on every source that is only inferred from files (transcripts, rollouts, processes).
  */
 export interface SourceRules {
-  /** What surfaces call the source ("Conductor"). */
+  /** What surfaces call the source ("a host app"). */
   label?: string;
   /**
    * The source knows a session's status first-hand, so where it exists it beats a transcript's inference. The
@@ -119,29 +119,29 @@ export interface SourceRules {
 export interface ObservedSession {
   /** Stable across polls. `${source}:${sourceId}`. */
   key: string;
-  /** Which observer saw it: a built-in source, or an add-on host's ("conductor"). */
+  /** Which observer saw it: a built-in source, or an add-on host's id. */
   source: string;
   agent: AgentKind;
   origin: SessionOrigin;
   /** Identifier within the observer's own namespace. */
   sourceId: string;
   /**
-   * The agent's own session id. Conductor stores the same value, so this is
-   * what lets a transcript-discovered session and a Conductor row be
+   * The agent's own session id. The host stores the same value, so this is
+   * what lets a transcript-discovered session and a host row be
    * recognised as one session — and how a hook event finds its way back.
    */
   agentSessionId: string | null;
-  /** The session's id inside its host (Conductor today); null for a session no host owns. */
+  /** The session's id inside its host (the host today); null for a session no host owns. */
   hostSessionId: string | null;
   /** The host's workspace for the chat, which is what a host sidebar links by. */
   hostWorkspaceId?: string | null;
-  /** The host app that runs this session ("conductor"); absent for a session no host owns. */
+  /** The host app that runs this session (its add-on's id); absent for a session no host owns. */
   hostId?: string;
   /** What the observed source declares about itself; on a merged session, the host's. */
   rules?: SourceRules;
   cwd: string | null;
   /**
-   * Conductor's workspace folder, for a Conductor chat. `cwd` is where the agent is now, which moves when it `cd`s
+   * The host's workspace folder, for a host chat. `cwd` is where the agent is now, which moves when it `cd`s
    * into a subfolder; this does not.
    */
   workspaceRoot?: string | null;
@@ -168,7 +168,7 @@ export interface ObservedSession {
   errorSeenAt?: string;
   transcriptPath: string | null;
   /**
-   * Share of the context window consumed, 0-100. Only Conductor reports this;
+   * Share of the context window consumed, 0-100. Only the host reports this;
    * a transcript cannot tell you how close a session is to compacting.
    */
   contextPercent: number | null;
@@ -183,8 +183,8 @@ export interface ObservedSession {
    */
   archivedAt?: string;
   /**
-   * The chat's own tab is closed in Conductor (`is_hidden`). Only Conductor reports it; a transcript
-   * cannot, so it is undefined for anything Conductor does not hold. A closed chat is also `retired`.
+   * The chat's own tab is closed in the host (`is_hidden`). Only the host reports it; a transcript
+   * cannot, so it is undefined for anything the host does not hold. A closed chat is also `retired`.
    */
   closed?: boolean;
   /**
@@ -194,7 +194,7 @@ export interface ObservedSession {
   workspaceRetired?: boolean;
   /**
    * Branch to measure unpushed work against when the session's branch has no
-   * upstream, which is the normal state of a fresh Conductor branch.
+   * upstream, which is the normal state of a fresh host branch.
    */
   baseRef: string | null;
   /**
@@ -225,17 +225,17 @@ export interface ObservedSession {
   /** The same failing step repeated in the current turn (looping.ts), from the transcript tail. */
   looping?: LoopingStep | null;
   /**
-   * The model the chat runs, as a display name ("Opus 5.5 · 1M"). Only Conductor's own row says; a
+   * The model the chat runs, as a display name ("Opus 5.5 · 1M"). Only the host's own row says; a
    * transcript's model is not read, so it is absent for terminal agents.
    */
   model?: string | null;
-  /** The thinking level in words ("Medium", "Extra high"), when Conductor stores one for the chat's model. */
+  /** The thinking level in words ("Medium", "Extra high"), when the host stores one for the chat's model. */
   effort?: string | null;
   /** Fast mode is on for the chat. Absent when off or unknown. */
   fast?: boolean;
   /**
-   * The same as Conductor stores it (`opus-5-5-1m`, `high`), for a picker that changes it; absent when
-   * Conductor stores no model for the chat.
+   * The same as the host stores it (`opus-5-5-1m`, `high`), for a picker that changes it; absent when
+   * The host stores no model for the chat.
    */
   modelId?: string;
   effortId?: string;
@@ -273,7 +273,7 @@ export interface FleetSession extends ObservedSession {
   /** What the working tree actually looks like. Read lazily, so often null. */
   git: GitState | null;
   /** Set when a hook told us the state rather than us inferring it. */
-  /** `host` is a host app's own row (the Conductor add-on's), the authority where it exists. */
+  /** `host` is a host app's own row (the host add-on's), the authority where it exists. */
   stateSource: "hook" | "transcript" | "host" | "squeak";
   /**
    * What the host's own row says, for a session a host app runs; null otherwise.

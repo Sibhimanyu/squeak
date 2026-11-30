@@ -7,9 +7,9 @@ import { stateFromHookEvent } from "./hook-protocol.js";
 
 /**
  * Observers are deliberately ignorant of each other, so the same session can
- * arrive three times: once from Conductor's database, once from the agent's
+ * arrive three times: once from the host's database, once from the agent's
  * transcript, once implied by a running process. They are joined on the
- * agent's own session id, which Conductor happens to store too.
+ * agent's own session id, which the host happens to store too.
  */
 export function mergeObservations(observations: ObservedSession[]): FleetSession[] {
   const groups = new Map<string, ObservedSession[]>();
@@ -29,7 +29,7 @@ export function mergeObservations(observations: ObservedSession[]): FleetSession
   return Array.from(groups.values()).map((group) => mergeGroup(group));
 }
 
-/** The group's host: the authoritative source with the highest precedence (Conductor's row today). */
+/** The group's host: the authoritative source with the highest precedence (the host's row today). */
 function pickHost(group: ObservedSession[]): ObservedSession | null {
   let host: ObservedSession | null = null;
   for (const entry of group) {
@@ -41,17 +41,17 @@ function pickHost(group: ObservedSession[]): ObservedSession | null {
 }
 
 function mergeGroup(group: ObservedSession[]): FleetSession {
-  // A chat Squeak's own host runs: its row is first-hand like Conductor's, and its key is the one a reply is
+  // A chat Squeak's own host runs: its row is first-hand like the host's, and its key is the one a reply is
   // addressed to, so it is the base whenever it is there.
   const native = group.find((entry) => entry.source === "squeak-native") ?? null;
-  // A chat imported from Conductor keeps its agent session id, so the old Conductor row joins the group. A
-  // native session never takes Conductor's ids, reply route or fields, picked workspace or not: the Conductor
+  // A chat imported from the host keeps its agent session id, so the old host row joins the group. A
+  // native session never takes the host's ids, reply route or fields, picked workspace or not: the host
   // row is folded away and the native one is the single visible session.
-  const conductor = native ? null : pickHost(group);
+  const hostRow = native ? null : pickHost(group);
   const transcript = group.find((entry) => !entry.rules?.authoritative && entry.source !== "squeak-native") ?? null;
   // Prefer the transcript's identity: it is the thing that exists on disk, and
-  // it is the only member of the group when the session is not Conductor's.
-  const base = native ?? transcript ?? conductor;
+  // it is the only member of the group when the session is not the host's.
+  const base = native ?? transcript ?? hostRow;
   if (!base) {
     throw new Error("mergeGroup called with an empty group");
   }
@@ -61,40 +61,40 @@ function mergeGroup(group: ObservedSession[]): FleetSession {
     .map((entry) => entry.lastActivityAt)
     .reduce((latest, candidate) => (candidate > latest ? candidate : latest), base.lastActivityAt);
 
-  // Conductor knows the session's status first-hand; the transcript is
-  // inference. Where both exist and Conductor is not behind, Conductor wins.
-  // "Behind" allows Conductor a grace window while it says working: when a
+  // The host knows the session's status first-hand; the transcript is
+  // inference. Where both exist and the host is not behind, the host wins.
+  // "Behind" allows the host a grace window while it says working: when a
   // background task reports in, Claude Code runs a short turn by itself that
-  // ends in an ordinary `end_turn`, and Conductor's status write (`waiting`,
+  // ends in an ordinary `end_turn`, and the host's status write (`waiting`,
   // then `working` again) lands a moment later in whole seconds — so a plain
   // newer-wins let that `end_turn` through as a finish. A status minutes
   // behind the transcript is still stale and still loses.
   //
   // A transcript that has merely gone quiet reads as idle, which is the right
-  // guess for a terminal agent whose process may be gone — but Conductor
+  // guess for a terminal agent whose process may be gone — but the host
   // knows its chat is still working, stuck or not, so its word stands.
-  const conductorGraceMs = conductor?.state === "working" ? (conductor.rules?.authoritative?.graceMs ?? 0) : 0;
+  const hostGraceMs = hostRow?.state === "working" ? (hostRow.rules?.authoritative?.graceMs ?? 0) : 0;
   const stateOwner = native
     ? native
-    : conductor && transcript
-      ? Date.parse(conductor.lastActivityAt) + conductorGraceMs >= Date.parse(transcript.lastActivityAt) ||
-        (conductor.state === "working" && transcript.state === "idle")
-        ? conductor
+    : hostRow && transcript
+      ? Date.parse(hostRow.lastActivityAt) + hostGraceMs >= Date.parse(transcript.lastActivityAt) ||
+        (hostRow.state === "working" && transcript.state === "idle")
+        ? hostRow
         : transcript
-      : (conductor ?? transcript);
+      : (hostRow ?? transcript);
 
   return {
     ...base,
     key: base.key,
-    agentSessionId: base.agentSessionId ?? conductor?.agentSessionId ?? null,
-    hostSessionId: conductor?.hostSessionId ?? base.hostSessionId,
-    hostWorkspaceId: conductor?.hostWorkspaceId ?? base.hostWorkspaceId ?? null,
-    ...(conductor?.hostId ? { hostId: conductor.hostId } : {}),
-    ...(conductor?.rules ? { rules: conductor.rules } : {}),
-    origin: native ? "squeak" : conductor ? conductor.origin : base.origin,
-    // Conductor names things better than a transcript's first prompt does.
-    title: native?.title ?? conductor?.title ?? base.title,
-    repoName: native?.repoName ?? conductor?.repoName ?? base.repoName,
+    agentSessionId: base.agentSessionId ?? hostRow?.agentSessionId ?? null,
+    hostSessionId: hostRow?.hostSessionId ?? base.hostSessionId,
+    hostWorkspaceId: hostRow?.hostWorkspaceId ?? base.hostWorkspaceId ?? null,
+    ...(hostRow?.hostId ? { hostId: hostRow.hostId } : {}),
+    ...(hostRow?.rules ? { rules: hostRow.rules } : {}),
+    origin: native ? "squeak" : hostRow ? hostRow.origin : base.origin,
+    // The host names things better than a transcript's first prompt does.
+    title: native?.title ?? hostRow?.title ?? base.title,
+    repoName: native?.repoName ?? hostRow?.repoName ?? base.repoName,
     ...(native?.projectId ? { projectId: native.projectId } : {}),
     ...(native?.workspaceTitle ? { workspaceTitle: native.workspaceTitle } : {}),
     ...(native?.duckId ? { duckId: native.duckId } : {}),
@@ -102,29 +102,29 @@ function mergeGroup(group: ObservedSession[]): FleetSession {
     ...(native?.duckClosed ? { duckClosed: native.duckClosed } : {}),
     ...(native?.onMain ? { onMain: true as const } : {}),
     ...(native?.errorSeenAt ? { errorSeenAt: native.errorSeenAt } : {}),
-    branch: native?.branch ?? conductor?.branch ?? base.branch,
+    branch: native?.branch ?? hostRow?.branch ?? base.branch,
     cwd: native?.cwd ?? transcript?.cwd ?? base.cwd,
-    ...(conductor?.cwd ? { workspaceRoot: conductor.cwd } : {}),
+    ...(hostRow?.cwd ? { workspaceRoot: hostRow.cwd } : {}),
     transcriptPath: transcript?.transcriptPath ?? native?.transcriptPath ?? base.transcriptPath,
     state: stateOwner?.state ?? base.state,
     // A pending question's text beats a transcript's "Running <tool>".
     detail:
       (native && native.state === "awaiting_approval" && native.detail) ||
       (stateOwner?.state === "awaiting_input" && stateOwner.detail ? stateOwner.detail : null) ||
-      (transcript?.detail ?? conductor?.detail ?? null),
-    // Conductor is the only source for these two, so take them from it
+      (transcript?.detail ?? hostRow?.detail ?? null),
+    // The host is the only source for these two, so take them from it
     // whichever observer supplied the rest of the identity.
-    contextPercent: conductor?.contextPercent ?? base.contextPercent,
-    retired: native?.retired ?? conductor?.retired ?? base.retired,
-    ...optionalFlags(conductor, base),
-    // Only Conductor's row names the model and its level.
-    ...(conductor?.model ? { model: conductor.model } : {}),
-    ...(conductor?.effort ? { effort: conductor.effort } : {}),
-    ...(conductor?.fast ? { fast: true } : {}),
-    ...(conductor?.modelId ? { modelId: conductor.modelId } : {}),
-    ...(conductor?.effortId ? { effortId: conductor.effortId } : {}),
-    baseRef: native?.baseRef ?? conductor?.baseRef ?? base.baseRef,
-    // Only the transcript observer can ever have this; Conductor does not.
+    contextPercent: hostRow?.contextPercent ?? base.contextPercent,
+    retired: native?.retired ?? hostRow?.retired ?? base.retired,
+    ...optionalFlags(hostRow, base),
+    // Only the host's row names the model and its level.
+    ...(hostRow?.model ? { model: hostRow.model } : {}),
+    ...(hostRow?.effort ? { effort: hostRow.effort } : {}),
+    ...(hostRow?.fast ? { fast: true } : {}),
+    ...(hostRow?.modelId ? { modelId: hostRow.modelId } : {}),
+    ...(hostRow?.effortId ? { effortId: hostRow.effortId } : {}),
+    baseRef: native?.baseRef ?? hostRow?.baseRef ?? base.baseRef,
+    // Only the transcript observer can ever have this; the host does not.
     costUsd: base.costUsd ?? transcript?.costUsd ?? null,
     // A native chat's own row has none of these; they are the transcript's.
     ...(native && transcript?.waitingOn !== undefined ? { waitingOn: transcript.waitingOn } : {}),
@@ -137,9 +137,9 @@ function mergeGroup(group: ObservedSession[]): FleetSession {
     stateSource:
       stateOwner?.source === "squeak-native" ? "squeak" : stateOwner?.rules?.authoritative ? "host" : "transcript",
     ...(native?.nativeRequest ? { nativeRequest: native.nativeRequest } : {}),
-    hostState: conductor?.state ?? null,
-    ...(conductor?.hostWaiting ? { hostWaiting: true } : {}),
-    ...(conductor?.hostWaiting && transcript ? { transcriptState: transcript.state } : {}),
+    hostState: hostRow?.state ?? null,
+    ...(hostRow?.hostWaiting ? { hostWaiting: true } : {}),
+    ...(hostRow?.hostWaiting && transcript ? { transcriptState: transcript.state } : {}),
   };
 }
 
@@ -169,7 +169,7 @@ export function applyHookEvents(sessions: FleetSession[], hookEvents: Map<string
       return session;
     }
     // Stop fires at the end of every turn, including the ones Claude Code
-    // starts by itself as background tasks report in. Conductor, which runs
+    // starts by itself as background tasks report in. The host, which runs
     // the chat, knows whether it is actually done; a blocked state from a
     // hook is still news and still applies.
     if (state === "finished" && session.hostState === "working") {
@@ -254,7 +254,7 @@ export function applyLiveness(sessions: FleetSession[], processes: LiveAgentProc
 /**
  * A terminal Claude session's own pid file says idle or busy first-hand (verified against the process's start, so
  * a reused pid never speaks for it), which beats inferring it from the transcript. It only settles the
- * working/idle question: a blocked or errored state is hook news, and a Conductor or Squeak chat has its own referee.
+ * working/idle question: a blocked or errored state is hook news, and a host or Squeak chat has its own referee.
  */
 function applyClaudeStatus(session: FleetSession, match: LiveAgentProcess): FleetSession {
   if (session.agent !== "claude" || session.origin !== "terminal" || !match.claudeStatus) {
@@ -269,13 +269,13 @@ function applyClaudeStatus(session: FleetSession, match: LiveAgentProcess): Flee
   return session;
 }
 
-/** Conductor's word on a chat's tab and workspace, when it has one; absent otherwise (a transcript cannot say). */
+/** The host's word on a chat's tab and workspace, when it has one; absent otherwise (a transcript cannot say). */
 function optionalFlags(
-  conductor: ObservedSession | null | undefined,
+  hostRow: ObservedSession | null | undefined,
   base: ObservedSession,
 ): Pick<ObservedSession, "closed" | "workspaceRetired"> {
-  const closed = conductor?.closed ?? base.closed;
-  const workspaceRetired = conductor?.workspaceRetired ?? base.workspaceRetired;
+  const closed = hostRow?.closed ?? base.closed;
+  const workspaceRetired = hostRow?.workspaceRetired ?? base.workspaceRetired;
   return {
     ...(closed === undefined ? {} : { closed }),
     ...(workspaceRetired === undefined ? {} : { workspaceRetired }),

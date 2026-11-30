@@ -141,7 +141,7 @@ export class ChatPresetsStore {
   private doc: StoredPresets = { version: 2, names: {}, presets: {} };
 
   /**
-   * `models` is the Mac's own list (Conductor's picker, or Squeak's catalog); when it names Claude models, a setup
+   * `models` is the Mac's own list (the host's picker, or Squeak's catalog); when it names Claude models, a setup
    * naming one it does not list, or a level the model does not take, is refused, and the built-in presets are
    * worked out from it. Without a list a string is accepted and no default is made.
    */

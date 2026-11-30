@@ -17,8 +17,8 @@ export interface ThreadArchiveDeps {
 
 /**
  * The one archive path for the Mac's route and the phone's command. A Squeak chat is archived by the session host
- * (its own `archived_at`); every other thread (Conductor, terminal, Codex, desktop, headless) is hidden in Squeak only,
- * in `archived-sessions.json`: Conductor's database and the agent's files are never touched. A working or waiting
+ * (its own `archived_at`); every other thread (host, terminal, Codex, desktop, headless) is hidden in Squeak only,
+ * in `archived-sessions.json`: the host's database and the agent's files are never touched. A working or waiting
  * thread is refused, as the host refuses its own.
  */
 export async function setThreadArchived(

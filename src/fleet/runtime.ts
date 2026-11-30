@@ -99,8 +99,8 @@ export interface FleetRuntime {
   diff: DiffReader;
   codexUsage: CodexUsageReader;
   /**
-   * Which sessions outside Conductor can be answered, so `/state` can say so.
-   * Set by whoever owns the replier; until then only Conductor chats can.
+   * Which sessions outside the host can be answered, so `/state` can say so.
+   * Set by whoever owns the replier; until then only host chats can.
    */
   setCanReply(canReply: ((session: FleetSession) => boolean) | null): void;
   /**
@@ -248,16 +248,16 @@ function serializeSession(
     /**
      * The question a finished session's last message closes on ("Want me to open a PR?"), else null.
      * Present means the agent is waiting on an answer: surfaces count it as needing you. State stays
-     * `finished`, so a reply is allowed (a blocked Conductor chat refuses one).
+     * `finished`, so a reply is allowed (a blocked host chat refuses one).
      */
     asks: session.asks ?? null,
     lastActivityAt: session.lastActivityAt,
     contextPercent: session.contextPercent,
-    // What the chat runs, named here so no surface formats it; absent when Conductor does not say.
+    // What the chat runs, named here so no surface formats it; absent when the host does not say.
     ...(session.model ? { model: session.model } : {}),
     ...(session.effort ? { effort: session.effort } : {}),
     ...(session.fast ? { fast: true } : {}),
-    // The same as Conductor stores them, for the Mac app's model picker.
+    // The same as the host stores them, for the Mac app's model picker.
     ...(session.modelId ? { modelId: session.modelId } : {}),
     ...(session.effortId ? { effortId: session.effortId } : {}),
     // The one rule (`shared/chat-status.ts`), beside the old fields; the daemon's clock only.
@@ -268,7 +268,7 @@ function serializeSession(
       : {}),
     // Repeating the same failing step (looping.ts): the step's label and how many times, for the Mac's row and button.
     ...(isLooping(session) && session.looping ? { looping: session.looping } : {}),
-    // Conductor says `waiting`: the turn ended and background work it started is alive (still `working`); the Mac's quiet loader.
+    // The host says `waiting`: the turn ended and background work it started is alive (still `working`); the Mac's quiet loader.
     // Both names, same value: the old `conductor*` ones stay for the Mac, web and iPhone decoders (06.1a).
     ...(session.hostWaiting && session.state === "working" ? { hostWaiting: true, conductorWaiting: true } : {}),
     // A Squeak chat's background helpers (the chat itself is ready, not working); absent when none.
@@ -285,7 +285,7 @@ function serializeSession(
     conductorSessionId: session.hostSessionId,
     conductorWorkspaceId: session.hostWorkspaceId ?? null,
     /**
-     * What the window addresses a reply or message read to: the Conductor
+     * What the window addresses a reply or message read to: the host
      * chat (works even when idle, now that replies go through the local
      * relay), or the fleet key of a terminal agent it can type into; null
      * when neither applies.
@@ -325,7 +325,7 @@ export function serializeState(
   const titles = distinctTitles(snapshot.active);
   const activeKeys = new Set(snapshot.active.map((session) => session.key));
   // Everything still tracked but not on the active screen — the user's older
-  // Conductor/Claude/Codex sessions, so the hub can reopen them. Dead
+  // The host/Claude/Codex sessions, so the hub can reopen them. Dead
   // worktrees (retired) are dropped; the rest come newest-first.
   const others = snapshot.sessions
     .filter((session) => !activeKeys.has(session.key) && !session.retired && !isUnclaimedHeadless(session))

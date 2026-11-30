@@ -6,7 +6,7 @@ import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
 import type { FleetSession } from "./types.js";
 
-/** One archived thread: when the person archived it. The key is the fleet key (`claude:<id>`, `conductor:<id>`...). */
+/** One archived thread: when the person archived it. The key is the fleet key (`claude:<id>`, `<host>:<id>`...). */
 export interface ArchivedRecord {
   archivedAt: string;
 }
@@ -23,8 +23,8 @@ export interface ArchivedSessionsOptions {
 }
 
 /**
- * Squeak-side archive for every thread Squeak does not run itself (Conductor, terminal, Codex, desktop, headless):
- * hidden in Squeak only, kept in a small file keyed by fleet key. It never touches Conductor's database or an agent's
+ * Squeak-side archive for every thread Squeak does not run itself (host, terminal, Codex, desktop, headless):
+ * hidden in Squeak only, kept in a small file keyed by fleet key. It never touches the host's database or an agent's
  * files. A Squeak chat's archive is the session host's own (`archived_at`), not this.
  */
 export class ArchivedSessions {

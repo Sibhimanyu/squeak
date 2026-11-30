@@ -1,5 +1,5 @@
 /**
- * Conductor stores a file mention in a message as `@⟦name⟧(<url-encoded path>)`, while the agent's transcript
+ * The host stores a file mention in a message as `@⟦name⟧(<url-encoded path>)`, while the agent's transcript
  * holds the plain decoded path in that place. For comparing the two copies only: each token becomes its path.
  */
 const TOKEN = /@⟦[^⟦⟧\n]*⟧\(([^)\s]+)\)/g;

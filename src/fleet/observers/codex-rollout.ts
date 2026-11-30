@@ -163,7 +163,7 @@ export class CodexRolloutObserver {
       detail: outcome.detail,
       lastActivityAt,
       transcriptPath: rolloutPath,
-      // Only Conductor knows these; a transcript cannot see either.
+      // Only the host knows these; a transcript cannot see either.
       contextPercent: null,
       retired: false,
       // Codex's spend is account-wide quota, not a per-session figure.
@@ -266,17 +266,17 @@ function describeItem(payload: Record<string, unknown> | null): string | null {
 }
 
 /**
- * Conductor spawns Codex through the TypeScript SDK; the editor extension
+ * The host spawns Codex through the TypeScript SDK; the editor extension
  * reports itself as vscode; anything else is somebody at a terminal.
  */
 /** The Codex editor extension's own originators (`codex_vscode`, `Codex VS Code Extension`, Cursor's). */
 const IDE_ORIGINATORS = /vscode|vs code|visual studio|cursor|codex[_ ]ide/i;
 
 export function originFromOriginator(originator: string | null, source: string | null): SessionOrigin {
-  // Originator wins over source: an SDK harness (Conductor's among them) and
+  // Originator wins over source: an SDK harness (the host's among them) and
   // the Codex desktop app both still report `source: "vscode"`, so checking
   // source first would file either under "ide". Which harness is not written
-  // down; a Conductor chat is recognised by joining its row instead.
+  // down; a host chat is recognised by joining its row instead.
   // Squeak's own adapter and session host name themselves this (codex-app-server.ts), and also say `vscode`.
   if (originator === "telegram-bridge") {
     return "squeak";

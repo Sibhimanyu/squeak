@@ -69,7 +69,7 @@ export function findParentAgentPid(rows: PsRow[], pid: number): number | null {
 
 /**
  * Which agent started which: an agent run by another agent (a smoke test, a helper) has no row of its own in
- * Conductor, so it would read as a project named by its temp folder. The hook script reports its parent pid, and
+ * The host, so it would read as a project named by its temp folder. The hook script reports its parent pid, and
  * the first event of a session walks the process tree once to find the agent above it.
  */
 export class SpawnParents {
@@ -180,7 +180,7 @@ export interface SpawnNestingOptions {
 /**
  * Sessions an agent started: take the parent's `repoName · branch` so every surface groups them under it. The child
  * keeps its own key, title and state, and none of the parent's reply target. A Squeak-stamped run that is neither a
- * native chat nor a Conductor chat's resume and has no recorded parent (a test harness's throwaway run) stays tracked
+ * native chat nor a host chat's resume and has no recorded parent (a test harness's throwaway run) stays tracked
  * but is marked `retired`, which the active rule already hides.
  */
 export function applySpawnNesting(sessions: FleetSession[], options: SpawnNestingOptions): FleetSession[] {
@@ -239,7 +239,7 @@ export function isUnderTempRoot(cwd: string | null | undefined): boolean {
 }
 
 /**
- * A throwaway run in a temp folder (a spike, a test harness's sandbox): no Conductor row, not a terminal or native
+ * A throwaway run in a temp folder (a spike, a test harness's sandbox): no host row, not a terminal or native
  * chat, no recorded parent, idle, and no live process. Marked `retired` so no screen lists it; it stays tracked, and
  * wakes the moment it works, waits or its process shows up. Runs AFTER `applyLiveness`, because `alive` is set there.
  */

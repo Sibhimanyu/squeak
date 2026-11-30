@@ -7,7 +7,7 @@ export function levelsFor(agent: NewChatAgent): string[] {
 }
 
 /**
- * The one place a model id becomes a name a person reads: Conductor aliases (`opus-5-5-1m`), the claude
+ * The one place a model id becomes a name a person reads: the host aliases (`opus-5-5-1m`), the claude
  * CLI's catalog ids (`claude-opus-5-5[1m]`, `claude-haiku-4-5-20251001`) and Codex ids (`gpt-6.1-sol`) give
  * "Opus 5.5 · 1M", "Haiku 4.5", "GPT 6.1 Sol". An unknown id has its dashes turned into spaces and is
  * capitalised; brackets never show. The Swift and web formatters follow this one.

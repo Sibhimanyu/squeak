@@ -25,7 +25,7 @@ export type NotifyChannel = (typeof NOTIFY_CHANNELS)[number];
 export const FINISHED_MODES = ["replyable", "all", "off"] as const;
 export type FinishedMode = (typeof FINISHED_MODES)[number];
 
-/** `replyable` was spelled `conductor` before Conductor became an add-on; old files and old phones still send it. */
+/** `replyable` was spelled `conductor` before the host became an add-on; old files and old phones still send it. */
 export function readFinishedMode(value: unknown): FinishedMode | null {
   if (value === "conductor") return "replyable";
   return typeof value === "string" && (FINISHED_MODES as readonly string[]).includes(value)
@@ -284,7 +284,7 @@ export function channelFilter(
 
 /**
  * The monitor decides once per session whether a finish is news; a channel set to `finished: "all"`
- * needs it to say yes for sessions that are not Conductor's too, and each channel then filters its own.
+ * needs it to say yes for sessions that are not the host's too, and each channel then filters its own.
  */
 export function wantsAllFinishes(settings: NotifySettings): boolean {
   return NOTIFY_CHANNELS.some((channel) => !settings[channel].muted && settings[channel].finished === "all");

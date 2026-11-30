@@ -131,7 +131,7 @@ export function readLabels(v: unknown): string[] {
 }
 
 /**
- * What the Mac's sidebar keeps per project (a native project's id, or a Conductor repository's name), local to this
+ * What the Mac's sidebar keeps per project (a native project's id, or a host repository's name), local to this
  * Mac: `project-prefs.json` (hidden, labels) and `project-icons/<key>.png` in the support dir. Hiding is only a
  * sidebar choice; nothing here touches chats, search or notifications.
  */

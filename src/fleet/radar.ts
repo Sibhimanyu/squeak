@@ -127,7 +127,7 @@ export function distinctTitles(sessions: FleetSession[]): Map<string, string | n
   );
 }
 
-/** The chat's own title, or null for none and Conductor's "Untitled" placeholder. */
+/** The chat's own title, or null for none and the host's "Untitled" placeholder. */
 export function chatTitle(session: Pick<FleetSession, "title">): string | null {
   const title = session.title?.trim();
   return !title || title === "Untitled" ? null : title;
@@ -158,7 +158,7 @@ export function shortenPath(target: string, homeDir = os.homedir()): string {
 
 /**
  * Where the session came from, appended after the agent when it is not
- * Conductor. `/state` carries it too, so every surface uses the same words.
+ * The host app. `/state` carries it too, so every surface uses the same words.
  */
 export function originLabel(session: Pick<FleetSession, "origin" | "hostId">): string | null {
   if (session.hostId) return null;
@@ -185,7 +185,7 @@ export function originLabel(session: Pick<FleetSession, "origin" | "hostId">): s
 /**
  * "claude", or "codex terminal" — always present, unlike origin. Two sessions
  * pointed at the same workspace (a Claude chat and a Codex chat both open on
- * one branch, which Conductor allows) used to render as identical rows with
+ * one branch, which the host allows) used to render as identical rows with
  * nothing to tell them apart; the agent name is the one thing that never is.
  */
 function agentTag(session: FleetSession): string {
@@ -259,9 +259,9 @@ export function renderRadar(snapshot: FleetSnapshot, nowMs: number): string {
   ];
 
   // Two sessions can share a repo, branch, *and* agent — a Claude chat and
-  // another Claude chat both open on one workspace, which Conductor allows.
+  // another Claude chat both open on one workspace, which the host allows.
   // The agent tag cannot separate those; the session's own title can, and
-  // Conductor titles are usually distinct even when everything else matches.
+  // The host titles are usually distinct even when everything else matches.
   // Only shown on an actual collision, the same way a workspace label only
   // grows a directory suffix when its repo name is ambiguous.
   const titles = distinctTitles(ordered);
@@ -522,7 +522,7 @@ export function renderAttentionCard(item: AttentionItem, nowMs: number, choices:
   }
 
   if (!isActionable(session)) {
-    lines.push("_not a Conductor session — answer it where it runs_");
+    lines.push("_not a session Squeak can answer — answer it where it runs_");
   }
 
   return lines.join("\n");
@@ -534,7 +534,7 @@ const CARD_LABEL_MAX = 34;
 /**
  * The session name, sized for a notification rather than a list.
  *
- * `sessionLabel` prints repo and branch, which on a Conductor workspace is
+ * `sessionLabel` prints repo and branch, which on a host workspace is
  * routinely sixty characters and wraps to two bold lines. The branch alone
  * identifies the work — the repo is usually implied by it — so the repo is
  * the part that gets dropped when both will not fit.
@@ -598,9 +598,9 @@ export interface CardActions {
    */
   phoneLink?: string | null;
   /**
-   * The controller vouches that this session, though not Conductor's, can be
+   * The controller vouches that this session, though not the host's, can be
    * answered (a terminal agent). Reply, Full message and the options are then
-   * offered; Open Chat and the phone link stay Conductor-only.
+   * offered; Open Chat and the phone link stay host-only.
    */
   external?: boolean;
   /**

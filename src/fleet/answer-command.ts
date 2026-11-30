@@ -27,7 +27,7 @@ export interface AnswerCommand {
 export const ANSWER_MIN_GAP_MS = 15_000;
 
 export interface Answerer {
-  answer(conductorSessionId: string, input: AnswerInput): Promise<AnswerResult>;
+  answer(hostSessionId: string, input: AnswerInput): Promise<AnswerResult>;
 }
 
 const COMMAND_KEYS = new Set(["v", "kind", "sessionId", "toolUseId", "answers", "plan", "nonce", "expiresAt"]);

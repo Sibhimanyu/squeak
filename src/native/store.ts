@@ -1041,7 +1041,7 @@ export class NativeStore {
       session,
     );
   }
-  /** Native ids of chats closed in Conductor and imported (marker table may not exist). */
+  /** Native ids of chats closed in the host and imported (marker table may not exist). */
   closedImportedIds(): Set<string> {
     const has = this.db
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='imported_conductor_sessions'")

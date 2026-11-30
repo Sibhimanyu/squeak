@@ -30,6 +30,8 @@ import { workFolder } from "./session-folder.js";
 
 /** Radar edits are cheap but not free; Telegram rate-limits edits per chat. */
 const RADAR_MIN_EDIT_INTERVAL_MS = 8_000;
+/** What a reply says when no add-on names the host app (a session's `rules.label` does). */
+export const HOST_LABEL_FALLBACK = "the host app";
 const SNOOZE_MS = 60 * 60 * 1000;
 /** Paging through a diff should not re-shell git for every tap. */
 const DIFF_CACHE_TTL_MS = 60_000;
@@ -41,15 +43,15 @@ function turnStamp(text: string): string {
 
 /**
  * What the controller needs from a replier; narrow so tests can fake it.
- * `target` is `replyTargetFor(session)`: a Conductor chat's id, or a fleet
- * key for a session outside Conductor.
+ * `target` is `replyTargetFor(session)`: a host chat's id, or a fleet
+ * key for a session outside the host.
  */
 export interface FleetReplier {
   lastTurnText(target: string): string | null;
   /** The newest turn's id where one exists; stands in for the text when a turn has none yet. */
   lastTurnId?(target: string): string | null;
   send(target: string, text: string, onFailed: ReplyFailureHandler, options?: ReplyOptions): Promise<ReplyOutcome>;
-  /** Whether a session outside Conductor can be answered at all. Absent: only Conductor chats can. */
+  /** Whether a session outside the host can be answered at all. Absent: only host chats can. */
   canReply?(session: FleetSession): boolean;
 }
 
@@ -62,22 +64,22 @@ export interface FleetControllerDependencies {
   monitor: FleetMonitor;
   ingress: HookIngressServer | null;
   /**
-   * Hand a Conductor session back to the bridge's normal chat flow. Absent
+   * Hand a host session back to the bridge's normal chat flow. Absent
    * for Squeak, which has no conversation view — it answers through
    * `replier` instead.
    */
-  openConductorSession?: ((location: TelegramConversationTarget, conductorSessionId: string) => Promise<void>) | null;
+  openHostSession?: ((location: TelegramConversationTarget, hostSessionId: string) => Promise<void>) | null;
   /**
-   * Continue a Conductor chat from Telegram. With it, finish cards carry
+   * Continue a host chat from Telegram. With it, finish cards carry
    * Reply and one button per lettered option, and a swipe-reply to a card is
    * delivered to that chat. Without it the bot only reports.
    */
   replier?: FleetReplier | null;
   /**
-   * The https link that opens a Conductor session on the paired phone, or
+   * The https link that opens a host session on the paired phone, or
    * null when no phone is paired (then the button is not offered at all).
    */
-  phoneLink?: ((conductorSessionId: string) => string | null) | null;
+  phoneLink?: ((hostSessionId: string) => string | null) | null;
   /** Chats allowed to use the bridge, used to pick a default push target. */
   fallbackChatIds: number[];
   /** Optional: without it the Diff button is simply never offered. */
@@ -117,9 +119,9 @@ export class FleetController {
     this.now = deps.now ?? Date.now;
   }
 
-  /** Whether this bot can hand a Conductor chat to a conversation view of its own. */
+  /** Whether this bot can hand a host chat to a conversation view of its own. */
   private get canDrive(): boolean {
-    return Boolean(this.deps.openConductorSession);
+    return Boolean(this.deps.openHostSession);
   }
 
   async start(): Promise<void> {
@@ -276,7 +278,7 @@ export class FleetController {
         if (!session) {
           return { handled: true, notice: "That session is no longer being tracked." };
         }
-        const open = this.deps.openConductorSession;
+        const open = this.deps.openHostSession;
         if (open && session.hostSessionId) {
           await open(location, session.hostSessionId);
           return { handled: true };
@@ -290,7 +292,7 @@ export class FleetController {
           await this.promptForReply(location, session);
           return { handled: true };
         }
-        const open = this.deps.openConductorSession;
+        const open = this.deps.openHostSession;
         if (!open || !session?.hostSessionId) {
           return { handled: true, notice: "That session cannot be replied to from here." };
         }
@@ -428,8 +430,16 @@ export class FleetController {
       return true;
     }
     this.afterReplyStarted();
-    await this.send(location, deliveredText(`Sent to **${target.label}**`, outcome));
+    await this.send(location, deliveredText(`Sent to **${target.label}**`, outcome, this.hostLabelFor(target.target)));
     return true;
+  }
+
+  /** What the person calls the host app that runs a reply target (its add-on's `rules.label`). */
+  private hostLabelFor(target: string): string {
+    const session = this.deps.monitor.snapshot.sessions.find(
+      (candidate) => candidate.hostSessionId === target || candidate.key === target,
+    );
+    return session?.rules?.label ?? HOST_LABEL_FALLBACK;
   }
 
   /** Which turn a card is about: the newest message's text, else the turn id; "none" when the chat has neither. */
@@ -525,6 +535,7 @@ export class FleetController {
     messageId: number | null,
   ): Promise<{ handled: boolean; notice?: string }> {
     const label = cardLabel(session);
+    const hostLabel = session.rules?.label ?? HOST_LABEL_FALLBACK;
     const outcome = await this.deps.replier!.send(
       replyTargetFor(session),
       letter,
@@ -540,7 +551,7 @@ export class FleetController {
 
     const where =
       outcome.via === "conductor"
-        ? "in Conductor"
+        ? `in ${hostLabel}`
         : outcome.via === "terminal"
           ? "in its terminal"
           : outcome.via === "native"
@@ -553,14 +564,14 @@ export class FleetController {
         // A background send also needs its reason, which does not fit a button.
         return outcome.via !== "background"
           ? { handled: true }
-          : { handled: true, notice: deliveredText(`Sent **${letter}** to **${label}**`, outcome) };
+          : { handled: true, notice: deliveredText(`Sent **${letter}** to **${label}**`, outcome, hostLabel) };
       } catch (error) {
         logger.debug("could not mark card as answered", {
           error: error instanceof Error ? error.message : String(error),
         });
       }
     }
-    return { handled: true, notice: deliveredText(`Sent **${letter}** to **${label}**`, outcome) };
+    return { handled: true, notice: deliveredText(`Sent **${letter}** to **${label}**`, outcome, hostLabel) };
   }
 
   /**
@@ -747,7 +758,7 @@ export class FleetController {
     lines.push(
       answerable
         ? "_This session runs in a terminal. A reply is typed into it there._"
-        : "_This session was not started by Conductor, so the bridge can watch it but not drive it._",
+        : "_This session was not started by a host app, so the bridge can watch it but not drive it._",
     );
 
     const handle = this.deps.store.handleFor(session.key);
@@ -834,15 +845,15 @@ export class FleetController {
       const nativeBlocked = item.session.origin === "squeak" && item.kind.startsWith("blocked_");
       const choices = replyable && !nativeBlocked ? this.readChoices(item.session) : null;
       const text = renderAttentionCard(item, this.now(), choices);
-      const conductorSessionId = item.session.hostSessionId;
+      const hostSessionId = item.session.hostSessionId;
       const keyboard = attentionCardKeyboard(item, handle, {
         reply: replyable || (this.canDrive && !this.deps.replier),
         open: this.canDrive,
         full: replyable,
         choices,
         decision,
-        external: replyable && !conductorSessionId,
-        phoneLink: conductorSessionId ? (this.deps.phoneLink?.(conductorSessionId) ?? null) : null,
+        external: replyable && !hostSessionId,
+        phoneLink: hostSessionId ? (this.deps.phoneLink?.(hostSessionId) ?? null) : null,
       });
       for (const target of targets) {
         const messageId = await this.send(target, text, keyboard);
@@ -962,8 +973,8 @@ export function nativeDecisionFor(item: AttentionItem): { requestId: string; pla
 const KEEP_PLANNING_MESSAGE = "Keep planning; don't make changes yet.";
 
 /**
- * A Conductor chat is answered only from a finish: a blocked one is holding
- * its question open inside Conductor's own process, and a second writer
+ * A host chat is answered only from a finish: a blocked one is holding
+ * its question open inside the host's own process, and a second writer
  * would talk past it. A terminal agent is typed into, so one waiting for
  * input can be answered too — but never one waiting on an approval, whose
  * prompt a typed digit would answer. The send checks again either way.
@@ -1002,7 +1013,7 @@ export function canTakeMessageNow(session: FleetSession, replier: FleetReplier |
   if (session.state === "working" || session.state === "awaiting_approval") {
     return false;
   }
-  // A blocked Conductor chat holds its question open inside Conductor's own process.
+  // A blocked host chat holds its question open inside the host's own process.
   return !(session.hostSessionId && session.state === "awaiting_input");
 }
 
@@ -1015,13 +1026,17 @@ export function canAnswerSession(session: FleetSession, replier: FleetReplier | 
 }
 
 /**
- * Whether it went through Conductor's window matters to the reader: only
+ * Whether it went through the host's window matters to the reader: only
  * then is it already visible there. A background reply is not, until
- * Conductor reloads the chat.
+ * The host reloads the chat.
  */
-export function deliveredText(sent: string, outcome: Extract<ReplyOutcome, { status: "started" }>): string {
+export function deliveredText(
+  sent: string,
+  outcome: Extract<ReplyOutcome, { status: "started" }>,
+  hostLabel: string = HOST_LABEL_FALLBACK,
+): string {
   if (outcome.via === "conductor") {
-    return `${sent} in Conductor. I'll message you when it answers.`;
+    return `${sent} in ${hostLabel}. I'll message you when it answers.`;
   }
   if (outcome.via === "terminal") {
     return `${sent} in its terminal.`;
@@ -1030,7 +1045,7 @@ export function deliveredText(sent: string, outcome: Extract<ReplyOutcome, { sta
     return outcome.delivery === "queued" ? `${sent} in Squeak; it reads it when the turn ends.` : `${sent} in Squeak.`;
   }
   const why = outcome.fallbackReason ? ` because ${outcome.fallbackReason}` : "";
-  return `${sent} in the background${why}. Conductor will show it the next time it loads the chat. I'll message you when it answers.`;
+  return `${sent} in the background${why}. ${hostLabel} will show it the next time it loads the chat. I'll message you when it answers.`;
 }
 
 function anchorKey(chatId: number, messageThreadId: number | null): string {

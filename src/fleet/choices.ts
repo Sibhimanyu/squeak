@@ -6,7 +6,7 @@ import { stripMarkdown } from "./card-text.js";
  * Agents that end a turn on a decision write it the same way over and over:
  * a question, then lettered options, often bold, often with a recommendation
  * line above them. Turning those into buttons lets the answer be one tap on a
- * lock screen instead of opening Conductor to type a single letter.
+ * lock screen instead of opening the host to type a single letter.
  *
  * Letters only, on purpose. Numbered lists are how agents summarise what they
  * did ("1. Ran the tests 2. Fixed the import"), and offering buttons for a

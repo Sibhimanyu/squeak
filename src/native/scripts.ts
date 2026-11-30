@@ -21,7 +21,7 @@ export class LogBuffer {
   }
 }
 
-/** Squeak's names, plus Conductor's aliases so scripts written for Conductor run unchanged. */
+/** Squeak's names, plus the host's aliases so scripts written for the host run unchanged. */
 export function scriptEnv(project: ProjectRow, ws: WorkspaceRow, port: number): NodeJS.ProcessEnv {
   return {
     ...process.env,

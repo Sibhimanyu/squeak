@@ -3,8 +3,8 @@ import type { NewChatAgent } from "./chat-starter.js";
 /**
  * Splitting a new chat's work across models, to save usage: the chat's own model plans and reviews,
  * cheaper Claude subagents write the code and run the commands, and "plan first" holds every change
- * until the person says go. It reaches the agent as text in front of its first message only (Conductor's
- * `agentMessage`); the chat shows what the person wrote. Conductor's relay cannot set plan mode itself
+ * until the person says go. It reaches the agent as text in front of its first message only (the host's
+ * `agentMessage`); the chat shows what the person wrote. The host's relay cannot set plan mode itself
  * (its `/config` route refuses it), so plan first is an instruction too.
  */
 export interface WorkSplit {

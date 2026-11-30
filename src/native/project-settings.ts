@@ -185,7 +185,7 @@ export class SettingsError extends Error {}
 
 export const REVIEW_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
-/** Which agent runs a model: Codex's are `gpt-*`; Claude's are Conductor's aliases or catalog ids. */
+/** Which agent runs a model: Codex's are `gpt-*`; Claude's are the host's aliases or catalog ids. */
 export function agentForModel(model: string): AgentKind | null {
   if (/^gpt-/.test(model)) return "codex";
   if (/^(opus|sonnet|haiku|fable|claude)-/.test(model)) return "claude";
