@@ -4,6 +4,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { REACH_DUCKS, START_DUCKS } from "../flotilla/permissions.js";
+import { standingOf } from "../flotilla/pond-standing.js";
 import { NativeHostError } from "../native/client.js";
 import { checkAnswers, describeRequest, NativePhone, type PhonePond } from "./native-phone.js";
 
@@ -187,7 +189,7 @@ describe("NativePhone", () => {
         models: () => [],
         fetch: (async () => new Response(JSON.stringify(view(me)), { status: 200 })) as unknown as typeof fetch,
       });
-    const open = await make({ id: "me", role: "member", caps: { message: true } }).pondFlock("a");
+    const open = await make({ id: "me", role: "member", can: { "message-duck": true } }).pondFlock("a");
     expect(open?.canMessage).toBe(true);
     expect(open?.threads.map((x) => x.id)).toEqual(["o", "s"]);
     expect(open?.threads[0]).toMatchObject({
@@ -197,16 +199,16 @@ describe("NativePhone", () => {
       locked: true,
     });
     expect(open?.threads[1]?.poweredBy).toBeUndefined();
-    const off = await make({ id: "me", role: "member", caps: { message: false } }).pondFlock("a");
-    expect(off).toMatchObject({
+    // An older host sends no `can`: the role alone decides (a Viewer watches).
+    expect((await make({ id: "me", role: "member" }).pondFlock("a"))?.canMessage).toBe(true);
+    expect(await make({ id: "me", role: "viewer" }).pondFlock("a")).toMatchObject({
       canMessage: false,
-      reason: "The owner has turned off messaging for you in this pond.",
+      reason: "You can watch this pond",
     });
     // The host's Pond policy answers (me.can), whatever the role: its sentence is the reason, true opens it.
     const room = await make({
       id: "me",
       role: "member",
-      caps: { message: true },
       can: { "message-duck": "Ducks answer in the Room here: say it there and the right one picks it up." },
     }).pondFlock("a");
     expect(room).toMatchObject({
@@ -216,10 +218,36 @@ describe("NativePhone", () => {
     const direct = await make({
       id: "me",
       role: "member",
-      caps: { message: false },
       can: { "message-duck": true },
     }).pondFlock("a");
     expect(direct?.canMessage).toBe(true);
+  });
+
+  it("canMessage comes from me.can alone: the same answer for every role under every policy, with no me.caps", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-phone-"));
+    dirs.push(dir);
+    fs.writeFileSync(path.join(dir, "token"), "tok\n");
+    for (const role of ["owner", "member", "viewer"] as const) {
+      for (const reachDucks of REACH_DUCKS) {
+        for (const startDucks of START_DUCKS) {
+          const can = standingOf({ role, memberId: "me", policy: { reachDucks, startDucks } }).canAll();
+          const me = { id: "me", role, can };
+          const phone = new NativePhone({
+            dbPath: path.join(dir, "none.db"),
+            baseUrl: "http://h",
+            tokenPath: path.join(dir, "token"),
+            models: () => [],
+            fetch: (async () =>
+              new Response(JSON.stringify({ me, threads: [] }), { status: 200 })) as unknown as typeof fetch,
+          });
+          const flock = await phone.pondFlock("a");
+          // What the phone said before: an Owner always, a Member only when the policy lets them reach a Duck, a Viewer never.
+          const expected = role === "owner" || (role === "member" && reachDucks === "direct");
+          expect(flock?.canMessage, `${role} ${reachDucks}/${startDucks}`).toBe(expected);
+          expect(flock?.reason === undefined).toBe(expected);
+        }
+      }
+    }
   });
 
   it("reads the order and a pond's page from the host's own routes, and writes through them", async () => {

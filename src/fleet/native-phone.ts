@@ -584,13 +584,12 @@ export class NativePhone implements RemoteNative {
     const rec = (v: unknown): Record<string, unknown> | null =>
       typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
     const me = rec(view.me);
-    const caps = rec(me?.caps);
     const myId = typeof me?.id === "string" ? me.id : "";
     const role = me?.role;
     // The host's Pond policy answers (`me.can`): true, or the sentence that says why not. An older host sends no `can`.
     const can = rec(me?.can);
     const said = can?.["message-duck"];
-    const canMessage = can ? said === true : role !== "viewer" && caps?.message !== false;
+    const canMessage = can ? said === true : role !== "viewer";
     const reason = canMessage
       ? undefined
       : typeof said === "string"

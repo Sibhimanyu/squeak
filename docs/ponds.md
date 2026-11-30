@@ -50,8 +50,7 @@ Other readers see who is answering.
   (a field set to null, or an override of null, takes the override away); changing a role stays
   `POST /ponds/<id>/members/<memberId>/role { role }`. Both take effect on the next read and the policy change is a Ripple.
   Migration: old documents' `caps`, presets, `muted`, `canStartTasks`, per-Duck `locked`/`allow`/`deny` and machine grants
-  are ignored (an old Viewer is a Viewer, every other role a Member); the `caps` the pond view still sends is derived from
-  the role (`capsOf`) only so older clients decode it (`start` is true for a Member: it means "may ask").
+  are ignored (an old Viewer is a Viewer, every other role a Member). The pond view sends no `caps`: surfaces read `me.can`.
 - **A Member's Duck waits for the Owner** (under `startDucks: members-approval`; by default the Room's decider starts it, and under `members` it starts at once). The Member's `start` command is verified on the Owner's Mac like any command,
   then recorded, not run: `LocalPond.pendingStarts` (never in the cloud) holds who asked, the first message, agent, model
   and title; a Ripple says "asked for a duck". The pond view carries `starts` (all of them on the Owner's Mac with the

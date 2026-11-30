@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { capsOf } from "./permissions.js";
+import { standingOf } from "./pond-standing.js";
 import { readMember } from "./types.js";
 
 const doc = (over: Record<string, unknown>) => ({
@@ -25,9 +25,13 @@ describe("roles", () => {
     const collaborator = readMember(doc({ caps: { start: true, message: false, muted: true } }))!;
     expect(collaborator.role).toBe("member");
     expect("caps" in collaborator).toBe(false);
-    expect(capsOf(collaborator.role).message).toBe(true);
+    expect(
+      standingOf({ role: collaborator.role, memberId: "m1" }).verdict("answer-question", {
+        thread: { starter: "m1", private: false },
+      }).ok,
+    ).toBe(true);
     const viewer = readMember(doc({ role: "viewer", caps: { message: true } }))!;
     expect(viewer.role).toBe("viewer");
-    expect(capsOf(viewer.role).message).toBe(false);
+    expect(standingOf({ role: viewer.role, memberId: "m1" }).can("answer-question")).not.toBe(true);
   });
 });
