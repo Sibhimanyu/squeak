@@ -61,6 +61,8 @@ mkdir -p "$BRAND/mood-sprites"
 cp "$REPO"/brand/mood-sprites/duck*.png "$BRAND/mood-sprites/"
 # The bot's profile picture (Telegram's "Use Squeak logo", Cliq's "Save logo"): the same JPG the daemon uploads.
 cp "$REPO/brand/logo/png/squeak-bot-avatar-640.jpg" "$BRAND/"
+# The Flotilla mark (one-colour SVG, drawn as a template by PoweredByFlotilla).
+cp "$REPO/brand/logo/svg/flotilla-mark.svg" "$BRAND/"
 # App and service marks used in the sidebars; AgentMark and ServiceMark read them from brand/agents.
 mkdir -p "$BRAND/agents"
 cp "$REPO"/macos/assets/agents/agent-*.png "$BRAND/agents/"

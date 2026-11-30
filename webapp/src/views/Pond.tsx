@@ -15,6 +15,7 @@ import type { Connection } from "../relay/live.js";
 import type { Route } from "../router.js";
 import { connectionLine } from "./Ponds.js";
 import { Avatar, Tile, tint, Warning, Working } from "./marks.js";
+import { PoweredByFlotilla } from "./PoweredByFlotilla.js";
 import { BackBar, Composer, FAILED_SEND, href, OpenOnMac, useSession, useStickToBottom } from "./parts.js";
 
 type PondRoute = Extract<Route, { name: "pond" }>;
@@ -136,6 +137,11 @@ export function PondScreen(props: PondScreenProps) {
         ) : (
           <DucksTab pond={pond} session={session} state={state} now={now} ducks={ducks} setDucks={setDucks} />
         )
+      ) : null}
+      {pond.shared ? (
+        <footer class="pond-foot">
+          <PoweredByFlotilla />
+        </footer>
       ) : null}
     </section>
   );

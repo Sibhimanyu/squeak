@@ -38,9 +38,9 @@ import Testing
     @Test func aMembersOwnThreadIsMarkedPoweredByTheirMac() throws {
         let t = try JSONDecoder().decode(PondThread.self, from: Data(#"{"id":"t","title":"X","mode":"own","nest":"Aarav-mac","locked":true}"#.utf8))
         #expect(t.mode == .own)
-        #expect(PondPoweredBy.line(nest: "Aarav-mac") == "Powered by Aarav-mac \u{00B7} Flotilla")
+        #expect(PondPoweredBy.line(nest: "Aarav-mac") == "on Aarav-mac")
         var row = PondChatRow(id: "1", title: "T", state: .working, local: nil, pondThread: "t", nest: "Aarav-mac", people: [])
         row.poweredBy = PondPoweredBy.line(nest: "Aarav-mac")
-        #expect(row.visibility == "Powered by Aarav-mac \u{00B7} Flotilla")
+        #expect(row.visibility == "on Aarav-mac")
     }
 }

@@ -171,7 +171,10 @@ struct InvitePondSheet: View {
 
     private var footer: some View {
         HStack {
-            Text(verbatim: plan.placesLine).font(Typo.footnote).foregroundStyle(Theme.muted)
+            VStack(alignment: .leading, spacing: Space.xs) {
+                Text(verbatim: plan.placesLine).font(Typo.footnote).foregroundStyle(Theme.muted)
+                PoweredByFlotilla()
+            }
             Spacer()
             if rows.showsDone {
                 Button("Done") { dismiss() }.buttonStyle(PondPrimaryButtonStyle()).keyboardShortcut(.defaultAction)

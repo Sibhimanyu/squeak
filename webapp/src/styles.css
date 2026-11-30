@@ -898,3 +898,26 @@ button:disabled {
     transparent 70%
   );
 }
+
+/* The "Powered by Flotilla" footer of a shared Pond: muted, the Pond accent on hover. */
+.pond-foot {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 8px 40px 12px;
+}
+
+.powered-by {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+  text-decoration: none;
+}
+
+.powered-by:hover,
+.powered-by:focus-visible {
+  color: var(--acc, var(--ink));
+}
