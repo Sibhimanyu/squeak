@@ -13,7 +13,8 @@ So the planning survives a context reset. Read with `PLAN.md` (phases, slices) a
 - Mocks approved 2026-11-30: `docs/mocks/2026-11-30/{room,streams-and-images,popouts-and-memory,ask-the-owner}`. Still to
   make (phase 5 prep): Canvas (Pads, export sheet, page and live Pads, docked composer) and desk surfaces (spec 27).
 - Tickets: one parent issue per phase plus slice sub-issues on `Sibhimanyu/squeak` (labels `phase:N`,
-  `ready-for-agent`), created 2026-11-30. Work had NOT started when they were created; the owner starts it.
+  `ready-for-agent`), created 2026-11-30: phase parents #147 (1), #148 (2), #149 (3), #151 (4), #152 (5), #153 (6), #154 (7); spec 28
+  placeholder #150; slice id to issue number in `docs/specs/tickets.json`. Work had NOT started; the owner starts it.
 
 ## Waiting on the owner
 
