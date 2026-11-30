@@ -1,11 +1,15 @@
 import { EventEmitter } from "node:events";
 import { pondCounts, type PondCounts } from "../fleet/pond-counts.js";
-import { needsYouReason, type NeedsYouReason } from "../fleet/needs-you.js";
-import { classify, rollup, type ChatRollup } from "../shared/chat-status.js";
+import {
+  classify,
+  rollup,
+  type ChatClassification,
+  type ChatNeedsYouReason,
+  type ChatRollup,
+} from "../shared/chat-status.js";
 import os from "node:os";
 import path from "node:path";
 
-import { toFleetState } from "../fleet/observers/squeak-native.js";
 import { logger } from "../utils/logger.js";
 import type { HostEvent } from "./host.js";
 import type { FileClash } from "./file-locks.js";
@@ -171,7 +175,7 @@ export interface DuckView {
   /** The Duck's chat by the one rule (`shared/chat-status.ts`), as a rollup (idle with no chat yet). Beside `activity`/`needsYou`. */
   chatStatus: ChatRollup;
   /** Why it needs the person; absent when it does not. */
-  needsYouReason?: NeedsYouReason;
+  needsYouReason?: ChatNeedsYouReason;
   /** The words of the failure (`needsYouReason` "failed"), so a badge can say why without opening the chat. */
   failure?: string;
   /** How many Ducklings run for it now. */
@@ -1105,7 +1109,7 @@ export class Room extends EventEmitter {
     const off = opts.closed ? new Set<string>() : this.store.closedIds();
     return this.sessionsOf(projectId)
       .filter((s) => !off.has(s.id))
-      .map((s) => ({ session: s, state: threadState(s.status, s.lastTurnEndedAt), at: Date.parse(s.updatedAt) }))
+      .map((s) => ({ session: s, state: threadState(s, this.now()), at: Date.parse(s.updatedAt) }))
       .filter((x) => Number.isFinite(x.at) && x.at >= cutoff)
       .sort((a, b) => b.at - a.at || a.session.id.localeCompare(b.session.id));
   }
@@ -1133,7 +1137,7 @@ export class Room extends EventEmitter {
         if (session.archivedAt) continue;
         const at = Date.parse(session.updatedAt);
         if (!Number.isFinite(at) || at < cutoff) continue;
-        out.push({ duck, session, state: threadState(session.status, session.lastTurnEndedAt), at });
+        out.push({ duck, session, state: threadState(session, this.now()), at });
       } else if (this.store.duckSessionIds(duck.id).length === 0) {
         out.push({ duck, session: null, state: "idle", at: Date.parse(duck.createdAt) || 0 });
       }
@@ -1193,34 +1197,16 @@ export class Room extends EventEmitter {
       ? [{ workspaceId: place.workspaceId, branch: place.branch, ...(placed?.title ? { title: placed.title } : {}) }]
       : own;
     const helpers = s ? (this.options.helpers?.(s.id) ?? null) : null;
-    const reason = s
-      ? needsYouReason(
-          { state: toFleetState(s.status, s.lastTurnEndedAt), errorSeenAt: s.errorSeenAt, updatedAt: s.updatedAt },
-          this.now(),
-        )
-      : null;
-    const activity = this.activityOf(s, helpers, reason);
+    const ducklingsRunning = helpers?.running ?? 0;
+    // The one rule (`shared/chat-status.ts`) decides the state, the reason and the rollup; a Duck is one chat plus its Ducklings.
+    const c = s ? this.classifyChat(s, helpers) : null;
+    const reason = c?.needsYou?.reason ?? null;
+    const activity = activityOf(c);
     const failure = reason === "failed" && s ? (this.store.latestErrorText(s.id) ?? undefined) : undefined;
     const name = duck.name ?? (s ? agentName(s) : (duck.lastName ?? "Duck"));
     const chatTitle = s?.title?.trim() || undefined;
     const lastActiveAt = Number.isFinite(at) ? at : created;
-    const ducklingsRunning = helpers?.running ?? 0;
-    // The Duck's chat by the one rule (a Duck is one chat plus its Ducklings), as a rollup of that one chat.
-    const duckChatStatus = rollup(
-      s
-        ? [
-            classify(
-              {
-                status: s.status,
-                errorSeenAt: s.errorSeenAt,
-                updatedAt: s.updatedAt,
-                ducklingsRunning: helpers?.keepWorking ? Math.max(1, ducklingsRunning) : 0,
-              },
-              { nowMs: this.now() },
-            ),
-          ]
-        : [],
-    );
+    const duckChatStatus = rollup(c ? [c] : []);
     return {
       id: duck.id,
       projectId: duck.projectId,
@@ -1256,14 +1242,13 @@ export class Room extends EventEmitter {
     return text ? { lastSummary: text.length > 160 ? `${text.slice(0, 159)}…` : text } : {};
   }
 
-  /** The working rule, once: the turn runs or its Ducklings still work; else waiting on the person, an error, or idle. */
-  private activityOf(s: SessionRow | null, helpers: DuckHelpers | null, reason: NeedsYouReason | null): DuckActivity {
-    const state = s ? threadState(s.status, s.lastTurnEndedAt) : "idle";
-    if (state === "waiting") return "needsYou";
-    // A failure the person has seen (or an old one) is not "Error" any more: the Duck reads as idle, the chat keeps its row.
-    if (state === "error") return reason === "failed" ? "error" : "idle";
-    if (state === "working" || helpers?.keepWorking) return "working";
-    return "idle";
+  /** One chat by the one rule; Ducklings that keep the Duck working count only while `keepWorking`. */
+  private classifyChat(s: SessionRow, helpers: DuckHelpers | null): ChatClassification {
+    const running = helpers?.keepWorking ? Math.max(1, helpers.running) : 0;
+    return classify(
+      { status: s.status, errorSeenAt: s.errorSeenAt, updatedAt: s.updatedAt, ducklingsRunning: running },
+      { nowMs: this.now() },
+    );
   }
 
   /**
@@ -1309,8 +1294,7 @@ export class Room extends EventEmitter {
     const ended = this.log.lastEnded(s.id);
     const endedAt = ended ? Date.parse(ended.at) : NaN;
     const on = m?.working && !(m.done && m.done.seq > m.working.seq) ? m.working : undefined;
-    const base = threadState(s.status, s.lastTurnEndedAt);
-    const state = base === "idle" && this.options.helpers?.(s.id)?.keepWorking ? "working" : base;
+    const state = threadState(s, this.now(), this.options.helpers?.(s.id) ?? null);
     const turns = this.reader.turns(s.id);
     const last = turns[turns.length - 1];
     const open = last && last.endedAt === undefined ? last : undefined;
@@ -1535,18 +1519,27 @@ export function agentName(s: SessionRow): string {
   return duckName(null, s.title);
 }
 
-function threadState(status: string, lastTurnEndedAt: string | null): RoomThread["state"] {
-  switch (toFleetState(status, lastTurnEndedAt)) {
-    case "working":
-      return "working";
-    case "awaiting_approval":
-    case "awaiting_input":
-      return "waiting";
+/** A Duck's activity word from its classification (no chat reads idle). */
+function activityOf(c: ChatClassification | null): DuckActivity {
+  switch (c?.activity) {
+    case "needs_you":
+      return "needsYou";
     case "error":
       return "error";
+    case "working":
+      return "working";
     default:
       return "idle";
   }
+}
+
+function threadState(s: SessionRow, nowMs: number, helpers: DuckHelpers | null = null): RoomThread["state"] {
+  const running = helpers?.keepWorking ? Math.max(1, helpers.running) : 0;
+  const { activity } = classify(
+    { status: s.status, errorSeenAt: s.errorSeenAt, updatedAt: s.updatedAt, ducklingsRunning: running },
+    { nowMs },
+  );
+  return activity === "needs_you" ? "waiting" : activity;
 }
 
 /** The slice of the host Squeak's own posts listen to. */

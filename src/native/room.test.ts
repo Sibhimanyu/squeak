@@ -984,3 +984,39 @@ describe("room MCP tools", () => {
     expect(names).toEqual(expect.arrayContaining(["post_to_room", "read_room"]));
   });
 });
+
+describe("Room reads chat status through classify (01.2c)", () => {
+  function duckOn(status: "awaiting_plan" | "error", ageMs = 0) {
+    const store = new NativeStore(":memory:");
+    const p = pond(store);
+    const nowMs = Date.parse("2026-12-01T12:00:00.000Z");
+    const room = new Room({ store, now: () => nowMs });
+    const s = p.chat("Chat");
+    const d = store.createDuck({ projectId: p.project.id, name: "Pip" });
+    store.attachSessionToDuck(d.id, s.id);
+    store.setStatus(s.id, status, status === "error");
+    store.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(new Date(nowMs - ageMs).toISOString(), s.id);
+    return {
+      view: room.duckView(store.duckRow(d.id)!),
+      thread: () => room.threadOf(store.getSession(s.id)!),
+    };
+  }
+
+  it("a Duck on awaiting_plan needs you for a plan, not a question", () => {
+    const { view, thread } = duckOn("awaiting_plan");
+    expect(view).toMatchObject({ needsYou: true, needsYouReason: "plan", activity: "needsYou", state: "waiting" });
+    expect(view.chatStatus.activity).toBe("needs_you");
+    expect(thread().state).toBe("waiting");
+  });
+
+  it("an unseen error 2 h old reads error; 25 h old reads idle", () => {
+    const fresh = duckOn("error", 2 * 3_600_000);
+    expect(fresh.view).toMatchObject({ needsYou: true, needsYouReason: "failed", activity: "error", state: "error" });
+    expect(fresh.thread().state).toBe("error");
+    const old = duckOn("error", 25 * 3_600_000);
+    expect(old.view.needsYou).toBe(false);
+    expect(old.view.needsYouReason).toBeUndefined();
+    expect(old.view).toMatchObject({ activity: "idle", state: "idle" });
+    expect(old.thread().state).toBe("idle");
+  });
+});
