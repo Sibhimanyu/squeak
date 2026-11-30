@@ -260,9 +260,9 @@ describe("devices", () => {
 });
 
 describe("the acctponds pointer (02.9b)", () => {
-  it("an old fat row reads back as a pointer, with names and role from the tables", async () => {
+  it("an old fat row reads back as a pointer: its names first, the role from the tables", async () => {
     const w = await world("viewer");
-    // The table says viewer and "Greenroom"; the old row claims otherwise: the tables win.
+    // The table says viewer and "Greenroom"; the old row claims otherwise: the row's names win (today), the table's role.
     const fat = JSON.stringify({
       v: 1,
       ownerKey: "owner-key",
@@ -276,6 +276,14 @@ describe("the acctponds pointer (02.9b)", () => {
     const p = pointerOf(fat);
     expect(p).toMatchObject({ ownerKey: "owner-key", left: true, deleted: false });
     expect(await w.access.describe(POND, USER, p)).toEqual({
+      name: "Old",
+      ownerName: "Old",
+      ownerUserId: OWNER,
+      role: "viewer",
+    });
+    // A pointer-only row takes everything from the tables.
+    const bare = pointerOf(JSON.stringify({ v: 1, ownerKey: "owner-key" }));
+    expect(await w.access.describe(POND, USER, bare)).toEqual({
       name: "Greenroom",
       ownerName: "Sam",
       ownerUserId: OWNER,

@@ -147,7 +147,7 @@ describe("acctponds pointer (02.9b)", () => {
     for (const [url, who] of ROUTES) expect(await get(deps, url, who)).toBe(GOLDEN[`${url} ${who}`]);
   });
 
-  it("the tables win over a stale fat row", async () => {
+  it("the row's names win, the tables' role wins (today's precedence)", async () => {
     const { deps, rows } = await world();
     rows.set(
       `acctponds/asha\u0000${BLUE}`,
@@ -155,12 +155,12 @@ describe("acctponds pointer (02.9b)", () => {
     );
     const body = JSON.parse(await get(deps, "/account/overview", "asha"));
     expect(body.ponds.find((p: any) => p.pondId === BLUE)).toMatchObject({
-      name: "Blue Hour",
-      ownerName: "Dana",
+      name: "Old Name",
+      ownerName: "Old Owner",
       role: "viewer",
       mine: false,
     });
     const list = JSON.parse(await get(deps, "/account/ponds", "asha"));
-    expect(list.ponds.find((p: any) => p.pondId === BLUE)).toMatchObject({ name: "Blue Hour", ownerName: "Dana" });
+    expect(list.ponds.find((p: any) => p.pondId === BLUE)).toMatchObject({ name: "Old Name", ownerName: "Old Owner" });
   });
 });

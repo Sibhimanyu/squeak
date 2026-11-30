@@ -316,15 +316,16 @@ kind }` registers or refreshes one (20 per account; `pond-devices` registers too
   404 when not the caller's) removes it everywhere: deleted from the people tables, `revoked/<pond>/<deviceId>` for every Pond
   of the account (the `acctponds` index and `people.pondsOf`, not owned ones), and a relay-owned removal note in each Pond's
   `devreqs` for the Owner's Mac (docs/ponds.md, "Surfaces"). Devices are never written anywhere a Member can read. A new device's "waiting for <Owner>’s Mac" takes the owner's name from the people tables.
-- The `acctponds` pointer (02.9b): `acctponds/<userId>/<pondId>` is `{ v:1, ownerKey, left?, leftAt?, deleted?, deletedAt? }`;
-  the people tables are the only membership record, so a Pond's name, its owner's name and the account's role are read from
-  them at read time (`pond-access.js` `pointerOf` and `describe`). Rows written before are fat (also name, ownerName,
-  ownerUserId, role, at) and read the same way, reconciled on read: no bulk rewrite. `GET /account/ponds` and `/overview` answer
-  byte for byte as before (`test/acct-pointer.test.ts`). Rollback note: a relay rollback does not undo rewritten rows, so for one
-  release `addToIndex` still writes the fat fields beside the pointer fields (a superset an older relay reads unchanged; `v` stays
-  1. and they are read only as fallbacks: name/ownerName/ownerUserId/role for a deleted Pond or one not in the tables (and
-     ownerName when the owner's account row is missing), `at` for `lastActivityAt` before the feed has a row. TODO(02.9c, the release
-     after this is live): stop writing the fat fields.
+- The `acctponds` pointer (02.9b): `acctponds/<userId>/<pondId>` is `{ v:1, ownerKey, left?, leftAt?, deleted?, deletedAt? }`
+  (`pond-access.js` `pointerOf` and `describe`). Rows written before are fat (also name, ownerName, ownerUserId, role, at) and
+  read the same way, reconciled on read: no bulk rewrite. `GET /account/ponds` and `/overview` answer byte for byte as before
+  (`test/acct-pointer.test.ts`, `webapp/test/relay-contract.test.ts`). Precedence per field, today's: `name`, `ownerName`,
+  `ownerUserId` come from the row first and from the people tables only when the row lacks them (the tables hold the sign-in
+  name, the row the Mac's display name, and they differ); `role` comes from the tables first and the row only when the tables
+  say nothing; `at` is `lastActivityAt` only when the feed has no row. Rollback note: a relay rollback does not undo rewritten
+  rows, so for one release `addToIndex` still writes the fat fields beside the pointer fields (a superset an older relay reads
+  unchanged; `v` stays 1). TODO(02.9c, the release after this is live): give the tables the Mac's display name (owner and
+  Pond) before the row fields can go, then stop writing them.
 - `POST /account/pond-devices` `{ pondId, publicKey, boxKey?, client: "mac"|"web"|"ios", nest? }` (same callers): 403 `pond` unless
   the caller's account is in the pond's index, 403 `removed` for a device whose id has a revocation record, 429 `rate` past 10 a
   minute per account (`ponddev-rate`). Writes `channels/<pondId>/devreqs/<deviceId>` (`deviceId` = base64url of the first 12 bytes
