@@ -1,0 +1,58 @@
+import Foundation
+
+/// A chat's status as the daemon decided it (`src/shared/chat-status.ts`, the row field `chatStatus`): the one rule, so
+/// the Mac draws it and decides nothing. Additive: no view reads it yet. Lenient like the rest of the row: a missing
+/// field takes the safe default, and an unknown `needsYou.reason` (a newer daemon) reads as `.question`, so the chat
+/// still shows as needing the person instead of vanishing from Needs you or failing the whole list.
+public struct ChatStatus: Codable, Equatable, Hashable, Sendable {
+    public var working: Bool
+    public var busy: Bool
+    public var needsYou: NeedsYou?
+    public var recent: Bool
+
+    public struct NeedsYou: Codable, Equatable, Hashable, Sendable {
+        public var reason: Reason
+        /// ISO time the chat last changed, as the daemon wrote it; nil when it sent none.
+        public var since: String?
+
+        public init(reason: Reason, since: String? = nil) {
+            self.reason = reason
+            self.since = since
+        }
+
+        enum CodingKeys: String, CodingKey { case reason, since }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            reason = (try? c.decodeIfPresent(Reason.self, forKey: .reason)) ?? .question
+            since = (try? c.decodeIfPresent(String.self, forKey: .since)) ?? nil
+        }
+    }
+
+    public enum Reason: String, Codable, Equatable, Hashable, Sendable {
+        case approval, question, plan, looping, stalled, failed
+
+        public init(from decoder: Decoder) throws {
+            let raw = try decoder.singleValueContainer().decode(String.self)
+            self = Reason(rawValue: raw) ?? .question
+        }
+    }
+
+    public init(working: Bool, busy: Bool, needsYou: NeedsYou? = nil, recent: Bool) {
+        self.working = working
+        self.busy = busy
+        self.needsYou = needsYou
+        self.recent = recent
+    }
+
+    enum CodingKeys: String, CodingKey { case working, busy, needsYou, recent }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        working = (try? c.decodeIfPresent(Bool.self, forKey: .working)) ?? false
+        busy = (try? c.decodeIfPresent(Bool.self, forKey: .busy)) ?? false
+        needsYou = (try? c.decodeIfPresent(NeedsYou.self, forKey: .needsYou)) ?? nil
+        // `recent` is true when the daemon had no date to judge by, so a missing field reads as recent.
+        recent = (try? c.decodeIfPresent(Bool.self, forKey: .recent)) ?? true
+    }
+}

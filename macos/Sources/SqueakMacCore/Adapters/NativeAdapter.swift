@@ -178,6 +178,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
         h.streamMissing = s.streamMissing
         h.errorSeenAt = s.errorSeenAt
         h.failureText = s.failureText
+        h.chatStatus = s.chatStatus
         return h
     }
 
