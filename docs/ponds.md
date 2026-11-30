@@ -12,6 +12,14 @@ Its `local: true` record and key stay in `flotilla/ponds.json` until it is share
 The host publishes the Pond's metadata and the Owner's membership before the first invite goes out (`FlotillaService.prepareFirstInvite`). A failed publish keeps
 the local Pond's ID and key so it can be retried.
 
+**Starting a Duck is one operation (spec 22).** `POST /ponds/<id>/threads` answers an error only when the Duck did not
+start. In a local Pond the steps that only matter for a shared one (the thread document, its events, presence) are skipped,
+never thrown (`FlotillaService.putShared`); the thread is kept in `ponds.json`, and a local Pond's Ducks are still drawn
+from this Mac's own chats (its view lists no threads and counts 0 needs-you, so nothing is counted twice). If a later step fails after the Duck is running (a shared
+Pond whose cloud is down), the route still answers 201 with `{ thread, warning: { step, sentence } }`, to be shown on its own
+control; `warning` is additive. Things a person asks for on purpose (change role, rotate key) still refuse a local Pond with
+"This pond is only on this Mac until you invite someone."
+
 Use [GLOSSARY.md](../GLOSSARY.md) for product terms. The wire and source still use names such as `project` and `thread`.
 
 ## Who can do what

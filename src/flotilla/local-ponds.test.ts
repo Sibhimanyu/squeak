@@ -148,9 +148,16 @@ describe("the first invite publishes", () => {
     expect((await service.list())[0]!.local).toBe(true);
   });
 
-  it("sharing into a local pond is refused with a plain sentence", async () => {
+  it("a person's cloud-only action on a local pond is refused with a plain sentence", async () => {
     const { service } = make(true);
     const made = service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
-    await expect(service.setPresence(made.id, {})).rejects.toThrow(/only on this Mac/);
+    await expect(service.changeRole(made.id, "someone", "member")).rejects.toThrow(/only on this Mac/);
+    await expect(service.rotateKey(made.id)).rejects.toThrow(/only on this Mac/);
+  });
+
+  it("presence, sent on its own as the pond opens, is skipped quietly for a local pond", async () => {
+    const { service } = make(true);
+    const made = service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
+    await expect(service.setPresence(made.id, { viewing: "x" })).resolves.toBeUndefined();
   });
 });

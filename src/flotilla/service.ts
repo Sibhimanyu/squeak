@@ -913,6 +913,19 @@ export class FlotillaService extends EventEmitter {
     return this.guard(pond.id, this.options.store);
   }
 
+  /** The thread this Mac recorded for a chat it started (what a start answers with when a later step failed). */
+  threadOfSession(pondId: string, sessionId: string): PondThread | null {
+    const pond = this.pondsFile.data.ponds[pondId];
+    const found = pond && Object.entries(pond.threads).find(([, t]) => t.sessionId === sessionId);
+    if (!pond || !found) return null;
+    const [id, local] = found;
+    return {
+      ...this.threadDoc(pond, id, local.state ?? "idle"),
+      ...(local.private ? { private: true } : {}),
+      sessionId,
+    };
+  }
+
   localThread(pondId: string, threadId: string): LocalThread | null {
     return this.pondsFile.data.ponds[pondId]?.threads[threadId] ?? null;
   }
@@ -1121,6 +1134,15 @@ export class FlotillaService extends EventEmitter {
       if (FlotillaService.isOutage(error)) throw new FlotillaError(OFFLINE_WRITE, 503);
       throw error;
     }
+  }
+
+  /**
+   * A thread's document or events: cloud-only. A Pond that is only on this Mac has no cloud to write to, so the write is
+   * skipped (never thrown): the local bookkeeping the caller already did is the thread, and the Pond lists it from there.
+   */
+  private async putShared(pond: LocalPond, kind: string, docId: string, value: unknown): Promise<void> {
+    if (pond.local) return;
+    await this.put(pond, kind, docId, value);
   }
 
   private expectEcho(pondId: string): void {
@@ -3737,7 +3759,8 @@ export class FlotillaService extends EventEmitter {
    */
   async setPresence(pondId: string, input: { viewing?: string; typing?: string; online?: boolean }): Promise<void> {
     const pond = this.activePond(pondId);
-    if (pond.local) throw new FlotillaError(LOCAL_ONLY, 409);
+    // Sent on its own as a person opens a Pond: for one that is only on this Mac there is no one to tell, so nothing to say.
+    if (pond.local) return;
     this.lastPresence.set(pondId, {
       ...(input.viewing ? { viewing: input.viewing } : {}),
       ...(input.typing ? { typing: input.typing } : {}),
@@ -4044,7 +4067,7 @@ export class FlotillaService extends EventEmitter {
     pond.threads[threadId]!.state = input.state ?? "idle";
     const thread = this.threadDoc(pond, threadId, input.state ?? "idle", input.permissionMode);
     if (!pond.threads[threadId]!.private) {
-      await this.put(pond, "threads", threadId, thread);
+      await this.putShared(pond, "threads", threadId, thread);
       // A private thread says nothing to the pond, its title least of all.
       const rippleId = await this.ripple(
         pondId,
@@ -4127,7 +4150,7 @@ export class FlotillaService extends EventEmitter {
     }
     this.save();
     if (!local.private && pond.status === "active") {
-      await this.put(pond, "threads", threadId, this.threadDoc(pond, threadId, state)).catch(() => undefined);
+      await this.putShared(pond, "threads", threadId, this.threadDoc(pond, threadId, state)).catch(() => undefined);
     }
   }
 
@@ -4152,7 +4175,12 @@ export class FlotillaService extends EventEmitter {
     if (patch.permissionMode) local.permissionMode = patch.permissionMode;
     this.save();
     if (!local.private)
-      await this.put(pond, "threads", threadId, this.threadDoc(pond, threadId, patch.state, patch.permissionMode));
+      await this.putShared(
+        pond,
+        "threads",
+        threadId,
+        this.threadDoc(pond, threadId, patch.state, patch.permissionMode),
+      );
   }
 
   async setThreadPrivate(
@@ -4168,6 +4196,16 @@ export class FlotillaService extends EventEmitter {
     if (local.private === isPrivate) return;
     local.private = isPrivate;
     this.save();
+    if (pond.local) {
+      // Nothing was published, so nothing to take back; only its title leaves the feed.
+      if (isPrivate && local.rippleId) {
+        pond.recent = (pond.recent ?? []).filter((r) => r.id !== local.rippleId);
+        delete local.rippleId;
+        this.save();
+      }
+      this.emit("visibility", pondId, threadId, isPrivate);
+      return;
+    }
     const store = this.storeOf(pond);
     if (isPrivate) {
       // Its title is not left behind in the feed.
@@ -4182,7 +4220,7 @@ export class FlotillaService extends EventEmitter {
       local.batches = [];
       this.save();
     } else {
-      await this.put(pond, "threads", threadId, this.threadDoc(pond, threadId, state));
+      await this.putShared(pond, "threads", threadId, this.threadDoc(pond, threadId, state));
     }
     this.emit("visibility", pondId, threadId, isPrivate);
   }
@@ -4207,10 +4245,11 @@ export class FlotillaService extends EventEmitter {
     const pond = this.activePond(pondId);
     const local = pond.threads[threadId];
     if (!local) throw new FlotillaError("no such thread", 404);
-    if (local.private) return;
+    // Events are what a Member reads from the cloud; a Pond only on this Mac has no Members.
+    if (local.private || pond.local) return;
     const first = events[0]!.seq;
     const last = events[events.length - 1]!.seq;
-    await this.put(pond, "tevents", `${threadId}-${first}`, { events });
+    await this.putShared(pond, "tevents", `${threadId}-${first}`, { events });
     local.batches.push([first, last]);
     const times = [...(local.batchAt ?? []), events[events.length - 1]!.at];
     while (times.length < local.batches.length) times.unshift(0); // older records: unknown, kept until counted out

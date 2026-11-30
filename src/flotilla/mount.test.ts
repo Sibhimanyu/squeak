@@ -100,7 +100,7 @@ async function boot(
     const text = await res.text();
     return { status: res.status, json: text ? JSON.parse(text) : null, headers: res.headers };
   };
-  return { call, port, token, host, store, hooks };
+  return { call, port, token, host, store, hooks, rtdb, service };
 }
 
 describe("flotilla routes", () => {
@@ -504,8 +504,8 @@ describe("starting a Duck in a local folder Pond (the owner's StuTalk)", () => {
   // on this Mac and throws LOCAL_ONLY ("This pond is only on this Mac until you invite someone."), which the Mac shows as
   // the start's failure with Try again. `FlotillaService.publishThread` (service.ts, `await this.put(pond, "threads", ...)`)
   // writes the thread document through `storeOf`, which refuses a local Pond.
-  // Expected failing today: flips in 22.3, when a start is one operation and cloud-only steps are skipped for a local Pond.
-  it.fails("reports no error: the start answers 201 with the thread, and the Duck is in the Pond's list", async () => {
+  // Fixed in 22.3: a start is one operation, and cloud-only steps are skipped for a local Pond.
+  it("reports no error: the start answers 201 with the thread, and the Duck is in the Pond's list", async () => {
     const h = await boot(true, null, ({ host, store }) => ({
       projects: () => store.listProjects(),
       startInProject: async () => {
@@ -525,7 +525,53 @@ describe("starting a Duck in a local folder Pond (the owner's StuTalk)", () => {
     });
     expect(r.json?.error ?? null).toBeNull();
     expect(r.status).toBe(201);
-    const view = await h.call("GET", `/native/ponds/${pond.id}`);
-    expect(view.json.threads).toHaveLength(1);
+    // No warning rides along, and nothing about the Pond or the Duck says it needs a person or failed.
+    expect(r.json.warning).toBeUndefined();
+    expect(r.json.thread.state).not.toBe("error");
+    expect(r.json.thread.state).not.toBe("waiting");
+    // The Duck runs: its chat is in the native store, and the Pond kept its own record of it (the Mac draws a local
+    // Pond's Ducks from its native chats, so the Pond's list row and page stay as they were).
+    const sessionId = r.json.thread.sessionId as string;
+    expect(h.store.getSession(sessionId)).toBeTruthy();
+    expect(h.service.localThread(pond.id, r.json.thread.id)?.sessionId).toBe(sessionId);
+    expect(h.service.threadOfSession(pond.id, sessionId)).not.toBeNull();
+    const listed = (await h.call("GET", "/native/ponds")).json.ponds[0];
+    expect(listed.needsYou).toBe(0);
+    expect(listed.status).toBe("local");
+    expect(listed.error).toBeUndefined();
+  });
+
+  it("a person's cloud-only action on it still refuses with the sentence", async () => {
+    const h = await boot(true, null, () => ({
+      projects: () => [{ id: "p-local", name: "StuTalk", rootPath: os.tmpdir() }],
+    }));
+    const made = await h.call("POST", "/native/ponds/local", { projectId: "p-local" });
+    const r = await h.call("POST", `/native/ponds/${made.json.pond.id}/rotate-key`, { pondId: made.json.pond.id });
+    expect(r.status).toBe(409);
+    expect(r.json.error).toMatch(/only on this Mac/);
+  });
+});
+
+describe("starting a Duck in a shared Pond", () => {
+  it("publishes the thread to the cloud store, and answers 201 with a warning when that step fails after the Duck runs", async () => {
+    const h = await boot(true, null, ({ host }) => ({
+      startInProject: async () => {
+        const s = await host.create({ cwd: os.tmpdir(), agent: "claude", model: "m", permissionMode: "default" });
+        return { sessionId: s.id };
+      },
+    }));
+    const id = (await h.call("POST", "/native/ponds", { name: "Site", projectId: "proj-Site" })).json.pond.id as string;
+    const body = { text: "hi", agent: "claude", model: "m", main: true };
+    const ok = await h.call("POST", `/native/ponds/${id}/threads`, body);
+    expect(ok.status).toBe(201);
+    expect(ok.json.warning).toBeUndefined();
+    expect(ok.json.thread.id).toBeTruthy();
+    // The cloud goes away: the Duck still starts, the answer is still 201, and the failed step is named.
+    await h.rtdb.stop();
+    const late = await h.call("POST", `/native/ponds/${id}/threads`, body);
+    expect(late.status).toBe(201);
+    expect(late.json.warning.step).toBe("publish");
+    expect(late.json.warning.sentence).toEqual(expect.any(String));
+    expect(late.json.thread.sessionId).toBeTruthy();
   });
 });
