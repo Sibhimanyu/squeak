@@ -9,7 +9,8 @@ import AppKit
 /// work across all of it. Code blocks, tables, images, rules and quotes stay their own views (they are not text flow).
 ///
 /// Why NSTextView and not `.openURL` on `Text`: a `Text` run has no pointer of its own and SwiftUI does not give
-/// one to a link, whereas an NSTextView shows the pointing hand over any `.link` run by itself.
+/// one to a link. The view sets its own cursor from tracking (`SelectableTextView.cursorKind`): NSTextView cursor
+/// rects do not apply inside a SwiftUI scroll view.
 public enum SelectableText {
     /// The path as written, on a run that is a link (the menu asks the app what to offer for it).
     public static let pathKey = NSAttributedString.Key("squeak.path")
@@ -374,7 +375,7 @@ final class SelectableTextView: NSTextView {
         container.widthTracksTextView = false
         isHorizontallyResizable = false
         isVerticallyResizable = false
-        linkTextAttributes = [:]  // keep our colours; the pointing hand still shows over a link
+        linkTextAttributes = [:]  // keep our colours; the cursor is set by `cursorKind`
         isAutomaticLinkDetectionEnabled = false
         isAutomaticDataDetectionEnabled = false
         usesFontPanel = false
@@ -441,26 +442,71 @@ final class SelectableTextView: NSTextView {
         }
     }
 
-    // A path chip is underlined only under the pointer (the pointing hand comes from its `.link`).
+    /// Which cursor the pointer should show at `point` (the view's coordinates). Pure layout: no AppKit side effects.
+    /// Hand over a run that acts (a `.link`, which every web address and resolved path carries), I-beam over other
+    /// text, arrow past the end of a line or the text.
+    enum CursorKind: Equatable { case hand, iBeam, arrow }
+
+    func cursorKind(at point: NSPoint) -> CursorKind {
+        guard let manager = layoutManager, let container = textContainer, let storage = textStorage, storage.length > 0 else { return .arrow }
+        let origin = textContainerOrigin
+        let p = NSPoint(x: point.x - origin.x, y: point.y - origin.y)
+        var fraction: CGFloat = 0
+        let glyph = manager.glyphIndex(for: p, in: container, fractionOfDistanceThroughGlyph: &fraction)
+        guard glyph < manager.numberOfGlyphs,
+              manager.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: container).contains(p) else { return .arrow }
+        let index = manager.characterIndexForGlyph(at: glyph)
+        guard index < storage.length else { return .arrow }
+        if storage.attribute(.link, at: index, effectiveRange: nil) != nil
+            || storage.attribute(SelectableText.pathKey, at: index, effectiveRange: nil) != nil
+            || storage.attribute(SelectableText.destinationKey, at: index, effectiveRange: nil) != nil { return .hand }
+        return .iBeam
+    }
+
+    /// The kind last set by this view, so leaving it can hand the cursor back only if it left a hand or I-beam.
+    private var appliedCursor: CursorKind = .arrow
+
+    private func applyCursor(at point: NSPoint) {
+        let kind = cursorKind(at: point)
+        appliedCursor = kind
+        switch kind {
+        case .hand: NSCursor.pointingHand.set()
+        case .iBeam: NSCursor.iBeam.set()
+        case .arrow: NSCursor.arrow.set()
+        }
+    }
+
+    // Cursor rects do not apply to a text view hosted in a SwiftUI scroll view, so the view sets the cursor itself
+    // from tracking (`cursorUpdate` on entry, `mouseMoved` while inside) and registers no rects to fight it.
+    override func resetCursorRects() {}
+
+    override func cursorUpdate(with event: NSEvent) {
+        applyCursor(at: convert(event.locationInWindow, from: nil))
+    }
+
+    // A path chip is underlined only under the pointer.
     private var hovered: NSRange?
     private var hoverArea: NSTrackingArea?
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let hoverArea { removeTrackingArea(hoverArea) }
-        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self)
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self)
         addTrackingArea(area)
         hoverArea = area
     }
 
     override func mouseMoved(with event: NSEvent) {
         super.mouseMoved(with: event)
-        setHover(at: convert(event.locationInWindow, from: nil))
+        let point = convert(event.locationInWindow, from: nil)
+        applyCursor(at: point)
+        setHover(at: point)
     }
 
     override func mouseExited(with event: NSEvent) {
         super.mouseExited(with: event)
         setHover(at: nil)
+        if appliedCursor != .arrow { NSCursor.arrow.set(); appliedCursor = .arrow }
     }
 
     private func setHover(at point: NSPoint?) {
