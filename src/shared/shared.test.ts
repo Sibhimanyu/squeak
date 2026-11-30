@@ -91,6 +91,7 @@ describe("src/shared stays portable", () => {
       const source = readFileSync(path.join(dir, file), "utf8");
       expect(source, file).not.toMatch(/from\s+["'](node:|fs|path|crypto|zlib|buffer)/);
       expect(source, file).not.toMatch(/\bBuffer\b/);
+      expect(source, file).not.toMatch(/from\s+["']\.\.\/(flotilla|native|remote)\//);
     }
   });
 

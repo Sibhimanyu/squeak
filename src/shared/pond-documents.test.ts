@@ -1,0 +1,110 @@
+import { describe, expect, it } from "vitest";
+
+import { readCommand as daemonReadCommand, readThreadEvent as daemonReadEvent } from "../flotilla/types.js";
+import * as flotilla from "../flotilla/types.js";
+import {
+  commandDoc,
+  readCommand,
+  readHold,
+  readMemberAct,
+  readThread,
+  readThreadEvent,
+  type CommandDoc,
+} from "./pond-documents.js";
+
+const wire = <T>(v: T): unknown => JSON.parse(JSON.stringify(v));
+
+const cmd: CommandDoc = {
+  id: "c1",
+  kind: "answer",
+  threadId: "t1",
+  issuedAt: 1000,
+  expiresAt: 2000,
+  nonce: "nonce-12345",
+  requestId: "r1",
+  answer: "yes",
+};
+
+describe("pond documents: one definition the daemon and the web read", () => {
+  it("flotilla/types re-exports the very same readers", () => {
+    expect(flotilla.readCommand).toBe(readCommand);
+    expect(flotilla.readThread).toBe(readThread);
+    expect(flotilla.readThreadEvent).toBe(readThreadEvent);
+    expect(flotilla.readHold).toBe(readHold);
+    expect(flotilla.readMemberAct).toBe(readMemberAct);
+  });
+
+  it("a command written without a key reads back equal, on the daemon path", () => {
+    const doc = commandDoc(cmd);
+    expect(doc).not.toHaveProperty("key");
+    expect(daemonReadCommand(wire(doc))).toEqual(cmd);
+  });
+
+  it("a command written with a key reads back equal, and an odd key is dropped", () => {
+    const keyed = { ...cmd, key: "key-1234:abc" };
+    expect(daemonReadCommand(wire(commandDoc(keyed)))).toEqual(keyed);
+    expect(commandDoc({ ...cmd, key: "short" })).not.toHaveProperty("key");
+  });
+
+  it("leaves out undefined fields", () => {
+    expect(Object.keys(commandDoc({ ...cmd, text: undefined as unknown as string }))).not.toContain("text");
+  });
+
+  it("a thread reads back equal", () => {
+    const thread = {
+      id: "t1",
+      title: "Fix it",
+      starter: "m1",
+      starterName: "Ana",
+      nest: "Mac",
+      agent: "claude",
+      model: "opus",
+      state: "waiting" as const,
+      private: false,
+      mode: "shared" as const,
+      updatedAt: 42,
+      waitingFor: "question" as const,
+      participants: [{ memberId: "m1", name: "Ana", lastAt: "2026-01-01T00:00:00Z" }],
+      requester: { memberId: "m2", requestId: "r9" },
+    };
+    expect(readThread(wire(thread))).toEqual(thread);
+  });
+
+  it("thread events read back equal", () => {
+    const events = [
+      { seq: 1, at: 10, type: "user", by: "m1", byName: "Ana", author: { id: "m1", name: "Ana" }, text: "hi" },
+      { seq: 2, at: 11, type: "tool", label: "Read", state: "done", id: "x" },
+      { seq: 3, at: 12, type: "question", requestId: "r", text: "ok?", options: ["a", "b"] },
+      { seq: 4, at: 13, type: "state", state: "idle" },
+      { seq: 5, at: 14, type: "changed", files: 1, added: 2, removed: 3, paths: ["a.ts"] },
+    ];
+    for (const ev of events) {
+      expect(readThreadEvent(wire(ev))).toEqual(ev);
+      expect(daemonReadEvent(wire(ev))).toEqual(ev);
+    }
+    const timeline = {
+      seq: 6,
+      at: 15,
+      type: "timeline",
+      ev: { seq: 3, type: "turn.ended", turnId: "t1", outcome: "done", at: "2026-01-01T00:00:00Z" },
+    };
+    expect(readThreadEvent(wire(timeline))).toEqual(timeline);
+    expect(readThreadEvent({ ...timeline, ev: { seq: 0, type: "turn.ended" } })).toBeNull();
+  });
+
+  it("a hold reads back equal", () => {
+    const hold = { requestId: "r1", by: "m1", byName: "Ana", until: 99 };
+    expect(readHold(wire(hold))).toEqual(hold);
+    expect(readHold({ requestId: "r1" })).toBeNull();
+  });
+
+  it("a member act reads back equal for each ask", () => {
+    const acts = [
+      { leave: true as const, key: "key-12345" },
+      { removeDevice: "dev1" },
+      { key: "key-12345", start: { requestId: "r1", text: "go", agent: "codex" as const, model: "m", title: "T" } },
+    ];
+    for (const act of acts) expect(readMemberAct(wire(act))).toEqual(act);
+    expect(readMemberAct({ leave: false })).toBeNull();
+  });
+});
