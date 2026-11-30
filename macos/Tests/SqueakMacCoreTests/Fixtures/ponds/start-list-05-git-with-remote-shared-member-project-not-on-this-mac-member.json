@@ -1,0 +1,44 @@
+{
+  "case": "git with remote, shared, member (project not on this Mac), Members may start",
+  "ponds": [
+    {
+      "id": "p",
+      "name": "Pond",
+      "role": "member",
+      "memberCount": 1,
+      "threadCount": 0,
+      "needsYou": 0,
+      "gitRemote": "git@github.com:a/b.git",
+      "projectId": "proj",
+      "tint": "#7DA33B",
+      "status": "active",
+      "statusLine": "You're a member of Pond.",
+      "ownerName": "Me",
+      "endOffer": {
+        "primary": "leave",
+        "words": {
+          "menu": "Leave Pond…",
+          "title": "Leave Pond?",
+          "message": "Your messages stay in the Room under your name. To come back you need a new invite from Me.",
+          "button": "Leave"
+        }
+      },
+      "sharing": "shared",
+      "connection": {
+        "state": "live",
+        "line": "Live"
+      },
+      "start": {
+        "may": true,
+        "runsOn": "owner",
+        "where": "pond",
+        "refusal": null,
+        "defaults": {
+          "agent": "claude",
+          "model": "opus-5-5-1m"
+        }
+      },
+      "canStartHere": false
+    }
+  ]
+}

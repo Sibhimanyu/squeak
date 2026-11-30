@@ -88,8 +88,11 @@ public enum PondStartDoor {
         public var name: String
         public var isPlainFolder: Bool
         public var hasMain: Bool
-        public init(pond: PondSummary?, projectId: String?, name: String, isPlainFolder: Bool, hasMain: Bool) {
+        /// Ducks own their branch (`ducksOwnBranch`): a new Duck starts Pond-wide, whatever the Pond's kind.
+        public var ducksMode: Bool
+        public init(pond: PondSummary?, projectId: String?, name: String, isPlainFolder: Bool, hasMain: Bool, ducksMode: Bool = false) {
             self.pond = pond; self.projectId = projectId; self.name = name; self.isPlainFolder = isPlainFolder; self.hasMain = hasMain
+            self.ducksMode = ducksMode
         }
     }
 
@@ -110,7 +113,15 @@ public enum PondStartDoor {
             c.defaults = answer.defaults
             return Opening(page: .thread(projectId: nil, workspaceId: nil), context: c, refusal: nil)
         }
-        // Pond-wide: a plain folder has no Streams and shows no picker; a Git Pond starts in Main unless a Stream was named.
+        // Ducks own their branch: the Stream the caller named, else Pond-wide. Nothing to choose, no picker.
+        if subject.ducksMode {
+            var c = PondThreadContext(pondId: id, pondName: name, projectId: projectId ?? "", choice: stream.map { .existing($0) } ?? .new, showsPicker: false)
+            if PondSharing.isSharedWithMe(pond), let pond { c.ownerMac = PondSharing.sharerName(pond) ?? "" }
+            c.pondWide = stream == nil && c.ownerMac == nil
+            c.defaults = answer.defaults
+            return Opening(page: .thread(projectId: projectId, workspaceId: stream), context: c, refusal: refusal)
+        }
+        // Flag off (kept): a plain folder has no Streams and shows no picker; a repository Pond starts in Main unless a Stream was named.
         let choice: StartThreadStream = stream.map { .existing($0) }
             ?? (subject.isPlainFolder ? .new : NewChatIn.defaultChoice(hasMain: subject.hasMain, requestedStream: nil, newestStream: nil))
         var c = PondThreadContext(pondId: id, pondName: name, projectId: projectId ?? "", choice: choice, showsPicker: !subject.isPlainFolder)

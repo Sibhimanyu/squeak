@@ -73,28 +73,23 @@ public enum NewChatIn {
         return newestStream.map { .existing($0) } ?? .new
     }
 
-    /// The one line above the composer. Ducks mode (ADR 0003) never asks where: a new Duck starts Pond-wide in the Pond's main
-    /// folder and picks or joins Streams itself, so every path there reads `.pondWide` (no line at all), whatever opened the
-    /// page (a pond's Start a duck, the Room's new duck, a duck's "+", a branch's "+", the shortcut).
-    public enum PlaceLine: Equatable, Sendable { case pondWide, inMain, pond, fixed, picker }
+    /// The one line above the composer when ducks do not own their branch (`ducksOwnBranch` off). With it on, a new Duck starts
+    /// Pond-wide (`PondThreadContext.pondWide`) or in the Stream the caller named, `PondStartDoor` decides which, and no place
+    /// line is chosen here.
+    public enum PlaceLine: Equatable, Sendable { case inMain, pond, fixed, picker }
 
-    /// What a start sends to the host to say where. Pond-wide sends none of it (no place, newWorkspace, branch, stream or Main):
-    /// the host's ChatStarter starts the Duck Pond-wide. Any other line sends what the person chose.
+    /// What a start sends to the host to say where: what the person chose. A Pond-wide Duck chose nothing, so it sends nothing.
     public struct Placement: Equatable, Sendable {
         public var main: Bool
         public var newWorkspace: Bool
         public var workspaceId: String?
         public var place: DuckPlace?
-        public static let none = Placement(main: false, newWorkspace: false, workspaceId: nil, place: nil)
         public init(main: Bool, newWorkspace: Bool, workspaceId: String?, place: DuckPlace?) {
             self.main = main; self.newWorkspace = newWorkspace; self.workspaceId = workspaceId; self.place = place
         }
     }
 
-    public static func placement(line: PlaceLine, chosen: Placement) -> Placement { line == .pondWide ? .none : chosen }
-
-    public static func placeLine(ducksFlag: Bool, conductorWorkspace: Bool, fixedPlace: Bool, hasPond: Bool, ownerMac: Bool, hasMain: Bool) -> PlaceLine {
-        if ducksFlag, !conductorWorkspace, !(hasPond && ownerMac), hasMain || hasPond { return .pondWide }
+    public static func placeLine(conductorWorkspace: Bool, fixedPlace: Bool, hasPond: Bool, hasMain: Bool) -> PlaceLine {
         if hasMain, !conductorWorkspace, !fixedPlace { return .inMain }
         if hasPond { return .pond }
         if fixedPlace || conductorWorkspace { return .fixed }

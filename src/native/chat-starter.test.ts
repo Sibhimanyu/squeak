@@ -361,6 +361,17 @@ describe("Duck roles (22.7): plan and start take a role", () => {
     expect(r.created[0]).not.toHaveProperty("agentPrefix");
     expect(r.created[0]).not.toHaveProperty("role");
   });
+
+  it("a Pond start (startInPond, the /threads route) applies a role the same way", async () => {
+    const r = rig();
+    r.write("reviewer.md", roleFile());
+    await r.starter.startInPond(r.pond.id, { text: "look", agent: "claude", model: "opus-5-5-1m", role: "reviewer" });
+    const spec = r.created[0]!;
+    expect(spec.model).toBe("sonnet-5-5-1m");
+    expect(spec.effort).toBe("high");
+    expect(spec.agentPrefix).toContain("Be terse and name the file.");
+    expect(spec).not.toHaveProperty("role");
+  });
 });
 
 describe("22.4: every daemon start path asks the one answer", () => {
@@ -397,5 +408,49 @@ describe("22.4: every daemon start path asks the one answer", () => {
       expect(s.cwd).toBe(pond.rootPath);
       expect(s.workspaceId).toBeNull();
     }
+  });
+});
+
+describe("22.6: ChatStarter.startInPond is the one Pond start placement (was startInProject)", () => {
+  const req = { text: "t", agent: "claude" as const, model: "m" };
+
+  it("runs in the folder itself for a plain-folder Pond, with the flag on or off", async () => {
+    for (const on of [true, false]) {
+      flagOn(on);
+      const h = await start();
+      const s = (await h.server.starter.startInPond(h.folderPond.id, req))!;
+      expect(s.cwd).toBe(h.folderPond.rootPath);
+      expect(s.workspaceId).toBeNull();
+    }
+  });
+
+  it("is Pond-wide in a git Pond when Ducks own their branch, and makes a fresh workspace only with the flag off", async () => {
+    flagOn(true);
+    const wide = await start();
+    const a = (await wide.server.starter.startInPond(wide.pond.id, req))!;
+    expect(a.cwd).toBe(wide.pond.rootPath);
+    expect(a.workspaceId).toBeNull();
+    flagOn(false);
+    const old = await start();
+    const b = (await old.server.starter.startInPond(old.pond.id, req))!;
+    expect(b.workspaceId).not.toBeNull();
+    expect(b.cwd).not.toBe(old.pond.rootPath);
+    // Main is still the Pond's folder behind the flag.
+    const main = (await old.server.starter.startInPond(old.pond.id, { ...req, main: true }))!;
+    expect(main.cwd).toBe(old.pond.rootPath);
+    expect(main.workspaceId).toBeNull();
+  });
+
+  it("a Stream only when named: it must be this project's and not archived; an unknown project is null", async () => {
+    flagOn(true);
+    const h = await start();
+    const ws = h.workspaces.createWorkspace(h.pond.id);
+    const s = (await h.server.starter.startInPond(h.pond.id, { ...req, workspaceId: ws.id }))!;
+    expect(s.workspaceId).toBe(ws.id);
+    expect(s.cwd).toBe(ws.path);
+    await expect(h.server.starter.startInPond(h.folderPond.id, { ...req, workspaceId: ws.id })).rejects.toMatchObject({
+      status: 404,
+    });
+    expect(await h.server.starter.startInPond("nope", req)).toBeNull();
   });
 });

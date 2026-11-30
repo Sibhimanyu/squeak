@@ -9,6 +9,7 @@ import { TaskError, taskTitle, type StartSpec } from "./room-tasks.js";
 import type { Room } from "./room.js";
 import type { NativeStore } from "./store.js";
 import type { SessionRow } from "./types.js";
+import { defaultGit, type Git } from "../utils/git.js";
 import { slug } from "./workspace-sources.js";
 import { WorkspaceError, type WorkspaceManager } from "./workspaces.js";
 
@@ -94,6 +95,22 @@ export function planStart(facts: StartFacts, defaultsOf: () => StartAnswer["defa
   return { may: true, runsOn: "owner", where: "pond", refusal: null, defaults: defaults() };
 }
 
+/** What a Member's or the Pond route's start passes (`POST /native/ponds/<id>/threads`), after the route checked the fields. */
+export interface PondStartRequest {
+  text: string;
+  agent: SessionRow["agent"];
+  model: string;
+  /** A Stream the caller named (one of this Pond's project, still there). Without it the start is Pond-wide. */
+  workspaceId?: string;
+  /** The Pond's own folder, no Stream (what a git Pond does anyway; only changes the flag-off git case). */
+  main?: boolean;
+  effort?: string;
+  permissionMode?: string;
+  agentPrefix?: string;
+  /** A Duck role by name (spec 22.7); `create` applies it. */
+  role?: string;
+}
+
 export interface ChatStarterOptions {
   store: NativeStore;
   host: Pick<SessionHost, "create">;
@@ -102,6 +119,8 @@ export interface ChatStarterOptions {
   room: Pick<Room, "candidates">;
   /** The daemon's support directory: where personal Duck roles live (`<supportDir>/roles`). Absent: Pond roles only. */
   supportDir?: string;
+  /** The shared Git helper (slice 07.4); tests inject a fake. */
+  git?: Pick<Git, "run">;
 }
 
 /** What the people-facing start route passes once it has checked the agent, model and any split brief. */
@@ -275,6 +294,45 @@ export class ChatStarter {
     }
     if (!cwd) throw new PlacementError("cwd, or projectId with newWorkspace, is required");
     return this.create(spec());
+  }
+
+  /**
+   * A Pond start from the Pond routes (the owner's own start and a Member's thread on this Mac), the `where: "pond"` of
+   * the start answer: Pond-wide in the Pond's folder, a Stream only when `workspaceId` names one. Null when the project
+   * is not on this Mac. Only with Ducks owning their branch off does a git Pond (whose repository is really there) still
+   * get a fresh workspace per start, as before spec 22; with it on, a Duck opens its own Stream. Errors: `PlacementError`.
+   */
+  async startInPond(projectId: string, req: PondStartRequest): Promise<SessionRow | null> {
+    const { store, workspaces } = this.o;
+    const project = store.getProject(projectId);
+    if (!project) return null;
+    const chat = {
+      agent: req.agent,
+      model: req.model,
+      permissionMode: req.permissionMode ?? NEW_THREAD_PERMISSION_MODE,
+      ...(req.effort ? { effort: req.effort } : {}),
+      text: req.text,
+      ...(req.agentPrefix ? { agentPrefix: req.agentPrefix } : {}),
+      ...(req.role ? { role: req.role } : {}),
+    };
+    if (req.workspaceId) {
+      const existing = store.getWorkspace(req.workspaceId);
+      if (!existing || existing.projectId !== project.id) {
+        throw new PlacementError("That stream is not in this pond's project.", 404);
+      }
+      if (existing.state === "archived") throw new PlacementError("That stream is archived.", 400);
+      return this.create({ cwd: existing.path, workspaceId: existing.id, ...chat });
+    }
+    // The project's own kind decides (a plain folder inside some other repository is still a plain folder), and a
+    // `git` project whose repository vanished still runs in its folder.
+    const freshStream =
+      !ducksOwnBranch() && !req.main && project.kind === "git" && (await this.isGitRepo(project.rootPath));
+    const ws = freshStream ? workspaces.createWorkspace(project.id) : null;
+    return this.create({ cwd: ws ? ws.path : project.rootPath, workspaceId: ws ? ws.id : null, ...chat });
+  }
+
+  private async isGitRepo(cwd: string): Promise<boolean> {
+    return (await (this.o.git ?? defaultGit).run(cwd, ["rev-parse", "--git-dir"])).ok;
   }
 
   /** The model of the duck's newest chat, else of the pond's newest one that has a model. */

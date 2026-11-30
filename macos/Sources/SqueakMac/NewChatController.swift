@@ -28,7 +28,7 @@ final class NewChatController {
         var (route, needsPond) = NewPages.resolve(route, hasPond: model.hasPonds)
         // A new duck in a Pond (a Pond named, or ⌘N choosing one) always goes through the one front door: it opens that
         // Pond's New duck page with the daemon's answer, never another Pond's page (a named Stream is its own target).
-        if pondThread == nil, case .thread(let projectId, let workspaceId) = route, projectId == nil || workspaceId == nil {
+        if pondThread == nil, case .thread(let projectId, let workspaceId) = route {
             if projectId == nil { route = Self.globalTarget(route, model: model) }
             if case .thread(let id?, let stream) = route {
                 model.openStart(pondKey: PondsModel.shared.key(forProject: id), place: stream, text: text, error: error)
@@ -188,7 +188,8 @@ extension AppModel {
     /// The "+" on a branch. With no place named, the most recently active branch.
     func openNewThread(projectId: String? = nil, workspaceId: String? = nil) {
         if let projectId, let workspaceId {
-            NewChatController.shared.open(NewPages.page(for: .branchPlus(projectId: projectId, workspaceId: workspaceId)))
+            // The Stream's own "+": the one front door, with the Stream named (its place line shows that Stream).
+            openStart(pondKey: PondsModel.shared.key(forProject: projectId), place: workspaceId)
         } else {
             NewChatController.shared.open(NewPages.page(for: .newThreadShortcut))
         }
@@ -203,7 +204,7 @@ extension AppModel {
         let ponds = PondsModel.shared
         let project = ponds.native(key: pondKey)
         let subject = PondStartDoor.Subject(pond: ponds.pond(key: pondKey), projectId: project?.id, name: ponds.name(key: pondKey),
-                                            isPlainFolder: project?.isPlainFolder == true, hasMain: project.flatMap { MainPlace(project: $0) } != nil)
+                                            isPlainFolder: project?.isPlainFolder == true, hasMain: project.flatMap { MainPlace(project: $0) } != nil, ducksMode: ducksMode)
         let opening = PondStartDoor.open(subject, stream: place)
         guard let sentence = opening.refusal else {
             ponds.startRefusals.clear(pondKey)

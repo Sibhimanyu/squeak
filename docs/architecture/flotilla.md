@@ -98,7 +98,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
 
 - `/native/ponds/*` HTTP routes: about 45 `if (parts...)` branches (`mount.ts:88-586`) with `exact()` strict bodies
   (line 56). It also contains thread-start logic: `b === "threads"` POST (334-395) picks `own` vs `shared`, calls
-  `startOwn`/`startInProject`, handles `work split`, `NEW_THREAD_MODE` (line 6), `execFile` use (line 1).
+  `startOwn` (and, until 22.6, `startInProject`, now `ChatStarter.startInPond`), handles `work split`, `NEW_THREAD_MODE` (line 6), `execFile` use (line 1).
 - Intended as a thin router; the thread-start branch is 60 lines of policy (5.2). Callers: `native/server.ts`.
 
 ### 2.9 `directory.ts` (325): the Pond directory
@@ -166,7 +166,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
 - Relay HTTP: `HttpPondRelay` (tokens, account index, share), `HttpPondInvites`, `HttpAccountRelay`, `CatalystStore`;
   every call through `relayFetch` adds `x-squeak-client` and trips the 426 gate.
 - Session host: `HostPort` (`bridge.ts:36`) and `hostPortFor` (`index.ts:152`); `RoomPort` (`room-sync.ts:60`) for the Room;
-  `startOwn` / `startInProject` (`mount.ts:35`) for starting; `native/chat-starter` is imported by `index.ts`.
+  `startOwn` / `starter.startInPond` (`mount.ts`) for starting; `native/chat-starter` is imported by `index.ts`.
 - Events: `FlotillaService` emits `pass`, `line`, `departed`, `wiped`; `Room` emits `post`; `RoomTasks` emits `job`.
 - Shared with web: `src/shared/{pond-policy,box,member-box,shapes}.ts` (daemon and `webapp/` compile the same files).
 - Deciders: the Owner's Mac enforces policy where requests arrive (`allow`, `commandRefusal`, `applyMemberAct`); the relay
@@ -281,7 +281,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
    restart behaviour in one file. Risk: very low. Can be done first and independently.
 4. **Thread start as one decision**. `ThreadStart.plan(pond, requester, spec): { where: "this-mac" | "owner" | "ask" | "refuse", mode, reason }` used by `mount.ts`,
    `receiveStart`, `applyMemberAct` and `commandRefusal`. Deletes the route's 60-line branch, `NEW_THREAD_MODE`, and the
-   duplicate tests. Interface to host stays `startOwn`/`startInProject`. Depends on 1.
+   duplicate tests. Interface to host stays `startOwn`/`starter.startInPond`. Depends on 1.
 5. **Drop Firebase from flotilla and cloud**. Remove `legacyRelay`, the Firebase wording, `location: unknown`, the
    Firebase branch in `createCloudStore`, `legacy` states in `HostedCloud`, and repoint tests from `fake-rtdb` to the relay
    world. `CloudStore` stays as the seam (it keeps the double). Risk: medium (the phone channel still uses RTDB through

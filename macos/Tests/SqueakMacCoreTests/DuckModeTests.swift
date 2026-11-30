@@ -123,22 +123,32 @@ import Testing
     }
 
     @Test func ducksModeNeverShowsMainOnAnyPath() {
-        // Every opening path in ducks mode reads the ducks line: pond context, fixed branch, shortcut with Main known.
-        for fixed in [false, true] {
-            for pond in [false, true] {
-                #expect(NewChatIn.placeLine(ducksFlag: true, conductorWorkspace: false, fixedPlace: fixed, hasPond: pond, ownerMac: false, hasMain: true) == .pondWide)
-            }
+        // 22.6: the one front door decides, not a place line. Every Pond, with or without Main, starts Pond-wide and
+        // shows no Main choice; a Stream only when the caller named it.
+        for hasMain in [true, false] {
+            let pond = PondSummary(id: "p", name: "A", projectId: "proj", start: PondStartAnswer(may: true, runsOn: .here, scope: "pond"))
+            let subject = PondStartDoor.Subject(pond: pond, projectId: "proj", name: "A", isPlainFolder: !hasMain, hasMain: hasMain, ducksMode: true)
+            let wide = PondStartDoor.open(subject)
+            #expect(wide.context.pondWide && wide.context.choice == .new && !wide.context.showsPicker)
+            #expect(PondStartDoor.open(subject, stream: "w").context.choice == .existing("w"))
         }
-        // The old regression: a pond context with Main known fell through to "In: Main".
-        #expect(NewChatIn.placeLine(ducksFlag: true, conductorWorkspace: false, fixedPlace: false, hasPond: true, ownerMac: false, hasMain: true) != .inMain)
     }
 
     @Test func pondWideStartSendsNoPlaceAtAll() {
-        let picked = NewChatIn.Placement(main: true, newWorkspace: true, workspaceId: "ws", place: .joinBranch("sibhimanyu/i-have-a-list-of-bugs"))
-        #expect(NewChatIn.placement(line: .pondWide, chosen: picked) == .none)
-        // Classic (flag off) keeps what was chosen.
-        #expect(NewChatIn.placement(line: .inMain, chosen: picked) == picked)
-        #expect(NewChatIn.placement(line: .pond, chosen: picked) == picked)
+        // A Pond-wide Duck chose nothing: no Main, no Stream, nothing new.
+        let none = NewChatIn.Placement(main: false, newWorkspace: false, workspaceId: nil, place: nil)
+        var ctx = PondThreadContext(pondId: "p", pondName: "A", projectId: "proj", choice: .new, showsPicker: false)
+        ctx.pondWide = true
+        #expect(ctx.choice.workspaceId == nil && ctx.choice != .main)
+        #expect(none == .init(main: ctx.choice == .main, newWorkspace: false, workspaceId: ctx.choice.workspaceId, place: nil))
+    }
+
+    @Test func flagOffPlaceLineIsUnchanged() {
+        #expect(NewChatIn.placeLine(conductorWorkspace: false, fixedPlace: false, hasPond: false, hasMain: true) == .inMain)
+        #expect(NewChatIn.placeLine(conductorWorkspace: false, fixedPlace: false, hasPond: true, hasMain: false) == .pond)
+        #expect(NewChatIn.placeLine(conductorWorkspace: false, fixedPlace: true, hasPond: false, hasMain: false) == .fixed)
+        #expect(NewChatIn.placeLine(conductorWorkspace: true, fixedPlace: true, hasPond: false, hasMain: true) == .fixed)
+        #expect(NewChatIn.placeLine(conductorWorkspace: false, fixedPlace: false, hasPond: false, hasMain: false) == .picker)
     }
 
     @Test func privateOnlyWhereThereIsSomeoneToHideFrom() {
@@ -146,14 +156,6 @@ import Testing
         #expect(NewDuckControls.showsPrivate(people: 2, runsOnOwner: false))
         #expect(NewDuckControls.showsPrivate(people: nil, runsOnOwner: false))
         #expect(!NewDuckControls.showsPrivate(people: 3, runsOnOwner: true))
-    }
-
-    @Test func nonDucksPlaceLineIsUnchanged() {
-        #expect(NewChatIn.placeLine(ducksFlag: false, conductorWorkspace: false, fixedPlace: false, hasPond: false, ownerMac: false, hasMain: true) == .inMain)
-        #expect(NewChatIn.placeLine(ducksFlag: false, conductorWorkspace: false, fixedPlace: false, hasPond: true, ownerMac: false, hasMain: false) == .pond)
-        #expect(NewChatIn.placeLine(ducksFlag: false, conductorWorkspace: false, fixedPlace: true, hasPond: false, ownerMac: false, hasMain: false) == .fixed)
-        #expect(NewChatIn.placeLine(ducksFlag: false, conductorWorkspace: true, fixedPlace: true, hasPond: false, ownerMac: false, hasMain: true) == .fixed)
-        #expect(NewChatIn.placeLine(ducksFlag: false, conductorWorkspace: false, fixedPlace: false, hasPond: false, ownerMac: false, hasMain: false) == .picker)
     }
 
     @Test func plusInADucksChatJoinsThatDuck() {

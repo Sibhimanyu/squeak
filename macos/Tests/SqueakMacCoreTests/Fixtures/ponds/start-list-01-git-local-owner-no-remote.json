@@ -1,0 +1,39 @@
+{
+  "case": "git, local, owner (no remote)",
+  "ponds": [
+    {
+      "id": "p",
+      "name": "Pond",
+      "role": "owner",
+      "memberCount": 1,
+      "threadCount": 0,
+      "needsYou": 0,
+      "projectId": "proj",
+      "tint": "#D9588F",
+      "status": "local",
+      "statusLine": "Only on this Mac. Invite someone to share it.",
+      "local": true,
+      "endOffer": {
+        "primary": "delete",
+        "words": {
+          "menu": "Remove from Squeak…",
+          "title": "Remove Pond from Squeak?",
+          "message": "Squeak forgets this folder and its Pond. The folder and its files stay on your Mac.",
+          "button": "Remove from Squeak"
+        }
+      },
+      "sharing": "local",
+      "start": {
+        "may": true,
+        "runsOn": "here",
+        "where": "pond",
+        "refusal": null,
+        "defaults": {
+          "agent": "claude",
+          "model": "opus-5-5-1m"
+        }
+      },
+      "canStartHere": true
+    }
+  ]
+}
