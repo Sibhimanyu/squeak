@@ -54,42 +54,9 @@ function rig() {
   return { store, host, project, call, chat };
 }
 
-describe("archived chats become Closed Ducks at host start", () => {
-  it("an archived chat comes back as a named Closed Duck in its pond, with its history, and runs once", async () => {
-    const h = rig();
-    const s = h.chat("Old work");
-    h.store.appendMessage(s.id, "user", "user", { text: "hello" });
-    h.store.setArchivedAt(s.id, new Date().toISOString());
-    h.host.start();
-
-    expect(h.store.getSession(s.id)?.archivedAt).toBeNull();
-    const duck = h.store.duckBySession(s.id)!;
-    expect(duck).toMatchObject({ state: "closed", projectId: h.project.id });
-    expect(duck.name).toBeNull(); // Closed: the name went back to the pool
-    expect(h.store.messagesAfter(s.id).length).toBeGreaterThan(0);
-
-    const list = await h.call("GET", `/native/projects/${h.project.id}/ducks`);
-    const listed = list.json.ducks.find((d: any) => d.id === duck.id);
-    expect(listed).toMatchObject({ open: false });
-
-    // Idempotent: a person reopens it, a restart does not close it again.
-    await h.call("POST", `/native/ducks/${duck.id}/state`, { open: true });
-    h.host.start();
-    expect(h.store.duckRow(duck.id)?.state).toBe("open");
-    expect(h.store.duckBySession(s.id)?.id).toBe(duck.id);
-  });
-
-  it("an existing Duck's archived current chat is unarchived and set Closed, keeping its name as the last name", () => {
-    const h = rig();
-    const s = h.chat("Named");
-    const duck = h.store.duckForSession(s.id, h.project.id)!;
-    h.store.updateDuck(duck.id, { name: "Pip" });
-    h.store.setArchivedAt(s.id, new Date().toISOString());
-    h.host.start();
-    expect(h.store.getSession(s.id)?.archivedAt).toBeNull();
-    expect(h.store.duckRow(duck.id)).toMatchObject({ name: null, lastName: "Pip", state: "closed" });
-  });
-
+// The one-shot that turned archived chats into Closed Ducks at host start (archived-to-off-duty) shipped in 2.34.5 and
+// was deleted in 06.9a (#492); its two tests went with it.
+describe("archived chats and Closed Ducks", () => {
   it("a Duck's older chat stays in its history; a chat Delete Duck archived stays gone", async () => {
     const h = rig();
     const older = h.chat("older");
