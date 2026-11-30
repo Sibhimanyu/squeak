@@ -221,7 +221,7 @@ public enum NotifyOutcome: Sendable, Equatable {
 
 public enum NotifyText {
     public static let outdated = "Update Squeak's background service to change notifications."
-    public static let footnote = "Quiet hours hold back finishes, questions asked and stuck sessions. Blocked approvals and quota alerts still come through. A held-back message is dropped, not sent later."
+    public static let footnote = "Quiet hours hold back questions. Blocked approvals and quota alerts still come through. A held-back message is dropped, not sent later."
     public static let sameTimes = "Quiet hours need different start and end times."
 
     public static func failure(_ error: Error) -> String {

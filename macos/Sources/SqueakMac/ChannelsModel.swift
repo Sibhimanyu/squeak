@@ -1184,7 +1184,6 @@ final class ChannelsModel {
             cliq: .init(oneWay: true, twoWay: false), phone: .init(enabled: true))
         var cliqNotify = ChannelNotify()
         cliqNotify.quiet = NotifyQuiet.standard
-        cliqNotify.finished = .all
         notify = NotifySettings(telegram: ChannelNotify(), cliq: cliqNotify, telegramSetUp: true, cliqSetUp: true)
         voice = VoiceSettings(mode: "gateway", callee: "101")
         remote = RemoteStatus(
