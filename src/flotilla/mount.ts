@@ -4,7 +4,7 @@ import { checkWorkSplit, splitBrief } from "../fleet/work-split.js";
 import { FlotillaBridge } from "./bridge.js";
 import { FlotillaError } from "./types.js";
 import { PlacementError } from "../native/placement.js";
-import type { FlotillaService } from "./service.js";
+import type { FlotillaService, PondSummary } from "./service.js";
 import type { RoomSync } from "./room-sync.js";
 import { newestClaude, planStart, type ChatStarter, type StartAnswer } from "../native/chat-starter.js";
 
@@ -36,6 +36,12 @@ export interface StartSpec {
   role?: string;
   /** The model was chosen by hand after the role: the role keeps its instructions and tool kinds, not its model. */
   modelPicked?: boolean;
+}
+
+/** One row of `GET /ponds`: the Pond's summary with the host's start answer and what it derives to; always both. */
+export interface PondRow extends PondSummary {
+  start: StartAnswer;
+  canStartHere: boolean;
 }
 
 export interface MountDeps {
@@ -130,7 +136,7 @@ export class FlotillaRoutes {
       // The host decides whether "Start a thread" is offered: this Mac holds the pond's project, or the pond has a remote.
       const held = new Map((this.deps.projects?.() ?? []).map((p) => [p.id, p]));
       const rows = await service.list();
-      const ponds = rows.map((p) => {
+      const ponds = rows.map((p): PondRow => {
         // One answer per Pond (`planStart`, spec 22); `canStartHere` stays one release as what it derives to.
         const project = p.projectId ? held.get(p.projectId) : undefined;
         const start = this.startAnswer(p.id, {

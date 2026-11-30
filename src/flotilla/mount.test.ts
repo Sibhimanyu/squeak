@@ -14,8 +14,8 @@ import type { Runner, RunnerHooks } from "../native/types.js";
 import { WorkspaceManager } from "../native/workspaces.js";
 import { FlotillaBridge } from "./bridge.js";
 import { flotillaEnabled, hostPortFor } from "./index.js";
-import { FlotillaRoutes, type MountDeps } from "./mount.js";
-import { FlotillaService } from "./service.js";
+import { FlotillaRoutes, type MountDeps, type PondRow } from "./mount.js";
+import { FlotillaService, type PondView } from "./service.js";
 import { named } from "./named-account.test-fixture.js";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -378,6 +378,22 @@ describe("flotilla routes", () => {
     expect((await h.call("POST", `/native/ponds/${pond.id}/policy`, { nonsense: 1 })).status).toBe(400);
   });
 
+  it("every row of the list carries canStartHere as a boolean, and the view carries me.can and the offer", async () => {
+    const h = await boot(true, null, ({ store }) => ({ projects: () => store.listProjects() }));
+    h.store.createProject({ name: "One", rootPath: os.tmpdir(), defaultBranch: "main" });
+    await h.call("POST", "/native/ponds", { name: "Two", projectId: "proj-Two" });
+    const rows = (await h.call("GET", "/native/ponds")).json.ponds as PondRow[];
+    expect(rows.length).toBeGreaterThanOrEqual(2);
+    for (const row of rows) {
+      expect(typeof row.canStartHere).toBe("boolean");
+      expect(typeof row.statusLine).toBe("string");
+      expect(row.endOffer.primary).toBeTruthy();
+    }
+    const view = (await h.call("GET", `/native/ponds/${rows[0]!.id}`)).json as PondView;
+    expect(view.me.can).toBeTypeOf("object");
+    expect(view.pond.endOffer.primary).toBeTruthy();
+  });
+
   it("streams `changed` with no content", async () => {
     const h = await boot(true);
     const got = await new Promise<string>((resolve, reject) => {
@@ -679,5 +695,37 @@ describe("the ponds list asks for start defaults once per allowed Pond", () => {
     expect(ponds).toHaveLength(3);
     expect(asked).toHaveLength(3);
     expect(new Set(asked).size).toBe(3);
+  });
+});
+
+// The five are required in the types: a view or row built without one does not compile (spec 02.4).
+describe("PondView types", () => {
+  it("require me.can and the Pond's endOffer", () => {
+    const pond = {
+      id: "p",
+      name: "P",
+      role: "owner",
+      memberCount: 1,
+      threadCount: 0,
+      needsYou: 0,
+      tint: "#fff",
+      status: "active",
+      statusLine: "Shared.",
+      endOffer: { primary: "delete", words: { menu: "m", title: "t", message: "m", button: "b" } },
+    } as const;
+    const view = {
+      pond,
+      members: [],
+      threads: [],
+      ripples: [],
+      presence: [],
+      holds: [],
+      me: { id: "m", name: "Me", role: "owner", nest: null, can: {} },
+    } satisfies PondView;
+    // @ts-expect-error `me.can` is required
+    const noCan: PondView = { ...view, me: { id: "m", name: "Me", role: "owner", nest: null } };
+    // @ts-expect-error `endOffer` is required
+    const noOffer: PondView = { ...view, pond: { ...pond, endOffer: undefined } };
+    expect([noCan, noOffer]).toHaveLength(2);
   });
 });
