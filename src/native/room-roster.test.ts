@@ -134,6 +134,9 @@ describe("the Pond roster", () => {
         .sort(),
     ).toEqual(["Moss", "Pip"]);
     expect(r.room.duckCounts(r.project.id).needsYou).toBe(2);
+    const reasons = Object.fromEntries(list.map((d) => [d.name, d.needsYouReason]));
+    expect(reasons).toMatchObject({ Moss: "question", Pip: "failed", Dhol: undefined });
+    expect(list.find((d) => d.name === "Dhol")!.activity).toBe("idle");
   });
 
   it("names Streams, or Pond; never a folder branch", () => {
