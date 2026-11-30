@@ -148,6 +148,7 @@ describe("NativeServer", () => {
       ["POST", "/native/requests/x"],
       ["POST", "/native/focus"],
       ["GET", "/native/focus"],
+      ["POST", "/native/sessions/x/keep-waiting"],
       ["POST", "/native/sessions/x/model"],
       ["GET", "/native/sessions/x/queue"],
       ["DELETE", "/native/sessions/x/queue/y"],
@@ -894,5 +895,59 @@ describe("POST /native/focus (01.5b)", () => {
       expect((await call(h, "POST", "/native/focus", bad)).status).toBe(400);
     }
     expect((await call(h, "GET", "/native/focus")).json.sessionId).toBe("a");
+  });
+});
+
+describe("POST /native/sessions/:id/keep-waiting (01.10b)", () => {
+  const T0 = Date.parse("2026-12-01T10:00:00Z");
+  afterEach(() => vi.restoreAllMocks());
+
+  async function stalledChat(h: Harness, lastAt: number): Promise<string> {
+    const made = await call(h, "POST", "/native/sessions", {
+      cwd: "/tmp",
+      agent: "claude",
+      model: "opus-5-1m",
+      permissionMode: "default",
+      text: "go",
+    });
+    const id = made.json.session.id as string;
+    const runners = (h.host as unknown as { runners: Map<string, { activity?: () => unknown }> }).runners;
+    runners.get(id)!.activity = () => ({ busy: true, lastAt });
+    return id;
+  }
+  const row = async (h: Harness, id: string) =>
+    (await call(h, "GET", "/native/sessions")).json.sessions.find((s: { id: string }) => s.id === id);
+
+  it("a stalled chat reads working until 3 more silent minutes pass, then stalls again", async () => {
+    const h = await start();
+    const now = vi.spyOn(Date, "now").mockReturnValue(T0);
+    const id = await stalledChat(h, T0 - 200_000);
+    expect((await row(h, id)).chatStatus.needsYou?.reason).toBe("stalled");
+    const r = await call(h, "POST", `/native/sessions/${id}/keep-waiting`, {});
+    expect(r.status).toBe(200);
+    expect(r.json).toEqual({ ok: true });
+    expect((await row(h, id)).chatStatus.needsYou).toBeUndefined();
+    now.mockReturnValue(T0 + 170_000);
+    expect((await row(h, id)).chatStatus.needsYou).toBeUndefined();
+    now.mockReturnValue(T0 + 181_000);
+    expect((await row(h, id)).chatStatus.needsYou?.reason).toBe("stalled");
+  });
+
+  it("a real event after the snooze overtakes it, so a later stall still shows", async () => {
+    const h = await start();
+    const now = vi.spyOn(Date, "now").mockReturnValue(T0);
+    const id = await stalledChat(h, T0 - 200_000);
+    await call(h, "POST", `/native/sessions/${id}/keep-waiting`, {});
+    const runners = (h.host as unknown as { runners: Map<string, { activity?: () => unknown }> }).runners;
+    runners.get(id)!.activity = () => ({ busy: true, lastAt: T0 + 60_000 });
+    now.mockReturnValue(T0 + 61_000);
+    expect((await row(h, id)).chatStatus.needsYou).toBeUndefined();
+    now.mockReturnValue(T0 + 60_000 + 181_000);
+    expect((await row(h, id)).chatStatus.needsYou?.reason).toBe("stalled");
+  });
+
+  it("is 404 for an unknown session", async () => {
+    const h = await start();
+    expect((await call(h, "POST", "/native/sessions/nope/keep-waiting", {})).status).toBe(404);
   });
 });
