@@ -27,7 +27,7 @@ struct PondRouteView: View {
     }
 
     private var sidebarClearance: CGFloat {
-        sidebarHidden ? PaneToggle.clearance(fullScreen: true, revealed: model.fullScreenLightsRevealed) + PaneToggle.barPadding + PaneToggle.size : 0
+        model.titleBarInset(sidebarHidden: sidebarHidden)
     }
 
     /// The pond key the route is for; a loaded directory without it means the pond is gone.

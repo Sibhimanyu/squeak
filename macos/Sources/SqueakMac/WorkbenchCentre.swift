@@ -73,7 +73,7 @@ struct WorkbenchCentre: View {
     }
 
     private var sidebarClearance: CGFloat {
-        sidebarHidden ? PaneToggle.clearance(fullScreen: true, revealed: model.fullScreenLightsRevealed) + PaneToggle.barPadding + PaneToggle.size : 0
+        model.titleBarInset(sidebarHidden: sidebarHidden)
     }
 
     /// What the one top bar needs: a Pond's Dashboard or Room, or the Pond of the Duck whose chat is showing; nil elsewhere.
@@ -135,7 +135,7 @@ struct WorkbenchCentre: View {
             } else {
                 HStack {
                     // The sidebar's toggle (PaneToggleOverlay) sits here while the sidebar is closed.
-                    if sidebarHidden { Color.clear.frame(width: PaneToggle.clearance(fullScreen: true, revealed: model.fullScreenLightsRevealed) + PaneToggle.barPadding + PaneToggle.size + WorkbenchNavigation.reserve) }
+                    if sidebarHidden { Color.clear.frame(width: model.titleBarInset(sidebarHidden: sidebarHidden)) }
                     Spacer(minLength: 0)
                 }
                 .frame(height: Metrics.header).background(WindowDragArea())
@@ -310,7 +310,7 @@ private struct WorkbenchHeader: View {
 
     var body: some View {
         HStack(spacing: Space.s) {
-            if sidebarHidden { Color.clear.frame(width: PaneToggle.clearance(fullScreen: true, revealed: model.fullScreenLightsRevealed) + PaneToggle.barPadding + PaneToggle.size + WorkbenchNavigation.reserve - Space.l) }
+            if sidebarHidden { Color.clear.frame(width: model.titleBarInset(sidebarHidden: sidebarHidden, barPadding: Space.l)) }
             repoIcon
             HStack(spacing: 8) {
                 CrumbButton(title: pondTitle, label: PondWords.breadcrumb(pondTitle)) {

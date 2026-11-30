@@ -7,16 +7,12 @@ struct WorkbenchNavigation: View {
     let sidebarHidden: Bool
     @Environment(AppModel.self) private var model
 
-    /// Two 28pt buttons, their spacing, and the gap after the collapsed sidebar toggle.
-    static let reserve: Double = 64
-
     var body: some View {
         HStack(spacing: 4) {
             button(.arrowLeft, "Back (⌘[)", enabled: model.navHistory.canGoBack, action: model.goBack)
             button(.arrowRight, "Forward (⌘])", enabled: model.navHistory.canGoForward, action: model.goForward)
         }
-        .offset(x: PaneToggle.clearance(fullScreen: true, revealed: model.fullScreenLightsRevealed) + PaneToggle.barPadding
-                + (sidebarHidden ? PaneToggle.size + 4 : 4),
+        .offset(x: TitleBarInset.arrowsX(fullScreen: true, lightsRevealed: model.fullScreenLightsRevealed, sidebarShown: !sidebarHidden),
                 y: (Metrics.header - PaneToggle.size) / 2)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(alignment: .top) {
@@ -49,5 +45,13 @@ struct WorkbenchNavigation: View {
                 .frame(width: PaneToggle.size, height: PaneToggle.size).contentShape(Rectangle())
         }
         .buttonStyle(.plain).disabled(!enabled).help(label).accessibilityLabel(label)
+    }
+}
+
+extension AppModel {
+    /// What a centre page's top bar leaves free at its left for the sidebar toggle and the arrows (TitleBarInset).
+    /// The lights count as full screen's, as the toggle and arrows already do.
+    func titleBarInset(sidebarHidden: Bool, barPadding: CGFloat = 0) -> CGFloat {
+        CGFloat(TitleBarInset.leading(fullScreen: true, lightsRevealed: fullScreenLightsRevealed, sidebarShown: !sidebarHidden, barPadding: Double(barPadding)))
     }
 }
