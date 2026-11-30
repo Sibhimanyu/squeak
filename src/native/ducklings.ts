@@ -36,6 +36,13 @@ export interface Duckling {
   reportedAt?: string;
   /** A shell's exit code, from its task notification ("(exit code 0)"). Optional; absent for agents and until it ends. */
   exitCode?: number;
+  /**
+   * A running subagent's live progress, optional and additive: its latest step as a plain label (never raw tool
+   * input), how many steps it has taken, and when the latest landed. Absent until it has taken one, and once it ended.
+   */
+  currentStep?: string;
+  stepCount?: number;
+  lastUpdateAt?: string;
 }
 
 export interface Ducklings {
@@ -135,6 +142,10 @@ interface Tracked extends Omit<Duckling, "modelInherited"> {
   /** Where Claude Code writes the task's output (validated by `isTaskOutputPath`). */
   outputFile?: string;
   exitCode?: number;
+  /** Ids of the steps taken so far (a block written again while streaming is the same step). */
+  stepIds?: Set<string>;
+  currentStep?: string;
+  lastUpdateAt?: string;
 }
 
 const rec = (v: unknown): Record<string, unknown> | undefined =>
@@ -201,6 +212,20 @@ export class DucklingTracker {
       if (owner) {
         owner.lastSeenAt = row.createdAt;
         if (owner.status === "unknown") owner.status = "running"; // its own rows are still arriving: it is alive
+      }
+      if (owner && p.type === "assistant") {
+        const blocks = rec(p.message)?.content;
+        if (Array.isArray(blocks))
+          for (const raw of blocks) {
+            const block = rec(raw);
+            if (block?.type !== "tool_use") continue;
+            this.step(
+              owner,
+              str(block.id) ?? `seq${row.seq}`,
+              describeClaudeTool(str(block.name) ?? "tool", rec(block.input) ?? {}),
+              row.createdAt,
+            );
+          }
       }
       const model = str(rec(p.message)?.model);
       // the helper's own report beats the call's alias and the chat's model
@@ -315,6 +340,13 @@ export class DucklingTracker {
     }
   }
 
+  /** One step of a helper's: counted once by its id, it becomes the current one. */
+  private step(task: Tracked, id: string, label: string, at: string): void {
+    (task.stepIds ??= new Set()).add(id);
+    task.currentStep = clip(label, 120);
+    task.lastUpdateAt = at;
+  }
+
   /** The launch a tool-use id belongs to: a SendMessage id that woke a subagent stands for that subagent's entry. */
   private resolve(id: string | undefined): string | undefined {
     return id === undefined ? undefined : (this.aliases.get(id) ?? id);
@@ -368,6 +400,9 @@ export class DucklingTracker {
     delete origin.reportedAt;
     delete origin.notified;
     delete origin.lastSeenAt;
+    delete origin.stepIds;
+    delete origin.currentStep;
+    delete origin.lastUpdateAt;
     origin.startedAt = row.createdAt;
   }
 
@@ -404,6 +439,13 @@ export class DucklingTracker {
       return;
     }
     const patch = rec(p.patch);
+    // a plain description of what it is on now (the CLI's own words, clipped); other patches are not steps
+    const said = str(patch?.description)?.trim();
+    if (said && task.kind === "agent" && task.status === "running") {
+      // the same description again is the same step: only the time moves
+      if (said === task.currentStep) task.lastUpdateAt = at;
+      else this.step(task, `u${at}:${said}`, said, at);
+    }
     const status = str(p.status) ?? str(patch?.status);
     if (status === "completed" || status === "failed" || status === "killed")
       this.end(task, status === "completed" ? "done" : status === "killed" ? "stopped" : "failed", at);
@@ -480,6 +522,9 @@ export class DucklingTracker {
           ...(t.summary && t.status !== "running" ? { summary: t.summary } : {}),
           ...(t.reportedAt ? { reportedAt: t.reportedAt } : {}),
           ...(t.exitCode !== undefined ? { exitCode: t.exitCode } : {}),
+          ...(t.status === "running" && t.currentStep
+            ? { currentStep: t.currentStep, stepCount: t.stepIds?.size ?? 1, lastUpdateAt: t.lastUpdateAt! }
+            : {}),
         }),
       );
     return { running: items.filter((i) => i.status === "running").length, items };

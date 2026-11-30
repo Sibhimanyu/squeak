@@ -13,6 +13,11 @@ Read before touching `macos/`, the session timeline or control routes. Full deta
   makes everything the screens read. Pond members get the same events as `timeline` thread events (host `seq`
   inside) and reduce them with `PondReplica`. Do not add another source of "the current turn" for these chats:
   the activity route and transcript reads are only for other sources and hosts without the route.
+- **A running Duckling row shows live progress.** `DucklingTracker` (`src/native/ducklings.ts`) adds optional
+  `currentStep` (a plain label, never raw tool input), `stepCount` and `lastUpdateAt` to a running subagent's
+  `ducklings.items[]`, from the helper's own tool calls and `task_updated` descriptions; absent on older hosts and once
+  it ends. Mac: `DucklingProgress` (Policy/) words them and decides amber (over 60 s); `DucklingProgressRow` draws
+  them under the Agent row, only the age in a `TimelineView`, steps from the detail route (ids are ordinals).
 - **"What it's doing" reads the transcript, not the card.** `activity.ts`
   lists the current turn: Claude's thinking summaries (present because
   Conductor runs `--thinking-display summarized`), its notes between steps,

@@ -201,6 +201,13 @@ struct ToolCallRow: View {
               model.ducklings(for: session)?.items.contains(where: { $0.id == toolId }) == true else { return nil }
         return DucklingRef(session: session.key, taskId: toolId)
     }
+    /// This Agent row's duckling while it works and has taken a step: the row under it shows its progress.
+    private var progressDuckling: Duckling? {
+        guard preview.kind == .agent, let toolId, let session = model.selectedSession,
+              let d = model.ducklings(for: session)?.items.first(where: { $0.id == toolId }),
+              DucklingProgress.make(d, now: Date()) != nil else { return nil }
+        return d
+    }
     /// The model this row's duckling runs on: the host's field for the call's id, the one the strip draws too.
     private var agentModel: String? {
         guard preview.kind == .agent, let toolId, let session = model.selectedSession else { return nil }
@@ -223,6 +230,9 @@ struct ToolCallRow: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(preview.shownVerb)\(agentModel.map { " · \($0)" } ?? "") \(preview.target)\(preview.meta.map { ", \($0)" } ?? "")\(running ? ", running" : "")")
                 .accessibilityValue(expandable ? (open ? "Expanded" : "Collapsed") : "")
+            if let live = progressDuckling, let session = model.selectedSession {
+                DucklingProgressRow(session: session, duckling: live)
+            }
             if case .shown(let path, _)? = detail {
                 Button { linker?.files.openPath(URL(fileURLWithPath: path)) } label: {
                     Text("Open \(ChangesPresentation.fileName(path))").font(Typo.meta)
