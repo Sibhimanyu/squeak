@@ -498,6 +498,8 @@ describe("start answers: the Owner's Pond kinds, as the ponds list answers them 
       const listed = (await h.call("GET", "/native/ponds")).json.ponds[0];
       expect(Boolean(listed.local)).toBe(!c.pond.shared);
       const may = listed.canStartHere === true;
+      // One answer (02.3b): the list's flag is the service's `startAnswer` being "this-mac".
+      expect(may).toBe(h.service.startAnswer(listed.id, undefined, { heldHere: true }).where === "this-mac");
       expect({ may, runsOn: may ? "here" : null }).toEqual({ may: c.answer.may, runsOn: c.answer.runsOn });
       // The one answer the list now carries (spec 22.2): the fixture's, plus a default model.
       const { defaults, ...answer } = listed.start;

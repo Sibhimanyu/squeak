@@ -44,7 +44,6 @@ import {
   readPolicy,
   START_FROM_ROOM,
   VIEWERS_CANT_START,
-  effectivePolicy,
   TALK_IN_ROOM,
   type Action,
   type CanMap,
@@ -74,6 +73,7 @@ import {
 } from "./invites-port.js";
 import { RelayRefused, type AccountDevice, type AccountNames, type PondRelay, type TokenScope } from "./relay.js";
 import { personName } from "../native/room-voice.js";
+import { planStart, type StartAnswer } from "../native/chat-starter.js";
 import type { RoomPort, RoomSignedDoc } from "./room-sync.js";
 import type { Standing } from "./standing.js";
 import {
@@ -607,6 +607,14 @@ const SUMMARY_TTL_MS = 20_000;
  * It knows nothing of the session host; `bridge.ts` joins the two.
  */
 /** Said when a member's own-Mac thread is asked for while the stashed mode is off (docs/ponds.md). */
+/** The answer to "may this person start a Duck here" (`FlotillaService.startAnswer`). */
+export interface StartDecision {
+  where: "this-mac" | "owner" | "ask" | "refuse";
+  /** The sentence, when refused. */
+  reason?: string;
+  plan: StartAnswer;
+}
+
 export const OWN_THREADS_OFF =
   "Running a thread on your own Mac in someone else's pond is switched off. Use Runs on the owner's Mac.";
 /** A Member may have this many requests waiting for the Owner's approval at once; a request lapses after a day. */
@@ -1088,20 +1096,45 @@ export class FlotillaService extends EventEmitter {
     });
   }
 
-  /** The Pond facts the start answer (`planStart`) decides from, except what this Mac holds (the mount knows that). */
-  startFacts(pondId: string): {
-    role: "owner" | "member" | "viewer";
-    startDucks: PolicySettings["startDucks"];
-    shared: boolean;
-    ownThreads: boolean;
-  } {
+  /**
+   * The one answer to "may this person start a Duck here" (spec 02 `ThreadStart.plan`): the Pond's standing for the person,
+   * decided by `planStart` (spec 22). The Ponds list's `canStartHere`, the start queue (`applyMemberAct`, `receiveStart`),
+   * the command refusal for a `start` and `assertCanStart` all read this and nothing else.
+   *
+   * `this-mac` runs on this Mac; `owner` is a signed request the Owner's Mac runs at once; `ask` is one it holds for the
+   * Owner to approve; `refuse` carries the calm sentence. `requester` is another member (a signed sender); without it, this
+   * Mac's own person. `opts.ask` is the Owner's Mac answering a request: a Member's Duck never runs there as "this-mac".
+   * `plan` is the full `StartAnswer` (defaults, refusal reason) the Ponds list draws.
+   */
+  startAnswer(
+    pondId: string,
+    requester?: { id: string; role: Role },
+    opts: {
+      heldHere?: boolean;
+      kind?: "git" | "folder" | null;
+      defaults?: () => StartAnswer["defaults"];
+      ask?: boolean;
+    } = {},
+  ): StartDecision {
     const pond = this.pond(pondId);
-    return {
-      role: pond.role,
-      startDucks: effectivePolicy(this.policyOf(pond), this.selfId(pond)).startDucks,
-      shared: pond.local !== true,
-      ownThreads: flag("pondOwnThreads"),
-    };
+    const who = requester ? this.standingOfMember(pond, requester) : this.standing(pond);
+    const plan = planStart(
+      {
+        role: who.role,
+        startDucks: who.policy.startDucks,
+        shared: pond.local !== true,
+        // Callers that do not know what this Mac holds (the queue, assertCanStart) never gate on it.
+        heldHere: opts.heldHere ?? true,
+        kind: opts.kind ?? null,
+        remote: Boolean(pond.gitRemote),
+        ownThreads: opts.ask ? false : flag("pondOwnThreads"),
+      },
+      opts.defaults ?? (() => null),
+    );
+    if (!plan.may) return { where: "refuse", reason: plan.refusal!.sentence, plan };
+    if (plan.runsOn === "here" && !opts.ask) return { where: "this-mac", plan };
+    const verdict = who.verdict("start-duck", { via: "direct" });
+    return { where: verdict.ok && verdict.approval ? "ask" : "owner", plan };
   }
 
   /**
@@ -2647,12 +2680,12 @@ export class FlotillaService extends EventEmitter {
 
   /** Throws the calm refusal when this Mac may not start its own Ducks in the pond (before anything is started). */
   async assertCanStart(pondId: string): Promise<void> {
-    const pond = this.activePond(pondId);
-    if (this.standing(pond).owner || pond.local) return;
-    if (!flag("pondOwnThreads")) throw new FlotillaError(OWN_THREADS_OFF, 403);
+    this.activePond(pondId);
     // The stashed own-Mac mode (flag on) runs on the Member's own Mac with their own account, so it spends nothing of
     // the Owner's; a Duck that runs on the Owner's Mac is asked for with `requestStart` and waits for approval.
-    this.allow(pond, "start-thread", {}, VIEWERS_CANT_START, await this.members(pond));
+    const answer = this.startAnswer(pondId);
+    if (answer.where === "this-mac") return;
+    throw new FlotillaError(flag("pondOwnThreads") ? (answer.reason ?? OWN_THREADS_OFF) : OWN_THREADS_OFF, 403);
   }
 
   /** A Member's Mac takes the policy the Owner's meta document carries. True when it changed. */
@@ -4814,7 +4847,7 @@ export class FlotillaService extends EventEmitter {
       const r = act.start;
       // The Owner's own device (their browser) asks for a Duck: no approval, it starts at once, as it would on this Mac.
       if (isOwnerMember(from) && from.id === this.identity.id) {
-        if (!this.takeStartSlot(pondId, from.id)) return;
+        if (this.startAnswer(pondId, from).where !== "this-mac" || !this.takeStartSlot(pondId, from.id)) return;
         await this.ownerStarter?.(pondId, {
           requestId: r.requestId,
           memberId: from.id,
@@ -4870,12 +4903,10 @@ export class FlotillaService extends EventEmitter {
   async receiveStart(pondId: string, from: { id: string; name: string; role: Role }, cmd: CommandDoc): Promise<void> {
     const pond = this.activePond(pondId);
     if (!this.standing(pond).owner) throw new FlotillaError("Only the Owner's Mac holds a Duck for approval.", 403);
-    // The same sentence the start answer (`planStart`) gives a Viewer, then the policy's own for the rest.
-    const sender = this.standingOfMember(pond, from);
-    if (sender.viewer) throw new FlotillaError(VIEWERS_CANT_START, 403);
-    const verdict = sender.verdict("start-duck", { via: "direct" });
-    if (!verdict.ok) throw new FlotillaError(verdict.reason, 403);
-    if (verdict.approval) return this.holdStart(pondId, from, cmd);
+    // The one start answer, asked as the Owner's Mac answers a request: its sentence is the refusal.
+    const answer = this.startAnswer(pondId, from, { ask: true });
+    if (answer.where === "refuse") throw new FlotillaError(answer.reason!, 403);
+    if (answer.where === "ask") return this.holdStart(pondId, from, cmd);
     const text = cmd.text?.trim();
     const agent = cmd.agent === "codex" ? "codex" : cmd.agent === "claude" ? "claude" : null;
     if (!text || !agent || !cmd.model) throw new FlotillaError("choose Claude or Codex and a model");
@@ -5121,11 +5152,16 @@ export class FlotillaService extends EventEmitter {
     if (!podLevel && !thread) return "not-mine";
     // The only things a member can ask of a starter are COMMAND_ACTION's: approving is not among them, and stopping is the Owner's.
     if (thread?.private) return "that thread is private";
-    const verdict = this.standingOfMember(pond, from).verdict(COMMAND_ACTION[cmd.kind], {
-      thread: { starter: this.selfId(pond), private: false },
-      via: "direct",
-    });
-    if (!verdict.ok) return this.commandRefusal(cmd.kind, verdict.reason);
+    if (cmd.kind === "start") {
+      const answer = this.startAnswer(pond.id, from, { ask: true });
+      if (answer.where === "refuse") return this.commandRefusal("start", answer.reason!);
+    } else {
+      const verdict = this.standingOfMember(pond, from).verdict(COMMAND_ACTION[cmd.kind], {
+        thread: { starter: this.selfId(pond), private: false },
+        via: "direct",
+      });
+      if (!verdict.ok) return this.commandRefusal(cmd.kind, verdict.reason);
+    }
     // Code (changed files, patches) leaves this Mac only for a member at the "git" level: the owner's own flag is on, the
     // pond has a Git remote and the member has a machine of their own. Anyone else is remote, whatever their client claims.
     if (

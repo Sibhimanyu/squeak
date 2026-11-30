@@ -4,9 +4,9 @@ import { checkWorkSplit, splitBrief } from "../fleet/work-split.js";
 import { FlotillaBridge } from "./bridge.js";
 import { FlotillaError } from "./types.js";
 import { PlacementError } from "../native/placement.js";
-import type { FlotillaService, PondSummary } from "./service.js";
+import type { FlotillaService, PondSummary, StartDecision } from "./service.js";
 import type { RoomSync } from "./room-sync.js";
-import { newestClaude, planStart, type ChatStarter, type StartAnswer } from "../native/chat-starter.js";
+import { newestClaude, type ChatStarter, type StartAnswer } from "../native/chat-starter.js";
 
 /** One request as the native server hands it over, after it checked the token. */
 export interface RouteContext {
@@ -106,14 +106,19 @@ export class FlotillaRoutes {
     }
   }
 
-  /** The Pond's start answer: facts from the service and what this Mac holds, decided by `planStart` (spec 22). */
+  /** The Pond's start answer: the service's one answer (`startAnswer`) plus what this Mac holds. */
   private startAnswer(
     pondId: string,
-    here: { heldHere: boolean; remote: boolean; kind: "git" | "folder" | null; projectId: string | null },
-  ): StartAnswer {
+    here: { heldHere: boolean; kind: "git" | "folder" | null; projectId: string | null },
+  ): { answer: StartDecision; plan: StartAnswer } {
     // Defaults are read only for an answer that carries them (a refused Pond never asks).
     const defaults = () => this.deps.startDefaults?.(here.projectId) ?? newestClaude();
-    return planStart({ ...this.deps.service.startFacts(pondId), ...here }, defaults);
+    const answer = this.deps.service.startAnswer(pondId, undefined, {
+      heldHere: here.heldHere,
+      kind: here.kind,
+      defaults,
+    });
+    return { answer, plan: answer.plan };
   }
 
   private async route(ctx: RouteContext): Promise<boolean> {
@@ -139,13 +144,12 @@ export class FlotillaRoutes {
       const ponds = rows.map((p): PondRow => {
         // One answer per Pond (`planStart`, spec 22); `canStartHere` stays one release as what it derives to.
         const project = p.projectId ? held.get(p.projectId) : undefined;
-        const start = this.startAnswer(p.id, {
+        const { answer, plan: start } = this.startAnswer(p.id, {
           heldHere: Boolean(project),
-          remote: Boolean(p.gitRemote),
           kind: project?.kind ?? null,
           projectId: p.projectId ?? null,
         });
-        return { ...p, start, canStartHere: start.may && start.runsOn === "here" };
+        return { ...p, start, canStartHere: answer.where === "this-mac" };
       });
       ctx.json(200, { ponds, cloud: service.hasCloud(), connection: service.overallConnection(rows) });
       return true;
@@ -436,9 +440,8 @@ export class FlotillaRoutes {
       // The one start answer (`planStart`, spec 22): the same one the Ponds list carries. Its sentence is the refusal.
       const projectId = service.projectIdOf(pondId);
       const project = projectId ? (this.deps.projects?.() ?? []).find((p) => p.id === projectId) : undefined;
-      const plan = this.startAnswer(pondId, {
+      const { plan } = this.startAnswer(pondId, {
         heldHere: Boolean(project),
-        remote: Boolean(service.gitRemoteOf(pondId)),
         kind: project?.kind ?? null,
         projectId,
       });
