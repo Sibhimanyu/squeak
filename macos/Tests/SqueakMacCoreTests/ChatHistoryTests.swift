@@ -27,6 +27,17 @@ final class ChatHistoryTests: XCTestCase {
         XCTAssertNil(rows[1].highlight)
     }
 
+    func testRowMarkComesFromTheDaemonsStatusNotTheStateWord() {
+        var working = chat("w", "Working", at: 3)
+        working.session.state = .idle
+        working.session.chatStatus = ChatStatus(working: true, busy: true, needsYou: nil, recent: true)
+        var old = chat("o", "Old daemon", at: 2)
+        old.session.state = .working
+        let rows = ChatHistory.rows(chats: [working, old], query: "")
+        XCTAssertEqual(rows.first { $0.title == "Working" }?.mark?.kind, .working)
+        XCTAssertNil(rows.first { $0.title == "Old daemon" }?.mark)
+    }
+
     func testKeyboardSelection() {
         let rows = ChatHistory.rows(chats: [chat("a", "A", at: 3), chat("b", "B", at: 2), chat("c", "C", at: 1)], query: "")
         XCTAssertEqual(ChatHistory.move(from: nil, in: rows, by: 1), rows[0].key)
