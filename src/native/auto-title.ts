@@ -3,6 +3,7 @@ import os from "node:os";
 import { withSystemProxyEnv } from "../squeak/system-proxy.js";
 import { flag } from "../squeak/flags.js";
 import { loadAgentSdkIfPresent } from "./agent-sdk.js";
+import { isModelRefusal, LIGHT_MODEL } from "./model-catalog.js";
 import { logger } from "../utils/logger.js";
 import type { SessionRow } from "./types.js";
 
@@ -23,7 +24,7 @@ export const TITLE_SYSTEM = [
 
 /** The CLI's own "haiku" alias: always the newest Haiku, the cheapest Claude, without tracking version ids here. */
 export function titleModel(): string | null {
-  return "haiku";
+  return LIGHT_MODEL.model;
 }
 
 export function titlePrompt(first: string, reply?: string | null): string {
@@ -86,14 +87,16 @@ export function heuristicTitle(message: string): string | null {
 }
 
 /** The real call: the Agent SDK, Haiku, no tools, one turn, nothing written to the person's projects. */
-export function defaultTitleCall(): TitleModelCall {
-  return async ({ prompt, system, signal }) => {
+export function defaultTitleCall(load: typeof loadAgentSdkIfPresent = loadAgentSdkIfPresent): TitleModelCall {
+  const once = async (
+    model: string | null,
+    { prompt, system, signal }: { prompt: string; system: string; signal: AbortSignal },
+  ): Promise<string> => {
     // Never triggers the download: without the SDK the caller falls back to the heuristic title.
-    const sdk = await loadAgentSdkIfPresent();
+    const sdk = await load();
     if (!sdk) throw new Error("Claude's agent kit is not installed yet");
     const abort = new AbortController();
     signal.addEventListener("abort", () => abort.abort(), { once: true });
-    const model = titleModel();
     const query = sdk.query({
       prompt,
       options: {
@@ -113,8 +116,11 @@ export function defaultTitleCall(): TitleModelCall {
     let text = "";
     for await (const msg of query) {
       if (msg.type === "result") {
-        if (msg.subtype === "success" && typeof msg.result === "string") return msg.result;
-        throw new Error(`title call ended: ${String(msg.subtype)}`);
+        if (msg.subtype === "success" && msg.is_error !== true && typeof msg.result === "string") return msg.result;
+        // A refused model arrives as an error result with its words in `result`.
+        throw new Error(
+          typeof msg.result === "string" && msg.result ? msg.result : `title call ended: ${String(msg.subtype)}`,
+        );
       }
       if (msg.type === "assistant") {
         const content = (msg.message as { content?: unknown } | undefined)?.content;
@@ -127,6 +133,15 @@ export function defaultTitleCall(): TitleModelCall {
     }
     if (text) return text;
     throw new Error("title call returned nothing");
+  };
+  // Every light step goes through here: the small model, and once its named second if the CLI refuses it.
+  return async (input) => {
+    try {
+      return await once(titleModel(), input);
+    } catch (error) {
+      if (!isModelRefusal(error instanceof Error ? error.message : String(error))) throw error;
+      return once(LIGHT_MODEL.fallback, input);
+    }
   };
 }
 
