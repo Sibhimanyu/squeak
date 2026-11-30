@@ -17,6 +17,8 @@ export interface PondCan {
   removeMember: Can;
   changeRole: Can;
   approveStart: Can;
+  /** Approve a Duck's pending tool call or plan: the Owner's, never a Member's or a Viewer's. */
+  approveEdit: Can;
   setPolicy: Can;
   deletePond: Can;
   stop: Can;
@@ -49,6 +51,7 @@ export function canOf(role: PondRole, memberId: string, policy: PondPolicy, star
     removeMember: can("remove-member"),
     changeRole: can("change-role"),
     approveStart: can("approve-start"),
+    approveEdit: can("approve-edit"),
     setPolicy: can("set-policy"),
     deletePond: can("delete-pond"),
     stop: can("stop"),
