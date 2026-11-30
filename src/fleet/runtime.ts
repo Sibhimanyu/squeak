@@ -47,7 +47,7 @@ import { defaultHookInstallPaths } from "./hook-install.js";
 import { ClaudeTranscriptObserver } from "./observers/claude-transcript.js";
 import { CodexRolloutObserver } from "./observers/codex-rollout.js";
 import { SqueakNativeObserver } from "./observers/squeak-native.js";
-import type { LiveAgentProcess } from "./observers/process-liveness.js";
+import type { LiveAgentProcess } from "./process-table.js";
 import type { WatchSpec } from "./change-watcher.js";
 import { ducklingsRunning } from "./ducklings.js";
 import type { FleetDucklings, FleetSession } from "./types.js";
