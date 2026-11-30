@@ -557,7 +557,7 @@ function createRelay(deps) {
   }
 
   const gone = (pk, doc) => deps.store.del(pk, doc).catch(() => undefined);
-  // The leaving membership transitions (leave, remove, delete-pond, revoke) live in pond-access.js; routes only call them.
+  // Every membership transition (leave, remove, delete-pond, revoke, join, add, role, devices) lives in pond-access.js; routes only call them.
   const pondAccess = createPondAccess({ store: deps.store, people: deps.people, scoped, publishNotice });
   const parseOr = (json) => {
     try {
@@ -1048,29 +1048,7 @@ function createRelay(deps) {
     // Which account owns the Pond, and each listed account's role: what the web's overview draws ("mine", the role chip).
     const ownerUserId = typeof body.ownerUserId === "string" && USER_ID.test(body.ownerUserId) ? body.ownerUserId : "";
     const roles = body.roles && typeof body.roles === "object" && !Array.isArray(body.roles) ? body.roles : {};
-    const at = Date.now();
-    for (const userId of new Set(add)) {
-      const role = roles[userId];
-      // The Owner's Mac changed a role: the people tables follow, so the relay's Viewer refusal (isViewer) is current.
-      if (role === "member" || role === "viewer") {
-        const had = await deps.people.membershipOf(pondId, userId).catch(() => null);
-        if (had && had.leftAt === 0 && had.slot >= 0 && had.role !== role)
-          await deps.people.setRole({ pondId, userId, role }).catch(() => undefined);
-      }
-      await deps.store.put(
-        `${ACCT_PONDS_PK}/${userId}`,
-        pondId,
-        JSON.stringify({
-          v: 1,
-          ownerKey: body.ownerKey,
-          ...(name ? { name } : {}),
-          ...(ownerName ? { ownerName } : {}),
-          ...(ownerUserId ? { ownerUserId } : {}),
-          ...(role === "owner" || role === "member" || role === "viewer" ? { role } : {}),
-          at,
-        }),
-      );
-    }
+    await pondAccess.addToIndex(pondId, add, { ownerKey: body.ownerKey, name, ownerName, ownerUserId, roles });
     for (const userId of new Set(remove)) await pondAccess.removeFromIndex(pondId, userId);
     return out(204);
   }
@@ -1155,8 +1133,7 @@ function createRelay(deps) {
     });
     try {
       if (verb === "join") {
-        const done = await deps.people.join(user, inviteId);
-        await pondAccess.restore(done.pond.pondId, user.userId);
+        const done = await pondAccess.join(user, inviteId);
         return out(200, {
           pondId: done.pond.pondId,
           pond: done.pond,
@@ -1164,7 +1141,7 @@ function createRelay(deps) {
           ...(legacy ? await old() : {}),
         });
       }
-      const done = await deps.people.decline(user, inviteId);
+      const done = await pondAccess.decline(user, inviteId);
       return out(200, { invitation: done.invitation, ...(legacy ? await old() : {}) });
     } catch (e) {
       const r = refusalOf(e, legacy);
@@ -1269,13 +1246,6 @@ function createRelay(deps) {
     return out(204);
   }
 
-  /** The account's index row for a Pond says its role now (what the overview draws). */
-  async function indexRole(pondId, userId, role) {
-    const pk = `${ACCT_PONDS_PK}/${userId}`;
-    const row = parseOr(await deps.store.get(pk, pondId));
-    if (row) await deps.store.put(pk, pondId, JSON.stringify({ ...row, role }));
-  }
-
   /**
    * The People sheet's data and the Owner's changes (account token; a Mac's own key stands for its account).
    *   GET    /ponds/<id>/people              any member: { owner, name, cap, members:[{userId,name,email,role,lastSeenAt}], invites } (invites: Owner only)
@@ -1331,9 +1301,7 @@ function createRelay(deps) {
       if (method === "POST" && action === "role") {
         const body = await readJson(req, 1024);
         if (body.role !== "member" && body.role !== "viewer") return out(400, { error: "body" });
-        await deps.people.setRole({ pondId, userId, role: body.role });
-        await indexRole(pondId, userId, body.role);
-        await pondAccess.note(pondId, userId, "role", body.role);
+        await pondAccess.setRole(pondId, userId, body.role);
         await invitesChanged(pondId);
         return out(204);
       }
@@ -1375,7 +1343,6 @@ function createRelay(deps) {
     if (revoked !== null && revoked !== undefined) return out(403, { error: "removed" });
     const rec = await namesOf(user.userId).catch(() => null);
     const now = Date.now();
-    const pk = `channels/${body.pondId}/devreqs`;
     const value = {
       v: 1,
       reqId: deviceId,
@@ -1388,8 +1355,7 @@ function createRelay(deps) {
       nest: typeof body.nest === "string" ? body.nest : null,
       at: now,
     };
-    await deps.store.put(pk, deviceId, JSON.stringify(value));
-    await publishNotice(pk, deviceId);
+    await pondAccess.requestDevice(body.pondId, deviceId, value);
     // The device is the account's, not the Pond's: it is listed in Settings > Your devices (best effort).
     await registerDevice(user, keys.publicKey, value.nest || value.name || "Device", body.client).catch(
       () => undefined,
@@ -1406,34 +1372,8 @@ function createRelay(deps) {
   /** Writes (or refreshes) one of the account's devices in the people tables. */
   async function registerDevice(user, publicKey, name, kind) {
     const deviceId = deviceIdOf(publicKey);
-    await deps.people.addDevice({ deviceId, userId: user.userId, name, kind, publicKey });
+    await pondAccess.addDevice({ deviceId, userId: user.userId, name, kind, publicKey });
     return deviceId;
-  }
-
-  /**
-   * Removes one device of the account everywhere (Settings > Your devices, docs/spec.md "Devices"): out of the account's
-   * list, its tokens refused in every Pond at once (`revoked/`), and a relay-owned note in each Pond's `devreqs` that the
-   * Owner's Mac reads when it is online to drop the device and rotate the key. Devices belong to the account: nothing is
-   * written that any Member could read.
-   */
-  async function removeAccountDevice(user, deviceId) {
-    await deps.people.removeDevice(deviceId);
-    const ponds = new Set();
-    for (const r of await deps.store.list(`${ACCT_PONDS_PK}/${user.userId}`))
-      if (scoped.POND.test(r.doc)) ponds.add(r.doc);
-    for (const p of await deps.people.pondsOf(user.userId))
-      if (p.role !== "owner" && scoped.POND.test(p.pondId)) ponds.add(p.pondId);
-    const at = Date.now();
-    for (const pondId of ponds) {
-      if (scoped.MEMBER.test(deviceId)) await deps.store.put(`revoked/${pondId}`, deviceId, JSON.stringify({ at }));
-      const pk = `channels/${pondId}/devreqs`;
-      await deps.store.put(
-        pk,
-        deviceId,
-        JSON.stringify({ v: 1, reqId: deviceId, userId: user.userId, gone: true, at }),
-      );
-      await publishNotice(pk, deviceId);
-    }
   }
 
   /**
@@ -1481,7 +1421,7 @@ function createRelay(deps) {
     const id = route.slice("/account/devices/".length);
     const found = (await deps.people.devicesOf(user.userId)).find((d) => d.deviceId === id);
     if (!found) return out(404, { error: "device" });
-    await removeAccountDevice(user, id);
+    await pondAccess.removeDevice(user.userId, id);
     return out(204);
   }
 
@@ -2040,7 +1980,7 @@ function createRelay(deps) {
         if (route === "/pond-revoke") {
           if (!scoped.POND.test(body.pondId) || !scoped.MEMBER.test(body.memberId))
             return send(res, 400, { error: "ids" });
-          await deps.store.put(`revoked/${body.pondId}`, body.memberId, JSON.stringify({ at: Date.now() }));
+          await pondAccess.refuseMember(body.pondId, body.memberId);
           return send(res, 204);
         }
         const issued = scoped.issue(
@@ -2053,7 +1993,7 @@ function createRelay(deps) {
         );
         if (!issued) return send(res, 400, { error: "ids" });
         // A new token for a member lifts an earlier revocation (a removed guest who is invited again).
-        await deps.store.del(`revoked/${body.pondId}`, body.memberId);
+        await pondAccess.admitMember(body.pondId, body.memberId);
         if (deps.streams.pondChannelId) await deps.streams.pondChannelId(body.pondId, true).catch(() => null);
         return send(res, 200, issued);
       }

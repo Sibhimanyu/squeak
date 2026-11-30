@@ -139,3 +139,122 @@ describe("restore", () => {
     expect([...w.rows.keys()].filter((key) => key.includes("pn-"))).toEqual([]);
   });
 });
+
+// ---- entering transitions (02.8b) ----
+
+const OWNER_PERSON = { userId: OWNER, email: "sam@example.com", name: "Sam" };
+const ASHA = { userId: USER, email: "asha@example.com", name: "Asha" };
+let inviteCount = 0;
+const fresh = () => ({ newInviteId: () => `inv-${++inviteCount}`, expiresAt: Date.now() + 86_400_000 });
+const inviteOf = async (w: Awaited<ReturnType<typeof world>>, role = "member") => {
+  const { results } = await w.people.invite(OWNER_PERSON, POND, {
+    emails: ["asha@example.com"],
+    role,
+    pondName: "Greenroom",
+    ...fresh(),
+  });
+  return results[0].invitation.inviteId as string;
+};
+
+describe("join, from every starting state", () => {
+  const starts = ["fresh", "left", "removed", "declined"] as const;
+  for (const start of starts) {
+    it(`${start}: the tables and the pointer agree afterwards, and a retried join is a no-op`, async () => {
+      const w = await world(start === "left" || start === "removed" ? start : "never");
+      let id = await inviteOf(w);
+      if (start === "declined") {
+        await w.access.decline(ASHA, id);
+        await expect(w.access.join(ASHA, id)).rejects.toMatchObject({ code: "was-declined" });
+        expect(await w.people.isMember(POND, USER)).toBe(false);
+        id = (await w.people.again(OWNER_PERSON, POND, id, fresh())).invitation.inviteId;
+      }
+      const first = await w.access.join(ASHA, id);
+      expect(first.pond).toEqual({ pondId: POND, name: "Greenroom" });
+      expect(await w.people.isMember(POND, USER)).toBe(true);
+      // A removal or a leave left refusals and a note: the join lets the account back in.
+      expect([...w.rows.keys()].filter((key) => key.startsWith("revoked/"))).toEqual([]);
+      expect([...w.rows.keys()].filter((key) => key.includes("devreqs") && key.includes("pn-"))).toEqual([]);
+      const once = await w.snapshot();
+      const noticesOnce = w.notices.length;
+      await w.access.join(ASHA, id);
+      expect(await w.snapshot()).toEqual(once);
+      expect(w.notices.length).toBe(noticesOnce);
+    });
+  }
+});
+
+describe("addToIndex (the Mac's add)", () => {
+  const info = {
+    ownerKey: "owner-key",
+    name: "Greenroom",
+    ownerName: "Sam",
+    ownerUserId: OWNER,
+    roles: { [USER]: "viewer" },
+  };
+  it("writes the pointer and follows the role into the tables; twice is once", async () => {
+    const w = await world("member");
+    await w.access.addToIndex(POND, [USER], info);
+    const row = w.rows.get(`acctponds/${USER}\u0000${POND}`)!;
+    expect(JSON.parse(row)).toMatchObject({ v: 1, ownerKey: "owner-key", role: "viewer", ownerName: "Sam" });
+    expect((await w.people.membershipOf(POND, USER)).role).toBe("viewer");
+    const once = await w.snapshot();
+    await w.access.addToIndex(POND, [USER, USER], info);
+    expect(await w.snapshot()).toEqual(once);
+    expect(w.rows.get(`acctponds/${USER}\u0000${POND}`)).toBe(row);
+  });
+
+  it("a fresh add clears the left marker", async () => {
+    const w = await world("left");
+    await w.access.addToIndex(POND, [USER], info);
+    expect(JSON.parse(w.rows.get(`acctponds/${USER}\u0000${POND}`)!).left).toBeUndefined();
+  });
+});
+
+describe("setRole", () => {
+  it("member to viewer to viewer is one change: tables, pointer, one note", async () => {
+    const w = await world("member");
+    await w.access.setRole(POND, USER, "viewer");
+    const once = await w.snapshot();
+    const noticesOnce = w.notices.length;
+    expect(noticesOnce).toBe(1);
+    await w.access.setRole(POND, USER, "viewer");
+    expect(await w.snapshot()).toEqual(once);
+    expect(w.notices.length).toBe(noticesOnce);
+    expect((await w.people.membershipOf(POND, USER)).role).toBe("viewer");
+    expect(JSON.parse(w.rows.get(`acctponds/${USER}\u0000${POND}`)!).role).toBe("viewer");
+  });
+});
+
+describe("devices", () => {
+  const device = { deviceId: "dev-asha-laptop", userId: USER, name: "Laptop", kind: "web", publicKey: "pk2" };
+  const devices = async (w: Awaited<ReturnType<typeof world>>) =>
+    (await w.people.devicesOf(USER)).map((d: any) => d.deviceId).sort();
+
+  it("add twice equals once", async () => {
+    const w = await world("member");
+    await w.access.addDevice(device);
+    await w.access.addDevice(device);
+    expect(await devices(w)).toEqual(["dev-asha-laptop", DEVICE]);
+    const request = { v: 1, reqId: device.deviceId, userId: USER, client: "web", at: 1 };
+    await w.access.requestDevice(POND, device.deviceId, request);
+    const once = await w.snapshot();
+    const noticesOnce = w.notices.length;
+    await w.access.requestDevice(POND, device.deviceId, { ...request, at: 2 });
+    expect(await w.snapshot()).toEqual(once);
+    expect(w.notices.length).toBe(noticesOnce);
+  });
+
+  it("remove then remove again equals once: refused in the Pond, one gone note", async () => {
+    const w = await world("member");
+    await w.access.removeDevice(USER, DEVICE);
+    const once = await w.snapshot();
+    const noticesOnce = w.notices.length;
+    expect(noticesOnce).toBe(1);
+    await w.access.removeDevice(USER, DEVICE);
+    expect(await w.snapshot()).toEqual(once);
+    expect(w.notices.length).toBe(noticesOnce);
+    expect(await devices(w)).toEqual([]);
+    expect(w.rows.has(`revoked/${POND}\u0000${DEVICE}`)).toBe(true);
+    expect(JSON.parse(w.rows.get(`channels/${POND}/devreqs\u0000${DEVICE}`)!).gone).toBe(true);
+  });
+});

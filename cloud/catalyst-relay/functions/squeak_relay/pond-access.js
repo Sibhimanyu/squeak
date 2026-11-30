@@ -1,9 +1,11 @@
-// The LEAVING membership transitions of a Pond, in one order across the relay's stores, each idempotent (02.8a, docs/specs/02-pond-standing.md):
-// leave, remove, delete-pond and revoke. The order is always: the people tables (`people_memberships`), the account's `acctponds`
+// Every membership transition of a Pond, in one order across the relay's stores, each idempotent (02.8a and 02.8b,
+// docs/specs/02-pond-standing.md). Leaving: leave, remove, delete-pond and revoke. Entering: join and decline of an invitation,
+// the Mac-driven add (with its role sync), a role change, and a device's add and remove. The order is always: the people tables (`people_memberships`), the account's `acctponds`
 // pointer, the refused devices (`revoked/<pond>`), then the one relay-owned `devreqs` note the Owner's Mac applies. A retry leaves
 // every store as the first run did: a `revoked` row or a note that is already there is not written again. handler.js only routes:
 // it checks who is asking, calls these, and turns the answer into HTTP. The sealed `members` documents are the Owner's Mac's:
-// nothing here writes them, the note tells the Mac to. Entering transitions (invite, join, add, role, devices) are not here yet (02.8b).
+// nothing here writes them, the note tells the Mac to. Invite creation and mail stay in people.js and the route: they write no
+// membership store.
 const { ACCT_PONDS_PK, revokedPk } = require("./relay-keys");
 
 /**
@@ -156,7 +158,132 @@ function createPondAccess(deps) {
     await note(pondId, ownerUserId, "delete");
   }
 
-  return { eject, revoke, restore, leave, remove, removeFromIndex, deletePond, note };
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const withoutAt = (v) => {
+    const { at, ...rest } = v || {};
+    return rest;
+  };
+
+  /**
+   * Accepts an invitation (people.js `join`: membership first, then the invite settles; a retry answers the same) and lets the
+   * account's devices back in, withdrawing an earlier removal note. Refusals are the PeopleErrors of `join`, the route maps them.
+   */
+  async function join(user, inviteId) {
+    const done = await people.join(user, inviteId);
+    await restore(done.pond.pondId, user.userId);
+    return done;
+  }
+
+  /** Declines an invitation (people.js `decline`, idempotent). It touches no membership store. */
+  const decline = (user, inviteId) => people.decline(user, inviteId);
+
+  /**
+   * The Owner's Mac says these accounts are members now: the people tables follow a changed role (so the Viewer refusal is
+   * current), then each account's `acctponds` row is written (without any `left` marker). info: { ownerKey, name, ownerName,
+   * ownerUserId, roles: { userId: role } }. A row that already says the same (apart from `at`) is not written again.
+   */
+  async function addToIndex(pondId, userIds, info) {
+    const at = Date.now();
+    for (const userId of new Set(userIds)) {
+      const role = info.roles[userId];
+      if (role === "member" || role === "viewer") {
+        const had = await people.membershipOf(pondId, userId).catch(() => null);
+        if (had && had.leftAt === 0 && had.slot >= 0 && had.role !== role)
+          await people.setRole({ pondId, userId, role }).catch(() => undefined);
+      }
+      const row = {
+        v: 1,
+        ownerKey: info.ownerKey,
+        ...(info.name ? { name: info.name } : {}),
+        ...(info.ownerName ? { ownerName: info.ownerName } : {}),
+        ...(info.ownerUserId ? { ownerUserId: info.ownerUserId } : {}),
+        ...(role === "owner" || role === "member" || role === "viewer" ? { role } : {}),
+      };
+      const pk = `${ACCT_PONDS_PK}/${userId}`;
+      const have = parseOr(await store.get(pk, pondId));
+      if (have && same(withoutAt(have), row)) continue;
+      await store.put(pk, pondId, JSON.stringify({ ...row, at }));
+    }
+  }
+
+  /** The account's `acctponds` row for a Pond says its role now (what the overview draws). Written only when it changes. */
+  async function indexRole(pondId, userId, role) {
+    const pk = `${ACCT_PONDS_PK}/${userId}`;
+    const row = parseOr(await store.get(pk, pondId));
+    if (row && row.role !== role) await store.put(pk, pondId, JSON.stringify({ ...row, role }));
+  }
+
+  /**
+   * The Owner changes a Member's role (member or viewer; the route has checked who is asking and that the target is a Member):
+   * tables, the pointer, then the one "role" note. Setting the role a Member already has changes nothing and notes nothing new.
+   */
+  async function setRole(pondId, userId, role) {
+    await people.setRole({ pondId, userId, role });
+    await indexRole(pondId, userId, role);
+    await note(pondId, userId, "role", role);
+  }
+
+  /** Writes (or refreshes) one of the account's devices in the people tables. Throws PeopleError "device-taken" for another account's. */
+  const addDevice = (device) => people.addDevice(device);
+
+  /**
+   * A device asks to be added to a Pond: the relay-owned request in `devreqs/<deviceId>` the Owner's Mac answers. The same
+   * request again (apart from `at`) is not written, and wakes nobody a second time.
+   */
+  async function requestDevice(pondId, deviceId, value) {
+    const pk = devreqsPk(pondId);
+    const have = parseOr(await store.get(pk, deviceId));
+    if (have && same(withoutAt(have), withoutAt(value))) return;
+    await store.put(pk, deviceId, JSON.stringify(value));
+    await deps.publishNotice(pk, deviceId);
+  }
+
+  /**
+   * Removes one device of the account everywhere: out of the account's list, its tokens refused in every Pond at once
+   * (`revoked/`), and a relay-owned "gone" note in each Pond's `devreqs` the Owner's Mac reads to drop the device and rotate the
+   * key. Removing it again changes nothing: the refusals and the notes are already there.
+   */
+  async function removeDevice(userId, deviceId) {
+    await people.removeDevice(deviceId);
+    const ponds = new Set();
+    for (const r of await store.list(`${ACCT_PONDS_PK}/${userId}`)) if (scoped.POND.test(r.doc)) ponds.add(r.doc);
+    for (const p of await people.pondsOf(userId))
+      if (p.role !== "owner" && scoped.POND.test(p.pondId)) ponds.add(p.pondId);
+    const at = Date.now();
+    for (const pondId of ponds) {
+      if (scoped.MEMBER.test(deviceId)) await refuseDevice(pondId, deviceId, at);
+      const pk = devreqsPk(pondId);
+      const have = parseOr(await store.get(pk, deviceId));
+      if (have && have.gone === true && have.userId === userId) continue;
+      await store.put(pk, deviceId, JSON.stringify({ v: 1, reqId: deviceId, userId, gone: true, at }));
+      await deps.publishNotice(pk, deviceId);
+    }
+  }
+
+  /** The Mac refuses one device's tokens in a Pond (`/pond-revoke`). Once. */
+  const refuseMember = (pondId, deviceId) => refuseDevice(pondId, deviceId, Date.now());
+  /** A new token for a device lifts an earlier refusal (a removed guest who is invited again). */
+  const admitMember = (pondId, deviceId) => gone(revokedPk(pondId), deviceId);
+
+  return {
+    eject,
+    revoke,
+    restore,
+    leave,
+    remove,
+    removeFromIndex,
+    deletePond,
+    note,
+    join,
+    decline,
+    addToIndex,
+    setRole,
+    addDevice,
+    requestDevice,
+    removeDevice,
+    refuseMember,
+    admitMember,
+  };
 }
 
 module.exports = { createPondAccess };
