@@ -97,7 +97,7 @@ const nostore = {
 function setup() {
   const w = world();
   const ownerAccount = w.account("uO", "sibhi@example.com", "Sibhi R");
-  const location = { provider: "catalyst", relayUrl: RELAY_URL, relayKey: KEY };
+  const location = { provider: "catalyst" as const, relayUrl: RELAY_URL, relayKey: KEY };
   const storeFor = (loc: unknown, token?: string | null): CloudStore => {
     const l = loc as typeof location;
     if (token) return new CatalystStore({ baseUrl: l.relayUrl, pondToken: token, fetch: w.fetch });

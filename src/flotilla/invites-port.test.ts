@@ -67,13 +67,12 @@ describe("the relay's invite port", () => {
     const r = await invites.create(POND, {
       emails: ["asha@example.com", "bea@example.com"],
       role: "member",
-      pondName: "greenroom",
     });
     expect(calls[0]).toMatchObject({
       url: `/server/squeak_relay/ponds/${POND}/invites`,
       method: "POST",
       key: "mac-key",
-      body: { emails: ["asha@example.com", "bea@example.com"], role: "member", pondName: "greenroom" },
+      body: { emails: ["asha@example.com", "bea@example.com"], role: "member" },
     });
     expect(r[0]).toMatchObject({
       ok: true,
@@ -91,6 +90,17 @@ describe("the relay's invite port", () => {
       status: "refused",
       message: "Squeak could not reach the cloud. Try again.",
     });
+  });
+
+  it("a 404 or 405 on the share route throws; the Pond is never named by a later invite", async () => {
+    for (const status of [404, 405]) {
+      const { invites, calls } = port(() => ({ status, body: { error: "not-found" } }));
+      await expect(invites.ensurePond(POND, "greenroom")).rejects.toMatchObject({ name: "InviteRefused", status });
+      expect(calls).toHaveLength(1);
+    }
+    const ok = port(() => ({ status: 200, body: { ok: true } }));
+    await expect(ok.invites.ensurePond(POND, "greenroom")).resolves.toBe("shared");
+    expect(ok.calls[0]).toMatchObject({ url: `/server/squeak_relay/ponds/${POND}/share`, body: { name: "greenroom" } });
   });
 
   it("lists, resends, withdraws and invites again through the relay's routes", async () => {

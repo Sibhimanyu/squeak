@@ -14,7 +14,7 @@ import { named } from "./named-account.test-fixture.js";
  * The riskiest FlotillaService flows, on one shared in-memory cloud. (More lives beside it: local-ponds, states
  * and the two-Mac e2e; this file adds the restart, retry and failure edges.)
  */
-const LOCATION = { provider: "firebase", databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
+const LOCATION = { provider: "firebase" as const, databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
 
 class Cloud {
   docs = new Map<string, ChannelDoc>();

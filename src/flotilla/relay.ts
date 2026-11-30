@@ -12,7 +12,7 @@ export interface IssuedToken {
 
 /**
  * The Catalyst relay as an owner's Mac uses it to give people access to one pond without the store-wide relay key
- * (docs/ponds.md, "Scoped tokens"). Tests pass a double; with a Firebase store there is none and nothing is issued.
+ * (docs/ponds.md, "Scoped tokens"). Tests pass a double; with no relay there is none and nothing is issued.
  */
 export interface PondRelay {
   /** The relay's base URL. */

@@ -246,7 +246,7 @@ describe("PondEnding.share: idempotent and resumable", () => {
 
 // ---- through the service ----
 
-const LOCATION = { provider: "firebase", databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
+const LOCATION = { provider: "firebase" as const, databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
 const dirs: string[] = [];
 afterAll(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 
@@ -494,7 +494,7 @@ describe("Invite shares first (the service)", () => {
         return "shared";
       },
       async create(_id, input) {
-        calls.push(`create ${input.pondName ?? "-"}`);
+        calls.push(`create ${"pondName" in input ? "names the pond" : "-"}`);
         return input.emails.map((email) => ({
           email,
           ok: true as const,
@@ -552,14 +552,18 @@ describe("Invite shares first (the service)", () => {
     expect((await A.service.list()).map((p) => p.id)).toEqual([made.id]);
   });
 
-  it("a relay without the share route is told the Pond's name by the first invite, as before", async () => {
+  it("a 404 on the share route is an error: no invite goes out, and the invite never names the Pond", async () => {
     const c = new Cloud();
     const r = relayWith();
-    r.port.ensurePond = async () => "unsupported";
+    r.port.ensurePond = async () => {
+      r.calls.push("share 404");
+      throw new InviteRefused("Not found.", 404);
+    };
     const A = c.mac("Sibhi", { owner: true, invites: r.port });
     const made = A.service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
-    await A.service.inviteEmails(made.id, ["asha@example.com"], "member");
-    expect(r.calls).toEqual(["create Alpha"]);
+    await expect(A.service.inviteEmails(made.id, ["asha@example.com"], "member")).rejects.toThrow();
+    expect(r.calls).toEqual(["share 404"]);
+    expect(A.service.sharingOf(made.id)).toBe("sharing");
   });
 
   it("a Member cannot share the Pond", async () => {

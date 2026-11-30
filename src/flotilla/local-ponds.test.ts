@@ -9,7 +9,7 @@ import { flotillaEnabled } from "./index.js";
 import { FlotillaService } from "./service.js";
 import { named } from "./named-account.test-fixture.js";
 
-const LOCATION = { provider: "firebase", databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
+const LOCATION = { provider: "firebase" as const, databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
 
 /** An in-memory store that counts every call and can be told to fail writes. */
 function countingStore() {
@@ -144,7 +144,7 @@ describe("the first invite publishes", () => {
   it("needs a cloud: a plain sentence and nothing changes", async () => {
     const { service } = make(false);
     const made = service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
-    await expect(service.prepareFirstInvite(made.id)).rejects.toThrow(/Set up a cloud store/);
+    await expect(service.prepareFirstInvite(made.id)).rejects.toThrow(/Connect to the relay/);
     expect((await service.list())[0]!.local).toBe(true);
   });
 
@@ -159,5 +159,44 @@ describe("the first invite publishes", () => {
     const { service } = make(true);
     const made = service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
     await expect(service.setPresence(made.id, { viewing: "x" })).resolves.toBeUndefined();
+  });
+});
+
+describe("a stored Pond's location", () => {
+  const FIREBASE = { provider: "firebase", databaseUrl: "https://squeak-old-default-rtdb.firebaseio.com" };
+  const RELAY = "https://squeak.development.catalystserverless.in/server/squeak_relay";
+  const stored = (location: unknown, id: string) => ({
+    id,
+    name: id,
+    status: "active",
+    role: "owner",
+    ownerKey: "k",
+    location,
+    keys: { "1": "a2V5" },
+    current: 1,
+    nest: "mac",
+    threads: {},
+  });
+
+  it("loads whatever an old ponds.json holds: a valid location is kept, anything else reads as none", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "stored-loc-"));
+    fs.mkdirSync(path.join(dir, "flotilla"), { recursive: true });
+    const keep = [
+      FIREBASE,
+      { provider: "catalyst", relayUrl: RELAY, relayKey: "k".repeat(40) },
+      { provider: "catalyst", relayUrl: RELAY },
+    ];
+    const drop = ["https://old-db.firebaseio.com", { provider: "firestore" }, { provider: "firebase" }, 7, [], {}];
+    const ponds: Record<string, unknown> = {};
+    keep.forEach((l, i) => (ponds[`keep${i}`] = stored(l, `keep${i}`)));
+    drop.forEach((l, i) => (ponds[`drop${i}`] = stored(l, `drop${i}`)));
+    fs.writeFileSync(path.join(dir, "flotilla", "ponds.json"), JSON.stringify({ ponds }));
+    const service = new FlotillaService({ store: null, supportDir: dir, account: named("Me"), nest: "mac" });
+    const held = (id: string) =>
+      (service as unknown as { pondsFile: { data: { ponds: Record<string, { location: unknown }> } } }).pondsFile.data
+        .ponds[id]!;
+    keep.forEach((l, i) => expect(held(`keep${i}`).location).toEqual(l));
+    drop.forEach((_, i) => expect(held(`drop${i}`).location).toBeNull());
+    expect((await service.list()).length).toBe(keep.length + drop.length);
   });
 });

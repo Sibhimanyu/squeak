@@ -367,7 +367,8 @@ adds `emailFailed: true` when the send gave up (below).
 
 **Owner routes** (an account token, or the Owner's Mac's own key; the caller's account must own the Pond, else 403):
 
-- `POST /ponds/<id>/invites { emails: [1..10], role, pondName }` (a single `email` is still accepted) answers `200 { results: [{
+- `POST /ponds/<id>/invites { emails: [1..10], role, pondName }` (a single `email` is still accepted; `pondName` is read only
+  for older Macs, the current Mac shares the Pond first and never sends it) answers `200 { results: [{
 email, ok, status, invitation, invite, queued } | { email, ok: false, status, error, message, invitation? }] }`. `invite` is the
   same object as `invitation` (older apps read that name). The emails are queued and sent after the answer, each tried up to
   three times; the outcome is kept so `emailFailed` shows on the Owner's list ("Email not delivered · Resend").

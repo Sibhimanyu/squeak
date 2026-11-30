@@ -8,7 +8,7 @@ import { named } from "./named-account.test-fixture.js";
 import { FlotillaService } from "./service.js";
 
 // The way in is email only (docs/ponds.md, "Invitations"): what the old invite and join paths left in `ponds.json` goes.
-const LOCATION = { provider: "firebase", databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
+const LOCATION = { provider: "firebase" as const, databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
 
 function memoryStore(): CloudStore {
   const docs = new Map<string, ChannelDoc>();
