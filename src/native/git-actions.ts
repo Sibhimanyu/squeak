@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { withSystemProxyEnv } from "../squeak/system-proxy.js";
+import { defaultGit as sharedGit } from "../utils/git.js";
 import fs from "node:fs";
 
 import { resolveGhBinary } from "./binaries.js";
@@ -209,8 +210,12 @@ export class GitActions {
   }
 
   private async git(cwd: string, args: string[]): Promise<string | null> {
-    const r = await exec("git", args, cwd, 10_000);
-    return r.code === 0 ? r.stdout.trim() : null;
+    const r = await sharedGit.run(cwd, args, {
+      timeout: 10_000,
+      maxBuffer: 4 * 1024 * 1024,
+      env: withSystemProxyEnv(),
+    });
+    return r.ok ? r.stdout.trim() : null;
   }
 
   /** `workspaceId`: read that Stream's folder (the chat is then only the Duck that works there, or absent). */

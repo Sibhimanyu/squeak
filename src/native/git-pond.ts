@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { NativeStore } from "./store.js";
 import type { ProjectRow } from "./types.js";
+import { defaultGit as git } from "../utils/git.js";
 import { HistoryError, type VersionHistory } from "./version-history.js";
 
 export type RepoVisibility = "private" | "public";
@@ -124,7 +125,7 @@ export class GitPond {
   }
 
   private async hasOrigin(dir: string): Promise<boolean> {
-    return (await run("git", ["remote", "get-url", "origin"], dir)).code === 0;
+    return (await git.run(dir, ["remote", "get-url", "origin"], { timeout: 180_000 })).ok;
   }
 }
 

@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 import { flag } from "../squeak/flags.js";
+import { defaultGit as sharedGit } from "../utils/git.js";
 import { stripNumberSuffix, type DuckRow, type NativeStore } from "./store.js";
 import type { AgentKind, ProjectRow, SessionRow, WorkspaceRow } from "./types.js";
 import { NO_STREAMS } from "./version-history.js";
@@ -124,12 +124,10 @@ export function placeFromAliases(b: Record<string, unknown>, workspaceBranch?: s
 
 export type Git = (cwd: string, args: string[]) => Promise<string | null>;
 
-export const defaultGit: Git = (cwd, args) =>
-  new Promise((resolve) => {
-    execFile("git", ["-C", cwd, ...args], { timeout: 15_000, encoding: "utf8" }, (error, stdout) =>
-      resolve(error ? null : stdout.trim()),
-    );
-  });
+export const defaultGit: Git = async (cwd, args) => {
+  const r = await sharedGit.run(cwd, args, { timeout: 15_000 });
+  return r.ok ? r.stdout.trim() : null;
+};
 
 /** A branch the pond has a working copy for, with who is on it. */
 export interface ActiveBranch {
