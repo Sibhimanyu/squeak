@@ -120,6 +120,7 @@ import {
 import { sealToMember } from "../flotilla/crypto.js";
 import { generateChannel, open, pairingCode, seal, verifyDeviceSignature } from "./remote-crypto.js";
 import { workFolder } from "../fleet/session-folder.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * Squeak's side of the remote channel (docs/remote-channel.md): publish an
@@ -6348,9 +6349,7 @@ export class RemoteBridge {
       return;
     }
     fs.mkdirSync(path.dirname(this.deps.configPath), { recursive: true });
-    const temp = `${this.deps.configPath}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(this.config, null, 2), { mode: 0o600 });
-    fs.renameSync(temp, this.deps.configPath);
+    writeJsonAtomic(this.deps.configPath, this.config, { mode: 0o600, space: 2 });
   }
 
   private log(device: string, outcome: RemoteActivity["outcome"], detail: string): void {

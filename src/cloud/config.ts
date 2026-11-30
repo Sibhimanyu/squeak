@@ -11,6 +11,7 @@ import { RtdbRest } from "../remote/rtdb-rest.js";
 import { CatalystStore, type CatalystStoreOptions } from "./catalyst-store.js";
 import { pinnedRelayBase, relayBaseUrl, validRelayKey, type CloudLocation } from "./location.js";
 import type { CloudStore } from "./store.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 export interface CatalystConfig {
   projectId: string | null;
@@ -115,9 +116,7 @@ export function readCloudConfig(supportDir: string): CloudConfig | null {
 export function writeCloudConfig(supportDir: string, config: CloudConfig): void {
   const file = cloudConfigPath(supportDir);
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(config, null, 2), { mode: 0o600 });
-  fs.renameSync(temp, file);
+  writeJsonAtomic(file, config, { mode: 0o600, space: 2 });
 }
 
 /** The relay's base URL from a Catalyst config: the app domain plus the function's route; null until deployed. */

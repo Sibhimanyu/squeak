@@ -25,6 +25,7 @@ import { CORE_COMMAND_KINDS } from "./remote/command-kinds.js";
 import type { RemoteAddonPhone } from "./remote/remote-bridge.js";
 import { builtinChatModels } from "./native/model-catalog.js";
 import { logger } from "./utils/logger.js";
+import { writeJsonAtomic } from "./utils/json-file.js";
 
 /** `addons.json` in the support dir: which add-ons the owner enabled, and when. Absent = none (a fresh install). */
 export interface AddonsFile {
@@ -242,9 +243,7 @@ export class AddonHost {
   private persist(): void {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, `${JSON.stringify(this.state)}\n`, { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      writeJsonAtomic(this.file, this.state, { mode: 0o600, newline: true });
     } catch (error) {
       logger.warn("could not save addons.json", { error: error instanceof Error ? error.message : String(error) });
     }
