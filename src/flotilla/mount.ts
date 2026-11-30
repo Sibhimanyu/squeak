@@ -31,6 +31,8 @@ export interface StartSpec {
   permissionMode?: string;
   /** The work-split brief for the agent, in front of the first message. */
   agentPrefix?: string;
+  /** A Duck role by name (spec 22.7); the starter applies it. */
+  role?: string;
 }
 
 export interface MountDeps {
@@ -357,7 +359,18 @@ export class FlotillaRoutes {
       if (!text || !model || (body.agent !== "claude" && body.agent !== "codex")) {
         throw new FlotillaError("text, agent (claude or codex) and model are required");
       }
-      exact(body, ["text", "agent", "model", "workspaceId", "main", "effort", "permissionMode", "split", "private"]);
+      exact(body, [
+        "text",
+        "agent",
+        "model",
+        "workspaceId",
+        "main",
+        "effort",
+        "permissionMode",
+        "split",
+        "private",
+        "role",
+      ]);
       if (body.main !== undefined && typeof body.main !== "boolean")
         throw new FlotillaError("main must be true or false");
       if (body.main === true && body.workspaceId !== undefined) throw new FlotillaError("main is not a stream");
@@ -384,6 +397,8 @@ export class FlotillaRoutes {
       const workspaceId = str(body.workspaceId);
       const effort = str(body.effort);
       const permissionMode = str(body.permissionMode);
+      if (body.role !== undefined && !str(body.role)) throw new FlotillaError("role must be a role's name");
+      const role = str(body.role);
       const spec: StartSpec = {
         text,
         agent: body.agent,
@@ -393,6 +408,7 @@ export class FlotillaRoutes {
         ...(effort ? { effort } : {}),
         ...(permissionMode ? { permissionMode } : {}),
         ...(agentPrefix ? { agentPrefix } : {}),
+        ...(role ? { role } : {}),
       };
       await service.assertCanStart(pondId);
       const projectId = service.projectIdOf(pondId);

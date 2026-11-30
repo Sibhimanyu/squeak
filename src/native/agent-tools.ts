@@ -72,6 +72,7 @@ export interface AgentToolDeps {
     text: string;
     effort?: string | null;
     duckId?: string;
+    role?: string;
   }): Promise<SessionRow>;
   /** A duck showed a file in this pond: the Artifacts tab should look again. */
   artifactShown?(projectId: string): void;
@@ -376,6 +377,7 @@ export const TOOLS: ToolDef[] = [
         title: { type: "string" },
         agent: { type: "string", enum: ["claude", "codex"] },
         model: { type: "string" },
+        role: { type: "string", description: "A Duck role of this pond or the person's own, by name (e.g. Reviewer)." },
       },
       ["message"],
     ),
@@ -1507,6 +1509,7 @@ export class AgentTools {
     const agent: AgentKind = args.agent === "codex" ? "codex" : args.agent === "claude" ? "claude" : s.agent;
     const model = typeof args.model === "string" && args.model ? args.model : this.defaultModel(s, agent);
     const title = (typeof args.title === "string" && args.title.trim()) || message.split("\n")[0]!.slice(0, 60);
+    const role = typeof args.role === "string" && args.role.trim() ? args.role.trim() : undefined;
     this.starts.push({ from: s.id, at: this.now() });
     const child = await this.deps.create({
       cwd: s.cwd,
@@ -1517,6 +1520,7 @@ export class AgentTools {
       workspaceId: s.workspaceId,
       title,
       text: `[Started by the Squeak chat "${s.title ?? "Untitled"}" (${s.id}).]\n\n${message}`,
+      ...(role ? { role } : {}),
     });
     this.deps.post(s.id, "squeak/agent-started", { text: `Started "${title}"`, chatId: child.id, agent });
     return `Started chat ${child.id} ("${title}").`;

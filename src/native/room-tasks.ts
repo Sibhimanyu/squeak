@@ -255,6 +255,8 @@ export interface StartSpec {
   title: string;
   /** The lines for the job's message's attachments, written under the session's folder once that is known. */
   attach?: (cwd: string) => string;
+  /** A Duck role by name (spec 22.7). */
+  role?: string;
 }
 
 /** How a Pond starts routed Tasks (its settings). */

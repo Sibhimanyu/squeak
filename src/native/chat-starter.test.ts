@@ -5,8 +5,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { newestClaude, planStart, type StartAnswer } from "./chat-starter.js";
-import { SessionHost } from "./host.js";
+import { ChatStarter, newestClaude, planStart, type StartAnswer } from "./chat-starter.js";
+import { SessionHost, type CreateSpec } from "./host.js";
 import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
@@ -275,5 +275,90 @@ describe("ChatStarter.plan: the shared start-answers fixture", () => {
       text: "hi",
     });
     expect(h.server.starter.defaultsFor(h.pond.id).model).toBe("sonnet-5-5-1m");
+  });
+});
+
+describe("Duck roles (22.7): plan and start take a role", () => {
+  const facts = { role: "owner", shared: false, heldHere: true, remote: false } as const;
+  const roleFile = (model = "sonnet-5-5-1m") =>
+    `---\nname: Reviewer\ndescription: Reads the change\nmodel: ${model}\neffort: high\ntools: read\n---\nBe terse and name the file.\n`;
+
+  function rig() {
+    const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "roles-start-")));
+    const folder = path.join(dir, "notes");
+    fs.mkdirSync(path.join(folder, ".squeak", "roles"), { recursive: true });
+    const store = new NativeStore(":memory:");
+    const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") });
+    const pond = workspaces.addProject(folder);
+    const created: CreateSpec[] = [];
+    const host = {
+      create: async (spec: CreateSpec) => {
+        created.push(spec);
+        return store.createSession({ cwd: spec.cwd, agent: spec.agent, model: spec.model, permissionMode: "default" });
+      },
+    };
+    const starter = new ChatStarter({
+      store,
+      host,
+      workspaces,
+      placement: {} as never,
+      room: { candidates: () => [] },
+      supportDir: dir,
+    });
+    const write = (file: string, text: string) => fs.writeFileSync(path.join(folder, ".squeak", "roles", file), text);
+    return { starter, pond, created, write };
+  }
+
+  it("plan with a role gives that role's model and effort", () => {
+    const r = rig();
+    r.write("reviewer.md", roleFile());
+    const answer = r.starter.plan(facts, r.pond.id, { role: "reviewer" });
+    expect(answer.may).toBe(true);
+    expect(answer.note).toBeUndefined();
+    expect(answer.defaults).toEqual({ agent: "claude", model: "sonnet-5-5-1m", effort: "high" });
+  });
+
+  it("an unknown role gives the plain defaults plus a note, and still may", () => {
+    const r = rig();
+    const answer = r.starter.plan(facts, r.pond.id, { role: "Ghost" });
+    expect(answer).toMatchObject({ may: true, runsOn: "here", defaults: newestClaude() });
+    expect(answer.note).toContain("Ghost");
+    expect(r.starter.plan(facts, r.pond.id).note).toBeUndefined();
+  });
+
+  it("a role with an unknown model keeps the start's own model", () => {
+    const r = rig();
+    r.write("reviewer.md", roleFile("moon-9"));
+    expect(r.starter.plan(facts, r.pond.id, { role: "Reviewer" }).defaults).toEqual({
+      ...newestClaude(),
+      effort: "high",
+    });
+  });
+
+  it("a start with a role carries its instructions prefix, model and effort; the role never reaches the host", async () => {
+    const r = rig();
+    r.write("reviewer.md", roleFile());
+    await r.starter.fromRequest(
+      { projectId: r.pond.id, text: "look", role: "REVIEWER" },
+      { agent: "claude", model: "opus-5-5-1m", agentPrefix: "split brief" },
+    );
+    const spec = r.created[0]!;
+    expect(spec.model).toBe("sonnet-5-5-1m");
+    expect(spec.effort).toBe("high");
+    expect(spec.agentPrefix).toContain("Reviewer");
+    expect(spec.agentPrefix).toContain("Be terse and name the file.");
+    expect(spec.agentPrefix!.endsWith("split brief")).toBe(true);
+    expect(spec).not.toHaveProperty("role");
+  });
+
+  it("a start with a role that does not exist still starts, unchanged", async () => {
+    const r = rig();
+    await r.starter.fromRequest(
+      { projectId: r.pond.id, text: "look", role: "Ghost" },
+      { agent: "claude", model: "opus-5-5-1m" },
+    );
+    expect(r.created[0]).toMatchObject({ model: "opus-5-5-1m" });
+    expect(r.created[0]).not.toHaveProperty("agentPrefix");
+    expect(r.created[0]).not.toHaveProperty("role");
   });
 });

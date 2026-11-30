@@ -665,6 +665,31 @@ Duck = { id, projectId, name, role?, colourSeed, open: boolean, currentSessionId
 Place = { kind: "stream", workspaceId, branch }     // absent: Main, a plain-folder pond, or no session yet
 ```
 
+#### Duck roles (spec 22.7)
+
+A role is one Markdown file: a small front-matter block, then the instructions that go in front of the Duck's first prompt.
+Pond roles live in `<pond folder>/.squeak/roles/*.md`, personal ones in `<support dir>/roles/*.md`; a Pond role replaces a
+personal one of the same name (any case).
+
+```
+---
+name: Reviewer
+description: Reads the change and says what is wrong with it
+model: sonnet-5-5-1m
+effort: high
+tools: read, shell
+---
+Review only; do not edit files. Name the file and line for every finding.
+```
+
+`name` is required. `model` is a catalog id or a Claude family alias (`opus`, `sonnet`); an unknown model keeps the role
+usable and the start's own model is used (`resolveModel` in `duck-roles.ts` is where slice 22.9's named fallback goes).
+`effort` is `low`, `medium` or `high` (dropped when the model takes none). `tools` is a comma list from `read`, `edit`,
+`shell`, `web`, `squeak` (slice 22.8 enforces it); leaving it out allows every kind. A bad file is skipped and shown in
+the list with a one-line reason. `GET /native/projects/<id>/roles` answers `{ roles: [{ name, description, model, effort,
+tools, source: "pond" | "personal" }], invalid: [{ file, reason }] }`, Pond roles first. A start takes an optional `role`
+(`POST /native/sessions`, `POST /native/ponds/<id>/threads`, `start_chat`); an unknown role starts the Duck unchanged.
+
 #### Ducks start Pond-wide and choose their Streams (flag `ducksOwnBranch`, `SQUEAK_DUCKS_OWN_BRANCH`, on by default)
 
 Replaces "Ducks own their branch" (ADR 0003, `docs/adr/0003-ducks-start-pond-wide.md`). Host side in

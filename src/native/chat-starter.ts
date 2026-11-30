@@ -1,5 +1,6 @@
 import { decide, VIEWERS_CANT_START, type StartDucks } from "../shared/pond-policy.js";
 import type { SessionHost, CreateSpec } from "./host.js";
+import { findRole, listRoles, roleStart, type DuckRole, type RoleList } from "./duck-roles.js";
 import { builtinChatModels } from "./model-catalog.js";
 import { ducksOwnBranch, parsePlace, placeFromAliases, PlacementError, projectOfSession } from "./placement.js";
 import type { Placement } from "./placement.js";
@@ -28,7 +29,9 @@ export interface StartAnswer {
   where: "pond" | null;
   refusal: null | { reason: StartRefusalReason; sentence: string };
   /** What a start without choices uses; present when `may`. */
-  defaults: { agent: SessionRow["agent"]; model: string } | null;
+  defaults: { agent: SessionRow["agent"]; model: string; effort?: string } | null;
+  /** A plain sentence when the start can go ahead but something it asked for was not found (a role). Additive. */
+  note?: string;
 }
 
 /** The Pond facts `plan` decides from, gathered by the caller (`flotilla/mount.ts`); this module never reads a Pond. */
@@ -94,6 +97,8 @@ export interface ChatStarterOptions {
   workspaces: WorkspaceManager;
   placement: Placement;
   room: Pick<Room, "candidates">;
+  /** The daemon's support directory: where personal Duck roles live (`<supportDir>/roles`). Absent: Pond roles only. */
+  supportDir?: string;
 }
 
 /** What the people-facing start route passes once it has checked the agent, model and any split brief. */
@@ -126,7 +131,8 @@ export class ChatStarter {
    * Starts a chat in a folder the caller already chose. When Ducks choose their Streams the chat gets its Duck at once
    * (unless the spec names one), and a chat that starts inside a Stream's folder counts as that Duck joining it.
    */
-  async create(spec: CreateSpec): Promise<SessionRow> {
+  async create(asked: CreateSpec): Promise<SessionRow> {
+    const spec = this.withRole(asked);
     const session = await this.o.host.create(spec);
     const done = spec.duckId ? session : this.withDuck(session);
     if (ducksOwnBranch() && done.workspaceId) {
@@ -134,6 +140,50 @@ export class ChatStarter {
       if (duck) this.o.store.joinDuckStream(duck.id, done.workspaceId);
     }
     return done;
+  }
+
+  /**
+   * A spec that names a `role` takes the role's model (when the catalog knows it, else the spec's own), its effort and its
+   * instructions, which go in front of the first prompt for the agent. A role that is not there changes nothing: a start
+   * never fails over a role. The `role` field itself never reaches the host.
+   */
+  private withRole(spec: CreateSpec): CreateSpec {
+    const { role, ...rest } = spec;
+    if (!role) return rest;
+    const found = this.findRoleFor(this.projectIdOf(spec), role);
+    if (!found) return rest;
+    const r = roleStart(found, { agent: spec.agent, model: spec.model });
+    return {
+      ...rest,
+      agent: r.agent,
+      model: r.model,
+      ...(r.effort ? { effort: r.effort } : {}),
+      agentPrefix: spec.agentPrefix ? `${r.prefix}\n\n${spec.agentPrefix}` : r.prefix,
+    };
+  }
+
+  /** The project a spec starts in: its stream's project, else the project whose folder it is. */
+  private projectIdOf(spec: Pick<CreateSpec, "cwd" | "workspaceId">): string | null {
+    const { store } = this.o;
+    const ws = spec.workspaceId ? store.getWorkspace(spec.workspaceId) : undefined;
+    if (ws) return ws.projectId;
+    return store.listProjects().find((p) => p.rootPath === spec.cwd)?.id ?? null;
+  }
+
+  private foldersOf(projectId: string | null) {
+    return {
+      pondRoot: (projectId ? this.o.store.getProject(projectId)?.rootPath : null) ?? null,
+      supportDir: this.o.supportDir,
+    };
+  }
+
+  private findRoleFor(projectId: string | null, name: string): DuckRole | null {
+    return findRole(this.foldersOf(projectId), name);
+  }
+
+  /** The roles a person may pick in this Pond (Pond files first), and the files that were skipped and why. */
+  roles(projectId: string | null): RoleList {
+    return listRoles(this.foldersOf(projectId));
   }
 
   private withDuck(session: SessionRow): SessionRow {
@@ -153,6 +203,7 @@ export class ChatStarter {
     let workspaceId: string | null = null;
     const projectId = str(b.projectId);
     const text = str(b.text);
+    const role = str(b.role);
     const spec = (): CreateSpec => ({
       cwd: cwd!,
       agent: chat.agent,
@@ -162,6 +213,7 @@ export class ChatStarter {
       workspaceId,
       ...(text ? { text } : {}),
       ...(chat.agentPrefix ? { agentPrefix: chat.agentPrefix } : {}),
+      ...(role ? { role } : {}),
     });
     if (b.main !== undefined && typeof b.main !== "boolean") throw new PlacementError("main must be true or false");
     if (b.place !== undefined) {
@@ -240,8 +292,15 @@ export class ChatStarter {
   }
 
   /** May this person start a Duck here, which Mac runs it, where, and if not why (`planStart`, with this Pond's defaults). */
-  plan(facts: StartFacts, projectId: string | null): StartAnswer {
-    return planStart(facts, () => this.defaultsFor(projectId));
+  plan(facts: StartFacts, projectId: string | null, opts: { role?: string } = {}): StartAnswer {
+    const base = planStart(facts, () => this.defaultsFor(projectId));
+    if (!opts.role || !base.may || !base.defaults) return base;
+    // With a role the defaults are the role's; a role that is not there still lets the start go ahead (plain defaults + a note).
+    const found = this.findRoleFor(projectId, opts.role);
+    if (!found)
+      return { ...base, note: `There is no role called “${opts.role}” here; the start uses the usual defaults.` };
+    const r = roleStart(found, base.defaults);
+    return { ...base, defaults: { agent: r.agent, model: r.model, ...(r.effort ? { effort: r.effort } : {}) } };
   }
 
   /**
@@ -283,6 +342,7 @@ export class ChatStarter {
       text: spec.text + (spec.attach?.(cwd) ?? ""),
       duckId: spec.duck.id,
       room: true,
+      ...(spec.role ? { role: spec.role } : {}),
     });
   }
 
@@ -292,6 +352,7 @@ export class ChatStarter {
     text: string,
     title: string,
     attach?: (cwd: string) => string,
+    role?: string,
   ): Promise<SessionRow> {
     const project = this.o.store.getProject(projectId);
     if (!project) throw new TaskError("No such pond.", 404);
@@ -305,6 +366,7 @@ export class ChatStarter {
       title: title || taskTitle(text),
       text: text + (attach?.(project.rootPath) ?? ""),
       room: true,
+      ...(role ? { role } : {}),
     });
   }
 

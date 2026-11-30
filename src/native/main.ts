@@ -118,7 +118,7 @@ export async function runHost(supportDir: string): Promise<void> {
   // One place starts every chat: the jobs, the agent tools, the Planner and the routes all go through the starter.
   const sources = new WorkspaceSources({ store, workspaces });
   const placement = new Placement({ store, workspaces, sources });
-  const starter = new ChatStarter({ store, host, workspaces, placement, room });
+  const starter = new ChatStarter({ store, host, workspaces, placement, room, supportDir });
   // Routing a new Task: this Mac's own models by default (the bundled squeak-decider helper), Haiku by the setting or
   // whenever the helper cannot answer. The setting is read on every Task, so a change needs no restart.
   const decider = createDecider({

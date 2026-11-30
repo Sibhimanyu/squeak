@@ -121,6 +121,7 @@ export async function startInProject(
       workspaceId: existing.id,
       text: spec.text,
       ...(spec.agentPrefix ? { agentPrefix: spec.agentPrefix } : {}),
+      ...(spec.role ? { role: spec.role } : {}),
     });
     return { sessionId: session.id };
   }
@@ -145,6 +146,7 @@ export async function startInProject(
     ...(ws ? { workspaceId: ws.id } : {}),
     text: spec.text,
     ...(spec.agentPrefix ? { agentPrefix: spec.agentPrefix } : {}),
+    ...(spec.role ? { role: spec.role } : {}),
   });
   return { sessionId: session.id };
 }
@@ -315,6 +317,7 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
         workspaceId: ws.id,
         text: spec.text,
         ...(spec.agentPrefix ? { agentPrefix: spec.agentPrefix } : {}),
+        ...(spec.role ? { role: spec.role } : {}),
       });
       return { sessionId: session.id };
     },
