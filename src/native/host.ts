@@ -72,7 +72,7 @@ import {
 import { compactRequest } from "./slash-commands.js";
 import { DEFAULT_PAGE_TURNS, TimelineLog, TimelineRecorder } from "./timeline-log.js";
 import type { ReplyDelta, TimelineEvent } from "./timeline.js";
-import { chatStatusWire, classify, isBusyStatus, isWaitingStatus } from "../shared/chat-status.js";
+import { chatStatusWire, classify, isBusyStatus, isWaitingStatus, stallOf } from "../shared/chat-status.js";
 import type { NativeStore } from "./store.js";
 import { PendingInput } from "./pending-input.js";
 import { FileLocks, lockedMessage, type FileClash } from "./file-locks.js";
@@ -805,14 +805,47 @@ export class SessionHost extends EventEmitter {
       row.needsYou = { reason, ...(text ? { text } : {}) };
     }
     // The one rule, beside the old fields. Inputs: status, errorSeenAt, updatedAt (as for `needsYou` above) and the
-    // Ducklings that keep the chat working. The row has no asks, looping or stalled input today, so none is passed.
+    // Ducklings that keep the chat working, and `stalled` (the one clock, `stalledOf`). No asks or looping input today.
     const helpers = helpersKeepWorking(ducklings, Date.now()) ? Math.max(1, ducklings?.running ?? 0) : 0;
+    const nowMs = Date.now();
     const c = classify(
-      { status: s.status, errorSeenAt: s.errorSeenAt, updatedAt: s.updatedAt, ducklingsRunning: helpers },
-      { nowMs: Date.now() },
+      {
+        status: s.status,
+        errorSeenAt: s.errorSeenAt,
+        updatedAt: s.updatedAt,
+        ducklingsRunning: helpers,
+        stalled: this.stalledOf(s.status, helpers > 0, ducklings, this.runners.get(s.id)?.activity?.(), nowMs),
+      },
+      { nowMs },
     );
     row.chatStatus = chatStatusWire(c);
     return busy ? { ...row, busy: true } : row;
+  }
+
+  /**
+   * The one stall rule for a native chat (01.10a): a turn runs, or a helper works, and no event of any kind arrived
+   * for 3 min (10 min while a tool call is open). The clock is the latest of the runner's last event (`lastAt`: output,
+   * progress, tool result) and a running Duckling's `lastSeenAt`, which `system/task_progress` rows advance. A chat
+   * that waits on a person is not stalled. A running shell counts as an open tool.
+   */
+  private stalledOf(
+    status: string,
+    helpersRunning: boolean,
+    ducklings: Ducklings | undefined | null,
+    act: { lastAt: number; toolOpen?: boolean } | undefined,
+    nowMs: number,
+  ): boolean {
+    if (status !== "working" && !helpersRunning) return false;
+    let lastEventAt = act?.lastAt ?? 0;
+    let toolOpen = act?.toolOpen === true;
+    if (helpersRunning) {
+      for (const d of ducklings?.items ?? []) {
+        if (d.status !== "running" || d.wait) continue;
+        lastEventAt = Math.max(lastEventAt, Date.parse(d.lastSeenAt ?? d.startedAt) || 0);
+        if (d.kind === "shell") toolOpen = true;
+      }
+    }
+    return stallOf({ lastEventAt, toolOpen, nowMs });
   }
 
   /**

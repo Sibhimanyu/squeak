@@ -29,7 +29,7 @@ export interface Duckling {
   status: DucklingStatus;
   startedAt: string;
   endedAt?: string;
-  /** For `unknown`: the last time anything about it was seen. */
+  /** The last time anything about it was seen: for `unknown`, and for `running` (the stall clock; progress rows count). */
   lastSeenAt?: string;
   summary?: string;
   /** When the agent took the report in: its next assistant row after the task-notification. Optional, absent until then. */
@@ -240,7 +240,8 @@ export class DucklingTracker {
     if (
       row.kind === "system/task_started" ||
       row.kind === "system/task_notification" ||
-      row.kind === "system/task_updated"
+      row.kind === "system/task_updated" ||
+      row.kind === "system/task_progress"
     ) {
       this.feedTask(row.kind.slice("system/".length), p, row.createdAt);
       return;
@@ -560,7 +561,7 @@ export class DucklingTracker {
           status: t.status,
           startedAt: t.startedAt,
           ...(t.endedAt ? { endedAt: t.endedAt } : {}),
-          ...(t.status === "unknown" && t.lastSeenAt ? { lastSeenAt: t.lastSeenAt } : {}),
+          ...((t.status === "unknown" || t.status === "running") && t.lastSeenAt ? { lastSeenAt: t.lastSeenAt } : {}),
           ...(t.summary && t.status !== "running" ? { summary: t.summary } : {}),
           ...(t.reportedAt ? { reportedAt: t.reportedAt } : {}),
           ...(t.exitCode !== undefined ? { exitCode: t.exitCode } : {}),
