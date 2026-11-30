@@ -44,15 +44,28 @@ public enum PondWash {
         }
     }
 
-    /// How far down a Duck page the wash reaches, in points: it fades out over this, with no band edge.
-    public static let duckFadeHeight = PondQuietTint.fadeHeight
+    /// How far down the top wash reaches, in points: twice the top bar plus the tab strip (2 x (44 + 36), `Metrics.header`
+    /// and `Metrics.tabStrip`). The one value the layout reads; the Pond page and the Duck page both fade over it.
+    public static let topFadeHeight = 160.0
 
-    /// The wash's strength at `fraction` (0 top, 1 end) of the fade: a smooth ease-out (smootherstep), 1 at the top, exactly 0 and
-    /// flat at the end, so the gradient has no visible edge where it stops.
+    /// The same value under its older name (the Duck page's top surface).
+    public static let duckFadeHeight = topFadeHeight
+
+    /// The wash's strength at `fraction` (0 top, 1 end) of the fade: smoothstep eased out (1 - 3t^2 + 2t^3), 1 at the top,
+    /// exactly 0 at the end, flat at both ends so there is no visible edge where it starts or stops.
     public static func duckFade(at fraction: Double) -> Double {
         let t = min(max(fraction, 0), 1)
-        // Quadratic ease-out: strongest at the very top (no flat shoulder), flat at the end.
-        return (1 - t) * (1 - t)
+        return 1 - t * t * (3 - 2 * t)
+    }
+
+    /// The gradient's stop table: `count + 1` samples of `duckFade`, `top` at location 0 down to exactly 0 at location 1.
+    /// A view multiplies its colour's own opacity by each `opacity`; enough stops that no band shows.
+    public static func stops(count: Int, top: Double = 1) -> [(location: Double, opacity: Double)] {
+        let n = max(count, 1)
+        return (0...n).map { i in
+            let f = Double(i) / Double(n)
+            return (location: f, opacity: i == n ? 0 : top * duckFade(at: f))
+        }
     }
 
     /// Text that must stay readable on a wash: ink and muted (WCAG 2 AA, 4.5:1).

@@ -12,8 +12,8 @@ public enum PondQuietTint {
     public static let lightnessOffset = 0.05
     /// The strongest the tint gets, at the top edge, per appearance.
     public static func maxOpacity(dark: Bool) -> Double { dark ? 0.55 : 0.5 }
-    /// The tint fades to nothing within this many points.
-    public static let fadeHeight = 120.0
+    /// The tint fades to nothing within this many points (`PondWash.topFadeHeight`).
+    public static let fadeHeight = PondWash.topFadeHeight
     /// The most the blended top of the tint may differ from its ground (OKLab distance): "quiet" as a number.
     public static let maxPeakDistance = 0.045
 

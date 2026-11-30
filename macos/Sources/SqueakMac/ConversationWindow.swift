@@ -210,7 +210,7 @@ struct ConversationView: View {
                             
                             toggleSidebar: toggleSidebar
                         )
-                        .squeakWindowCanvas()
+                        .pondWashGround()
                         if placement == .underCentre { DockBottomZone(session: model.selectedSession, columnHeight: columnHeight) }
                     }
                     // The centre takes every point the sidebar and right zone leave (never a width worked out from a
@@ -256,6 +256,8 @@ struct ConversationView: View {
                 .background(GeometryReader { g in
                     Color.clear.onAppear { columnHeight = g.size.height }.onChange(of: g.size.height) { _, h in columnHeight = h }
                 })
+                // Every column draws the same wash from the window's very top (`pondWashGround`), so they read as one surface.
+                .environment(\.pondWashKey, paneOpen ? PondColour.openPond(model.selectedSession) : nil)
                 // Thin strips at the edges that have no zone, while a panel is being dragged.
                 .overlay(alignment: .trailing) {
                     if chatOpen, dock.dragging != nil, !showsInspector { DockEdgeStrip(zone: .right) }

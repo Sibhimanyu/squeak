@@ -35,7 +35,7 @@ import Testing
 
 @Suite struct PondSurfaceMetricsTests {
     @Test func theTintFadesOutWithinAboutOneHundredTwentyPointsAndCoversBothRows() {
-        #expect(PondQuietTint.fadeHeight <= 120)
+        #expect(PondQuietTint.fadeHeight <= 160)
         #expect(PondWash.duckFadeHeight == PondQuietTint.fadeHeight)
         #expect(PondBarMetrics.surfaceHeight == PondBarMetrics.height + PondBarMetrics.subheaderHeight)
         #expect(PondBarMetrics.surfaceHeight <= PondQuietTint.fadeHeight)

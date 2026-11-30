@@ -43,7 +43,7 @@ struct WorkPaneRail: View {
         .padding(.top, CGFloat(RailMetrics.topPadding))
         .frame(width: WorkPaneMetrics.railWidth)
         .frame(maxHeight: .infinity)
-        .background(Theme.bg.ignoresSafeArea())
+        .pondWashGround()
         .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Rail")

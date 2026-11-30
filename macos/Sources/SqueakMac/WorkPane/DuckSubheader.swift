@@ -126,8 +126,9 @@ private struct StreamChip: View {
     }
 }
 
-/// The top surface's tint: the Pond's quiet tint (chroma and lightness capped, low opacity) behind the bar and the subheader, easing out over `PondWash.duckFadeHeight`
-/// into the chat ground (eased stops, so no band edge). Same treatment in light and dark; the colour resolves per appearance.
+/// The top surface's tint: the Pond's quiet tint (chroma and lightness capped, low opacity), easing out over `PondWash.topFadeHeight`
+/// into the ground by `PondWash.stops` (smoothstep, so no band and no visible end). Same treatment in light and dark; the colour resolves
+/// per appearance. A static gradient: no animation, no blur.
 struct DuckPondGradient: View {
     let colour: Color
 
@@ -135,13 +136,46 @@ struct DuckPondGradient: View {
     init(colour: Color) { self.colour = colour }
 
     var body: some View {
-        let steps = 16
         LinearGradient(
-            stops: (0...steps).map { i in
-                let f = Double(i) / Double(steps)
-                return Gradient.Stop(color: colour.opacity(PondWash.duckFade(at: f)), location: f)
-            },
+            stops: PondWash.stops(count: 32).map { Gradient.Stop(color: colour.opacity($0.opacity), location: $0.location) },
             startPoint: .top, endPoint: .bottom)
-            .frame(height: CGFloat(PondWash.duckFadeHeight))
+            .frame(height: CGFloat(PondWash.topFadeHeight))
     }
+}
+
+private struct PondWashKey: EnvironmentKey { static let defaultValue: String? = nil }
+
+extension EnvironmentValues {
+    /// The open pond whose wash the columns draw (set once by ConversationWindow; nil draws the plain ground).
+    var pondWashKey: String? {
+        get { self[PondWashKey.self] }
+        set { self[PondWashKey.self] = newValue }
+    }
+}
+
+/// One column's opaque ground: `Theme.bg` with the Pond's wash on it, from the very top of the window (under the unified title bar, by
+/// layout only) down over `PondWash.topFadeHeight`. The wash is purely vertical, so every column that draws this from the window
+/// top reads as one seamless surface, and each stays opaque while it slides (nothing shows through a moving pane). The sidebar keeps
+/// its own material and never draws this.
+struct PondWashLayer: View {
+    let pond: String?
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Theme.bg
+            DuckPondGradient(pond: pond)
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+    }
+}
+
+private struct PondWashGround: ViewModifier {
+    @Environment(\.pondWashKey) private var pond
+    func body(content: Content) -> some View { content.background { PondWashLayer(pond: pond) } }
+}
+
+extension View {
+    /// The column's opaque ground with the Pond wash (see `PondWashLayer`).
+    func pondWashGround() -> some View { modifier(PondWashGround()) }
 }

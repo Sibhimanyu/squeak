@@ -740,7 +740,8 @@ struct DockZoneBody: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
+        // The right zone's column draws the wash ground; the others keep a plain one.
+        .background(zone == .right ? Color.clear : Theme.bg)
     }
 }
 
@@ -763,7 +764,7 @@ struct DockRightColumn: View {
         .frame(width: width)
         .frame(maxHeight: .infinity)
         .clipped()
-        .background(Theme.bg.ignoresSafeArea())
+        .pondWashGround()
         .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea() }
     }
 }

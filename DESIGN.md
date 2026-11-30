@@ -262,6 +262,10 @@ is working. Maths in `SqueakMacCore/Ponds/PondWash.swift` (tested): the accent l
 opacity, lowered until `ink` and `muted` stay 4.5:1 on the result. Body text is never tinted; a surface with no pond keeps
 its neutral.
 
+The wash at the top is one static surface behind the centre column and the right rail, from the window's very top
+(under the unified title bar) down 160pt (`PondWash.topFadeHeight`, twice the bar plus tab strip), eased by smoothstep
+(`PondWash.stops`) so it has no band and no visible end. The sidebar keeps its own material.
+
 **The colour is the logo's own.** "From the logo" offers up to three real colours (`LogoColours`: opaque pixels grouped,
 white, black, grey and anti-aliased edges ignored; the most vivid first, then by prominence), shown exactly as they are and
 stored as `#rrggbb` (older `hue:` and named values still read). Everything derived starts from that colour: the accent
