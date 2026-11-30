@@ -1,4 +1,5 @@
 import { pondCounts, type DuckFlags, type PondCounts } from "../fleet/pond-counts.js";
+import type { CheckWork } from "../native/check-work.js";
 import { placeInRows, type MainRepoFinder } from "../remote/pond-match.js";
 
 export { pondByFolder } from "../remote/pond-match.js";
@@ -94,6 +95,12 @@ export interface DirPond {
   /** The project's main folder: how a terminal's cwd finds it. Not for display. */
   folder?: string;
   /**
+   * "Can Ducks check their work here?" (spec 23 item 4): what the daemon found in the project's folder on this Mac
+   * (tests, lint, a run script) and the sentence to show. Project ponds only; a joined pond has no folder here, so
+   * no field. Absent from an older daemon: show nothing.
+   */
+  checkWork?: CheckWork;
+  /**
    * What this person may do here, said by the daemon (surfaces decide nothing). "owner": a pond this Mac owns or
    * follows a project of. "remote": someone else's pond, you talk to their agents on their Mac (no code: no changes,
    * files, terminals, branches, Create PR, agent or model pickers). "git": your own agents on your own Mac, code
@@ -134,6 +141,8 @@ export interface DirectoryInput {
   ownThreads?: boolean;
   /** The ducks of a project's pond as flags; with it each project row carries `duckCounts`. */
   ducks?: (projectId: string) => readonly DuckFlags[];
+  /** What the project's folder offers for checking work (cached by the caller; this module reads no file). */
+  checkWork?: (project: DirProject) => CheckWork;
 }
 
 const STREAMS_MAX = 20;
@@ -265,6 +274,7 @@ export function buildDirectory(input: DirectoryInput): PondDirectory {
       counts: { threads: 0, needsYou: 0, working: 0 },
       ...(input.ducks ? { duckCounts: pondCounts(input.ducks(project.id)) } : {}),
       ...(project.rootPath ? { folder: project.rootPath } : {}),
+      ...(project.rootPath && input.checkWork ? { checkWork: input.checkWork(project) } : {}),
     });
   }
   const seen = new Set(rows.map((r) => r.id));
