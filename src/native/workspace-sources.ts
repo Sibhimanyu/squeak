@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { withSystemProxyEnv } from "../squeak/system-proxy.js";
+import { defaultGit } from "../utils/git.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -40,8 +41,14 @@ interface Run {
 
 export type Runner = (file: string, args: string[], cwd: string, timeoutMs: number) => Promise<Run>;
 
-const defaultRun: Runner = (file, args, cwd, timeoutMs) =>
-  new Promise((resolve) => {
+const defaultRun: Runner = (file, args, cwd, timeoutMs) => {
+  // `git` goes through the shared helper (same cwd, timeout, 8 MB buffer, proxy env); `gh` and others spawn as before.
+  if (file === "git") {
+    return defaultGit
+      .run(cwd, args, { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, env: withSystemProxyEnv() })
+      .then((r) => ({ code: r.ok ? 0 : typeof r.code === "number" ? r.code : 1, stdout: r.stdout, stderr: r.stderr }));
+  }
+  return new Promise((resolve) => {
     execFile(
       file,
       args,
@@ -56,6 +63,7 @@ const defaultRun: Runner = (file, args, cwd, timeoutMs) =>
       },
     );
   });
+};
 
 export interface WorkspaceSourcesOptions {
   store: NativeStore;

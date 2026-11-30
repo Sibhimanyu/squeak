@@ -1,12 +1,11 @@
 import type { ShowAck, ShowRequest } from "./show-relay.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { defaultGit, gitFailure } from "../utils/git.js";
 import { logger } from "../utils/logger.js";
 import {
   MAX_ICON_BYTES,
@@ -28,8 +27,6 @@ import { createdLine, joinedLine, leftLine, RULE } from "./room-voice.js";
 import type { DiffCommentRow, NativeStore } from "./store.js";
 import { NO_CHANGES, NO_STREAMS } from "./version-history.js";
 import type { AgentKind, SessionRow } from "./types.js";
-
-const run = promisify(execFile);
 
 /**
  * Squeak's own tools for the agents it runs, served as an MCP server (streamable HTTP, JSON responses only) at
@@ -541,7 +538,11 @@ export class AgentTools {
     this.now = deps.now ?? Date.now;
     this.git =
       deps.git ??
-      (async (cwd, args) => (await run("git", args, { cwd, maxBuffer: 16 * 1024 * 1024, timeout: 30_000 })).stdout);
+      (async (cwd, args) => {
+        const r = await defaultGit.run(cwd, args, { maxBuffer: 16 * 1024 * 1024, timeout: 30_000 });
+        if (!r.ok) throw gitFailure(args, r);
+        return r.stdout;
+      });
   }
 
   private session(id: string): SessionRow {

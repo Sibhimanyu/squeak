@@ -1,13 +1,10 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 
 import { DiffReader, type ChangeFile, type ChangeSet } from "../fleet/diff-view.js";
+import { defaultGit, gitFailure } from "../utils/git.js";
 import type { Room } from "./room.js";
 import type { NativeStore } from "./store.js";
-
-const execFileAsync = promisify(execFile);
 
 /** Files listed per Duck (and for Main); more are counted in `totals` and flagged `truncated`. */
 export const POND_CHANGES_MAX_FILES = 200;
@@ -54,13 +51,13 @@ export interface PondChangesReply {
 
 export type RunGit = (dir: string, args: string[]) => Promise<string>;
 
-const defaultRunGit: RunGit = async (dir, args) =>
-  (
-    await execFileAsync("git", ["-C", dir, "-c", "core.quotepath=off", ...args], {
-      maxBuffer: 16 * 1024 * 1024,
-      timeout: 10_000,
-    })
-  ).stdout;
+const defaultRunGit: RunGit = async (dir, args) => {
+  // `-C dir` (not cwd) as before; a failed run throws with stdout, stderr and code attached.
+  const full = ["-C", dir, "-c", "core.quotepath=off", ...args];
+  const r = await defaultGit.run(process.cwd(), full, { maxBuffer: 16 * 1024 * 1024, timeout: 10_000 });
+  if (!r.ok) throw gitFailure(full, r);
+  return r.stdout;
+};
 
 /**
  * Every Duck's changed files in a Pond, grouped by Duck and Stream, plus Main's uncommitted changes. It reads through
