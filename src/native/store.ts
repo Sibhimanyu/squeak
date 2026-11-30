@@ -8,6 +8,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 
 import { compactPayload } from "./compact.js";
+import type { RoomPostKind } from "../shared/room-documents.js";
 
 import type {
   AgentKind,
@@ -278,7 +279,7 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
 export const ROOM_KEEP_POSTS = 2000;
 
 export type RoomAuthorKind = "person" | "agent" | "squeak";
-export type RoomPostKind = "working" | "done" | "needs" | "message" | "handoff" | "plan";
+export type { RoomPostKind };
 export type RoomLevel = "room" | "agents";
 
 /** One `show` tool call kept for the Artifacts tab (`GET /native/projects/<id>/artifacts`). */
