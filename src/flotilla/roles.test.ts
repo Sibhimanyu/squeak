@@ -266,9 +266,14 @@ describe("Viewer, Member and the Owner", () => {
   it("a role change lands on the next read", async () => {
     await A.service.changeRole(pondId, B.service.me.id, "viewer");
     await B.service.refresh(pondId);
-    expect((await B.service.view(pondId)).me).toMatchObject({ role: "viewer", caps: { message: false, start: false } });
+    const asViewer = (await B.service.view(pondId)).me;
+    expect(asViewer).not.toHaveProperty("caps");
+    expect(asViewer).toMatchObject({ role: "viewer" });
+    expect(asViewer.can).toMatchObject({ "message-duck": expect.any(String), "post-room": expect.any(String) });
     await A.service.changeRole(pondId, B.service.me.id, "member");
     await B.service.refresh(pondId);
-    expect((await B.service.view(pondId)).me).toMatchObject({ role: "member", caps: { message: true, start: true } });
+    const asMember = (await B.service.view(pondId)).me;
+    expect(asMember).toMatchObject({ role: "member" });
+    expect(asMember.can).toMatchObject({ "answer-question": true, "post-room": true });
   });
 });

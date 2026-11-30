@@ -37,7 +37,6 @@ import {
   verifyText,
 } from "./crypto.js";
 import {
-  capsOf,
   DEFAULT_POLICY,
   isReachDucks,
   isStartDucks,
@@ -49,7 +48,6 @@ import {
   TALK_IN_ROOM,
   type Action,
   type CanMap,
-  type Caps,
   type Context,
   type MemberPolicyView,
   type PolicySettings,
@@ -476,8 +474,6 @@ export interface MemberView {
   /** The member's machine's name (null for a browser). */
   nestName: string | null;
   client: "mac" | "web";
-  /** What this member may do now, derived from the role; kept so an older client's shape decodes. */
-  caps?: Caps;
   /** This person's effective policy (the Pond's setting with their own override laid over it), for the People page. */
   policy?: MemberPolicyView;
   /** What the policy lets this person do here: action to true, or the sentence that says why not. */
@@ -539,7 +535,6 @@ export interface PondView {
     name: string;
     role: Role;
     nest: string | null;
-    caps?: Caps;
     /** Every action this person may do here: true, or the sentence that says why not. Surfaces draw from it, never from the role. */
     can?: CanMap;
     /** The actions in `can` that are refused but that a per-request Owner grant could lift. */
@@ -2744,12 +2739,6 @@ export class FlotillaService extends EventEmitter {
     return next;
   }
 
-  /** What a member may do in this pond now (derived from their role; the owner always may). */
-  private capsIn(pond: LocalPond, members: Map<string, MemberDoc>, memberId: string): Caps {
-    if (this.standing(pond).owner && memberId === this.identity.id) return capsOf("owner");
-    return capsOf(members.get(memberId)?.role ?? pond.role);
-  }
-
   /** Owner: a member becomes a viewer or a member. Their member document is signed again; the key does not change. */
   async changeRole(pondId: string, memberId: string, role: Role): Promise<void> {
     const pond = this.activePond(pondId);
@@ -3738,8 +3727,6 @@ export class FlotillaService extends EventEmitter {
         nest: m.nest,
         nestName: m.nest,
         client: m.client ?? (m.nest === null ? "web" : "mac"),
-        // Derived from the role, in the shape older clients read.
-        caps: capsOf(m.role),
         policy: memberPolicyView(this.policyOf(pond), m.id),
         can: this.standingOfMember(pond, m).canAll(),
         online: online.has(m.id),
@@ -3759,7 +3746,6 @@ export class FlotillaService extends EventEmitter {
         name: this.nameIn(),
         role: pond.role,
         nest: me.nest,
-        caps: this.capsIn(pond, members, me.id),
         can: this.standing(pond).canAll(),
         askable: this.standing(pond).askableAll(),
         policy: memberPolicyView(this.policyOf(pond), this.selfId(pond)),
@@ -3935,7 +3921,6 @@ export class FlotillaService extends EventEmitter {
           device: read.device,
           role: member.role,
           name: this.shownName(pond, member),
-          caps: capsOf(member.role),
           can: (action, ctx = {}) => this.standingOfMember(pond, member).verdict(action, ctx),
           ...(doc.seq !== undefined ? { seq: doc.seq } : {}),
           ...(doc.at !== undefined ? { at: doc.at } : {}),
@@ -3995,7 +3980,6 @@ export class FlotillaService extends EventEmitter {
         }
         return {
           lists: kinds.map((kind, i) => signedRows(kind, read.lists[i + 1]!, members)),
-          caps: this.capsIn(pond, members, this.selfId(pond)),
           owner: await this.ownerStanding(pond, members),
           note: noteOf(read.raws[0]),
         };
@@ -4029,7 +4013,6 @@ export class FlotillaService extends EventEmitter {
         }
       },
       noteAnswered: (ids) => this.noteAnswered(pondId, ids),
-      caps: async () => this.capsIn(pond, await this.members(pond), this.selfId(pond)),
       can: (action, ctx = {}) => this.standing(pond).verdict(action, ctx),
       owner: async () => this.ownerStanding(pond, await this.members(pond)),
     };

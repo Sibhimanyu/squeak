@@ -662,7 +662,8 @@ describe("a Member's Tasks need the Owner's approval", () => {
   it("a Member has no per-Member switch: the view carries no canStartTasks", async () => {
     const view = (await A.service.view(pondId)).members.find((m) => m.id === B.service.me.id)!;
     expect(view).not.toHaveProperty("canStartTasks");
-    expect(view.caps).toMatchObject({ message: true, answer: true });
+    expect(view).not.toHaveProperty("caps");
+    expect(view.can).toMatchObject({ "answer-question": true });
   });
 
   it("Make task from a Member's Mac waits for the Owner, who approves it from the Room; the Member sees it wait", async () => {

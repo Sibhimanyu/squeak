@@ -3,13 +3,13 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import * as perms from "./permissions.js";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { sealAt, signedText, signText } from "./crypto.js";
 import {
   askableOf,
   canMap,
-  capsOf,
   CAN_ACTIONS,
   decide,
   DEFAULT_POLICY,
@@ -122,10 +122,15 @@ describe("thread authority: role x action x starter x private", () => {
 });
 
 describe("roles", () => {
-  it("there is no per-Member switch: caps come from the role alone, and a Member's start waits for the Owner", () => {
-    expect(capsOf("member")).toEqual({ see: true, diffs: true, message: true, answer: true, start: true });
-    expect(capsOf("viewer")).toEqual({ see: true, diffs: true, message: false, answer: false, start: false });
-    expect(capsOf("owner").start).toBe(true);
+  it("there is no per-Member switch: the role and the policy decide, and a Member's start waits for the Owner", () => {
+    expect(ok(member, "answer-question", thread("M"))).toBe(true);
+    expect(ok(viewer, "answer-question", thread("O"))).toBe(false);
+    expect(ok(viewer, "start-thread", thread("O"))).toBe(false);
+    expect(decide(member, "start-duck", { via: "room" }, DEFAULT_POLICY).ok).toBe(true);
+    expect(decide(owner, "start-duck", {}, DEFAULT_POLICY)).toEqual({ ok: true });
+  });
+  it("the caps flags are gone: nothing exports Caps or capsOf", () => {
+    expect(Object.keys(perms)).not.toContain("capsOf");
   });
   it("a Viewer cannot post, message, answer or start anything", () => {
     for (const a of ["start-thread", "message-duck", "answer-question"] as const) {
