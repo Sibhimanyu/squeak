@@ -29,6 +29,7 @@ struct ImageChip: View {
         }
         .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
+        .imageHoverPreview(token.isImage ? source.previewURL(token)?.path : nil)
         .help("Show \(token.name)")
         .accessibilityLabel("Picture \(token.name). Press to show")
     }
