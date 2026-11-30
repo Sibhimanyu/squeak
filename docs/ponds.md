@@ -111,6 +111,7 @@ Each Pond has one channel at `channels/<pondChannelId>/<kind>/<doc>`. The relay'
 - `keys`/member id — the rotated pond key sealed to that member.
 - `room`/post id — one Room post, written only by the Owner's Mac (see "The Room reaches Members").
 - `rposts`/time-ordered id — a Member's Room message waiting for the Owner's Mac.
+- Commands, Member asks, inbox documents and Room posts carry an optional idempotency `key` (`IDEMPOTENCY_KEY` in `src/shared/pond-wire.ts`), fresh per document and unread until 21.6b; a reader drops an invalid key and still reads the document.
 - `rtasks`/task id (`:` as `-`) — a Task as Members see it, written only by the Owner's Mac.
 
 Live output is batched at 250 ms, never token by token. Each event has a per-thread `seq`; a client resumes from its last `seq`.

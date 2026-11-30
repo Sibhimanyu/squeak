@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
@@ -11,7 +11,8 @@ import type { MessageRow, RequestRow, Resolution, SessionRow } from "../native/t
 import { FlotillaBridge, type HostPort } from "./bridge.js";
 import { openAt, randomId, sealAt, signedText, signText } from "./crypto.js";
 import { FlotillaService } from "./service.js";
-import { FlotillaError } from "./types.js";
+import { FlotillaError, readCommand } from "./types.js";
+import { IDEMPOTENCY_KEY } from "../shared/pond-wire.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 
@@ -228,6 +229,27 @@ describe("two Macs over one store", () => {
     const theirs = (await V.service.threads(pondId)).find((t) => t.id === threadId)!;
     expect(theirs.participants!.map((p) => p.name)).toEqual(["Aarav", "Sibhi"]);
     expect(theirs.participants![0]).toMatchObject({ memberId: B.service.me.id });
+  });
+
+  it("every document a Mac writes for the Owner's Mac carries a fresh valid idempotency key (21.6a)", async () => {
+    const put = vi
+      .spyOn(FlotillaService.prototype as unknown as { put: () => Promise<void> }, "put")
+      .mockResolvedValue(undefined as never);
+    try {
+      await B.service.requestArtifacts(pondId);
+      await B.service.sendCommand(pondId, threadId, { kind: "diff" } as never).catch(() => undefined);
+      await B.service.queueForOwner(pondId, { removeDevice: "gone-device" });
+      const written = (put.mock.calls as unknown as Array<[unknown, string, string, Record<string, unknown>]>).filter(
+        ([, kind]) => kind === "tcmds" || kind === "rposts",
+      );
+      expect(written.length).toBeGreaterThanOrEqual(2);
+      for (const [, , , doc] of written) expect(doc["key"]).toMatch(IDEMPOTENCY_KEY);
+      expect(new Set(written.map(([, , , doc]) => doc["key"])).size).toBe(written.length);
+      const cmd = written.find(([, kind]) => kind === "tcmds")![3];
+      expect(readCommand(cmd)?.key).toBe(cmd["key"]);
+    } finally {
+      put.mockRestore();
+    }
   });
 
   it("a viewer cannot send, and a forged viewer command is refused by the starter", async () => {

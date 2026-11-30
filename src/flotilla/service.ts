@@ -16,6 +16,7 @@ import {
   openAt,
   openFromMember,
   randomId,
+  newKey,
   randomKey,
   sealAt,
   sealToMember,
@@ -4391,6 +4392,7 @@ export class FlotillaService extends EventEmitter {
       issuedAt: now,
       expiresAt: now + Math.min(lifeMs, MAX_COMMAND_LIFE_MS),
       nonce: randomId(12),
+      key: newKey(),
       ...(input.text !== undefined ? { text: input.text } : {}),
       ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
       ...(input.answer !== undefined ? { answer: input.answer } : {}),
@@ -4499,6 +4501,7 @@ export class FlotillaService extends EventEmitter {
       issuedAt: now,
       expiresAt: now + 5 * 60_000,
       nonce: randomId(12),
+      key: newKey(),
       ...(id ? { path: id } : {}),
     };
     await this.put(pond, "tcmds", cmd.id, cmd);
@@ -4756,7 +4759,7 @@ export class FlotillaService extends EventEmitter {
     if (pond.role === "owner") throw new FlotillaError("That is your own Mac.", 400);
     const at = this.now();
     const id = `${at.toString(36).padStart(9, "0")}-${randomId(6)}`;
-    await this.put(pond, "rposts", id, { v: 1, id, text: "", at, ...act });
+    await this.put(pond, "rposts", id, { v: 1, id, text: "", at, key: newKey(), ...act });
     return id;
   }
 

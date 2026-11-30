@@ -21,6 +21,12 @@ export const POND_ID = /^[A-Za-z0-9_-]{22,64}$/;
 export const MEMBER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** A document id inside a channel kind: 1-80 URL-safe characters. */
 export const DOC_ID = /^[A-Za-z0-9_-]{1,80}$/;
+/** An optional idempotency key on a command, a Member's ask, an inbox document or a Room post: 8-80 URL-safe characters. */
+export const IDEMPOTENCY_KEY = /^[A-Za-z0-9_.:-]{8,80}$/;
+/** A valid key, or undefined: a missing, mistyped or odd key is dropped and the document it rides on still reads. */
+export const readKey = (v: unknown): string | undefined =>
+  typeof v === "string" && IDEMPOTENCY_KEY.test(v) ? v : undefined;
+
 /** The loose address shape the relay checks (no spaces, one @); `EMAIL_STRICT` is the deliverable check mail.js adds. */
 export const EMAIL_SHAPE = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
 /** The stricter deliverable address check the invitation mail uses. */

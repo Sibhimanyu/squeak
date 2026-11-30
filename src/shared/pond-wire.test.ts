@@ -2,7 +2,16 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { INVITE_STATES, POND_ID, RELAY_KINDS, TASK_STATES, kindsWith, normEmail } from "./pond-wire.js";
+import {
+  IDEMPOTENCY_KEY,
+  INVITE_STATES,
+  POND_ID,
+  RELAY_KINDS,
+  TASK_STATES,
+  kindsWith,
+  normEmail,
+  readKey,
+} from "./pond-wire.js";
 
 const RELAY = path.join(__dirname, "../../cloud/catalyst-relay/functions/squeak_relay");
 // scripts/ is outside tsconfig rootDir, so the generator is loaded by path at run time.
@@ -48,5 +57,13 @@ describe("pond-wire", () => {
     expect(normEmail("  Pat@Example.COM ")).toBe("pat@example.com");
     expect(normEmail(null)).toBe("");
     expect(normEmail(undefined)).toBe("");
+  });
+  it("an idempotency key is 8 to 80 safe characters; anything else reads as no key", () => {
+    expect(IDEMPOTENCY_KEY.test("k-12345678")).toBe(true);
+    expect(readKey(crypto.randomUUID())).toBeDefined();
+    expect(readKey("a".repeat(80))).toBeDefined();
+    for (const bad of ["a".repeat(7), "a".repeat(81), "has space!", "", undefined, 12345678, {}]) {
+      expect(readKey(bad)).toBeUndefined();
+    }
   });
 });

@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { IDEMPOTENCY_KEY } from "../shared/pond-wire.js";
 
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
@@ -230,6 +231,37 @@ describe("the Room reaches Members", () => {
         .map((p) => p.text),
     ).toEqual(["two (earlier clock)", "one", "three"]);
     expect(after.posts.slice(-3).every((p, i, all) => i === 0 || p.seq > all[i - 1]!.seq)).toBe(true);
+  });
+
+  it("a posted message and a Task request carry a fresh valid key; readInboxDoc keeps or drops it (21.6a)", async () => {
+    const put = vi.spyOn(FlotillaService.prototype as unknown as { put: () => Promise<void> }, "put");
+    try {
+      const sent = await bSync.post(pondId, "keyed");
+      const task = await bSync.makeTask(pondId, `m-${sent.id}`).catch(() => null);
+      const written = (put.mock.calls as unknown as Array<[unknown, string, string, Record<string, unknown>]>)
+        .filter(([, kind]) => kind === "rposts")
+        .map(([, , , doc]) => doc);
+      expect(written.length).toBeGreaterThanOrEqual(task ? 2 : 1);
+      for (const doc of written) {
+        expect(doc["key"]).toMatch(IDEMPOTENCY_KEY);
+        expect(readInboxDoc(doc)?.key).toBe(doc["key"]);
+      }
+    } finally {
+      put.mockRestore();
+    }
+    const base = { v: 1, id: "p1", text: "hi", at: 5 };
+    expect(readInboxDoc({ ...base, key: "k-12345678" })?.key).toBe("k-12345678");
+    expect(readInboxDoc({ ...base, key: "k".repeat(200) })).toEqual({ ...base });
+    expect(readInboxDoc(base)).toEqual({ ...base });
+    expect(readInboxDoc({ ...base, text: "", leave: true, key: "k-12345678" })).toMatchObject({
+      key: "k-12345678",
+      act: { leave: true, key: "k-12345678" },
+    });
+    expect(readInboxDoc({ ...base, text: "", task: { messageId: "m1" }, key: "bad" })).toEqual({
+      ...base,
+      text: "",
+      task: { messageId: "m1" },
+    });
   });
 
   it("applies a waiting post once, however often the inbox is replayed", async () => {
