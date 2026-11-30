@@ -156,7 +156,7 @@ extension AppModel {
     var setupFlowFacts: SetupFlowFacts {
         SetupFlowFacts(
             setup: setupFacts, detection: setup.detection,
-            hasActiveSession: sessions.contains { $0.state == .working || $0.state == .blocked || $0.state == .finished || $0.alive == true },
+            hasActiveSession: sessions.contains { $0.isWorkingNow || $0.waitsOnPerson || $0.chatStatus?.recent == true || $0.alive == true },
             signedIn: account.email != nil,
             phonePaired: !(channels.remote?.activeDevices.isEmpty ?? true),
             connectBusy: daemon.busy || setup.hooksBusy,

@@ -23,7 +23,7 @@ import Testing
 
     /// Today's view files that still compare a chat's state. Slices 01.7a to 01.7e empty it.
     static let allowlist: Set<String> = [
-        "AppModel+Setup.swift", "AppModel.swift", "ChatExtrasViews.swift", "CommandPaletteView.swift", "DashboardCapture.swift",
+        "ChatExtrasViews.swift", "CommandPaletteView.swift", "DashboardCapture.swift",
         "HistoryViews.swift", "HomePage.swift", "PopupHome.swift", "PopupSession.swift", "QuickComposer.swift",
         "SessionDetailView.swift", "SetupSteps.swift", "ThreadPanel.swift", "TipsModel.swift", "WorkbenchCentre.swift",
         "WorkbenchSidebar.swift",
