@@ -182,7 +182,7 @@ struct ArtifactViewerPage: View {
     private func header(_ item: ArtifactItem) -> some View {
         let extras = metaExtras
         return HStack(spacing: Space.s) {
-            if sidebarHidden { Color.clear.frame(width: PaneToggle.clearance(fullScreen: true, revealed: model.fullScreenLightsRevealed) + PaneToggle.barPadding + PaneToggle.size + WorkbenchNavigation.reserve - Space.l) }
+            if sidebarHidden { Color.clear.frame(width: model.titleBarInset(sidebarHidden: sidebarHidden, barPadding: Space.l)) }
             Button { model.closeArtifact() } label: {
                 Lucide(.arrowLeft, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
             }
