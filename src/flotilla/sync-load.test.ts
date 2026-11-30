@@ -9,7 +9,7 @@ import { FlotillaService } from "./service.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 
-const LOCATION = { provider: "firebase", databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
+const LOCATION = { provider: "firebase" as const, databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
 const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 /** A relay that, like the real one, tells every watcher (the writer too) after each write. */

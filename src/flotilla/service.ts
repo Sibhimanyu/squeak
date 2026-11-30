@@ -21,6 +21,7 @@ import {
   standingOf,
 } from "./pond-standing.js";
 import type { ChannelDoc } from "../cloud/store.js";
+import { realtimeDatabaseOrigin, relayBaseUrl, type CloudLocation } from "../cloud/location.js";
 import {
   generateMemberKey,
   memberIdOf,
@@ -203,7 +204,7 @@ export const VIEWERS_READ = "Viewers can read but not send.";
 export const noMessageWithoutAsking = (starter: string): string =>
   `Only ${starter} can message this thread while it runs without asking.`;
 const LOCAL_ONLY = "This pond is only on this Mac until you invite someone.";
-const NO_CLOUD = "Set up a cloud store (Firebase or Catalyst) before inviting someone to a pond.";
+const NO_CLOUD = "Connect to the relay before inviting someone to a pond.";
 
 /** A pond-scoped relay token a member holds (docs/ponds.md, "Scoped tokens"). */
 interface HeldToken {
@@ -219,6 +220,21 @@ type StoredStatus = "pending" | "active" | "removed" | "denied" | "revoked" | "e
 const NEEDS_PROJECT = "A pond is made from a project. Choose a project; names are not ponds.";
 const ONE_PER_PROJECT = "That project already has a pond.";
 const TERMINAL: readonly StoredStatus[] = ["removed", "denied", "revoked", "expired"];
+
+/** Where a Pond's store is: a Mac's own location, or a member device's relay URL alone (it holds a pond token, never the key). */
+export type PondLocation = CloudLocation | { provider: "catalyst"; relayUrl: string };
+
+/**
+ * A stored Pond's location as a valid one, or null: a value this build cannot use never stops a Pond from loading, it is
+ * read as "no location of its own" and the Mac's store answers (as for a Pond made before locations).
+ */
+export function readPondLocation(value: unknown): PondLocation | null {
+  const at = value as { provider?: unknown; databaseUrl?: unknown; relayUrl?: unknown; relayKey?: unknown } | null;
+  if (!at || typeof at !== "object") return null;
+  if (at.provider === "firebase") return realtimeDatabaseOrigin(at.databaseUrl) ? (value as PondLocation) : null;
+  if (at.provider !== "catalyst" || !relayBaseUrl(at.relayUrl)) return null;
+  return at.relayKey === undefined || typeof at.relayKey === "string" ? (value as PondLocation) : null;
+}
 
 interface LocalPond {
   id: string;
@@ -258,7 +274,7 @@ interface LocalPond {
   policy?: PondPolicy;
   role: Role;
   ownerKey: string;
-  location: unknown;
+  location: PondLocation | null;
   /** Pond keys by version. The newest is `current`. */
   keys: Record<string, string>;
   current: number;
@@ -365,12 +381,12 @@ export interface FlotillaOptions {
   /** How long list() and view() wait on the relay before they answer with the last good read (default 6 s). */
   budgetMs?: number;
   /** Where this Mac's store is: a Firebase database address, or a Catalyst relay's URL and key. */
-  location?: unknown;
+  location?: CloudLocation;
   /**
    * Opens a store: with `pondToken` for a member (they never hold the relay key), without it for the location this
    * Mac owns.
    */
-  storeFor?: (location: unknown, pondToken?: string | null) => CloudStore;
+  storeFor?: (location: PondLocation, pondToken?: string | null) => CloudStore;
   /** Catalyst only: how an owner's Mac asks the relay for pond-scoped tokens. Absent with Firebase. */
   relay?: PondRelay | null;
   /** Catalyst only: the relay's invite record (one per address, the only source of an invite's state). Absent with Firebase. */
@@ -665,8 +681,6 @@ export class FlotillaService extends EventEmitter {
   private readonly pendingWake = new Map<string, number>();
   /** Every way a Pond ends, and how it becomes shared (pond-ending.ts). It alone decides local versus shared. */
   private readonly endings: PondEnding;
-  /** Ponds on a relay that has no share route yet (an older one): the first invite names the Pond so it makes the row. */
-  private readonly legacyRelay = new Set<string>();
 
   constructor(private readonly options: FlotillaOptions) {
     super();
@@ -678,6 +692,7 @@ export class FlotillaService extends EventEmitter {
     this.pondsFile = new SecretFile(path.join(dir, "ponds.json"), () => ({ ponds: {} }));
     // Same at-rest protection as the keys beside it (0600, in the 0700 folder).
     this.snapshotFile = new SecretFile(path.join(dir, "snapshot.json"), () => ({ ponds: {} }));
+    for (const pond of Object.values(this.pondsFile.data.ponds)) pond.location = readPondLocation(pond.location);
     this.on("changed", (pondId: string) => this.summaryCache.delete(pondId));
   }
 
@@ -1755,9 +1770,7 @@ export class FlotillaService extends EventEmitter {
       throw new FlotillaError(`Invite between 1 and ${MAX_EMAILS_PER_SEND} people at a time.`);
     const port = this.invitePort();
     await this.prepareFirstInvite(pondId);
-    const results = await this.viaRelay(() =>
-      port.create(pond.id, { emails, role, ...(this.legacyRelay.has(pond.id) ? { pondName: pond.name } : {}) }),
-    );
+    const results = await this.viaRelay(() => port.create(pond.id, { emails, role }));
     this.emit("changed", pond.id);
     return { results };
   }
@@ -3040,14 +3053,12 @@ export class FlotillaService extends EventEmitter {
     this.save();
   }
 
-  /** The relay knows this Pond, with this account as Owner (idempotent). A relay without the route leaves the first invite to create it. */
+  /** The relay knows this Pond, with this account as Owner (idempotent). */
   private async ensureAtRelay(pondId: string): Promise<void> {
     const pond = this.pond(pondId);
     const port = this.options.invites;
     if (!port?.ensurePond) return;
-    const made = await this.viaRelay(() => port.ensurePond!(pond.id, pond.name));
-    if (made === "unsupported") this.legacyRelay.add(pond.id);
-    else this.legacyRelay.delete(pond.id);
+    await this.viaRelay(() => port.ensurePond!(pond.id, pond.name));
   }
 
   /** Owner only: a new pond key sealed to every current member, whose old tokens are ended and issued again. */

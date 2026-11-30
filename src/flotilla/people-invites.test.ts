@@ -12,7 +12,7 @@ import { named } from "./named-account.test-fixture.js";
 import { FlotillaService } from "./service.js";
 import type { Ripple } from "./types.js";
 
-const LOCATION = { provider: "firebase", databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
+const LOCATION = { provider: "firebase" as const, databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
 const dirs: string[] = [];
 afterAll(() => dirs.forEach((d) => fs.rmSync(d, { recursive: true, force: true })));
 
@@ -29,9 +29,9 @@ function fakeRelay() {
       return "shared";
     },
     async create(pondId, input) {
-      calls.push(`create ${input.emails.join(",")} ${input.role} ${input.pondName}`);
-      // The relay refuses a Pond it was not told about unless the (older) caller names it.
-      if (!known.has(pondId) && !input.pondName) throw new InviteRefused("This Pond isn't shared yet.", 404);
+      calls.push(`create ${input.emails.join(",")} ${input.role}`);
+      // The relay refuses a Pond it was not told about.
+      if (!known.has(pondId)) throw new InviteRefused("This Pond isn't shared yet.", 404);
       return input.emails.map((email) => {
         if (email === "in@example.com")
           return {
@@ -118,7 +118,7 @@ describe("inviting by email through the relay", () => {
     const r = await service.inviteEmails(pond.id, ["asha@example.com", "in@example.com"], "viewer");
     expect([...docs.keys()].some((k) => k.endsWith("/pond/meta"))).toBe(true);
     // Shared first, then invited: the invite no longer carries the Pond's name (the relay refuses a Pond it was not told about).
-    expect(relay.calls).toEqual(["share greenroom", "create asha@example.com,in@example.com viewer undefined"]);
+    expect(relay.calls).toEqual(["share greenroom", "create asha@example.com,in@example.com viewer"]);
     expect(r.results[0]).toMatchObject({ ok: true, status: "invited", invite: { state: "pending", role: "viewer" } });
     expect(r.results[1]).toEqual({
       email: "in@example.com",

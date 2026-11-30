@@ -93,7 +93,7 @@ const nostore = {
 describe("a Catalyst pond hands out scoped tokens, never the relay key", () => {
   const relay = relayFetch();
   const ownerStore = new CatalystStore({ baseUrl: RELAY_URL, relayKey: KEY, fetch: relay.fetch });
-  const ownerLocation = { provider: "catalyst", relayUrl: RELAY_URL, relayKey: KEY };
+  const ownerLocation = { provider: "catalyst" as const, relayUrl: RELAY_URL, relayKey: KEY };
   const storeFor = (loc: unknown, token?: string | null): CloudStore => {
     const l = loc as typeof ownerLocation;
     if (token) return new CatalystStore({ baseUrl: l.relayUrl, pondToken: token, fetch: relay.fetch });
@@ -219,7 +219,7 @@ describe("a Firebase store keeps working, with no tokens", () => {
   });
 
   it("a member is let in and removed with no relay", async () => {
-    const location = { provider: "firebase", databaseUrl: "https://squeak-x-default-rtdb.firebaseio.com" };
+    const location = { provider: "firebase" as const, databaseUrl: "https://squeak-x-default-rtdb.firebaseio.com" };
     const make = (name: string, owner: boolean) =>
       new FlotillaService({
         store: new RtdbRest(url),

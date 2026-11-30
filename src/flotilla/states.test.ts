@@ -13,7 +13,7 @@ import { named } from "./named-account.test-fixture.js";
 // The stashed own-thread mode (docs/ponds.md): these tests exercise it, so it is on here.
 process.env.SQUEAK_POND_OWN_THREADS = "on";
 
-const LOCATION = { provider: "firebase", databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
+const LOCATION = { provider: "firebase" as const, databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
 
 /** One shared in-memory cloud with hooks: per-member refusals (401), outages and slowness, to act out a real relay. */
 class World {

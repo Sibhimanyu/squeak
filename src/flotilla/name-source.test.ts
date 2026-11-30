@@ -9,7 +9,7 @@ import { named } from "./named-account.test-fixture.js";
 import { FlotillaService, type AccountPort } from "./service.js";
 
 // A person's name has one source: their Squeak account (name, else email). Nothing on the Mac or in a pond can change how a person is shown.
-const LOCATION = { provider: "firebase", databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
+const LOCATION = { provider: "firebase" as const, databaseUrl: "https://squeak-test-default-rtdb.firebaseio.com" };
 
 function memoryStore(): CloudStore {
   const docs = new Map<string, ChannelDoc>();

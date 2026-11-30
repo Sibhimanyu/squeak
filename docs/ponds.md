@@ -108,7 +108,9 @@ The phone channel's rule holds: **a Mac trusts a key, not a server.**
 ## Transport
 
 Shared Ponds use `CloudStore` (`src/cloud/store.ts`) on Squeak's hosted Catalyst relay. A Data Streams notice
-wakes a read through the store. Existing Realtime Database installs can use their legacy store until they move.
+wakes a read through the store. A Pond's stored `location` is a `PondLocation` (`service.ts`: a `CloudLocation`, or a member
+device's `{ provider: "catalyst", relayUrl }` with no key). An old Realtime Database location still reads (the phone channel and
+Cliq stay on it); `readPondLocation` maps anything else in `ponds.json` to null at load, so a Pond always loads.
 
 Each Pond has one channel at `channels/<pondChannelId>/<kind>/<doc>`. The relay's `kinds.json` lists its document kinds.
 
@@ -242,8 +244,8 @@ supplies each step (`FlotillaService.endingPort`), the module owns the sequence 
   make the Pond exist at the relay (`POST /ponds/<id>/share { name }`). `sharing` is `local`, `sharing` (started, not finished) or
   `shared`. Invite calls it first, so every Pond the person owns can invite, with no Ducks and no cloud record. The relay's
   invite route refuses a Pond it was not told about (404 `unknown-pond`), but still makes one when the invite names it
-  (`pondName`), so Squeak for Mac 2.35.5 and older keep working; a Mac that finds no share route (an older relay) falls back to
-  sending `pondName` itself.
+  (`pondName`), so Squeak for Mac 2.35.5 and older keep working. The Mac no longer sends `pondName`: every relay has the share
+  route, so a 404 or 405 on it is an error that stops the invite (the Pond stays `sharing`, and the next invite tries again).
 
 ## Members are accounts (2026-11-17)
 
