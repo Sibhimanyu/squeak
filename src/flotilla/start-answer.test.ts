@@ -37,7 +37,7 @@ function mac(name: string) {
 interface Inside {
   commandRefusal(kind: string, reason: string): string;
   ownerStarter: ((pondId: string, request: { memberId: string }) => Promise<void>) | null;
-  pond(id: string): { pendingStarts?: unknown[] };
+  pond(id: string): { requests?: Array<{ state: string }> };
   identity: { id: string };
 }
 const inside = (s: FlotillaService): Inside => s as unknown as Inside;
@@ -90,7 +90,11 @@ describe("one start answer", () => {
         } else {
           await attempt;
           // `ask` is held for approval; `owner` is not held (it starts at once).
-          expect(inside(A).pond(created.id).pendingStarts?.length ?? 0).toBe(answer.where === "ask" ? 1 : 0);
+          expect(
+            inside(A)
+              .pond(created.id)
+              .requests?.filter((r) => r.state === "open").length ?? 0,
+          ).toBe(answer.where === "ask" ? 1 : 0);
         }
       });
     }

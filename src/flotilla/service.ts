@@ -22,6 +22,8 @@ import {
 } from "./pond-standing.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import { realtimeDatabaseOrigin, relayBaseUrl, type CloudLocation } from "../cloud/location.js";
+import { readKey } from "../shared/pond-wire.js";
+import type { AskableAction, MemberAsk } from "../shared/pond-documents.js";
 import {
   generateMemberKey,
   memberIdOf,
@@ -313,33 +315,69 @@ interface LocalPond {
   results?: Array<{ doc: string; until: number }>;
   /** Nonce -> its command's expiry, kept until then. */
   nonces: Record<string, number>;
-  /** The Owner's Mac: Ducks Members asked for, waiting for the Owner's Approve or Decline (never in the cloud). */
-  pendingStarts?: PendingStart[];
-  /** A Member's Mac: Ducks this person asked for that the Owner has not answered yet. */
+  /**
+   * The Owner's Mac: what Members asked for (a Duck, a word with one), waiting for the Owner's answer, and the declines
+   * that still block a new ask for 24 h (never in the cloud). Only `open` and `declined` are kept; an allowed or
+   * withdrawn request is removed when it settles.
+   */
+  requests?: AccessRequest[];
+  /** A Member's Mac: what this person asked for that the Owner has not answered yet. */
   asked?: AskedStart[];
 }
 
-/** A Member's request for a Duck, held on the Owner's Mac until the Owner decides. `requestId` is the Member's own. */
-export interface PendingStart {
-  requestId: string;
+export type AccessRequestState = "open" | "allowed" | "declined" | "withdrawn";
+
+/**
+ * A Member's request for something the policy refuses them but an Owner grant could lift (spec 13), held on the Owner's
+ * Mac until the Owner answers. A start request is one with `action: "start-duck"` (it also names the Duck). `key` is the
+ * idempotency key it was asked under and its identity; `requestId` is what the Member's Mac and the Duck carry (the key
+ * for an ask, the Member's own id for an older `start`).
+ */
+export interface AccessRequest {
+  key: string;
   memberId: string;
+  action: AskableAction;
+  text: string;
+  at: number;
+  state: AccessRequestState;
+  requestId: string;
   /** The Member's name when they asked; the view reads the current one. */
   name: string;
-  text: string;
-  agent: "claude" | "codex";
-  model: string;
+  agent?: "claude" | "codex";
+  model?: string;
   title?: string;
-  at: number;
+  threadId?: string;
+  /** When it was declined: a decline blocks asking the same action again for 24 h. */
+  settledAt?: number;
 }
 
-/** What a Member's Mac remembers of its own request, to say "Waiting for Sibhi". */
+/** An access request for a Duck: the Duck's agent and model are named. */
+export type StartRequest = AccessRequest & { agent: "claude" | "codex"; model: string };
+
+/** What a Member's Mac remembers of its own request, to say "Asked Sibhi, waiting". */
 export interface AskedStart {
   requestId: string;
   title: string;
   at: number;
+  /** An ask (not an older start request): what it asked for. Absent on a start request made before access requests. */
+  action?: AskableAction;
 }
 
 /** One Duck waiting for the Owner, as a surface draws it. `mine` is true on the Member's own Mac. */
+export interface AccessRequestView {
+  key: string;
+  requestId: string;
+  memberId: string;
+  name: string;
+  action: AskableAction;
+  title: string;
+  /** What was asked (the Owner sees what they are answering); absent on a Member's Mac. */
+  text?: string;
+  at: number;
+  state: AccessRequestState;
+  mine: boolean;
+}
+
 export interface PendingStartView {
   requestId: string;
   memberId: string;
@@ -550,6 +588,8 @@ export interface PondView {
   ripples: Array<Ripple & { actorName?: string }>;
   /** Ducks waiting for the Owner's approval: all of them on the Owner's Mac, a Member's own on theirs. */
   starts?: PendingStartView[];
+  /** Every open request: all of them on the Owner's Mac, a Member's own (with its state) on theirs. `starts` is its start-duck part. */
+  requests?: AccessRequestView[];
   presence: PresenceDoc[];
   holds: Hold[];
   me: {
@@ -644,6 +684,11 @@ export const OWN_THREADS_OFF =
 /** A Member may have this many requests waiting for the Owner's approval at once; a request lapses after a day. */
 const PENDING_STARTS_PER_MEMBER = 10;
 const PENDING_START_LIFE_MS = 24 * 60 * 60_000;
+/** A decline blocks asking the same action again for this long (docs/ponds.md, "Access requests"). */
+const DECLINE_BLOCK_MS = 24 * 60 * 60_000;
+/** What `decide` needs to judge an ask: where a Duck is asked from, or a thread nobody in particular started. */
+const askContext = (action: AskableAction): Context =>
+  action === "start-duck" ? { via: "direct" } : { thread: { starter: "", private: false } };
 
 /** A store's one-feed-read of several collections and plain documents (`CatalystStore.readMany`). */
 type ReadMany = (
@@ -3778,11 +3823,24 @@ export class FlotillaService extends EventEmitter {
     ripples.sort((a, b) => b.at - a.at);
     const threads = threadsRead.map((t) => this.decorateThread(t, online, me.id));
     const needsYou = this.needsCount(pond, threads);
-    const starts = this.startsView(pond, members, me, ripples, threads);
+    const requests = this.requestsView(pond, members, me, threads);
+    // The older `starts` list: the open start-duck requests, in the shape clients already read.
+    const starts: PendingStartView[] = requests
+      .filter((r) => r.state === "open" && r.action === "start-duck")
+      .map(({ requestId, memberId, name, title, text, at, mine }) => ({
+        requestId,
+        memberId,
+        name,
+        title,
+        ...(text !== undefined ? { text } : {}),
+        at,
+        mine,
+      }));
     return {
       pond: this.summary(pond, members.size, threads.length, needsYou),
       cloud: this.hasCloud(),
       ...(starts.length ? { starts } : {}),
+      ...(requests.length ? { requests } : {}),
       members: [...members.values()].map((m) => ({
         id: m.id,
         name: this.shownName(pond, m),
@@ -4800,6 +4858,69 @@ export class FlotillaService extends EventEmitter {
   }
 
   /**
+   * A Member asks the Owner for an action their role is refused but a grant could lift (spec 13). Only an askable refusal
+   * can be asked; the Owner's Mac decides again when it applies the ask. `key` is the idempotency key (a retry of the same
+   * ask passes the same one). One open request per action: a second one is refused here (and dropped by the Owner's Mac).
+   */
+  async askOwner(
+    pondId: string,
+    input: {
+      action: AskableAction;
+      text: string;
+      agent?: string;
+      model?: string;
+      title?: string;
+      threadId?: string;
+      key?: string;
+    },
+  ): Promise<{ key: string; ownerName: string }> {
+    const pond = this.activePond(pondId);
+    if (this.standing(pond).owner) throw new FlotillaError("That is your own Mac.", 400);
+    const members = await this.members(pond);
+    const ctx = askContext(input.action);
+    const refusal = this.standing(pond).can(input.action, ctx);
+    if (refusal === true) throw new FlotillaError("You can do that without asking.", 400);
+    if (!this.standing(pond).askable(input.action, ctx)) throw new FlotillaError(refusal, 403);
+    const owner = members.get(memberIdOf(pond.ownerKey));
+    if (!owner) throw new FlotillaError("Can't reach Squeak's cloud.", 503);
+    const text = input.text.trim();
+    if (!text) throw new FlotillaError("empty message");
+    const now = this.now();
+    const live = (pond.asked ?? []).filter((a) => now - a.at < PENDING_START_LIFE_MS);
+    const key = readKey(input.key) ?? newKey();
+    if (live.some((a) => a.requestId === key)) return { key, ownerName: owner.name };
+    if (live.some((a) => a.action === input.action && !this.askAnswered(pond, a.requestId)))
+      throw new FlotillaError("You already asked for that: it is waiting for the Owner.", 409);
+    const ask = readMemberAct({ key, ask: { ...input, text } })?.ask;
+    if (!ask)
+      throw new FlotillaError(input.action === "start-duck" ? "choose Claude or Codex and a model" : "invalid request");
+    await this.queueForOwner(pondId, { key, ask });
+    pond.asked = [
+      ...live,
+      { requestId: key, action: input.action, title: (ask.title ?? text).replace(/\s+/g, " ").slice(0, 80), at: now },
+    ].slice(-PENDING_STARTS_PER_MEMBER);
+    this.save();
+    this.emit("changed", pondId);
+    return { key, ownerName: owner.name };
+  }
+
+  /** A Member withdraws their own open request: it stops waiting here and on the Owner's Mac. */
+  async withdrawAsk(pondId: string, key: string): Promise<void> {
+    const pond = this.activePond(pondId);
+    if (this.standing(pond).owner) throw new FlotillaError("That is your own Mac.", 400);
+    if (!(pond.asked ?? []).some((a) => a.requestId === key))
+      throw new FlotillaError("That request is no longer waiting.", 404);
+    await this.queueForOwner(pondId, { withdraw: { key } });
+    pond.asked = (pond.asked ?? []).filter((a) => a.requestId !== key);
+    this.save();
+    this.emit("changed", pondId);
+  }
+
+  private askAnswered(pond: LocalPond, requestId: string): boolean {
+    return (pond.answered ?? []).includes(requestId);
+  }
+
+  /**
    * A Member's Mac asks the Owner's Mac for something that must wait if that Mac is away: a post, a Task, a Duck, leaving, ending
    * a device. One sealed, signed `rposts` document in the Pond's own queue: the cloud gives it its place in the one order, and
    * the Owner's Mac applies it, oldest first, when it is running (`applyMemberAct`, room-sync.ts).
@@ -4869,6 +4990,10 @@ export class FlotillaService extends EventEmitter {
       const member = (await this.members(pond)).get(from.id);
       if (member && devicesOf(member).some((d) => d.id === act.removeDevice))
         await this.removeDevice(pondId, from.id, act.removeDevice).catch(() => undefined);
+    } else if (act.ask) {
+      await this.receiveAsk(pondId, from, act.key, act.ask).catch(() => undefined);
+    } else if (act.withdraw) {
+      await this.settleRequest(pondId, act.withdraw.key, from.id).catch(() => undefined);
     } else if (act.start) {
       const r = act.start;
       // The Owner's own device (their browser) asks for a Duck: no approval, it starts at once, as it would on this Mac.
@@ -4876,16 +5001,17 @@ export class FlotillaService extends EventEmitter {
         if (this.startAnswer(pondId, from).where !== "this-mac") return;
         await this.dedupe(pondId, from.id, act.key, async () => {
           if (!this.takeStartSlot(pondId, from.id) || !this.ownerStarter) return undefined;
-          const started = await this.ownerStarter(pondId, {
-            requestId: r.requestId,
-            memberId: from.id,
-            name: from.name,
-            text: r.text,
-            agent: r.agent,
-            model: r.model,
-            ...(r.title ? { title: r.title } : {}),
-            at: this.now(),
-          });
+          const started = await this.ownerStarter(
+            pondId,
+            this.startRequest(from, {
+              requestId: r.requestId,
+              key: act.key,
+              text: r.text,
+              agent: r.agent,
+              model: r.model,
+              title: r.title,
+            }),
+          );
           return started || "started";
         }).catch(() => undefined);
         return;
@@ -4911,8 +5037,8 @@ export class FlotillaService extends EventEmitter {
   }
 
   /** Set by the bridge: starts the Owner's own Duck at once (no approval). Without it this Mac drops the Owner's own start. */
-  private ownerStarter: ((pondId: string, request: PendingStart) => Promise<string | void>) | null = null;
-  setOwnerStarter(starter: ((pondId: string, request: PendingStart) => Promise<string | void>) | null): void {
+  private ownerStarter: ((pondId: string, request: StartRequest) => Promise<string | void>) | null = null;
+  setOwnerStarter(starter: ((pondId: string, request: StartRequest) => Promise<string | void>) | null): void {
     this.ownerStarter = starter;
   }
 
@@ -4953,16 +5079,17 @@ export class FlotillaService extends EventEmitter {
       const agent = cmd.agent === "codex" ? "codex" : cmd.agent === "claude" ? "claude" : null;
       if (!text || !agent || !cmd.model) throw new FlotillaError("choose Claude or Codex and a model");
       if (!this.ownerStarter) return undefined;
-      const started = await this.ownerStarter(pondId, {
-        requestId: cmd.requestId ?? cmd.id,
-        memberId: from.id,
-        name: from.name,
-        text,
-        agent,
-        model: cmd.model,
-        ...(cmd.title ? { title: cmd.title } : {}),
-        at: this.now(),
-      });
+      const started = await this.ownerStarter(
+        pondId,
+        this.startRequest(from, {
+          requestId: cmd.requestId ?? cmd.id,
+          key: cmd.key,
+          text,
+          agent,
+          model: cmd.model,
+          title: cmd.title,
+        }),
+      );
       return started || "started";
     });
   }
@@ -4985,6 +5112,52 @@ export class FlotillaService extends EventEmitter {
     return !!key && this.ledger.seen(`${pondId}:${memberId}`, key) !== undefined;
   }
 
+  /** A start request as the Owner's Mac holds or runs it: key and request id default to each other. */
+  private startRequest(
+    from: { id: string; name: string },
+    r: {
+      requestId: string;
+      key?: string | undefined;
+      text: string;
+      agent: "claude" | "codex";
+      model: string;
+      title?: string | undefined;
+    },
+  ): StartRequest {
+    return {
+      key: r.key ?? r.requestId,
+      requestId: r.requestId,
+      memberId: from.id,
+      name: from.name,
+      action: "start-duck",
+      text: r.text,
+      agent: r.agent,
+      model: r.model,
+      ...(r.title ? { title: r.title } : {}),
+      at: this.now(),
+      state: "open",
+    };
+  }
+
+  /** The Owner's Mac's requests that still count: open ones for a day, declines for the 24 h they block a new ask. */
+  private requestsOf(pond: LocalPond): AccessRequest[] {
+    const now = this.now();
+    const all = pond.requests ?? [];
+    const kept = all.filter((r) =>
+      r.state === "open"
+        ? now - r.at < PENDING_START_LIFE_MS
+        : r.state === "declined" && now - (r.settledAt ?? r.at) < DECLINE_BLOCK_MS,
+    );
+    if (kept.length !== all.length) pond.requests = kept;
+    return kept;
+  }
+
+  private findOpen(pond: LocalPond, id: string, action?: AskableAction): AccessRequest | undefined {
+    return this.requestsOf(pond).find(
+      (r) => r.state === "open" && (r.key === id || r.requestId === id) && (!action || r.action === action),
+    );
+  }
+
   /**
    * The Owner's Mac: a Member's verified `start` is recorded as waiting (who asked and the first message) and shown to
    * the Owner to Approve or Decline. Nothing runs, and nothing is spent, until then. Said to the Room in one line.
@@ -4996,65 +5169,117 @@ export class FlotillaService extends EventEmitter {
     const agent = cmd.agent === "codex" ? "codex" : cmd.agent === "claude" ? "claude" : null;
     if (!text || !agent || !cmd.model) throw new FlotillaError("choose Claude or Codex and a model");
     const requestId = cmd.requestId ?? cmd.id;
-    const now = this.now();
-    const kept = (pond.pendingStarts ?? []).filter((p) => now - p.at < PENDING_START_LIFE_MS);
-    if (kept.some((p) => p.requestId === requestId)) return;
-    if (kept.filter((p) => p.memberId === from.id).length >= PENDING_STARTS_PER_MEMBER) {
+    const kept = this.requestsOf(pond);
+    if (kept.some((p) => p.state === "open" && (p.requestId === requestId || p.key === (cmd.key ?? requestId)))) return;
+    if (kept.filter((p) => p.state === "open" && p.memberId === from.id).length >= PENDING_STARTS_PER_MEMBER) {
       throw new FlotillaError("too many ducks waiting for approval");
     }
-    pond.pendingStarts = [
+    pond.requests = [
       ...kept,
-      {
-        requestId,
-        memberId: from.id,
-        name: from.name,
-        text,
-        agent,
-        model: cmd.model,
-        ...(cmd.title ? { title: cmd.title } : {}),
-        at: now,
-      },
+      this.startRequest(from, { requestId, key: cmd.key, text, agent, model: cmd.model, title: cmd.title }),
     ];
     this.save();
     this.emit("changed", pondId);
     await this.ripple(pondId, "asked for a duck", { id: from.id, name: from.name }).catch(() => undefined);
   }
 
-  /** The Owner takes one waiting request to run it (nothing is left behind), or hears it is gone. */
-  async takeStart(pondId: string, requestId: string): Promise<PendingStart> {
+  /**
+   * The Owner's Mac applies a Member's `ask` (spec 13): recorded as an open request when the Member's refusal is askable,
+   * no decline of the same action is under 24 h old, and they have no other open request for it. Anything else is dropped
+   * quietly (the Member's Mac checks the same before it asks). The key makes a repeat of the same ask a no-op (the ledger).
+   * Which of "refuse" or "merge" for a second ask under a different key: refuse; a merge would quietly swap what the
+   * Owner was about to answer.
+   */
+  async receiveAsk(
+    pondId: string,
+    from: { id: string; name: string; role: Role },
+    key: string | undefined,
+    ask: MemberAsk,
+  ): Promise<string | undefined> {
     const pond = this.activePond(pondId);
-    this.allow(pond, "approve-start", {}, "Only an owner can approve a duck.");
-    const found = (pond.pendingStarts ?? []).find((p) => p.requestId === requestId);
-    if (!found) throw new FlotillaError("That duck is no longer waiting.", 404);
-    const from = (await this.members(pond)).get(found.memberId);
-    if (!from || !isPlainMember(from)) {
-      pond.pendingStarts = (pond.pendingStarts ?? []).filter((p) => p.requestId !== requestId);
+    if (!this.standing(pond).owner) throw new FlotillaError("Only the Owner's Mac holds a request.", 403);
+    if (!key || !isPlainMember(from)) return undefined;
+    return this.dedupe(pondId, from.id, key, async () => {
+      if (!this.standingOfMember(pond, from).askable(ask.action, askContext(ask.action))) return undefined;
+      const now = this.now();
+      const kept = this.requestsOf(pond);
+      const mine = kept.filter((r) => r.memberId === from.id && r.action === ask.action);
+      // The decline rule reads the Owner's own record (`requests`), never the Member's capped caches.
+      if (mine.some((r) => r.state === "declined")) return undefined;
+      if (mine.some((r) => r.state === "open")) return undefined;
+      pond.requests = [
+        ...kept,
+        {
+          key,
+          requestId: key,
+          memberId: from.id,
+          name: from.name,
+          action: ask.action,
+          text: ask.text,
+          at: now,
+          state: "open",
+          ...(ask.agent ? { agent: ask.agent } : {}),
+          ...(ask.model ? { model: ask.model } : {}),
+          ...(ask.title ? { title: ask.title } : {}),
+          ...(ask.threadId ? { threadId: ask.threadId } : {}),
+        },
+      ];
       this.save();
       this.emit("changed", pondId);
-      throw new FlotillaError(`${found.name} is no longer a member, so that duck was dropped.`, 409);
-    }
-    pond.pendingStarts = (pond.pendingStarts ?? []).filter((p) => p.requestId !== requestId);
+      await this.ripple(pondId, ask.action === "start-duck" ? "asked for a duck" : "asked to talk to a duck", {
+        id: from.id,
+        name: from.name,
+      }).catch(() => undefined);
+      return "asked";
+    });
+  }
+
+  /** An open request settles without an Owner's answer (Withdraw, by the Member who asked; `memberId` must be theirs): it is removed. */
+  async settleRequest(pondId: string, id: string, memberId?: string): Promise<void> {
+    const pond = this.activePond(pondId);
+    const found = this.findOpen(pond, id);
+    if (!found || (memberId !== undefined && found.memberId !== memberId)) return;
+    pond.requests = (pond.requests ?? []).filter((r) => r !== found);
     this.save();
     this.emit("changed", pondId);
-    return { ...found, name: this.shownName(pond, from) };
+  }
+
+  /** The Owner takes one waiting request to run it (nothing is left behind), or hears it is gone. */
+  async takeStart(pondId: string, requestId: string): Promise<AccessRequest> {
+    const pond = this.activePond(pondId);
+    this.allow(pond, "approve-start", {}, "Only an owner can approve a duck.");
+    const found = this.findOpen(pond, requestId, "start-duck");
+    if (!found) throw new FlotillaError("That duck is no longer waiting.", 404);
+    const from = (await this.members(pond)).get(found.memberId);
+    pond.requests = (pond.requests ?? []).filter((p) => p !== found);
+    this.save();
+    this.emit("changed", pondId);
+    if (!from || !isPlainMember(from)) {
+      throw new FlotillaError(`${found.name} is no longer a member, so that duck was dropped.`, 409);
+    }
+    return { ...found, name: this.shownName(pond, from), state: "allowed" };
   }
 
   /** A taken request that could not start goes back to waiting (its place by time kept). */
-  async restoreStart(pondId: string, request: PendingStart): Promise<void> {
+  async restoreStart(pondId: string, request: AccessRequest): Promise<void> {
     const pond = this.activePond(pondId);
-    if ((pond.pendingStarts ?? []).some((p) => p.requestId === request.requestId)) return;
-    pond.pendingStarts = [...(pond.pendingStarts ?? []), request];
+    if (this.requestsOf(pond).some((p) => p.key === request.key && p.state === "open")) return;
+    pond.requests = [...(pond.requests ?? []), { ...request, state: "open" }];
     this.save();
     this.emit("changed", pondId);
   }
 
-  /** The Owner declines: the request is dropped and the Room says so in one line, naming the request for its Member's Mac. */
+  /**
+   * The Owner declines: the request stays as a decline (it blocks the same ask for 24 h) and the Room says so in one line,
+   * naming the request for its Member's Mac.
+   */
   async declineStart(pondId: string, requestId: string): Promise<void> {
     const pond = this.activePond(pondId);
     this.allow(pond, "approve-start", {}, "Only an owner can decline a duck.");
-    const found = (pond.pendingStarts ?? []).find((p) => p.requestId === requestId);
+    const found = this.findOpen(pond, requestId);
     if (!found) throw new FlotillaError("That duck is no longer waiting.", 404);
-    pond.pendingStarts = (pond.pendingStarts ?? []).filter((p) => p.requestId !== requestId);
+    found.state = "declined";
+    found.settledAt = this.now();
     this.save();
     this.emit("changed", pondId);
     const title = (found.title ?? found.text).replace(/\s+/g, " ").slice(0, 60);
@@ -5063,46 +5288,48 @@ export class FlotillaService extends EventEmitter {
       `declined the duck "${title}"`,
       { id: found.memberId, name: found.name },
       undefined,
-      requestId,
+      found.requestId,
     ).catch(() => undefined);
   }
 
   /** What waits for the Owner, for the pond view: all of it for the Owner, a Member's own for that Member. */
-  private startsView(
+  private requestsView(
     pond: LocalPond,
     members: Map<string, MemberDoc>,
     me: { id: string; name: string },
-    ripples: Ripple[],
     threads: PondThread[],
-  ): PendingStartView[] {
+  ): AccessRequestView[] {
     const now = this.now();
     if (this.standing(pond).owner) {
-      const live = (pond.pendingStarts ?? []).filter(
-        (p) => now - p.at < PENDING_START_LIFE_MS && isPlainMember(members.get(p.memberId)),
-      );
-      return live
+      return this.requestsOf(pond)
+        .filter((p) => p.state === "open" && isPlainMember(members.get(p.memberId)))
         .map((p) => ({
+          key: p.key,
           requestId: p.requestId,
           memberId: p.memberId,
           name: this.shownName(pond, members.get(p.memberId)!),
+          action: p.action,
           title: (p.title ?? p.text).replace(/\s+/g, " ").slice(0, 80),
           text: p.text.slice(0, 500),
           at: p.at,
+          state: p.state,
           mine: false,
         }))
         .sort((a, b) => a.at - b.at);
     }
-    const answered = new Set<string>();
-    for (const id of pond.answered ?? []) answered.add(id);
-    for (const t of threads) if (t.requester?.requestId) answered.add(t.requester.requestId);
+    const started = new Set<string>();
+    for (const t of threads) if (t.requester?.requestId) started.add(t.requester.requestId);
     return (pond.asked ?? [])
-      .filter((a) => now - a.at < PENDING_START_LIFE_MS && !answered.has(a.requestId))
+      .filter((a) => now - a.at < PENDING_START_LIFE_MS && !started.has(a.requestId))
       .map((a) => ({
+        key: a.requestId,
         requestId: a.requestId,
         memberId: me.id,
         name: this.nameIn(),
+        action: a.action ?? "start-duck",
         title: a.title,
         at: a.at,
+        state: this.askAnswered(pond, a.requestId) ? ("declined" as const) : ("open" as const),
         mine: true,
       }));
   }

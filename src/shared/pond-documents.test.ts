@@ -107,4 +107,20 @@ describe("pond documents: one definition the daemon and the web read", () => {
     for (const act of acts) expect(readMemberAct(wire(act))).toEqual(act);
     expect(readMemberAct({ leave: false })).toBeNull();
   });
+
+  it("reads an ask and a withdraw strictly; an ask without a key, or an unknown act, is null (an older Mac drops it)", () => {
+    const ask = { action: "start-duck" as const, text: "go", agent: "claude" as const, model: "m", title: "T" };
+    const acts = [
+      { key: "key-12345", ask },
+      { key: "key-12345", ask: { action: "message-duck" as const, text: "hi", threadId: "t1" } },
+      { key: "key-67890", withdraw: { key: "key-12345" } },
+    ];
+    for (const act of acts) expect(readMemberAct(wire(act))).toEqual(act);
+    expect(readMemberAct({ ask })).toBeNull();
+    expect(readMemberAct({ key: "key-12345", ask: { ...ask, action: "stop" } })).toBeNull();
+    expect(readMemberAct({ key: "key-12345", ask: { ...ask, model: undefined } })).toBeNull();
+    expect(readMemberAct({ key: "key-12345", ask: { action: "message-duck", text: "hi" } })).toBeNull();
+    expect(readMemberAct({ withdraw: { key: "x" } })).toBeNull();
+    expect(readMemberAct({ answer: { key: "key-12345" } })).toBeNull();
+  });
 });

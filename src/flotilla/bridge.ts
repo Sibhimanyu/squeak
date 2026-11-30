@@ -32,7 +32,7 @@ import {
   type ThreadState,
 } from "./types.js";
 import type { TimelineEvent } from "../native/timeline.js";
-import type { CommandOutcome, FlotillaService, PendingStart, VerifiedCommand } from "./service.js";
+import type { CommandOutcome, FlotillaService, StartRequest, VerifiedCommand } from "./service.js";
 
 /** The small port between ponds and the session host: what the bridge reads, and what a member's command may do. */
 export interface HostPort {
@@ -673,7 +673,8 @@ export class FlotillaBridge {
   async approveStart(pondId: string, requestId: string): Promise<void> {
     const found = await this.service.takeStart(pondId, requestId);
     try {
-      await this.startFor(pondId, found);
+      if (!found.agent || !found.model) throw new FlotillaError("That request is not a Duck to start.", 409);
+      await this.startFor(pondId, { ...found, agent: found.agent, model: found.model });
     } catch (error) {
       await this.service.restoreStart(pondId, found).catch(() => undefined);
       throw error;
@@ -691,7 +692,11 @@ export class FlotillaBridge {
    * member as its requester and first participant. Published like any thread, so everyone sees it; the member's Mac
    * opens it by `requestId`.
    */
-  private async startFor(pondId: string, request: PendingStart, own = false): Promise<string> {
+  private async startFor(
+    pondId: string,
+    request: Pick<StartRequest, "requestId" | "memberId" | "name" | "text" | "title" | "at" | "agent" | "model">,
+    own = false,
+  ): Promise<string> {
     const from = { id: request.memberId, name: request.name };
     const cmd = { text: request.text, model: request.model, title: request.title, requestId: request.requestId };
     const text = cmd.text.trim();
