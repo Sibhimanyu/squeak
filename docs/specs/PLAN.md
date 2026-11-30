@@ -1100,3 +1100,7 @@ on day one: 22.1, 12.1, 14.1, 14.2, 15.1, 23.1, 23.3, 23.4, 23.6, 23.7, 20.1, 07
 - Spec 28 (outside triggers) is planned after phase 7 and has one placeholder slice (28.0): grill first, then slice.
 - Planner's calls for the owner's veto: 07.8 (joins never count, hourly limit gone) moves into phase 1 as a bug fix; 21.6 (idempotency keys) moves
   into phase 2 because 13.2 needs it; Duck roles (22.7 to 22.9) stay in phase 1 but may slip to phase 3.
+- Phase-2 planner's calls for the owner's veto (2026-11-30): thirteen, listed in `docs/specs/phase-2-briefs.md` ("Planner
+  calls"). The ones people would notice: Telegram and Cliq push only approvals, questions and plans; a chat with an open tool
+  call reads stalled after 10 minutes, not 3; QR pairing goes for old iPhones; `members-approval` retires only after Ask the
+  Owner ships on Mac and web.
