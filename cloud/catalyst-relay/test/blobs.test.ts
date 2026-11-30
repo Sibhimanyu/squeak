@@ -309,12 +309,13 @@ describe("cleanup", () => {
     expect((await call(deps, "GET", blobUrl("b".repeat(22)), op)).status).toBe(200);
   });
 
-  it("clean start removes every blob of the Pond", async () => {
-    const { deps, bucket, rows } = await withPond({ cleanStart: true });
+  it("has no clean-start route: it answers what any unknown route answers (06.9c)", async () => {
+    const { deps, bucket } = await withPond({ cleanStart: true });
     await up(deps, op, seal(Buffer.alloc(300, 1)), "a".repeat(22), "r1", "room");
-    const done = await call(deps, "POST", "/admin/clean-start", op, { confirm: "wipe-cloud-ponds", pondIds: [POND] });
-    expect(done.status).toBe(200);
-    expect(bucket.objects.size).toBe(0);
-    expect([...rows.keys()].some((key) => key.startsWith("blobs/"))).toBe(false);
+    const gone = await call(deps, "POST", "/admin/clean-start", op, { confirm: "wipe-cloud-ponds", pondIds: [POND] });
+    const unknown = await call(deps, "POST", "/admin/no-such-route", op, {});
+    expect(gone.status).toBe(404);
+    expect(gone.status).toBe(unknown.status);
+    expect(bucket.objects.size).toBe(1);
   });
 });

@@ -373,9 +373,6 @@ function createPeople(deps) {
     return out.sort((a, b) => b.joinedAt - a.joinedAt || a.name.localeCompare(b.name));
   }
 
-  const accountIds = async () => (await tables.all(T.accounts)).map((r) => r.userId);
-  const pondIds = async () => (await tables.all(T.ponds)).map((r) => r.pondId);
-
   // ---- invites ----
   //
   // The invite is one row and the only source of truth: pending -> joined | declined | expired | withdrawn, each with the
@@ -800,22 +797,6 @@ function createPeople(deps) {
     notifier = typeof fn === "function" ? fn : null;
   };
 
-  // ---- clean start ----
-
-  /**
-   * Clears the Pond tables (Ponds, memberships, slots, invites and their locks) for the start-clean migration
-   * (docs/cloud-layer.md, "Clean start"). Accounts, devices and push tokens are who people are, not Pond data: kept.
-   */
-  async function cleanStart() {
-    return {
-      ponds: await tables.clear(T.ponds),
-      memberships: await tables.clear(T.members),
-      slots: await tables.clear(T.slots),
-      invites: await tables.clear(T.invites),
-      locks: await tables.clear(T.locks),
-    };
-  }
-
   return {
     upsertAccount,
     getAccount,
@@ -828,8 +809,6 @@ function createPeople(deps) {
     pushTokensOf,
     createPond,
     getPond,
-    pondIds,
-    accountIds,
     addMember,
     removeMember,
     setRole,
@@ -851,7 +830,6 @@ function createPeople(deps) {
     listForPond,
     viewOf,
     onChange,
-    cleanStart,
   };
 }
 

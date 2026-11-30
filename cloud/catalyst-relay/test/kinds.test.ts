@@ -110,7 +110,6 @@ describe("one invitation lifetime and the key names", () => {
   it("relay-keys.js names the partitions", () => {
     expect(feed.FEED_PK).toBe(keys.FEED_PK);
     expect(keys.kindPk("c", "room")).toBe("channels/c/room");
-    expect(keys.pinsPk("p")).toBe("pins/p");
     expect(keys.revokedPk("p")).toBe("revoked/p");
   });
 });

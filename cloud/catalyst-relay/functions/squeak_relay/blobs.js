@@ -130,15 +130,6 @@ function createBlobs({ store, bucket, capBytes = POND_CAP_BYTES, maxBytes = MAX_
       const all = await rows(pond);
       return { bytes: all.reduce((n, r) => n + r.size, 0), count: all.length };
     },
-    /** Clean start and Pond removal: every blob of the Pond. */
-    async wipe(pond) {
-      let n = 0;
-      for (const r of await rows(pond)) {
-        await remove(pond, r.id);
-        n += 1;
-      }
-      return n;
-    },
   };
 }
 

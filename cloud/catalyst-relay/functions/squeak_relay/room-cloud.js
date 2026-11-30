@@ -113,11 +113,6 @@ function createRoomCloud({ store, feed, capBytes = CAP_BYTES, blobs = null }) {
       return trim(channel);
     },
     note: readNote,
-    /** Clean start: the counter and the note go with the Pond. */
-    async wipe(channel) {
-      await store.del(COUNTER_PK, channel).catch(() => undefined);
-      await store.del(kindPk(channel, NOTE_KIND), NOTE_DOC).catch(() => undefined);
-    },
   };
 }
 

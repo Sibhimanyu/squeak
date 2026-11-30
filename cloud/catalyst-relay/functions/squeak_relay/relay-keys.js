@@ -28,7 +28,6 @@ module.exports = {
   HIST_USAGE: "hist-usage",
   /** `channels/<channel>/<kind>`: the partition of one kind in a channel. */
   kindPk: (channel, kind) => `channels/${channel}/${kind}`,
-  /** `pins/<pondId>` and `revoked/<pondId>`: a Pond's pinned and revoked tokens. */
-  pinsPk: (pondId) => `pins/${pondId}`,
+  /** `revoked/<pondId>`: a Pond's revoked tokens. */
   revokedPk: (pondId) => `revoked/${pondId}`,
 };
