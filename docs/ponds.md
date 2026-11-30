@@ -34,7 +34,7 @@ Other readers see who is answering.
   their Room posts and Tasks, no direct start; `members-approval`: they may ask for a Duck and Tasks wait for the
   Owner's approval; `members`: they start Ducks without asking). The policy is `policy` in the signed `pond/meta`
   document (with `overrides` by member id) and `LocalPond.policy` on each Mac. One pure function decides:
-  `decide(actor, action, ctx, policy)` in `src/flotilla/permissions.ts`, asked only where requests arrive on the Owner's
+  `decide(actor, action, ctx, policy)` in `src/shared/pond-policy.ts` (re-exported by `src/flotilla/permissions.ts`; `standingOf` in `src/flotilla/pond-standing.ts` is the per-Pond answer built on it: role, `hostMac`, `can(action)`, unknown role is a Viewer), asked only where requests arrive on the Owner's
   Mac (`verifyCommand`, `receiveStart`, the Room inbox `drain`) and before a Member's Mac sends. The pond view carries
   `policy`, `me.can` (action to `true` or the refusal sentence), `me.policy` and each member's effective `policy`; Mac,
   web and phone draw from them and compare no roles for these actions. The Owner sets it with
