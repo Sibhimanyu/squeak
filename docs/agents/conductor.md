@@ -5,7 +5,7 @@ Read before touching `addons/conductor/` or anything that reads `conductor.db`. 
 - **Conductor's model aliases are not CLI model ids.** `sessions.model` holds
   Conductor's picker alias (`opus-5-1m`); the `claude` CLI only accepts catalog
   ids (`claude-opus-5[1m]`) and exits 1 on anything else, before emitting any
-  output. `toClaudeCliModel` handles the translation.
+  output. `toClaudeCliModel` (`src/native/claude-model.ts`, core) handles the translation; `ClaudeCodeAdapter`, `workspace-priority.ts` and `branch-name.ts` live in `addons/conductor/`. `src/addons-guard.test.ts` lists every `src/` module the add-on imports: a new import fails it until the list is updated deliberately.
 - **Mirrored assistant rows must match Conductor's envelope exactly.** Extra
   fields or `usage: null` make Conductor's UI render the message as "This message
   could not be displayed."

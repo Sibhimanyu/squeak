@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 
 import { withSystemProxyEnv } from "../squeak/system-proxy.js";
-import { toClaudeCliModel } from "../adapters/claude-code.js";
+import { toClaudeCliModel } from "./claude-model.js";
 import { logger } from "../utils/logger.js";
 import { terminateProcess, trackAgentProcess, untrackAgentProcess } from "./agent-procs.js";
 import { loadAgentSdk } from "./agent-sdk.js";

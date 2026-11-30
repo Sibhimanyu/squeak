@@ -4,7 +4,7 @@ import path from "node:path";
 
 import Database from "better-sqlite3";
 
-import { toClaudeCliModel } from "../../src/adapters/claude-code.js";
+import { toClaudeCliModel } from "../../src/native/claude-model.js";
 import { conductorTimestampToIso } from "./registry.js";
 import { NativeStore } from "../../src/native/store.js";
 import type { AgentKind, WorkspaceState } from "../../src/native/types.js";
