@@ -13,6 +13,9 @@ const num = (v: unknown): v is number => typeof v === "number" && Number.isFinit
 export type DuckState = "idle" | "working" | "waiting" | "error";
 const STATES: readonly string[] = ["idle", "working", "waiting", "error"];
 
+export type NeedsYouReason = "approval" | "question" | "plan";
+const REASONS: readonly string[] = ["approval", "question", "plan"];
+
 export interface Duck {
   id: string;
   title: string;
@@ -23,6 +26,10 @@ export interface Duck {
   state: DuckState;
   private: boolean;
   waitingFor: "approval" | "question" | null;
+  /** The Owner's Mac sealed a `status` into this document (01.9a); an older Mac's document has none. */
+  sealed: boolean;
+  /** `status.needsYou.reason`; an unknown reason (a newer Mac) reads as `question`, like the Mac's ChatStatus decoder. */
+  needsYou: NeedsYouReason | null;
   /** The request id a Member's browser made this Duck under (a Duck the Owner's Mac started for them). */
   requestId: string | null;
   updatedAt: number;
@@ -33,6 +40,8 @@ export function readDuck(value: unknown): Duck | null {
   if (!str(value["starter"], 64) || !str(value["starterName"], 100) || !str(value["agent"], 40)) return null;
   if (typeof value["state"] !== "string" || !STATES.includes(value["state"]) || !num(value["updatedAt"])) return null;
   const waiting = value["waitingFor"];
+  const status = value["status"];
+  const reason = rec(status) && rec(status["needsYou"]) ? status["needsYou"]["reason"] : null;
   return {
     id: value["id"],
     title: value["title"],
@@ -42,6 +51,13 @@ export function readDuck(value: unknown): Duck | null {
     state: value["state"] as DuckState,
     private: value["private"] === true,
     waitingFor: waiting === "approval" || waiting === "question" ? waiting : null,
+    sealed: rec(status),
+    needsYou:
+      !rec(status) || !rec(status["needsYou"])
+        ? null
+        : REASONS.includes(String(reason))
+          ? (reason as NeedsYouReason)
+          : "question",
     requestId:
       rec(value["requester"]) && str(value["requester"]["requestId"], 80) ? value["requester"]["requestId"] : null,
     updatedAt: value["updatedAt"],

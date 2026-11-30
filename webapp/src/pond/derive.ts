@@ -3,7 +3,7 @@
 
 import { canOf } from "./can.js";
 import type { PondSummary } from "../../../src/shared/shapes.js";
-import type { Duck, DuckEvent } from "./duck-format.js";
+import type { Duck, DuckEvent, NeedsYouReason } from "./duck-format.js";
 import type { PondData } from "./feed.js";
 import type { RoomPost, RoomTask } from "./room-format.js";
 
@@ -24,6 +24,8 @@ export interface NeedsYouItem {
   requestId: string;
   title: string;
   at: number;
+  /** Why it waits: the Mac's sealed reason, or `question` from an older Mac's document. */
+  reason: NeedsYouReason;
 }
 
 /** The question a Duck is waiting on now: the newest `question` event no later `resolved` event closed. */
@@ -36,28 +38,50 @@ export function openQuestion(events: readonly DuckEvent[]): Extract<DuckEvent, {
   return null;
 }
 
-/** Questions waiting on this person in a Pond. A Viewer answers nothing, so nothing waits on them. */
+// The Mac's words per reason (`WaitingKind.words`, macos/Sources/SqueakMacCore/Policy/ChatMarks.swift).
+const REASON_WORDS: Record<NeedsYouReason, string> = {
+  approval: "Waiting for your approval",
+  question: "Waiting for your answer",
+  plan: "Plan ready for your review",
+};
+
+/**
+ * What waits on this person in a Pond. A Duck document the Owner's Mac sealed a `status` into says why (`status.needsYou`):
+ * a question or plan when this person may answer, an approval only when they may approve (the Owner); a Viewer sees none.
+ * A document without `status` (an older Mac) falls back to the waiting state and its open question.
+ */
 export function needsYouOf(
   pond: Pick<PondSummary, "pondId" | "name" | "role">,
   data: PondData,
   selfId: string,
 ): NeedsYouItem[] {
-  if (canOf(pond.role, selfId, data.policy).answerQuestion !== true) return [];
+  const can = canOf(pond.role, selfId, data.policy);
   const out: NeedsYouItem[] = [];
-  for (const duck of data.ducks) {
-    if (duck.state !== "waiting" || duck.waitingFor === "approval") continue;
-    const q = openQuestion(data.events.get(duck.id) ?? []);
-    if (!q) continue;
+  const add = (duck: Duck, reason: NeedsYouReason, q: ReturnType<typeof openQuestion>): void => {
     out.push({
-      id: `${pond.pondId}:${q.requestId}`,
+      id: q ? `${pond.pondId}:${q.requestId}` : `${pond.pondId}:${duck.id}:${reason}`,
       pondId: pond.pondId,
       pondName: pond.name,
       duckId: duck.id,
       duckName: duck.title,
-      requestId: q.requestId,
-      title: oneLine(q.text, 160),
-      at: q.at,
+      requestId: q?.requestId ?? "",
+      title: q ? oneLine(q.text, 160) : REASON_WORDS[reason],
+      at: q?.at ?? duck.updatedAt,
+      reason,
     });
+  };
+  for (const duck of data.ducks) {
+    const q = openQuestion(data.events.get(duck.id) ?? []);
+    if (duck.sealed) {
+      const reason = duck.needsYou;
+      if (!reason) continue;
+      if ((reason === "approval" ? can.approveEdit : can.answerQuestion) !== true) continue;
+      add(duck, reason, reason === "approval" ? null : q);
+      continue;
+    }
+    if (can.answerQuestion !== true) continue;
+    if (duck.state !== "waiting" || duck.waitingFor === "approval" || !q) continue;
+    add(duck, "question", q);
   }
   return out.sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1));
 }

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_POLICY, START_FROM_ROOM, TALK_IN_ROOM, type PondPolicy } from "../../src/shared/pond-policy.js";
 import { canOf } from "../src/pond/can.js";
 import { needsYouOf } from "../src/pond/derive.js";
+import { readDuck } from "../src/pond/duck-format.js";
 import type { PondData } from "../src/pond/feed.js";
 import { createPondFeed } from "../src/pond/feed.js";
 import { createRelay } from "../src/relay/client.js";
@@ -252,6 +253,8 @@ describe("needsYouOf asks canOf with the real member id", () => {
         state: "waiting",
         private: false,
         waitingFor: "question",
+        sealed: false,
+        needsYou: null,
         requestId: null,
         updatedAt: 1,
       },
@@ -270,5 +273,79 @@ describe("needsYouOf asks canOf with the real member id", () => {
     expect(needsYouOf(pond, data(override), "m1").map((i) => i.requestId)).toEqual(["r1"]);
     expect(needsYouOf(pond, data(override), "m2").map((i) => i.requestId)).toEqual(["r1"]);
     expect(needsYouOf({ ...pond, role: "viewer" }, data(override), "m1")).toEqual([]);
+  });
+});
+
+// 01.9b: the Owner's Mac seals `status.needsYou.reason` into each Duck document (01.9a). The brief's sample used `failed`,
+// but looping/stalled/failed are time-dependent and never sealed, so these use `plan` and `approval`.
+describe("needsYouOf reads the Duck document's sealed status", () => {
+  const pond = { pondId: "p-green", name: "greenroom", role: "member" as const };
+  const duck = (status?: unknown): Record<string, unknown> => ({
+    id: "d1",
+    title: "room-tabs",
+    starter: "someone-else",
+    starterName: "Sibhi",
+    agent: "claude",
+    state: "waiting",
+    private: false,
+    updatedAt: 5,
+    ...(status === undefined ? {} : { status }),
+  });
+  const question: PondData["events"] = new Map([
+    ["d1", [{ seq: 1, at: 3, type: "question", requestId: "r1", text: "Which tab?", options: [] }]],
+  ]);
+  const data = (raw: Record<string, unknown>, events: PondData["events"] = new Map()): PondData => ({
+    head: 1,
+    members: [],
+    ducks: [readDuck(raw)!],
+    events,
+    posts: [],
+    tasks: [],
+    policy: { reachDucks: "room", startDucks: "room", overrides: {} },
+    earlier: false,
+  });
+  const sealed = (reason: string) => duck({ needsYou: { reason } });
+  const titles = (role: "owner" | "member" | "viewer", raw: Record<string, unknown>) =>
+    needsYouOf({ ...pond, role }, data(raw), "m1").map((i) => i.title);
+
+  it("readDuck keeps a known reason and reads an unknown one as question", () => {
+    expect(readDuck(sealed("plan"))!.needsYou).toBe("plan");
+    expect(readDuck(sealed("looping"))!.needsYou).toBe("question");
+    expect(readDuck(duck({ needsYou: {} }))!.needsYou).toBe("question");
+    expect(readDuck(duck({}))!.needsYou).toBeNull();
+    expect(readDuck(duck())!.needsYou).toBeNull();
+  });
+
+  it("an unknown sealed reason still shows to people who may answer, none for a Viewer", () => {
+    expect(titles("member", sealed("newer-reason"))).toEqual(["Waiting for your answer"]);
+    expect(titles("viewer", sealed("newer-reason"))).toEqual([]);
+  });
+
+  it("a plan is an item for the Owner and a Member, none for a Viewer, in the Mac's words", () => {
+    expect(titles("owner", sealed("plan"))).toEqual(["Plan ready for your review"]);
+    expect(titles("member", sealed("plan"))).toEqual(["Plan ready for your review"]);
+    expect(titles("viewer", sealed("plan"))).toEqual([]);
+  });
+
+  it("an approval is an item for the Owner only", () => {
+    expect(titles("owner", sealed("approval"))).toEqual(["Waiting for your approval"]);
+    expect(titles("member", sealed("approval"))).toEqual([]);
+    expect(titles("viewer", sealed("approval"))).toEqual([]);
+  });
+
+  it("a question uses the open question's text, else the Mac's words", () => {
+    expect(needsYouOf(pond, data(sealed("question"), question), "m1").map((i) => i.title)).toEqual(["Which tab?"]);
+    expect(titles("member", sealed("question"))).toEqual(["Waiting for your answer"]);
+    expect(titles("viewer", sealed("question"))).toEqual([]);
+  });
+
+  it("a sealed status without needsYou means nothing waits", () => {
+    expect(titles("owner", duck({}))).toEqual([]);
+  });
+
+  it("a document without status falls back to the waiting-state derivation", () => {
+    const old = { ...duck(), waitingFor: "question" };
+    expect(needsYouOf(pond, data(old, question), "m1").map((i) => i.requestId)).toEqual(["r1"]);
+    expect(needsYouOf({ ...pond, role: "viewer" }, data(old, question), "m1")).toEqual([]);
   });
 });
