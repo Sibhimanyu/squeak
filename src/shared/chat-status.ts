@@ -83,6 +83,13 @@ export function isBusyStatus(status: ChatStatusName): boolean {
   return BUSY.has(canonical(status));
 }
 
+const WAITING: ReadonlySet<string> = new Set(["awaiting_approval", "awaiting_plan", "awaiting_answer"]);
+
+/** The chat waits on a person: an approval, a plan or an answer. Always also busy. */
+export function isWaitingStatus(status: ChatStatusName): boolean {
+  return WAITING.has(canonical(status));
+}
+
 /** An error the person has not seen, still young enough to count. */
 export function failureCounts(
   session: {

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { flag } from "../squeak/flags.js";
+import { isBusyStatus } from "../shared/chat-status.js";
 import { defaultGit as sharedGit } from "../utils/git.js";
 import { stripNumberSuffix, type DuckRow, type NativeStore } from "./store.js";
 import type { AgentKind, ProjectRow, SessionRow, WorkspaceRow } from "./types.js";
@@ -459,7 +460,8 @@ export class Placement {
       for (const ws of store.listWorkspaces(project.id)) {
         if (ws.state !== "ready") continue;
         if (liveDucks(store, ws.id).length > 0) continue;
-        if (store.listSessions().some((s) => s.workspaceId === ws.id && !s.archivedAt && BUSY.has(s.status))) continue;
+        if (store.listSessions().some((s) => s.workspaceId === ws.id && !s.archivedAt && isBusyStatus(s.status)))
+          continue;
         if (!(await this.landed(project, ws))) continue;
         try {
           await workspaces.archiveWorkspace(ws.id);
@@ -580,5 +582,3 @@ export class Placement {
     }
   }
 }
-
-const BUSY = new Set(["working", "stopping", "awaiting_approval", "awaiting_plan", "awaiting_answer"]);
