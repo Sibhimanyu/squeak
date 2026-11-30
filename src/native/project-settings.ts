@@ -10,11 +10,12 @@ import {
   type ProjectSettingsRow,
 } from "./types.js";
 import type { NativeStore } from "./store.js";
-import { DEFAULT_AUTO_COMPACT_TOKENS } from "./api-wait.js";
 
 /** Room Tasks: how many Ducks may work at once in a Pond unless the Pond says otherwise. */
 export const DEFAULT_MAX_WORKING_DUCKS = 4;
 export const MAX_WORKING_DUCKS_CAP = 50;
+/** The default auto-compact threshold for a 1M model, for places that show one number without a model. */
+export const DEFAULT_AUTO_COMPACT_TOKENS = 900_000;
 
 export type SettingSource = "project" | "conductor.json" | "default";
 

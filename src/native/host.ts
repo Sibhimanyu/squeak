@@ -32,11 +32,9 @@ import { closeWithin } from "./agent-procs.js";
 import { ClaudeRunner } from "./claude-runner.js";
 import { CodexRunner } from "./codex-runner.js";
 import { logger } from "../utils/logger.js";
-import { moveDucksToPond } from "./stream-migration.js";
 import { activeBranches, ducksOwnBranch, joinedStreamDirs, mainReadOnlyRoot } from "./placement.js";
 import { streamEdits } from "./stream-edits.js";
 import { resolveOwnerName, threadContextFor, withSender } from "./thread-context.js";
-import { projectOfSession } from "./room.js";
 import { needsYouReason } from "../fleet/needs-you.js";
 import { toFleetState } from "../fleet/observers/squeak-native.js";
 import {
@@ -521,24 +519,6 @@ export class SessionHost extends EventEmitter {
     this.titler?.backfillWeak();
     // Chats made before a workspace was derived from their folder get it now, so they show under their stream.
     this.store.adoptWorkspaces();
-    // Ducks have no archive: chats archived before become Closed Ducks, once.
-    try {
-      this.store.migrateArchivedToClosed((s) => projectOfSession(this.store, s));
-    } catch (error) {
-      logHostError("archived to closed", error);
-    }
-    // Notes the Ducks-to-Pond move wrote counted as activity: hide them and restore the chats' last activity (once).
-    try {
-      this.store.repairHousekeepingNotes();
-    } catch (error) {
-      logHostError("hide move notes", error);
-    }
-    // Chats that run in a Stream's working copy move to the Pond's folder and join that Stream (once).
-    if (ducksOwnBranch()) {
-      void moveDucksToPond({ store: this.store, ...(this.projectsDir ? { projectsDir: this.projectsDir } : {}) }).catch(
-        (error) => logHostError("ducks to pond", error),
-      );
-    }
     for (const s of this.store.listSessions()) {
       if (!BUSY.has(s.status)) continue;
       this.store.setStatus(s.id, "idle", true);
