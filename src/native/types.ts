@@ -93,6 +93,8 @@ export interface Runner {
   /** Start the agent process now, before any message (optional: Claude only). */
   warm?(): Promise<void>;
   interrupt(): Promise<void>;
+  /** Stop one background helper by the agent's own task id (Claude only; Codex has none). */
+  stopTask?(taskId: string): Promise<void>;
   /** The agent's own compaction of its context (Codex: `thread/compact/start`). Absent: send `/compact` as text. */
   compact?(): Promise<void>;
   setPermissionMode(mode: string): Promise<void>;

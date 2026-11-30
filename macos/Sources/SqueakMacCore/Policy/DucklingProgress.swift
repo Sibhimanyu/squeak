@@ -14,7 +14,7 @@ public struct DucklingProgress: Equatable, Sendable {
 
     /// Nil for anything but a running subagent that has taken a step (a command, a finished one, an older host).
     public static func make(_ d: Duckling, now: Date) -> DucklingProgress? {
-        guard d.kind == .agent, d.status == .running, let step = d.currentStep, !step.isEmpty else { return nil }
+        guard d.kind == .agent, !d.isWait, d.status == .running, let step = d.currentStep, !step.isEmpty else { return nil }
         let age = d.lastUpdateAt.map { max(0, now.timeIntervalSince($0)) }
         return DucklingProgress(
             stepText: step,

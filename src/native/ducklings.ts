@@ -43,6 +43,11 @@ export interface Duckling {
   currentStep?: string;
   stepCount?: number;
   lastUpdateAt?: string;
+  /**
+   * A background shell whose command only waits (`sleep 600 && echo done`) is the Duck's own timer, not a Duckling:
+   * `until` is when it ends (start + the sleep). Optional and additive; it never counts in `running`.
+   */
+  wait?: { until: string };
 }
 
 export interface Ducklings {
@@ -146,11 +151,17 @@ interface Tracked extends Omit<Duckling, "modelInherited"> {
   stepIds?: Set<string>;
   currentStep?: string;
   lastUpdateAt?: string;
+  /** A timer-only command: how long it waits. */
+  waitSeconds?: number;
 }
 
 const rec = (v: unknown): Record<string, unknown> | undefined =>
   v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
 const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
+
+function waitUntil(t: Tracked): string {
+  return new Date(Date.parse(t.startedAt) + (t.waitSeconds ?? 0) * 1000).toISOString();
+}
 
 function clip(text: string, max: number): string {
   const line = text.replace(/\s+/g, " ").trim();
@@ -173,6 +184,34 @@ export function modelLabel(model: string): string {
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?(?:-\d{8})?(?:\[.*\])?$/.exec(model);
   if (m) return `${m[1]![0]!.toUpperCase()}${m[1]!.slice(1)} ${m[2]}${m[3] && m[3].length < 3 ? `.${m[3]}` : ""}`;
   return /^[a-z]+$/.test(model) ? `${model[0]!.toUpperCase()}${model.slice(1)}` : model;
+}
+
+const SLEEP_UNIT: Record<string, number> = { "": 1, s: 1, m: 60, h: 3600, d: 86_400 };
+/** A timer may also say something or end true; anything else is work. */
+const HARMLESS = /^(?:echo|printf)\b[^|&<>`$]*$|^(?:true|:)$/;
+
+/**
+ * The seconds a command waits when it is only a timer: `sleep N` (with s/m/h/d), joined by `&&`, `;` or `||` to
+ * `echo`/`printf`/`true`, optionally in `bash -c '...'`. Anything that does other work (`sleep 5 && npm test`, a pipe,
+ * a substitution, a loop) is not a wait. Undefined when it is not one.
+ */
+export function timerSeconds(command: string): number | undefined {
+  let text = command.trim();
+  const wrapped = /^(?:\/[\w/.-]*\/)?(?:ba|z|da)?sh\s+-\w*c\w*\s+(?:'([\s\S]*)'|"([\s\S]*)"|(\S+))$/.exec(text);
+  if (wrapped) text = (wrapped[1] ?? wrapped[2] ?? wrapped[3] ?? "").trim();
+  if (!text || /[|`<>\n]|\$\(|&\s*$/.test(text.replace(/&&/g, ";"))) return undefined;
+  let total = 0;
+  let slept = false;
+  for (const part of text.split(/&&|\|\||;/)) {
+    const seg = part.trim();
+    if (!seg) continue;
+    const m = /^sleep\s+(\d+(?:\.\d+)?)([smhd]?)$/.exec(seg);
+    if (m) {
+      total += Number(m[1]) * SLEEP_UNIT[m[2]!]!;
+      slept = true;
+    } else if (!HARMLESS.test(seg)) return undefined;
+  }
+  return slept && total > 0 ? Math.round(total) : undefined;
 }
 
 /** The helpers of one chat, fed row by row as the host stores them. */
@@ -274,6 +313,9 @@ export class DucklingTracker {
           brief: kind === "agent" ? (str(input.prompt) ?? "") : (str(input.command) ?? ""),
           seq: row.seq,
           background,
+          ...(kind === "shell" && timerSeconds(str(input.command) ?? "") !== undefined
+            ? { waitSeconds: timerSeconds(str(input.command) ?? "")! }
+            : {}),
           ...(model ? { model } : {}),
           ...(model && !named ? { modelInherited: true } : {}),
         });
@@ -525,14 +567,21 @@ export class DucklingTracker {
           ...(t.status === "running" && t.currentStep
             ? { currentStep: t.currentStep, stepCount: t.stepIds?.size ?? 1, lastUpdateAt: t.lastUpdateAt! }
             : {}),
+          ...(t.waitSeconds !== undefined ? { wait: { until: waitUntil(t) } } : {}),
         }),
       );
-    return { running: items.filter((i) => i.status === "running").length, items };
+    // a wait is the Duck's own timer: listed so it can be cancelled, never counted as a Duckling at work
+    return { running: items.filter((i) => i.status === "running" && !i.wait).length, items };
   }
 
   /** The recorded output file of a helper (a shell's output, an agent's transcript), or undefined. */
   outputFileOf(id: string): string | undefined {
     return this.tasks.get(id)?.outputFile;
+  }
+
+  /** The CLI's own task id of a helper (what stopping it takes), once its start was seen. */
+  taskIdOf(id: string): string | undefined {
+    return this.tasks.get(id)?.agentId;
   }
 
   /** The seq of the helper's launching call, or null when this id is not one. */
@@ -554,6 +603,7 @@ export class DucklingTracker {
       ...(t.endedAt ? { endedAt: t.endedAt } : {}),
       ...(t.reportedAt ? { reportedAt: t.reportedAt } : {}),
       ...(t.exitCode !== undefined ? { exitCode: t.exitCode } : {}),
+      ...(t.waitSeconds !== undefined ? { wait: { until: waitUntil(t) } } : {}),
     };
     const entries = rowsAfterLaunch
       .filter((r) => {

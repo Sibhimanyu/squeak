@@ -965,6 +965,12 @@ public struct NativeHostClient: Sendable {
         return try await decode(Messages.self, try await call("GET", "/native/sessions/\(Self.id(id))/messages?before=\(b)&limit=\(limit)")).messages
     }
 
+    /// Cancels one background helper (a Duck's own wait): the host stops that task and its notification ends the entry.
+    public func stopDuckling(sessionId: String, taskId: String) async throws {
+        guard SubagentFeedPresentation.isValidTaskId(taskId) else { return }
+        _ = try await call("POST", "/native/sessions/\(Self.id(sessionId))/ducklings/\(Self.id(taskId))/stop", body: .object([:]))
+    }
+
     public func interrupt(id: String) async throws {
         _ = try await call("POST", "/native/sessions/\(Self.id(id))/interrupt", body: .object([:]))
     }

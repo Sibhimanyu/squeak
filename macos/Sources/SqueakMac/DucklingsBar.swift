@@ -14,6 +14,8 @@ struct DucklingsBar: View {
     var onStop: (() -> Void)?
     @Environment(AppModel.self) private var model
 
+    private var cancelWait: (Duckling) -> Void { { [model, session] d in Task { await model.cancelWait(d, in: session) } } }
+
     var body: some View {
         // Finished chips leave once the agent has their report (or 20 s on); the whole bar goes with the last one.
         // While one runs nothing expires, so the bar is plain (rebuilt only when the set changes) and only each chip's elapsed text ticks.
@@ -32,7 +34,17 @@ struct DucklingsBar: View {
         let text = DucklingWords.barText(set, now: now)
         let chips = set.barItems(now: now)
             Group {
-                if let text {
+                if text == nil, !set.activeWaits.isEmpty {
+                    HStack(spacing: Space.s) {
+                        DucklingView(parentId: session.key.stringValue, parentSize: ThreadDuck.Size.sidebarRow).accessibilityHidden(true)
+                        WaitLine(waits: set.activeWaits, cancel: cancelWait)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, Space.m).frame(height: 34)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Theme.line))
+                    .transition(.opacity)
+                } else if let text {
                     HStack(spacing: Space.s) {
                         DucklingView(parentId: session.key.stringValue, parentSize: ThreadDuck.Size.sidebarRow).accessibilityHidden(true)
                         Text(verbatim: readyLine ?? text).font(Typo.label).foregroundStyle(Theme.ink).lineLimit(1)
@@ -85,6 +97,8 @@ struct DucklingStatusLine: View {
     var onStop: (() -> Void)?
     var isOpen: (Duckling) -> Bool = { _ in false }
     var open: (Duckling) -> Void = { _ in }
+    /// Cancel on a Duck's own wait (it stops that one task).
+    var cancelWait: (Duckling) -> Void = { _ in }
     var now: Date?
 
     var body: some View {
@@ -102,7 +116,15 @@ struct DucklingStatusLine: View {
 
     @ViewBuilder private func content(now: Date) -> some View {
         let text = DucklingWords.barText(set, now: now)
-        if ComposerDesign.showsStatus(barText: text), let text {
+        let waits = set.activeWaits
+        if text == nil, !waits.isEmpty {
+            ComposerStatusBand {
+                DucklingView(parentId: parentId, parentSize: ThreadDuck.Size.sidebarRow).accessibilityHidden(true)
+                WaitLine(waits: waits, cancel: cancelWait)
+                Spacer(minLength: 0)
+            }
+            .transition(.opacity)
+        } else if ComposerDesign.showsStatus(barText: text), let text {
             let chips = set.barItems(now: now)
             ComposerStatusBand {
                 HStack(spacing: 6) {
@@ -121,6 +143,7 @@ struct DucklingStatusLine: View {
                 }
                 .layoutPriority(-1)
                 Spacer(minLength: 0)
+                if !waits.isEmpty { WaitLine(waits: waits, cancel: cancelWait) }
                 if let onStop {
                     Button("Stop", action: onStop)
                         .buttonStyle(.squeakPlain).font(Typo.meta.weight(.medium)).foregroundStyle(Theme.muted)
@@ -163,6 +186,27 @@ struct DucklingStatusLine: View {
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
         .help("Show the other ducklings")
         .accessibilityLabel("\(rest.count) more ducklings")
+    }
+}
+
+/// A Duck's own timer, in the status line: "Waiting until 3:40 PM · Cancel". Not a Duckling: no chip, no count.
+struct WaitLine: View {
+    let waits: [Duckling]
+    let cancel: (Duckling) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(waits) { wait in
+                if let until = wait.waitUntil {
+                    Text(verbatim: DucklingWords.waitText(until: until))
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).fixedSize()
+                    Button("Cancel") { cancel(wait) }
+                        .buttonStyle(.squeakPlain).font(Typo.meta.weight(.medium)).foregroundStyle(Theme.muted)
+                        .help("Stop waiting").accessibilityLabel("Cancel the wait until \(DucklingWords.waitText(until: until).dropFirst("Waiting until ".count))")
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -346,6 +390,13 @@ extension AppModel {
     /// A chat's ducklings as its thread shows them (the session's own, else a Squeak chat's host record).
     func ducklings(for session: HostSession) -> DucklingSet? {
         session.ducklings ?? (session.source == .squeak && native.key == session.key ? native.info?.ducklings : nil)
+    }
+
+    /// Cancel on a Duck's own wait: the host stops that one task; the next status event drops the line.
+    func cancelWait(_ wait: Duckling, in session: HostSession) async {
+        if demoMode { native.note = "Demo data: nothing is stopped."; return }
+        guard let id = hostId(session) else { return }
+        do { try await nativeHost.stopDuckling(sessionId: id, taskId: wait.id) } catch { native.note = "Couldn\u{2019}t cancel the wait: \(error.localizedDescription)" }
     }
 
     /// One duckling from the host; a failure is returned, never thrown. A chat that is not Squeak's has no route (nil).

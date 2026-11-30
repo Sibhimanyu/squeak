@@ -79,6 +79,7 @@ export function onlyDucklingsWork(events: readonly TimelineEventLike[], agentIds
 export function helpersKeepWorking(ducklings: FleetDucklings | undefined | null, nowMs: number): boolean {
   if (!ducklings) return false;
   for (const item of ducklings.items) {
+    if (item.wait) continue; // a timer is the Duck waiting, not a helper at work
     const started = Date.parse(item.startedAt);
     if (item.kind === "agent") {
       if (item.status === "running") return true;
