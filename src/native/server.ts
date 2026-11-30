@@ -29,6 +29,7 @@ import {
   type CanvasSummary,
 } from "./canvases.js";
 import { ChatStarter } from "./chat-starter.js";
+import { ChatFocus } from "./focus.js";
 import { AgentTools, handleMcpMessage, mcpTokenFor, mcpTokenValid, type McpEndpoint } from "./agent-tools.js";
 import { GitActionError, GitActions } from "./git-actions.js";
 import { CheckWorkCache } from "./check-work.js";
@@ -76,6 +77,8 @@ export interface NativeServerOptions {
   tools?: AgentTools;
   /** Tests inject one with fake git/gh; default runs the real ones. */
   sources?: WorkspaceSources;
+  /** Which chat the Mac has in front (01.5b); tests inject one with a clock. */
+  focus?: ChatFocus;
   /** The Placement the shared agent tools use (main.ts), so both move chats through one instance. */
   placement?: Placement;
   /** The one way a chat starts (main.ts builds it for the jobs too); default is built from the host and store. */
@@ -210,6 +213,7 @@ export class NativeServer {
   private readonly history: VersionHistory;
   private readonly gitPond: GitPond;
   readonly room: Room;
+  private readonly focus: ChatFocus;
   readonly jobs: RoomTasks;
   private readonly github: GitHubAdapter;
   private readonly artifacts: Artifacts;
@@ -219,6 +223,7 @@ export class NativeServer {
 
   constructor(private readonly options: NativeServerOptions) {
     const { host, workspaces } = options;
+    this.focus = options.focus ?? new ChatFocus();
     this.history = options.history ?? new VersionHistory(options.store);
     this.github = options.github ?? ghAdapter;
     this.gitPond = new GitPond(options.store, this.history, this.github);
@@ -948,6 +953,23 @@ export class NativeServer {
         ...(turn.endedAt !== undefined ? { endedAt: turn.endedAt } : {}),
         ...(turn.outcome ? { outcome: turn.outcome } : {}),
       });
+    }
+    if (area === "focus" && !id && parts.length === 2) {
+      if (method === "GET") return this.json(res, 200, { sessionId: this.focus.current() });
+      if (method === "POST") {
+        const b = await this.body(req);
+        const keys = Object.keys(b);
+        const sid = b.sessionId;
+        if (
+          keys.length !== 1 ||
+          keys[0] !== "sessionId" ||
+          (sid !== null && (typeof sid !== "string" || !sid || sid.length > 200))
+        ) {
+          throw new HttpError(400, "sessionId must be a string or null");
+        }
+        this.focus.set(sid);
+        return this.json(res, 200, { ok: true });
+      }
     }
     if (area === "sessions" && id && sub === "warm" && parts.length === 4 && method === "POST") {
       return this.json(res, 200, { ok: true, ...(await host.warm(id)) });

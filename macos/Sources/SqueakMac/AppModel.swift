@@ -152,7 +152,7 @@ final class AppModel {
     /// The chat whose transcript, draft and polling are loaded. Not navigation: it follows `location` (a chat sets it, the
     /// Dashboard and Usage clear it) and is kept while a pond page, a creation page or Settings covers the chat, so
     /// closing the page returns to a chat that is still loaded. What is open is `focus`, never this.
-    private(set) var lastChat: SessionKey? { didSet { if lastChat != oldValue { DockStore.shared.pruneSideDucklings(keeping: lastChat); inputsChanged() } } }
+    private(set) var lastChat: SessionKey? { didSet { if lastChat != oldValue { DockStore.shared.pruneSideDucklings(keeping: lastChat); inputsChanged(); syncFocus() } } }
     /// What the centre shows: the one navigation state. Everything else (`focus`, `settingsSection`, `navFilter == .usage`,
     /// `PondsModel.route`) is derived from it.
     var location: WorkbenchLocation = .home { didSet { if location != oldValue { locationChanged(from: oldValue) } } }
@@ -306,6 +306,8 @@ final class AppModel {
     var sendDefaultLoad: SendDefaultLoad = .loading
     /// When the open conversation's transcript was last read; what it shows is no newer than this.
     @ObservationIgnored private var selectedLoadedAt: Date?
+    /// The chat last reported to the host as in front (`nil`: none); see `syncFocus`.
+    @ObservationIgnored private var sentFocus: String?
     /// The chat whose first transcript / activity read has answered, so a screen says "loading" and never "nothing yet" before.
     private var transcriptReadKey: SessionKey?
     private var activityReadKey: SessionKey?
@@ -670,6 +672,13 @@ final class AppModel {
             guard let self else { return }
             for await event in broker.events { await handle(event) }
         }
+        // The host forgets the front chat after a minute: say it again while the chat stays in front.
+        Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(25))
+                self?.syncFocus(force: true)
+            }
+        }
         Task { [weak self] in
             while !Task.isCancelled {
                 self?.tokenPresent = self?.client.hasToken ?? true
@@ -969,7 +978,21 @@ final class AppModel {
         }
     }
 
+    /// The Squeak chat in front, as the host names it: the window is key (so the app is active) and the centre is that
+    /// chat. Resigning active, a pond page or no chat is `nil`.
+    private func syncFocus(force: Bool = false) {
+        guard !demoMode, !captureMode else { return }
+        let front = screen.visibleChat.flatMap { SessionKey(stringValue: $0) }
+        let id = front.flatMap { $0.provider == "squeak-native" ?$0.hostSessionId : nil }
+        // A repeat of `nil` is not worth a request; a repeat of a chat is the heartbeat.
+        guard force ? id != nil : id != sentFocus else { return }
+        sentFocus = id
+        let host = nativeHost
+        Task.detached { await host.setFocus(sessionId: id) }
+    }
+
     func recomputeVisibility() {
+        syncFocus()
         inputsChanged()
         settleSeen()  // what counts as "on screen" moves with the windows: a chat reads when its window regains focus
         let visible = captureMode || NSApp.windows.contains { w in

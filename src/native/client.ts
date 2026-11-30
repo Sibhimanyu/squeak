@@ -55,6 +55,12 @@ export class NativeHostClient {
     return { queued: body.queued === true };
   }
 
+  /** The chat the Mac has in front right now (null when none or the Mac's word has expired). */
+  async focus(): Promise<string | null> {
+    const body = await this.call("GET", "/native/focus");
+    return typeof body.sessionId === "string" ? body.sessionId : null;
+  }
+
   async interrupt(id: string): Promise<void> {
     await this.call("POST", `/native/sessions/${encodeURIComponent(id)}/interrupt`, {});
   }

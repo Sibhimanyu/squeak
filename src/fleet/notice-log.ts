@@ -53,16 +53,23 @@ export class NoticeLog {
   private readonly prev = new Map<string, ChatClassification>();
   private recent: Notice[] = [];
   private primed = false;
+  private focused: () => string | null = () => null;
+
+  /** The fleet key of the chat the Mac has in front (01.5b); a notice for it is dropped, the user is looking at it. */
+  setFocused(read: () => string | null): void {
+    this.focused = read;
+  }
 
   observe(sessions: readonly FleetSession[], nowMs: number): void {
     const seen = new Set<string>();
     const fresh: Notice[] = [];
+    const focusedKey = this.focused();
     for (const session of sessions) {
       seen.add(session.key);
       const next = classifySession(session, nowMs);
       const notice = this.primed ? transition(this.prev.get(session.key), next) : null;
       this.prev.set(session.key, next);
-      if (!notice) continue;
+      if (!notice || session.key === focusedKey) continue;
       fresh.push({
         id: `${session.key}|${notice.kind}|${notice.since ?? nowMs}`,
         sessionKey: session.key,

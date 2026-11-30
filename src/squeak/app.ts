@@ -590,7 +590,21 @@ export class SqueakApp {
     this.runtime.setCanReply((session) => this.router.canReply(session));
     // A Squeak chat's background helpers come from the session host, read on every refresh (a read in flight is shared).
     let ducklingsRead: Promise<Map<string, FleetDucklings>> | null = null;
+    // The chat the Mac has in front gets no notice (01.5b): read here too, so it is fresh before the notices are decided.
+    let focusedKey: string | null = null;
+    this.runtime.monitor.notices.setFocused(() => focusedKey);
+    const readFocus = (): Promise<void> =>
+      this.nativeHost.focus().then(
+        (id) => void (focusedKey = id ? `squeak-native:${id}` : null),
+        () => void (focusedKey = null),
+      );
     this.runtime.setNativeDucklings(async () => {
+      const focusRead = readFocus();
+      const helpers = await readHelpers();
+      await focusRead;
+      return helpers;
+    });
+    const readHelpers = (): Promise<Map<string, FleetDucklings>> => {
       if (ducklingsRead) return ducklingsRead;
       ducklingsRead = this.nativeHost
         .listSessions()
@@ -606,7 +620,7 @@ export class SqueakApp {
           return map;
         });
       return ducklingsRead;
-    });
+    };
     // A finished turn's last message, read in full, tells the fleet whether it ends on a question for you.
     this.runtime.setLastMessage((session) =>
       session.hostId && (session.hostSessionId ?? session.conductorSessionId)

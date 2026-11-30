@@ -95,3 +95,4 @@ one shared view above the pages, `PondPageChrome`). Esc steps back one level (`E
   model and effort; picking a model by hand keeps the role, `modelPickedAfterRole`; None frees it); the role's model is the
   daemon's (`DuckRoleModel` only mirrors `resolveModel`). The start request carries `role` and, after a hand pick,
   `modelPicked: true`. No role editor, no "New role" button. `DuckRolesTests` covers it, with a scan that the chip comes first.
+- Front chat (01.5b): `AppModel.syncFocus` posts `NativeHostClient.setFocus` (`POST /native/focus {sessionId|null}`) when the front Squeak chat changes, on app resign (nil) and every 25 s while one is in front; the host (`src/native/focus.ts`) forgets it after 60 s and the daemon drops notices for that chat. Best effort; an older host 404 is harmless.
