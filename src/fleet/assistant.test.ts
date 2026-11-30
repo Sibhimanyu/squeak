@@ -25,7 +25,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     origin: "conductor",
     sourceId: "abc",
     agentSessionId: "abc",
-    conductorSessionId: "abc",
+    hostSessionId: "abc",
     cwd: null,
     repoName: "squeak",
     branch: "main",
@@ -59,7 +59,7 @@ function snapshot(active: FleetSession[]): FleetSnapshot {
 
 const working = session({
   key: "claude-transcript:w",
-  conductorSessionId: null,
+  hostSessionId: null,
   origin: "terminal",
   branch: "feat",
   state: "working",
@@ -219,7 +219,7 @@ describe("canTakeMessageNow", () => {
   });
 
   it("lets a terminal agent's question be answered, but not a Conductor chat's", () => {
-    expect(canTakeMessageNow(session({ state: "awaiting_input", conductorSessionId: null }), replier)).toBe(true);
+    expect(canTakeMessageNow(session({ state: "awaiting_input", hostSessionId: null }), replier)).toBe(true);
     expect(canTakeMessageNow(session({ state: "awaiting_input" }), replier)).toBe(false);
   });
 

@@ -80,11 +80,9 @@ export class ConductorObserver {
       origin: "conductor",
       sourceId: row.id,
       agentSessionId: row.claudeSessionId,
-      conductorSessionId: row.id,
-      conductorWorkspaceId: row.workspaceId,
-      hostId: "conductor",
       hostSessionId: row.id,
       hostWorkspaceId: row.workspaceId,
+      hostId: "conductor",
       rules: CONDUCTOR_RULES,
       // The worktree path is both where git must run and a better liveness
       // key than nothing, so take it from Conductor rather than waiting for a
@@ -94,7 +92,7 @@ export class ConductorObserver {
       branch: row.branch ?? row.directoryName,
       title: row.title,
       state,
-      ...(row.status === "waiting" && state === "working" ? { conductorWaiting: true } : {}),
+      ...(row.status === "waiting" && state === "working" ? { hostWaiting: true } : {}),
       detail: state === "awaiting_input" ? (row.pendingQuestion ?? null) : null,
       lastActivityAt,
       transcriptPath: null,

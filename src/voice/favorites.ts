@@ -20,8 +20,8 @@ export const MAX_FAVORITES = 9;
 const MAX_KEY = 200;
 
 /** Which workspace a session belongs to: Conductor's workspace id, else its folder. */
-export function workspaceKeyOf(session: Pick<FleetSession, "conductorWorkspaceId" | "cwd">): string | null {
-  return session.conductorWorkspaceId ?? session.cwd ?? null;
+export function workspaceKeyOf(session: Pick<FleetSession, "hostWorkspaceId" | "cwd">): string | null {
+  return session.hostWorkspaceId ?? session.cwd ?? null;
 }
 
 const fallbackLabel = (key: string): string => key.split("/").filter(Boolean).pop() ?? key;

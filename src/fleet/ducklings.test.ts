@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import { classifyAttentions } from "./attention.js";
-import { withConductorHost } from "./host-fixtures.js";
+import { withHost } from "./host-fixtures.js";
 import {
   attachDucklings,
   ducklingsRunning,
@@ -26,7 +26,7 @@ function native(): ObservedSession {
     origin: "squeak",
     sourceId: "n1",
     agentSessionId: "a1",
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: "/w",
     repoName: "r",
     branch: "b",
@@ -39,7 +39,7 @@ function native(): ObservedSession {
     retired: false,
     baseRef: null,
     costUsd: null,
-    ...withConductorHost({}),
+    ...withHost({}),
   } as ObservedSession;
 }
 

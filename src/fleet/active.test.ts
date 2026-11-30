@@ -11,7 +11,7 @@ import {
   selectActiveSessions,
 } from "./active.js";
 import type { FleetSession, FleetState } from "./types.js";
-import { withConductorHost } from "./host-fixtures.js";
+import { withHost } from "./host-fixtures.js";
 
 const now = Date.parse("2026-09-20T12:00:00.000Z");
 
@@ -23,7 +23,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     origin: "terminal",
     sourceId: "s",
     agentSessionId: "s",
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: null,
     repoName: null,
     branch: null,
@@ -40,7 +40,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     alive: false,
     git: null,
     stateSource: "transcript",
-    ...withConductorHost(overrides),
+    ...withHost(overrides),
   };
 }
 
@@ -192,7 +192,7 @@ describe("unclaimed headless sessions", () => {
   });
 
   it("shows the same transcript once a host joins it", () => {
-    const claimed = session({ key: "h", origin: "conductor", conductorSessionId: "c1", state: "working" });
+    const claimed = session({ key: "h", origin: "conductor", hostSessionId: "c1", state: "working" });
     expect(claimed.hostId).toBe("conductor");
     expect(isActiveSession(claimed, now)).toBe(true);
     expect(isUnclaimedHeadless(claimed)).toBe(false);

@@ -4,7 +4,7 @@ import { backgroundTasks, type BackgroundTask } from "../../src/fleet/background
 import { applyHookEvents, mergeObservations } from "../../src/fleet/merge.js";
 import type { HookEvent, ObservedSession } from "../../src/fleet/types.js";
 import { resolveWaiting } from "./waiting-resolve.js";
-import { withConductorHost } from "../../src/fleet/host-fixtures.js";
+import { withHost } from "../../src/fleet/host-fixtures.js";
 
 const NOW = Date.parse("2026-10-24T12:00:00.000Z");
 const ago = (ms: number) => new Date(NOW - ms).toISOString();
@@ -15,7 +15,7 @@ function observed(overrides: Partial<ObservedSession> & Pick<ObservedSession, "k
     origin: "unknown",
     sourceId: "s",
     agentSessionId: "agent-1",
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: "/w",
     repoName: null,
     branch: null,
@@ -28,13 +28,13 @@ function observed(overrides: Partial<ObservedSession> & Pick<ObservedSession, "k
     retired: false,
     baseRef: null,
     costUsd: null,
-    ...withConductorHost(overrides),
+    ...withHost(overrides),
   };
 }
 
 function waitingSession(transcriptPath: string | null = "/t.jsonl") {
   const [session] = mergeObservations([
-    observed({ key: "c", source: "conductor", state: "working", conductorWaiting: true, lastActivityAt: ago(5000) }),
+    observed({ key: "c", source: "conductor", state: "working", hostWaiting: true, lastActivityAt: ago(5000) }),
     ...(transcriptPath
       ? [
           observed({
@@ -58,7 +58,7 @@ describe("resolveWaiting", () => {
   it("is still working by default and keeps the flag", () => {
     const session = waitingSession();
     expect(session.state).toBe("working");
-    expect(session.conductorWaiting).toBe(true);
+    expect(session.hostWaiting).toBe(true);
   });
 
   it("finishes a chat whose only background work is an old shell, and lets the Stop hook through", () => {

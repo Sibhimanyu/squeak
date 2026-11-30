@@ -13,7 +13,7 @@ function session(state: FleetState, key: string = state): FleetSession {
     origin: "conductor",
     sourceId: key,
     agentSessionId: key,
-    conductorSessionId: key,
+    hostSessionId: key,
     cwd: null,
     repoName: "repo",
     branch: "main",

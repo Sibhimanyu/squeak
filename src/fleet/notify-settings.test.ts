@@ -19,7 +19,7 @@ import {
   type NotifySettings,
 } from "./notify-settings.js";
 import type { AttentionKind, FleetSession } from "./types.js";
-import { withConductorHost } from "./host-fixtures.js";
+import { withHost } from "./host-fixtures.js";
 
 function session(overrides: Partial<FleetSession> = {}): FleetSession {
   return {
@@ -29,7 +29,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     origin: "terminal",
     sourceId: "s",
     agentSessionId: "s",
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: null,
     repoName: null,
     branch: null,
@@ -46,11 +46,11 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     baseRef: null,
     costUsd: null,
     git: null,
-    ...withConductorHost(overrides),
+    ...withHost(overrides),
   };
 }
 
-const conductor = session({ conductorSessionId: "abc", origin: "conductor" });
+const conductor = session({ hostSessionId: "abc", origin: "conductor" });
 const terminal = session();
 const ALL_KINDS: AttentionKind[] = [
   "blocked_approval",

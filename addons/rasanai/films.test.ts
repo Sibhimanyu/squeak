@@ -123,7 +123,7 @@ function director(cwd: string, overrides: Partial<FleetSession> = {}): FleetSess
     origin: "sdk",
     sourceId: "d1",
     agentSessionId: "d1",
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd,
     repoName: null,
     branch: null,

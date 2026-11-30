@@ -10,7 +10,7 @@ import {
   sortAttention,
 } from "./attention.js";
 import type { AttentionItem, FleetSession, FleetState } from "./types.js";
-import { withConductorHost } from "./host-fixtures.js";
+import { withHost } from "./host-fixtures.js";
 
 function session(overrides: Partial<FleetSession> = {}): FleetSession {
   return {
@@ -20,7 +20,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     origin: "terminal",
     sourceId: "s",
     agentSessionId: "s",
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: null,
     repoName: null,
     branch: null,
@@ -37,7 +37,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     baseRef: null,
     costUsd: null,
     git: null,
-    ...withConductorHost(overrides),
+    ...withHost(overrides),
   };
 }
 
@@ -126,7 +126,7 @@ describe("asked_question", () => {
 
   it("pushes for a Conductor chat and for a live terminal agent that can be answered", () => {
     expect(PUSH_KINDS.has("asked_question")).toBe(true);
-    expect(shouldPush("asked_question", session({ conductorSessionId: "c1" }))).toBe(true);
+    expect(shouldPush("asked_question", session({ hostSessionId: "c1" }))).toBe(true);
     expect(shouldPush("asked_question", session({ origin: "terminal", transcriptPath: "/t.jsonl" }))).toBe(true);
   });
 
@@ -181,7 +181,7 @@ describe("scoreAttention", () => {
     const actionable = scoreAttention({
       kind: "blocked_question",
       since: "2026-09-20T11:59:00.000Z",
-      session: session({ conductorSessionId: "c1" }),
+      session: session({ hostSessionId: "c1" }),
       now,
     });
     const watchOnly = scoreAttention({
@@ -222,7 +222,7 @@ describe("push policy", () => {
   });
 
   it("never announces a quiet finish, Conductor or not", () => {
-    const conductor = session({ state: "finished", conductorSessionId: "c1" });
+    const conductor = session({ state: "finished", hostSessionId: "c1" });
     expect(shouldPush("finished_unreviewed", conductor)).toBe(false);
     expect(shouldPush("finished_unreviewed", session({ state: "finished" }))).toBe(false);
   });
@@ -233,14 +233,14 @@ describe("push policy", () => {
   });
 
   it("never announces a radar-only kind, Conductor or not", () => {
-    expect(shouldPush("errored", session({ conductorSessionId: "c1" }))).toBe(false);
-    expect(shouldPush("context_pressure", session({ conductorSessionId: "c1" }))).toBe(false);
+    expect(shouldPush("errored", session({ hostSessionId: "c1" }))).toBe(false);
+    expect(shouldPush("context_pressure", session({ hostSessionId: "c1" }))).toBe(false);
   });
 });
 
 describe("isActionable", () => {
   it("is true only when the bridge has a Conductor session to drive", () => {
-    expect(isActionable(session({ conductorSessionId: "c1" }))).toBe(true);
+    expect(isActionable(session({ hostSessionId: "c1" }))).toBe(true);
     expect(isActionable(session())).toBe(false);
   });
 });

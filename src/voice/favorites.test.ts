@@ -68,8 +68,8 @@ describe("VoiceFavoritesStore", () => {
   });
 
   it("keys a session by Conductor workspace, else folder", () => {
-    expect(workspaceKeyOf({ conductorWorkspaceId: "w1", cwd: "/x" })).toBe("w1");
-    expect(workspaceKeyOf({ conductorWorkspaceId: null, cwd: "/x" })).toBe("/x");
+    expect(workspaceKeyOf({ hostWorkspaceId: "w1", cwd: "/x" })).toBe("w1");
+    expect(workspaceKeyOf({ hostWorkspaceId: null, cwd: "/x" })).toBe("/x");
     expect(workspaceKeyOf({ cwd: null })).toBeNull();
   });
 });

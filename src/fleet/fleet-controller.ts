@@ -277,8 +277,8 @@ export class FleetController {
           return { handled: true, notice: "That session is no longer being tracked." };
         }
         const open = this.deps.openConductorSession;
-        if (open && session.conductorSessionId) {
-          await open(location, session.conductorSessionId);
+        if (open && session.hostSessionId) {
+          await open(location, session.hostSessionId);
           return { handled: true };
         }
         await this.sendExternalSessionDetail(location, session);
@@ -291,10 +291,10 @@ export class FleetController {
           return { handled: true };
         }
         const open = this.deps.openConductorSession;
-        if (!open || !session?.conductorSessionId) {
+        if (!open || !session?.hostSessionId) {
           return { handled: true, notice: "That session cannot be replied to from here." };
         }
-        await open(location, session.conductorSessionId);
+        await open(location, session.hostSessionId);
         return { handled: true };
       }
       case "pick": {
@@ -496,7 +496,7 @@ export class FleetController {
     const stamps = new Map<string, string>();
     for (const card of this.deps.store.listLiveCards()) {
       const session = snapshot.sessions.find(
-        (candidate) => candidate.conductorSessionId === card.target || candidate.key === card.target,
+        (candidate) => candidate.hostSessionId === card.target || candidate.key === card.target,
       );
       let settled = !session || !waiting.has(session.state);
       if (!settled && card.turn !== null) {
@@ -603,7 +603,7 @@ export class FleetController {
             reply: true,
             open: false,
             choices,
-            external: !session.conductorSessionId,
+            external: !session.hostSessionId,
           },
         ),
       );
@@ -834,7 +834,7 @@ export class FleetController {
       const nativeBlocked = item.session.origin === "squeak" && item.kind.startsWith("blocked_");
       const choices = replyable && !nativeBlocked ? this.readChoices(item.session) : null;
       const text = renderAttentionCard(item, this.now(), choices);
-      const conductorSessionId = item.session.conductorSessionId;
+      const conductorSessionId = item.session.hostSessionId;
       const keyboard = attentionCardKeyboard(item, handle, {
         reply: replyable || (this.canDrive && !this.deps.replier),
         open: this.canDrive,
@@ -980,7 +980,7 @@ export function canReplyFromCard(item: AttentionItem, replier: FleetReplier | nu
   }
   // A question a finished chat asks is answered like any finish: it is idle, so a reply is allowed.
   const finish = item.kind === "finished_unreviewed" || item.kind === "asked_question";
-  if (item.session.conductorSessionId) {
+  if (item.session.hostSessionId) {
     return finish;
   }
   return finish || item.kind === "blocked_question";
@@ -1003,7 +1003,7 @@ export function canTakeMessageNow(session: FleetSession, replier: FleetReplier |
     return false;
   }
   // A blocked Conductor chat holds its question open inside Conductor's own process.
-  return !(session.conductorSessionId && session.state === "awaiting_input");
+  return !(session.hostSessionId && session.state === "awaiting_input");
 }
 
 /** Whether the replier can answer this session at all, whatever it is doing now. */
@@ -1011,7 +1011,7 @@ export function canAnswerSession(session: FleetSession, replier: FleetReplier | 
   if (!replier) {
     return false;
   }
-  return session.conductorSessionId ? true : (replier.canReply?.(session) ?? false);
+  return session.hostSessionId ? true : (replier.canReply?.(session) ?? false);
 }
 
 /**

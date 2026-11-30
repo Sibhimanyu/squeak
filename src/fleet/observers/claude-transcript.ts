@@ -193,7 +193,7 @@ export function readClaudeTranscript(
     origin: originFromEntrypoint(entrypoint),
     sourceId: sessionId,
     agentSessionId: sessionId,
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd,
     repoName: repoNameOfCwd(cwd),
     branch,

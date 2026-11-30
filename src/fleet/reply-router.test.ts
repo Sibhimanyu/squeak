@@ -12,7 +12,7 @@ import type { FleetSession } from "./types.js";
 function session(overrides: Partial<FleetSession>): FleetSession {
   return {
     key: "claude-transcript:t1",
-    conductorSessionId: null,
+    hostSessionId: null,
     origin: "terminal",
     agent: "claude",
     ...overrides,
@@ -59,7 +59,7 @@ function harness(sessions: FleetSession[], terminalAnswers = true) {
 
 describe("replyTargetFor", () => {
   it("addresses a Conductor chat by its id and anything else by its fleet key", () => {
-    expect(replyTargetFor(session({ conductorSessionId: "c1", key: "claude-transcript:t1" }))).toBe("c1");
+    expect(replyTargetFor(session({ hostSessionId: "c1", key: "claude-transcript:t1" }))).toBe("c1");
     expect(replyTargetFor(session({}))).toBe("claude-transcript:t1");
   });
 });
@@ -147,7 +147,7 @@ describe("FleetReplyRouter", () => {
   });
 
   it("follows a session Conductor has adopted since its card was sent", async () => {
-    const { router, calls } = harness([session({ conductorSessionId: "c9", hostId: "conductor" })]);
+    const { router, calls } = harness([session({ hostSessionId: "c9", hostId: "conductor" })]);
     await router.send("claude-transcript:t1", "yes", () => undefined);
     expect(calls).toEqual(["conductor c9 yes"]);
   });
@@ -166,7 +166,7 @@ describe("FleetReplyRouter without an enabled host", () => {
     const router = new FleetReplyRouter({ hosts: () => [], sessions: () => [] });
     expect(await router.send("c1", "x", () => undefined)).toMatchObject({ status: "refused" });
     expect(router.lastTurnText("c1")).toBeNull();
-    expect(router.canReply(session({ hostId: "conductor", conductorSessionId: "c1" }))).toBe(false);
+    expect(router.canReply(session({ hostId: "conductor", hostSessionId: "c1" }))).toBe(false);
     expect(await router.queue("c1")).toBeNull();
   });
 });

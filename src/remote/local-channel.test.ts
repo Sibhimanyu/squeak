@@ -69,7 +69,7 @@ function session(): FleetSession {
     origin: "conductor",
     sourceId: "s1",
     agentSessionId: "s1",
-    conductorSessionId: "s1",
+    hostSessionId: "s1",
     cwd: "/w",
     repoName: "farm",
     branch: "arm",

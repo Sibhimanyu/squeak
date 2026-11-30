@@ -22,7 +22,7 @@ import {
   truncateStart,
 } from "./radar.js";
 import type { AttentionItem, FleetSession } from "./types.js";
-import { withConductorHost } from "./host-fixtures.js";
+import { withHost } from "./host-fixtures.js";
 
 const now = Date.parse("2026-09-20T12:00:00.000Z");
 
@@ -39,7 +39,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     origin: "terminal",
     sourceId: "abc",
     agentSessionId: "abc",
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: "/Users/someone/repo",
     repoName: "repo",
     branch: "main",
@@ -56,7 +56,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     baseRef: null,
     costUsd: null,
     git: null,
-    ...withConductorHost(overrides),
+    ...withHost(overrides),
   };
 }
 
@@ -383,7 +383,7 @@ describe("renderAttentionCard", () => {
       item({
         session: session({
           state: "finished",
-          conductorSessionId: "c1",
+          hostSessionId: "c1",
           detail: "**Done!** Rewrote the push card so it says what changed. Tests pass.",
           git,
         }),
@@ -399,7 +399,7 @@ describe("renderAttentionCard", () => {
 
   it("does not count commits at a lock screen, only says the work is still local", () => {
     const text = renderAttentionCard(
-      item({ session: session({ state: "finished", conductorSessionId: "c1", git }), kind: "finished_unreviewed" }),
+      item({ session: session({ state: "finished", hostSessionId: "c1", git }), kind: "finished_unreviewed" }),
       now,
     );
 
@@ -411,7 +411,7 @@ describe("renderAttentionCard", () => {
     const clean = { ...git, filesChanged: 0, insertions: 0, deletions: 0, aheadOfBase: 0 };
     const text = renderAttentionCard(
       item({
-        session: session({ state: "finished", conductorSessionId: "c1", detail: "Nothing to change.", git: clean }),
+        session: session({ state: "finished", hostSessionId: "c1", detail: "Nothing to change.", git: clean }),
         kind: "finished_unreviewed",
       }),
       now,
@@ -425,7 +425,7 @@ describe("renderAttentionCard", () => {
       item({
         session: session({
           state: "finished",
-          conductorSessionId: "c1",
+          hostSessionId: "c1",
           // Long enough that repo and branch together overflow a card line.
           repoName: "squeak-agent-pager",
           branch: "blume-style-session-hub",
@@ -446,7 +446,7 @@ describe("renderAttentionCard", () => {
   it("keeps a diffstat off a blocked card, where the question is the point", () => {
     const text = renderAttentionCard(
       item({
-        session: session({ state: "awaiting_approval", conductorSessionId: "c1", detail: "Run `rm -rf dist`?", git }),
+        session: session({ state: "awaiting_approval", hostSessionId: "c1", detail: "Run `rm -rf dist`?", git }),
       }),
       now,
     );
@@ -461,7 +461,7 @@ describe("renderAttentionCard", () => {
 
   it("says nothing of the sort for a Conductor session", () => {
     const text = renderAttentionCard(
-      item({ session: session({ state: "awaiting_input", conductorSessionId: "c1" }), kind: "blocked_question" }),
+      item({ session: session({ state: "awaiting_input", hostSessionId: "c1" }), kind: "blocked_question" }),
       now,
     );
     expect(text).not.toContain("answer it where it runs");
@@ -510,7 +510,7 @@ describe("radarKeyboard", () => {
 describe("a finish that asks", () => {
   const asking = session({
     state: "finished",
-    conductorSessionId: "c1",
+    hostSessionId: "c1",
     asks: "Want me to open a PR?",
     detail: "Pushed the branch and CI is green.",
   });
@@ -547,7 +547,7 @@ describe("attentionCardKeyboard", () => {
   it("offers Reply only when there is a Conductor session behind it", () => {
     const external = attentionCardKeyboard(item(), 1).flat();
     const conductorBacked = attentionCardKeyboard(
-      item({ session: session({ state: "awaiting_input", conductorSessionId: "c1" }) }),
+      item({ session: session({ state: "awaiting_input", hostSessionId: "c1" }) }),
       1,
     ).flat();
 
@@ -560,7 +560,7 @@ describe("attentionCardKeyboard", () => {
 
   it("repeats no button that is already a command", () => {
     const buttons = attentionCardKeyboard(
-      item({ session: session({ state: "finished", conductorSessionId: "c1" }), kind: "finished_unreviewed" }),
+      item({ session: session({ state: "finished", hostSessionId: "c1" }), kind: "finished_unreviewed" }),
       1,
     ).flat();
 

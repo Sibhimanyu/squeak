@@ -69,7 +69,7 @@ function squeakRow(agent: "claude" | "codex", id: string): ObservedSession {
     origin: "squeak",
     sourceId: id,
     agentSessionId: id,
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: "/Users/someone/repo",
     repoName: "repo",
     branch: "main",

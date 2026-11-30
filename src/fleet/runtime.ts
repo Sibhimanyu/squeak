@@ -269,7 +269,8 @@ function serializeSession(
     // Repeating the same failing step (looping.ts): the step's label and how many times, for the Mac's row and button.
     ...(isLooping(session) && session.looping ? { looping: session.looping } : {}),
     // Conductor says `waiting`: the turn ended and background work it started is alive (still `working`); the Mac's quiet loader.
-    ...(session.conductorWaiting && session.state === "working" ? { conductorWaiting: true } : {}),
+    // Both names, same value: the old `conductor*` ones stay for the Mac, web and iPhone decoders (06.1a).
+    ...(session.hostWaiting && session.state === "working" ? { hostWaiting: true, conductorWaiting: true } : {}),
     // A Squeak chat's background helpers (the chat itself is ready, not working); absent when none.
     ...(session.ducklings && session.ducklings.items.length > 0 ? { ducklings: session.ducklings } : {}),
     // Working only through its helpers (its turn ended, or Claude waits on a foreground duckling): no Working line, no Stop.
@@ -279,19 +280,17 @@ function serializeSession(
     ...(session.archivedAt ? { archived: true, archivedAt: session.archivedAt } : {}),
     /** A Squeak-native chat's open request (id, kind, summary), for the Mac app's approval cards; absent otherwise. */
     ...(session.nativeRequest ? { nativeRequest: session.nativeRequest } : {}),
-    conductorSessionId: session.conductorSessionId,
-    conductorWorkspaceId: session.conductorWorkspaceId ?? null,
+    hostSessionId: session.hostSessionId,
+    hostWorkspaceId: session.hostWorkspaceId ?? null,
+    conductorSessionId: session.hostSessionId,
+    conductorWorkspaceId: session.hostWorkspaceId ?? null,
     /**
      * What the window addresses a reply or message read to: the Conductor
      * chat (works even when idle, now that replies go through the local
      * relay), or the fleet key of a terminal agent it can type into; null
      * when neither applies.
      */
-    replyTarget: session.conductorSessionId
-      ? session.conductorSessionId
-      : canReply?.(session)
-        ? replyTargetFor(session)
-        : null,
+    replyTarget: session.hostSessionId ? session.hostSessionId : canReply?.(session) ? replyTargetFor(session) : null,
     distinctTitle,
     git: session.git,
     costUsd: session.costUsd,

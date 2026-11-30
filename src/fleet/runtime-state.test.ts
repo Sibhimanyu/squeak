@@ -47,7 +47,7 @@ describe("/state awake fields", () => {
   });
 });
 
-describe("/state conductorWaiting", () => {
+describe("/state hostWaiting and its conductorWaiting alias", () => {
   const session = (key: string, extra: Record<string, unknown>) => ({
     key,
     agent: "claude",
@@ -73,15 +73,37 @@ describe("/state conductorWaiting", () => {
       null,
     ) as { active: Record<string, unknown>[] };
 
-  it("is sent only for a working chat Conductor calls waiting", () => {
+  it("is sent only for a working chat its host calls waiting, under both names", () => {
     const out = stateOf([
-      session("a", { conductorWaiting: true }),
+      session("a", { hostWaiting: true }),
       session("b", {}),
-      session("c", { conductorWaiting: true, state: "finished" }),
+      session("c", { hostWaiting: true, state: "finished" }),
     ]).active;
+    expect(out[0]).toHaveProperty("hostWaiting", true);
     expect(out[0]).toHaveProperty("conductorWaiting", true);
-    expect(out[1]).not.toHaveProperty("conductorWaiting");
-    expect(out[2]).not.toHaveProperty("conductorWaiting");
+    for (const row of [out[1], out[2]]) {
+      expect(row).not.toHaveProperty("hostWaiting");
+      expect(row).not.toHaveProperty("conductorWaiting");
+    }
+  });
+
+  it("sends the host's session and workspace ids under both the host* and conductor* names (06.1a)", () => {
+    const out = stateOf([
+      session("a", { hostSessionId: "h1", hostWorkspaceId: "w1" }),
+      session("b", { hostSessionId: null }),
+    ]).active;
+    expect(out[0]).toMatchObject({
+      hostSessionId: "h1",
+      conductorSessionId: "h1",
+      hostWorkspaceId: "w1",
+      conductorWorkspaceId: "w1",
+    });
+    expect(out[1]).toMatchObject({
+      hostSessionId: null,
+      conductorSessionId: null,
+      hostWorkspaceId: null,
+      conductorWorkspaceId: null,
+    });
   });
 });
 

@@ -148,7 +148,7 @@ describe("ConductorObserver", () => {
   it("keeps a closed chat as Conductor's, but retired", () => {
     // Left out entirely, its transcript resurfaced as an anonymous session.
     const [session] = observe([row({ isHidden: true, status: "working" })]);
-    expect(session?.conductorSessionId).toBe("session-1");
+    expect(session?.hostSessionId).toBe("session-1");
     expect(session?.retired).toBe(true);
   });
 

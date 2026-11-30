@@ -10,7 +10,7 @@ import { serializeState } from "./runtime.js";
 import { readArchiveRequest, setThreadArchived } from "./thread-archive.js";
 import type { FleetMonitor } from "./fleet-monitor.js";
 import type { FleetSession } from "./types.js";
-import { withConductorHost } from "./host-fixtures.js";
+import { withHost } from "./host-fixtures.js";
 
 const NOW = Date.parse("2026-11-13T12:00:00.000Z");
 
@@ -26,7 +26,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     origin: "terminal",
     sourceId: "one",
     agentSessionId: "one",
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: null,
     repoName: "squeak",
     branch: null,
@@ -43,7 +43,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     alive: false,
     git: null,
     stateSource: "transcript",
-    ...withConductorHost(overrides),
+    ...withHost(overrides),
   };
 }
 

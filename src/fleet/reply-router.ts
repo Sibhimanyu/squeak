@@ -15,7 +15,7 @@ import type { FleetSession } from "./types.js";
  * (its column is still named `conductor_session_id`), so a swipe-reply still finds its chat after a restart.
  */
 export function replyTargetFor(session: FleetSession): string {
-  return session.hostSessionId ?? session.conductorSessionId ?? session.key;
+  return session.hostSessionId ?? session.key;
 }
 
 function isFleetKey(target: string): boolean {
@@ -94,7 +94,7 @@ export class FleetReplyRouter implements FleetReplier {
     const session = this.resolve(target);
     const hosted = session ? this.hostFor(session) : null;
     if (session && hosted) {
-      return hosted.lastTurnId?.(session.hostSessionId ?? session.conductorSessionId ?? target) ?? null;
+      return hosted.lastTurnId?.(session.hostSessionId ?? target) ?? null;
     }
     if (isNativeKey(target)) {
       return null;
@@ -118,7 +118,7 @@ export class FleetReplyRouter implements FleetReplier {
     const session = this.resolve(target);
     const hosted = session ? this.hostFor(session) : null;
     if (session && hosted?.transcript) {
-      return hosted.transcript(session.hostSessionId ?? session.conductorSessionId ?? target, limit, before);
+      return hosted.transcript(session.hostSessionId ?? target, limit, before);
     }
     // A session Squeak only watches (a terminal agent): its transcript file, read by the daemon.
     if (session?.transcriptPath && !isNativeKey(target)) {
@@ -238,7 +238,7 @@ export class FleetReplyRouter implements FleetReplier {
     // agent (Terminal), answered by the enabled add-on that proves every link and types into it.
     const hosted = this.hostFor(session);
     if (hosted) {
-      return hosted.send(session.hostSessionId ?? session.conductorSessionId ?? target, text, onFailed, options);
+      return hosted.send(session.hostSessionId ?? target, text, onFailed, options);
     }
     return { status: "refused", reason: "That session cannot be replied to from here." };
   }
