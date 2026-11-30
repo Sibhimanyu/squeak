@@ -6,10 +6,9 @@
 //   encrypt returns ciphertext then tag, so nonce + its output IS the combined form.
 // - A box's plaintext is JSON, or a zero byte then raw DEFLATE of the JSON.
 
+import { NONCE_BYTES, TAG_BYTES } from "./box-layout.js";
 import { fromBase64, fromUtf8, toBase64, utf8 } from "./encoding.js";
 
-export const NONCE_BYTES = 12;
-export const TAG_BYTES = 16;
 /** A compressed box's plaintext starts with this byte; JSON never starts with a zero byte. */
 export const COMPRESSED = 0x00;
 export const KEY_BYTES = 32;

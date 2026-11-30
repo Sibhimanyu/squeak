@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { NONCE_BYTES, POND_WRAP_INFO, TAG_BYTES, X963_BYTES, signedText } from "../shared/box-layout.js";
 import { verifyDeviceSignature } from "../remote/remote-crypto.js";
 
 /**
@@ -12,15 +13,12 @@ import { verifyDeviceSignature } from "../remote/remote-crypto.js";
  * sealed document to another path and have it open.
  */
 
-const NONCE = 12;
-const TAG = 16;
-
 export const randomKey = (): string => crypto.randomBytes(32).toString("base64");
 export const randomId = (bytes = 16): string => crypto.randomBytes(bytes).toString("base64url");
 
 /** Seal `value` under a pond key; `aad` is the document's path. */
 export function sealAt(keyBase64: string, aad: string, value: unknown): string {
-  const nonce = crypto.randomBytes(NONCE);
+  const nonce = crypto.randomBytes(NONCE_BYTES);
   const cipher = crypto.createCipheriv("aes-256-gcm", Buffer.from(keyBase64, "base64"), nonce);
   cipher.setAAD(Buffer.from(aad, "utf8"));
   const body = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(value), "utf8")), cipher.final()]);
@@ -30,11 +28,15 @@ export function sealAt(keyBase64: string, aad: string, value: unknown): string {
 /** Throws if the box was altered, moved to another path or sealed with another key. */
 export function openAt<T = unknown>(keyBase64: string, aad: string, box: string): T {
   const raw = Buffer.from(box, "base64");
-  if (raw.length < NONCE + TAG) throw new Error("box too short");
-  const decipher = crypto.createDecipheriv("aes-256-gcm", Buffer.from(keyBase64, "base64"), raw.subarray(0, NONCE));
+  if (raw.length < NONCE_BYTES + TAG_BYTES) throw new Error("box too short");
+  const decipher = crypto.createDecipheriv(
+    "aes-256-gcm",
+    Buffer.from(keyBase64, "base64"),
+    raw.subarray(0, NONCE_BYTES),
+  );
   decipher.setAAD(Buffer.from(aad, "utf8"));
-  decipher.setAuthTag(raw.subarray(raw.length - TAG));
-  const plain = Buffer.concat([decipher.update(raw.subarray(NONCE, raw.length - TAG)), decipher.final()]);
+  decipher.setAuthTag(raw.subarray(raw.length - TAG_BYTES));
+  const plain = Buffer.concat([decipher.update(raw.subarray(NONCE_BYTES, raw.length - TAG_BYTES)), decipher.final()]);
   return JSON.parse(plain.toString("utf8")) as T;
 }
 
@@ -62,8 +64,7 @@ export const memberIdOf = (publicKey: string): string =>
 const privateObject = (privateKey: string): crypto.KeyObject =>
   crypto.createPrivateKey({ key: Buffer.from(privateKey, "base64"), format: "der", type: "pkcs8" });
 
-/** What a signature covers: the document's path and its box, so neither can be swapped. */
-export const signedText = (docPath: string, box: string): string => `${docPath}\n${box}`;
+export { signedText };
 
 export function signText(privateKey: string, message: string): string {
   return crypto
@@ -88,7 +89,7 @@ function x963Public(publicKey: string): crypto.KeyObject {
 }
 
 function wrapKey(shared: Buffer, ephemeral: Buffer): Buffer {
-  return Buffer.from(crypto.hkdfSync("sha256", shared, ephemeral, Buffer.from("squeak-pond-key-v1"), 32));
+  return Buffer.from(crypto.hkdfSync("sha256", shared, ephemeral, Buffer.from(POND_WRAP_INFO), 32));
 }
 
 /** Seals `value` to one member's public key (ephemeral ECDH, HKDF, AES-256-GCM): the rotated pond key's envelope. */
@@ -98,7 +99,7 @@ export function sealToMember(publicKey: string, value: unknown): string {
   const ephPub = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x!, "base64url"), Buffer.from(jwk.y!, "base64url")]);
   const shared = crypto.diffieHellman({ privateKey: eph.privateKey, publicKey: x963Public(publicKey) });
   const key = wrapKey(shared, ephPub);
-  const nonce = crypto.randomBytes(NONCE);
+  const nonce = crypto.randomBytes(NONCE_BYTES);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, nonce);
   const body = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(value), "utf8")), cipher.final()]);
   return Buffer.concat([ephPub, nonce, body, cipher.getAuthTag()]).toString("base64");
@@ -106,15 +107,22 @@ export function sealToMember(publicKey: string, value: unknown): string {
 
 export function openFromMember<T = unknown>(privateKey: string, box: string): T {
   const raw = Buffer.from(box, "base64");
-  if (raw.length < 65 + NONCE + TAG) throw new Error("box too short");
-  const ephPub = raw.subarray(0, 65);
+  if (raw.length < X963_BYTES + NONCE_BYTES + TAG_BYTES) throw new Error("box too short");
+  const ephPub = raw.subarray(0, X963_BYTES);
   const shared = crypto.diffieHellman({
     privateKey: privateObject(privateKey),
     publicKey: x963Public(ephPub.toString("base64")),
   });
-  const decipher = crypto.createDecipheriv("aes-256-gcm", wrapKey(shared, ephPub), raw.subarray(65, 65 + NONCE));
-  decipher.setAuthTag(raw.subarray(raw.length - TAG));
-  const plain = Buffer.concat([decipher.update(raw.subarray(65 + NONCE, raw.length - TAG)), decipher.final()]);
+  const decipher = crypto.createDecipheriv(
+    "aes-256-gcm",
+    wrapKey(shared, ephPub),
+    raw.subarray(X963_BYTES, X963_BYTES + NONCE_BYTES),
+  );
+  decipher.setAuthTag(raw.subarray(raw.length - TAG_BYTES));
+  const plain = Buffer.concat([
+    decipher.update(raw.subarray(X963_BYTES + NONCE_BYTES, raw.length - TAG_BYTES)),
+    decipher.final(),
+  ]);
   return JSON.parse(plain.toString("utf8")) as T;
 }
 
