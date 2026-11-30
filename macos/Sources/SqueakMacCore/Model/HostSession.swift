@@ -93,6 +93,8 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
     public var errorSeenAt: Date? = nil
     /// A failed chat: the failure's own words (the host's `needsYou.text`); nil when it sent none.
     public var failureText: String? = nil
+    /// The daemon's one rule for this chat's status (`chatStatus` on its row); nil from an older daemon. No view reads it yet.
+    public var chatStatus: ChatStatus? = nil
 
     public var id: SessionKey { key }
 
