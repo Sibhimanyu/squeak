@@ -28,6 +28,7 @@ import {
   type PondThread,
   type ThreadEvent,
   type ThreadEventBody,
+  type ThreadNeedsYou,
   type ThreadState,
 } from "./types.js";
 import type { TimelineEvent } from "../native/timeline.js";
@@ -123,6 +124,8 @@ interface Tracked {
   state: ThreadState;
   /** What a waiting chat is waiting on, so members know whether they may answer. */
   waitingFor?: "approval" | "question";
+  /** The shared reason the chat needs the person (a plan is told apart from an approval), for the Duck document. */
+  needsYou?: ThreadNeedsYou;
 }
 
 /**
@@ -364,9 +367,11 @@ export class FlotillaBridge {
           .catch(() => undefined);
       } else if (e.type === "request") {
         t.waitingFor = e.request.kind === "question" ? "question" : "approval";
+        t.needsYou = e.request.kind === "question" ? "question" : e.request.kind === "plan" ? "plan" : "approval";
         this.queue(t, t.normalizer.request(e.request.id, e.request.kind, e.request.payload));
       } else if (e.type === "request-resolved") {
         delete t.waitingFor;
+        delete t.needsYou;
         this.queue(t, { type: "resolved", requestId: e.requestId });
         void this.service.releaseHold(t.pondId, e.requestId).catch(() => undefined);
       } else if (e.type === "status") {
@@ -429,6 +434,7 @@ export class FlotillaBridge {
           await this.service.updateThread(t.pondId, t.threadId, {
             state: last.body.state,
             waitingFor: last.body.state === "waiting" ? (t.waitingFor ?? "approval") : null,
+            needsYou: last.body.state === "waiting" ? (t.needsYou ?? t.waitingFor ?? "approval") : null,
           });
         }
       }

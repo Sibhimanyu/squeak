@@ -35,6 +35,11 @@ export interface PondThread {
   participants?: ThreadParticipant[];
   /** While `waiting`: what the chat waits on. Only a question can be answered by someone other than the starter. */
   waitingFor?: "approval" | "question";
+  /**
+   * Written by the Owner's Mac only, while the Duck waits on a person: the shared reason (`ChatNeedsYouReason`) it needs
+   * them. Additive and sealed like the rest; `readThread` does not read it (older readers and Members' Macs ignore it).
+   */
+  status?: { needsYou: { reason: ThreadNeedsYou } };
   /** A thread a member asked this (owner's) Mac to start: who, and the id their Mac made the request under. */
   requester?: { memberId: string; requestId: string };
   /** Made by the host when a thread is read, never stored in a document (docs/ponds.md, "Thread fields"). */
@@ -127,6 +132,9 @@ export interface CommandDoc {
   agent?: string;
   model?: string;
 }
+
+/** The reasons a Duck document says it waits on a person: the waiting ones of `ChatNeedsYouReason`. */
+export type ThreadNeedsYou = "approval" | "question" | "plan";
 
 export function readThread(v: unknown): PondThread | null {
   if (

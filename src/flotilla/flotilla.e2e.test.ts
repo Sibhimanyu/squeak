@@ -586,4 +586,72 @@ describe("a Viewer's start command (through standing)", () => {
   });
 });
 
+describe("the Duck document's status (01.9a)", () => {
+  /** The Owner's sealed Duck document, opened as the Owner's Mac wrote it. */
+  async function duckDoc(A: Mac, pondId: string, threadId: string): Promise<Record<string, unknown>> {
+    const docPath = `channels/${pondId}/threads/${threadId}`;
+    const doc = await new RtdbRest(url).get(docPath);
+    const pond = JSON.parse(fs.readFileSync(path.join(A.dir, "flotilla", "ponds.json"), "utf8")).ponds[pondId];
+    const dot = String(doc!.box).indexOf(".");
+    return openAt(pond.keys[String(doc!.box.slice(0, dot))], docPath, doc!.box.slice(dot + 1));
+  }
+  const request = (A: Mac, sessionId: string, id: string, kind: RequestRow["kind"]) => {
+    const row: RequestRow = {
+      id,
+      sessionId,
+      kind,
+      payload: { toolName: "Bash", input: { command: "ls" } },
+      createdAt: "now",
+      resolvedAt: null,
+      resolution: null,
+    };
+    A.host.requests.push(row);
+    A.host.emit("event", { type: "request", sessionId, request: row } satisfies HostEvent);
+    A.host.emit("event", { type: "status", sessionId, status: "awaiting_approval" } satisfies HostEvent);
+  };
+
+  it("carries the reason a waiting Duck needs the Owner, nothing for a working one, and is not re-sealed unchanged", async () => {
+    const A = mac("Sibhi");
+    const pond = await A.service.createPond({ name: "Status", projectId: "proj-Status" });
+    A.host.sessions.set("s1", session("s1"));
+    const thread = await A.bridge.share(pond.id, "s1");
+    const sets: string[] = [];
+    const original = RtdbRest.prototype.set;
+    const spy = vi.spyOn(RtdbRest.prototype, "set").mockImplementation(function (this: RtdbRest, p, d, o) {
+      if (p.startsWith(`channels/${pond.id}/threads/`)) sets.push(p);
+      return original.call(this, p, d, o);
+    });
+    try {
+      A.host.emit("event", { type: "status", sessionId: "s1", status: "working" } satisfies HostEvent);
+      await A.bridge.flush();
+      expect(await duckDoc(A, pond.id, thread.id)).toMatchObject({ state: "working" });
+      expect((await duckDoc(A, pond.id, thread.id)).status).toBeUndefined();
+
+      request(A, "s1", "r1", "tool");
+      await A.bridge.flush();
+      expect(await duckDoc(A, pond.id, thread.id)).toMatchObject({
+        state: "waiting",
+        status: { needsYou: { reason: "approval" } },
+      });
+
+      A.host.respond("r1", { decision: "allow" });
+      A.host.emit("event", { type: "status", sessionId: "s1", status: "working" } satisfies HostEvent);
+      await A.bridge.flush();
+      expect((await duckDoc(A, pond.id, thread.id)).status).toBeUndefined();
+
+      request(A, "s1", "r2", "plan");
+      A.host.emit("event", { type: "status", sessionId: "s1", status: "awaiting_plan" } satisfies HostEvent);
+      await A.bridge.flush();
+      expect(await duckDoc(A, pond.id, thread.id)).toMatchObject({ status: { needsYou: { reason: "plan" } } });
+
+      sets.length = 0;
+      await A.bridge.flush();
+      await A.bridge.flush();
+      expect(sets).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 void FlotillaError;
