@@ -15,7 +15,15 @@ import {
   START_DUCKS,
   START_FROM_ROOM,
 } from "./permissions.js";
-import { standingOf } from "./pond-standing.js";
+import {
+  hasRole,
+  isGrantableRole,
+  isOwnerMember,
+  isPlainMember,
+  isViewerMember,
+  roleOfMember,
+  standingOf,
+} from "./pond-standing.js";
 
 const ROLES = ["owner", "member", "viewer"] as const;
 const CTX: Context = { thread: { starter: "", private: false } };
@@ -114,12 +122,50 @@ describe("Host Mac gates read standing.hostMac (02.2a)", () => {
     }
   });
 
-  // Every remaining raw owner comparison is a permission check (02.2b) or a read about another member; a new raw
-  // Host Mac gate must go through `standing(pond).hostMac`, so a new occurrence fails here until it is classified.
-  it("service.ts keeps exactly the classified raw owner comparisons", () => {
+  // Every permission and Owner-identity check goes through standing; a read of another member's role goes through the
+  // helpers here. A new raw role comparison fails this scan until it is classified.
+  it("service.ts has no role comparison left: standing, or a pond-standing helper", () => {
     const src = readFileSync(new URL("./service.ts", import.meta.url), "utf8");
-    expect(src.match(/\.role === "owner"/g)?.length).toBe(30);
+    expect(src.match(/\.role\s*(===|!==)/g)).toBeNull();
+    expect(src.match(/\brole\s*(===|!==)\s*"/g)).toBeNull();
     expect(src).toContain("this.standing(this.pond(pondId)).hostMac");
     expect(src).not.toMatch(/pond\.local === true \|\| flag\("pondOwnThreads"\)/);
+    expect(src).not.toMatch(/\bactorOf\b|\bmemberActor\b|\ballowLive\b/);
+  });
+
+  it("standing.owner is the Owner's own identity, apart from hostMac", () => {
+    expect(standingOf({ role: "owner", memberId: "O" }).owner).toBe(true);
+    for (const role of ["member", "viewer", "admin", undefined, null, "OWNER"]) {
+      const s = standingOf({ role: role as never, memberId: "M", ownThreads: true, local: true });
+      expect(s.owner, String(role)).toBe(false);
+    }
+    // With the flag on a Member's Mac hosts their own Ducks, but is still not the Owner.
+    const member = standingOf({ role: "member", memberId: "M", ownThreads: true });
+    expect([member.hostMac, member.owner]).toEqual([true, false]);
+  });
+
+  it("reads of another member's role: unknown is never the Owner or a Member, and a Viewer", () => {
+    expect([isOwnerMember({ role: "owner" }), isOwnerMember({ role: "member" }), isOwnerMember(undefined)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect([isPlainMember({ role: "member" }), isPlainMember({ role: "bogus" }), isPlainMember(null)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
+    expect([
+      isViewerMember({ role: "viewer" }),
+      isViewerMember({ role: "x" }),
+      isViewerMember({ role: "owner" }),
+    ]).toEqual([true, true, false]);
+    expect(roleOfMember({ role: "x" })).toBe("viewer");
+    expect(hasRole({ role: "x" }, "viewer")).toBe(false);
+    expect([isGrantableRole("member"), isGrantableRole("owner"), isGrantableRole(undefined)]).toEqual([
+      true,
+      false,
+      false,
+    ]);
   });
 });
