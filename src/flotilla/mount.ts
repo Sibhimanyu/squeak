@@ -389,7 +389,20 @@ export class FlotillaRoutes {
         started = await this.deps.startOwn(remote, spec);
       }
       const sessionId = started.sessionId;
-      ctx.json(201, { thread: await bridge.share(pondId, sessionId, { mode: "own", private: body.private === true }) });
+      // From here the Duck is running: the answer is 201 whatever a later step does. A step that failed (the cloud copy of a
+      // shared Pond) rides along as `warning`, to be shown on its own control, never as "couldn't start".
+      try {
+        ctx.json(201, {
+          thread: await bridge.share(pondId, sessionId, { mode: "own", private: body.private === true }),
+        });
+      } catch (error) {
+        const sentence =
+          error instanceof FlotillaError ? error.message : "The Pond could not be told about this Duck yet.";
+        ctx.json(201, {
+          thread: service.threadOfSession(pondId, sessionId),
+          warning: { step: "publish", sentence },
+        });
+      }
       return true;
     }
     if (b === "share" && parts.length === 3 && method === "POST") {
