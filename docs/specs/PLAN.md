@@ -533,93 +533,172 @@ Spec 24, acceptance
 
 ### Phase 3: Ducks and Streams (08, 11, 21 part 1, 16)
 
+Checked against master `8509870d` by the phase-3 planner (2026-11-30); briefs with lines, first failing tests and lanes
+are in `docs/specs/phase-3-briefs.md`. 27 slices became 47: splits keep the id with a letter (the first letter keeps the
+original issue); an `after:` in a later phase naming a bare id means the whole family. Two small mock slices (08.0,
+21.0) gate 08.6 and 21.12.
+
 Spec 08, duck lifecycle
 
-- 08.1 Daemon `open` flag is the tab; remove `retireIdleDucks` and `idle-closer.ts`; Closed keeps its name, stays on the
-  roster, decider may choose it, hand-offs allowed, being given work opens it. `src/native/room.ts`, `src/native/store.ts`,
-  `src/native/placement.ts`, `src/native/agent-tools.ts`, `src/native/idle-closer.ts`. L. after: 01.4. flag: no. migration: yes
-  (Closed Ducks recover their names; one guarded `host_migrations` step; `native.db` backed up first). mock: no.
-- 08.2 A Closed Duck's question shows in the Room and Needs you without opening its tab; Members open a Duck chat as a
-  page without changing the flag. `src/native/room.ts`, `src/native/host.ts`. M. after: 08.1. flag: no. migration: no. mock: no.
-- 08.3 Mac tab bar draws the daemon's Open Ducks; closing and opening a tab sends `open`; delete the Mac-only Duck tab list
-  (file and item tabs keep theirs). `AppModel+Ducks.swift`, `AppModel.swift`, tab strip views. L. after: 08.1. flag: no.
+- 08.0 Mock additions: the Room mock gets the Task card's "Stopped by Sibhi" state with Continue and Drop, and the "Ducks
+  paused, waiting for a person" line. `docs/mocks/2026-11-30/room/index.html`. S. after: none. flag: no. migration: no.
+  mock: this is the mock (owner approves).
+- 08.1a Nothing closes on a timer: delete `IdleCloser` (`src/native/idle-closer.ts`, wired in `src/native/main.ts`),
+  `retireIdleDucks` and `retireStaleDucksOnce` (`src/native/room.ts`) and their tests. S. after: none. flag: no.
   migration: no. mock: no.
-- 08.4 Roster shows Closed Ducks dimmed; Duck headings use the Duck's name; web matches. `Room/RoomFlatRows.swift`,
-  `webapp/src/pond`. S. after: 08.1. flag: no. migration: no. mock: no.
-- 08.5 Stop: ends the Duck's current turn and its Ducklings; a Task it holds stays held and reads "Stopped by Sibhi" until
-  someone continues or drops it; pending Tasks have the same stated rule. `src/native/host.ts`, `src/native/room-tasks.ts`,
-  `src/native/ducklings.ts`. M. after: 08.1. flag: no. migration: no. mock: no.
-- 08.6 Mac and web draw "Stopped by Sibhi" on the Task card with Continue and Drop. `Room/*`, `webapp/src/pond`. S. after:
-  08.5, 03.2. flag: no. migration: no. mock: no.
+- 08.1b Closed keeps its name and can get work: `updateDuck`/`createDuck` stop releasing the name, `freshDuckName` counts
+  Closed names as taken; `liveDucks`, `hand_off`, `claim`, `openFor`, `duckCandidates` and the Duck-mention wake accept
+  Closed Ducks; any delivery that starts a turn opens the Duck; `heading` uses the name. `src/native/store.ts`, `src/native/placement.ts`,
+  `src/native/agent-tools.ts`, `src/native/room-tasks.ts`, `src/native/room.ts`. L. after: 08.1a, 13.7a. flag: no. migration: no.
+  mock: no.
+- 08.1c Migration "closed-ducks-keep-names": back up `native.db`, then give every Closed Duck its `last_name` back unless
+  an Open Duck wears it (then a fresh name); adds the shared backup-first helper later migrations reuse.
+  `src/native/store.ts`. S. after: 08.1b. flag: no. migration: yes (`host_migrations`, backup first). mock: no.
+- 08.2 A Closed Duck's question shows in the Room and Needs you without opening it; a Member's direct message (flotilla
+  `send`) never changes the flag; pinned by tests. `src/native/room.ts`, `src/native/host.ts`, `src/flotilla/index.ts`. S.
+  after: 08.1b. flag: no. migration: no. mock: no.
+- 08.3a Mac Duck tabs come from the daemon's Open Ducks: `TabStore` drops persisted `.duck` tabs and draws the roster's
+  Open list; file and item tabs keep their own list. `SqueakMacCore/Policy/TabStore.swift`, `AppModel.swift`,
+  `WorkPane/PondWorkspaceTabStrip.swift`. M. after: 08.1b, 01.8. flag: no. migration: no (old UserDefaults keys ignored).
+  mock: no.
+- 08.3b Closing or opening a Duck tab (strip, menu, ⌘W) sends `open` through one `NativeHostClient.setDuckOpen`; delete
+  `closedChatTabs` for Ducks and the "closing a tab never closes the duck" path. `AppModel+Ducks.swift`,
+  `NativeHostClient.swift`, `WorkbenchCentre.swift`, `RoomRoster.swift`, `RoomClient.swift`. M. after: 08.3a, 06.6b. flag:
+  no. migration: no. mock: no.
+- 08.4a Mac roster and headings use the Duck's name when Closed (dimmed already). `SqueakMacCore/Room/RoomRoster.swift`,
+  `SqueakMacCore/Room/RoomDucks.swift`. S. after: 08.1b. flag: no. migration: no. mock: no.
+- 08.4b Web roster: the cloud thread document carries the Duck's name and `open`; the web dims Closed Ducks and uses names.
+  `src/flotilla/types.ts`, `src/flotilla/service.ts`, `webapp/src/pond/duck-format.ts`, `webapp/src/views/Pond.tsx`. M.
+  after: 08.1b, 03.2c, 13.8b. flag: no. migration: no. mock: no.
+- 08.5 Stop: `interrupt` carries who stopped; it ends the turn and every Duckling of it; a held Task keeps its holder and
+  gets `stopped {by, at}` instead of turning `blocked`; Continue and Drop act on it; waiting Tasks stay waiting.
+  `src/native/server.ts`, `src/native/host.ts`, `src/native/room-tasks.ts`, `src/native/ducklings.ts`. M. after: 08.1b,
+  01.10b. flag: no. migration: no. mock: no.
+- 08.6a Mac Task card draws "Stopped by Sibhi" with Continue and Drop. `Room/RoomTaskViews.swift`,
+  `SqueakMacCore/Room/RoomTasks.swift`. S. after: 08.5, 08.0, 13.8a. flag: no. migration: no. mock: yes (08.0).
+- 08.6b Web Task line reads "Stopped by Sibhi" (text only; buttons come with the web Task card, 17.6).
+  `webapp/src/pond/room-format.ts`, `webapp/src/views/Pond.tsx`. S. after: 08.5, 08.4b. flag: no. migration: no. mock: no.
 
 Spec 11, Streams in the sidebar
 
-- 11.1 `PondStreams` module: `streamsOf` from git working copies, `duck_streams` and spec 01's rollup; `join`, `leave`,
-  `onMergedOrRemoved`. `src/native/pond-streams.ts` (new), `src/native/git-pond.ts`, `src/native/store.ts`. M. after: 01.1.
-  flag: no. migration: no. mock: no.
-- 11.2 `duck_streams` the only membership: remove the `placeOf` fallback and `ducks.workspace_id`; record implied
-  memberships once. `src/native/room.ts`, `src/native/store.ts`. M. after: 11.1, 08.1. flag: no. migration: yes
-  (`host_migrations`, backup first). mock: no.
-- 11.3 `/state` carries `pond.streams` per Pond; change events on join, leave, working copy appears or goes, merge, status.
-  `src/native/server.ts`, `src/fleet/hook-ingress.ts`. M. after: 11.1, 01.4. flag: no. migration: no. mock: no.
-- 11.4 Mac sidebar: Main then Streams by activity, one mark slot, "Which Duck?" popout with "New Duck in this Stream",
-  non-Git Pond opens its Room; delete the Mac's own grouping. `SqueakMac/Sidebar*`, `Ponds/*`, `AppModel.swift`. L. after:
-  11.3, 22.5. flag: no. migration: no. mock: yes (`docs/mocks/2026-11-30/streams-and-images`).
-- 11.5 Stream setup file: a shared file in the Pond's repository (branch naming, files to copy into a new Stream such as
-  `.env.example`, setup commands) plus an uncommitted per-Mac override; reader and merge rule, file name fixed in the slice.
-  `src/native/stream-setup.ts` (new), `src/native/git-pond.ts`. M. after: 11.1. flag: no. migration: no. mock: no.
-- 11.6 A new Stream runs the setup file on its Mac (copies, then commands, under the Duck's own approvals); any Mac, including a
-  Member's later, sets up a Stream by itself. `src/native/pond-streams.ts`, `src/native/agent-tools.ts`. L. after: 11.5, 11.2.
-  flag: no. migration: no. mock: no.
+- 11.1a `PondStreams` module: `streamsOf(pondId)` from workspace rows, `duck_streams` and a per-Stream rollup (spec 01);
+  `join` and `leave` wrap `Placement.openStream`/`leaveStream`. `src/native/pond-streams.ts` (new),
+  `src/native/placement.ts`. M. after: 01.1. flag: no. migration: no. mock: no.
+- 11.1b Streams Git knows about: working copies from `git worktree list` (made outside Squeak too) appear as Streams
+  without a row until a Duck joins; +/− counts cached per Stream. `src/native/pond-streams.ts`,
+  `src/native/workspace-sources.ts`, `src/fleet/git-state.ts`. M. after: 11.1a. flag: no. migration: no. mock: no.
+- 11.2a `duck_streams` the only membership (store): migration records implied memberships (`ducks.workspace_id`, the
+  current chat's Stream) once; `ducksInStream` stops reading the column; writes to `ducks.workspace_id` stop; dead
+  `ducksInWorkspace` goes. `src/native/store.ts`. M. after: 11.1a, 08.1c. flag: no. migration: yes (`host_migrations`,
+  backup first). mock: no.
+- 11.2b Readers follow: `room.ts` `placeOf` fallback in `duckView` goes, `placement.ts` resolve by Duck,
+  `agent-tools.ts` and `host.ts` branch reads use `duck_streams`. `src/native/room.ts`, `src/native/placement.ts`,
+  `src/native/agent-tools.ts`, `src/native/host.ts`. M. after: 11.2a, 16.6. flag: no. migration: no. mock: no.
+- 11.3a `/state` carries `pondStreams` per Pond (`id, name, branch, main, ducks, status, added, removed, lastActiveAt`)
+  from a cached PondStreams snapshot; no git in the `/state` path; the ETag changes on a membership write.
+  `src/fleet/runtime.ts`, `src/native/main.ts`, `src/shared/shapes.ts`. M. after: 11.1a, 01.4. flag: no. migration: no.
+  mock: no.
+- 11.3b Stream changes are live: watch each Pond's `.git/worktrees`, check merges on fetch and pull-request state,
+  `onMergedOrRemoved` drops memberships and refreshes the snapshot. `src/native/pond-streams.ts`,
+  `src/native/placement.ts`. M. after: 11.3a, 11.1b, 11.2a. flag: no. migration: no. mock: no.
+- 11.4a Mac sidebar draws `pondStreams`: Main first, then Streams by activity, one mark slot, change counts and last
+  activity on the second line; delete `DuckList.groups`, `DuckGroupPrefs` and the "main" labels. `WorkbenchSidebar.swift`,
+  `SidebarSections.swift`, `SidebarTree.swift`, `SqueakMacCore/DuckMode.swift`, `AppModel+Projects.swift`. M. after:
+  11.3a, 11.2b, 08.3b, 22.5. flag: no. migration: no. mock: yes (`docs/mocks/2026-11-30/streams-and-images`).
+- 11.4b "Which Duck?" popout (0, 1, 2+ Ducks), "New Duck in this Stream" (role picker), a non-Git Pond opens its Room.
+  `WorkbenchSidebar.swift`, new `StreamDuckPopout.swift`, `AppModel.swift`. M. after: 11.4a, 22.8. flag: no. migration:
+  no. mock: yes (same).
+- 11.5 Stream setup file `.squeak/streams.json` in the Pond's repository (branch prefix, files to copy, setup commands),
+  merged with the Mac's own project settings (per-Mac wins field by field, copy lists add up); `conductor.json` and
+  `.worktreeinclude` stay as fallbacks. `src/native/stream-setup.ts` (new), `src/native/project-settings.ts`,
+  `src/native/workspaces.ts`. M. after: none. flag: no. migration: no. mock: no.
+- 11.6a A new Stream's setup commands run under the starting Duck's approvals (today they run as the daemon), copies
+  first. `src/native/workspaces.ts`, `src/native/scripts.ts`, `src/native/host.ts`. M. after: 11.5, 11.2b. flag: no.
+  migration: no. mock: no.
+- 11.6b A working copy that appears outside Squeak sets itself up once per Mac (recorded); the Member's-Mac case is
+  26.16's. `src/native/pond-streams.ts`, `src/native/workspaces.ts`. M. after: 11.6a, 11.3b. flag: no. migration: no.
+  mock: no.
 
 Spec 16, Room and Duck chats (runs before 21)
 
-- 16.1 Remove `send_to_chat`; an @mention in `post_to_room` reaches the Duck's chat as a message from the Room with a link,
-  reply goes back; keep `list_chats` and `read_chat`. `src/native/agent-tools.ts`, `src/native/room.ts`. M. after: 08.1.
-  flag: no. migration: no. mock: no.
-- 16.2 `RoomTrace`: a direct turn that changed something (edit, push, shown artifact) writes one collapsed plain-words
-  line, coalesced within 30 minutes per Duck and person, names the sender, none for a solo one-Duck Pond or private Duck;
-  uses today's writer and RoomVoice. `src/native/room-trace.ts` (new), `src/native/room.ts`, `src/native/room-finish.ts`.
-  L. after: 16.1. flag: no. migration: no. mock: no.
-- 16.3 `start_chat` follows `startDucks` and posts "Upma started Kiwi to check the tests". `src/native/agent-tools.ts`. S.
-  after: 22.4, 02.3, 16.1. flag: no. migration: no. mock: no.
-- 16.4 Wake rule: Ducks wake only on an @mention, the decider's pick or a change to their own Task; a direct chat never
-  makes a Task. `src/native/room.ts`, `src/native/decider.ts`, `src/native/room-tasks.ts`. M. after: 16.1. flag: no.
+- 16.1a Remove `send_to_chat` (tool, handler, limits, every description and guide that names it); old
+  `squeak/agent-message` rows still render; `list_chats` and `read_chat` stay. `src/native/agent-tools.ts`,
+  `src/native/room.ts`, `src/native/thread-context.ts`, `agent-plugin/skills/squeak/SKILL.md`. S. after: 08.1b. flag: no.
   migration: no. mock: no.
-- 16.5 Mac and web draw trace lines collapsed with Details to the turn; Duck-to-Duck lines collapsed by default.
-  `Room/RoomFlatRows.swift`, `webapp/src/pond`. M. after: 16.2, 03.2. flag: no. migration: no. mock: yes
+- 16.1b A mention reaches the Duck's chat with a `fromRoom` link (the Room turn records the post id) and the reply still
+  goes back to the Room. `src/native/room.ts`, `src/native/host.ts`, `src/native/room-turns.ts`. M. after: 16.6. flag: no.
+  migration: no. mock: no.
+- 16.2a `RoomTrace`: a direct turn that edited files, pushed or showed an artifact writes one plain-words line through the
+  finish writer and RoomVoice, naming the sender, `onBehalf` and turn id set; quiet rule applies. `src/native/room-trace.ts`
+  (new), `src/native/room-finish.ts`, `src/native/timeline-log.ts`, `src/native/main.ts`. M. after: 16.1b. flag: no.
+  migration: no. mock: no.
+- 16.2b Trace lines coalesce within 30 minutes per Duck and person (one updated line), private Ducks leave none (a port
+  from Flotilla), Members get the line. `src/native/room-trace.ts`, `src/native/store.ts`, `src/flotilla/room-sync.ts`,
+  `src/flotilla/service.ts`. M. after: 16.2a, 13.1b. flag: no. migration: no. mock: no.
+- 16.3 `start_chat` follows `startDucks` and posts "Upma started Kiwi to check the tests". `src/native/agent-tools.ts`,
+  `src/native/room-voice.ts`. S. after: 22.4, 02.3b, 16.1a. flag: no. migration: no. mock: no.
+- 16.4 Wake rule pinned: a Duck wakes only on an @mention, the decider's pick or a change to its own Task (a comment on
+  its plan card counts); a direct chat never makes a Task. `src/native/room.ts`, `src/native/room-tasks.ts`. S. after:
+  16.1a. flag: no. migration: no. mock: no.
+- 16.5a Mac draws trace lines collapsed with Details to the turn and Duck-to-Duck lines collapsed by default; decode
+  `onBehalf` (the Mac reads `fallback` today). `Room/RoomFlatRows.swift`, `SqueakMacCore/Room/RoomMessages.swift`,
+  `SqueakMacCore/Room/RoomModels.swift`. M. after: 16.2a, 08.6a. flag: no. migration: no. mock: yes
   (`docs/mocks/2026-11-30/room`).
+- 16.5b Web: Room posts carry `level`, `turnId`, `onBehalf` and the Duck-to-Duck target; web draws both kinds collapsed.
+  `src/flotilla/room-sync.ts`, `webapp/src/pond/room-format.ts`, `webapp/src/views/Pond.tsx`. M. after: 16.2b, 08.6b,
+  03.2c. flag: no. migration: no. mock: yes (same).
 - 16.6 Wake cap: Ducks waking each other with no person in between stop after 8 in a row; the Room shows "Ducks paused,
-  waiting for a person"; a person's message resumes. `src/native/room.ts`, `src/native/conversation.ts`. S. after: 16.4. flag: no.
-  migration: no. mock: no.
+  waiting for a person"; a person's post resets it. `src/native/room.ts`, `src/native/room-voice.ts`. S. after: 16.4. flag:
+  no. migration: no. mock: no.
 
 Spec 21, one conversation, part 1
 
-- 21.1 `Conversation` module with the one routing table (thread reply to that thread's Duck, @mention to the named Duck,
-  work-like message to the decider, else nobody) taking over mention delivery; table test over every case. `src/native/conversation.ts`
-  (new), `src/native/room.ts`, `src/native/room-tasks.ts`. M. after: 16.1, 16.4. flag: no. migration: no. mock: no.
-- 21.7 Idempotency on Room actions: posts, reactions, Task actions and Ask answers carry the client key; Mac and web attach it
-  and reuse it on retry. `src/native/room.ts`, `src/flotilla/room-sync.ts`, `Room/*`, `webapp/src/pond`. M. after: 21.6, 21.1.
+- 21.0 Mock addition: queued messages in a Duck chat (sender's name, Withdraw, Edit, Send now) on Mac and web.
+  `docs/mocks/2026-11-30/streams-and-images/index.html` or a new `chat-queue` mock. S. after: none. flag: no. migration: no.
+  mock: this is the mock (owner approves).
+- 21.1a `Conversation.routeRoomPost(post, ctx)`: the one routing table (thread reply → that thread's Duck, @mention → the
+  named Duck, work-like → the decider, else nobody), pure, with a table test over every case. `src/native/conversation.ts`
+  (new). S. after: none. flag: no. migration: no. mock: no.
+- 21.1b Conversation takes over delivery: `Room.wake` and the `RoomTasks` post watcher call `routeRoomPost`; the wake cap
+  counter moves in; thread replies are today's plan-card comments (Task-root replies arrive with 19.1).
+  `src/native/conversation.ts`, `src/native/room.ts`, `src/native/room-tasks.ts`. M. after: 21.1a, 16.1b, 11.2b. flag: no.
+  migration: no. mock: no.
+- 21.7a Idempotent Room actions in the daemon: the owner's Room post, Task actions and Ask answers accept a client `key`;
+  a post with a key gets the id `c-<key>` so the existing duplicate check drops a retry; a repeated Ask answer is a quiet
+  no-op, not 409. `src/native/server.ts`, `src/native/room.ts`, `src/native/room-tasks.ts`, `src/native/host.ts`. M. after:
+  21.6b, 21.1b, 16.2b. flag: no. migration: no. mock: no.
+- 21.7b Mac `RoomClient` send, act and answer attach a key and reuse it on an uncertain retry. `RoomClient.swift`,
+  `NativeHostClient.swift`. S. after: 21.7a, 08.3b. flag: no. migration: no. mock: no.
+- 21.7c Web attaches the key on Room actions (posts already reuse the document id). `webapp/src/pond/session.ts`,
+  `webapp/src/pond/room-format.ts`. S. after: 21.7a, 21.6c, 16.5b. flag: no. migration: no. mock: no.
+- 21.8 `author` as a field on every chat item: `author_kind` beside `author_id`/`author_name`, approver on resolved
+  requests, Room deliveries pass their author (a mention from Asha is stored as Asha's, not the owner's).
+  `src/native/store.ts`, `src/native/host.ts`, `src/native/types.ts`, `src/native/main.ts`. M. after: 03.1, 16.1b, 08.5.
+  flag: no. migration: yes (additive columns; old rows read as the owner, as today). mock: no.
+- 21.9a Mac reads `author`: Room and Duck senders get an author chip, approvals show who approved; no text prefixes.
+  `SqueakMacCore/Native/NativeTranscript.swift`, `SessionDetailView.swift`, `MessageViews.swift`. S. after: 21.8, 01.11.
   flag: no. migration: no. mock: no.
-- 21.8 `author` as a field on every chat item (messages, steers, approvals), never as text; stored in `native.db`. `src/native/host.ts`,
-  `src/native/store.ts`, `src/shared/pond-wire.ts`. M. after: 03.1, 21.1. flag: no. migration: yes (additive column; old items
-  read as unknown author). mock: no.
-- 21.9 Mac and web read `author`; no parsing of "Asha (in the thread):" prefixes. `SqueakMacCore/**`, `SessionDetailView.swift`,
-  `webapp/src/pond`. M. after: 21.8, 01.7. flag: no. migration: no. mock: no.
-- 21.10 Pure `routeIncoming(message, turn)` rule: a message to a working Duck steers, queues, stops or is dropped, by who sent it and
-  who started the turn; table test of every case. `src/native/route-incoming.ts` (new). M. after: 21.8. flag: no. migration: no.
-  mock: no.
-- 21.11 Wire it into the host: queue store, withdraw, edit and promote-to-steer routes. `src/native/host.ts`, `src/native/server.ts`,
-  `src/native/conversation.ts`. L. after: 21.10, 12.1. flag: no. migration: no. mock: no.
-- 21.12 Mac and web show queued messages with Withdraw, Edit, Send now. `SessionDetailView.swift`, composer, `webapp/src/pond`. M.
-  after: 21.11, 21.9. flag: no. migration: no. mock: yes (small: queued chip and its menu).
-- 21.13 Ducklings never exceed their Duck: same or fewer permissions, no questions to people (they surface through the Duck), no
-  Ducklings of their own. `src/native/ducklings.ts`, `src/native/agent-tools.ts`. M. after: none. flag: no. migration: no. mock: no.
+- 21.9b Web reads `author` on the Duck page. `webapp/src/pond/duck-format.ts`, `webapp/src/views/Duck.tsx`. S. after: 21.8,
+  21.7c. flag: no. migration: no. mock: no.
+- 21.10 Pure `routeIncoming(message, turn)`: steer, queue, stop or drop by who sent it and who started the turn; table test
+  of every case. `src/native/route-incoming.ts` (new). S. after: none. flag: no. migration: no. mock: no.
+- 21.11 Wire it in: `host.send`, the Room delivery and the Member bridge call `routeIncoming`; stop and drop outcomes;
+  only the sender or the Owner may withdraw, edit or promote a queued message (routes exist). `src/native/host.ts`,
+  `src/native/server.ts`, `src/flotilla/bridge.ts`. M. after: 21.10, 21.8, 21.1b. flag: no. migration: no. mock: no.
+- 21.12a Mac queued cards show the sender and read Withdraw, Edit, Send now (the cards exist). `NativePending.swift`,
+  `NativeChatViews.swift`, `AppModel+Native.swift`. S. after: 21.11, 21.9a, 21.0. flag: no. migration: no. mock: yes
+  (21.0).
+- 21.12b Web shows queued messages with Withdraw, Edit, Send now through the Member bridge. `webapp/src/views/Duck.tsx`,
+  `src/flotilla/bridge.ts`. M. after: 21.11, 21.9b, 21.0. flag: no. migration: no. mock: yes (21.0).
+- 21.13 Ducklings never exceed their Duck: a subagent may not ask people (`AskUserQuestion` denied, surfaced through the
+  Duck), may not call `start_chat` or `hand_off`, may not start Ducklings; permissions already follow the parent.
+  `src/native/claude-runner.ts`, `src/native/agent-tools.ts`. M. after: 13.7a. flag: no. migration: no. mock: no.
 
 Spec 24, acceptance
 
 - 24.3 Phase 3 release; owner checks Closed equals tab closed, nothing closes on a timer, Streams live, trace lines, no
-  stray Stream lines, Stop, Stream setup, queued messages. S. after: 08.4, 08.6, 08.3, 11.4, 11.6, 16.5, 16.6, 21.1, 21.7, 21.9, 21.12, 21.13. flag: no. migration: no. mock: no.
+  stray Stream lines, Stop, Stream setup, queued messages. S. after: 08.2, 08.4a, 11.4b, 11.6b, 16.3, 16.5a, 21.7b,
+  21.12a, 21.12b, 21.13. flag: no. migration: no. mock: no.
 
 ### Phase 4: Room (17, 18, 19, 21 part 2)
 
@@ -1062,8 +1141,8 @@ on day one: 22.1, 12.1, 14.1, 14.2, 15.1, 23.1, 23.3, 23.4, 23.6, 23.7, 20.1, 07
 - 13 (Ask the Owner, phase 2) adds `access-request` documents before 03's shared shapes land; they must be defined in `pond-wire.ts` terms from the
   start (03.1 now lists them), or 03.2 has one more twin to remove.
 - Several migrations touch `native.db` in a row (08.1, 11.2, 10.1, 17.1, 19.1, 21.6, 21.8, 25.1, 06.9, 26.1); each needs its own backup and
-  `host_migrations` key, and phases must not release two untested migrations together. Phase 3 has two (08.1, 11.2) plus 21.8; consider
-  moving 21.8 to phase 4.
+  `host_migrations` key, and phases must not release two untested migrations together. Phase 3 has three (08.1c, 11.2a, 21.8, the
+  last additive); the phase-3 planner keeps 21.8 in phase 3 and 08.1c adds the shared backup-first helper.
 - Phase 1 grew: 22.7 to 22.9 (roles, model fallback) and 23.3 to 23.8 are new. 22.7 and 22.8 can slip to phase 3 without blocking the StuTalk
   fix; if they do, drop them from 24.1's dependencies.
 - 25.5 needs "headless WebKit in the daemon" for export and page and live artboards, but the daemon is Node and the render path is Mac WebKit
@@ -1104,3 +1183,7 @@ on day one: 22.1, 12.1, 14.1, 14.2, 15.1, 23.1, 23.3, 23.4, 23.6, 23.7, 20.1, 07
   calls"). The ones people would notice: Telegram and Cliq push only approvals, questions and plans; a chat with an open tool
   call reads stalled after 10 minutes, not 3; QR pairing goes for old iPhones; `members-approval` retires only after Ask the
   Owner ships on Mac and web.
+- Phase-3 planner's calls for the owner's veto (2026-11-30): seventeen, listed in `docs/specs/phase-3-briefs.md` ("Planner
+  calls"). The ones people would notice: Closed Ducks get their old names back unless an Open Duck wears them; a stopped
+  Task stays held as "Stopped by Sibhi" instead of turning blocked; Stream setup commands from the shared file ask under the
+  Duck's approvals; a Member's direct message never opens a Closed Duck, but a Member's @mention does.
