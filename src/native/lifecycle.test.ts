@@ -160,7 +160,9 @@ async function call(h: Harness, method: string, url: string, body?: unknown, tok
   return { status: res.status, body: text ? (JSON.parse(text) as Json) : {} };
 }
 
-async function until(fn: () => boolean | Promise<boolean>, ms = 15_000): Promise<void> {
+// A turn's closing snapshot is ~6 git launches; measured 3-8 s at load 10, so 15 s ran out at load 20. Stays under the
+// 90 s test timeout so a real hang still fails with this message.
+async function until(fn: () => boolean | Promise<boolean>, ms = 60_000): Promise<void> {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     if (await fn()) return;
@@ -424,6 +426,9 @@ describe("branch rename from the first message", () => {
 });
 
 describe("archive", () => {
+  // About 50 real git launches (workspace create, start and end snapshots, dirty check, archive, branch list). The
+  // cost is environmental: endpoint security adds ~3 s per launch on this Mac, times load. Nothing hangs
+  // (18 s at load 12; over 90 s at load 16), so this test alone gets 240 s instead of the file's 90 s.
   it("refuses while a chat works, while dirty (unless forced), runs the archive script and keeps the branch", async () => {
     const h = await start();
     const marker = path.join(h.dir, "archived.txt");
@@ -456,7 +461,7 @@ describe("archive", () => {
     expect(git(h.repo, "branch", "--list", ws.branch)).toContain(ws.branch);
     // idempotent
     expect((await call(h, "POST", url, {})).status).toBe(200);
-  });
+  }, 240_000);
 
   it("refuses while setup is running and when the archive script fails", async () => {
     const h = await start();
