@@ -13,6 +13,7 @@ Telegram, the single fleet process, lint, ask-format, call voices.
 - **Lint configs resolve `files` patterns against the directory eslint runs
   from**, so they must be repo-relative — a config whose patterns match nothing
   passes everything, which is worse than no linter.
+- **Conflict-marker pre-commit hook:** symlink `scripts/check-conflict-markers.sh` as `.git/hooks/pre-commit` (`ln -sf "$PWD/scripts/check-conflict-markers.sh" "$(git rev-parse --git-path hooks)/pre-commit"`); run under that name it checks only staged files and passes empty, amend-only and delete-only commits (`check-conflict-markers.test.ts`).
 
 - **Agents are told how to ask, so a closing question becomes buttons.** The text lives in
   `src/fleet/ask-format.ts` (`ASK_FORMAT_TEXT`; its examples are run through `parseChoices` in
