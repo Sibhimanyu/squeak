@@ -199,9 +199,36 @@ export interface ChatNotice {
   since?: string;
 }
 
-/** The notice when needs-you is entered or its reason changes; null for the same reason twice or for leaving it. */
-export function transition(prev: ChatClassification | null | undefined, next: ChatClassification): ChatNotice | null {
+/**
+ * Which notice kinds a surface wants. Structurally the daemon's per-channel notify settings (`ChannelNotify`), so a
+ * channel's settings pass as they are; every field is optional and a missing one means on. Only approvals and
+ * questions (a plan is a question) have a switch; looping, stalled and failed have none.
+ */
+export interface NoticeSettings {
+  muted?: boolean;
+  approval?: boolean;
+  question?: boolean;
+}
+
+function noticeWanted(kind: ChatNeedsYouReason, settings: NoticeSettings | undefined): boolean {
+  if (!settings) return true;
+  if (settings.muted) return false;
+  if (kind === "approval") return settings.approval !== false;
+  if (kind === "question" || kind === "plan") return settings.question !== false;
+  return true;
+}
+
+/**
+ * The notice when needs-you is entered or its reason changes; null for the same reason twice, for leaving it, or for
+ * a kind the settings switch off (muted, or `approval` / `question` false). No settings: everything is wanted.
+ */
+export function transition(
+  prev: ChatClassification | null | undefined,
+  next: ChatClassification,
+  settings?: NoticeSettings,
+): ChatNotice | null {
   if (!next.needsYou || prev?.needsYou?.reason === next.needsYou.reason) return null;
   const { reason, since } = next.needsYou;
+  if (!noticeWanted(reason, settings)) return null;
   return since ? { kind: reason, since } : { kind: reason };
 }

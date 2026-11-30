@@ -30,6 +30,7 @@ import type { ArchivedSessions } from "./archived-sessions.js";
 import type { LiveAgentProcess } from "./observers/process-liveness.js";
 import type { AttentionItem, FleetDucklings, FleetSession, HookEvent, ObservedSession } from "./types.js";
 import { workFolder } from "./session-folder.js";
+import { NoticeLog } from "./notice-log.js";
 
 export interface FleetSnapshot {
   /** Everything the observers found, including the long tail of dead work. */
@@ -164,6 +165,8 @@ export class FleetMonitor {
   /** Latest hook report per agent session id. */
   private readonly hookEvents = new Map<string, HookEvent>();
   private readonly listeners = new Set<(snapshot: FleetSnapshot) => void>();
+  /** Needs-you notices the daemon decided (01.5a), published on `/state`; the first refresh is the silent baseline. */
+  readonly notices = new NoticeLog();
   private readonly pushListeners = new Set<(items: AttentionItem[]) => void>();
 
   private latest: FleetSnapshot = {
@@ -375,6 +378,7 @@ export class FleetMonitor {
     try {
       const snapshot = await this.buildSnapshot();
       this.latest = snapshot;
+      this.notices.observe(snapshot.active, this.now());
       this.emit(snapshot);
       return snapshot;
     } catch (error) {

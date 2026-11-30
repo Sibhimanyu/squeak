@@ -155,6 +155,21 @@ describe("transition", () => {
   });
 });
 
+describe("transition honours notify settings", () => {
+  const c = (input: ChatStatusInput) => classify(input, ctx);
+  const working = c({ status: "working" });
+  it("a disabled kind yields none, the others still do", () => {
+    expect(transition(working, c({ status: "awaiting_answer" }), { question: false })).toBeNull();
+    expect(transition(working, c({ status: "awaiting_plan" }), { question: false })).toBeNull();
+    expect(transition(working, c({ status: "awaiting_approval" }), { question: false })).toEqual({ kind: "approval" });
+    expect(transition(working, c({ status: "awaiting_approval" }), { approval: false })).toBeNull();
+  });
+  it("muted yields none for every kind; no settings means all on", () => {
+    expect(transition(working, c({ status: "awaiting_approval" }), { muted: true })).toBeNull();
+    expect(transition(working, c({ status: "awaiting_approval" }), {})).toEqual({ kind: "approval" });
+  });
+});
+
 describe("isWaitingStatus", () => {
   const table: Array<[string, boolean]> = [
     ["awaiting_approval", true],
