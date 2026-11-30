@@ -3,6 +3,7 @@ import { newestFirst, selectActiveSessions } from "./active.js";
 import {
   DEFAULT_CONTEXT_PRESSURE_PERCENT,
   PUSH_FINISH_WITHIN_MS,
+  PUSH_KINDS,
   shouldPush,
   classifyAttentions,
   scoreAttention,
@@ -553,7 +554,10 @@ export class FleetMonitor {
         // D2: only genuinely blocked sessions interrupt. Everything else waits
         // on the radar, where it costs the user nothing to not look.
         // A channel set to "every finish" widens it; each channel then applies its own settings (notify-settings.ts).
-        const wide = (kind === "finished_unreviewed" || kind === "asked_question") && this.widenFinishes?.() === true;
+        const wide =
+          PUSH_KINDS.has(kind) &&
+          (kind === "finished_unreviewed" || kind === "asked_question") &&
+          this.widenFinishes?.() === true;
         if (!(wide || shouldPush(kind, session)) || this.isMuted(session, observedAt)) {
           continue;
         }
