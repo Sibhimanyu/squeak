@@ -120,7 +120,7 @@ struct NativeQueueStack: View {
                 Button("Save") { save(card, steer: false) }.buttonStyle(SecondaryButtonStyle()).disabled(empty).help("Save (↵)")
                 Button("Save and steer") { save(card, steer: true) }.buttonStyle(SecondaryButtonStyle()).disabled(empty)
                     .help("Save and steer now (⌘↵)")
-                Button("Cancel") { cancel(card) }.buttonStyle(.plain).font(Typo.meta.weight(.medium)).foregroundStyle(Theme.muted)
+                Button("Cancel") { cancel(card) }.buttonStyle(.squeakPlain).font(Typo.meta.weight(.medium)).foregroundStyle(Theme.muted)
                 Spacer(minLength: 0)
             }
         }
@@ -195,7 +195,7 @@ struct NativeQueuedRow: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .help("Open this queued message to edit or remove it")
             .accessibilityLabel("Queued message: \(summary.line)")
             // Steer straight from the line: no sheet in the way.
@@ -214,7 +214,7 @@ struct NativeQueuedRow: View {
                 .accessibilityLabel("Steer this message into the running turn")
             }
             Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
-                .onTapGesture { if queuedId != nil { open = true } }
+                .clickable(queuedId != nil) { open = true }
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
         .background(hovering ? Theme.selected : Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))
@@ -368,7 +368,7 @@ struct NativeModelMenu: View {
                 }
                 .padding(.horizontal, 6).frame(height: 28).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .popover(isPresented: $open, arrowEdge: .top) { pickerList(info: info, choices: choices, current: current) }
             .shortcutHint("Model and thinking level", .modelPicker)
             .accessibilityLabel("Model: \(label)")
@@ -387,7 +387,7 @@ struct NativeModelMenu: View {
                     Lucide(.chevronDown, size: 11, color: Theme.muted)
                 }
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .help("Loading the models Squeak can switch to")
             .accessibilityLabel("Model: \(label)")
         }
@@ -447,7 +447,7 @@ struct NativeModelMenu: View {
                         }
                         .padding(.horizontal, 10).padding(.vertical, 4).frame(minHeight: 36).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.squeakPlain)
                     .accessibilityAddTraits(match == .preset(p) ? .isSelected : [])
                 }
             }
@@ -472,7 +472,7 @@ struct NativeModelMenu: View {
             }
             .padding(.horizontal, 10).frame(height: 28).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 

@@ -186,7 +186,7 @@ struct ArtifactViewerPage: View {
             Button { model.closeArtifact() } label: {
                 Lucide(.arrowLeft, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help("Back").accessibilityLabel("Close the viewer")
+            .buttonStyle(.squeakPlain).help("Back").accessibilityLabel("Close the viewer")
             Lucide(item.kind.lucide, size: 15, color: Theme.muted)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: item.name).font(Typo.heading).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
@@ -396,6 +396,7 @@ struct CompactToolStyle: ButtonStyle {
             .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
             .opacity(isEnabled ? 1 : 0.5)
             .pressFeedback(configuration.isPressed)
+            .pointerHand(isEnabled)
     }
 }
 

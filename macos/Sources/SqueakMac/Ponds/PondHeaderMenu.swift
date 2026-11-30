@@ -114,7 +114,7 @@ struct PondsSettings: View {
                                 .background(p.id == selected ? Theme.selectedStrong : Theme.selected, in: Capsule())
                                 .contentShape(Capsule())
                             }
-                            .buttonStyle(.plain).accessibilityAddTraits(p.id == selected ? .isSelected : [])
+                            .buttonStyle(.squeakPlain).accessibilityAddTraits(p.id == selected ? .isSelected : [])
                         }
                     }
                     .padding(.horizontal, 24)

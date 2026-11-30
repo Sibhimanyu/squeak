@@ -41,7 +41,7 @@ struct DucklingsBar: View {
                         }
                         if let onStop {
                             Button("Stop", action: onStop)
-                                .buttonStyle(.plain).font(Typo.meta.weight(.medium)).foregroundStyle(Theme.muted)
+                                .buttonStyle(.squeakPlain).font(Typo.meta.weight(.medium)).foregroundStyle(Theme.muted)
                                 .help("Stop this turn").accessibilityLabel("Stop")
                         }
                     }
@@ -69,7 +69,7 @@ struct DucklingsBar: View {
             .overlay(RoundedRectangle(cornerRadius: Radius.chip).strokeBorder(open ? Theme.lineStrong : Theme.line))
             .contentShape(RoundedRectangle(cornerRadius: Radius.chip))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .help("Watch this duckling")
         .accessibilityLabel("\(d.title), \(d.statusWord)")
     }
@@ -123,7 +123,7 @@ struct DucklingStatusLine: View {
                 Spacer(minLength: 0)
                 if let onStop {
                     Button("Stop", action: onStop)
-                        .buttonStyle(.plain).font(Typo.meta.weight(.medium)).foregroundStyle(Theme.muted)
+                        .buttonStyle(.squeakPlain).font(Typo.meta.weight(.medium)).foregroundStyle(Theme.muted)
                         .help("Stop this turn").accessibilityLabel("Stop")
                 }
             }
@@ -145,7 +145,7 @@ struct DucklingStatusLine: View {
             .background(opened ? Theme.selectedStrong : Theme.selected, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .help("Watch this duckling: \(d.chipText(now: now))")
         .accessibilityLabel("\(d.title), \(d.statusWord)")
     }
@@ -325,7 +325,7 @@ struct DucklingPanel: View {
                 }
                 .frame(minHeight: 22).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).accessibilityHint(briefOpen ? "Folds the brief" : "Shows all of the brief")
+            .buttonStyle(.squeakPlain).accessibilityHint(briefOpen ? "Folds the brief" : "Shows all of the brief")
             if let preview, let brief = p.brief {
                 MessageText(markdown: briefOpen ? brief : preview.text + (preview.isCut ? " …" : ""), style: .squeak)
                     .textSelection(.enabled)

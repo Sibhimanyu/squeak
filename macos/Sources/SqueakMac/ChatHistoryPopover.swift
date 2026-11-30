@@ -48,7 +48,7 @@ struct ChatHistoryPopover: View {
                             ForEach(shown) { row in
                                 ChatHistoryRowView(row: row, selected: selection == row.key)
                                     .id(row.key)
-                                    .onTapGesture { open(row.key, stay: false) }
+                                    .clickable { open(row.key, stay: false) }
                                     .onHover { if $0 { selection = row.key } }
                             }
                         }

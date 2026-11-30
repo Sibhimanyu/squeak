@@ -95,7 +95,7 @@ private struct RailButton: View {
                 }
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .overlay(alignment: .leading) {
             if selected { Capsule().fill(Theme.duck).frame(width: 3, height: 22).offset(x: -1) }
         }

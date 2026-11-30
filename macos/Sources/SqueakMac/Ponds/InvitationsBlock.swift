@@ -20,7 +20,7 @@ struct InvitationsBlock: View {
                         Button { Task { await ponds.retryInvitations() } } label: {
                             Text(verbatim: PondInvitations.staleAction).font(Typo.footnote).foregroundStyle(Theme.ink)
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.squeakPlain)
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityLabel(PondInvitations.staleLine)

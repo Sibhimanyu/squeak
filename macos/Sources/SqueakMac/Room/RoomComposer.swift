@@ -130,7 +130,7 @@ struct RoomComposer: View {
         } trailing: {
             micButton
             Button(action: submit) { DuckSendDisc(enabled: canSend) }
-                .buttonStyle(.plain).disabled(!canSend).accessibilityLabel("Send").padding(.leading, 4)
+                .buttonStyle(.squeakPlain).disabled(!canSend).accessibilityLabel("Send").padding(.leading, 4)
         }
         .suggestionPopup(
             isPresented: mention != nil && !candidates.isEmpty, direction: $pickerDirection, selected: highlighted,
@@ -154,12 +154,12 @@ struct RoomComposer: View {
                     }
                     .padding(.horizontal, 8).frame(maxHeight: .infinity).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).pointerHand()
+                .buttonStyle(.squeakPlain)
             }
             .accessibilityLabel(to == .everyone ? "Sending to everyone in the room. Press to choose who" : "Sending to \(to.label). Press to choose who")
             if to != .everyone {
                 Button { to = .everyone } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.muted).frame(width: 22, height: 22).contentShape(Circle()) }
-                    .buttonStyle(.plain).pointerHand().accessibilityLabel("Send to the whole pond instead")
+                    .buttonStyle(.squeakPlain).accessibilityLabel("Send to the whole pond instead")
             }
         }
     }
@@ -179,7 +179,7 @@ struct RoomComposer: View {
                 Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.muted)
                     .frame(width: 24, height: 24).contentShape(Circle())
             }
-            .buttonStyle(.plain).pointerHand().help("Remove quote").accessibilityLabel("Remove quote")
+            .buttonStyle(.squeakPlain).help("Remove quote").accessibilityLabel("Remove quote")
         }
         .padding(.horizontal, 6)
         .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.control))
@@ -190,7 +190,7 @@ struct RoomComposer: View {
             Button { chooser.toggle() } label: {
                 Image(systemName: "at").font(.system(size: 14)).foregroundStyle(Theme.subtle).frame(width: 24, height: 24).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).accessibilityLabel("Choose who this goes to").help("Send to a duck or a person")
+            .buttonStyle(.squeakPlain).accessibilityLabel("Choose who this goes to").help("Send to a duck or a person")
             .popover(isPresented: $chooser, arrowEdge: .top) {
                 picker(RoomMention.candidates(query: "", threads: room.feed.threads, people: people), everyone: true)
             }
@@ -199,7 +199,7 @@ struct RoomComposer: View {
                     if case .thread(let id, _) = to { ThreadDuckView(id: id, agent: room.feed.threads.first { $0.sessionId == id }?.agent, size: 14) }
                     Text(verbatim: "To \(to.label)").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1)
                     Button { to = .everyone } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.muted) }
-                        .buttonStyle(.plain).accessibilityLabel("Send to the whole pond instead")
+                        .buttonStyle(.squeakPlain).accessibilityLabel("Send to the whole pond instead")
                 }
                 .padding(.horizontal, 8).frame(height: 22).background(Theme.selected, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
@@ -210,7 +210,7 @@ struct RoomComposer: View {
                 Lucide(.arrowUp, size: 14, color: canSend ? Theme.primaryText : Theme.ink)
                     .frame(width: 26, height: 26).background(canSend ? Theme.primaryFill : Theme.selectedStrong, in: Circle())
             }
-            .buttonStyle(.plain).disabled(!canSend).accessibilityLabel("Send")
+            .buttonStyle(.squeakPlain).disabled(!canSend).accessibilityLabel("Send")
         }
     }
 
@@ -219,7 +219,7 @@ struct RoomComposer: View {
         Button { dictation.toggle() } label: {
             Lucide(.mic, size: 15, color: Theme.muted).frame(width: 28, height: 28).contentShape(Circle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .disabled(dictation.isActive)
         .keyboardShortcut("d", modifiers: [.command, .shift])
         .shortcutHint("Dictate", .dictate)
@@ -260,7 +260,7 @@ struct RoomComposer: View {
             .background(index == highlighted ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityLabel(c.addressee.label + ", " + c.subtitle)
+        .buttonStyle(.squeakPlain).accessibilityLabel(c.addressee.label + ", " + c.subtitle)
     }
 
     private func choose(_ c: RoomMention.Candidate) {

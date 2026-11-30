@@ -120,7 +120,7 @@ private struct StreamChip: View {
             .background(hovering ? Color.primary.opacity(0.09) : .clear, in: Capsule())
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain).pointerHand().onHover { hovering = $0 }
+        .buttonStyle(.squeakPlain).onHover { hovering = $0 }
         .help(DuckStreams.chipHelp(chip))
         .accessibilityLabel(chip.isPond ? "Pond. Shows its changes" : "Stream \(chip.label). Shows its changes")
     }

@@ -88,7 +88,7 @@ struct CodePanelView: View {
                     .background(tab == t ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .accessibilityAddTraits(tab == t ? .isSelected : [])
             }
             Spacer(minLength: 0)
@@ -105,7 +105,7 @@ struct CodePanelView: View {
         Button(action: action) {
             Lucide(name, size: 15, color: on ? Theme.ink : Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).help(help).accessibilityLabel(help)
+        .buttonStyle(.squeakPlain).help(help).accessibilityLabel(help)
     }
 
     private var moreMenu: some View {
@@ -136,7 +136,7 @@ struct CodePanelView: View {
             Lucide(.search, size: 13, color: Theme.muted)
             TextField("Filter changed files", text: $query).textFieldStyle(.plain).font(.system(size: 13))
             if !query.isEmpty {
-                Button { query = "" } label: { Lucide(.x, size: 11, color: Theme.muted) }.buttonStyle(.plain).accessibilityLabel("Clear")
+                Button { query = "" } label: { Lucide(.x, size: 11, color: Theme.muted) }.buttonStyle(.squeakPlain).accessibilityLabel("Clear")
             }
         }
         .padding(.horizontal, 10).frame(height: 30)

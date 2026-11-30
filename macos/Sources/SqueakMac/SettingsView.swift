@@ -284,7 +284,7 @@ private struct SetupCardView: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .accessibilityLabel("Finish setting up, \(progress.done) of \(progress.total) done, \(SetupCard.subtitle(left: remaining.count))")
                 .accessibilityHint(model.setupCardExpanded ? "Collapse" : "Expand")
                 if model.setupCardExpanded {
@@ -733,7 +733,7 @@ private struct ServiceSettings: View {
                 }
             if let h = model.setup.hooks, h.state == .installed || h.state == .partial {
                 Button("Remove agent hooks…") { confirmRemove = true }
-                    .buttonStyle(.plain).font(Typo.meta).foregroundStyle(Theme.muted)
+                    .buttonStyle(.squeakPlain).font(Typo.meta).foregroundStyle(Theme.muted)
             }
         }
         .padding(.horizontal, 24)

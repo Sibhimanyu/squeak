@@ -74,7 +74,7 @@ struct ThreadPanel: View {
                 Button { NotificationCenter.default.post(name: .squeakShowCode, object: nil) } label: {
                     Text(verbatim: line).font(Typo.meta).foregroundStyle(Theme.subtle)
                 }
-                .buttonStyle(.plain).help("Open Code")
+                .buttonStyle(.squeakPlain).help("Open Code")
             }
         }
     }
@@ -134,7 +134,7 @@ struct ThreadPanel: View {
                     }
                     .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).disabled(h.isShell)
+                    .buttonStyle(.squeakPlain).disabled(h.isShell)
                     .help(h.isShell ? "" : "Open this duckling as a tab")
                 }
                 if !g.queued.isEmpty {

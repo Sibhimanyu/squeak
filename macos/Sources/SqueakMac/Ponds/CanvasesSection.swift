@@ -107,7 +107,7 @@ private struct CanvasRow: View {
             .background(hovering ? Theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: Radius.row))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
         .simultaneousGesture(TapGesture(count: 2).onEnded { pin() })
         .accessibilityLabel("Open canvas \(canvas.title)")
@@ -167,7 +167,7 @@ private struct RemoteCanvasRow: View {
             .background(hovering ? Theme.selected : Color.clear, in: RoundedRectangle(cornerRadius: Radius.row))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
         .simultaneousGesture(TapGesture(count: 2).onEnded { pin() })
         .accessibilityLabel("Open canvas \((item.name as NSString).deletingPathExtension), view only")

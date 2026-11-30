@@ -275,7 +275,7 @@ private struct CrumbButton: View {
                 .background(hovering ? Theme.ink.opacity(0.07) : .clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { inside in
             hovering = inside
             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
@@ -604,7 +604,7 @@ private struct WorkbenchTabs: View {
                     } label: {
                         Lucide(.plus, size: 15, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).padding(.leading, 4)
+                    .buttonStyle(.squeakPlain).padding(.leading, 4)
                     .accessibilityLabel("New duck").shortcutHint(text: ShortcutFocus.newThreadHint(in: KeyFocus.shared.region, terminalOpen: KeyFocus.shared.terminalOpen), name: "New duck")
                 }
                 .environment(\.tabMaxWidth, tabCap)
@@ -614,7 +614,7 @@ private struct WorkbenchTabs: View {
             Button { showHistory.toggle() } label: {
                 Lucide(.history, size: 16, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).padding(.trailing, Space.m)
+            .buttonStyle(.squeakPlain).padding(.trailing, Space.m)
             .popover(isPresented: $showHistory, arrowEdge: .bottom) {
                 ChatHistoryPopover(workspace: workspace) { showHistory = false }
             }
@@ -771,7 +771,7 @@ private struct WorkbenchTabs: View {
                      })
         }
         // Not a Button: a Button takes the mouse-down and the drag never starts.
-        .onTapGesture { if !model.isRenaming(s) { open() } }
+        .clickable { if !model.isRenaming(s) { open() } }
         .accessibilityAddTraits(.isButton)
         .opacity(dock.dragging == .thread(s.key.stringValue) ? 0.35 : 1)
         .animation(Motion.quick, value: dock.dragging == .thread(s.key.stringValue))
@@ -854,7 +854,7 @@ private struct ArtifactStripTab: View {
                          .lineLimit(1).truncationMode(.middle)
                  })
             .contentShape(Rectangle())
-            .onTapGesture(perform: open)
+            .clickable(perform: open)
             .simultaneousGesture(TapGesture(count: 2).onEnded { if preview { pin() } })
             .opacity(DockStore.shared.draggingArtifact == tab ? 0.35 : 1)
             .animation(Motion.quick, value: DockStore.shared.draggingArtifact == tab)

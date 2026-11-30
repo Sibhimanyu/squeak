@@ -92,7 +92,7 @@ struct ComposerTriggerButton: View {
             Text(verbatim: mark).font(.system(size: 15, weight: .medium, design: .rounded)).foregroundStyle(enabled ? Theme.muted : Theme.subtle)
                 .frame(width: 28, height: 28).contentShape(Circle())
         }
-        .buttonStyle(.plain).pointerHand(enabled).disabled(!enabled)
+        .buttonStyle(.squeakPlain).disabled(!enabled)
         .help(help).accessibilityLabel(label)
     }
 }

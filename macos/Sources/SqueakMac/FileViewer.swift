@@ -89,11 +89,11 @@ struct FileViewer: View {
             Button { if let url = files.url(for: file.path) { NSWorkspace.shared.activateFileViewerSelecting([url]) } } label: {
                 Lucide(.folder, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help("Show in Finder").accessibilityLabel("Show in Finder")
+            .buttonStyle(.squeakPlain).help("Show in Finder").accessibilityLabel("Show in Finder")
             Button { if let url = files.url(for: file.path) { NSWorkspace.shared.open(url) } } label: {
                 Lucide(.externalLink, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help("Open with the default app").accessibilityLabel("Open with the default app")
+            .buttonStyle(.squeakPlain).help("Open with the default app").accessibilityLabel("Open with the default app")
         }
         .padding(.horizontal, Space.m).frame(height: 40)
     }
@@ -451,7 +451,7 @@ struct FolderListing: View {
                         }
                         .padding(.horizontal, Space.m).frame(height: 26).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).pointerHand()
+                    .buttonStyle(.squeakPlain)
                 }
             }
             .padding(.vertical, Space.xs)

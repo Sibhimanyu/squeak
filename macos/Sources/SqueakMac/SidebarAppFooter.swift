@@ -99,7 +99,7 @@ struct SidebarAppFooter: View {
                     }
                     FlowLayout(spacing: 12) {
                         ForEach(footerItems, id: \.label) { item in
-                            Button(item.label) { run(item) }.buttonStyle(.plain).modifier(QuietAction(primary: item.primary))
+                            Button(item.label) { run(item) }.buttonStyle(.squeakPlain).modifier(QuietAction(primary: item.primary))
                         }
                     }
                     if !notes.isEmpty {
@@ -138,7 +138,7 @@ struct SidebarAppFooter: View {
                             if promptMode == .dot { Circle().fill(Theme.muted).frame(width: 6, height: 6).padding(.top, 5).padding(.trailing, 3) }
                         }
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .disabled(!updater.isActive || phase == .checking)
                 .help(promptMode == .dot ? "Update \(updater.availableVersion ?? "") is waiting" : updater.isActive ? "Check for updates" : "Updates are available in the installed Squeak app")
                 .accessibilityLabel(promptMode == .dot ? "Update waiting, show it" : "Check for updates")
@@ -163,7 +163,7 @@ struct SidebarAppFooter: View {
                     .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 0)
                 ForEach(footerItems, id: \.label) { item in
-                    Button(item.label) { run(item) }.buttonStyle(.plain).modifier(QuietAction(primary: item.primary))
+                    Button(item.label) { run(item) }.buttonStyle(.squeakPlain).modifier(QuietAction(primary: item.primary))
                 }
             }
             if !notes.isEmpty {
@@ -189,7 +189,7 @@ struct SidebarAppFooter: View {
                 .font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             ForEach(UpdateFooterRow.waitingItems(), id: \.label) { item in
-                Button(item.label) { installer.cancel() }.buttonStyle(.plain).modifier(QuietAction(primary: item.primary))
+                Button(item.label) { installer.cancel() }.buttonStyle(.squeakPlain).modifier(QuietAction(primary: item.primary))
             }
         }
     }
@@ -207,7 +207,7 @@ struct SidebarAppFooter: View {
                 alert.addButton(withTitle: "Cancel")
                 if alert.runModal() == .alertFirstButtonReturn { daemon.restartHostNow() }
             }
-            .buttonStyle(.plain).modifier(QuietAction(primary: true))
+            .buttonStyle(.squeakPlain).modifier(QuietAction(primary: true))
         }
     }
 
@@ -254,7 +254,7 @@ struct SidebarAppFooter: View {
         Button(action: action) {
             Lucide(name, size: 16, color: Theme.muted).frame(width: 26, height: 28).contentShape(Rectangle())
         }
-        .buttonStyle(.plain).accessibilityLabel(label).help(label)
+        .buttonStyle(.squeakPlain).accessibilityLabel(label).help(label)
     }
 }
 

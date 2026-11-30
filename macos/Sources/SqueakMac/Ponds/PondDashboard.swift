@@ -170,7 +170,7 @@ struct PondHomeView: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).pointerHand()
+        .buttonStyle(.squeakPlain)
         .help("People in this Pond").accessibilityLabel("People in this Pond")
     }
 
@@ -297,7 +297,7 @@ struct PondHomeView: View {
                 }
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).pointerHand().accessibilityAddTraits(.isButton)
+            .buttonStyle(.squeakPlain).accessibilityAddTraits(.isButton)
             if closedOpen {
                 VStack(spacing: 0) {
                     ForEach(rows) { r in PondChatRowView(row: r, members: members, open: open) }
@@ -331,7 +331,7 @@ struct PondHomeView: View {
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).pointerHand().accessibilityLabel("Latest in the Room. Opens the Room")
+            .buttonStyle(.squeakPlain).accessibilityLabel("Latest in the Room. Opens the Room")
         }
     }
 

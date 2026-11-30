@@ -50,13 +50,13 @@ private struct WorkPaneTerminal: View {
                                 .background(selected == tab.id ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(.squeakPlain)
                     }
                     Spacer(minLength: 0)
                     Button { host.add(workspace: folder, folder: folder) } label: {
                         Lucide(.plus, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).help("New shell").accessibilityLabel("New shell")
+                    .buttonStyle(.squeakPlain).help("New shell").accessibilityLabel("New shell")
                 }
                 .padding(.horizontal, Space.s).frame(height: 32)
                 Rectangle().fill(Theme.line).frame(height: 1)

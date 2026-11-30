@@ -47,7 +47,7 @@ struct CanvasViewerPage: View {
             Button { model.closeArtifact() } label: {
                 Lucide(.arrowLeft, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
             }
-            .buttonStyle(.plain).help("Back").accessibilityLabel("Close the canvas")
+            .buttonStyle(.squeakPlain).help("Back").accessibilityLabel("Close the canvas")
             Lucide(.layers, size: 15, color: Theme.muted)
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: title).font(Typo.heading).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
@@ -322,7 +322,7 @@ private struct ToolToggle: View {
                 .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
                 .opacity(isEnabled ? 1 : 0.5)
         }
-        .buttonStyle(.plain).help(help).accessibilityLabel(help).accessibilityAddTraits(on ? .isSelected : [])
+        .buttonStyle(.squeakPlain).help(help).accessibilityLabel(help).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -336,7 +336,7 @@ private struct EditNote: View {
                 Text(verbatim: note + " \u{00B7}").font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1)
                 Button("Reload") { editor.reloadFromDuck() }.buttonStyle(QuietButtonStyle()).help("Show the duck\u{2019}s version; Undo brings yours back")
                 Button { editor.dismissNote() } label: { Image(systemName: "xmark").font(.system(size: 9)).foregroundStyle(Theme.subtle) }
-                    .buttonStyle(.plain).accessibilityLabel("Dismiss")
+                    .buttonStyle(.squeakPlain).accessibilityLabel("Dismiss")
             }
         } else if editor.saveFailed {
             Text("Couldn\u{2019}t save. Squeak will try again with your next change.").font(Typo.meta).foregroundStyle(Theme.negative).lineLimit(1)
@@ -414,7 +414,7 @@ private struct ArtboardList: View {
 
     @ViewBuilder private func rowButton(_ b: CanvasArtboardInfo, index i: Int, selected: Bool) -> some View {
         let button = Button { canvas.pasteboard.go(to: i) } label: { row(b, index: i, selected: selected) }
-            .buttonStyle(.plain).id(b.id)
+            .buttonStyle(.squeakPlain).id(b.id)
             .accessibilityLabel("Artboard \(i + 1), \(b.name)")
         if canvas.readOnly {
             button

@@ -56,7 +56,7 @@ struct QueueStack: View {
             }
             if items.count > collapsedCount {
                 Button(showAll ? "Show fewer" : "Show all \(items.count)") { showAll.toggle() }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.squeakPlain)
                     .font(.system(size: Metrics.rowMeta, weight: .medium))
                     .foregroundStyle(Theme.muted)
             }
@@ -69,7 +69,7 @@ struct QueueStack: View {
                         .font(.system(size: Metrics.rowMeta)).foregroundStyle(Theme.muted)
                     Spacer(minLength: 0)
                     Button("Got it") { noteSeen = true }
-                        .buttonStyle(.plain).font(.system(size: Metrics.rowMeta, weight: .medium)).foregroundStyle(Theme.ink)
+                        .buttonStyle(.squeakPlain).font(.system(size: Metrics.rowMeta, weight: .medium)).foregroundStyle(Theme.ink)
                 }
             }
         }
@@ -160,6 +160,7 @@ private struct SteerButtonStyle: ButtonStyle {
             .background(isEnabled ? (configuration.isPressed ? Theme.primaryPressed : Theme.primaryFill) : Theme.surfaceRaised,
                         in: RoundedRectangle(cornerRadius: Radius.control))
                         .pressFeedback(configuration.isPressed)
+            .pointerHand(isEnabled)
     }
 }
 
@@ -173,5 +174,6 @@ private struct QueueButtonStyle: ButtonStyle {
             .background(Theme.surfaceRaised.opacity(configuration.isPressed ? 0.7 : 1), in: RoundedRectangle(cornerRadius: Radius.control))
             .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
             .opacity(isEnabled ? 1 : 0.5).pressFeedback(configuration.isPressed)
+            .pointerHand(isEnabled)
     }
 }

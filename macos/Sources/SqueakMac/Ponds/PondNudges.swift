@@ -30,10 +30,10 @@ struct GitHubLineView: View {
                 HStack(spacing: 10) {
                     Text(PondGitHubLine.text).font(.system(size: 12)).foregroundStyle(Theme.muted)
                     Button(PondGitHubLine.action) { ask = true }
-                        .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).pointerHand().disabled(busy)
+                        .buttonStyle(.squeakPlain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).disabled(busy)
                         .help(FirstPondJourney.gitPondHelp)
                     Button(PondGitHubLine.dismiss) { finish() }
-                        .buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.subtle).pointerHand()
+                        .buttonStyle(.squeakPlain).font(.system(size: 12)).foregroundStyle(Theme.subtle)
                     if busy { ProgressView().controlSize(.small) }
                     Spacer(minLength: 0)
                 }

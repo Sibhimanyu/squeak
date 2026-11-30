@@ -156,7 +156,7 @@ struct HistoryActions: View {
             Lucide(icon, size: 13, color: handle.disabled == nil ? Theme.muted : Theme.subtle)
                 .frame(width: 24, height: 24).contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .disabled(handle.disabled != nil || model.history.busy)
         .help(handle.disabled ?? label)
         .accessibilityLabel(label)

@@ -248,7 +248,7 @@ extension StripTab {
                     Button(action: close) {
                         Lucide(.x, size: 12, color: Theme.muted).frame(width: ChatTabWidth.closeSlot, height: ChatTabWidth.closeSlot).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(.squeakPlain)
                     .opacity(content.close ? 1 : 0).allowsHitTesting(content.close)
                     .help(closeLabel).accessibilityLabel(closeLabel)
                 }
@@ -286,7 +286,7 @@ struct DockItemTab<Icon: View>: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if pinned { tab.onTapGesture(perform: select).accessibilityAddTraits(.isButton).accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : []).help(title) }
+        if pinned { tab.clickable(perform: select).accessibilityAddTraits(.isButton).accessibilityLabel(title).accessibilityAddTraits(selected ? .isSelected : []).help(title) }
         else { draggable }
     }
 
@@ -307,7 +307,7 @@ struct DockItemTab<Icon: View>: View {
         let dock = DockStore.shared
         return Group { tab }
         // Not a Button: a Button takes the mouse-down and the drag never starts.
-        .onTapGesture(perform: select)
+        .clickable(perform: select)
         .simultaneousGesture(TapGesture(count: 2).onEnded { if preview { pin?() } })
         .overlay(MiddleClick(action: close))
         .accessibilityAddTraits(.isButton)
@@ -593,7 +593,7 @@ struct DockZoneStrip<Leading: View, Trailing: View>: View {
                             } title: {
                                 Text(verbatim: RightTab.artifacts.title).font(Typo.body).foregroundStyle(artifactsOnly ? Theme.ink : Theme.muted).lineLimit(1)
                             }
-                            .onTapGesture { design.shown = false; pin.shown = true; if state.collapsed { dock.update { $0.setCollapsed(false, for: zone) } } }
+                            .clickable { design.shown = false; pin.shown = true; if state.collapsed { dock.update { $0.setCollapsed(false, for: zone) } } }
                             .accessibilityLabel(RightTab.artifacts.title).accessibilityAddTraits(.isButton)
                             .accessibilityAddTraits(artifactsOnly ? .isSelected : [])
                         }
@@ -604,7 +604,7 @@ struct DockZoneStrip<Leading: View, Trailing: View>: View {
                             } title: {
                                 Text(verbatim: RightTab.design.title).font(Typo.body).foregroundStyle(designShown ? Theme.ink : Theme.muted).lineLimit(1)
                             }
-                            .onTapGesture { design.shown = true; if state.collapsed { dock.update { $0.setCollapsed(false, for: zone) } } }
+                            .clickable { design.shown = true; if state.collapsed { dock.update { $0.setCollapsed(false, for: zone) } } }
                             .accessibilityLabel(RightTab.design.title).accessibilityAddTraits(.isButton)
                             .accessibilityAddTraits(designShown ? .isSelected : [])
                         }
@@ -679,7 +679,7 @@ struct DockPlusButton: View {
         switch DockPlusAction.of(zone: zone, layout: DockStore.shared.layout, terminals: DockStore.shared.activeTerminals) {
         case .newTerminal:
             Button { NewTerminalAction.perform(model, in: zone) } label: { plus }
-                .buttonStyle(.plain).help("New terminal").accessibilityLabel("New terminal")
+                .buttonStyle(.squeakPlain).help("New terminal").accessibilityLabel("New terminal")
         case .showHidden(let hidden):
             Menu {
                 ForEach(hidden.filter { !($0 == .pond && zone == .centre) }, id: \.self) { p in
@@ -728,7 +728,7 @@ struct DockZoneBody: View {
                 if model.lastChat == t.key {
                     SessionDetail(session: t).id(t.key)
                 } else {
-                    Button("Open “\(model.workbenchTitle(t))” here") { model.select(t.key) }.buttonStyle(.plain)
+                    Button("Open “\(model.workbenchTitle(t))” here") { model.select(t.key) }.buttonStyle(.squeakPlain)
                         .font(Typo.label).foregroundStyle(Theme.muted)
                 }
             } else if let fileModel, let file {
@@ -788,7 +788,7 @@ struct DockBottomZone: View {
                     Lucide(.chevronDown, size: 14, color: Theme.muted).rotationEffect(.degrees(open ? 0 : 180))
                         .frame(width: 28, height: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).padding(.leading, 4)
+                .buttonStyle(.squeakPlain).padding(.leading, 4)
                 .help(open ? "Fold this zone (⌘J for the terminal)" : "Unfold this zone")
                 .accessibilityLabel(open ? "Fold bottom zone" : "Unfold bottom zone")
             } trailing: {

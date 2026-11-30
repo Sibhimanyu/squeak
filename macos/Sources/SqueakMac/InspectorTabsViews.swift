@@ -156,7 +156,7 @@ struct PondInspectorZone: View {
         } title: {
             Text(verbatim: tab.title).font(Typo.body).foregroundStyle(selected ? Theme.ink : Theme.muted).lineLimit(1)
         }
-        .onTapGesture {
+        .clickable {
             if tab == .design {
                 DockStore.shared.deselectTerminals(.right)
                 CanvasDesignTab.shared.shown = true
@@ -222,7 +222,7 @@ struct HomeInspectorZone: View {
                 Button { NewTerminalAction.open(folder: folder, in: .right) } label: {
                     Lucide(.plus, size: 15, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).help("New terminal").accessibilityLabel("New terminal").padding(.trailing, Space.s)
+                .buttonStyle(.squeakPlain).help("New terminal").accessibilityLabel("New terminal").padding(.trailing, Space.s)
             }
             .frame(height: Metrics.header).frame(maxWidth: .infinity).clipped()
             .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }

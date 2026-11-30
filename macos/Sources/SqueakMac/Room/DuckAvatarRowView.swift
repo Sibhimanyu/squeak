@@ -110,7 +110,7 @@ private struct DuckChip: View {
             .opacity(duck.isOpen ? 1 : 0.6)
             .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .help(duck.opensChat ? [("\(duck.name) \u{00B7} \(duck.presenceLine)"), duck.failed ? duck.needsYouWords : nil].compactMap { $0 }.joined(separator: "\n") : "\(duck.name) has no chat yet")
         .accessibilityLabel([ "\(duck.name), \(duck.presenceLine)", duck.failed ? duck.needsYouWords : nil].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? [.isSelected, .isButton] : .isButton)

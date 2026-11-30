@@ -88,7 +88,7 @@ struct ClaudeRefreshButton: View {
             .foregroundStyle(Theme.ink)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .disabled(model.claudeRefreshing || !model.isConnected)
         .accessibilityLabel("Refresh Claude usage")
         .help("Ask Claude for its current limits. This reads your plan's usage with Claude Code's sign-in. It uses no tokens.")

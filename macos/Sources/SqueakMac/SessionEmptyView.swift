@@ -16,7 +16,7 @@ struct SessionEmptyView: View {
                         model.dismissMenuBar?()
                         model.openSettingsSetup()
                     }
-                    .buttonStyle(.plain).foregroundStyle(Theme.ink)
+                    .buttonStyle(.squeakPlain).foregroundStyle(Theme.ink)
                 }
                 .padding(.top, Space.xs)
             }

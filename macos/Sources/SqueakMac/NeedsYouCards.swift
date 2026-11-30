@@ -133,7 +133,7 @@ struct ApprovalCardView: View {
                 Button { withAnimation(Motion.emphasis) { expanded.toggle() } } label: {
                     Text(verbatim: ApprovalPresentation.disclosureTitle(total: clip.total, expanded: expanded)).font(Typo.meta).foregroundStyle(Theme.muted)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
             }
         }
     }
@@ -278,7 +278,7 @@ struct QuestionCardView: View {
                 Button(action: other) {
                     HStack(spacing: 8) { Text("Other"); KeyCap(text: "0") }.foregroundStyle(Theme.muted).font(Typo.body)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
             }
         }
     }
@@ -302,7 +302,7 @@ struct QuestionCardView: View {
             .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .modifier(OptionShortcut(number: i + 1))
         .disabled(choose == nil)
         .opacity(choose == nil ? 0.5 : 1)

@@ -133,7 +133,7 @@ struct ChatRulesButton: View {
                 }
                 .frame(minWidth: 28, minHeight: 28).contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.squeakPlain)
             .help("What this chat is allowed to do without asking")
             .accessibilityLabel("Rules for this chat, \(rules.count)")
             .popover(isPresented: $open, arrowEdge: .bottom) { popover(rules) }
@@ -153,7 +153,7 @@ struct ChatRulesButton: View {
                     Button { model.nativeRemoveRule(session, rule) } label: {
                         Lucide(.x, size: 12, color: Theme.muted).frame(width: 22, height: 22).contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).help("Remove this rule").accessibilityLabel("Remove rule \(rule.text)")
+                    .buttonStyle(.squeakPlain).help("Remove this rule").accessibilityLabel("Remove rule \(rule.text)")
                 }
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.control))

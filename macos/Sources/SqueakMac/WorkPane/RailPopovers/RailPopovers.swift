@@ -65,7 +65,7 @@ private struct RailPickRow<Leading: View, Trailing: View>: View {
             .background(hovering ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.row))
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .onHover { hovering = $0 }
         .accessibilityLabel(detail.map { "\(title), \($0)" } ?? title)
     }
@@ -137,7 +137,7 @@ struct RailChangesPopover: View {
             Text(verbatim: RailChanges.filterLine(filter, streams: streams) ?? "").font(Typo.meta).foregroundStyle(Theme.muted).fixedSize()
             Spacer(minLength: Space.m)
             Button("Show all") { RailPopoverState.shared.changesFilter = nil }
-                .buttonStyle(.plain).font(Typo.meta).fontWeight(.semibold).foregroundStyle(Theme.ink).fixedSize().pointerHand()
+                .buttonStyle(.squeakPlain).font(Typo.meta).fontWeight(.semibold).foregroundStyle(Theme.ink).fixedSize().pointerHand()
                 .accessibilityLabel("Show all changes")
         }
         .padding(.horizontal, Space.m).frame(height: 30)
@@ -304,7 +304,7 @@ struct RailArtifactsPopover: View {
                 .accessibilityLabel("Find an artifact")
             if !query.isEmpty {
                 Button { query = "" } label: { Lucide(.x, size: 12, color: Theme.muted).frame(width: 20, height: 20) }
-                    .buttonStyle(.plain).accessibilityLabel("Clear the search")
+                    .buttonStyle(.squeakPlain).accessibilityLabel("Clear the search")
             }
         }
         .padding(.horizontal, Space.m).frame(height: 36)
@@ -402,7 +402,7 @@ private struct FilesList: View {
                     .onSubmit { if let first = files.filtered.first { pick(first) } }
                 if files.isFiltering {
                     Button { files.filter = "" } label: { Lucide(.x, size: 12, color: Theme.muted).frame(width: 20, height: 20) }
-                        .buttonStyle(.plain).accessibilityLabel("Clear the search")
+                        .buttonStyle(.squeakPlain).accessibilityLabel("Clear the search")
                 }
             }
             .padding(.horizontal, Space.m).frame(height: 36)
@@ -468,7 +468,7 @@ private struct FilesList: View {
             .frame(minWidth: RailPopoverMetrics.width - 2 * Space.s, minHeight: 26, alignment: .leading)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .accessibilityLabel(e.isDirectory ? "\(e.name), folder, \(row.expanded ? "open" : "closed")" : e.name)
     }
 

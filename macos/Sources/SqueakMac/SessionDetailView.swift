@@ -18,7 +18,7 @@ struct DetailView: View {
                 VStack(spacing: Space.s) {
                     Text("This duck is in the \(zone.title.lowercased()) panel.").font(Typo.body).foregroundStyle(Theme.muted)
                     Button("Move it back here") { DockStore.shared.moveThread(s.key.stringValue, to: .centre) }
-                        .buttonStyle(.plain).font(Typo.label).foregroundStyle(Theme.ink)
+                        .buttonStyle(.squeakPlain).font(Typo.label).foregroundStyle(Theme.ink)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let s = model.selectedSession {
@@ -647,7 +647,7 @@ struct SessionDetail: View {
                     .overlay(Capsule().stroke(Theme.line))
                     .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .help("Jump to the newest message (⌘↓)")
                 .accessibilityLabel(newBelow ? "New messages. Jump to the newest" : "Jump to the newest message")
                 .keyboardShortcut(.downArrow, modifiers: [.command])
@@ -716,7 +716,7 @@ struct SessionDetail: View {
             if isNative, let note = model.native.note {
                 HStack(spacing: 8) {
                     Text(verbatim: note).font(Typo.meta).foregroundStyle(Theme.muted)
-                    if let retry = model.native.retry { Button("Retry", action: retry).buttonStyle(.plain).font(Typo.meta.weight(.semibold)).foregroundStyle(Theme.ink) }
+                    if let retry = model.native.retry { Button("Retry", action: retry).buttonStyle(.squeakPlain).font(Typo.meta.weight(.semibold)).foregroundStyle(Theme.ink) }
                 }
                 .padding(.leading, 4)
             }
@@ -742,7 +742,7 @@ struct SessionDetail: View {
                     Text(ComposerFold.foldedTitle).font(Typo.label).foregroundStyle(Theme.muted)
                         .padding(.horizontal, Space.s).frame(height: Metrics.button).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .accessibilityLabel(ComposerFold.foldedTitle)
             } else {
                 composer

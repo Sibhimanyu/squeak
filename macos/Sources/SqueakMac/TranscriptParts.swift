@@ -56,7 +56,7 @@ struct TurnBlockView: View {
                         Button(expand.open ? "Collapse all" : "Expand all") {
                             withAnimation(Motion.standard) { expandBinding.wrappedValue.toggleTurn() }
                         }
-                        .buttonStyle(.plain).pointerHand().font(Typo.meta).foregroundStyle(Theme.muted)
+                        .buttonStyle(.squeakPlain).font(Typo.meta).foregroundStyle(Theme.muted)
                         .accessibilityHint("Opens or closes every step's detail")
                     }
                 }
@@ -112,7 +112,7 @@ struct FoldedTurnView: View {
                 .padding(.horizontal, 2).frame(minHeight: 22)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).pointerHand()
+            .buttonStyle(.squeakPlain)
             .accessibilityLabel(title)
             .accessibilityHint(open ? "Hides the steps" : "Shows the steps")
             if open {
@@ -163,7 +163,7 @@ struct ThinkingRow: View {
                 .padding(.horizontal, 2).frame(minHeight: 22)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain).pointerHand(!text.isEmpty)
+            .buttonStyle(.squeakPlain).pointerHand(!text.isEmpty)
             .onChange(of: expand) { _, ask in if !text.isEmpty { open = ask.open } }
             if open, !text.isEmpty {
                 // Thinking is the quietest text (`subtle`); no bottom padding, so the next row's own gap is the only gap.
@@ -214,7 +214,7 @@ struct ToolCallRow: View {
                 guard expandable else { return }
                 withAnimation(Motion.standard) { open.toggle() }
             } label: { row }
-                .buttonStyle(.plain).pointerHand(expandable || ducklingRef != nil)
+                .buttonStyle(.squeakPlain).pointerHand(expandable || ducklingRef != nil)
                 .modifier(HoverIf(enabled: expandable, hovering: $hovering))
                 .onChange(of: expand) { _, ask in
                     guard expandable else { return }
@@ -337,7 +337,7 @@ struct ToolDetailView: View {
             }
             if cap.hidden > 0 {
                 Button("Show all \(tail.count) lines") { showAll = true }
-                    .buttonStyle(.plain).font(Typo.meta).foregroundStyle(Theme.muted).padding(.top, 2)
+                    .buttonStyle(.squeakPlain).font(Typo.meta).foregroundStyle(Theme.muted).padding(.top, 2)
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 10).textSelection(.enabled)
@@ -361,7 +361,7 @@ struct ToolDetailView: View {
         .padding(.vertical, 4)
         if shown.hidden > 0 {
             Button("Show all \(lines.count) lines") { showAll = true }
-                .buttonStyle(.plain).font(Typo.meta).foregroundStyle(Theme.muted).padding(.horizontal, 12).padding(.bottom, 8)
+                .buttonStyle(.squeakPlain).font(Typo.meta).foregroundStyle(Theme.muted).padding(.horizontal, 12).padding(.bottom, 8)
         }
     }
 
@@ -371,7 +371,7 @@ struct ToolDetailView: View {
         VStack(alignment: .leading, spacing: 4) {
             if shown.count < steps.count {
                 Button("Show all \(steps.count) steps") { showAll = true }
-                    .buttonStyle(.plain).font(Typo.meta).foregroundStyle(Theme.muted)
+                    .buttonStyle(.squeakPlain).font(Typo.meta).foregroundStyle(Theme.muted)
             }
             ForEach(Array(shown.enumerated()), id: \.offset) { _, line in
                 let p = ToolCallLabel.preview(line)

@@ -29,14 +29,14 @@ struct SqueakMenu<Content: View, Label: View>: View {
                         presented = false
                         SqueakMenuWindows.hideAll()
                         primaryAction()
-                    } label: { label() }.buttonStyle(.plain)
+                    } label: { label() }.buttonStyle(.squeakPlain)
                     Button { presented.toggle() } label: {
                         Lucide(.chevronDown, size: 12, color: Theme.muted).frame(width: 20, height: 28)
                     }
-                    .buttonStyle(.plain).accessibilityLabel("More actions")
+                    .buttonStyle(.squeakPlain).accessibilityLabel("More actions")
                 }
             } else {
-                Button { presented.toggle() } label: { label() }.buttonStyle(.plain)
+                Button { presented.toggle() } label: { label() }.buttonStyle(.squeakPlain)
             }
         }
         .background {
@@ -183,11 +183,13 @@ struct SqueakMenuSurface<Content: View>: View {
 }
 
 private struct SqueakMenuButtonStyle: PrimitiveButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     var dismissOnTrigger = true
     func makeBody(configuration: Configuration) -> some View {
         SqueakMenuRow(role: configuration.role, dismissOnTrigger: dismissOnTrigger, action: configuration.trigger) {
             configuration.label
         }
+            .pointerHand(isEnabled)
     }
 }
 
@@ -245,7 +247,7 @@ private struct SqueakMenuRow<Label: View>: View {
                 .contentShape(Rectangle())
                 .opacity(enabled ? 1 : 0.4)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .id(id)
         .onHover { if $0 && enabled { interaction?.selected = id } }
         .preference(key: SqueakMenuEntries.self, value: [SqueakMenuEntry(id: id, enabled: enabled, opensSubmenu: !dismissOnTrigger, trigger: trigger)])

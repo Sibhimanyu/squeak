@@ -173,7 +173,7 @@ private struct FloatingDuckView: View {
             .frame(width: 88, height: 88)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .help("Click to open Squeak’s session menu. Drag to move the duck.")
         .accessibilityLabel(accessibilityLabel)
         .squeakContextMenu {

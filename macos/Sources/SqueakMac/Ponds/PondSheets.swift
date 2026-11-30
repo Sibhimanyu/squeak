@@ -123,7 +123,7 @@ struct InvitePondSheet: View {
                     HStack(spacing: Space.xs) {
                         Text(verbatim: address).font(Typo.footnote).foregroundStyle(Theme.ink).lineLimit(1)
                         Button { plan.remove(address) } label: { Lucide(.x, size: 10, color: Theme.muted) }
-                            .buttonStyle(.plain).accessibilityLabel("Remove \(address)")
+                            .buttonStyle(.squeakPlain).accessibilityLabel("Remove \(address)")
                     }
                     .padding(.horizontal, Space.s).padding(.vertical, 3)
                     .background(PondColour.tint(pondId), in: Capsule())
@@ -164,7 +164,7 @@ struct InvitePondSheet: View {
             .overlay(RoundedRectangle(cornerRadius: Radius.card).stroke(on ? PondColour.accent : Theme.line, lineWidth: on ? 2 : 1))
             .contentShape(RoundedRectangle(cornerRadius: Radius.card))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .accessibilityLabel("\(r.word). \(InviteSheetPlan.roleBlurb(r))")
         .accessibilityAddTraits(on ? [.isSelected, .isButton] : .isButton)
     }
@@ -230,7 +230,7 @@ struct PeopleSheet: View {
                 }
                 Spacer()
                 Button { dismiss() } label: { Lucide(.x, size: 14, color: Theme.muted).frame(width: 24, height: 24).contentShape(Rectangle()) }
-                    .buttonStyle(.plain).keyboardShortcut(.cancelAction).accessibilityLabel("Close")
+                    .buttonStyle(.squeakPlain).keyboardShortcut(.cancelAction).accessibilityLabel("Close")
             }
             if let people = ponds.people[pondId] {
                 TimelineView(.periodic(from: .now, by: 30)) { ctx in
@@ -319,7 +319,7 @@ struct PeopleSheet: View {
                 Group {
                     if m.canRemove {
                         Button(removingNow ? "Removing\u{2026}" : "Remove") { removing = m }
-                            .buttonStyle(.plain).font(Typo.label).foregroundStyle(Theme.negative)
+                            .buttonStyle(.squeakPlain).font(Typo.label).foregroundStyle(Theme.negative)
                             .disabled(removingNow || changing || !canWrite)
                     } else { Color.clear }
                 }
@@ -369,7 +369,7 @@ struct PeopleSheet: View {
                     if r.emailFailed, working == nil {
                         HStack(spacing: 0) {
                             Text(verbatim: PeopleSheetPlan.emailFailedText + " \u{00B7} ").font(Typo.footnote).foregroundStyle(Theme.negative)
-                            Button("Resend") { run(.resend, r) }.buttonStyle(.plain).font(Typo.footnote).foregroundStyle(Theme.ink)
+                            Button("Resend") { run(.resend, r) }.buttonStyle(.squeakPlain).font(Typo.footnote).foregroundStyle(Theme.ink)
                                 .disabled(!canWrite)
                         }
                     } else {
@@ -380,7 +380,7 @@ struct PeopleSheet: View {
                 ForEach(r.emailFailed ? r.actions.filter { $0 != .resend } : r.actions, id: \.self) { action in
                     switch action {
                     case .resend: Button("Resend") { run(action, r) }.buttonStyle(SecondaryButtonStyle())
-                    case .withdraw: Button("Withdraw") { run(action, r) }.buttonStyle(.plain).font(Typo.label).foregroundStyle(Theme.negative)
+                    case .withdraw: Button("Withdraw") { run(action, r) }.buttonStyle(.squeakPlain).font(Typo.label).foregroundStyle(Theme.negative)
                     case .inviteAgain: Button("Invite again") { run(action, r) }.buttonStyle(SecondaryButtonStyle())
                     }
                 }

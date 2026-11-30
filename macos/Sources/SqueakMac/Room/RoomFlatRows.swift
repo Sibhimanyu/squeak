@@ -54,7 +54,7 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
         .padding(.top, first ? 6 : CGFloat(RoomRowPlan.rowPad)).padding(.bottom, CGFloat(RoomRowPlan.rowPad))
         .background(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.rowRadius), style: .continuous).fill(hover ? Theme.selected : Color.clear))
         .contentShape(Rectangle())
-        .onTapGesture { tap?() }
+        .clickable(tap != nil) { tap?() }
         // The actions bar takes no layout: it hangs in the gap under the text (left edge of the text column), overlapping the next
         // row's top padding where the gap is short, never its text. The row's height is the same hovered or not.
         .overlay(alignment: .bottomLeading) {
@@ -125,7 +125,7 @@ private struct RoomHoverButton: View {
                 .background(hover ? Theme.selectedStrong : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain).pointerHand().onHover { hover = $0 }
+        .buttonStyle(.squeakPlain).onHover { hover = $0 }
         .help(tip)
         .accessibilityLabel(action.rawValue)
     }
@@ -155,7 +155,7 @@ struct RoomRowBody: View {
                     }
                     .foregroundStyle(hover ? Theme.ink : Theme.muted).frame(minHeight: 22).contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).pointerHand().onHover { hover = $0 }
+                .buttonStyle(.squeakPlain).onHover { hover = $0 }
                 .accessibilityLabel(RoomRowPlan.openLabel(name: name))
             }
         }
@@ -281,7 +281,7 @@ struct RoomGroupView: View {
                 if own, let words = RoomRowPlan.words(RoomRowPlan.ownState(pending: m.pending, failed: m.failed)) {
                     HStack(spacing: 6) {
                         Text(verbatim: words).font(.system(size: 11)).foregroundStyle(m.failed ? Theme.negative : Theme.subtle)
-                        if m.failed { Button("Retry") { retry(m.id) }.buttonStyle(.plain).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.negative).pointerHand() }
+                        if m.failed { Button("Retry") { retry(m.id) }.buttonStyle(.squeakPlain).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.negative) }
                     }
                     .padding(.top, 2)
                 }
@@ -311,7 +311,7 @@ struct RoomGroupView: View {
             DuckHitAvatar(target: t, name: a.name, hovering: hoverDuck, set: { hoverDuck = $0 }, avatar: AnyView(DuckAvatar(sessionId: id, agent: a.agent)))
         } else if let t = groupTarget {
             // A person's avatar opens the Duck their message went to.
-            Button { openTarget(t) } label: { PersonAvatar(name: displayName) }.buttonStyle(.plain).pointerHand().help("Open the Duck it went to")
+            Button { openTarget(t) } label: { PersonAvatar(name: displayName) }.buttonStyle(.squeakPlain).help("Open the Duck it went to")
         } else {
             PersonAvatar(name: displayName)
         }

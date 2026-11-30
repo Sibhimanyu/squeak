@@ -171,7 +171,7 @@ struct ImageStrip: View {
                                             .background(Circle().fill(Theme.surfaceRaised))
                                             .overlay(Circle().strokeBorder(Theme.lineStrong))
                                     }
-                                    .buttonStyle(.plain)
+                                    .buttonStyle(.squeakPlain)
                                     .offset(x: 5, y: -5)
                                     .accessibilityLabel("Remove image")
                                 }
@@ -203,7 +203,7 @@ struct AttachButton: View {
                 .frame(width: size, height: size)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.squeakPlain)
         .disabled(tray.isFull)
         .accessibilityLabel("Attach images")
         .shortcutHint("Attach images", .attach)

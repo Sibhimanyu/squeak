@@ -71,7 +71,7 @@ struct NCSegmented: View {
                         .background(on ? Theme.lineStrong : .clear, in: RoundedRectangle(cornerRadius: Radius.control))
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.squeakPlain)
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
