@@ -97,47 +97,24 @@ public struct SlashCommand: Equatable, Sendable, Identifiable {
     }
 }
 
+/// The `/` list is the daemon's, drawn in the order it serves (built-ins first); the Mac never scans disk or reorders.
 public enum SlashCommands {
-    /// The commands of the session's latest `system/init` message (`slash_commands`, stored verbatim by the host).
-    public static func fromInit(_ messages: [NativeMessage]) -> [SlashCommand] {
-        guard let row = messages.last(where: { $0.kind == "system/init" }),
-              let list = row.payload["slash_commands"]?.array else { return [] }
-        return normalized(list.compactMap(\.string).map { SlashCommand(name: $0) })
-    }
-
-    /// The user's custom commands: `<cwd>/.claude/commands` then `~/.claude/commands`, a project command hiding a
-    /// user one of the same name. A nested folder is a namespace (`git/pr.md` is `git:pr`).
-    public static func custom(cwd: String?, home: String = NSHomeDirectory(), fileManager fm: FileManager = .default) -> [SlashCommand] {
-        var dirs: [String] = []
-        if let cwd, !cwd.isEmpty { dirs.append((cwd as NSString).appendingPathComponent(".claude/commands")) }
-        dirs.append((home as NSString).appendingPathComponent(".claude/commands"))
-        var found: [SlashCommand] = []
-        for dir in dirs { scan(dir, prefix: "", depth: 0, fm, into: &found) }
-        found += skills(cwd: cwd, home: home, fileManager: fm)
-        return normalized(found)
-    }
-
-    /// Skills, which Claude runs as `/<name>` too: `<cwd>/.claude/skills/<name>/SKILL.md` then `~/.claude/skills`,
-    /// described by their front matter. A same-named command (listed first) keeps its own description.
-    public static func skills(cwd: String?, home: String = NSHomeDirectory(), fileManager fm: FileManager = .default) -> [SlashCommand] {
-        var dirs: [String] = []
-        if let cwd, !cwd.isEmpty { dirs.append((cwd as NSString).appendingPathComponent(".claude/skills")) }
-        dirs.append((home as NSString).appendingPathComponent(".claude/skills"))
+    /// The served list kept in its order: a leading `/` stripped, empty or spaced names dropped, the first of a
+    /// repeated name kept (rows are identified by name). Never sorts: `compact` stays first.
+    public static func normalized(_ items: [SlashCommand]) -> [SlashCommand] {
+        var seen = Set<String>()
         var out: [SlashCommand] = []
-        for dir in dirs {
-            guard let names = try? fm.contentsOfDirectory(atPath: dir) else { continue }
-            for name in names.sorted() where !name.hasPrefix(".") {
-                let file = ((dir as NSString).appendingPathComponent(name) as NSString).appendingPathComponent("SKILL.md")
-                guard fm.fileExists(atPath: file) else { continue }
-                out.append(SlashCommand(name: name, detail: firstLine(file)))
-            }
+        for var c in items {
+            while c.name.hasPrefix("/") { c.name.removeFirst() }
+            guard !c.name.isEmpty, !c.name.contains(where: \.isWhitespace), seen.insert(c.name).inserted else { continue }
+            out.append(c)
         }
         return out
     }
 
     /// The best `limit` commands for `query`, case-insensitive: a name or skill part (after the plugin's colon) that
     /// starts with it first, then a name or plugin that contains it, then the looser fuzzy matches. Within the first
-    /// two tiers the list order (by name) holds, so `matt` lists every `mattpocock-skills:*` entry.
+    /// two tiers the served order holds, so `matt` lists every `mattpocock-skills:*` entry.
     public static func rank(_ query: String, _ items: [SlashCommand], limit: Int) -> [SlashCommand] {
         let q = query.lowercased()
         if q.isEmpty { return Array(items.prefix(limit)) }
@@ -159,66 +136,6 @@ public enum SlashCommands {
             return a.index < b.index
         }
         return scored.prefix(limit).map(\.item)
-    }
-
-    /// What the host found on disk (plugins, user and project skills) first, then the init message's names it lacks
-    /// (built-ins such as `compact`, connector prompts). A name keeps the description of its first appearance.
-    public static func combined(host: [SlashCommand], fromInit: [SlashCommand]) -> [SlashCommand] {
-        normalized(host + fromInit)
-    }
-
-    /// The init list with descriptions borrowed from same-named custom commands.
-    public static func merged(_ commands: [SlashCommand], custom: [SlashCommand]) -> [SlashCommand] {
-        let details = Dictionary(custom.map { ($0.name, $0.detail) }, uniquingKeysWith: { a, _ in a })
-        return normalized(commands.map { c in
-            c.detail.isEmpty ? SlashCommand(name: c.name, detail: details[c.name] ?? "") : c
-        })
-    }
-
-    static func normalized(_ items: [SlashCommand]) -> [SlashCommand] {
-        var seen = Set<String>()
-        var out: [SlashCommand] = []
-        for var c in items {
-            while c.name.hasPrefix("/") { c.name.removeFirst() }
-            guard !c.name.isEmpty, !c.name.contains(where: \.isWhitespace), seen.insert(c.name).inserted else { continue }
-            out.append(c)
-        }
-        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    private static func scan(_ dir: String, prefix: String, depth: Int, _ fm: FileManager, into out: inout [SlashCommand]) {
-        guard depth < 3, let names = try? fm.contentsOfDirectory(atPath: dir) else { return }
-        for file in names.sorted() where !file.hasPrefix(".") {
-            let path = (dir as NSString).appendingPathComponent(file)
-            var isDir: ObjCBool = false
-            guard fm.fileExists(atPath: path, isDirectory: &isDir) else { continue }
-            if isDir.boolValue {
-                scan(path, prefix: prefix + file + ":", depth: depth + 1, fm, into: &out)
-            } else if file.hasSuffix(".md") {
-                let name = prefix + String(file.dropLast(3))
-                out.append(SlashCommand(name: name, detail: firstLine(path)))
-            }
-        }
-    }
-
-    /// `description:` from front matter, else the first non-empty line without markdown heading marks.
-    static func firstLine(_ path: String) -> String {
-        guard let handle = FileHandle(forReadingAtPath: path) else { return "" }
-        defer { try? handle.close() }
-        let data = handle.readData(ofLength: 4096)
-        let text = String(decoding: data, as: UTF8.self)
-        var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
-        if lines.first == "---", let end = lines.dropFirst().firstIndex(of: "---") {
-            for l in lines[1..<end] where l.lowercased().hasPrefix("description:") {
-                let v = l.dropFirst("description:".count).trimmingCharacters(in: CharacterSet.whitespaces.union(CharacterSet(charactersIn: "\"'")))
-                if !v.isEmpty { return v }
-            }
-            lines = Array(lines[(end + 1)...])
-        }
-        for l in lines where !l.isEmpty {
-            return l.trimmingCharacters(in: CharacterSet(charactersIn: "# ")).prefix(120).description
-        }
-        return ""
     }
 }
 

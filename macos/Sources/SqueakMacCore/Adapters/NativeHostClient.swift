@@ -944,13 +944,19 @@ public struct NativeHostClient: Sendable {
         try await decode(Messages.self, try await call("GET", "/native/sessions/\(Self.id(id))/messages?after=\(after)&limit=\(limit)")).messages
     }
 
+    /// The `/` list for one chat, in the daemon's order: Squeak's built-ins first, then (Claude chats) the skills and
+    /// commands on disk and every enabled plugin's. Codex chats get the built-ins only.
+    public func commands(sessionId: String) async throws -> [SlashCommand] {
+        let rows = try await decode(Commands.self, try await call("GET", "/native/sessions/\(Self.id(sessionId))/commands")).commands
+        return SlashCommands.normalized(rows.map { SlashCommand(name: $0.name, detail: $0.detail ?? "", plugin: $0.plugin ?? "") })
+    }
+
     /// The `/` list for a chat in `cwd`: the user's and the project's skills and commands and every enabled plugin's
     /// (`plugin:skill`), found by the host the way Claude Code finds them.
     public func commands(cwd: String?) async throws -> [SlashCommand] {
         let q = cwd.flatMap { $0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) }.map { "?cwd=\($0)" } ?? ""
-        return try await decode(Commands.self, try await call("GET", "/native/commands" + q)).commands.map {
-            SlashCommand(name: $0.name, detail: $0.detail ?? "", plugin: $0.plugin ?? "")
-        }
+        let rows = try await decode(Commands.self, try await call("GET", "/native/commands" + q)).commands
+        return SlashCommands.normalized(rows.map { SlashCommand(name: $0.name, detail: $0.detail ?? "", plugin: $0.plugin ?? "") })
     }
 
     /// The newest `limit` rows before `before` (nil: before everything), still oldest first.

@@ -52,48 +52,6 @@ import Testing
         #expect(r.first == "src/config.ts")
     }
 
-    @Test func slashCommandsFromTheLatestInit() {
-        func row(_ seq: Int, _ cmds: [String]) -> NativeMessage {
-            NativeMessage(seq: seq, role: "agent", kind: "system/init",
-                          payload: .object(["slash_commands": .array(cmds.map(NativeJSON.string))]))
-        }
-        let old = row(1, ["old"]), new = row(5, ["/review", "compact", "compact", "init"])
-        let other = NativeMessage(seq: 6, role: "agent", kind: "assistant", payload: .null)
-        #expect(SlashCommands.fromInit([old, new, other]).map(\.name) == ["compact", "init", "review"])
-        #expect(SlashCommands.fromInit([other]).isEmpty)
-    }
-
-    @Test func skillsAreListedWithTheirDescriptions() throws {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("skills-\(UUID().uuidString)").path
-        defer { try? fm.removeItem(atPath: root) }
-        try fm.createDirectory(atPath: root + "/proj/.claude/skills/review", withIntermediateDirectories: true)
-        try fm.createDirectory(atPath: root + "/home/.claude/skills/empty", withIntermediateDirectories: true)
-        try "---\nname: review\ndescription: Review the diff\n---\nbody"
-            .write(toFile: root + "/proj/.claude/skills/review/SKILL.md", atomically: true, encoding: .utf8)
-        let found = SlashCommands.custom(cwd: root + "/proj", home: root + "/home")
-        #expect(found == [SlashCommand(name: "review", detail: "Review the diff")])
-    }
-
-    @Test func customCommandsReadFoldersAndDescriptions() throws {
-        let fm = FileManager.default
-        let root = fm.temporaryDirectory.appendingPathComponent("cmds-\(UUID().uuidString)").path
-        defer { try? fm.removeItem(atPath: root) }
-        let proj = root + "/proj/.claude/commands", home = root + "/home/.claude/commands"
-        try fm.createDirectory(atPath: proj + "/git", withIntermediateDirectories: true)
-        try fm.createDirectory(atPath: home, withIntermediateDirectories: true)
-        try "# Ship it\nbody".write(toFile: proj + "/ship.md", atomically: true, encoding: .utf8)
-        try "---\ndescription: Open a PR\n---\nbody".write(toFile: proj + "/git/pr.md", atomically: true, encoding: .utf8)
-        try "user ship".write(toFile: home + "/ship.md", atomically: true, encoding: .utf8)
-        try "note".write(toFile: home + "/readme.txt", atomically: true, encoding: .utf8)
-        let found = SlashCommands.custom(cwd: root + "/proj", home: root + "/home")
-        #expect(found.map(\.name) == ["git:pr", "ship"])
-        #expect(found.first { $0.name == "ship" }?.detail == "Ship it")
-        #expect(found.first { $0.name == "git:pr" }?.detail == "Open a PR")
-        let merged = SlashCommands.merged([SlashCommand(name: "ship"), SlashCommand(name: "compact")], custom: found)
-        #expect(merged.first { $0.name == "ship" }?.detail == "Ship it")
-    }
-
     @Test func fileListParsesDedupesAndCaps() {
         #expect(WorkspaceFileIndex.parse("a\n\nb\na\n") == ["a", "b"])
         let big = (0..<(WorkspaceFileIndex.cap + 50)).map { "f\($0)" }.joined(separator: "\n")
@@ -170,11 +128,29 @@ import Testing
         #expect(SlashCommand(name: "grill-me", detail: "d").secondary == "d")
     }
 
-    @Test func hostListComesFirstAndInitAddsBuiltIns() {
-        let host = [SlashCommand(name: "mattpocock-skills:tdd", detail: "Test first", plugin: "mattpocock-skills")]
-        let init_ = [SlashCommand(name: "mattpocock-skills:tdd"), SlashCommand(name: "compact")]
-        let all = SlashCommands.combined(host: host, fromInit: init_)
-        #expect(all.map(\.name) == ["compact", "mattpocock-skills:tdd"])
-        #expect(all.last?.plugin == "mattpocock-skills" && all.last?.detail == "Test first")
+    // MARK: The daemon's order is the order (docs/specs/12-slash-list-from-daemon.md)
+
+    private static let served: [SlashCommand] = [
+        SlashCommand(name: "compact", detail: "Summarise the chat so far"),
+        SlashCommand(name: "audit"),
+        SlashCommand(name: "build"),
+        SlashCommand(name: "mattpocock-skills:tdd", detail: "Test first", plugin: "mattpocock-skills"),
+    ]
+
+    @Test func theServedOrderIsKept() {
+        #expect(SlashCommands.normalized(Self.served).map(\.name) == ["compact", "audit", "build", "mattpocock-skills:tdd"])
+        let messy = [SlashCommand(name: "/compact"), SlashCommand(name: ""), SlashCommand(name: "a b"),
+                     SlashCommand(name: "zed"), SlashCommand(name: "compact", detail: "dup"), SlashCommand(name: "alpha")]
+        #expect(SlashCommands.normalized(messy).map(\.name) == ["compact", "zed", "alpha"])
     }
+
+    @Test func compactComesFirstEvenThoughOthersSortBeforeIt() {
+        #expect(SlashCommands.rank("", Self.served, limit: 40).first?.name == "compact")
+        #expect(SlashCommands.rank("", Self.served, limit: 2).map(\.name) == ["compact", "audit"])
+    }
+
+    @Test func compFindsCompact() {
+        #expect(SlashCommands.rank("comp", Self.served, limit: 40).first?.name == "compact")
+    }
+
 }

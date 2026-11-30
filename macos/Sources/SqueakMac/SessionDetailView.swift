@@ -917,23 +917,17 @@ struct SessionDetail: View {
             open: { [model] d in model.openDucklingAnywhere(DucklingRef(session: key, taskId: d.id)) }))
     }
 
-    /// `@` lists the chat's folder; `/` lists a Claude chat Squeak runs by its init message, else custom commands.
+    /// `@` lists the chat's folder; `/` draws the daemon's list as served (built-ins first). A native chat asks for its
+    /// own list; an older daemon without that route, and add-on chats, get the folder's list.
     private var pickerSource: ComposerPickerSource? {
         guard let cwd = session.cwd, !cwd.isEmpty else { return nil }
         let host = model.nativeHost, hostId = session.key.hostSessionId
-        let nativeClaude = isNative && session.agent == "claude"
+        let native = isNative
         return ComposerPickerSource(
             folder: cwd,
             commands: {
-                // The host lists what is on disk (plugins included) even before the chat's first turn, when there is no
-                // init message yet; the init's own names (built-ins) join it. Without the host, the local scan.
-                let custom = SlashCommands.custom(cwd: cwd)
-                guard nativeClaude else { return custom }
-                let onDisk = (try? await host.commands(cwd: cwd)) ?? []
-                let rows = (try? await host.messages(id: hostId, after: 0, limit: 60)) ?? []
-                let fromInit = SlashCommands.fromInit(rows)
-                if !onDisk.isEmpty { return SlashCommands.combined(host: onDisk, fromInit: fromInit) }
-                return fromInit.isEmpty ? custom : SlashCommands.merged(fromInit, custom: custom)
+                if native, let list = try? await host.commands(sessionId: hostId) { return list }
+                return (try? await host.commands(cwd: cwd)) ?? []
             },
             identity: session.key.hostSessionId + "|" + cwd)
     }
