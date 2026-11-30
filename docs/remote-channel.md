@@ -15,6 +15,8 @@ syncs when open and can use a direct path on the same Wi-Fi. The browser uses th
   answer a newer question.
 - Revoke a device in **Settings › Devices**. Compatibility is pinned by the fixtures in `src/remote/fixtures`
   and `ios/SqueakCore/Tests/SqueakCoreTests/Fixtures`.
+- A phone session row sends `hostSessionId` and `conductorSessionId` with the same value (alias, 06.1c). The old key can go
+  after the iPhone's next release decodes `hostSessionId`.
 
 ## Channel features
 

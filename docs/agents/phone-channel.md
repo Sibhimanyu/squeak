@@ -36,6 +36,7 @@ Threat model and design: `docs/remote-channel.md` — read it before touching `s
 squeak-e2e` first, or it tests yesterday's phone. A format an older phone
   cannot read (compression, the split recent list) is written only for a
   phone whose presence `caps` names it.
+- **Phone rows carry `hostSessionId` beside `conductorSessionId`** (same value, null for a Squeak chat; 06.1c, `phoneSession`). The old key stays because the iPhone decodes only it until its next release; drop it after that release ships and the oldest supported phone reads `hostSessionId`. Phone commands address a chat by `key`/`sessionId`, never by this id.
 - **The phone counts needs-you by ChatStatus** (`needsYouAt`; `duck.blockedCount`, pond `counts`, stream and pond rollups): unseen failures under 24 h and stalls count; the wire has no reason field, so `plan` (a `question` for the phone) needs no code; no new fields.
 - **The Room on the phone is a sealed `live` document too** (`pond-room.ts`, `docs/ponds.md` "The Room on iPhone"): written
   only while presence names the pond's Room (`room`) and caps name `pondroom`, rows already decided on the Mac, actions are

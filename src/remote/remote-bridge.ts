@@ -5994,6 +5994,8 @@ export class RemoteBridge {
     return {
       key: session.key,
       conductorSessionId,
+      // Same value under the new name; the iPhone reads the old key until its next release (06.1c).
+      hostSessionId: conductorSessionId,
       // What a phone addresses the chat by, what it may do there, and who it belongs to; absent on an older
       // Mac (the phone then falls back to `conductorSessionId` and today's rules).
       ...(handle ? { sessionId: handle, actions: this.actionsFor(session) } : {}),
