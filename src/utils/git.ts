@@ -114,3 +114,15 @@ export function runGitSync(
   if (r.killed) return { ok: false, stdout: r.stdout, stderr: r.stderr, code: "ETIMEDOUT" };
   return { ok: r.code === 0, stdout: r.stdout, stderr: r.stderr, code: r.code };
 }
+
+/** The error a throwing caller used to get from `execFile`: Node-style message, with `stdout`, `stderr` and `code` kept. */
+export function gitFailure(
+  args: string[],
+  r: GitResult,
+): Error & { stdout: string; stderr: string; code: number | string } {
+  return Object.assign(new Error(`Command failed: git ${args.join(" ")}\n${r.stderr}`), {
+    stdout: r.stdout,
+    stderr: r.stderr,
+    code: r.code,
+  });
+}

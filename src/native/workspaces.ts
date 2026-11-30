@@ -1,4 +1,3 @@
-import { execFile, execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -11,6 +10,7 @@ import type { NativeStore } from "./store.js";
 import { NO_STREAMS } from "./version-history.js";
 import { generateStreamName, slugify, uniqueSlug } from "./stream-names.js";
 import { isBusyStatus } from "../shared/chat-status.js";
+import { defaultGit, gitFailure, runGitSync } from "../utils/git.js";
 import type { ProjectRow, SessionRow, WorkspaceRow } from "./types.js";
 
 export class WorkspaceError extends Error {}
@@ -35,7 +35,10 @@ export interface WorktreePlan {
 }
 
 function git(cwd: string, args: string[]): string {
-  return execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const full = ["-C", cwd, ...args];
+  const r = runGitSync(process.cwd(), full, { timeout: 0 }); // no timeout, as before; a failed run throws
+  if (!r.ok) throw gitFailure(full, r);
+  return r.stdout.trim();
 }
 
 function tryGit(cwd: string, args: string[]): string | null {
@@ -48,11 +51,9 @@ function tryGit(cwd: string, args: string[]): string | null {
 
 /** `git` without blocking the event loop: null on any failure or after 5 s. */
 function tryGitAsync(cwd: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) => {
-    execFile("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 5000 }, (error, stdout) =>
-      resolve(error ? null : stdout.trim()),
-    );
-  });
+  return defaultGit
+    .run(process.cwd(), ["-C", cwd, ...args], { timeout: 5000 })
+    .then((r) => (r.ok ? r.stdout.trim() : null));
 }
 
 export interface WorkspaceManagerOptions {

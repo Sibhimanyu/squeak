@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { defaultGit } from "../utils/git.js";
 
 /**
  * Main: a git pond's own folder as a place chats run in. A Main chat has `cwd` = the project's root and no workspace
@@ -9,11 +9,7 @@ const TTL_MS = 3000;
 const cache = new Map<string, { at: number; branch: string | null }>();
 
 function git(cwd: string, args: string[]): Promise<string | null> {
-  return new Promise((resolve) => {
-    execFile("git", args, { cwd, timeout: 5000, encoding: "utf8" }, (error, stdout) => {
-      resolve(error ? null : stdout.trim());
-    });
-  });
+  return defaultGit.run(cwd, args, { timeout: 5000 }).then((r) => (r.ok ? r.stdout.trim() : null));
 }
 
 /** The branch the root folder is on; a detached head reads as its short sha; null when it is not a repository. */

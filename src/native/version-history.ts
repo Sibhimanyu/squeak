@@ -1,8 +1,8 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { defaultGit } from "../utils/git.js";
 import type { NativeStore } from "./store.js";
 import type { ProjectRow } from "./types.js";
 
@@ -92,22 +92,14 @@ interface Run {
 
 export type HistoryRunner = (args: string[], cwd: string, env?: Record<string, string>) => Promise<Run>;
 
-const defaultRunner: HistoryRunner = (args, cwd, env) =>
-  new Promise((resolve) => {
-    execFile(
-      "git",
-      args,
-      { cwd, timeout: 120_000, encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, ...env } },
-      (error, stdout, stderr) => {
-        const code = error
-          ? typeof (error as { code?: unknown }).code === "number"
-            ? (error as { code: number }).code
-            : 1
-          : 0;
-        resolve({ code, stdout: stdout ?? "", stderr: stderr ?? "" });
-      },
-    );
+const defaultRunner: HistoryRunner = async (args, cwd, env) => {
+  const r = await defaultGit.run(cwd, args, {
+    timeout: 120_000,
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...process.env, ...env },
   });
+  return { code: r.ok ? 0 : typeof r.code === "number" ? r.code : 1, stdout: r.stdout, stderr: r.stderr };
+};
 
 function mb(bytes: number): string {
   return bytes >= 1024 ** 3

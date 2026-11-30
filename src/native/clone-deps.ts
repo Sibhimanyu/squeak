@@ -1,6 +1,8 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+
+import { runGitSync } from "../utils/git.js";
 
 /** Untracked folders a new stream would otherwise rebuild: cloned from the pond when git-ignored there. */
 export const DEFAULT_CLONE_DIRS = [
@@ -38,12 +40,8 @@ export interface ClonePlan {
 }
 
 function isIgnored(root: string, rel: string): boolean {
-  try {
-    execFileSync("git", ["-C", root, "check-ignore", "-q", "--", rel], { stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
+  // Exit 0 = ignored; any failure (exit 1 = not ignored, a spawn error) is false. No timeout (0), as before.
+  return runGitSync(process.cwd(), ["-C", root, "check-ignore", "-q", "--", rel], { timeout: 0 }).ok;
 }
 
 function isLink(p: string): boolean {

@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { defaultGit } from "../utils/git.js";
 import { resolveGhBinary } from "./binaries.js";
 import type { NativeStore } from "./store.js";
 import type { ProjectRow, WorkspaceRow } from "./types.js";
@@ -115,8 +116,14 @@ function run(cmd: string, args: string[], cwd: string | undefined, timeoutMs: nu
   });
 }
 
+/** Shared git with `run`'s old shape: `-C` in the args, process cwd, 16 MB buffer, code 0 or the exit code (else 1). */
+async function runGit(args: string[], timeoutMs: number): Promise<Exec> {
+  const r = await defaultGit.run(process.cwd(), args, { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 });
+  return { code: r.ok ? 0 : typeof r.code === "number" ? r.code : 1, stdout: r.stdout };
+}
+
 async function git(cwd: string, args: string[], timeoutMs = 20_000): Promise<string | null> {
-  const r = await run("git", ["-C", cwd, ...args], undefined, timeoutMs);
+  const r = await runGit(["-C", cwd, ...args], timeoutMs);
   return r.code === 0 ? r.stdout.trim() : null;
 }
 
@@ -201,7 +208,7 @@ export class DiskCleanup {
     if (!tip) return none;
     const ref = await this.baseRef(repo, base);
     if (!ref) return { ...none, tip };
-    const r = await run("git", ["-C", repo, "merge-base", "--is-ancestor", tip, ref], undefined, 20_000);
+    const r = await runGit(["-C", repo, "merge-base", "--is-ancestor", tip, ref], 20_000);
     if (r.code === 0) return { merged: true, byPullRequest: false, tip, base: ref };
     const gh = this.gh();
     if (!gh) return { ...none, tip, base: ref };
@@ -259,18 +266,13 @@ export class DiskCleanup {
   private async dropBranch(project: ProjectRow, branch: string, state: BranchState, alsoRemote: boolean) {
     const repo = project.rootPath;
     // `-d` checks merge into HEAD/upstream itself; a PR-confirmed squash merge is invisible to it, so only then `-D`.
-    const del = await run(
-      "git",
-      ["-C", repo, "branch", state.byPullRequest ? "-D" : "-d", "--", branch],
-      undefined,
-      20_000,
-    );
+    const del = await runGit(["-C", repo, "branch", state.byPullRequest ? "-D" : "-d", "--", branch], 20_000);
     let deleted = del.code === 0;
     if (!deleted && !state.byPullRequest) {
       // `-d` compares with HEAD of the main checkout; history already proved it against the target.
       const tip = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
       if (tip === state.tip && state.merged) {
-        const forced = await run("git", ["-C", repo, "branch", "-D", "--", branch], undefined, 20_000);
+        const forced = await runGit(["-C", repo, "branch", "-D", "--", branch], 20_000);
         deleted = forced.code === 0;
       }
     }
@@ -278,13 +280,13 @@ export class DiskCleanup {
     let remoteDeleted = false;
     let note: string | undefined;
     if (alsoRemote) {
-      const remote = await run("git", ["-C", repo, "ls-remote", "--heads", "origin", branch], undefined, 20_000);
+      const remote = await runGit(["-C", repo, "ls-remote", "--heads", "origin", branch], 20_000);
       const line = remote.code === 0 ? remote.stdout.trim().split("\n")[0] : "";
       const remoteTip = line ? line.split(/\s+/)[0] : "";
       if (!line) note = "It was not on GitHub.";
       else if (remoteTip !== state.tip) note = "GitHub's copy has newer commits, so it was kept there.";
       else {
-        const push = await run("git", ["-C", repo, "push", "origin", "--delete", branch], undefined, 30_000);
+        const push = await runGit(["-C", repo, "push", "origin", "--delete", branch], 30_000);
         remoteDeleted = push.code === 0;
         if (!remoteDeleted) note = "Could not delete it on GitHub.";
       }
@@ -591,7 +593,7 @@ export class DiskCleanup {
         let done = false;
         if (item.registered && project && !item.unsavedWork) {
           // No --force: git refuses a dirty or locked tree, and the Trash path below takes over.
-          const r = await run("git", ["-C", project.rootPath, "worktree", "remove", folder], undefined, 120_000);
+          const r = await runGit(["-C", project.rootPath, "worktree", "remove", folder], 120_000);
           done = r.code === 0 && !fs.existsSync(folder);
         }
         if (!done) {
