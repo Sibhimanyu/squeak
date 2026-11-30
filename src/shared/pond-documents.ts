@@ -286,6 +286,24 @@ export interface MemberAct {
   leave?: true;
   removeDevice?: string;
   start?: { requestId: string; text: string; agent: "claude" | "codex"; model: string; title?: string };
+  /** A Member asks the Owner for something their role is refused but a per-request grant could lift (spec 13). Carries `key`. */
+  ask?: MemberAsk;
+  /** A Member withdraws their own open request, by the key it was asked under. */
+  withdraw?: { key: string };
+}
+
+/** The actions a Member may ask the Owner for (the policy-grantable ones: `askable` in pond-policy). */
+export const ASKABLE_ACTIONS = ["start-duck", "message-duck"] as const;
+export type AskableAction = (typeof ASKABLE_ACTIONS)[number];
+
+/** What a Member asks for. A `start-duck` also names the Duck (agent, model); a `message-duck` names the thread. */
+export interface MemberAsk {
+  action: AskableAction;
+  text: string;
+  agent?: "claude" | "codex";
+  model?: string;
+  title?: string;
+  threadId?: string;
 }
 
 /** The ask a queued `rposts` value carries (leave, end a device, a Duck), strictly shaped, or null when it carries none. */
@@ -294,6 +312,15 @@ export function readMemberAct(v: unknown): MemberAct | null {
   const key = readKey(v.key);
   const k = key ? { key } : {};
   if (v.leave === true) return { leave: true, ...k };
+  if (rec(v.withdraw)) {
+    const target = readKey(v.withdraw.key);
+    return target ? { withdraw: { key: target }, ...k } : null;
+  }
+  if (rec(v.ask)) {
+    // An ask is nothing without its key: the key is its identity (one open request per person per action, the ledger).
+    const ask = key ? readMemberAsk(v.ask) : null;
+    return ask ? { ask, ...k } : null;
+  }
   if (typeof v.removeDevice === "string" && v.removeDevice.length > 0 && v.removeDevice.length <= 80)
     return { removeDevice: v.removeDevice, ...k };
   const st = v.start;
@@ -312,6 +339,19 @@ export function readMemberAct(v: unknown): MemberAct | null {
     };
   }
   return null;
+}
+
+function readMemberAsk(a: Record<string, unknown>): MemberAsk | null {
+  const action = ASKABLE_ACTIONS.find((x) => x === a.action);
+  if (!action || !s(a.text, 4000) || !a.text.trim()) return null;
+  if (a.title !== undefined && !s(a.title, 200)) return null;
+  const title = typeof a.title === "string" && a.title ? { title: a.title } : {};
+  if (action === "start-duck") {
+    if ((a.agent !== "claude" && a.agent !== "codex") || !s(a.model, 100) || !a.model) return null;
+    return { action, text: a.text, agent: a.agent, model: a.model, ...title };
+  }
+  if (!s(a.threadId, 80) || !a.threadId) return null;
+  return { action, text: a.text, threadId: a.threadId, ...title };
 }
 
 /** The wire document of a command: only the fields it carries (an undefined one is left out, an odd key is dropped). */

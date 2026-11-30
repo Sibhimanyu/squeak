@@ -52,7 +52,7 @@ Other readers see who is answering.
   Migration: old documents' `caps`, presets, `muted`, `canStartTasks`, per-Duck `locked`/`allow`/`deny` and machine grants
   are ignored (an old Viewer is a Viewer, every other role a Member). The pond view sends no `caps`: surfaces read `me.can`.
 - **A Member's Duck waits for the Owner** (under `startDucks: members-approval`; by default the Room's decider starts it, and under `members` it starts at once). The Member's `start` command is verified on the Owner's Mac like any command,
-  then recorded, not run: `LocalPond.pendingStarts` (never in the cloud) holds who asked, the first message, agent, model
+  then recorded, not run: `LocalPond.requests` (an `AccessRequest`) (never in the cloud) holds who asked, the first message, agent, model
   and title; a Ripple says "asked for a duck". The pond view carries `starts` (all of them on the Owner's Mac with the
   first message; the Member's own on theirs, `mine: true`, title only, kept in `LocalPond.asked`). The Owner's Dashboard
   shows them in Needs you with Approve and Decline: `POST /ponds/<id>/starts/<requestId>/approve` starts the Duck through
@@ -446,6 +446,24 @@ A new stream gets a pond-themed name, not a bird: "Quiet Creek", "Staff Otter", 
 - **Squeak for Mac:** the New stream page asks `suggest-stream` and fills the Name field; typing overrides it, and the
   refresh button ("Another name") rolls again. A host too old to answer leaves the field empty and takes what is typed as
   the branch name, as before.
+
+## Access requests (spec 13, 13.2a)
+
+A Member refused an action the policy could grant per request (`askable`: `start-duck`, `message-duck`) may ask the Owner.
+The Member's Mac sends an `ask` act (`{ key, ask: { action, text, ... } }`) through the `rposts` queue; `withdraw: { key }`
+takes it back. An older Owner's Mac reads neither (`readMemberAct` returns null) and skips them; a newer Owner's Mac still
+accepts an older Member's `start`.
+
+- The Owner's Mac keeps `LocalPond.requests` (`AccessRequest { key, memberId, action, text, at, state }`, never in the
+  cloud). A start held for approval is one with `action: "start-duck"`. The Pond view lists the open ones in `requests`
+  (`starts` is its start-duck part, for older clients); a Member's own view shows theirs, with the state.
+- The same `key` again is a no-op (the idempotency ledger). One open request per person per action: a second ask under
+  another key is refused (not merged: a merge would swap what the Owner is about to answer). Held starts under
+  `members-approval` keep today's rule (up to 10 waiting).
+- Decline keeps the request as `declined` in `requests` for 24 h and blocks the same person asking the same action
+  again; the rule reads only that record, never the capped `asked`/`answered` caches. After 24 h it is purged.
+  Withdraw (by the person who asked) and Allow remove the request.
+- Allow once / Always allow (and a reasoned Decline) are 13.2b; only Decline exists here.
 
 ## Permissions
 

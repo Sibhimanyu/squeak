@@ -147,7 +147,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
 - Source of truth: people (accounts, memberships, invites, devices) in the relay's Data Store tables (ADR 0005); Pond content
   (threads, Room posts, Tasks, blobs) sealed in the NoSQL table and Stratus bucket, numbered by the relay's per-Pond
   `seq`; the Pond key only on devices; Pond policy in the Owner-signed `pond/meta` document; the local `LocalPond` is a copy
-  everywhere except for local-only fields (`projectId`, `local`, `pendingStarts`, `ending`, `ingestedSeq`).
+  everywhere except for local-only fields (`projectId`, `local`, `requests`, `ending`, `ingestedSeq`).
 - In memory (`service.ts:623-648`): `watches`, `stores`, `nameChecks`, `indexChecks`, `deviceAdds`, `deviceSkips`,
   `commandChains`, `echoes`, `wakeTimers`, `lastRunAt`, `backoffs`, `summaryCache`, `ownerSeen`, `lastPresence`,
   `pendingWake`, plus `legacyRelay`, `expecting`, `joining`, `removing`, `downloads`, `publishing`. About 20 caches and

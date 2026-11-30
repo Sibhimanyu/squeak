@@ -109,7 +109,7 @@ afterAll(async () => {
 });
 
 type Mac = ReturnType<typeof mac>;
-function mac(name: string, nest: string | null = name + "-mac") {
+function mac(name: string, nest: string | null = name + "-mac", now?: () => number) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flotilla-"));
   dirs.push(dir);
   const service = new FlotillaService({
@@ -117,6 +117,7 @@ function mac(name: string, nest: string | null = name + "-mac") {
     supportDir: dir,
     account: named(name),
     nest,
+    ...(now ? { now } : {}),
   });
   const host = new FakeHost();
   const bridge = new FlotillaBridge(service, host, { flushMs: 60_000 });
@@ -570,6 +571,106 @@ describe("the Pond policy on the wire (docs/adr/0006-pond-policy.md)", () => {
     await expect(C.service.requestStart(pondId, { text: "Nope", agent: "claude", model: "m" })).rejects.toThrow(/Room/);
     A.service.setOwnerStarter(null);
     await A.service.setPolicy(pondId, { overrides: { [B.service.me.id]: null } });
+  });
+});
+
+describe("access requests (13.2a)", () => {
+  let clock = Date.now();
+  let A: Mac;
+  let B: Mac;
+  let V: Mac;
+  let pondId = "";
+  const duck = { action: "start-duck" as const, text: "Fix the footer", agent: "claude" as const, model: "m" };
+  const ownerRequests = async () => (await A.service.view(pondId)).requests ?? [];
+  beforeAll(async () => {
+    A = mac("Ora", "Ora-mac", () => clock);
+    B = mac("Bex");
+    V = mac("Val");
+    const pond = await A.service.createPond({ name: "Asks", projectId: "proj-Asks" });
+    pondId = pond.id;
+    await A.service.setPolicy(pondId, { reachDucks: "room", startDucks: "room" });
+    await admitMember(A.service, B.service, pondId, "member");
+    await admitMember(A.service, V.service, pondId, "viewer");
+  });
+
+  it("a Member asks start-duck: one open request on the Owner's view; the same key again is a no-op", async () => {
+    const { key } = await B.service.askOwner(pondId, { ...duck, key: "ask-key-0001" });
+    expect(key).toBe("ask-key-0001");
+    await A.service.applyQueuedActsOf(pondId);
+    expect(await ownerRequests()).toEqual([
+      expect.objectContaining({ key, action: "start-duck", text: "Fix the footer", state: "open", mine: false }),
+    ]);
+    // The same key again (a retry): the Member's Mac and the Owner's Mac both settle on the one request.
+    expect((await B.service.askOwner(pondId, { ...duck, key })).key).toBe(key);
+    await B.service.queueForOwner(pondId, { key, ask: duck });
+    await A.service.applyQueuedActsOf(pondId);
+    expect(await ownerRequests()).toHaveLength(1);
+    // The Member's own side says it, with its state.
+    expect((await B.service.view(pondId)).requests).toEqual([
+      expect.objectContaining({ key, state: "open", mine: true }),
+    ]);
+    // A start request still lists in `starts`, for the clients that read it.
+    expect((await A.service.view(pondId)).starts).toEqual([expect.objectContaining({ requestId: key })]);
+  });
+
+  it("a second ask for the same action under another key is refused, here and on the Owner's Mac", async () => {
+    await expect(B.service.askOwner(pondId, { ...duck, text: "Other", key: "ask-key-0002" })).rejects.toThrow(
+      /already asked/,
+    );
+    await B.service.queueForOwner(pondId, { key: "ask-key-0003", ask: { ...duck, text: "Other" } });
+    await A.service.applyQueuedActsOf(pondId);
+    expect(await ownerRequests()).toEqual([expect.objectContaining({ text: "Fix the footer" })]);
+  });
+
+  it("Withdraw settles the open request on both Macs, and a new ask is then allowed", async () => {
+    await B.service.withdrawAsk(pondId, "ask-key-0001");
+    expect((await B.service.view(pondId)).requests).toBeUndefined();
+    await A.service.applyQueuedActsOf(pondId);
+    expect(await ownerRequests()).toEqual([]);
+    await expect(B.service.withdrawAsk(pondId, "ask-key-0001")).rejects.toThrow(/no longer waiting/);
+    await B.service.askOwner(pondId, { ...duck, key: "ask-key-0004" });
+    await A.service.applyQueuedActsOf(pondId);
+    expect(await ownerRequests()).toHaveLength(1);
+    // Someone else's withdraw does not settle it.
+    await V.service.queueForOwner(pondId, { withdraw: { key: "ask-key-0004" } });
+    await A.service.applyQueuedActsOf(pondId);
+    expect(await ownerRequests()).toHaveLength(1);
+    await B.service.withdrawAsk(pondId, "ask-key-0004");
+    await A.service.applyQueuedActsOf(pondId);
+    expect(await ownerRequests()).toEqual([]);
+  });
+
+  it("after a Decline a new ask inside 24 h is refused; after 24 h it is allowed (no caches involved)", async () => {
+    await B.service.askOwner(pondId, { ...duck, key: "ask-key-0005" });
+    await A.service.applyQueuedActsOf(pondId);
+    await A.bridge.declineStart(pondId, "ask-key-0005");
+    expect(await ownerRequests()).toEqual([]);
+    // The Owner's own record decides, not the Member's caches: even with the Member's `answered` cleared it holds.
+    B.service.noteAnswered(pondId, ["ask-key-0005"]);
+    clock += 23 * 3600_000;
+    await B.service.queueForOwner(pondId, { key: "ask-key-0006", ask: duck });
+    await A.service.applyQueuedActsOf(pondId);
+    expect(await ownerRequests()).toEqual([]);
+    clock += 2 * 3600_000;
+    await B.service.queueForOwner(pondId, { key: "ask-key-0007", ask: duck });
+    await A.service.applyQueuedActsOf(pondId);
+    expect(await ownerRequests()).toEqual([expect.objectContaining({ key: "ask-key-0007", state: "open" })]);
+  });
+
+  it("only an askable refusal can be asked: a Viewer, the Owner and an Owner-only action cannot", async () => {
+    await expect(V.service.askOwner(pondId, { ...duck, key: "ask-key-0008" })).rejects.toThrow();
+    await expect(A.service.askOwner(pondId, { ...duck, key: "ask-key-0009" })).rejects.toThrow(/your own Mac/);
+    await expect(
+      B.service.askOwner(pondId, { ...duck, action: "stop" as never, key: "ask-key-0010" }),
+    ).rejects.toThrow();
+    // A forged ask from a Viewer is dropped by the Owner's Mac too.
+    await V.service.queueForOwner(pondId, { key: "ask-key-0011", ask: duck });
+    await A.service.applyQueuedActsOf(pondId);
+    expect((await ownerRequests()).map((r) => r.memberId)).toEqual([B.service.me.id]);
+    // Once the policy lets Members start Ducks there is nothing to ask for.
+    await A.service.setPolicy(pondId, { startDucks: "members" });
+    await B.service.refresh(pondId);
+    await expect(B.service.askOwner(pondId, { ...duck, key: "ask-key-0012" })).rejects.toThrow(/without asking/);
   });
 });
 
