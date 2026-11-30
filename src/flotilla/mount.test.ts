@@ -495,8 +495,22 @@ describe("start answers: the Owner's Pond kinds, as the ponds list answers them 
       expect(Boolean(listed.local)).toBe(!c.pond.shared);
       const may = listed.canStartHere === true;
       expect({ may, runsOn: may ? "here" : null }).toEqual({ may: c.answer.may, runsOn: c.answer.runsOn });
+      // The one answer the list now carries (spec 22.2): the fixture's, plus a default model.
+      const { defaults, ...answer } = listed.start;
+      expect(answer).toEqual(c.answer);
+      expect(defaults).toMatchObject({ agent: "claude" });
+      expect(typeof defaults.model).toBe("string");
     });
   }
+
+  it("StuTalk (an empty folder Pond, local, Owner): the list carries start and keeps canStartHere", async () => {
+    const h = await boot(true, null, ({ store }) => ({ projects: () => store.listProjects() }));
+    h.store.createProject({ name: "StuTalk", rootPath: os.tmpdir(), defaultBranch: "main", kind: "folder" });
+    const pond = (await h.call("GET", "/native/ponds")).json.ponds[0];
+    expect(pond.local).toBe(true);
+    expect(pond.start).toMatchObject({ may: true, runsOn: "here", where: "pond", refusal: null });
+    expect(pond.canStartHere).toBe(true);
+  });
 });
 
 describe("starting a Duck in a local folder Pond (the owner's StuTalk)", () => {
@@ -527,5 +541,30 @@ describe("starting a Duck in a local folder Pond (the owner's StuTalk)", () => {
     expect(r.status).toBe(201);
     const view = await h.call("GET", `/native/ponds/${pond.id}`);
     expect(view.json.threads).toHaveLength(1);
+  });
+});
+
+describe("the ponds list asks for start defaults once per allowed Pond", () => {
+  it("once for each Pond that may start, never twice", async () => {
+    const asked: Array<string | null> = [];
+    const h = await boot(true, null, ({ store }) => ({
+      projects: () => store.listProjects(),
+      startDefaults: (id) => {
+        asked.push(id);
+        return { agent: "claude", model: "m" };
+      },
+    }));
+    for (const n of ["A", "B", "C"]) {
+      h.store.createProject({
+        name: n,
+        rootPath: path.join(os.tmpdir(), `defaults-${n}`),
+        defaultBranch: "main",
+        kind: "folder",
+      });
+    }
+    const ponds = (await h.call("GET", "/native/ponds")).json.ponds;
+    expect(ponds).toHaveLength(3);
+    expect(asked).toHaveLength(3);
+    expect(new Set(asked).size).toBe(3);
   });
 });

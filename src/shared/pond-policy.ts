@@ -144,6 +144,9 @@ export const TALK_IN_ROOM = "Ducks answer in the Room here: say it there and the
 /** Said when a Member asks for a Duck directly under `startDucks: room`. */
 export const START_FROM_ROOM = "Ducks start from the Room here: say what you need there and one will be started.";
 
+/** The one sentence for a Viewer who asks to start a Duck, wherever the refusal is made. */
+export const VIEWERS_CANT_START = "Viewers can’t start Ducks.";
+
 function pondLevel(actor: Actor, action: PondAction, ctx: Context, policy: PolicySettings): Decision {
   const owner = actor.role === "owner";
   switch (action) {
