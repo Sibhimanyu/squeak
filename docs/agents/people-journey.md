@@ -16,6 +16,13 @@ area does not ship while it is red.**
 - `src/flotilla/live-relay-world.test-fixture.ts` + `scripts/smoke-people.ts` + `.github/workflows/smoke-people.yml` — the same
   steps on a real development relay, daily.
 
+- `webapp/test/relay-contract.test.ts` — the relay contract suite: one scenario table (the routes the web's `createRelay` calls)
+  run against the real `handler.js` over in-memory stores and against the web's fake relay (`webapp/test/fake-relay.ts`). The real
+  handler is the truth; a scenario where the fake answers differently is an `it.fails` on the fake with `fakeDrift: note(<issue>)`
+  (labelled "Fake relay drift"). Fix the fake and drop its `fakeDrift` in the same commit. A third leg runs the seedless scenarios
+  (`live: true`: signed-out and unknown-code reads, nothing written) on a real relay only when `SQUEAK_SMOKE_RELAY_URL` is set:
+  `SQUEAK_SMOKE_RELAY_URL=<development relay> npx vitest run webapp/test/relay-contract.test.ts`. Never point it at production.
+
 `src/flotilla/first-minutes.relay.e2e.test.ts` is the second journey (a new Pond: a Duck started and sent at once, an invitation,
 put on GitHub, each landing only where asked). It drives the real session host, its HTTP routes, a real folder with real git
 and a fake GitHub, plus the relay double. Not covered: that the buttons and sheets for those steps are where a newcomer looks (that
