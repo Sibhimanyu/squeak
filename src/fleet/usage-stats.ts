@@ -2,7 +2,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
+import { z } from "zod";
 
+import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
 import { estimateMessageCostUsd, normalizeModelId } from "./claude-pricing.js";
 
@@ -606,20 +608,18 @@ export class UsageStats {
   }
 
   private load(): CacheFile {
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.options.cachePath, "utf8")) as CacheFile;
-      if (raw.version === CACHE_VERSION && raw.files && typeof raw.files === "object") return raw;
-    } catch {
-      // none yet, or unreadable: start over
-    }
+    // None yet, or unreadable: start over.
+    const raw = readJson(
+      this.options.cachePath,
+      z.custom<CacheFile>((v) => typeof v === "object" && v !== null),
+    );
+    if (raw && raw.version === CACHE_VERSION && raw.files && typeof raw.files === "object") return raw;
     return { version: CACHE_VERSION, files: {} };
   }
 
   private save(): void {
     try {
-      const tmp = `${this.options.cachePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(this.cache), { mode: 0o600 });
-      fs.renameSync(tmp, this.options.cachePath);
+      writeJsonAtomic(this.options.cachePath, this.cache, { mode: 0o600 });
     } catch (error) {
       logger.warn("usage stats cache not saved", { error: error instanceof Error ? error.message : String(error) });
     }

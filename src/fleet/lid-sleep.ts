@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 
+import { writeTextAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
 import { isPowerChoice, POWER_VALUE, type PowerChoice } from "./power-mode.js";
 
@@ -94,9 +95,7 @@ export function readLowPowerSetting(output: string): boolean | null {
  * Owner-only, since it says what the Mac is doing.
  */
 export function writeFileAtomic(file: string, text: string): void {
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, text, { mode: 0o600 });
-  fs.renameSync(temp, file);
+  writeTextAtomic(file, text, 0o600);
 }
 
 /** `AppleClamshellState` from ioreg: true when the lid is closed, null when there is no lid. */

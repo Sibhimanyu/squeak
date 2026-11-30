@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 
+import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
 
 /**
@@ -41,12 +43,8 @@ export class SendDefaultStore {
   }
 
   private load(): SendDefault {
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.file, "utf8")) as Record<string, unknown>;
-      return raw?.mode === "queue" ? "queue" : raw?.mode === "steer" ? "steer" : DEFAULT_SEND_DEFAULT;
-    } catch {
-      return DEFAULT_SEND_DEFAULT;
-    }
+    const raw = readJson(this.file, z.record(z.string(), z.unknown()));
+    return raw?.mode === "queue" ? "queue" : raw?.mode === "steer" ? "steer" : DEFAULT_SEND_DEFAULT;
   }
 
   /** Applies one strictly validated change and saves; the new mode, or why not. */
@@ -57,9 +55,7 @@ export class SendDefaultStore {
     }
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const temp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, `${JSON.stringify({ mode }, null, 2)}\n`, { mode: 0o600 });
-      fs.renameSync(temp, this.file);
+      writeJsonAtomic(this.file, { mode }, { mode: 0o600, space: 2, newline: true });
     } catch (error) {
       logger.warn("send default could not be saved", { error: error instanceof Error ? error.message : String(error) });
       return { ok: false, reason: "This Mac could not save that setting." };

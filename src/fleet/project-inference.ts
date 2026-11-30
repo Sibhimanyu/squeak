@@ -3,7 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import Database from "better-sqlite3";
+import { z } from "zod";
 import { normalizeRemoteUrl } from "../core/repository.js";
+import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import type { FleetSession } from "./types.js";
 
 const execFileAsync = promisify(execFile);
@@ -82,17 +84,13 @@ export class ProjectInference {
   }
 
   private load(): Record<string, string | null> {
-    try {
-      const parsed: unknown = JSON.parse(fs.readFileSync(this.file, "utf8"));
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-      const out: Record<string, string | null> = {};
-      for (const [key, value] of Object.entries(parsed)) {
-        if (typeof value === "string" || value === null) out[key] = value;
-      }
-      return out;
-    } catch {
-      return {};
+    const parsed = readJson(this.file, z.unknown());
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: Record<string, string | null> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === "string" || value === null) out[key] = value;
     }
+    return out;
   }
 
   /**
@@ -108,10 +106,8 @@ export class ProjectInference {
       stored = pondKey(pond);
     }
     this.corrections = { ...this.corrections, [sessionKey]: stored };
-    const tmp = `${this.file}.${process.pid}.tmp`;
     fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(tmp, `${JSON.stringify(this.corrections, null, 2)}\n`, { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    writeJsonAtomic(this.file, this.corrections, { mode: 0o600, space: 2, newline: true });
     fs.chmodSync(this.file, 0o600);
     return { ok: true };
   }

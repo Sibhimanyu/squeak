@@ -2,7 +2,9 @@ import { execFile, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { z } from "zod";
 
+import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
 import { classifyCommand, parseLsofOutput } from "./observers/process-liveness.js";
 import { repoNameOfCwd } from "./repo-identity.js";
@@ -110,18 +112,15 @@ export class SpawnParents {
   }
 
   private load(): void {
-    try {
-      const parsed: unknown = JSON.parse(fs.readFileSync(this.file, "utf8"));
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
-          const record = value as Partial<SpawnParentRecord> | null;
-          if (record && typeof record.parentCwd === "string" && typeof record.recordedAt === "string") {
-            this.records[id] = { parentCwd: record.parentCwd, recordedAt: record.recordedAt };
-          }
+    // No file yet, or unreadable: start empty.
+    const parsed = readJson(this.file, z.unknown());
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+        const record = value as Partial<SpawnParentRecord> | null;
+        if (record && typeof record.parentCwd === "string" && typeof record.recordedAt === "string") {
+          this.records[id] = { parentCwd: record.parentCwd, recordedAt: record.recordedAt };
         }
       }
-    } catch {
-      // No file yet, or unreadable: start empty.
     }
     this.prune();
   }
@@ -137,9 +136,7 @@ export class SpawnParents {
     this.prune();
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const temp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, JSON.stringify(this.records), { mode: 0o600 });
-      fs.renameSync(temp, this.file);
+      writeJsonAtomic(this.file, this.records, { mode: 0o600 });
     } catch (error) {
       logger.debug("spawn parents not saved", { error: error instanceof Error ? error.message : String(error) });
     }

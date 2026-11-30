@@ -6,6 +6,10 @@
 also reads every Claude Code and Codex session on the machine from their
 transcripts, and ranks them by what is blocked on the human.
 
+- **JSON stores write through `src/utils/json-file.ts`.** `writeJsonAtomic(file, value, {mode, space?, newline?})`
+  (temp beside the file, rename, temp removed on failure) and `readJson(file, schema)` (null for missing, unreadable,
+  bad JSON or schema mismatch). The caller keeps its own `mkdir`, its default on null and its exact byte format.
+  Backup writers (`hook-install.ts`, `ask-format.ts`) stay separate.
 - **Refreshes are event-driven; the poll is only the safety net.** The monitor
   watches `conductor.db` / `-wal` and the Claude/Codex transcript folders
   (`change-watcher.ts`: `fs.watch`, stat-poll fallback), coalesces a burst to
