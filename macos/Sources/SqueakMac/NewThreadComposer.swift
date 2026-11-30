@@ -38,19 +38,14 @@ final class NewThreadState {
     }
     /// The busy-Main offer's answer so far ("Stay in Main" hides it until the page is opened again).
     var offer = NewChatIn.Offer()
-    /// Ducks mode (`ducksOwnBranch`, ADR 0003): the page never asks where. A new duck starts Pond-wide in the pond's main folder
-    /// and picks or joins Streams itself; nothing about a place is sent. Off, the classic pickers show.
-    var ducksMode: Bool { conductorWorkspace == nil && (ducksModeOverride ?? AppModel.shared.ducksMode) }
-    /// Offscreen snapshots only: draws the page as the ducks flag would.
-    @ObservationIgnored var ducksModeOverride: Bool?
     /// People in this pond (nil until its detail loads), for whether Private makes sense.
     var people: Int? { pond.flatMap { PondsModel.shared.detail(key: PondsModel.shared.key(forProject: $0.projectId))?.members.count } }
-    /// Which line the page shows above the message box (`.pondWide`: none).
+    /// Which line the page shows above the message box when ducks do not own their branch.
     var placeKind: NewChatIn.PlaceLine {
-        NewChatIn.placeLine(ducksFlag: ducksMode, conductorWorkspace: conductorWorkspace != nil, fixedPlace: fixedPlace,
-                            hasPond: pond != nil, ownerMac: pond?.ownerMac != nil, hasMain: main != nil)
+        NewChatIn.placeLine(conductorWorkspace: conductorWorkspace != nil, fixedPlace: fixedPlace, hasPond: pond != nil, hasMain: main != nil)
     }
-    var startsPondWide: Bool { placeKind == .pondWide }
+    /// Ducks own their branch and no Stream was named (`PondStartDoor`): the Duck starts in the Pond's folder, with no place line.
+    var startsPondWide: Bool { pond?.pondWide == true }
     /// The chat holding Main right now, while the choice is Main.
     var busyMain: HostSession? { main.flatMap { AppModel.shared.busyMainChat($0) } }
     var showsBusyOffer: Bool { offer.shows(choice: choice, busy: busyMain) }
@@ -121,8 +116,7 @@ final class NewThreadState {
         images.clear()
         place = nil
         conductorWorkspace = nil
-        // Ducks mode has no fixed stream: a branch's "+" is a new duck in the pond, started Pond-wide like any other.
-        fixedPlace = conductorWorkspaceId != nil || (projectId != nil && workspaceId != nil && !AppModel.shared.ducksMode)
+        fixedPlace = conductorWorkspaceId != nil || (projectId != nil && workspaceId != nil)
         loading = true
         starting = false
         duck = DuckStart()
@@ -152,12 +146,7 @@ final class NewThreadState {
                 // inside a pond begin in Main.
                 let mainProject: NativeProject? = pond.flatMap { p in projects.first { $0.id == p.projectId } }
                     ?? (workspaceId == nil ? (projectId.flatMap { id in projects.first { $0.id == id } } ?? (contextPond ? Self.contextProject(model: model, projects: projects) : nil)) : nil)
-                let ducks = AppModel.shared.ducksMode
-                if ducks, workspaceId != nil, projectId != nil {
-                    main = projects.first { $0.id == projectId }.flatMap { MainPlace(project: $0) }
-                } else {
-                    main = workspaceId == nil ? mainProject.flatMap { MainPlace(project: $0) } : nil
-                }
+                main = workspaceId == nil ? mainProject.flatMap { MainPlace(project: $0) } : nil
                 if var pond {
                     let recentByPath = Dictionary(model.sidebarTree.projects.flatMap(\.workspaces).compactMap { w in
                         w.chats.first(where: { $0.source == .squeak })?.cwd.flatMap { c in w.lastActivityAt.map { (c, $0) } }
@@ -165,7 +154,7 @@ final class NewThreadState {
                     let active = Dictionary(uniqueKeysWithValues: branches.compactMap { w in recentByPath[w.path].map { (w.id, $0) } })
                     streamOptions = StartThreadStreams.options(branches, projectId: pond.projectId, lastActive: active)
                     pond.choice = StartThreadStreams.valid(pond.choice, in: streamOptions)
-                    if pond.choice == .new, wasEmpty { pond.choice = NewChatIn.defaultChoice(hasMain: main != nil, requestedStream: nil, newestStream: streamOptions.first?.id) }
+                    if pond.choice == .new, wasEmpty, !pond.pondWide { pond.choice = NewChatIn.defaultChoice(hasMain: main != nil, requestedStream: nil, newestStream: streamOptions.first?.id) }
                     if main == nil, pond.choice == .main { pond.choice = StartThreadStreams.defaultChoice(streamOptions) }
                     self.pond = pond
                     place = pond.choice.workspaceId.flatMap { id in streamOptions.first { $0.id == id } }
@@ -222,7 +211,8 @@ final class NewThreadState {
         if holdable { form.text = "" }
         var opened: SessionKey?
         var openedThread: (pond: String, id: String)?
-        let sends = NewChatIn.placement(line: placeKind, chosen: .init(main: startsInMain, newWorkspace: false, workspaceId: place?.id, place: nil))
+        // Pond-wide chose no place (`choice` is `.new`, no Stream): `startsInMain` is false and `place` nil, so nothing is sent.
+        let sends = NewChatIn.Placement(main: startsInMain, newWorkspace: false, workspaceId: place?.id, place: nil)
         Task { [weak self] in
             guard let self else { return }
             var problem: String?
@@ -257,16 +247,6 @@ final class NewThreadState {
                     openedThread = (pond.pondId, thread.id)
                 }
                 problem = started ? nil : (ponds.note ?? "That didn\u{2019}t go through")
-            } else if let main, ducksMode {
-                // Ducks mode: Pond-wide, no place named; the host's ChatStarter starts it in the pond's main folder.
-                let spec = NativeNewSession(
-                    agent: form.agent.rawValue, model: modelId, permissionMode: NativeModes.permissionMode(form.mode),
-                    effort: form.effort, projectId: main.projectId, text: text,
-                    split: NewThreadRules.split(agent: form.agent, on: splitOn, code: splitCode, run: splitRun), place: sends.place)
-                let (key, why) = await model.startNativeChat(spec)
-                started = key != nil
-                opened = key
-                problem = why
             } else if let main, startsInMain || newStream {
                 // Main runs in the pond's own folder (no stream); "New stream" asks the host for one.
                 let spec = NativeNewSession(
@@ -400,7 +380,7 @@ struct NewThreadComposer: View {
 
     @ViewBuilder private var placeLine: some View {
         let kind = state.placeKind
-        if kind == .pondWide {
+        if state.startsPondWide {
             EmptyView()
         } else if kind == .inMain, let main = state.main {
             VStack(alignment: .leading, spacing: 8) {
@@ -512,7 +492,7 @@ struct NewThreadComposer: View {
     /// otherwise). On the owner's Mac there is no stream to pick and nothing is private: the owner's Mac runs it for the pond.
     @ViewBuilder private func ownerPlaceLine(_ pond: PondThreadContext, owner: String, label: String) -> some View {
         let ownerLine = PondStartRequest.placeLine(ownerName: owner)
-        let here = pond.showsPicker && !state.ducksMode ? label : "This Mac"
+        let here = pond.showsPicker ? label : "This Mac"
         let current = pond.runsOnOwner ? ownerLine : here
         if pond.canRunHere {
             SqueakMenu {

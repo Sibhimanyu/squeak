@@ -3,9 +3,10 @@ import type http from "node:http";
 import { checkWorkSplit, splitBrief } from "../fleet/work-split.js";
 import { FlotillaBridge } from "./bridge.js";
 import { FlotillaError } from "./types.js";
+import { PlacementError } from "../native/placement.js";
 import type { FlotillaService } from "./service.js";
 import type { RoomSync } from "./room-sync.js";
-import { newestClaude, planStart, type StartAnswer } from "../native/chat-starter.js";
+import { newestClaude, planStart, type ChatStarter, type StartAnswer } from "../native/chat-starter.js";
 
 /** One request as the native server hands it over, after it checked the token. */
 export interface RouteContext {
@@ -42,11 +43,8 @@ export interface MountDeps {
   remoteOf(projectId: string | null, rootPath: string | null): Promise<string | null>;
   /** Starts a chat on this Mac in a workspace of the pond's repository (cloning it if needed) and returns its session id. */
   startOwn(remote: string, spec: StartSpec): Promise<{ sessionId: string }>;
-  /**
-   * Starts a chat in a project this Mac already holds (a new workspace when it is a git repository, the folder itself when
-   * it is not) and returns its session id. Null when the project is not on this Mac.
-   */
-  startInProject?(projectId: string, spec: StartSpec): Promise<{ sessionId: string } | null>;
+  /** Starts a chat in a project this Mac already holds (`ChatStarter.startInPond`); not wired, nothing starts here. */
+  starter?: Pick<ChatStarter, "startInPond">;
   /** The native projects on this Mac: each is a local pond from the moment it exists (`ensureLocalPond`). */
   projects?(): Array<{ id: string; name: string; rootPath: string; kind?: "git" | "folder" }>;
   /** What a start with no choices uses in a project's Pond (its newest chat's model, else the newest Claude). */
@@ -60,6 +58,21 @@ export interface MountDeps {
 function exact(body: Record<string, unknown>, allowed: string[]): void {
   for (const key of Object.keys(body)) {
     if (!allowed.includes(key)) throw new FlotillaError(`unknown field: ${key.slice(0, 40)}`);
+  }
+}
+
+/** `ChatStarter.startInPond` with its placement refusals as the route's own errors; null when the project is not here. */
+export async function startInPond(
+  starter: Pick<ChatStarter, "startInPond">,
+  projectId: string,
+  spec: StartSpec,
+): Promise<{ sessionId: string } | null> {
+  try {
+    const session = await starter.startInPond(projectId, spec);
+    return session ? { sessionId: session.id } : null;
+  } catch (error) {
+    if (error instanceof PlacementError) throw new FlotillaError(error.message, error.status);
+    throw error;
   }
 }
 
@@ -424,7 +437,7 @@ export class FlotillaRoutes {
       }
       // A Member whose Duck runs on the Owner's Mac asks with `requestStart`; this route starts on this Mac only.
       await service.assertCanStart(pondId);
-      let started = projectId && this.deps.startInProject ? await this.deps.startInProject(projectId, spec) : null;
+      let started = projectId && this.deps.starter ? await startInPond(this.deps.starter, projectId, spec) : null;
       if (!started && workspaceId) {
         throw new FlotillaError("That stream is not in a project on this Mac.", 404);
       }

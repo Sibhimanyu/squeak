@@ -19,13 +19,13 @@ import type { WorkspaceSources } from "../native/workspace-sources.js";
 import type { WorkspaceManager } from "../native/workspaces.js";
 import { MainRepoFinder } from "../fleet/repo-identity.js";
 import { FlotillaBridge, type HostPort } from "./bridge.js";
-import { FlotillaRoutes, type RouteContext, type StartSpec } from "./mount.js";
+import { FlotillaRoutes, startInPond, type RouteContext } from "./mount.js";
 import { computerName, oldDefaults } from "./person.js";
 import { HttpPondRelay } from "./relay.js";
 import { HttpPondInvites } from "./invites-port.js";
 import { RoomSync } from "./room-sync.js";
 import { FlotillaService, type AccountPort } from "./service.js";
-import { FlotillaError, type ChangedFiles } from "./types.js";
+import type { ChangedFiles } from "./types.js";
 
 export { FlotillaService } from "./service.js";
 export { FlotillaBridge, type HostPort } from "./bridge.js";
@@ -64,7 +64,7 @@ export interface Flotilla {
 export interface FlotillaDeps {
   host: SessionHost;
   /** The one way a chat starts (placement, Duck link); the host's own create is never called from here. */
-  starter: Pick<ChatStarter, "create"> & Partial<Pick<ChatStarter, "defaultsFor">>;
+  starter: Pick<ChatStarter, "create" | "startInPond"> & Partial<Pick<ChatStarter, "defaultsFor">>;
   store: NativeStore;
   workspaces: WorkspaceManager;
   sources: WorkspaceSources;
@@ -92,63 +92,6 @@ const normalizeRemote = (url: string): string =>
     .toLowerCase();
 
 /** The adapter from the real host to the port the bridge uses. */
-/**
- * Starts a chat in a project this Mac holds: a new workspace when it is a git repository, the folder itself when it is
- * not (a pond can be any folder). Null when the project is not here.
- */
-export async function startInProject(
-  deps: Pick<FlotillaDeps, "store" | "workspaces" | "starter">,
-  projectId: string,
-  spec: StartSpec,
-): Promise<{ sessionId: string } | null> {
-  const project = deps.store.getProject(projectId);
-  if (!project) return null;
-  if (spec.workspaceId) {
-    // An existing stream: it must be one of this project's, still there.
-    const existing = deps.store.getWorkspace(spec.workspaceId);
-    if (!existing || existing.projectId !== project.id) {
-      throw new FlotillaError("That stream is not in this pond's project.", 404);
-    }
-    if (existing.state === "archived") throw new FlotillaError("That stream is archived.", 400);
-    const session = await deps.starter.create({
-      cwd: existing.path,
-      agent: spec.agent,
-      model: spec.model,
-      permissionMode: spec.permissionMode ?? NEW_THREAD_MODE,
-      ...(spec.effort ? { effort: spec.effort } : {}),
-      workspaceId: existing.id,
-      text: spec.text,
-      ...(spec.agentPrefix ? { agentPrefix: spec.agentPrefix } : {}),
-      ...(spec.role ? { role: spec.role } : {}),
-    });
-    return { sessionId: session.id };
-  }
-  // The project's own kind decides (a plain folder inside some other repository is still a plain folder), and a
-  // `git` project whose repository vanished still runs in its folder.
-  let isRepo = project.kind === "git";
-  if (isRepo) {
-    try {
-      await git(project.rootPath, ["rev-parse", "--git-dir"]);
-    } catch {
-      isRepo = false;
-    }
-  }
-  // Main: the pond's own folder, whatever it is; no stream is made.
-  const ws = isRepo && !spec.main ? deps.workspaces.createWorkspace(project.id) : null;
-  const session = await deps.starter.create({
-    cwd: ws ? ws.path : project.rootPath,
-    agent: spec.agent,
-    model: spec.model,
-    permissionMode: spec.permissionMode ?? NEW_THREAD_MODE,
-    ...(spec.effort ? { effort: spec.effort } : {}),
-    ...(ws ? { workspaceId: ws.id } : {}),
-    text: spec.text,
-    ...(spec.agentPrefix ? { agentPrefix: spec.agentPrefix } : {}),
-    ...(spec.role ? { role: spec.role } : {}),
-  });
-  return { sessionId: session.id };
-}
-
 export function hostPortFor(deps: Pick<FlotillaDeps, "host" | "store" | "tools">): HostPort {
   const { host, store, tools } = deps;
   return {
@@ -257,7 +200,7 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
   const artifactsOf = new Artifacts({ store: deps.store });
   const bridge = new FlotillaBridge(service, hostPortFor(deps), {
     // A member's thread on this Mac: in the pond's folder (Main for a git pond), always asking first.
-    startChat: (projectId, spec) => startInProject(deps, projectId, spec),
+    startChat: (projectId, spec) => startInPond(deps.starter, projectId, spec),
     // What a member of a pond may be handed: outputs from non-private chats, never source code.
     artifacts: (projectId, privateSessionIds) =>
       artifactsOf.shareable(projectId, privateSessionIds).map((a) => ({
@@ -290,7 +233,7 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
         return null;
       }
     },
-    startInProject: (projectId, spec) => startInProject(deps, projectId, spec),
+    starter: deps.starter,
     startOwn: async (remote, spec) => {
       const want = normalizeRemote(remote);
       let project = null as ReturnType<NativeStore["listProjects"]>[number] | null;

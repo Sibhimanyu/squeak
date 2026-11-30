@@ -1,0 +1,43 @@
+{
+  "case": "folder, shared, owner (no remote)",
+  "ponds": [
+    {
+      "id": "p",
+      "name": "Pond",
+      "role": "owner",
+      "memberCount": 1,
+      "threadCount": 0,
+      "needsYou": 0,
+      "projectId": "proj",
+      "tint": "#E5604D",
+      "status": "active",
+      "statusLine": "Shared, and nobody has joined yet.",
+      "ownerName": "Me",
+      "endOffer": {
+        "primary": "delete",
+        "words": {
+          "menu": "Delete Pond…",
+          "title": "Delete Pond for everyone?",
+          "message": "No one else will lose access to Pond and everything shared in it. Your folder and files on this Mac stay. This can't be undone.",
+          "button": "Delete for everyone"
+        }
+      },
+      "sharing": "shared",
+      "connection": {
+        "state": "live",
+        "line": "Live"
+      },
+      "start": {
+        "may": true,
+        "runsOn": "here",
+        "where": "pond",
+        "refusal": null,
+        "defaults": {
+          "agent": "claude",
+          "model": "opus-5-5-1m"
+        }
+      },
+      "canStartHere": true
+    }
+  ]
+}

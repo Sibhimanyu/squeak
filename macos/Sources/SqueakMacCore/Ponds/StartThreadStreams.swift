@@ -53,6 +53,9 @@ public struct PondThreadContext: Equatable, Sendable {
     /// False for a plain folder (no streams): the thread runs in the folder, the host decides.
     public var showsPicker: Bool
     public var isPrivate = false
+    /// Ducks own their branch and no Stream was named: the Duck starts Pond-wide in the Pond's folder. The page shows no place line
+    /// and sends no place (`PondStartDoor` sets it; `choice` stays `.new`).
+    public var pondWide = false
     /// Set on a pond someone shared with me: the owner's name, so the thread can run on their Mac ("Runs on Sibhi's Mac"). Nil on a
     /// pond of mine.
     public var ownerMac: String?

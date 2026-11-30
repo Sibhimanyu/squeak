@@ -6,15 +6,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
-import { NO_PROJECT_HERE } from "../native/chat-starter.js";
+import { ChatStarter, NO_PROJECT_HERE } from "../native/chat-starter.js";
 import { SessionHost } from "../native/host.js";
 import { NativeServer } from "../native/server.js";
 import { NativeStore } from "../native/store.js";
 import type { Runner, RunnerHooks } from "../native/types.js";
 import { WorkspaceManager } from "../native/workspaces.js";
 import { FlotillaBridge } from "./bridge.js";
-import { flotillaEnabled, hostPortFor, startInProject } from "./index.js";
-import { execFileSync } from "node:child_process";
+import { flotillaEnabled, hostPortFor } from "./index.js";
 import { FlotillaRoutes, type MountDeps } from "./mount.js";
 import { FlotillaService } from "./service.js";
 import { named } from "./named-account.test-fixture.js";
@@ -238,9 +237,11 @@ describe("flotilla routes", () => {
     const started: string[] = [];
     const h = await boot(true, null, ({ store }) => ({
       projects: () => store.listProjects(),
-      startInProject: async (projectId) => {
-        started.push(projectId);
-        return null;
+      starter: {
+        startInPond: async (projectId) => {
+          started.push(projectId);
+          return null;
+        },
       },
     }));
     const project = h.store.createProject({ name: "Folder", rootPath: os.tmpdir(), defaultBranch: "main" });
@@ -259,10 +260,11 @@ describe("flotilla routes", () => {
     const started: string[] = [];
     const h = await boot(true, null, ({ host, store }) => ({
       projects: () => store.listProjects(),
-      startInProject: async (projectId) => {
-        started.push(projectId);
-        const s = await host.create({ cwd: os.tmpdir(), agent: "claude", model: "m", permissionMode: "default" });
-        return { sessionId: s.id };
+      starter: {
+        startInPond: async (projectId) => {
+          started.push(projectId);
+          return host.create({ cwd: os.tmpdir(), agent: "claude", model: "m", permissionMode: "default" });
+        },
       },
     }));
     const project = h.store.createProject({ name: "Folder", rootPath: os.tmpdir(), defaultBranch: "main" });
@@ -286,10 +288,11 @@ describe("flotilla routes", () => {
     const specs: Array<Record<string, unknown>> = [];
     const h = await boot(true, null, ({ host, store }) => ({
       projects: () => store.listProjects(),
-      startInProject: async (_p, spec) => {
-        specs.push(spec as unknown as Record<string, unknown>);
-        const s = await host.create({ cwd: os.tmpdir(), agent: "claude", model: "m", permissionMode: "default" });
-        return { sessionId: s.id };
+      starter: {
+        startInPond: async (_p, spec) => {
+          specs.push(spec as unknown as Record<string, unknown>);
+          return host.create({ cwd: os.tmpdir(), agent: "claude", model: "m", permissionMode: "default" });
+        },
       },
     }));
     const published: Array<{ private: boolean | undefined }> = [];
@@ -374,52 +377,6 @@ describe("flotilla routes", () => {
     expect((await h.call("POST", `/native/ponds/${pond.id}/policy`, { nonsense: 1 })).status).toBe(400);
   });
 
-  it("startInProject runs in the folder itself unless it is a git repository", async () => {
-    const h = await boot(true, null);
-    const workspaces = new WorkspaceManager({
-      store: h.store,
-      workspacesRoot: fs.mkdtempSync(path.join(os.tmpdir(), "ws-")),
-    });
-    const plain = fs.mkdtempSync(path.join(os.tmpdir(), "plain-"));
-    const p1 = h.store.createProject({ name: "Plain", rootPath: plain, defaultBranch: "main" });
-    const a = await startInProject(
-      { store: h.store, workspaces, starter: { create: (spec) => h.host.create(spec) } },
-      p1.id,
-      {
-        text: "t",
-        agent: "claude",
-        model: "m",
-      },
-    );
-    const row = h.store.getSession(a!.sessionId)!;
-    expect(row.cwd).toBe(plain);
-    expect(row.workspaceId).toBeNull();
-    const repo = fs.mkdtempSync(path.join(os.tmpdir(), "repo-"));
-    const sh = (...args: string[]) => execFileSync("git", args, { cwd: repo });
-    sh("init", "-b", "main");
-    sh("-c", "user.name=t", "-c", "user.email=t@t", "commit", "--allow-empty", "-m", "i");
-    const p2 = h.store.createProject({ name: "Repo", rootPath: repo, defaultBranch: "main" });
-    const b = await startInProject(
-      { store: h.store, workspaces, starter: { create: (spec) => h.host.create(spec) } },
-      p2.id,
-      {
-        text: "t",
-        agent: "claude",
-        model: "m",
-      },
-    );
-    const row2 = h.store.getSession(b!.sessionId)!;
-    expect(row2.workspaceId).not.toBeNull();
-    expect(row2.cwd).not.toBe(repo);
-    expect(
-      await startInProject({ store: h.store, workspaces, starter: { create: (spec) => h.host.create(spec) } }, "nope", {
-        text: "t",
-        agent: "claude",
-        model: "m",
-      }),
-    ).toBeNull();
-  });
-
   it("streams `changed` with no content", async () => {
     const h = await boot(true);
     const got = await new Promise<string>((resolve, reject) => {
@@ -481,6 +438,7 @@ interface StartCase {
     shared: boolean;
     role: "owner" | "member" | "viewer";
     heldHere: boolean;
+    startDucks?: "room" | "members-approval" | "members";
   };
   answer: {
     may: boolean;
@@ -542,6 +500,53 @@ describe("start answers: the Owner's Pond kinds, as the ponds list answers them 
   });
 });
 
+describe("22.6: the Mac decodes the daemon's real ponds list for every start case", () => {
+  // The fixtures the Swift `StartListFixtureTests` decode through PondsClient: this test is their only author, so Swift
+  // reads what the route really sent. Ids are fixed so a rerun changes nothing.
+  const out = new URL("../../macos/Tests/SqueakMacCoreTests/Fixtures/ponds/", import.meta.url);
+  const slug = (n: string) =>
+    n
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "")
+      .slice(0, 60);
+
+  startCases.forEach((c, i) => {
+    it(`${c.name}: the real GET /native/ponds row carries the fixture's answer`, async () => {
+      const h = await boot(true, c.pond.remote ? "git@github.com:a/b.git" : null, ({ store }) => ({
+        projects: () => store.listProjects(),
+      }));
+      let pondId: string;
+      if (c.pond.heldHere) {
+        h.store.createProject({ name: "Pond", rootPath: os.tmpdir(), defaultBranch: "main", kind: c.pond.kind });
+        if (c.pond.shared) {
+          const project = h.store.listProjects()[0]!;
+          await h.call("POST", "/native/ponds", { name: "Pond", projectId: project.id });
+        }
+        pondId = (await h.call("GET", "/native/ponds")).json.ponds[0].id;
+      } else {
+        pondId = (await h.call("POST", "/native/ponds", { name: "Pond", projectId: "proj-elsewhere" })).json.pond.id;
+      }
+      // The Pond as this person's Mac holds it: their role and the Pond's policy for starting Ducks.
+      const held = (
+        h.service as unknown as {
+          pondsFile: { data: { ponds: Record<string, { role: string; policy?: Record<string, string> }> } };
+        }
+      ).pondsFile.data.ponds[pondId]!;
+      held.role = c.pond.role;
+      if (c.pond.startDucks) held.policy = { reachDucks: "room", startDucks: c.pond.startDucks };
+      const row = (await h.call("GET", "/native/ponds")).json.ponds.find((p: { id: string }) => p.id === pondId);
+      const { defaults, ...answer } = row.start;
+      expect(answer).toEqual(c.answer);
+      expect(defaults === null).toBe(!c.answer.may);
+      const stable = { ...row, id: "p", ...(row.projectId ? { projectId: "proj" } : {}) };
+      const file = new URL(`start-list-${String(i + 1).padStart(2, "0")}-${slug(c.name)}.json`, out);
+      fs.mkdirSync(new URL(".", file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ case: c.name, ponds: [stable] }, null, 2) + "\n");
+    });
+  });
+});
+
 describe("starting a Duck in a local folder Pond (the owner's StuTalk)", () => {
   // Bug B (second report, spec 22): the Duck starts, then publishing it reaches the cloud-only store of a Pond that is only
   // on this Mac and throws LOCAL_ONLY ("This pond is only on this Mac until you invite someone."), which the Mac shows as
@@ -551,9 +556,9 @@ describe("starting a Duck in a local folder Pond (the owner's StuTalk)", () => {
   it("reports no error: the start answers 201 with the thread, and the Duck is in the Pond's list", async () => {
     const h = await boot(true, null, ({ host, store }) => ({
       projects: () => store.listProjects(),
-      startInProject: async () => {
-        const s = await host.create({ cwd: os.tmpdir(), agent: "claude", model: "m", permissionMode: "default" });
-        return { sessionId: s.id };
+      starter: {
+        startInPond: async () =>
+          host.create({ cwd: os.tmpdir(), agent: "claude", model: "m", permissionMode: "default" }),
       },
     }));
     h.store.createProject({ name: "StuTalk", rootPath: os.tmpdir(), defaultBranch: "main", kind: "folder" });
@@ -584,6 +589,36 @@ describe("starting a Duck in a local folder Pond (the owner's StuTalk)", () => {
     expect(listed.error).toBeUndefined();
   });
 
+  it("StuTalk: an empty plain-folder local Pond lists start.may, then a start with no stream is 201 in the folder itself", async () => {
+    // The real ChatStarter, not a stub: placement is what is under test (22.6, `ChatStarter.startInPond`).
+    const folder = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "stutalk-")));
+    const h = await boot(true, null, ({ host, store }) => ({
+      projects: () => store.listProjects(),
+      starter: new ChatStarter({
+        store,
+        host,
+        workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(folder, "..", "ws-unused") }),
+        placement: {} as never,
+        room: { candidates: () => [] },
+      }),
+    }));
+    h.store.createProject({ name: "StuTalk", rootPath: folder, defaultBranch: "main", kind: "folder" });
+    const pond = (await h.call("GET", "/native/ponds")).json.ponds[0];
+    expect(pond.local).toBe(true);
+    expect(pond.start).toMatchObject({ may: true, runsOn: "here", where: "pond", refusal: null });
+    // No stream, no place of any kind in the request.
+    const r = await h.call("POST", `/native/ponds/${pond.id}/threads`, { text: "hi", agent: "claude", model: "m" });
+    expect(r.json?.error ?? null).toBeNull();
+    expect(r.status).toBe(201);
+    expect(r.json.warning).toBeUndefined();
+    const session = h.store.getSession(r.json.thread.sessionId as string)!;
+    expect(session.cwd).toBe(folder);
+    expect(session.workspaceId).toBeNull();
+    const listed = (await h.call("GET", "/native/ponds")).json.ponds[0];
+    expect(listed.error).toBeUndefined();
+    expect(listed.needsYou).toBe(0);
+  });
+
   it("a person's cloud-only action on it still refuses with the sentence", async () => {
     const h = await boot(true, null, () => ({
       projects: () => [{ id: "p-local", name: "StuTalk", rootPath: os.tmpdir() }],
@@ -599,9 +634,9 @@ describe("starting a Duck in a shared Pond", () => {
   it("publishes the thread to the cloud store, and answers 201 with a warning when that step fails after the Duck runs", async () => {
     const h = await boot(true, null, ({ host, store }) => ({
       projects: () => store.listProjects(),
-      startInProject: async () => {
-        const s = await host.create({ cwd: os.tmpdir(), agent: "claude", model: "m", permissionMode: "default" });
-        return { sessionId: s.id };
+      starter: {
+        startInPond: async () =>
+          host.create({ cwd: os.tmpdir(), agent: "claude", model: "m", permissionMode: "default" }),
       },
     }));
     const project = h.store.createProject({ name: "Site", rootPath: os.tmpdir(), defaultBranch: "main" });

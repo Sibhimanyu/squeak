@@ -212,9 +212,10 @@ private enum Fixtures {
     /// selected in the switch, and no place picker (ducks start Pond-wide).
     static func newDuckPage(width: Double, dark: Bool) -> some View {
         let state = NewThreadState()
-        state.ducksModeOverride = true
         state.loading = false
-        state.pond = PondThreadContext(pondId: "p", pondName: "greenroom", projectId: "proj", choice: .new, showsPicker: true)
+        var pond = PondThreadContext(pondId: "p", pondName: "greenroom", projectId: "proj", choice: .new, showsPicker: false)
+        pond.pondWide = true
+        state.pond = pond
         return page(width: width, height: 560, centre: PondCentre(page: .room, duck: "dhol", newDuck: true), dark: dark) {
             NewDuckCentred {
                 VStack(alignment: .leading, spacing: Space.l) {
