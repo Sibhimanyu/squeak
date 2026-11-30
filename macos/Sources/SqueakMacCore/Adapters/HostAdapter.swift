@@ -34,9 +34,14 @@ public protocol HostAdapter: Sendable {
     func send(_ text: String, to session: HostSession, clientId: UUID, mode: SendMode, answersTurn: String?) async -> SendResult
     func openInHostURL(for session: HostSession) -> URL?
     func health() async -> AdapterHealth
+    /// The needs-you notices the daemon decided, read with the last discover. Nil: this source decides none, or
+    /// cannot be read now (daemon down, or an older daemon): the Mac then says nothing.
+    func notices() async -> [DaemonNotice]?
 }
 
 public extension HostAdapter {
+    func notices() async -> [DaemonNotice]? { nil }
+
     func send(_ text: String, to session: HostSession, clientId: UUID, mode: SendMode) async -> SendResult {
         await send(text, to: session, clientId: clientId)
     }
