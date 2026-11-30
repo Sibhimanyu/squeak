@@ -299,13 +299,14 @@ export class ClaudeRunner implements Runner {
                 // A folder Pond's per-file lock, in every mode like the read-only refusal.
                 const files = editedFiles(toolName, toolInput);
                 const locked = !reason && files.length > 0 ? hooks.guardEdit?.(files) : null;
-                if (reason || locked) {
+                const barred = !reason && !locked ? hooks.guardTool?.(toolName) : null;
+                if (reason || locked || barred) {
                   return {
                     continue: true,
                     hookSpecificOutput: {
                       hookEventName: "PreToolUse",
                       permissionDecision: "deny",
-                      permissionDecisionReason: reason ?? locked,
+                      permissionDecisionReason: reason ?? locked ?? barred,
                     },
                   };
                 }
@@ -710,6 +711,9 @@ export class ClaudeRunner implements Runner {
     ctx: Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     // Squeak's own tools act only inside Squeak, as this chat, with limits enforced by the host.
+    // A role's tool kinds come first: they bind in every mode (the hook says the same).
+    const barred = this.options.hooks.guardTool?.(toolName);
+    if (barred) return { behavior: "deny", message: barred };
     if (isSqueakTool(toolName)) return { behavior: "allow", updatedInput: input };
     const refused = readOnlyDenial(this.options.readOnlyRoot, this.options.cwd, toolName, input);
     if (refused) return { behavior: "deny", message: refused };

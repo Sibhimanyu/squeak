@@ -34,6 +34,8 @@ export interface StartSpec {
   agentPrefix?: string;
   /** A Duck role by name (spec 22.7); the starter applies it. */
   role?: string;
+  /** The model was chosen by hand after the role: the role keeps its instructions and tool kinds, not its model. */
+  modelPicked?: boolean;
 }
 
 export interface MountDeps {
@@ -383,6 +385,7 @@ export class FlotillaRoutes {
         "split",
         "private",
         "role",
+        "modelPicked",
       ]);
       if (body.main !== undefined && typeof body.main !== "boolean")
         throw new FlotillaError("main must be true or false");
@@ -422,6 +425,7 @@ export class FlotillaRoutes {
         ...(permissionMode ? { permissionMode } : {}),
         ...(agentPrefix ? { agentPrefix } : {}),
         ...(role ? { role } : {}),
+        ...(role && body.modelPicked === true ? { modelPicked: true } : {}),
       };
       // The one start answer (`planStart`, spec 22): the same one the Ponds list carries. Its sentence is the refusal.
       const projectId = service.projectIdOf(pondId);

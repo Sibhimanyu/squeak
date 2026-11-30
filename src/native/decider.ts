@@ -61,6 +61,19 @@ export interface DeciderModelInput {
 /** The adapter seam for the model that settles an unsure score. null = it is not sure either. */
 export interface DeciderModelPort {
   choose(input: DeciderModelInput): Promise<ModelChoice | null>;
+  /** Optional: the name of the Pond role that fits a task, as the model wrote it (any text; `pickRole` checks it). */
+  chooseRole?(input: RoleModelInput): Promise<string | null>;
+}
+
+/** A Pond role as the decider sees it: the name and the one line a person wrote for it. */
+export interface DeciderRole {
+  name: string;
+  description: string;
+}
+
+export interface RoleModelInput {
+  task: string;
+  roles: DeciderRole[];
 }
 
 /** Weights and bands. A score at or above GIVE gives the Task to the Duck; below HATCH it hatches; between, a model asks. */
@@ -224,6 +237,20 @@ export class Decider {
     return out.sort((a, b) => b.score - a.score || a.duckId.localeCompare(b.duckId));
   }
 
+  /**
+   * The role a new Duck starts with, when its answer names one of the Pond's roles (case-insensitive); anything else, a
+   * missing model or a failed call is no role. Never throws: a start never fails over a role.
+   */
+  async pickRole(task: string, roles: DeciderRole[]): Promise<string | null> {
+    if (!roles.length || !this.model?.chooseRole || !task.trim()) return null;
+    try {
+      return matchRole(await this.model.chooseRole({ task, roles }), roles);
+    } catch (error) {
+      this.o.onModelError?.(error);
+      return null;
+    }
+  }
+
   async decide(task: string, ducks: DeciderDuck[], opts: { useModel?: boolean } = {}): Promise<DeciderResult> {
     const W = DECIDER_WEIGHTS;
     if (words(task).length === 0 && !task.trim()) {
@@ -294,9 +321,50 @@ export function deciderPrompt(input: DeciderModelInput): string {
   return `Task:\n${input.task.slice(0, 600)}\n\nDucks:\n${ducks}\n\nJSON:`;
 }
 
+export const ROLE_SYSTEM =
+  'You pick the role for one new task, from a short list, or none. Choose a role only when its description clearly fits the task; if unsure, answer none. Reply with only JSON: {"role":"<exact role name>"} or {"role":"none"}.';
+
+/** The one prompt every adapter sends to pick a role. */
+export function rolePrompt(input: RoleModelInput): string {
+  const roles = input.roles.map((r) => `- ${r.name}${r.description ? `: ${r.description}` : ""}`).join("\n");
+  return `Task:\n${input.task.slice(0, 600)}\n\nRoles:\n${roles}\n\nJSON:`;
+}
+
+/** The existing role a model's answer names (the JSON `role`, or the bare name); null for none, an unknown name or junk. */
+export function matchRole(raw: string | null, roles: DeciderRole[]): string | null {
+  if (!raw) return null;
+  let name = raw.trim();
+  const m = name.match(/\{[^{}]*\}/);
+  if (m) {
+    try {
+      const v = (JSON.parse(m[0]) as { role?: unknown } | null)?.role;
+      name = typeof v === "string" ? v.trim() : "";
+    } catch {
+      return null;
+    }
+  }
+  const want = name.toLowerCase();
+  return roles.find((r) => r.name.toLowerCase() === want)?.name ?? null;
+}
+
 /** The model port over a small-model call (Haiku, the same transport the job check and titles use). */
 export function haikuDecider(call: () => TitleModelCall, timeoutMs = MODEL_TIMEOUT_MS): DeciderModelPort {
   return {
+    async chooseRole(input) {
+      const abort = new AbortController();
+      const timer = setTimeout(() => abort.abort(), timeoutMs);
+      try {
+        const timedOut = new Promise<never>((_, reject) =>
+          abort.signal.addEventListener("abort", () => reject(new Error("decider timed out")), { once: true }),
+        );
+        return await Promise.race([
+          call()({ prompt: rolePrompt(input), system: ROLE_SYSTEM, signal: abort.signal }),
+          timedOut,
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+    },
     async choose(input) {
       const abort = new AbortController();
       const timer = setTimeout(() => abort.abort(), timeoutMs);

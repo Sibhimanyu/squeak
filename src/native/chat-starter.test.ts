@@ -294,7 +294,13 @@ describe("Duck roles (22.7): plan and start take a role", () => {
     const host = {
       create: async (spec: CreateSpec) => {
         created.push(spec);
-        return store.createSession({ cwd: spec.cwd, agent: spec.agent, model: spec.model, permissionMode: "default" });
+        return store.createSession({
+          cwd: spec.cwd,
+          agent: spec.agent,
+          model: spec.model,
+          permissionMode: "default",
+          ...(spec.roleName ? { roleName: spec.roleName, roleTools: spec.roleTools ?? [] } : {}),
+        });
       },
     };
     const starter = new ChatStarter({
@@ -306,7 +312,7 @@ describe("Duck roles (22.7): plan and start take a role", () => {
       supportDir: dir,
     });
     const write = (file: string, text: string) => fs.writeFileSync(path.join(folder, ".squeak", "roles", file), text);
-    return { starter, pond, created, write };
+    return { starter, pond, created, write, store };
   }
 
   it("plan with a role gives that role's model and effort", () => {
@@ -351,6 +357,42 @@ describe("Duck roles (22.7): plan and start take a role", () => {
     expect(spec).not.toHaveProperty("role");
   });
 
+  it("records the role and its tool kinds on the session; no role records none", async () => {
+    const r = rig();
+    r.write("reviewer.md", roleFile());
+    const withRole = await r.starter.create({
+      cwd: r.pond.rootPath,
+      agent: "claude",
+      model: "opus-5-5-1m",
+      permissionMode: "default",
+      role: "reviewer",
+    });
+    expect(r.created[0]).toMatchObject({ roleName: "Reviewer", roleTools: ["read"] });
+    expect(r.store.roleOf(withRole.id)).toEqual({ name: "Reviewer", tools: ["read"] });
+    const plain = await r.starter.create({
+      cwd: r.pond.rootPath,
+      agent: "claude",
+      model: "opus-5-5-1m",
+      permissionMode: "default",
+      role: "Ghost",
+    });
+    expect(r.store.roleOf(plain.id)).toBeNull();
+  });
+
+  it("a model picked by hand after the role stays; the role still gives its instructions and tool kinds", async () => {
+    const r = rig();
+    r.write("reviewer.md", roleFile());
+    const made = await r.starter.fromRequest(
+      { projectId: r.pond.id, text: "look", role: "Reviewer", modelPicked: true, effort: "low" },
+      { agent: "claude", model: "opus-5-5-1m" },
+    );
+    const spec = r.created[0]!;
+    expect(spec).toMatchObject({ model: "opus-5-5-1m", effort: "low" });
+    expect(spec.agentPrefix).toContain("Reviewer");
+    expect(spec).not.toHaveProperty("modelPicked");
+    expect(r.store.roleOf(made.id)).toEqual({ name: "Reviewer", tools: ["read"] });
+  });
+
   it("a start with a role that does not exist still starts, unchanged", async () => {
     const r = rig();
     await r.starter.fromRequest(
@@ -371,6 +413,20 @@ describe("Duck roles (22.7): plan and start take a role", () => {
     expect(spec.effort).toBe("high");
     expect(spec.agentPrefix).toContain("Be terse and name the file.");
     expect(spec).not.toHaveProperty("role");
+  });
+
+  it("a Pond start with modelPicked keeps the model chosen by hand and the role's tool kinds", async () => {
+    const r = rig();
+    r.write("reviewer.md", roleFile());
+    const made = await r.starter.startInPond(r.pond.id, {
+      text: "look",
+      agent: "claude",
+      model: "opus-5-5-1m",
+      role: "reviewer",
+      modelPicked: true,
+    });
+    expect(r.created[0]).toMatchObject({ model: "opus-5-5-1m", roleName: "Reviewer" });
+    expect(r.store.roleOf(made!.id)).toEqual({ name: "Reviewer", tools: ["read"] });
   });
 });
 

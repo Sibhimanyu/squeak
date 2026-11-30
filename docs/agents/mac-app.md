@@ -85,3 +85,11 @@ one shared view above the pages, `PondPageChrome`). Esc steps back one level (`E
   Pond starts again, never in `ponds.note`/`native.note`), or on the New duck page's error line with Start off. Never add a
   second decision of may/where/which Mac in a view. A 201 with `warning` is a success (the Duck opens; the warning is only
   logged). `StartAnswerTests` runs the shared fixture `src/native/fixtures/start-answers.json` through it, and `StartListFixtureTests` decodes the daemon's real list rows (`Fixtures/ponds/start-list-*.json`, written by the daemon test in `src/flotilla/mount.test.ts`, never by hand). With `ducksOwnBranch` on, `PondStartDoor.open` has no place logic: a named Stream (a Stream's own "+", `openNewThread(projectId:workspaceId:)`, now `openStart(pondKey:place:)`; its place line shows that Stream) or Pond-wide (`PondThreadContext.pondWide`: no place line, nothing sent). `NewChatIn` keeps only what flag-off needs (`placeLine`, `defaultChoice`, the Main/stream picker and busy-Main offer); it has no ducks case.
+- Duck roles (22.8, `DuckRoles.swift` in SqueakMacCore, chip in `NewThreadComposer.roleChip`): the New duck composer loads the
+  Pond's roles (`NativeHostClient.roles(projectId:)`, `GET /native/projects/<id>/roles`; the files the daemon skipped are not
+  shown here) and draws one chip first on the chip row, before the model chip: "Role: None", then "Reviewer · Sonnet". No
+  roles (or a Duck on the Owner's Mac), no chip. The menu is "None (any work)", the Pond's roles, then "Yours"; each row is
+  the name, one line, and a muted "Model · effort". The decision lives in `NativeNewChatForm.choose(role:)` (a role sets the
+  model and effort; picking a model by hand keeps the role, `modelPickedAfterRole`; None frees it); the role's model is the
+  daemon's (`DuckRoleModel` only mirrors `resolveModel`). The start request carries `role` and, after a hand pick,
+  `modelPicked: true`. No role editor, no "New role" button. `DuckRolesTests` covers it, with a scan that the chip comes first.

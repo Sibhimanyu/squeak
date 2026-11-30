@@ -390,6 +390,10 @@ public struct NativeNewChatForm: Equatable, Sendable {
     public private(set) var presetNames: [ChatPreset: String] = [:]
     /// A preset was picked in this form, so "Custom" can say it was edited away from.
     public internal(set) var presetPicked = false
+    /// Duck roles (22.8, `DuckRoles.swift`): the Pond's list, the one chosen by name, and the model it set on the chip.
+    public internal(set) var roles: [DuckRole] = []
+    public internal(set) var roleName: String?
+    var roleModelId: String?
 
     public init() {}
 

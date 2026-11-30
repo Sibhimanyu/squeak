@@ -687,10 +687,28 @@ Review only; do not edit files. Name the file and line for every finding.
 `name` is required. `model` is a catalog id or a Claude family alias (`opus`, `sonnet`); an unknown model keeps the role
 usable and the start's own model is used (`resolveModel` in `duck-roles.ts` is where slice 22.9's named fallback goes).
 `effort` is `low`, `medium` or `high` (dropped when the model takes none). `tools` is a comma list from `read`, `edit`,
-`shell`, `web`, `squeak` (slice 22.8 enforces it); leaving it out allows every kind. A bad file is skipped and shown in
+`shell`, `web`, `squeak` (enforced, below); leaving it out allows every kind. A bad file is skipped and shown in
 the list with a one-line reason. `GET /native/projects/<id>/roles` answers `{ roles: [{ name, description, model, effort,
 tools, source: "pond" | "personal" }], invalid: [{ file, reason }] }`, Pond roles first. A start takes an optional `role`
 (`POST /native/sessions`, `POST /native/ponds/<id>/threads`, `start_chat`); an unknown role starts the Duck unchanged.
+`modelPicked: true` beside `role` (the Mac sends it when the person chose a model by hand after the role) keeps the request's
+model and effort; the role still gives its instructions and tool kinds.
+
+**Tool kinds are enforced (22.8), Claude only.** A Duck started with a role records its name and allowed kinds on its
+session (`sessions.role_name`, `role_tools`: the last `MIGRATIONS` entry, a function that skips a column that exists;
+`NativeStore.roleOf`). The Claude runner asks `hooks.guardTool` in its PreToolUse hook (every mode, "Skip approvals"
+included) and first in `canUseTool`; `toolDenial` in `duck-roles.ts` answers with a plain sentence the agent can act on:
+"This Duck is a Reviewer: it may read and use Squeak's tools, not edit files." Kinds: `read` Read/Glob/Grep, `edit`
+Edit/MultiEdit/Write/NotebookEdit, `shell` Bash (and its output/kill tools), `web` WebFetch/WebSearch, `squeak`
+`mcp__squeak__*`. Squeak's own read-only tools and the agent's bookkeeping (TodoWrite, Task/Agent, AskUserQuestion,
+ExitPlanMode, Skill, ToolSearch) are never refused; another MCP server's tool is in no kind, so a role refuses it. A start with no role is unrestricted. A helper the Duck
+starts (Task/Agent) is not checked here. Codex has no such hook (see `docs/agents/codex-runner.md`): its Ducks get the role's
+model, effort and instructions, not the tool limit.
+
+**The decider and Tasks may use roles.** When a Task starts a new Duck, its own `role` (a person's choice on go/allow/new, or
+a Duck's) is passed through; with none, `Decider.pickRole` asks the model port for a role from the Pond's names and
+descriptions and uses the answer only when it names an existing role (any case). No model, an unknown name, "none" or a
+failure is no role; a start never fails over a role. The Task card's `role` is an additive field.
 
 #### Ducks start Pond-wide and choose their Streams (flag `ducksOwnBranch`, `SQUEAK_DUCKS_OWN_BRANCH`, on by default)
 

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { NewChatAgent } from "../fleet/chat-starter.js";
+import { isSqueakReadOnlyTool } from "./agent-tools.js";
 import { findCatalogModel, resolveRequestedModel } from "./model-catalog.js";
 
 /**
@@ -250,4 +251,64 @@ export function roleStart(
     ...(effort ? { effort } : {}),
     prefix: role.instructions ? `${head}\n\n${role.instructions}` : head,
   };
+}
+
+/** Claude's tools by kind. A tool in none of these (and not a Squeak tool) is refused to a Duck with a role, unless it is in `ALWAYS`. */
+const KIND_OF_TOOL: Record<string, ToolKind> = {
+  Read: "read",
+  Glob: "read",
+  Grep: "read",
+  Edit: "edit",
+  MultiEdit: "edit",
+  Write: "edit",
+  NotebookEdit: "edit",
+  Bash: "shell",
+  BashOutput: "shell",
+  KillShell: "shell",
+  WebFetch: "web",
+  WebSearch: "web",
+};
+
+/** Tools that touch nothing: the agent's own bookkeeping and talking to the person. Never refused. */
+const ALWAYS = new Set([
+  "TodoWrite",
+  "TodoRead",
+  "Task",
+  "Agent",
+  "AskUserQuestion",
+  "ExitPlanMode",
+  "Skill",
+  "ToolSearch",
+  "SlashCommand",
+]);
+
+const KIND_PHRASE: Record<ToolKind, string> = {
+  read: "read",
+  edit: "edit files",
+  shell: "run commands",
+  web: "use the web",
+  squeak: "use Squeak's tools",
+};
+
+/** The tool kind a tool name belongs to; null for a tool in no kind (another MCP server's, say). */
+export function toolKindOf(toolName: string): ToolKind | null {
+  if (toolName.startsWith("mcp__squeak__")) return "squeak";
+  return KIND_OF_TOOL[toolName] ?? null;
+}
+
+const joinPhrases = (items: string[]): string =>
+  items.length <= 1 ? (items[0] ?? "") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+
+/**
+ * Why a Duck started with a role may not call this tool, as a sentence the agent can act on; null when it may. Only the
+ * role's kinds are allowed. Squeak's own read-only tools stay allowed whatever the role says. Claude only: Codex does
+ * not go through this (docs/agents/codex-runner.md).
+ */
+export function toolDenial(roleName: string, allowed: readonly string[], toolName: string): string | null {
+  if (ALWAYS.has(toolName) || isSqueakReadOnlyTool(toolName)) return null;
+  const kind = toolKindOf(toolName);
+  if (kind && allowed.includes(kind)) return null;
+  const may = joinPhrases(TOOL_KINDS.filter((k) => allowed.includes(k)).map((k) => KIND_PHRASE[k]));
+  const not = kind ? KIND_PHRASE[kind] : `use ${toolName}`;
+  return `This Duck is a ${roleName}: it may ${may || "only talk"}, not ${not}.`;
 }

@@ -781,11 +781,13 @@ final class PondsModel {
     /// host did not take it (`note` says why); `thread` is nil from a host that answers without one.
     func startedThread(pond: String, text: String, agent: String, model: String, workspaceId: String? = nil,
                        effort: String? = nil, permissionMode: String? = nil, split: WorkSplit? = nil, isPrivate: Bool = false,
-                       main: Bool = false, place: DuckPlace? = nil) async -> (ok: Bool, thread: PondThread?) {
+                       main: Bool = false, place: DuckPlace? = nil, role: String? = nil,
+                       modelPicked: Bool = false) async -> (ok: Bool, thread: PondThread?) {
         var made: PondThread?
         let ok = await attempt({
             let result = try await client!.startThread(pond: pond, text: text, agent: agent, model: model, workspaceId: workspaceId,
-                                                 effort: effort, permissionMode: permissionMode, split: split, isPrivate: isPrivate, main: main, place: place)
+                                                 effort: effort, permissionMode: permissionMode, split: split, isPrivate: isPrivate, main: main, place: place,
+                                                 role: role, modelPicked: modelPicked)
             made = result.thread
             // A 201 with a warning is a success: the Duck runs. The sentence is only logged until a surface for it is designed.
             if let warning = result.warning { AppLog.info("start finished with a warning at \(warning.step): \(warning.sentence)") }

@@ -259,6 +259,7 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
         text: spec.text,
         ...(spec.agentPrefix ? { agentPrefix: spec.agentPrefix } : {}),
         ...(spec.role ? { role: spec.role } : {}),
+        ...(spec.role && spec.modelPicked ? { modelPicked: true } : {}),
       });
       return { sessionId: session.id };
     },

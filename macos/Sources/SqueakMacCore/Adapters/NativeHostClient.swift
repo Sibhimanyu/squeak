@@ -610,12 +610,16 @@ public struct NativeNewSession: Sendable, Equatable {
     public var workspaceId: String?
     /// Ducks mode (`ducksOwnBranch`): where the duck works. Replaces `main`, `workspaceId` and `newWorkspace`; nil lets the daemon decide.
     public var place: DuckPlace?
+    /// A Duck role by name (22.8); the daemon applies it. `modelPicked`: the model was chosen by hand after the role, so it stays.
+    public var role: String?
+    public var modelPicked: Bool
 
     public init(
         agent: String, model: String, permissionMode: String = "bypassPermissions", effort: String? = nil, cwd: String? = nil,
         projectId: String? = nil, newWorkspace: Bool = false, branch: String? = nil, text: String? = nil, split: WorkSplit? = nil,
-        main: Bool = false, workspaceId: String? = nil, place: DuckPlace? = nil
+        main: Bool = false, workspaceId: String? = nil, place: DuckPlace? = nil, role: String? = nil, modelPicked: Bool = false
     ) {
+        self.role = role; self.modelPicked = modelPicked
         self.place = place
         self.main = main; self.workspaceId = workspaceId
         self.agent = agent; self.model = model; self.permissionMode = permissionMode; self.effort = effort
@@ -873,6 +877,7 @@ public struct NativeHostClient: Sendable {
         }
         if let sp = spec.split, !sp.isEmpty { body["split"] = sp.nativeJSON }
         if let t = spec.text, !t.isEmpty { body["text"] = .string(t) }
+        Self.addRole(&body, role: spec.role, modelPicked: spec.modelPicked)
         return try await decode(One.self, try await call("POST", "/native/sessions", body: .object(body), timeout: 30)).session
     }
 
@@ -1130,6 +1135,19 @@ public struct NativeHostClient: Sendable {
 
     public func projects() async throws -> [NativeProject] {
         try await decode(Projects.self, try await call("GET", "/native/projects")).projects
+    }
+
+    /// The Duck roles a Pond offers (22.8): its own files first, then the person's. A project this Mac does not hold (404) has none.
+    public func roles(projectId: String) async throws -> DuckRoleList {
+        do { return try await decode(DuckRoleList.self, try await call("GET", "/native/projects/\(Self.id(projectId))/roles")) }
+        catch NativeHostError.http(404, _) { return DuckRoleList() }
+    }
+
+    /// The two start-request fields a role adds; nothing is sent without a role.
+    public static func addRole(_ body: inout [String: NativeJSON], role: String?, modelPicked: Bool) {
+        guard let role, !role.isEmpty else { return }
+        body["role"] = .string(role)
+        if modelPicked { body["modelPicked"] = .bool(true) }
     }
 
     /// `PATCH /native/projects/<key>/prefs`: only the keys given change.

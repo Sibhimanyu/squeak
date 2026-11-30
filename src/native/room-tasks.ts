@@ -106,6 +106,8 @@ export interface RoomTask {
   routing?: TaskRouting;
   /** Chosen by the host when the job is made; the person can override it on Go. Absent in a plain-folder pond. */
   place?: TaskPlace;
+  /** A Duck role (spec 22.7) a person or Duck set for this Task: its Duck starts with it. Additive; absent: the decider may pick. */
+  role?: string;
   /** Squeak starts this Task itself, in order, once a Duck is free: set when it is made with a destination. */
   inLine?: true;
   /**
@@ -277,6 +279,8 @@ export interface RoomTasksOptions {
   newThread: (projectId: string, text: string, title: string, attach?: (cwd: string) => string) => Promise<SessionRow>;
   /** Starts a fresh session for `duck` in `place` (creating the stream when it is new) with its identity. */
   start?: (spec: StartSpec) => Promise<SessionRow>;
+  /** The roles a Duck may start with in this Pond (name and description); absent: the decider never picks one. */
+  roles?: (projectId: string) => Array<{ name: string; description: string }>;
   /** A free, valid branch name for a new stream slugged from the job text; null when the pond has no streams. */
   newBranch?: (projectId: string, text: string) => string | null;
   /** The typed branch as git accepts it for a new stream, or a TaskError saying why not. */
@@ -1277,9 +1281,15 @@ export class RoomTasks extends EventEmitter {
 
   async act(projectId: string, jobId: string, body: Record<string, unknown>): Promise<RoomTask> {
     const unknown = Object.keys(body).filter(
-      (k) => !["action", "sessionId", "duckId", "place", "messageIds"].includes(k),
+      (k) => !["action", "sessionId", "duckId", "place", "messageIds", "role"].includes(k),
     );
     if (unknown.length) throw new TaskError(`unknown key: ${unknown[0]}`, 400);
+    if (
+      body.role !== undefined &&
+      (typeof body.role !== "string" || !["go", "allow", "new"].includes(body.action as string))
+    ) {
+      throw new TaskError("role is only for go, allow and new, and must be text", 400);
+    }
     const action = body.action;
     if (!["go", "new", "drop", "allow", "deny", "reroute", "approve"].includes(action as string)) {
       throw new TaskError("action must be go, new, drop, allow, deny, reroute or approve", 400);
@@ -1325,6 +1335,8 @@ export class RoomTasks extends EventEmitter {
         delete job.proposed;
         delete job.approval;
         if (body.messageIds !== undefined) this.trim(job, body.messageIds);
+        // A role the person named for the Duck this starts (never checked here: an unknown one starts with none).
+        if (typeof body.role === "string" && body.role.trim()) job.role = body.role.trim();
       }
       switch (action) {
         case "reroute":
@@ -1551,6 +1563,20 @@ export class RoomTasks extends EventEmitter {
     }
   }
 
+  /**
+   * The role a new Duck starts this Task with: the Task's own (set by a person or Duck), else the one the decider names
+   * from the Pond's roles, else none. Never throws and never blocks a start over a role.
+   */
+  private async roleFor(projectId: string, job: RoomTask): Promise<string | undefined> {
+    if (job.role) return job.role;
+    try {
+      const roles = this.o.roles?.(projectId) ?? [];
+      return (await this.decider.pickRole(job.text, roles)) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   /** A fresh session for the duck in `place`; the old one stays as history. A duck busy elsewhere cannot start one. */
   private async startFor(
     projectId: string,
@@ -1564,6 +1590,7 @@ export class RoomTasks extends EventEmitter {
       throw new TaskError(`${name} is busy in another stream; wait for it to finish, or let it claim this after.`, 409);
     }
     this.o.room.setOpenById(duck.id, true);
+    const role = this.o.start ? await this.roleFor(projectId, job) : undefined;
     let child: SessionRow;
     try {
       if (this.o.start) {
@@ -1571,6 +1598,7 @@ export class RoomTasks extends EventEmitter {
           projectId,
           duck,
           ...(place ? { place } : {}),
+          ...(role ? { role } : {}),
           text: this.briefingOf(projectId, job, duck),
           title: job.title,
           ...(this.hasAttachments(job) ? { attach: (cwd: string) => this.attachLines(projectId, job, cwd) } : {}),
