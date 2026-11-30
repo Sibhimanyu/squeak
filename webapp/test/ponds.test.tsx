@@ -8,7 +8,7 @@ import { App } from "../src/app.js";
 import { createAuth } from "../src/auth/auth.js";
 import { age, hueOf } from "../src/format.js";
 import { createRelay } from "../src/relay/client.js";
-import { createFakeRelay } from "../src/relay/fake.js";
+import { createFakeRelay } from "./fake-relay.js";
 import { HANDOVER_MS, POLL_MS } from "../src/relay/live.js";
 import { createRouter } from "../src/router.js";
 import { ASHA, CONFIG, memoryStore, storedToken, TOKEN } from "./helpers.js";

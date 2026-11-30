@@ -11,7 +11,7 @@ import { createAuth } from "../src/auth/auth.js";
 import { createMemoryVault } from "../src/device/vault.js";
 import { isMac, MAC_DOWNLOAD_URL } from "../src/platform.js";
 import { createRelay } from "../src/relay/client.js";
-import { createFakeRelay, type FakeRelayState } from "../src/relay/fake.js";
+import { createFakeRelay, type FakeRelayState } from "./fake-relay.js";
 import { createRouter } from "../src/router.js";
 import { ASHA, CONFIG, memoryStore, storedToken, TOKEN } from "./helpers.js";
 import { settle, until } from "./harness.js";

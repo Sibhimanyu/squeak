@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createAuth, UNREACHABLE_MESSAGE, type AuthState } from "../src/auth/auth.js";
 import { handoffUrl, readToken, takeHandoffToken } from "../src/auth/session.js";
 import { createRelay } from "../src/relay/client.js";
-import { createFakeRelay } from "../src/relay/fake.js";
+import { createFakeRelay } from "./fake-relay.js";
 import { ASHA, CONFIG, FAR_FUTURE, memoryStore, storedToken, TOKEN } from "./helpers.js";
 
 const setup = (stored: Record<string, string>, relay: Parameters<typeof createFakeRelay>[0] = {}) => {

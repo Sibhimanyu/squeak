@@ -3,8 +3,14 @@
 // Like the real relay it stores only sealed documents: a Pond's change feed, the device requests and the writes made with a
 // Pond token. The "Owner's Mac" that answers a device request lives in the test (`test/owner-mac.ts`), not here.
 
-import type { AccountInfo, InvitePreview, PondRole, PondsOverview } from "../../../src/shared/shapes.js";
-import { ACCOUNT_HEADER, type AccountDevice, type FeedChange, type FetchLike, type PondPeople } from "./client.js";
+import type { AccountInfo, InvitePreview, PondRole, PondsOverview } from "../../src/shared/shapes.js";
+import {
+  ACCOUNT_HEADER,
+  type AccountDevice,
+  type FeedChange,
+  type FetchLike,
+  type PondPeople,
+} from "../src/relay/client.js";
 
 export interface FakePond {
   /** Account tokens that are members (what `people.isMember` says). */
