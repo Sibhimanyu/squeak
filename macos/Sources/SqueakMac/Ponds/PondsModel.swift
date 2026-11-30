@@ -143,8 +143,14 @@ final class PondsModel {
         _ = readTick
         let id = pond?.id ?? ""
         return PondHeaderStatus.make(
-            access: access, local: pond.map { $0.sharingState != .shared } ?? true, offer: pond.map { PondStartThread.offer(for: $0) },
+            access: access, local: pond.map { $0.sharingState != .shared } ?? true,
             freshness: freshness(pond), readShown: readTracker.isShown(id))
+    }
+
+    /// The refusal to draw under a Pond's start button: what the last press was told, while the daemon still says no.
+    func startRefusal(key: String) -> String? {
+        guard let sentence = startRefusals.sentence(for: key) else { return nil }
+        return pond(key: key).map { !$0.startAnswer.may } ?? true ? sentence : nil
     }
 
     /// The sidebar badge and menu-bar count for a pond.
@@ -159,6 +165,9 @@ final class PondsModel {
     var sheet: PondSheet?
     /// A refusal or failure in the host's own words, quiet, under the home header.
     var note: String?
+    /// The daemon's sentence for a start it refused, kept for the control that was pressed (the Dashboard's start button) and
+    /// never in `note`, which pages clear when they appear. `startRefusal(key:)` reads it.
+    var startRefusals = StartRefusals()
     /// Bumped for a pond when the host's stream says it changed: open threads read their events again.
     private(set) var changeTick: [String: Int] = [:]
 
@@ -775,8 +784,11 @@ final class PondsModel {
                        main: Bool = false, place: DuckPlace? = nil) async -> (ok: Bool, thread: PondThread?) {
         var made: PondThread?
         let ok = await attempt({
-            made = try await client!.startThread(pond: pond, text: text, agent: agent, model: model, workspaceId: workspaceId,
+            let result = try await client!.startThread(pond: pond, text: text, agent: agent, model: model, workspaceId: workspaceId,
                                                  effort: effort, permissionMode: permissionMode, split: split, isPrivate: isPrivate, main: main, place: place)
+            made = result.thread
+            // A 201 with a warning is a success: the Duck runs. The sentence is only logged until a surface for it is designed.
+            if let warning = result.warning { AppLog.info("start finished with a warning at \(warning.step): \(warning.sentence)") }
         })
         if ok { await refresh(pond: pond, byPerson: true) } else { HeresayBridge.trouble() }
         return (ok, made)

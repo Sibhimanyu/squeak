@@ -14,18 +14,10 @@ extension PondsModel {
         let role = detail(key: key)?.myRole ?? pond?.role ?? .owner
         let can = detail(key: key)?.can ?? PondCan(role: role)
         let freshness = self.freshness(pond)
-        var blocked: String?
-        if let p = pond, !chrome.isRemote, can.allows(.startDuck) {
-            switch PondStartThread.offer(for: p) {
-            case .shareOnly(let why) where !p.local && !PondStartThread.runsOnOwnerMac(p): blocked = why
-            case .none where !p.local: blocked = "Squeak can\u{2019}t start a duck in this Pond from this Mac."
-            default: break
-            }
-        }
         return PondDashboardHeader.make(.init(
             role: role, hasPond: pond != nil, isLocal: pond.map { $0.sharingState != .shared } ?? true, plainFolder: native(key: key)?.isPlainFolder == true,
             isRemote: chrome.isRemote, ownerName: pond?.ownerName, people: detail(key: key)?.members.count ?? pond?.memberCount ?? 1,
-            connection: PondConnection.resolve(pond?.connection, freshness: freshness, role: role), connectionLine: pond?.connection?.line, start: chrome.start, startBlockedReason: blocked, canWrite: freshness.canWrite,
+            connection: PondConnection.resolve(pond?.connection, freshness: freshness, role: role), connectionLine: pond?.connection?.line, start: chrome.start, canWrite: freshness.canWrite,
             can: can, startReason: chrome.startReason))
     }
 }
@@ -130,6 +122,10 @@ struct PondHomeView: View {
                 Text(verbatim: line).font(Typo.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }
             if let failure = gitFailure { gitFailureLine(failure) }
+            // A start the daemon refused: its sentence, under the buttons, until the Pond starts again (never cleared on appear).
+            if let refusal = ponds.startRefusal(key: key) {
+                Text(verbatim: refusal).font(Typo.footnote).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
             if let note = ponds.note ?? pond.flatMap({ ponds.result[$0.id] }) {
                 Text(verbatim: note).font(Typo.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
@@ -190,7 +186,7 @@ struct PondHomeView: View {
     @ViewBuilder private func startButton(_ start: PondDashboardHeader.Start) -> some View {
         switch start {
         case .open(let label, let help):
-            Button { Self.startThread(key: key, model: model) } label: { Label(label, systemImage: "plus").lineLimit(1).fixedSize() }
+            Button { model.openStart(pondKey: key, from: .dashboard) } label: { Label(label, systemImage: "plus").lineLimit(1).fixedSize() }
                 .buttonStyle(PondPrimaryButtonStyle()).help(help)
         case .closed(let reason):
             // Drawn closed (a lock, no fill) with its reason one line below; it cannot be pressed, and says why.
@@ -342,36 +338,6 @@ struct PondHomeView: View {
             model.openFromPond(tab, pond: key, page: .dashboard)
         } else if let p = pond, let id = r.pondThread {
             AppModel.shared.openPond(.thread(project: key, pondId: p.id, threadId: id))
-        }
-    }
-
-    /// Also the room's "New thread".
-    static func startThread(key: String, model: AppModel) {
-        let ponds = PondsModel.shared
-        let pond = ponds.pond(key: key), native = ponds.native(key: key)
-        // A pond with a Git remote starts a thread of its own on this Mac; a project not yet in a pond uses the new-chat flow.
-        // A pond in a plain folder starts its thread in the folder through the same route (it has no streams).
-        if let pond, !pond.local || native?.isPlainFolder == true {
-            switch PondThreadEntry.resolve(pond: pond, workspaces: model.git.workspaces, projectKind: native?.kind,
-                                           hasMain: native.flatMap { MainPlace(project: $0) } != nil) {
-            case .open(let page, let context): NewChatController.shared.open(page, pondThread: context)
-            case .refuse(let why): ponds.note = why
-            }
-            return
-        }
-        // The New duck page opens over the Pond it was started from, so Esc and Cancel return there. Leaving the Pond
-        // first (closePondPage) made the open chat or the Dashboard the place to return to.
-        if let native {
-            if MainPlace(project: native) != nil {
-                // A git pond starts in Main, its own folder; the "In:" control above the message picks a stream instead.
-                model.openNewMainThread(projectId: native.id)
-            } else if let ws = model.git.workspaces.first(where: { $0.projectId == native.id && $0.state != "archived" }) {
-                NewChatController.shared.show(nativePreset: NativeSheetPreset(projectId: native.id, workspaceId: ws.id))
-            } else {
-                model.nativeMakeWorkspace(projectId: native.id)
-            }
-        } else {
-            NewChatController.shared.show()
         }
     }
 }

@@ -65,11 +65,6 @@ import Testing
         #expect(h.start == .closed(reason: "Ask Sibhi to let you start Ducks."))
     }
 
-    @Test func aBlockedStartSaysWhyInsteadOfRefusingLater() {
-        let h = PondDashboardHeader.make(.init(role: .owner, startBlockedReason: "This Mac can only share ducks into this Pond."))
-        #expect(h.start == .closed(reason: "This Mac can only share ducks into this Pond."))
-    }
-
     @Test func rolesNeverGetWhatTheyCannotUse() {
         for role in [PondRole.member, .viewer] {
             let h = PondDashboardHeader.make(.init(role: role, isRemote: true))

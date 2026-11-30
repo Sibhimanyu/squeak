@@ -82,6 +82,9 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
     /// The host's word on whether this Mac can start a thread of its own in the pond (it holds the pond's project, or the
     /// pond has a Git remote). Absent from an older host.
     public var canStartHere: Bool?
+    /// The daemon's one answer to "may this person start a Duck here, where does it run, and if not why" (spec 22). Nil from an
+    /// older host; read it through `startAnswer`, which is the only place that falls back.
+    public var start: PondStartAnswer?
     /// The host's word: `local`, `pending` (a join waiting on an owner), `active`, or a terminal `declined` / `expired` /
     /// `revoked` / `removed` (an older host says `denied`). Kept as written; `state` reads it.
     public var status: String
@@ -119,7 +122,7 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
     enum CodingKeys: String, CodingKey {
         case status, requestedRole, requestedAt, statusLine, ownerName, offline, asOf, offlineLine, words, connection, connecting, deleted
         case sharing, endOffer, ending
-        case id, name, role, memberCount, threadCount, needsYou, gitRemote, tint, projectId, local, canStartHere
+        case id, name, role, memberCount, threadCount, needsYou, gitRemote, tint, projectId, local, canStartHere, start
     }
 
     public init(from decoder: Decoder) throws {
@@ -136,6 +139,7 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
         status = c.lenient(String.self, .status) ?? "active"
         local = c.lenient(Bool.self, .local) ?? (status == "local")
         canStartHere = c.lenient(Bool.self, .canStartHere)
+        start = c.lenient(PondStartAnswer.self, .start)
         requestedRole = c.lenient(String.self, .requestedRole).flatMap(PondRole.init(rawValue:))
         requestedAt = PondTime.decode(c, CodingKeys.requestedAt)
         statusLine = c.lenient(String.self, .statusLine).flatMap { $0.isEmpty ? nil : $0 }
@@ -152,7 +156,7 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
         ending = c.lenient(PondEndingProgress.self, .ending)
     }
 
-    public init(id: String, name: String, role: PondRole = .owner, memberCount: Int = 1, threadCount: Int = 0, needsYou: Int = 0, gitRemote: String? = nil, tint: String? = nil, projectId: String? = nil, local: Bool = false, canStartHere: Bool? = nil, status: String = "active", requestedRole: PondRole? = nil,
+    public init(id: String, name: String, role: PondRole = .owner, memberCount: Int = 1, threadCount: Int = 0, needsYou: Int = 0, gitRemote: String? = nil, tint: String? = nil, projectId: String? = nil, local: Bool = false, canStartHere: Bool? = nil, start: PondStartAnswer? = nil, status: String = "active", requestedRole: PondRole? = nil,
                 statusLine: String? = nil, ownerName: String? = nil, offline: Bool = false, asOf: Date? = nil, offlineLine: String? = nil, requestedAt: Date? = nil, connection: PondConnectionInfo? = nil, connecting: Bool = false, deleted: Bool = false,
                 sharing: String? = nil, endOffer: PondEndOffer? = nil, ending: PondEndingProgress? = nil) {
         self.sharing = sharing; self.endOffer = endOffer; self.ending = ending
@@ -160,6 +164,7 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
         self.statusLine = statusLine; self.ownerName = ownerName; self.offline = offline; self.asOf = asOf; self.offlineLine = offlineLine; self.requestedAt = requestedAt
         self.status = status; self.requestedRole = requestedRole; self.words = []
         self.canStartHere = canStartHere
+        self.start = start
         self.local = local
         self.projectId = projectId
         self.id = id; self.name = name; self.role = role; self.memberCount = memberCount

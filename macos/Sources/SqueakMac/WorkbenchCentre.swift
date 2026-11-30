@@ -579,7 +579,7 @@ private struct WorkbenchTabs: View {
                             NewTerminalAction.perform(model, in: .centre)
                         } else if workspace.isDucks, let pid = model.focus.pond.flatMap({ PondsModel.shared.entry($0)?.projectId }) ?? chats.first.flatMap({ model.duckPondKey($0) }).flatMap({ PondsModel.shared.entry($0)?.projectId }) {
                             // Ducks mode: a new duck in the pond, started Pond-wide (ADR 0003); it picks its own Streams.
-                            model.openNewMainThread(projectId: pid)
+                            model.openStart(pondKey: PondsModel.shared.key(forProject: pid))
                         } else if let native = model.nativeWorkspace(of: workspace) {
                             model.openNewThread(projectId: native.projectId, workspaceId: native.id)
                         } else if let conductorWorkspace = workspace.chats.first?.conductorWorkspaceId {

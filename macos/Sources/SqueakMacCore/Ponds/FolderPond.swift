@@ -4,7 +4,6 @@ import Foundation
 /// and everything that needs git (streams, Changes, pull requests, earlier file states) is left out or says why.
 /// "Turn on version history" is the one way to a git pond, and it is never run by itself.
 public enum FolderPond {
-    public static let noStreams = "Streams need version history. Turn it on for this pond first."
 
     /// Streams, their "+" and menu items, Changes, Review and the Git actions are drawn only for a repository.
     public static func showsGitControls(_ project: NativeProject?) -> Bool { !(project?.isPlainFolder ?? false) }

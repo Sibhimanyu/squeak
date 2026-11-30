@@ -70,20 +70,18 @@ public struct PondDashboardHeader: Sendable, Equatable {
         public var connectionLine: String?
         /// The chrome's word on starting a Duck here.
         public var start: PondChrome.Start
-        /// This Mac cannot start a Duck of its own here right now (the host says why); the button stays and says it.
-        public var startBlockedReason: String?
         /// Writes (Invite, rename, delete) wait while the Pond is unreachable.
         public var canWrite: Bool
 
         public init(
             role: PondRole, hasPond: Bool = true, isLocal: Bool = false, plainFolder: Bool = false, isRemote: Bool = false,
             ownerName: String? = nil, people: Int = 1, connection: PondConnection = .live, connectionLine: String? = nil, start: PondChrome.Start = .own,
-            startBlockedReason: String? = nil, canWrite: Bool = true, can: PondCan? = nil, startReason: String? = nil
+            canWrite: Bool = true, can: PondCan? = nil, startReason: String? = nil
         ) {
             self.can = can ?? PondCan(role: role); self.startReason = startReason
             self.role = role; self.hasPond = hasPond; self.isLocal = isLocal; self.plainFolder = plainFolder; self.isRemote = isRemote
             self.ownerName = ownerName; self.people = people; self.connection = connection; self.connectionLine = connectionLine; self.start = start
-            self.startBlockedReason = startBlockedReason; self.canWrite = canWrite
+            self.canWrite = canWrite
         }
     }
 
@@ -136,7 +134,6 @@ public struct PondDashboardHeader: Sendable, Equatable {
             start = .closed(reason: closedStartReason(f))
         }
         if !f.can.allows(.startDuck) { start = .closed(reason: closedStartReason(f)) }
-        if case .open = start, let why = f.startBlockedReason { start = .closed(reason: why) }
         if case .closed(let reason) = start { closedLine = reason }
 
         let owns = f.role == .owner && !f.isRemote

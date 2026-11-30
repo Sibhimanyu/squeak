@@ -60,3 +60,13 @@ one shared view above the pages, `PondPageChrome`). Esc steps back one level (`E
 
 - Cursors: the hand comes from shared styles. Use `.buttonStyle(.squeakPlain)` (never `.plain`), `.clickable { }` (never `onTapGesture`), and apply `pointerHand(isEnabled)` in every custom ButtonStyle. `CursorRuleTests` scans the source and fails otherwise (docs/specs/14-cursors.md).
 - The composer's `/` list is the daemon's: `GET /native/sessions/<id>/commands` (Squeak's `/compact` first, then skills and plugin commands). The Mac draws it; it does not scan disk or read init `slash_commands`.
+- Starting a Duck has one front door (spec 22, `docs/specs/22-start-a-duck.md`): `AppModel.openStart(pondKey:place:from:)`
+  (`NewChatController.swift`). The Dashboard button, sidebar "+", New duck, Main row, `PondWorkspaces`, the centre "+",
+  Back/Forward, ⌘N and the palette (which pick a Pond with `NewThreadTarget`, else New pond when there are none) and a
+  plain-folder Pond's "+" all call it. It reads the Pond's `start` answer (`PondStartAnswer`, decoded on `PondSummary`;
+  `PondSummary.startAnswer` is the one fallback to `canStartHere` for an older host) and `PondStartDoor.open` (SqueakMacCore)
+  builds the New duck page: Pond-wide, runs here or on the Owner's Mac, the daemon's defaults, a Stream only when the caller
+  named one. A refusal is the daemon's sentence: under the Dashboard's start button (`PondsModel.startRefusals`, kept until the
+  Pond starts again, never in `ponds.note`/`native.note`), or on the New duck page's error line with Start off. Never add a
+  second decision of may/where/which Mac in a view. A 201 with `warning` is a success (the Duck opens; the warning is only
+  logged). `StartAnswerTests` runs the shared fixture `src/native/fixtures/start-answers.json` through it.

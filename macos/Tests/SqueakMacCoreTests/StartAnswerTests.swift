@@ -2,14 +2,11 @@ import Foundation
 import Testing
 @testable import SqueakMacCore
 
-/// Spec 22 (docs/specs/22-start-a-duck.md): one fixture of Pond kinds with the expected start answer, shared with the
-/// daemon's tests (`src/native/fixtures/start-answers.json`, read by `src/flotilla/mount.test.ts` and
-/// `shared-diff-start.test.ts`). These check the Mac's entry points against it: `PondThreadEntry.resolve` (what the Pond
-/// dashboard's "Start a duck" opens, through `PondStartThread.offer`) and `NewThreadTarget.resolve` (the sidebar "+",
-/// New duck and the new-duck shortcut). Cases that are wrong today sit inside `withKnownIssue`; slice 22.5 flips them.
-///
-/// `PondDashboard.startThread` and the page itself live in the app target (`macos/Sources/SqueakMac`), which is not
-/// testable from here; this covers what Core exposes of them.
+/// Spec 22 (docs/specs/22-start-a-duck.md), slice 22.5: the Mac opens what the daemon says. One fixture of Pond kinds with the
+/// expected start answer, shared with the daemon's tests (`src/native/fixtures/start-answers.json`). Each case's `answer` is
+/// decoded as the Pond's `start` and handed to the one front door (`PondStartDoor`); what the Mac opens or refuses must be that
+/// answer, for every kind of Pond. The entry points themselves live in the app target; a source scan checks they all call
+/// the one function.
 @Suite struct StartAnswerTests {
     struct Fixture: Decodable {
         struct Pond: Decodable {
@@ -20,126 +17,211 @@ import Testing
             var heldHere: Bool
             var startDucks: String?
         }
-        struct Refusal: Decodable, Equatable { var reason: String; var sentence: String }
-        struct Answer: Decodable {
-            var may: Bool
-            var runsOn: String?
-            var `where`: String?
-            var refusal: Refusal?
-        }
         struct Case: Decodable {
             var name: String
             var pond: Pond
-            var answer: Answer
+            var answer: PondStartAnswer
         }
         var cases: [Case]
     }
 
-    static func load() throws -> [Fixture.Case] {
+    static var repoRoot: URL {
         // The repo root is four levels above this file: SqueakMacCoreTests, Tests, macos, the repo.
         var root = URL(fileURLWithPath: #filePath)
         for _ in 0..<4 { root.deleteLastPathComponent() }
-        let url = root.appendingPathComponent("src/native/fixtures/start-answers.json")
+        return root
+    }
+
+    static func load() throws -> [Fixture.Case] {
+        let url = repoRoot.appendingPathComponent("src/native/fixtures/start-answers.json")
         return try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url)).cases
     }
 
-    /// The Pond as the daemon's list sends it for this kind. `canStartHere` is the daemon's word: true on the Owner's own
-    /// Mac when it holds the project, false for a Member (a Member's Duck runs on the Owner's Mac); nil is a host that sent none.
-    static func summary(_ c: Fixture.Case, canStartHere: Bool?) -> PondSummary {
-        let role = PondRole(rawValue: c.pond.role) ?? .viewer
-        return PondSummary(
-            id: "p", name: "StuTalk", role: role, memberCount: c.pond.shared ? 2 : 1,
-            gitRemote: c.pond.remote ? "git@github.com:a/b.git" : nil,
-            projectId: c.pond.heldHere ? "proj" : nil, local: !c.pond.shared, canStartHere: canStartHere, ownerName: "Sibhi")
+    /// The raw JSON of one case's answer, so a Pond can be decoded the way the daemon's list sends it (with `start`).
+    static func answerJSON(_ name: String) throws -> String {
+        let url = repoRoot.appendingPathComponent("src/native/fixtures/start-answers.json")
+        let root = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let cases = try #require(root["cases"] as? [[String: Any]])
+        let one = try #require(cases.first { $0["name"] as? String == name })
+        return String(decoding: try JSONSerialization.data(withJSONObject: try #require(one["answer"])), as: UTF8.self)
     }
 
-    /// What the Mac answers today, in the fixture's words.
-    static func macAnswer(_ c: Fixture.Case, canStartHere: Bool?) -> (may: Bool, runsOn: String?, sentence: String?) {
-        let pond = summary(c, canStartHere: canStartHere)
-        switch PondThreadEntry.resolve(pond: pond, workspaces: [], projectKind: c.pond.kind, hasMain: c.pond.kind == "git") {
-        case .open(_, let context): return (true, context.runsOnOwner ? "owner" : "here", nil)
-        case .refuse(let why): return (false, nil, why)
-        }
+    /// The Pond as `GET /native/ponds` sends it for this kind, `start` included.
+    static func summary(_ c: Fixture.Case) throws -> PondSummary {
+        let local = !c.pond.shared
+        let remote = c.pond.remote ? #","gitRemote":"git@github.com:a/b.git""# : ""
+        let project = c.pond.heldHere ? #","projectId":"proj""# : ""
+        let json = #"{"id":"p","name":"StuTalk","role":"\#(c.pond.role)","memberCount":\#(c.pond.shared ? 2 : 1),"local":\#(local),"ownerName":"Sibhi","canStartHere":\#(c.pond.role == "owner" && c.pond.heldHere),"start":\#(try answerJSON(c.name))\#(remote)\#(project)}"#
+        return try JSONDecoder().decode(PondSummary.self, from: Data(json.utf8))
     }
 
-    static func hostSays(_ c: Fixture.Case) -> Bool? {
-        c.pond.role == "owner" && c.pond.heldHere ? true : false
-    }
-
-    /// Whether the Mac's answer equals the fixture's.
-    static func agrees(_ c: Fixture.Case, canStartHere: Bool?) -> Bool {
-        let got = macAnswer(c, canStartHere: canStartHere)
-        guard got.may == c.answer.may, got.runsOn == c.answer.runsOn else { return false }
-        return c.answer.refusal.map { $0.sentence == got.sentence } ?? true
+    static func subject(_ c: Fixture.Case, pond: PondSummary?) -> PondStartDoor.Subject {
+        PondStartDoor.Subject(pond: pond, projectId: c.pond.heldHere ? "proj" : nil, name: "StuTalk", isPlainFolder: c.pond.kind == "folder", hasMain: c.pond.kind == "git")
     }
 
     @Test func theFixtureHasEveryPondKind() throws {
         let cases = try Self.load()
         #expect(cases.count >= 9)
         #expect(cases.contains { $0.pond.kind == "folder" && !$0.pond.shared && $0.pond.role == "owner" && $0.answer.may })
-        #expect(cases.allSatisfy { $0.answer.where == "pond" || !$0.answer.may })
+        #expect(cases.allSatisfy { $0.answer.scope == "pond" || !$0.answer.may })
         let viewers = Set(cases.filter { $0.pond.role == "viewer" }.compactMap { $0.answer.refusal?.sentence })
         #expect(viewers == ["Viewers can\u{2019}t start Ducks."])
     }
 
-    /// The Mac with the daemon's answer in hand: the Owner's Pond opens the page, a Member's runs on the Owner's Mac, a
-    /// Viewer is refused with the one sentence. Wrong today: the Viewer sentence's case, and the Room-first Member refusal: the Mac asks `PondCan(role:)`
-    /// (a Member may), not the Pond policy, so it opens a page the daemon will refuse. Flips in 22.5.
-    @Test func dashboardStartMatchesTheFixtureWhenTheDaemonAnswers() throws {
+    /// `start` rides on the Pond as the daemon wrote it, and decodes to the fixture's own answer.
+    @Test func theListCarriesTheAnswerAndTheMacReadsItAsWritten() throws {
         for c in try Self.load() {
-            let host = Self.hostSays(c)
-            if c.name.contains("Room first") || c.pond.role == "viewer" {
-                // Room first: the Mac ignores the Pond policy. Viewer: the Mac says "ducks", the shared sentence says "Ducks".
-                withKnownIssue("Wrong today (spec 22): the Mac decides on its own; 22.5 flips this.") {
-                    #expect(Self.agrees(c, canStartHere: host), Comment(rawValue: c.name))
-                }
-            } else {
-                #expect(Self.agrees(c, canStartHere: host), Comment(rawValue: c.name))
-            }
+            let pond = try Self.summary(c)
+            #expect(pond.start == c.answer, Comment(rawValue: c.name))
+            #expect(pond.startAnswer == c.answer, Comment(rawValue: c.name))
+            #expect(pond.startAnswer.startsHere == (c.answer.may && c.answer.runsOn == .here), Comment(rawValue: c.name))
         }
     }
 
-    /// Bug A, the dead button: with no `canStartHere` in the Pond (an older host, a list that has not caught up), the Owner's
-    /// Pond with no Git remote falls to "needs a Git remote" and the refusal never shows. StuTalk is exactly that. The Pond
-    /// with a remote opens. Flips in 22.5, when the Mac stops deciding and opens what the daemon says.
-    @Test func dashboardStartForAPondWithNoRemoteDoesNotRefuseTheOwner() throws {
-        let cases = try Self.load().filter { $0.pond.role == "owner" }
-        for c in cases {
-            if c.pond.remote {
-                #expect(Self.agrees(c, canStartHere: nil), Comment(rawValue: c.name))
-            } else {
-                withKnownIssue("Wrong today (spec 22): \"needs a Git remote\" is false for an Owner's Pond; 22.5 flips this.") {
-                    #expect(Self.agrees(c, canStartHere: nil), Comment(rawValue: c.name))
+    /// What the Mac opens or refuses for each Pond kind is the daemon's answer: may or not, which Mac, the sentence.
+    @Test func everyKindOfPondOpensOrRefusesAsTheDaemonSays() throws {
+        for c in try Self.load() {
+            let opening = PondStartDoor.open(Self.subject(c, pond: try Self.summary(c)))
+            #expect(opening.may == c.answer.may, Comment(rawValue: c.name))
+            #expect(opening.refusal == c.answer.refusal?.sentence, Comment(rawValue: c.name))
+            if c.answer.may {
+                #expect(opening.context.runsOnOwner == (c.answer.runsOn == .owner), Comment(rawValue: c.name))
+                #expect(opening.context.pondName == "StuTalk", Comment(rawValue: c.name))
+                if c.answer.runsOn == .here {
+                    // Pond-wide: no Stream named, and a folder Pond has no Stream picker.
+                    #expect(opening.page == .thread(projectId: "proj", workspaceId: nil), Comment(rawValue: c.name))
+                    #expect(opening.context.showsPicker == (c.pond.kind == "git"), Comment(rawValue: c.name))
+                    if c.pond.kind == "folder" { #expect(opening.context.choice == .new, Comment(rawValue: c.name)) }
                 }
             }
         }
     }
 
-    /// The StuTalk case by name, at the button's own decision (`PondStartThread.offer`): the Owner's empty local folder
-    /// is offered a start, and never "needs a Git remote". With the daemon's `canStartHere: true` that holds today.
-    @Test func stuTalkIsOfferedAStartWhenTheDaemonSaysSo() throws {
+    /// A host that sends no `start` reads `canStartHere`, in the one place that does (`PondSummary.startAnswer`).
+    @Test func anOlderHostFallsBackToCanStartHereInOnePlace() throws {
+        let here = PondSummary(id: "p", name: "A", canStartHere: true)
+        #expect(here.start == nil && here.startAnswer == .derived(canStartHere: true) && here.startAnswer.startsHere)
+        let owner = PondSummary(id: "p", name: "A", role: .member, canStartHere: false)
+        #expect(owner.startAnswer.may && owner.startAnswer.runsOn == .owner)
+        #expect(PondSummary(id: "p", name: "A").startAnswer.startsHere)
+        // A garbled `start` reads as nothing, never a failed list.
+        let bad = try JSONDecoder().decode(PondSummary.self, from: Data(#"{"id":"p","name":"A","start":"yes"}"#.utf8))
+        #expect(bad.start == nil)
+    }
+
+    /// StuTalk by name, end to end in Core: the decoded Pond plus the front door give the New duck page for that Pond, with no
+    /// redirect and no refusal, whether the host sent `start`, only `canStartHere`, or nothing.
+    @Test func stuTalkOpensItsOwnNewDuckPage() throws {
         let c = try #require(try Self.load().first { $0.name.contains("StuTalk") })
-        #expect(PondStartThread.offer(for: Self.summary(c, canStartHere: true)) == .start)
-        withKnownIssue("Wrong today (spec 22): the offer falls back to the Git-remote rule; 22.5 flips this.") {
-            #expect(PondStartThread.offer(for: Self.summary(c, canStartHere: nil)) == .start)
+        let withStart = try Self.summary(c)
+        let onlyFlag = PondSummary(id: "p", name: "StuTalk", projectId: "proj", local: true, canStartHere: true)
+        let nothing = PondSummary(id: "p", name: "StuTalk", projectId: "proj", local: true)
+        for pond in [withStart, onlyFlag, nothing] {
+            let opening = PondStartDoor.open(Self.subject(c, pond: pond))
+            #expect(opening.refusal == nil)
+            #expect(opening.page == .thread(projectId: "proj", workspaceId: nil))
+            #expect(opening.context.projectId == "proj" && opening.context.choice == .new && !opening.context.showsPicker && !opening.context.runsOnOwner)
+            // The page the front door names is the page that opens: nothing moves it to another Pond or to New pond.
+            let ids = ["proj", "other"]
+            #expect(NewThreadTarget.resolve(opening.page, projectIds: ids) == opening.page)
+            #expect(NewThreadTarget.resolve(.thread(projectId: nil, workspaceId: nil), projectIds: ["proj"], preferredProjectId: "proj") == opening.page)
         }
     }
 
-    /// The sidebar "+", New duck and the new-duck shortcut for a Pond in a plain folder with no stream yet: the New duck page
-    /// for that Pond (ADR 0003: a folder Pond starts in its folder; a Stream is never required), not a redirect. Git Ponds
-    /// open already. Flips in 22.5.
-    @Test func newDuckForAFolderPondOpensThatPondsPage() throws {
-        for c in try Self.load() where c.pond.role == "owner" {
-            let pond = NewThreadTarget.Pond(id: "proj", isPlainFolder: c.pond.kind == "folder")
-            let want = NewPage.thread(projectId: "proj", workspaceId: nil)
-            let check = {
-                #expect(NewThreadTarget.resolve(want, ponds: [pond], workspaceProjectIds: []) == want, Comment(rawValue: c.name))
-            }
-            if c.pond.kind == "folder" {
-                withKnownIssue("Wrong today (spec 22): \"a plain folder starts only in a stream that exists\"; 22.5 flips this.", check)
-            } else {
-                check()
-            }
+    /// The Pond is the project id: a Pond with a lookalike name does not change which Pond a start opens.
+    @Test func thePondIsTheProjectIdNeverTheName() throws {
+        let c = try #require(try Self.load().first { $0.name.contains("StuTalk") })
+        let pond = PondSummary(id: "p", name: "StuTalk", projectId: "proj-a", start: PondStartAnswer(may: true, runsOn: .here, scope: "pond"))
+        let subject = PondStartDoor.Subject(pond: pond, projectId: "proj-a", name: "StuTalk", isPlainFolder: c.pond.kind == "folder", hasMain: false)
+        #expect(PondStartDoor.open(subject).page == .thread(projectId: "proj-a", workspaceId: nil))
+        // A Stream only when the caller named one.
+        let named = PondStartDoor.open(subject, stream: "w1")
+        #expect(named.page == .thread(projectId: "proj-a", workspaceId: "w1") && named.context.choice == .existing("w1"))
+    }
+
+    @Test func theDaemonsDefaultsRideInTheContext() {
+        let defaults = PondStartAnswer.Defaults(agent: "claude", model: "opus-5")
+        let pond = PondSummary(id: "p", name: "New", projectId: "proj", start: PondStartAnswer(may: true, runsOn: .here, scope: "pond", defaults: defaults))
+        #expect(PondStartDoor.open(.init(pond: pond, projectId: "proj", name: "New", isPlainFolder: true, hasMain: false)).context.defaults == defaults)
+    }
+
+    /// The daemon's defaults fill in only when the person has chosen no model: a picked model (or preset) stands, and a default
+    /// the loaded list does not carry is ignored.
+    @Test func daemonDefaultsNeverOverrideThePersonsChoice() {
+        let models = [DaemonChatModel(id: "opus", agent: "claude", label: "Opus", levels: []),
+                      DaemonChatModel(id: "sonnet", agent: "claude", label: "Sonnet", levels: []),
+                      DaemonChatModel(id: "gpt", agent: "codex", label: "GPT", levels: [])]
+        let d = PondStartAnswer.Defaults(agent: "claude", model: "sonnet")
+        var fresh = NativeNewChatForm(); fresh.setModels(models)
+        #expect(fresh.modelId == "opus" && !fresh.modelPicked)
+        fresh.applyDaemonDefaults(d)
+        #expect(fresh.modelId == "sonnet")
+        var picked = NativeNewChatForm(); picked.setModels(models); picked.pick(modelId: "opus")
+        picked.applyDaemonDefaults(d)
+        #expect(picked.modelId == "opus")
+        var unknown = NativeNewChatForm(); unknown.setModels(models)
+        unknown.applyDaemonDefaults(.init(agent: "claude", model: "gone"))
+        #expect(unknown.modelId == "opus")
+        var codex = NativeNewChatForm(); codex.setModels(models)
+        codex.applyDaemonDefaults(.init(agent: "codex", model: "gpt"))
+        #expect(codex.agent == .codex && codex.modelId == "gpt")
+        var none = NativeNewChatForm(); none.setModels(models)
+        none.applyDaemonDefaults(nil)
+        #expect(none.modelId == "opus")
+    }
+
+    /// A refusal is kept for the control that was pressed until that Pond starts again; a page appearing does not clear it
+    /// (nothing in the store clears itself), and it is not `PondsModel.note`.
+    @Test func aRefusalIsKeptForTheControlAndNotClearedOnAppear() throws {
+        var refusals = StartRefusals()
+        let c = try #require(try Self.load().first { $0.pond.role == "viewer" })
+        let opening = PondStartDoor.open(Self.subject(c, pond: try Self.summary(c)))
+        let sentence = try #require(opening.refusal)
+        refusals.record(sentence, for: "proj")
+        // Any number of reads (the Dashboard appearing, redrawing) leaves it.
+        for _ in 0..<3 { #expect(refusals.sentence(for: "proj") == sentence) }
+        #expect(refusals.sentence(for: "other") == nil)
+        refusals.clear("proj")
+        #expect(refusals.sentence(for: "proj") == nil)
+    }
+
+    // MARK: Every entry point uses the one function
+
+    private static func source(_ path: String) throws -> String {
+        try String(contentsOf: repoRoot.appendingPathComponent("macos/Sources/SqueakMac").appendingPathComponent(path), encoding: .utf8)
+    }
+
+    /// Each control that starts a Duck in a Pond calls `openStart(pondKey:)`; none still reaches for the old doors.
+    @Test func everyEntryPointCallsTheOneFunction() throws {
+        let entries = [
+            "Ponds/PondDashboard.swift",     // the Dashboard's start button
+            "WorkbenchSidebar.swift",        // sidebar "+", New duck, the Main row, the Pond's "+"
+            "Ponds/PondWorkspaces.swift",    // the Pond page's own-folder "New duck"
+            "WorkbenchCentre.swift",         // the centre's "+"
+            "AppModel.swift",                // Back and Forward replay
+            "NewChatController.swift",       // ⌘N, the palette, a Pond named by a page, the Pond "+" of a plain folder
+        ]
+        for file in entries { #expect(try Self.source(file).contains("openStart("), Comment(rawValue: file)) }
+        let dir = Self.repoRoot.appendingPathComponent("macos/Sources/SqueakMac")
+        let files = try #require(FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil))
+        let banned = ["PondThreadEntry", "PondStartThread", "openNewMainThread", "PondHomeView.startThread", "static func startThread(key"]
+        var hits: [String] = []
+        for case let url as URL in files where url.pathExtension == "swift" {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            for token in banned where text.contains(token) { hits.append("\(url.lastPathComponent): \(token)") }
+            // The one place that picks a Pond for ⌘N is the controller; no view redirects through it.
+            if url.lastPathComponent != "NewChatController.swift", text.contains("NewThreadTarget.resolve(") { hits.append("\(url.lastPathComponent): NewThreadTarget.resolve") }
         }
+        #expect(hits.isEmpty, "old start doors still in use: \(hits)")
+    }
+
+    /// The front door says no next to the control; it never writes `ponds.note` or `native.note`.
+    @Test func theFrontDoorNeverUsesTheNotes() throws {
+        let controller = try Self.source("NewChatController.swift")
+        let start = try #require(controller.range(of: "func openStart("))
+        let body = String(controller[start.lowerBound...].prefix(upTo: try #require(controller[start.lowerBound...].range(of: "\n    }\n")).lowerBound))
+        #expect(!body.contains(".note"), "openStart must not write a note: \(body)")
+        let dashboard = try Self.source("Ponds/PondDashboard.swift")
+        #expect(dashboard.contains("startRefusal(key: key)") && dashboard.contains("from: .dashboard"))
     }
 }

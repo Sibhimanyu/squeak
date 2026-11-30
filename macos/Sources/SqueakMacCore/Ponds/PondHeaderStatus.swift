@@ -86,18 +86,10 @@ public struct PondHeaderStatus: Sendable, Equatable {
     public var info: String?
     public var indicator: PondHeaderIndicator
 
-    /// The short line shown in place of the long sentence when this Mac cannot start threads in the pond.
-    public static let shareOnlyLine = "Ducks can only be shared into this pond"
-
-    /// `access`: the line for an ordinary pond (role, people). `offer`: what the Start button may do here.
+    /// `access`: the line for an ordinary pond (role, people).
     /// `readShown`: `PondReadTracker.isShown` for this pond.
-    public static func make(access: String, local: Bool, offer: PondStartThread?, freshness: PondFreshness, readShown: Bool) -> PondHeaderStatus {
-        var line = access
-        var info: String?
-        if !local, case .shareOnly(let why)? = offer {
-            line = shareOnlyLine
-            info = why
-        }
+    public static func make(access: String, local _: Bool, freshness: PondFreshness, readShown: Bool) -> PondHeaderStatus {
+        let line = access
         let indicator: PondHeaderIndicator
         switch freshness {
         case .live: indicator = .none
@@ -105,6 +97,6 @@ public struct PondHeaderStatus: Sendable, Equatable {
         case .couldntRead: indicator = .retry(help: freshness.line ?? "")
         case .offline, .stale: indicator = .problem(help: [freshness.line, freshness.writesDisabledReason].compactMap { $0 }.joined(separator: " "))
         }
-        return PondHeaderStatus(accessLine: line, info: info, indicator: indicator)
+        return PondHeaderStatus(accessLine: line, info: nil, indicator: indicator)
     }
 }

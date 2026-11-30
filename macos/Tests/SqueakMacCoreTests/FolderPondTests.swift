@@ -32,11 +32,10 @@ import Testing
 
     @Test func aFolderPondStartsItsThreadInTheFolderWithNoPicker() {
         let pond = PondSummary(id: "p", name: "notes", projectId: "proj", canStartHere: true)
-        guard case .open(let page, let c) = PondThreadEntry.resolve(pond: pond, workspaces: [], projectKind: "folder") else { Issue.record("x"); return }
-        #expect(page == .thread(projectId: "proj", workspaceId: nil) && c.choice == .new && !c.showsPicker)
+        let folder = PondStartDoor.open(.init(pond: pond, projectId: "proj", name: "notes", isPlainFolder: true, hasMain: false))
+        #expect(folder.page == .thread(projectId: "proj", workspaceId: nil) && folder.context.choice == .new && !folder.context.showsPicker)
         // A repository with no stream yet still offers the picker (its first stream is new).
-        guard case .open(_, let g) = PondThreadEntry.resolve(pond: pond, workspaces: [], projectKind: "git") else { Issue.record("x"); return }
-        #expect(g.showsPicker)
+        #expect(PondStartDoor.open(.init(pond: pond, projectId: "proj", name: "notes", isPlainFolder: false, hasMain: false)).context.showsPicker)
     }
 
     @Test func theConfirmCountsFilesAndSize() {
