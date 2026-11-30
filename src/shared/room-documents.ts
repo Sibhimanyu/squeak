@@ -3,11 +3,11 @@
 // src/flotilla, src/native or src/remote; only src/shared. `flotilla/room-sync.ts` re-exports these.
 
 import { readMemberAct, type MemberAct } from "./pond-documents.js";
-import { DOC_ID, readKey } from "./pond-wire.js";
+import { DOC_ID, readKey, type TaskState } from "./pond-wire.js";
 
 export type RoomPostKind = "working" | "done" | "needs" | "message" | "handoff" | "plan";
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
-export type TaskState = "waiting" | "working" | "blocked" | "done" | "dropped";
+export type { TaskState };
 /** What a person's posts say once they are out of a Pond: "left", or "former" once their account is gone. */
 export type Standing = "left" | "former";
 export const readStanding = (v: unknown): Standing | undefined => (v === "left" || v === "former" ? v : undefined);
