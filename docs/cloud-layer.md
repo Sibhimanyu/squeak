@@ -19,6 +19,12 @@ Database implementation for older installs (see "What is still on Firebase").
   The NoSQL table `squeak_docs` uses `channels/<channelId>/<kind>` as its partition key and the document ID as
   its sort key. Channel payloads are sealed by the devices.
 - Data Streams wakes watchers after writes. Clients read through the store and poll as a fallback.
+- Kind sets come from `kinds.json` plus the generated `kind-tags.json`, read by `squeak_relay/kinds.js` (`FEED_KINDS`,
+  `POND_KINDS`, `WRITE_SCOPE_KINDS`, `RELAY_OWNED_KINDS`, `ROOM_KINDS`, `NO_KEY_PUT_KINDS`). Never write a kind list by hand in
+  another relay file. The Pond id and email shapes and `normEmail` come from the generated `ids.js`; partition and table
+  key strings come from `relay-keys.js`. To change any of it, edit `src/shared/pond-wire.ts` (the tags live on
+  `RELAY_KINDS`) and run `npx tsx scripts/gen-relay-wire.ts`; `src/shared/pond-wire.test.ts` fails on drift and
+  `cloud/catalyst-relay/test/kinds.test.ts` pins the derived sets.
 
 ## Devices and migration
 

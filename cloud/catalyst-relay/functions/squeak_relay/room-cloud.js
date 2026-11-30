@@ -14,14 +14,14 @@
 const CAP_BYTES = 25 * 1024 * 1024;
 /** After a page-out the Room is brought down to this share of the cap, so the next posts do not page out again at once. */
 const KEEP_SHARE = 0.9;
-const ROOM_KINDS = ["room", "rposts"];
-const COUNTER_PK = "roombytes";
+const ROOM_KINDS = [...require("./kinds").ROOM_KINDS];
+const { COUNTER_PK, kindPk: keyPk } = require("./relay-keys");
 const NOTE_KIND = "roomnote";
 const NOTE_DOC = "trim";
 
 /** `createRoomCloud({ store, feed, capBytes?, blobs? })`: `wrote()` after a Room document is stored; `note()` reads the page-out note. */
 function createRoomCloud({ store, feed, capBytes = CAP_BYTES, blobs = null }) {
-  const kindPk = (channel, kind) => `channels/${channel}/${kind}`;
+  const kindPk = keyPk;
   const seqOf = (json) => {
     try {
       const n = Number(JSON.parse(json).seq);

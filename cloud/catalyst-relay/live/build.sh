@@ -6,7 +6,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 FN="$HERE/../functions/squeak_relay"
 OUT="${1:-$HERE/build}"
 rm -rf "$OUT"; mkdir -p "$OUT"
-for f in "$FN"/*.js "$FN"/kinds.json "$FN"/people-schema.json "$FN"/package.json; do cp "$f" "$OUT/$(basename "$f")"; done
+for f in "$FN"/*.js "$FN"/kinds.json "$FN"/kind-tags.json "$FN"/people-schema.json "$FN"/package.json; do cp "$f" "$OUT/$(basename "$f")"; done
 for f in hub.js fanout.js server.js; do cp "$HERE/$f" "$OUT/$f"; done
 node -e '
 const fs=require("fs"),p=process.argv[1]+"/package.json",j=JSON.parse(fs.readFileSync(p,"utf8"));

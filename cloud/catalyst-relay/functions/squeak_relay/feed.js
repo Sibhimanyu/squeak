@@ -16,8 +16,7 @@
 // The store port (index.js, tests): claim(pk, doc, json) -> true, or false when the row exists (insert only, never an
 // overwrite); range(pk, afterDoc|null, limit) -> [{doc, json}] strictly after afterDoc, ascending by doc. A store without
 // both has no feed: writes go unstamped and /changes answers 404, so every older deployment behaves as before.
-const FEED_PK = "feed";
-const HEAD_PK = "feedhead";
+const { FEED_PK, HEAD_PK } = require("./relay-keys");
 const PAD = 12;
 const HINT_EVERY = 8;
 const PAGE = 100;
@@ -25,20 +24,7 @@ const MAX_TRIES = 40;
 
 const pad = (n) => String(n).padStart(PAD, "0");
 /** The content kinds of a Pond channel: the ones that are stamped and appear in the feed (relay-owned kinds, history and Mac-channel kinds do not). */
-const FEED_KINDS = new Set([
-  "pond",
-  "members",
-  "joins",
-  "threads",
-  "tevents",
-  "holds",
-  "tcmds",
-  "keys",
-  "room",
-  "rposts",
-  "rtasks",
-  "roomnote",
-]);
+const { FEED_KINDS } = require("./kinds");
 
 function createFeed(store) {
   const enabled = typeof store.claim === "function" && typeof store.range === "function";

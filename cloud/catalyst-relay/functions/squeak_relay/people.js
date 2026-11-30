@@ -15,6 +15,7 @@
 //   clear(table)                        -> number deleted
 const crypto = require("node:crypto");
 const { CHANNEL } = require("./rules");
+const { normEmail } = require("./ids");
 const { maskEmail, validEmail } = require("./mail");
 
 /** The most people in a Pond, the Owner included. */
@@ -26,7 +27,8 @@ const ROLES = new Set(["owner", "member", "viewer"]);
 const INVITE_ROLES = new Set(["member", "viewer"]);
 const DEVICE_KINDS = new Set(["mac", "ios", "web"]);
 const SETTLED = new Set(["joined", "declined", "withdrawn", "expired"]);
-const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}$/;
+/** The shape the people tables accept. Its host cap is 190, not the loose shape's 255 (ids.js), so no stored answer changes. */
+const EMAIL_SHAPE_PEOPLE = /^[^\s@]{1,64}@[^\s@]{1,190}$/;
 const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 const VARCHAR = 255;
 const FULL = `This Pond holds ${MAX_MEMBERS} people, counting invitations. Withdraw an invitation or remove someone first.`;
@@ -87,10 +89,6 @@ const nameColumn = (raw) => {
   return out;
 };
 
-const normEmail = (e) =>
-  String(e ?? "")
-    .trim()
-    .toLowerCase();
 const emailHash = (email) => crypto.createHash("sha256").update(email).digest("base64url");
 const need = (cond, message) => {
   if (!cond) throw new PeopleError("invalid", message);
@@ -161,7 +159,7 @@ function createPeople(deps) {
   async function upsertAccount(input) {
     need(isId(input.userId), "userId");
     const email = normEmail(input.email);
-    need(EMAIL.test(email), "email");
+    need(EMAIL_SHAPE_PEOPLE.test(email), "email");
     const name = nameColumn(input.name);
     const t = now();
     // A name is never blanked: a request that carries none (a Mac key, a sign-in without a profile) keeps the stored one.
@@ -433,7 +431,7 @@ function createPeople(deps) {
     need(isId(input.inviteId) && isId(input.invitedBy), "ids");
     need(isPond(input.pondId), "pondId");
     const email = normEmail(input.email);
-    need(EMAIL.test(email), "email");
+    need(EMAIL_SHAPE_PEOPLE.test(email), "email");
     need(INVITE_ROLES.has(input.role), "role");
     need(Number(input.expiresAt) > now(), "expiresAt");
     if (!(await getPond(input.pondId))) throw new PeopleError("no-pond", "No such Pond.");
@@ -865,6 +863,7 @@ module.exports = {
   decodeText,
   MAX_MEMBERS,
   INVITE_TTL_MS,
+  EMAIL_SHAPE_PEOPLE,
   ROLES,
   TABLES: T,
 };

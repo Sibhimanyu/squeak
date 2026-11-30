@@ -1,8 +1,8 @@
 // The access rules, mirroring firebase/database.rules.json exactly:
 // channels/<22-64 [A-Za-z0-9_-]>/<kind>/<doc: 1-80 [A-Za-z0-9_-]>, kinds from kinds.json (the one list the
 // relay and its tests share), a document is {box, sig?, device?, at?} and nothing else.
-const KINDS = new Set(require("./kinds.json"));
-const CHANNEL = /^[A-Za-z0-9_-]{22,64}$/;
+const { ALL_KINDS: KINDS } = require("./kinds");
+const { POND_ID: CHANNEL } = require("./ids");
 const DOC = /^[A-Za-z0-9_-]{1,80}$/;
 /** `box` must be shorter than this (characters), as in the RTDB rule. */
 const MAX_BOX = 900000;

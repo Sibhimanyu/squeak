@@ -1,10 +1,10 @@
-// Writes the relay's copies of the shared wire constants (kinds.json, ids.js) from src/shared/pond-wire.ts.
+// Writes the relay's copies of the shared wire constants (kinds.json, kind-tags.json, ids.js) from src/shared/pond-wire.ts.
 // Usage: npx tsx scripts/gen-relay-wire.ts   (pond-wire.test.ts fails when the committed files differ). Never edit the outputs.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { EMAIL_SHAPE, EMAIL_STRICT, POND_ID, RELAY_KINDS } from "../src/shared/pond-wire.js";
+import { EMAIL_SHAPE, EMAIL_STRICT, POND_ID, RELAY_KINDS, type KindTag, kindsWith } from "../src/shared/pond-wire.js";
 
 const RELAY_DIR = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -19,6 +19,21 @@ export function kindsJsonText(): string {
       2,
     ) + "\n"
   );
+}
+
+const TAGS: readonly KindTag[] = ["feed", "pond", "write-scope", "relay-owned", "room-content", "no-key-put"];
+
+/** The kind sets by tag, in kinds.json order; kinds.js turns each list into a Set. */
+export function kindTagsJsonText(): string {
+  // Written the way prettier formats JSON (an array stays on one line when it fits in 80 columns), so format:check passes.
+  const rows = TAGS.map((t, i) => {
+    const kinds = kindsWith(t);
+    const comma = i < TAGS.length - 1 ? "," : "";
+    const inline = `  ${JSON.stringify(t)}: ${JSON.stringify(kinds).replace(/,/g, ", ")}${comma}`;
+    if (inline.length <= 80) return inline;
+    return `  ${JSON.stringify(t)}: [\n${kinds.map((k) => `    ${JSON.stringify(k)}`).join(",\n")}\n  ]${comma}`;
+  });
+  return `{\n${rows.join("\n")}\n}\n`;
 }
 
 export function idsJsText(): string {
@@ -45,6 +60,7 @@ module.exports = { POND_ID, EMAIL_SHAPE, EMAIL_STRICT, normEmail };
 
 export const RELAY_WIRE_FILES = {
   "kinds.json": kindsJsonText,
+  "kind-tags.json": kindTagsJsonText,
   "ids.js": idsJsText,
 } as const;
 

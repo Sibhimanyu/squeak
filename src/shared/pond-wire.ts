@@ -36,9 +36,10 @@ export const normEmail = (e: unknown): string =>
 /**
  * Tags on a relay document kind. `feed`: stamped into the Pond feed. `pond`: belongs to Ponds (every other kind is the
  * iPhone's, the voice add-on's or history). `write-scope`: a guest's token may write it. `relay-owned`: no Pond token
- * may touch it.
+ * may touch it. `room-content`: the Room's posts (blob references and the Room byte cap count these). `no-key-put`: the
+ * relay key itself never PUTs it.
  */
-export type KindTag = "feed" | "pond" | "write-scope" | "relay-owned";
+export type KindTag = "feed" | "pond" | "write-scope" | "relay-owned" | "room-content" | "no-key-put";
 
 /**
  * Every relay document kind, in kinds.json order (the generated file keeps this order byte for byte).
@@ -67,11 +68,11 @@ export const RELAY_KINDS: ReadonlyArray<{ kind: string; tags: readonly KindTag[]
   { kind: "holds", tags: ["feed", "pond", "write-scope"] },
   { kind: "tcmds", tags: ["feed", "pond", "write-scope"] },
   { kind: "keys", tags: ["feed", "pond"] },
-  { kind: "room", tags: ["feed", "pond"] },
-  { kind: "rposts", tags: ["feed", "pond", "write-scope"] },
+  { kind: "room", tags: ["feed", "pond", "room-content"] },
+  { kind: "rposts", tags: ["feed", "pond", "write-scope", "room-content"] },
   { kind: "rtasks", tags: ["feed", "pond"] },
-  { kind: "roomnote", tags: ["feed", "pond"] },
-  { kind: "devreqs", tags: ["relay-owned"] },
+  { kind: "roomnote", tags: ["feed", "pond", "no-key-put"] },
+  { kind: "devreqs", tags: ["relay-owned", "no-key-put"] },
   { kind: "devresults", tags: ["relay-owned"] },
   { kind: "cliq", tags: [] },
   { kind: "hist", tags: [] },

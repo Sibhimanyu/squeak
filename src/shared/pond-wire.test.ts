@@ -7,13 +7,20 @@ import { INVITE_STATES, POND_ID, RELAY_KINDS, TASK_STATES, kindsWith, normEmail 
 const RELAY = path.join(__dirname, "../../cloud/catalyst-relay/functions/squeak_relay");
 // scripts/ is outside tsconfig rootDir, so the generator is loaded by path at run time.
 const GEN = path.join(__dirname, "../../scripts/gen-relay-wire.ts");
-const { idsJsText, kindsJsonText } = (await import(GEN)) as { idsJsText: () => string; kindsJsonText: () => string };
+const { idsJsText, kindsJsonText, kindTagsJsonText } = (await import(GEN)) as {
+  idsJsText: () => string;
+  kindsJsonText: () => string;
+  kindTagsJsonText: () => string;
+};
 const read = (name: string) => fs.readFileSync(path.join(RELAY, name), "utf8");
 
 describe("pond-wire", () => {
   it("kinds.json is the generated list, byte for byte", () => {
     expect(JSON.parse(read("kinds.json"))).toEqual(RELAY_KINDS.map((k) => k.kind));
     expect(kindsJsonText()).toBe(read("kinds.json"));
+  });
+  it("kind-tags.json is the generated text", () => {
+    expect(kindTagsJsonText()).toBe(read("kind-tags.json"));
   });
   it("ids.js is the generated text", () => {
     expect(idsJsText()).toBe(read("ids.js"));

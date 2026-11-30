@@ -8,8 +8,7 @@
 const { CHANNEL, KINDS } = require("./rules");
 const { createFeed } = require("./feed");
 
-const MAC_OWNERS = "mac-owners";
-const ACCT_PONDS_PK = "acctponds";
+const { MAC_OWNERS, ACCT_PONDS_PK, CHANNEL_OWNERS, COUNTER_PK, kindPk, pinsPk, revokedPk } = require("./relay-keys");
 const USER = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 function createCleanStart({ store, people, blobs = null }) {
@@ -40,12 +39,12 @@ function createCleanStart({ store, people, blobs = null }) {
       // A Mac's own channel is its key's id: never a Pond.
       if (await store.get(MAC_OWNERS, id)) continue;
       wiped++;
-      for (const kind of KINDS) documents += await wipePartition(`channels/${id}/${kind}`);
-      documents += await wipePartition(`pins/${id}`);
-      documents += await wipePartition(`revoked/${id}`);
+      for (const kind of KINDS) documents += await wipePartition(kindPk(id, kind));
+      documents += await wipePartition(pinsPk(id));
+      documents += await wipePartition(revokedPk(id));
       documents += await feed.wipe(id);
-      await store.del("channel-owners", id);
-      await store.del("roombytes", id);
+      await store.del(CHANNEL_OWNERS, id);
+      await store.del(COUNTER_PK, id);
       if (blobs && blobs.enabled) documents += await blobs.wipe(id);
     }
     return { ponds: wiped, documents, indexes, people: people ? await people.cleanStart() : null };

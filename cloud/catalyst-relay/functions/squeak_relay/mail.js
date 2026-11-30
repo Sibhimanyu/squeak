@@ -2,9 +2,7 @@
 // SDK is wired in index.js and nowhere else, and tests pass a fake sender. Plain words, no tracking pixel, no analytics link.
 
 /** A simple strict address: no spaces, quotes or comments, one @, a dotted host. Max 254 characters overall. */
-const EMAIL_STRICT =
-  /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
-const normEmail = (e) => String(e).trim().toLowerCase();
+const { EMAIL_STRICT, normEmail } = require("./ids");
 const validEmail = (e) => typeof e === "string" && e.length <= 254 && EMAIL_STRICT.test(e.trim());
 
 /** "pat.lee@example.com" -> "p***@e***.com": enough to recognise your own address, not to learn somebody else's. */
