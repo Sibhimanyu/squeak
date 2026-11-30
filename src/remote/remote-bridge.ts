@@ -55,9 +55,9 @@ import {
 } from "./history-cloud.js";
 import { parseCursor, type TranscriptMessage } from "../fleet/transcript.js";
 import type { CodexUsage } from "../fleet/codex-usage.js";
-import { needsYou, type FleetSession } from "../fleet/types.js";
+import type { FleetSession } from "../fleet/types.js";
 import { rollupStatus, type RollupActivity, type StatusRollup } from "../fleet/status-rollup.js";
-import { isLooping, isStalled } from "../fleet/attention.js";
+import { isLooping, isStalled, needsYouAt } from "../fleet/attention.js";
 import { resolveSetup } from "../fleet/chat-setup.js";
 import type { BackgroundTask } from "../fleet/background-work.js";
 import type { QuestionPrompt } from "../fleet/pending-question.js";
@@ -2253,6 +2253,7 @@ export class RemoteBridge {
     const newestByBranch = new Map<string, number>();
     const byPond = new Map<string, FleetSession[]>();
     const byBranch = new Map<string, FleetSession[]>();
+    const stalledAt = (list: FleetSession[]) => list.map((s) => ({ ...s, stalled: isStalled(s, this.now()) }));
     const roll = (r: StatusRollup) => ({ activity: r.activity, working: r.working, needsYou: r.needsYou });
     for (const session of sessions) {
       const pond = this.pondOf(session);
@@ -2288,7 +2289,7 @@ export class RemoteBridge {
       return pondCounts(
         [...ducks.values()].map((s) => ({
           open: !s.duckClosed,
-          needsYou: needsYou(s),
+          needsYou: needsYouAt(s, this.now()),
           working: s.state === "working" || (s.ducklings?.running ?? 0) > 0,
         })),
       );
@@ -2339,7 +2340,9 @@ export class RemoteBridge {
                   ...(stream.branch ? { branch: stream.branch } : {}),
                   ...(stream.pinned ? { pinned: true as const } : {}),
                   ...(at ? { lastActivityAt: at } : {}),
-                  ...roll(rollupStatus(byBranch.get(`${pond.id}\u0000${stream.branch ?? ""}`) ?? [])),
+                  ...roll(
+                    rollupStatus(stalledAt(byBranch.get(`${pond.id}\u0000${stream.branch ?? ""}`) ?? []), this.now()),
+                  ),
                 },
               };
             })
@@ -2353,7 +2356,7 @@ export class RemoteBridge {
             ...(pond.colour ? { colour: pond.colour } : {}),
             ...(pond.labels && pond.labels.length > 0 ? { labels: pond.labels } : {}),
             ...(last ? { lastActivityAt: last } : {}),
-            ...roll(rollupStatus(byPond.get(pond.id) ?? [])),
+            ...roll(rollupStatus(stalledAt(byPond.get(pond.id) ?? []), this.now())),
             ...(pond.kind !== "joined" ? { counts: countsOf(byPond.get(pond.id) ?? []) } : {}),
             ...(streams ? { streams: streams.slice(0, 20).map((entry) => entry.row) } : {}),
             ...(ducksOwn && pond.kind !== "joined" ? { branches: branchesOf(pond) } : {}),
@@ -5764,8 +5767,12 @@ export class RemoteBridge {
     const { recent, more } = this.recentSessions(snapshot, this.phoneOpen() ? this.recentWanted : PHONE_RECENT_LIMIT);
     const titles = distinctTitles([...snapshot.active, ...recent]);
     // Blocked, or finished on a question put to you (`asks`): both wait on you.
-    const blocked = snapshot.active.filter(needsYou).length;
-    const working = snapshot.active.filter((session) => session.state === "working" && !needsYou(session)).length;
+    // By ChatStatus (01.3b): an unseen failure under 24 h and a stall count too.
+    const nowMs = this.now();
+    const blocked = snapshot.active.filter((session) => needsYouAt(session, nowMs)).length;
+    const working = snapshot.active.filter(
+      (session) => session.state === "working" && !needsYouAt(session, nowMs),
+    ).length;
     const addonFields = this.deps.addonPhone?.viewFields(snapshot, this.phoneCaps) ?? {};
     this.addonViewKeys = Object.keys(addonFields).sort();
     return {

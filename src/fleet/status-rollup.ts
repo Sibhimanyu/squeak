@@ -15,7 +15,10 @@ export interface StatusRollup {
 }
 
 type RollupInput = Pick<FleetSession, "state" | "asks"> &
-  Partial<Pick<FleetSession, "looping" | "retired" | "hostState" | "ducklings" | "errorSeenAt" | "lastActivityAt">>;
+  Partial<Pick<FleetSession, "looping" | "retired" | "hostState" | "ducklings" | "errorSeenAt" | "lastActivityAt">> & {
+    /** The caller measured that the turn is hanging (`isStalled`). */
+    stalled?: boolean | undefined;
+  };
 
 /**
  * `needsYou` is the count by the one rule (`needsYouReason`): waiting, looping and an unseen failure all count. The
@@ -33,6 +36,7 @@ export function rollupStatus(sessions: readonly RollupInput[], nowMs: number = D
           retired: session.retired,
           hostState: session.hostState,
           errorSeenAt: session.errorSeenAt,
+          stalled: session.stalled,
           updatedAt: session.lastActivityAt,
           ducklingsRunning: session.ducklings?.running,
         },

@@ -45,4 +45,8 @@ describe("pondStatusOf", () => {
     expect(out.a?.activity).toBe("working");
     expect(out.b?.activity).toBe("idle");
   });
+  it("counts a chat the caller measured as stalled", () => {
+    expect(rollupStatus([s("working", { stalled: true })]).needsYou).toBe(1);
+    expect(rollupStatus([s("working")]).needsYou).toBe(0);
+  });
 });
