@@ -10,6 +10,7 @@ import { newBlobId, openBlob, sealBlob } from "./blobs.js";
 import { logger } from "../utils/logger.js";
 import { Quota } from "../utils/quota.js";
 import { flag } from "../squeak/flags.js";
+import { type PondStanding, standingOf } from "./pond-standing.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import {
   generateMemberKey,
@@ -1059,9 +1060,18 @@ export class FlotillaService extends EventEmitter {
 
   /** Whether this Mac starts the person's own Ducks for the pond (the Owner's Mac, a local pond, or the stashed own-Mac mode). */
   startsOnThisMac(pondId: string): boolean {
-    const pond = this.pond(pondId);
-    if (!decide(this.actorOf(pond), "start-thread", {}, this.policyOf(pond)).ok) return false;
-    return pond.role === "owner" || pond.local === true || flag("pondOwnThreads");
+    return this.standing(this.pond(pondId)).hostMac;
+  }
+
+  /** What this Mac's person is to the Pond, asked once (`standingOf`): the Host Mac gates read `.hostMac`. */
+  private standing(pond: LocalPond): PondStanding {
+    return standingOf({
+      role: pond.role,
+      local: pond.local === true,
+      memberId: this.selfId(pond),
+      policy: this.policyOf(pond),
+      ownThreads: flag("pondOwnThreads"),
+    });
   }
 
   /** The Pond facts the start answer (`planStart`) decides from, except what this Mac holds (the mount knows that). */
