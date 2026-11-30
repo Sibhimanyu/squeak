@@ -1,5 +1,6 @@
 import { PUSH_FINISH_WITHIN_MS } from "./attention.js";
-import { needsYou, type AttentionItem, type FleetSession } from "./types.js";
+import { needsYouAt } from "./attention.js";
+import { type AttentionItem, type FleetSession } from "./types.js";
 
 /**
  * What the desktop duck is doing. Derived here rather than in the renderer so
@@ -37,8 +38,8 @@ export function deriveDuckState(
   celebrationMs = CELEBRATION_MS,
 ): DuckState {
   // Blocked, or finished on a question put to you: both are waiting on you.
-  const blocked = active.filter(needsYou);
-  const working = active.filter((session) => session.state === "working" && !needsYou(session));
+  const blocked = active.filter((session) => needsYouAt(session, nowMs));
+  const working = active.filter((session) => session.state === "working" && !needsYouAt(session, nowMs));
 
   // `since` rather than lastActivityAt: it is when the session entered the
   // finished state, so the celebration is timed from the finish and not from

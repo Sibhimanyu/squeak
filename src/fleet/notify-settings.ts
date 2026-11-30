@@ -10,7 +10,8 @@ import type { AttentionKind, FleetSession } from "./types.js";
 /**
  * What each channel may push, saved in `notify-settings.json` and edited from the Mac app and the phone.
  *
- * Only the kinds that push today are exposed (`PUSH_KINDS`): blocked sessions (`approval`), a finish that
+ * Only the kinds that push are exposed (`PUSH_KINDS`: approvals and questions; the `stalled` and `finished` switches
+ * are inert since 01.3a, which stopped pushing stalls, loops and quiet finishes). Was: blocked sessions (`approval`), a finish that
  * ends on a question (`question`), a stall, a finish (`finished`) and the Codex quota alert (`quota`).
  * Errors and context pressure stay on the radar and have no switch, because they never push.
  *
