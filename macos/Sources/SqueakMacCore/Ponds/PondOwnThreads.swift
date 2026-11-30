@@ -24,7 +24,7 @@ public enum PondOwnThreads {
         ownThreads || !PondSharing.isSharedWithMe(pond)
     }
 
-    /// "Powered by <their Mac> \u{00B7} Flotilla" only with the mode on; nil hides the mark.
+    /// "on <their Mac>" only with the mode on; nil hides the mark.
     public static func poweredBy(nest: String?, ownThreads: Bool) -> String? {
         ownThreads ? PondPoweredBy.line(nest: nest) : nil
     }

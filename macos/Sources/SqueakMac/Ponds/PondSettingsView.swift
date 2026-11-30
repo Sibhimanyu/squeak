@@ -88,6 +88,7 @@ struct PondSettingsView: View {
                                 PondFlockSection(key: key, showsHeading: false)
                                 // A local Pond's one way out is "Remove this pond" under This Mac (same route), never twice.
                                 if let pond, !pond.local { PondActionsSection(pond: pond, detail: ponds.details[pond.id]).padding(.top, Space.m) }
+                                if let pond, !pond.local { PoweredByFlotilla().padding(.top, Space.s) }
                             }.id("Flock")
                             agents(native).id("Agents")
                             thisMac(native).id("This Mac")
@@ -98,8 +99,10 @@ struct PondSettingsView: View {
                                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))
                             PondFreshnessStrip(pond: pond)
                             PondFlockSection(key: key)
-                            if let pond, !pond.local { PondActionsSection(pond: pond, detail: ponds.details[pond.id]) }
-                            else if let pond { PondEndSection(pond: pond) }
+                            if let pond, !pond.local {
+                                PondActionsSection(pond: pond, detail: ponds.details[pond.id])
+                                PoweredByFlotilla()
+                            } else if let pond { PondEndSection(pond: pond) }
                         }
                     }
                     .padding(.horizontal, 24).padding(.vertical, 24)

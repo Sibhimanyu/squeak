@@ -79,7 +79,7 @@ syncdir "$REPO/brand/mood-sprites/" "$BRAND/mood-sprites/"
 for f in "$REPO"/brand/logo/png/squeak-duck-full-color-*.png "$REPO"/brand/logo/png/squeak-duck-compact-*.png \
          "$REPO"/brand/logo/png/squeak-lockup-horizontal-*.png "$REPO/brand/logo/png/duckTemplate.png" \
          "$REPO/brand/logo/png/duckTemplate@2x.png" "$REPO/brand/logo/png/duckThread.png" \
-         "$REPO/brand/logo/png/squeak-bot-avatar-640.jpg" "$REPO"/macos/assets/agents/agent-*.png; do
+         "$REPO/brand/logo/png/squeak-bot-avatar-640.jpg" "$REPO/brand/logo/svg/flotilla-mark.svg" "$REPO"/macos/assets/agents/agent-*.png; do
   case "$f" in */agents/*|*/agent-*) sync "$f" "$BRAND/agents/$(basename "$f")";; *) sync "$f" "$BRAND/$(basename "$f")";; esac
 done
 for f in "$REPO"/brand/fonts/JetBrainsMono/JetBrainsMono-Regular.ttf "$REPO"/brand/fonts/JetBrainsMono/JetBrainsMono-Medium.ttf \

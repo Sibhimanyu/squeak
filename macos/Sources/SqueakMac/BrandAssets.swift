@@ -17,7 +17,7 @@ enum BrandAssets {
         for case let start? in roots {
             var dir = start
             for _ in 0..<8 {
-                for rel in ["brand/logo/png/\(name)"] {
+                for rel in ["brand/logo/png/\(name)", "brand/logo/svg/\(name)"] {
                     let u = dir.appendingPathComponent(rel)
                     if FileManager.default.fileExists(atPath: u.path) { return u }
                 }

@@ -33,6 +33,6 @@ struct PondOwnThreadsTests {
         #expect(!PondStartThread.places(for: shared(), ownThreads: false).contains { $0.kind == .own })
         #expect(PondStartThread.places(for: mine(), ownThreads: false).contains { $0.kind == .own })
         #expect(PondOwnThreads.poweredBy(nest: "Aarav-mac", ownThreads: false) == nil)
-        #expect(PondOwnThreads.poweredBy(nest: "Aarav-mac", ownThreads: true) == "Powered by Aarav-mac \u{00B7} Flotilla")
+        #expect(PondOwnThreads.poweredBy(nest: "Aarav-mac", ownThreads: true) == "on Aarav-mac")
     }
 }
