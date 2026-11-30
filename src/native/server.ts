@@ -263,6 +263,7 @@ export class NativeServer {
         newThread: (projectId, text, title, attach) => this.starter.jobThread(projectId, text, title, attach),
         notebook: (projectId) => this.notebook.forBriefing(projectId),
         start: (spec) => this.starter.startDuck(spec),
+        roles: (projectId) => this.starter.roles(projectId).roles,
         newBranch: (projectId, text) => this.starter.newBranch(projectId, text),
         checkBranch: (projectId, branch) => this.starter.checkBranch(projectId, branch),
         settings: (projectId) => {

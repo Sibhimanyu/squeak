@@ -15,6 +15,7 @@ import path from "node:path";
 
 import { CodexAppServerAdapter } from "../adapters/codex-app-server.js";
 import type { McpEndpoint } from "./agent-tools.js";
+import { toolDenial } from "./duck-roles.js";
 import { loadAgentSdk } from "./agent-sdk.js";
 import { squeakPluginPath } from "./agent-plugin.js";
 import { requireAgentBinary } from "./binaries.js";
@@ -163,6 +164,11 @@ export interface CreateSpec {
   agentPrefix?: string;
   /** A Duck role (spec 22.7) by name; `ChatStarter.create` applies it and strips it, the host never sees it. */
   role?: string;
+  /** Set by `ChatStarter.create` from the role it applied: the chat records them, the runner enforces the tool kinds (22.8). */
+  roleName?: string;
+  roleTools?: string[];
+  /** The person chose the model by hand after picking the role: the role keeps its instructions and tool kinds, not its model. */
+  modelPicked?: boolean;
   /** A duck taking this session as its current place (made before the agent starts, so its note carries the duck). */
   duckId?: string;
   /** The first message comes from the pond's room (a job): its turn is a room turn. */
@@ -1710,6 +1716,10 @@ export class SessionHost extends EventEmitter {
         }),
       onConsumed: (uuids) => this.pendingInput.consumedUuids(id, uuids),
       guardEdit: (files) => this.guardEdit(id, files),
+      guardTool: (toolName) => {
+        const role = this.store.roleOf(id);
+        return role ? toolDenial(role.name, role.tools, toolName) : null;
+      },
       onForegroundHelpers: (count, oldest) => {
         if (count > 0) {
           this.foregroundHelpers.set(id, count);

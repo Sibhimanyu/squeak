@@ -72,6 +72,8 @@ export interface RunnerHooks {
    * Folder Ponds use it for per-file locks between Ducks.
    */
   guardEdit?(files: string[]): string | null;
+  /** Before any tool runs (its name): a plain reason when the chat's role does not allow its kind, or null to go ahead. */
+  guardTool?(toolName: string): string | null;
 }
 
 /** The process exited before it started, while it was meant to resume an agent session. */

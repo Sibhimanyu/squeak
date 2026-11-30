@@ -665,6 +665,12 @@ extension AppModel {
         return try? await nativeHost.projects()
     }
 
+    /// The Duck roles a Pond offers; none when the daemon cannot say (the chip is then not drawn).
+    func nativeRoles(projectId: String) async -> [DuckRole] {
+        if demoMode { return [] }
+        return (try? await nativeHost.roles(projectId: projectId))?.roles ?? []
+    }
+
     @discardableResult
     func refreshNativeProjects() async -> Bool {
         guard !demoMode else { return publishIfChanged(native, \.projects, DemoData.nativeProjects) }

@@ -173,6 +173,13 @@ final class NewThreadState {
                 else if let projectId { place = QuickPlace.defaultWorkspace(recentCwds: recent, workspaces: branches.filter { $0.projectId == projectId }) }
                 else { place = QuickPlace.defaultWorkspace(recentCwds: recent, workspaces: branches) }
                 noTarget = place == nil && pond == nil && main == nil
+                // The Pond's Duck roles (22.8): the chip is drawn only when there are some. A Duck on the Owner's Mac has none here.
+                let roleProject = pond?.runsOnOwner == true ? nil : (pond?.projectId ?? main?.projectId ?? place?.projectId ?? projectId)
+                if let roleProject, !roleProject.isEmpty {
+                    let list = await model.nativeRoles(projectId: roleProject)
+                    guard !Task.isCancelled else { return }
+                    form.setRoles(list)
+                }
             }
             loading = false
             focus += 1
@@ -209,6 +216,7 @@ final class NewThreadState {
         let holdable = conductorWorkspace == nil && pond?.runsOnOwner != true && !model.demoMode
         duck.begin(holds: holdable)
         if holdable { form.text = "" }
+        let role = form.roleRequest
         var opened: SessionKey?
         var openedThread: (pond: String, id: String)?
         // Pond-wide chose no place (`choice` is `.new`, no Stream): `startsInMain` is false and `place` nil, so nothing is sent.
@@ -239,7 +247,8 @@ final class NewThreadState {
                                                      workspaceId: sends.workspaceId, effort: form.effort,
                                                      permissionMode: NativeModes.permissionMode(form.mode),
                                                      split: NewThreadRules.split(agent: form.agent, on: splitOn, code: splitCode, run: splitRun),
-                                                     isPrivate: pond.isPrivate, main: sends.main, place: sends.place)
+                                                     isPrivate: pond.isPrivate, main: sends.main, place: sends.place,
+                                                     role: role?.name, modelPicked: role?.modelPicked ?? false)
                 started = made.ok
                 // The new Duck's page opens (never the Pond page it was started from).
                 if let thread = made.thread, made.ok {
@@ -252,7 +261,8 @@ final class NewThreadState {
                 let spec = NativeNewSession(
                     agent: form.agent.rawValue, model: modelId, permissionMode: NativeModes.permissionMode(form.mode),
                     effort: form.effort, projectId: main.projectId, newWorkspace: !startsInMain, text: text,
-                    split: NewThreadRules.split(agent: form.agent, on: splitOn, code: splitCode, run: splitRun), main: startsInMain)
+                    split: NewThreadRules.split(agent: form.agent, on: splitOn, code: splitCode, run: splitRun), main: startsInMain,
+                    role: role?.name, modelPicked: role?.modelPicked ?? false)
                 let (key, why) = await model.startNativeChat(spec)
                 started = key != nil
                 opened = key
@@ -261,7 +271,8 @@ final class NewThreadState {
                 let spec = NativeNewSession(
                     agent: form.agent.rawValue, model: modelId, permissionMode: NativeModes.permissionMode(form.mode),
                     effort: form.effort, projectId: place.projectId, text: text,
-                    split: NewThreadRules.split(agent: form.agent, on: splitOn, code: splitCode, run: splitRun), workspaceId: place.id)
+                    split: NewThreadRules.split(agent: form.agent, on: splitOn, code: splitCode, run: splitRun), workspaceId: place.id,
+                    role: role?.name, modelPicked: role?.modelPicked ?? false)
                 let (key, why) = await model.startNativeChat(spec)
                 started = key != nil
                 opened = key
@@ -564,6 +575,7 @@ struct NewThreadComposer: View {
             ComposerTriggerButton(mark: "/", label: "Run a command", help: "Run a command (/)") { insertTrigger("/") }
             ComposerToolbarDivider()
             HStack(spacing: 6) {
+                roleChip
                 agentChip
                 presetChip
                 optionsChip
@@ -610,6 +622,7 @@ struct NewThreadComposer: View {
 
     private var chipRow: some View {
         HStack(spacing: 8) {
+            roleChip
             agentChip
             presetChip
             optionsChip
@@ -634,6 +647,56 @@ struct NewThreadComposer: View {
         .background(Theme.surfaceRaised.opacity(0.55), in: RoundedRectangle(cornerRadius: Radius.control))
         .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
         .contentShape(Rectangle())
+    }
+
+    /// Duck roles (22.8), first on the row, before the model chip: "Role: None" until one is chosen, then "Reviewer · Sonnet".
+    /// The menu lists "None (any work)", the Pond's roles, then "Yours"; a row is the name, one line about it and its
+    /// model and effort in muted type. Picking a model by hand afterwards keeps the role; None frees it. No role editor lives
+    /// here, and no chip is drawn when the Pond has no roles.
+    @ViewBuilder private var roleChip: some View {
+        let f = state.form
+        if f.showsRoleChip {
+            let label = f.roleChip
+            SqueakMenu {
+                Button { state.form.choose(role: nil) } label: { roleRow(name: DuckRoleMenu.noneTitle, description: nil, meta: nil, on: f.roleName == nil) }
+                ForEach(DuckRoleMenu.groups(f.roles, models: f.models), id: \.title) { group in
+                    Divider()
+                    Section(group.title) {
+                        ForEach(group.rows, id: \.name) { row in
+                            Button { state.form.choose(role: row.name) } label: {
+                                roleRow(name: row.name, description: row.description, meta: row.meta, on: f.roleName == row.name)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Text(verbatim: label.title).font(.system(size: 12)).foregroundStyle(Theme.ink).lineLimit(1)
+                    if let detail = label.detail { Text(verbatim: detail).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1) }
+                    Lucide(.chevronDown, size: 11, color: Theme.muted)
+                }
+                .padding(.horizontal, 9).frame(height: 26)
+                .background(Theme.surfaceRaised.opacity(0.55), in: RoundedRectangle(cornerRadius: Radius.control))
+                .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
+                .contentShape(Rectangle())
+            }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .help("The role this duck takes: its model, effort and which tools it may use")
+            .accessibilityLabel("Role: \(label.title)")
+        }
+    }
+
+    private func roleRow(name: String, description: String?, meta: String?, on: Bool) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Lucide(.check, size: 14, color: Theme.ink).opacity(on ? 1 : 0)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: name)
+                if let description, !description.isEmpty {
+                    Text(verbatim: description).font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                }
+                if let meta { Text(verbatim: meta).font(.system(size: 11)).foregroundStyle(Theme.subtle) }
+            }
+        }
     }
 
     private var agentChip: some View {

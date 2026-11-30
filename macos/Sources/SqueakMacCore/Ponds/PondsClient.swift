@@ -209,7 +209,8 @@ public struct PondsClient: Sendable {
     /// from the start (the host never shows it shared first).
     public func startThread(pond: String, text: String, agent: String, model: String, workspaceId: String? = nil,
                             effort: String? = nil, permissionMode: String? = nil, split: WorkSplit? = nil,
-                            isPrivate: Bool = false, main: Bool = false, place: DuckPlace? = nil) async throws -> PondStartResult {
+                            isPrivate: Bool = false, main: Bool = false, place: DuckPlace? = nil,
+                            role: String? = nil, modelPicked: Bool = false) async throws -> PondStartResult {
         struct R: Decodable { var thread: PondThread?; var warning: PondStartWarning? }
         var body: [String: NativeJSON] = ["text": .string(text), "agent": .string(agent), "model": .string(model)]
         if let workspaceId { body["workspaceId"] = .string(workspaceId) }
@@ -218,6 +219,7 @@ public struct PondsClient: Sendable {
         if let permissionMode { body["permissionMode"] = .string(permissionMode) }
         if let split, !split.isEmpty { body["split"] = split.nativeJSON }
         if isPrivate { body["private"] = .bool(true) }
+        NativeHostClient.addRole(&body, role: role, modelPicked: modelPicked)
         let data = try await host.call("POST", "\(Self.p(pond))/threads", body: .object(body), timeout: 30)
         let made = try? JSONDecoder().decode(R.self, from: data)
         return PondStartResult(thread: made?.thread, warning: made?.warning)

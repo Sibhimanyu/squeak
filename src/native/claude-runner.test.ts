@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { toolDenial } from "./duck-roles.js";
 import {
   ClaudeRunner,
   Pushable,
@@ -1117,5 +1118,72 @@ describe("per-file guard (folder Pond locks)", () => {
     ) => Promise<{ behavior: string }>;
     expect(await can("Edit", { file_path: "locked.md" }, {})).toMatchObject({ behavior: "deny" });
     expect((await can("Edit", { file_path: "free.md" }, {})).behavior).toBe("allow");
+  });
+});
+
+describe("a role's tool kinds (22.8)", () => {
+  async function started(role: { name: string; tools: string[] } | null, mode = "bypassPermissions") {
+    const f = fakeQuery();
+    const { h } = hooks();
+    h.guardTool = (name) => (role ? toolDenial(role.name, role.tools, name) : null);
+    const r = new ClaudeRunner({
+      cwd: "/dir",
+      model: "m",
+      permissionMode: mode as "bypassPermissions",
+      hooks: h,
+      queryFn: f.queryFn,
+      executable: "/bin/claude",
+    });
+    await r.send("go");
+    await tick();
+    const options = f.calls[0]!;
+    const hook = (
+      options.hooks as {
+        PreToolUse: { hooks: ((i: unknown) => Promise<{ hookSpecificOutput?: Record<string, unknown> }>)[] }[];
+      }
+    ).PreToolUse[0]!.hooks[0]!;
+    const can = options.canUseTool as (
+      n: string,
+      i: Record<string, unknown>,
+      c: Record<string, unknown>,
+    ) => Promise<{ behavior: string; message?: string }>;
+    return { hook, can };
+  }
+  const SENTENCE = "This Duck is a Reviewer: it may read and use Squeak's tools, not edit files.";
+
+  it("refuses Edit and Bash with a plain sentence, in the hook and in canUseTool, even when approvals are skipped", async () => {
+    const { hook, can } = await started({ name: "Reviewer", tools: ["read", "squeak"] });
+    expect((await hook({ tool_name: "Edit", tool_input: { file_path: "a.ts" } })).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: SENTENCE,
+    });
+    expect((await hook({ tool_name: "Bash", tool_input: { command: "ls" } })).hookSpecificOutput).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: "This Duck is a Reviewer: it may read and use Squeak's tools, not run commands.",
+    });
+    expect(await can("Edit", { file_path: "a.ts" }, {})).toEqual({ behavior: "deny", message: SENTENCE });
+    expect((await can("Bash", { command: "ls" }, {})).behavior).toBe("deny");
+  });
+
+  it("allows Read, Glob, Grep and Squeak's tools", async () => {
+    const { hook, can } = await started({ name: "Reviewer", tools: ["read", "squeak"] });
+    for (const tool of ["Read", "Glob", "Grep", "mcp__squeak__page_person"]) {
+      expect((await hook({ tool_name: tool, tool_input: {} })).hookSpecificOutput).toBeUndefined();
+    }
+    expect((await can("Read", { file_path: "a.ts" }, {})).behavior).toBe("allow");
+    expect((await can("mcp__squeak__page_person", {}, {})).behavior).toBe("allow");
+  });
+
+  it("keeps Squeak's own read-only tools even when the role has no squeak kind", async () => {
+    const { can } = await started({ name: "Reviewer", tools: ["read"] });
+    expect((await can("mcp__squeak__list_chats", {}, {})).behavior).toBe("allow");
+    expect((await can("mcp__squeak__page_person", {}, {})).behavior).toBe("deny");
+  });
+
+  it("a chat with no role refuses nothing", async () => {
+    const { hook, can } = await started(null);
+    expect((await hook({ tool_name: "Edit", tool_input: { file_path: "a.ts" } })).hookSpecificOutput).toBeUndefined();
+    expect((await hook({ tool_name: "Bash", tool_input: { command: "ls" } })).hookSpecificOutput).toBeUndefined();
+    expect((await can("Bash", { command: "ls" }, {})).behavior).toBe("allow");
   });
 });

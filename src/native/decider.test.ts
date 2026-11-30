@@ -223,3 +223,27 @@ describe("Haiku adapter contract", () => {
     expect((await d.decide("tweak the icon", [duck("a")])).kind).toBe("hatch");
   });
 });
+
+describe("pickRole", () => {
+  const roles = [
+    { name: "Reviewer", description: "Reads the change" },
+    { name: "Tester", description: "Runs the tests" },
+  ];
+  const with_ = (answer: string | null) =>
+    new Decider({ model: { choose: async () => null, chooseRole: async () => answer } });
+
+  it("returns only an existing role, matched without case, from JSON or a bare name", async () => {
+    expect(await with_('{"role":"tester"}').pickRole("run the suite", roles)).toBe("Tester");
+    expect(await with_("Reviewer").pickRole("look at this", roles)).toBe("Reviewer");
+    expect(await with_('{"role":"Poet"}').pickRole("write verse", roles)).toBeNull();
+    expect(await with_('{"role":"none"}').pickRole("x y z", roles)).toBeNull();
+    expect(await with_(null).pickRole("x y z", roles)).toBeNull();
+  });
+
+  it("is no role without roles, a model that cannot pick, or an empty task", async () => {
+    expect(await with_("Reviewer").pickRole("look", [])).toBeNull();
+    expect(await new Decider().pickRole("look", roles)).toBeNull();
+    expect(await new Decider({ model: { choose: async () => null } }).pickRole("look", roles)).toBeNull();
+    expect(await with_("Reviewer").pickRole("  ", roles)).toBeNull();
+  });
+});

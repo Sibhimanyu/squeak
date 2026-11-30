@@ -27,5 +27,9 @@ What a turn actually ran with is in its rollout, `~/.codex/sessions/YYYY/MM/DD/r
 - **Items can land after `turn/completed`.** A background command finishing late sends `item/completed` with no turn
   open. Codex never starts a turn without `turn/started`, so the runner records it as a `system/note`; fed as an agent row
   it would open a self-started turn nothing ends (the chat shows Working for good).
+- **A role's tool kinds are not enforced on Codex** (spec 22.8). Claude's PreToolUse hook sees every tool in every mode;
+  Codex only asks for approval of file changes and commands, and not at all under Skip approvals (`SKIP_APPROVALS`), so a
+  decline there would limit a Duck sometimes and not others. A Codex Duck started with a role gets the role's model, effort
+  and instructions and has the role recorded, but its tools are not limited. Say so rather than assume Claude's behaviour.
 - **`on-request` + `workspace-write` is Codex's Auto preset** (edits without asking), so ask-first is `untrusted`.
 - **The `/` list is the host's.** `GET /native/sessions/<id>/commands`: Squeak built-ins only for a Codex chat (no Claude skills). `/compact` (typed or from Compact) runs `thread/compact/start` in place of a turn and queues while busy; the RPC takes only the thread id, so instructions are ignored.

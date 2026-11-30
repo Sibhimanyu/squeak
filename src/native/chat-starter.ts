@@ -109,6 +109,8 @@ export interface PondStartRequest {
   agentPrefix?: string;
   /** A Duck role by name (spec 22.7); `create` applies it. */
   role?: string;
+  /** The model was chosen by hand after the role: the role keeps its instructions and tool kinds, not its model (22.8). */
+  modelPicked?: boolean;
 }
 
 export interface ChatStarterOptions {
@@ -172,17 +174,20 @@ export class ChatStarter {
    * never fails over a role. The `role` field itself never reaches the host.
    */
   private withRole(spec: CreateSpec): CreateSpec {
-    const { role, ...rest } = spec;
+    const { role, modelPicked, ...rest } = spec;
     if (!role) return rest;
     const found = this.findRoleFor(this.projectIdOf(spec), role);
     if (!found) return rest;
     const r = roleStart(found, { agent: spec.agent, model: spec.model });
+    // A model picked by hand after the role stays: the role still gives its instructions and tool kinds.
+    const own = modelPicked === true;
     return {
       ...rest,
-      agent: r.agent,
-      model: r.model,
-      ...(r.effort ? { effort: r.effort } : {}),
+      ...(own ? {} : { agent: r.agent, model: r.model }),
+      ...(!own && r.effort ? { effort: r.effort } : {}),
       agentPrefix: spec.agentPrefix ? `${r.prefix}\n\n${spec.agentPrefix}` : r.prefix,
+      roleName: found.name,
+      roleTools: found.tools,
     };
   }
 
@@ -238,6 +243,7 @@ export class ChatStarter {
       ...(text ? { text } : {}),
       ...(chat.agentPrefix ? { agentPrefix: chat.agentPrefix } : {}),
       ...(role ? { role } : {}),
+      ...(role && b.modelPicked === true ? { modelPicked: true } : {}),
     });
     if (b.main !== undefined && typeof b.main !== "boolean") throw new PlacementError("main must be true or false");
     if (b.place !== undefined) {
@@ -314,6 +320,7 @@ export class ChatStarter {
       text: req.text,
       ...(req.agentPrefix ? { agentPrefix: req.agentPrefix } : {}),
       ...(req.role ? { role: req.role } : {}),
+      ...(req.role && req.modelPicked ? { modelPicked: true } : {}),
     };
     if (req.workspaceId) {
       const existing = store.getWorkspace(req.workspaceId);

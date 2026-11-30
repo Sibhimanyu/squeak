@@ -1116,3 +1116,76 @@ describe("a hatch starts a new Duck at once", () => {
     expect(r.calls).toEqual([]);
   });
 });
+
+describe("a started Duck may take a role (22.8)", () => {
+  const ROLES = [
+    { name: "Reviewer", description: "Reads the change and says what is wrong" },
+    { name: "Designer", description: "Looks after spacing and colour" },
+  ];
+  const TASK = "translate the onboarding strings to french";
+  function roleRig(answer: string | null | "throw", askFirst = false) {
+    const specs: Array<{ role?: string }> = [];
+    const asked: unknown[] = [];
+    let made: ReturnType<typeof rig> | null = null;
+    const decider = new Decider({
+      model: {
+        choose: async () => null,
+        chooseRole: async (input) => {
+          asked.push(input);
+          if (answer === "throw") throw new Error("model down");
+          return answer;
+        },
+      },
+    });
+    const r = rig({
+      rules: { askBeforeStarting: askFirst, maxWorkingDucks: 4 },
+      extra: {
+        decider,
+        roles: () => ROLES,
+        start: async (spec) => {
+          specs.push({ ...(spec.role ? { role: spec.role } : {}) });
+          return made!.chat(spec.title);
+        },
+      },
+    });
+    made = r;
+    return { r, specs, asked };
+  }
+
+  it("starts with the role the decider names, and gives it the names and descriptions", async () => {
+    const { r, specs, asked } = roleRig('{"role":"reviewer"}');
+    const t = r.jobs.fromMessage(r.pid, r.say(TASK).id);
+    await settled(r, t);
+    await r.jobs.idle();
+    expect(r.jobs.get(t.id)!.job.state).toBe("working");
+    expect(specs).toEqual([{ role: "Reviewer" }]);
+    expect(asked).toEqual([{ task: TASK, roles: ROLES }]);
+  });
+
+  it("ignores a role that does not exist, a refusal to pick, and a failing model: the start still goes ahead", async () => {
+    for (const answer of ['{"role":"Wizard"}', '{"role":"none"}', "nonsense", null, "throw"] as const) {
+      const { r, specs } = roleRig(answer);
+      const t = r.jobs.fromMessage(r.pid, r.say(TASK).id);
+      await settled(r, t);
+      await r.jobs.idle();
+      expect(r.jobs.get(t.id)!.job.state).toBe("working");
+      expect(specs).toEqual([{}]);
+    }
+  });
+
+  it("a Task that carries a role starts with it, without asking the decider", async () => {
+    const { r, specs, asked } = roleRig('{"role":"Designer"}', true);
+    const t = await settled(r, r.jobs.fromMessage(r.pid, r.say(TASK).id));
+    await r.jobs.act(r.pid, t.id, { action: "new", role: "Reviewer" });
+    expect(specs).toEqual([{ role: "Reviewer" }]);
+    expect(r.jobs.get(t.id)!.job.role).toBe("Reviewer");
+    expect(asked).toEqual([]);
+  });
+
+  it("role on an action must be text and only for go, allow and new", async () => {
+    const { r } = roleRig(null, true);
+    const t = await settled(r, r.jobs.fromMessage(r.pid, r.say(TASK).id));
+    await expect(r.jobs.act(r.pid, t.id, { action: "drop", role: "Reviewer" })).rejects.toThrow(/role is only/);
+    await expect(r.jobs.act(r.pid, t.id, { action: "new", role: 3 })).rejects.toThrow(/role is only/);
+  });
+});

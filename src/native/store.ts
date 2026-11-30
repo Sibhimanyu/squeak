@@ -31,7 +31,7 @@ import type {
 } from "./types.js";
 
 /** One entry per schema version; `PRAGMA user_version` is the number applied. Append, never edit. */
-export const MIGRATIONS: string[] = [
+export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => void)> = [
   `
   CREATE TABLE projects (
     id TEXT PRIMARY KEY, name TEXT NOT NULL, root_path TEXT NOT NULL UNIQUE,
@@ -262,6 +262,16 @@ export const MIGRATIONS: string[] = [
   `
   ALTER TABLE sessions ADD COLUMN error_seen_at TEXT;
   `,
+  // Duck roles (22.8): the role a chat started with and the tool kinds it allows (a comma list), so the runner can refuse
+  // the rest. Kept off SessionRow: no surface needs them. Null: no role, nothing refused. Guarded: a database that already
+  // has a column (a dev build ran an earlier form of this) skips it.
+  (db) => {
+    const have = new Set(
+      (db.prepare("PRAGMA table_info(sessions)").all() as Array<{ name: string }>).map((c) => c.name),
+    );
+    if (!have.has("role_name")) db.exec("ALTER TABLE sessions ADD COLUMN role_name TEXT");
+    if (!have.has("role_tools")) db.exec("ALTER TABLE sessions ADD COLUMN role_tools TEXT");
+  },
 ];
 
 /** Posts a pond's room keeps; the oldest go when a new one lands past this. */
@@ -487,6 +497,9 @@ export interface NewSession {
   effort?: string | null;
   permissionMode: string;
   title?: string | null;
+  /** A Duck role the chat started with and the tool kinds it allows (22.8). Absent: unrestricted. */
+  roleName?: string;
+  roleTools?: string[];
 }
 
 /** Squeak's own sessions, messages and workspaces (SQLite, WAL). */
@@ -672,7 +685,9 @@ export class NativeStore {
     const current = this.db.pragma("user_version", { simple: true }) as number;
     for (let v = current; v < MIGRATIONS.length; v++) {
       this.db.transaction(() => {
-        this.db.exec(MIGRATIONS[v]!);
+        const step = MIGRATIONS[v]!;
+        if (typeof step === "string") this.db.exec(step);
+        else step(this.db);
         this.db.pragma(`user_version = ${v + 1}`);
       })();
     }
@@ -996,8 +1011,8 @@ export class NativeStore {
     const workspaceId = input.workspaceId || this.workspaceByPath(input.cwd)?.id || null;
     this.db
       .prepare(
-        `INSERT INTO sessions (id,workspace_id,cwd,agent,title,model,effort,permission_mode,status,created_at,updated_at,branch)
-         VALUES (?,?,?,?,?,?,?,?,'idle',?,?,?)`,
+        `INSERT INTO sessions (id,workspace_id,cwd,agent,title,model,effort,permission_mode,status,created_at,updated_at,branch,role_name,role_tools)
+         VALUES (?,?,?,?,?,?,?,?,'idle',?,?,?,?,?)`,
       )
       .run(
         id,
@@ -1011,6 +1026,8 @@ export class NativeStore {
         at,
         at,
         (workspaceId ? this.getWorkspace(workspaceId)?.branch : null) ?? null,
+        input.roleName ?? null,
+        input.roleName ? (input.roleTools ?? []).join(",") : null,
       );
     return this.getSession(id)!;
   }
@@ -1126,6 +1143,13 @@ export class NativeStore {
   titleIsMine(id: string): boolean {
     const r = this.db.prepare("SELECT title, title_auto FROM sessions WHERE id=?").get(id) as Row | undefined;
     return !!r?.title && r.title_auto === 0;
+  }
+  /** The role a chat started with and its allowed tool kinds; null for a chat with no role (nothing is refused). */
+  roleOf(id: string): { name: string; tools: string[] } | null {
+    const r = this.db.prepare("SELECT role_name, role_tools FROM sessions WHERE id=?").get(id) as Row | undefined;
+    if (typeof r?.role_name !== "string" || !r.role_name) return null;
+    const tools = typeof r.role_tools === "string" ? r.role_tools.split(",").filter(Boolean) : [];
+    return { name: r.role_name, tools };
   }
   /** How far a chat's re-titling has got: 0 none, 1 after its first real work, 2 at Task done. */
   titleStage(id: string): number {

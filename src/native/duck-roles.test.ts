@@ -5,7 +5,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { listRoles, loadRoles, parseRole, resolveModel, roleStart, TOOL_KINDS } from "./duck-roles.js";
+import { listRoles, loadRoles, parseRole, resolveModel, roleStart, TOOL_KINDS, toolDenial } from "./duck-roles.js";
 import { SessionHost } from "./host.js";
 import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
@@ -173,5 +173,30 @@ describe("GET /native/projects/<id>/roles", () => {
       await server.stop();
       await host.stop();
     }
+  });
+});
+
+describe("toolDenial (22.8)", () => {
+  it("allows only the role's kinds and says what it may do", () => {
+    expect(toolDenial("Reviewer", ["read", "squeak"], "Read")).toBeNull();
+    expect(toolDenial("Reviewer", ["read", "squeak"], "mcp__squeak__page_person")).toBeNull();
+    expect(toolDenial("Reviewer", ["read", "squeak"], "Write")).toBe(
+      "This Duck is a Reviewer: it may read and use Squeak's tools, not edit files.",
+    );
+    expect(toolDenial("Tester", ["read", "shell", "web"], "Edit")).toBe(
+      "This Duck is a Tester: it may read, run commands and use the web, not edit files.",
+    );
+    expect(toolDenial("Tester", ["read"], "WebFetch")).toContain("not use the web");
+    expect(toolDenial("Tester", ["edit"], "NotebookEdit")).toBeNull();
+    expect(toolDenial("Tester", ["shell"], "Bash")).toBeNull();
+  });
+
+  it("keeps Squeak's read-only tools and the agent's bookkeeping, and refuses other servers' tools", () => {
+    expect(toolDenial("Reviewer", ["read"], "mcp__squeak__list_chats")).toBeNull();
+    expect(toolDenial("Reviewer", ["read"], "mcp__squeak__page_person")).toContain("not use Squeak's tools");
+    expect(toolDenial("Reviewer", ["read"], "TodoWrite")).toBeNull();
+    expect(toolDenial("Reviewer", ["read"], "mcp__github__create_issue")).toBe(
+      "This Duck is a Reviewer: it may read, not use mcp__github__create_issue.",
+    );
   });
 });

@@ -13,6 +13,7 @@ import {
   type DeciderModelInput,
   type DeciderModelPort,
   type ModelChoice,
+  type RoleModelInput,
   type SimilarityPort,
 } from "./decider.js";
 import { FINISH_SYSTEM, finishPrompt, type FinishInput, type FinishWriterPort } from "./room-finish.js";
@@ -182,6 +183,11 @@ export class OnDeviceDecider implements DeciderModelPort {
       return typeof choice === "string" ? parseModelChoice(JSON.stringify({ choice }), input) : null;
     }
     return this.fallback ? this.fallback.choose(input) : null;
+  }
+
+  /** Roles are one small question: the Haiku port answers it (the on-device helper has no such op). */
+  async chooseRole(input: RoleModelInput): Promise<string | null> {
+    return this.fallback?.chooseRole ? this.fallback.chooseRole(input) : null;
   }
 }
 

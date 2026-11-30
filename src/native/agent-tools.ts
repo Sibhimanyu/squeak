@@ -472,6 +472,12 @@ const PLACEMENT_NAMES = new Set([...PLACEMENT_TOOLS.map((t) => t.name), "branch_
 
 const READ_ONLY = new Set([...TOOLS, ...PLACEMENT_TOOLS].filter((t) => t.readOnly).map((t) => t.name));
 
+/** A Squeak tool that only reads or writes into Squeak itself: allowed in every chat, whatever its role says (22.8). */
+export function isSqueakReadOnlyTool(toolName: string): boolean {
+  if (!isSqueakTool(toolName)) return false;
+  return READ_ONLY.has(currentToolName(toolName.slice(MCP_TOOL_PREFIX.length)));
+}
+
 /** Tools any chat may call without asking the person: they read, or only write into Squeak itself. */
 export function isSqueakTool(toolName: string): boolean {
   if (!toolName.startsWith(MCP_TOOL_PREFIX)) return false;
