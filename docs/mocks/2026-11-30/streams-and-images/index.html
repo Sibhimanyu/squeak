@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Streams sidebar, closed tabs, image chips, cursors (mock, 2026-11-30)</title>
+<style>
+:root{--duckmask:url(data:image/png;base64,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);}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:13px/1.4 -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;background:#0b0a08;color:#d8d2cb;padding:32px 40px 80px}
+h1{font-size:22px;font-weight:700;margin-bottom:4px;color:#ece7e2}
+.lede{color:#98928b;max-width:900px;margin-bottom:28px}
+.sec{margin:44px 0 10px;font-size:15px;font-weight:600;color:#ece7e2}
+.sec small{display:block;font-weight:400;font-size:12px;color:#98928b;margin-top:2px;max-width:900px}
+.row{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start}
+.cap{font-size:12px;color:#98928b;margin:8px 2px 0;max-width:1200px}
+.cap b{color:#ece7e2;font-weight:600}
+.tag{display:inline-block;font-size:11px;border:1px dashed #98928b;border-radius:6px;padding:1px 7px;color:#d8d2cb;background:#1c1915}
+
+/* tokens */
+.dark{--bg:#13100C;--sb:#1C1915;--sf:#1C1915;--raised:#26221E;--sel:#26221E;--selS:#312D29;--ink:#ECE7E2;--muted:#AFAAA5;--subtle:#7B7772;--line:rgba(255,255,255,.10);--lineS:rgba(255,255,255,.20);--work:#4C8DFF;--warn:#E0A030;--neg:#F87272;--ok:#4ADE80;--duck:#FFDA1A;--duckInk:#18191B;--shadow:0 12px 36px rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.08)}
+.light{--bg:#FFFFFF;--sb:#FCF7F1;--sf:#FCF7F1;--raised:#FFFFFF;--sel:#F1ECE6;--selS:#E7E2DD;--ink:#292622;--muted:#67625E;--subtle:#8A8580;--line:#E7E2DD;--lineS:rgba(20,16,15,.10);--work:#1D4ED8;--warn:#A16207;--neg:#DC2828;--ok:#16A249;--duck:#FFDA1A;--duckInk:#18191B;--shadow:0 10px 30px rgba(40,30,20,.18),0 0 0 1px #E7E2DD}
+
+.win{width:1200px;height:760px;border-radius:12px;overflow:hidden;background:var(--bg);color:var(--ink);display:flex;position:relative;box-shadow:0 20px 60px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.12)}
+.sidebar{width:260px;background:var(--sb);border-right:1px solid var(--line);display:flex;flex-direction:column;flex:none;position:relative}
+.lights{height:38px;display:flex;align-items:center;gap:8px;padding:0 14px;flex:none}
+.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.main{flex:1;display:flex;flex-direction:column;min-width:0;position:relative}
+.toolbar{height:38px;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 14px;gap:10px;color:var(--muted);flex:none}
+.ic{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ic.s{width:12px;height:12px}.ic.xs{width:10px;height:10px}
+
+.nav{padding:4px 8px}
+.nrow{height:28px;display:flex;align-items:center;gap:8px;padding:0 8px;border-radius:7px;color:var(--ink)}
+.nrow .k{margin-left:auto;color:var(--subtle);font-size:11px}
+.lab{font-size:11px;color:var(--subtle);padding:12px 16px 4px;letter-spacing:.02em}
+.ponds{padding:0 8px;overflow:hidden}
+.prow{height:30px;display:flex;align-items:center;gap:6px;padding:0 8px 0 4px;border-radius:7px;font-weight:600;position:relative}
+.prow .chev{width:14px;display:flex;justify-content:center;color:var(--subtle)}
+.prow .chev .ic{width:10px;height:10px;stroke-width:2.6}
+.tile{width:18px;height:18px;border-radius:5px;background:var(--t);display:grid;place-items:center;font-size:10px;font-weight:700;color:#fff;flex:none}
+.prow.open{background:color-mix(in srgb,var(--pa) 10%,var(--sel))}
+.prow .n{margin-left:auto;color:var(--subtle);font-weight:400;font-size:11px;font-variant-numeric:tabular-nums}
+.srow{margin-left:18px;padding:5px 8px 6px 14px;border-radius:7px;position:relative;display:block}
+.srow.hov{background:color-mix(in srgb,var(--sel) 100%,transparent)}
+.srow .l1{display:flex;align-items:center;height:18px}
+.srow .nm{font-size:13px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.srow .slot{margin-left:auto;width:28px;height:16px;display:flex;align-items:center;justify-content:flex-end;flex:none}
+.srow .l2{display:flex;align-items:center;gap:8px;height:16px;margin-top:1px;font-size:11px;color:var(--subtle);font-variant-numeric:tabular-nums}
+.srow .l2 .age{margin-left:auto}
+.add{color:var(--ok)}.rem{color:var(--neg)}
+.srow::before{content:"";position:absolute;left:0;top:6px;bottom:6px;width:1px;background:var(--line)}
+.srow.main .nm{font-weight:600}
+.warnmark{color:var(--warn);display:flex}
+.hand{cursor:pointer}
+
+/* duck avatars */
+.duck{width:16px;height:16px;flex:none;display:inline-block;background:var(--c);-webkit-mask:var(--duckmask) center/contain no-repeat;mask:var(--duckmask) center/contain no-repeat}
+.avs{display:flex;align-items:center}
+.avs .duck{width:15px;height:15px;margin-right:-3px}
+.av{width:22px;height:22px;border-radius:50%;background:var(--c);color:#fff;font-size:10px;font-weight:700;display:grid;place-items:center;flex:none}
+
+/* tide glyph */
+.tide{display:grid;grid-template-columns:repeat(10,2.25px);grid-auto-rows:2.25px;gap:.75px;color:var(--work)}
+.tide i{background:currentColor;border-radius:.3px}
+
+/* popout */
+.pop{position:absolute;width:268px;background:var(--raised);border-radius:12px;box-shadow:var(--shadow);padding:6px;z-index:5}
+.pop::before{content:"";position:absolute;left:-5px;top:20px;width:10px;height:10px;background:var(--raised);transform:rotate(45deg);box-shadow:-1px 1px 0 var(--line)}
+.pop h6{font-size:11px;font-weight:600;color:var(--subtle);padding:6px 8px 4px;letter-spacing:.02em}
+.pop .it{display:flex;align-items:center;gap:9px;height:38px;padding:0 8px;border-radius:8px}
+.pop .it .nm{font-weight:600}
+.pop .it .st{font-size:11.5px;color:var(--muted)}
+.pop .it .st2{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted)}
+.pop .it.hov{background:var(--sel)}
+.pop hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
+.pop .new{color:var(--ink)}
+.pop .new .plus{width:20px;height:20px;border-radius:50%;border:1px solid var(--lineS);display:grid;place-items:center;color:var(--muted)}
+
+/* tabs */
+.tabs{height:38px;display:flex;align-items:flex-end;border-bottom:1px solid var(--line);padding:0 10px;gap:2px;flex:none;background:linear-gradient(180deg,color-mix(in srgb,var(--pa) 6%,var(--bg)),var(--bg))}
+.tab{height:34px;display:flex;align-items:center;gap:7px;padding:0 8px 0 11px;border-radius:8px 8px 0 0;color:var(--muted);font-size:12.5px;position:relative;min-width:92px}
+.tab .x{width:16px;height:16px;border-radius:4px;display:grid;place-items:center;margin-left:auto;color:var(--subtle)}
+.tab.sel{color:var(--ink);font-weight:600;background:transparent}
+.tab.sel::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;background:var(--pa);border-radius:2px}
+.tab.hovx .x{background:var(--selS);color:var(--ink)}
+.tab.hov{background:var(--sel)}
+.tab.ghost{opacity:.45;width:60px;min-width:0;overflow:hidden}
+.tab.new{animation:none;background:color-mix(in srgb,var(--pa) 12%,transparent)}
+
+/* room */
+.body{flex:1;display:flex;min-height:0}
+.feed{flex:1;padding:18px 28px;overflow:hidden;display:flex;flex-direction:column;gap:16px}
+.rh{display:flex;align-items:center;gap:10px}
+.rh h2{font-size:17px;font-weight:700}
+.msg{display:flex;gap:10px}
+.msg .who{font-weight:600}
+.msg .t{color:var(--subtle);font-size:11px;margin-left:6px}
+.msg p{color:var(--ink);margin-top:1px;max-width:520px}
+.name-link{text-decoration:underline;text-underline-offset:2px}
+.card{background:var(--raised);border-radius:10px;padding:10px 12px;margin-top:6px;max-width:460px;box-shadow:0 0 0 1px var(--line)}
+.card.w{box-shadow:inset 3px 0 0 var(--warn),0 0 0 1px var(--line)}
+.roster{width:250px;border-left:1px solid var(--line);padding:16px 14px;flex:none;background:var(--sf)}
+.roster h5{font-size:11px;font-weight:600;color:var(--subtle);letter-spacing:.02em;margin:10px 4px 6px}
+.rr{display:flex;align-items:center;gap:9px;height:34px;padding:0 4px;border-radius:7px}
+.rr .nm{font-weight:600}.rr .sub{font-size:11.5px;color:var(--muted);margin-left:auto}
+.rr.closed .duck{opacity:.35}.rr.closed .nm{color:var(--muted);font-weight:500}.rr.closed .sub{color:var(--subtle)}
+.composer{margin:0 28px 18px;background:var(--sf);border-radius:12px;box-shadow:0 0 0 1px var(--line);padding:11px 14px;color:var(--subtle);flex:none;display:flex;justify-content:space-between}
+
+/* chat */
+.chat{flex:1;display:flex;flex-direction:column;padding:22px 0 0;min-height:0}
+.chatin{width:640px;margin:0 auto;flex:1;display:flex;flex-direction:column;gap:18px}
+.you{align-self:flex-end;background:var(--sf);border-radius:14px;padding:10px 14px;max-width:470px;box-shadow:0 0 0 1px var(--line)}
+.you .chips{margin-top:8px;display:flex;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px 0 4px;border-radius:7px;background:var(--sel);font-size:12px;position:relative;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.chip .th{width:16px;height:16px;border-radius:4px;background:linear-gradient(135deg,#7BC8FF,#B9A6FF);display:block}
+.chip.hov{background:var(--selS)}
+.reply{display:flex;gap:10px}
+.reply p{max-width:520px}
+.prev{position:absolute;left:-8px;bottom:32px;width:240px;background:var(--raised);border-radius:12px;box-shadow:var(--shadow);padding:6px;z-index:6;font-family:-apple-system,system-ui,sans-serif}
+.prev .meta{padding:6px 4px 2px}
+.prev .meta b{display:block;font-size:12px;font-weight:600;color:var(--ink);font-family:ui-monospace,Menlo,monospace}
+.prev .meta span{font-size:11px;color:var(--muted)}
+.shot{border-radius:7px;overflow:hidden;display:block}
+.vh{height:44px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:0 18px;color:var(--muted);flex:none}
+.vh code{font:12px ui-monospace,Menlo,monospace;color:var(--ink)}
+.vstage{flex:1;display:grid;place-items:center;background:var(--bg)}
+
+/* cursors */
+.cur{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;width:900px;padding:22px;border-radius:14px;background:var(--bg);color:var(--ink);box-shadow:0 0 0 1px var(--line)}
+.cc{background:var(--sf);border-radius:12px;padding:14px 16px;box-shadow:0 0 0 1px var(--line);min-height:150px}
+.cc h4{font-size:13px;display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.cc h4 .big{width:30px;height:30px;border-radius:8px;background:var(--duck);color:var(--duckInk);display:grid;place-items:center}
+.cc h4 .big.g{background:var(--selS);color:var(--ink)}
+.cc .ex{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin-bottom:8px}
+.cc small{color:var(--muted);font-size:11.5px;display:block}
+.lnk{color:#38BDF8;text-decoration:underline;text-underline-offset:2px}
+.light .lnk{color:#0369A1}
+.anno{position:absolute;z-index:9;font-size:11px;background:#1c1915;color:#ece7e2;border:1px dashed #98928b;border-radius:6px;padding:2px 8px}
+.light .anno{background:#fff;color:#292622}
+hr.sp{border:0;margin:0}
+</style>
+</head>
+<body>
+<h1>Streams, closed tabs, image chips, cursors</h1>
+<p class="lede">Static mock for specs 11, 14, 15 and ADR 0007. Pond greenroom (meeting-recording app); Sibhi owns it, Asha and Ravi are Members. Ducks: Upma, Kiwi, Pixel, Miso. Dark first, then the same main screen in light. Working glyph is animated in the app; here it is one frame. Dashed tags are mock notes, not UI.</p>
+
+<div class="sec">1. Sidebar: a Pond expands to its Streams<small>Spec 11. Main first (Ducks in no Stream), then Streams newest activity first. Kiwi is in two Streams and appears under both. recipes is not a Git folder: no Streams, no chevron, click opens its Room.</small></div>
+<div class="row">
+  <div><div id="f1d"></div><div class="cap"><b>1a. Dark.</b> Transcript search: Upma is working, so the working glyph shows. Consent banner: Pixel needs you, so the warning triangle shows. Calendar sync has no Ducks (no avatars, no mark).</div></div>
+</div>
+<div class="row" style="margin-top:28px">
+  <div><div id="f1l"></div><div class="cap"><b>1b. Light.</b> Same screen. Sidebar row hover shown on Consent banner.</div></div>
+</div>
+
+<div class="sec">2. Clicking a Stream: "Which Duck?"<small>Spec 11. Two Ducks: popout lists them with status. No Ducks: only "New Duck in this Stream". One Duck (not drawn) opens that Duck's tab directly.</small></div>
+<div class="row" id="f2"></div>
+
+<div class="sec">3. Tabs are the Open Ducks; Closed means the tab is closed<small>ADR 0007. Closing a tab is the only way a Duck becomes Closed; the Duck keeps its name on the Room roster, dimmed. Giving a Closed Duck work opens its tab again.</small></div>
+<div class="row">
+  <div><div id="f3a"></div><div class="cap"><b>3a. Closing Pixel's tab (hovered close button).</b> Before: three Ducks open. Nothing closes on a timer; there is no idle auto-close.</div></div>
+</div>
+<div class="row" style="margin-top:28px">
+  <div><div id="f3b"></div><div class="cap"><b>3b. After.</b> Pixel's tab is gone (it was collapsing, shown faded at 45%). Pixel and Miso sit dimmed on the roster under "Closed" with their names; they can still be given work. Closed Duck's question shows in the Room feed and in Needs you, not as a tab.</div></div>
+</div>
+<div class="row" style="margin-top:20px">
+  <div><div id="f3c" style="width:1200px"></div><div class="cap"><b>3c. Giving Pixel work.</b> Asha hands Pixel a Task in the Room; Pixel's tab opens (tinted, newly added) and the roster row loses its dimming.</div></div>
+</div>
+
+<div class="sec">4. Image chips: hover preview, click opens a tab<small>Spec 15. Hover for about 300 ms shows a 240 pt preview with file name and pixel size. Click opens Squeak's own viewer as a Pond tab; clicking the same image again selects that tab. Quick Look is not used for images.</small></div>
+<div class="row">
+  <div><div id="f4a"></div><div class="cap"><b>4a. Hovered chip.</b> A sent prompt with one image chip; the pointer is a hand over the chip.</div></div>
+</div>
+<div class="row" style="margin-top:28px">
+  <div><div id="f4b"></div><div class="cap"><b>4b. Opened.</b> The image is a tab after the Ducks' tabs (image icon, file name, close). The viewer header repeats the name and size.</div></div>
+</div>
+
+<div class="sec">5. Cursor legend<small>Spec 14. The hand over anything that opens or acts, the I-beam over selectable or editable text, resize arrows on dividers, the arrow elsewhere. System controls keep the Mac's arrow.</small></div>
+<div class="row"><div id="f5" class="dark"></div></div>
+
+<script>
+const D=document;
+const I={
+ chevR:'<path d="m9 18 6-6-6-6"/>',chevD:'<path d="m6 9 6 6 6-6"/>',
+ warn:'<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+ plus:'<path d="M5 12h14"/><path d="M12 5v14"/>',x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+ img:'<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+ home:'<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+ search:'<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+ hand:'<path d="M22 14a8 8 0 0 1-8 8"/><path d="M18 11v-1a2 2 0 0 0-2-2a2 2 0 0 0-2 2"/><path d="M14 10V9a2 2 0 0 0-2-2a2 2 0 0 0-2 2v1"/><path d="M10 9.5V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v10"/><path d="M18 11a2 2 0 1 1 4 0v3a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"/>',
+ ibeam:'<path d="M17 22h-1a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4h1"/><path d="M7 22h1a4 4 0 0 0 4-4v-1"/><path d="M7 2h1a4 4 0 0 1 4 4v1"/>',
+ arrow:'<path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/>',
+ resize:'<path d="m18 8 4 4-4 4"/><path d="M2 12h20"/><path d="m6 8-4 4 4 4"/>',
+ back:'<path d="m15 18-6-6 6-6"/>',fwd:'<path d="m9 18 6-6-6-6"/>',
+ users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+ sq:'<rect x="3" y="3" width="18" height="18" rx="2"/>',
+ send:'<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>'
+};
+const ic=(n,c='')=>`<svg class="ic ${c}" viewBox="0 0 24 24">${I[n]}</svg>`;
+const C={Upma:'#E8745C',Kiwi:'#7BC043',Pixel:'#9B7BEA',Miso:'#2FB5A8',Sibhi:'#C27ADB',Asha:'#E0709A',Ravi:'#4DA3D9'};
+const duck=n=>`<i class="duck" style="--c:${C[n]}"></i>`;
+const avs=ns=>`<span class="avs">${ns.map(duck).join('')}</span>`;
+const person=n=>`<span class="av" style="--c:${C[n]}">${n[0]}</span>`;
+function tide(seed=3){let s='';const cols=10,rows=4;let r=seed;const rnd=()=>(r=(r*9301+49297)%233280)/233280;
+ for(let y=0;y<rows;y++)for(let x=0;x<cols;x++){const dx=(x-4.5)/5,dy=(y-1.5)/2;const f=Math.max(0,1-Math.sqrt(dx*dx+dy*dy)*.9);const v=rnd()*f;const o=v>.62?1:v>.4?.6:v>.2?.3:0;s+=`<i style="opacity:${o}"></i>`}
+ return `<span class="tide">${s}</span>`}
+
+function stream(o){return `<div class="srow ${o.main?'main':''} ${o.hov?'hov':''} hand" ${o.id?`id="${o.id}"`:''}>
+ <div class="l1"><span class="nm">${o.name}</span><span class="slot">${o.mark==='work'?tide(o.seed||5):o.mark==='warn'?`<span class="warnmark">${ic('warn','s')}</span>`:''}</span></div>
+ <div class="l2">${o.ducks.length?avs(o.ducks):'<span style="width:1px"></span>'}${o.add!=null?`<span><span class="add">+${o.add}</span> <span class="rem">&minus;${o.rem}</span></span>`:''}<span class="age">${o.age}</span></div></div>`}
+
+function sidebar(opt={}){
+ const sel=opt.pond!==false;
+ return `<aside class="sidebar" style="--pa:#38A37A">
+ <div class="lights"><i></i><i></i><i></i></div>
+ <div class="nav"><div class="nrow">${ic('home')}<span>Home</span><span class="k">&#8679;&#8984;H</span></div><div class="nrow">${ic('plus')}<span>New Pond</span><span class="k">&#8679;&#8984;N</span></div><div class="nrow">${ic('search')}<span>Search</span></div></div>
+ <div class="lab">Ponds</div>
+ <div class="ponds">
+  <div class="prow open"><span class="chev">${ic('chevD')}</span><span class="tile" style="--t:#38A37A">g</span>greenroom<span class="n"></span></div>
+  ${stream({main:1,name:'Main',ducks:['Miso'],age:'2h'})}
+  ${stream({name:'Transcript search',ducks:['Upma','Kiwi'],mark:'work',add:184,rem:32,age:'now',id:opt.hovA?'hovA':'',hov:opt.hovA})}
+  ${stream({name:'Consent banner',ducks:['Kiwi','Pixel'],mark:'warn',add:42,rem:6,age:'18m',hov:opt.hovB})}
+  ${stream({name:'Calendar sync',ducks:[],add:0,rem:0,age:'3d',hov:opt.hovC})}
+  <div class="prow" style="margin-top:6px"><span class="chev">${ic('chevR')}</span><span class="tile" style="--t:#C9703A">f</span>field-notes<span class="n">3</span></div>
+  <div class="prow"><span class="chev"></span><span class="tile" style="--t:#6C7BD8">r</span>recipes</div>
+ </div>
+ ${opt.notes===false?'':`<div class="anno" style="left:92px;top:${opt.annoTop||640}px">recipes: not Git, no Streams</div>`}
+ </aside>`}
+
+function roomFeed(closed,reopen){
+ const cl=closed;
+ return `<div class="feed">
+  <div class="rh"><h2>Room</h2><span style="color:var(--muted)">greenroom &middot; 3 people &middot; ${cl?'2':'4'} Ducks open</span></div>
+  <div class="msg">${person('Asha')}<div><span class="who name-link hand">Asha</span><span class="t">10:12</span><p>Can the transcript show who is speaking next to each line? Ravi's customers keep asking.</p></div></div>
+  <div class="msg">${duck('Upma')}<div><span class="who name-link hand">Upma</span><span class="t">10:14</span><p>Taking this up. I will search by speaker too once labels exist.</p><div class="card">Task &middot; Search inside transcripts<br><span style="color:var(--muted)">Upma is on it</span></div></div></div>
+  <div class="msg">${duck('Pixel')}<div><span class="who name-link hand">Pixel</span><span class="t">10:31</span><p>${cl?'Asks: should the consent banner ask every time, or once per meeting?':'Should the consent banner ask every time, or once per meeting?'}</p>${cl?'<div class="card w"><span class="warnmark" style="display:inline-flex;vertical-align:-2px">'+ic('warn','s')+'</span> Needs you &middot; shown here and in Needs you, not as a tab</div>':''}</div></div>
+  ${reopen?`<div class="msg">${person('Asha')}<div><span class="who name-link hand">Asha</span><span class="t">10:40</span><p>Pixel, please add the speaker names to the export.</p><div class="card">Task &middot; Speaker names in the export<br><span style="color:var(--muted)">Pixel is on it</span></div></div></div>`:''}
+ </div>`}
+function roster(closed){
+ const d=(n,sub,cls='')=>`<div class="rr ${cls}">${duck(n)}<span class="nm">${n}</span><span class="sub">${sub}</span></div>`;
+ return `<div class="roster"><h5>People</h5>
+  <div class="rr">${person('Sibhi')}<span class="nm">Sibhi</span><span class="sub">Owner</span></div>
+  <div class="rr">${person('Asha')}<span class="nm">Asha</span><span class="sub">Member</span></div>
+  <div class="rr">${person('Ravi')}<span class="nm">Ravi</span><span class="sub">Member</span></div>
+  <h5>Ducks</h5>
+  ${d('Upma','Working')}${d('Kiwi','Open')}
+  ${closed?d('Pixel','Closed','closed')+d('Miso','Closed','closed'):d('Pixel','Open')+d('Miso','Closed','closed')}
+ </div>`}
+
+function tabs(list){return `<div class="tabs" style="--pa:#38A37A">${list.join('')}</div>`}
+const tab=(n,o={})=>`<div class="tab ${o.sel?'sel':''} ${o.hov?'hov':''} ${o.hovx?'hov hovx':''} ${o.ghost?'ghost':''} ${o.nw?'new':''} hand">${n==='Room'?ic('users','s'):n.endsWith('.png')?ic('img','s'):duck(n)}<span>${n}</span><span class="x">${ic('x','xs')}</span></div>`;
+const tb=(l)=>`<div class="toolbar">${ic('back')}${ic('fwd')}<span style="color:var(--ink);font-weight:600;margin-left:6px">greenroom</span></div>`;
+const composer=`<div class="composer"><span>Message the Room</span>${ic('send')}</div>`;
+
+function win(theme,sb,inner,id){D.getElementById(id).innerHTML=`<div class="win ${theme}" style="--pa:#38A37A">${sb}<div class="main">${inner}</div></div>`}
+
+// 1
+const room1=(t)=>tb()+tabs([tab('Room',{sel:1}),tab('Upma'),tab('Kiwi'),tab('Pixel')])+`<div class="body">${roomFeed(false)}${roster(false)}</div>${composer}`;
+win('dark',sidebar({annoTop:668}),room1(),'f1d');
+win('light',sidebar({hovB:1,annoTop:668}),room1(),'f1l');
+// annotations inside dark window
+(function(){const w=D.querySelector('#f1d .win');const a=(t,x,y)=>{const e=D.createElement('div');e.className='anno';e.style.left=x+'px';e.style.top=y+'px';e.textContent=t;w.appendChild(e)};
+ a('Main first: Ducks in no Stream',270,150);a('Kiwi appears under both Streams',270,232);a('no Ducks: no avatars, no mark',270,314);})();
+
+// 2
+(function(){
+ const mk=(hov,popTop,pop)=>`<div class="win dark" style="width:560px;height:360px;--pa:#38A37A">${sidebar({hovA:hov==='A',hovC:hov==='C',notes:false})}<div class="main" style="background:var(--bg)"></div>${pop}</div>`;
+ const popA=`<div class="pop" style="left:262px;top:136px"><h6>Which Duck?</h6>
+   <div class="it hov hand">${duck('Upma')}<span class="nm">Upma</span><span class="st2">${tide(7)}<span>Working</span></span></div>
+   <div class="it hand">${duck('Kiwi')}<span class="nm">Kiwi</span><span class="st2"><span>Finished 12 min ago</span></span></div>
+   <hr><div class="it new hand"><span class="plus">${ic('plus','xs')}</span><span>New Duck in this Stream</span></div></div>`;
+ const popC=`<div class="pop" style="left:262px;top:220px;width:240px"><div class="it new hov hand"><span class="plus">${ic('plus','xs')}</span><span>New Duck in this Stream</span></div></div>`;
+ D.getElementById('f2').innerHTML=`<div><div>${mk('A',0,popA)}</div><div class="cap"><b>2a. Transcript search (2 Ducks).</b> Each row: thread duck, name, status. Upma's working glyph; Kiwi finished. Hovered row is the first.</div></div>
+ <div><div>${mk('C',0,popC)}</div><div class="cap"><b>2b. Calendar sync (no Ducks).</b> Only "New Duck in this Stream"; the new Duck joins this Stream when it starts and still runs Pond-wide.</div></div>`;
+})();
+
+// 3
+const body3=(closed,reopen)=>`<div class="body">${roomFeed(closed,reopen)}${roster(closed&&!reopen)}</div>${composer}`;
+win('dark',sidebar({notes:false}),tb()+tabs([tab('Room',{sel:1}),tab('Upma'),tab('Kiwi'),tab('Pixel',{hovx:1})])+body3(false),'f3a');
+(function(){const w=D.querySelector('#f3a .win');const e=D.createElement('div');e.className='anno';e.style.left='640px';e.style.top='46px';e.textContent='hand cursor on the close button; closes the Duck';w.appendChild(e)})();
+win('dark',sidebar({notes:false}),tb()+tabs([tab('Room',{sel:1}),tab('Upma'),tab('Kiwi'),tab('Pixel',{ghost:1})])+body3(true),'f3b');
+D.getElementById('f3c').innerHTML=`<div class="win dark" style="width:1200px;height:240px;--pa:#38A37A;display:block"><div class="main" style="height:100%">${tabs([tab('Room',{sel:1}),tab('Upma'),tab('Kiwi'),tab('Pixel',{nw:1})])}<div style="padding:18px 28px;display:flex;gap:40px"><div><div style="font-size:11px;color:var(--subtle);margin-bottom:6px">ROSTER</div><div class="rr" style="width:230px">${duck('Pixel')}<span class="nm" style="font-weight:600">Pixel</span><span class="sub" style="margin-left:auto;color:var(--muted)">Working</span></div><div class="rr" style="width:230px;opacity:1" >${duck('Miso')}<span class="nm" style="font-weight:500;color:var(--muted)">Miso</span><span class="sub" style="margin-left:auto;color:var(--subtle)">Closed</span></div></div><div style="max-width:520px;color:var(--muted)">Pixel was Closed. Asha gave it a Task, so its tab opened at the end of the strip and the Duck is Open again. Miso stays Closed until someone gives it work.</div></div></div></div>`;
+
+// 4
+const shotSVG=(w,h)=>`<svg class="shot" width="${w}" height="${h}" viewBox="0 0 240 150"><rect width="240" height="150" fill="#1b2433"/><rect width="240" height="16" fill="#2b3547"/><circle cx="9" cy="8" r="3" fill="#ff5f57"/><circle cx="19" cy="8" r="3" fill="#febc2e"/><circle cx="29" cy="8" r="3" fill="#28c840"/><rect x="12" y="28" width="90" height="8" rx="3" fill="#E8745C"/><rect x="12" y="44" width="150" height="6" rx="3" fill="#4a566d"/><rect x="12" y="58" width="130" height="8" rx="3" fill="#7BC043"/><rect x="12" y="74" width="170" height="6" rx="3" fill="#4a566d"/><rect x="12" y="88" width="60" height="8" rx="3" fill="#9B7BEA"/><rect x="12" y="104" width="110" height="6" rx="3" fill="#4a566d"/><rect x="190" y="28" width="38" height="80" rx="4" fill="#2b3547"/></svg>`;
+const chat4=(hov,extra)=>`<div class="chat"><div class="chatin">
+  <div class="you"><span>The speaker labels get cut off in a narrow window, like in this screenshot. Can you fix it?</span><div class="chips"><span class="chip ${hov?'hov':''} hand">${'<i class="th"></i>'}speaker-labels.png${hov?`<div class="prev">${shotSVG(228,142)}<div class="meta"><b>speaker-labels.png</b><span>1284 &times; 802 px</span></div></div>`:''}</span></div></div>
+  <div class="reply">${duck('Upma')}<div><span class="who">Upma</span><p>Yes, I can see the last label clipped on the right. I will let the labels wrap and check it at the narrow width.</p></div></div>
+ </div></div>${composer}`;
+win('dark',sidebar({notes:false}),tb()+tabs([tab('Room'),tab('Upma',{sel:1}),tab('Kiwi'),tab('Pixel')])+chat4(1),'f4a');
+(function(){const w=D.querySelector('#f4a .win');const e=D.createElement('div');e.className='anno';e.style.left='620px';e.style.top='176px';e.textContent='after about 300 ms; hand cursor on the chip; hides when the pointer leaves';w.appendChild(e)})();
+win('dark',sidebar({notes:false}),tb()+tabs([tab('Room'),tab('Upma'),tab('Kiwi'),tab('Pixel'),tab('speaker-labels.png',{sel:1})])+`<div class="vh">${ic('img')}<code>speaker-labels.png</code><span>1284 &times; 802 px</span></div><div class="vstage">${shotSVG(720,450)}</div>`,'f4b');
+
+// 5
+const ex=(n,l)=>`<span style="display:inline-flex;align-items:center;gap:6px">${l}</span>`;
+D.getElementById('f5').innerHTML=`<div class="cur dark" style="--pa:#38A37A">
+ <div class="cc"><h4><span class="big">${ic('hand')}</span>Hand</h4><div class="ex"><span class="lnk">docs/specs/11.md</span><span class="lnk">https://example.com</span><span class="name-link" style="font-weight:600">Asha</span><span class="chip" style="font-family:inherit">${'<i class="th"></i>'}speaker-labels.png</span></div><small>Links, file paths, bare URLs, author names and avatars, inline chips, and every custom button, row, pill and tab. It comes from the shared styles, not from each view.</small></div>
+ <div class="cc"><h4><span class="big g">${ic('ibeam')}</span>I-beam</h4><div class="ex" style="display:block;line-height:1.5">Reply text you can select, and the message box you type into.<div class="composer" style="margin:8px 0 0;padding:7px 10px">Message the Room</div></div><small>Over selectable or editable text. The chat view sets it from where the pointer is: hand on a link run, I-beam on the words around it.</small></div>
+ <div class="cc"><h4><span class="big g">${ic('resize')}</span>Resize and arrow</h4><div class="ex"><span style="display:flex;align-items:center;gap:8px;color:var(--muted)">${ic('resize')} divider between sidebar and page</span><span style="display:flex;align-items:center;gap:8px;color:var(--muted)">${ic('arrow')} empty space, menus, the window toolbar, standard sheet buttons</span></div><small>Resize arrows on dividers. The Mac's own arrow everywhere else, including system controls.</small></div>
+</div>`;
+</script>
+</body>
+</html>

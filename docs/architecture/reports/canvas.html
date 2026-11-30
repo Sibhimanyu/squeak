@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Architecture review for Squeak: Canvas</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose" });
+    </script>
+    <style>
+      .seam { stroke-dasharray: 4 4; }
+      .leak { stroke: #dc2626; }
+      .deep { background: linear-gradient(135deg, #0f172a, #1e293b); }
+      .mod { border: 1px solid #94a3b8; background: #fff; }
+      .dashed { border: 1px dashed #64748b; }
+      .redbox { border: 1px solid #dc2626; background: #fef2f2; color: #991b1b; }
+      .lbl { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; }
+    </style>
+  </head>
+  <body class="bg-stone-50 text-slate-900 font-sans">
+    <main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+      <header class="space-y-4">
+        <h1 class="font-serif text-4xl">Squeak: Canvas</h1>
+        <p class="text-sm text-slate-500">Architecture review &middot; 2026-11-30 &middot; <span class="font-mono">docs/specs/25-canvas.md</span></p>
+        <div class="flex flex-wrap gap-5 text-xs text-slate-600 items-center">
+          <span class="flex items-center gap-2"><span class="inline-block w-5 h-3 border border-slate-400 bg-white"></span>module</span>
+          <span class="flex items-center gap-2"><span class="inline-block w-6 border-t-2 border-dashed border-slate-500"></span>seam</span>
+          <span class="flex items-center gap-2"><span class="inline-block w-6 border-t-2 border-red-600"></span>leakage</span>
+          <span class="flex items-center gap-2"><span class="inline-block w-5 h-3 border-2 border-slate-900 bg-slate-800"></span>deep module</span>
+        </div>
+      </header>
+
+      <section id="candidates" class="space-y-10">
+
+        <!-- 1 -->
+        <article id="c1" class="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
+          <h2 class="font-serif text-2xl">1. Deepen the Canvas format module: no kinds</h2>
+          <div class="flex flex-wrap gap-2 text-xs">
+            <span class="px-2 py-1 rounded bg-emerald-100 text-emerald-800 font-semibold">Strong</span>
+            <span class="px-2 py-1 rounded bg-slate-100 text-slate-700">in-process</span>
+            <span class="px-2 py-1 rounded bg-slate-100 text-slate-700">Swift and Node must agree</span>
+          </div>
+          <ul class="font-mono text-sm text-slate-700">
+            <li>src/native/canvases.ts (kinds 11-72, templateFor 164-198, watcher 593)</li>
+            <li>src/native/agent-tools.ts:230-275, 676-740</li>
+            <li>src/native/thread-context.ts:82-83</li>
+            <li>src/native/server.ts:1508-1553</li>
+            <li>macos/Sources/SqueakMacCore/Ponds/Canvases.swift:9-34</li>
+            <li>macos/Sources/SqueakMacCore/Ponds/CanvasEdit.swift (presets)</li>
+          </ul>
+          <div class="grid md:grid-cols-2 gap-4">
+            <div>
+              <div class="lbl text-red-700 mb-2">Before: kind knowledge in six places</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-4">
+                <pre class="mermaid">
+flowchart TB
+  P[Thread prompt CANVAS_LINE] -.kind words.-> D[Duck asks what kind]
+  T[canvas_create schema] -.kind.-> C[canvases.ts KIND_SIZES templateFor]
+  R[server routes] -.isCanvasKind.-> C
+  M[Canvases.swift kinds + copy] -.kind.-> C
+  E[CanvasEdit presets] -.kind.-> M
+  U[New canvas menu] -.kind.-> M
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class P,T,R,M,E,U leak
+                </pre>
+              </div>
+            </div>
+            <div>
+              <div class="lbl text-emerald-700 mb-2">After: one deep module, callers see canvases and artboards</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
+                <div class="grid grid-cols-3 gap-2 text-center lbl">
+                  <div class="mod rounded p-2">Duck tools</div>
+                  <div class="mod rounded p-2">Routes</div>
+                  <div class="mod rounded p-2">Mac editor</div>
+                </div>
+                <div class="text-center text-slate-400">&#8595; &#8595; &#8595;</div>
+                <div class="deep rounded-lg p-4 text-white text-center">
+                  <div class="lbl">Canvas format module</div>
+                  <div class="text-xs text-slate-300 mt-1">artboards of any size &middot; layout on disk &middot; read, write, watch</div>
+                </div>
+                <div class="text-center text-xs text-slate-500">Swift reader is the second adapter, fixtures keep both equal</div>
+              </div>
+            </div>
+          </div>
+          <p><strong>Problem.</strong> The canvas format is shallow: its interface exposes kinds, sizes and templates, and every caller leaks them, down to the prompt that makes a Duck ask "What kind of canvas?".</p>
+          <p><strong>Solution.</strong> Deepen the daemon module to canvas, artboard, size and html only; delete <span class="font-mono">CanvasKind</span> from daemon, Mac, tool schemas and prompts.</p>
+          <ul class="list-disc pl-6 text-sm space-y-1">
+            <li>Locality: format rules live in one module</li>
+            <li>Leverage: one interface, Duck, route, editor</li>
+            <li>Interface shrinks; kinds and presets deleted</li>
+            <li>Duck stops asking what kind</li>
+            <li>Tests hit one interface, fixtures guard Swift</li>
+          </ul>
+          <div class="rounded border border-amber-300 bg-amber-50 text-amber-900 text-sm px-3 py-2">ADR: record "no use-case kinds" next to ADR 0006 and 0009; legacy <span class="font-mono">kind</span> in existing canvas.json is read and ignored.</div>
+        </article>
+
+        <!-- 2 -->
+        <article id="c2" class="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
+          <h2 class="font-serif text-2xl">2. One Export module for Mac, Duck and web</h2>
+          <div class="flex flex-wrap gap-2 text-xs">
+            <span class="px-2 py-1 rounded bg-emerald-100 text-emerald-800 font-semibold">Strong</span>
+            <span class="px-2 py-1 rounded bg-slate-100 text-slate-700">ports &amp; adapters</span>
+          </div>
+          <ul class="font-mono text-sm text-slate-700">
+            <li>macos/Sources/SqueakMac/CanvasRender.swift:146-183</li>
+            <li>macos/Sources/SqueakMac/CanvasModel.swift:277-295</li>
+            <li>macos/Sources/SqueakMacCore/Ponds/CanvasSnapshots.swift</li>
+            <li>src/native/agent-tools.ts (no export tool)</li>
+            <li>src/native/server.ts:1508-1553 (no export route)</li>
+          </ul>
+          <div class="grid md:grid-cols-2 gap-4">
+            <div>
+              <div class="lbl text-red-700 mb-2">Before: export lives inside the Mac window</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-4">
+                <pre class="mermaid">
+flowchart TB
+  UI[CanvasModel save panels] --> R[CanvasRender WebKit]
+  R --> PDF[PDF all artboards]
+  R --> PNG[PNG 1x 2x]
+  Duck[Duck] -.cannot export.-> X[nothing]
+  Web[Web] -.cannot export.-> X
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class Duck,Web,X leak
+                </pre>
+              </div>
+            </div>
+            <div>
+              <div class="lbl text-emerald-700 mb-2">After: one interface, adapters per format and per host</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
+                <div class="grid grid-cols-3 gap-2 text-center lbl">
+                  <div class="mod rounded p-2">Mac panel</div>
+                  <div class="mod rounded p-2">Duck tool</div>
+                  <div class="mod rounded p-2">Web</div>
+                </div>
+                <div class="text-center text-slate-400">&#8595;</div>
+                <div class="deep rounded-lg p-4 text-white text-center">
+                  <div class="lbl">Export module</div>
+                  <div class="text-xs text-slate-300 mt-1">per artboard or whole canvas &middot; any format</div>
+                </div>
+                <div class="text-center text-slate-400">&#8595; seam</div>
+                <div class="grid grid-cols-3 gap-2 text-center lbl text-slate-600">
+                  <div class="dashed rounded p-2">WebKit adapter</div>
+                  <div class="dashed rounded p-2">Vector / file adapters</div>
+                  <div class="dashed rounded p-2">Fake in tests</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p><strong>Problem.</strong> Export is a Mac-only implementation behind save panels; Ducks and the web have no way in, and formats beyond PDF and PNG have nowhere to live.</p>
+          <p><strong>Solution.</strong> Deepen one export module with a renderer seam; WebKit is the first adapter, a second host or format is a new adapter, not a new module.</p>
+          <ul class="list-disc pl-6 text-sm space-y-1">
+            <li>Leverage: Mac, Duck, web share one interface</li>
+            <li>Locality: format bugs concentrate in one module</li>
+            <li>Two adapters justify the seam</li>
+            <li>Save panels shrink to file choice</li>
+            <li>Tests run against the fake adapter</li>
+          </ul>
+          <div class="rounded border border-amber-300 bg-amber-50 text-amber-900 text-sm px-3 py-2">ADR: where rendering runs (WebKit in the app versus the daemon) is hard to reverse; record it.</div>
+        </article>
+
+        <!-- 3 -->
+        <article id="c3" class="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
+          <h2 class="font-serif text-2xl">3. Artboard source module: inline HTML, multi-file page, live preview URL</h2>
+          <div class="flex flex-wrap gap-2 text-xs">
+            <span class="px-2 py-1 rounded bg-amber-100 text-amber-800 font-semibold">Worth exploring</span>
+            <span class="px-2 py-1 rounded bg-slate-100 text-slate-700">local-substitutable</span>
+            <span class="px-2 py-1 rounded bg-slate-100 text-slate-700">ports &amp; adapters</span>
+          </div>
+          <ul class="font-mono text-sm text-slate-700">
+            <li>macos/Sources/SqueakMac/ArtifactViewer.swift (ArtifactWebPage, JS on)</li>
+            <li>macos/Sources/SqueakMac/CanvasRender.swift (JS off)</li>
+            <li>macos/Sources/SqueakMac/CanvasEditor.swift + canvas-edit.js</li>
+            <li>src/native/canvases.ts (one HTML file per artboard)</li>
+          </ul>
+          <div class="grid md:grid-cols-2 gap-4">
+            <div>
+              <div class="lbl text-red-700 mb-2">Before: two renderers, no home for pages</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-4">
+                <pre class="mermaid">
+flowchart TB
+  A[Artboard single static HTML JS off] --> CR[CanvasRender]
+  Pg[show opens HTML JS on] --> AV[ArtifactWebPage]
+  Multi[multi-file page] -.no home.-> N[nothing]
+  Live[localhost preview] -.no home.-> N
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class Multi,Live,N leak
+                </pre>
+              </div>
+            </div>
+            <div>
+              <div class="lbl text-emerald-700 mb-2">After: artboard source behind one seam</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
+                <div class="deep rounded-lg p-4 text-white text-center">
+                  <div class="lbl">Artboard source module</div>
+                  <div class="text-xs text-slate-300 mt-1">resolves an artboard to something renderable</div>
+                </div>
+                <div class="text-center text-slate-400">&#8595; seam</div>
+                <div class="grid grid-cols-3 gap-2 text-center lbl text-slate-600">
+                  <div class="dashed rounded p-2">Inline HTML adapter</div>
+                  <div class="dashed rounded p-2">Page folder adapter</div>
+                  <div class="dashed rounded p-2">Live URL adapter</div>
+                </div>
+                <div class="text-xs text-slate-600 pt-1">Safety rules stay inside: folder-only reads; token-gated, no CORS header on control routes.</div>
+              </div>
+            </div>
+          </div>
+          <p><strong>Problem.</strong> An artboard is hard-wired to one static HTML file, so building and previewing web pages has no module to live in and would leak into the viewer, editor and export.</p>
+          <p><strong>Solution.</strong> One module owns how an artboard's content is sourced; inline HTML is the first adapter, page folder and live URL join only when real; reads never leave the canvas or page folder.</p>
+          <ul class="list-disc pl-6 text-sm space-y-1">
+            <li>Locality: sandbox rules in one place</li>
+            <li>Leverage: render, export, editor share it</li>
+            <li>Web pages become artboards, not a fork</li>
+            <li>Token gate and no-CORS stay intact</li>
+          </ul>
+          <div class="rounded border border-amber-300 bg-amber-50 text-amber-900 text-sm px-3 py-2">ADR: JS-on page artboards versus JS-off static artboards, and how a live URL is exposed, are hard to reverse; record before building. Design alongside candidate 1.</div>
+        </article>
+
+        <!-- 4 -->
+        <article id="c4" class="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
+          <h2 class="font-serif text-2xl">4. Fold canvas_open into show</h2>
+          <div class="flex flex-wrap gap-2 text-xs">
+            <span class="px-2 py-1 rounded bg-emerald-100 text-emerald-800 font-semibold">Strong</span>
+            <span class="px-2 py-1 rounded bg-slate-100 text-slate-700">in-process</span>
+            <span class="px-2 py-1 rounded bg-slate-100 text-slate-700">small</span>
+          </div>
+          <ul class="font-mono text-sm text-slate-700">
+            <li>src/native/agent-tools.ts:223-228 (show), 273-278 and 708-740 (canvas_open), 635+</li>
+            <li>src/native/thread-context.ts:82-83</li>
+          </ul>
+          <div class="grid md:grid-cols-2 gap-4">
+            <div>
+              <div class="lbl text-red-700 mb-2">Before: two near-copies of the show flow</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-4">
+                <pre class="mermaid">
+flowchart LR
+  S[show] --> F1[record shown artifact + post squeak/show + ask to open]
+  O[canvas_open] --> F2[record shown artifact + post squeak/show + ask to open]
+  F1 -.duplicate.-> F2
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class F2,O leak
+                </pre>
+              </div>
+            </div>
+            <div>
+              <div class="lbl text-emerald-700 mb-2">After: show takes a canvas path</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
+                <div class="deep rounded-lg p-4 text-white text-center">
+                  <div class="lbl">show</div>
+                  <div class="text-xs text-slate-300 mt-1">file, page or canvas folder: one record, one post, one ask</div>
+                </div>
+                <div class="text-xs text-slate-500 text-center">canvas_open tool and its prompt mention deleted</div>
+              </div>
+            </div>
+          </div>
+          <p><strong>Problem.</strong> canvas_open is a shallow twin of show: the same record, post and ask sequence copied, plus one more tool a Duck must pick.</p>
+          <p><strong>Solution.</strong> Pass the deletion test: delete canvas_open, show recognises a canvas folder.</p>
+          <ul class="list-disc pl-6 text-sm space-y-1">
+            <li>Delete one tool and ~30 lines</li>
+            <li>Locality: opening rules in one module</li>
+            <li>Interface shrinks for every Duck</li>
+          </ul>
+        </article>
+
+        <!-- 5 -->
+        <article id="c5" class="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
+          <h2 class="font-serif text-2xl">5. Room canvas card projection without kind</h2>
+          <div class="flex flex-wrap gap-2 text-xs">
+            <span class="px-2 py-1 rounded bg-amber-100 text-amber-800 font-semibold">Worth exploring</span>
+            <span class="px-2 py-1 rounded bg-slate-100 text-slate-700">in-process</span>
+            <span class="px-2 py-1 rounded bg-slate-100 text-slate-700">phone channel</span>
+          </div>
+          <ul class="font-mono text-sm text-slate-700">
+            <li>src/native/room.ts</li>
+            <li>src/remote/pond-room.ts:22-60, 200-213, 328</li>
+            <li>src/flotilla/room-sync.ts, src/flotilla/bridge.ts</li>
+            <li>macos/Sources/SqueakMacCore/Ponds/Canvases.swift (subtitle copy)</li>
+          </ul>
+          <div class="grid md:grid-cols-2 gap-4">
+            <div>
+              <div class="lbl text-red-700 mb-2">Before: the card subtitle is derived by each side</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-4">
+                <pre class="mermaid">
+flowchart TB
+  Room[room.ts done line] --> Card[pond-room canvasCards]
+  Card --> Sync[room-sync / bridge]
+  Sync --> Mac[Mac card copy from kind]
+  Sync --> Phone[phone card]
+  Mac -.kind words.-> K[kind]
+  classDef leak stroke:#dc2626,stroke-width:2px;
+  class Mac,K leak
+                </pre>
+              </div>
+            </div>
+            <div>
+              <div class="lbl text-emerald-700 mb-2">After: daemon projects the card once</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
+                <div class="deep rounded-lg p-4 text-white text-center">
+                  <div class="lbl">Canvas card projection</div>
+                  <div class="text-xs text-slate-300 mt-1">id, title, artboard count, size summary</div>
+                </div>
+                <div class="text-center text-slate-400">&#8595;</div>
+                <div class="grid grid-cols-2 gap-2 text-center lbl">
+                  <div class="mod rounded p-2">Mac draws</div>
+                  <div class="mod rounded p-2">Phone draws</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <p><strong>Problem.</strong> Card text leans on kind words in Swift, which breaks "surfaces decide nothing" and leaves the wire shape coupled to a concept being deleted.</p>
+          <p><strong>Solution.</strong> The daemon computes the card from the format module; clients draw it; regenerate phone-channel fixtures and run both suites.</p>
+          <ul class="list-disc pl-6 text-sm space-y-1">
+            <li>Locality: card copy computed once</li>
+            <li>Surfaces only draw</li>
+            <li>Swift and Node agree by fixture</li>
+          </ul>
+          <div class="rounded border border-amber-300 bg-amber-50 text-amber-900 text-sm px-3 py-2">Wire shape change: follow docs/agents/phone-channel.md. Depends on candidate 1.</div>
+        </article>
+
+        <!-- 6 -->
+        <article id="c6" class="rounded-xl border border-slate-200 bg-white p-6 space-y-5">
+          <h2 class="font-serif text-2xl">6. Split CanvasEdit.swift by concern</h2>
+          <div class="flex flex-wrap gap-2 text-xs">
+            <span class="px-2 py-1 rounded bg-slate-200 text-slate-700 font-semibold">Speculative</span>
+            <span class="px-2 py-1 rounded bg-slate-100 text-slate-700">in-process</span>
+          </div>
+          <ul class="font-mono text-sm text-slate-700">
+            <li>macos/Sources/SqueakMacCore/Ponds/CanvasEdit.swift (443 lines)</li>
+            <li>macos/Sources/SqueakMac/CanvasEditor.swift, CanvasModel.swift</li>
+          </ul>
+          <div class="grid md:grid-cols-2 gap-4">
+            <div>
+              <div class="lbl text-red-700 mb-2">Before: one file, six unrelated modules</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-3 space-y-1 text-xs font-mono">
+                <div class="border-l-4 border-slate-400 px-2 py-1">EditHistory / EditMerge</div>
+                <div class="border-l-4 border-slate-400 px-2 py-1">ArtboardPresets (kind, dies with 1)</div>
+                <div class="border-l-4 border-slate-400 px-2 py-1">CanvasOrder / ArtboardMenu / CanvasOp</div>
+                <div class="border-l-4 border-slate-400 px-2 py-1">CanvasAsset</div>
+                <div class="border-l-4 border-slate-400 px-2 py-1">DesignItem / DesignSelection / DesignProp</div>
+                <div class="border-l-4 border-slate-400 px-2 py-1">DesignInput / DesignFonts</div>
+              </div>
+            </div>
+            <div>
+              <div class="lbl text-emerald-700 mb-2">After: files follow concerns, interfaces unchanged</div>
+              <div class="rounded-lg border border-slate-200 bg-white p-3 space-y-1 text-xs font-mono">
+                <div class="border-l-4 border-emerald-600 px-2 py-1">History and merge</div>
+                <div class="border-l-4 border-emerald-600 px-2 py-1">Artboard list ops and assets</div>
+                <div class="border-l-4 border-emerald-600 px-2 py-1">Design inspector values</div>
+              </div>
+            </div>
+          </div>
+          <p><strong>Problem.</strong> Several small, mostly deep modules share one file; presets are about to disappear.</p>
+          <p><strong>Solution.</strong> After candidate 1 lands, split by concern; no interface changes.</p>
+          <ul class="list-disc pl-6 text-sm space-y-1">
+            <li>Locality: edits touch one small file</li>
+            <li>No leverage change, hence Speculative</li>
+          </ul>
+        </article>
+      </section>
+
+      <section id="top-recommendation">
+        <div class="rounded-2xl deep text-white p-8 space-y-3">
+          <div class="lbl text-emerald-300">Top recommendation</div>
+          <h2 class="font-serif text-3xl">Candidate 1, then 2; design 3 alongside 1</h2>
+          <p class="text-slate-200">Deepening the format module removes kinds and sets the interface that export (<a class="underline" href="#c2">2</a>) and every other caller use; the format must also admit page artboards, so <a class="underline" href="#c3">3</a> is designed with <a class="underline" href="#c1">1</a> even if built later. Candidate <a class="underline" href="#c4">4</a> is a cheap win to take any time.</p>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

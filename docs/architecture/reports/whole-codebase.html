@@ -1,0 +1,547 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Architecture review for Squeak</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script type="module">
+      import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";
+      mermaid.initialize({ startOnLoad: true, theme: "neutral", securityLevel: "loose", flowchart: { curve: "basis" } });
+    </script>
+    <style>
+      :root { --ink:#1c1917; --paper:#faf7f2; --rule:#d6d0c4; --deep:#0f3d3a; --leak:#c2410c; --warn:#b45309; }
+      body { background: var(--paper); color: var(--ink); }
+      h1, h2, h3, .serif { font-family: Georgia, "Iowan Old Style", "Times New Roman", serif; }
+      .seam { stroke-dasharray: 4 4; }
+      .leak { stroke: #dc2626; }
+      .deep { background: linear-gradient(135deg, #0f3d3a, #14524e); color: #ecfdf5; border: 3px solid #072725; }
+      .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: .09em; font-weight: 600; }
+      .box { border: 1.5px solid #44403c; background: #fff; padding: 4px 8px; font-size: 11px; line-height: 1.25; border-radius: 3px; }
+      .box.leakbox { border-color: var(--leak); color: #7c2d12; background: #fff7ed; }
+      .box.ghost { border-style: dashed; border-color: #a8a29e; color: #78716c; background: transparent; }
+      .box.surf { background: #f5f5f4; }
+      .dbox { border: 3px solid #072725; background: linear-gradient(135deg,#0f3d3a,#14524e); color: #ecfdf5; padding: 10px 12px; border-radius: 4px; }
+      .dbox .inner { background: rgba(255,255,255,.08); border: 1px dashed rgba(236,253,245,.45); color: #a7f3d0; font-size: 10px; padding: 2px 6px; border-radius: 2px; }
+      .band { border-left: 4px solid #44403c; background: #fff; padding: 5px 10px; font-size: 11px; display:flex; justify-content:space-between; gap:8px; border-top: 1px solid #e7e5e4; }
+      .band.red { border-left-color: var(--leak); background: #fff7ed; }
+      .band.thick { border-left-color: #072725; background: #0f3d3a; color: #ecfdf5; padding: 18px 10px; font-weight: 600; }
+      .panel { border: 1px solid var(--rule); background: #fffdf9; border-radius: 6px; padding: 12px; min-height: 280px; }
+      .panel .tag { font-size: 10px; letter-spacing: .12em; text-transform: uppercase; font-weight: 700; margin-bottom: 8px; display:block; }
+      .tag.b { color: var(--leak); } .tag.a { color: #0f766e; }
+      .bar { height: 14px; background: #44403c; border-radius: 2px; }
+      .bar.thin { background: #0f766e; }
+      .bar.red { background: var(--leak); }
+      pre.mermaid { background: transparent; font-size: 12px; margin: 0; }
+      article { scroll-margin-top: 24px; }
+      .wins li::before { content: "+ "; color: #0f766e; font-weight: 700; }
+      .sentence b { font-variant: small-caps; letter-spacing: .04em; }
+      .chip { display:inline-block; font-size: 10px; padding: 1px 6px; border-radius: 99px; border: 1px solid #a8a29e; margin: 0 3px 3px 0; background:#fff; }
+      .chip.red { border-color: var(--leak); color: var(--leak); background:#fff7ed; }
+    </style>
+  </head>
+  <body class="font-sans antialiased">
+    <main class="max-w-5xl mx-auto px-6 py-12 space-y-12">
+      <!-- HEADER -->
+      <header class="border-b-2 border-stone-800 pb-6">
+        <p class="lbl text-stone-500">Architecture review &middot; 2026-11-30</p>
+        <h1 class="text-5xl font-bold tracking-tight mt-1">Squeak</h1>
+        <p class="serif italic text-xl mt-2 text-teal-900">Theme: one rule, written once, owned by the daemon; surfaces draw.</p>
+        <p class="text-xs text-stone-500 mt-2">Sources: <span class="font-mono">docs/architecture/*.md</span> (nine maps), <span class="font-mono">docs/specs/01..22</span>, ADR 0003, 0006, 0007, 0009, 0010. Hot spots since 2026-10-30 (commits): AppModel.swift 107, native/server.ts 100, WorkbenchSidebar.swift 98, SessionDetailView.swift 97, WorkbenchCentre.swift 89, squeak/app.ts 81, PondHome.swift 80, native/host.ts 78, flotilla/service.ts 66, native/store.ts 63, NativeHostClient.swift 56, remote-bridge.ts 55, PondsModel.swift 53, relay handler.js 48.</p>
+        <div class="mt-5 flex flex-wrap gap-x-6 gap-y-2 items-center text-xs">
+          <span class="flex items-center gap-2"><span class="box">module</span> solid box</span>
+          <span class="flex items-center gap-2"><svg width="40" height="8"><line x1="0" y1="4" x2="40" y2="4" stroke="#44403c" stroke-width="2" class="seam"/></svg> seam</span>
+          <span class="flex items-center gap-2"><svg width="40" height="8"><line x1="0" y1="4" x2="40" y2="4" stroke="#dc2626" stroke-width="2"/></svg> leakage</span>
+          <span class="flex items-center gap-2"><span class="dbox" style="padding:2px 10px;font-size:11px">deep module</span> thick dark box</span>
+          <span class="flex items-center gap-2"><span class="box ghost">internal</span> faded = now inside</span>
+        </div>
+        <p class="text-xs text-stone-500 mt-3">Fourteen candidates. Interfaces are deliberately not designed here; that is the next step.</p>
+      </header>
+
+      <section id="candidates" class="space-y-14">
+
+<!-- 1 -->
+<article id="c1" class="space-y-4">
+  <div><span class="lbl text-stone-400">01</span><h2 class="text-3xl font-bold">Chat status: one module decides, surfaces draw</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold">Strong</span><span class="px-2 py-0.5 rounded border border-stone-400">in-process</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">src/native/host.ts:251 &middot; src/native/placement.ts:586 &middot; src/native/workspaces.ts:71 &middot; src/native/room.ts (threadState, activityOf) &middot; src/native/server.ts:588 &middot; src/fleet/types.ts:54 &middot; src/fleet/needs-you.ts &middot; src/fleet/attention.ts &middot; macos/Sources/SqueakMacCore/Policy/NeedsYou.swift &middot; ~91 raw state checks in 27 Mac view files &middot; ios/SqueakCore/Sources/SqueakUI/NeedsYou.swift &middot; docs/specs/01-chat-status.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before</span>
+<pre class="mermaid">
+flowchart TB
+  subgraph D[daemon: ~5 copies]
+    H[host.ts] --- P[placement.ts] --- W[workspaces.ts]
+    N[fleet/needs-you.ts] --- T[fleet/types.ts] --- A[attention.ts]
+  end
+  D -. "/state" .-> M[Mac NeedsYou + StatusRollup + ChatMark]
+  D -. "/state" .-> X[web needsYouOf]
+  D -. "/state" .-> I[iPhone NeedsYou]
+  M -.stalled missing.-> L1[drift]
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#7c2d12;
+  class L1,M leak
+</pre></div>
+    <div class="panel"><span class="tag a">After</span>
+      <div class="space-y-3">
+        <div class="dbox">
+          <div class="lbl">ChatStatus (daemon)</div>
+          <div class="text-xs mt-1 mb-2">busy &middot; needs-you reason &middot; activity &middot; rollup &middot; recent</div>
+          <div class="flex flex-wrap gap-1"><span class="inner">host.ts</span><span class="inner">placement.ts</span><span class="inner">workspaces.ts</span><span class="inner">needs-you.ts</span><span class="inner">attention.ts</span><span class="inner">room.ts</span></div>
+        </div>
+        <svg width="100%" height="26"><line x1="50%" y1="0" x2="50%" y2="26" stroke="#0f766e" stroke-width="2"/><text x="52%" y="16" font-size="10" fill="#0f766e">/state, fields only</text></svg>
+        <div class="grid grid-cols-3 gap-2"><div class="box surf text-center">Mac</div><div class="box surf text-center">web</div><div class="box surf text-center">iPhone</div></div>
+        <p class="text-xs text-stone-500">Surfaces keep only an optimistic overlay for what they just sent.</p>
+      </div>
+    </div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; Busy, needs-you, activity, rollup and "recent" are decided about five times in the daemon and again per surface, and they have drifted.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Deepen one daemon module that owns the status rule; every surface reads its answer and draws.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: status bugs fixed once</li><li>Leverage: one interface, four surfaces</li><li>Delete ~91 raw Mac checks</li><li>One table test replaces five</li></ul>
+  <div class="text-xs bg-amber-50 border border-amber-300 rounded px-3 py-2 text-amber-900">Spec 01 already decides the reasons, 24-hour recent window and daemon-side notifications; no ADR yet.</div>
+</article>
+
+<!-- 2 -->
+<article id="c2" class="space-y-4">
+  <div><span class="lbl text-stone-400">02</span><h2 class="text-3xl font-bold">Pond standing on the Host Mac: <span class="italic">me.can</span> is the only answer</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold">Strong</span><span class="px-2 py-0.5 rounded border border-stone-400">in-process</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">src/flotilla/service.ts (59 role checks) &middot; src/flotilla/mount.ts &middot; src/remote/ native-phone.ts:589-598 (old caps) &middot; 7 Mac files comparing role == .owner &middot; 12 PondCan(role:) sites &middot; 8 Owner-default sites &middot; webapp/src/pond/parts.tsx:99 &middot; Pond.tsx:432 &middot; docs/specs/02-pond-standing.md &middot; docs/adr/0006-pond-policy.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before: where "may they?" is answered</span>
+      <div class="space-y-1">
+        <div class="band red"><span>flotilla/service.ts: role === "owner"</span><b>59</b></div>
+        <div class="band red"><span>Mac: unknown role defaults to Owner</span><b>8</b></div>
+        <div class="band red"><span>Mac: PondCan(role:) built locally</span><b>12</b></div>
+        <div class="band red"><span>Mac files with role == .owner</span><b>7</b></div>
+        <div class="band red"><span>web: needsYouOf passes empty member id</span><b>2+</b></div>
+        <div class="band"><span>decide (the real rule, ADR 0006)</span><b>1</b></div>
+      </div>
+    </div>
+    <div class="panel"><span class="tag a">After</span>
+<pre class="mermaid">
+flowchart LR
+  S[service.ts] --> Q
+  U[Mac views] --> Q
+  W[web parts / Pond] --> Q
+  R[relay floor] -.seam.-> Q
+  Q{{"Host Mac standing: me.can, one answer + reason"}}
+  Q --> DEC[decide + Pond policy]
+  classDef deep fill:#0f3d3a,color:#ecfdf5,stroke:#072725,stroke-width:3px;
+  class Q deep
+</pre></div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; Role checks live outside <span class="font-mono">decide</span>, the Mac guesses Owner for an unknown role, and the web ignores per-person overrides.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Deepen one Host Mac module whose interface is the verdict and its reason; unknown means Viewer.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: policy matrix tested once</li><li>Delete 59 inline role checks</li><li>Leverage: every surface asks <span class="font-mono">me.can</span></li><li>Viewer-by-default fails safe</li></ul>
+  <div class="text-xs bg-amber-50 border border-amber-300 rounded px-3 py-2 text-amber-900">ADR 0006 (Pond policy): the relay is the floor, <span class="font-mono">me.can</span> from the Host Mac is the full answer.</div>
+</article>
+
+<!-- 3 -->
+<article id="c3" class="space-y-4 border-l-4 border-orange-600 pl-5">
+  <div><span class="lbl text-orange-700">03 &middot; the trigger for this review</span><h2 class="text-3xl font-bold">Start a Duck: one module answers who, which Mac, where, why not</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold">Strong</span><span class="px-2 py-0.5 rounded border border-stone-400">in-process</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">macos/Sources/SqueakMacCore/Ponds/PondLogic.swift:373 (PondStartThread.offer) &middot; macos/Sources/SqueakMacCore/Policy/NewPages.swift:108 (NewThreadTarget.resolve) &middot; macos/Sources/SqueakMacCore/Ponds/StartThreadStreams.swift (PondThreadEntry.resolve) &middot; macos/Sources/SqueakMac/Ponds/PondDashboard.swift:349 (startThread) &middot; ponds.note in PondsModel.swift &middot; src/flotilla/mount.ts:106 (canStartHere) &middot; docs/specs/22-start-a-duck.md &middot; docs/adr/0003-ducks-start-pond-wide.md</p>
+  <p class="text-sm bg-orange-50 border border-orange-300 rounded px-3 py-2 text-orange-900">Owner pressed <b>Start a duck</b> on a new empty folder Pond (plain folder, no git, local, Owner) and nothing happened. The refusal was invisible. The folder Pond is a legal start under ADR 0003; two Mac modules disagree with it.</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before: five modules decide one thing</span>
+<pre class="mermaid">
+flowchart LR
+  E1[Start a duck button] --> O[PondStartThread.offer<br/>wants a Git remote]
+  E2[sidebar +] --> R[NewThreadTarget.resolve<br/>folder needs a Stream]
+  E3[cmd N] --> T[PondThreadEntry.resolve]
+  E4[Room decider / @mention / Task / start_chat / Member request] --> C[canStartHere<br/>mount.ts:106]
+  O --> DS[PondDashboard.startThread]
+  R --> DS
+  T --> DS
+  DS --> N[ponds.note<br/>never shown]
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#7c2d12,fill:#fff7ed;
+  class O,R,N leak
+</pre></div>
+    <div class="panel"><span class="tag a">After</span>
+      <div class="space-y-2">
+        <div class="flex flex-wrap gap-1">
+          <span class="chip">button</span><span class="chip">sidebar +</span><span class="chip">cmd N</span><span class="chip">Room decider</span><span class="chip">@mention</span><span class="chip">Task</span><span class="chip">start_chat tool</span><span class="chip">Member request</span>
+        </div>
+        <svg width="100%" height="22"><line x1="50%" y1="0" x2="50%" y2="22" stroke="#0f766e" stroke-width="2"/></svg>
+        <div class="dbox">
+          <div class="lbl">Start a Duck (daemon, Host Mac)</div>
+          <div class="text-xs my-1">who may &middot; which Mac &middot; where (folder or Stream) &middot; why not</div>
+          <div class="flex flex-wrap gap-1"><span class="inner">remote?</span><span class="inner">projects here</span><span class="inner">start slot</span><span class="inner">policy</span></div>
+        </div>
+        <svg width="100%" height="22"><line x1="50%" y1="0" x2="50%" y2="22" stroke="#0f766e" stroke-width="2" class="seam"/></svg>
+        <div class="box surf text-center">Mac opens what it says; a refusal shows its reason under the button</div>
+      </div>
+    </div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; Five modules each decide whether and where a Duck starts, two of them contradict ADR 0003, and the refusal is never shown.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Deepen one daemon module that answers who, which Mac, where and why not for every entry point; the Mac only opens what it returns.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: the StuTalk bug has one home</li><li>Leverage: eight entry points, one answer</li><li>Delete four Mac decision modules</li><li>Refusal always carries its reason</li></ul>
+  <div class="text-xs bg-amber-50 border border-amber-300 rounded px-3 py-2 text-amber-900">ADR 0003: a folder Pond starts in its folder; Streams are never required. Depends on candidate 2 for "who may".</div>
+</article>
+
+<!-- 4 -->
+<article id="c4" class="space-y-4">
+  <div><span class="lbl text-stone-400">04</span><h2 class="text-3xl font-bold">Conversation delivery: one routing rule, not four pipes</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold">Strong</span><span class="px-2 py-0.5 rounded border border-stone-400">in-process</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">src/native/room.ts &middot; src/native/server.ts &middot; src/native/agent-tools.ts (send_to_chat) &middot; src/flotilla/service.ts (processCommands) &middot; docs/specs/21-one-conversation.md &middot; docs/adr/0010-thread-and-duck-chat-are-one-conversation.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before</span>
+<pre class="mermaid">
+flowchart LR
+  A[Task thread reply] --> P1((pipe 1)) --> DK[Duck]
+  B[Duck chat message] --> P2((pipe 2)) --> DK
+  C[@mention in Room] --> P3((pipe 3)) --> DK
+  D[send_to_chat tool] --> P4((pipe 4)) --> DK
+  P1 -.thread never sees it.-> B
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#7c2d12;
+  class P1,P2,P3,P4 leak
+</pre></div>
+    <div class="panel"><span class="tag a">After</span>
+      <div class="grid grid-cols-4 gap-1 text-center">
+        <div class="box surf">thread reply</div><div class="box surf">Duck chat</div><div class="box surf">@mention</div><div class="box surf">send_to_chat</div>
+      </div>
+      <svg width="100%" height="30"><line x1="12%" y1="0" x2="50%" y2="30" stroke="#0f766e" stroke-width="2"/><line x1="37%" y1="0" x2="50%" y2="30" stroke="#0f766e" stroke-width="2"/><line x1="63%" y1="0" x2="50%" y2="30" stroke="#0f766e" stroke-width="2"/><line x1="88%" y1="0" x2="50%" y2="30" stroke="#0f766e" stroke-width="2"/></svg>
+      <div class="dbox text-center"><div class="lbl">Delivery</div><div class="text-xs mt-1">holder of the Task &middot; hand-off &middot; echo into thread</div></div>
+      <svg width="100%" height="22"><line x1="50%" y1="0" x2="50%" y2="22" stroke="#0f766e" stroke-width="2"/></svg>
+      <div class="box text-center">one conversation: thread = plain view, chat = full view</div>
+    </div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; A thread reply, a Duck chat message, a mention and <span class="font-mono">send_to_chat</span> each deliver by their own route, so ADR 0010's one conversation can split.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Deepen one delivery module; every message to a Duck crosses one seam and is credited to its sender.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: hand-off routing in one place</li><li>Leverage: four senders, one interface</li><li>Thread and chat cannot diverge</li><li>Test delivery without a Room</li></ul>
+  <div class="text-xs bg-amber-50 border border-amber-300 rounded px-3 py-2 text-amber-900">ADR 0010: a Task's thread and its Duck's chat are one conversation. ADR 0009: the Room is the shared record.</div>
+</article>
+
+<!-- 5 -->
+<article id="c5" class="space-y-4">
+  <div><span class="lbl text-stone-400">05</span><h2 class="text-3xl font-bold">Host routes as a table, and <span class="italic">/state</span> assembled in one place</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold">Strong</span><span class="px-2 py-0.5 rounded border border-stone-400">in-process</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">src/native/server.ts (route(): 1,090 lines) &middot; src/fleet/hook-ingress.ts (2,569) &middot; macos/Sources/SqueakMacCore/Adapters/NativeHostClient.swift (1,464, mirror) &middot; docs/specs/04-route-tables.md &middot; docs/specs/03-shared-wire-shapes.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before: mass</span>
+      <div class="flex items-end gap-5 h-52">
+        <div class="flex-1"><div class="lbl text-center mb-1">server.ts route()</div><div class="flex gap-1 items-end h-44"><div class="bar red" style="width:50%;height:100%"></div><div class="bar" style="width:50%;height:100%"></div></div><div class="text-[10px] flex"><span class="w-1/2 text-center">interface</span><span class="w-1/2 text-center">impl</span></div></div>
+        <div class="flex-1"><div class="lbl text-center mb-1">hook-ingress.ts</div><div class="flex gap-1 items-end h-44"><div class="bar red" style="width:50%;height:95%"></div><div class="bar" style="width:50%;height:100%"></div></div></div>
+        <div class="flex-1"><div class="lbl text-center mb-1">NativeHostClient</div><div class="flex gap-1 items-end h-44"><div class="bar red" style="width:50%;height:80%"></div><div class="bar" style="width:50%;height:85%"></div></div></div>
+      </div>
+      <p class="text-[11px] text-stone-500 mt-2">If-ladders: every route is its own interface; auth rechecked by hand.</p>
+    </div>
+    <div class="panel"><span class="tag a">After: mass</span>
+      <div class="flex items-end gap-5 h-52">
+        <div class="flex-1"><div class="lbl text-center mb-1">route table + auth</div><div class="flex gap-1 items-end h-44"><div class="bar thin" style="width:50%;height:18%"></div><div class="bar" style="width:50%;height:100%;background:#0f3d3a"></div></div></div>
+        <div class="flex-1"><div class="lbl text-center mb-1">/state assembly</div><div class="flex gap-1 items-end h-44"><div class="bar thin" style="width:50%;height:15%"></div><div class="bar" style="width:50%;height:90%;background:#0f3d3a"></div></div></div>
+        <div class="flex-1"><div class="lbl text-center mb-1">Mac client</div><div class="flex gap-1 items-end h-44"><div class="bar thin" style="width:50%;height:20%"></div><div class="bar" style="width:50%;height:60%;background:#0f3d3a"></div></div></div>
+      </div>
+      <p class="text-[11px] text-stone-500 mt-2">Illustrative mass. Per-route auth declared beside the route.</p>
+    </div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; Routes are if-ladders in three files, so each route's interface equals its implementation and the Mac client mirrors them by hand.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Deepen a route-table module with per-route auth and one <span class="font-mono">/state</span> assembly; the Mac mirror shrinks to decode.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: auth rule declared once</li><li>Leverage: add a route, add a row</li><li>Interface shrinks; if-ladders leave</li><li>Hot files stop churning together</li></ul>
+</article>
+
+<!-- 6 -->
+<article id="c6" class="space-y-4">
+  <div><span class="lbl text-stone-400">06</span><h2 class="text-3xl font-bold">Native store behind its interface</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-amber-500 text-white font-semibold">Worth exploring</span><span class="px-2 py-0.5 rounded border border-stone-400">local-substitutable</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">src/native/store.ts (146 methods, public db; 63 commits) &middot; src/fleet/observers/squeak-native.ts (own SQL on native.db) &middot; docs/architecture/native.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before</span>
+<pre class="mermaid">
+flowchart LR
+  H[host.ts] --> S[NativeStore<br/>146 methods]
+  PL[placement.ts] --> S
+  RM[room.ts] --> S
+  S --> DB[(native.db)]
+  OB[fleet observer<br/>squeak-native.ts] -.own SQL, public db.-> DB
+  PL -.db handle.-> DB
+  linkStyle 4 stroke:#dc2626,stroke-width:2px
+  linkStyle 5 stroke:#dc2626,stroke-width:2px
+</pre></div>
+    <div class="panel"><span class="tag a">After: cross-section</span>
+      <div class="space-y-1">
+        <div class="band"><span>callers: host, placement, room, observer</span><span class="lbl">same interface</span></div>
+        <div class="band thick"><span>Native store: narrow interface, no public db</span></div>
+        <div class="band" style="background:#f5f5f4;color:#78716c"><span>SQL stays inside (tests use an in-memory SQLite adapter)</span><span class="lbl">internal</span></div>
+        <div class="band" style="background:#f5f5f4;color:#78716c"><span>native.db</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; The store's interface is 146 methods plus a public <span class="font-mono">db</span>, and the fleet observer reads <span class="font-mono">native.db</span> with its own SQL.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Deepen the store: close the <span class="font-mono">db</span> leak and move the observer's reads behind its interface.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: schema change touches one module</li><li>Interface shrinks as methods group</li><li>Observer no longer leaks past seam</li></ul>
+</article>
+
+<!-- 7 -->
+<article id="c7" class="space-y-4">
+  <div><span class="lbl text-stone-400">07</span><h2 class="text-3xl font-bold">Relay membership: one <span class="italic">pond-access</span> module over five stores</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold">Strong</span><span class="px-2 py-0.5 rounded border border-stone-400">ports &amp; adapters</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">cloud/catalyst-relay/functions/squeak_relay/handler.js (2,315 lines; 48 commits) &middot; people_memberships &middot; acctponds/&lt;user&gt; &middot; sealed members &middot; revoked/&lt;pond&gt; &middot; devreqs &middot; docs/specs/02-pond-standing.md &middot; docs/architecture/relay.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before: ~8 functions, five stores</span>
+      <svg viewBox="0 0 400 250" width="100%" height="250" font-size="9" font-family="ui-sans-serif,system-ui">
+        <g fill="#fff" stroke="#44403c" stroke-width="1.4">
+          <rect x="6" y="10" width="120" height="22"/><rect x="6" y="40" width="120" height="22"/><rect x="6" y="70" width="120" height="22"/><rect x="6" y="100" width="120" height="22"/><rect x="6" y="130" width="120" height="22"/><rect x="6" y="160" width="120" height="22"/><rect x="6" y="190" width="120" height="22"/>
+        </g>
+        <g fill="#1c1917">
+          <text x="12" y="25">handlePondAccounts</text><text x="12" y="55">ejectAccount</text><text x="12" y="85">handlePondLeave</text><text x="12" y="115">restoreAccount</text><text x="12" y="145">revokeAccountIn</text><text x="12" y="175">removeAccountDevice</text><text x="12" y="205">indexRole / peopleNote</text>
+        </g>
+        <g fill="#fff7ed" stroke="#c2410c" stroke-width="1.6">
+          <rect x="280" y="10" width="114" height="30"/><rect x="280" y="55" width="114" height="30"/><rect x="280" y="100" width="114" height="30"/><rect x="280" y="145" width="114" height="30"/><rect x="280" y="190" width="114" height="30"/>
+        </g>
+        <g fill="#7c2d12"><text x="288" y="29">people_memberships</text><text x="288" y="74">acctponds/&lt;user&gt;</text><text x="288" y="119">sealed members</text><text x="288" y="164">revoked/&lt;pond&gt;</text><text x="288" y="209">devreqs</text></g>
+        <g stroke="#dc2626" stroke-width="0.9" fill="none" opacity=".65">
+          <path d="M126 21 L280 25 M126 21 L280 70 M126 21 L280 115 M126 51 L280 25 M126 51 L280 160 M126 81 L280 70 M126 81 L280 160 M126 111 L280 25 M126 111 L280 70 M126 141 L280 160 M126 141 L280 115 M126 171 L280 205 M126 171 L280 160 M126 201 L280 70 M126 201 L280 25"/>
+        </g>
+        <text x="6" y="238" fill="#7c2d12">65 SQUEAK_PEOPLE_TABLES guards</text>
+      </svg>
+    </div>
+    <div class="panel"><span class="tag a">After</span>
+      <div class="space-y-2">
+        <div class="flex flex-wrap gap-1"><span class="chip">add</span><span class="chip">role</span><span class="chip">leave</span><span class="chip">remove</span><span class="chip">delete</span><span class="chip">device removed</span><span class="chip">invite accepted</span><span class="chip">Owner's Mac write</span></div>
+        <div class="dbox"><div class="lbl">pond-access</div><div class="text-xs my-1">may this account or device read or write, as what; every transition in one order (refusal first, ADR 0004)</div>
+          <div class="flex flex-wrap gap-1"><span class="inner">people tables</span><span class="inner">acctponds</span><span class="inner">members</span><span class="inner">revoked</span><span class="inner">devreqs</span></div></div>
+        <p class="text-[11px] text-stone-500">Stores are adapters at the seam: production tables, memory ports in tests (two adapters, a real seam).</p>
+      </div>
+    </div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; A person's membership lives in five stores that about eight functions reconcile by hand behind 65 table guards.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Deepen a pond-access module that owns every transition and the one answer; stores become adapters.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: ordering bugs live in one module</li><li>~300 lines leave handler.js</li><li>Test "after X, every store says Y"</li><li>Mac-driven and relay changes converge</li></ul>
+  <div class="text-xs bg-amber-50 border border-amber-300 rounded px-3 py-2 text-amber-900">ADR 0004 (refusal first) sets the ordering contract; ADR 0006 makes the relay the floor.</div>
+</article>
+
+<!-- 8 -->
+<article id="c8" class="space-y-4">
+  <div><span class="lbl text-stone-400">08</span><h2 class="text-3xl font-bold">Shared Pond documents for web and daemon</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold">Strong</span><span class="px-2 py-0.5 rounded border border-stone-400">in-process</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">src/flotilla/ (readThread, CommandDoc, RoomPost, RoomTask, inboxDoc, taskRequestDoc, startDuckDoc) &middot; webapp/src/pond/room-format.ts &middot; duck-format.ts &middot; people-format.ts &middot; src/shared/pond-policy.ts (the pattern) &middot; docs/specs/03-shared-wire-shapes.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before</span>
+<pre class="mermaid">
+flowchart LR
+  subgraph N[src/flotilla - Node]
+    R1[read/write Room, Task, Duck, Command docs]
+  end
+  subgraph WB[webapp/src/pond]
+    R2[room-format / duck-format / people-format]
+  end
+  R1 <-.comment-linked twin.-> R2
+  R1 --> F[(Realtime DB / cloud docs)]
+  R2 --> F
+  R2 -.kind lists, id regexes, InviteState redeclared.-> X[drift]
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#7c2d12;
+  class X leak
+</pre></div>
+    <div class="panel"><span class="tag a">After: call-graph collapse</span>
+      <div class="dbox"><div class="lbl">Pond documents (Node-free, shared)</div>
+        <div class="flex flex-wrap gap-1 my-2"><span class="inner">readRoomPost</span><span class="inner">readDuckEvents</span><span class="inner">command doc</span><span class="inner">kinds</span><span class="inner">id / email rules</span></div>
+      </div>
+      <div class="grid grid-cols-2 gap-2 mt-2"><div class="box surf text-center">daemon calls it</div><div class="box surf text-center">web calls it</div></div>
+      <p class="text-[11px] text-stone-500 mt-2">A drift fails one round-trip test, not a user.</p>
+    </div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; Web readers are comment-linked twins of the daemon's, and they have already drifted.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Deepen one shared module that the daemon and web both call, as <span class="font-mono">pond-policy.ts</span> already does.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: one reader, one writer</li><li>Delete the "twin" comments</li><li>Round-trip test crosses one seam</li></ul>
+</article>
+
+<!-- 9 -->
+<article id="c9" class="space-y-4">
+  <div><span class="lbl text-stone-400">09</span><h2 class="text-3xl font-bold">Pond Streams membership: one record</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-amber-500 text-white font-semibold">Worth exploring</span><span class="px-2 py-0.5 rounded border border-stone-400">in-process</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">src/native/store.ts (duck_streams, ducks.workspace_id) &middot; src/native/placement.ts (placeOf fallback) &middot; src/native/workspaces.ts &middot; docs/specs/11-pond-streams-sidebar.md &middot; docs/adr/0003-ducks-start-pond-wide.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before: three answers to "which Streams is this Duck in?"</span>
+      <div class="space-y-2 mt-3">
+        <div class="box leakbox">duck_streams (join table)</div>
+        <div class="box leakbox ml-6">placeOf fallback (derives a place when the table is empty)</div>
+        <div class="box leakbox ml-12">ducks.workspace_id (old single-Stream column)</div>
+        <p class="text-[11px] text-stone-500">ADR 0003 made a Duck join several Streams; the single column outlived it.</p>
+      </div>
+    </div>
+    <div class="panel"><span class="tag a">After</span>
+<pre class="mermaid">
+flowchart TB
+  A[sidebar / Room / agent tools] --> M{{Streams membership}}
+  M --> T[(duck_streams: the one record)]
+  classDef deep fill:#0f3d3a,color:#ecfdf5,stroke:#072725,stroke-width:3px;
+  class M deep
+</pre></div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; Three records answer which Streams a Duck is in, so readers pick a different one.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Make <span class="font-mono">duck_streams</span> the one record behind one membership module.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: membership bugs in one module</li><li>Delete the fallback path</li><li>Interface matches ADR 0003</li></ul>
+  <div class="text-xs bg-amber-50 border border-amber-300 rounded px-3 py-2 text-amber-900">ADR 0003: Ducks start Pond-wide and choose their Streams; spec 11 names <span class="font-mono">duck_streams</span> the one record.</div>
+</article>
+
+<!-- 10 -->
+<article id="c10" class="space-y-4">
+  <div><span class="lbl text-stone-400">10</span><h2 class="text-3xl font-bold">Split FlotillaService along its concerns</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-amber-500 text-white font-semibold">Worth exploring</span><span class="px-2 py-0.5 rounded border border-stone-400">in-process</span><span class="text-stone-500 self-center">after 2 and 8</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">src/flotilla/service.ts (5,215 lines; 66 commits; prototype patching at 5190-5215) &middot; src/flotilla/mount.ts &middot; docs/architecture/flotilla.md &middot; docs/specs/05-module-splits.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before: one class, ~11 concerns</span>
+      <div class="border-2 border-stone-700 rounded p-2 bg-white">
+        <div class="lbl mb-1">FlotillaService &middot; 5,215 lines</div>
+        <div class="grid grid-cols-3 gap-1">
+          <div class="box">pond registry</div><div class="box">membership</div><div class="box">invites</div>
+          <div class="box">cloud sync</div><div class="box">thread hub</div><div class="box">start queue</div>
+          <div class="box">quotas</div><div class="box">history cloud</div><div class="box">artifacts</div>
+          <div class="box">tasks</div><div class="box">devices</div><div class="box leakbox">prototype monkey-patch</div>
+        </div>
+        <p class="text-[10px] text-stone-500 mt-1">Every test builds the whole class; one shared LocalPond record.</p>
+      </div>
+    </div>
+    <div class="panel"><span class="tag a">After: the same calls, owned</span>
+      <div class="grid grid-cols-2 gap-2">
+        <div class="dbox"><div class="lbl">Pond registry</div></div>
+        <div class="dbox"><div class="lbl">Membership</div></div>
+        <div class="dbox"><div class="lbl">Invites</div></div>
+        <div class="dbox"><div class="lbl">Pond sync</div></div>
+        <div class="dbox"><div class="lbl">Thread hub</div></div>
+        <div class="dbox"><div class="lbl">Start queue</div></div>
+      </div>
+      <div class="box ghost mt-2 text-center">thin facade for mount.ts, until callers move</div>
+    </div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; One 5,215-line module carries about eleven concerns, and every test needs all of it.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Split along seams once standing (2) and shared documents (8) fix who owns each field.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: change stays in one concern</li><li>Delete prototype monkey-patching</li><li>Tests use in-memory neighbours</li></ul>
+</article>
+
+<!-- 11 -->
+<article id="c11" class="space-y-4">
+  <div><span class="lbl text-stone-400">11</span><h2 class="text-3xl font-bold">Mac AppModel into feature models, and one ChatFeed over a feed source</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-amber-500 text-white font-semibold">Worth exploring</span><span class="px-2 py-0.5 rounded border border-stone-400">in-process</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">macos/Sources/SqueakMac/AppModel.swift (2,744 + 12 extensions; 107 commits) &middot; SessionDetailView.swift (97) &middot; WorkbenchSidebar.swift (98) &middot; WorkbenchCentre.swift (89) &middot; Ponds/PondsModel.swift (53) &middot; PondHome.swift (80) &middot; docs/architecture/mac-core.md &middot; docs/architecture/mac-views.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before: four separate feeds</span>
+<pre class="mermaid">
+flowchart TB
+  AM[AppModel<br/>2,744 lines + 12 extensions]
+  AM --> F1[session feed]
+  AM --> F2[Room feed]
+  AM --> F3[Duck chat feed]
+  AM --> F4[popup feed]
+  F1 --> V1[SessionDetailView]
+  F2 --> V2[Room views]
+  F3 --> V3[Duck chat]
+  F4 --> V4[popup]
+  classDef leak stroke:#dc2626,stroke-width:2px,color:#7c2d12;
+  class AM leak
+</pre></div>
+    <div class="panel"><span class="tag a">After</span>
+      <div class="grid grid-cols-3 gap-2 text-center"><div class="box surf">Pond model</div><div class="box surf">Session model</div><div class="box surf">Room model</div></div>
+      <svg width="100%" height="20"><line x1="50%" y1="0" x2="50%" y2="20" stroke="#0f766e" stroke-width="2" class="seam"/></svg>
+      <div class="dbox"><div class="lbl">ChatFeed</div><div class="text-xs mt-1">append-only, id-stable; one view</div></div>
+      <svg width="100%" height="20"><line x1="25%" y1="0" x2="25%" y2="20" stroke="#0f766e" stroke-width="2"/><line x1="50%" y1="0" x2="50%" y2="20" stroke="#0f766e" stroke-width="2"/><line x1="75%" y1="0" x2="75%" y2="20" stroke="#0f766e" stroke-width="2"/></svg>
+      <div class="grid grid-cols-3 gap-2 text-center"><div class="box ghost">session source</div><div class="box ghost">Room source</div><div class="box ghost">Duck chat source</div></div>
+      <p class="text-[11px] text-stone-500 mt-1">Adapters per source satisfy one feed interface.</p>
+    </div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; AppModel is the hottest file in the repo, and four feeds each re-solve smooth, append-only rendering.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Split AppModel by feature and deepen one ChatFeed module with an adapter per feed source.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: jitter fixed in one feed</li><li>Leverage: one feed, four views</li><li>Hot-file churn spreads out</li></ul>
+</article>
+
+<!-- 12 -->
+<article id="c12" class="space-y-4">
+  <div><span class="lbl text-stone-400">12</span><h2 class="text-3xl font-bold">Composition root and the phone command pipeline</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-amber-500 text-white font-semibold">Worth exploring</span><span class="px-2 py-0.5 rounded border border-stone-400">ports &amp; adapters</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">src/squeak/app.ts (SqueakApp 2,935; 81 commits) &middot; src/remote/remote-bridge.ts (6,463; 55 commits) &middot; docs/specs/05-module-splits.md &middot; docs/specs/06-residue.md &middot; docs/architecture/channels.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before: cross-section</span>
+      <div class="space-y-1">
+        <div class="band red"><span>remote-bridge.ts: verify + route + run + reply</span><b>6,463</b></div>
+        <div class="band red"><span>SqueakApp: wiring + behaviour</span><b>2,935</b></div>
+        <div class="band"><span>Telegram / Cliq / add-on hooks mixed in</span></div>
+        <div class="band"><span>nonces held in memory (lost on restart)</span></div>
+      </div>
+    </div>
+    <div class="panel"><span class="tag a">After</span>
+      <div class="space-y-1">
+        <div class="band"><span>composition root: wires modules only</span></div>
+        <div class="band thick"><span>phone command pipeline: one interface</span></div>
+        <div class="band" style="background:#f5f5f4;color:#78716c"><span>verify &rarr; nonce &rarr; route &rarr; reply (internal seams)</span></div>
+        <div class="band"><span>adapters: RTDB, Telegram, Cliq, add-ons</span><span class="lbl">seam</span></div>
+      </div>
+    </div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; SqueakApp wires and behaves, and remote-bridge is a 6,463-line pipeline whose steps cannot be tested apart.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Reduce SqueakApp to wiring and deepen the phone command pipeline with channel adapters at the seam.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: verify rules in one step</li><li>Test the pipeline without RTDB</li><li>Add-on seam stays clean</li></ul>
+</article>
+
+<!-- 13 -->
+<article id="c13" class="space-y-4">
+  <div><span class="lbl text-stone-400">13</span><h2 class="text-3xl font-bold">Model writer port</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-slate-500 text-white font-semibold">Speculative</span><span class="px-2 py-0.5 rounded border border-stone-400">ports &amp; adapters</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">title, decider, finish and summary writers, copied four times, each with an on-device and a Haiku twin &middot; docs/architecture/voice.md &middot; docs/architecture/native.md &middot; docs/architecture/flotilla.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before: four copies, eight twins</span>
+      <div class="grid grid-cols-2 gap-2 mt-2">
+        <div class="box">title writer<br><span class="text-[10px] text-stone-500">on-device | Haiku</span></div>
+        <div class="box">decider<br><span class="text-[10px] text-stone-500">on-device | Haiku</span></div>
+        <div class="box">finish note<br><span class="text-[10px] text-stone-500">on-device | Haiku</span></div>
+        <div class="box">summaries<br><span class="text-[10px] text-stone-500">on-device | Haiku</span></div>
+      </div>
+      <p class="text-[11px] text-stone-500 mt-2">Each copy re-solves timeout, fallback and trimming.</p>
+    </div>
+    <div class="panel"><span class="tag a">After</span>
+<pre class="mermaid">
+flowchart LR
+  T[title] --> W{{Model writer}}
+  D[decider] --> W
+  F[finish] --> W
+  S[summaries] --> W
+  W -.seam.-> A1[on-device adapter]
+  W -.seam.-> A2[Haiku adapter]
+  classDef deep fill:#0f3d3a,color:#ecfdf5,stroke:#072725,stroke-width:3px;
+  class W deep
+</pre></div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; Four writers each carry their own on-device and Haiku pair, with fallback rules copied between them.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Deepen one writer module with the two engines as adapters; two adapters make the seam real.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: fallback rule written once</li><li>Leverage: one interface, four writers</li><li>Fake adapter for tests</li></ul>
+</article>
+
+<!-- 14 -->
+<article id="c14" class="space-y-4">
+  <div><span class="lbl text-stone-400">14</span><h2 class="text-3xl font-bold">Voice call-in session and a Prompts catalog</h2></div>
+  <div class="flex flex-wrap gap-2 text-xs"><span class="px-2 py-0.5 rounded bg-slate-500 text-white font-semibold">Speculative</span><span class="px-2 py-0.5 rounded border border-stone-400">ports &amp; adapters</span></div>
+  <p class="font-mono text-sm text-stone-600 leading-relaxed">src/voice/memo-inbox.ts (MemoInbox 1,839; 40-field dependency object) &middot; src/voice/inbound-flow.ts:94-300 (SAYS) &middot; TALK_SAYS &middot; docs/architecture/voice.md &middot; docs/voice.md</p>
+  <div class="grid md:grid-cols-2 gap-4">
+    <div class="panel"><span class="tag b">Before: mass</span>
+      <div class="flex items-end gap-6 h-44">
+        <div class="flex-1"><div class="lbl text-center mb-1">MemoInbox</div><div class="flex gap-1 items-end h-36"><div class="bar red" style="width:50%;height:88%"></div><div class="bar" style="width:50%;height:100%"></div></div></div>
+        <div class="flex-1"><div class="lbl text-center mb-1">prompts &times; 3 lists</div><div class="flex gap-1 items-end h-36"><div class="bar red" style="width:50%;height:60%"></div><div class="bar" style="width:50%;height:62%"></div></div></div>
+      </div>
+      <p class="text-[11px] text-stone-500">Intake, yes/no, hold loop, directory, new chat in one class.</p>
+    </div>
+    <div class="panel"><span class="tag a">After</span>
+      <div class="dbox"><div class="lbl">Call-in session</div>
+        <div class="flex flex-wrap gap-1 my-1"><span class="inner">intake</span><span class="inner">confirm</span><span class="inner">hold</span><span class="inner">directory</span><span class="inner">new chat</span></div></div>
+      <div class="dbox mt-2"><div class="lbl">Prompts catalog</div><div class="text-xs mt-1">SAYS, TALK_SAYS and the rest in one list</div></div>
+      <p class="text-[11px] text-stone-500 mt-2">Test yes/no and hold without a fake store.</p>
+    </div>
+  </div>
+  <p class="sentence"><b>Problem</b> &mdash; MemoInbox is shallow across five jobs and prompt text sits in three lists.</p>
+  <p class="sentence"><b>Solution</b> &mdash; Deepen a call-in session module and one Prompts catalog; decide after 13.</p>
+  <ul class="wins text-sm space-y-0.5"><li>Locality: wording changes in one list</li><li>Regroup the 40-field dependency object</li><li>Pure confirm logic, direct tests</li></ul>
+</article>
+
+      </section>
+
+      <section id="top-recommendation">
+        <div class="rounded-lg border-2 border-teal-900 bg-white p-7 space-y-5">
+          <p class="lbl text-teal-800">Top recommendation</p>
+          <h2 class="text-3xl font-bold">1, then 2 and 3 together</h2>
+          <div class="space-y-3 text-[15px] leading-relaxed">
+            <p><a class="underline decoration-teal-700 font-semibold" href="#c1">01 Chat status</a> first. It is the widest drift (five daemon copies plus every surface), it depends on nothing, and it earns the pattern the rest repeat: one deep module, surfaces draw. Locality: a status bug is fixed once. Leverage: Mac, web and iPhone read one answer.</p>
+            <p><a class="underline decoration-teal-700 font-semibold" href="#c3">03 Start a Duck</a> together with <a class="underline decoration-teal-700 font-semibold" href="#c2">02 Pond standing</a>. 03 is the visible failure: the owner pressed Start a duck on a new empty folder Pond and nothing happened, because five modules decide one thing and two contradict ADR 0003. 03's "who may" is 02's answer, so build them in one pass. The deletion test agrees: delete the four Mac decision modules and the complexity does not reappear across eight entry points, because the daemon module absorbs it.</p>
+          </div>
+          <p class="text-xs text-stone-500">Then 8 and 7 (drift, two real seams), 5 and 4, then the splits (10, 11, 12) once ownership is assigned; 13 and 14 stay speculative.</p>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
