@@ -36,6 +36,8 @@ export interface PondStanding {
   policy: PolicySettings;
   /** `true`, or the refusal sentence a surface shows (like `canMap`). */
   can(action: Action, ctx?: Context): true | string;
+  /** Refused, but a per-request Owner grant could lift it (what a later Ask button draws from). */
+  askable(action: Action, ctx?: Context): boolean;
 }
 
 const isRole = (r: unknown): r is Role => r === "owner" || r === "member" || r === "viewer";
@@ -48,9 +50,13 @@ export function standingOf(input: StandingInput): PondStanding {
     const d = decide(actor, action, ctx, policy);
     return d.ok ? true : d.reason;
   };
+  const askable = (action: Action, ctx: Context = {}): boolean => {
+    const d = decide(actor, action, ctx, policy);
+    return !d.ok && d.askable === true;
+  };
   // Same rule as `FlotillaService.startsOnThisMac`.
   const hostMac =
     decide(actor, "start-thread", {}, policy).ok &&
     (role === "owner" || input.local === true || (input.ownThreads ?? flag("pondOwnThreads")));
-  return { hostMac, role, policy: effectivePolicy(policy, input.memberId), can };
+  return { hostMac, role, policy: effectivePolicy(policy, input.memberId), can, askable };
 }

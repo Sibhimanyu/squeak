@@ -369,6 +369,7 @@ describe("flotilla routes", () => {
     const first = (await h.call("GET", `/native/ponds/${pond.id}`)).json;
     expect(first.policy).toEqual({ reachDucks: "room", startDucks: "room" });
     expect(first.me.can).toMatchObject({ "set-policy": true, "message-duck": true });
+    expect(first.me.askable).toEqual([]);
     const set = await h.call("POST", `/native/ponds/${pond.id}/policy`, { reachDucks: "direct" });
     expect(set.status).toBe(200);
     expect(set.json).toEqual({ reachDucks: "direct", startDucks: "room" });

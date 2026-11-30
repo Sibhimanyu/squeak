@@ -28,6 +28,9 @@ describe("standingOf: the per-Pond answer over decide", () => {
     const s = standingOf({ role: "member", memberId: "M", policy: DEFAULT_POLICY, ownThreads: false });
     expect(s.can("start-duck")).toBe(START_FROM_ROOM);
     expect(s.can("start-duck", { via: "room" })).toBe(true);
+    expect(s.askable("start-duck")).toBe(true);
+    expect(s.askable("start-duck", { via: "room" })).toBe(false);
+    expect(standingOf({ role: "viewer", memberId: "X" }).askable("start-duck")).toBe(false);
   });
 
   it("an unknown or missing role is a Viewer for every action", () => {

@@ -22,6 +22,8 @@ export interface PondCan {
   stop: Can;
   /** Allowed, but the Owner approves first (a Member's Task or Duck under `members-approval`). */
   waitsForOwner: { makeTask: boolean; startDuck: boolean };
+  /** Refused, but a per-request Owner grant could lift it: the actions an Ask button may be drawn for. */
+  askable: ReadonlySet<string>;
 }
 
 /** `starter`: the member who started the Duck being asked about (a Duck someone else started is the default). */
@@ -50,6 +52,12 @@ export function canOf(role: PondRole, memberId: string, policy: PondPolicy, star
     setPolicy: can("set-policy"),
     deletePond: can("delete-pond"),
     stop: can("stop"),
+    askable: new Set(
+      (["start-duck", "message-duck"] as const).filter((a) => {
+        const d = ask(a);
+        return !d.ok && d.askable === true;
+      }),
+    ),
     waitsForOwner: { makeTask: waits("make-task"), startDuck: waits("start-duck") },
   };
 }

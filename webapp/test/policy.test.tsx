@@ -133,6 +133,13 @@ describe("canOf", () => {
     expect(can.changeRole).not.toBe(true);
   });
 
+  it("a Member's refused start and message are askable; a Viewer's and the Owner-only ones are not", () => {
+    expect([...canOf("member", "m1", room).askable].sort()).toEqual(["message-duck", "start-duck"]);
+    expect(canOf("viewer", "v1", room).askable.size).toBe(0);
+    expect(canOf("owner", "o1", room).askable.size).toBe(0);
+    expect(canOf("member", "m1", { reachDucks: "direct", startDucks: "members" }).askable.size).toBe(0);
+  });
+
   it("a Member under direct and members-approval messages Ducks, and their Task or Duck waits", () => {
     const can = canOf("member", "m1", direct);
     expect(can.messageDuck).toBe(true);
