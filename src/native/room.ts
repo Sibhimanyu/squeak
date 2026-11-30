@@ -365,8 +365,6 @@ export class Room extends EventEmitter {
     try {
       this.store.nameUnnamedDucks();
       this.migrateDucks();
-      this.store.releaseDuckNames();
-      this.store.repairNumberedDuckNames();
     } catch (error) {
       logger.warn("duck migration failed", { error: String(error) });
     }

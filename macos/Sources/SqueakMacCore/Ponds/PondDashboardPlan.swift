@@ -72,12 +72,15 @@ public struct PondDashboardHeader: Sendable, Equatable {
         public var start: PondChrome.Start
         /// Writes (Invite, rename, delete) wait while the Pond is unreachable.
         public var canWrite: Bool
+        /// The daemon's sentence on whether a Duck can check its work in this Pond; nil: draw nothing.
+        public var checkWorkLine: String?
 
         public init(
             role: PondRole, hasPond: Bool = true, isLocal: Bool = false, plainFolder: Bool = false, isRemote: Bool = false,
             ownerName: String? = nil, people: Int = 1, connection: PondConnection = .live, connectionLine: String? = nil, start: PondChrome.Start = .own,
-            canWrite: Bool = true, can: PondCan? = nil, startReason: String? = nil
+            canWrite: Bool = true, can: PondCan? = nil, startReason: String? = nil, checkWorkLine: String? = nil
         ) {
+            self.checkWorkLine = checkWorkLine
             self.can = can ?? PondCan(role: role); self.startReason = startReason
             self.role = role; self.hasPond = hasPond; self.isLocal = isLocal; self.plainFolder = plainFolder; self.isRemote = isRemote
             self.ownerName = ownerName; self.people = people; self.connection = connection; self.connectionLine = connectionLine; self.start = start
@@ -101,6 +104,8 @@ public struct PondDashboardHeader: Sendable, Equatable {
     public var showsPutOnGitHub: Bool
     /// One quiet line under the header when a control is closed ("You can view this Pond. Ask Sibhi to make you a Member.").
     public var closedLine: String?
+    /// The daemon's check-work sentence, verbatim, drawn as a property of the Pond under the state line; nil when it said none.
+    public var checkWorkLine: String?
     public var menu: [MenuItem]
 
     public static let startLabel = "Start a duck"
@@ -146,7 +151,8 @@ public struct PondDashboardHeader: Sendable, Equatable {
             showsInvite: owns && f.hasPond && f.can.allows(.invite),
             inviteDisabledReason: f.canWrite ? nil : "Squeak can\u{2019}t reach the Pond right now. Invite works again when it\u{2019}s back.",
             showsPutOnGitHub: owns && f.plainFolder,
-            closedLine: closedLine, menu: menu)
+            closedLine: closedLine,
+            checkWorkLine: f.checkWorkLine.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }, menu: menu)
     }
 
     /// Why Start a Duck is closed: the daemon's sentence, else the viewer's line (a person who cannot post at all) or the old ask.

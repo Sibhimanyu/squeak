@@ -231,8 +231,6 @@ export function claudeTranscriptBytes(
 
 /** By default a chat compacts at this share of its model's window (1M -> 900k, 200k -> 180k). */
 export const DEFAULT_AUTO_COMPACT_FRACTION = 0.9;
-/** The default threshold for a 1M model, for places that show one number without a model. */
-export const DEFAULT_AUTO_COMPACT_TOKENS = 900_000;
 /** The CLI accepts a window of 100k to 1M. */
 const MIN_COMPACT_WINDOW = 100_000;
 

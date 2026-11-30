@@ -80,10 +80,11 @@ local-agent-mode-sessions/<account>/<org>/local_<id>/`, so its transcripts
   and `SessionOrdering` mirror it), or quiet with a live process. Everything else stays
   tracked but hidden. On this machine that is 4 of 26; without the filter the
   radar is an archive rather than a status display.
-- Blocked sessions get pushed to Telegram wherever they run; a **finish only
-  pushes for a Conductor session** (`shouldPush` in `attention.ts`). Every
-  agent on the Mac ends turns all day and those finishes were the bulk of the
-  noise. Errored and low-on-context ones only appear on the radar.
+- **Telegram and Cliq push approvals, questions and plans only** (`PUSH_KINDS` in `attention.ts`: blocked approval,
+  blocked question, a finish that ends on a question). Stalls, loops, quiet finishes, errors and context pressure
+  stay on the radar and in the apps; they never push. An error older than 24 h (`RECENT_MS`, by last activity) yields
+  no `errored` item. `needsYou()` (`types.ts`) and `needsYouAt()` (`attention.ts`, with the clock) delegate to
+  `classify` in `src/shared/chat-status.ts`; the radar and the duck count by `needsYouAt`.
 - Push cards are **three short lines at most** — which session, what the agent
   said it did, what changed on disk — and the last one is only on a finish.
   They are lock-screen notifications, not documents: no commit counts
@@ -171,7 +172,7 @@ local-agent-mode-sessions/<account>/<org>/local_<id>/`, so its transcripts
   never came back; long tools (builds, renders, 66 cases, median 10 min) are
   legitimate. A newer hook is a sign of life; Conductor's `updated_at` is not
   (its trigger bumps it on any write). Each stall is its own episode, keyed by
-  `waitingSince`, so it pushes once. Merged `lastActivityAt` includes
+  `waitingSince` (an attention item, never a push). Merged `lastActivityAt` includes
   Conductor's row, so do not time a stall from it. And a quiet transcript no
   longer makes a chat Conductor says is working look idle.
 - **Closed Conductor chats stay in the Conductor observation, flagged.**

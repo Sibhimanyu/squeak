@@ -1613,58 +1613,6 @@ export class NativeStore {
     this.db.prepare("INSERT OR IGNORE INTO host_migrations (name, at) VALUES (?,?)").run(name, nowIso());
   }
 
-  /**
-   * Once (recorded in `host_migrations`): a Duck name never shows a digit. Stored sender names on Duck posts and
-   * Closed Ducks' last names that end in a space and digits ("Quill 2") lose the suffix, or become the Duck's
-   * current or last name when the stored one is one of its `duck_aliases` (it was renamed). A leading "@Quill 2 " on
-   * a hand-off's text follows. Returns how many posts and Ducks were rewritten.
-   */
-  repairNumberedDuckNames(): number {
-    this.ducksTable();
-    const NAME = "duck-names-no-digits";
-    if (this.migrationDone(NAME)) return 0;
-    const numbered = /\s+\d+$/;
-    let n = 0;
-    this.db.transaction(() => {
-      const cleaned = (stored: string, sessionId: string | null): string => {
-        const d = sessionId ? this.duckBySession(sessionId) : null;
-        if (d && this.duckAliases(d.id).includes(stored)) {
-          const now = d.name?.trim() || d.lastName?.trim();
-          if (now && !numbered.test(now)) return now;
-        }
-        return stripNumberSuffix(stored);
-      };
-      const posts = this.db
-        .prepare("SELECT seq, author_name, session_id, to_session_id, text FROM room_posts WHERE author_kind='agent'")
-        .all() as Row[];
-      for (const r of posts) {
-        const stored = (r.author_name as string).trim();
-        const name = numbered.test(stored) ? cleaned(stored, r.session_id as string | null) : stored;
-        let text = r.text as string;
-        // Only where the stripped name is the receiving Duck's own and the sender wore a numbered name too ("@Dot 5 files" from "Quill" stays).
-        const m = /^@(\S+ \d+)(?=\s)/.exec(text);
-        const to = r.to_session_id ? this.duckBySession(r.to_session_id as string) : null;
-        const plain = m ? stripNumberSuffix(m[1]!) : "";
-        const known = !!to && (to.name === plain || to.lastName === plain);
-        if (m && known && (numbered.test(stored) || this.duckAliases(to.id).includes(m[1]!)))
-          text = `@${plain}${text.slice(m[0].length)}`;
-        if (name !== r.author_name || text !== r.text) {
-          this.db.prepare("UPDATE room_posts SET author_name=?, text=? WHERE seq=?").run(name, text, r.seq);
-          n += 1;
-        }
-      }
-      const ducks = this.db.prepare("SELECT id, last_name FROM ducks WHERE last_name IS NOT NULL").all() as Row[];
-      for (const d of ducks) {
-        const last = d.last_name as string;
-        if (!numbered.test(last.trim())) continue;
-        this.db.prepare("UPDATE ducks SET last_name=? WHERE id=?").run(stripNumberSuffix(last), d.id);
-        n += 1;
-      }
-      this.recordMigration(NAME);
-    })();
-    return n;
-  }
-
   /** True once; the first caller for a pond gets false and the pond is marked. */
   /** Squeak's end lines whose turn has no Started line (the agent's own turns); removed once, they were only noise. */
   dropOrphanRoomEnds(): number {
@@ -2055,50 +2003,6 @@ export class NativeStore {
     return [...new Set([d.name, d.lastName, ...this.duckAliases(d.id)].filter((n): n is string => !!n?.trim()))];
   }
 
-  /**
-   * Once (recorded in `host_migrations`): a name is a mask worn while open. Every open Duck whose name ends in a space
-   * and digits ("Dot 2") gets a fresh unused one (oldest first, seeded by colour; the old name stays as an alias);
-   * Duck posts keep the name their sender wore (stored on the post); every Closed Duck releases its name to
-   * `last_name`. Returns how many Ducks changed.
-   */
-  releaseDuckNames(): number {
-    this.ducksTable();
-    const NAME = "duck-names-are-masks";
-    if (this.db.prepare("SELECT 1 FROM host_migrations WHERE name=?").get(NAME)) return 0;
-    const rows = this.db
-      .prepare(
-        "SELECT id, project_id, name, colour_seed, state FROM ducks WHERE name IS NOT NULL ORDER BY created_at, id",
-      )
-      .all() as Row[];
-    let changed = 0;
-    this.db.transaction(() => {
-      for (const r of rows) {
-        const old = (r.name as string).trim();
-        if (r.state !== "open" || !/\s\d+$/.test(old)) continue;
-        const fresh = this.freshDuckName(r.project_id as string, r.colour_seed as string, r.id as string);
-        this.db.prepare("UPDATE ducks SET name=? WHERE id=?").run(fresh, r.id);
-        this.db.prepare("INSERT OR IGNORE INTO duck_aliases (duck_id, alias) VALUES (?,?)").run(r.id, old);
-        changed++;
-      }
-      // Old Duck posts were resolved by session when served; from now on they carry the name they were posted under.
-      this.db.exec(
-        `UPDATE room_posts SET author_name = (
-           SELECT d.name FROM duck_sessions ds JOIN ducks d ON d.id=ds.duck_id
-           WHERE ds.session_id = room_posts.session_id AND d.name IS NOT NULL AND TRIM(d.name) <> '')
-         WHERE author_kind='agent' AND session_id IS NOT NULL AND EXISTS (
-           SELECT 1 FROM duck_sessions ds JOIN ducks d ON d.id=ds.duck_id
-           WHERE ds.session_id = room_posts.session_id AND d.name IS NOT NULL AND TRIM(d.name) <> '')`,
-      );
-      const off = this.db
-        .prepare("SELECT COUNT(*) AS n FROM ducks WHERE state='closed' AND name IS NOT NULL")
-        .get() as Row;
-      this.db.exec("UPDATE ducks SET last_name=name, name=NULL WHERE state='closed' AND name IS NOT NULL");
-      changed += off.n as number;
-      this.db.prepare("INSERT OR IGNORE INTO host_migrations (name, at) VALUES (?,?)").run(NAME, nowIso());
-    })();
-    return changed;
-  }
-
   /** Names every unnamed Duck (oldest first, so the result is the same on every host). Returns how many. */
   nameUnnamedDucks(): number {
     this.ducksTable();
@@ -2127,72 +2031,6 @@ export class NativeStore {
       this.db.prepare("DELETE FROM ducks WHERE id=?").run(id);
     })();
     return sessions;
-  }
-
-  /**
-   * Ducks have no archive, only Closed and Delete Duck. Once (recorded in `host_migrations`): every archived chat
-   * becomes a Closed Duck that keeps its history, named when it has no name, and is listed again. A chat that
-   * Delete Duck archived stays gone. `pondOf` finds a chat's pond. Returns how many chats were migrated.
-   */
-  migrateArchivedToClosed(pondOf: (s: SessionRow) => { id: string } | null): number {
-    const NAME = "archived-to-off-duty";
-    this.ducksTable();
-    if (this.db.prepare("SELECT 1 FROM host_migrations WHERE name=?").get(NAME)) return 0;
-    const gone = new Set(
-      (this.db.prepare("SELECT session_id FROM deleted_duck_chats").all() as Row[]).map((r) => r.session_id as string),
-    );
-    let n = 0;
-    this.db.transaction(() => {
-      for (const s of this.listSessions()) {
-        if (!s.archivedAt || gone.has(s.id)) continue;
-        let duck = this.duckBySession(s.id);
-        // An older chat of a Duck that moved on is that Duck's history; it stays as it is.
-        if (duck && duck.currentSessionId !== s.id) continue;
-        duck ??= this.duckForSession(s.id, pondOf(s)?.id ?? "");
-        if (!duck) continue;
-        this.setArchivedAt(s.id, null);
-        this.updateDuck(duck.id, { state: "closed" });
-        n += 1;
-      }
-      this.db.prepare("INSERT INTO host_migrations (name, at) VALUES (?,?)").run(NAME, nowIso());
-    })();
-    return n;
-  }
-
-  /**
-   * Once (recorded in `host_migrations`): the "Moved to the project's folder" notes the Ducks-to-Pond move wrote
-   * counted as chat activity, so every moved chat looked new. Hides them and puts each chat's last activity back to
-   * its last real message (or its last turn end, or its start), but only where the note was the latest thing to touch
-   * it. Returns how many chats were restored.
-   */
-  repairHousekeepingNotes(): number {
-    const NAME = "hide-move-notes";
-    if (this.db.prepare("SELECT 1 FROM host_migrations WHERE name=?").get(NAME)) return 0;
-    let n = 0;
-    this.db.transaction(() => {
-      const notes = this.db
-        .prepare(
-          `SELECT seq, session_id, created_at FROM messages WHERE role='system' AND kind='system/note' AND hidden=0
-             AND payload LIKE '{"text":"Moved to the project''s folder (read-only).%'`,
-        )
-        .all() as Row[];
-      for (const note of notes) {
-        this.db.prepare("UPDATE messages SET hidden=1 WHERE seq=?").run(note.seq);
-        const s = this.db
-          .prepare("SELECT updated_at, last_turn_ended_at, created_at FROM sessions WHERE id=?")
-          .get(note.session_id) as Row | undefined;
-        if (!s || (s.updated_at as string) > (note.created_at as string)) continue;
-        const last = this.db
-          .prepare("SELECT MAX(created_at) AS at FROM messages WHERE session_id=? AND hidden=0")
-          .get(note.session_id) as Row;
-        const candidates = [last.at, s.last_turn_ended_at].filter((x): x is string => typeof x === "string");
-        const at = candidates.length ? candidates.sort().at(-1)! : (s.created_at as string);
-        this.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(at, note.session_id);
-        n += 1;
-      }
-      this.db.prepare("INSERT OR IGNORE INTO host_migrations (name, at) VALUES (?,?)").run(NAME, nowIso());
-    })();
-    return n;
   }
 
   /** The duck's working copy and branch follow its current session's. */
