@@ -19,3 +19,12 @@ signed meta document instead of in each member's document so there is one place 
 removed Member's override simply stops being asked. We kept the relay out of the policy: it enforces only what it can see
 in the people tables (membership, Owner-only people actions, and that a Viewer writes no Room post or command), and the
 Owner's Mac, which holds the keys, decides the rest.
+
+Addendum 2026-11-30: the relay is the floor (membership, Owner-only people actions, no Viewer writes) and `me.can` from
+the Host Mac is the full answer; a surface that does not yet know a person's role draws them as a Viewer.
+
+Addendum 2026-11-30 (spec 13): `startDucks` loses `members-approval`; it is `room` or `members`, and a refused person
+asks the Owner per request (Allow once, Always allow, Decline).
+
+Addendum 2026-11-30: the approver of a step is the account whose credentials the step runs on. The Owner approves the
+Owner's Ducks because they run with the Owner's tokens; a Member's own Duck (spec 26) is approved by that Member.

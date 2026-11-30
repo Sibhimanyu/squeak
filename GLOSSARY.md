@@ -24,16 +24,28 @@ either Open or Closed.
 _Avoid_: Thread, bot, session (in user-facing words)
 
 **Closed**:
-A Duck that is resting: not working, out of the Pond's active list, history kept, and can be reopened for related work.
-_Avoid_: Archived, dead
+A Duck whose tab is closed. It keeps its name, stays on the Room's roster and can still be given work, which opens its tab
+again. Only closing its tab closes it; nothing closes on a timer (ADR 0007).
+_Avoid_: Archived, dead, off duty
+
+**Canvas** (Beta):
+A Pond's visual workspace that Ducks build: designs, web pages and live previews, laid out as Pads, exported to any
+format. People change it by asking a Duck.
+_Avoid_: Studio, deck, poster (as kinds)
+
+**Pad** (Lily Pad):
+One frame of a Canvas, of any size: a design, a web page at one viewport, or a live preview. "Pad" in short UI, "Lily
+Pad" in longer text; its icon is a lily pad.
+_Avoid_: Artboard, slide, page (in user-facing words)
 
 **Task**:
 A piece of work agreed in a Room that a Duck takes up and carries to done.
 _Avoid_: Job, assignment, ticket, egg (as the only label)
 
-**Notebook**:
-A Pond's shared memory: short, lasting lessons its Ducks have learned, read by every new Duck.
-_Avoid_: Memory, notes, Duck notebook
+**Memory**:
+A Pond's shared memory: short, lasting things its Ducks have learned and things people asked them to remember, read by
+every Duck that takes a Task.
+_Avoid_: Notebook (old name), notes, lessons
 
 **Duckling**:
 A short-lived subagent a Duck spawns to do part of its work.
@@ -47,6 +59,11 @@ _Avoid_: Guest, collaborator, user, device
 The Member whose Mac holds the Pond's folder and runs its Ducks.
 _Avoid_: Host, admin
 
+**Host Mac**:
+The Owner's Mac for a Pond: the one that holds its folder, runs its Ducks and answers what each person may do. A code
+term; people see "the Owner's Mac".
+_Avoid_: Owner (when you mean the machine), server
+
 **Pond policy**:
-The two settings the Owner sets for what Members may do with Ducks, with per-person overrides. `reachDucks`: Members talk to Ducks in the Room (the default) or directly. `startDucks`: the Room's decider starts Ducks for them (the default), a Member asks and the Owner approves, or a Member starts them. Approving edits, shell and pushes, and Stop, are never in it: they stay the Owner's.
+The two settings the Owner sets for what Members may do with Ducks, with per-person overrides. `reachDucks`: Members talk to Ducks in the Room (the default) or directly. `startDucks`: the Room's decider starts Ducks for them (the default) or a Member starts them. Anyone refused can ask the Owner (Allow once, Always allow, Decline). Approving edits, shell and pushes, and Stop, are never in it: they stay the Owner's.
 _Avoid_: Switches, presets
