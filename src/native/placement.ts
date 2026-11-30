@@ -293,7 +293,7 @@ export class Placement {
       }
       if (live.length >= MAX_STREAMS_PER_POND) {
         throw new PlacementError(
-          `This project already has ${live.length} branches with working copies; join one instead.`,
+          `This project already has ${live.length} branches with working copies; join one with open_stream, or leave one first.`,
           409,
         );
       }
