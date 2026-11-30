@@ -175,12 +175,10 @@ describe("GET /invites/preview", () => {
       expect(text).not.toContain(secret);
   });
 
-  it("is a plain 404 for an unknown code, a malformed one, a missing one, and when there are no people tables", async () => {
+  it("is a plain 404 for an unknown code, a malformed one, and a missing one", async () => {
     const { base } = await seeded();
     for (const code of ["nope", "", "x".repeat(200), "../etc"]) expect((await get(base, code)).status, code).toBe(404);
     expect((await fetch(`${base}/invites/preview`)).status).toBe(404);
-    const bare = await boot({ people: undefined });
-    expect((await get(bare.base, "inv-abcdefghijklmnop")).status).toBe(404);
   });
 
   it("still names who is in it once the invite is no longer pending, and only answers GET", async () => {

@@ -538,6 +538,7 @@ describe("the relay side", () => {
     };
     const relay = createRelay({
       key: KEY,
+      people: createPeople({ tables: createMemoryTables(schema) }),
       store,
       streams: {
         channelId: async () => null,
