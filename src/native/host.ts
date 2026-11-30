@@ -716,6 +716,26 @@ export class SessionHost extends EventEmitter {
     return detail;
   }
 
+  /**
+   * Cancels one helper (a Duck's own wait is the case that asks): the agent's task is stopped and its notification
+   * ends the entry. Only a running helper whose start was seen can be; the rest are refused.
+   */
+  async stopDuckling(id: string, taskId: string): Promise<void> {
+    this.require(id);
+    const tracker = this.trackerOf(id);
+    const item = tracker?.list(Date.now()).items.find((d) => d.id === taskId);
+    if (!tracker || !item) throw new HostError("No such duckling.", 404);
+    if (item.status !== "running") throw new HostError("It is not running.", 409);
+    const cli = tracker.taskIdOf(taskId);
+    const runner = this.runners.get(id);
+    if (!cli || !runner?.stopTask) throw new HostError("This helper cannot be stopped from here.", 409);
+    try {
+      await runner.stopTask(cli);
+    } catch (error) {
+      throw new HostError(error instanceof Error ? error.message : "could not stop it", 502);
+    }
+  }
+
   /** Tells watchers when what the helpers list says changed (a start, an end, a report). */
   private noteDucklings(id: string, force = false): void {
     const list = this.ducklingsOf(id);
@@ -728,7 +748,7 @@ export class SessionHost extends EventEmitter {
       type: "status",
       sessionId: id,
       status: now.status,
-      ...(this.background.get(id) ? { background: { count: this.background.get(id)! } } : {}),
+      ...(this.backgroundOf(id) > 0 ? { background: { count: this.backgroundOf(id) } } : {}),
       ...(list && list.items.length > 0 ? { ducklings: list } : {}),
       ...(this.contexts.get(id) ? { context: this.contexts.get(id)! } : {}),
     } satisfies HostEvent);
@@ -753,8 +773,20 @@ export class SessionHost extends EventEmitter {
     return streamMissingText(name, gone.folder);
   }
 
+  /** Background work alive for a chat, not counting a Duck's own waits (a timer is not work). */
+  private backgroundOf(id: string): number {
+    const live = this.background.get(id) ?? 0;
+    if (live === 0) return 0;
+    const waits =
+      this.ducklings
+        .get(id)
+        ?.list(Date.now())
+        .items.filter((d) => d.wait && d.status === "running") ?? [];
+    return Math.max(0, live - waits.length);
+  }
+
   private withBackground(s: SessionRow, budget?: { cold: number }): SessionRow {
-    const count = this.background.get(s.id) ?? 0;
+    const count = this.backgroundOf(s.id);
     // After a restart every Claude chat's context is replayed from its stored rows: spread that over several lists
     // (the first one measured 1.4 s on the event loop with 300 chats) rather than stall every request behind it.
     let ctx: ContextUsage | null = null;

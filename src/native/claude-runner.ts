@@ -19,6 +19,7 @@ import { claudeContent, withoutEchoedImages } from "./inline-images.js";
 /** The slice of the Agent SDK's `Query` the runner uses; tests pass a fake. */
 export interface ClaudeQuery extends AsyncIterable<Record<string, unknown>> {
   interrupt(): Promise<unknown>;
+  stopTask?(taskId: string): Promise<void>;
   setPermissionMode(mode: string): Promise<void>;
   setModel?(model?: string): Promise<void>;
   close(): void;
@@ -825,6 +826,12 @@ export class ClaudeRunner implements Runner {
     this.clearState();
     this.restartNow();
     this.options.hooks.onTurnEnd("idle");
+  }
+
+  /** Stops one background helper (a Duck's wait, a subagent); the CLI reports it killed through its notification. */
+  async stopTask(taskId: string): Promise<void> {
+    if (!this.query?.stopTask) throw new Error("this Claude cannot stop a single helper");
+    await this.query.stopTask(taskId);
   }
 
   async interrupt(): Promise<void> {

@@ -18,6 +18,14 @@ Read before touching `macos/`, the session timeline or control routes. Full deta
   `ducklings.items[]`, from the helper's own tool calls and `task_updated` descriptions; absent on older hosts and once
   it ends. Mac: `DucklingProgress` (Policy/) words them and decides amber (over 60 s); `DucklingProgressRow` draws
   them under the Agent row, only the age in a `TimelineView`, steps from the detail route (ids are ordinals).
+- **A wait is not a Duckling.** `timerSeconds` (`src/native/ducklings.ts`) reads a background shell whose command only
+  sleeps (`sleep 600`, `&& echo`, `; true`, in `bash -c`); `sleep 5 && npm test` is real work. Such an item stays a
+  `shell` with optional `wait: { until }` (start + the sleep): never in `running`, `helpersKeepWorking`, the runner's
+  `background.count` or the pond roster. Cancel is `POST /native/sessions/:id/ducklings/:taskId/stop`
+  (`host.stopDuckling` -> the SDK's `stopTask` by the CLI task id; Claude only). Mac: `Duckling.wait`,
+  `DucklingWords.waitText/waitLine`, `WaitLine` in the status line ("Waiting until 3:40 PM" + Cancel). The composer
+  placeholder names the Duck (`ComposerPrompt.placeholder(duck:)`), the agent only for a chat with no Duck. Codex chats
+  produce no Ducklings (the tracker reads Claude's tool rows), so a Codex `sleep` is an ordinary command item.
 - **"What it's doing" reads the transcript, not the card.** `activity.ts`
   lists the current turn: Claude's thinking summaries (present because
   Conductor runs `--thinking-display summarized`), its notes between steps,

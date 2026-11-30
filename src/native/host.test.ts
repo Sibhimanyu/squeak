@@ -37,6 +37,10 @@ class FakeRunner implements Runner {
   async interrupt() {
     this.interrupted++;
   }
+  stopped: string[] = [];
+  async stopTask(taskId: string) {
+    this.stopped.push(taskId);
+  }
   async setPermissionMode(m: string) {
     this.modes.push(m);
   }
@@ -73,6 +77,28 @@ const until = async (fn: () => boolean) => {
 };
 
 describe("SessionHost", () => {
+  it("cancels a Duck's wait by stopping that one task, and refuses what is not a running helper", async () => {
+    const { host, runners } = setup();
+    const s = await host.create({ ...spec, text: "wait a bit" });
+    const h = runners[0]!.hooks;
+    h.onMessage("agent", "assistant", {
+      type: "assistant",
+      message: {
+        content: [
+          { type: "tool_use", id: "toolu_w", name: "Bash", input: { command: "sleep 600", run_in_background: true } },
+        ],
+      },
+    });
+    h.onMessage("agent", "system/task_started", { task_id: "bw1", tool_use_id: "toolu_w" });
+    expect(host.get(s.id)?.ducklings?.items[0]).toMatchObject({ id: "toolu_w", wait: expect.any(Object) });
+    expect(host.get(s.id)?.ducklings?.running).toBe(0);
+    h.onBackground?.(1); // the runner counts the sleep as live background work
+    expect(host.get(s.id)?.background).toBeUndefined();
+    await host.stopDuckling(s.id, "toolu_w");
+    expect(runners[0]!.stopped).toEqual(["bw1"]);
+    await expect(host.stopDuckling(s.id, "nope")).rejects.toMatchObject({ status: 404 });
+  });
+
   it("runs a skill on a new chat's first turn: the split brief goes after a slash command, before plain text", async () => {
     const a = setup();
     await a.host.create({ ...spec, text: "/grilling the plan", agentPrefix: "BRIEF" });

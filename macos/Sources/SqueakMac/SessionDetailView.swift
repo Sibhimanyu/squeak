@@ -676,7 +676,7 @@ struct SessionDetail: View {
                 .frame(height: 40)
             }
             // New layout: the ducklings are the composer card's status line (`ducklingStatus`), not a bar of their own.
-            if !MacLayoutPreference.shared.isNew, let set = ducklings, DucklingWords.barText(set) != nil {
+            if !MacLayoutPreference.shared.isNew, let set = ducklings, DucklingWords.barText(set) != nil || !set.activeWaits.isEmpty {
                 DucklingsBar(session: session, set: set, readyLine: dock.readyLine, onStop: session.turnOpen == true ? { stop() } : nil)
             }
             if isNative, working, let loop = session.looping {
@@ -800,7 +800,8 @@ struct SessionDetail: View {
     private var placeholder: String {
         ComposerPrompt.placeholder(
             agent: agent, workspace: model.sidebarTree.place(of: session.key)?.workspace.displayTitle, phase: composerPhase,
-            readOnlyReason: sendBlock, offline: model.isOffline(for: session), waitingOnDuckling: session.turnOpen == true)
+            readOnlyReason: sendBlock, offline: model.isOffline(for: session), waitingOnDuckling: session.turnOpen == true,
+            duck: session.duckId == nil ? nil : model.composerDuckName(session))
     }
 
     /// A reason the chat cannot be answered right now, in the hint line's place.
@@ -914,7 +915,8 @@ struct SessionDetail: View {
             parentId: key.stringValue, set: set, readyLine: dock.readyLine,
             onStop: session.turnOpen == true ? { stop() } : nil,
             isOpen: { [model] d in model.isDucklingOpen(DucklingRef(session: key, taskId: d.id)) },
-            open: { [model] d in model.openDucklingAnywhere(DucklingRef(session: key, taskId: d.id)) }))
+            open: { [model] d in model.openDucklingAnywhere(DucklingRef(session: key, taskId: d.id)) },
+            cancelWait: { [model, session] d in Task { await model.cancelWait(d, in: session) } }))
     }
 
     /// `@` lists the chat's folder; `/` draws the daemon's list as served (built-ins first). A native chat asks for its

@@ -110,7 +110,7 @@ public struct DucklingSurface: Equatable, Sendable {
     public var markIsStill: Bool { mark?.kind == .working && mark?.quiet == true }
 
     public static func make(
-        timeline: TurnTimeline, host: HostSession, agent: String = "Claude", model: String? = nil, now: Date = Date()
+        timeline: TurnTimeline, host: HostSession, agent: String = "Claude", model: String? = nil, now: Date = Date(), duck: String? = nil
     ) -> DucklingSurface {
         let turn = timeline.current ?? timeline.turns.last
         let activity = ClaudeActivity.resolve(turn: turn, session: host)
@@ -124,7 +124,7 @@ public struct DucklingSurface: Equatable, Sendable {
         let phase: ComposerPhase = session.state == .working || session.turnOpen == true ? .working : .idle
         return DucklingSurface(
             activity: activity, session: session, dock: dock,
-            placeholder: ComposerPrompt.placeholder(agent: agent, workspace: nil, phase: phase, waitingOnDuckling: session.turnOpen == true),
+            placeholder: ComposerPrompt.placeholder(agent: agent, workspace: nil, phase: phase, waitingOnDuckling: session.turnOpen == true, duck: duck),
             mark: ChatMark.of(session, unread: false, now: now))
     }
 }

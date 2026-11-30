@@ -32,8 +32,26 @@ public struct Duckling: Hashable, Codable, Sendable, Identifiable {
     public var currentStep: String?
     public var stepCount: Int?
     public var lastUpdateAt: Date?
+    /// A background command that only waits (`sleep 600`) is the Duck's own timer, not a Duckling: when it ends, from the host
+    /// (nil for every real helper and from an older host). It is never counted, never a chip; the strip says "Waiting until".
+    public var wait: Wait?
+    public var waitUntil: Date? { wait?.until }
+    public var isWait: Bool { wait != nil }
 
-    enum CodingKeys: String, CodingKey { case id, kind, title, model, modelInherited, status, startedAt, endedAt, lastSeenAt, summary, reportedAt, exitCode, currentStep, stepCount, lastUpdateAt }
+    /// `wait: { until }` as the host sends it.
+    public struct Wait: Hashable, Codable, Sendable {
+        public var until: Date
+        public init(until: Date) { self.until = until }
+        enum CodingKeys: String, CodingKey { case until }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let text = c.lenient(String.self, .until), let d = DaemonDate.parse(text) { until = d }
+            else if let d = c.lenient(Date.self, .until) { until = d }
+            else { throw DecodingError.dataCorruptedError(forKey: .until, in: c, debugDescription: "no time") }
+        }
+    }
+
+    enum CodingKeys: String, CodingKey { case id, kind, title, model, modelInherited, status, startedAt, endedAt, lastSeenAt, summary, reportedAt, exitCode, currentStep, stepCount, lastUpdateAt, wait }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -52,15 +70,16 @@ public struct Duckling: Hashable, Codable, Sendable, Identifiable {
         currentStep = c.lenient(String.self, .currentStep).flatMap { $0.isEmpty ? nil : $0 }
         stepCount = c.lenient(Int.self, .stepCount)
         lastUpdateAt = date(.lastUpdateAt)
+        wait = c.lenient(Wait.self, .wait)
     }
 
     public init(id: String, kind: Kind = .agent, title: String, model: String? = nil, modelInherited: Bool = false, status: Status = .running,
                 startedAt: Date? = nil, endedAt: Date? = nil, summary: String? = nil, reportedAt: Date? = nil, lastSeenAt: Date? = nil, exitCode: Int? = nil,
-                currentStep: String? = nil, stepCount: Int? = nil, lastUpdateAt: Date? = nil) {
+                currentStep: String? = nil, stepCount: Int? = nil, lastUpdateAt: Date? = nil, wait: Wait? = nil) {
         self.id = id; self.kind = kind; self.title = title; self.model = model; self.modelInherited = modelInherited; self.status = status
         self.startedAt = startedAt; self.endedAt = endedAt; self.lastSeenAt = lastSeenAt; self.summary = summary; self.reportedAt = reportedAt
         self.exitCode = exitCode
-        self.currentStep = currentStep; self.stepCount = stepCount; self.lastUpdateAt = lastUpdateAt
+        self.currentStep = currentStep; self.stepCount = stepCount; self.lastUpdateAt = lastUpdateAt; self.wait = wait
     }
 
     /// Seconds after it ended that a finished chip is kept when the host cannot say its report was taken in.
@@ -136,14 +155,17 @@ public struct DucklingSet: Hashable, Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         items = (c.lenient([Failable<Duckling>].self, .items) ?? []).compactMap(\.value).filter { !$0.id.isEmpty }
-        running = max(0, c.lenient(Int.self, .running) ?? items.filter { $0.status == .running }.count)
+        running = max(0, c.lenient(Int.self, .running) ?? items.filter { $0.status == .running && !$0.isWait }.count)
         onlyDucklings = c.lenient(Bool.self, .onlyDucklings)
     }
 
     public var isEmpty: Bool { running == 0 && items.isEmpty }
 
     /// The chips the bar shows at `now` (see `Duckling.isShownInBar`).
-    public func barItems(now: Date) -> [Duckling] { items.filter { $0.isShownInBar(now: now) } }
+    public func barItems(now: Date) -> [Duckling] { items.filter { !$0.isWait && $0.isShownInBar(now: now) } }
+
+    /// The Duck's own timers still running: drawn as "Waiting until 3:40 · Cancel", never as chips and never counted.
+    public var activeWaits: [Duckling] { items.filter { $0.isWait && $0.status == .running } }
 }
 
 /// What the thread, the sidebar and the dashboard say about ducklings; pure so the replay and unit tests pin it.
@@ -173,6 +195,18 @@ public enum DucklingWords {
         let shown = set.barItems(now: now)
         if shown.isEmpty { return nil }
         return shown.contains { $0.status == .failed } ? "Background work finished, one failed" : "Background work finished"
+    }
+
+    /// The strip's words for a timer: "Waiting until 3:40 PM" (the short time style, in the person's own zone and locale).
+    public static func waitText(until: Date, timeZone: TimeZone = .current, locale: Locale = .current) -> String {
+        let f = DateFormatter()
+        f.timeZone = timeZone; f.locale = locale; f.dateStyle = .none; f.timeStyle = .short
+        return "Waiting until \(f.string(from: until))"
+    }
+
+    /// The whole strip line: the words and its one action, "Waiting until 3:40 PM · Cancel".
+    public static func waitLine(until: Date, timeZone: TimeZone = .current, locale: Locale = .current) -> String {
+        "\(waitText(until: until, timeZone: timeZone, locale: locale)) · Cancel"
     }
 
     /// The dashboard's top figure: "3 ducklings running · 2 threads"; nil when none run.

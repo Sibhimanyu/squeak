@@ -345,8 +345,12 @@ public enum ComposerPrompt {
     /// the Mac is offline, the session host is down.
     public static func placeholder(
         agent: String, workspace: String?, phase: ComposerPhase, readOnlyReason: String? = nil,
-        offline: Bool = false, hostDown: Bool = false, waitingOnDuckling: Bool = false
+        offline: Bool = false, hostDown: Bool = false, waitingOnDuckling: Bool = false, duck: String? = nil
     ) -> String {
+        // The words name the Duck the person talks to, never the agent behind it; only a chat with no Duck name says the agent.
+        let duckName = duck?.trimmingCharacters(in: .whitespacesAndNewlines).split(whereSeparator: \.isNewline).first.map(String.init)
+        let hasDuck = duckName?.isEmpty == false
+        let agent = hasDuck ? duckName! : agent
         if let readOnlyReason { return "Read-only: \(readOnlyReason)" }
         if hostDown { return "Squeak's session host isn't running" }
         if offline { return "Offline. Your draft is saved and is not sent automatically." }
@@ -355,7 +359,7 @@ public enum ComposerPrompt {
             return "Tell \(agent) what to do next"
         case .working:
             // Claude is blocked on a duckling: a message waits for it to report back.
-            if waitingOnDuckling { return "Message — \(agent) reads it when the duckling reports back" }
+            if waitingOnDuckling { return hasDuck ? "Message \(agent) — reads it when the Duckling reports back" : "Message — \(agent) reads it when the duckling reports back" }
             return "Steer \(agent) — it reads this at its next step"
         case .approval: return "Allow or deny above, or tell \(agent) what to do instead"
         case .plan: return "Adjust the plan, or approve it above"

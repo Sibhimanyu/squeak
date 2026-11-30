@@ -714,6 +714,11 @@ export class NativeServer {
       if (!detail) throw new HttpError(404, "no such duckling");
       return this.json(res, 200, detail);
     }
+    if (area === "sessions" && id && sub === "ducklings" && parts.length === 6 && parts[5] === "stop") {
+      if (method !== "POST") throw new HttpError(405, "POST only");
+      await host.stopDuckling(id, parts[4]!);
+      return this.json(res, 200, { ok: true });
+    }
     if (area === "sessions" && id && sub === "messages" && parts.length === 4) {
       if (method === "GET") {
         if (!store.getSession(id)) throw new HttpError(404, "no such session");

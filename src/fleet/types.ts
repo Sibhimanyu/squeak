@@ -328,6 +328,8 @@ export interface FleetDuckling {
   summary?: string;
   /** When the agent took the report in; absent until then. */
   reportedAt?: string;
+  /** A timer-only shell (`sleep 600`): the Duck's own wait, ending at `until`. Never counted as running. */
+  wait?: { until: string };
 }
 
 export interface FleetDucklings {
