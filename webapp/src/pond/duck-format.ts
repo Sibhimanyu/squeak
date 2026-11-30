@@ -3,6 +3,9 @@
 // `<thread>-<first seq>`) and the signed commands a person sends the Owner's Mac (`tcmds`). The web draws the plain events
 // (user, agent, tool, question, resolved, changed, approval, state); the host's richer `timeline` events are the Mac's.
 
+/** A fresh idempotency key for a new document (`IDEMPOTENCY_KEY` in src/shared/pond-wire.ts: 8-80 of `[A-Za-z0-9_.:-]`). */
+export const newKey = (): string => crypto.randomUUID();
+
 const rec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -118,7 +121,7 @@ export const COMMAND_LIFE_MS = 5 * 60_000;
 
 /** The `CommandDoc` the receiving Mac reads: it checks the signature, the role, the expiry and a fresh nonce. */
 export function commandDoc(input: CommandInput, id: string, nonce: string, now: number): Record<string, unknown> {
-  const base = { id, kind: input.kind, issuedAt: now, expiresAt: now + COMMAND_LIFE_MS, nonce };
+  const base = { id, kind: input.kind, issuedAt: now, expiresAt: now + COMMAND_LIFE_MS, nonce, key: newKey() };
   switch (input.kind) {
     case "message":
       return { ...base, threadId: input.threadId, text: input.text };

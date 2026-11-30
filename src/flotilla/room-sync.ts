@@ -13,7 +13,8 @@ import { AttachmentError, checkAttachments } from "../native/room-attachments.js
 import { blobView, readBlobRefs, type BlobRef } from "./blobs.js";
 import { TaskError, type RoomTask, type RoomTasks, type TaskOrigin, type TaskState } from "../native/room-tasks.js";
 import type { NativeStore, RoomPostKind } from "../native/store.js";
-import { randomId } from "./crypto.js";
+import { randomId, newKey } from "./crypto.js";
+import { readKey } from "../shared/pond-wire.js";
 import type { Action, Caps, Context, Decision } from "./permissions.js";
 import { DOC_ID, FlotillaError, type Role } from "./types.js";
 import type { FlotillaService } from "./service.js";
@@ -131,6 +132,8 @@ export interface RoomInboxDoc {
   id: string;
   text: string;
   at: number;
+  /** Idempotency key, fresh per document (an invalid one is dropped on read). */
+  key?: string;
   /** A comment on this `plan` card (a Room post id); the Owner's Mac delivers it to that Duck like the Owner's own comment. */
   replyTo?: string;
   /** The Member's pictures and files, sealed blobs in the cloud (`text` may then be empty). */
@@ -213,11 +216,13 @@ export function readInboxDoc(v: unknown): RoomInboxDoc | null {
   if (!rec(v) || v.v !== 1 || !str(v.id, 80) || !DOC_ID.test(v.id) || !str(v.text, ROOM_MAX_TEXT * 4) || !num(v.at)) {
     return null;
   }
+  const key = readKey(v.key);
+  const k = key ? { key } : {};
   const act = readMemberAct(v);
-  if (act) return { v: 1, id: v.id, text: "", at: v.at, act };
+  if (act) return { v: 1, id: v.id, text: "", at: v.at, ...k, act };
   if (v.task !== undefined) {
     if (!rec(v.task) || !str(v.task.messageId, 80) || !v.task.messageId) return null;
-    return { v: 1, id: v.id, text: "", at: v.at, task: { messageId: v.task.messageId } };
+    return { v: 1, id: v.id, text: "", at: v.at, ...k, task: { messageId: v.task.messageId } };
   }
   const replyTo = typeof v.replyTo === "string" && DOC_ID.test(v.replyTo) && v.replyTo.length <= 80 ? v.replyTo : "";
   const blobs = readBlobRefs(v.blobs);
@@ -226,6 +231,7 @@ export function readInboxDoc(v: unknown): RoomInboxDoc | null {
     id: v.id,
     text: v.text,
     at: v.at,
+    ...k,
     ...(replyTo ? { replyTo } : {}),
     ...(blobs.length > 0 ? { blobs } : {}),
   };
@@ -875,6 +881,7 @@ export class RoomSync extends EventEmitter {
       id,
       text: clean,
       at,
+      key: newKey(),
       ...(replyTo ? { replyTo } : {}),
       ...(blobs.length > 0 ? { blobs } : {}),
     };
@@ -967,7 +974,7 @@ export class RoomSync extends EventEmitter {
     }
     const at = this.now();
     const id = `${at.toString(36).padStart(9, "0")}-${randomId(6)}`;
-    const doc: RoomInboxDoc = { v: 1, id, text: "", at, task: { messageId } };
+    const doc: RoomInboxDoc = { v: 1, id, text: "", at, key: newKey(), task: { messageId } };
     await port.put("rposts", id, doc);
     const owner = await port.owner().catch(() => null);
     return owner && !owner.online ? { id, offline: true, line: ownerOfflineLine(owner.name) } : { id, offline: false };

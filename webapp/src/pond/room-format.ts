@@ -9,6 +9,8 @@
 // or an ask for the Owner's Mac (`task:{messageId}`, `start:{...}`, `leave`, `removeDevice`), which is not a post. Kind `rtasks`:
 // Tasks. Kind `roomnote` (`trim`): the relay's plain note that it paged the oldest out (25 MB cap per Pond).
 
+import { newKey } from "./duck-format.js";
+
 export type PostKind = "working" | "done" | "needs" | "message" | "handoff" | "plan";
 const POST_KINDS: readonly string[] = ["working", "done", "needs", "message", "handoff", "plan"];
 export type TaskState = "waiting" | "working" | "blocked" | "done" | "dropped";
@@ -119,12 +121,12 @@ export function readRoomTask(value: unknown): RoomTask | null {
 
 /** A Member's Room message as the Owner's Mac reads it (`RoomInboxDoc`). `id` is time ordered so the inbox drains oldest first. */
 export function inboxDoc(id: string, text: string, at: number, replyTo?: string): Record<string, unknown> {
-  return { v: 1, id, text, at, ...(replyTo ? { replyTo } : {}) };
+  return { v: 1, id, text, at, key: newKey(), ...(replyTo ? { replyTo } : {}) };
 }
 
 /** "Make task" from a Room message (`RoomInboxDoc.task`): the Owner's Mac makes the Task, with approval for a Member. */
 export function taskRequestDoc(id: string, messageId: string, at: number): Record<string, unknown> {
-  return { v: 1, id, text: "", at, task: { messageId } };
+  return { v: 1, id, text: "", at, key: newKey(), task: { messageId } };
 }
 
 /** A Duck a person asks the Owner's Mac to start: one `rposts` ask that waits for it (`MemberAct.start`). */
@@ -133,7 +135,7 @@ export function startDuckDoc(
   at: number,
   start: { requestId: string; text: string; agent: "claude" | "codex"; model: string },
 ): Record<string, unknown> {
-  return { v: 1, id, text: "", at, start };
+  return { v: 1, id, text: "", at, key: newKey(), start };
 }
 
 /** A Member's message is its own `rposts` document and is never published a second time: its Room post id is the document id. */

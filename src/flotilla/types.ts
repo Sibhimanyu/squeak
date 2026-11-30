@@ -3,6 +3,7 @@
  * applies to a document it opened. A document that fails its check is dropped, never repaired.
  */
 
+import { readKey } from "../shared/pond-wire.js";
 import { memberIdOf as memberIdOfKey } from "./crypto.js";
 import { readTimelineEvent, type TimelineEvent } from "../native/timeline.js";
 import { readPolicy, type PondPolicy } from "./permissions.js";
@@ -246,6 +247,8 @@ export interface CommandDoc {
   issuedAt: number;
   expiresAt: number;
   nonce: string;
+  /** Idempotency key (8-80 chars `[A-Za-z0-9_.:-]`), fresh per document. Nobody reads it yet (21.6b dedupes by it). */
+  key?: string;
   text?: string;
   requestId?: string;
   answer?: string;
@@ -694,6 +697,8 @@ export function readCommand(v: unknown): CommandDoc | null {
     expiresAt: v.expiresAt,
     nonce: v.nonce,
   };
+  const key = readKey(v.key);
+  if (key) cmd.key = key;
   if (typeof v.text === "string") cmd.text = v.text;
   if (typeof v.requestId === "string") cmd.requestId = v.requestId;
   if (typeof v.answer === "string") cmd.answer = v.answer;
@@ -716,6 +721,8 @@ export class FlotillaError extends Error {
 
 /** What a Member's queued ask can be besides a message or a Task (the `rposts` document's extra field): exactly one of these. */
 export interface MemberAct {
+  /** The idempotency key of the document that carried the ask (an invalid one is dropped). */
+  key?: string;
   leave?: true;
   removeDevice?: string;
   start?: { requestId: string; text: string; agent: "claude" | "codex"; model: string; title?: string };
@@ -724,14 +731,17 @@ export interface MemberAct {
 /** The ask a queued `rposts` value carries (leave, end a device, a Duck), strictly shaped, or null when it carries none. */
 export function readMemberAct(v: unknown): MemberAct | null {
   if (!rec(v)) return null;
-  if (v.leave === true) return { leave: true };
+  const key = readKey(v.key);
+  const k = key ? { key } : {};
+  if (v.leave === true) return { leave: true, ...k };
   if (typeof v.removeDevice === "string" && v.removeDevice.length > 0 && v.removeDevice.length <= 80)
-    return { removeDevice: v.removeDevice };
+    return { removeDevice: v.removeDevice, ...k };
   const st = v.start;
   if (rec(st) && s(st.requestId, 80) && st.requestId && s(st.text, 4000) && st.text.trim()) {
     if ((st.agent !== "claude" && st.agent !== "codex") || !s(st.model, 100) || !st.model) return null;
     if (st.title !== undefined && !s(st.title, 200)) return null;
     return {
+      ...k,
       start: {
         requestId: st.requestId,
         text: st.text,

@@ -14,6 +14,8 @@ import { verifyDeviceSignature } from "../remote/remote-crypto.js";
  */
 
 export const randomKey = (): string => crypto.randomBytes(32).toString("base64");
+/** A fresh idempotency key (36 chars, inside `IDEMPOTENCY_KEY`). */
+export const newKey = (): string => crypto.randomUUID();
 export const randomId = (bytes = 16): string => crypto.randomBytes(bytes).toString("base64url");
 
 /** Seal `value` under a pond key; `aad` is the document's path. */

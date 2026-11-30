@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { readThread } from "./types.js";
+import { readCommand, readMemberAct, readThread } from "./types.js";
 
 const base = {
   id: "t1",
@@ -44,5 +44,40 @@ describe("a thread document's workspace, branch and participants", () => {
     const t = readThread({ ...base, workspace: 3, branch: {}, participants: "no" })!;
     expect(t.workspace).toBeUndefined();
     expect(t.participants).toBeUndefined();
+  });
+});
+
+describe("an optional idempotency key on a command and on a Member's ask (21.6a)", () => {
+  const valid = {
+    id: "c1",
+    kind: "message",
+    threadId: "t1",
+    issuedAt: 1,
+    expiresAt: 2,
+    nonce: "n-12345678",
+    text: "hi",
+  };
+
+  it("keeps a valid key", () => {
+    expect(readCommand({ ...valid, key: "k-12345678" })?.key).toBe("k-12345678");
+  });
+  it("drops an invalid key but still reads the command", () => {
+    for (const key of ["k".repeat(200), "short", "has space in it", 42, null]) {
+      const cmd = readCommand({ ...valid, key });
+      expect(cmd?.id).toBe("c1");
+      expect(cmd).not.toHaveProperty("key");
+    }
+  });
+  it("reads a command with no key", () => {
+    expect(readCommand(valid)).not.toHaveProperty("key");
+  });
+  it("carries the key on every kind of ask and drops a bad one", () => {
+    const key = "act-key-0001";
+    expect(readMemberAct({ leave: true, key })).toEqual({ leave: true, key });
+    expect(readMemberAct({ removeDevice: "d1", key })).toEqual({ removeDevice: "d1", key });
+    const start = { requestId: "r1", text: "go", agent: "claude", model: "m" };
+    expect(readMemberAct({ start, key })).toMatchObject({ key, start: { requestId: "r1" } });
+    expect(readMemberAct({ leave: true, key: "x" })).toEqual({ leave: true });
+    expect(readMemberAct({ start })).not.toHaveProperty("key");
   });
 });
