@@ -167,7 +167,7 @@ takes the grant, opens the data, then `derive()` recomputes the rows.
 - **L6. The fake relay is a second relay.** `webapp/test/fake-relay.ts` (295 lines) reimplements overview, changes, access request,
   putDoc, people routes (e.g. `fake.ts:249` owner removal rule). Relay behaviour is in
   `cloud/catalyst-relay/functions/squeak_relay/*.js`; there is no contract test running the same cases against both.
-  It sits in `src/` next to production code.
+  It now lives in `webapp/test/` (03.5a); the contract suite is 03.5b.
 - **L7. People actions bypass the store.** `People.tsx` takes a `Relay` and calls `invite/resend/withdraw/remove/role`
   itself, and manages its own loading/error/busy state, while Ponds and the Room go through `PondsStore` and `PondSession`.
   Two data-flow styles in one app; a notice does not refresh people (it re-reads on its own).
