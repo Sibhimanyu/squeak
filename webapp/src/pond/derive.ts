@@ -37,8 +37,12 @@ export function openQuestion(events: readonly DuckEvent[]): Extract<DuckEvent, {
 }
 
 /** Questions waiting on this person in a Pond. A Viewer answers nothing, so nothing waits on them. */
-export function needsYouOf(pond: Pick<PondSummary, "pondId" | "name" | "role">, data: PondData): NeedsYouItem[] {
-  if (canOf(pond.role, "", data.policy).answerQuestion !== true) return [];
+export function needsYouOf(
+  pond: Pick<PondSummary, "pondId" | "name" | "role">,
+  data: PondData,
+  selfId: string,
+): NeedsYouItem[] {
+  if (canOf(pond.role, selfId, data.policy).answerQuestion !== true) return [];
   const out: NeedsYouItem[] = [];
   for (const duck of data.ducks) {
     if (duck.state !== "waiting" || duck.waitingFor === "approval") continue;

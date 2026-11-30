@@ -3,8 +3,10 @@
 // the daemon's `decide`, and the screens draw a disabled control with the daemon's refusal sentence as the reason.
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_POLICY, START_FROM_ROOM, TALK_IN_ROOM } from "../../src/shared/pond-policy.js";
+import { DEFAULT_POLICY, START_FROM_ROOM, TALK_IN_ROOM, type PondPolicy } from "../../src/shared/pond-policy.js";
 import { canOf } from "../src/pond/can.js";
+import { needsYouOf } from "../src/pond/derive.js";
+import type { PondData } from "../src/pond/feed.js";
 import { createPondFeed } from "../src/pond/feed.js";
 import { createRelay } from "../src/relay/client.js";
 import { type Booted, bootApp, makePond, newWorld, poll, until, type PondSetup } from "./harness.js";
@@ -225,5 +227,41 @@ describe("the Duck composer follows the policy", () => {
     });
     expect(composer()).toBeNull();
     expect(app!.text("[data-readonly]")).toContain("You can read this Pond.");
+  });
+});
+
+describe("needsYouOf asks canOf with the real member id", () => {
+  const pond = { pondId: "p-green", name: "greenroom", role: "member" as const };
+  const data = (policy: PondPolicy): PondData => ({
+    head: 1,
+    members: [],
+    ducks: [
+      {
+        id: "d1",
+        title: "room-tabs",
+        starter: "someone-else",
+        starterName: "Sibhi",
+        agent: "claude",
+        state: "waiting",
+        private: false,
+        waitingFor: "question",
+        requestId: null,
+        updatedAt: 1,
+      },
+    ],
+    events: new Map([["d1", [{ seq: 1, at: 1, type: "question", requestId: "r1", text: "Which tab?", options: [] }]]]),
+    posts: [],
+    tasks: [],
+    policy,
+    earlier: false,
+  });
+  const override: PondPolicy = { reachDucks: "room", startDucks: "room", overrides: { m1: { reachDucks: "direct" } } };
+
+  // `answer-question` does not depend on `reachDucks` or on who the member is (only a Viewer is refused), so the
+  // id cannot change this answer today; the test pins that the real id is accepted and a Viewer still sees none.
+  it("includes the Duck question for a Member with a real id (override or not), and none for a Viewer", () => {
+    expect(needsYouOf(pond, data(override), "m1").map((i) => i.requestId)).toEqual(["r1"]);
+    expect(needsYouOf(pond, data(override), "m2").map((i) => i.requestId)).toEqual(["r1"]);
+    expect(needsYouOf({ ...pond, role: "viewer" }, data(override), "m1")).toEqual([]);
   });
 });

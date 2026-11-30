@@ -114,7 +114,7 @@ export function createPondsStore(deps: PondsStoreDeps): PondsStore {
     const needsYou: NeedsYouItem[] = [];
     for (const { session, pond } of sessions.values()) {
       const s = session.state();
-      const items = s.data ? needsYouOf(pond, s.data) : [];
+      const items = s.data ? needsYouOf(pond, s.data, s.selfId) : [];
       needsYou.push(...items);
       const head = Math.max(pond.seqHead, s.data?.head ?? 0);
       const seen = deps.seen.getItem(`${SEEN}${pond.pondId}`);

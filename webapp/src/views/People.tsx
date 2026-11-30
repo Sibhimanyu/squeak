@@ -7,7 +7,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { PondSummary } from "../../../src/shared/shapes.js";
 import { ago, initial } from "../format.js";
-import { DEFAULT_POLICY } from "../../../src/shared/pond-policy.js";
+import { DEFAULT_POLICY, type PondPolicy } from "../../../src/shared/pond-policy.js";
 import { canOf } from "../pond/can.js";
 import { firstName } from "../pond/derive.js";
 import type { ActResult, PondInvite, PondPeople, PondPerson, Relay } from "../relay/client.js";
@@ -53,6 +53,8 @@ export interface PeopleSheetProps {
   pond: PondSummary;
   /** The signed-in account's id (marks "(you)"). */
   selfUserId: string;
+  /** The Pond's policy from its opened documents; absent until they open. */
+  policy?: PondPolicy | undefined;
   /** Read again when this changes (the Pond's member count moved). */
   version?: number;
   onClose: () => void;
@@ -109,8 +111,8 @@ export function PeopleSheet(props: PeopleSheetProps) {
 
   const owner = people?.members.find((m) => m.role === "owner");
   const ownerFirst = firstName(owner ? shownName(owner) : pond.ownerName);
-  // The Owner-only people actions are role-only: no Pond policy setting reaches them.
-  const can = canOf(pond.role, props.selfUserId, DEFAULT_POLICY);
+  // The Pond's own policy (the default until its documents open); the Owner-only people actions are role-only today.
+  const can = canOf(pond.role, props.selfUserId, props.policy ?? DEFAULT_POLICY);
   const pending = people?.invites.filter((i) => i.state === "pending").length ?? 0;
   const invites = (people?.invites ?? []).filter((i) => i.state !== "joined");
   const countLine = people

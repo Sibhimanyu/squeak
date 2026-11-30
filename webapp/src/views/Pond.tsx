@@ -435,7 +435,7 @@ function DucksTab(props: {
               <span class="duck" aria-hidden="true" />
               <span class="text">
                 <strong>{d.text}</strong>
-                <span class="sub">{pond.role === "owner" ? "Starting…" : `Waiting for ${owner}`}</span>
+                <span class="sub">{can.approveStart === true ? "Starting…" : `Waiting for ${owner}`}</span>
               </span>
             </li>
           ))}

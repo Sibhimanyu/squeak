@@ -11,6 +11,8 @@ import { createPondsStore, type PondsState, type PondsStore } from "./state/pond
 import { DuckScreen } from "./views/Duck.js";
 import { PondScreen } from "./views/Pond.js";
 import { PeopleSheet } from "./views/People.js";
+import { useSession } from "./views/parts.js";
+import type { PondSession } from "./pond/session.js";
 import { PondsScreen } from "./views/Ponds.js";
 import { Home } from "./views/Home.js";
 import { InvitePage, type InviteLoad } from "./views/InvitePage.js";
@@ -57,9 +59,17 @@ export const MAC_CARD_KEY = "squeak-mac-card";
 
 const defaultSeen = (): KeyValueStore => window.localStorage;
 
-function PeopleHost(props: Omit<Parameters<typeof PeopleSheet>[0], "pond"> & { pond: PondSummary | undefined }) {
-  const { pond, ...rest } = props;
-  return pond ? <PeopleSheet {...rest} pond={pond} version={pond.counts.members} /> : null;
+function PeopleHost(
+  props: Omit<Parameters<typeof PeopleSheet>[0], "pond" | "policy"> & {
+    pond: PondSummary | undefined;
+    session: PondSession | null;
+  },
+) {
+  const { pond, session, ...rest } = props;
+  const opened = useSession(session);
+  return pond ? (
+    <PeopleSheet {...rest} pond={pond} policy={opened?.data?.policy} version={pond.counts.members} />
+  ) : null;
 }
 
 export function App({ auth, relay, router, liveBase = null, liveFetch, vault, seen, mac }: AppProps) {
@@ -227,6 +237,7 @@ export function App({ auth, relay, router, liveBase = null, liveFetch, vault, se
           <PeopleHost
             key={route.pondId}
             pond={ponds.overview.ponds.find((p) => p.pondId === route.pondId)}
+            session={store.session(route.pondId)}
             relay={relay}
             token={state.token}
             selfUserId={state.account.userId}
