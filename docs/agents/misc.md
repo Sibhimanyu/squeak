@@ -24,6 +24,9 @@ Telegram, the single fleet process, lint, ask-format, call voices.
   (`<!-- squeak:ask-format:start/end -->`) in `$CODEX_HOME/AGENTS.md` (`~/.codex`); both back up first and
   `uninstall-hooks` removes only these. `SQUEAK_ASK_FORMAT=off` then `install-hooks` removes it.
 
+- **The voice JSON stores (`src/voice/` call-state, settings, favorites, callbacks, clip-store, ...) write through
+  `src/utils/json-file.ts`**; only `natural-setup`/`natural-cache` rename files themselves (`atomic-write.test.ts`).
+
 - **Call voices were chosen by a measured bake-off; read it before changing one.** `docs/voice-tts-bakeoff.md`
   (2026-10-31, 22 variants of 11 local TTS models on the M5 Pro: Whisper WER on the 8 kHz phone copy, seconds per
   line, memory, what each emotion control does) and the rerunnable harness `scripts/tts-bakeoff/` (`CONTRACT.md` is

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { logger } from "../utils/logger.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * The chat last used by phone (a message sent, or a question or status asked), saved in `voice-last-chat.json` so a
@@ -28,9 +29,7 @@ export class LastChatStore {
     this.current = { target, at };
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const temp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, JSON.stringify(this.current), { mode: 0o600 });
-      fs.renameSync(temp, this.file);
+      writeJsonAtomic(this.file, this.current, { mode: 0o600 });
     } catch (error) {
       logger.warn("voice last chat could not be saved", {
         error: error instanceof Error ? error.message : String(error),

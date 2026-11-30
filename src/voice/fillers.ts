@@ -5,6 +5,7 @@ import path from "node:path";
 import type { AssistantRunner } from "../fleet/assistant.js";
 import { logger } from "../utils/logger.js";
 import type { VoicePersona } from "./settings.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * The waiting lines of a call in ("One moment.", "Still working on it."), in the character the owner picked. The add-on
@@ -242,9 +243,7 @@ export class VoiceFillers {
   private save(): void {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const temp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, `${JSON.stringify(this.saved, null, 2)}\n`, { mode: 0o600 });
-      fs.renameSync(temp, this.file);
+      writeJsonAtomic(this.file, this.saved, { mode: 0o600, space: 2, newline: true });
     } catch (error) {
       logger.warn("voice fillers could not be saved", {
         error: error instanceof Error ? error.message : String(error),
