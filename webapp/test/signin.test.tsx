@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/app.js";
 import { createAuth, UNREACHABLE_MESSAGE } from "../src/auth/auth.js";
 import { createRelay } from "../src/relay/client.js";
-import { createFakeRelay } from "../src/relay/fake.js";
+import { createFakeRelay } from "./fake-relay.js";
 import { createRouter } from "../src/router.js";
 import { SignIn } from "../src/views/SignIn.js";
 import { ASHA, CONFIG, memoryStore, storedToken, TOKEN } from "./helpers.js";

@@ -12,7 +12,7 @@ import {
   signText,
   type MemberKeyPair,
 } from "../../src/flotilla/crypto.js";
-import { newFakePond, type FakePond, type FakeRelayState } from "../src/relay/fake.js";
+import { newFakePond, type FakePond, type FakeRelayState } from "./fake-relay.js";
 
 export interface MacMember {
   id: string;
