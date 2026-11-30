@@ -449,7 +449,7 @@ function hostThreadSession(thread: PhoneHostThread, pond: PhonePond): FleetSessi
     origin: "squeak",
     sourceId: thread.key.replace(/^squeak-native:/, ""),
     agentSessionId: null,
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: thread.cwd,
     repoName: pond.name,
     ...(pond.projectId ? { projectId: pond.projectId } : {}),
@@ -3318,7 +3318,7 @@ export class RemoteBridge {
       const snapshot = this.deps.snapshot();
       const shown =
         this.phoneWorkspaces().some((workspace) => workspace.id === workspaceId) ||
-        snapshot.active.some((session) => session.conductorWorkspaceId === workspaceId);
+        snapshot.active.some((session) => session.hostWorkspaceId === workspaceId);
       if (!shown) return refuse("That workspace isn't on your phone any more.");
       const outcome = await actions.archive(workspaceId).catch((error: unknown) => ({
         ok: false as const,
@@ -3335,7 +3335,7 @@ export class RemoteBridge {
       return refuse("Not a request this Mac understands.");
     }
     const session = this.shownSession(command.sessionId);
-    if (!session || session.closed === true || !session.conductorWorkspaceId) {
+    if (!session || session.closed === true || !session.hostWorkspaceId) {
       return refuse("That chat isn't on your phone any more.");
     }
     if (["working", "awaiting_approval", "awaiting_input"].includes(session.state)) {
@@ -3344,7 +3344,7 @@ export class RemoteBridge {
     if (turn !== this.deps.replier.lastTurnId(command.sessionId)) {
       return refuse("That chat has moved on since your phone last looked. Check it and try again.");
     }
-    const text = actions.prPrompt(session.conductorWorkspaceId);
+    const text = actions.prPrompt(session.hostWorkspaceId);
     if (!text) return refuse("That workspace isn't in Conductor any more.");
     const outcome = await this.deps.replier.send(command.sessionId, text, (message) => {
       this.log(device.name, "refused", `the PR request failed: ${message}`);
@@ -4531,7 +4531,7 @@ export class RemoteBridge {
    * it is, every command still passes the same checks: the Mac resolves it to a session the phone is shown.
    */
   private handleOf(session: FleetSession): string | null {
-    if (session.hostId || session.conductorSessionId) return replyTargetFor(session);
+    if (session.hostId || session.hostSessionId) return replyTargetFor(session);
     return session.origin === "squeak" ? session.key : null;
   }
 
@@ -4573,14 +4573,13 @@ export class RemoteBridge {
 
   /** The handle of a host app's chat; null for a Squeak chat or a session no host owns (history and queue are the host's). */
   private hostHandle(session: FleetSession): string | null {
-    return session.hostId || session.conductorSessionId ? this.handleOf(session) : null;
+    return session.hostId || session.hostSessionId ? this.handleOf(session) : null;
   }
 
   /** Whether a command's `sessionId` names this session: its handle, or (an older phone) its Conductor id. */
   private namesSession(session: FleetSession, sessionId: string): boolean {
     return (
-      this.handleOf(session) === sessionId ||
-      (session.conductorSessionId !== null && session.conductorSessionId === sessionId)
+      this.handleOf(session) === sessionId || (session.hostSessionId !== null && session.hostSessionId === sessionId)
     );
   }
 
@@ -4593,14 +4592,14 @@ export class RemoteBridge {
     if (!handle) return [];
     const replier = this.deps.replier;
     const actions: string[] = [];
-    const hosted = Boolean(session.hostId || session.conductorSessionId);
+    const hosted = Boolean(session.hostId || session.hostSessionId);
     if (hosted ? replier.canReply?.(session) !== false : replier.canReply?.(session) === true) actions.push("reply");
     if (hosted) {
       if (replier.stopTurn) actions.push("stop");
       if (this.deps.renamer) actions.push("rename");
       if (this.deps.closer) actions.push("close");
       if (replier.setSetup) actions.push("model");
-      if ((session.hostWorkspaceId ?? session.conductorWorkspaceId) && this.deps.workspaceActions) {
+      if (session.hostWorkspaceId && this.deps.workspaceActions) {
         actions.push("archive");
       }
       if (replier.queue && replier.queueAction) actions.push("queue");
@@ -4633,7 +4632,7 @@ export class RemoteBridge {
   /** Who the chat belongs to, for a phone's badge and words: the host's own label, or Squeak. */
   private sourceOf(session: FleetSession): { id: string; label: string } | null {
     if (session.hostId) return { id: session.hostId, label: session.rules?.label ?? session.hostId };
-    if (session.conductorSessionId) return { id: "conductor", label: session.rules?.label ?? "Conductor" };
+    if (session.hostSessionId) return { id: "conductor", label: session.rules?.label ?? "Conductor" };
     return session.origin === "squeak" ? { id: "squeak", label: "Squeak" } : null;
   }
 
@@ -5952,7 +5951,7 @@ export class RemoteBridge {
           session.archivedAt === undefined &&
           // A closed chat is retired too, but its workspace lives on: list it, flagged `open: false`.
           !(session.workspaceRetired ?? session.retired) &&
-          Boolean(session.conductorSessionId) &&
+          Boolean(session.hostSessionId) &&
           !isUnclaimedHeadless(session),
       )
       .sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt));
@@ -5984,7 +5983,7 @@ export class RemoteBridge {
   }
 
   private phoneSession(session: FleetSession, titles: Map<string, string | null>, maxChars: number) {
-    const conductorSessionId = session.conductorSessionId;
+    const conductorSessionId = session.hostSessionId;
     const handle = this.handleOf(session);
     const title = titles.get(session.key);
     const message = handle ? this.message(handle, session.lastActivityAt) : null;
@@ -6024,7 +6023,7 @@ export class RemoteBridge {
       ...(session.effort ? { effort: session.effort } : {}),
       ...(session.fast ? { fast: true } : {}),
       // The chat's Conductor workspace, for the phone's Archive workspace and Open a PR; older phones ignore it.
-      ...(session.conductorWorkspaceId ? { workspaceId: session.conductorWorkspaceId } : {}),
+      ...(session.hostWorkspaceId ? { workspaceId: session.hostWorkspaceId } : {}),
       // The same as Conductor stores them, so the phone's picker starts on what the chat runs; older phones ignore them.
       ...(session.modelId ? { modelId: session.modelId } : {}),
       ...(session.effortId ? { effortId: session.effortId } : {}),
@@ -6438,7 +6437,7 @@ export function snapshotSignature(snapshot: FleetSnapshot): string {
       session.state,
       session.title,
       session.detail,
-      session.conductorSessionId,
+      session.hostSessionId,
       session.nativeRequest?.id ?? null,
       session.workflow?.revision ?? null,
       session.workflowProgress ?? null,

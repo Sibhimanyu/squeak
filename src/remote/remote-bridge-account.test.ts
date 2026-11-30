@@ -579,7 +579,7 @@ describe("history in the cloud: the setting and the sync", () => {
   const session = (over: Record<string, unknown> = {}) =>
     ({
       key: "conductor:s1",
-      conductorSessionId: "s1",
+      hostSessionId: "s1",
       lastActivityAt: NEWEST,
       retired: false,
       state: "idle",
@@ -667,7 +667,7 @@ describe("history in the cloud: the setting and the sync", () => {
       location: HOSTED,
       snapshot: snap([
         session({ key: "a", archivedAt: NEWEST }),
-        session({ key: "b", conductorSessionId: null, hostId: undefined }),
+        session({ key: "b", hostSessionId: null, hostId: undefined }),
         session({ key: "c", lastActivityAt: new Date(NOW - 40 * 86_400_000).toISOString() }),
       ]),
       transcript: reader,

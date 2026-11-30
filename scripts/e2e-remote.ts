@@ -43,7 +43,7 @@ const session = {
   origin: "conductor",
   sourceId: "e2e",
   agentSessionId: "e2e",
-  conductorSessionId: "e2e-session",
+  hostSessionId: "e2e-session",
   cwd: "/tmp",
   repoName: "farm",
   branch: "arm",

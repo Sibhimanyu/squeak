@@ -1,16 +1,16 @@
-import { withConductorHost } from "../fleet/host-fixtures.js";
+import { withHost } from "../fleet/host-fixtures.js";
 import type { AttentionItem, AttentionKind, FleetSession } from "../fleet/types.js";
 
 /** A Conductor chat that can be answered, for the voice tests. */
 export function session(overrides: Partial<FleetSession> = {}): FleetSession {
-  return withConductorHost({
+  return withHost({
     key: "conductor:1",
     source: "conductor",
     agent: "claude",
     origin: "conductor",
     sourceId: "1",
     agentSessionId: "a1",
-    conductorSessionId: "c1",
+    hostSessionId: "c1",
     cwd: null,
     repoName: "squeak",
     branch: "voice",

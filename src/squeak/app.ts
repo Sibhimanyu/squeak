@@ -623,8 +623,8 @@ export class SqueakApp {
     };
     // A finished turn's last message, read in full, tells the fleet whether it ends on a question for you.
     this.runtime.setLastMessage((session) =>
-      session.hostId && (session.hostSessionId ?? session.conductorSessionId)
-        ? this.router.lastTurnText((session.hostSessionId ?? session.conductorSessionId)!)
+      session.hostId && session.hostSessionId
+        ? this.router.lastTurnText(session.hostSessionId!)
         : session.transcriptPath
           ? lastAgentMessage(session.agent, session.transcriptPath)
           : null,
@@ -1108,8 +1108,7 @@ export class SqueakApp {
       queueAction: (sessionId, messageId, action) => this.router.queueAction(sessionId, messageId, action),
       stopRetrying: async (target) => {
         const session = this.runtime.monitor.snapshot.sessions.find(
-          (candidate) =>
-            candidate.key === target || candidate.conductorSessionId === target || candidate.hostSessionId === target,
+          (candidate) => candidate.key === target || candidate.hostSessionId === target,
         );
         if (!session?.looping || !isLooping(session)) {
           return { status: "refused", reason: "That chat is not repeating a failing step now." };
@@ -1440,7 +1439,7 @@ export class SqueakApp {
     key: string,
   ): Promise<{ session: FleetSession; folder: string; changes: ChangeSet } | null> {
     const session = this.runtime.monitor.snapshot.sessions.find(
-      (candidate) => candidate.key === key || candidate.conductorSessionId === key || candidate.sourceId === key,
+      (candidate) => candidate.key === key || candidate.hostSessionId === key || candidate.sourceId === key,
     );
     const folder = session ? workFolder(session) : null;
     if (!session || !folder) return null;

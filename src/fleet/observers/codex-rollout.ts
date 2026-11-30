@@ -154,7 +154,7 @@ export class CodexRolloutObserver {
       origin: originFromOriginator(asString(metaPayload.originator), asString(metaPayload.source)),
       sourceId: sessionId,
       agentSessionId: sessionId,
-      conductorSessionId: null,
+      hostSessionId: null,
       cwd,
       repoName: repoNameOfCwd(cwd),
       branch: null,

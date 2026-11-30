@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { applyHookEvents, applyLiveness, mergeObservations } from "./merge.js";
 import { replyTargetFor } from "./reply-router.js";
 import type { FleetSession, HookEvent, ObservedSession } from "./types.js";
-import { withConductorHost } from "./host-fixtures.js";
+import { withHost } from "./host-fixtures.js";
 
 function observed(overrides: Partial<ObservedSession> & Pick<ObservedSession, "key" | "source">): ObservedSession {
   return {
@@ -11,7 +11,7 @@ function observed(overrides: Partial<ObservedSession> & Pick<ObservedSession, "k
     origin: "unknown",
     sourceId: "s",
     agentSessionId: "agent-1",
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: null,
     repoName: null,
     branch: null,
@@ -24,7 +24,7 @@ function observed(overrides: Partial<ObservedSession> & Pick<ObservedSession, "k
     retired: false,
     baseRef: null,
     costUsd: null,
-    ...withConductorHost(overrides),
+    ...withHost(overrides),
   };
 }
 
@@ -35,7 +35,7 @@ describe("mergeObservations", () => {
         key: "conductor:c1",
         source: "conductor",
         sourceId: "c1",
-        conductorSessionId: "c1",
+        hostSessionId: "c1",
         origin: "conductor",
         repoName: "squeak",
         branch: "ushuaia",
@@ -57,7 +57,7 @@ describe("mergeObservations", () => {
 
     expect(merged).toHaveLength(1);
     expect(merged[0]?.origin).toBe("conductor");
-    expect(merged[0]?.conductorSessionId).toBe("c1");
+    expect(merged[0]?.hostSessionId).toBe("c1");
     expect(merged[0]?.repoName).toBe("squeak");
     expect(merged[0]?.cwd).toBe("/Users/someone/repo");
     // Conductor's row is newer, so its status wins over transcript inference.
@@ -71,7 +71,7 @@ describe("mergeObservations", () => {
         key: "conductor:c1",
         source: "conductor",
         sourceId: "c1",
-        conductorSessionId: "c1",
+        hostSessionId: "c1",
         origin: "conductor",
         cwd: "/Users/someone/ws",
       }),
@@ -90,7 +90,7 @@ describe("mergeObservations", () => {
       observed({
         key: "conductor:c1",
         source: "conductor",
-        conductorSessionId: "c1",
+        hostSessionId: "c1",
         state: "working",
         lastActivityAt: "2026-09-20T12:00:00.000Z",
       }),
@@ -114,7 +114,7 @@ describe("mergeObservations", () => {
       observed({
         key: "conductor:c1",
         source: "conductor",
-        conductorSessionId: "c1",
+        hostSessionId: "c1",
         state: "working",
         lastActivityAt: "2026-09-26T02:42:56.000Z",
       }),
@@ -140,7 +140,7 @@ describe("mergeObservations", () => {
       observed({
         key: "conductor:c1",
         source: "conductor",
-        conductorSessionId: "c1",
+        hostSessionId: "c1",
         state: "working",
         lastActivityAt: "2026-09-20T12:00:00.000Z",
       }),
@@ -170,14 +170,14 @@ describe("mergeObservations", () => {
     ]);
 
     expect(merged).toHaveLength(1);
-    expect(merged[0]?.conductorSessionId).toBeNull();
+    expect(merged[0]?.hostSessionId).toBeNull();
     expect(merged[0]?.origin).toBe("terminal");
   });
 
   it("does not join two sessions that merely lack an agent id", () => {
     const merged = mergeObservations([
-      observed({ key: "conductor:c1", source: "conductor", conductorSessionId: "c1", agentSessionId: null }),
-      observed({ key: "conductor:c2", source: "conductor", conductorSessionId: "c2", agentSessionId: null }),
+      observed({ key: "conductor:c1", source: "conductor", hostSessionId: "c1", agentSessionId: null }),
+      observed({ key: "conductor:c2", source: "conductor", hostSessionId: "c2", agentSessionId: null }),
     ]);
 
     expect(merged).toHaveLength(2);
@@ -221,7 +221,7 @@ describe("applyHookEvents", () => {
     // Stop fires at the end of every turn, including those a background task
     // starts by itself; only Conductor knows whether the chat is done.
     const sessions = mergeObservations([
-      observed({ key: "conductor:c1", source: "conductor", conductorSessionId: "c1", state: "working" }),
+      observed({ key: "conductor:c1", source: "conductor", hostSessionId: "c1", state: "working" }),
     ]);
 
     expect(applyHookEvents(sessions, new Map([["agent-1", hookEvent({ event: "Stop" })]]))[0]?.state).toBe("working");
@@ -352,7 +352,7 @@ describe("pending question tools", () => {
       observed({
         key: "conductor:c1",
         source: "conductor",
-        conductorSessionId: "c1",
+        hostSessionId: "c1",
         state: "awaiting_input",
         detail: "Which database? [A / B]",
         lastActivityAt: "2026-09-20T12:00:05.000Z",
@@ -434,7 +434,7 @@ describe("mergeObservations with a Squeak-native chat", () => {
       transcriptPath: "/t/agent-1.jsonl",
       nativeRequest: { id: "r1" },
       waitingOn: "model",
-      conductorSessionId: null,
+      hostSessionId: null,
     });
   });
 
@@ -446,8 +446,8 @@ describe("mergeObservations with a Squeak-native chat", () => {
       key: "conductor:c1",
       source: "conductor",
       sourceId: "c1",
-      conductorSessionId: "c1",
-      conductorWorkspaceId: "w1",
+      hostSessionId: "c1",
+      hostWorkspaceId: "w1",
       origin: "conductor",
       title: "Releases confirmation",
       state: "idle",
@@ -461,11 +461,11 @@ describe("mergeObservations with a Squeak-native chat", () => {
       key: "squeak-native:n1",
       origin: "squeak",
       title: "Native chat",
-      conductorSessionId: null,
+      hostSessionId: null,
       retired: false,
       lastActivityAt: "2026-09-20T12:00:00.000Z",
     });
-    expect(session?.conductorWorkspaceId ?? null).toBeNull();
+    expect(session?.hostWorkspaceId ?? null).toBeNull();
     expect(replyTargetFor(session as FleetSession)).toBe("squeak-native:n1");
   });
 

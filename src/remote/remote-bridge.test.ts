@@ -90,7 +90,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     origin: "conductor",
     sourceId: "s1",
     agentSessionId: "s1",
-    conductorSessionId: "s1",
+    hostSessionId: "s1",
     cwd: "/w",
     repoName: "farm",
     branch: "arm",
@@ -1417,7 +1417,7 @@ describe("RemoteBridge photos", () => {
   it("refuses a chat that is not shown, a closed one, both targets or neither, and a file that is not a photo", async () => {
     const dir = folder();
     const f = fixture();
-    f.emit([session({ cwd: dir }), session({ conductorSessionId: "gone", key: "k:gone", cwd: dir, closed: true })]);
+    f.emit([session({ cwd: dir }), session({ hostSessionId: "gone", key: "k:gone", cwd: dir, closed: true })]);
     await f.pair();
     const send = async (name: string, overrides: Record<string, unknown>) => {
       await f.store.set(`${f.channel}/commands/${name}`, f.attachCommand(overrides));
@@ -1907,7 +1907,7 @@ describe("RemoteBridge starting a chat", () => {
     const f = fixture();
     f.emit([
       session({ model: "Opus 5.5 · 1M", effort: "Extra high", fast: true }),
-      session({ key: "k:2", conductorSessionId: "s2" }),
+      session({ key: "k:2", hostSessionId: "s2" }),
     ]);
     const view = f.bridge.phoneView();
     expect(view.sessions[0]).toMatchObject({ model: "Opus 5.5 · 1M", effort: "Extra high", fast: true });
@@ -1916,7 +1916,7 @@ describe("RemoteBridge starting a chat", () => {
 
   it("counts a finished chat that asks you something as needing you, and sends the question only then", () => {
     const f = fixture();
-    f.emit([session({ asks: "Want me to open a PR?" }), session({ key: "k:2", conductorSessionId: "s2" })]);
+    f.emit([session({ asks: "Want me to open a PR?" }), session({ key: "k:2", hostSessionId: "s2" })]);
     const view = f.bridge.phoneView();
     expect(view.duck.blockedCount).toBe(1);
     // The chat is still finished, so the phone can reply to it; `asks` is what marks it as waiting.
@@ -2210,7 +2210,7 @@ describe("RemoteBridge snapshot", () => {
       const recentChat = (overrides: Partial<FleetSession> = {}) =>
         session({
           key: "claude-transcript:old",
-          conductorSessionId: "old",
+          hostSessionId: "old",
           sourceId: "old",
           lastActivityAt: "2026-09-25T02:00:00.000Z",
           ...overrides,
@@ -2715,7 +2715,7 @@ describe("RemoteBridge verbose view (live turn)", () => {
     const t = verbose({ transcript, queue });
     const older = session({
       key: "claude-transcript:old",
-      conductorSessionId: "old",
+      hostSessionId: "old",
       sourceId: "old",
       state: "finished",
       lastActivityAt: "2026-09-24T03:00:00.000Z",
@@ -3465,7 +3465,7 @@ describe("RemoteBridge recent chats", () => {
   }
   const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
   const chat = (id: string, minutesAgo: number, overrides: Partial<FleetSession> = {}) =>
-    session({ key: `k:${id}`, conductorSessionId: id, state: "idle", lastActivityAt: at(minutesAgo), ...overrides });
+    session({ key: `k:${id}`, hostSessionId: id, state: "idle", lastActivityAt: at(minutesAgo), ...overrides });
 
   it("lists inactive Conductor chats newest first, each with its turn so a reply is accepted", () => {
     const working = chat("w", 1, { state: "working" });
@@ -3486,7 +3486,7 @@ describe("RemoteBridge recent chats", () => {
       chat("zed-new", 60 * 24 * 90, { repoName: "zed" }),
       chat("zed-older", 60 * 24 * 120, { repoName: "zed" }),
       chat("gone", 60 * 24 * 100, { repoName: "gone", retired: true }),
-      chat("term", 60 * 24 * 100, { repoName: "term", conductorSessionId: null, key: "claude-transcript:t" }),
+      chat("term", 60 * 24 * 100, { repoName: "term", hostSessionId: null, key: "claude-transcript:t" }),
     ];
     const bridge = recent(sessions, [working]);
     const keys = bridge.phoneView().recent.map((s) => s.key);
@@ -3509,7 +3509,7 @@ describe("RemoteBridge recent chats", () => {
     const bridge = recent(
       [
         chat("closed", 10, { retired: true }),
-        chat("terminal", 10, { conductorSessionId: null, key: "claude-transcript:t" }),
+        chat("terminal", 10, { hostSessionId: null, key: "claude-transcript:t" }),
         chat("stale", 8 * 24 * 60),
         chat("ok", 10),
       ],
@@ -3560,7 +3560,7 @@ describe("RemoteBridge recent chats", () => {
 describe("RemoteBridge recent chats, Show more", () => {
   const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString();
   const chat = (id: string, minutesAgo: number) =>
-    session({ key: `k:${id}`, conductorSessionId: id, state: "idle", lastActivityAt: at(minutesAgo) });
+    session({ key: `k:${id}`, hostSessionId: id, state: "idle", lastActivityAt: at(minutesAgo) });
 
   async function more(sessions: FleetSession[], wanted?: number) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "remote-bridge-more-"));
@@ -3897,7 +3897,7 @@ describe("RemoteBridge add-on cards and commands", () => {
   };
   const film = session({
     key: "claude-transcript:d1",
-    conductorSessionId: null,
+    hostSessionId: null,
     origin: "sdk",
     cwd: "/films/quotidian",
     state: "awaiting_input",
@@ -4120,7 +4120,7 @@ describe("RemoteBridge add-on cards and commands", () => {
 describe("RemoteBridge add-on media", () => {
   const film = session({
     key: "claude-transcript:d1",
-    conductorSessionId: null,
+    hostSessionId: null,
     origin: "sdk",
     cwd: "/films/q",
     state: "awaiting_input",
@@ -4489,7 +4489,7 @@ describe("RemoteBridge workspace actions", () => {
     const { f, actions, command } = withActions({
       archive: vi.fn(async () => ({ ok: false as const, reason: "That workspace has 2 uncommitted changes." })),
     });
-    f.emit([session({ conductorWorkspaceId: "w1" } as Partial<FleetSession>)]);
+    f.emit([session({ hostWorkspaceId: "w1" } as Partial<FleetSession>)]);
     await f.pair();
     await f.store.set(`${f.channel}/commands/a1`, command({ action: "archive", workspaceId: "w-elsewhere" }));
     await f.bridge.tick();
@@ -4502,7 +4502,7 @@ describe("RemoteBridge workspace actions", () => {
 
   it("asks a resting chat for a PR on the turn the phone saw, and not one mid-turn", async () => {
     const { f, command } = withActions();
-    f.emit([session({ conductorWorkspaceId: "w1" } as Partial<FleetSession>)]);
+    f.emit([session({ hostWorkspaceId: "w1" } as Partial<FleetSession>)]);
     await f.pair();
     await f.store.set(
       `${f.channel}/commands/p1`,
@@ -4514,7 +4514,7 @@ describe("RemoteBridge workspace actions", () => {
     await f.store.set(`${f.channel}/commands/p2`, command({ action: "createPr", sessionId: "s1", answersTurn: "old" }));
     await f.bridge.tick();
     expect(f.result("p2")).toMatchObject({ status: "refused" });
-    f.emit([session({ conductorWorkspaceId: "w1", state: "working" } as Partial<FleetSession>)]);
+    f.emit([session({ hostWorkspaceId: "w1", state: "working" } as Partial<FleetSession>)]);
     await f.store.set(
       `${f.channel}/commands/p3`,
       command({ action: "createPr", sessionId: "s1", answersTurn: "turn-1" }),
@@ -5719,7 +5719,7 @@ describe("RemoteBridge native chats from the phone", () => {
     source: "squeak-native" as const,
     origin: "squeak" as const,
     sourceId: "n1",
-    conductorSessionId: null,
+    hostSessionId: null,
     state: "awaiting_approval" as const,
     nativeRequest: { id: "r1", kind: "tool" as const, summary: "Bash: ls" },
     ...overrides,
@@ -6560,7 +6560,7 @@ describe("RemoteBridge generic chats (add-on split)", () => {
       source: "squeak",
       origin: "squeak",
       sourceId: "n1",
-      conductorSessionId: null,
+      hostSessionId: null,
       hostId: undefined,
       cwd: "/w",
       ...overrides,
@@ -6612,7 +6612,7 @@ describe("RemoteBridge generic chats (add-on split)", () => {
 
   it("gives a terminal agent no handle, no actions and no source", () => {
     const f = fixture({
-      session: session({ conductorSessionId: null, origin: "terminal" } as Partial<FleetSession>),
+      session: session({ hostSessionId: null, origin: "terminal" } as Partial<FleetSession>),
       canReply: () => true,
     });
     const [row] = viewOf(f).sessions;
@@ -6670,24 +6670,19 @@ describe("RemoteBridge generic chats (add-on split)", () => {
     expect(f.result("z2")).toMatchObject({ status: "refused" });
   });
 
-  it("still takes a Conductor id for a host chat (older phones), and the host handle too", async () => {
+  it("takes the host chat's id for a close", async () => {
     const closed: string[] = [];
     const f = fixture({
-      session: hosted({ conductorSessionId: "legacy-id", hostSessionId: "host-id" }),
+      session: hosted({ hostSessionId: "host-id" }),
       closer: { close: (id) => (closed.push(id), "closed") },
     });
     await f.pair();
-    await f.store.set(
-      `${f.channel}/commands/a`,
-      f.renameCommand({ kind: "close", title: undefined, sessionId: "legacy-id" }),
-    );
-    await f.bridge.tick();
     await f.store.set(
       `${f.channel}/commands/b`,
       f.renameCommand({ kind: "close", title: undefined, sessionId: "host-id" }),
     );
     await f.bridge.tick();
-    expect(closed).toEqual(["legacy-id", "host-id"]);
+    expect(closed).toEqual(["host-id"]);
   });
 
   it("sends the new notify spelling and front-app kind only to a phone that names the cap", async () => {
@@ -6757,7 +6752,7 @@ describe("RemoteBridge pond threads (the open pond's whole list)", () => {
     session({
       key: `squeak-native:${id}`,
       sourceId: id,
-      conductorSessionId: null,
+      hostSessionId: null,
       origin: "squeak",
       projectId: "proj-green",
       ...over,
@@ -6862,7 +6857,7 @@ describe("RemoteBridge pond threads from the host's own list", () => {
     session({
       key: `squeak-native:new${i}`,
       sourceId: `new${i}`,
-      conductorSessionId: null,
+      hostSessionId: null,
       origin: "squeak",
       projectId: "proj-green",
       cwd: "/repos/greenroom",

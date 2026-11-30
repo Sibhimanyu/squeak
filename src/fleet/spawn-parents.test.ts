@@ -16,7 +16,7 @@ import { mergeObservations } from "./merge.js";
 import { originFromOriginator } from "./observers/codex-rollout.js";
 import { originFromEntrypoint } from "./observers/claude-transcript.js";
 import type { FleetSession, ObservedSession } from "./types.js";
-import { withConductorHost } from "./host-fixtures.js";
+import { withHost } from "./host-fixtures.js";
 
 const PS = `
 1 0 /sbin/launchd
@@ -79,7 +79,7 @@ function obs(o: Partial<ObservedSession> & Pick<ObservedSession, "key" | "source
     origin: "unknown",
     sourceId: "s",
     agentSessionId: "a",
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: null,
     repoName: null,
     branch: null,
@@ -92,7 +92,7 @@ function obs(o: Partial<ObservedSession> & Pick<ObservedSession, "key" | "source
     retired: false,
     baseRef: null,
     costUsd: null,
-    ...withConductorHost(o),
+    ...withHost(o),
   };
 }
 
@@ -104,7 +104,7 @@ const parentRows = (): ObservedSession[] => [
   obs({
     key: "conductor:p",
     source: "conductor",
-    conductorSessionId: "p",
+    hostSessionId: "p",
     origin: "conductor",
     agentSessionId: "parent",
     cwd: "/ws/squeak/ushuaia",
@@ -135,7 +135,7 @@ describe("applySpawnNesting", () => {
     expect(c.branch).toBe("ushuaia");
     expect(c.baseRef).toBe("origin/master");
     expect(c.title).toBe("smoke");
-    expect(c.conductorSessionId).toBeNull();
+    expect(c.hostSessionId).toBeNull();
   });
 
   it("falls back to the parent cwd's basename when no session matches", () => {
@@ -195,7 +195,7 @@ describe("retireTempRuns", () => {
         state: "finished",
       }),
     ])[0]!,
-    ...withConductorHost(o),
+    ...withHost(o),
   });
   const run = (o: Partial<FleetSession> = {}, parent: string | null = null) =>
     retireTempRuns([base(o)], () => parent)[0]!.retired;
@@ -217,7 +217,7 @@ describe("retireTempRuns", () => {
   });
 
   it("keeps each exempt kind", () => {
-    expect(run({ conductorSessionId: "c1" })).toBe(false);
+    expect(run({ hostSessionId: "c1" })).toBe(false);
     expect(run({ origin: "conductor" })).toBe(false);
     expect(run({ origin: "terminal" })).toBe(false);
     expect(run({ source: "squeak-native" })).toBe(false);

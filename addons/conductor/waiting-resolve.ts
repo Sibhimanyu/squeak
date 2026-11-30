@@ -12,7 +12,7 @@ export const SHELL_SETTLED_MS = 60_000;
  * (no transcript, no task found, a subagent, a fresh shell) stays as it was.
  */
 export function resolveWaiting(session: FleetSession, tasks: BackgroundTask[], nowMs: number): FleetSession {
-  if (!session.conductorWaiting || session.state !== "working") {
+  if (!session.hostWaiting || session.state !== "working") {
     return session;
   }
   const ended = session.transcriptState === "finished" || session.transcriptState === "idle";

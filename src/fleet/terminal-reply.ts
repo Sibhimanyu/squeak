@@ -116,7 +116,7 @@ export class TerminalReplier {
   canReply(session: FleetSession): boolean {
     return (
       session.origin === "terminal" &&
-      session.conductorSessionId === null &&
+      session.hostSessionId === null &&
       session.alive &&
       session.agentSessionId !== null &&
       session.transcriptPath !== null

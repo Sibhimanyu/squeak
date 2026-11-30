@@ -443,7 +443,7 @@ function cannotSendReply(session: FleetSession): string {
     case "awaiting_approval":
       return `**${label}** is waiting on an approval, which has to be answered where it runs.`;
     default:
-      return session.conductorSessionId
+      return session.hostSessionId
         ? `**${label}** can't take a message right now.`
         : `**${label}** isn't one I can type into. Answer it where it runs.`;
   }

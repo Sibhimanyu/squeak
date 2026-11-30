@@ -131,7 +131,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     origin: "terminal",
     sourceId: SESSION_ID,
     agentSessionId: SESSION_ID,
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: "/w",
     repoName: "w",
     branch: null,

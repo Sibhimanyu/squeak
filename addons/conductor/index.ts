@@ -96,9 +96,7 @@ const addon: Addon = {
         request: () => route.requestFn(),
       }),
       readAsk: (conductorSessionId) => {
-        const session = context
-          .snapshot()
-          .sessions.find((candidate) => candidate.conductorSessionId === conductorSessionId);
+        const session = context.snapshot().sessions.find((candidate) => candidate.hostSessionId === conductorSessionId);
         return session?.agent === "claude" && session.transcriptPath ? readPendingAsk(session.transcriptPath) : null;
       },
     });
@@ -109,7 +107,7 @@ const addon: Addon = {
       action: "stop" | "setup" | "pr",
       body: Record<string, unknown>,
     ): Promise<{ ok: true } | { ok: false; reason: string }> => {
-      const session = context.snapshot().sessions.find((candidate) => candidate.conductorSessionId === sessionId);
+      const session = context.snapshot().sessions.find((candidate) => candidate.hostSessionId === sessionId);
       if (!session) return { ok: false, reason: "That chat isn't in Conductor any more." };
       if (action === "stop") return replier.stopTurn(sessionId);
       if (action === "setup") {
@@ -128,7 +126,7 @@ const addon: Addon = {
       if (["working", "awaiting_approval", "awaiting_input"].includes(session.state)) {
         return { ok: false, reason: "The agent is mid-turn. Ask for the PR once it has finished." };
       }
-      const workspace = session.conductorWorkspaceId ? readWorkspace(dbPath, session.conductorWorkspaceId) : null;
+      const workspace = session.hostWorkspaceId ? readWorkspace(dbPath, session.hostWorkspaceId) : null;
       if (!workspace) return { ok: false, reason: "That chat's workspace isn't in Conductor any more." };
       const outcome = await replier.send(sessionId, createPrPrompt(workspace), (message) => {
         context.logger.warn("PR request from the Mac app failed", { sessionId, message });
@@ -240,7 +238,7 @@ const addon: Addon = {
           observe: () => observer.observe(),
           watch: [{ dir: path.dirname(dbPath), names: [dbName, `${dbName}-wal`] }],
           resolve: (session, resolveContext) =>
-            session.conductorWaiting && session.transcriptPath
+            session.hostWaiting && session.transcriptPath
               ? resolveWaiting(session, resolveContext.backgroundTasks(session), resolveContext.nowMs)
               : session,
         },

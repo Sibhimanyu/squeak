@@ -118,7 +118,7 @@ export class SqueakNativeObserver {
       origin: "squeak",
       sourceId: id,
       agentSessionId,
-      conductorSessionId: null,
+      hostSessionId: null,
       cwd,
       repoName: (row.project_name as string | null) ?? path.basename(cwd),
       ...(typeof row.project_id === "string" ? { projectId: row.project_id } : {}),

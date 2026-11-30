@@ -131,15 +131,12 @@ export interface ObservedSession {
    * recognised as one session — and how a hook event finds its way back.
    */
   agentSessionId: string | null;
-  conductorSessionId: string | null;
-  /** Conductor's workspace for the chat, which is what its sidebar links by. */
-  conductorWorkspaceId?: string | null;
-  /** The host app that runs this session ("conductor"); absent for a session no host owns. Generic twin of the conductor* fields. */
-  hostId?: string;
-  /** The session's id inside its host (`conductorSessionId` today). */
-  hostSessionId?: string | null;
-  /** The host's workspace for the session (`conductorWorkspaceId` today). */
+  /** The session's id inside its host (Conductor today); null for a session no host owns. */
+  hostSessionId: string | null;
+  /** The host's workspace for the chat, which is what a host sidebar links by. */
   hostWorkspaceId?: string | null;
+  /** The host app that runs this session ("conductor"); absent for a session no host owns. */
+  hostId?: string;
   /** What the observed source declares about itself; on a merged session, the host's. */
   rules?: SourceRules;
   cwd: string | null;
@@ -212,8 +209,8 @@ export interface ObservedSession {
    * Waited since `lastActivityAt` of the transcript observation.
    */
   waitingOn?: "model" | "api" | "tool" | null;
-  /** Conductor says `waiting`: the turn ended, background work it started is alive. Still `working` by default. */
-  conductorWaiting?: boolean;
+  /** The host says `waiting`: the turn ended, background work it started is alive. Still `working` by default. */
+  hostWaiting?: boolean;
   /** A Squeak chat's background helpers (async subagents, background shells), from the session host. Never holds its state. */
   ducklings?: FleetDucklings;
   /**
@@ -283,7 +280,7 @@ export interface FleetSession extends ObservedSession {
    * While it says working, nothing else may call the turn finished.
    */
   hostState?: FleetState | null;
-  /** The transcript's own state, kept only for a `conductorWaiting` chat (see `resolveWaiting`). */
+  /** The transcript's own state, kept only for a `hostWaiting` chat (see `resolveWaiting`). */
   transcriptState?: FleetState;
   /**
    * Set when the session is directing a product that is waiting on the

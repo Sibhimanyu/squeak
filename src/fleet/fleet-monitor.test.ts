@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { FleetMonitor, type FleetMonitorDependencies } from "./fleet-monitor.js";
 import { FleetStore } from "./fleet-store.js";
 import type { AttentionItem, HookEvent, ObservedSession } from "./types.js";
-import { withConductorHost } from "./host-fixtures.js";
+import { withHost } from "./host-fixtures.js";
 
 const stores: FleetStore[] = [];
 const dirs: string[] = [];
@@ -37,7 +37,7 @@ function observed(overrides: Partial<ObservedSession> = {}): ObservedSession {
     origin: "terminal",
     sourceId: "abc",
     agentSessionId: "abc",
-    conductorSessionId: null,
+    hostSessionId: null,
     cwd: "/Users/someone/repo",
     repoName: "repo",
     branch: "main",
@@ -50,7 +50,7 @@ function observed(overrides: Partial<ObservedSession> = {}): ObservedSession {
     retired: false,
     baseRef: null,
     costUsd: null,
-    ...withConductorHost(overrides),
+    ...withHost(overrides),
   };
 }
 
@@ -193,7 +193,7 @@ describe("FleetMonitor", () => {
   });
 
   it("lists a Conductor finish on the radar without pushing it", async () => {
-    const harness = makeMonitor([observed({ state: "finished", detail: "Done.", conductorSessionId: "c1" })]);
+    const harness = makeMonitor([observed({ state: "finished", detail: "Done.", hostSessionId: "c1" })]);
 
     const snapshot = await harness.monitor.refresh();
 
@@ -202,7 +202,7 @@ describe("FleetMonitor", () => {
   });
 
   describe("a finish that ends on a question", () => {
-    const FINISHED = { state: "finished", detail: "Pushed the branch.", conductorSessionId: "c1" } as const;
+    const FINISHED = { state: "finished", detail: "Pushed the branch.", hostSessionId: "c1" } as const;
 
     it("is an asked_question push in place of a quiet finish, carrying the question", async () => {
       const harness = makeMonitor([observed(FINISHED)]);
@@ -416,7 +416,7 @@ describe("FleetMonitor", () => {
 
 describe("context pressure", () => {
   it("raises it alongside the finished flag, and none of it pushes", async () => {
-    const harness = makeMonitor([observed({ state: "finished", contextPercent: 92, conductorSessionId: "c1" })]);
+    const harness = makeMonitor([observed({ state: "finished", contextPercent: 92, hostSessionId: "c1" })]);
 
     const snapshot = await harness.monitor.refresh();
 
@@ -760,7 +760,7 @@ describe("event-driven refresh", () => {
         origin: "conductor",
         sourceId: "c1",
         agentSessionId: "abc",
-        conductorSessionId: "c1",
+        hostSessionId: "c1",
         state: "working",
         lastActivityAt: "2026-09-20T11:59:50.000Z",
       }),

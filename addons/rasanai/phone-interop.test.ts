@@ -182,7 +182,7 @@ function workflowBridge() {
         active: [
           {
             key: "claude-transcript:d1",
-            conductorSessionId: null,
+            hostSessionId: null,
             cwd: "/films/q",
             baseRef: null,
             workflow: { projectDir: "/films/q", step: "look", revision: "look@2026-10-14T16:56:23.780Z" },

@@ -20,7 +20,7 @@ function session(overrides: Partial<FleetSession> = {}): FleetSession {
     origin: "conductor",
     sourceId: "abc",
     agentSessionId: "abc",
-    conductorSessionId: "abc",
+    hostSessionId: "abc",
     cwd: null,
     repoName: "squeak",
     branch: "main",

@@ -87,11 +87,9 @@ function mergeGroup(group: ObservedSession[]): FleetSession {
     ...base,
     key: base.key,
     agentSessionId: base.agentSessionId ?? conductor?.agentSessionId ?? null,
-    conductorSessionId: conductor?.conductorSessionId ?? base.conductorSessionId,
-    conductorWorkspaceId: conductor?.conductorWorkspaceId ?? base.conductorWorkspaceId ?? null,
+    hostSessionId: conductor?.hostSessionId ?? base.hostSessionId,
+    hostWorkspaceId: conductor?.hostWorkspaceId ?? base.hostWorkspaceId ?? null,
     ...(conductor?.hostId ? { hostId: conductor.hostId } : {}),
-    ...(conductor ? { hostSessionId: conductor.hostSessionId ?? null } : {}),
-    ...(conductor ? { hostWorkspaceId: conductor.hostWorkspaceId ?? null } : {}),
     ...(conductor?.rules ? { rules: conductor.rules } : {}),
     origin: native ? "squeak" : conductor ? conductor.origin : base.origin,
     // Conductor names things better than a transcript's first prompt does.
@@ -140,8 +138,8 @@ function mergeGroup(group: ObservedSession[]): FleetSession {
       stateOwner?.source === "squeak-native" ? "squeak" : stateOwner?.rules?.authoritative ? "host" : "transcript",
     ...(native?.nativeRequest ? { nativeRequest: native.nativeRequest } : {}),
     hostState: conductor?.state ?? null,
-    ...(conductor?.conductorWaiting ? { conductorWaiting: true } : {}),
-    ...(conductor?.conductorWaiting && transcript ? { transcriptState: transcript.state } : {}),
+    ...(conductor?.hostWaiting ? { hostWaiting: true } : {}),
+    ...(conductor?.hostWaiting && transcript ? { transcriptState: transcript.state } : {}),
   };
 }
 

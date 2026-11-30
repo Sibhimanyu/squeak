@@ -12,7 +12,7 @@ import { FleetStore } from "./fleet-store.js";
 import { NativeHostError } from "../native/client.js";
 import type { ReplyOutcome } from "./reply-types.js";
 import type { AttentionItem, FleetSession } from "./types.js";
-import { withConductorHost } from "./host-fixtures.js";
+import { withHost } from "./host-fixtures.js";
 
 /** The callback of a callback button; "" for a link button. */
 function callbackData(button: TelegramInlineKeyboardButton | undefined): string {
@@ -30,14 +30,14 @@ const DECISION = [
 ].join("\n");
 
 function conductorSession(overrides: Partial<FleetSession> = {}): FleetSession {
-  return withConductorHost({
+  return withHost({
     key: "conductor:s1",
     source: "conductor",
     agent: "claude",
     origin: "conductor",
     sourceId: "s1",
     agentSessionId: "thread-1",
-    conductorSessionId: "s1",
+    hostSessionId: "s1",
     cwd: null,
     repoName: "farm",
     branch: "arm-control",
@@ -319,7 +319,7 @@ function terminalSession(overrides: Partial<FleetSession> = {}): FleetSession {
     origin: "terminal",
     sourceId: "thread-9",
     agentSessionId: "thread-9",
-    conductorSessionId: null,
+    hostSessionId: null,
     transcriptPath: "/tmp/thread-9.jsonl",
     repoName: "farm",
     branch: "shed",
@@ -394,7 +394,7 @@ describe("FleetController native approvals", () => {
       key: "squeak-native:n1",
       source: "squeak-native",
       origin: "squeak",
-      conductorSessionId: null,
+      hostSessionId: null,
       state: "awaiting_approval",
       stateSource: "squeak",
       detail: "Bash: rm -rf build",

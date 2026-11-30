@@ -10,22 +10,22 @@ const CONDUCTOR_RULES: SourceRules = {
 
 interface HostLike {
   hostId?: string;
-  conductorSessionId?: string | null;
-  conductorWorkspaceId?: string | null;
+  hostSessionId?: string | null;
+  hostWorkspaceId?: string | null;
   origin?: string;
   source?: string;
   rules?: SourceRules;
 }
 
-/** Test support: what the Conductor observer adds, derived from the legacy conductor* fields of a fixture. */
-export function withConductorHost<T extends HostLike>(fixture: T): T {
+/** Test support: what the Conductor observer adds, derived from the host* fields of a fixture. */
+export function withHost<T extends HostLike>(fixture: T): T {
   if (fixture.hostId) return fixture;
-  if (!fixture.conductorSessionId && fixture.origin !== "conductor" && fixture.source !== "conductor") return fixture;
+  if (!fixture.hostSessionId && fixture.origin !== "conductor" && fixture.source !== "conductor") return fixture;
   return {
     ...fixture,
     hostId: "conductor",
-    hostSessionId: fixture.conductorSessionId ?? null,
-    hostWorkspaceId: fixture.conductorWorkspaceId ?? null,
+    hostSessionId: fixture.hostSessionId ?? null,
+    hostWorkspaceId: fixture.hostWorkspaceId ?? null,
     rules: CONDUCTOR_RULES,
   };
 }
