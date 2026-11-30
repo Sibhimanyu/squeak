@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { QuietHours } from "../fleet/notify-settings.js";
 import { isSafeAccountValue, type LineConfig } from "./baresip-line.js";
+import { PIN_FORMAT } from "./voice-constants.js";
 
 /** The `SQUEAK_VOICE_*` settings (docs/voice.md). All but the optional ones are needed; without them voice stays off. */
 export interface VoiceEnv {
@@ -96,7 +97,7 @@ export function readVoiceConfig(
   if (proxy !== null && !/^[\w.-]+(:\d{1,5})?$/.test(proxy))
     throw new Error("SQUEAK_VOICE_PROXY must be a host or host:port");
   const pin = env.SQUEAK_VOICE_PIN?.trim() || null;
-  if (pin !== null && !/^\d{4,12}$/.test(pin)) throw new Error("SQUEAK_VOICE_PIN must be 4 to 12 digits");
+  if (pin !== null && !PIN_FORMAT.test(pin)) throw new Error("SQUEAK_VOICE_PIN must be 4 to 12 digits");
   const transport = (env.SQUEAK_VOICE_TRANSPORT?.trim().toLowerCase() || "udp") as LineConfig["transport"];
   if (!["udp", "tcp", "tls"].includes(transport)) throw new Error("SQUEAK_VOICE_TRANSPORT must be udp, tcp or tls");
 

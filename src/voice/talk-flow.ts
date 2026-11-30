@@ -1,3 +1,4 @@
+import { CALL_HOLD_MAX_MS, CALL_HOLD_POLL_MS } from "./voice-constants.js";
 import type { Clip } from "./clips.js";
 import { refusalWords, speakReply } from "./answer-audio.js";
 import { reassure } from "./inbound-flow.js";
@@ -24,8 +25,6 @@ export interface TalkDependencies {
 
 const MAX_TURNS = 30;
 /** On hold: how often the line asks the Mac how the work is going, and the most it stays (the Mac ends it sooner). */
-const HOLD_POLL_MS = 10_000;
-const HOLD_MAX_MS = 11 * 60_000;
 /** The key that asks what the agent is thinking while on hold. */
 const PEEK_KEY = "1";
 const TURN_MS = 30_000;
@@ -54,8 +53,8 @@ async function holdLine(
   speak: (text: string) => Promise<void>,
 ): Promise<"listen" | "ended" | "keys"> {
   const began = Date.now();
-  while (call.open && Date.now() - began < HOLD_MAX_MS) {
-    const key = await call.key(HOLD_POLL_MS);
+  while (call.open && Date.now() - began < CALL_HOLD_MAX_MS) {
+    const key = await call.key(CALL_HOLD_POLL_MS);
     if (!call.open) return "ended";
     if (key === "#") {
       await speak("Goodbye.");

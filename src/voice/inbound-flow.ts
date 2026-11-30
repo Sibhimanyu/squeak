@@ -1,3 +1,4 @@
+import { LINE_RATE, PIN_TRIES } from "./voice-constants.js";
 import { recordForUpload, type RecordedUpload } from "./recording-upload.js";
 import { MAX_AUDIO_DOC_BYTES } from "./clips.js";
 import { FillerPicker, fillerLines } from "./fillers.js";
@@ -304,7 +305,7 @@ export function inboundPrompts(directory: DirectoryDoc | null, askPin: boolean):
 export const SPEECH_CHARS_PER_SECOND = 14;
 const CLIP_PADDING_SECONDS = 0.55;
 /** The speech the audio documents can hold: `MAX_AUDIO_DOCS` of `MAX_AUDIO_DOC_BYTES` of 8 kHz mu-law. */
-export const PROMPT_AUDIO_SECONDS = (MAX_AUDIO_DOCS * MAX_AUDIO_DOC_BYTES) / 8000;
+export const PROMPT_AUDIO_SECONDS = (MAX_AUDIO_DOCS * MAX_AUDIO_DOC_BYTES) / LINE_RATE;
 
 export const estimateSpeechSeconds = (texts: readonly string[], padded = false): number =>
   texts.reduce((sum, text) => sum + text.length / SPEECH_CHARS_PER_SECOND + (padded ? CLIP_PADDING_SECONDS : 0), 0);
@@ -335,7 +336,6 @@ export function uploadPrompts(directory: DirectoryDoc | null, share = 0.9): stri
 
 /** The shortest recording that is a message, not a hiss. */
 const MIN_MEMO_MS = 800;
-const PIN_TRIES = 2;
 const PIN_WAIT_MS = 20_000;
 const MENU_WAIT_MS = 15_000;
 const CONFIRM_WAIT_MS = 30_000;

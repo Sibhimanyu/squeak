@@ -1,3 +1,4 @@
+import { LINE_RATE } from "./voice-constants.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -13,7 +14,6 @@ import path from "node:path";
 export const CACHE_VERSION = 1;
 /** Disk bound for the cache; the least recently used pieces go first (8 KB of WAV per 0.5 s of speech). */
 export const CACHE_MAX_BYTES = 40 * 1024 * 1024;
-export const LINE_RATE = 8_000;
 /** Silence kept between two sentences of one line: a natural pause, not a gap. */
 export const SENTENCE_GAP_MS = 120;
 /** Fragments shorter than this join the next sentence ("Sent A." + "Goodbye."), which also keeps pieces reusable. */

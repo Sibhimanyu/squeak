@@ -1,3 +1,4 @@
+import { LINE_RATE } from "./voice-constants.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -32,7 +33,6 @@ const RING_TIMEOUT_MS = 40_000;
 const ANSWER_WAIT_MS = 15_000;
 const SETTLE_MS = 150;
 const FINALIZE_MS = 400;
-const SAMPLE_RATE = 8000;
 const BEEP_MS = 300;
 /** How long after a clip's end the line goes back to silence (it plays its own last frames out first). */
 const IDLE_AFTER_MS = 100;
@@ -132,8 +132,8 @@ export function wavOf(samples: Int16Array): Buffer {
   head.writeUInt32LE(16, 16);
   head.writeUInt16LE(1, 20);
   head.writeUInt16LE(1, 22);
-  head.writeUInt32LE(SAMPLE_RATE, 24);
-  head.writeUInt32LE(SAMPLE_RATE * 2, 28);
+  head.writeUInt32LE(LINE_RATE, 24);
+  head.writeUInt32LE(LINE_RATE * 2, 28);
   head.writeUInt16LE(2, 32);
   head.writeUInt16LE(16, 34);
   head.write("data", 36);
@@ -142,10 +142,10 @@ export function wavOf(samples: Int16Array): Buffer {
 }
 
 function tone(frequency: number, seconds: number): Int16Array {
-  const out = new Int16Array(Math.round(SAMPLE_RATE * seconds));
+  const out = new Int16Array(Math.round(LINE_RATE * seconds));
   for (let i = 0; i < out.length; i++) {
     const fade = Math.min(1, i / 80, (out.length - i) / 80);
-    out[i] = Math.round(Math.sin((2 * Math.PI * frequency * i) / SAMPLE_RATE) * 9000 * fade);
+    out[i] = Math.round(Math.sin((2 * Math.PI * frequency * i) / LINE_RATE) * 9000 * fade);
   }
   return out;
 }
@@ -481,7 +481,7 @@ export class SipPhone implements Phone {
       discard: path.join(this.dir, "discard.wav"),
       beep: path.join(this.dir, "beep.wav"),
     };
-    fs.writeFileSync(this.files.silence, wavOf(new Int16Array(SAMPLE_RATE * SILENCE_SECONDS)));
+    fs.writeFileSync(this.files.silence, wavOf(new Int16Array(LINE_RATE * SILENCE_SECONDS)));
     fs.writeFileSync(this.files.beep, wavOf(tone(880, 0.3)));
   }
 
@@ -497,7 +497,7 @@ export class SipPhone implements Phone {
       const mulaw = Buffer.from(clip.mulaw, "base64");
       const file = path.join(this.dir, `mac-${this.seeded++}.wav`);
       fs.writeFileSync(file, mulawToWav(mulaw), { mode: 0o600 });
-      this.speaker.seed(clip.text, { file, durationMs: Math.round((mulaw.length / SAMPLE_RATE) * 1000) });
+      this.speaker.seed(clip.text, { file, durationMs: Math.round((mulaw.length / LINE_RATE) * 1000) });
     }
   }
 

@@ -1,3 +1,4 @@
+import { LINE_RATE } from "./voice-constants.js";
 import fs from "node:fs";
 
 import type { CloudStore } from "../cloud/store.js";
@@ -11,8 +12,7 @@ import { MAX_UP_PARTS, sealUpPart, upAudioId, upPartHash, upPath } from "./memo-
  * caller sends the whole recording as `audio`, as it always has: a message is never lost to this.
  */
 
-const SAMPLE_RATE = 8000;
-const BYTES_PER_SECOND = SAMPLE_RATE * 2;
+const BYTES_PER_SECOND = LINE_RATE * 2;
 /** How much new audio makes a piece. */
 export const PIECE_MS = 3000;
 const PIECE_BYTES = (PIECE_MS / 1000) * BYTES_PER_SECOND;
