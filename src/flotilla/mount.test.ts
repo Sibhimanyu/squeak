@@ -530,6 +530,18 @@ describe("22.6: the Mac decodes the daemon's real ponds list for every start cas
       .replace(/^-|-$/g, "")
       .slice(0, 60);
 
+  const pinnedTints = [
+    "#E5604D",
+    "#7DA33B",
+    "#E8A33D",
+    "#4C8DF6",
+    "#4C8DF6",
+    "#4C8DF6",
+    "#E5604D",
+    "#3FB68B",
+    "#4C8DF6",
+  ];
+
   startCases.forEach((c, i) => {
     it(`${c.name}: the real GET /native/ponds row carries the fixture's answer`, async () => {
       const h = await boot(true, c.pond.remote ? "git@github.com:a/b.git" : null, ({ store }) => ({
@@ -558,10 +570,16 @@ describe("22.6: the Mac decodes the daemon's real ponds list for every start cas
       const { defaults, ...answer } = row.start;
       expect(answer).toEqual(c.answer);
       expect(defaults === null).toBe(!c.answer.may);
-      const stable = { ...row, id: "p", ...(row.projectId ? { projectId: "proj" } : {}) };
+      // The tint is a hash of the Pond's random id, so the fixture pins the value each case already holds (#535).
+      const stable = { ...row, id: "p", tint: pinnedTints[i], ...(row.projectId ? { projectId: "proj" } : {}) };
       const file = new URL(`start-list-${String(i + 1).padStart(2, "0")}-${slug(c.name)}.json`, out);
-      fs.mkdirSync(new URL(".", file), { recursive: true });
-      fs.writeFileSync(file, JSON.stringify({ case: c.name, ponds: [stable] }, null, 2) + "\n");
+      const text = JSON.stringify({ case: c.name, ponds: [stable] }, null, 2) + "\n";
+      if (process.env.UPDATE_FIXTURES === "1") {
+        fs.mkdirSync(new URL(".", file), { recursive: true });
+        fs.writeFileSync(file, text);
+      }
+      // A plain run never rewrites the committed fixture; it must match byte for byte.
+      expect(fs.readFileSync(file, "utf8"), `${slug(c.name)} fixture drifted: rerun with UPDATE_FIXTURES=1`).toBe(text);
     });
   });
 });
