@@ -54,7 +54,8 @@ import type { FleetDucklings, FleetSession } from "./types.js";
 import type { FleetObserver } from "../addons.js";
 import { ArchivedSessions } from "./archived-sessions.js";
 import { pondStatusOf } from "./pond-status.js";
-import { chatStatusWire, classify } from "../shared/chat-status.js";
+import { chatStatusWire } from "../shared/chat-status.js";
+import { classifySession } from "./notice-log.js";
 
 export interface FleetRuntimeOptions {
   /** Observers add-ons supply (a host app's chats), read at every refresh; each is inert while its add-on is off. */
@@ -260,22 +261,7 @@ function serializeSession(
     ...(session.modelId ? { modelId: session.modelId } : {}),
     ...(session.effortId ? { effortId: session.effortId } : {}),
     // The one rule (`shared/chat-status.ts`), beside the old fields; the daemon's clock only.
-    chatStatus: chatStatusWire(
-      classify(
-        {
-          status: session.state,
-          asks: session.asks,
-          looping: isLooping(session) ? session.looping : undefined,
-          retired: session.retired,
-          hostState: session.hostState,
-          errorSeenAt: session.errorSeenAt,
-          updatedAt: session.lastActivityAt,
-          stalled,
-          ducklingsRunning: session.ducklings?.running,
-        },
-        { nowMs },
-      ),
-    ),
+    chatStatus: chatStatusWire(classifySession(session, nowMs)),
     // Working with no word from the model for long enough that it seems stuck (attention.ts decides).
     ...(stalled && session.waitingSince
       ? { stalled: { on: session.waitingOn === "api" ? "api" : "model", since: session.waitingSince } }
@@ -355,6 +341,8 @@ export function serializeState(
     ...(hostFields ?? {}),
     ...(cloud ? { cloud } : {}),
     trackedCount: snapshot.sessions.length,
+    // Needs-you notices the daemon decided, newest first, bounded (notice-log.ts); the Mac switches to them in 01.8.
+    notices: monitor.notices?.list(Date.now()) ?? [],
     // Background helpers running across the chats on screen, for the dashboard's figure.
     ducklingsRunning: ducklingsRunning(snapshot.active),
     duck: deriveDuckState(snapshot.active, snapshot.attention, Date.now()),
