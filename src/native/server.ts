@@ -3,7 +3,7 @@ import { buildDirectory, mapOrder, type DirSession, type PondDirectory } from ".
 import { toFleetState } from "../fleet/observers/squeak-native.js";
 import { AgentSettings } from "./agent-settings.js";
 import { squeakPluginPath } from "./agent-plugin.js";
-import { discoverSlashEntries } from "./slash-commands.js";
+import { discoverSlashEntries, slashListFor } from "./slash-commands.js";
 import { MAX_ICON_BYTES, PrefsError, ProjectPrefs } from "./project-prefs.js";
 import crypto from "node:crypto";
 import http from "node:http";
@@ -637,6 +637,16 @@ export class NativeServer {
     res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
   }
 
+  /** The skills and commands on disk for a folder, plus each plugin's and Squeak's own (shared by both `/` routes). */
+  private diskSlashEntries(cwd: string | null): ReturnType<typeof discoverSlashEntries> {
+    const plugin = squeakPluginPath();
+    return discoverSlashEntries({
+      cwd,
+      ...(this.options.commandsHome ? { home: this.options.commandsHome } : {}),
+      extraPlugins: plugin ? [plugin] : [],
+    });
+  }
+
   private async body(req: http.IncomingMessage, maxBytes = MAX_BODY): Promise<Record<string, unknown>> {
     if (!/^application\/json\b/i.test(req.headers["content-type"] ?? "")) {
       throw new HttpError(415, "JSON only");
@@ -674,13 +684,13 @@ export class NativeServer {
     }
     if (area === "commands" && !id && method === "GET") {
       // The `/` list: the user's and the project's skills and commands, then each enabled plugin's, like Claude Code.
-      const plugin = squeakPluginPath();
-      const entries = discoverSlashEntries({
-        cwd: url.searchParams.get("cwd") || null,
-        ...(this.options.commandsHome ? { home: this.options.commandsHome } : {}),
-        extraPlugins: plugin ? [plugin] : [],
-      });
-      return this.json(res, 200, { commands: entries });
+      return this.json(res, 200, { commands: this.diskSlashEntries(url.searchParams.get("cwd") || null) });
+    }
+    if (area === "sessions" && id && sub === "commands" && parts.length === 4 && method === "GET") {
+      // The chat's whole `/` list: Squeak's built-ins first, then (Claude) its disk skills and commands.
+      const s = store.getSession(id);
+      if (!s) throw new HttpError(404, "no such session");
+      return this.json(res, 200, { commands: slashListFor(s.agent, () => this.diskSlashEntries(s.cwd)) });
     }
     if (area === "disk-cleanup" && !id) {
       const pondId = url.searchParams.get("pond") || null;
@@ -941,7 +951,13 @@ export class NativeServer {
       return this.json(res, 200, { ok: true });
     }
     if (area === "sessions" && id && sub === "compact" && parts.length === 4 && method === "POST") {
-      return this.json(res, 200, await host.compact(id));
+      // The body is optional: older Macs send none.
+      const b = /^application\/json\b/i.test(req.headers["content-type"] ?? "") ? await this.body(req) : {};
+      if (b.instructions !== undefined && typeof b.instructions !== "string") {
+        throw new HttpError(400, "instructions must be a string");
+      }
+      const instructions = typeof b.instructions === "string" ? b.instructions.trim().slice(0, 2000) : "";
+      return this.json(res, 200, await host.compact(id, instructions || undefined));
     }
     if (area === "sessions" && id && sub === "dismiss-error" && parts.length === 4 && method === "POST") {
       return this.json(res, 200, host.dismissError(id));
