@@ -1,4 +1,5 @@
 import { type TitleModelCall } from "./auto-title.js";
+import { tokenize } from "./words.js";
 
 /**
  * The decider: when a Task is made, one choice: give it to a Duck, hatch a new Duck, or wait. Score-based, no hard
@@ -94,22 +95,9 @@ export const DECIDER_WEIGHTS = {
 
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
 
-const STOP = new Set(
-  "the and for with that this from into have has not but are was were you your can could would should please just then them they there their what when where which will its our out all any new use using about also more some like need want make let get got one two".split(
-    " ",
-  ),
-);
-
 /** Lowercase words of 3+ letters; camelCase, paths and file names split into their words; no stop words. */
 export function words(text: string): string[] {
-  const spaced = text.replace(/([a-z0-9])([A-Z])/g, "$1 $2");
-  const out: string[] = [];
-  for (const raw of spaced.toLowerCase().match(/[a-z0-9]+/g) ?? []) {
-    let w = raw;
-    if (w.length > 4 && w.endsWith("s") && !w.endsWith("ss")) w = w.slice(0, -1);
-    if (w.length >= 3 && !STOP.has(w)) out.push(w);
-  }
-  return out;
+  return tokenize(text, { splitCamel: true });
 }
 
 export function wordCount(text: string): number {

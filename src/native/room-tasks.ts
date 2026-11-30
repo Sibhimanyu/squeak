@@ -22,6 +22,7 @@ import type { HostEvent } from "./host.js";
 import { RULE } from "./room-voice.js";
 import type { DuckRow, NativeStore, RoomPostRow } from "./store.js";
 import type { SessionRow } from "./types.js";
+import { tokenize } from "./words.js";
 
 /**
  * Room Tasks: a person's message that asks for work becomes a Task Squeak routes to a Duck. Squeak never chats (its
@@ -173,21 +174,9 @@ const IMPERATIVE = new Set(
   ),
 );
 
-const STOP = new Set(
-  "the and for with that this from into have has not but are was were you your can could would should please just then them they there their what when where which will its our out all any new use using about also more some like need want make let get got one two".split(
-    " ",
-  ),
-);
-
 /** Lowercase words of 3+ letters, plural "s" dropped, no stop words. */
 export function tokens(text: string): Set<string> {
-  const out = new Set<string>();
-  for (const raw of text.toLowerCase().match(/[a-z0-9][a-z0-9'-]*/g) ?? []) {
-    let w = raw.replace(/'s$/, "");
-    if (w.length > 4 && w.endsWith("s") && !w.endsWith("ss")) w = w.slice(0, -1);
-    if (w.length >= 3 && !STOP.has(w)) out.add(w);
-  }
-  return out;
+  return new Set(tokenize(text, { keepJoiners: true }));
 }
 
 /** `text` without the `@Name` mention (and the run of spaces it leaves). */

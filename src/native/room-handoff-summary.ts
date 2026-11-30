@@ -47,7 +47,7 @@ function flatten(raw: string): string {
 }
 
 /** A summary as the Room keeps it: at most two sentences and 240 characters, no markdown or preamble; else null. */
-export function cleanSummary(raw: string): string | null {
+export function cleanHandoffSummary(raw: string): string | null {
   const flat = flatten(raw);
   if (!flat) return null;
   const sentences = flat.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/g)?.map((x) => x.trim()) ?? [flat];
@@ -57,7 +57,7 @@ export function cleanSummary(raw: string): string | null {
 
 /** The no-model fallback: the message's first sentences, cut at a word end. */
 export function localSummary(message: string): string | null {
-  return cleanSummary(message.replace(/^@\S+(?: \d+)?\s+/, ""));
+  return cleanHandoffSummary(message.replace(/^@\S+(?: \d+)?\s+/, ""));
 }
 
 /** A model that turns a Duck-to-Duck message into one Room line. null = no answer (the next one is tried). */
@@ -88,7 +88,7 @@ export async function writeSummary(
       const timedOut = new Promise<never>((_, reject) =>
         abort.signal.addEventListener("abort", () => reject(new Error("summary timed out")), { once: true }),
       );
-      const text = cleanSummary((await Promise.race([w.write(message, abort.signal), timedOut])) ?? "");
+      const text = cleanHandoffSummary((await Promise.race([w.write(message, abort.signal), timedOut])) ?? "");
       if (text && check(text).ok) return text;
     } catch (error) {
       onError?.(error);

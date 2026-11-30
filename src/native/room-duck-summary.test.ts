@@ -9,7 +9,7 @@ import { Room } from "./room.js";
 import {
   backfillSummaries,
   BACKFILL_MIGRATION,
-  cleanSummary,
+  cleanHandoffSummary,
   clipAtWord,
   localSummary,
   type SummaryWriterPort,
@@ -150,7 +150,9 @@ describe("Duck-to-Duck posts carry a summary and the whole message", () => {
 
 describe("summary text rules", () => {
   it("keeps two sentences, strips markdown, never cuts mid-word", () => {
-    expect(cleanSummary("**Tell** Dot to `fix` it. Then rest. And then more.")).toBe("Tell Dot to fix it. Then rest.");
+    expect(cleanHandoffSummary("**Tell** Dot to `fix` it. Then rest. And then more.")).toBe(
+      "Tell Dot to fix it. Then rest.",
+    );
     const clipped = clipAtWord("alpha beta gamma delta", 14);
     expect(clipped).toBe("alpha beta…");
     expect(localSummary("@Dot 2 please rebuild the index")).toBe("please rebuild the index");
