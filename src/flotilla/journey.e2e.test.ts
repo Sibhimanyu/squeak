@@ -155,7 +155,12 @@ describe("the multiplayer journey: shared thread, then a member's own thread", (
     expect(ripples.some((r) => /made Aarav a viewer/.test(r))).toBe(true);
     await B.service.refresh(pondId);
     const mine = await B.service.view(pondId);
-    expect(mine.me).toMatchObject({ role: "viewer", caps: { message: false, answer: false, start: false } });
+    expect(mine.me).not.toHaveProperty("caps");
+    expect(mine.me.can).toMatchObject({
+      "message-duck": expect.any(String),
+      "answer-question": expect.any(String),
+      "post-room": expect.any(String),
+    });
     await A.service.changeRole(pondId, B.service.me.id, "member");
     expect((await B.bridge.message(pondId, shared, "back")).ok).toBe(true);
     await A.bridge.runCommands(pondId);
@@ -165,7 +170,8 @@ describe("the multiplayer journey: shared thread, then a member's own thread", (
     expect((await A.service.threads(pondId)).some((t) => t.id === own)).toBe(true);
     const you = (await B.service.view(pondId)).members.find((m) => m.you)!;
     expect(you).not.toHaveProperty("canStartTasks");
-    expect(you.caps).toMatchObject({ message: true, answer: true });
+    expect(you).not.toHaveProperty("caps");
+    expect(you.can).toMatchObject({ "answer-question": true });
   });
 
   it("9. the member leaves; the owner's Mac removes them and nothing new reads", async () => {

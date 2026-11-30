@@ -15,7 +15,7 @@ import { TaskError, type RoomTask, type RoomTasks, type TaskOrigin, type TaskSta
 import type { NativeStore, RoomPostKind } from "../native/store.js";
 import { randomId, newKey } from "./crypto.js";
 import { readKey } from "../shared/pond-wire.js";
-import type { Action, Caps, Context, Decision } from "./permissions.js";
+import type { Action, Context, Decision } from "./permissions.js";
 import { DOC_ID, FlotillaError, type Role } from "./types.js";
 import { Quota } from "../utils/quota.js";
 import type { FlotillaService } from "./service.js";
@@ -49,7 +49,6 @@ export interface RoomSignedDoc {
   device: string;
   role: Role;
   name: string;
-  caps: Caps;
   /** What the Pond policy lets the signer do now: the one question every Room decision asks (`decide`). */
   can(action: Action, ctx?: Context): Decision;
   /** The cloud's number for this document (the Pond's one order); absent on a store with no change feed. */
@@ -71,7 +70,6 @@ export interface RoomPort {
   put(kind: string, docId: string, value: unknown): Promise<void>;
   remove(kind: string, docId: string): Promise<void>;
   list(kind: string): Promise<RoomSignedDoc[]>;
-  caps(): Promise<Caps>;
   /** What the Pond policy lets this Mac's person do (a Member's Mac: its last read of the policy). */
   can(action: Action, ctx?: Context): Decision;
   owner(): Promise<{ name: string; online: boolean }>;
@@ -85,7 +83,6 @@ export interface RoomPort {
    */
   readPage?(kinds: string[]): Promise<{
     lists: RoomSignedDoc[][];
-    caps: Caps;
     owner: { name: string; online: boolean };
     note: { removed: number; before: number; at: number } | null;
   } | null>;
