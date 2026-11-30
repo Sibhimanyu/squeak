@@ -255,6 +255,20 @@ struct NativeHostClientTests {
         #expect(NativeJSON.parse(String(decoding: respond.body ?? Data(), as: UTF8.self))?["decision"]?.string == "deny")
     }
 
+    @Test func focusIsPostedWithTheChatOrNullAndAnOlderHostIsHarmless() async throws {
+        let stub = Stub { _ in ok(#"{"ok":true}"#) }
+        let h = host(stub)
+        await h.setFocus(sessionId: "s1")
+        await h.setFocus(sessionId: nil)
+        let bodies = stub.requests.map { String(decoding: $0.body ?? Data(), as: UTF8.self) }
+        #expect(stub.requests.allSatisfy { $0.method == "POST" && $0.url.path == "/native/focus" && $0.headers["x-squeak-token"] == "tok" })
+        #expect(bodies == [#"{"sessionId":"s1"}"#, #"{"sessionId":null}"#])
+        let old = Stub { _ in ok(#"{"error":"not found"}"#, 404) }
+        await host(old).setFocus(sessionId: "s1")  // no throw, nothing to see
+        let down = Stub { _ in throw TransportError.connectionRefused }
+        await host(down).setFocus(sessionId: nil)
+    }
+
     @Test func failuresSayWhatHappened() async throws {
         let down = Stub { _ in throw TransportError.connectionRefused }
         await #expect(throws: NativeHostError.hostDown) { _ = try await host(down).sessions() }

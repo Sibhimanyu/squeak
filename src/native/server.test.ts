@@ -6,6 +6,9 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { logger } from "../utils/logger.js";
+import { NoticeLog } from "../fleet/notice-log.js";
+import type { FleetSession } from "../fleet/types.js";
+import { ChatFocus } from "./focus.js";
 import { SessionHost } from "./host.js";
 import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
@@ -27,7 +30,10 @@ afterEach(async () => {
   while (open.length) await open.pop()!.stop();
 });
 
-async function start(commandsHome?: string): Promise<Harness> {
+async function start(
+  commandsHome?: string,
+  extra: Partial<ConstructorParameters<typeof NativeServer>[0]> = {},
+): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-srv-"));
   const store = new NativeStore(":memory:");
   const hooks: RunnerHooks[] = [];
@@ -58,6 +64,7 @@ async function start(commandsHome?: string): Promise<Harness> {
     ...(commandsHome ? { commandsHome } : {}),
     port: 0,
     heartbeatMs: 50,
+    ...extra,
   });
   const port = await server.start();
   const h: Harness = {
@@ -139,6 +146,8 @@ describe("NativeServer", () => {
       ["GET", "/native/search?q=x"],
       ["GET", "/native/sessions/x/stream"],
       ["POST", "/native/requests/x"],
+      ["POST", "/native/focus"],
+      ["GET", "/native/focus"],
       ["POST", "/native/sessions/x/model"],
       ["GET", "/native/sessions/x/queue"],
       ["DELETE", "/native/sessions/x/queue/y"],
@@ -829,5 +838,61 @@ describe("GET /native/sessions chatStatus (01.4)", () => {
     const row = (await call(h, "GET", "/native/sessions")).json.sessions.find((s: { id: string }) => s.id === id);
     expect(row.status).toBe("idle");
     expect(row.chatStatus).toEqual({ working: true, busy: true, recent: true });
+  });
+});
+
+describe("POST /native/focus (01.5b)", () => {
+  const T0 = Date.parse("2026-12-01T10:00:00Z");
+  const row = (id: string, state: string) =>
+    ({
+      key: `squeak-native:${id}`,
+      agent: "claude",
+      origin: "squeak",
+      title: id,
+      state,
+      lastActivityAt: new Date(T0).toISOString(),
+    }) as unknown as FleetSession;
+
+  /** What the daemon does on a refresh: read the host's focus, then let the log decide. */
+  async function noticesFor(h: Harness, log: NoticeLog, id: string, state: string): Promise<number> {
+    const focused = (await call(h, "GET", "/native/focus")).json.sessionId as string | null;
+    log.setFocused(() => (focused ? `squeak-native:${focused}` : null));
+    const before = log.list(T0).length;
+    log.observe([row(id, state)], T0);
+    return log.list(T0).length - before;
+  }
+
+  it("drops the notice for the chat in front, and only for it", async () => {
+    let now = T0;
+    const h = await start(undefined, { focus: new ChatFocus(() => now) });
+    const log = new NoticeLog();
+    await noticesFor(h, log, "a", "working"); // baseline
+    expect((await call(h, "POST", "/native/focus", { sessionId: "a" })).status).toBe(200);
+    expect(await noticesFor(h, log, "a", "awaiting_approval")).toBe(0);
+    await call(h, "POST", "/native/focus", { sessionId: "b" });
+    await noticesFor(h, log, "a", "working");
+    expect(await noticesFor(h, log, "a", "awaiting_approval")).toBe(1);
+    // null clears it
+    await call(h, "POST", "/native/focus", { sessionId: "a" });
+    await call(h, "POST", "/native/focus", { sessionId: null });
+    await noticesFor(h, log, "a", "working");
+    expect(await noticesFor(h, log, "a", "awaiting_approval")).toBe(1);
+    // a focus nobody refreshed for a minute expires
+    await call(h, "POST", "/native/focus", { sessionId: "a" });
+    now += 59_000;
+    expect((await call(h, "GET", "/native/focus")).json.sessionId).toBe("a");
+    now += 2_000;
+    expect((await call(h, "GET", "/native/focus")).json.sessionId).toBeNull();
+    await noticesFor(h, log, "a", "working");
+    expect(await noticesFor(h, log, "a", "awaiting_approval")).toBe(1);
+  });
+
+  it("refuses a bad body with 400 and does not change the focus", async () => {
+    const h = await start();
+    await call(h, "POST", "/native/focus", { sessionId: "a" });
+    for (const bad of [{}, { sessionId: 3 }, { sessionId: "" }, { sessionId: "a", extra: 1 }, { id: "a" }]) {
+      expect((await call(h, "POST", "/native/focus", bad)).status).toBe(400);
+    }
+    expect((await call(h, "GET", "/native/focus")).json.sessionId).toBe("a");
   });
 });

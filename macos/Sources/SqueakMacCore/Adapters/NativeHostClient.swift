@@ -979,6 +979,13 @@ public struct NativeHostClient: Sendable {
         _ = try await call("POST", "/native/sessions/\(Self.id(sessionId))/ducklings/\(Self.id(taskId))/stop", body: .object([:]))
     }
 
+    /// Tells the host which chat is in front (`nil`: none). It silences that chat's needs-you notices and forgets the word
+    /// after a minute, so the caller repeats it while the chat stays in front. Best effort: an older host has no route (404).
+    public func setFocus(sessionId: String?) async {
+        let body: NativeJSON = .object(["sessionId": sessionId.map { .string($0) } ?? .null])
+        _ = try? await call("POST", "/native/focus", body: body, timeout: 4)
+    }
+
     public func interrupt(id: String) async throws {
         _ = try await call("POST", "/native/sessions/\(Self.id(id))/interrupt", body: .object([:]))
     }
