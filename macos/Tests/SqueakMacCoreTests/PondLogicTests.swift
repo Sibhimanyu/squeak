@@ -108,10 +108,12 @@ struct PondLogicTests {
         #expect(!feed.contains { $0.sentence.contains("lIByWtA9Ar_SsAlK") || $0.sentence.contains("zzzzzzzzzz") })
     }
 
-    @Test func roleDecidesWhoMayDoWhat() {
-        #expect(PondCan(role: .owner).allows(.invite) && PondCan(role: .owner).allows(.removeMember))
-        #expect(!PondCan(role: .member).allows(.invite) && PondCan(role: .member).allows(.messageDuck))
-        #expect(!PondCan(role: .viewer).allows(.messageDuck))
+    @Test func onlyTheDaemonsVerdictsDecideWhoMayDoWhat() {
+        let owner = PondCan(PondVerdicts(map: ["invite": .allowed, "remove-member": .allowed, "message-duck": .allowed]))
+        let member = PondCan(PondVerdicts(map: ["invite": .refused("Only the Owner can do that."), "message-duck": .allowed]))
+        #expect(owner.allows(.invite) && owner.allows(.removeMember))
+        #expect(!member.allows(.invite) && member.allows(.messageDuck))
+        #expect(!PondCan().allows(.messageDuck))
         #expect(PondRole(raw: "nonsense") == .viewer && PondRole(raw: nil) == .viewer)
     }
 }

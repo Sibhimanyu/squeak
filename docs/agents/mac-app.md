@@ -76,6 +76,7 @@ one shared view above the pages, `PondPageChrome`). Esc steps back one level (`E
 
 - Cursors: the hand comes from shared styles. Use `.buttonStyle(.squeakPlain)` (never `.plain`), `.clickable { }` (never `onTapGesture`), and apply `pointerHand(isEnabled)` in every custom ButtonStyle. `CursorRuleTests` scans the source and fails otherwise (docs/specs/14-cursors.md).
 - The composer's `/` list is the daemon's: `GET /native/sessions/<id>/commands` (Squeak's `/compact` first, then skills and plugin commands). The Mac draws it; it does not scan disk or read init `slash_commands`.
+- `PondCan` is built only from the daemon's verdicts (`me.can`); none (an older daemon) refuses every action, drawn as a Viewer, and an unknown role decodes as `.viewer`. The views' `PondCan(role:)` is a deprecated App-target shim in `PondCanLegacy.swift` that keeps the old role answers until 02.6b (Core is verdict-only).
 - Starting a Duck has one front door (spec 22, `docs/specs/22-start-a-duck.md`): `AppModel.openStart(pondKey:place:from:)`
   (`NewChatController.swift`). The Dashboard button, sidebar "+", New duck, Main row, `PondWorkspaces`, the centre "+",
   Back/Forward, ⌘N and the palette (which pick a Pond with `NewThreadTarget`, else New pond when there are none) and a

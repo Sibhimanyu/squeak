@@ -35,7 +35,7 @@ public struct ThreadAccess: Sendable, Equatable {
     public static let watchLine = "You can watch this pond"
 
     public var role: PondRole
-    /// What the daemon says this person may do (`me.can`); the role only stands in for an older daemon, inside `PondCan`.
+    /// What the daemon says this person may do (`me.can`); none (an older daemon) refuses everything.
     public var can: PondCan
     public var isMine: Bool
     public var starterName: String
@@ -44,7 +44,7 @@ public struct ThreadAccess: Sendable, Equatable {
 
     public init(role: PondRole, starter: String, me: String?, starterName: String, asks: Bool? = nil, can: PondCan? = nil) {
         self.role = role
-        self.can = can ?? PondCan(role: role)
+        self.can = can ?? PondCan()
         self.isMine = me != nil && starter == me
         self.starterName = starterName.trimmingCharacters(in: .whitespaces)
         self.asks = asks

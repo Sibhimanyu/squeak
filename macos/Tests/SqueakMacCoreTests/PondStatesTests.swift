@@ -53,7 +53,7 @@ import Testing
 
     @Test func badgeIsTheThreadsWaiting() {
         let p = PondSummary(id: "a", name: "g", role: .owner, needsYou: 1)
-        #expect(PondBadge.count(pond: p, detail: PondDetail(pond: p, me: PondMe(id: "m", role: .owner))) == 1)
+        #expect(PondBadge.count(pond: p, detail: PondDetail(pond: p, me: PondMe(id: "m", role: .owner, can: .daemon(.owner)))) == 1)
         #expect(PondBadge.count(pond: PondSummary(id: "a", name: "g", status: "removed"), detail: nil) == 0)
     }
 
@@ -63,7 +63,7 @@ import Testing
         #expect(PondMembers.seen(m, presence: [PondPresenceEntry(member: "m")], threads: [], pondOffline: false, now: now) == "Online")
         #expect(PondMembers.seen(FlockMember(id: "z", name: "Z"), presence: [], threads: [], pondOffline: false, now: now) == nil)
         #expect(PondMembers.machine(m) == "Aarav's MacBook" && PondMembers.machine(FlockMember(id: "w", name: "W", client: "web")) == "Web")
-        #expect(PondMembers.rolesToChangeTo(m) == [.viewer] && PondMembers.rolesToChangeTo(FlockMember(id: "me", name: "Me", role: .owner, you: true)).isEmpty)
+        #expect(PondMembers.rolesToChangeTo(m, can: .daemon(.owner)) == [.viewer] && PondMembers.rolesToChangeTo(FlockMember(id: "me", name: "Me", role: .owner, you: true), can: .daemon(.owner)).isEmpty && PondMembers.rolesToChangeTo(m).isEmpty)
         #expect(PondFlock.line(for: m, presence: [], threads: []).contains("Member"))
     }
 
@@ -87,13 +87,13 @@ import Testing
     }
 
     @Test func threadRulesExplainWhoMaySendAndApprove() {
-        #expect(PondThreadStatus.composerBlock(role: .viewer, asks: true, isStarter: false, starterName: "Aarav") == "You\u{2019}re a viewer: you can read but not send.")
-        #expect(PondThreadStatus.composerBlock(role: .member, asks: false, isStarter: false, starterName: "Aarav") == "Only Aarav can message this duck while it runs without asking.")
-        #expect(PondThreadStatus.composerBlock(role: .member, asks: false, isStarter: true, starterName: "Aarav") == nil)
-        #expect(PondThreadStatus.composerBlock(role: .member, asks: nil, isStarter: false, starterName: "Aarav") == nil)
+        #expect(PondThreadStatus.composerBlock(role: .viewer, asks: true, isStarter: false, starterName: "Aarav", can: .daemon(.viewer)) == "You\u{2019}re a viewer: you can read but not send.")
+        #expect(PondThreadStatus.composerBlock(role: .member, asks: false, isStarter: false, starterName: "Aarav", can: .daemon(.member)) == "Only Aarav can message this duck while it runs without asking.")
+        #expect(PondThreadStatus.composerBlock(role: .member, asks: false, isStarter: true, starterName: "Aarav", can: .daemon(.member)) == nil)
+        #expect(PondThreadStatus.composerBlock(role: .member, asks: nil, isStarter: false, starterName: "Aarav", can: .daemon(.member)) == nil)
         #expect(PondThreadStatus.ownershipLine(starterName: "Aarav", isStarter: false) == "Approve and Stop stay with Aarav.")
         #expect(PondThreadStatus.ownershipLine(starterName: "Aarav", isStarter: true) == nil)
-        #expect(!PondThreadStatus.canAnswer(role: .viewer) && PondThreadStatus.canAnswer(role: .member))
+        #expect(!PondThreadStatus.canAnswer(role: .viewer, can: .daemon(.viewer)) && PondThreadStatus.canAnswer(role: .member, can: .daemon(.member)))
         #expect(PondThreadStatus.line(PondThread(id: "t", title: "T", stateLine: "Working on Aarav's Mac")) == "Working on Aarav's Mac")
         #expect(PondThreadStatus.line(PondThread(id: "t", title: "T", starterName: "Aarav", starterOnline: false)) == "Aarav\u{2019}s Mac is offline")
         #expect(PondThreadStatus.visibility(isPrivate: true) == "Private")
@@ -126,15 +126,15 @@ import Testing
     @Test func ownerAndMemberNotifications() {
         let pond = PondSummary(id: "a", name: "greenroom", role: .owner)
         let me = FlockMember(id: "m", name: "Sibhi", role: .owner, you: true)
-        let new = PondDetail(pond: pond, members: [me], me: PondMe(id: "m", role: .owner))
+        let new = PondDetail(pond: pond, members: [me], me: PondMe(id: "m", role: .owner, can: .daemon(.owner)))
         #expect(PondNotes.owner(pond: pond, old: nil, new: new).isEmpty)
         let priya = FlockMember(id: "p", name: "Priya", role: .member)
-        let after = PondDetail(pond: pond, members: [me, priya], me: PondMe(id: "m", role: .owner))
+        let after = PondDetail(pond: pond, members: [me, priya], me: PondMe(id: "m", role: .owner, can: .daemon(.owner)))
         #expect(PondNotes.owner(pond: pond, old: new, new: after).map(\.title) == ["Priya joined greenroom"])
 
         let mp = PondSummary(id: "a", name: "greenroom", role: .member)
         func d(_ state: String, _ line: String? = nil) -> PondDetail {
-            PondDetail(pond: mp, members: [FlockMember(id: "me", name: "Me", you: true)], threads: [PondThread(id: "t", title: "Fix login", starter: "x", starterName: "Aarav", state: state, stateLine: line)], me: PondMe(id: "me", role: .member))
+            PondDetail(pond: mp, members: [FlockMember(id: "me", name: "Me", you: true)], threads: [PondThread(id: "t", title: "Fix login", starter: "x", starterName: "Aarav", state: state, stateLine: line)], me: PondMe(id: "me", role: .member, can: .daemon(.member)))
         }
         #expect(PondNotes.threads(pond: mp, old: d("working"), new: d("needs_you")).map(\.title) == ["Fix login needs you"])
         #expect(PondNotes.threads(pond: mp, old: d("working"), new: d("needs_you", "Waiting for Aarav to approve an edit")).isEmpty)

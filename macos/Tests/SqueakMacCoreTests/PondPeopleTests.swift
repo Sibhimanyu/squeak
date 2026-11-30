@@ -123,7 +123,7 @@ private func person(_ id: String, _ name: String, _ role: PondRole, online: Bool
 
 @Suite struct PeopleSheetPlanTests {
     private func plan(_ members: [PondPerson], _ invites: [PondInviteRecord] = []) -> PeopleSheetPlan {
-        PeopleSheetPlan.make(PondPeople(cap: 10, members: members, invites: invites), now: now)
+        PeopleSheetPlan.make(PondPeople(cap: 10, members: members, invites: invites), now: now, can: .daemon(members.first(where: \.you)?.role ?? .viewer))
     }
     private let owner = person("o", "Sibhi", .owner, you: true)
 

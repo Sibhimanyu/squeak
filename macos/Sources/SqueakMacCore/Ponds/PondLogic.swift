@@ -311,7 +311,7 @@ public enum PondThreadRules {
     public static func canTogglePrivate(starter: String, me: String?) -> Bool { me != nil && starter == me }
 
     public static func composerPlaceholder(role: PondRole, working: Bool, can: PondCan? = nil) -> String {
-        let can = can ?? PondCan(role: role)
+        let can = can ?? PondCan()
         if !can.allows(.messageDuck) { return can.reason(.messageDuck) ?? "You\u{2019}re a viewer: you can read but not send." }
         return working ? "Message, \u{21B5} queue \u{00B7} \u{2318}\u{21B5} steer" : "Message"
     }

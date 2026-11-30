@@ -2,8 +2,8 @@ import Foundation
 
 // docs/adr/0006-pond-policy.md: who may do what in a Pond is the daemon's one decision, and it sends every surface its
 // answer in the pond view: `me.can` (action to `true` or the sentence refusing it), `policy` (the Owner's two settings and
-// per-person overrides), and `policy` + `can` on each member. Surfaces compare no roles: they ask `PondCan`. The one place
-// the old role logic survives is `PondCan.roleDefault`, for a daemon that does not send `can` yet.
+// per-person overrides), and `policy` + `can` on each member. Surfaces compare no roles: they ask `PondCan`. A daemon that sends no `can`
+// is drawn as a Viewer: every action refused.
 
 /// A thing a person may be allowed to do in a Pond (the daemon's action names).
 public enum PondAction: String, Sendable, CaseIterable {
@@ -43,31 +43,14 @@ public struct PondVerdicts: Sendable, Equatable, Decodable {
     }
 }
 
-/// What a person may do in a pond: the daemon's `can` when it sent one, else (an older daemon) what the role used to mean.
-/// Every view and plan asks this; none compares a role.
+/// What a person may do in a pond: only the daemon's verdicts (`me.can`). No verdicts (an older daemon, or a Pond not read
+/// yet) refuses every action, which draws the person as a Viewer. Every view and plan asks this; none compares a role.
 public struct PondCan: Sendable, Equatable {
     public var verdicts: PondVerdicts?
-    /// Only read for an older daemon, in `roleDefault`.
-    private var role: PondRole
 
-    public init(_ verdicts: PondVerdicts? = nil, role: PondRole) { self.verdicts = verdicts; self.role = role }
-    public init(role: PondRole) { self.init(nil, role: role) }
+    public init(_ verdicts: PondVerdicts? = nil) { self.verdicts = verdicts }
 
-    /// Nothing known: the old role logic, for a daemon that sends no `can`.
-    private func roleDefault(_ action: PondAction) -> Bool {
-        switch action {
-        case .postRoom, .makeTask, .startDuck, .messageDuck, .answerQuestion: role != .viewer
-        case .requestDiff: true
-        case .invite, .removeMember, .changeRole, .renamePond, .deletePond, .approveStart, .approveEdit, .stop: role == .owner
-        // The route is new: an older daemon cannot save a policy, so nothing is offered.
-        case .setPolicy: false
-        }
-    }
-
-    public func verdict(_ action: PondAction) -> PondVerdict {
-        if let v = verdicts?.map[action.rawValue] { return v }
-        return roleDefault(action) ? .allowed : .refused(nil)
-    }
+    public func verdict(_ action: PondAction) -> PondVerdict { verdicts?.map[action.rawValue] ?? .refused(nil) }
 
     public func allows(_ action: PondAction) -> Bool { verdict(action) == .allowed }
 

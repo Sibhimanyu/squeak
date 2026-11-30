@@ -398,7 +398,7 @@ public struct PeopleSheetPlan: Sendable, Equatable {
 
     /// `can`: what the daemon says this person may do (`PondDetail.can`); `policies`: each member's effective policy by id.
     public static func make(_ people: PondPeople, now: Date, can: PondCan? = nil, policies: [String: PondEffectivePolicy] = [:]) -> PeopleSheetPlan {
-        let can = can ?? PondCan(role: people.me?.role ?? .viewer)
+        let can = can ?? PondCan()
         let ordered = people.members.filter(\.you) + people.members.filter { !$0.you }
         let members = ordered.map { m -> MemberRow in
             // A person still connecting has no member id the host's routes know: no role menu and no Remove yet.

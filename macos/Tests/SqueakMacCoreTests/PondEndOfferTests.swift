@@ -56,12 +56,13 @@ import Testing
 
     @Test func inviteIsOnEveryPondThePersonOwns() {
         // A local Pond: no Ducks, no page read yet, no cloud record.
-        #expect(pond(local: true).mayInvite(detailRole: nil))
-        #expect(pond().mayInvite(detailRole: nil))
-        #expect(!pond(role: "member").mayInvite(detailRole: nil))
-        #expect(!pond(role: "viewer").mayInvite(detailRole: nil))
-        // The page's role wins once it is read.
-        #expect(!pond().mayInvite(detailRole: .viewer))
+        #expect(pond(local: true).mayInvite())
+        #expect(pond().mayInvite())
+        #expect(!pond(role: "member").mayInvite())
+        #expect(!pond(role: "viewer").mayInvite())
+        // The page's verdicts win once they are read.
+        #expect(!pond().mayInvite(can: PondCan(PondVerdicts(map: ["invite": .refused(nil)]))))
+        #expect(pond(role: "member").mayInvite(can: PondCan(PondVerdicts(map: ["invite": .allowed]))))
     }
 
     @Test func theInviteSheetSaysOnceThatInvitingShares() {

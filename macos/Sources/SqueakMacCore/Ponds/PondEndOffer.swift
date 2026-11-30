@@ -79,7 +79,7 @@ extension PondSummary {
             message: PondActionWords.leaveMessage(name, owner: ownerName), button: "Leave"))
     }
 
-    /// Invite is on every Pond this person owns, a local one with no Ducks included (the invite shares it first). `detailRole` is
-    /// the role the Pond's page says; before it is read the row's own role answers.
-    public func mayInvite(detailRole: PondRole?) -> Bool { PondCan(role: detailRole ?? role).allows(.invite) }
+    /// Invite is on every Pond this person owns, a local one with no Ducks included (the invite shares it first). The Pond's page
+    /// `can` answers once it is read; before that the row has no verdicts, so the daemon's end offer does (only an owner is offered Delete).
+    public func mayInvite(can: PondCan? = nil) -> Bool { can?.allows(.invite) ?? (endOffering.primary == .delete) }
 }
