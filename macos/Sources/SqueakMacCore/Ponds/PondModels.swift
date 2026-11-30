@@ -463,7 +463,7 @@ public struct PondMe: Sendable, Equatable, Decodable {
     public var role: PondRole
     public var nest: String?
     public var caps: PondCaps? = nil
-    /// `me.can` and `me.policy`: nil from an older daemon (`PondDetail.can` then falls back to the role).
+    /// `me.can` and `me.policy`: nil from an older daemon (`PondDetail.can` then refuses everything).
     public var can: PondVerdicts? = nil
     public var policy: PondEffectivePolicy? = nil
 
@@ -480,8 +480,8 @@ public struct PondMe: Sendable, Equatable, Decodable {
         nest = c.lenient(String.self, .nest)
     }
 
-    public init(id: String, name: String = "", role: PondRole = .member, nest: String? = nil) {
-        self.id = id; self.name = name; self.role = role; self.nest = nest
+    public init(id: String, name: String = "", role: PondRole = .member, nest: String? = nil, can: PondVerdicts? = nil) {
+        self.id = id; self.name = name; self.role = role; self.nest = nest; self.can = can
     }
 }
 
@@ -531,14 +531,13 @@ public struct PondDetail: Sendable, Equatable, Decodable {
     /// This Mac's person: the member the host marks `you`, else the one `me` names.
     public var meMember: FlockMember? { members.first { $0.you } ?? members.first { $0.id == me?.id } }
     public var myRole: PondRole { me?.role ?? meMember?.role ?? pond.role }
-    /// What this person may do here: the daemon's `me.can`, else (an older daemon) what their role used to mean. Views ask this.
-    public var can: PondCan { PondCan(me?.can ?? meMember?.can, role: myRole) }
+    /// What this person may do here: the daemon's `me.can`; none (an older daemon) refuses everything. Views ask this.
+    public var can: PondCan { PondCan(me?.can ?? meMember?.can) }
     /// The policy that applies to this person.
     public var myPolicy: PondEffectivePolicy? { me?.policy ?? meMember?.policy }
     /// One member's `can`, for the per-person menu.
     public func can(member id: String) -> PondCan {
-        let m = members.first { $0.id == id }
-        return PondCan(m?.can, role: m?.role ?? .viewer)
+        PondCan(members.first { $0.id == id }?.can)
     }
 }
 

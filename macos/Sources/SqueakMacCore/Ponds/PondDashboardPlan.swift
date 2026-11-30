@@ -81,7 +81,7 @@ public struct PondDashboardHeader: Sendable, Equatable {
             canWrite: Bool = true, can: PondCan? = nil, startReason: String? = nil, checkWorkLine: String? = nil
         ) {
             self.checkWorkLine = checkWorkLine
-            self.can = can ?? PondCan(role: role); self.startReason = startReason
+            self.can = can ?? PondCan(); self.startReason = startReason
             self.role = role; self.hasPond = hasPond; self.isLocal = isLocal; self.plainFolder = plainFolder; self.isRemote = isRemote
             self.ownerName = ownerName; self.people = people; self.connection = connection; self.connectionLine = connectionLine; self.start = start
             self.canWrite = canWrite
@@ -279,7 +279,7 @@ public enum PondDashboardNeedsYou {
         rows: [PondChatRow], tasks: [RoomTask], role: PondRole, ownerName: String?,
         starts: [PondPendingStart] = [], can: PondCan? = nil
     ) -> [PondDashboardNeedsYouItem] {
-        let can = can ?? PondCan(role: role)
+        let can = can ?? PondCan()
         var out: [PondDashboardNeedsYouItem] = []
         for r in rows where r.needsYou && !r.isFlock {
             let name = r.heading ?? r.title
@@ -357,8 +357,6 @@ public struct PondDashboardBlocks: Sendable, Equatable {
     }
 
     /// The one sentence under the duck in an empty Ducks block, for the role.
-    public static func emptySentence(role: PondRole) -> String { emptySentence(can: PondCan(role: role), policy: nil) }
-
     /// The same from what the daemon says: a Duck waits for the Owner only when the policy says so.
     public static func emptySentence(can: PondCan, policy: PondEffectivePolicy?) -> String {
         if can.allows(.approveStart) { return "No ducks yet. Start one and it gets to work in this Pond." }

@@ -26,13 +26,13 @@ import Testing
     }
 
     @Test func aViewerCannotMessageAndTheOwnerChoosesOnlyBetweenViewerAndMember() throws {
-        let a = ThreadAccess(role: .viewer, starter: "s", me: "m", starterName: "Sibhi")
+        let a = ThreadAccess(role: .viewer, starter: "s", me: "m", starterName: "Sibhi", can: .daemon(.viewer))
         #expect(a.composer(working: false) == .watchOnly(line: ThreadAccess.watchLine))
-        #expect(ThreadAccess(role: .member, starter: "s", me: "m", starterName: "Sibhi").composer(working: false) == .open(placeholder: "Message"))
-        #expect(ThreadAccess(role: .member, starter: "s", me: "m", starterName: "S").canAnswer)
-        #expect(!ThreadAccess(role: .viewer, starter: "s", me: "m", starterName: "S").canAnswer)
-        #expect(PondMembers.rolesToChangeTo(try member(#"{"id":"a","role":"member"}"#)) == [.viewer])
-        #expect(PondMembers.rolesToChangeTo(try member(#"{"id":"v","role":"viewer"}"#)) == [.member])
+        #expect(ThreadAccess(role: .member, starter: "s", me: "m", starterName: "Sibhi", can: .daemon(.member)).composer(working: false) == .open(placeholder: "Message"))
+        #expect(ThreadAccess(role: .member, starter: "s", me: "m", starterName: "S", can: .daemon(.member)).canAnswer)
+        #expect(!ThreadAccess(role: .viewer, starter: "s", me: "m", starterName: "S", can: .daemon(.viewer)).canAnswer)
+        #expect(PondMembers.rolesToChangeTo(try member(#"{"id":"a","role":"member"}"#), can: .daemon(.owner)) == [.viewer])
+        #expect(PondMembers.rolesToChangeTo(try member(#"{"id":"v","role":"viewer"}"#), can: .daemon(.owner)) == [.member])
     }
 
     @Test func aMembersOwnThreadIsMarkedPoweredByTheirMac() throws {

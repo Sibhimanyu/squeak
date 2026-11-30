@@ -5,7 +5,7 @@ import Testing
 @Suite("A shared pond works like one's own")
 struct PondAccessTests {
     private func access(_ role: PondRole, mine: Bool = false, starterName: String = "Aarav", asks: Bool? = nil) -> ThreadAccess {
-        ThreadAccess(role: role, starter: "starter", me: mine ? "starter" : "me", starterName: starterName, asks: asks)
+        ThreadAccess(role: role, starter: "starter", me: mine ? "starter" : "me", starterName: starterName, asks: asks, can: .daemon(role))
     }
 
     @Test func aMemberMessagesSteersAnswersAndReadsChangesOnSomeoneElsesThread() {

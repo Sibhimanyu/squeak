@@ -28,16 +28,14 @@ struct PondPolicyTests {
         #expect(d.members[0].policy?.isCustom == true)
     }
 
-    @Test func absentFieldsFallBackToTheRoleInOnePlace() throws {
-        let member = try detail()
-        #expect(member.policy == nil && member.myPolicy == nil && member.me == nil)
-        #expect(member.can.allows(.messageDuck) && !member.can.allows(.invite) && !member.can.allows(.setPolicy))
-        #expect(member.can.reason(.invite) == nil)
-        let owner = try detail(role: "owner")
-        #expect(owner.can.allows(.invite) && owner.can.allows(.deletePond) && owner.can.allows(.approveEdit))
-        #expect(!owner.can.allows(.setPolicy))
-        let viewer = try detail(role: "viewer")
-        #expect(!viewer.can.allows(.postRoom) && viewer.can.allows(.requestDiff))
+    @Test func absentCanRefusesEverythingLikeAViewer() throws {
+        for role in ["owner", "member", "viewer"] {
+            let d = try detail(role: role)
+            #expect(d.policy == nil && d.myPolicy == nil && d.me == nil)
+            for action in PondAction.allCases { #expect(!d.can.allows(action)) }
+            #expect(d.can.reason(.invite) == nil)
+            #expect(d.can(member: "a") == PondCan())
+        }
     }
 
     @Test func badShapesNeverBreakThePond() throws {
@@ -49,21 +47,29 @@ struct PondPolicyTests {
         let d = try JSONDecoder().decode(PondDetail.self, from: Data(json.utf8))
         #expect(d.pond.id == "p" && d.members.count == 1)
         #expect(d.policy == nil)
-        #expect(d.can.allows(.invite))
+        #expect(!d.can.allows(.invite))
         #expect(d.members[0].can?.map["stop"] == .allowed && d.members[0].can?.map["invite"] == nil)
         #expect(d.members[0].policy?.reachDucks == .room)
     }
 
+    @Test func unknownRoleIsAViewerAndNoVerdictsRefuseEverything() throws {
+        let d = try detail(role: "admin")
+        #expect(d.pond.role == .viewer && d.myRole == .viewer && d.members[0].role == .viewer)
+        for action in PondAction.allCases { #expect(!PondCan().allows(action) && !d.can.allows(action)) }
+        #expect(PondCan().reason(.startDuck) == nil)
+        #expect(!PondCan(nil).allows(.startDuck))
+    }
+
     @Test func canReadsTheDaemonsVerdictAndSentence() {
-        let can = PondCan(PondVerdicts(map: ["start-duck": .refused("Ducks start from the Room here."), "invite": .allowed, "stop": .refused(nil)]), role: .owner)
+        let can = PondCan(PondVerdicts(map: ["start-duck": .refused("Ducks start from the Room here."), "invite": .allowed, "stop": .refused(nil)]))
         #expect(can.allows(.invite) && !can.allows(.startDuck) && !can.allows(.stop))
         #expect(can.reason(.startDuck) == "Ducks start from the Room here.")
         #expect(can.reason(.stop) == nil && can.reason(.invite) == nil)
-        #expect(can.allows(.deletePond))
+        #expect(!can.allows(.deletePond))
     }
 
     @Test func threadComposerShowsTheDaemonsRefusal() {
-        let can = PondCan(PondVerdicts(map: ["message-duck": .refused("Ducks answer in the Room here.")]), role: .member)
+        let can = PondCan(PondVerdicts(map: ["message-duck": .refused("Ducks answer in the Room here.")]))
         let a = ThreadAccess(role: .member, starter: "x", me: "a", starterName: "X", can: can)
         #expect(a.composer(working: false) == .watchOnly(line: "Ducks answer in the Room here."))
         #expect(PondThreadRules.composerPlaceholder(role: .member, working: false, can: can) == "Ducks answer in the Room here.")
@@ -71,15 +77,15 @@ struct PondPolicyTests {
     }
 
     @Test func dashboardStartReadsTheDaemonAndWaitsOnlyWhenTheDaemonSays() {
-        let can = PondCan(PondVerdicts(map: ["start-duck": .refused("Ducks start from the Room here.")]), role: .member)
+        let can = PondCan(PondVerdicts(map: ["start-duck": .refused("Ducks start from the Room here.")]))
         let h = PondDashboardHeader.make(.init(role: .member, isRemote: true, ownerName: "Sibhi", start: .own, can: can))
         #expect(h.start == .closed(reason: "Ducks start from the Room here."))
-        #expect(PondDashboardBlocks.emptySentence(can: PondCan(role: .member), policy: PondEffectivePolicy(startDucks: .membersApproval)).contains("Owner to approve"))
-        #expect(!PondDashboardBlocks.emptySentence(can: PondCan(role: .member), policy: PondEffectivePolicy(startDucks: .members)).contains("Owner to approve"))
+        #expect(PondDashboardBlocks.emptySentence(can: .daemon(.member), policy: PondEffectivePolicy(startDucks: .membersApproval)).contains("Owner to approve"))
+        #expect(!PondDashboardBlocks.emptySentence(can: .daemon(.member), policy: PondEffectivePolicy(startDucks: .members)).contains("Owner to approve"))
     }
 
     @Test func ownerOnlyMenuItemsReadCan() {
-        let refuse = PondCan(PondVerdicts(map: ["rename-pond": .refused(nil), "delete-pond": .allowed, "invite": .refused(nil)]), role: .owner)
+        let refuse = PondCan(PondVerdicts(map: ["rename-pond": .refused(nil), "delete-pond": .allowed, "invite": .refused(nil)]))
         let h = PondDashboardHeader.make(.init(role: .owner, can: refuse))
         #expect(!h.menu.contains(.rename) && h.menu.contains(.delete) && !h.showsInvite)
     }
@@ -95,11 +101,11 @@ struct PondPolicyTests {
     }
 
     @Test func personMenuIsForTheOwnerOnOthersAndCustomLineShows() {
-        let owner = PondCan(PondVerdicts(map: ["change-role": .allowed, "set-policy": .allowed]), role: .owner)
+        let owner = PondCan(PondVerdicts(map: ["change-role": .allowed, "set-policy": .allowed]))
         #expect(PondPermissions.personMenu(owner: owner, you: false, connecting: false, currentRole: .member)?.offersPolicy == true)
         #expect(PondPermissions.personMenu(owner: owner, you: true, connecting: false, currentRole: .owner) == nil)
         #expect(PondPermissions.personMenu(owner: owner, you: false, connecting: true, currentRole: .member) == nil)
-        let member = PondCan(PondVerdicts(map: ["change-role": .refused(nil), "set-policy": .refused(nil)]), role: .member)
+        let member = PondCan(PondVerdicts(map: ["change-role": .refused(nil), "set-policy": .refused(nil)]))
         #expect(PondPermissions.personMenu(owner: member, you: false, connecting: false, currentRole: .member) == nil)
         #expect(PondPermissions.customLine(PondEffectivePolicy(reachDucks: .direct, customReach: true)) == "Can message Ducks directly")
         #expect(PondPermissions.customLine(PondEffectivePolicy()) == nil)
@@ -112,7 +118,9 @@ struct PondPolicyTests {
         let files = try #require(FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil))
         let banned = [#"[rR]ole\.can(Message|Invite|RemoveMembers)\b"#, #"(myRole|role)\s*[!=]=\s*\.(owner|viewer|member)\b"#, #"\.caps\b"#]
         var hits: [String] = []
-        for case let url as URL in files where url.pathExtension == "swift" {
+        // `PondCanLegacy.swift` keeps the old role answers for views that have no Pond page yet: deleted by 02.6b.
+        let allowed: Set<String> = ["PondCanLegacy.swift"]
+        for case let url as URL in files where url.pathExtension == "swift" && !allowed.contains(url.lastPathComponent) {
             let text = try String(contentsOf: url, encoding: .utf8)
             for (i, line) in text.components(separatedBy: "\n").enumerated() {
                 let code = line.components(separatedBy: "//").first ?? line

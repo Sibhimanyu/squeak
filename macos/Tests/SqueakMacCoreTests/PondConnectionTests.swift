@@ -22,7 +22,7 @@ import Testing
         #expect(p.connection?.state == .updateRequired)
         let c = PondConnection.resolve(p.connection, freshness: .couldntRead, role: .owner)
         #expect(c == .updateRequired)
-        let h = PondDashboardHeader.make(.init(role: .owner, connection: c, connectionLine: p.connection?.line))
+        let h = PondDashboardHeader.make(.init(role: .owner, connection: c, connectionLine: p.connection?.line).asDaemon())
         #expect(h.stateLine.hasSuffix("Update Squeak to keep using shared Ponds"))
     }
 
@@ -33,7 +33,7 @@ import Testing
         #expect(PondConnection.resolve(owner, freshness: offline, role: .member) == .live)
         let away = PondConnectionInfo(state: .ownerOffline, line: "Sibhi\u{2019}s Mac offline")
         let c = PondConnection.resolve(away, freshness: .live, role: .member)
-        let h = PondDashboardHeader.make(.init(role: .member, isRemote: true, ownerName: "Sibhi", connection: c, connectionLine: away.line))
+        let h = PondDashboardHeader.make(.init(role: .member, isRemote: true, ownerName: "Sibhi", connection: c, connectionLine: away.line).asDaemon())
         #expect(h.stateLine == "Sibhi\u{2019}s Pond \u{00B7} Member \u{00B7} Sibhi\u{2019}s Mac offline")
     }
 
@@ -50,7 +50,7 @@ import Testing
     }
 
     @Test func theOwnerSeesTheDaemonsSentenceInTheSharedLine() {
-        let line = PondDashboardHeader.make(.init(role: .owner, people: 3, connection: .reconnecting, connectionLine: "Reconnecting\u{2026}")).stateLine
+        let line = PondDashboardHeader.make(.init(role: .owner, people: 3, connection: .reconnecting, connectionLine: "Reconnecting\u{2026}").asDaemon()).stateLine
         #expect(line == "Shared with 3 people \u{00B7} Reconnecting\u{2026}")
     }
 

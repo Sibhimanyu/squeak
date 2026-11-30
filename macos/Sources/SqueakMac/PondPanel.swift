@@ -184,7 +184,7 @@ struct PondPanel: View {
     private func peopleRow(_ list: [PondGlance.Person], key: String, detail: PondDetail?) -> some View {
         let pond = detail?.pond ?? PondsModel.shared.pond(key: key)
         // Every Pond this person owns can invite, a local one with no Ducks included: the invite shares it first.
-        let canInvite = detail.map { $0.can.allows(.invite) } ?? (pond?.mayInvite(detailRole: nil) ?? false)
+        let canInvite = detail.map { $0.can.allows(.invite) } ?? (pond?.mayInvite() ?? false)
         return section("People") {
             HStack(spacing: Space.s) {
                 HStack(spacing: -6) {
