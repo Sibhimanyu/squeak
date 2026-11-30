@@ -144,13 +144,13 @@ describe("Viewer, Member and the Owner", () => {
   it("a Viewer cannot post, message or start anything, by the client or by hand", async () => {
     expect(await V.bridge.message(pondId, threadId, "hi")).toMatchObject({ ok: false, state: "refused" });
     await expect(V.service.requestStart(pondId, { text: "hi", agent: "claude", model: "m" })).rejects.toThrow(
-      /read but not send/,
+      "Viewers can’t start Ducks.",
     );
     await rawCommand(V, pondId, { kind: "message", threadId, text: "forged" });
     await rawCommand(V, pondId, { kind: "start", threadId: "", text: "forged", agent: "claude", model: "m" });
     expect(await A.bridge.runCommands(pondId)).toEqual([
       expect.objectContaining({ ok: false, reason: "Viewers can read but not send." }),
-      expect.objectContaining({ ok: false, reason: "Viewers can read but not send." }),
+      expect.objectContaining({ ok: false, reason: "Viewers can’t start Ducks." }),
     ]);
     expect(A.host.sent.map((s) => s.text)).not.toContain("forged");
   });

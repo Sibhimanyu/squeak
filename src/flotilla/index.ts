@@ -65,7 +65,7 @@ export interface Flotilla {
 export interface FlotillaDeps {
   host: SessionHost;
   /** The one way a chat starts (placement, Duck link); the host's own create is never called from here. */
-  starter: Pick<ChatStarter, "create">;
+  starter: Pick<ChatStarter, "create"> & Partial<Pick<ChatStarter, "defaultsFor">>;
   store: NativeStore;
   workspaces: WorkspaceManager;
   sources: WorkspaceSources;
@@ -280,6 +280,7 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
     bridge,
     ...(roomSync ? { roomSync } : {}),
     projects: () => deps.store.listProjects(),
+    ...(deps.starter.defaultsFor ? { startDefaults: (id: string | null) => deps.starter.defaultsFor!(id) } : {}),
     remoteOf: async (projectId, rootPath) => {
       const root = (projectId ? deps.store.getProject(projectId)?.rootPath : null) ?? rootPath;
       if (!root) return null;

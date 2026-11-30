@@ -368,11 +368,11 @@ describe("a member starts a thread on the owner's Mac", () => {
 
   it("a viewer cannot start one, on the wire or by hand", async () => {
     await expect(V.service.requestStart(pondId, { text: "hi", agent: "claude", model: "m" })).rejects.toThrow(
-      /read but not send/,
+      "Viewers can’t start Ducks.",
     );
     await rawCommand(V, pondId, { kind: "start", threadId: "", text: "hi", agent: "claude", model: "m" });
     expect(await A.bridge.runCommands(pondId)).toEqual([
-      expect.objectContaining({ ok: false, reason: "Viewers can read but not send." }),
+      expect.objectContaining({ ok: false, reason: "Viewers can’t start Ducks." }),
     ]);
     expect(started).toHaveLength(1);
   });
@@ -496,10 +496,7 @@ describe("start answers: a Member's or Viewer's ask, as requestStart answers it 
   }
 
   for (const c of cases) {
-    // A Viewer's refusal says "Viewers can read but not send." today; the fixture's one sentence is "Viewers can’t start
-    // Ducks." Expected failing until 22.2 makes the daemon answer with the shared sentence.
-    const run = c.pond.role === "viewer" ? it.fails : it;
-    run(`${c.name}: ${c.answer.may ? "may, on the owner's Mac" : "refused with its reason"}`, async () => {
+    it(`${c.name}: ${c.answer.may ? "may, on the owner's Mac" : "refused with its reason"}`, async () => {
       expect(await ask(c)).toEqual({ may: c.answer.may, runsOn: c.answer.runsOn, refusal: c.answer.refusal });
     });
   }

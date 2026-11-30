@@ -5,6 +5,7 @@ import { FlotillaBridge } from "./bridge.js";
 import { FlotillaError } from "./types.js";
 import type { FlotillaService } from "./service.js";
 import type { RoomSync } from "./room-sync.js";
+import { newestClaude, planStart, type StartAnswer } from "../native/chat-starter.js";
 
 /** One request as the native server hands it over, after it checked the token. */
 export interface RouteContext {
@@ -45,7 +46,9 @@ export interface MountDeps {
    */
   startInProject?(projectId: string, spec: StartSpec): Promise<{ sessionId: string } | null>;
   /** The native projects on this Mac: each is a local pond from the moment it exists (`ensureLocalPond`). */
-  projects?(): Array<{ id: string; name: string; rootPath: string }>;
+  projects?(): Array<{ id: string; name: string; rootPath: string; kind?: "git" | "folder" }>;
+  /** What a start with no choices uses in a project's Pond (its newest chat's model, else the newest Claude). */
+  startDefaults?(projectId: string | null): StartAnswer["defaults"];
   /** The Room as a Member's Mac reads and posts it (`room-sync.ts`); absent where the host has no Room. */
   roomSync?: RoomSync;
   heartbeatMs?: number;
@@ -80,6 +83,16 @@ export class FlotillaRoutes {
     }
   }
 
+  /** The Pond's start answer: facts from the service and what this Mac holds, decided by `planStart` (spec 22). */
+  private startAnswer(
+    pondId: string,
+    here: { heldHere: boolean; remote: boolean; kind: "git" | "folder" | null; projectId: string | null },
+  ): StartAnswer {
+    // Defaults are read only for an answer that carries them (a refused Pond never asks).
+    const defaults = () => this.deps.startDefaults?.(here.projectId) ?? newestClaude();
+    return planStart({ ...this.deps.service.startFacts(pondId), ...here }, defaults);
+  }
+
   private async route(ctx: RouteContext): Promise<boolean> {
     const { service, bridge } = this.deps;
     const { method, parts } = ctx;
@@ -98,13 +111,19 @@ export class FlotillaRoutes {
         }
       }
       // The host decides whether "Start a thread" is offered: this Mac holds the pond's project, or the pond has a remote.
-      const here = new Set((this.deps.projects?.() ?? []).map((p) => p.id));
+      const held = new Map((this.deps.projects?.() ?? []).map((p) => [p.id, p]));
       const rows = await service.list();
-      const ponds = rows.map((p) => ({
-        ...p,
-        // With own-Mac threads stashed, a pond someone else owns starts only on the owner's Mac (docs/ponds.md).
-        canStartHere: service.startsOnThisMac(p.id) && Boolean((p.projectId && here.has(p.projectId)) || p.gitRemote),
-      }));
+      const ponds = rows.map((p) => {
+        // One answer per Pond (`planStart`, spec 22); `canStartHere` stays one release as what it derives to.
+        const project = p.projectId ? held.get(p.projectId) : undefined;
+        const start = this.startAnswer(p.id, {
+          heldHere: Boolean(project),
+          remote: Boolean(p.gitRemote),
+          kind: project?.kind ?? null,
+          projectId: p.projectId ?? null,
+        });
+        return { ...p, start, canStartHere: start.may && start.runsOn === "here" };
+      });
       ctx.json(200, { ponds, cloud: service.hasCloud(), connection: service.overallConnection(rows) });
       return true;
     }

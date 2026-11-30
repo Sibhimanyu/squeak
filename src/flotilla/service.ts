@@ -34,6 +34,8 @@ import {
   memberPolicyView,
   readPolicy,
   START_FROM_ROOM,
+  VIEWERS_CANT_START,
+  effectivePolicy,
   TALK_IN_ROOM,
   type Action,
   type Actor,
@@ -1055,6 +1057,22 @@ export class FlotillaService extends EventEmitter {
     const pond = this.pond(pondId);
     if (!decide(this.actorOf(pond), "start-thread", {}, this.policyOf(pond)).ok) return false;
     return pond.role === "owner" || pond.local === true || flag("pondOwnThreads");
+  }
+
+  /** The Pond facts the start answer (`planStart`) decides from, except what this Mac holds (the mount knows that). */
+  startFacts(pondId: string): {
+    role: "owner" | "member" | "viewer";
+    startDucks: PolicySettings["startDucks"];
+    shared: boolean;
+    ownThreads: boolean;
+  } {
+    const pond = this.pond(pondId);
+    return {
+      role: pond.role,
+      startDucks: effectivePolicy(this.policyOf(pond), this.selfId(pond)).startDucks,
+      shared: pond.local !== true,
+      ownThreads: flag("pondOwnThreads"),
+    };
   }
 
   gitRemoteOf(pondId: string): string | null {
@@ -2624,7 +2642,7 @@ export class FlotillaService extends EventEmitter {
     if (!flag("pondOwnThreads")) throw new FlotillaError(OWN_THREADS_OFF, 403);
     // The stashed own-Mac mode (flag on) runs on the Member's own Mac with their own account, so it spends nothing of
     // the Owner's; a Duck that runs on the Owner's Mac is asked for with `requestStart` and waits for approval.
-    await this.allowLive(pond, "start-thread", {}, VIEWERS_READ);
+    await this.allowLive(pond, "start-thread", {}, VIEWERS_CANT_START);
   }
 
   /** A Member's Mac takes the policy the Owner's meta document carries. True when it changed. */
@@ -4686,7 +4704,7 @@ export class FlotillaService extends EventEmitter {
   ): Promise<{ requestId: string; ownerName: string }> {
     const pond = this.activePond(pondId);
     if (pond.role === "owner") throw new FlotillaError("That is your own Mac: start the thread here.");
-    const members = await this.allowLive(pond, "start-duck", { via: "direct" }, VIEWERS_READ);
+    const members = await this.allowLive(pond, "start-duck", { via: "direct" }, VIEWERS_CANT_START);
     const ownerId = memberIdOf(pond.ownerKey);
     const owner = members.get(ownerId);
     if (!owner) throw new FlotillaError("Can't reach Squeak's cloud.", 503);
@@ -5075,6 +5093,7 @@ export class FlotillaService extends EventEmitter {
   /** The fixed sentence for a refused command: the older ones keep their words, the policy's say what to do instead. */
   private commandRefusal(kind: (typeof COMMAND_KINDS)[number], reason: string): string {
     if (reason === TALK_IN_ROOM || reason === START_FROM_ROOM) return reason;
+    if (kind === "start") return VIEWERS_CANT_START;
     return kind === "stop" ? ONLY_OWNER_STOPS : VIEWERS_READ;
   }
 
