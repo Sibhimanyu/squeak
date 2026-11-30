@@ -996,7 +996,7 @@ export interface RemoteBridgeDependencies {
     changePin(current: string, next: string): Promise<{ ok: true } | { ok: false; reason: string }>;
     /** Change, turn off, turn on or reset the pin (voice/pin-keeper.ts); a reset needs no current pin. */
     pinAction(action: PinAction): Promise<{ ok: true } | { ok: false; reason: string }>;
-    /** Update the Home Assistant add-on (voice/addon-update.ts): `{ gatewayUpdate: true }`. Absent: refused. */
+    /** Update the Home Assistant add-on (voice/gateway-update.ts): `{ gatewayUpdate: true }`. Absent: refused. */
     gatewayUpdate?(): Promise<{ ok: true } | { ok: false; reason: string }>;
     /**
      * The sample the Mac app's "Play sample" plays (an 8 kHz mono WAV made with the call voice); null when it could

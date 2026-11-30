@@ -5,8 +5,8 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { DocTree } from "../remote/mirror-store.js";
-import { addonVersion, resolveCredentials, type CredentialDeps } from "./gateway-main.js";
-import { codeFingerprint, readSavedPairing, startStatusReporter, writeSavedPairing } from "./addon-pairing.js";
+import { gatewayVersion, resolveCredentials, type CredentialDeps } from "./gateway-main.js";
+import { codeFingerprint, readSavedPairing, startStatusReporter, writeSavedPairing } from "./gateway-pairing.js";
 import { readGatewayStatus } from "./gateway-status-protocol.js";
 import {
   PAIR_GRANT_ID,
@@ -82,7 +82,7 @@ describe("resolveCredentials with a pairing_code left in the options", () => {
       return fresh;
     };
     // The tried file holds this code's fingerprint, as after a first (failed) attempt.
-    const { codeFingerprint } = await import("./addon-pairing.js");
+    const { codeFingerprint } = await import("./gateway-pairing.js");
     fs.writeFileSync(t.deps.triedFile, codeFingerprint(t.made.code));
     const got = await resolveCredentials({ SQUEAK_VOICE_PAIRING_CODE: t.made.code }, t.deps);
     expect(shown).toBe(1);
@@ -180,8 +180,8 @@ describe("helpers", () => {
   it("reads the version from config.yaml", () => {
     const file = path.join(tmp(), "config.yaml");
     fs.writeFileSync(file, 'name: Squeak Voice\nversion: "0.7.0"\nslug: x\n');
-    expect(addonVersion(file)).toBe("0.7.0");
-    expect(addonVersion(path.join(tmp(), "none"))).toBe("unknown");
+    expect(gatewayVersion(file)).toBe("0.7.0");
+    expect(gatewayVersion(path.join(tmp(), "none"))).toBe("unknown");
   });
 });
 

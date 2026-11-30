@@ -4,7 +4,7 @@ import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { generateChannel } from "../remote/remote-crypto.js";
 import {
-  AddonUpdater,
+  GatewayUpdater,
   cleanVersion,
   isNewer,
   LATEST_CONFIG_URL,
@@ -19,12 +19,12 @@ import {
   SUPERVISOR_INFO_URL,
   SUPERVISOR_RELOAD_URL,
   type FetchLike,
-} from "./addon-update.js";
-import { panelState } from "./addon-panel.js";
-import { gatewayStatusNow } from "./addon-pairing.js";
+} from "./gateway-update.js";
+import { panelState } from "./gateway-panel.js";
+import { gatewayStatusNow } from "./gateway-pairing.js";
 import { VoiceGateway } from "./gateway.js";
 import { readGatewayStatus, sealGatewayStatus } from "./gateway-status-protocol.js";
-import { OLD_ADDON, RelayLine } from "./relay-line.js";
+import { OLD_GATEWAY, RelayLine } from "./relay-line.js";
 import {
   newCallId,
   readGatewayCommand,
@@ -138,13 +138,13 @@ describe("version helpers", () => {
   });
 });
 
-describe("AddonUpdater.look", () => {
+describe("GatewayUpdater.look", () => {
   it("keeps the last good answer when a look fails or is garbage", async () => {
     const good = fakeFetch({ latest: "0.10.1" });
-    const updater = new AddonUpdater({ version: "0.10.0", fetch: good.fetchFn });
+    const updater = new GatewayUpdater({ version: "0.10.0", fetch: good.fetchFn });
     expect(await updater.look()).toBe("0.10.1");
     for (const latest of [new Error("offline"), { status: 500 }, "garbage"] as const) {
-      const next = new AddonUpdater({ version: "0.10.0", fetch: fakeFetch({ latest }).fetchFn });
+      const next = new GatewayUpdater({ version: "0.10.0", fetch: fakeFetch({ latest }).fetchFn });
       expect(await next.look()).toBeNull();
     }
     const flaky = fakeFetch({ latest: new Error("offline") });
@@ -156,15 +156,15 @@ describe("AddonUpdater.look", () => {
 
   it("never sends the token to the version look", async () => {
     const f = fakeFetch({});
-    await new AddonUpdater({ version: "0.10.0", fetch: f.fetchFn, token: TOKEN }).look();
+    await new GatewayUpdater({ version: "0.10.0", fetch: f.fetchFn, token: TOKEN }).look();
     expect(JSON.stringify(f.calls)).not.toContain(TOKEN);
   });
 });
 
-describe("AddonUpdater.update", () => {
+describe("GatewayUpdater.update", () => {
   async function ready(version: string, options: Parameters<typeof fakeFetch>[0] = {}, token: string | null = TOKEN) {
     const f = fakeFetch({ running: version, ...options });
-    const updater = new AddonUpdater({ version, fetch: f.fetchFn, token: token ?? undefined });
+    const updater = new GatewayUpdater({ version, fetch: f.fetchFn, token: token ?? undefined });
     return { updater, calls: f.calls };
   }
   const urls = (calls: Array<{ url: string }>) => calls.map((c) => c.url);
@@ -268,7 +268,7 @@ describe("AddonUpdater.update", () => {
     vi.useFakeTimers();
     try {
       const f = fakeFetch({});
-      const updater = new AddonUpdater({
+      const updater = new GatewayUpdater({
         version: "0.10.0",
         token: TOKEN,
         fetch: (url, init) =>
@@ -501,7 +501,7 @@ describe("the Mac asking the add-on to update, through the relay", () => {
     await db.stop();
   });
 
-  async function start(updater: AddonUpdater | null | undefined) {
+  async function start(updater: GatewayUpdater | null | undefined) {
     gateway = new VoiceGateway({
       store,
       channel,
@@ -518,7 +518,7 @@ describe("the Mac asking the add-on to update, through the relay", () => {
 
   async function updaterFor(version: string, latest: string, install: number | Error, token = TOKEN) {
     const f = fakeFetch({ latest, running: version, install, info: { available: isNewer(latest, version) } });
-    const updater = new AddonUpdater({ version, fetch: f.fetchFn, token });
+    const updater = new GatewayUpdater({ version, fetch: f.fetchFn, token });
     await updater.look();
     return { updater, calls: f.calls };
   }
@@ -526,7 +526,7 @@ describe("the Mac asking the add-on to update, through the relay", () => {
   it("writes the reply BEFORE it asks the Supervisor, and the event log names the version", async () => {
     const f = fakeFetch({ latest: "0.10.1", install: 200 });
     let replyWrittenWhenSupervisorCalled = false;
-    const updater = new AddonUpdater({
+    const updater = new GatewayUpdater({
       version: "0.10.0",
       token: TOKEN,
       fetch: async (url, init) => {
@@ -558,7 +558,7 @@ describe("the Mac asking the add-on to update, through the relay", () => {
 
   it("with no token the reply is the plain refusal", async () => {
     const f = fakeFetch({ latest: "0.10.1" });
-    const updater = new AddonUpdater({ version: "0.10.0", fetch: f.fetchFn });
+    const updater = new GatewayUpdater({ version: "0.10.0", fetch: f.fetchFn });
     await updater.look();
     const line = await start(updater);
     expect(await line.gatewayCommand("update")).toEqual({
@@ -600,7 +600,7 @@ describe("the Mac asking the add-on to update, through the relay", () => {
       },
     } as unknown as ConstructorParameters<typeof RelayLine>[0]["store"];
     const quiet = new RelayLine({ store: silent, channel, key, now: () => clock });
-    expect(await quiet.gatewayCommand("update")).toEqual({ ok: false, reason: OLD_ADDON });
+    expect(await quiet.gatewayCommand("update")).toEqual({ ok: false, reason: OLD_GATEWAY });
   });
 
   it("drops a gwcmd with extra keys, a bad action, a stale time or the wrong key, and never calls the Supervisor", async () => {
@@ -653,7 +653,7 @@ describe("reloading Home Assistant's store", () => {
   const make = (reload: number | Error, token: string | null = TOKEN) => {
     const f = fakeFetch({ latest: "0.11.1", reload });
     return {
-      updater: new AddonUpdater({ version: "0.11.0", fetch: f.fetchFn, token: token ?? undefined }),
+      updater: new GatewayUpdater({ version: "0.11.0", fetch: f.fetchFn, token: token ?? undefined }),
       calls: f.calls,
     };
   };
@@ -709,7 +709,7 @@ describe("the 'check' command", () => {
 
   it("reloads, looks, publishes the status and replies ok, with a note and no token anywhere", async () => {
     const f = fakeFetch({ latest: "0.11.1", reload: 200 });
-    const updater = new AddonUpdater({ version: "0.11.0", fetch: f.fetchFn, token: TOKEN });
+    const updater = new GatewayUpdater({ version: "0.11.0", fetch: f.fetchFn, token: TOKEN });
     const events: string[] = [];
     const publish = vi.fn(() => {
       // The look has happened by the time the status goes out.
@@ -752,6 +752,6 @@ describe("the 'check' command", () => {
       },
     } as unknown as ConstructorParameters<typeof RelayLine>[0]["store"];
     const quiet = new RelayLine({ store: silent, channel, key, now: () => clock });
-    expect(await quiet.gatewayCommand("check", 50)).toEqual({ ok: false, reason: OLD_ADDON });
+    expect(await quiet.gatewayCommand("check", 50)).toEqual({ ok: false, reason: OLD_GATEWAY });
   });
 });

@@ -16,7 +16,7 @@ import {
 } from "./relay-protocol.js";
 import { audioPath, callAudioId, readAudio } from "./memo-protocol.js";
 import type { PinKeeper } from "./pin-keeper.js";
-import type { AddonUpdater } from "./addon-update.js";
+import type { GatewayUpdater } from "./gateway-update.js";
 
 export type GatewayStore = Pick<CloudStore, "get" | "list" | "set" | "delete" | "watch">;
 
@@ -45,7 +45,7 @@ export interface GatewayDependencies {
   canAnswer?: () => boolean;
   pins?: Pick<PinKeeper, "change" | "disable" | "enable" | "reset" | "status" | "policy" | "setPolicy"> | null;
   /** Updates the add-on on the Mac's word; absent: such a command is refused. */
-  updater?: (Pick<AddonUpdater, "update" | "latest"> & Partial<Pick<AddonUpdater, "look" | "reloadStore">>) | null;
+  updater?: (Pick<GatewayUpdater, "update" | "latest"> & Partial<Pick<GatewayUpdater, "look" | "reloadStore">>) | null;
   /** Publishes the add-on's status now (`startStatusReporter`'s send); absent: the next 30 s report carries it. */
   publishStatus?: () => void;
   /**

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { DocTree } from "../remote/mirror-store.js";
-import { claimWithMac, CLAIM_ROTATE_MS } from "./addon-claim.js";
+import { claimWithMac, CLAIM_ROTATE_MS } from "./gateway-claim-request.js";
 import {
   CLAIM_GRANT_ID,
   CLAIM_REQUEST_ID,

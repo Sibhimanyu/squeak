@@ -1,7 +1,7 @@
 import http from "node:http";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { startPanel, type PanelSources } from "./addon-panel.js";
+import { startPanel, type PanelSources } from "./gateway-panel.js";
 
 const stops: Array<() => void> = [];
 afterEach(() => stops.splice(0).forEach((s) => s()));
@@ -36,7 +36,7 @@ function get(
   });
 }
 
-describe("addon panel notice", () => {
+describe("gateway panel notice", () => {
   it("carries the notice while unpaired, and never once paired", async () => {
     for (const [paired, want] of [
       [false, "An old pairing code is still set."],
@@ -50,7 +50,7 @@ describe("addon panel notice", () => {
   });
 });
 
-describe("addon panel", () => {
+describe("gateway panel", () => {
   it("serves state to a local/supervisor address", async () => {
     const p = await startPanel(sources(false), { port: 0, host: "127.0.0.1" });
     stops.push(p.stop);

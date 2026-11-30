@@ -39,7 +39,7 @@ function setup(existing: { channel: string; key: string } | null = null) {
     cleanupMs: 10,
     restartMs: 5,
   });
-  const addon = (code = makeClaimCode()) => {
+  const gateway = (code = makeClaimCode()) => {
     const pair = newClaimKeyPair();
     const flat = normalizeClaimCode(code)!;
     tree.set(
@@ -48,13 +48,13 @@ function setup(existing: { channel: string; key: string } | null = null) {
     );
     return { code, flat, pair };
   };
-  return { claim, tree, addon, saved, restart, advance: (ms: number) => void (now += ms), now: () => now };
+  return { claim, tree, gateway, saved, restart, advance: (ms: number) => void (now += ms), now: () => now };
 }
 
 describe("GatewayClaim", () => {
   it("reads the add-on's request, shows it without a verify, and seals the Mac's channel on approve", async () => {
     const t = setup();
-    const { code, flat, pair } = t.addon();
+    const { code, flat, pair } = t.gateway();
     const started = await t.claim.start(code.toLowerCase().replace("-", " "));
     expect(started).toMatchObject({ ok: true, name: "Squeak Voice", version: "0.9.0" });
     expect(t.claim.view()).toEqual({
@@ -77,7 +77,7 @@ describe("GatewayClaim", () => {
   it("reuses the Mac's channel and key and does not restart when it already has them", async () => {
     const key = Buffer.alloc(32, 3).toString("base64");
     const t = setup({ channel: "c".repeat(22), key });
-    const { code, flat, pair } = t.addon();
+    const { code, flat, pair } = t.gateway();
     await t.claim.start(code);
     await t.claim.approve(true);
     const grant = readClaimGrant(
@@ -119,15 +119,15 @@ describe("GatewayClaim", () => {
 
   it("decline deletes the request; expiry refuses approve; a new claim replaces the old", async () => {
     const t = setup();
-    const a = t.addon();
+    const a = t.gateway();
     await t.claim.start(a.code);
     expect(await t.claim.approve(false)).toEqual({ ok: true });
     expect(t.tree.get(claimPath(claimIdOf(a.flat), CLAIM_REQUEST_ID))).toBeNull();
     expect(t.claim.view()).toBeNull();
 
-    const b = t.addon();
+    const b = t.gateway();
     await t.claim.start(b.code);
-    const c = t.addon();
+    const c = t.gateway();
     await t.claim.start(c.code);
     t.advance(CLAIM_TTL_MS + 1);
     expect(t.claim.view()?.state).toBe("expired");
@@ -137,7 +137,7 @@ describe("GatewayClaim", () => {
 
   it("never puts the code, channel or key in the view", async () => {
     const t = setup();
-    const { code, flat } = t.addon();
+    const { code, flat } = t.gateway();
     await t.claim.start(code);
     await t.claim.approve(true);
     const text = JSON.stringify(t.claim.view());

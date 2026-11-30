@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { generateChannel } from "../remote/remote-crypto.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
-import { addonSupports, READBACK_STREAM_ADDON } from "./addon-update.js";
+import { gatewaySupports, READBACK_STREAM_GATEWAY } from "./gateway-update.js";
 import { ANSWER_LATE_MS, readBackSpeech, speakReply, type AnswerFollower } from "./answer-audio.js";
 import type { Clip } from "./clips.js";
 import { newChatReadBack, readBackSentence } from "./inbound-flow.js";
@@ -80,10 +80,10 @@ describe("the read-back cut into parts", () => {
 
 describe("the version gate", () => {
   it("streams a read-back only to an add-on from 0.19.0", () => {
-    expect(READBACK_STREAM_ADDON).toBe("0.19.0");
-    expect(addonSupports("0.18.9", READBACK_STREAM_ADDON)).toBe(false);
-    expect(addonSupports("0.19.0", READBACK_STREAM_ADDON)).toBe(true);
-    expect(addonSupports(null, READBACK_STREAM_ADDON)).toBe(false);
+    expect(READBACK_STREAM_GATEWAY).toBe("0.19.0");
+    expect(gatewaySupports("0.18.9", READBACK_STREAM_GATEWAY)).toBe(false);
+    expect(gatewaySupports("0.19.0", READBACK_STREAM_GATEWAY)).toBe(true);
+    expect(gatewaySupports(null, READBACK_STREAM_GATEWAY)).toBe(false);
   });
 });
 

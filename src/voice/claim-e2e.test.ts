@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
-import { claimWithMac } from "./addon-claim.js";
+import { claimWithMac } from "./gateway-claim-request.js";
 import { GatewayClaim } from "./gateway-claim.js";
 
 const DB = "https://squeak-x-default-rtdb.asia-southeast1.firebasedatabase.app";
@@ -24,7 +24,7 @@ describe("claiming the add-on from the Mac, both real sides on one rendezvous", 
     const saved: Array<{ channel: string; key: string }> = [];
     let restarted = 0;
 
-    const addon = claimWithMac({
+    const gateway = claimWithMac({
       store: shared,
       now: Date.now,
       version: "0.9.0",
@@ -53,7 +53,7 @@ describe("claiming the add-on from the Mac, both real sides on one rendezvous", 
     expect(mac.view()?.state).toBe("request");
     expect(await mac.approve(true)).toEqual({ ok: true });
 
-    const grant = await addon;
+    const grant = await gateway;
     expect(grant.databaseUrl).toBe(DB);
     expect(saved).toHaveLength(1);
     expect(grant.channel).toBe(saved[0]!.channel);

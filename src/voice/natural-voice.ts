@@ -60,7 +60,7 @@ const MLX_RENDER_TIMEOUT_MS = 60_000;
 /** Most time a call waits for its clips before ringing without the rest. */
 export const CLIPS_BUDGET_MS = 25_000;
 /** An add-on that cannot take clips after dialling gets them in the request, so the ring waits: keep that short. */
-export const OLD_ADDON_CLIPS_BUDGET_MS = 6_000;
+export const OLD_GATEWAY_CLIPS_BUDGET_MS = 6_000;
 export const VOICE_PREVIEW_TEXT = "Hello, this is Squeak. Your agent needs an answer. Which way should we go?";
 const SOURCE_RATE = 24_000;
 /** Silence around every line clip: media takes a moment to start, and the first syllable was eaten ("egram"). */

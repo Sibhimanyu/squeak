@@ -2,7 +2,7 @@ import http from "node:http";
 import type { AddressInfo } from "node:net";
 
 import type { GatewayLogLine } from "./gateway-log-protocol.js";
-import { cleanVersion, isNewer } from "./addon-update.js";
+import { cleanVersion, isNewer } from "./gateway-update.js";
 
 /**
  * The add-on's page in Home Assistant's sidebar (ingress; docs: .context/claim-flow-contract.md). It answers only the

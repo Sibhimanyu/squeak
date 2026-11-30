@@ -3,18 +3,18 @@
  * app can offer an update (or say "up to date") without waiting for the add-on's own 6-hourly look. Nothing in any
  * message chooses the URL; no secret is sent, kept or logged.
  */
-import { LATEST_CONFIG_URL, parseConfigVersion, type FetchLike } from "./addon-update.js";
+import { LATEST_CONFIG_URL, parseConfigVersion, type FetchLike } from "./gateway-update.js";
 
 const FETCH_TIMEOUT_MS = 10_000;
 const MIN_GAP_MS = 60_000;
 const MAX_CONFIG_BYTES = 64 * 1024;
 
-export interface AddonVersionCheckOptions {
+export interface GatewayVersionCheckOptions {
   fetch?: FetchLike;
   now?: () => number;
 }
 
-export class AddonVersionCheck {
+export class GatewayVersionCheck {
   private version: string | null = null;
   private at: number | undefined;
   private lastTry = Number.NEGATIVE_INFINITY;
@@ -23,7 +23,7 @@ export class AddonVersionCheck {
   private readonly fetchFn: FetchLike;
   private readonly now: () => number;
 
-  constructor(options: AddonVersionCheckOptions = {}) {
+  constructor(options: GatewayVersionCheckOptions = {}) {
     this.fetchFn = options.fetch ?? ((url, init) => fetch(url, init));
     this.now = options.now ?? Date.now;
   }

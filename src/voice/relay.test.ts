@@ -10,7 +10,7 @@ import type { CallResult } from "./baresip-line.js";
 import type { CallDialog, CallScript } from "./dialog.js";
 import { VoiceGateway } from "./gateway.js";
 import { PinKeeper } from "./pin-keeper.js";
-import { OLD_ADDON, RelayLine, relayLineFor, type RelayStore } from "./relay-line.js";
+import { OLD_GATEWAY, RelayLine, relayLineFor, type RelayStore } from "./relay-line.js";
 import { requestPath, sealRequest } from "./relay-protocol.js";
 
 const script: CallScript = {
@@ -307,11 +307,11 @@ describe("Mac and gateway through the relay", () => {
         },
       } as unknown as RelayStore;
       const line = new RelayLine({ store: silent, channel, key, now: () => clock });
-      expect(await line.pinControl({ action: "status" })).toEqual({ ok: false, reason: OLD_ADDON });
-      expect(OLD_ADDON).toBe("The Home Assistant add-on is too old to do that: update it.");
+      expect(await line.pinControl({ action: "status" })).toEqual({ ok: false, reason: OLD_GATEWAY });
+      expect(OLD_GATEWAY).toBe("The Home Assistant add-on is too old to do that: update it.");
       const changed = await line.changePin("4821", "1357");
       expect(changed).toMatchObject({ ok: false });
-      expect((changed as { reason: string }).reason).not.toBe(OLD_ADDON);
+      expect((changed as { reason: string }).reason).not.toBe(OLD_GATEWAY);
     });
 
     it("a gateway with no keeper refuses a pin control", async () => {

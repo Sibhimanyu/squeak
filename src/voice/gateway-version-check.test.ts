@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { LATEST_CONFIG_URL, type FetchLike } from "./addon-update.js";
-import { AddonVersionCheck } from "./addon-version-check.js";
+import { LATEST_CONFIG_URL, type FetchLike } from "./gateway-update.js";
+import { GatewayVersionCheck } from "./gateway-version-check.js";
 
 const config = (v: string) => `name: Squeak Voice\nversion: "${v}"\n`;
 
@@ -15,11 +15,11 @@ function setup(answers: Array<string | Error | { status: number }>) {
     return { ok: true, status: 200, text: async () => a };
   };
   let t = 1_000_000;
-  const check = new AddonVersionCheck({ fetch: fetchFn, now: () => t });
+  const check = new GatewayVersionCheck({ fetch: fetchFn, now: () => t });
   return { check, urls, advance: (ms: number) => (t += ms) };
 }
 
-describe("AddonVersionCheck", () => {
+describe("GatewayVersionCheck", () => {
   it("reads the version from the fixed address and records when", async () => {
     const { check, urls } = setup([config("0.10.1")]);
     expect(await check.latest()).toBe("0.10.1");

@@ -39,7 +39,7 @@ export function sealPhoneMove(channelKey: string, location: CloudLocation, at: n
 }
 
 /** The add-on channel's move: sealed and bound to its direction and id. */
-export function sealAddonMove(channelKey: string, location: CloudLocation, at: number): ChannelDoc {
+export function sealGatewayMove(channelKey: string, location: CloudLocation, at: number): ChannelDoc {
   return sealBody(channelKey, "move", MOVE_DOC, bodyOf(location, at), at);
 }
 
@@ -59,7 +59,7 @@ export function readPhoneMove(channelKey: string, doc: ChannelDoc): Move | null 
   }
 }
 
-export function readAddonMove(channelKey: string, doc: ChannelDoc): Move | null {
+export function readGatewayMove(channelKey: string, doc: ChannelDoc): Move | null {
   return parse(openBody(channelKey, "move", MOVE_DOC, doc));
 }
 
@@ -67,7 +67,7 @@ export function readAddonMove(channelKey: string, doc: ChannelDoc): Move | null 
  * Watches an add-on channel's `move` on the store it is on and calls `onMove` for a verified one newer than
  * `lastAt` (kept by the caller across restarts). The returned function stops it.
  */
-export function watchAddonMove(args: {
+export function watchGatewayMove(args: {
   store: Pick<CloudStore, "get" | "watch">;
   channel: string;
   key: string;
@@ -82,7 +82,7 @@ export function watchAddonMove(args: {
     busy = true;
     try {
       const doc = await args.store.get(movePath(args.channel));
-      const move = doc ? readAddonMove(args.key, doc) : null;
+      const move = doc ? readGatewayMove(args.key, doc) : null;
       if (move && move.at > args.lastAt()) await args.onMove(move);
     } catch {
       // Offline for a moment: the next wake or poll looks again.
