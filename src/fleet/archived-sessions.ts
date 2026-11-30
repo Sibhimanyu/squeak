@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 
+import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
 import type { FleetSession } from "./types.js";
 
@@ -87,27 +89,25 @@ export class ArchivedSessions {
   }
 
   private load(): void {
-    try {
-      const parsed = JSON.parse(fs.readFileSync(this.file, "utf8")) as { archived?: unknown };
-      const archived = parsed.archived;
-      if (!archived || typeof archived !== "object" || Array.isArray(archived)) return;
-      for (const [key, value] of Object.entries(archived)) {
-        const at = (value as { archivedAt?: unknown } | null)?.archivedAt;
-        if (ArchivedSessions.validKey(key) && typeof at === "string" && !Number.isNaN(Date.parse(at))) {
-          this.records[key] = { archivedAt: at };
-        }
+    // No file yet, or a bad one: start empty (archiving is a view preference, never worth failing for).
+    const parsed = readJson(
+      this.file,
+      z.custom<{ archived?: unknown }>((v) => typeof v === "object" && v !== null),
+    );
+    const archived = parsed?.archived;
+    if (!archived || typeof archived !== "object" || Array.isArray(archived)) return;
+    for (const [key, value] of Object.entries(archived)) {
+      const at = (value as { archivedAt?: unknown } | null)?.archivedAt;
+      if (ArchivedSessions.validKey(key) && typeof at === "string" && !Number.isNaN(Date.parse(at))) {
+        this.records[key] = { archivedAt: at };
       }
-    } catch {
-      // No file yet, or a bad one: start empty (archiving is a view preference, never worth failing for).
     }
   }
 
   private save(): void {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ v: 1, archived: this.records }), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      writeJsonAtomic(this.file, { v: 1, archived: this.records }, { mode: 0o600 });
     } catch (error) {
       logger.warn("could not save archived sessions", {
         error: error instanceof Error ? error.message : String(error),

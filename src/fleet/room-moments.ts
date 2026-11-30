@@ -1,8 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 
 import { NativeHostError } from "../native/client.js";
 import type { RoomMoments } from "../native/room-moments.js";
+import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
 
 /**
@@ -220,8 +222,12 @@ export class RoomMomentNotifier {
   }
 
   private load(): State {
+    const raw = readJson(
+      this.deps.file,
+      z.custom<Partial<State>>((v) => typeof v === "object" && v !== null),
+    );
+    if (!raw) return { next: 1, cursors: {}, blocked: [], approvals: [], handles: {} };
     try {
-      const raw = JSON.parse(fs.readFileSync(this.deps.file, "utf8")) as Partial<State>;
       const strings = (v: unknown): string[] =>
         Array.isArray(v) ? v.filter((k): k is string => typeof k === "string") : [];
       return {
@@ -239,9 +245,7 @@ export class RoomMomentNotifier {
   private save(): void {
     try {
       fs.mkdirSync(path.dirname(this.deps.file), { recursive: true });
-      const temp = `${this.deps.file}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, `${JSON.stringify(this.state)}\n`, { mode: 0o600 });
-      fs.renameSync(temp, this.deps.file);
+      writeJsonAtomic(this.deps.file, this.state, { mode: 0o600, newline: true });
     } catch (error) {
       logger.warn("room moments state not saved", { error: error instanceof Error ? error.message : String(error) });
     }

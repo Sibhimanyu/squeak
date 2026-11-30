@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
+import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
 import type { ChatModel } from "./chat-models.js";
 import { SPLIT_WORKERS } from "./work-split.js";
@@ -147,13 +149,8 @@ export class ChatPresetsStore {
     private readonly file: string,
     private readonly models: () => ChatModel[] = () => [],
   ) {
-    let raw: unknown;
-    try {
-      raw = JSON.parse(fs.readFileSync(file, "utf8"));
-    } catch {
-      return; // Nothing saved, or unreadable: the built-in defaults stand.
-    }
-    if (!isRecord(raw)) return;
+    const raw = readJson(file, z.unknown());
+    if (!isRecord(raw)) return; // Nothing saved, or unreadable: the built-in defaults stand.
     this.doc = this.readDoc(raw);
     // The old file held a setup per agent: its Claude ones become the shared presets, Codex's are dropped. Once.
     if (raw.version !== 2) {
@@ -275,8 +272,6 @@ export class ChatPresetsStore {
 
   private save(doc: StoredPresets): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const temp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600 });
-    fs.renameSync(temp, this.file);
+    writeJsonAtomic(this.file, doc, { mode: 0o600, space: 2, newline: true });
   }
 }

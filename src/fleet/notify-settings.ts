@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { z } from "zod";
 
+import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
 import { PUSH_KINDS, shouldPush } from "./attention.js";
 import type { AttentionKind, FleetSession } from "./types.js";
@@ -305,12 +307,9 @@ export class NotifySettingsStore {
   }
 
   private load(): NotifySettings {
-    try {
-      const raw = JSON.parse(fs.readFileSync(this.file, "utf8")) as Record<string, unknown>;
-      return { telegram: normalizeChannel(raw?.telegram), cliq: normalizeChannel(raw?.cliq) };
-    } catch {
-      return defaultNotifySettings();
-    }
+    const raw = readJson(this.file, z.record(z.string(), z.unknown()));
+    if (!raw) return defaultNotifySettings();
+    return { telegram: normalizeChannel(raw.telegram), cliq: normalizeChannel(raw.cliq) };
   }
 
   /** Applies one strictly validated change to one channel and saves; the new settings, or why not. */
@@ -337,8 +336,6 @@ export class NotifySettingsStore {
 
   private save(settings: NotifySettings): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const temp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
-    fs.renameSync(temp, this.file);
+    writeJsonAtomic(this.file, settings, { mode: 0o600, space: 2, newline: true });
   }
 }
