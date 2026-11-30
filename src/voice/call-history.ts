@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { logger } from "../utils/logger.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * Every phone call Squeak made, for the apps' Calls page (docs: .context/calls-page-contract.md). Kept on this Mac
@@ -109,9 +110,7 @@ export class CallHistory {
   private save(): void {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const temp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, `${JSON.stringify({ v: 1, calls: this.entries })}\n`, { mode: 0o600 });
-      fs.renameSync(temp, this.file);
+      writeJsonAtomic(this.file, { v: 1, calls: this.entries }, { mode: 0o600, newline: true });
     } catch (error) {
       logger.warn("call history could not be saved", { error: error instanceof Error ? error.message : String(error) });
     }

@@ -17,6 +17,7 @@ import {
 import { GATEWAY_STATUS_ID, sealGatewayStatus, type GatewayStatusDoc } from "./gateway-status-protocol.js";
 import { resultPath } from "./relay-protocol.js";
 import { cleanVersion } from "./gateway-update.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /** What pairing leaves behind in the add-on's own storage: the three things the old options used to hold. */
 export interface SavedPairing {
@@ -72,9 +73,7 @@ export function readSavedPairing(file: string): SavedPairing | null {
 /** Written whole, then moved into place, so a crash never leaves half a key. */
 export function writeSavedPairing(file: string, pairing: SavedPairing): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const temp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(pairing), { mode: 0o600 });
-  fs.renameSync(temp, file);
+  writeJsonAtomic(file, pairing, { mode: 0o600 });
 }
 
 /** A hash, not the code: enough to know this one was already tried without keeping its secret. */

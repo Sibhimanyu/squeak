@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { logger } from "../utils/logger.js";
 import { PIN_FORMAT } from "./relay-protocol.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 const WRONG_TRIES = 5;
 const LOCKOUT_MS = 10 * 60_000;
@@ -119,13 +120,11 @@ export class PinKeeper {
   private write(pin: { pin: string } | { off: true } | null, policy: PinPolicy | null): boolean {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const temp = `${this.file}.${process.pid}.tmp`;
       const body = {
         ...(pin ?? {}),
         ...(policy ? { policy: { outgoing: policy.outgoing, incoming: policy.incoming } } : {}),
       };
-      fs.writeFileSync(temp, `${JSON.stringify(body)}\n`, { mode: 0o600 });
-      fs.renameSync(temp, this.file);
+      writeJsonAtomic(this.file, body, { mode: 0o600, newline: true });
       return true;
     } catch (error) {
       logger.warn("voice pin could not be saved", { error: error instanceof Error ? error.message : String(error) });

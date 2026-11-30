@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { logger } from "../utils/logger.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * What a phone call in progress needs from the Mac, saved in `voice-call-state.json` (0600, atomic) so a daemon restart
@@ -65,9 +66,7 @@ export function loadCallState(file: string): CallStateFile | null {
 export function saveCallState(file: string, state: CallStateFile): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const temp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(state), { mode: 0o600 });
-    fs.renameSync(temp, file);
+    writeJsonAtomic(file, state, { mode: 0o600 });
   } catch (error) {
     logger.warn("voice call state could not be saved", {
       error: error instanceof Error ? error.message : String(error),

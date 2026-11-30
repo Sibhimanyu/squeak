@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { logger } from "../utils/logger.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * The one voice setting a person changes day to day, saved in `voice-settings.json` and edited from the
@@ -335,9 +336,7 @@ export class VoiceSettingsStore {
   private save(next: VoiceSettings): boolean {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const temp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 });
-      fs.renameSync(temp, this.file);
+      writeJsonAtomic(this.file, next, { mode: 0o600, space: 2, newline: true });
     } catch (error) {
       logger.warn("voice settings could not be saved", {
         error: error instanceof Error ? error.message : String(error),

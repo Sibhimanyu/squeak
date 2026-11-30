@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { FleetSession } from "../fleet/types.js";
 import { logger } from "../utils/logger.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * Favourite workspaces for calling in, saved in `voice-favorites.json` and edited from the Mac app: a digit
@@ -95,9 +96,7 @@ export class VoiceFavoritesStore {
   private save(next: VoiceFavorite[]): boolean {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const temp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, `${JSON.stringify({ favorites: next }, null, 2)}\n`, { mode: 0o600 });
-      fs.renameSync(temp, this.file);
+      writeJsonAtomic(this.file, { favorites: next }, { mode: 0o600, space: 2, newline: true });
     } catch (error) {
       logger.warn("voice favourites could not be saved", {
         error: error instanceof Error ? error.message : String(error),

@@ -5,6 +5,7 @@ import { logger } from "../utils/logger.js";
 import type { CallEntry, CallHistory } from "./call-history.js";
 import { sentSummary } from "./call-summary.js";
 import type { GatewayLogLine } from "./gateway-log-protocol.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * The step-by-step log behind each call on the Calls page. Two sources, both kept on this Mac only (0600, atomic
@@ -74,9 +75,7 @@ function readRing(file: string, source: CallEventSource, max: number): StoredEve
 function writeRing(file: string, events: StoredEvent[]): void {
   try {
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const temp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, `${JSON.stringify({ v: 1, events })}\n`, { mode: 0o600 });
-    fs.renameSync(temp, file);
+    writeJsonAtomic(file, { v: 1, events }, { mode: 0o600, newline: true });
   } catch (error) {
     logger.warn("call trace could not be saved", { error: error instanceof Error ? error.message : String(error) });
   }

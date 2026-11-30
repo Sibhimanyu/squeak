@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Clip } from "./clips.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /** Most clips kept: the fixed prompts are about 60, the rest are per-chat lines; the oldest go first. */
 const MAX_CLIPS = 200;
@@ -29,9 +30,7 @@ export class ClipStore {
       for (const clip of clips) {
         if (clip.mulaw.length > MAX_CLIP_CHARS) continue;
         const file = this.file(clip.text);
-        const tmp = `${file}.tmp`;
-        fs.writeFileSync(tmp, JSON.stringify({ text: clip.text, mulaw: clip.mulaw }), { mode: 0o600 });
-        fs.renameSync(tmp, file);
+        writeJsonAtomic(file, { text: clip.text, mulaw: clip.mulaw }, { mode: 0o600 });
       }
       this.prune();
     } catch {

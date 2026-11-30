@@ -4,6 +4,7 @@ import path from "node:path";
 
 import type { FleetSession } from "../fleet/types.js";
 import { logger } from "../utils/logger.js";
+import { writeJsonAtomic } from "../utils/json-file.js";
 
 /**
  * "Call me back when you're done": a request made on a call, kept in `voice-callbacks.json` (0600, atomic write) so a
@@ -130,9 +131,7 @@ export class CallbackRequests {
   private save(): void {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const temp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(temp, `${JSON.stringify({ v: 1, requests: this.requests })}\n`, { mode: 0o600 });
-      fs.renameSync(temp, this.file);
+      writeJsonAtomic(this.file, { v: 1, requests: this.requests }, { mode: 0o600, newline: true });
     } catch (error) {
       logger.warn("voice callbacks could not be saved", {
         error: error instanceof Error ? error.message : String(error),
