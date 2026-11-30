@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { newestClaude, planStart, type StartAnswer } from "./chat-starter.js";
 import { SessionHost } from "./host.js";
 import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
@@ -182,5 +183,97 @@ describe("one way to start a duck: placement through the host route", () => {
     expect(ok.status).toBe(201);
     expect(ok.json.session.cwd).toBe(ws.path);
     expect((await h.call("POST", "/native/sessions", { ...body, workspaceId: "nope" })).status).toBe(404);
+  });
+});
+
+// The start answer (spec 22): one pure decision, checked against the fixture the Mac's tests read too.
+describe("ChatStarter.plan: the shared start-answers fixture", () => {
+  interface Case {
+    name: string;
+    pond: {
+      kind: "git" | "folder";
+      remote: boolean;
+      shared: boolean;
+      role: "owner" | "member" | "viewer";
+      heldHere: boolean;
+      startDucks?: "room" | "members-approval" | "members";
+    };
+    answer: Omit<StartAnswer, "defaults">;
+  }
+  const cases = (
+    JSON.parse(fs.readFileSync(new URL("./fixtures/start-answers.json", import.meta.url), "utf8")) as {
+      cases: Case[];
+    }
+  ).cases;
+  const defaults = { agent: "claude" as const, model: "m" };
+
+  for (const c of cases) {
+    it(c.name, () => {
+      const got = planStart(c.pond, () => defaults);
+      const { defaults: given, ...answer } = got;
+      expect(answer).toEqual(c.answer);
+      expect(given).toEqual(c.answer.may ? defaults : null);
+    });
+  }
+
+  it("a Member whose project this Mac lacks still asks the Owner's Mac, with or without a remote", () => {
+    for (const remote of [true, false]) {
+      const a = planStart(
+        { role: "member", shared: true, heldHere: false, remote, startDucks: "members" },
+        () => defaults,
+      );
+      expect([a.may, a.runsOn]).toEqual([true, "owner"]);
+    }
+  });
+
+  it("an Owner whose project this Mac lacks and cannot clone is refused as not-held", () => {
+    const a = planStart({ role: "owner", shared: true, heldHere: false, remote: false }, () => defaults);
+    expect(a).toMatchObject({ may: false, runsOn: null, where: null, refusal: { reason: "not-held" } });
+  });
+
+  it("the stashed own-Mac flag runs a Member's Duck here when the project is held", () => {
+    const a = planStart(
+      { role: "member", shared: true, heldHere: true, remote: false, startDucks: "members", ownThreads: true },
+      () => defaults,
+    );
+    expect([a.may, a.runsOn]).toEqual([true, "here"]);
+  });
+
+  it("asks for defaults only when the answer is a yes", () => {
+    const ask = vi.fn(() => defaults);
+    planStart({ role: "viewer", shared: true, heldHere: false, remote: false }, ask);
+    planStart({ role: "owner", shared: false, heldHere: false, remote: false }, ask);
+    expect(ask).not.toHaveBeenCalled();
+    planStart({ role: "owner", shared: false, heldHere: true, remote: false }, ask);
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it("modelFor reads the Room's candidates once, however many chats there are", async () => {
+    const h = await start();
+    for (let i = 0; i < 3; i++) await sessionIn(h, h.pond.rootPath);
+    const spy = vi.spyOn(h.server.room, "candidates");
+    h.server.starter.modelFor(h.pond.id, null);
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it("a brand-new Pond with no chats gets the newest Claude; a Pond with a chat keeps that chat's model", async () => {
+    const h = await start();
+    const fresh = h.server.starter.defaultsFor(h.pond.id);
+    expect(fresh).toEqual(newestClaude());
+    expect(fresh.agent).toBe("claude");
+    expect(
+      h.server.starter.plan({ role: "owner", shared: false, heldHere: true, remote: false }, h.pond.id),
+    ).toMatchObject({
+      may: true,
+      runsOn: "here",
+      defaults: newestClaude(),
+    });
+    await h.call("POST", "/native/sessions", {
+      projectId: h.pond.id,
+      agent: "claude",
+      model: "sonnet-5-5-1m",
+      text: "hi",
+    });
+    expect(h.server.starter.defaultsFor(h.pond.id).model).toBe("sonnet-5-5-1m");
   });
 });

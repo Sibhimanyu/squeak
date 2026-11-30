@@ -1,4 +1,6 @@
+import { decide, VIEWERS_CANT_START, type StartDucks } from "../shared/pond-policy.js";
 import type { SessionHost, CreateSpec } from "./host.js";
+import { builtinChatModels } from "./model-catalog.js";
 import { ducksOwnBranch, parsePlace, placeFromAliases, PlacementError, projectOfSession } from "./placement.js";
 import type { Placement } from "./placement.js";
 import { TaskError, taskTitle, type StartSpec } from "./room-tasks.js";
@@ -10,6 +12,81 @@ import { WorkspaceError, type WorkspaceManager } from "./workspaces.js";
 
 /** The permission mode every chat Squeak starts for the owner begins in. */
 export const NEW_THREAD_PERMISSION_MODE = "bypassPermissions";
+
+/** Why a start is refused: a Viewer, the Pond's policy (Room first), or a Pond whose project this Mac lacks and cannot clone. */
+export type StartRefusalReason = "viewer" | "policy" | "not-held";
+
+/**
+ * The one answer to "may this person start a Duck here, which Mac runs it, where, with which defaults, and if not why"
+ * (spec 22). `/native/ponds` carries it per Pond as `start`; the Mac only draws it.
+ */
+export interface StartAnswer {
+  may: boolean;
+  /** `here`: this Mac. `owner`: a signed `start` request to the Owner's Mac. Null when refused. */
+  runsOn: "here" | "owner" | null;
+  /** Always the Pond itself (git: its main folder, Main read-only for Ducks; folder: the folder). Never a Stream. */
+  where: "pond" | null;
+  refusal: null | { reason: StartRefusalReason; sentence: string };
+  /** What a start without choices uses; present when `may`. */
+  defaults: { agent: SessionRow["agent"]; model: string } | null;
+}
+
+/** The Pond facts `plan` decides from, gathered by the caller (`flotilla/mount.ts`); this module never reads a Pond. */
+export interface StartFacts {
+  role: "owner" | "member" | "viewer";
+  /** The effective `startDucks` policy for this person (their override laid over the Pond's). Default `room`. */
+  startDucks?: StartDucks;
+  /** Published to the cloud (shared) or only on this Mac. */
+  shared: boolean;
+  /** This Mac holds the Pond's project. */
+  heldHere: boolean;
+  /** The project's kind when this Mac knows it; it never changes the answer (a folder Pond starts in its folder). */
+  kind?: "git" | "folder" | null;
+  /** The Pond has a Git remote (this Mac can clone it when it lacks the project). */
+  remote: boolean;
+  /** The stashed `pondOwnThreads` flag: a Member's Duck runs on their own Mac. */
+  ownThreads?: boolean;
+}
+
+export const NO_PROJECT_HERE = "This Mac doesn’t have this Pond’s project.";
+
+/** The newest Claude of Squeak's own catalog: what a brand-new Pond starts with when nothing else says. */
+export function newestClaude(): { agent: SessionRow["agent"]; model: string } {
+  const claude = builtinChatModels().filter((m) => m.agent === "claude");
+  return { agent: "claude", model: (claude.find((m) => m.favorite) ?? claude[0]!).id };
+}
+
+const refused = (reason: StartRefusalReason, sentence: string): StartAnswer => ({
+  may: false,
+  runsOn: null,
+  where: null,
+  refusal: { reason, sentence },
+  defaults: null,
+});
+
+/**
+ * The pure decision. Policy comes from `decide` (never copied here): the Owner starts on their own Mac; a Member starts by
+ * a signed request to the Owner's Mac (`start-duck`, direct); a Viewer never. Where is always the Pond.
+ */
+export function planStart(facts: StartFacts, defaultsOf: () => StartAnswer["defaults"]): StartAnswer {
+  const defaults = (): StartAnswer["defaults"] => defaultsOf();
+  const policy = { reachDucks: "room" as const, startDucks: facts.startDucks ?? "room" };
+  const actor = { kind: "human" as const, memberId: "me", role: facts.role };
+  if (facts.role === "viewer") return refused("viewer", VIEWERS_CANT_START);
+  const holds = facts.heldHere || facts.remote;
+  if (facts.role === "owner" || !facts.shared) {
+    return holds
+      ? { may: true, runsOn: "here", where: "pond", refusal: null, defaults: defaults() }
+      : refused("not-held", NO_PROJECT_HERE);
+  }
+  // A Member's own-Mac mode (stashed flag): their Duck runs here when they hold the project or can clone it.
+  if (facts.ownThreads && holds && decide(actor, "start-thread", {}, policy).ok) {
+    return { may: true, runsOn: "here", where: "pond", refusal: null, defaults: defaults() };
+  }
+  const verdict = decide(actor, "start-duck", { via: "direct" }, policy);
+  if (!verdict.ok) return refused("policy", verdict.reason);
+  return { may: true, runsOn: "owner", where: "pond", refusal: null, defaults: defaults() };
+}
 
 export interface ChatStarterOptions {
   store: NativeStore;
@@ -148,14 +225,23 @@ export class ChatStarter {
     const { store } = this.o;
     const own = duckSession && duckSession.model && duckSession.model !== "default" ? duckSession : null;
     const sessions = store.listSessions().filter((s) => s.model && s.model !== "default");
-    const pick =
-      own ??
-      sessions.filter(
-        (s) => !s.archivedAt && this.o.room.candidates(projectId, Infinity).some((c) => c.session.id === s.id),
-      )[0] ??
-      sessions[0];
-    if (!pick) throw new TaskError("Squeak has no chat to take a model from yet; start a chat first.", 409);
+    const inPond = own
+      ? new Set<string>()
+      : new Set(this.o.room.candidates(projectId, Infinity).map((c) => c.session.id));
+    const pick = own ?? sessions.filter((s) => !s.archivedAt && inPond.has(s.id))[0] ?? sessions[0];
+    // A brand-new Pond has no chat to inherit from: the newest Claude (the person's Settings default lives only in the Mac).
+    if (!pick) return newestClaude();
     return { agent: pick.agent, model: pick.model };
+  }
+
+  /** What a start with no choices uses in this Pond: the model of its newest chat, else the newest Claude. */
+  defaultsFor(projectId: string | null): { agent: SessionRow["agent"]; model: string } {
+    return projectId ? this.modelFor(projectId, null) : newestClaude();
+  }
+
+  /** May this person start a Duck here, which Mac runs it, where, and if not why (`planStart`, with this Pond's defaults). */
+  plan(facts: StartFacts, projectId: string | null): StartAnswer {
+    return planStart(facts, () => this.defaultsFor(projectId));
   }
 
   /**
