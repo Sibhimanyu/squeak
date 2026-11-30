@@ -1314,6 +1314,22 @@ final class AppModel {
         location = .artifact(pond: pond, path: path)
     }
 
+    /// Opens an image (a chip's picture, saved or pending) as a tab of the open Pond, or selects the tab it already has
+    /// (`ImageChipOpen`). False when no Pond is open to hold a tab; the caller then hands the file to the system.
+    @discardableResult
+    func openImage(path: String) -> Bool {
+        guard let pond = pondWorkspace?.pond ?? selectedSession.flatMap({ PondsModel.shared.key(of: $0) }) else { return false }
+        if let workspace = PondWorkspace(pond: pond) {
+            let tab = ImageChipOpen.tab(for: path, existing: tabStore.pondItems(workspace.project.id), pond: pond)
+            if tabStore.pondItems(workspace.project.id).contains(tab) {
+                if pondWorkspace?.project.id != workspace.project.id { openPondHome(pond) }
+                return openPondItem(tab)
+            }
+        }
+        openArtifact(pond: pond, path: path, pin: true)
+        return true
+    }
+
     // MARK: Files ducks show
 
     /// Opens every file a duck shows as a tab, whatever the window is on (another chat, a pond page, the Dashboard, or
