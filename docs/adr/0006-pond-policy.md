@@ -1,6 +1,6 @@
 # Pond policy: two settings the Owner sets, Room first by default
 
-Who may do what in a Pond is one pure function, `decide(actor, action, ctx, policy)` in `src/flotilla/permissions.ts`,
+Who may do what in a Pond is one pure function, `decide(actor, action, ctx, policy)` in `src/shared/pond-policy.ts` (re-exported by `src/flotilla/permissions.ts`; `standingOf` in `src/flotilla/pond-standing.ts` is the per-Pond answer built on it),
 and the **Pond policy** is its input: two settings the Owner sets, `reachDucks` (`room` or `direct`) and `startDucks`
 (`room`, `members-approval` or `members`), each with per-person overrides. Both default to `room`: Members talk in the
 Room, its decider picks or starts the Duck, and no one messages a Duck directly. The policy is Pond data, signed by the
