@@ -1,7 +1,7 @@
 import { decide, VIEWERS_CANT_START, type StartDucks } from "../shared/pond-policy.js";
 import type { SessionHost, CreateSpec } from "./host.js";
 import { findRole, listRoles, roleStart, type DuckRole, type RoleList } from "./duck-roles.js";
-import { builtinChatModels } from "./model-catalog.js";
+import { builtinChatModels, resolveRequestedModel } from "./model-catalog.js";
 import { ducksOwnBranch, parsePlace, placeFromAliases, PlacementError, projectOfSession } from "./placement.js";
 import type { Placement } from "./placement.js";
 import { TaskError, taskTitle, type StartSpec } from "./room-tasks.js";
@@ -56,7 +56,9 @@ export const NO_PROJECT_HERE = "This Mac doesn’t have this Pond’s project.";
 /** The newest Claude of Squeak's own catalog: what a brand-new Pond starts with when nothing else says. */
 export function newestClaude(): { agent: SessionRow["agent"]; model: string } {
   const claude = builtinChatModels().filter((m) => m.agent === "claude");
-  return { agent: "claude", model: (claude.find((m) => m.favorite) ?? claude[0]!).id };
+  const newest = claude.find((m) => m.favorite) ?? claude[0]!;
+  // Never a model a runner refused this run: its named second instead.
+  return { agent: "claude", model: resolveRequestedModel(newest.id)?.model ?? newest.id };
 }
 
 const refused = (reason: StartRefusalReason, sentence: string): StartAnswer => ({
@@ -132,7 +134,9 @@ export class ChatStarter {
    * (unless the spec names one), and a chat that starts inside a Stream's folder counts as that Duck joining it.
    */
   async create(asked: CreateSpec): Promise<SessionRow> {
-    const spec = this.withRole(asked);
+    const roled = this.withRole(asked);
+    // A model a runner refused earlier this run starts as its named second at once (nothing to retry later).
+    const spec = { ...roled, model: resolveRequestedModel(roled.model)?.model ?? roled.model };
     const session = await this.o.host.create(spec);
     const done = spec.duckId ? session : this.withDuck(session);
     if (ducksOwnBranch() && done.workspaceId) {
@@ -283,7 +287,7 @@ export class ChatStarter {
     const pick = own ?? sessions.filter((s) => !s.archivedAt && inPond.has(s.id))[0] ?? sessions[0];
     // A brand-new Pond has no chat to inherit from: the newest Claude (the person's Settings default lives only in the Mac).
     if (!pick) return newestClaude();
-    return { agent: pick.agent, model: pick.model };
+    return { agent: pick.agent, model: resolveRequestedModel(pick.model)?.model ?? pick.model };
   }
 
   /** What a start with no choices uses in this Pond: the model of its newest chat, else the newest Claude. */

@@ -64,3 +64,21 @@ Read before touching `src/fleet/claude-pricing.ts`, `claude-cost.ts`, `claude-us
 - The menu-bar panel's Usage section is folded away by default and is the only
   poll for usage while it is open; Refresh is the only thing that calls Claude's
   usage endpoint, and only on a press.
+
+## Model fallback and light steps (spec 22.9)
+
+- **One resolver, `src/native/model-catalog.ts`.** Every catalog model names a `fallback` (same agent, in the
+  catalog): Opus 5.5 to Sonnet 5.5, Sonnet 5.5 to Haiku 4.5, Fable 5.1 to Opus 5.5, Haiku 4.5 to Sonnet 5.5; GPT 6.1
+  Sol to GPT 5.6 Terra, Terra to GPT 5.4, GPT 5.4 to Terra. `resolveRequestedModel` gives `{ model, fallback }`;
+  `resolveModel` (roles) and `newestClaude`/`modelFor` (defaults) go through it, so no default is a model a runner
+  refused this run (`markModelUnavailable`, in memory, resets with the daemon).
+- **Detection (Claude only).** The CLI says "There's an issue with the selected model (x). It may not exist or you may
+  not have access to it" as an error result, or exits at spawn with it; `isModelRefusal` matches that text. `SessionHost`
+  (`fallBackModel`) then switches the chat to the fallback, posts one `system/note` ("Opus 5.5 isn't available here;
+  using Sonnet 5.5."), and resends the same message. Once per chat until a turn succeeds; the second refusal is the
+  plain failure line. Codex is left alone: its refusal text ("model not supported") is only known from the binary,
+  not measured, and a wrong match would change a person's model silently.
+- **Light steps use the small model.** Titles, re-titles, summaries, the Room handoff and finish lines, the decider's
+  second opinion and the backfills all run through `defaultTitleCall`, which names `LIGHT_MODEL.model` (`haiku`, the
+  CLI's newest-Haiku alias) and retries once with `LIGHT_MODEL.fallback` (`claude-haiku-4-5`). The on-device helper
+  comes first where the setting allows. Never pass the chat's own model to a helper.

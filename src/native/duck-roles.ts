@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { NewChatAgent } from "../fleet/chat-starter.js";
-import { builtinChatModels } from "./model-catalog.js";
+import { findCatalogModel, resolveRequestedModel } from "./model-catalog.js";
 
 /**
  * Duck roles (spec 22): plain Markdown files a person writes. Pond roles live in `<pond root>/.squeak/roles/*.md`,
@@ -209,26 +209,30 @@ export function findRole(f: RoleFolders, name: string): DuckRole | null {
 export interface ModelChoice {
   agent: NewChatAgent;
   model: string;
-  /** The requested model is in the catalog (false: the fallback was used). */
+  /** The requested model is in the catalog (false: the start's own model was used). */
   known: boolean;
   /** The levels the model takes (an effort outside them is dropped). */
   levels: string[];
+  /** The named second model the chat retries with once if the runner refuses `model`; null when none is known. */
+  fallback: string | null;
 }
 
 /**
  * The model a role asks for, as the catalog knows it (an id, case-insensitive, or a Claude family alias such as `opus`),
- * else the start's own default. The seam slice 22.9 turns into the named second model: change only this function.
+ * else the start's own default; either way through the catalog's one resolver, so a model refused earlier this run is
+ * already swapped for its named second.
  */
 export function resolveModel(requested: string | null, fallback: { agent: NewChatAgent; model: string }): ModelChoice {
-  const catalog = builtinChatModels();
-  const want = requested?.trim().toLowerCase();
-  const hit = want
-    ? (catalog.find((m) => m.id.toLowerCase() === want) ??
-      (/^[a-z]+$/.test(want) ? catalog.find((m) => m.agent === "claude" && m.id.startsWith(`${want}-`)) : undefined))
-    : undefined;
-  if (hit) return { agent: hit.agent, model: hit.id, known: true, levels: hit.levels };
-  const own = catalog.find((m) => m.id === fallback.model);
-  return { agent: fallback.agent, model: fallback.model, known: false, levels: own?.levels ?? [] };
+  const asked = resolveRequestedModel(requested);
+  const hit = asked ? findCatalogModel(asked.model) : undefined;
+  if (asked && hit)
+    return { agent: hit.agent, model: hit.id, known: true, levels: hit.levels, fallback: asked.fallback };
+  const own = resolveRequestedModel(fallback.model);
+  const ownHit = own ? findCatalogModel(own.model) : undefined;
+  if (own && ownHit) {
+    return { agent: ownHit.agent, model: ownHit.id, known: false, levels: ownHit.levels, fallback: own.fallback };
+  }
+  return { agent: fallback.agent, model: fallback.model, known: false, levels: [], fallback: null };
 }
 
 /** What a start takes from a role: the model and effort, and the text that goes in front of the first prompt. */

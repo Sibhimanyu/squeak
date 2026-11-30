@@ -48,6 +48,13 @@ import {
   neverAllowReason,
   normalizeRule,
 } from "./rules.js";
+import {
+  findCatalogModel,
+  isModelRefusal,
+  markModelUnavailable,
+  modelDisplayName,
+  modelFallback,
+} from "./model-catalog.js";
 import { AutoTitler, defaultTitleCall, type TitleModelCall } from "./auto-title.js";
 import {
   autoCompactDue,
@@ -1289,6 +1296,7 @@ export class SessionHost extends EventEmitter {
   async setModel(id: string, model: string, effort?: string | null, brief?: string | null): Promise<void> {
     const s = this.require(id);
     const nextEffort = effort === undefined ? s.effort : effort;
+    this.modelFallbackTried.delete(id);
     this.store.setModel(id, model, nextEffort);
     if (brief) this.firstBrief.set(id, brief);
     else if (brief === null) this.firstBrief.delete(id);
@@ -1723,6 +1731,8 @@ export class SessionHost extends EventEmitter {
         this.noteDucklings(id, true);
       },
       onTurnEnd: (outcome, detail) => {
+        if (outcome === "error" && this.fallBackModel(id, detail)) return;
+        if (outcome === "idle") this.modelFallbackTried.delete(id);
         // helpers still running (`background`) do not hold the turn: the runner reports them, and they stay
         this.foregroundHelpers.delete(id);
         this.helperLabels.delete(id);
@@ -1774,6 +1784,15 @@ export class SessionHost extends EventEmitter {
    * `retryable`, which is what draws "Try again"; the agent's own words stay in `detail`. Anything else keeps its text.
    */
   private failureRow(id: string, detail: string): void {
+    if (isModelRefusal(detail)) {
+      const model = this.store.getSession(id)?.model ?? "The model";
+      const text = this.modelFallbackTried.has(id)
+        ? `${modelDisplayName(model)} isn't available here either. Pick another model and send again.`
+        : `${modelDisplayName(model)} isn't available here. Pick another model and send again.`;
+      this.lastFailure.set(id, text);
+      this.emitMessage(this.store.appendMessage(id, "system", "system/error", { text, detail }));
+      return;
+    }
     const kind = classifyConnectionFailure(detail);
     const started = this.turnStarts.get(id);
     const payload = kind
@@ -1816,7 +1835,38 @@ export class SessionHost extends EventEmitter {
     return { resent: true };
   }
 
+  /** Chats that already fell back to their named second model since their last good turn: one fallback, never a loop. */
+  private readonly modelFallbackTried = new Set<string>();
+
+  /**
+   * The runner refused the chat's model (unknown to the CLI or the account, or brand new): the chat says so in one plain
+   * line and sends the same message again with the model's named second. Once per chat until a turn succeeds; a second
+   * refusal falls through to the plain failure. Claude only: Codex's refusal text is not verified (docs/agents/usage-and-cost.md).
+   */
+  private fallBackModel(id: string, detail: string | undefined): boolean {
+    const s = this.store.getSession(id);
+    const text = this.sentText.get(id);
+    if (!s || s.agent !== "claude" || !text || !isModelRefusal(detail) || this.modelFallbackTried.has(id)) return false;
+    const next = findCatalogModel(modelFallback(s.model));
+    if (!next) return false;
+    this.modelFallbackTried.add(id);
+    markModelUnavailable(findCatalogModel(s.model)?.id ?? s.model);
+    const runner = this.runners.get(id);
+    this.runners.delete(id);
+    if (runner) void this.closeRunner(id, runner);
+    this.store.setModel(id, next.id, s.effort && next.levels.includes(s.effort) ? s.effort : null);
+    this.emitMessage(
+      this.store.appendMessage(id, "system", "system/note", {
+        text: `${modelDisplayName(s.model)} isn't available here; using ${modelDisplayName(next.id)}.`,
+      }),
+    );
+    const fresh = this.store.getSession(id)!;
+    void this.dispatch(id, this.openRunner(fresh), text);
+    return true;
+  }
+
   private failTurn(id: string, text: string): void {
+    if (this.fallBackModel(id, text)) return;
     const runner = this.runners.get(id);
     this.runners.delete(id);
     if (runner) void this.closeRunner(id, runner);
