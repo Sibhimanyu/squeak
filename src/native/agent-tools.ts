@@ -20,6 +20,8 @@ import { addArtboard, CanvasError, createCanvas, readCanvas, resolveCanvasDir, u
 import { NOTEBOOK_PER_TASK, NotebookError, PondNotebook } from "./pond-notebook.js";
 import { TaskError, type RoomTasks } from "./room-tasks.js";
 import { clipAtWord } from "./room-handoff-summary.js";
+import { newestClaude } from "./chat-starter.js";
+import { builtinChatModels } from "./model-catalog.js";
 import { ducksOwnBranch, Placement, PlacementError } from "./placement.js";
 import { agentName, projectOfSession, Room, RoomError, ROOM_MAX_TEXT } from "./room.js";
 import { createdLine, joinedLine, leftLine, RULE } from "./room-voice.js";
@@ -99,6 +101,13 @@ export interface AgentToolDeps {
   notebook?: PondNotebook;
   /** The pond's room jobs (`open_jobs`, `claim_job`). Absent: those tools say so. */
   jobs?: RoomTasks;
+  /**
+   * The Pond policy's answer to "may this Duck start another Duck here" (`FlotillaService.duckMayStart`, spec 22.4).
+   * Absent, or a project with no Pond record: allowed (a plain local project is the Owner's own).
+   */
+  startGate?: (projectId: string, sessionId: string) => { ok: true } | { ok: false; sentence: string };
+  /** What a start with no choices uses in a Pond (`ChatStarter.defaultsFor`, spec 22.2); default: the newest Claude. */
+  defaultsFor?: (projectId: string | null) => { agent: AgentKind; model: string };
   /** Placement for `streams`, `open_stream`, `leave_stream` (flag `ducksOwnBranch`). Absent: those tools say so. */
   placement?: Placement;
   /** Returns a chat whose Stream folder is gone to the Pond (`recover_stream`); the host's own recovery. */
@@ -1357,9 +1366,12 @@ export class AgentTools {
       .filter((x) => x.agent === agent && x.model && x.model !== "default")
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     if (sessions[0]) return sessions[0].model;
-    throw new ToolError(
-      `Squeak has no ${agent} chat to take a default model from, so pass model: a ${agent} model id as listed in Squeak's model picker.`,
-    );
+    // No chat of that kind yet (a brand-new Pond): the 22.2 defaults, else the catalog's favourite for the agent.
+    const project = projectOfSession(this.deps.store, s);
+    const defaults = this.deps.defaultsFor?.(project?.id ?? null) ?? newestClaude();
+    if (defaults.agent === agent) return defaults.model;
+    const models = builtinChatModels().filter((m) => m.agent === agent);
+    return (models.find((m) => m.favorite) ?? models[0]!).id;
   }
 
   private async recoverStreamTool(s: SessionRow, args: Record<string, unknown>): Promise<string> {
@@ -1502,6 +1514,10 @@ export class AgentTools {
     const message = typeof args.message === "string" ? args.message.trim() : "";
     if (!message) throw new ToolError("message is required.");
     if (message.length > LIMITS.maxMessage) throw new ToolError(`Keep it under ${LIMITS.maxMessage} characters.`);
+    // The one start answer: a Duck acting in a shared Pond is held to the Pond policy, in the policy's own words.
+    const home = projectOfSession(this.deps.store, s);
+    const gate = home ? this.deps.startGate?.(home.id, s.id) : undefined;
+    if (gate && !gate.ok) throw new ToolError(gate.sentence);
     this.prune();
     if (this.starts.filter((x) => x.from === s.id).length >= LIMITS.startsPerHour) {
       throw new ToolError("This chat started enough chats this hour.");

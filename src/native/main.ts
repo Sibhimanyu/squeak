@@ -189,6 +189,9 @@ export async function runHost(supportDir: string): Promise<void> {
       workspaces,
       send: (id, text) => host.send(id, text),
       create: (spec) => starter.create(spec),
+      // `start_chat` asks the Pond policy (spec 22.4) and takes the Pond's defaults when it has no chat of that kind.
+      startGate: (projectId, sessionId) => flotilla?.service?.duckMayStart(projectId, sessionId) ?? { ok: true },
+      defaultsFor: (projectId) => starter.defaultsFor(projectId),
       sources,
       placement,
       post: (id, kind, payload) => host.post(id, kind, payload),

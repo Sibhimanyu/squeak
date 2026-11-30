@@ -4,6 +4,7 @@ import { findRole, listRoles, roleStart, type DuckRole, type RoleList } from "./
 import { builtinChatModels, resolveRequestedModel } from "./model-catalog.js";
 import { ducksOwnBranch, parsePlace, placeFromAliases, PlacementError, projectOfSession } from "./placement.js";
 import type { Placement } from "./placement.js";
+import { PlannerError } from "./planner.js";
 import { TaskError, taskTitle, type StartSpec } from "./room-tasks.js";
 import type { Room } from "./room.js";
 import type { NativeStore } from "./store.js";
@@ -371,6 +372,36 @@ export class ChatStarter {
       text: text + (attach?.(project.rootPath) ?? ""),
       room: true,
       ...(role ? { role } : {}),
+    });
+  }
+
+  /**
+   * A Planner start (a backlog item or a routine run): the start answer's `where: "pond"`, the Pond's own folder (a folder
+   * Pond's folder, a git Pond's Main), never a Stream of its own; a Duck opens one itself. Only with Ducks owning their
+   * branch off does a git Pond's plan still get the older fresh workspace (`newWorkspace`; 22.6 removes that).
+   */
+  async startPlanned(spec: {
+    projectId: string;
+    newWorkspace: boolean;
+    agent: SessionRow["agent"];
+    model: string;
+    permissionMode: string;
+    title: string | null;
+    text: string;
+  }): Promise<SessionRow> {
+    const { store, workspaces } = this.o;
+    const project = store.getProject(spec.projectId);
+    if (!project) throw new PlannerError("no such project", 404);
+    const ws =
+      !ducksOwnBranch() && spec.newWorkspace && project.kind === "git" ? workspaces.createWorkspace(project.id) : null;
+    return this.create({
+      cwd: ws?.path ?? project.rootPath,
+      agent: spec.agent,
+      model: spec.model,
+      permissionMode: spec.permissionMode,
+      workspaceId: ws?.id ?? null,
+      title: spec.title,
+      text: spec.text,
     });
   }
 

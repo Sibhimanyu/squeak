@@ -1075,6 +1075,23 @@ export class FlotillaService extends EventEmitter {
     };
   }
 
+  /**
+   * May a Duck (an agent, its `start_chat` tool) start another Duck in this project's Pond? The Pond policy answers, as
+   * `start-duck` asked directly (spec 22.4). An agent acts with its starter's role: the Owner's own Duck as the Owner, a
+   * Duck a Member asked for (its thread's `requester`) as that Member. A project with no Pond record is the Owner's own.
+   */
+  duckMayStart(projectId: string, sessionId: string): { ok: true } | { ok: false; sentence: string } {
+    const pond = this.pondOfProject({ projectId });
+    if (!pond) return { ok: true };
+    const requester = Object.values(pond.threads).find((t) => t.sessionId === sessionId)?.requester;
+    const actor: Actor = requester
+      ? { kind: "agent", memberId: requester.memberId, role: "member" }
+      : { kind: "agent", memberId: this.selfId(pond), role: pond.role };
+    const verdict = decide(actor, "start-duck", { via: "direct" }, this.policyOf(pond));
+    if (verdict.ok) return { ok: true };
+    return { ok: false, sentence: actor.role === "viewer" ? VIEWERS_CANT_START : verdict.reason };
+  }
+
   gitRemoteOf(pondId: string): string | null {
     return this.pond(pondId).gitRemote ?? null;
   }
@@ -4859,6 +4876,8 @@ export class FlotillaService extends EventEmitter {
   async receiveStart(pondId: string, from: { id: string; name: string; role: Role }, cmd: CommandDoc): Promise<void> {
     const pond = this.activePond(pondId);
     if (pond.role !== "owner") throw new FlotillaError("Only the Owner's Mac holds a Duck for approval.", 403);
+    // The same sentence the start answer (`planStart`) gives a Viewer, then the policy's own for the rest.
+    if (from.role === "viewer") throw new FlotillaError(VIEWERS_CANT_START, 403);
     const verdict = decide(
       { kind: "human", memberId: from.id, role: from.role },
       "start-duck",

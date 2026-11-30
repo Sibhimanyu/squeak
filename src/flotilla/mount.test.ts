@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
+import { NO_PROJECT_HERE } from "../native/chat-starter.js";
 import { SessionHost } from "../native/host.js";
 import { NativeServer } from "../native/server.js";
 import { NativeStore } from "../native/store.js";
@@ -221,13 +222,37 @@ describe("flotilla routes", () => {
     expect((await h.call("GET", "/native/ponds")).json.ponds).toEqual([]);
   });
 
-  it("an own thread needs the pond's git remote", async () => {
+  it("an own thread needs the project here or the pond's remote, and refuses with the plan's sentence", async () => {
     const h = await boot(true, null);
     const id = (await h.call("POST", "/native/ponds", { name: "NoRemote", projectId: "proj-NoRemote" })).json.pond
       .id as string;
     const r = await h.call("POST", `/native/ponds/${id}/threads`, { text: "t", agent: "claude", model: "m" });
-    expect(r.status).toBe(400);
-    expect(r.json.error).toMatch(/Git remote/);
+    expect(r.status).toBe(409);
+    expect(r.json.error).toBe(NO_PROJECT_HERE);
+    expect(r.json.error).toBe(
+      (await h.call("GET", "/native/ponds")).json.ponds.find((p: { id: string }) => p.id === id).start.refusal.sentence,
+    );
+  });
+
+  it("a Viewer cannot start a Duck over the route: the plan's sentence, 403, nothing started", async () => {
+    const started: string[] = [];
+    const h = await boot(true, null, ({ store }) => ({
+      projects: () => store.listProjects(),
+      startInProject: async (projectId) => {
+        started.push(projectId);
+        return null;
+      },
+    }));
+    const project = h.store.createProject({ name: "Folder", rootPath: os.tmpdir(), defaultBranch: "main" });
+    const pond = (await h.call("POST", "/native/ponds", { name: "Folder", projectId: project.id })).json.pond;
+    // The Pond as a Viewer's Mac holds it.
+    (h.service as unknown as { pondsFile: { data: { ponds: Record<string, { role: string }> } } }).pondsFile.data.ponds[
+      pond.id
+    ]!.role = "viewer";
+    const r = await h.call("POST", `/native/ponds/${pond.id}/threads`, { text: "t", agent: "claude", model: "m" });
+    expect(r.status).toBe(403);
+    expect(r.json.error).toBe("Viewers can’t start Ducks.");
+    expect(started).toEqual([]);
   });
 
   it("an own thread starts in the pond's project on this Mac, with or without a remote", async () => {
@@ -326,9 +351,13 @@ describe("flotilla routes", () => {
     const none = await boot(true, null);
     const bare = (await none.call("POST", "/native/ponds", { name: "Bare", projectId: "proj-Bare" })).json.pond;
     expect((await none.call("GET", "/native/ponds")).json.ponds[0].canStartHere).toBe(false);
-    expect(
-      (await none.call("POST", `/native/ponds/${bare.id}/threads`, { text: "t", agent: "claude", model: "m" })).status,
-    ).toBe(400);
+    const refused = await none.call("POST", `/native/ponds/${bare.id}/threads`, {
+      text: "t",
+      agent: "claude",
+      model: "m",
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toBe(NO_PROJECT_HERE);
   });
 
   it("the Owner sets the Pond policy over the route, and the pond view carries it with me.can", async () => {
@@ -568,13 +597,15 @@ describe("starting a Duck in a local folder Pond (the owner's StuTalk)", () => {
 
 describe("starting a Duck in a shared Pond", () => {
   it("publishes the thread to the cloud store, and answers 201 with a warning when that step fails after the Duck runs", async () => {
-    const h = await boot(true, null, ({ host }) => ({
+    const h = await boot(true, null, ({ host, store }) => ({
+      projects: () => store.listProjects(),
       startInProject: async () => {
         const s = await host.create({ cwd: os.tmpdir(), agent: "claude", model: "m", permissionMode: "default" });
         return { sessionId: s.id };
       },
     }));
-    const id = (await h.call("POST", "/native/ponds", { name: "Site", projectId: "proj-Site" })).json.pond.id as string;
+    const project = h.store.createProject({ name: "Site", rootPath: os.tmpdir(), defaultBranch: "main" });
+    const id = (await h.call("POST", "/native/ponds", { name: "Site", projectId: project.id })).json.pond.id as string;
     const body = { text: "hi", agent: "claude", model: "m", main: true };
     const ok = await h.call("POST", `/native/ponds/${id}/threads`, body);
     expect(ok.status).toBe(201);
