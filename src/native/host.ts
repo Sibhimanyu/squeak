@@ -63,6 +63,7 @@ import {
   handoffPrompt,
   type HandoffRow,
 } from "./api-wait.js";
+import { compactRequest } from "./slash-commands.js";
 import { DEFAULT_PAGE_TURNS, TimelineLog, TimelineRecorder } from "./timeline-log.js";
 import type { ReplyDelta, TimelineEvent } from "./timeline.js";
 import type { NativeStore } from "./store.js";
@@ -869,7 +870,8 @@ export class SessionHost extends EventEmitter {
     }
     if (BUSY.has(s.status)) {
       const runner = this.runners.get(id);
-      if (options.mode === "steer") {
+      // A `/compact` is never a steer: it cannot run inside a turn, so it waits in the queue for the chat to go idle.
+      if (options.mode === "steer" && !compactRequest(text)) {
         if (runner?.canSteer) {
           if (await runner.steer(this.agentText(id, text, options.author))) {
             const row = this.store.appendMessage(id, "user", "user/text", { text, steered: true }, options.author);
@@ -972,32 +974,33 @@ export class SessionHost extends EventEmitter {
   }
 
   /**
-   * Compacts the chat's context with the agent's own command, only while it is idle. Claude gets `/compact` as a
-   * message (it is a slash command there, and shows in the chat like any message); Codex has a thread RPC.
+   * Compacts the chat's context. It goes through `send`: Claude gets `/compact [instructions]` as a message (a slash
+   * command there, shown in the chat like any message); a Codex chat runs its thread RPC (see `startTurn`). A busy
+   * chat queues it behind the running turn, and it runs when the chat goes idle.
    */
-  async compact(id: string): Promise<{ ok: true }> {
+  async compact(id: string, instructions?: string): Promise<{ ok: true; queued: boolean }> {
     const s = this.require(id);
     // The chat's own status decides: the runner's "streamed in the last 30 s" or a background helper still going does
-    // not make an idle chat busy (owner, 2026-11-29: Compact was refused right after a reply ended). /compact queues
-    // behind anything Claude is still finishing, like any message.
-    if (BUSY.has(s.status)) throw new HostError("The chat is working. Compact it when it finishes.", 409);
-    if (s.agent === "claude") {
-      await this.send(id, COMPACT_COMMAND);
-      return { ok: true };
-    }
+    // not make an idle chat busy (owner, 2026-11-29: Compact was refused right after a reply ended). A busy chat
+    // queues it behind the running turn, like any message.
+    const text = instructions ? `/compact ${instructions}` : s.agent === "claude" ? COMPACT_COMMAND : "/compact";
+    const { queued } = await this.send(id, text);
+    return { ok: true, queued };
+  }
+
+  /**
+   * The runner a Codex `/compact` goes to, or the plain refusal. Checked before the chat records anything, so a chat
+   * that cannot compact says so instead of showing a prompt that goes nowhere.
+   */
+  private compactRunner(s: SessionRow): Runner {
     let runner: Runner;
     try {
-      runner = this.runners.get(id) ?? this.openRunner(s);
+      runner = this.runners.get(s.id) ?? this.openRunner(s);
     } catch (error) {
       throw new HostError(error instanceof Error ? error.message : "the agent could not start", 503);
     }
     if (!runner.compact) throw new HostError("This agent cannot compact.", 409);
-    try {
-      await runner.compact();
-    } catch (error) {
-      throw new HostError(error instanceof Error ? error.message : "compaction failed", 502);
-    }
-    return { ok: true };
+    return runner;
   }
 
   /**
@@ -1489,6 +1492,11 @@ export class SessionHost extends EventEmitter {
     agentBody?: string,
     extra: { clientNonce?: string | undefined; queuedId?: string | undefined; room?: boolean | undefined } = {},
   ): Promise<void> {
+    // The one point where a message's text reaches a Codex runner: `/compact [..]` is a turn like any other for the
+    // chat (the person's prompt, its clientNonce echo, Working, then Codex's own note), but the runner is asked to
+    // compact the thread instead of being handed text. Typed on an idle chat or dequeued, the same path.
+    const compacting = s.agent === "codex" && !steered && compactRequest(text) !== null;
+    const compactWith = compacting ? this.compactRunner(s) : null;
     this.clearTimer(s.id);
     // A chat that has no log yet (made before it existed) gets one from its rows first, so the new turn lands after them.
     this.timeline.ensure(s.id, () => this.store.messagesBefore(s.id, null, 2000), false);
@@ -1553,6 +1561,11 @@ export class SessionHost extends EventEmitter {
     // A slash command only runs at the very start of the message, so a brief goes after one, never before it.
     const full = !brief ? body : /^\//.test(body) ? `${body}\n\n${brief}` : `${brief}\n\n${body}`;
     this.sentText.set(s.id, full);
+    if (compactWith) {
+      // `thread/compact/start` takes only the thread id, so instructions are ignored for Codex (no field for them).
+      void this.dispatchCompact(s.id, compactWith, snap);
+      return;
+    }
     let runner: Runner;
     try {
       runner = this.runners.get(s.id) ?? this.openRunner(s);
@@ -1564,6 +1577,16 @@ export class SessionHost extends EventEmitter {
     // Not awaited: the request returns now. The agent starts once the start snapshot is taken, so it cannot
     // have changed a file before it; a failure settles the chat through failTurn.
     void this.dispatch(s.id, runner, full, snap);
+  }
+
+  private async dispatchCompact(id: string, runner: Runner, after: Promise<void>): Promise<void> {
+    try {
+      await after;
+      await runner.compact!();
+    } catch (error) {
+      logHostError(`compact ${id}`, error);
+      this.failTurn(id, error instanceof Error ? error.message : "compaction failed");
+    }
   }
 
   private async dispatch(id: string, runner: Runner, full: string, after?: Promise<void>): Promise<void> {
@@ -2056,11 +2079,24 @@ export class SessionHost extends EventEmitter {
     if (this.autoCompactIfDue(s)) return;
     const next = this.pendingInput.next(id);
     if (next) {
-      await this.startTurn(s, next.text, false, next.author, undefined, {
-        queuedId: next.id,
-        clientNonce: next.clientNonce,
-        room: next.room,
-      });
+      try {
+        await this.startTurn(s, next.text, false, next.author, undefined, {
+          queuedId: next.id,
+          clientNonce: next.clientNonce,
+          room: next.room,
+        });
+      } catch (error) {
+        // Only a queued Codex /compact that cannot run is absorbed (its refusal is a note); any other error propagates.
+        if (!(s.agent === "codex" && compactRequest(next.text))) throw error;
+        logHostError(`queued compact ${id}`, error);
+        this.timeline.dequeued(id, next.id);
+        this.emitMessage(
+          this.store.appendMessage(id, "system", "system/note", {
+            text: error instanceof Error ? error.message : "compaction failed",
+          }),
+        );
+        await this.afterTurn(id);
+      }
     } else {
       this.armTimer(id);
     }

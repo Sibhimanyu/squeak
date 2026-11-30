@@ -28,4 +28,4 @@ What a turn actually ran with is in its rollout, `~/.codex/sessions/YYYY/MM/DD/r
   open. Codex never starts a turn without `turn/started`, so the runner records it as a `system/note`; fed as an agent row
   it would open a self-started turn nothing ends (the chat shows Working for good).
 - **`on-request` + `workspace-write` is Codex's Auto preset** (edits without asking), so ask-first is `untrusted`.
-- **No skills list from the host.** `/native/commands` is Claude-only; Codex composers use the local scan.
+- **The `/` list is the host's.** `GET /native/sessions/<id>/commands`: Squeak built-ins only for a Codex chat (no Claude skills). `/compact` (typed or from Compact) runs `thread/compact/start` in place of a turn and queues while busy; the RPC takes only the thread id, so instructions are ignored.

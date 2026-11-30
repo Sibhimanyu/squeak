@@ -10,6 +10,30 @@ export interface SlashEntry {
   plugin?: string;
 }
 
+/**
+ * Squeak's own `/` commands, first in every chat's list. Claude runs `/compact` itself; for Codex the host runs it
+ * through the runner (see `compactRequest`). A disk entry of the same name is dropped.
+ */
+export const SQUEAK_SLASH_BUILTINS: readonly SlashEntry[] = [
+  {
+    name: "compact",
+    detail: "Summarise the chat so far to free up context. Add instructions to say what to keep.",
+  },
+];
+
+/** `/compact` or `/compact <instructions>` (trimmed); `/compactfoo` is not it. */
+export function compactRequest(text: string): { instructions: string } | null {
+  const m = /^\/compact(?:\s+([\s\S]*))?$/.exec(text.trim());
+  return m ? { instructions: (m[1] ?? "").trim() } : null;
+}
+
+/** A chat's whole `/` list: the built-ins, then (Claude only) its disk skills and commands. */
+export function slashListFor(agent: string, disk: () => SlashEntry[]): SlashEntry[] {
+  const builtin = new Set(SQUEAK_SLASH_BUILTINS.map((e) => e.name));
+  const rest = agent === "claude" ? disk().filter((e) => !builtin.has(e.name)) : [];
+  return [...SQUEAK_SLASH_BUILTINS, ...rest];
+}
+
 export interface DiscoverOptions {
   /** The chat's folder: its `.claude/` (skills, commands, settings) and its project-scope plugins. */
   cwd?: string | null;

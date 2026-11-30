@@ -787,14 +787,90 @@ describe("pending items (the queue stack and steers in flight)", () => {
     expect(store.queued(a.id)).toHaveLength(0);
   });
 
-  it("compacts an idle Claude chat by sending /compact, and refuses while it works", async () => {
-    const { host, runners } = setup();
+  it("compacts an idle Claude chat by sending /compact, and queues it while the chat works", async () => {
+    const { host, runners, store } = setup();
     const s = await host.create({ ...spec, text: "go" });
-    await expect(host.compact(s.id)).rejects.toMatchObject({ status: 409 });
+    expect(await host.compact(s.id, "keep decisions")).toEqual({ ok: true, queued: true });
+    expect(store.queued(s.id).map((q) => q.text)).toEqual(["/compact keep decisions"]);
+    runners[0]!.hooks.onTurnEnd("idle");
+    await tick(20);
+    expect(runners[0]!.sent.at(-1)).toBe("/compact keep decisions");
+    runners[0]!.hooks.onTurnEnd("idle");
+    await tick(20);
+    expect(await host.compact(s.id)).toEqual({ ok: true, queued: false });
+    expect(runners[0]!.sent.at(-1)).toMatch(/^\/compact /);
+  });
+
+  it("a Codex chat runs a typed /compact as compaction, not a turn; /compactfoo is a normal message", async () => {
+    const { host, runners } = setup();
+    const s = await host.create({ ...spec, agent: "codex", text: "go" });
     runners[0]!.hooks.onTurnEnd("idle");
     await tick();
-    expect(await host.compact(s.id)).toEqual({ ok: true });
-    expect(runners[0]!.sent.at(-1)).toMatch(/^\/compact /);
+    runners[0]!.compact = async () => {
+      runners[0]!.compacted++;
+    };
+    await host.send(s.id, "/compact keep decisions", { clientNonce: "n-c" });
+    await tick(20);
+    expect(runners[0]!.compacted).toBe(1);
+    expect(runners[0]!.sent).toEqual(["go"]);
+    // the person's prompt is recorded and echoed with its clientNonce, as one turn (no second turn for the compaction)
+    const log = host.timeline.log.after(s.id, 0);
+    expect(log.filter((e) => e.type === "turn.started").map((e) => (e as { text?: string }).text)).toEqual([
+      "go",
+      "/compact keep decisions",
+    ]);
+    expect(
+      log.find((e) => e.type === "turn.started" && (e as { clientNonce?: string }).clientNonce === "n-c"),
+    ).toBeTruthy();
+    runners[0]!.hooks.onTurnEnd("idle");
+    await tick(20);
+    await host.send(s.id, "/compactfoo");
+    expect(runners[0]!.compacted).toBe(1);
+    expect(runners[0]!.sent).toEqual(["go", "/compactfoo"]);
+  });
+
+  it("a Codex chat queues Compact (route or typed) while it works, and compacts when the turn ends", async () => {
+    const { host, runners, store } = setup();
+    const s = await host.create({ ...spec, agent: "codex", text: "go" });
+    runners[0]!.compact = async () => {
+      runners[0]!.compacted++;
+    };
+    expect(await host.compact(s.id, "x")).toEqual({ ok: true, queued: true });
+    expect(await host.send(s.id, "/compact later", { mode: "steer" })).toEqual({ queued: true });
+    expect(store.queued(s.id)).toHaveLength(2);
+    expect(runners[0]!.compacted).toBe(0);
+    runners[0]!.hooks.onTurnEnd("idle");
+    await tick(20);
+    expect(runners[0]!.compacted).toBe(1);
+    expect(runners[0]!.sent).toEqual(["go"]);
+    expect(store.queued(s.id)).toHaveLength(1);
+    runners[0]!.hooks.onTurnEnd("idle");
+    await tick(20);
+    expect(runners[0]!.compacted).toBe(2);
+    expect(store.queued(s.id)).toHaveLength(0);
+    expect(runners[0]!.sent).toEqual(["go"]);
+    // each queued entry left the timeline's queue exactly once (replaced by its turn)
+    const log = host.timeline.log.after(s.id, 0);
+    const queuedIds = log.filter((e) => e.type === "prompt.queued").map((e) => (e as { queuedId: string }).queuedId);
+    const taken = log
+      .filter((e) => e.type === "turn.started" || e.type === "prompt.dequeued")
+      .map((e) => (e as { queuedId?: string }).queuedId)
+      .filter(Boolean);
+    expect(queuedIds).toHaveLength(2);
+    expect(taken.sort()).toEqual([...queuedIds].sort());
+  });
+
+  it("a queued Codex /compact the runner cannot run is noted, and the queue behind it still goes", async () => {
+    const { host, runners, store } = setup();
+    const s = await host.create({ ...spec, agent: "codex", text: "go" });
+    await host.send(s.id, "/compact");
+    await host.send(s.id, "after");
+    runners[0]!.hooks.onTurnEnd("idle");
+    await tick(20);
+    expect(store.queued(s.id)).toHaveLength(0);
+    expect(runners[0]!.sent).toEqual(["go", "after"]);
+    const texts = store.messagesAfter(s.id, 0).map((m) => JSON.stringify(m.payload));
+    expect(texts.some((t) => t.includes("cannot compact"))).toBe(true);
   });
 
   it("compacts an idle chat at once, even while the runner says it streamed moments ago", async () => {
@@ -806,7 +882,7 @@ describe("pending items (the queue stack and steers in flight)", () => {
       busy: true,
       lastAt: Date.now(),
     });
-    expect(await host.compact(s.id)).toEqual({ ok: true });
+    expect(await host.compact(s.id)).toEqual({ ok: true, queued: false });
   });
 
   it("compacts a Codex chat through the runner's own compact, and refuses one that has none", async () => {
@@ -818,7 +894,8 @@ describe("pending items (the queue stack and steers in flight)", () => {
     runners[0]!.compact = async () => {
       runners[0]!.compacted++;
     };
-    expect(await host.compact(s.id)).toEqual({ ok: true });
+    expect(await host.compact(s.id)).toEqual({ ok: true, queued: false });
+    await tick(20);
     expect(runners[0]!.compacted).toBe(1);
     expect(runners[0]!.sent).toEqual(["go"]);
   });
