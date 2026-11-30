@@ -4356,6 +4356,22 @@ describe("RemoteBridge changing a chat's model", () => {
   });
 });
 
+describe("RemoteBridge the phone counts by ChatStatus (01.3b)", () => {
+  it("counts an unseen failure and a stall as needing you, and stops when the failure is seen or old", () => {
+    const f = fixture();
+    f.emit([session({ state: "error" })]);
+    expect(f.bridge.phoneView().duck.blockedCount).toBe(1);
+    f.emit([session({ state: "error", errorSeenAt: "2026-09-25T02:59:30.000Z" })]);
+    expect(f.bridge.phoneView().duck.blockedCount).toBe(0);
+    f.emit([session({ state: "error", lastActivityAt: new Date(NOW - 25 * 3_600_000).toISOString() })]);
+    expect(f.bridge.phoneView().duck.blockedCount).toBe(0);
+    const since = new Date(NOW - 11 * 60_000).toISOString();
+    f.emit([session({ state: "working", waitingOn: "model", waitingSince: since, stateSource: "transcript" })]);
+    const view = f.bridge.phoneView();
+    expect(view.duck).toEqual({ blockedCount: 1, workingCount: 0 });
+  });
+});
+
 describe("RemoteBridge a chat that seems stuck", () => {
   it("tells the phone what it waits on and since when, only once it has waited long enough", async () => {
     const f = fixture();
