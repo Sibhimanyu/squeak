@@ -53,6 +53,9 @@ export const PUSH_FINISH_WITHIN_MS = 15 * 60 * 1000;
  * past 10 minutes — sessions that never came back. Nobody sits in API retries
  * for 5 minutes on a healthy day. A long-running tool never counts: builds,
  * renders and test suites legitimately run for many minutes.
+ *
+ * For external/fleet sources only (no event clock). Native chats use `stallOf` (3 min, 10 with a tool open) in
+ * `src/shared/chat-status.ts`.
  */
 export const STALLED_AFTER_MS = { model: 10 * 60_000, api: 5 * 60_000 } as const;
 
@@ -63,6 +66,8 @@ export const STALLED_AFTER_MS = { model: 10 * 60_000, api: 5 * 60_000 } as const
  */
 export function isStalled(session: FleetSession, nowMs: number): boolean {
   const waitingOn = session.waitingOn;
+  // Squeak's own chats stall by the event clock (`stallOf`, decided in the session host), not by this timer.
+  if (session.origin === "squeak") return false;
   if (session.retired || (waitingOn !== "model" && waitingOn !== "api") || !session.waitingSince) {
     return false;
   }
