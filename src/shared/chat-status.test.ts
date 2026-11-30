@@ -1,0 +1,142 @@
+import { describe, expect, it } from "vitest";
+import { classify, isBusyStatus, RECENT_MS, rollup, transition, type ChatStatusInput } from "./chat-status.js";
+
+const NOW = Date.parse("2026-11-30T12:00:00Z");
+const ctx = { nowMs: NOW };
+const ago = (ms: number) => new Date(NOW - ms).toISOString();
+const reasonOf = (input: ChatStatusInput) => classify(input, ctx).needsYou?.reason ?? null;
+
+describe("classify: reasons", () => {
+  it("reads awaiting_plan as plan", () => {
+    expect(classify({ status: "awaiting_plan" }, ctx).needsYou?.reason).toBe("plan");
+  });
+
+  const table: Array<[string, ChatStatusInput, string | null]> = [
+    ["awaiting_approval", { status: "awaiting_approval" }, "approval"],
+    ["legacy needs_user_permission", { status: "needs_user_permission" }, "approval"],
+    ["legacy needs_plan_response", { status: "needs_plan_response" }, "plan"],
+    ["awaiting_answer", { status: "awaiting_answer" }, "question"],
+    ["legacy needs_user_input", { status: "needs_user_input" }, "question"],
+    ["fleet awaiting_input", { status: "awaiting_input" }, "question"],
+    ["finished asking", { status: "finished", asks: "q?" }, "question"],
+    ["finished quietly", { status: "finished" }, null],
+    ["working", { status: "working" }, null],
+    ["working and looping", { status: "working", looping: { n: 3 } }, "looping"],
+    ["host working and looping", { status: "finished", hostState: "working", looping: {} }, "looping"],
+    ["looping but idle", { status: "idle", looping: {} }, null],
+    ["looping but retired", { status: "working", looping: {}, retired: true }, null],
+    ["stalled", { status: "working", stalled: true }, "stalled"],
+    ["unseen fresh error", { status: "error", updatedAt: ago(2 * 3600_000) }, "failed"],
+    ["unseen error, no date", { status: "error" }, "failed"],
+    ["error at the 24 h edge", { status: "error", updatedAt: ago(RECENT_MS) }, "failed"],
+    ["error just past 24 h", { status: "error", updatedAt: ago(RECENT_MS + 1) }, null],
+    ["seen error", { status: "error", errorSeenAt: ago(1000), updatedAt: ago(2000) }, null],
+    ["retired error", { status: "error", retired: true }, null],
+    ["approval beats looping", { status: "awaiting_approval", looping: {} }, "approval"],
+    ["looping beats stalled", { status: "working", looping: {}, stalled: true }, "looping"],
+    ["stalled beats failed", { status: "error", stalled: true }, "stalled"],
+    ["idle", { status: "idle" }, null],
+    ["unknown string", { status: "whatever" }, null],
+  ];
+  it.each(table)("%s", (_name, input, reason) => {
+    expect(reasonOf(input)).toBe(reason);
+  });
+
+  it("carries since from updatedAt", () => {
+    const at = ago(1000);
+    expect(classify({ status: "awaiting_plan", updatedAt: at }, ctx).needsYou).toEqual({ reason: "plan", since: at });
+  });
+});
+
+describe("classify: activity, busy, recent", () => {
+  it("draws the activity", () => {
+    expect(classify({ status: "working" }, ctx).activity).toBe("working");
+    expect(classify({ status: "stopping" }, ctx).activity).toBe("working");
+    expect(classify({ status: "awaiting_plan" }, ctx).activity).toBe("needs_you");
+    expect(classify({ status: "error" }, ctx).activity).toBe("error");
+    expect(classify({ status: "error", errorSeenAt: ago(1) }, ctx).activity).toBe("idle");
+    expect(classify({ status: "idle" }, ctx).activity).toBe("idle");
+  });
+  it("a running duckling keeps an idle chat working and busy", () => {
+    const c = classify({ status: "finished", ducklingsRunning: 2 }, ctx);
+    expect(c.activity).toBe("working");
+    expect(c.busy).toBe(true);
+  });
+  it("busy follows the native busy set", () => {
+    expect(classify({ status: "idle" }, ctx).busy).toBe(false);
+    expect(classify({ status: "awaiting_approval" }, ctx).busy).toBe(true);
+    expect(classify({ status: "error" }, ctx).busy).toBe(false);
+  });
+  it("recent flips after exactly 24 h", () => {
+    expect(classify({ status: "idle", updatedAt: ago(RECENT_MS) }, ctx).recent).toBe(true);
+    expect(classify({ status: "idle", updatedAt: ago(RECENT_MS + 1) }, ctx).recent).toBe(false);
+    expect(classify({ status: "idle" }, ctx).recent).toBe(true);
+  });
+});
+
+describe("isBusyStatus", () => {
+  it("is the native busy set, legacy names included", () => {
+    for (const s of ["working", "stopping", "awaiting_approval", "awaiting_plan", "awaiting_answer", "cancelling"])
+      expect(isBusyStatus(s), s).toBe(true);
+    for (const s of ["idle", "error", "finished"]) expect(isBusyStatus(s), s).toBe(false);
+  });
+});
+
+describe("rollup", () => {
+  const c = (input: ChatStatusInput) => classify(input, ctx);
+  it("is idle with nothing or only finished chats", () => {
+    expect(rollup([])).toEqual({ activity: "idle", working: 0, needsYou: 0 });
+    expect(rollup([c({ status: "finished" }), c({ status: "idle" })]).activity).toBe("idle");
+  });
+  it("counts working and a duckling-held chat as working", () => {
+    const r = rollup([
+      c({ status: "working" }),
+      c({ status: "finished", ducklingsRunning: 2 }),
+      c({ status: "finished" }),
+    ]);
+    expect(r).toEqual({ activity: "working", working: 2, needsYou: 0 });
+  });
+  it("needs you wins over working and error", () => {
+    const r = rollup([
+      c({ status: "working" }),
+      c({ status: "error" }),
+      c({ status: "awaiting_approval" }),
+      c({ status: "finished", asks: "q?" }),
+    ]);
+    expect(r).toEqual({ activity: "needs_you", working: 1, needsYou: 3 });
+  });
+  it("a failed-only set draws error but still counts needs you", () => {
+    expect(rollup([c({ status: "error" }), c({ status: "finished" })])).toEqual({
+      activity: "error",
+      working: 0,
+      needsYou: 1,
+    });
+  });
+  it("working beats error, error beats idle", () => {
+    expect(rollup([c({ status: "error" }), c({ status: "working" })]).activity).toBe("working");
+    expect(rollup([c({ status: "error" }), c({ status: "idle" })]).activity).toBe("error");
+  });
+  it("a plan wait draws needs_you", () => {
+    expect(rollup([c({ status: "awaiting_plan" })]).activity).toBe("needs_you");
+  });
+});
+
+describe("transition", () => {
+  const c = (input: ChatStatusInput) => classify(input, ctx);
+  it("yields one notice on entering a needs-you reason", () => {
+    expect(transition(c({ status: "working" }), c({ status: "awaiting_approval" }))).toEqual({ kind: "approval" });
+    expect(transition(null, c({ status: "awaiting_plan" }))).toEqual({ kind: "plan" });
+  });
+  it("yields one notice when the reason changes with no calm state between", () => {
+    expect(transition(c({ status: "awaiting_approval" }), c({ status: "awaiting_plan" }))).toEqual({ kind: "plan" });
+    expect(transition(c({ status: "awaiting_approval" }), c({ status: "awaiting_answer" }))).toEqual({
+      kind: "question",
+    });
+  });
+  it("yields none for the same state twice, or when leaving needs-you", () => {
+    const waiting = c({ status: "awaiting_approval" });
+    expect(transition(waiting, c({ status: "awaiting_approval" }))).toBeNull();
+    expect(transition(waiting, c({ status: "working" }))).toBeNull();
+    expect(transition(c({ status: "working" }), c({ status: "working" }))).toBeNull();
+  });
+});

@@ -1,4 +1,4 @@
-import { needsYouReason } from "./needs-you.js";
+import { classify, rollup } from "../shared/chat-status.js";
 import type { FleetSession } from "./types.js";
 
 /**
@@ -23,18 +23,21 @@ type RollupInput = Pick<FleetSession, "state" | "asks"> &
  * the triangle.
  */
 export function rollupStatus(sessions: readonly RollupInput[], nowMs: number = Date.now()): StatusRollup {
-  let working = 0;
-  let needs = 0;
-  let waiting = 0;
-  let failed = 0;
-  for (const session of sessions) {
-    const reason = needsYouReason({ ...session, updatedAt: session.lastActivityAt }, nowMs);
-    if (reason) {
-      needs += 1;
-      if (reason === "failed") failed += 1;
-      else waiting += 1;
-    } else if (session.state === "working" || (session.ducklings?.running ?? 0) > 0) working += 1;
-  }
-  const activity: RollupActivity = waiting > 0 ? "needs_you" : working > 0 ? "working" : failed > 0 ? "error" : "idle";
-  return { activity, working, needsYou: needs };
+  return rollup(
+    sessions.map((session) =>
+      classify(
+        {
+          status: session.state,
+          asks: session.asks,
+          looping: session.looping,
+          retired: session.retired,
+          hostState: session.hostState,
+          errorSeenAt: session.errorSeenAt,
+          updatedAt: session.lastActivityAt,
+          ducklingsRunning: session.ducklings?.running,
+        },
+        { nowMs },
+      ),
+    ),
+  );
 }
