@@ -1,6 +1,6 @@
 # Answering terminal agents
 
-Read before touching `src/fleet/terminal-*.ts` or Squeak Hands' terminal modes.
+Read before touching `addons/external-shared/terminal-*.ts` (loaded by the `claude-external` and `codex-external` add-ons; nothing in `src/` imports them) or Squeak Hands' terminal modes.
 
 - **A terminal agent is answered by typing into its Terminal tab**, never by
   `claude -p --resume` beside it (the live TUI would carry on from a history
@@ -23,7 +23,7 @@ prompt"`). Only `idle` is typed into. Its `procStart` is **UTC**, while
     agent exits, text arrives at bash and runs. Squeak Hands re-checks this
     with `ps` itself right before typing, so it cannot be aimed at a shell.
   - The screen must show the agent's own empty prompt (`terminal-screen.ts`,
-    fixtures in `src/fleet/fixtures/screens/`). Claude's permission prompt,
+    fixtures in `addons/external-shared/fixtures/screens/`). Claude's permission prompt,
     its trust dialog and Codex's update/hook pickers all take a digit and
     Enter; Codex's update picker's option 1 runs `curl … | sh`. Placeholders
     are dim but plain screen text has no colour, so only known ones count as

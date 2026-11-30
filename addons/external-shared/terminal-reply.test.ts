@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { ClaudeSessionFile, ProcessRow, TerminalProcessSources } from "./terminal-process.js";
 import {
-  lastAgentMessage,
   lastAgentTurnId,
   TerminalReplier,
   transcriptHasUserMessage,
@@ -15,7 +14,7 @@ import {
   type ScreenType,
   type TerminalScreenDriver,
 } from "./terminal-reply.js";
-import type { FleetSession } from "./types.js";
+import type { FleetSession } from "../../src/fleet/types.js";
 
 const NOW = Date.parse("2026-09-25T13:30:00.000Z");
 const SESSION_ID = "8ed8b2c9-29d6-443e-ab31-85495508d53d";
@@ -352,41 +351,6 @@ describe("TerminalReplier", () => {
 
       expect(outcome).toMatchObject({ status: "refused", reason: expect.stringContaining("still working") });
     });
-  });
-});
-
-describe("lastAgentMessage", () => {
-  it("returns Claude's last text once the turn has ended, skipping tool results", () => {
-    const transcript = writeTranscript([
-      ...claudeTurn("first", "old answer", "2026-09-25T13:00:00.000Z"),
-      { type: "user", timestamp: "2026-09-25T13:10:00.000Z", message: { content: "second" } },
-      {
-        type: "assistant",
-        timestamp: "2026-09-25T13:10:01.000Z",
-        message: { stop_reason: "tool_use", content: [{ type: "text", text: "Looking." }, { type: "tool_use" }] },
-      },
-      {
-        type: "user",
-        timestamp: "2026-09-25T13:10:02.000Z",
-        message: { content: [{ type: "tool_result", content: "files" }] },
-      },
-      {
-        type: "assistant",
-        timestamp: "2026-09-25T13:10:03.000Z",
-        message: { stop_reason: "end_turn", content: [{ type: "text", text: "A) this\nB) that" }] },
-      },
-    ]);
-
-    expect(lastAgentMessage("claude", transcript)).toBe("A) this\nB) that");
-  });
-
-  it("is null while a Claude turn is still running, so an old question is not resurfaced", () => {
-    const transcript = writeTranscript([
-      ...claudeTurn("first", "A) old question", "2026-09-25T13:00:00.000Z"),
-      { type: "user", timestamp: "2026-09-25T13:10:00.000Z", message: { content: "B" } },
-    ]);
-
-    expect(lastAgentMessage("claude", transcript)).toBeNull();
   });
 });
 

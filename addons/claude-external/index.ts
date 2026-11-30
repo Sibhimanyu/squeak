@@ -2,11 +2,11 @@ import os from "node:os";
 import path from "node:path";
 import type { Addon, AddonContext, AddonHandle } from "../../src/addons.js";
 import { reconcileExternalHooks } from "../../src/fleet/external-hooks.js";
-import { ClaudeCoworkObserver } from "../../src/fleet/observers/claude-cowork.js";
+import { ClaudeCoworkObserver } from "./cowork.js";
 import { ClaudeTranscriptObserver } from "../../src/fleet/observers/claude-transcript.js";
 import { ProcessLivenessObserver } from "../../src/fleet/observers/process-liveness.js";
-import { readClaudeSessionFiles } from "../../src/fleet/terminal-process.js";
-import { createTerminalAddonReplier } from "../../src/fleet/terminal-addon-replier.js";
+import { readClaudeSessionFiles } from "../external-shared/terminal-process.js";
+import { createTerminalAddonReplier } from "../external-shared/terminal-addon-replier.js";
 import { logger } from "../../src/utils/logger.js";
 
 /**

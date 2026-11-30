@@ -1,4 +1,4 @@
-import type { AgentKind } from "./types.js";
+import type { AgentKind } from "../../src/fleet/types.js";
 
 /**
  * Reading a terminal agent's screen before typing into it.

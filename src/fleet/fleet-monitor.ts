@@ -17,7 +17,6 @@ import { applyHookEvents, applyLiveness, mergeObservations } from "./merge.js";
 import { isSessionEndEvent, stateFromHookEvent } from "./hook-protocol.js";
 import { Coalescer, realTimers, realWatchDeps, watchFiles } from "./change-watcher.js";
 import type { Timers, WatchDeps, WatchHandle, WatchSpec } from "./change-watcher.js";
-import type { ClaudeCoworkObserver } from "./observers/claude-cowork.js";
 import type { ClaudeTranscriptObserver } from "./observers/claude-transcript.js";
 import type { CodexRolloutObserver } from "./observers/codex-rollout.js";
 import type { SqueakNativeObserver } from "./observers/squeak-native.js";
@@ -57,8 +56,6 @@ export interface FleetMonitorDependencies {
    */
   claude: ClaudeTranscriptObserver;
   codex: CodexRolloutObserver;
-  /** Optional: without it Claude Desktop's Cowork sessions are simply not seen. */
-  cowork?: ClaudeCoworkObserver | null;
   /** Optional: without it Squeak's own session host's chats are simply not seen. */
   native?: SqueakNativeObserver | null;
   /** Optional: which agent processes are alive, from the external add-ons; without it none is known to be. */
@@ -478,7 +475,6 @@ export class FleetMonitor {
         "claude-transcript",
       ),
       ...safeObserve(() => this.deps.codex.observe({ ids: claimed("codex", "codex-rollout") }), "codex-rollout"),
-      ...safeObserve(() => this.deps.cowork?.observe() ?? [], "claude-cowork"),
     ];
 
     const processes = (await this.deps.liveness?.observe()) ?? [];

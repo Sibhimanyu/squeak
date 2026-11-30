@@ -1,7 +1,7 @@
-import type { AddonReplier } from "../addons.js";
-import { STEER_UNAVAILABLE_NOTE, type ReplyOutcome, type ReplyOptions } from "./reply-types.js";
+import type { AddonReplier } from "../../src/addons.js";
+import { STEER_UNAVAILABLE_NOTE, type ReplyOutcome, type ReplyOptions } from "../../src/fleet/reply-types.js";
 import { SqueakHandsTerminal, TerminalReplier } from "./terminal-reply.js";
-import type { AgentKind, FleetSession } from "./types.js";
+import type { AgentKind, FleetSession } from "../../src/fleet/types.js";
 
 /** One TerminalReplier per Squeak Hands app: there is one keyboard, so sends of every agent queue behind each other. */
 const shared = new Map<string, TerminalReplier>();

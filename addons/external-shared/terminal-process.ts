@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
-import { classifyCommand, parseLsofOutput } from "./observers/process-liveness.js";
-import type { AgentKind } from "./types.js";
+import { classifyCommand, parseLsofOutput } from "../../src/fleet/observers/process-liveness.js";
+import type { AgentKind } from "../../src/fleet/types.js";
 
 const execFileAsync = promisify(execFile);
 

@@ -35,7 +35,7 @@ transcripts, and ranks them by what is blocked on the human.
   origin `desktop`). Cowork (`entrypoint: "local-agent"`) runs Claude Code
   with a config folder per session under `Application Support/Claude/
 local-agent-mode-sessions/<account>/<org>/local_<id>/`, so its transcripts
-  and hooks never touch `~/.claude` — `claude-cowork.ts` finds them, takes
+  and hooks never touch `~/.claude` — `addons/claude-external/cowork.ts` (loaded only with that add-on on) finds them, takes
   the title and `isArchived` from the sibling `local_<id>.json` (~300KB,
   parsed only when a transcript is recent), and follows `cliSessionId` since
   one session can hold several transcripts. No hooks means Cowork can never

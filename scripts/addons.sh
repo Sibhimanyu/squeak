@@ -18,6 +18,8 @@ for dir in addons/*/; do
   if [ "$mode" = check ]; then
     npx tsc -p "$dir/tsconfig.json"
   else
+    # A folder with a tsconfig but no index.ts is shared code the add-ons import (external-shared): type-checked only.
+    [ -f "$dir/index.ts" ] || continue
     [ -f "$dir/addon.json" ] || { echo "addons.sh: $dir has no addon.json" >&2; exit 1; }
     rm -rf "$out/addons/$name"
     mkdir -p "$out/addons/$name"

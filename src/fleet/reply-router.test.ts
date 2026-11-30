@@ -1,9 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { EXTERNAL_NOT_ENABLED, FleetReplyRouter, replyTargetFor } from "./reply-router.js";
-import type { ReplyOutcome } from "./reply-types.js";
-import type { TerminalReplier } from "./terminal-reply.js";
-import { createTerminalAddonReplier } from "./terminal-addon-replier.js";
+import { STEER_UNAVAILABLE_NOTE, type ReplyOutcome } from "./reply-types.js";
 import { NativeReplier } from "./native-reply.js";
 import { NativeHostError } from "../native/client.js";
 import type { AddonReplier } from "../addons.js";
@@ -19,14 +17,41 @@ function session(overrides: Partial<FleetSession>): FleetSession {
   } as FleetSession;
 }
 
+/** What the external add-ons' terminal replier looks like to the router (its own tests live in addons/external-shared). */
+interface TerminalReplier {
+  canReply(session: FleetSession): boolean;
+  lastTurnText?(session: FleetSession): string | null;
+  lastTurnId?(session: FleetSession): string | null;
+  send(session: FleetSession, text: string): Promise<ReplyOutcome>;
+}
+
 function external(terminal: TerminalReplier, sessions: FleetSession[]): AddonReplier {
-  return createTerminalAddonReplier({
+  const resolve = (key: string) => sessions.find((s) => s.key === key) ?? null;
+  const mine = (s: FleetSession) => !s.hostId && s.agent === "claude" && terminal.canReply(s);
+  return {
     hostId: "claude-external",
-    agent: "claude",
-    handsAppPath: null,
-    terminal,
-    sessions: () => sessions,
-  }) as AddonReplier;
+    canHandle: mine,
+    ownsTarget: () => false,
+    lastTurnText: (key: string) => {
+      const found = resolve(key);
+      return found && mine(found) ? (terminal.lastTurnText?.(found) ?? null) : null;
+    },
+    lastTurnId: (key: string) => {
+      const found = resolve(key);
+      return found && mine(found) ? (terminal.lastTurnId?.(found) ?? null) : null;
+    },
+    send: async (key: string, text: string, _onFailed: unknown, options?: { mode?: string }) => {
+      const found = resolve(key);
+      if (!found || !mine(found)) return { status: "refused", reason: "That session cannot be replied to from here." };
+      const outcome = await terminal.send(found, text);
+      if (outcome.status !== "started") return outcome;
+      return {
+        ...outcome,
+        delivery: "sent",
+        ...(options?.mode === "steer" ? { note: STEER_UNAVAILABLE_NOTE } : {}),
+      };
+    },
+  } as AddonReplier;
 }
 
 function harness(sessions: FleetSession[], terminalAnswers = true) {
@@ -50,7 +75,7 @@ function harness(sessions: FleetSession[], terminalAnswers = true) {
       calls.push(`terminal ${target.key} ${text}`);
       return { status: "started", via: "terminal" };
     },
-  } as unknown as TerminalReplier;
+  };
   return {
     calls,
     router: new FleetReplyRouter({ hosts: () => [conductor, external(terminal, sessions)], sessions: () => sessions }),
@@ -73,7 +98,7 @@ describe("FleetReplyRouter with the external add-ons off", () => {
           {
             canReply: () => true,
             send: async () => ({ status: "started", via: "terminal" }),
-          } as unknown as TerminalReplier,
+          },
           sessions,
         ),
       ],
@@ -106,7 +131,7 @@ describe("FleetReplyRouter with an external add-on on", () => {
               typed.push(`${s.key} ${t}`);
               return { status: "started", via: "terminal" };
             },
-          } as unknown as TerminalReplier,
+          },
           sessions,
         ),
       ],
