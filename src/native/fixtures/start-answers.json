@@ -83,7 +83,7 @@
         "may": false,
         "runsOn": null,
         "where": null,
-        "refusal": { "reason": "viewer", "sentence": "Viewers can’t start ducks." }
+        "refusal": { "reason": "viewer", "sentence": "Viewers can’t start Ducks." }
       }
     }
   ]

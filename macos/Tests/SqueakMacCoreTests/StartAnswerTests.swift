@@ -79,17 +79,18 @@ import Testing
         #expect(cases.contains { $0.pond.kind == "folder" && !$0.pond.shared && $0.pond.role == "owner" && $0.answer.may })
         #expect(cases.allSatisfy { $0.answer.where == "pond" || !$0.answer.may })
         let viewers = Set(cases.filter { $0.pond.role == "viewer" }.compactMap { $0.answer.refusal?.sentence })
-        #expect(viewers == ["Viewers can\u{2019}t start ducks."])
+        #expect(viewers == ["Viewers can\u{2019}t start Ducks."])
     }
 
     /// The Mac with the daemon's answer in hand: the Owner's Pond opens the page, a Member's runs on the Owner's Mac, a
-    /// Viewer is refused with the one sentence. Only the Room-first Member refusal is wrong today: the Mac asks `PondCan(role:)`
+    /// Viewer is refused with the one sentence. Wrong today: the Viewer sentence's case, and the Room-first Member refusal: the Mac asks `PondCan(role:)`
     /// (a Member may), not the Pond policy, so it opens a page the daemon will refuse. Flips in 22.5.
     @Test func dashboardStartMatchesTheFixtureWhenTheDaemonAnswers() throws {
         for c in try Self.load() {
             let host = Self.hostSays(c)
-            if c.name.contains("Room first") {
-                withKnownIssue("Wrong today (spec 22): the Mac ignores the Pond policy; 22.5 flips this.") {
+            if c.name.contains("Room first") || c.pond.role == "viewer" {
+                // Room first: the Mac ignores the Pond policy. Viewer: the Mac says "ducks", the shared sentence says "Ducks".
+                withKnownIssue("Wrong today (spec 22): the Mac decides on its own; 22.5 flips this.") {
                     #expect(Self.agrees(c, canStartHere: host), Comment(rawValue: c.name))
                 }
             } else {

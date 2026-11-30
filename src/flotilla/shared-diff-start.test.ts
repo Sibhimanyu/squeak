@@ -497,7 +497,7 @@ describe("start answers: a Member's or Viewer's ask, as requestStart answers it 
 
   for (const c of cases) {
     // A Viewer's refusal says "Viewers can read but not send." today; the fixture's one sentence is "Viewers can’t start
-    // ducks." Expected failing until 22.2 makes the daemon answer with the shared sentence.
+    // Ducks." Expected failing until 22.2 makes the daemon answer with the shared sentence.
     const run = c.pond.role === "viewer" ? it.fails : it;
     run(`${c.name}: ${c.answer.may ? "may, on the owner's Mac" : "refused with its reason"}`, async () => {
       expect(await ask(c)).toEqual({ may: c.answer.may, runsOn: c.answer.runsOn, refusal: c.answer.refusal });
