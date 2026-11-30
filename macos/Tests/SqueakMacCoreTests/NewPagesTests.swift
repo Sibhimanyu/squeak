@@ -303,6 +303,7 @@ import Testing
     @Test func pondRequestIsItsMain() {
         #expect(NewThreadTarget.resolve(.thread(projectId: "g", workspaceId: nil), ponds: [git], workspaceProjectIds: []) == .thread(projectId: "g", workspaceId: nil))
     }
+    // Wrong rule (spec 22); 22.5 flips this.
     @Test func plainFolderOnlyNeedsAStream() {
         #expect(NewThreadTarget.resolve(global, ponds: [folder], workspaceProjectIds: ["f"]) == .thread(projectId: "f", workspaceId: nil))
         #expect(NewThreadTarget.resolve(global, ponds: [folder], workspaceProjectIds: []) == .pond)
@@ -310,6 +311,7 @@ import Testing
     @Test func noPondGoesToNewPond() {
         #expect(NewThreadTarget.resolve(global, ponds: [], workspaceProjectIds: []) == .pond)
     }
+    // Wrong rule for a plain folder (spec 22); 22.5 flips the folder half of this.
     @Test func pondWithoutStreamOpensCreateStream() {
         let p = NewPage.thread(projectId: "f", workspaceId: nil)
         #expect(NewThreadTarget.resolve(p, ponds: [folder, git], workspaceProjectIds: []) == .branch(projectId: "g"))
