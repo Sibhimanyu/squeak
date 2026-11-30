@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 
 import { flag } from "../squeak/flags.js";
+import { isBusyStatus } from "../shared/chat-status.js";
 import { logger } from "../utils/logger.js";
 import { defaultTitleCall, TITLE_TIMEOUT_MS, type TitleModelCall } from "./auto-title.js";
 import { Decider, haikuDecider, type DeciderDuck, type DeciderModelPort, type ScoredDuck } from "./decider.js";
@@ -155,7 +156,6 @@ export const JOB_LISTED_MS = 24 * 3_600_000;
  * long. Without it the Task, and the Room's working glyph, stayed on for good.
  */
 export const TASK_UNBOUND_MS = 120_000;
-const TASK_BUSY_STATUS = new Set(["working", "stopping", "awaiting_approval", "awaiting_plan", "awaiting_answer"]);
 /** A thread must score at least this (a title word is 3, an intent word 2, a past-turn word 1.5) to be suggested. */
 export const JOB_MIN_SCORE = 3;
 const MIN_WORDS = 3;
@@ -1649,7 +1649,7 @@ export class RoomTasks extends EventEmitter {
     const to = job.handedTo;
     if (!to || job.state !== "working" || this.now() - job.updatedAt < TASK_UNBOUND_MS) return job;
     const session = this.o.store.getSession(to.sessionId);
-    if (session && !session.archivedAt && TASK_BUSY_STATUS.has(session.status)) return job;
+    if (session && !session.archivedAt && isBusyStatus(session.status)) return job;
     job.state = "blocked";
     return this.save(projectId, job);
   }

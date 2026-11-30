@@ -68,7 +68,7 @@ local-agent-mode-sessions/<account>/<org>/local_<id>/`, so its transcripts
   `FleetStore.handleFor` allocates short integer aliases. Never put a raw
   session key in `callback_data`.
 - **The needs-you and rollup rule lives in `src/shared/chat-status.ts`** (`classify`, `rollup`, `transition`,
-  `isBusyStatus`). `fleet/needs-you.ts` and `fleet/status-rollup.ts` re-export it with the old 5-reason union:
+  `isBusyStatus`, `isWaitingStatus`). `src/native/` and `flotilla/directory` read those two predicates; never declare a status set of your own. `fleet/needs-you.ts` and `fleet/status-rollup.ts` re-export it with the old 5-reason union:
   `plan` never reaches the phone wire until 01.3b/01.6a.
 - **Every list is newest first by last activity; urgency lives in Needs you, not in sort order.**
   Home projects by their newest chat, chats newest first inside a project and inside a status group
