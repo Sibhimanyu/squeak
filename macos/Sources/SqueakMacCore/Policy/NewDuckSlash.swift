@@ -1,16 +1,12 @@
 import Foundation
 
-/// The `/` list on the New duck page: the skills and commands of the chosen model's agent in the folder the duck
-/// will start in, the same list a running chat of that agent offers.
+/// The `/` list on the New duck page: the daemon's list for the folder the duck will start in.
 public enum NewDuckSlash {
-    /// Claude: the host's list (on disk, plugins included), the local scan when the host gave nothing. Codex has no
-    /// host list, so it gets the local scan, exactly as its running chat does.
-    public static func list(agent: NewChatAgent, cwd: String?, home: String = NSHomeDirectory(),
-                            host: () async -> [SlashCommand]) async -> [SlashCommand] {
-        let custom = SlashCommands.custom(cwd: cwd, home: home)
-        guard agent == .claude else { return custom }
-        let onDisk = await host()
-        return onDisk.isEmpty ? custom : SlashCommands.combined(host: onDisk, fromInit: [])
+    /// Claude: the daemon's list for the folder, as served. Codex has no skills or commands to list before a chat
+    /// exists, so it gets none (its built-ins arrive with the running chat).
+    public static func list(agent: NewChatAgent, host: () async -> [SlashCommand]) async -> [SlashCommand] {
+        guard agent == .claude else { return [] }
+        return await host()
     }
 
     /// Changes with the agent or the folder, so the picker drops its cached list when the model chip or place changes.

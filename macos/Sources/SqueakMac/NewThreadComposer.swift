@@ -319,7 +319,7 @@ struct NewThreadComposer: View {
         let agent = state.form.agent, folder = state.folder, host = model.nativeHost
         return ComposerPickerSource(
             folder: folder,
-            commands: { await NewDuckSlash.list(agent: agent, cwd: folder) { (try? await host.commands(cwd: folder)) ?? [] } },
+            commands: { await NewDuckSlash.list(agent: agent) { (try? await host.commands(cwd: folder)) ?? [] } },
             identity: NewDuckSlash.identity(agent: agent, folder: folder))
     }
 

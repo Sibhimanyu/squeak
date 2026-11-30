@@ -3,29 +3,18 @@ import Testing
 @testable import SqueakMacCore
 
 struct NewDuckSlashTests {
-    private func home() throws -> String {
-        let d = NSTemporaryDirectory() + "nds-" + UUID().uuidString
-        try FileManager.default.createDirectory(atPath: d + "/.claude/skills/mine", withIntermediateDirectories: true)
-        try "---\ndescription: Mine\n---\n".write(toFile: d + "/.claude/skills/mine/SKILL.md", atomically: true, encoding: .utf8)
-        return d
-    }
-
-    @Test func claudeUsesTheHostList() async throws {
-        let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-        let out = await NewDuckSlash.list(agent: .claude, cwd: nil, home: h) { [SlashCommand(name: "plug:grill", detail: "G", plugin: "plug")] }
+    @Test func claudeUsesTheHostList() async {
+        let out = await NewDuckSlash.list(agent: .claude) { [SlashCommand(name: "plug:grill", detail: "G", plugin: "plug")] }
         #expect(out.map(\.name) == ["plug:grill"])
     }
 
-    @Test func claudeFallsBackToTheLocalScanWhenTheHostIsSilent() async throws {
-        let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-        let out = await NewDuckSlash.list(agent: .claude, cwd: nil, home: h) { [] }
-        #expect(out.map(\.name) == ["mine"])
+    @Test func claudeWithASilentHostGetsNothing() async {
+        #expect(await NewDuckSlash.list(agent: .claude) { [] }.isEmpty)
     }
 
-    @Test func codexNeverAsksTheClaudeHost() async throws {
-        let h = try home(); defer { try? FileManager.default.removeItem(atPath: h) }
-        let out = await NewDuckSlash.list(agent: .codex, cwd: nil, home: h) { Issue.record("asked the host"); return [] }
-        #expect(out.map(\.name) == ["mine"])
+    @Test func codexNeverAsksTheClaudeHost() async {
+        let out = await NewDuckSlash.list(agent: .codex) { Issue.record("asked the host"); return [] }
+        #expect(out.isEmpty)
     }
 
     @Test func identityChangesWithAgentAndFolder() {
