@@ -467,8 +467,12 @@ export class FlotillaBridge {
     // A Member's Duck spends the Owner's tokens: it is recorded as waiting and runs only when the Owner approves it.
     if (cmd.kind === "start") {
       // The Owner's own device asks: it runs now. Only a Member's waits for the Owner's approval.
-      if (from.role === "owner") return this.startOwn(pondId, from, cmd);
-      return this.service.receiveStart(pondId, from, cmd);
+      if (from.role === "owner") {
+        await this.startOwn(pondId, from, cmd);
+        return;
+      }
+      await this.service.receiveStart(pondId, from, cmd);
+      return;
     }
     if (cmd.kind === "artifacts" || cmd.kind === "artifact") return this.artifactsFor(pondId, v);
     const thread = v.thread;
@@ -513,19 +517,22 @@ export class FlotillaBridge {
   private async startOwn(pondId: string, from: { id: string; name: string }, cmd: CommandDoc): Promise<void> {
     const agent = cmd.agent === "codex" ? "codex" : cmd.agent === "claude" ? "claude" : null;
     if (!cmd.text?.trim() || !agent || !cmd.model) throw new FlotillaError("choose Claude or Codex and a model");
-    await this.startFor(
-      pondId,
-      {
-        requestId: cmd.requestId ?? cmd.id,
-        memberId: from.id,
-        name: from.name,
-        text: cmd.text,
-        agent,
-        model: cmd.model,
-        ...(cmd.title ? { title: cmd.title } : {}),
-        at: this.now(),
-      },
-      true,
+    // A repeat of this start (the same key) starts nothing: the first Duck stands.
+    await this.service.dedupe(pondId, from.id, cmd.key, () =>
+      this.startFor(
+        pondId,
+        {
+          requestId: cmd.requestId ?? cmd.id,
+          memberId: from.id,
+          name: from.name,
+          text: cmd.text!,
+          agent,
+          model: cmd.model!,
+          ...(cmd.title ? { title: cmd.title } : {}),
+          at: this.now(),
+        },
+        true,
+      ),
     );
   }
 
@@ -684,7 +691,7 @@ export class FlotillaBridge {
    * member as its requester and first participant. Published like any thread, so everyone sees it; the member's Mac
    * opens it by `requestId`.
    */
-  private async startFor(pondId: string, request: PendingStart, own = false): Promise<void> {
+  private async startFor(pondId: string, request: PendingStart, own = false): Promise<string> {
     const from = { id: request.memberId, name: request.name };
     const cmd = { text: request.text, model: request.model, title: request.title, requestId: request.requestId };
     const text = cmd.text.trim();
@@ -719,10 +726,11 @@ export class FlotillaBridge {
       ...(cmd.title ? { title: cmd.title } : {}),
       requester: { memberId: from.id, requestId: cmd.requestId, name: from.name },
     });
-    if (own) return;
+    if (own) return thread.id;
     await this.service
       .noteParticipant(pondId, thread.id, { id: from.id, name: from.name }, this.now(), "working")
       .catch(() => undefined);
+    return thread.id;
   }
 
   private async deliver(

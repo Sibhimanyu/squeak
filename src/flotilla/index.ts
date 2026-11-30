@@ -167,6 +167,12 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
     liveState: () => (store instanceof CatalystStore ? store.liveState() : null),
     updateRequired: () => updateGate.required,
     supportDir: deps.supportDir,
+    // The idempotency keys live in native.db (a 7-day ledger).
+    idempotency: {
+      get: (scope, key) => deps.store.idempotencyGet(scope, key),
+      put: (scope, key, result, at) => deps.store.idempotencyPut(scope, key, result, at),
+      purge: (before) => deps.store.idempotencyPurge(before),
+    },
     ...(deps.removeProject ? { removeProject: deps.removeProject } : {}),
     nest: computerName(),
     ...(where ? { location: where } : {}),

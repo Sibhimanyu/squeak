@@ -76,6 +76,7 @@ import { RelayRefused, type AccountDevice, type AccountNames, type PondRelay, ty
 import { personName } from "../native/room-voice.js";
 import { planStart, type StartAnswer } from "../native/chat-starter.js";
 import type { RoomPort, RoomSignedDoc } from "./room-sync.js";
+import { IdempotencyLedger, memoryKeys, type KeyBackend } from "./idempotency.js";
 import type { Standing } from "./standing.js";
 import {
   ARTIFACT_CHUNK_BYTES,
@@ -391,6 +392,8 @@ export interface FlotillaOptions {
   relay?: PondRelay | null;
   /** Catalyst only: the relay's invite record (one per address, the only source of an invite's state). Absent with Firebase. */
   invites?: PondInvites | null;
+  /** Where the idempotency keys live (the daemon's `native.db`); memory when absent. */
+  idempotency?: KeyBackend;
   now?: () => number;
   /**
    * The device's live stream to the cloud (`LiveClient.state`, docs/cloud-layer.md "Live notices"): "live", "reconnecting", or
@@ -601,6 +604,8 @@ export interface VerifiedCommand {
   from: MemberDoc;
   /** Null for `start`, `artifacts` and `artifact`: they name no thread. */
   thread: LocalThread | null;
+  /** The same sender's same idempotency key already ran: acknowledged, not run again. */
+  duplicate?: true;
 }
 
 const TINTS = ["#E8A33D", "#4C8DF6", "#3FB68B", "#E5604D", "#8E6CEF", "#D9588F", "#3AA7C9", "#7DA33B"];
@@ -653,6 +658,8 @@ export class FlotillaService extends EventEmitter {
     ponds: Record<string, LocalPond>;
     leftUntil?: Record<string, number>;
   }>;
+  /** Keys of commands, asks and inbox documents already done, by pond and sender (`idempotency.ts`). */
+  private readonly ledger: IdempotencyLedger;
   private readonly watches = new Map<string, () => void>();
   private readonly running = new Set<string>();
   private readonly dirty = new Set<string>();
@@ -686,6 +693,7 @@ export class FlotillaService extends EventEmitter {
     super();
     this.endings = new PondEnding(this.endingPort());
     this.now = options.now ?? Date.now;
+    this.ledger = new IdempotencyLedger(options.idempotency ?? memoryKeys(), this.now);
     this.budgetMs = options.budgetMs ?? DEFAULT_BUDGET_MS;
     const dir = path.join(options.supportDir, "flotilla");
     this.identityFile = new SecretFile(path.join(dir, "identity.json"), () => ({ identity: null }));
@@ -4865,21 +4873,28 @@ export class FlotillaService extends EventEmitter {
       const r = act.start;
       // The Owner's own device (their browser) asks for a Duck: no approval, it starts at once, as it would on this Mac.
       if (isOwnerMember(from) && from.id === this.identity.id) {
-        if (this.startAnswer(pondId, from).where !== "this-mac" || !this.takeStartSlot(pondId, from.id)) return;
-        await this.ownerStarter?.(pondId, {
-          requestId: r.requestId,
-          memberId: from.id,
-          name: from.name,
-          text: r.text,
-          agent: r.agent,
-          model: r.model,
-          ...(r.title ? { title: r.title } : {}),
-          at: this.now(),
+        if (this.startAnswer(pondId, from).where !== "this-mac") return;
+        await this.dedupe(pondId, from.id, act.key, async () => {
+          if (!this.takeStartSlot(pondId, from.id) || !this.ownerStarter) return undefined;
+          const started = await this.ownerStarter(pondId, {
+            requestId: r.requestId,
+            memberId: from.id,
+            name: from.name,
+            text: r.text,
+            agent: r.agent,
+            model: r.model,
+            ...(r.title ? { title: r.title } : {}),
+            at: this.now(),
+          });
+          return started || "started";
         }).catch(() => undefined);
         return;
       }
-      if (!isPlainMember(from) || !this.takeStartSlot(pondId, from.id)) return;
+      // A repeat of a start that already ran takes no slot: the first Duck stands.
+      if (!isPlainMember(from) || (!this.keySeen(pondId, from.id, act.key) && !this.takeStartSlot(pondId, from.id)))
+        return;
       await this.receiveStart(pondId, from, {
+        ...(act.key ? { key: act.key } : {}),
         id: r.requestId,
         kind: "start",
         threadId: "",
@@ -4896,8 +4911,8 @@ export class FlotillaService extends EventEmitter {
   }
 
   /** Set by the bridge: starts the Owner's own Duck at once (no approval). Without it this Mac drops the Owner's own start. */
-  private ownerStarter: ((pondId: string, request: PendingStart) => Promise<void>) | null = null;
-  setOwnerStarter(starter: ((pondId: string, request: PendingStart) => Promise<void>) | null): void {
+  private ownerStarter: ((pondId: string, request: PendingStart) => Promise<string | void>) | null = null;
+  setOwnerStarter(starter: ((pondId: string, request: PendingStart) => Promise<string | void>) | null): void {
     this.ownerStarter = starter;
   }
 
@@ -4918,26 +4933,56 @@ export class FlotillaService extends EventEmitter {
    * `startDucks: room` (they say it in the Room), held for the Owner's approval under `members-approval`, started at once
    * under `members`. Every way a request arrives (a verified command, a queued ask) comes through here.
    */
-  async receiveStart(pondId: string, from: { id: string; name: string; role: Role }, cmd: CommandDoc): Promise<void> {
+  async receiveStart(
+    pondId: string,
+    from: { id: string; name: string; role: Role },
+    cmd: CommandDoc,
+  ): Promise<string | undefined> {
     const pond = this.activePond(pondId);
     if (!this.standing(pond).owner) throw new FlotillaError("Only the Owner's Mac holds a Duck for approval.", 403);
-    // The one start answer, asked as the Owner's Mac answers a request: its sentence is the refusal.
-    const answer = this.startAnswer(pondId, from, { ask: true });
-    if (answer.where === "refuse") throw new FlotillaError(answer.reason!, 403);
-    if (answer.where === "ask") return this.holdStart(pondId, from, cmd);
-    const text = cmd.text?.trim();
-    const agent = cmd.agent === "codex" ? "codex" : cmd.agent === "claude" ? "claude" : null;
-    if (!text || !agent || !cmd.model) throw new FlotillaError("choose Claude or Codex and a model");
-    await this.ownerStarter?.(pondId, {
-      requestId: cmd.requestId ?? cmd.id,
-      memberId: from.id,
-      name: from.name,
-      text,
-      agent,
-      model: cmd.model,
-      ...(cmd.title ? { title: cmd.title } : {}),
-      at: this.now(),
+    // A repeat of a start that already ran (the same sender's same key) returns the first Duck, and starts nothing.
+    return this.dedupe(pondId, from.id, cmd.key, async () => {
+      // The one start answer, asked as the Owner's Mac answers a request: its sentence is the refusal.
+      const answer = this.startAnswer(pondId, from, { ask: true });
+      if (answer.where === "refuse") throw new FlotillaError(answer.reason!, 403);
+      if (answer.where === "ask") {
+        await this.holdStart(pondId, from, cmd);
+        return "held";
+      }
+      const text = cmd.text?.trim();
+      const agent = cmd.agent === "codex" ? "codex" : cmd.agent === "claude" ? "claude" : null;
+      if (!text || !agent || !cmd.model) throw new FlotillaError("choose Claude or Codex and a model");
+      if (!this.ownerStarter) return undefined;
+      const started = await this.ownerStarter(pondId, {
+        requestId: cmd.requestId ?? cmd.id,
+        memberId: from.id,
+        name: from.name,
+        text,
+        agent,
+        model: cmd.model,
+        ...(cmd.title ? { title: cmd.title } : {}),
+        at: this.now(),
+      });
+      return started || "started";
     });
+  }
+
+  /**
+   * Runs `run` once per sender and key in a pond (the idempotency ledger): a repeat returns the first result, one running
+   * now is waited for, a failure or an `undefined` result leaves the key unwritten so a retry runs. No key: just runs.
+   */
+  dedupe(
+    pondId: string,
+    memberId: string,
+    key: string | undefined,
+    run: () => Promise<string | undefined>,
+  ): Promise<string | undefined> {
+    return this.ledger.once(`${pondId}:${memberId}`, key, run);
+  }
+
+  /** Whether this sender's key already ran in the pond (a check that runs nothing). */
+  keySeen(pondId: string, memberId: string, key: string | undefined): boolean {
+    return !!key && this.ledger.seen(`${pondId}:${memberId}`, key) !== undefined;
   }
 
   /**
@@ -5115,8 +5160,18 @@ export class FlotillaService extends EventEmitter {
         outcomes.push({ id, ok: false, reason: checked });
         continue;
       }
+      if (checked.duplicate) {
+        outcomes.push({ id, ok: true, kind: checked.cmd.kind });
+        continue;
+      }
       try {
-        await run(checked);
+        // A `start` keeps its own key in `receiveStart` (it must hand back the first Duck); the rest are written here, after they ran.
+        if (checked.cmd.kind === "start") await run(checked);
+        else
+          await this.dedupe(pondId, checked.from.id, checked.cmd.key, async () => {
+            await run(checked);
+            return "done";
+          });
         outcomes.push({ id, ok: true, kind: checked.cmd.kind });
       } catch (error) {
         outcomes.push({
@@ -5195,7 +5250,15 @@ export class FlotillaService extends EventEmitter {
     const nonceKey = `${from.id}:${cmd.nonce}`;
     for (const [key, until] of Object.entries(pond.nonces)) if (until < now) delete pond.nonces[key];
     if (pond.nonces[nonceKey] !== undefined) return "already used";
-    if (starting && !this.takeStartSlot(pond.id, from.id)) return "too many threads started this hour";
+    // The same sender's same key already ran: acknowledged without running again, and it takes no slot. (A `start` meets its
+    // key in `receiveStart`, which hands back the first Duck.)
+    if (!starting && this.keySeen(pond.id, from.id, cmd.key)) {
+      pond.nonces[nonceKey] = cmd.expiresAt + MAX_SKEW_MS;
+      this.save();
+      return { cmd, from, thread, duplicate: true };
+    }
+    if (starting && !this.keySeen(pond.id, from.id, cmd.key) && !this.takeStartSlot(pond.id, from.id))
+      return "too many threads started this hour";
     if (cmd.kind === "artifact" && !this.takeArtifactSlot(pond.id, from.id))
       return "too many files asked for this hour";
     pond.nonces[nonceKey] = cmd.expiresAt + MAX_SKEW_MS;

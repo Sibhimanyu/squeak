@@ -325,6 +325,8 @@ export class RoomSync extends EventEmitter {
         // The Owner's own key never queues an ask.
       } else if (
         verdict.ok &&
+        // The same sender's same key already posted (a retry under a new document id): not posted twice, no slot taken.
+        !this.o.service.keySeen(pondId, from.device, doc.key) &&
         (seq !== undefined || now - doc.at <= ROOM_INBOX_LIFE_MS) &&
         this.takeSlot(pondId, from.device, doc.at)
       ) {
@@ -335,15 +337,20 @@ export class RoomSync extends EventEmitter {
           name: from.name,
           canStart: from.role === "owner" || (start.ok && !start.approval),
         };
-        if (doc.task) {
-          // "Make task": the Owner's Task rules, with the approval gate for a Member without the start permission.
-          try {
-            this.o.jobs.fromMessage(port.projectId, doc.task.messageId, undefined, origin);
-            applied += 1;
-          } catch (error) {
-            if (!(error instanceof TaskError)) throw error;
+        // The key is written after the post or Task landed (a refused one leaves it, so a retry can run); the same key
+        // arriving while this runs waits for it.
+        await this.o.service.dedupe(pondId, from.device, doc.key, async () => {
+          if (doc.task) {
+            // "Make task": the Owner's Task rules, with the approval gate for a Member without the start permission.
+            try {
+              this.o.jobs.fromMessage(port.projectId!, doc.task.messageId, undefined, origin);
+              applied += 1;
+              return `task:${doc.task.messageId}`;
+            } catch (error) {
+              if (!(error instanceof TaskError)) throw error;
+              return undefined;
+            }
           }
-        } else {
           const postId = `m-${doc.id}`;
           const files = await this.fetchFiles(port, doc.blobs);
           try {
@@ -362,10 +369,12 @@ export class RoomSync extends EventEmitter {
               }),
             );
             applied += 1;
+            return postId;
           } catch (error) {
             if (!(error instanceof RoomError)) throw error;
+            return undefined;
           }
-        }
+        });
       }
       if (seq !== undefined) port.setIngested(seq);
       else await port.remove("rposts", doc.id).catch(() => undefined);
