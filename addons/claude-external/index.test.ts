@@ -67,3 +67,24 @@ describe("the Cowork observer and the Terminal replier load only through the ext
     expect(host.repliers().map((replier) => replier.hostId)).toEqual(["codex-external"]);
   });
 });
+
+describe("process liveness comes only from the external add-ons that are on", () => {
+  it("claude-external off registers a source that reports nothing; on, it is asked", async () => {
+    const host = loaded("claude-external", claude, null);
+    expect(await host.liveness().observe()).toEqual([]);
+    host.setEnabled("claude-external", true);
+    expect(await host.liveness().observe()).toEqual(expect.any(Array));
+  });
+
+  it("each add-on supplies a liveness source only while on", () => {
+    for (const [id, addon] of [
+      ["claude-external", claude],
+      ["codex-external", codex],
+    ] as const) {
+      const host = loaded(id, addon, null);
+      expect((host as unknown as { active(): unknown[] }).active()).toEqual([]);
+      host.setEnabled(id, true);
+      expect((host as unknown as { active(): unknown[] }).active()).toHaveLength(1);
+    }
+  });
+});

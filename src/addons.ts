@@ -1,4 +1,4 @@
-import type { LiveAgentProcess } from "./fleet/observers/process-liveness.js";
+import type { LiveAgentProcess } from "./fleet/process-table.js";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Answerer } from "./fleet/answer-command.js";

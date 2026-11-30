@@ -7,7 +7,7 @@ import { z } from "zod";
 import { runGitSync } from "../utils/git.js";
 import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
-import { classifyCommand, parseLsofOutput } from "./observers/process-liveness.js";
+import { classifyCommand, parseLsofOutput } from "./process-table.js";
 import { repoNameOfCwd } from "./repo-identity.js";
 import type { FleetSession } from "./types.js";
 

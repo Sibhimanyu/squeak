@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import type { LiveAgentProcess } from "./observers/process-liveness.js";
+import type { LiveAgentProcess } from "./process-table.js";
 import type { FleetSession, HookEvent, ObservedSession } from "./types.js";
 import { isQuestionTool } from "./pending-question.js";
 import { stateFromHookEvent } from "./hook-protocol.js";

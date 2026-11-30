@@ -26,7 +26,7 @@ import { decisionQuestion } from "./choices.js";
 import type { ClaudeCostReader } from "./claude-cost.js";
 import type { GitState, GitStateReader } from "./git-state.js";
 import type { ArchivedSessions } from "./archived-sessions.js";
-import type { LiveAgentProcess } from "./observers/process-liveness.js";
+import type { LiveAgentProcess } from "./process-table.js";
 import type { AttentionItem, FleetDucklings, FleetSession, HookEvent, ObservedSession } from "./types.js";
 import { workFolder } from "./session-folder.js";
 import { NoticeLog } from "./notice-log.js";

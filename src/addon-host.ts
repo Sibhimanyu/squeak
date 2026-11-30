@@ -16,7 +16,7 @@ import {
   type LoadedAddon,
 } from "./addons.js";
 import type { ChatModel } from "./fleet/chat-models.js";
-import type { LiveAgentProcess } from "./fleet/observers/process-liveness.js";
+import type { LiveAgentProcess } from "./fleet/process-table.js";
 import type { FleetSnapshot } from "./fleet/fleet-monitor.js";
 import type { FleetSession } from "./fleet/types.js";
 import type { FrontAppHost } from "./fleet/window-tabs.js";
