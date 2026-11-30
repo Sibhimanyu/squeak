@@ -17,6 +17,7 @@ import { randomId, newKey } from "./crypto.js";
 import { readKey } from "../shared/pond-wire.js";
 import type { Action, Caps, Context, Decision } from "./permissions.js";
 import { DOC_ID, FlotillaError, type Role } from "./types.js";
+import { Quota } from "../utils/quota.js";
 import type { FlotillaService } from "./service.js";
 import { readMemberAct, type MemberAct, type Ripple } from "./types.js";
 import { readStanding, shownName, type Standing } from "./standing.js";
@@ -389,7 +390,7 @@ export class RoomSync extends EventEmitter {
   private readonly inboxPosts = new Map<string, Set<string>>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly chains = new Map<string, Promise<void>>();
-  private readonly slots = new Map<string, number[]>();
+  private readonly slots = new Quota(ROOM_MEMBER_POSTS_PER_HOUR, 3_600_000);
   private detach: Array<() => void> = [];
 
   constructor(private readonly o: RoomSyncOptions) {
@@ -420,7 +421,6 @@ export class RoomSync extends EventEmitter {
     const onWiped = (pondId: string): void => {
       this.published.delete(pondId);
       this.inboxPosts.delete(pondId);
-      this.slots.delete(pondId);
     };
     this.o.service.on("departed", onDeparted);
     this.o.service.on("wiped", onWiped);
@@ -535,15 +535,7 @@ export class RoomSync extends EventEmitter {
 
   /** Posts a Member added in the hour up to `at`, counting this one: the limit is by the Member's own clock, so a backlog applied late is not cut short. */
   private takeSlot(pondId: string, memberId: string, at: number): boolean {
-    const key = `${pondId}:${memberId}`;
-    const recent = (this.slots.get(key) ?? []).filter((t) => at - t < 3_600_000 && t <= at);
-    if (recent.length >= ROOM_MEMBER_POSTS_PER_HOUR) {
-      this.slots.set(key, recent);
-      return false;
-    }
-    recent.push(at);
-    this.slots.set(key, recent);
-    return true;
+    return this.slots.take(`${pondId}:${memberId}`, at);
   }
 
   /**

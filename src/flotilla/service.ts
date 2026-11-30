@@ -8,6 +8,7 @@ import path from "node:path";
 import { BlobRefused, type CloudStore, type WatchSource } from "../cloud/store.js";
 import { newBlobId, openBlob, sealBlob } from "./blobs.js";
 import { logger } from "../utils/logger.js";
+import { Quota } from "../utils/quota.js";
 import { flag } from "../squeak/flags.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import {
@@ -632,7 +633,7 @@ export class FlotillaService extends EventEmitter {
   private readonly stores = new Map<string, CloudStore>();
   private readonly nameChecks = new Map<string, number>();
   private readonly indexChecks = new Map<string, number>();
-  private readonly deviceAdds = new Map<string, number[]>();
+  private readonly deviceAdds = new Quota(DEVICE_ADDS_PER_MINUTE, 60_000, () => this.now());
   /** Ponds whose device request the relay refused or could not take: not asked again until then. */
   private readonly deviceSkips = new Map<string, number>();
   private accountSyncAt = 0;
@@ -2200,8 +2201,6 @@ export class FlotillaService extends EventEmitter {
     const ownAccount = ownerMember ? await this.ownAccountId() : null;
     if (ownerMember && ownAccount) byAccount.set(ownAccount, ownerMember);
     const now = this.now();
-    const recent = (this.deviceAdds.get(pond.id) ?? []).filter((t) => now - t < 60_000);
-    this.deviceAdds.set(pond.id, recent);
     for (const row of rows) {
       const note = readPeopleNote(row.doc);
       if (note && note.reqId === row.id) {
@@ -2245,7 +2244,7 @@ export class FlotillaService extends EventEmitter {
           await this.dropDeviceRequest(pond, row.id);
           continue;
         }
-        if (recent.length >= DEVICE_ADDS_PER_MINUTE) break;
+        if (this.deviceAdds.full(pond.id, now)) break;
         const doc: MemberDoc = {
           id: req.reqId,
           name: personName(invite.name || req.name, invite.email),
@@ -2265,7 +2264,7 @@ export class FlotillaService extends EventEmitter {
           logger.warn("could not make a joined person a member", { pond: pond.id, error: String(error) });
           continue;
         }
-        recent.push(now);
+        this.deviceAdds.record(pond.id, now);
         members.set(doc.id, doc);
         byAccount.set(invite.userId!, doc);
         this.joining.get(pond.id)?.delete(invite.id);
@@ -2285,7 +2284,7 @@ export class FlotillaService extends EventEmitter {
         await this.dropDeviceRequest(pond, row.id);
         continue;
       }
-      if (recent.length >= DEVICE_ADDS_PER_MINUTE) break;
+      if (this.deviceAdds.full(pond.id, now)) break;
       const device: MemberDevice = {
         id: req.reqId,
         publicKey,
@@ -2302,7 +2301,7 @@ export class FlotillaService extends EventEmitter {
         logger.warn("could not add a member's device", { pond: pond.id, error: String(error) });
         continue;
       }
-      recent.push(now);
+      this.deviceAdds.record(pond.id, now);
       members.set(next.id, next);
       byAccount.set(req.userId, next);
       await this.dropDeviceRequest(pond, row.id);
@@ -5033,33 +5032,15 @@ export class FlotillaService extends EventEmitter {
 
   /** At most `START_PER_HOUR` starts per member per pond per hour; kept in memory (a restart is a fresh hour). */
   private takeStartSlot(pondId: string, memberId: string): boolean {
-    const key = `${pondId}:${memberId}`;
-    const now = this.now();
-    const recent = (this.startLog.get(key) ?? []).filter((at) => now - at < 60 * 60_000);
-    if (recent.length >= START_PER_HOUR) {
-      this.startLog.set(key, recent);
-      return false;
-    }
-    recent.push(now);
-    this.startLog.set(key, recent);
-    return true;
+    return this.startLog.take(`${pondId}:${memberId}`);
   }
-  private readonly startLog = new Map<string, number[]>();
+  private readonly startLog = new Quota(START_PER_HOUR, 60 * 60_000, () => this.now());
 
   /** At most `ARTIFACT_FETCH_PER_HOUR` file fetches per member per pond per hour (in memory). */
   private takeArtifactSlot(pondId: string, memberId: string): boolean {
-    const key = `${pondId}:${memberId}`;
-    const now = this.now();
-    const recent = (this.artifactLog.get(key) ?? []).filter((at) => now - at < 60 * 60_000);
-    if (recent.length >= ARTIFACT_FETCH_PER_HOUR) {
-      this.artifactLog.set(key, recent);
-      return false;
-    }
-    recent.push(now);
-    this.artifactLog.set(key, recent);
-    return true;
+    return this.artifactLog.take(`${pondId}:${memberId}`);
   }
-  private readonly artifactLog = new Map<string, number[]>();
+  private readonly artifactLog = new Quota(ARTIFACT_FETCH_PER_HOUR, 60 * 60_000, () => this.now());
 
   /**
    * The starter's side: every pending command for one of this Mac's threads, checked, handed to `run` if good,

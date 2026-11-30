@@ -78,6 +78,19 @@ Other readers see who is answering.
   Viewer with the reason and shows the powered-by mark. Approvals and Stop are never grantable.
 - **Journey test** also covers a signed-in member (named from the account) messaging a thread. The way in is an email invitation held by the relay, so a test that needs a second Member writes one with `admitMember` (`src/flotilla/admit-member.test-fixture.ts`): the member document, the sealed key and token, the account index and the "joined" Ripple, as the Owner's Mac does.
 
+## Limits
+
+One in-memory limiter (`Quota`, `src/utils/quota.ts`) backs every per-person and per-Pond limit below; a restart is a fresh window, and a refused take records nothing.
+
+| Limit                                                | Count                             | Window                         | Counted per      | Where                              |
+| ---------------------------------------------------- | --------------------------------- | ------------------------------ | ---------------- | ---------------------------------- |
+| Thread starts on the Owner's Mac                     | 10 (`START_PER_HOUR`)             | 1 hour                         | Member in a Pond | `FlotillaService.takeStartSlot`    |
+| Artifact file fetches                                | 30 (`ARTIFACT_FETCH_PER_HOUR`)    | 1 hour                         | Member in a Pond | `FlotillaService.takeArtifactSlot` |
+| Room posts from a Member's phone or web              | 60 (`ROOM_MEMBER_POSTS_PER_HOUR`) | 1 hour, by the post's own time | Member in a Pond | `RoomSync.takeSlot`                |
+| Device adds (a Member's new device, a joined person) | 5 (`DEVICE_ADDS_PER_MINUTE`)      | 60 seconds                     | Pond             | `adoptDeviceRequests`              |
+
+Duck limits (Streams per Duck and per Pond, messages, starts, images) are separate: see spec 07.8, "Duck limits" in `docs/specs/07-shared-pieces.md` (`LIMITS` in `src/native/agent-tools.ts`).
+
 ## Trust
 
 The phone channel's rule holds: **a Mac trusts a key, not a server.**
