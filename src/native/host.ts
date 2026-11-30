@@ -74,7 +74,7 @@ import {
 import { compactRequest } from "./slash-commands.js";
 import { DEFAULT_PAGE_TURNS, TimelineLog, TimelineRecorder } from "./timeline-log.js";
 import type { ReplyDelta, TimelineEvent } from "./timeline.js";
-import { isBusyStatus, isWaitingStatus } from "../shared/chat-status.js";
+import { classify, isBusyStatus, isWaitingStatus } from "../shared/chat-status.js";
 import type { NativeStore } from "./store.js";
 import { PendingInput } from "./pending-input.js";
 import { FileLocks, lockedMessage, type FileClash } from "./file-locks.js";
@@ -824,6 +824,19 @@ export class SessionHost extends EventEmitter {
       const text = reason === "failed" ? (this.store.latestErrorText(s.id) ?? undefined) : undefined;
       row.needsYou = { reason, ...(text ? { text } : {}) };
     }
+    // The one rule, beside the old fields. Inputs: status, errorSeenAt, updatedAt (as for `needsYou` above) and the
+    // Ducklings that keep the chat working. The row has no asks, looping or stalled input today, so none is passed.
+    const helpers = helpersKeepWorking(ducklings, Date.now()) ? Math.max(1, ducklings?.running ?? 0) : 0;
+    const c = classify(
+      { status: s.status, errorSeenAt: s.errorSeenAt, updatedAt: s.updatedAt, ducklingsRunning: helpers },
+      { nowMs: Date.now() },
+    );
+    row.chatStatus = {
+      working: c.activity === "working",
+      busy: c.busy,
+      ...(c.needsYou ? { needsYou: c.needsYou } : {}),
+      recent: c.recent,
+    };
     return busy ? { ...row, busy: true } : row;
   }
 
