@@ -7,6 +7,7 @@ import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { sealAt, signedText, signText } from "./crypto.js";
 import {
+  askableOf,
   canMap,
   capsOf,
   CAN_ACTIONS,
@@ -253,6 +254,7 @@ describe("Pond policy: decide(actor, action, ctx, policy)", () => {
     expect(can(member, "message-duck", thread("O"), pol("room", "room"))).toEqual({
       ok: false,
       reason: TALK_IN_ROOM,
+      askable: true,
     });
     expect(ok(member, "message-duck", thread("O"), pol("direct", "room"))).toBe(true);
     // The Owner is never held back, and neither is a Member on a Duck they started themselves.
@@ -264,7 +266,7 @@ describe("Pond policy: decide(actor, action, ctx, policy)", () => {
 
   it("start-duck: refused directly under room, approval under members-approval, free under members; the Room's decider always may", () => {
     const direct = (policy: PondPolicy) => can(member, "start-duck", { via: "direct" }, policy);
-    expect(direct(pol("room", "room"))).toEqual({ ok: false, reason: START_FROM_ROOM });
+    expect(direct(pol("room", "room"))).toEqual({ ok: false, reason: START_FROM_ROOM, askable: true });
     expect(direct(pol("direct", "members-approval"))).toEqual({ ok: true, approval: true });
     expect(direct(pol("direct", "members"))).toEqual({ ok: true });
     // No `via` is a direct ask.
@@ -342,6 +344,25 @@ describe("Pond policy: decide(actor, action, ctx, policy)", () => {
     const policy: PondPolicy = { ...room, overrides: { M: { reachDucks: "direct" } } };
     expect(canMap(member, policy)["message-duck"]).toBe(true);
     expect(canMap(other, policy)["message-duck"]).toBe(TALK_IN_ROOM);
+  });
+
+  it("grantable refusals are askable: a Member's start-duck and message-duck, nothing else", () => {
+    const direct = { via: "direct" } as const;
+    expect(decide(member, "start-duck", direct, room)).toEqual({ ok: false, reason: START_FROM_ROOM, askable: true });
+    expect(decide(member, "message-duck", thread("O"), room)).toMatchObject({ ok: false, askable: true });
+    for (const action of ["approve-edit", "stop", "invite", "set-policy"] as const) {
+      const d = decide(member, action, thread("O"), room);
+      expect(d.ok, action).toBe(false);
+      expect(d, action).not.toHaveProperty("askable");
+    }
+    expect(decide(viewer, "start-duck", direct, room)).not.toHaveProperty("askable");
+    expect(decide(viewer, "message-duck", thread("O"), room)).not.toHaveProperty("askable");
+    expect(askableOf(member, room)).toEqual(["start-duck", "message-duck"]);
+    expect(askableOf(viewer, room)).toEqual([]);
+    expect(askableOf(owner, room)).toEqual([]);
+    expect(askableOf(member, { reachDucks: "direct", startDucks: "members" })).toEqual([]);
+    // me.can values are unchanged.
+    expect(canMap(member, room)["start-duck"]).toBe(START_FROM_ROOM);
   });
 
   it("the per-person view says which setting is their own", () => {

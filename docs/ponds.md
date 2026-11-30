@@ -44,7 +44,7 @@ Other readers see who is answering.
   document (with `overrides` by member id) and `LocalPond.policy` on each Mac. One pure function decides:
   `decide(actor, action, ctx, policy)` in `src/shared/pond-policy.ts` (re-exported by `src/flotilla/permissions.ts`; `standingOf` in `src/flotilla/pond-standing.ts` is the per-Pond answer built on it: role, `hostMac`, `can(action)`, unknown role is a Viewer), asked only where requests arrive on the Owner's
   Mac (`verifyCommand`, `receiveStart`, the Room inbox `drain`) and before a Member's Mac sends. The pond view carries
-  `policy`, `me.can` (action to `true` or the refusal sentence), `me.policy` and each member's effective `policy`; Mac,
+  `policy`, `me.can` (action to `true` or the refusal sentence), `me.askable` (the refused actions an Owner grant could lift: a Member's `start-duck` and `message-duck` refused by the policy; never a Viewer's or an Owner-only action), `me.policy` and each member's effective `policy`; Mac,
   web and phone draw from them and compare no roles for these actions. The Owner sets it with
   `POST /ponds/<id>/policy { reachDucks?, startDucks?, overrides?: { <memberId>: { reachDucks?, startDucks? } | null } }`
   (a field set to null, or an override of null, takes the override away); changing a role stays

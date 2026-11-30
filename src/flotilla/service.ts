@@ -26,6 +26,7 @@ import {
   verifyText,
 } from "./crypto.js";
 import {
+  askableOf,
   canMap,
   capsOf,
   decide,
@@ -534,6 +535,8 @@ export interface PondView {
     caps?: Caps;
     /** Every action this person may do here: true, or the sentence that says why not. Surfaces draw from it, never from the role. */
     can?: CanMap;
+    /** The actions in `can` that are refused but that a per-request Owner grant could lift. */
+    askable?: string[];
     /** This person's effective policy settings. */
     policy?: MemberPolicyView;
   };
@@ -3684,6 +3687,7 @@ export class FlotillaService extends EventEmitter {
           role: pond.role,
           nest: me.nest,
           can: canMap(this.actorOf(pond), this.policyOf(pond)),
+          askable: askableOf(this.actorOf(pond), this.policyOf(pond)),
           policy: memberPolicyView(this.policyOf(pond), this.selfId(pond)),
         },
         policy: this.policyOf(pond),
@@ -3763,6 +3767,7 @@ export class FlotillaService extends EventEmitter {
         nest: me.nest,
         caps: this.capsIn(pond, members, me.id),
         can: canMap(this.actorOf(pond), this.policyOf(pond)),
+        askable: askableOf(this.actorOf(pond), this.policyOf(pond)),
         policy: memberPolicyView(this.policyOf(pond), this.selfId(pond)),
       },
       policy: this.policyOf(pond),

@@ -133,9 +133,13 @@ export interface Context {
 }
 
 /** `approval`: allowed, but the Owner approves first (a Member's Duck or Task under `members-approval`). */
-export type Decision = { ok: true; approval?: true } | { ok: false; reason: string };
+export type Decision =
+  | { ok: true; approval?: true }
+  /** `askable`: a per-request Owner grant could lift this refusal (a Member held back by the policy, never a Viewer or an Owner-only action). */
+  | { ok: false; reason: string; askable?: true };
 const yes: Decision = { ok: true };
 const no = (reason: string): Decision => ({ ok: false, reason });
+const askable = (reason: string): Decision => ({ ok: false, reason, askable: true });
 
 const WATCH = "viewers only watch";
 const OWNER_ONLY = "Only the Owner can do that.";
@@ -172,7 +176,7 @@ function pondLevel(actor: Actor, action: PondAction, ctx: Context, policy: Polic
       if (actor.role === "viewer") return no(WATCH);
       if (owner) return yes;
       const direct = (ctx.via ?? "direct") === "direct";
-      if (policy.startDucks === "room") return direct ? no(START_FROM_ROOM) : yes;
+      if (policy.startDucks === "room") return direct ? askable(START_FROM_ROOM) : yes;
       return policy.startDucks === "members-approval" ? { ok: true, approval: true } : yes;
     }
   }
@@ -197,7 +201,7 @@ function threadLevel(actor: Actor, action: ThreadAction, ctx: Context, policy: P
       // Room first: a Member says it in the Room. An agent acts inside the Pond, and the Owner is never held back.
       // A Duck a Member started themselves (their own Mac) is theirs to talk to.
       if (actor.role === "member" && actor.kind === "human" && policy.reachDucks === "room" && !starter)
-        return no(TALK_IN_ROOM);
+        return askable(TALK_IN_ROOM);
       return yes;
     case "answer-question":
       return actor.role === "viewer" ? no(WATCH) : yes;
@@ -251,6 +255,14 @@ export function canMap(actor: Actor, policy: PondPolicy): CanMap {
     out[action] = verdict.ok ? true : verdict.reason;
   }
   return out;
+}
+
+/** `me.askable`: the `me.can` actions that are refused but that a per-request Owner grant could lift. */
+export function askableOf(actor: Actor, policy: PondPolicy): string[] {
+  return CAN_ACTIONS.filter((action) => {
+    const verdict = decide(actor, action, { thread: { starter: "", private: false } }, policy);
+    return !verdict.ok && verdict.askable === true;
+  });
 }
 
 /** `/state`: one person's effective policy, and which of the two settings is their own override. */
