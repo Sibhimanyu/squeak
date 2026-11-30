@@ -27,8 +27,13 @@ public struct Duckling: Hashable, Codable, Sendable, Identifiable {
     public var reportedAt: Date?
     /// A background command's exit code once it ended; nil for subagents, for a host that does not say, and while running.
     public var exitCode: Int?
+    /// A running subagent's live progress from the host (all nil from an older host, and once it ended): its latest step as
+    /// a plain label, how many steps it has taken, and when the latest landed. `DucklingProgress` words them.
+    public var currentStep: String?
+    public var stepCount: Int?
+    public var lastUpdateAt: Date?
 
-    enum CodingKeys: String, CodingKey { case id, kind, title, model, modelInherited, status, startedAt, endedAt, lastSeenAt, summary, reportedAt, exitCode }
+    enum CodingKeys: String, CodingKey { case id, kind, title, model, modelInherited, status, startedAt, endedAt, lastSeenAt, summary, reportedAt, exitCode, currentStep, stepCount, lastUpdateAt }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -44,13 +49,18 @@ public struct Duckling: Hashable, Codable, Sendable, Identifiable {
         summary = c.lenient(String.self, .summary)
         reportedAt = date(.reportedAt)
         exitCode = c.lenient(Int.self, .exitCode)
+        currentStep = c.lenient(String.self, .currentStep).flatMap { $0.isEmpty ? nil : $0 }
+        stepCount = c.lenient(Int.self, .stepCount)
+        lastUpdateAt = date(.lastUpdateAt)
     }
 
     public init(id: String, kind: Kind = .agent, title: String, model: String? = nil, modelInherited: Bool = false, status: Status = .running,
-                startedAt: Date? = nil, endedAt: Date? = nil, summary: String? = nil, reportedAt: Date? = nil, lastSeenAt: Date? = nil, exitCode: Int? = nil) {
+                startedAt: Date? = nil, endedAt: Date? = nil, summary: String? = nil, reportedAt: Date? = nil, lastSeenAt: Date? = nil, exitCode: Int? = nil,
+                currentStep: String? = nil, stepCount: Int? = nil, lastUpdateAt: Date? = nil) {
         self.id = id; self.kind = kind; self.title = title; self.model = model; self.modelInherited = modelInherited; self.status = status
         self.startedAt = startedAt; self.endedAt = endedAt; self.lastSeenAt = lastSeenAt; self.summary = summary; self.reportedAt = reportedAt
         self.exitCode = exitCode
+        self.currentStep = currentStep; self.stepCount = stepCount; self.lastUpdateAt = lastUpdateAt
     }
 
     /// Seconds after it ended that a finished chip is kept when the host cannot say its report was taken in.
