@@ -10,7 +10,6 @@ const { createRelay } = require(`${fn}handler.js`);
 const { createFeed, FEED_KINDS } = require(`${fn}feed.js`);
 const { createPeople } = require(`${fn}people.js`);
 const { createMemoryTables } = require(`${fn}people-memory.js`);
-const { createCleanStart } = require(`${fn}clean-start.js`);
 const scoped = require(`${fn}scoped.js`);
 const { KINDS } = require(`${fn}rules.js`);
 const schema = require(`${fn}people-schema.json`);
@@ -266,14 +265,5 @@ describe("the counter on its own", () => {
 
     const stuck = createFeed({ ...store, claim: async () => false, range: async () => [] });
     await expect(stuck.append(POND, { kind: "room", id: "z", doc: null })).rejects.toMatchObject({ status: 503 });
-  });
-
-  it("is cleared by clean start", async () => {
-    const { deps, rows } = world();
-    await put(deps, "room", "d1", "x");
-    await put(deps, "room", "d2", "x");
-    expect([...rows.keys()].some((key) => key.startsWith("feed/"))).toBe(true);
-    await createCleanStart({ store: deps.store, people: undefined }).run({ pondIds: [POND] });
-    expect([...rows.keys()].filter((key) => key.startsWith("feed"))).toEqual([]);
   });
 });

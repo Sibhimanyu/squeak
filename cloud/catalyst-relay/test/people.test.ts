@@ -240,34 +240,3 @@ describe("invites", () => {
     expect(PeopleError).toBeDefined();
   });
 });
-
-describe("clean start", () => {
-  it("clears Ponds, memberships, slots and invites and keeps accounts and devices", async () => {
-    const { people, tables } = make();
-    await people.upsertAccount({ userId: "u1", email: "a@b.co", name: "A" });
-    await people.addDevice({ deviceId: "d1", userId: "u1", name: "Mac", kind: "mac", publicKey: "k" });
-    await people.createPond({ pondId: POND, ownerUserId: "u1", name: "P" });
-    await people.addMember({ pondId: POND, userId: "u2", role: "member" });
-    await people.createInvite({
-      inviteId: "i1",
-      pondId: POND,
-      email: "c@d.co",
-      role: "member",
-      invitedBy: "u1",
-      expiresAt: 99_999,
-    });
-    const pondIds = await people.pondIds();
-    expect(pondIds).toEqual([POND]);
-    const counts = await people.cleanStart();
-    expect(counts).toMatchObject({ ponds: 1, memberships: 2, invites: 1 });
-    expect(await people.getPond(POND)).toBeNull();
-    expect(await people.pondsOf("u1")).toEqual([]);
-    expect(await tables.all("people_slots")).toEqual([]);
-    expect(await tables.all("people_invite_locks")).toEqual([]);
-    expect(await people.getAccount("u1")).not.toBeNull();
-    expect((await people.devicesOf("u1")).length).toBe(1);
-    // and the same Pond id and address are free again
-    await people.createPond({ pondId: POND, ownerUserId: "u1", name: "P" });
-    expect(await people.isMember(POND, "u2")).toBe(false);
-  });
-});

@@ -84,9 +84,9 @@ Who is in a Pond lives in server-readable Catalyst Data Store tables; what peopl
   enforces the same unique columns). A route handler or test gets a `people` and never sees a table.
 - What it offers, grouped. Accounts: `upsertAccount` (names come from sign-in), `getAccount`, `accountByEmail`.
   Devices: `addDevice`, `devicesOf`, `removeDevice`, `setPushToken`, `pushTokensOf`. Ponds: `createPond` (the Owner becomes
-  the first member), `getPond`, `pondsOf`, `pondIds`. Memberships: `addMember`, `removeMember`, `isMember`, `membershipOf`,
+  the first member), `getPond`, `pondsOf`. Memberships: `addMember`, `removeMember`, `isMember`, `membershipOf`,
   `membersOf`. Invitations (one module, #141): `invite`, `join`, `decline`, `withdraw`, `again`, `listFor`, `listForPond`, `viewOf`,
-  `onChange`, with the row-level `createInvite`, `settleInvite` and `getInvite` beneath them (see "Invitations" below). Clean start: `cleanStart`. Refusals are `PeopleError` with a stable `code` (`already-member`,
+  `onChange`, with the row-level `createInvite`, `settleInvite` and `getInvite` beneath them (see "Invitations" below). Refusals are `PeopleError` with a stable `code` (`already-member`,
   `pond-full`, `invite-pending`, `invite-exists`, `pond-exists`, `device-taken`, `not-member`, `owner`, `not-pending`,
   `was-withdrawn`, `was-expired`, `was-declined`, `was-joined`, `still-pending`, `joined`, `wrong-address`,
   `no-invite`, `no-pond`, `invalid`); routes map them to statuses. Later tickets build on this: #120 (sequence numbers and the
@@ -147,7 +147,7 @@ Code: `functions/squeak_relay/room-cloud.js`, `src/flotilla/room-sync.ts`; the d
   overcounts. When it passes the cap the relay measures exactly (`room` + `rposts`), and a Room that is really over loses its oldest by seq
   until it is under 90% of the cap: each removal is a feed tombstone, then `channels/<pond>/roomnote/trim` = `{v, removed, before, at}` is
   written (plain JSON, relay only, stamped into the feed, readable by every Member, refused to every writer). `deps.roomCapBytes`
-  overrides the cap in tests. Clean start deletes the counter and the note. Unmeasured live: the NoSQL cost of the measuring read.
+  overrides the cap in tests. Unmeasured live: the NoSQL cost of the measuring read.
 - **Key versions.** Boxes are tagged `<version>.<sealed>`; the relay never reads them. A rotation leaves old documents alone.
 - **Kinds removed.** `ripples`, `presence`, `grants`, `claims`, `tasks`, `locks` are no longer kinds (`kinds.json`, `FEED_KINDS`, the RTDB
   rules, the guest token's write set), and `/ponds/short` and `/ponds/short/redeem` are gone. A write to a removed kind is a 400 (403 for a
@@ -206,22 +206,6 @@ size, width?, height?}]` inside its sealed box; the bytes are never in a NoSQL d
 4. Check: from a Mac signed in on that environment, post a picture in a shared Pond's Room; the bucket shows one object `<pondId>/<blobId>`
    whose bytes are not an image (they begin `1.`), and a Member's Mac opens it. Delete the post and the object goes.
 5. Rollback: unset `SQUEAK_BLOB_BUCKET` (Macs keep their pictures; new posts go without them); delete the bucket to free it.
-
-### Clean start
-
-The release clears all cloud Pond data; every Pond and Duck stays on the Owner's Mac and shared Ponds become local again.
-
-- **Cloud side.** `POST /admin/clean-start {confirm:"wipe-cloud-ponds", pondIds?, userIds?}` with the operator's `x-squeak-relay`
-  key. It answers 403 unless the relay runs with `SQUEAK_CLEAN_START=on` (the development environment only; leave it unset
-  in production). It clears the Pond tables, each Pond's sealed documents (every kind under `channels/<pondId>/`), its pins,
-  revocations and channel claim, and every account's Pond index (`acctponds/<userId>`). It keeps accounts, devices, push
-  tokens and every Mac's own channel (a Pond id that is a Mac's key id is skipped), so the iPhone keeps working. The store
-  cannot list partitions: Pond ids come from the Pond table, from the account indexes of every account in the tables, and from
-  `pondIds` and `userIds` the operator names (needed for accounts the tables have not seen yet). Idempotent.
-- **Mac side.** `FlotillaService.startClean()` (once; recorded as `cleanStartedAt` in `flotilla/ponds.json`) makes each Pond
-  this Mac owns a local Pond again (same id, name, project and key; invites and tokens dropped; Ducks and Room history
-  untouched) and forgets records this Mac only joined. It runs at start when `SQUEAK_CLEAN_START=on` is set for the daemon
-  (see [flags](flags.md)); the release that clears production flips that to the default.
 
 ## Live notices (`squeak-live`, issue #121)
 

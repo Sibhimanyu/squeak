@@ -87,18 +87,7 @@ function createFeed(store) {
     return { seq, at };
   }
 
-  /** Clean start: the log and its hint. */
-  async function wipe(pondId) {
-    let n = 0;
-    for (const r of await store.list(pk(pondId))) {
-      await store.del(pk(pondId), r.doc);
-      n++;
-    }
-    await store.del(HEAD_PK, pondId);
-    return n;
-  }
-
-  return { enabled, append, changes, head, newest, wipe };
+  return { enabled, append, changes, head, newest };
 }
 
 module.exports = { createFeed, FEED_KINDS, FEED_PK, HEAD_PK };
