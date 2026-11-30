@@ -138,6 +138,32 @@ h1{font-size:22px;font-weight:700;margin-bottom:4px;color:#ece7e2}
 .anno{position:absolute;z-index:9;font-size:11px;background:#1c1915;color:#ece7e2;border:1px dashed #98928b;border-radius:6px;padding:2px 8px}
 .light .anno{background:#fff;color:#292622}
 hr.sp{border:0;margin:0}
+
+/* 22.8 role picker */
+.nd{width:560px;margin:0 auto;padding-top:84px;display:flex;flex-direction:column;gap:14px}
+.nd h2{font-size:17px;font-weight:700}
+.nd .place{color:var(--muted);font-size:13px}
+.box{background:var(--sf);border-radius:12px;box-shadow:0 0 0 1px var(--line);padding:12px 14px;display:flex;flex-direction:column;gap:12px;position:relative}
+.box .txt{color:var(--subtle);font-size:14px;line-height:22px;min-height:44px}
+.box .txt.v{color:var(--ink)}
+.chiprow{display:flex;align-items:center;gap:8px}
+.chiprow .sp{flex:1}
+.cp{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 9px;border-radius:7px;background:color-mix(in srgb,var(--raised) 55%,transparent);box-shadow:inset 0 0 0 1px var(--line);font-size:12px;color:var(--ink);white-space:nowrap;position:relative}
+.cp .m{color:var(--muted)}
+.cp.on{background:var(--sel)}
+.cp .ic{width:11px;height:11px;color:var(--muted)}
+.keys{font-size:11px;color:var(--subtle);white-space:nowrap}
+.start{height:28px;padding:0 12px;border-radius:7px;background:var(--duck);color:var(--duckInk);font-weight:600;font-size:13px;display:inline-flex;align-items:center}
+.menu{position:absolute;width:340px;background:var(--raised);border-radius:12px;box-shadow:var(--shadow);padding:6px;z-index:5;left:-1px;top:32px}
+.menu h6{font-size:11px;font-weight:600;color:var(--subtle);padding:8px 8px 4px;letter-spacing:.02em}
+.menu .ro{display:flex;align-items:flex-start;gap:8px;min-height:32px;padding:6px 8px;border-radius:8px}
+.menu .ro.hov{background:var(--sel)}
+.menu .ro .ck{width:14px;flex:none;padding-top:2px;color:var(--ink)}
+.menu .ro .nm{font-size:13px;font-weight:600;line-height:18px}
+.menu .ro .ds{font-size:12px;color:var(--muted);line-height:16px}
+.menu .ro .md{font-size:11.5px;color:var(--subtle);line-height:16px;font-variant-numeric:tabular-nums}
+.menu .ro.none{align-items:center}
+.menu hr{border:0;border-top:1px solid var(--line);margin:4px 2px}
 </style>
 </head>
 <body>
@@ -176,6 +202,10 @@ hr.sp{border:0;margin:0}
 
 <div class="sec">5. Cursor legend<small>Spec 14. The hand over anything that opens or acts, the I-beam over selectable or editable text, resize arrows on dividers, the arrow elsewhere. System controls keep the Mac's arrow.</small></div>
 <div class="row"><div id="f5" class="dark"></div></div>
+
+<div class="sec">6. Role picker (slice 22.8)<small>Spec 22, Duck roles. A role sets the Duck's model, effort and allowed tool kinds. Pond roles come first, then yours under "Yours"; a Pond role replaces a personal one with the same name, which then shows once. One compact chip sits beside the model chip; there is no role editor in the app.</small></div>
+<div class="row"><div><div id="f6a"></div><div class="cap"><b>6a. New duck page, picker open.</b> The chip reads "Role: None" until a role is chosen. Rows show the name, one line about it and the model and effort in muted type. "None (any work)" is first and is today's behaviour. Choosing Reviewer closes the menu and sets the model chip to Sonnet. A role sets the model, effort and which tools the Duck may use. Roles come from the Pond's roles folder; yours appear under Yours.</div></div></div>
+<div class="row" style="margin-top:28px"><div><div id="f6b"></div><div class="cap"><b>6b. New Duck in this Stream.</b> Clicking "New Duck in this Stream" (section 2b) opens the same compact composer beside the Stream row, in this Stream. Reviewer is chosen, so the chip reads "Reviewer &middot; Sonnet" and the model chip follows it. Picking another model by hand afterwards keeps the role but changes the model; "None" lets any model be chosen again.</div></div></div>
 
 <script>
 const D=document;
@@ -297,6 +327,38 @@ D.getElementById('f5').innerHTML=`<div class="cur dark" style="--pa:#38A37A">
  <div class="cc"><h4><span class="big g">${ic('ibeam')}</span>I-beam</h4><div class="ex" style="display:block;line-height:1.5">Reply text you can select, and the message box you type into.<div class="composer" style="margin:8px 0 0;padding:7px 10px">Message the Room</div></div><small>Over selectable or editable text. The chat view sets it from where the pointer is: hand on a link run, I-beam on the words around it.</small></div>
  <div class="cc"><h4><span class="big g">${ic('resize')}</span>Resize and arrow</h4><div class="ex"><span style="display:flex;align-items:center;gap:8px;color:var(--muted)">${ic('resize')} divider between sidebar and page</span><span style="display:flex;align-items:center;gap:8px;color:var(--muted)">${ic('arrow')} empty space, menus, the window toolbar, standard sheet buttons</span></div><small>Resize arrows on dividers. The Mac's own arrow everywhere else, including system controls.</small></div>
 </div>`;
+
+// 6 role picker
+(function(){
+ const ck='<svg class="ic s" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>';
+ const chev=ic('chevD','xs');
+ const row=(n,d,m,o={})=>`<div class="ro hand ${o.hov?'hov':''}"><span class="ck">${o.sel?ck:''}</span><div><div class="nm">${n}</div><div class="ds">${d}</div><div class="md">${m}</div></div></div>`;
+ const menu=`<div class="menu">
+  <div class="ro none hand"><span class="ck">${ck}</span><div class="nm">None (any work)</div></div>
+  <hr><h6>Pond</h6>
+  ${row('Reviewer','Reads a change and lists what to fix','Sonnet &middot; low effort',{hov:1})}
+  ${row('Designer','Makes screens and checks them against the design system','Opus &middot; high effort')}
+  ${row('Tester','Writes and runs tests, reports what fails','Sonnet &middot; medium effort')}
+  <hr><h6>Yours</h6>
+  ${row('Explainer','Walks through code in plain words','Haiku &middot; low effort')}
+ </div>`;
+ const roleChip=(label,on)=>`<span class="cp hand ${on?'on':''}">${label}${chev}</span>`;
+ const modelChip=m=>`<span class="cp hand">${m}${chev}</span>`;
+ const rest=`<span class="cp hand">Options${chev}</span><span class="cp hand" style="padding:0 6px">${ic('plus','s')}</span>`;
+ const page=`<div class="main" style="background:var(--bg)">${tb()}<div class="nd">
+   <h2>New duck</h2><div class="place">greenroom &rsaquo; Main</div>
+   <div class="box"><div class="txt">What should it work on?</div>
+    <div class="chiprow">${roleChip('<span class="m">Role:</span> None',1)}${modelChip('Sonnet')}${rest}<span class="sp"></span><span class="keys">&#8629; starts &middot; &#8679;&#8629; newline</span><span class="start hand">Start</span></div>
+    ${menu.replace('class="menu"','class="menu" style="left:14px;top:96px"')}
+   </div></div></div>`;
+ D.getElementById('f6a').innerHTML=`<div class="win dark" style="--pa:#38A37A">${sidebar({notes:false})}${page}</div>`;
+ const w=D.querySelector('#f6a .win');
+ const a=D.createElement('div');a.className='anno';a.style.left='890px';a.style.top='520px';a.textContent='your own "Reviewer" is not listed: the Pond\'s wins';w.appendChild(a);
+ const pop=`<div class="pop" style="left:262px;top:206px;width:420px;padding:10px"><div style="font-size:12px;color:var(--muted);margin:0 2px 8px">greenroom &rsaquo; Calendar sync</div>
+   <div class="box" style="padding:10px 12px;gap:10px"><div class="txt v" style="min-height:22px">Add Google and Outlook calendars to the sync settings</div>
+    <div class="chiprow">${roleChip('Reviewer <span class="m">&middot; Sonnet</span>',1)}${modelChip('Sonnet')}<span class="sp"></span><span class="start hand">Start</span></div></div></div>`;
+ D.getElementById('f6b').innerHTML=`<div class="win dark" style="width:760px;height:420px;--pa:#38A37A">${sidebar({hovC:1,notes:false})}<div class="main" style="background:var(--bg)"></div>${pop}</div>`;
+})();
 </script>
 </body>
 </html>
