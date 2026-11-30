@@ -1,0 +1,165 @@
+/**
+ * ChatStatus: the one rule for what a chat's status means, decided once so the Pond tile, the sidebar mark, the
+ * Room, the Duck badge and the phone cannot count it differently. Pure and portable (no Node imports, nothing from
+ * `src/fleet/` or `src/native/`: those import this, never the other way). `classify` is stateless; `transition`
+ * is the only place that compares two classifications.
+ *
+ * A chat needs you when it is
+ *
+ * - waiting on an approval, a plan or an answer (`approval`, `plan`, `question`; a finish that ends on a question is
+ *   a `question`),
+ * - repeating the same failing step (`looping`),
+ * - a turn the model or the network has left hanging (`stalled`, only where the caller measured it), or
+ * - failed (`failed`) and the person has not yet seen it.
+ *
+ * A failure stops counting when the person opens the chat or dismisses it (`errorSeenAt`), when the chat is sent
+ * anything (the status leaves `error`), and after `RECENT_MS`, so an old failure nobody touched does not hold a red
+ * mark for ever. The failure's own row stays in the chat either way.
+ */
+
+/** A native status (`src/native/types.ts` `SessionStatus`), a legacy native name, or a fleet state. */
+export type ChatStatusName = string;
+
+export type ChatNeedsYouReason = "approval" | "question" | "plan" | "looping" | "stalled" | "failed";
+
+export type ChatActivity = "working" | "needs_you" | "error" | "idle";
+
+/** The one fixed "recent" window: how long an unseen failure keeps counting, and how long a chat stays recent. */
+export const RECENT_MS = 24 * 60 * 60 * 1000;
+
+export interface ChatStatusInput {
+  /** Native status, legacy native name, or fleet state. Unknown strings read as idle. */
+  status: ChatStatusName;
+  /** The chat finished on a question put to the person. */
+  asks?: unknown;
+  looping?: unknown;
+  retired?: boolean | undefined;
+  /** The host's own view of the turn (fleet sessions only). */
+  hostState?: string | null | undefined;
+  /** When the person opened or dismissed the failure; absent or null = not yet. */
+  errorSeenAt?: string | null | undefined;
+  /** When the chat last changed (ISO): the failure's age and the `recent` flag. */
+  updatedAt?: string | null | undefined;
+  /** The caller measured that the turn is hanging. */
+  stalled?: boolean | undefined;
+  /** Running background helpers (Ducklings): they keep a chat working. */
+  ducklingsRunning?: number | undefined;
+}
+
+export interface ChatStatusContext {
+  nowMs: number;
+}
+
+export interface ChatClassification {
+  /** A turn is in flight or the chat waits on a person (the native busy set), or a Duckling runs. */
+  busy: boolean;
+  activity: ChatActivity;
+  needsYou?: { reason: ChatNeedsYouReason; since?: string };
+  /** Last changed within `RECENT_MS` (true when there is no date to judge by). */
+  recent: boolean;
+}
+
+const LEGACY: Record<string, string> = {
+  needs_user_permission: "awaiting_approval",
+  needs_plan_response: "awaiting_plan",
+  needs_user_input: "awaiting_answer",
+  cancelling: "stopping",
+};
+
+const BUSY: ReadonlySet<string> = new Set([
+  "working",
+  "stopping",
+  "awaiting_approval",
+  "awaiting_plan",
+  "awaiting_answer",
+]);
+
+function canonical(status: string): string {
+  return LEGACY[status] ?? status;
+}
+
+/** The native busy set: a turn runs, is stopping, or waits on a person. */
+export function isBusyStatus(status: ChatStatusName): boolean {
+  return BUSY.has(canonical(status));
+}
+
+/** An error the person has not seen, still young enough to count. */
+export function failureCounts(
+  session: {
+    errorSeenAt?: string | null | undefined;
+    updatedAt?: string | null | undefined;
+    retired?: boolean | undefined;
+  },
+  nowMs: number,
+): boolean {
+  if (session.retired || session.errorSeenAt) return false;
+  const at = session.updatedAt ? Date.parse(session.updatedAt) : Number.NaN;
+  // No age to judge by: count it (never hide a failure for want of a date).
+  return !Number.isFinite(at) || nowMs - at <= RECENT_MS;
+}
+
+function reasonOf(input: ChatStatusInput, status: string, nowMs: number): ChatNeedsYouReason | null {
+  if (status === "awaiting_approval") return "approval";
+  if (status === "awaiting_plan") return "plan";
+  if (status === "awaiting_input" || status === "awaiting_answer") return "question";
+  if (status === "finished" && input.asks) return "question";
+  if (!input.retired && input.looping && (status === "working" || input.hostState === "working")) return "looping";
+  if (input.stalled) return "stalled";
+  if (status === "error" && failureCounts(input, nowMs)) return "failed";
+  return null;
+}
+
+export function classify(input: ChatStatusInput, ctx: ChatStatusContext): ChatClassification {
+  const status = canonical(input.status);
+  const reason = reasonOf(input, status, ctx.nowMs);
+  const helpers = (input.ducklingsRunning ?? 0) > 0;
+  const at = input.updatedAt ? Date.parse(input.updatedAt) : Number.NaN;
+  const recent = !Number.isFinite(at) || ctx.nowMs - at <= RECENT_MS;
+  const busy = isBusyStatus(status) || status === "awaiting_input" || helpers;
+  const activity: ChatActivity = reason
+    ? reason === "failed"
+      ? "error"
+      : "needs_you"
+    : status === "working" || status === "stopping" || helpers
+      ? "working"
+      : "idle";
+  const out: ChatClassification = { busy, activity, recent };
+  if (reason) out.needsYou = input.updatedAt ? { reason, since: input.updatedAt } : { reason };
+  return out;
+}
+
+export interface ChatRollup {
+  activity: ChatActivity;
+  working: number;
+  needsYou: number;
+}
+
+/** Needs you wins, then working, then error, else idle; a failed-only set draws `error`. */
+export function rollup(statuses: readonly ChatClassification[]): ChatRollup {
+  let working = 0;
+  let needs = 0;
+  let waiting = 0;
+  let failed = 0;
+  for (const s of statuses) {
+    if (s.needsYou) {
+      needs += 1;
+      if (s.needsYou.reason === "failed") failed += 1;
+      else waiting += 1;
+    } else if (s.activity === "working") working += 1;
+  }
+  const activity: ChatActivity = waiting > 0 ? "needs_you" : working > 0 ? "working" : failed > 0 ? "error" : "idle";
+  return { activity, working, needsYou: needs };
+}
+
+export interface ChatNotice {
+  /** The reason the chat now needs you; callers own any wording. */
+  kind: ChatNeedsYouReason;
+  since?: string;
+}
+
+/** The notice when needs-you is entered or its reason changes; null for the same reason twice or for leaving it. */
+export function transition(prev: ChatClassification | null | undefined, next: ChatClassification): ChatNotice | null {
+  if (!next.needsYou || prev?.needsYou?.reason === next.needsYou.reason) return null;
+  const { reason, since } = next.needsYou;
+  return since ? { kind: reason, since } : { kind: reason };
+}
