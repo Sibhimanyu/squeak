@@ -193,6 +193,7 @@ const {
   INVITE_MAIL_PK,
   INVITE_MAIL_STATE_PK,
 } = require("./relay-keys");
+const { createPondAccess } = require("./pond-access");
 const { INVITE_TTL_MS } = require("./people");
 const { normEmail, EMAIL_SHAPE: EMAIL } = require("./ids");
 const MAIL_NOT_SET = "Squeak's email isn't set up yet.";
@@ -556,6 +557,8 @@ function createRelay(deps) {
   }
 
   const gone = (pk, doc) => deps.store.del(pk, doc).catch(() => undefined);
+  // The leaving membership transitions (leave, remove, delete-pond, revoke) live in pond-access.js; routes only call them.
+  const pondAccess = createPondAccess({ store: deps.store, people: deps.people, scoped, publishNotice });
   const parseOr = (json) => {
     try {
       return JSON.parse(json);
@@ -1068,15 +1071,7 @@ function createRelay(deps) {
         }),
       );
     }
-    for (const userId of new Set(remove)) {
-      // Taking an account off the index is a removal: final at once (someone who left is no longer in: a no-op).
-      const before = parseOr(await deps.store.get(`${ACCT_PONDS_PK}/${userId}`, pondId));
-      if (!before || before.left !== true)
-        await ejectAccount(pondId, userId, "removed").catch((e) => {
-          if (!(e && e.name === "PeopleError")) throw e;
-        });
-      await gone(`${ACCT_PONDS_PK}/${userId}`, pondId);
-    }
+    for (const userId of new Set(remove)) await pondAccess.removeFromIndex(pondId, userId);
     return out(204);
   }
 
@@ -1161,7 +1156,7 @@ function createRelay(deps) {
     try {
       if (verb === "join") {
         const done = await deps.people.join(user, inviteId);
-        await restoreAccount(done.pond.pondId, user.userId);
+        await pondAccess.restore(done.pond.pondId, user.userId);
         return out(200, {
           pondId: done.pond.pondId,
           pond: done.pond,
@@ -1257,52 +1252,7 @@ function createRelay(deps) {
   }
 
   /**
-   * An account leaves a Pond or is removed from it (issue #128, docs/spec.md "Removal is final at once"). At once, in the cloud:
-   * the membership row ends (so the feed, blobs and Mac reads refuse the account, and the live hub is told to close its
-   * subscriptions), and every device of the account that this Pond knows has its tokens refused (`revoked/`). The caller then
-   * writes the one `peopleNote` that tells the Owner's Mac to drop the Member and rotate the key when it is next online.
-   * Returns whether the account was a member in the people tables. The Owner is never ejected (a PeopleError "owner").
-   */
-  async function ejectAccount(pondId, userId, reason) {
-    let was = false;
-    try {
-      await deps.people.removeMember({ pondId, userId, reason });
-      was = true;
-    } catch (e) {
-      if (!(e && e.name === "PeopleError" && e.code === "not-member")) throw e;
-    }
-    for (const id of await accountDeviceIds(pondId, userId)) {
-      await deps.store.put(`revoked/${pondId}`, id, JSON.stringify({ at: Date.now() }));
-    }
-    return was;
-  }
-
-  /** The devices of an account this Pond knows: the account's registered ones and those that asked to join this Pond. */
-  async function accountDeviceIds(pondId, userId) {
-    const ids = new Set();
-    for (const d of await deps.people.devicesOf(userId).catch(() => [])) ids.add(d.deviceId);
-    for (const r of await deps.store.list(`channels/${pondId}/devreqs`)) {
-      const v = parseOr(r.json);
-      if (v && v.userId === userId && v.gone !== true && v.accountGone !== true) ids.add(r.doc);
-    }
-    return [...ids].filter((id) => scoped.MEMBER.test(id));
-  }
-
-  /** A new invitation was accepted: the same account's devices are let in again, and the removal note is withdrawn. */
-  async function restoreAccount(pondId, userId) {
-    for (const id of await accountDeviceIds(pondId, userId)) await gone(`revoked/${pondId}`, id);
-    const pk = `channels/${pondId}/devreqs`;
-    for (const act of ["remove", "leave"]) {
-      const id = `pn-${act}-${userId}`.slice(0, 64);
-      if ((await deps.store.get(pk, id)) !== null) {
-        await gone(pk, id);
-        await publishNotice(pk, id);
-      }
-    }
-  }
-
-  /**
-   * POST /account/pond-leaves { pondId }: the caller's account leaves the Pond, final at once (ejectAccount). Its own index entry
+   * POST /account/pond-leaves { pondId }: the caller's account leaves the Pond, final at once (pond-access.js). Its own index entry
    * stays, flagged `left`, so every device of the account sees it; the owner's remove clears it, and a fresh add (the put in
    * handlePondAccounts) rewrites the row without the marker. 403 when the account is neither listed nor a member; idempotent.
    */
@@ -1313,45 +1263,10 @@ function createRelay(deps) {
     if (!user) return out(401, { error: "signin" });
     const body = await readJson(req, 1024);
     if (typeof body.pondId !== "string" || !scoped.POND.test(body.pondId)) return out(400, { error: "ids" });
-    const pk = `${ACCT_PONDS_PK}/${user.userId}`;
-    const row = parseOr(await deps.store.get(pk, body.pondId));
-    const listed = !!row && typeof row.ownerKey === "string";
-    const member = await deps.people.isMember(body.pondId, user.userId).catch(() => false);
-    if (!listed && !member) return out(403, { error: "pond" });
-    try {
-      if (member || row.left !== true) await ejectAccount(body.pondId, user.userId, "left");
-    } catch (e) {
-      if (e && e.name === "PeopleError" && e.code === "owner") return out(409, { error: "owner" });
-      throw e;
-    }
-    if (listed && row.left !== true)
-      await deps.store.put(pk, body.pondId, JSON.stringify({ ...row, left: true, leftAt: Date.now() }));
-    // The note the Owner's Mac applies (key rotation, the Room line); it finds the Member by account, so it is idempotent.
-    await peopleNote(body.pondId, user.userId, "leave");
+    const result = await pondAccess.leave(body.pondId, user.userId);
+    if (result === "pond") return out(403, { error: "pond" });
+    if (result === "owner") return out(409, { error: "owner" });
     return out(204);
-  }
-
-  /** Ends every device of an account in one Pond at once (tokens refused); the Owner's Mac rotates the key from the note. */
-  async function revokeAccountIn(pondId, userId) {
-    const at = Date.now();
-    for (const d of await deps.people.devicesOf(userId).catch(() => []))
-      if (scoped.MEMBER.test(d.deviceId)) await deps.store.put(`revoked/${pondId}`, d.deviceId, JSON.stringify({ at }));
-  }
-
-  /**
-   * A relay-owned note for the Owner's Mac in the Pond's `devreqs` queue (no client token can write that kind): a change that
-   * takes effect in the cloud at once but needs the Mac's keys to finish (rotating the key, signing a member document, deleting
-   * the sealed documents). { v:1, reqId, userId, act: "remove" | "leave" | "role" | "delete", role?, at }.
-   */
-  async function peopleNote(pondId, userId, act, role) {
-    const pk = `channels/${pondId}/devreqs`;
-    const reqId = `pn-${act}-${userId}`.slice(0, 64);
-    await deps.store.put(
-      pk,
-      reqId,
-      JSON.stringify({ v: 1, reqId, userId, act, ...(role ? { role } : {}), at: Date.now() }),
-    );
-    await publishNotice(pk, reqId).catch(() => undefined);
   }
 
   /** The account's index row for a Pond says its role now (what the overview draws). */
@@ -1401,23 +1316,7 @@ function createRelay(deps) {
         const body = await readJson(req, 1024);
         if (typeof body.name !== "string" || body.name.trim() !== pond.name)
           return out(400, { error: "name", message: "Type the Pond's name to delete it." });
-        for (const m of await deps.people.membersOf(pondId)) {
-          if (m.role === "owner") {
-            await gone(`${ACCT_PONDS_PK}/${m.userId}`, pondId);
-            continue;
-          }
-          await revokeAccountIn(pondId, m.userId);
-          // The index row stays a week as "deleted", so a device that missed the Owner's note still reads "<Pond> was deleted".
-          const row = parseOr(await deps.store.get(`${ACCT_PONDS_PK}/${m.userId}`, pondId));
-          if (row)
-            await deps.store.put(
-              `${ACCT_PONDS_PK}/${m.userId}`,
-              pondId,
-              JSON.stringify({ ...row, deleted: true, deletedAt: Date.now() }),
-            );
-        }
-        await deps.people.deletePond(pondId);
-        await peopleNote(pondId, user.userId, "delete");
+        await pondAccess.deletePond(pondId, user.userId);
         return out(204);
       }
       if (userId === user.userId)
@@ -1425,9 +1324,7 @@ function createRelay(deps) {
       const target = await deps.people.membershipOf(pondId, userId);
       if (!target || target.leftAt !== 0 || target.slot < 0) return out(404, { error: "not-member" });
       if (method === "DELETE" && action === null) {
-        await ejectAccount(pondId, userId, "removed");
-        await gone(`${ACCT_PONDS_PK}/${userId}`, pondId);
-        await peopleNote(pondId, userId, "remove");
+        await pondAccess.remove(pondId, userId);
         await invitesChanged(pondId);
         return out(204);
       }
@@ -1436,7 +1333,7 @@ function createRelay(deps) {
         if (body.role !== "member" && body.role !== "viewer") return out(400, { error: "body" });
         await deps.people.setRole({ pondId, userId, role: body.role });
         await indexRole(pondId, userId, body.role);
-        await peopleNote(pondId, userId, "role", body.role);
+        await pondAccess.note(pondId, userId, "role", body.role);
         await invitesChanged(pondId);
         return out(204);
       }
