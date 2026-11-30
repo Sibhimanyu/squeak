@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it, vi } from "vitest";
 
+import { onlyDucklingsWork, type TimelineEventLike } from "../fleet/ducklings.js";
+import { classify } from "../shared/chat-status.js";
 import { logger } from "../utils/logger.js";
 
 import { AgentNotFoundError } from "./binaries.js";
@@ -1100,5 +1104,94 @@ describe("a chat whose helpers still run when its turn ends", () => {
     expect(runners[0]!.steered).toEqual([]);
     expect(runners[0]!.sent).toEqual(["go", "meanwhile"]);
     expect(store.queued(s.id)).toHaveLength(0);
+  });
+});
+
+describe("a row's ChatStatus (01.2b), beside the old fields", () => {
+  it("a row with only a Duckling running is working, and the old fields stay as they were", async () => {
+    const { host, runners, store } = setup();
+    const s = await host.create({ ...spec, text: "go" });
+    const h = runners[0]!.hooks;
+    h.onMessage("agent", "assistant", {
+      type: "assistant",
+      message: {
+        id: "m1",
+        content: [
+          { type: "tool_use", id: "toolu_1", name: "Agent", input: { description: "Editor page", prompt: "do it" } },
+        ],
+      },
+    });
+    h.onMessage("agent", "user", {
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "Async agent launched" }] },
+      tool_use_result: { status: "async_launched", isAsync: true },
+    });
+    h.onBackground!(1);
+    h.onTurnEnd("idle");
+    await tick(20);
+    expect(store.getSession(s.id)?.status).toBe("idle");
+    const row = host.list().find((x) => x.id === s.id)!;
+    expect(row.status).toBe("idle");
+    expect(row.helpersWorking).toBe(true);
+    expect(row.busy).toBeUndefined();
+    expect(row.needsYou).toBeUndefined();
+    expect(row.chatStatus).toEqual({ working: true, busy: true, recent: true });
+  });
+
+  it("a row on awaiting_plan needs you for a plan; busy and needsYou keep their old shape", async () => {
+    const { host, runners } = setup();
+    const s = await host.create({ ...spec, text: "go" });
+    void runners[0]!.hooks.onRequest("plan", {});
+    // the runner reports the wait itself (claude-runner.ts); the fake does not
+    runners[0]!.hooks.onStatus("awaiting_plan");
+    await tick(0);
+    const row = host.list().find((x) => x.id === s.id)!;
+    expect(row.status).toBe("awaiting_plan");
+    expect(row.chatStatus?.needsYou?.reason).toBe("plan");
+    expect(row.chatStatus).toMatchObject({ working: false, busy: true, recent: true });
+    // old fields: the fleet rule has no `plan`, so the old needsYou still says question; busy is unchanged
+    expect(row.needsYou).toEqual({ reason: "question" });
+    expect(row.busy).toBe(true);
+  });
+
+  it("a Duckling-only row (the host's onlyDucklings) is working, agreeing with DucklingOnlyTracker", async () => {
+    const { host, runners } = setup();
+    const s = await host.create({ ...spec, text: "go" });
+    runners[0]!.hooks.onMessage("agent", "assistant", {
+      type: "assistant",
+      message: {
+        id: "m1",
+        content: [
+          {
+            type: "tool_use",
+            id: "toolu_fg",
+            name: "Agent",
+            input: { description: "Audit it", prompt: "read only", run_in_background: false },
+          },
+        ],
+      },
+    });
+    await tick(20);
+    const row = host.list().find((x) => x.id === s.id)!;
+    expect(row.ducklings?.onlyDucklings).toBe(true);
+    expect(row.chatStatus?.working).toBe(true);
+  });
+
+  it("agrees with DucklingOnlyTracker over the duckling-only fixture: only-ducklings rows are working", () => {
+    const events = (
+      JSON.parse(
+        readFileSync(
+          new URL(
+            "../../macos/Tests/SqueakMacCoreTests/Fixtures/native/duckling-only-foreground-timeline.json",
+            import.meta.url,
+          ),
+          "utf8",
+        ),
+      ) as { events: TimelineEventLike[] }
+    ).events;
+    const only = onlyDucklingsWork(events, new Set(["toolu_0124EKrK6HG87M5KHHeu3A17"]));
+    expect(only).toBe(true);
+    // The host marks such a chat `working` with a running Duckling: classify must call that working.
+    expect(classify({ status: "working", ducklingsRunning: 1 }, { nowMs: Date.now() }).activity).toBe("working");
   });
 });

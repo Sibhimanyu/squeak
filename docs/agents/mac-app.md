@@ -2,6 +2,7 @@
 
 Read before touching `macos/`, the session timeline or control routes. Full detail: `macos/README.md`.
 
+- **A `GET /native/sessions` row carries `chatStatus`** (`withBackground` in `src/native/host.ts`, `classify` in `src/shared/chat-status.ts`): `{ working, busy, needsYou?: { reason, since? }, recent }`, additive beside `needsYou`/`busy`/`helpersWorking` (unchanged; `status` is the native status string). `reason` may be `plan`; a Duckling that keeps the chat working counts as working. Not on the phone wire. The Mac does not decode it yet.
 - **An open Squeak chat's feed is the host's timeline, not a guess from rows.** `src/native/timeline.ts` /
   `timeline-log.ts`: one ordered event log per chat in `native.db` (`timeline_events`): `turn.started` (written
   synchronously when a send is accepted, before the agent starts; carries author, `clientNonce`, `queuedId`),
