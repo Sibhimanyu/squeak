@@ -303,21 +303,28 @@ exists and is relay-owned: no pond token reads or writes it, and the relay key n
 
 - `POST /ponds/<pondId>/members/accounts` `{ ownerKey, name?, add: [userId], remove: [userId] }` (a Mac's own key that owns the
   pond's channel, or the operator's key; at most 50 ids per list): writes/removes relay-owned rows `acctponds/<userId>` /
-  `<pondId>` = `{ v:1, ownerKey, name?, at }`. 204; 400 `ids` | `key`; 403 not the channel's Mac.
+  `<pondId>`, a per-account POINTER `{ v:1, ownerKey, left?, deleted? }` (02.9b; see "The acctponds pointer" below). 204; 400 `ids` | `key`; 403 not the channel's Mac.
 - `GET /account/ponds` (a Mac's own key, or `x-squeak-account`; 401 for the operator's key, a pond token or nobody): `{ ponds:
 [{ pondId, ownerKey, name? }] }` for the caller's own account only (at most 100), `no-store`.
 - `GET /account/overview` (`x-squeak-account`): `{ ponds: [{ pondId, name, ownerName, ownerKey, mine, role, shared, lastActivityAt,
 seqHead, counts: { members, ducks } }], invitations: [{ inviteId, pondName, inviterName, at }] }`, metadata only (ADR 0005), `no-store`,
-  newest activity first, at most 100 Ponds. From the account's `acctponds` rows (which may carry `ownerUserId` and `role`, written by the
-  Owner's Mac), `people.pondsOf`, the feed's newest row (`seq` and `at`), and document ids counted under `members` and `threads`.
+  newest activity first, at most 100 Ponds. From the account's `acctponds` pointers, the people tables (name, owner name, role), the feed's newest row (`seq` and `at`), and document ids counted under `members` and `threads`.
   `POST /account/invitations/<inviteId>/join` and `/decline` are the one Join and Decline (see "Invitations" below).
 - `GET /account/devices?deviceId=<this>` (account token or the Mac's own key) answers `{ devices: [{ deviceId, name, kind:
 "mac"|"web"|"iphone", createdAt, lastSeenAt, thisDevice }] }` from `people_devices`; `POST /account/devices { publicKey, name,
 kind }` registers or refreshes one (20 per account; `pond-devices` registers too); `DELETE /account/devices/<deviceId>` (204,
   404 when not the caller's) removes it everywhere: deleted from the people tables, `revoked/<pond>/<deviceId>` for every Pond
   of the account (the `acctponds` index and `people.pondsOf`, not owned ones), and a relay-owned removal note in each Pond's
-  `devreqs` for the Owner's Mac (docs/ponds.md, "Surfaces"). Devices are never written anywhere a Member can read. `acctponds`
-  rows may carry `ownerName` (from the Owner's Mac) so a new device can say "waiting for <Owner>’s Mac".
+  `devreqs` for the Owner's Mac (docs/ponds.md, "Surfaces"). Devices are never written anywhere a Member can read. A new device's "waiting for <Owner>’s Mac" takes the owner's name from the people tables.
+- The `acctponds` pointer (02.9b): `acctponds/<userId>/<pondId>` is `{ v:1, ownerKey, left?, leftAt?, deleted?, deletedAt? }`;
+  the people tables are the only membership record, so a Pond's name, its owner's name and the account's role are read from
+  them at read time (`pond-access.js` `pointerOf` and `describe`). Rows written before are fat (also name, ownerName,
+  ownerUserId, role, at) and read the same way, reconciled on read: no bulk rewrite. `GET /account/ponds` and `/overview` answer
+  byte for byte as before (`test/acct-pointer.test.ts`). Rollback note: a relay rollback does not undo rewritten rows, so for one
+  release `addToIndex` still writes the fat fields beside the pointer fields (a superset an older relay reads unchanged; `v` stays
+  1. and they are read only as fallbacks: name/ownerName/ownerUserId/role for a deleted Pond or one not in the tables (and
+     ownerName when the owner's account row is missing), `at` for `lastActivityAt` before the feed has a row. TODO(02.9c, the release
+     after this is live): stop writing the fat fields.
 - `POST /account/pond-devices` `{ pondId, publicKey, boxKey?, client: "mac"|"web"|"ios", nest? }` (same callers): 403 `pond` unless
   the caller's account is in the pond's index, 403 `removed` for a device whose id has a revocation record, 429 `rate` past 10 a
   minute per account (`ponddev-rate`). Writes `channels/<pondId>/devreqs/<deviceId>` (`deviceId` = base64url of the first 12 bytes

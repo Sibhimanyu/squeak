@@ -9,6 +9,48 @@
 const { ACCT_PONDS_PK, revokedPk } = require("./relay-keys");
 
 /**
+ * `acctponds/<userId>/<pondId>` is a per-account POINTER (02.9b): `{ v: 1, ownerKey, left?, leftAt?, deleted?, deletedAt? }`.
+ * A Pond's name, its owner's name and the account's role are read from the people tables (`describe`), never from the row.
+ * Rows written before 02.9b are fat (they also carry name, ownerName, ownerUserId, role and at) and read the same way: the
+ * pointer fields are taken and the rest is kept apart as `legacy`, used only where the tables cannot answer (below).
+ *
+ * ROLLBACK SAFETY: a relay rollback does not undo a rewritten row, so for one release `addToIndex` still writes the fat fields
+ * BESIDE the pointer fields (the fat row is a superset of the pointer; an old relay reads it unchanged) and nothing reads them
+ * except as the fallbacks listed here. `v` stays 1 for that reason: the shape is only ever added to, never changed, and nothing
+ * reads `v`.
+ * TODO(02.9c, the release after 02.9b has been live): stop writing name, ownerName, ownerUserId and role in `addToIndex` and
+ * `indexRole`; keep `at` until the feed head always exists. Old rows then shrink as they are next written.
+ *
+ * Fallbacks (the tables cannot supply these, so the old fields are still read):
+ * - `name`, `ownerName`: a deleted Pond (its tables rows are gone, the pointer stays a week as `deleted`) and a Pond never
+ *   entered in the tables (older than them); `ownerName` also when the owner's account row is missing.
+ * - `ownerUserId`, `role`: the same Ponds (the overview's `mine` and `role` when the account is not a table member).
+ * - `at`: the overview's `lastActivityAt` when the Pond's feed has no row yet.
+ */
+function pointerOf(json) {
+  let v;
+  try {
+    v = typeof json === "string" ? JSON.parse(json) : json;
+  } catch {
+    return null;
+  }
+  if (!v || typeof v.ownerKey !== "string") return null;
+  return {
+    ownerKey: v.ownerKey,
+    left: v.left === true,
+    deleted: v.deleted === true,
+    deletedAt: Number(v.deletedAt || 0),
+    legacy: {
+      name: typeof v.name === "string" ? v.name : "",
+      ownerName: typeof v.ownerName === "string" ? v.ownerName : "",
+      ownerUserId: typeof v.ownerUserId === "string" ? v.ownerUserId : "",
+      role: v.role === "owner" || v.role === "member" || v.role === "viewer" ? v.role : "",
+      at: typeof v.at === "number" ? v.at : 0,
+    },
+  };
+}
+
+/**
  * deps: { store, people, scoped (POND, MEMBER), publishNotice(pk, doc) }.
  * The functions return plain results; they never touch HTTP.
  */
@@ -92,6 +134,32 @@ function createPondAccess(deps) {
         await deps.publishNotice(pk, id);
       }
     }
+  }
+
+  /**
+   * What a pointer says about its Pond, from the people tables first. `known` is the account's `people.pondsOf` entry for this
+   * Pond when the caller already has it ({ name, ownerUserId, role }). Answers { name, ownerName, ownerUserId, role }: name and
+   * ownerName are "" when neither the tables nor the legacy fields have them, role is the table role or the legacy one or "".
+   */
+  async function describe(pondId, userId, pointer, known) {
+    const pond = known || (await people.getPond(pondId).catch(() => null));
+    const ownerUserId = (pond && pond.ownerUserId) || pointer.legacy.ownerUserId;
+    let ownerName = "";
+    if (pond && pond.ownerUserId) {
+      const owner = await people.getAccount(pond.ownerUserId).catch(() => null);
+      ownerName = (owner && owner.name) || "";
+    }
+    let role = known ? known.role : "";
+    if (!role && pond) {
+      const m = await people.membershipOf(pondId, userId).catch(() => null);
+      role = m && m.leftAt === 0 && m.slot >= 0 ? m.role : "";
+    }
+    return {
+      name: (pond && pond.name) || pointer.legacy.name,
+      ownerName: ownerName || pointer.legacy.ownerName,
+      ownerUserId,
+      role: role || pointer.legacy.role,
+    };
   }
 
   /**
@@ -266,6 +334,7 @@ function createPondAccess(deps) {
   const admitMember = (pondId, deviceId) => gone(revokedPk(pondId), deviceId);
 
   return {
+    describe,
     eject,
     revoke,
     restore,
@@ -286,4 +355,4 @@ function createPondAccess(deps) {
   };
 }
 
-module.exports = { createPondAccess };
+module.exports = { createPondAccess, pointerOf };
