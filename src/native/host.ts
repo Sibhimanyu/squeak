@@ -325,6 +325,8 @@ export class SessionHost extends EventEmitter {
   /** Chats whose turn ended and whose closing snapshot is still being taken: they stay busy until it is. */
   private readonly finishing = new Set<string>();
   private readonly runners = new Map<string, Runner>();
+  /** "Keep waiting" (01.10b): when the person last said to keep waiting on a stalled chat. In memory only. */
+  private readonly snoozedAt = new Map<string, number>();
   /** Live background tasks per chat (async subagents, background shells), as the runner reports them. */
   private readonly background = new Map<string, number>();
   /** Each chat's background helpers, kept from its stored rows; the turn does not wait on them. */
@@ -814,7 +816,7 @@ export class SessionHost extends EventEmitter {
         errorSeenAt: s.errorSeenAt,
         updatedAt: s.updatedAt,
         ducklingsRunning: helpers,
-        stalled: this.stalledOf(s.status, helpers > 0, ducklings, this.runners.get(s.id)?.activity?.(), nowMs),
+        stalled: this.stalledOf(s.id, s.status, helpers > 0, ducklings, this.runners.get(s.id)?.activity?.(), nowMs),
       },
       { nowMs },
     );
@@ -829,13 +831,18 @@ export class SessionHost extends EventEmitter {
    * that waits on a person is not stalled. A running shell counts as an open tool.
    */
   private stalledOf(
+    sessionId: string,
     status: string,
     helpersRunning: boolean,
     ducklings: Ducklings | undefined | null,
     act: { lastAt: number; toolOpen?: boolean } | undefined,
     nowMs: number,
   ): boolean {
-    if (status !== "working" && !helpersRunning) return false;
+    const snoozed = this.snoozedAt.get(sessionId);
+    if (status !== "working" && !helpersRunning) {
+      if (snoozed !== undefined) this.snoozedAt.delete(sessionId);
+      return false;
+    }
     let lastEventAt = act?.lastAt ?? 0;
     let toolOpen = act?.toolOpen === true;
     if (helpersRunning) {
@@ -845,7 +852,20 @@ export class SessionHost extends EventEmitter {
         if (d.kind === "shell") toolOpen = true;
       }
     }
+    // Keep waiting: the snooze counts as the last event. A real event after it overtakes it and clears it, so it
+    // never hides a later stall.
+    if (snoozed !== undefined) {
+      if (lastEventAt > snoozed) this.snoozedAt.delete(sessionId);
+      else lastEventAt = snoozed;
+    }
     return stallOf({ lastEventAt, toolOpen, nowMs });
+  }
+
+  /** "Keep waiting" on a stalled chat (01.10b): restart its stall clock now. False for an unknown session. */
+  keepWaiting(id: string): boolean {
+    if (!this.store.getSession(id)) return false;
+    this.snoozedAt.set(id, Date.now());
+    return true;
   }
 
   /**

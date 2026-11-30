@@ -974,6 +974,10 @@ export class NativeServer {
     if (area === "sessions" && id && sub === "warm" && parts.length === 4 && method === "POST") {
       return this.json(res, 200, { ok: true, ...(await host.warm(id)) });
     }
+    if (area === "sessions" && id && sub === "keep-waiting" && parts.length === 4 && method === "POST") {
+      if (!host.keepWaiting(id)) throw new HttpError(404, "no such session");
+      return this.json(res, 200, { ok: true });
+    }
     if (area === "sessions" && id && sub === "interrupt" && method === "POST") {
       await host.interrupt(id);
       return this.json(res, 200, { ok: true });
