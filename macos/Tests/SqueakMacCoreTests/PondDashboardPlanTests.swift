@@ -11,6 +11,23 @@ import Testing
         return r
     }
 
+    // MARK: Check-work line
+
+    @Test func theDashboardDrawsTheDaemonsCheckWorkLineVerbatimAndNothingWhenAbsent() {
+        #expect(PondDashboardHeader.make(.init(role: .owner, checkWorkLine: "No tests found")).checkWorkLine == "No tests found")
+        #expect(PondDashboardHeader.make(.init(role: .owner, checkWorkLine: "Ducks can check their work here")).checkWorkLine == "Ducks can check their work here")
+        #expect(PondDashboardHeader.make(.init(role: .owner)).checkWorkLine == nil)
+        #expect(PondDashboardHeader.make(.init(role: .member, checkWorkLine: "  ")).checkWorkLine == nil)
+    }
+
+    @Test func theViewReadsTheCheckWorkLineFromThePlanAndHoldsNoSentenceOfItsOwn() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/SqueakMac/Ponds")
+        let text = try String(contentsOf: dir.appendingPathComponent("PondDashboard.swift"), encoding: .utf8)
+        #expect(text.contains("plan.checkWorkLine"))
+        #expect(!text.contains("No tests found") && !text.contains("Ducks can check"))
+    }
+
     // MARK: Header by role
 
     @Test func ownerOfAFolderPondSeesAllThreeButtonsAndNothingIsShared() {
