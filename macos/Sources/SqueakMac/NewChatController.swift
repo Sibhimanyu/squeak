@@ -22,26 +22,18 @@ final class NewChatController {
     let branch = NewBranchState()
     let thread = NewThreadState()
 
-    func open(_ route: NewPage, text: String? = nil, error: String? = nil, pondThread: PondThreadContext? = nil) {
+    func open(_ route: NewPage, text: String? = nil, error: String? = nil, pondThread: PondThreadContext? = nil, refused: Bool = false) {
         let model = AppModel.shared
         // Threads and streams live in a pond: with none yet, the page that makes one opens instead.
         var (route, needsPond) = NewPages.resolve(route, hasPond: model.hasPonds)
-        // And a thread needs a stream (or a git pond's Main): with none, the create-stream page opens, never an unstartable one.
-        if pondThread == nil {
-            let live = model.git.workspaces.filter { $0.state != "archived" }
-            let projects = model.native.projects
-            // Where a thread last ran: the newest Squeak chat's folder is a live stream, or a pond's own folder (Main).
-            var recent: [NewThreadTarget.Recent] = []
-            for w in model.sidebarTree.projects.flatMap(\.workspaces) {
-                for c in w.chats where c.source == .squeak {
-                    guard let cwd = c.cwd, let at = c.lastActivityAt else { continue }
-                    if let s = live.first(where: { $0.path == cwd }) { recent.append(.init(projectId: s.projectId, workspaceId: s.id, at: at)) }
-                    else if let p = projects.first(where: { $0.rootPath == cwd && !$0.isPlainFolder }) { recent.append(.init(projectId: p.id, workspaceId: nil, at: at)) }
-                }
+        // A new duck in a Pond (a Pond named, or ⌘N choosing one) always goes through the one front door: it opens that
+        // Pond's New duck page with the daemon's answer, never another Pond's page (a named Stream is its own target).
+        if pondThread == nil, case .thread(let projectId, let workspaceId) = route, projectId == nil || workspaceId == nil {
+            if projectId == nil { route = Self.globalTarget(route, model: model) }
+            if case .thread(let id?, let stream) = route {
+                model.openStart(pondKey: PondsModel.shared.key(forProject: id), place: stream, text: text, error: error)
+                return
             }
-            route = NewThreadTarget.resolve(route, ponds: projects.map { .init(id: $0.id, isPlainFolder: $0.isPlainFolder) },
-                                            workspaceProjectIds: Set(live.map(\.projectId)), recent: recent,
-                                            preferredProjectId: NewThreadState.contextProject(model: model, projects: projects)?.id)
         }
         switch route {
         case .pond:
@@ -55,12 +47,31 @@ final class NewChatController {
         case .thread(let projectId, let workspaceId):
             thread.prepare(model: model, route: route, projectId: projectId, workspaceId: workspaceId, text: text, error: error, pond: pondThread,
                            contextPond: projectId == nil && workspaceId == nil && pondThread == nil)
+            thread.refused = refused
             enter(.newThread, projectId: projectId, workspaceId: workspaceId)
         case .conductorThread(let workspaceId):
             thread.prepare(model: model, route: route, conductorWorkspaceId: workspaceId)
             enter(.newThread, workspaceId: workspaceId)
         }
         model.showConversationWindow()
+    }
+
+    /// ⌘N and the palette name no Pond: the one the newest chat ran in, else the one the person is in, else the first. With
+    /// no Pond at all the result is New pond.
+    private static func globalTarget(_ route: NewPage, model: AppModel) -> NewPage {
+        let live = model.git.workspaces.filter { $0.state != "archived" }
+        let projects = model.native.projects
+        // Where a thread last ran: the newest Squeak chat's folder is a live stream, or a pond's own folder (Main).
+        var recent: [NewThreadTarget.Recent] = []
+        for w in model.sidebarTree.projects.flatMap(\.workspaces) {
+            for c in w.chats where c.source == .squeak {
+                guard let cwd = c.cwd, let at = c.lastActivityAt else { continue }
+                if let s = live.first(where: { $0.path == cwd }) { recent.append(.init(projectId: s.projectId, workspaceId: s.id, at: at)) }
+                else if let p = projects.first(where: { $0.rootPath == cwd }) { recent.append(.init(projectId: p.id, workspaceId: nil, at: at)) }
+            }
+        }
+        return NewThreadTarget.resolve(route, projectIds: projects.map(\.id), recent: recent,
+                                       preferredProjectId: NewThreadState.contextProject(model: model, projects: projects)?.id)
     }
 
     /// Shows a creation page aimed at the pond (by its directory key) and workspace it targets.
@@ -99,6 +110,10 @@ final class NewChatController {
         quickState.context.clear()
     }
 }
+
+/// Which control a start was pressed on, so a refusal shows next to it: the Dashboard's button has a line under it, any other
+/// control opens the page with the sentence on its error line.
+enum StartControl { case dashboard, page }
 
 extension AppModel {
     typealias StripPlace = (project: SidebarProject, workspace: SidebarWorkspace)
@@ -162,9 +177,9 @@ extension AppModel {
 
     /// The "+" next to a pond.
     func openNewBranch(projectId: String, source: NewBranchPreset = .newFromDefault) {
-        // A plain-folder pond has no streams (the palette and the shortcut still reach here): say so, make nothing.
+        // A plain-folder pond has no streams (the palette and the shortcut still reach here): its "+" is a new duck.
         if native.projects.first(where: { $0.id == projectId })?.isPlainFolder == true {
-            native.note = FolderPond.noStreams
+            openStart(pondKey: PondsModel.shared.key(forProject: projectId))
             return
         }
         NewChatController.shared.open(NewPages.page(for: .pondPlus(projectId: projectId, source: source)))
@@ -179,9 +194,26 @@ extension AppModel {
         }
     }
 
-    /// A new thread in a git pond's Main (its own folder): the sidebar's Main row and ⌘N inside a pond.
-    func openNewMainThread(projectId: String) {
-        NewChatController.shared.open(.thread(projectId: projectId, workspaceId: nil))
+    /// Where a press of any "new duck" control in a Pond goes (the Dashboard's button, the sidebar's "+", New duck, the Main row,
+    /// the Pond's page, the centre's "+", Back and Forward, ⌘N and the palette): the daemon's start answer for that Pond
+    /// (`PondStartAnswer`, through `PondStartDoor`). It opens the New duck page for that Pond, built from the answer, or says
+    /// why not, next to the control that was used. Nothing else in the app decides whether, where or on which Mac.
+    /// `place` is a Stream only when the caller named one; `pondKey` is the directory key (the project id), never the name.
+    func openStart(pondKey: String, place: String? = nil, text: String? = nil, error: String? = nil, from control: StartControl = .page) {
+        let ponds = PondsModel.shared
+        let project = ponds.native(key: pondKey)
+        let subject = PondStartDoor.Subject(pond: ponds.pond(key: pondKey), projectId: project?.id, name: ponds.name(key: pondKey),
+                                            isPlainFolder: project?.isPlainFolder == true, hasMain: project.flatMap { MainPlace(project: $0) } != nil)
+        let opening = PondStartDoor.open(subject, stream: place)
+        guard let sentence = opening.refusal else {
+            ponds.startRefusals.clear(pondKey)
+            NewChatController.shared.open(opening.page, text: text, error: error, pondThread: opening.context)
+            return
+        }
+        switch control {
+        case .dashboard: ponds.startRefusals.record(sentence, for: pondKey)
+        case .page: NewChatController.shared.open(opening.page, text: text, error: sentence, pondThread: opening.context, refused: true)
+        }
     }
 
     /// The "+" on a Conductor workspace: a chat there, through the daemon.

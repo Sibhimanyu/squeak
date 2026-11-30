@@ -350,7 +350,7 @@ struct WorkbenchSidebar: View {
         }
         c += empty.map { PondAddTarget.Candidate(isMain: false, workspaceId: $0.id, lastActivityAt: nil) }
         switch PondAddTarget.choose(c) {
-        case .main: model.openNewMainThread(projectId: p.id)
+        case .main: model.openStart(pondKey: PondsModel.shared.key(forProject: p.id))
         case .stream(let id): model.openNewThread(projectId: p.id, workspaceId: id)
         }
     }
@@ -379,7 +379,7 @@ struct WorkbenchSidebar: View {
                 // The count shows only when the rows are folded away or there are none to show.
                 count: (projectFolded || listed == 0) ? PondRowCount.of(ducksMode: model.ducksMode, counts: model.ducksMode ? PondsModel.shared.directory?.pond(id: key)?.duckCounts : nil, treeChats: sections.chatCount(of: key), listed: listed) : nil,
                 // The row opens the pond's home and the chevron folds its threads.
-                onAdd: model.ducksMode ? native.map { p in { model.openNewMainThread(projectId: p.id) } } : native.flatMap { p in p.isPlainFolder ? nil : { addToPond(p, workspaces: workspaces, empty: emptyWorkspaces) } },
+                onAdd: model.ducksMode ? native.map { p in { model.openStart(pondKey: PondsModel.shared.key(forProject: p.id)) } } : native.flatMap { p in p.isPlainFolder ? nil : { addToPond(p, workspaces: workspaces, empty: emptyWorkspaces) } },
                 addHelp: model.ducksMode ? "New duck in \(name)" : "New duck in \(name)\u{2019}s latest stream", dimmed: entry?.hidden == true,
                 inFocus: model.focus.pond == key,
                 needs: PondsModel.shared.badge(pondRecord),
@@ -421,7 +421,7 @@ struct WorkbenchSidebar: View {
                 Divider()
                 if let native {
                     if model.ducksMode {
-                        Button("New duck") { model.openNewMainThread(projectId: native.id) }.keyboardShortcut("n", modifiers: [.command, .shift])
+                        Button("New duck") { model.openStart(pondKey: PondsModel.shared.key(forProject: native.id)) }.keyboardShortcut("n", modifiers: [.command, .shift])
                         if PondsModel.shared.chrome(key: key).showsBranchAndPR {
                             Button(DuckGroupPrefs.contains(groupedPonds, pond: key) ? "Ungroup ducks" : "Group by branch") {
                                 groupedPonds = DuckGroupPrefs.toggled(groupedPonds, pond: key)
@@ -429,7 +429,7 @@ struct WorkbenchSidebar: View {
                         }
                         Divider()
                     } else if FolderPond.showsGitControls(native) {
-                        Button("New duck in Main") { model.openNewMainThread(projectId: native.id) }
+                        Button("New duck in Main") { model.openStart(pondKey: PondsModel.shared.key(forProject: native.id)) }
                         Button("New stream…") { model.openNewBranch(projectId: native.id, source: .newFromDefault) }.keyboardShortcut("n", modifiers: [.command, .shift])
                         Button("Open stream from branch…") { model.openNewBranch(projectId: native.id, source: .openBranch) }
                         Button("Open pull request…") { model.openNewBranch(projectId: native.id, source: .openPullRequest) }
@@ -465,14 +465,14 @@ struct WorkbenchSidebar: View {
                         streamState: .of(chats: mainRow.chats.map { model.withHostBackground($0) }, mark: { model.mark(for: $0) }),
                         conductor: false,
                         diff: diffStat(mainRow),
-                        onAdd: { model.openNewMainThread(projectId: native.id) },
+                        onAdd: { model.openStart(pondKey: PondsModel.shared.key(forProject: native.id)) },
                         addHelp: "New duck in Main",
                         onKey: { key in rowKey(key, mainRow) }) {
-                        if mainRow.chats.isEmpty { model.openNewMainThread(projectId: native.id) } else { openWorkspace(mainRow) }
+                        if mainRow.chats.isEmpty { model.openStart(pondKey: PondsModel.shared.key(forProject: native.id)) } else { openWorkspace(mainRow) }
                     }
                     .transition(Motion.fold)
                     .squeakContextMenu {
-                        Button("New duck in Main") { model.openNewMainThread(projectId: native.id) }
+                        Button("New duck in Main") { model.openStart(pondKey: PondsModel.shared.key(forProject: native.id)) }
                         if !mainRow.chats.isEmpty {
                             Button(mainRow.chats.contains { model.isUnread($0) } ? "Mark as read" : "Mark as unread") { toggleRead(mainRow) }
                         }

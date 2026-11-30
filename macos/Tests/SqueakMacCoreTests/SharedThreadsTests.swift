@@ -120,23 +120,4 @@ struct SharedThreadsTests {
         #expect(PondStartRequest.waitingLine(ownerName: "Sibhi") == "Waiting for Sibhi\u{2019}s Mac to start your duck.")
         #expect(PondStartRequest.isExpired(askedAt: ago(301), now: now) && !PondStartRequest.isExpired(askedAt: ago(60), now: now))
     }
-
-    @Test func aSharedPondWithNoRemoteStartsOnTheOwnersMacAndAViewerCannot() {
-        let shared = PondSummary(id: "p", name: "Notes", role: .member, projectId: nil, canStartHere: false, ownerName: "Sibhi")
-        #expect(PondStartThread.runsOnOwnerMac(shared))
-        guard case .open(_, let context) = PondThreadEntry.resolve(pond: shared, workspaces: []) else { Issue.record("expected the owner's Mac"); return }
-        #expect(context.runsOnOwner && context.ownerMac == "Sibhi" && !context.canRunHere)
-        let viewer = PondSummary(id: "p", name: "Notes", role: .viewer, ownerName: "Sibhi")
-        #expect(!PondStartThread.runsOnOwnerMac(viewer))
-        if case .refuse = PondThreadEntry.resolve(pond: viewer, workspaces: []) {} else { Issue.record("a viewer cannot start") }
-    }
-
-    @Test func aSharedPondThisMacCanStartInOffersBothPlaces() {
-        let shared = PondSummary(id: "p", name: "Site", role: .member, gitRemote: "git@x:a/b.git", projectId: "proj", canStartHere: true, ownerName: "Sibhi")
-        guard case .open(_, let context) = PondThreadEntry.resolve(pond: shared, workspaces: []) else { Issue.record("expected open"); return }
-        #expect(context.ownerMac == "Sibhi" && !context.runsOnOwner && context.canRunHere)
-        let mine = PondSummary(id: "p", name: "Site", role: .owner, gitRemote: "git@x:a/b.git", projectId: "proj", canStartHere: true)
-        guard case .open(_, let own) = PondThreadEntry.resolve(pond: mine, workspaces: []) else { Issue.record("expected open"); return }
-        #expect(own.ownerMac == nil)
-    }
 }

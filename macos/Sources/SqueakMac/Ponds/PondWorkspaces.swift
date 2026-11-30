@@ -91,7 +91,7 @@ private struct PondWorkspaceCardView: View {
                 HStack(spacing: Space.s) {
                     Text("The pond\u{2019}s own folder").font(Typo.footnote).foregroundStyle(Theme.muted)
                     Spacer(minLength: Space.s)
-                    Button("New duck") { model.openNewMainThread(projectId: m.projectId) }
+                    Button("New duck") { model.openStart(pondKey: PondsModel.shared.key(forProject: m.projectId)) }
                         .buttonStyle(.borderless).font(Typo.footnote).foregroundStyle(Theme.ink)
                 }
                 .padding(.horizontal, 16).padding(.bottom, 12)

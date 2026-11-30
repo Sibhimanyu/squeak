@@ -423,7 +423,7 @@ public struct NativeNewChatForm: Equatable, Sendable {
         reconcileModel()
     }
 
-    public mutating func choose(agent a: NewChatAgent) { agent = a; modelId = nil; effort = nil; presetPicked = false; reconcileModel() }
+    public mutating func choose(agent a: NewChatAgent) { agent = a; modelPicked = false; modelId = nil; effort = nil; presetPicked = false; reconcileModel() }
 
     /// Takes the presets from the Mac's copy of the daemon's document (`ChatPresetPreferences`), checked against the models.
     public mutating func loadPresets(_ prefs: ChatPresetPreferences) {
@@ -434,17 +434,36 @@ public struct NativeNewChatForm: Equatable, Sendable {
         }
     }
 
+    /// The person picked this model (the picker, or a preset). A model the form fell back to (`reconcileModel`) is not one.
+    public private(set) var modelPicked = false
+
     public mutating func pick(modelId id: String) {
+        guard agentModels.contains(where: { $0.id == id }) else { return }
+        modelPicked = true
+        setModel(id)
+    }
+
+    private mutating func setModel(_ id: String) {
         guard let m = agentModels.first(where: { $0.id == id }) else { return }
         modelId = m.id
         if let e = effort, m.levels.contains(e) {} else { effort = m.levels.isEmpty ? nil : (m.defaultLevel ?? m.levels.first) }
+    }
+
+    /// The daemon's agent and model for a Pond with no chat to take them from. Applied only while the person has chosen no model of
+    /// their own (nothing picked, no preset applied) and the model is in the loaded list; otherwise their choice stands.
+    public mutating func applyDaemonDefaults(_ d: PondStartAnswer.Defaults?) {
+        guard let d, !modelPicked else { return }
+        let want = NewChatAgent(rawValue: d.agent) ?? agent
+        guard models.contains(where: { $0.agent == want.rawValue && $0.id == d.model }) else { return }
+        if want != agent { choose(agent: want) }
+        setModel(d.model)
     }
 
     public mutating func pick(effort e: String) { effort = e }
 
     private mutating func reconcileModel() {
         if let id = modelId, agentModels.contains(where: { $0.id == id }) { return }
-        if let first = agentModels.first { pick(modelId: first.id) } else { modelId = nil; effort = nil }
+        if let first = agentModels.first { setModel(first.id) } else { modelId = nil; effort = nil }
     }
 
     /// The branch a new workspace will take its name from is the host's to choose: the form only says it is new.

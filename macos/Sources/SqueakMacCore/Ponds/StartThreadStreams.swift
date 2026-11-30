@@ -61,62 +61,17 @@ public struct PondThreadContext: Equatable, Sendable {
     public var runsOnOwner = false
     /// A shared pond that could run the thread here too (it has a Git remote and this Mac has the project): the place menu offers both.
     public var canRunHere = true
+    /// The agent and model the daemon names for a Pond with no chat to take them from; applied only when the person has none.
+    public var defaults: PondStartAnswer.Defaults?
 
     public init(pondId: String, pondName: String, projectId: String, choice: StartThreadStream, showsPicker: Bool) {
         self.pondId = pondId; self.pondName = pondName; self.projectId = projectId; self.choice = choice; self.showsPicker = showsPicker
     }
 
     /// "Shared with <pond> · everyone in the pond can see it", or the private sentence.
-    public var shareLine: String { PondThreadEntry.shareLine(pond: pondName, isPrivate: isPrivate) }
-}
-
-public enum PondThreadEntry: Equatable, Sendable {
-    case open(page: NewPage, context: PondThreadContext)
-    /// The pond cannot start a thread here; the button says why.
-    case refuse(why: String)
+    public var shareLine: String { Self.shareLine(pond: pondName, isPrivate: isPrivate) }
 
     public static func shareLine(pond: String, isPrivate: Bool) -> String {
         isPrivate ? "Private \u{00B7} only you can see it in \(pond)" : "Shared with \(pond) \u{00B7} everyone in the pond can see it"
-    }
-
-    /// Which page a pond's Start a thread opens and what it preselects. A plain folder (no stream has a branch) gets no
-    /// picker; otherwise the newest stream, or a new one when there is none.
-    /// `projectKind` is the host's word for the project (`git` or `folder`); without it a project with no stream that has
-    /// a branch is read as a plain folder, as an older host needs.
-    ///
-    /// A git pond starts in Main (its own folder) by default; `hasMain: false` (an older host, or no Main known) keeps the
-    /// newest stream.
-    public static func resolve(pond: PondSummary, workspaces: [NativeWorkspace], lastActive: [String: Date] = [:], projectKind: String? = nil,
-                               hasMain: Bool = false) -> PondThreadEntry {
-        let shared = PondSharing.isSharedWithMe(pond)
-        switch PondStartThread.offer(for: pond) {
-        case .none: return .refuse(why: "Viewers can\u{2019}t start ducks.")
-        case .shareOnly(let why):
-            // Someone else's pond that this Mac cannot start in: the thread runs on the owner's Mac (a signed request).
-            guard shared else { return .refuse(why: why) }
-            return .open(page: .thread(projectId: nil, workspaceId: nil), context: ownerContext(pond))
-        case .start: break
-        }
-        guard let projectId = pond.projectId else { return .refuse(why: PondStartThread.noRemote) }
-        let mine = workspaces.filter { $0.projectId == projectId }
-        let isGit = projectKind.map { $0 != "folder" } ?? mine.contains { !$0.branch.isEmpty }
-        let options = StartThreadStreams.options(workspaces, projectId: projectId, lastActive: lastActive)
-        let choice = isGit ? NewChatIn.defaultChoice(hasMain: hasMain, requestedStream: nil, newestStream: options.first?.id) : .new
-        let page = NewPage.thread(projectId: projectId, workspaceId: choice.workspaceId)
-        var context = PondThreadContext(
-            pondId: pond.id, pondName: pond.name, projectId: projectId, choice: choice,
-            showsPicker: StartThreadStreams.showsPicker(isGitFolder: isGit))
-        // A pond shared with me can also run the thread on the owner's Mac; this Mac is the default.
-        if shared { context.ownerMac = PondSharing.sharerName(pond) ?? "" }
-        return .open(page: page, context: context)
-    }
-
-    /// A shared pond's thread that runs on the owner's Mac and nowhere else.
-    static func ownerContext(_ pond: PondSummary) -> PondThreadContext {
-        var c = PondThreadContext(pondId: pond.id, pondName: pond.name, projectId: pond.projectId ?? "", choice: .new, showsPicker: false)
-        c.ownerMac = PondSharing.sharerName(pond) ?? ""
-        c.runsOnOwner = true
-        c.canRunHere = false
-        return c
     }
 }

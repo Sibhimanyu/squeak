@@ -19,6 +19,8 @@ final class NewThreadState {
     /// The start in flight or failed: "Starting…", the messages held meanwhile, and the sentence a failure shows.
     var duck = DuckStart()
     var error: String?
+    /// The daemon said no to starting here (`PondStartDoor`): its sentence is the error line and Start stays off.
+    var refused = false
     /// Reached with nothing to start in (the stream went away): the page shows its empty state instead of an error.
     var noTarget = false
     var focus = 0
@@ -98,7 +100,7 @@ final class NewThreadState {
     var runsOnOwner: Bool { pond?.runsOnOwner == true }
 
     var canStart: Bool {
-        NewThreadRules.canStart(text: form.text, hasPlace: hasPlace || newStream || runsOnOwner, hasModel: form.modelId != nil, starting: starting,
+        !refused && NewThreadRules.canStart(text: form.text, hasPlace: hasPlace || newStream || runsOnOwner, hasModel: form.modelId != nil, starting: starting,
                                 connected: AppModel.shared.isConnected || AppModel.shared.demoMode)
     }
 
@@ -114,6 +116,7 @@ final class NewThreadState {
         form = NativeNewChatForm()
         form.text = text ?? ""
         self.error = error
+        refused = false
         noTarget = false
         images.clear()
         place = nil
@@ -130,6 +133,8 @@ final class NewThreadState {
             _ = await model.syncChatPresets()
             form.setModels(models)
             form.loadPresets(ChatPresetPreferences())
+            // A Pond with no chat to take a model from: the daemon names the agent and model, unless the person has chosen one.
+            form.applyDaemonDefaults(pond?.defaults)
             if let conductorWorkspaceId {
                 if case .success(let list) = await model.newChatWorkspaces(), let w = list.first(where: { $0.id == conductorWorkspaceId }) {
                     conductorWorkspace = w

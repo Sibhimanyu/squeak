@@ -1474,7 +1474,7 @@ final class AppModel {
             case .newPond: NewChatController.shared.showCreate()
             case .newBranch: if let project { openNewBranch(projectId: project) } else { WorkbenchNav.goHome(self) }
             case .newThread:
-                if let project, workspace == nil { openNewMainThread(projectId: project) } else { openNewThread(projectId: project, workspaceId: workspace) }
+                if let pond, workspace == nil { openStart(pondKey: pond) } else { openNewThread(projectId: project, workspaceId: workspace) }
             case .quickMessage: WorkbenchNav.goHome(self)
             }
         case .settings(let section): openSettings(section)

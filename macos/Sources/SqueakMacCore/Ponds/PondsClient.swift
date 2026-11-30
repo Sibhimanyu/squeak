@@ -209,8 +209,8 @@ public struct PondsClient: Sendable {
     /// from the start (the host never shows it shared first).
     public func startThread(pond: String, text: String, agent: String, model: String, workspaceId: String? = nil,
                             effort: String? = nil, permissionMode: String? = nil, split: WorkSplit? = nil,
-                            isPrivate: Bool = false, main: Bool = false, place: DuckPlace? = nil) async throws -> PondThread? {
-        struct R: Decodable { var thread: PondThread? }
+                            isPrivate: Bool = false, main: Bool = false, place: DuckPlace? = nil) async throws -> PondStartResult {
+        struct R: Decodable { var thread: PondThread?; var warning: PondStartWarning? }
         var body: [String: NativeJSON] = ["text": .string(text), "agent": .string(agent), "model": .string(model)]
         if let workspaceId { body["workspaceId"] = .string(workspaceId) }
         if let place { body["place"] = place.json } else if main { body["main"] = .bool(true) }
@@ -219,7 +219,8 @@ public struct PondsClient: Sendable {
         if let split, !split.isEmpty { body["split"] = split.nativeJSON }
         if isPrivate { body["private"] = .bool(true) }
         let data = try await host.call("POST", "\(Self.p(pond))/threads", body: .object(body), timeout: 30)
-        return (try? JSONDecoder().decode(R.self, from: data))?.thread
+        let made = try? JSONDecoder().decode(R.self, from: data)
+        return PondStartResult(thread: made?.thread, warning: made?.warning)
     }
 
     /// Asks for what changed in a thread (and one file's patch). Someone else's thread answers `ready: false` with a request

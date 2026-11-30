@@ -137,31 +137,27 @@ struct PondFixtureTests {
 
 @Suite("Start a duck")
 struct PondStartThreadTests {
-    @Test func aPondWithAGitRemoteStartsAndOneWithoutOffersOnlySharing() {
-        #expect(PondStartThread.offer(for: PondSummary(id: "p", name: "O", role: .member, gitRemote: "git@x:o.git")) == .start)
-        #expect(PondStartThread.offer(for: PondSummary(id: "p", name: "O", role: .owner)) == .shareOnly(why: PondStartThread.noRemote))
-        #expect(PondStartThread.offer(for: PondSummary(id: "p", name: "O", role: .owner, gitRemote: "  ")) == .shareOnly(why: PondStartThread.noRemote))
-        #expect(PondStartThread.offer(for: PondSummary(id: "p", name: "O", role: .viewer, gitRemote: "git@x:o.git")) == PondStartThread.none)
-        // The host's own word wins: a project held on this Mac starts with no remote; a false one is share-only.
-        #expect(PondStartThread.offer(for: PondSummary(id: "p", name: "O", role: .owner, projectId: "x", canStartHere: true)) == .start)
-        #expect(PondStartThread.offer(for: PondSummary(id: "p", name: "O", role: .member, gitRemote: "git@x:o.git", canStartHere: false)) == .shareOnly(why: PondStartThread.noProjectSharedLine(ownerName: nil)))
-        #expect(PondStartThread.offer(for: PondSummary(id: "p", name: "O", role: .viewer, canStartHere: true)) == PondStartThread.none)
-        #expect(PondStartThread.noRemote.filter { $0 == "." }.count == 1)
-    }
-
-    @Test func theFirstListedModelIsTheDefault() {
-        let m = [DaemonChatModel(id: "opus", agent: "claude", label: "Opus", levels: []), DaemonChatModel(id: "gpt", agent: "codex", label: "GPT", levels: [])]
-        #expect(PondStartThread.defaultModel(in: m)?.id == "opus" && PondStartThread.defaultModel(in: []) == nil)
-    }
-
     @Test func startThreadSendsTheContractsBodyAndReadsTheThread() async throws {
         let t = Replay()
         t.body = try fixture("share")
-        let thread = try await client(t).startThread(pond: "p", text: "Fix it", agent: "claude", model: "opus-5")
+        let thread = try await client(t).startThread(pond: "p", text: "Fix it", agent: "claude", model: "opus-5").thread
         #expect(thread?.title == "Fix irrigation")
         #expect(t.requests[0].method == "POST" && t.requests[0].url.path == "/native/ponds/p/threads")
         let body = t.requests[0].body.flatMap { NativeJSON.parse(String(decoding: $0, as: UTF8.self)) }
         #expect(body?["text"]?.string == "Fix it" && body?["agent"]?.string == "claude" && body?["model"]?.string == "opus-5")
+    }
+
+    /// 22.3: a start answers 201 with `{ thread, warning? }` when a later step failed. The Duck runs, so it is a success the
+    /// Mac opens; the warning rides along for the log and is never an error.
+    @Test func aStartWithAWarningIsStillTheDuckAndCarriesTheSentence() async throws {
+        let t = Replay()
+        t.status = 201
+        t.body = #"{"thread":{"id":"t1","title":"Poppy"},"warning":{"step":"publish","sentence":"Sharing will retry."}}"#
+        let made = try await client(t).startThread(pond: "p", text: "x", agent: "claude", model: "m")
+        #expect(made.thread?.id == "t1")
+        #expect(made.warning == PondStartWarning(step: "publish", sentence: "Sharing will retry."))
+        let plain = Replay(); plain.status = 201; plain.body = #"{"thread":{"id":"t2","title":"Poppy"}}"#
+        #expect(try await client(plain).startThread(pond: "p", text: "x", agent: "claude", model: "m").warning == nil)
     }
 
     @Test func startThreadSendsEffortModeSplitAndPrivateInOneCall() async throws {
@@ -194,42 +190,9 @@ struct PondStartThreadTests {
     }
 }
 
-@Suite struct PondThreadEntryTests {
-    private func ws(_ id: String, _ project: String, branch: String = "b", state: String = "ready", at: Double = 0) -> NativeWorkspace {
-        let json = #"{"id":"\#(id)","projectId":"\#(project)","name":"\#(id)","path":"/x/\#(id)","branch":"\#(branch)","state":"\#(state)"}"#
-        return try! JSONDecoder().decode(NativeWorkspace.self, from: Data(json.utf8))
-    }
-
-    @Test func opensTheNormalPageOnTheNewestStream() {
-        let pond = PondSummary(id: "p", name: "Site", gitRemote: "git@x:y.git", projectId: "proj", canStartHere: true)
-        let r = PondThreadEntry.resolve(pond: pond, workspaces: [ws("a", "proj"), ws("b", "proj"), ws("z", "other")],
-                                        lastActive: ["b": Date(timeIntervalSince1970: 50)])
-        guard case .open(let page, let c) = r else { Issue.record("not open"); return }
-        #expect(page == .thread(projectId: "proj", workspaceId: "b"))
-        #expect(c.choice == .existing("b") && c.showsPicker && !c.isPrivate)
-    }
-
-    @Test func noStreamsMeansANewOne() {
-        let pond = PondSummary(id: "p", name: "Site", projectId: "proj", canStartHere: true)
-        guard case .open(let page, let c) = PondThreadEntry.resolve(pond: pond, workspaces: [ws("a", "proj", state: "archived")]) else { Issue.record("x"); return }
-        #expect(page == .thread(projectId: "proj", workspaceId: nil) && c.choice == .new)
-    }
-
-    @Test func aPlainFolderHasNoPicker() {
-        let pond = PondSummary(id: "p", name: "Site", projectId: "proj", canStartHere: true)
-        guard case .open(_, let c) = PondThreadEntry.resolve(pond: pond, workspaces: [ws("a", "proj", branch: "")]) else { Issue.record("x"); return }
-        #expect(!c.showsPicker && c.choice == .new)
-    }
-
-    @Test func refusesWithAReason() {
-        let none = PondSummary(id: "p", name: "Site", canStartHere: false)
-        #expect(PondThreadEntry.resolve(pond: none, workspaces: []) == .refuse(why: PondStartThread.noRemote))
-        let noProject = PondSummary(id: "p", name: "Site", canStartHere: true)
-        #expect(PondThreadEntry.resolve(pond: noProject, workspaces: []) == .refuse(why: PondStartThread.noRemote))
-    }
-
+@Suite struct PondThreadContextTests {
     @Test func theShareLine() {
-        #expect(PondThreadEntry.shareLine(pond: "Site", isPrivate: false) == "Shared with Site \u{00B7} everyone in the pond can see it")
-        #expect(PondThreadEntry.shareLine(pond: "Site", isPrivate: true).hasPrefix("Private"))
+        #expect(PondThreadContext.shareLine(pond: "Site", isPrivate: false) == "Shared with Site \u{00B7} everyone in the pond can see it")
+        #expect(PondThreadContext.shareLine(pond: "Site", isPrivate: true).hasPrefix("Private"))
     }
 }

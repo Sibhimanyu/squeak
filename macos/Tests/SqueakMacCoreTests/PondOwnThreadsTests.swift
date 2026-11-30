@@ -17,21 +17,18 @@ struct PondOwnThreadsTests {
         #expect(old.pondOwnThreads == nil)
     }
 
-    @Test("off: a joined pond starts only on the owner's Mac; my own ponds are unchanged")
+    @Test("off: a joined pond runs its Ducks on the owner's Mac; my own ponds are unchanged")
     func startsOnOwnerMac() {
-        #expect(PondStartThread.offer(for: shared()) == .start)
-        let off = PondOwnThreads.adjusted(shared(), ownThreads: false)
-        #expect(PondStartThread.offer(for: off) != .start)
-        #expect(PondStartThread.runsOnOwnerMac(off))
+        let answered = PondSummary(id: "p", name: "Site", role: .member, canStartHere: true, start: PondStartAnswer(may: true, runsOn: .here, scope: "pond"))
+        #expect(answered.startAnswer.runsOn == .here)
+        let off = PondOwnThreads.adjusted(answered, ownThreads: false)
+        #expect(off.startAnswer.runsOn == .owner && off.startAnswer.may)
         #expect(PondOwnThreads.adjusted(mine(), ownThreads: false) == mine())
         #expect(PondOwnThreads.adjusted(shared(), ownThreads: true) == shared())
     }
 
-    @Test("off: no 'on my Mac' place in a joined pond, and no Powered-by mark")
-    func hidesTheOffer() {
-        #expect(PondStartThread.places(for: shared()).contains { $0.kind == .own })
-        #expect(!PondStartThread.places(for: shared(), ownThreads: false).contains { $0.kind == .own })
-        #expect(PondStartThread.places(for: mine(), ownThreads: false).contains { $0.kind == .own })
+    @Test("off: no Powered-by mark")
+    func hidesTheMark() {
         #expect(PondOwnThreads.poweredBy(nest: "Aarav-mac", ownThreads: false) == nil)
         #expect(PondOwnThreads.poweredBy(nest: "Aarav-mac", ownThreads: true) == "on Aarav-mac")
     }

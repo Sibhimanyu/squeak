@@ -131,31 +131,4 @@ struct GroupChatTests {
             #expect(m.side == .trailing && m.isMine && n.side == .leading && !n.isMine)
         } else { Issue.record("both are messages") }
     }
-
-    @Test func theNewThreadPlaceLineIsFixedAndNamesTheOwner() {
-        #expect(PondStartThread.noRemoteSharedLine(ownerName: "Sibhi") == "This pond has no Git remote, so new ducks run on Sibhi\u{2019}s Mac")
-        #expect(PondStartThread.noRemoteSharedLine(ownerName: nil) == "This pond has no Git remote, so new ducks run on the owner\u{2019}s Mac")
-        let shared = PondSummary(id: "p", name: "Site", role: .member)
-        var withOwner = shared
-        withOwner.ownerName = "Sibhi"
-        #expect(PondStartThread.offer(for: withOwner) == .shareOnly(why: "This pond has no Git remote, so new ducks run on Sibhi\u{2019}s Mac"))
-        // mine, or with a remote: the older words
-        #expect(PondStartThread.offer(for: PondSummary(id: "p", name: "Mine", role: .owner)) == .shareOnly(why: PondStartThread.noRemote))
-        #expect(PondStartThread.offer(for: PondSummary(id: "p", name: "Site", role: .member, gitRemote: "git@x:o.git")) == .start)
-    }
-
-    @Test func aSharedThreadRunsOnTheOwnersMacAnyFolderAnOwnThreadNeedsARemote() {
-        var pond = PondSummary(id: "p", name: "Site", role: .member)
-        pond.ownerName = "Sibhi"
-        let none = PondStartThread.places(for: pond)
-        #expect(none.map(\.kind) == [.shared, .own])
-        #expect(none[0].enabled && none[0].detail == "Runs on Sibhi\u{2019}s Mac, any folder")
-        #expect(!none[1].enabled && none[1].detail == PondStartThread.noRemoteSharedLine(ownerName: "Sibhi"))
-        pond.gitRemote = "git@x:o.git"
-        let with = PondStartThread.places(for: pond)
-        #expect(with[1].enabled && with[1].detail == "Runs on your Mac")
-        // the owner has no one else's Mac to run on
-        #expect(PondStartThread.places(for: PondSummary(id: "p", name: "Mine", role: .owner, gitRemote: "g")).map(\.kind) == [.own])
-        #expect(PondStartThread.places(for: PondSummary(id: "p", name: "Site", role: .viewer)).isEmpty)
-    }
 }

@@ -32,27 +32,17 @@ import Testing
         #expect(tracker.isShown("a", now: t0.addingTimeInterval(0.2)))
     }
 
-    @Test func theNoRemoteFactIsAFixedLineWithAnInfoSentenceNotARow() {
-        let s = PondHeaderStatus.make(access: "Owner \u{00B7} 2 people", local: false, offer: .shareOnly(why: PondStartThread.noRemote), freshness: .live, readShown: false)
-        #expect(s.accessLine == PondHeaderStatus.shareOnlyLine && s.info == PondStartThread.noRemote && s.indicator == .none)
-        let ok = PondHeaderStatus.make(access: "Owner \u{00B7} 2 people", local: false, offer: .start, freshness: .live, readShown: false)
-        #expect(ok.accessLine == "Owner \u{00B7} 2 people" && ok.info == nil)
-        // A local pond is only on this Mac: the sentence about sharing does not apply.
-        let local = PondHeaderStatus.make(access: "Only on this Mac", local: true, offer: .shareOnly(why: "x"), freshness: .live, readShown: false)
-        #expect(local.accessLine == "Only on this Mac" && local.info == nil)
-    }
-
     @Test func refreshingShowsOnlyWhenTheReadIsShown() {
-        #expect(PondHeaderStatus.make(access: "a", local: false, offer: nil, freshness: .refreshing, readShown: false).indicator == .none)
-        #expect(PondHeaderStatus.make(access: "a", local: false, offer: nil, freshness: .refreshing, readShown: true).indicator == .refreshing)
-        #expect(PondHeaderStatus.make(access: "a", local: false, offer: nil, freshness: .reading, readShown: false).indicator == .none)
+        #expect(PondHeaderStatus.make(access: "a", local: false, freshness: .refreshing, readShown: false).indicator == .none)
+        #expect(PondHeaderStatus.make(access: "a", local: false, freshness: .refreshing, readShown: true).indicator == .refreshing)
+        #expect(PondHeaderStatus.make(access: "a", local: false, freshness: .reading, readShown: false).indicator == .none)
     }
 
     @Test func problemsAreAlwaysInTheSlotWithTheirWordsOnHover() {
-        let stale = PondHeaderStatus.make(access: "a", local: false, offer: nil, freshness: .stale, readShown: false)
+        let stale = PondHeaderStatus.make(access: "a", local: false, freshness: .stale, readShown: false)
         guard case .problem(let help) = stale.indicator else { Issue.record("not a problem"); return }
         #expect(help.contains("Can\u{2019}t reach the pond right now"))
-        guard case .retry = PondHeaderStatus.make(access: "a", local: false, offer: nil, freshness: .couldntRead, readShown: false).indicator else { Issue.record("no retry"); return }
+        guard case .retry = PondHeaderStatus.make(access: "a", local: false, freshness: .couldntRead, readShown: false).indicator else { Issue.record("no retry"); return }
     }
 }
 
@@ -60,7 +50,7 @@ import Testing
 struct PondReadGateTests {
     @Test func refreshingWithDataHasNoStrip() {
         #expect(PondFreshness.refreshing.line == nil)
-        #expect(PondHeaderStatus.make(access: "a", local: true, offer: nil, freshness: .refreshing, readShown: false).indicator == .none)
+        #expect(PondHeaderStatus.make(access: "a", local: true, freshness: .refreshing, readShown: false).indicator == .none)
     }
 
     @Test func gateNeverRunsTwoReadsAndFoldsRequests() {

@@ -123,13 +123,11 @@ import Testing
 
     @Test func aPondsStartAThreadOpensInMainOnAGitPondOnly() {
         let pond = PondSummary(id: "p", name: "squeak", projectId: "p", canStartHere: true)
-        let git = PondThreadEntry.resolve(pond: pond, workspaces: [], projectKind: "git", hasMain: true)
-        guard case .open(let page, let context) = git else { Issue.record("expected open"); return }
-        #expect(context.choice == .main)
-        #expect(page == .thread(projectId: "p", workspaceId: nil))
-        guard case .open(_, let old) = PondThreadEntry.resolve(pond: pond, workspaces: [], projectKind: "git") else { return }
-        #expect(old.choice == .new)
-        guard case .open(_, let folder) = PondThreadEntry.resolve(pond: pond, workspaces: [], projectKind: "folder", hasMain: false) else { return }
+        let git = PondStartDoor.open(.init(pond: pond, projectId: "p", name: "squeak", isPlainFolder: false, hasMain: true))
+        #expect(git.context.choice == .main)
+        #expect(git.page == .thread(projectId: "p", workspaceId: nil))
+        #expect(PondStartDoor.open(.init(pond: pond, projectId: "p", name: "squeak", isPlainFolder: false, hasMain: false)).context.choice == .new)
+        let folder = PondStartDoor.open(.init(pond: pond, projectId: "p", name: "squeak", isPlainFolder: true, hasMain: false)).context
         #expect(folder.choice == .new)
         #expect(!folder.showsPicker)
     }

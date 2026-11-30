@@ -12,16 +12,12 @@ public enum PondOwnThreads {
         guard !ownThreads, PondSharing.isSharedWithMe(pond) else { return pond }
         var p = pond
         p.canStartHere = false
+        if p.start?.runsOn == .here { p.start?.runsOn = .owner }
         return p
     }
 
     public static func adjusted(_ ponds: [PondSummary], ownThreads: Bool) -> [PondSummary] {
         ownThreads ? ponds : ponds.map { adjusted($0, ownThreads: false) }
-    }
-
-    /// Whether a new thread in this pond may offer "on my Mac": always in a pond of mine, in someone else's only with the mode on.
-    public static func offersMyMac(_ pond: PondSummary, ownThreads: Bool) -> Bool {
-        ownThreads || !PondSharing.isSharedWithMe(pond)
     }
 
     /// "on <their Mac>" only with the mode on; nil hides the mark.
