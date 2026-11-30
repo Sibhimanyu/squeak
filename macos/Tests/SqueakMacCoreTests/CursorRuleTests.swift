@@ -8,7 +8,11 @@ import Testing
 //     also has `.menuStyle(` is a system menu (arrow by design) and is skipped; any other need goes on `plainAllowlist`.
 //  2. `.onTapGesture { }` shows the arrow: use `.clickable { }`. `.onTapGesture(count:` is a double-click reset on a divider
 //     or handle (not the primary action) and is skipped; anything else goes on `tapAllowlist`.
-//  3. Every `: ButtonStyle` / `: PrimitiveButtonStyle` declaration applies the hand: its brace-matched body must mention
+//  3. `.gesture(TapGesture` / `.simultaneousGesture(TapGesture` / `.highPriorityGesture(TapGesture` are taps too: the same rule as 2.
+//     `TapGesture(count: 2)` is a double-click shortcut beside a primary click (pin, rename), skipped; the rest goes on `tapAllowlist`.
+//  4. A hover-underline affordance (`.underline(hovering...)`) says "this acts": its enclosing view must be a Button with a
+//     non-`.plain` style (`.squeakPlain` or a custom one, which rule 5 makes apply the hand) or use `.clickable(`.
+//  5. Every `: ButtonStyle` / `: PrimitiveButtonStyle` declaration applies the hand: its brace-matched body must mention
 //     `pointerHand(`.
 // Allowlist entries are `file:reason` (never line numbers), file being the path relative to Sources/SqueakMac.
 struct CursorRuleTests {
@@ -65,6 +69,40 @@ struct CursorRuleTests {
             }
         }
         #expect(bad.isEmpty, "use .clickable { } (the hand), or allowlist with a reason: \(bad)")
+    }
+
+    @Test func noTapGestureFormsOutsideTheAllowlist() throws {
+        var bad: [String] = []
+        for (path, text) in try Self.sources() where !Self.allowed(path, in: Self.tapAllowlist) {
+            for (i, l) in Self.lines(text).enumerated() {
+                for form in [".gesture(TapGesture", ".simultaneousGesture(TapGesture", ".highPriorityGesture(TapGesture"] {
+                    guard l.contains(form), !l.contains("TapGesture(count:") else { continue }
+                    bad.append("\(path):\(i + 1)")
+                }
+            }
+        }
+        #expect(bad.isEmpty, "use .clickable { } (the hand), or allowlist with a reason: \(bad)")
+    }
+
+    @Test func hoverUnderlinedAffordancesGetTheHand() throws {
+        var checked = 0
+        var bad: [String] = []
+        for (path, text) in try Self.sources() {
+            let ls = Self.lines(text)
+            for (i, l) in ls.enumerated() where l.contains(".underline(hover") {
+                checked += 1
+                // The enclosing declaration: nearest line above starting a struct (column 0 or 4), to the next one.
+                var start = i
+                while start > 0, !ls[start].hasPrefix("struct ") && !ls[start].hasPrefix("private struct ") && !ls[start].hasPrefix("extension ") { start -= 1 }
+                var end = i + 1
+                while end < ls.count, !ls[end].hasPrefix("struct ") && !ls[end].hasPrefix("private struct ") && !ls[end].hasPrefix("extension ") { end += 1 }
+                let body = ls[start..<end].joined(separator: "\n")
+                let styled = body.contains(".buttonStyle(") && !body.contains(".buttonStyle(.plain)") && !body.contains("PlainButtonStyle()")
+                if !styled && !body.contains(".clickable(") { bad.append("\(path):\(i + 1)") }
+            }
+        }
+        #expect(checked >= 2, "found only \(checked) hover underlines")
+        #expect(bad.isEmpty, "a hover-underlined element must be a Button with .squeakPlain (or a custom style) or use .clickable: \(bad)")
     }
 
     @Test func everyCustomButtonStyleAppliesTheHand() throws {
