@@ -18,6 +18,8 @@ Read before touching `macos/`, the session timeline or control routes. Full deta
   `ducklings.items[]`, from the helper's own tool calls and `task_updated` descriptions; absent on older hosts and once
   it ends. Mac: `DucklingProgress` (Policy/) words them and decides amber (over 60 s); `DucklingProgressRow` draws
   them under the Agent row, only the age in a `TimelineView`, steps from the detail route (ids are ordinals).
+  Clicking its text opens `DucklingStepsView` in a read-only popover (title and model, steps, Stop for that one via
+  `AppModel.stopDuckling`); `DucklingStepsPresentation` (Model/) holds the Stop button states.
 - **A wait is not a Duckling.** `timerSeconds` (`src/native/ducklings.ts`) reads a background shell whose command only
   sleeps (`sleep 600`, `&& echo`, `; true`, in `bash -c`); `sleep 5 && npm test` is real work. Such an item stays a
   `shell` with optional `wait: { until }` (start + the sleep): never in `running`, `helpersKeepWorking`, the runner's

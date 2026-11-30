@@ -12,23 +12,34 @@ struct DucklingProgressRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var open = false
     @State private var steps: [DucklingProgress.Row] = []
+    @State private var popoverOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 8) {
-                if let step = duckling.currentStep {
-                    Text(verbatim: step).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
-                }
-                if let count = DucklingProgress.make(duckling, now: Date())?.countText {
-                    Text(verbatim: "· \(count)").font(Typo.meta).foregroundStyle(Theme.subtle).fixedSize()
-                }
-                Spacer(minLength: 8)
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    if let p = DucklingProgress.make(duckling, now: context.date), let age = p.ageText {
-                        Text(verbatim: age).font(Typo.meta).monospacedDigit()
-                            .foregroundStyle(p.isStale ? Theme.warning : Theme.subtle).lineLimit(1).fixedSize()
+                HStack(spacing: 8) {
+                    if let step = duckling.currentStep {
+                        Text(verbatim: step).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+                    }
+                    if let count = DucklingProgress.make(duckling, now: Date())?.countText {
+                        Text(verbatim: "· \(count)").font(Typo.meta).foregroundStyle(Theme.subtle).fixedSize()
+                    }
+                    Spacer(minLength: 8)
+                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                        if let p = DucklingProgress.make(duckling, now: context.date), let age = p.ageText {
+                            Text(verbatim: age).font(Typo.meta).monospacedDigit()
+                                .foregroundStyle(p.isStale ? Theme.warning : Theme.subtle).lineLimit(1).fixedSize()
+                        }
                     }
                 }
+                .contentShape(Rectangle())
+                .clickable { popoverOpen = true }
+                .popover(isPresented: $popoverOpen, arrowEdge: .bottom) {
+                    DucklingStepsView(session: session, duckling: duckling)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint("Opens this helper\u{2019}s steps")
                 Button {
                     withAnimation(reduceMotion ? nil : Motion.standard) { open.toggle() }
                 } label: {
