@@ -191,7 +191,9 @@ describe("/state chatStatus (01.4)", () => {
   it("a stalled turn needs you", () => {
     vi.useFakeTimers({ now: NOW });
     try {
-      const s = stateOf([row("s", { state: "working", waitingOn: "model", waitingSince: hours(1) })]);
+      const s = stateOf([
+        row("s", { origin: "terminal", state: "working", waitingOn: "model", waitingSince: hours(1) }),
+      ]);
       expect(s.active[0]!.chatStatus.needsYou).toMatchObject({ reason: "stalled" });
     } finally {
       vi.useRealTimers();

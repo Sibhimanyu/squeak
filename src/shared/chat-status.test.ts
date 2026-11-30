@@ -8,6 +8,9 @@ import {
   isWaitingStatus,
   RECENT_MS,
   rollup,
+  STALL_MS,
+  STALL_TOOL_MS,
+  stallOf,
   transition,
   type ChatStatusInput,
 } from "./chat-status.js";
@@ -183,5 +186,39 @@ describe("one busy predicate", () => {
       .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
       .filter((f) => /\[\s*"working",\s*"stopping"/.test(readFileSync(join(dir, f), "utf8")));
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("stallOf: the one clock (01.10a)", () => {
+  const stalled = (silentMs: number, toolOpen = false) =>
+    stallOf({ lastEventAt: NOW - silentMs, toolOpen, nowMs: NOW });
+
+  it("progress every 8 s for 4 min stays working", () => {
+    for (let t = 0; t <= 240_000; t += 8_000) {
+      const lastEventAt = t - (t % 8_000);
+      expect(stallOf({ lastEventAt, toolOpen: false, nowMs: t + 7_999 })).toBe(false);
+    }
+  });
+
+  it("181 s of silence is stalled, 179 s is not", () => {
+    expect(STALL_MS).toBe(180_000);
+    expect(stalled(179_000)).toBe(false);
+    expect(stalled(181_000)).toBe(true);
+  });
+
+  it("an open tool call stays working until 10 min, stalled after", () => {
+    expect(STALL_TOOL_MS).toBe(600_000);
+    expect(stalled(181_000, true)).toBe(false);
+    expect(stalled(599_000, true)).toBe(false);
+    expect(stalled(601_000, true)).toBe(true);
+  });
+
+  it("no clock yet (0, null, undefined) is never stalled", () => {
+    for (const lastEventAt of [0, null, undefined, Number.NaN])
+      expect(stallOf({ lastEventAt, toolOpen: false, nowMs: NOW })).toBe(false);
+  });
+
+  it("feeds classify: stalled needs you", () => {
+    expect(reasonOf({ status: "working", stalled: stalled(200_000) })).toBe("stalled");
   });
 });

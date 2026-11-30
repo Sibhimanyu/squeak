@@ -106,7 +106,7 @@ export interface Runner {
   /** When the agent process now running started (ms), 0 with none: helpers from an earlier process are gone. Claude only. */
   processSince?(): number;
   /** Whether the agent is mid-turn or has streamed lately (optional: Claude only). */
-  activity?(): { busy: boolean; lastAt: number };
+  activity?(): { busy: boolean; lastAt: number; toolOpen?: boolean };
 }
 
 export interface SessionRow {

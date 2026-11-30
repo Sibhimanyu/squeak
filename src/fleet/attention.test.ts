@@ -298,6 +298,18 @@ describe("Squeak-native chats", () => {
     expect(shouldPush("asked_question", native)).toBe(true);
     expect(shouldPush("blocked_approval", native)).toBe(true);
   });
+
+  it("are not stalled by the 10/5 min transcript timer: the event clock (stallOf) decides (01.10a)", () => {
+    const now = Date.parse("2026-09-20T12:00:00.000Z");
+    const native = session({
+      origin: "squeak",
+      key: "squeak-native:n1",
+      stateSource: "squeak",
+      waitingOn: "model",
+      waitingSince: new Date(now - 30 * 60_000).toISOString(),
+    });
+    expect(classifyAttentions(native, 80, now)).toEqual([]);
+  });
 });
 
 describe("a looping session", () => {

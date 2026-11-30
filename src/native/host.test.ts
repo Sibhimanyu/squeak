@@ -19,7 +19,7 @@ class FakeRunner implements Runner {
   interrupted = 0;
   modes: string[] = [];
   models: [string, string | null | undefined][] = [];
-  activity?: () => { busy: boolean; lastAt: number };
+  activity?: () => { busy: boolean; lastAt: number; toolOpen?: boolean };
   constructor(
     readonly session: SessionRow,
     readonly hooks: RunnerHooks,
@@ -1193,5 +1193,24 @@ describe("a row's ChatStatus (01.2b), beside the old fields", () => {
     expect(only).toBe(true);
     // The host marks such a chat `working` with a running Duckling: classify must call that working.
     expect(classify({ status: "working", ducklingsRunning: 1 }, { nowMs: Date.now() }).activity).toBe("working");
+  });
+});
+
+describe("a native row's stall clock (01.10a)", () => {
+  it("a working turn is stalled after 3 min with no event, 10 with a tool open, and never while events arrive", async () => {
+    const { host, runners } = setup();
+    const s = await host.create({ ...spec, text: "go" });
+    const act = (agoMs: number, toolOpen: boolean) => {
+      runners[0]!.activity = () => ({ busy: true, lastAt: Date.now() - agoMs, toolOpen });
+    };
+    const needs = () => host.list().find((x) => x.id === s.id)?.chatStatus?.needsYou?.reason;
+    act(8_000, false);
+    expect(needs()).toBeUndefined();
+    act(181_000, false);
+    expect(needs()).toBe("stalled");
+    act(181_000, true);
+    expect(needs()).toBeUndefined();
+    act(601_000, true);
+    expect(needs()).toBe("stalled");
   });
 });
