@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -94,5 +96,30 @@ describe("standingOf: the per-Pond answer over decide", () => {
 
   it("ownThreads left out reads the pondOwnThreads flag, off by default", () => {
     expect(standingOf({ role: "member", memberId: "M" }).hostMac).toBe(false);
+  });
+});
+
+describe("Host Mac gates read standing.hostMac (02.2a)", () => {
+  it("with the flag off, hostMac equals the old role === owner gate on owner, member, viewer and joined-device Ponds", () => {
+    const fixtures = [
+      { name: "owner", role: "owner", memberId: "A" },
+      { name: "member", role: "member", memberId: "B" },
+      { name: "viewer", role: "viewer", memberId: "C" },
+      // A Member who joined from a second device: their member id is the account's first device, not this Mac's.
+      { name: "joined device", role: "member", memberId: "B-first-device" },
+    ];
+    for (const f of fixtures) {
+      const s = standingOf({ role: f.role, memberId: f.memberId, ownThreads: false, local: false });
+      expect(s.hostMac, f.name).toBe(f.role === "owner");
+    }
+  });
+
+  // Every remaining raw owner comparison is a permission check (02.2b) or a read about another member; a new raw
+  // Host Mac gate must go through `standing(pond).hostMac`, so a new occurrence fails here until it is classified.
+  it("service.ts keeps exactly the classified raw owner comparisons", () => {
+    const src = readFileSync(new URL("./service.ts", import.meta.url), "utf8");
+    expect(src.match(/\.role === "owner"/g)?.length).toBe(30);
+    expect(src).toContain("this.standing(this.pond(pondId)).hostMac");
+    expect(src).not.toMatch(/pond\.local === true \|\| flag\("pondOwnThreads"\)/);
   });
 });
