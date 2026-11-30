@@ -35,7 +35,6 @@ struct RoomInspector: View {
             }
             .padding(.horizontal, Space.xl).padding(.vertical, Space.xl)
         }
-        .background(Theme.bg)
     }
 
     @ViewBuilder private func view(for section: PondInspectorSection, needs: [InspectorNeedsYouRow]) -> some View {

@@ -129,7 +129,7 @@ struct PondInspectorZone: View {
         }
         .onChange(of: key) { notice = nil }
         .frame(width: width).frame(maxHeight: .infinity).clipped()
-        .background(Theme.bg.ignoresSafeArea())
+        .pondWashGround()
         .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea() }
         .task(id: key) { arrive() }
         .task(id: folder) {
@@ -239,7 +239,7 @@ struct HomeInspectorZone: View {
             }
         }
         .frame(width: width).frame(maxHeight: .infinity).clipped()
-        .background(Theme.bg.ignoresSafeArea())
+        .pondWashGround()
         .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea() }
         .task(id: folder) {
             dock.syncTerminals(folder: folder, live: TerminalHost.shared.registry.tabs(folder).map(\.id))

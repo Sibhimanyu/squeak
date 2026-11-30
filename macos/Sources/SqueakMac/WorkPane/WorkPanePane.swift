@@ -16,7 +16,7 @@ struct WorkPanePane: View {
             .clipped()
             .frame(width: width)
             .frame(maxHeight: .infinity)
-            .background(Theme.bg.ignoresSafeArea())
+            .pondWashGround()
             .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea() }
     }
 }

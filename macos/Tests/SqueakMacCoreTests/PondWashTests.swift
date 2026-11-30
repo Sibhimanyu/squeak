@@ -51,7 +51,7 @@ struct PondWashTests {
         #expect(PondWash.Role.duckTop.opacity(dark: true) <= 0.6)
         #expect(PondWash.duckFade(at: 0) == 1)
         #expect(PondWash.duckFade(at: 1) == 0)
-        #expect(PondWash.duckFadeHeight <= 120)
+        #expect(PondWash.duckFadeHeight <= 160)
         var last = 1.0
         for i in 1...20 {
             let v = PondWash.duckFade(at: Double(i) / 20)

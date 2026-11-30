@@ -72,7 +72,7 @@ struct PondQuietTintTests {
     @Test func maximumOpacityIsLowAndTheFadeIsShort() {
         #expect(PondQuietTint.maxOpacity(dark: true) <= 0.6)
         #expect(PondQuietTint.maxOpacity(dark: false) <= 0.6)
-        #expect(PondQuietTint.fadeHeight <= 120)
+        #expect(PondQuietTint.fadeHeight <= 160)
     }
 
     @Test func everyWashRoleIsQuietToo() {

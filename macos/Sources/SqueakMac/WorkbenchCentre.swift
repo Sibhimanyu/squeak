@@ -53,13 +53,6 @@ struct WorkbenchCentre: View {
                 }
             }
         }
-        // One quiet Pond-tinted surface behind the bar and (in a Duck) its subheader: no band edge, no hairline, fading out
-        // within ~120 pt. The tint is capped in chroma and lightness (PondQuietTint), so a bright logo never shouts.
-        .background(alignment: .top) {
-            if let bar {
-                DuckPondGradient(pond: bar.workspace.pond).allowsHitTesting(false)
-            }
-        }
     }
 
     private struct BarContext {
@@ -154,14 +147,7 @@ struct WorkbenchCentre: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Pond tint (§3.5). A Duck page's tint is the one top surface, drawn by WorkbenchCentre behind the bar and the subheader;
-        // elsewhere (classic header and strip) the same quiet wash lies over the header and the tab strip.
-        .background(alignment: .top) {
-            if !(newDuck && workspace != nil) {
-                LinearGradient(colors: [PondColour.wash(PondColour.openPond(shell), .workbenchTop), .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: Metrics.header + Metrics.tabStrip).allowsHitTesting(false)
-            }
-        }
+        // The Pond tint (§3.5) is not drawn here: ConversationWindow lays one wash behind this column and the right rail.
         // Another chat, workspace or the sidebar's pick brings the chat back over an open file.
         .onChange(of: model.lastChat) { _, key in
             for f in model.filesModels.values { f.showChat() }; DockStore.shared.deselectTerminals(.centre)
