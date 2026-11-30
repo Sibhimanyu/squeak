@@ -1,6 +1,6 @@
 import type { ConductorRegistryAdapter } from "./registry.js";
 import type { SessionStatus, SupportedAgentType } from "../../src/types.js";
-import { toClaudeCliModel } from "../../src/adapters/claude-code.js";
+import { toClaudeCliModel } from "../../src/native/claude-model.js";
 
 /**
  * Conductor stores "opus-5-1m" in `sessions.model` but writes the resolved catalog

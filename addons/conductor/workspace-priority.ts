@@ -1,4 +1,4 @@
-import type { SessionStatus, WorkspaceRef } from "../types.js";
+import type { SessionStatus, WorkspaceRef } from "../../src/types.js";
 
 export interface RepositoryWorkspacePriorityRef extends WorkspaceRef {
   activeSessionStatus: SessionStatus | null;

@@ -15,8 +15,8 @@ import type {
   WorkspaceRef,
 } from "../../src/types.js";
 import { questionCallIn } from "../../src/fleet/pending-question.js";
-import { branchLookupCandidates, matchesRemoteBranchName } from "../../src/utils/branch-name.js";
-import { sortRepositoryWorkspaces, type RepositoryWorkspacePriorityRef } from "../../src/utils/workspace-priority.js";
+import { branchLookupCandidates, matchesRemoteBranchName } from "./branch-name.js";
+import { sortRepositoryWorkspaces, type RepositoryWorkspacePriorityRef } from "./workspace-priority.js";
 
 /** A Conductor session plus the workspace and repo it belongs to. */
 export interface FleetRegistrySessionRef extends ConductorSessionRef {

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ClaudeCodeAdapter } from "../../src/adapters/claude-code.js";
+import { ClaudeCodeAdapter } from "./claude-code.js";
 import { CodexAppServerAdapter } from "../../src/adapters/codex-app-server.js";
 import type { Addon, AddonContext, AddonHandle, AddonReplier, AddonRoute } from "../../src/addons.js";
 import { resolveSetup } from "../../src/fleet/chat-setup.js";

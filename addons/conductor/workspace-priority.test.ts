@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { SessionStatus } from "../types.js";
+import type { SessionStatus } from "../../src/types.js";
 import {
   isWorkspaceBranchMerged,
   sortRepositoryWorkspaces,
