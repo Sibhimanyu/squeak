@@ -156,166 +156,380 @@ Spec 24, acceptance
 
 ### Phase 2: Foundations (01, 02, 13, 03, 07, 06; plus 21.6)
 
+Checked against master `db5f042a` on 2026-11-30 and split where a slice was more than one Sonnet agent's day or mixed an
+additive step with a visible one; agent briefs, lanes and the early-landing list are in `docs/specs/phase-2-briefs.md`.
+`[early]` marks a slice that changes nothing people see: it may land on master before the phase-1 release once its `after:`
+slices have merged. `lane:` is the planner lane (A status, B standing, Ask the Owner and idempotency, C wire and shared
+pieces, D residue). A split slice keeps its id with a letter; an `after:` elsewhere in this plan that names the unsplit id
+(e.g. `01.7`, `02.2`, `03.2`, `21.6`) means every slice of that family.
+
 Spec 01, chat status
 
-- 01.1 `ChatStatus` in `src/shared/chat-status.ts`: `classify` and `rollup`, one table test each. M. after: none. flag: no.
-  migration: no. mock: no.
-- 01.2 Daemon callers switch to it: host rows, placement, workspaces, Room, server. `src/native/host.ts`,
-  `src/native/placement.ts`, `src/native/workspaces.ts`, `src/native/room.ts`, `src/native/server.ts`. L. after: 01.1.
-  flag: no. migration: no. mock: no.
-- 01.3 Fleet and channel consumers: one needs-you list, failures and stalls count everywhere (24 h or until opened or
-  dismissed), Telegram pushes still only questions and approvals. `src/fleet/types.ts`, `src/fleet/needs-you.ts`,
-  `src/fleet/attention.ts`, `src/fleet/native-phone.ts`, Telegram and Cliq. M. after: 01.1. flag: no. migration: no. mock: no.
-- 01.4 `/state` and `/native/sessions` carry status on each row and the rollup on each Stream, Duck and Pond; the 24 h
-  "recent" flag. `src/fleet/hook-ingress.ts`, `src/native/server.ts`, `src/native/host.ts`. M. after: 01.2, 01.3. flag: no.
-  migration: no. mock: no.
-- 01.5 Daemon decides notifications: one notice per needs-you transition, none when the chat is open on the Mac.
-  `src/native/host.ts`, fleet notify path. M. after: 01.4. flag: no. migration: no. mock: no.
-- 01.6 Mac Core decodes `ChatStatus` from fixtures; delete `NeedsYou.reason`, `StatusRollup.of`, `StreamGlyphState.of`,
-  `SessionOrdering`, `ClaudeActivity`, `HostStatusMerge`; keep only the optimistic overlay. `SqueakMacCore/Policy/NeedsYou.swift`,
-  `Policy/StatusRollup.swift`, `Policy/ChatMarks.swift`, `Adapters/HostStatusMerge.swift`. L. after: 01.4. flag: no.
-  migration: no. mock: no.
-- 01.7 Views read `status.working` and `status.needsYou`; sweep the ~91 raw state checks in 27 view files; Pin to top
-  removed; source-scan test. `macos/Sources/SqueakMac/**`. L. after: 01.6. flag: no. migration: no. mock: no.
-- 01.8 Mac shows daemon notices and delete `NotificationPolicy.detect`; quiet when the daemon is down.
-  `Policy/NotificationPolicy.swift`, `AppModel.swift`. S. after: 01.5, 01.6. flag: no. migration: no. mock: no.
-- 01.9 Web `needsYouOf` reads Duck-document status with the same reasons. `webapp/src/state`, `webapp/src/pond`. M. after: 01.4.
-  flag: no. migration: no. mock: no.
-- 01.10 Stalled means really stalled: a per-Duck and per-Duckling last-event clock (progress, output, tool result); `stalled` only
-  after 3 minutes with no event of any kind; "Keep waiting" route. Table test: a stream of progress events stays working, 3
-  minutes of silence flips to stalled. `src/shared/chat-status.ts`, `src/native/host.ts`, `src/native/ducklings.ts`. M. after:
-  01.1. flag: no. migration: no. mock: no.
-- 01.11 Mac strip "No progress for 3 min · Stop / Keep waiting", counted as "Stopped responding" in Needs you. `SessionDetailView.swift`,
-  `Room/*`. S. after: 01.7, 01.10. flag: no. migration: no. mock: no.
+- 01.1 [early] `ChatStatus` in `src/shared/chat-status.ts`, promoted from `src/fleet/needs-you.ts` (`needsYouReason`,
+  `failureCounts`) and `src/fleet/status-rollup.ts` (`rollupStatus`), which become re-exports: `classify` (adds the `plan` reason
+  and the 24 h `recent` flag), `rollup`, `isBusyStatus`, and `transition(prev, next)` for notices (not inside `classify`, which
+  stays stateless); one table test each. `src/shared/chat-status.ts` (new), `src/fleet/needs-you.ts`, `src/fleet/status-rollup.ts`.
+  M. after: none. flag: no. migration: no. mock: no. lane: A.
+- 01.2a [early] One busy/waiting predicate from `chat-status`: replace the four copies (`host.ts:250-251` `NEEDS`/`BUSY`,
+  `placement.ts:586`, `workspaces.ts:71` `BUSY_STATUSES`, the `server.ts:~567-576` directory mapping and
+  `flotilla/directory.ts:233`); guards keep their meaning. `src/native/host.ts`, `src/native/placement.ts`,
+  `src/native/workspaces.ts`, `src/native/server.ts`, `src/flotilla/directory.ts`. S. after: 01.1, 12.1, 22.6. flag: no. migration:
+  no. mock: no. lane: A.
+- 01.2b [early] Host row projection (`host.ts` `withBackground`, ~745-780) calls `classify` and sends a `status` object beside the
+  old `needsYou`/`busy` fields (additive). `src/native/host.ts`. M. after: 01.2a. flag: no. migration: no. mock: no. lane: A.
+- 01.2c Room uses `classify`: `threadState` (`room.ts:1514`), `activityOf` (`:1236`), `duckView` (`:1180-1230`); `awaiting_plan`
+  reads `plan`, unseen failures read as failed. `src/native/room.ts`. M. after: 01.2b, 22.4. flag: no. migration: no. mock: no.
+  lane: A.
+- 01.3a Fleet consumers use `chat-status`: `fleet/types.ts:54` `needsYou()`, `attention.ts:99` `classifyAttentions` (errors honour
+  the 24 h window), `radar.ts`, `duck-mood.ts`, `voice/chat-brief.ts`, `squeak/app.ts:1100`; `PUSH_KINDS` (`attention.ts:36`)
+  narrows to approvals, questions and plans so Telegram and Cliq push only those. `src/fleet/types.ts`, `src/fleet/attention.ts`,
+  `src/fleet/radar.ts`, `src/fleet/duck-mood.ts`, `src/voice/chat-brief.ts`, `src/squeak/app.ts`. M. after: 01.1. flag: no.
+  migration: no. mock: no. lane: A.
+- 01.3b Phone bridge uses `chat-status` (`remote-bridge.ts:2290`, `:5767`, `:2341`, `:2355`, `:6040`); failures and stalls count
+  in the phone flag; `plan` is sent as `question` on the phone wire; phone fixtures regenerated, both suites run.
+  `src/remote/remote-bridge.ts`, phone fixtures. M. after: 01.3a. flag: no. migration: no. mock: no. lane: A.
+- 01.4 [early] `/state` and `/native/sessions` carry `status` on each row and the rollup on each Stream, Duck and Pond, plus the
+  24 h `recent` flag (additive; old fields kept). `src/fleet/runtime.ts`, `src/fleet/pond-status.ts`, `src/native/server.ts`,
+  `src/native/host.ts`, `src/shared/shapes.ts`. M. after: 01.2b. flag: no. migration: no. mock: no. lane: A.
+- 01.5a [early] Daemon emits notices: `transition(prev, next)` produces one notice per needs-you transition, honouring the
+  daemon's notify settings, published as `notices[]` on `/state`; nothing consumes them yet. `src/shared/chat-status.ts`,
+  `src/fleet/runtime.ts`, `src/fleet/fleet-monitor.ts`, `src/native/host.ts`. M. after: 01.4. flag: no. migration: no. mock: no.
+  lane: A.
+- 01.5b [early] "Open on this Mac": the Mac tells the daemon which chat is in front (`POST /native/focus`), the daemon drops
+  notices for it. `src/native/server.ts`, `src/native/host.ts`, `NativeHostClient.swift`, `AppModel.swift`. S. after: 01.5a, 12.2.
+  flag: no. migration: no. mock: no. lane: A.
+- 01.6a [early] Mac Core `ChatStatus` struct decoded from rows (`HostSession`), fixtures written by the daemon tests
+  (`Fixtures/native/status-*.json`); additive, nothing deleted. `SqueakMacCore/Model/HostSession.swift`,
+  `SqueakMacCore/Policy/ChatStatus.swift` (new), fixtures. S. after: 01.4. flag: no. migration: no. mock: no. lane: A.
+- 01.6b Core and app glue read `status`: delete `NeedsYou.reason`, `StatusRollup.of`, `StreamGlyphState.of`, `SessionOrdering`'s
+  pin, `ClaudeActivity.resolve`, `HostStatusMerge`; keep `OptimisticWork` and `DucklingSurface`; flip `NeedsYouTests`,
+  `LoopingNeedsYouTests`, `StreamGlyphTests`, `HostStatusMergeTests`; add the view source-scan test with an allowlist of today's
+  files. `SqueakMacCore/Policy/{NeedsYou,StatusRollup,StreamGlyphState,ChatMarks,SessionOrdering,ClaudeActivity}.swift`,
+  `Adapters/HostStatusMerge.swift`, `AppModel+NeedsYou.swift`. L. after: 01.6a, 23.6, 23.8. flag: no. migration: no. mock: no. lane:
+  A.
+- 01.7a `AppModel*.swift` reads `status.working`/`status.needsYou` (attention count, blocked filters, finished/error window,
+  `effectiveState`); its files leave the scan allowlist. `AppModel.swift`, `AppModel+NeedsYou.swift`, `AppModel+Native.swift`,
+  `AppModel+Home.swift`. M. after: 01.6b, 22.5. flag: no. migration: no. mock: no. lane: A.
+- 01.7b Sidebar and navigation views read `status`; chat Pin to top removed (`SessionOrdering.pinned`); stream pins stay.
+  `WorkbenchSidebar.swift`, `WorkbenchCentre.swift`, `WorkbenchInspectorTabs.swift`, `ConversationSidebar.swift`,
+  `WorkspaceViews.swift`, `HomePage.swift`, `CommandPaletteView.swift`, `StreamStateMark.swift`, `MenuBarIcon.swift`. M. after:
+  01.7a. flag: no. migration: no. mock: no. lane: A.
+- 01.7c Popup and quick surfaces read `status`. `PopupHome.swift`, `PopupSession.swift`, `PopupScaffold.swift`,
+  `QuickComposer.swift`, `QuickContext.swift`, `ChatHistoryPopover.swift`, `HistoryViews.swift`, `ThreadPanel.swift`. M. after:
+  01.7a. flag: no. migration: no. mock: no. lane: A.
+- 01.7d Ponds, Room and WorkPane views read `status`. `Ponds/PondHome.swift`, `Ponds/PondDashboard.swift`, `PondsModel.swift`,
+  `PondStateViews.swift`, `Room/RoomTaskViews.swift`, `Room/RoomInspector.swift`, `Room/RoomHeader.swift`,
+  `DuckAvatarRowView.swift`, `WorkPane/*`. M. after: 01.7a. flag: no. migration: no. mock: no. lane: A.
+- 01.7e `SessionDetailView` and the composer and cards read `status`; the scan allowlist is empty. `SessionDetailView.swift`,
+  `ChatComposerBox.swift`, `NativeCardsView.swift`, `NeedsYouCards.swift`, `QueueStack.swift`, `MessageViews.swift`. M. after:
+  01.7a, 23.8. flag: no. migration: no. mock: no. lane: A.
+- 01.8 Mac shows daemon notices and deletes `NotificationPolicy.detect` (call site `Broker/Broker.swift:357`); quiet when the
+  daemon is down; ships in the same release as 01.5a. `Broker/Broker.swift`, `Policy/NotificationPolicy.swift`, `AppModel.swift`. M.
+  after: 01.5b, 01.6a, 01.7a. flag: no. migration: no. mock: no. lane: A.
+- 01.9a [early] Owner's Mac writes `status` (reason, text, since) into each Duck document (additive, sealed).
+  `src/flotilla/service.ts` (~3485-3500), `src/shared/shapes.ts`. S. after: 01.4, 22.3. flag: no. migration: no. mock: no. lane: A.
+- 01.9b Web `needsYouOf` (`webapp/src/pond/derive.ts:40`) reads the Duck document's `status` with the same reasons; Viewers still
+  see none. `webapp/src/pond/derive.ts`, `webapp/src/state/ponds-store.ts`. S. after: 01.9a, 02.7. flag: no. migration: no. mock:
+  no. lane: A.
+- 01.10a Stall clock: `system/task_progress` advances a Duckling's `lastSeenAt` (`ducklings.ts:373` `feedTask`,
+  `claude-runner.ts`), the Duck's clock is `activity().lastAt` (`claude-runner.ts:547`); `stalled` after 3 min with no event (10 min
+  while a tool call is open); the 10/5 min constants in `attention.ts:61` go for native chats. `src/shared/chat-status.ts`,
+  `src/native/ducklings.ts`, `src/native/claude-runner.ts`, `src/native/host.ts`, `src/fleet/attention.ts`. M. after: 01.2b, 23.8.
+  flag: no. migration: no. mock: no. lane: A.
+- 01.10b "Keep waiting": `POST /native/sessions/<id>/keep-waiting` resets the stall clock (in memory). `src/native/server.ts`,
+  `src/native/host.ts`. S. after: 01.10a, 01.4. flag: no. migration: no. mock: no. lane: A.
+- 01.11 Mac strip "No progress for 3 min · Stop / Keep waiting", also for a Duckling-only stall (`SessionDetailView.swift:684`
+  hides it today), counted as "Stopped responding" in Needs you; presenter in Core. `SessionDetailView.swift`,
+  `ChatExtrasViews.swift`, `NativeHostClient.swift`, `SqueakMacCore/Policy/StallStrip.swift` (new). S. after: 01.7e, 01.10b. flag:
+  no. migration: no. mock: no. lane: A.
 
 Spec 02, Pond standing
 
-- 02.1 `standingOf` and `can(action)` over `decide`, matrix test (Host Mac x role x policy x override x action); unknown
-  role is Viewer; ADR 0006 updated. `src/flotilla/standing.ts`, `src/shared/pond-policy.ts`. M. after: none. flag: no.
-  migration: no. mock: no.
-- 02.2 Route the 59 role checks in `FlotillaService` through standing. `src/flotilla/service.ts`. L. after: 02.1. flag: no.
-  migration: no. mock: no.
-- 02.3 `mount.ts`, start queue, `commandRefusal` and the phone bridge use standing and `ChatStarter.plan`; remove the
-  `caps` flags. `src/flotilla/mount.ts`, `src/fleet/native-phone.ts`, `src/flotilla/permissions.ts`. M. after: 02.1, 22.4.
-  flag: no. migration: no. mock: no.
-- 02.4 `/state` sends `me.can`, `endOffer`, `statusLine`, `counts`, `canStartHere` as required fields. `src/flotilla/mount.ts`,
-  `src/fleet/hook-ingress.ts`. S. after: 02.2. flag: no. migration: no. mock: no.
-- 02.5 `Quota(limit, windowMs, now).take(key)` replacing `takeStartSlot`, `takeArtifactSlot`, `RoomSync.takeSlot`,
-  `deviceAdds`; limits table in `docs/ponds.md`. `src/utils/quota.ts`, `src/flotilla/room-sync.ts`. M. after: none. flag: no.
-  migration: no. mock: no.
-- 02.6 Mac `PondChrome` built once from daemon fields; delete `PondCan.roleDefault` and the 12 `PondCan(role:)` sites;
-  unknown role draws as Viewer; source scan. `SqueakMacCore/Ponds/*`, 7 role-comparing views. L. after: 02.4. flag: no.
-  migration: no. mock: no.
-- 02.7 Web uses `canOf` with the real member id and the Mac's wording. `webapp/src/pond/parts.tsx`, `webapp/src/pond/Pond.tsx`.
-  S. after: 02.4. flag: no. migration: no. mock: no.
-- 02.8 Relay `pond-access` module owning invite, join, leave, remove, delete-pond, revoke in one idempotent order;
-  `handler.js` calls it. `squeak_relay/people.js`, new `pond-access.js`, `handler.js`. L. after: none. flag: no. migration: no.
-  mock: no.
-- 02.9 `acctponds` shrinks to a per-account pointer; people tables always on (drop the `SQUEAK_PEOPLE_TABLES` switch).
-  `squeak_relay/people-datastore.js`, `people-memory.js`, `handler.js`. M. after: 02.8. flag: no. migration: yes (relay data;
-  deploy relay first, reconcile on read). mock: no.
-- 02.10 Remove old Mac invite aliases and git-ignored `client/` residue; relay is the floor, wording in ADR 0006.
-  `cloud/catalyst-relay/client`, `macos` invite routes. S. after: 02.3, 02.6. flag: no. migration: no. mock: no.
+- 02.1 [early] `standingOf(pond, actor)` and `can(action)` over `decide` in `src/flotilla/pond-standing.ts` (`standing.ts` is
+  taken by the (left) marks); `hostMac` checked against `startsOnThisMac` (`service.ts:1041`); matrix test; unknown role is Viewer;
+  ADR 0006 updated (`decide` lives in `src/shared/pond-policy.ts`). `src/flotilla/pond-standing.ts` (new),
+  `src/shared/pond-policy.ts`, `docs/adr/0006-pond-policy.md`. M. after: none. flag: no. migration: no. mock: no. lane: B.
+- 02.2a [early] The 42 `pond.role === "owner"` Host Mac gates in `FlotillaService` read `standing.hostMac`; source scan of
+  `service.ts`. `src/flotilla/service.ts`. M. after: 02.1, 22.3. flag: no. migration: no. mock: no. lane: B.
+- 02.2b [early] The 25 permission-bearing role checks (`applyMemberAct :4735`, `receiveStart :4802`, `takeStart :4834`,
+  `startsView :4919`, `verifyCommand :5067-5086`) and `actorOf`/`memberActor`/`allow`/`allowLive` (:1053-1095) go through standing.
+  `src/flotilla/service.ts`, `src/flotilla/pond-standing.ts`. L. after: 02.2a. flag: no. migration: no. mock: no. lane: B.
+- 02.3a [early] Remove the `caps` flags: `permissions.ts` `Caps`/`capsOf`, `native-phone.ts:587-598` reads `me.can`,
+  `room-sync.ts:50,72,86` port, `PondView.me.caps` (`service.ts:469,531`); phone presence caps in `remote-bridge.ts` untouched.
+  `src/flotilla/permissions.ts`, `src/fleet/native-phone.ts`, `src/flotilla/room-sync.ts`, `src/flotilla/service.ts`. S. after:
+  02.2b. flag: no. migration: no. mock: no. lane: B.
+- 02.3b `mount.ts:106` `canStartHere`, the start queue (`applyMemberAct`, `receiveStart`) and `commandRefusal` (`service.ts:5037`)
+  take `standing` and `ChatStarter.plan`; one start answer. `src/flotilla/mount.ts`, `src/flotilla/service.ts`. M. after: 02.3a,
+  22.4. flag: no. migration: no. mock: no. lane: B.
+- 02.4 [early] `GET /ponds` and `GET /native/ponds/<id>` send `me.can`, `endOffer`, `statusLine`, `counts`, `canStartHere` as
+  required fields (TS types lose `?`, snapshot path too); Swift stays lenient until 02.6a. `src/flotilla/service.ts` (types
+  ~420-550), `src/flotilla/mount.ts`. S. after: 02.2b, 22.2. flag: no. migration: no. mock: no. lane: B.
+- 02.5 [early] `Quota(limit, windowMs, now).take(key, at?)` replacing `takeStartSlot` (`service.ts:4951`), `takeArtifactSlot`
+  (`:4966`), `RoomSync.takeSlot` (`room-sync.ts:531`, keeps its `t <= at` rule), `deviceAdds` (`service.ts:629`); limits table in
+  `docs/ponds.md`. `src/utils/quota.ts` (new), `src/flotilla/service.ts`, `src/flotilla/room-sync.ts`, `docs/ponds.md`. M. after:
+  22.3. flag: no. migration: no. mock: no. lane: B.
+- 02.6a Mac Core: `PondCan` built only from daemon verdicts; delete `roleDefault` and `init(role:)` (8 Core sites), unknown role
+  decodes as Viewer (`PondModels`), Core tests updated.
+  `SqueakMacCore/Ponds/{PondPolicy,PondAccess,PondEndOffer,PondPeople,PondStates,PondLogic,PondDashboardPlan,PondSharing,PondModels}.swift`
+  + tests. M. after: 02.4, 22.6. flag: no. migration: no. mock: no. lane: B.
+- 02.6b Mac views take one `PondChrome`: the 8 view `PondCan(role:)` and 8 `?? .owner` sites, `PondHome:25`, `PondSheets:151`;
+  source scan (no `PondCan(role`, no `?? .owner`). `PondsModel.swift`, `PondStateViews.swift`, `PondThreadView.swift`,
+  `PondHome.swift`, `PondDashboard.swift`, `PondSettingsView.swift`, `RoomInspector.swift`, `DuckSubheader.swift`,
+  `PondSheets.swift`. M. after: 02.6a, 01.7d. flag: no. migration: no. mock: no. lane: B.
+- 02.7 [early] Web passes the real member id and the Pond's policy to `canOf`: `pond/derive.ts:41` `needsYouOf`,
+  `views/People.tsx:113`, `views/parts.tsx:99`, `views/Pond.tsx:432`; strings that already exist on the Mac only.
+  `webapp/src/pond/derive.ts`, `webapp/src/state/ponds-store.ts`, `webapp/src/views/{People,parts,Pond}.tsx`. S. after: none. flag:
+  no. migration: no. mock: no. lane: B.
+- 02.8a [early] Relay `pond-access.js` owns the leaving transitions (leave `:1310`, remove `:1427`/`ejectAccount :1265`,
+  delete-pond `:1421`, revoke `:2156`, `revokeAccountIn`, `restoreAccount`, `peopleNote`), one idempotent order; `handler.js` calls
+  it. `squeak_relay/pond-access.js` (new), `squeak_relay/handler.js`. L. after: 02.9a. flag: no. migration: no. mock: no. lane: B.
+- 02.8b [early] `pond-access.js` takes the entering transitions: invite and join (`handleInvitation :1151`), Mac-driven add
+  (`handlePondAccounts :1028`), role (`indexRole`), device add and remove (`:1459-1540`). `squeak_relay/pond-access.js`,
+  `squeak_relay/handler.js`. L. after: 02.8a, 03.3. flag: no. migration: no. mock: no. lane: B.
+- 02.9a [early] People tables always on: drop `SQUEAK_PEOPLE_TABLES` (`index.js:243`, `live/app-config.json`) and the 19
+  `deps.people` guards in `handler.js`; tests always build people. `squeak_relay/index.js`, `squeak_relay/handler.js`,
+  `cloud/catalyst-relay/test/*`. S. after: none. flag: no. migration: no. mock: no. lane: B.
+- 02.9b `acctponds` shrinks to a per-account pointer (`pondId`, `ownerKey`, `left`, `deleted`), old rows reconciled on read;
+  `/account/ponds` and `/overview` responses unchanged. `squeak_relay/handler.js`, `squeak_relay/pond-access.js`,
+  `people-datastore.js`, `people-memory.js`, `clean-start.js`. M. after: 02.8b. flag: no. migration: yes (relay data; deploy relay
+  first, reconcile on read). mock: no. lane: B.
+- 02.10 Remove the daemon's old `/invites/<id>/accept|decline` aliases (`mount.ts`, flip `old-invites.test.ts`) and their Mac
+  callers, and the git-ignored `cloud/catalyst-relay/client/` residue (local `rm`, listed in the PR). `src/flotilla/mount.ts`,
+  `src/flotilla/old-invites.test.ts`, `PondsClient.swift`. S. after: 02.3b, 02.6b. flag: no. migration: no. mock: no. lane: B.
 
 Spec 13, Ask the Owner
 
-- 13.1 `decide` returns `{ refused, askable }` for grantable actions; `me.can` carries it; `startDucks: members-approval`
-  becomes `room`. `src/shared/pond-policy.ts`, `src/flotilla/standing.ts`. M. after: 02.1. flag: no. migration: yes (Ponds on
-  `members-approval` set to `room`, guarded by `host_migrations`). mock: no.
-- 13.2 `access-request` and `access-answer` command documents (sealed); Host Mac turns a request into an Owner-only ask
-  item; Allow once replays through `decide` with a one-time grant; Always allow writes the override; Decline and 24 h
-  rule; Withdraw; one open request per person per action; requests and answers carry an idempotency key. `src/flotilla/service.ts`, `src/flotilla/mount.ts`,
-  `src/remote/pond-room.ts`, `src/native/room.ts`. L. after: 13.1, 02.5, 02.8, 03.1, 21.6. flag: no. migration: no. mock: no.
-- 13.3 Relay holds a request while the Owner's Mac is offline; delivered on reconnect; Member sees "will see this when
-  their Mac is back". `squeak_relay/handler.js`, `room-cloud.js`. M. after: 13.2. flag: no. migration: no. mock: no.
-- 13.4 Mac: **Ask <Owner>** on every askable refusal, "Asked · waiting" with Withdraw, Needs-you item with notification
-  (Allow once, Decline, Open), Always allow in app only. `Ponds/*`, `Room/*`, `AppModel.swift`. L. after: 13.2, 01.7.
-  flag: no. migration: no. mock: yes (`docs/mocks/2026-11-30/ask-the-owner`).
-- 13.5 Web: Owner sees and answers requests; Member control states. `webapp/src/pond`. M. after: 13.2, 02.7. flag: no.
-  migration: no. mock: yes (same mock).
-- 13.6 Audit line: Always allow leaves one quiet Room line ("Sibhi let Asha start Ducks") through RoomVoice; Allow once leaves none.
-  `src/native/room.ts`, `src/flotilla/service.ts`. S. after: 13.2. flag: no. migration: no. mock: no.
-- 13.7 Typed asks with urgency: every ask item (Duck question, access request) carries a format (yes/no, choices, free text) and an
-  urgency (now, whenever); the Duck's ask tool takes both; Needs you sorts by urgency; only urgent asks notify. `src/shared/pond-wire.ts`,
-  `src/native/agent-tools.ts`, `src/fleet/needs-you.ts`, `src/native/room.ts`. M. after: 13.2, 01.5, 03.1. flag: no. migration:
-  no. mock: no.
-- 13.8 Mac and web draw choices as one-tap buttons and sort Needs you by urgency (the popout and phone read the same order).
-  `Ponds/*`, `Room/*`, `webapp/src/pond`. M. after: 13.7, 01.7, 02.7. flag: no. migration: no. mock: yes (same
-  `ask-the-owner` mock; add urgency and choice states).
+- 13.1a [early] `decide` marks grantable refusals `askable` (`start-duck`, `message-duck`); the Pond view adds `me.askable:
+  string[]` beside `me.can` (values of `can` unchanged); web `can.ts` exposes it. `src/shared/pond-policy.ts`,
+  `src/flotilla/pond-standing.ts`, `src/flotilla/service.ts`, `webapp/src/pond/can.ts`. S. after: 02.1, 22.3. flag: no. migration:
+  no. mock: no. lane: B.
+- 13.2a Access requests generalise pending starts (`pendingStarts`, `holdStart`/`takeStart`/`declineStart`,
+  `service.ts:4830-4900`): `MemberAct` `ask` and `withdraw` (in `pond-wire` terms) with idempotency key; one open request per person
+  per action; Decline blocks re-asking for 24 h; Member side `asked`. `src/flotilla/types.ts`, `src/flotilla/service.ts`,
+  `src/flotilla/pond-standing.ts`, `src/shared/pond-wire.ts`. L. after: 13.1a, 02.2b, 02.5, 03.1, 21.6b. flag: no. migration: no.
+  mock: no. lane: B.
+- 13.2b Owner answers: Allow once (one-time grant honoured by `decide`, then replays the action; a start uses the Member's
+  message), Always allow (writes the override: `startDucks: members` or `reachDucks: direct` for that person), Decline with reason;
+  an `answer` owner-device act so the web Owner can answer through the Mac; routes in `mount.ts`. `src/flotilla/service.ts`,
+  `src/flotilla/mount.ts`, `src/shared/pond-policy.ts`. M. after: 13.2a. flag: no. migration: no. mock: no. lane: B.
+- 13.2c The request is an Owner-only Needs-you ask item (same item shape as a Duck question), never in the Room; notice through
+  01.5a. `src/native/room.ts`, `src/shared/chat-status.ts`, `src/flotilla/service.ts`. M. after: 13.2a, 01.5a, 01.2c. flag: no.
+  migration: no. mock: no. lane: B.
+- 13.3 Owner's Mac offline: the request waits in `rposts` (already durable); the Member sees "<Owner> will see this when their Mac
+  is back" from `ownerOnline`; relay test that an ask held 25 h is still listed. `src/flotilla/service.ts`,
+  `cloud/catalyst-relay/test/room-cloud.test.ts`. S. after: 13.2a. flag: no. migration: no. mock: no. lane: B.
+- 13.4a Mac Member: **Ask <Owner>** on every askable refusal (from `me.askable`), "Asked · waiting" with Withdraw; reuses
+  `PondChrome.Start.askOwner`. `SqueakMacCore/Ponds/PondChrome.swift`, `Ponds/*`, `Room/*`. M. after: 13.2b, 13.3, 02.6b, 01.7d.
+  flag: no. migration: no. mock: yes (`docs/mocks/2026-11-30/ask-the-owner`). lane: B.
+- 13.4b Mac Owner: Needs-you item with notification (Allow once, Decline, Open), Always allow in the app only; replaces the old
+  `approveStart` list (`PondDashboardPlan.swift:277-305`). `AppModel.swift`, `SqueakMacCore/Policy/NotificationContext.swift`,
+  `PondDashboardPlan.swift`, `PondsModel.swift`. M. after: 13.2c, 13.4a, 01.8. flag: no. migration: no. mock: yes (same mock). lane:
+  B.
+- 13.5 Web: Owner sees and answers requests (answer sent as an owner-device act the Mac applies); Member control states.
+  `webapp/src/pond/*`, `webapp/src/views/Pond.tsx`, `webapp/src/views/Duck.tsx`. M. after: 13.2b, 02.7. flag: no. migration: no.
+  mock: yes (same mock). lane: B.
+- 13.6 Always allow leaves one quiet Room line ("Sibhi let Asha start Ducks") through `RoomVoice`; Allow once leaves none.
+  `src/flotilla/service.ts`, `src/native/room-voice.ts`. S. after: 13.2b. flag: no. migration: no. mock: no. lane: B.
+- 13.1b Retire `startDucks: members-approval`: `readPolicy` (`pond-policy.ts:85`) reads it as `room` (also in per-person
+  overrides), delete the `approval` branches, Swift `StartDucks` enum and picker, web; no `host_migrations` (the policy is in the
+  signed Pond meta). `src/shared/pond-policy.ts`, `src/flotilla/service.ts`, `src/flotilla/room-sync.ts`,
+  `SqueakMacCore/Ponds/PondPolicy.swift`, `PondChrome.swift`, `webapp/src/pond/can.ts` + tests. M. after: 13.4a, 13.4b, 13.5. flag:
+  no. migration: yes (read-time: `members-approval` reads as `room`). mock: no. lane: B.
+- 13.7a Typed asks: `RoomAsk` (`room.ts:227`) carries `format` (yes/no, choices, free text) and `urgency` (now, whenever);
+  `post_to_room` `kind: needs` takes them (`agent-tools.ts:312`); a runtime `AskUserQuestion` maps its options to choices with
+  urgency now; access requests carry them too. `src/shared/pond-wire.ts`, `src/native/room.ts`, `src/native/agent-tools.ts`,
+  `src/native/room-turns.ts`. M. after: 13.2c, 03.1, 07.9a. flag: no. migration: no. mock: no. lane: B.
+- 13.7b Daemon orders Needs you by urgency (sent order) and only urgent asks notify, in the one notice rule.
+  `src/shared/chat-status.ts`, `src/fleet/runtime.ts`. S. after: 13.7a, 01.5a. flag: no. migration: no. mock: no. lane: B.
+- 13.8a Mac draws choices as one-tap buttons and keeps the daemon's Needs-you order. `Ponds/*`, `Room/RoomTaskViews.swift`,
+  `Room/RoomMessageViews.swift`, `NeedsYouCards.swift`. M. after: 13.7b, 13.4b, 01.7e. flag: no. migration: no. mock: yes (same
+  mock; add urgency and choice states). lane: B.
+- 13.8b Web draws choices as buttons and keeps the order. `webapp/src/pond/*`, `webapp/src/views/*`. S. after: 13.7b, 13.5. flag:
+  no. migration: no. mock: yes (same mock). lane: B.
 
 Spec 21, early piece (13.2 needs it)
 
-- 21.6 Idempotency keys on commands: a client key field on every command document and relay request, a daemon ledger
-  (`idempotency_keys`, additive table) so a retry after a Mac wakes is a no-op (never two Ducks); relay passes the key through.
-  `src/shared/pond-wire.ts`, `src/flotilla/service.ts`, `src/native/store.ts`, `squeak_relay/handler.js`. L. after: 03.1. flag: no.
-  migration: yes (additive table; relay deploys first). mock: no.
+- 21.6a [early] Idempotency `key` (8-80 chars) on `CommandDoc`/`readCommand` (`types.ts:242,682`), `MemberAct` (`:718-745`),
+  `RoomInboxDoc` (`room-sync.ts:129,212`), daemon builders (`service.ts:4313,4421`) and web writers (`duck-format.ts:120`,
+  `room-format.ts:121-137`); old documents still read. `src/shared/pond-wire.ts`, `src/flotilla/types.ts`,
+  `src/flotilla/room-sync.ts`, `src/flotilla/service.ts`, `webapp/src/pond/{duck,room}-format.ts`. M. after: 03.1, 22.3. flag: no.
+  migration: no. mock: no. lane: B.
+- 21.6b Daemon ledger `idempotency_keys` (additive table, next `store.ts` migration) scoped by sender; checked in `verifyCommand`,
+  `applyMemberAct`/`receiveStart` (a repeated start returns the first Duck) and `room-sync` ingest; key written after success with
+  an in-flight guard; 7-day purge. `src/native/store.ts`, `src/flotilla/service.ts`, `src/flotilla/room-sync.ts`,
+  `src/flotilla/bridge.ts`. M. after: 21.6a, 02.2b. flag: no. migration: yes (additive table; `native.db` backed up first). mock:
+  no. lane: B.
+- 21.6c Relay: repeated unsealed creating requests (invites, device requests, access requests' relay leg) with the same key return
+  the first response for 24 h (new partition named in `relay-keys`); sealed documents keep their id and nonce defences.
+  `squeak_relay/handler.js`, `squeak_relay/pond-access.js`, `squeak_relay/relay-keys.js`. S. after: 21.6a, 02.8b. flag: no.
+  migration: no (new partition; deploy relay first). mock: no. lane: B.
 
 Spec 03, shared wire shapes
 
-- 03.1 `src/shared/pond-wire.ts` (`Role`, `InviteState`, `TaskState`, `ThreadState`, id and email normalising; also `access-request`/`access-answer`, the idempotency `key`, `author`, ask `format` and
-  `urgency`, Task `paused`) plus
-  generated `kinds.json` and `ids.js` for the relay. `src/shared/pond-wire.ts`, `squeak_relay/kinds.json`. M. after: none.
-  flag: no. migration: no. mock: no.
-- 03.2 `src/shared/pond-documents.ts` readers and writers for every cloud document; web imports them and its twins go.
-  `webapp/src/pond/room-format.ts`, `webapp/src/pond/duck-format.ts`, `src/flotilla/*`. L. after: 03.1. flag: no. migration: no.
-  mock: no.
-- 03.3 Relay `kinds` module derives feed, Pond, write-scope and relay-owned sets; `relay-keys`; one id regex, email
-  normaliser and invite TTL. `squeak_relay/feed.js`, `client-gate.js`, `handler.js`. M. after: 03.1. flag: no. migration: no.
-  mock: no.
-- 03.4 One sealing implementation in `src/shared` for daemon and web. `src/flotilla/crypto.ts`, `src/shared/member-box.ts`,
-  `src/shared/box.ts`. M. after: none. flag: no. migration: no. mock: no.
-- 03.5 Fake relay moves to `webapp/test/` and the scenario suite runs against fake and live relay. `webapp/src/relay/fake.ts`.
-  M. after: 03.3. flag: no. migration: no. mock: no.
+- 03.1 [early] `src/shared/pond-wire.ts`: `Role`, `InviteState` (one spelling, `declined`), `TaskState` (with `dropped`),
+  `ThreadState`, id and email normalising, all 28 relay kinds tagged (feed, Pond, write scope, relay-owned), and optional
+  `access-request`/`access-answer`, `key`, `author`, ask `format`/`urgency`, Task `paused`; `scripts/gen-relay-wire.ts` writes
+  `kinds.json` (byte-identical today) and `ids.js`; drift test. `src/shared/pond-wire.ts` (new), `scripts/gen-relay-wire.ts` (new),
+  `squeak_relay/kinds.json`, `squeak_relay/ids.js` (new). M. after: none. flag: no. migration: no. mock: no. lane: C.
+- 03.2a [early] `src/shared/pond-documents.ts` (Node-free) takes the Duck document readers and writers (thread, events, command,
+  hold, member act) from `src/flotilla/types.ts`, which re-exports them; a Node-free event reader is extracted from
+  `native/timeline.ts`. `src/shared/pond-documents.ts` (new), `src/flotilla/types.ts`, `src/native/timeline.ts`. M. after: 03.1,
+  21.6a. flag: no. migration: no. mock: no. lane: C.
+- 03.2b [early] `pond-documents.ts` takes the Room documents (`readRoomDoc`, `readInboxDoc`, `readRoomTaskDoc`, `roomDocOf`,
+  `taskDocOf` from `room-sync.ts`). `src/shared/pond-documents.ts`, `src/flotilla/room-sync.ts`. M. after: 03.2a. flag: no.
+  migration: no. mock: no. lane: C.
+- 03.2c [early] Web `room-format.ts` and `duck-format.ts` become view mappers over the shared readers and writers (twins gone);
+  round-trip test daemon writes, web reads. `webapp/src/pond/{room-format,duck-format,feed,session,derive}.ts`, `webapp/test`. M.
+  after: 03.2b. flag: no. migration: no. mock: no. lane: C.
+- 03.3 [early] Relay `kinds.js` derives feed, Pond, write-scope and relay-owned sets from `kinds.json` (`feed.js:28`,
+  `client-gate.js:13`, `scoped.js:16-20`, `blobs.js:23`, `room-cloud.js:17`, `handler.js:106,111`); `relay-keys.js` names every
+  partition key; one Pond id regex (`ids.js`), one null-safe `normEmail`, one `INVITE_TTL_MS`; edits to `handler.js` stay in its
+  declaration block. `squeak_relay/kinds.js` (new), `squeak_relay/relay-keys.js` (new), `feed.js`, `client-gate.js`, `scoped.js`,
+  `blobs.js`, `room-cloud.js`, `rules.js`, `handler.js`, `people.js`, `mail.js`, `clean-start.js`. M. after: 03.1, 02.9a. flag: no.
+  migration: no. mock: no. lane: C.
+- 03.4 [early] One sealing layout: `src/shared/box-layout.ts` (nonce, tag, x963 key size, HKDF info, `signedText`) used by
+  `flotilla/crypto.ts`, `remote/remote-crypto.ts`, `flotilla/blobs.ts`, `shared/box.ts` and `member-box.ts`; the daemon stays
+  synchronous Node crypto; shared vectors run on both paths. `src/shared/box-layout.ts` (new), `src/flotilla/crypto.ts`,
+  `src/flotilla/blobs.ts`, `src/remote/remote-crypto.ts`, `src/shared/box.ts`, `src/shared/member-box.ts`. S. after: none. flag: no.
+  migration: no. mock: no. lane: C.
+- 03.5a [early] Fake relay moves: `webapp/src/relay/fake.ts` to `webapp/test/fake-relay.ts`; six importers fixed.
+  `webapp/src/relay/fake.ts`, `webapp/test/*`. S. after: none. flag: no. migration: no. mock: no. lane: C.
+- 03.5b [early] Contract suite: one scenario table run against the fake and the real `handler.js` over its in-memory stores;
+  live-relay leg opt-in by env; mismatches found are `it.fails` with a ticket each. `webapp/test/relay-contract.test.ts` (new),
+  vitest config. L. after: 03.5a, 03.3. flag: no. migration: no. mock: no. lane: C.
 
 Spec 07, small shared pieces
 
-- 07.1 `writeJsonAtomic` and `readJson(file, schema)` in `src/utils/`; adopt in fleet (8). `src/utils`, `src/fleet`. M.
-  after: none. flag: no. migration: no. mock: no.
-- 07.2 Adopt in the 9 voice stores and remaining TS blocks. `src/voice`. S. after: 07.1. flag: no. migration: no. mock: no.
-- 07.3 Mac's 13 voice atomic-write blocks to one helper. `SqueakMacCore` voice stores. M. after: none. flag: no.
-  migration: no. mock: no.
-- 07.4 One injected `Git` (`run(cwd, args, {timeout})`) replacing about 10 wrappers. `src/native/git-actions.ts`,
-  `git-pond.ts`, `src/fleet`. M. after: none. flag: no. migration: no. mock: no.
-- 07.5 One `pondOf(session)` by realpath folder, never by name, replacing both `projectOfSession`s and `projectIdOf`.
-  `src/native/placement.ts`, `src/native/server.ts`. M. after: 07.4. flag: no. migration: no. mock: no.
-- 07.6 Shared constants: `voice-constants.ts` (speech rate, PIN, hold timings), invite TTL, the recent window. `src/voice`,
-  `src/flotilla`. S. after: 01.1, 03.1. flag: no. migration: no. mock: no.
-- 07.7 One stop-word list and tokenizer for decider and Tasks; one `cleanSummary`. `src/native/decider.ts`,
-  `src/native/room-tasks.ts`. S. after: none. flag: no. migration: no. mock: no.
-- 07.9 One `limits` module owns every limit a Duck can hit; each refusal says what to do ("leave a Stream first", "wait until
-  3:40"); the same refusal twice stops retries and tells the person in one line; messages, starts and images go through
-  `Quota`. `src/native/limits.ts` (new), `src/native/agent-tools.ts`, `src/native/room.ts`. M. after: 07.8, 02.5. flag: no.
-  migration: no. mock: no.
+- 07.5 One `pondOf(session)`: dedupe `projectOfSession` (`placement.ts:146`, `room.ts:272`), `projectIdOf` (`room.ts:1505`),
+  `agent-tools.ts:871` and the raw `getProjectByRoot(s.cwd)` calls first (same answers), then match by `realpath` folder in a second
+  commit; never by name. `src/native/placement.ts`, `src/native/room.ts`, `src/native/agent-tools.ts`, `src/native/host.ts`,
+  `src/native/git-actions.ts`, `src/native/server.ts`, `src/native/workspaces.ts`. M. after: 01.2c, 07.4a. flag: no. migration: no.
+  mock: no. lane: A.
+- 07.1 [early] `writeJsonAtomic(file, value, {mode})` and `readJson(file, schema)` (zod, never throws) in
+  `src/utils/json-file.ts`; adopt in the 8 fleet stores (`usage-stats`, `spawn-parents`, `room-moments`, `notify-settings`,
+  `send-default`, `archived-sessions`, `project-inference`, `chat-presets`); `lid-sleep.writeFileAtomic` re-exports it.
+  `src/utils/json-file.ts` (new), `src/fleet/*`. M. after: none. flag: no. migration: no. mock: no. lane: C.
+- 07.2 [early] Adopt in the 11 voice JSON stores (`call-state`, `fillers`, `last-chat`, `settings`, `favorites`, `addon-pairing`,
+  `callbacks`, `clip-store`, `pin-keeper`, `call-trace`, `call-history`); WAV and model-folder moves stay. `src/voice/*`. S. after:
+  07.1. flag: no. migration: no. mock: no. lane: C.
+- 07.3 [early] Adopt in the remaining TS JSON writers (`native/project-prefs`, `native/canvases`, `native/compact`,
+  `cloud/config`, `cloud/hosted`, `squeak/orphan-watch`, `squeak/startup`, `remote/remote-bridge` x2, `addon-host`); the "Mac voice
+  blocks" do not exist. `src/native/*`, `src/cloud/*`, `src/squeak/*`, `src/remote/remote-bridge.ts`, `src/addon-host.ts`. S. after:
+  07.1, 12.1. flag: no. migration: no. mock: no. lane: C.
+- 07.4a [early] One injected `Git` in `src/utils/git.ts` (`run(cwd, args, {timeout})` returning `{ok, stdout, stderr, code}`);
+  adopt in `placement.ts:125-132` (its `Git` type becomes an alias), `git-actions.ts:212`, `git-pond.ts:26` through adapters that
+  keep each caller's old return. `src/utils/git.ts` (new), `src/native/placement.ts`, `src/native/git-actions.ts`,
+  `src/native/git-pond.ts`. M. after: none. flag: no. migration: no. mock: no. lane: C.
+- 07.4b [early] Adopt in the rest of `native/`: `workspaces.ts`, `main-place.ts`, `checkpoints.ts`, `pond-changes.ts`,
+  `disk-cleanup.ts`, `workspace-sources.ts`, `clone-deps.ts`, `version-history.ts`, `store.ts`, the one wrapper at
+  `agent-tools.ts:528`; sync callers get `runSync`. `src/native/*`. M. after: 07.4a, 01.2a, 07.8. flag: no. migration: no. mock: no.
+  lane: C.
+- 07.4c [early] Adopt in `fleet/` (`spawn-parents.ts:169`, `diff-view.ts:265`, `project-inference.ts:53`, `git-state.ts:152`) and
+  `flotilla/` (`index.ts:83`, `directory.ts`). `src/fleet/*`, `src/flotilla/index.ts`, `src/flotilla/directory.ts`. S. after: 07.4a,
+  07.1. flag: no. migration: no. mock: no. lane: C.
+- 07.6 [early] `src/voice/voice-constants.ts`: PIN format, length and tries, hold timings (call 11 min and memo 10 min stay two
+  named values), sample rate; invite TTL is 03.3's, the recent window 01.1's. `src/voice/voice-constants.ts` (new), `src/voice/*`.
+  S. after: 07.2. flag: no. migration: no. mock: no. lane: C.
+- 07.7 [early] One stop-word list and tokenizer (`src/native/words.ts`; `decider.ts:84-91` and `room-tasks.ts:174-181` become
+  wrappers with identical output); the two different `cleanSummary`s (`room-summary.ts:40`, `room-handoff-summary.ts:50`) are
+  renamed `cleanStatusLine` and `cleanHandoffSummary`. `src/native/words.ts` (new), `src/native/decider.ts`,
+  `src/native/room-tasks.ts`, `src/native/room-summary.ts`, `src/native/room-handoff-summary.ts`. S. after: 22.8. flag: no.
+  migration: no. mock: no. lane: C.
+- 07.9a `src/native/limits.ts` owns every Duck limit (`LIMITS` from `agent-tools.ts:477-485`, `MAX_STREAMS_PER_DUCK`/`POND` from
+  `placement.ts:57-58`); each refusal says what to do ("leave a Stream first", "wait until 3:40"). `src/native/limits.ts` (new),
+  `src/native/agent-tools.ts`, `src/native/placement.ts`. M. after: 07.8. flag: no. migration: no. mock: no. lane: C.
+- 07.9b Limit ledgers go through `Quota`; the same refusal twice in a row stops retries and tells the person in one line.
+  `src/native/limits.ts`, `src/native/agent-tools.ts`, `src/native/room-voice.ts`. M. after: 07.9a, 02.5. flag: no. migration: no.
+  mock: no. lane: C.
 
 Spec 06, residue
 
-- 06.1 Rename `conductor*` to `hostSessionId` and neutral names in `fleet/`, phone wire keeps old names as aliases.
-  `src/fleet/**`, `src/shared/shapes.ts`. L. after: 01.3, 02.3, 07.5. flag: no. migration: no. mock: no.
-- 06.2 Same rename in `native/` and Mac Core; fixtures regenerated, both suites run. `src/native/**`, `SqueakMacCore/**`. L.
-  after: 06.1. flag: no. migration: no. mock: no.
-- 06.3 Move add-on-only code into `addons/conductor/` (`workspace-priority`, `branch-name`, `ClaudeCodeAdapter`, Terminal
-  replier, Cowork, liveness); test lists every `src/` module add-ons import. `src/utils`, `src/fleet`, `addons/conductor`.
-  M. after: 06.1. flag: no. migration: no. mock: no.
-- 06.4 Conductor specials leave `HostSession` and core Mac views (composer asks for a place kind). `SqueakMacCore`,
-  `SqueakMac`. M. after: 06.2, 01.7. flag: no. migration: no. mock: no.
-- 06.5 Firebase leaves Ponds and cloud code (`legacyRelay`, `location: unknown`, wording). `src/flotilla`, `src/cloud`. M.
-  after: 02.2. flag: no. migration: no. mock: no.
-- 06.6 Mac drops every "older daemon" fallback and `NativeStatus` legacy normalisation (about 177). `SqueakMacCore/**`,
-  `AppModel*.swift`. L. after: 01.7, 02.6, 12.2. flag: no. migration: no. mock: no.
-- 06.7 Remove QR and code pairing, `ROOM_READ_KINDS`. `src/remote`, `squeak_relay`, `macos`. S. after: 02.9. flag: no.
-  migration: no. mock: no.
-- 06.8 Rename the Home Assistant voice "addon" constants and `src/voice/addon-*` to "gateway". `src/voice`. S. after: none.
-  flag: no. migration: no. mock: no.
-- 06.9 Delete one-shot migrations, `session_ducks`, `SQUEAK_CLEAN_START`, the `repair` plan that an earlier release already
-  ran (guarded by `host_migrations`); check `api-wait.ts` trigger rate and decide. `src/native/store.ts`,
-  `src/flotilla/clean-start.test.ts`, `repair.ts`. M. after: none. flag: no. migration: yes (removal; verify each ran in a
-  shipped release). mock: no.
-- Date-gated, not scheduled here: `CLIQ_KEY` removal 2027-03-01 and the `/token` forward once no Mac needs it.
+- 06.8 [early] Home Assistant voice "addon" names become "gateway": `src/voice/addon-*.ts` (6 files + tests), the `*_ADDON`
+  constants (`addon-update.ts:56-87`), `AddonUpdater`, `AddonVersionCheck`, `ADDON_OPTIONS`, `OLD_ADDON`, `*AddonMove`
+  (`cloud/move.ts`); HA's own "add-on" wording and Supervisor URLs stay. `src/voice/*`, `src/cloud/move.ts`, `src/squeak/app.ts`
+  (imports). S. after: none. flag: no. migration: no. mock: no. lane: D.
+- 06.3a [early] `utils/workspace-priority.ts`, `utils/branch-name.ts` and `ClaudeCodeAdapter` (`adapters/claude-code.ts`) move
+  into `addons/conductor/` after `toClaudeCliModel` moves to `src/native/claude-model.ts`; `addons-guard.test.ts` snapshots every
+  `src/` module add-ons import. `src/utils/*`, `src/adapters/claude-code.ts`, `src/native/claude-runner.ts`, `addons/conductor/*`,
+  `src/addons-guard.test.ts`. S. after: none. flag: no. migration: no. mock: no. lane: D.
+- 06.9a [early] Delete the five shipped `host_migrations` one-shots (`duck-names-no-digits`, `duck-names-are-masks`,
+  `archived-to-off-duty`, `hide-move-notes`, `ducks-to-pond`; all in Mac 2.34.7 or earlier) and their tests; the table stays;
+  `api-wait.ts` stays (it drives the live retry state), only `DEFAULT_AUTO_COMPACT_TOKENS` moves out. `src/native/store.ts`,
+  `src/native/stream-migration.ts`, `src/native/host.ts`, `src/native/room.ts`, `src/native/api-wait.ts`,
+  `src/native/project-settings.ts`. S. after: none. flag: no. migration: yes (removal; each ran in Mac 2.34.7 or earlier). mock: no.
+  lane: D.
+- 06.9b [early] Stop reading `session_ducks` (`duckForSession` old rows, `legacyDuckSessionIds`, `migrateDucks`,
+  `migrateLegacyStateColumn`); the table is left in place. `src/native/store.ts`, `src/native/room.ts`. S. after: 06.9a. flag: no.
+  migration: yes (removal; migrated since Mac 2.34.6). mock: no. lane: D.
+- 06.9c [early] Delete `SQUEAK_CLEAN_START` (`flotilla/index.ts:37-41,321-324`, `service.startClean`, `clean-start.test.ts`), the
+  relay's `clean-start.js` route and the doc lines; relay deployed separately. `src/flotilla/index.ts`, `src/flotilla/service.ts`,
+  `squeak_relay/clean-start.js`, `squeak_relay/handler.js`, `docs/flags.md`, `docs/cloud-layer.md`. S. after: 03.3. flag: no.
+  migration: no. mock: no. lane: D.
+- 06.9d Delete the Pond `repair` plan (`flotilla/repair.ts`, `repair-cli.ts`, `squeak ponds-repair-plan`, `service.repairPonds`,
+  boot call `index.ts:326-336`; shipped since Mac 2.24.0). `src/flotilla/repair.ts`, `src/flotilla/repair-cli.ts`,
+  `src/squeak/cli.ts`, `src/flotilla/service.ts`, `src/flotilla/index.ts`. S. after: 06.5. flag: no. migration: yes (removal). mock:
+  no. lane: D.
+- 06.1a Fleet model: `hostSessionId`/`hostWorkspaceId`/`hostWaiting` lead in `fleet/types.ts`, `merge.ts`, `host-fixtures.ts`,
+  `reply-router.ts`, `answer-command.ts`, `active.ts`, `src/types.ts`; `/state` (`runtime.ts:265-284`) sends both names;
+  `withConductorHost` becomes `withHost`; the `conductor_session_id` column stays.
+  `src/fleet/{types,merge,host-fixtures,runtime,reply-router,answer-command,active}.ts`, `src/types.ts`, fleet tests. M. after:
+  01.3a, 02.3a, 07.4c. flag: no. migration: no. mock: no. lane: D.
+- 06.1b Fleet and daemon wording: `fleet-controller.ts`, `hook-ingress.ts`, `radar.ts`, `window-tabs.ts`, `reply-types.ts`, the
+  three observers, `squeak/app.ts`, `squeak/uninstall.ts`, `voice/favorites.ts`, `voice/fixtures.ts`, and the `src/native` comments;
+  `conductor.json`, `CONDUCTOR_*` script env and `imported_conductor_sessions` stay (compatibility). `src/fleet/*`, `src/squeak/*`,
+  `src/voice/{favorites,fixtures}.ts`, `src/native/*` (comments). M. after: 06.1a, 06.8. flag: no. migration: no. mock: no. lane: D.
+- 06.1c Phone side: `remote-bridge.ts` sends `hostSessionId` beside `conductorSessionId` (aliases kept for the iPhone); Swift
+  decode tests both. `src/remote/remote-bridge.ts` + tests. S. after: 06.1a, 01.3b. flag: no. migration: no. mock: no. lane: D.
+- 06.2 Mac Core rename: `HostSession.conductorSessionId/conductorWorkspaceId` to `hostSessionId/hostWorkspaceId` (decoding both),
+  `DaemonModels`, `DaemonAdapter`, `Answer`, `ChatExtras`, `SidebarTree`/`SidebarSections`, `AgentMarkAsset`, `Broker`, and
+  `macos/Addons/Conductor`; setup names wait for 06.4. `SqueakMacCore/Model/HostSession.swift`, `SqueakMacCore/Adapters/*`,
+  `SqueakMacCore/Policy/Sidebar*.swift`, `macos/Addons/Conductor/*`, tests. L. after: 06.1a, 01.7b, 01.7c, 01.7d, 01.7e. flag: no.
+  migration: no. mock: no. lane: D.
+- 06.3b Terminal replier (`terminal-reply`, `-process`, `-screen`, `terminal-addon-replier`) and Cowork
+  (`observers/claude-cowork.ts`, the `cowork` dep in `fleet-monitor.ts:19,58,476`) move into `addons/claude-external` and
+  `addons/codex-external`; `lastAgentMessage` extracted for `app.ts:75`; `hands.ts` stays. `src/fleet/terminal-*.ts`,
+  `src/fleet/observers/claude-cowork.ts`, `src/fleet/fleet-monitor.ts`, `src/squeak/app.ts`, `addons/claude-external/*`,
+  `addons/codex-external/*`. M. after: 06.3a, 06.1a. flag: no. migration: no. mock: no. lane: D.
+- 06.3c Process liveness observer moves into the external add-ons; `LiveAgentProcess`, `classifyCommand`, `parseLsofOutput` stay
+  in core (`fleet/process-table.ts`). `src/fleet/observers/process-liveness.ts`, `src/fleet/process-table.ts` (new), `merge.ts`,
+  `runtime.ts`, `spawn-parents.ts`, `addons/*-external/*`. M. after: 06.3b. flag: no. migration: no. mock: no. lane: D.
+- 06.4a Conductor specials leave Mac Core: `HostSession` extras, `DaemonAdapter.swift:35-64`, `SessionSource`, `AgentMarkAsset`,
+  `NotifySettings` alias, `NewPages` (`.conductorWorkspacePlus` becomes a place kind), `MainPlace.swift:96-100`; setup names
+  (`conductorInstalled`, `restartConductor`) become add-on-generic. `SqueakMacCore/Model/*`,
+  `SqueakMacCore/Adapters/DaemonAdapter.swift`, `SqueakMacCore/Policy/NewPages.swift`, `SqueakMacCore/Ponds/MainPlace.swift`,
+  `SetupChecklist.swift`. M. after: 06.2, 01.8, 22.6. flag: no. migration: no. mock: no. lane: D.
+- 06.4b Core Mac views use the place kind (`NewChatController.swift:189`, `WorkbenchCentre.swift:599`, `QuickComposer`,
+  `QuickContext`, `NewThreadComposer`, `WorkbenchSidebar`, `ChatActions`, `CommandPaletteView`, `PopupHome`, `AgentMark`,
+  `DemoData`). `macos/Sources/SqueakMac/*`. M. after: 06.4a. flag: no. migration: no. mock: no. lane: D.
+- 06.5 Firebase leaves Ponds: `legacyRelay` and the `unsupported` path (`service.ts:652,1669,2969`,
+  `invites-port.ts:85-88,249-255`), `location: unknown` becomes `CloudLocation` (`service.ts:249,356,361`), wording
+  (`service.ts:194`, `relay.ts:15`); the phone channel and Cliq stay on Realtime Database; `/firebase/*` control routes untouched.
+  `src/flotilla/service.ts`, `src/flotilla/invites-port.ts`, `src/flotilla/relay.ts`, `src/flotilla/mount.ts`, tests. S. after:
+  02.2b. flag: no. migration: no. mock: no. lane: D.
+- 06.6a Mac drops "older daemon" fallbacks in Ponds and Room (73 lines in 21 files: `PondModels`, `PondStates`,
+  `PondDashboardPlan`, `PondsClient`, `PondPolicy`, `RoomModels`, ...); genuinely optional fields stay lenient.
+  `SqueakMacCore/Ponds/*`, `SqueakMacCore/Room/*`. M. after: 02.6b, 01.7d. flag: no. migration: no. mock: no. lane: D.
+- 06.6b Same in Adapters, Broker and Model (`DaemonModels`, `NativeHostClient`, `DaemonClient`, `HostSession`, `NativeAdapter`)
+  and `NativeStatus` goes (the Conductor add-on's observer maps old status words first; `store.ts:128-135` status rewrite removed).
+  `SqueakMacCore/Adapters/*`, `SqueakMacCore/Model/*`, `src/fleet/observers/squeak-native.ts`, `src/native/store.ts`. M. after:
+  06.2, 06.6a, 12.2. flag: no. migration: no. mock: no. lane: D.
+- 06.6c Same in Channels, Policy, Timeline, Updates and the app views (`VoiceSettings`, `CloudLayer`, `ChannelModels`,
+  `AppModel*.swift`). `SqueakMacCore/{Channels,Policy,Timeline,Updates}/*`, `macos/Sources/SqueakMac/*`. M. after: 06.6b. flag: no.
+  migration: no. mock: no. lane: D.
+- 06.7a Remove QR and code pairing (`remote-bridge.ts` `startPairing`, `answerPairing`, pairing reads, `app.ts:898` `pair` route,
+  Mac `pairingOpen` decode) keeping the six-digit code web account approvals show; delete `ROOM_READ_KINDS`
+  (`webapp/src/pond/room-format.ts:18`, unused). `src/remote/remote-bridge.ts`, `src/remote/remote-crypto.ts`, `src/squeak/app.ts`,
+  `ChannelModels.swift`, `webapp/src/pond/room-format.ts`. S. after: 06.1c. flag: no. migration: no. mock: no. lane: D.
+- 06.7b Relay drops the `pairing` kind (through the 03.1 generator) and its handler notes; deployed with the next relay release.
+  `src/shared/pond-wire.ts`, `squeak_relay/kinds.json`, `squeak_relay/handler.js`. S. after: 06.7a, 03.3. flag: no. migration: no.
+  mock: no. lane: D.
 
 Spec 24, acceptance
 
-- 24.2 Phase 2 release; owner checks invite, join on web, permissions, Delete Pond, the status cases (#141-#144), a long Duckling run never
-  reading as stuck, Duck limits, and Ask the Owner. S. after: 13.5, 13.8, 02.10, 01.9, 01.11, 03.5, 06.9, 07.9. flag: no. migration: no. mock: no.
+- 24.2 Phase 2 release; owner checks invite, join on web, permissions, Delete Pond, the status cases (#141-#144), a long Duckling
+  run never reading as stuck, Duck limits, and Ask the Owner. S. after: 01.9b, 01.11, 07.5, 02.9b, 02.10, 13.6, 13.1b, 13.8a, 13.8b,
+  21.6c, 03.2c, 03.4, 03.5b, 07.3, 07.4b, 07.6, 07.7, 07.9b, 06.9b, 06.9c, 06.9d, 06.1b, 06.3c, 06.4b, 06.6c, 06.7b. flag: no.
+  migration: no. mock: no. lane: -.
 
 ### Phase 3: Ducks and Streams (08, 11, 21 part 1, 16)
 
