@@ -39,7 +39,7 @@ struct MessageActionBar: View {
             } label: {
                 Lucide(.ellipsis, size: 14, color: Theme.muted).frame(width: 26, height: 26).contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().pointerHand().focused($focus, equals: .more)
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().focused($focus, equals: .more)
             .help("More").accessibilityLabel("More")
             let line = footer.line { $0.formatted(date: .omitted, time: .shortened) }
             if !line.isEmpty {

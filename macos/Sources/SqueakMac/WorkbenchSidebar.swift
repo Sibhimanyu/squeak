@@ -234,7 +234,6 @@ struct WorkbenchSidebar: View {
         }
         .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
         .onHover { macHovering = $0 }
-        .pointerHand()
         .padding(.horizontal, Space.s)
         .popover(isPresented: $showConnection, arrowEdge: .trailing) { ConnectionPopover(dismiss: { showConnection = false }) }
         .onChange(of: daemonHealthy) { _, healthy in if healthy { showConnection = false } }

@@ -14,6 +14,12 @@ import Testing
 //     non-`.plain` style (`.squeakPlain` or a custom one, which rule 5 makes apply the hand) or use `.clickable(`.
 //  5. Every `: ButtonStyle` / `: PrimitiveButtonStyle` declaration applies the hand: its brace-matched body must mention
 //     `pointerHand(`.
+//  6. A menu keeps the Mac's arrow: no `.pointerHand(` and no `.squeakPlain` on a system `Menu {` / `Menu(...)` view, and no
+//     outer `.pointerHand(` on Squeak's own `SqueakMenu {` (it draws its trigger itself, and a `.squeakPlain` trailing it is
+//     the environment style of that trigger, not a hand added on top). Heuristic: find the token (not part of a longer name such as `CommandMenu`), take its
+//     paren and brace groups (content and `label:` closures), then every following line that starts with `.` (the modifier
+//     chain), brace-matched. A forbidden string anywhere in that extent is a hit. Strings holding brackets can fool the
+//     matcher; the `checked` floor catches a scan that stops finding menus.
 // Allowlist entries are `file:reason` (never line numbers), file being the path relative to Sources/SqueakMac.
 struct CursorRuleTests {
     /// Where a plain button style stays: the arrow is wanted.
@@ -134,5 +140,53 @@ struct CursorRuleTests {
         }
         #expect(checked >= 13, "found only \(checked) custom button styles")
         #expect(bad.isEmpty, "a custom button style must apply .pointerHand(isEnabled): \(bad)")
+    }
+
+    /// The text of a menu view: the token, its paren/brace groups and the modifier chain that follows.
+    private static func menuExtents(in text: String) -> [(line: Int, body: String, system: Bool)] {
+        let chars = Array(text)
+        var out: [(Int, String, Bool)] = []
+        for token in ["SqueakMenu", "Menu"] {
+            let t = Array(token)
+            var i = 0
+            while i + t.count < chars.count {
+                defer { i += 1 }
+                guard Array(chars[i..<i + t.count]) == t else { continue }
+                if i > 0, chars[i - 1].isLetter || chars[i - 1].isNumber || chars[i - 1] == "_" { continue }
+                let next = chars[i + t.count]
+                let after = String(chars[(i + t.count)...].prefix(2))
+                guard next == "(" || after == " {" else { continue }
+                var depth = 0
+                var j = i + t.count
+                scan: while j < chars.count {
+                    let c = chars[j]
+                    if "({[".contains(c) { depth += 1 }
+                    if ")}]".contains(c) { depth -= 1 }
+                    if c == "\n", depth == 0 {
+                        var k = j + 1
+                        while k < chars.count, chars[k] == " " || chars[k] == "\n" { k += 1 }
+                        if k < chars.count, chars[k] == "." { j = k; continue scan }
+                        break
+                    }
+                    j += 1
+                }
+                let line = chars[..<i].filter { $0 == "\n" }.count + 1
+                out.append((line, String(chars[i..<min(j, chars.count)]), token == "Menu"))
+            }
+        }
+        return out
+    }
+
+    @Test func menusKeepTheArrow() throws {
+        var checked = 0
+        var bad: [String] = []
+        for (path, text) in try Self.sources() {
+            for (line, body, system) in Self.menuExtents(in: text) {
+                checked += 1
+                if body.contains(".pointerHand(") || (system && body.contains(".squeakPlain")) { bad.append("\(path):\(line)") }
+            }
+        }
+        #expect(checked >= 30, "found only \(checked) menus")
+        #expect(bad.isEmpty, "a menu keeps the arrow: no .pointerHand( on any menu, no .squeakPlain on a system Menu: \(bad)")
     }
 }
