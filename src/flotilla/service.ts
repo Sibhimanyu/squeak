@@ -447,7 +447,7 @@ export interface PondSummary {
   /** `local` until the Pond is shared, `sharing` while a share is unfinished, `shared` after (PondEnding). */
   sharing?: Sharing;
   /** What this person may do to end it: Delete, Leave or Remove, in the words to draw (PondEnding.offer). */
-  endOffer?: EndOffer;
+  endOffer: EndOffer;
   /** Present while a delete, leave or remove is unfinished: "Deleting…", or what failed and Try again. */
   ending?: EndingView;
   /** A new device of an account already in the Pond, waiting for the Owner's Mac to seal the key: "Connecting", no button. */
@@ -536,7 +536,7 @@ export interface PondView {
     role: Role;
     nest: string | null;
     /** Every action this person may do here: true, or the sentence that says why not. Surfaces draw from it, never from the role. */
-    can?: CanMap;
+    can: CanMap;
     /** The actions in `can` that are refused but that a per-request Owner grant could lift. */
     askable?: string[];
     /** This person's effective policy settings. */
@@ -1473,7 +1473,7 @@ export class FlotillaService extends EventEmitter {
       ...(pond.ownerName ? { ownerName: pond.ownerName } : {}),
       ...(pond.status === "pending" && pond.deviceJoin ? { connecting: true as const } : {}),
       ...(pond.local ? { local: true } : {}),
-      ...this.endings.view(pond.id),
+      ...this.endings.view(pond.id, pond.name),
     };
   }
 
@@ -3575,7 +3575,14 @@ export class FlotillaService extends EventEmitter {
       ripples: [],
       presence: [],
       holds: [],
-      me: { id: me.id, name: me.name, role: pond.role, nest: me.nest },
+      me: {
+        id: me.id,
+        name: me.name,
+        role: pond.role,
+        nest: me.nest,
+        can: this.standing(pond).canAll(),
+        askable: this.standing(pond).askableAll(),
+      },
     };
   }
 
@@ -3583,8 +3590,11 @@ export class FlotillaService extends EventEmitter {
     const snap = this.snapshotFile.data.ponds[pond.id];
     if (!snap?.view) return null;
     const { counts } = snap;
+    // A snapshot an older daemon wrote may lack `me.can`: filled here the way the live view does.
+    const saved = snap.view.me as Partial<PondView["me"]> & Pick<PondView["me"], "id">;
     return {
       ...snap.view,
+      me: { ...snap.view.me, can: saved.can ?? this.standing(pond).canAll() },
       pond: {
         ...this.summary(pond, counts.members, counts.threads, counts.needsYou),
         offline: true,

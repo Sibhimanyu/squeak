@@ -123,13 +123,13 @@ describe("PondEnding.offer: the one place that decides local versus shared", () 
     expect(member.words.menu).toBe("Leave Pond…");
     expect(member.words.message).toMatch(/new invite from Sibhi/);
 
-    expect(offerFor({ ...base, status: "over" })!.primary).toBe("forget");
+    expect(offerFor({ ...base, status: "over" }).primary).toBe("forget");
   });
 
   it("says why it cannot be done when there is no cloud to reach (never on a local Pond)", () => {
-    expect(offerFor({ ...base, cloud: false })!.blockedBy).toMatch(/can't reach its cloud/);
-    expect(offerFor({ ...base, role: "viewer", cloud: false })!.blockedBy).toMatch(/can't reach its cloud/);
-    expect(offerFor({ ...base, local: true, cloud: false })!.blockedBy).toBeUndefined();
+    expect(offerFor({ ...base, cloud: false }).blockedBy).toMatch(/can't reach its cloud/);
+    expect(offerFor({ ...base, role: "viewer", cloud: false }).blockedBy).toMatch(/can't reach its cloud/);
+    expect(offerFor({ ...base, local: true, cloud: false }).blockedBy).toBeUndefined();
   });
 });
 
@@ -151,7 +151,7 @@ describe("PondEnding.end: cloud first, progress recorded, nothing swallowed", ()
     await expect(ending.end("p1", "delete")).rejects.toThrow("The cloud step failed.");
     expect(f.ran).toEqual(["tell", "revoke"]);
     expect(f.ending()).toEqual({ kind: "delete", step: "cloud", failed: "The cloud step failed." });
-    expect(ending.view("p1").ending).toEqual({
+    expect(ending.view("p1", "Alpha").ending).toEqual({
       kind: "delete",
       line: "Couldn't finish deleting Alpha.",
       failed: "The cloud step failed.",
