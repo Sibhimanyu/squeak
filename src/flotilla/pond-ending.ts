@@ -112,14 +112,17 @@ export interface EndingPort {
 
 const verb = (kind: EndKind): string => (kind === "delete" ? "deleting" : kind === "leave" ? "leaving" : "removing");
 
+/** A Pond that is not live (or not known) can only be taken off the list. */
+export function forgetOffer(name: string): EndOffer {
+  return {
+    primary: "forget",
+    words: { menu: "Remove Pond…", title: `Remove ${name}?`, message: "It leaves your list.", button: "Remove" },
+  };
+}
+
 /** The words for one Pond; pure, so the offer is tested without a service. */
-export function offerFor(f: EndingFacts): EndOffer | null {
-  if (f.status !== "active") {
-    return {
-      primary: "forget",
-      words: { menu: "Remove Pond…", title: `Remove ${f.name}?`, message: "It leaves your list.", button: "Remove" },
-    };
-  }
+export function offerFor(f: EndingFacts): EndOffer {
+  if (f.status !== "active") return forgetOffer(f.name);
   if (f.role === "owner") {
     if (f.local) {
       return {
@@ -184,12 +187,11 @@ export class PondEnding {
   }
 
   /** What the Pond row carries: the offer, the sharing state and, while an end is not finished, its line. */
-  view(pondId: string): { endOffer?: EndOffer; sharing: Sharing; ending?: EndingView } {
+  view(pondId: string, name: string): { endOffer: EndOffer; sharing: Sharing; ending?: EndingView } {
     const f = this.port.facts(pondId);
-    if (!f) return { sharing: "local" };
-    const offer = offerFor(f);
+    if (!f) return { endOffer: forgetOffer(name), sharing: "local" };
     return {
-      ...(offer ? { endOffer: offer } : {}),
+      endOffer: offerFor(f),
       sharing: this.sharing(pondId),
       ...(f.ending ? { ending: this.endingView(f, f.ending) } : {}),
     };
