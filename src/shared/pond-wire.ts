@@ -1,0 +1,80 @@
+// The one definition of the Pond wire constants (roles, states, id shapes, relay document kinds), Node-free: the daemon,
+// the web app and (through scripts/gen-relay-wire.ts) the relay read these. Must not import node:* or hold behaviour.
+
+export type Role = "owner" | "member" | "viewer";
+export const ROLES: readonly Role[] = ["owner", "member", "viewer"];
+
+/** One spelling per state: the declined state is `declined` (never `denied`). */
+export type InviteState = "pending" | "joined" | "declined" | "expired" | "withdrawn";
+export const INVITE_STATES: readonly InviteState[] = ["pending", "joined", "declined", "expired", "withdrawn"];
+
+/** Later spec: `paused` joins this list when Tasks can be paused (not on the wire yet). */
+export type TaskState = "waiting" | "working" | "blocked" | "done" | "dropped";
+export const TASK_STATES: readonly TaskState[] = ["waiting", "working", "blocked", "done", "dropped"];
+
+export type ThreadState = "idle" | "working" | "waiting" | "error";
+export const THREAD_STATES: readonly ThreadState[] = ["idle", "working", "waiting", "error"];
+
+/** A Pond (channel) id: 22-64 URL-safe characters (the daemon makes 22). */
+export const POND_ID = /^[A-Za-z0-9_-]{22,64}$/;
+/** A member, user or device id: 1-64 URL-safe characters. */
+export const MEMBER_ID = /^[A-Za-z0-9_-]{1,64}$/;
+/** A document id inside a channel kind: 1-80 URL-safe characters. */
+export const DOC_ID = /^[A-Za-z0-9_-]{1,80}$/;
+/** The loose address shape the relay checks (no spaces, one @); `EMAIL_STRICT` is the deliverable check mail.js adds. */
+export const EMAIL_SHAPE = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
+/** The stricter deliverable address check the invitation mail uses. */
+export const EMAIL_STRICT =
+  /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+
+/** Trim and lower-case an address; null and undefined give "" (the null-safe form people.js has). */
+export const normEmail = (e: unknown): string =>
+  String(e ?? "")
+    .trim()
+    .toLowerCase();
+
+/**
+ * Tags on a relay document kind. `feed`: stamped into the Pond feed. `pond`: belongs to Ponds (every other kind is the
+ * iPhone's, the voice add-on's or history). `write-scope`: a guest's token may write it. `relay-owned`: no Pond token
+ * may touch it.
+ */
+export type KindTag = "feed" | "pond" | "write-scope" | "relay-owned";
+
+/**
+ * Every relay document kind, in kinds.json order (the generated file keeps this order byte for byte).
+ *
+ * Later specs, not here yet: kinds `access-request` / `access-answer` (a person asks for access; the Owner answers),
+ * a document `key` and `author` field (who wrote it), an ask `format` and `urgency`, and the Task state `paused`.
+ */
+export const RELAY_KINDS: ReadonlyArray<{ kind: string; tags: readonly KindTag[] }> = [
+  { kind: "state", tags: [] },
+  { kind: "pairing", tags: [] },
+  { kind: "commands", tags: [] },
+  { kind: "results", tags: [] },
+  { kind: "live", tags: [] },
+  { kind: "media", tags: [] },
+  { kind: "voice", tags: [] },
+  { kind: "voiceresult", tags: [] },
+  { kind: "voicedir", tags: [] },
+  { kind: "voiceup", tags: [] },
+  { kind: "voicedown", tags: [] },
+  { kind: "voicepair", tags: [] },
+  { kind: "pond", tags: ["feed", "pond"] },
+  { kind: "members", tags: ["feed", "pond"] },
+  { kind: "joins", tags: ["feed", "pond", "write-scope"] },
+  { kind: "threads", tags: ["feed", "pond"] },
+  { kind: "tevents", tags: ["feed", "pond"] },
+  { kind: "holds", tags: ["feed", "pond", "write-scope"] },
+  { kind: "tcmds", tags: ["feed", "pond", "write-scope"] },
+  { kind: "keys", tags: ["feed", "pond"] },
+  { kind: "room", tags: ["feed", "pond"] },
+  { kind: "rposts", tags: ["feed", "pond", "write-scope"] },
+  { kind: "rtasks", tags: ["feed", "pond"] },
+  { kind: "roomnote", tags: ["feed", "pond"] },
+  { kind: "devreqs", tags: ["relay-owned"] },
+  { kind: "devresults", tags: ["relay-owned"] },
+  { kind: "cliq", tags: [] },
+  { kind: "hist", tags: [] },
+];
+
+export const kindsWith = (tag: KindTag): string[] => RELAY_KINDS.filter((k) => k.tags.includes(tag)).map((k) => k.kind);
