@@ -99,27 +99,24 @@ describe("shouldPushTo switches", () => {
     const s = settings("cliq", { approval: false });
     expect(shouldPushTo("cliq", "blocked_approval", conductor, s, at(12))).toBe(false);
     expect(shouldPushTo("cliq", "blocked_question", conductor, s, at(12))).toBe(false);
-    expect(shouldPushTo("cliq", "stalled", conductor, s, at(12))).toBe(true);
+    expect(shouldPushTo("cliq", "asked_question", conductor, s, at(12))).toBe(true);
   });
 
-  it("question and stalled switch their own kind", () => {
+  it("question switches its own kind; stalls and finishes never push", () => {
     expect(
       shouldPushTo("telegram", "asked_question", conductor, settings("telegram", { question: false }), at(12)),
     ).toBe(false);
-    expect(shouldPushTo("telegram", "stalled", conductor, settings("telegram", { stalled: false }), at(12))).toBe(
-      false,
-    );
-    expect(
-      shouldPushTo("telegram", "finished_unreviewed", conductor, settings("telegram", { stalled: false }), at(12)),
-    ).toBe(true);
+    expect(shouldPushTo("telegram", "stalled", conductor, defaultNotifySettings(), at(12))).toBe(false);
+    expect(shouldPushTo("telegram", "looping", conductor, defaultNotifySettings(), at(12))).toBe(false);
+    expect(shouldPushTo("telegram", "finished_unreviewed", conductor, defaultNotifySettings(), at(12))).toBe(false);
   });
 
-  it("finished: off stops finishes only; all lets in a terminal agent", () => {
+  it("finished: all lets a terminal agent's question in; a quiet finish never pushes", () => {
     const off = settings("telegram", { finished: "off" });
     expect(shouldPushTo("telegram", "finished_unreviewed", conductor, off, at(12))).toBe(false);
     expect(shouldPushTo("telegram", "blocked_approval", conductor, off, at(12))).toBe(true);
     const all = settings("telegram", { finished: "all" });
-    expect(shouldPushTo("telegram", "finished_unreviewed", terminal, all, at(12))).toBe(true);
+    expect(shouldPushTo("telegram", "finished_unreviewed", terminal, all, at(12))).toBe(false);
     expect(shouldPushTo("telegram", "asked_question", terminal, all, at(12))).toBe(true);
     expect(shouldPushTo("telegram", "finished_unreviewed", terminal, defaultNotifySettings(), at(12))).toBe(false);
     // errors and context pressure never push, whatever the switches say
@@ -128,7 +125,9 @@ describe("shouldPushTo switches", () => {
   });
 
   it("accepts a millisecond clock", () => {
-    expect(shouldPushTo("telegram", "stalled", conductor, defaultNotifySettings(), at(12).getTime())).toBe(true);
+    expect(shouldPushTo("telegram", "blocked_approval", conductor, defaultNotifySettings(), at(12).getTime())).toBe(
+      true,
+    );
   });
 });
 
@@ -152,16 +151,14 @@ describe("quiet hours", () => {
     expect(inQuietHours(null, at(3))).toBe(false);
   });
 
-  it("holds back finishes, questions and stalls, never a blocked approval", () => {
+  it("holds back questions, never a blocked approval", () => {
     const s = settings("telegram", { quiet });
-    expect(shouldPushTo("telegram", "finished_unreviewed", conductor, s, at(23))).toBe(false);
     expect(shouldPushTo("telegram", "asked_question", conductor, s, at(23))).toBe(false);
-    expect(shouldPushTo("telegram", "stalled", conductor, s, at(23))).toBe(false);
     expect(shouldPushTo("telegram", "blocked_approval", conductor, s, at(23))).toBe(true);
     expect(shouldPushTo("telegram", "blocked_question", conductor, s, at(23))).toBe(true);
-    expect(shouldPushTo("telegram", "finished_unreviewed", conductor, s, at(12))).toBe(true);
+    expect(shouldPushTo("telegram", "asked_question", conductor, s, at(12))).toBe(true);
     // the other channel has no quiet hours
-    expect(shouldPushTo("cliq", "finished_unreviewed", conductor, s, at(23))).toBe(true);
+    expect(shouldPushTo("cliq", "asked_question", conductor, s, at(23))).toBe(true);
   });
 });
 
@@ -177,12 +174,12 @@ describe("channelFilter and wantsAllFinishes", () => {
       "telegram",
       () => at(12).getTime(),
     );
-    expect(filter.item({ kind: "stalled", session: conductor })).toBe(true);
+    expect(filter.item({ kind: "blocked_approval", session: conductor })).toBe(true);
     expect(filter.quota()).toBe(true);
     current = settings("telegram", { quota: false });
     expect(filter.quota()).toBe(false);
     current = settings("telegram", { muted: true });
-    expect(filter.item({ kind: "stalled", session: conductor })).toBe(false);
+    expect(filter.item({ kind: "blocked_approval", session: conductor })).toBe(false);
     expect(filter.quota()).toBe(false);
   });
 
@@ -190,11 +187,11 @@ describe("channelFilter and wantsAllFinishes", () => {
     let t = at(12).getTime();
     const counter = new PushCounter(() => t);
     const filter = channelFilter({ settings: defaultNotifySettings() }, "cliq", () => t, counter);
-    filter.item({ kind: "stalled", session: conductor });
-    filter.item({ kind: "stalled", session: conductor });
+    filter.item({ kind: "blocked_approval", session: conductor });
+    filter.item({ kind: "blocked_approval", session: conductor });
     expect(counter.today()).toEqual({ telegram: 0, cliq: 2 });
     const muted = channelFilter({ settings: settings("cliq", { muted: true }) }, "cliq", () => t, counter);
-    muted.item({ kind: "stalled", session: conductor });
+    muted.item({ kind: "blocked_approval", session: conductor });
     expect(counter.today().cliq).toBe(2);
     t += 24 * 3600 * 1000;
     expect(counter.today()).toEqual({ telegram: 0, cliq: 0 });

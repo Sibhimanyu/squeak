@@ -18,14 +18,9 @@ struct NotificationsSection: View {
                     Text("When an agent is waiting for you").font(Typo.label).foregroundStyle(Theme.ink)
                     toggle("Approvals", on: s.approval) { .approval($0) }
                     toggle("Questions", detail: "A finished turn that ends on a question.", on: s.question) { .question($0) }
-                    toggle("Seems stuck", on: s.stalled) { .stalled($0) }
                     toggle("Quota alerts", on: s.quota) { .quota($0) }
                     Divider().overlay(Theme.line)
-                    Text("Finished chats and quiet hours").font(Typo.label).foregroundStyle(Theme.ink)
-                    SqueakPicker("Finished", selection: Binding(
-                        get: { s.finished }, set: { v in Task { await m.setNotify(channel, .finished(v)) } })) {
-                        SqueakOptions(NotifyFinished.allCases, id: \.self) { SqueakChoice(title: $0.title, value: $0) }
-                    }
+                    Text("Quiet hours").font(Typo.label).foregroundStyle(Theme.ink)
                     quiet(s.quiet)
                 }
                 .disabled(s.muted)

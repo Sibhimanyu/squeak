@@ -9,6 +9,7 @@
  * question only Conductor can answer.
  */
 
+import { classify } from "../shared/chat-status.js";
 import type { GitState } from "./git-state.js";
 import type { WorkflowProgress, WorkflowStatus } from "../workflows/types.js";
 
@@ -52,12 +53,34 @@ export function isBlockedState(state: FleetState): boolean {
  * chat refuses one); only the word and the colour say it is waiting.
  */
 export function needsYou(
-  session: Pick<FleetSession, "state" | "asks"> & Partial<Pick<FleetSession, "looping" | "retired" | "hostState">>,
+  session: Pick<FleetSession, "state" | "asks"> &
+    Partial<Pick<FleetSession, "looping" | "retired" | "hostState" | "errorSeenAt">> & {
+      /** The caller measured that the turn is hanging (`isStalled`). */
+      stalled?: boolean | undefined;
+      /** When the chat last changed (ISO); with `nowMs`, ages an unseen failure out after 24 h. */
+      updatedAt?: string | null | undefined;
+    },
+  /** The clock. Failures and stalls count only where the caller passes it (spec 01: they count everywhere). */
+  nowMs?: number,
 ): boolean {
-  return (
-    isBlockedState(session.state) ||
-    (session.state === "finished" && Boolean(session.asks)) ||
-    isLoopingSession(session)
+  return classifyChat(session, nowMs).needsYou !== undefined;
+}
+
+function classifyChat(session: Parameters<typeof needsYou>[0], nowMs: number | undefined): ReturnType<typeof classify> {
+  const measured = nowMs !== undefined;
+  return classify(
+    {
+      status: session.state,
+      asks: session.asks,
+      looping: session.looping,
+      retired: session.retired,
+      hostState: session.hostState,
+      // Without a clock a failure or stall is not judged here, so the answer is what it always was.
+      stalled: measured ? session.stalled : undefined,
+      errorSeenAt: measured ? session.errorSeenAt : "unjudged",
+      updatedAt: session.updatedAt,
+    },
+    { nowMs: nowMs ?? 0 },
   );
 }
 
@@ -68,8 +91,7 @@ export function needsYou(
 export function isLoopingSession(
   session: Pick<FleetSession, "state"> & Partial<Pick<FleetSession, "looping" | "retired" | "hostState">>,
 ): boolean {
-  if (session.retired || !session.looping) return false;
-  return session.state === "working" || session.hostState === "working";
+  return classify({ ...session, status: session.state }, { nowMs: 0 }).needsYou?.reason === "looping";
 }
 
 /**

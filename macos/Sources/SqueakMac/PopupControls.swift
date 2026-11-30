@@ -178,8 +178,6 @@ struct PopupNotifyCard: View {
                 row("checkmark.circle", "Approvals", on: s.approval, disabled: s.muted) { .approval($0) }
                 rowDivider
                 row("questionmark.circle", "Questions", on: s.question, disabled: s.muted) { .question($0) }
-                rowDivider
-                finishedRow(s)
                 if let e = m.notifyError {
                     Text(e).font(.popup(12)).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true).padding(.top, 6)
                     ReportProblemButton(problem: e, place: "Notifications", title: "Report").padding(.top, 2)
@@ -199,17 +197,6 @@ struct PopupNotifyCard: View {
     private func row(_ symbol: String, _ title: String, on: Bool, disabled: Bool = false, make: @escaping (Bool) -> NotifyChange) -> some View {
         PopupIconRow(icon: PopupSymbol(name: symbol, size: 14, color: Theme.muted), title: title) {
             PopupSwitch(label: title, isOn: Binding(get: { on }, set: { v in change(make(v)) }), enabled: !disabled && !m.notifyOutdated)
-        }
-        .frame(minHeight: 36)
-    }
-
-    /// On: Finished pushes only for chats you can reply to. Off: for every agent. A channel set to Off says so.
-    private func finishedRow(_ s: ChannelNotify) -> some View {
-        let title = s.finished == .replyable ? "Finished: chats you can reply to" : "Finished: \(s.finished.title)"
-        return PopupIconRow(icon: AnyView(PopupSymbol(name: "terminal", size: 14, color: Theme.muted)), title: title) {
-            PopupSwitch(label: "Finished: chats you can reply to", isOn: Binding(
-                get: { s.finished == .replyable }, set: { v in change(.finished(v ? .replyable : .all)) }),
-                enabled: !s.muted && !m.notifyOutdated)
         }
         .frame(minHeight: 36)
     }

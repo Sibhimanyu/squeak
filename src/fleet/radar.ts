@@ -13,6 +13,7 @@ import { diffPageCount, diffPageSlice, type WorkspaceDiff } from "./diff-view.js
 import { describeGitState } from "./git-state.js";
 import { loopingText } from "./looping.js";
 import type { FleetSnapshot } from "./fleet-monitor.js";
+import { needsYouAt } from "./attention.js";
 import { needsYou, type AttentionItem, type AttentionKind, type FleetSession, type FleetState } from "./types.js";
 import { workFolder } from "./session-folder.js";
 
@@ -233,9 +234,9 @@ function stateWord(state: FleetState): string {
 export function renderRadar(snapshot: FleetSnapshot, nowMs: number): string {
   // Newest first by last activity, inside each section below.
   const active = newestFirst(snapshot.active);
-  const blocked = active.filter(needsYou);
-  const working = active.filter((session) => session.state === "working" && !needsYou(session));
-  const done = active.filter((session) => session.state === "finished" && !needsYou(session));
+  const blocked = active.filter((session) => needsYouAt(session, nowMs));
+  const working = active.filter((session) => session.state === "working" && !needsYouAt(session, nowMs));
+  const done = active.filter((session) => session.state === "finished" && !needsYouAt(session, nowMs));
 
   const headline = [
     blocked.length > 0 ? `${blocked.length} needs you` : null,

@@ -47,6 +47,13 @@ describe("classifyAttentions", () => {
     expect(classifyAttentions(session({ state: "error", errorSeenAt: "2026-11-26T10:00:00Z" }))).toEqual([]);
   });
 
+  it("an error older than the 24 h window (by last activity) yields no errored item", () => {
+    const now = Date.parse("2026-11-26T12:00:00.000Z");
+    const hoursAgo = (h: number) => new Date(now - h * 3_600_000).toISOString();
+    expect(classifyAttentions(session({ state: "error", lastActivityAt: hoursAgo(25) }), 80, now)).toEqual([]);
+    expect(classifyAttentions(session({ state: "error", lastActivityAt: hoursAgo(23) }), 80, now)).toEqual(["errored"]);
+  });
+
   it("maps blocked and finished states onto attention kinds", () => {
     const cases: [FleetState, string[]][] = [
       ["awaiting_approval", ["blocked_approval"]],
@@ -201,11 +208,11 @@ describe("sortAttention", () => {
 });
 
 describe("push policy", () => {
-  it("interrupts when a session is blocked on you or has finished", () => {
-    expect(PUSH_KINDS.has("blocked_approval")).toBe(true);
-    expect(PUSH_KINDS.has("blocked_question")).toBe(true);
-    // "Tell me when it is done" is the main thing wanted from a phone.
-    expect(PUSH_KINDS.has("finished_unreviewed")).toBe(true);
+  it("interrupts only for approvals and questions (plans have no fleet kind)", () => {
+    expect([...PUSH_KINDS].sort()).toEqual(["asked_question", "blocked_approval", "blocked_question"]);
+    expect(PUSH_KINDS.has("stalled")).toBe(false);
+    expect(PUSH_KINDS.has("looping")).toBe(false);
+    expect(PUSH_KINDS.has("finished_unreviewed")).toBe(false);
   });
 
   it("does not interrupt for things that are merely worth knowing", () => {
@@ -214,13 +221,10 @@ describe("push policy", () => {
     expect(PUSH_KINDS.has("context_pressure")).toBe(false);
   });
 
-  it("only announces a finish for a Conductor chat", () => {
+  it("never announces a quiet finish, Conductor or not", () => {
     const conductor = session({ state: "finished", conductorSessionId: "c1" });
-    const terminal = session({ state: "finished" });
-
-    expect(shouldPush("finished_unreviewed", conductor)).toBe(true);
-    // A terminal session ending a turn is not work the user handed off.
-    expect(shouldPush("finished_unreviewed", terminal)).toBe(false);
+    expect(shouldPush("finished_unreviewed", conductor)).toBe(false);
+    expect(shouldPush("finished_unreviewed", session({ state: "finished" }))).toBe(false);
   });
 
   it("still announces a blocked session wherever it runs", () => {
@@ -277,8 +281,8 @@ describe("isStalled", () => {
     expect(isStalled(quiet, now)).toBe(false);
   });
 
-  it("is pushed, and outranks a finish", () => {
-    expect(PUSH_KINDS.has("stalled")).toBe(true);
+  it("stays an attention item (not pushed), and outranks a finish", () => {
+    expect(PUSH_KINDS.has("stalled")).toBe(false);
     const stalled = session({ waitingOn: "model", waitingSince: minutesAgo(12) });
     expect(classifyAttentions(stalled, 80, now)).toEqual(["stalled"]);
     // Without a clock, nothing is timed.
@@ -287,17 +291,17 @@ describe("isStalled", () => {
 });
 
 describe("Squeak-native chats", () => {
-  it("push a finish and a question like Conductor's, and are actionable", () => {
+  it("push a question like Conductor's, and are actionable", () => {
     const native = session({ origin: "squeak", key: "squeak-native:n1", stateSource: "squeak" });
     expect(isActionable(native)).toBe(true);
-    expect(shouldPush("finished_unreviewed", native)).toBe(true);
+    expect(shouldPush("finished_unreviewed", native)).toBe(false);
     expect(shouldPush("asked_question", native)).toBe(true);
     expect(shouldPush("blocked_approval", native)).toBe(true);
   });
 });
 
 describe("a looping session", () => {
-  it("is its own attention kind while working, and pushes with the stalled setting", async () => {
+  it("is its own attention kind while working (it does not push)", async () => {
     const { isLooping, classifyAttentions } = await import("./attention.js");
     const session = {
       key: "claude-transcript:x",
@@ -323,5 +327,22 @@ describe("a looping session", () => {
     expect(needsYou({ ...(base as object), state: "finished" } as never)).toBe(false);
     expect(needsYou({ ...(base as object), retired: true } as never)).toBe(false);
     expect(needsYou({ ...(base as object), looping: null } as never)).toBe(false);
+  });
+});
+
+describe("needsYou with a clock", () => {
+  const now = Date.parse("2026-11-26T12:00:00.000Z");
+  const hoursAgo = (h: number) => new Date(now - h * 3_600_000).toISOString();
+
+  it("counts an unseen recent failure and a measured stall, but only where the caller gives a clock", async () => {
+    const { needsYou } = await import("./types.js");
+    const failed = { state: "error", asks: undefined, updatedAt: hoursAgo(1) } as never;
+    expect(needsYou(failed)).toBe(false);
+    expect(needsYou(failed, now)).toBe(true);
+    expect(needsYou({ ...(failed as object), updatedAt: hoursAgo(25) } as never, now)).toBe(false);
+    expect(needsYou({ ...(failed as object), errorSeenAt: hoursAgo(0) } as never, now)).toBe(false);
+    const hanging = { state: "working", asks: undefined, stalled: true } as never;
+    expect(needsYou(hanging)).toBe(false);
+    expect(needsYou(hanging, now)).toBe(true);
   });
 });

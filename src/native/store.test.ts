@@ -5,9 +5,43 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import type { MessageRow } from "./types.js";
+import { Room } from "./room.js";
 import { MIGRATIONS, NativeStore } from "./store.js";
 
 describe("NativeStore", () => {
+  const REMOVED = [
+    "duck-names-no-digits",
+    "duck-names-are-masks",
+    "archived-to-off-duty",
+    "hide-move-notes",
+    "ducks-to-pond",
+  ];
+  const migrationRows = (store: NativeStore) =>
+    store.db.prepare("SELECT name, at FROM host_migrations ORDER BY name").all() as { name: string; at: string }[];
+
+  it("a new store and the Room built on it write no host_migrations row for the five removed one-shots", () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db");
+    const store = new NativeStore(file);
+    new Room({ store, ownerName: () => "Sam" });
+    expect(
+      migrationRows(store)
+        .map((r) => r.name)
+        .filter((n) => REMOVED.includes(n)),
+    ).toEqual([]);
+  });
+
+  it("opens a DB that already holds the five rows: no throw, rows untouched", () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db");
+    const first = new NativeStore(file);
+    for (const name of REMOVED)
+      first.db.prepare("INSERT INTO host_migrations (name, at) VALUES (?,?)").run(name, "2026-01-01T00:00:00.000Z");
+    const before = migrationRows(first);
+    first.close();
+    const again = new NativeStore(file);
+    new Room({ store: again, ownerName: () => "Sam" });
+    expect(migrationRows(again).filter((r) => REMOVED.includes(r.name))).toEqual(before);
+  });
+
   it("helperRows reads a chat's last day through the created_at index, skips an idle chat, and keeps the author", () => {
     const store = new NativeStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db"));
     const s = store.createSession({ cwd: "/x", agent: "claude", model: "m", permissionMode: "default" });

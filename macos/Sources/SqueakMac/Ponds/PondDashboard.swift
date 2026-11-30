@@ -18,7 +18,7 @@ extension PondsModel {
             role: role, hasPond: pond != nil, isLocal: pond.map { $0.sharingState != .shared } ?? true, plainFolder: native(key: key)?.isPlainFolder == true,
             isRemote: chrome.isRemote, ownerName: pond?.ownerName, people: detail(key: key)?.members.count ?? pond?.memberCount ?? 1,
             connection: PondConnection.resolve(pond?.connection, freshness: freshness, role: role), connectionLine: pond?.connection?.line, start: chrome.start, canWrite: freshness.canWrite,
-            can: can, startReason: chrome.startReason))
+            can: can, startReason: chrome.startReason, checkWorkLine: entry(key)?.checkWork?.line))
     }
 }
 
@@ -111,6 +111,10 @@ struct PondHomeView: View {
                     Text(verbatim: project).font(Typo.title).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
                         .accessibilityAddTraits(.isHeader)
                     stateLine(plan)
+                    // What a Duck can check its work with here: the daemon's sentence, a property of the Pond (no control).
+                    if let line = plan.checkWorkLine {
+                        Text(verbatim: line).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+                    }
                 }
                 Spacer(minLength: 0)
             }

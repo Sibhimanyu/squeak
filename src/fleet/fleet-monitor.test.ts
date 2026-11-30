@@ -141,7 +141,7 @@ describe("FleetMonitor", () => {
     expect(pushed).toEqual([]);
   });
 
-  it("pushes once when a working session stops hearing from the model, and again for a new stall", async () => {
+  it("raises a stall as attention once per episode but never pushes it", async () => {
     const harness = makeMonitor([
       observed({
         waitingOn: "model",
@@ -154,9 +154,9 @@ describe("FleetMonitor", () => {
     await harness.monitor.refresh();
 
     expect(first.attention.map((item) => item.kind)).toEqual(["stalled"]);
-    expect(harness.pushes.flat().map((item) => item.kind)).toEqual(["stalled"]);
+    expect(harness.pushes.flat()).toEqual([]);
 
-    // It came back, then stalled again later: a new episode, a new card.
+    // It came back, then stalled again later: a new episode, still no push.
     harness.setClaude([
       observed({
         waitingOn: "model",
@@ -165,8 +165,9 @@ describe("FleetMonitor", () => {
       }),
     ]);
     harness.setNow("2026-09-20T12:25:00.000Z");
-    await harness.monitor.refresh();
-    expect(harness.pushes.flat().map((item) => item.kind)).toEqual(["stalled", "stalled"]);
+    const again = await harness.monitor.refresh();
+    expect(again.attention.map((item) => item.kind)).toEqual(["stalled"]);
+    expect(harness.pushes.flat()).toEqual([]);
   });
 
   it("does not raise attention for a session that is simply working", async () => {
@@ -191,13 +192,13 @@ describe("FleetMonitor", () => {
     expect(harness.pushes[0]?.[0]?.kind).toBe("blocked_approval");
   });
 
-  it("tells you when a Conductor session finishes", async () => {
+  it("lists a Conductor finish on the radar without pushing it", async () => {
     const harness = makeMonitor([observed({ state: "finished", detail: "Done.", conductorSessionId: "c1" })]);
 
     const snapshot = await harness.monitor.refresh();
 
     expect(snapshot.attention.map((entry) => entry.kind)).toEqual(["finished_unreviewed"]);
-    expect(harness.pushes[0]?.[0]?.kind).toBe("finished_unreviewed");
+    expect(harness.pushes.flat()).toEqual([]);
   });
 
   describe("a finish that ends on a question", () => {
@@ -315,7 +316,7 @@ describe("FleetMonitor", () => {
     const snapshot = await harness.monitor.refresh();
 
     expect(snapshot.attention.map((entry) => entry.kind)).toEqual(["finished_unreviewed"]);
-    expect(harness.pushes.flat().map((entry) => entry.kind)).toEqual(["finished_unreviewed"]);
+    expect(harness.pushes.flat()).toEqual([]);
   });
 
   it("says nothing about a session that finished long ago", async () => {
@@ -414,13 +415,13 @@ describe("FleetMonitor", () => {
 });
 
 describe("context pressure", () => {
-  it("raises it alongside the finished flag, but only finishing is worth a message", async () => {
+  it("raises it alongside the finished flag, and none of it pushes", async () => {
     const harness = makeMonitor([observed({ state: "finished", contextPercent: 92, conductorSessionId: "c1" })]);
 
     const snapshot = await harness.monitor.refresh();
 
     expect(snapshot.attention.map((entry) => entry.kind)).toEqual(["finished_unreviewed", "context_pressure"]);
-    expect(harness.pushes.flat().map((entry) => entry.kind)).toEqual(["finished_unreviewed"]);
+    expect(harness.pushes.flat()).toEqual([]);
   });
 
   it("says nothing about a workspace the user already marked done", async () => {
