@@ -32,11 +32,9 @@ import { closeWithin } from "./agent-procs.js";
 import { ClaudeRunner } from "./claude-runner.js";
 import { CodexRunner } from "./codex-runner.js";
 import { logger } from "../utils/logger.js";
-import { moveDucksToPond } from "./stream-migration.js";
 import { activeBranches, ducksOwnBranch, joinedStreamDirs, mainReadOnlyRoot } from "./placement.js";
 import { streamEdits } from "./stream-edits.js";
 import { resolveOwnerName, threadContextFor, withSender } from "./thread-context.js";
-import { projectOfSession } from "./room.js";
 import { needsYouReason } from "../fleet/needs-you.js";
 import { toFleetState } from "../fleet/observers/squeak-native.js";
 import {
@@ -74,6 +72,7 @@ import {
 import { compactRequest } from "./slash-commands.js";
 import { DEFAULT_PAGE_TURNS, TimelineLog, TimelineRecorder } from "./timeline-log.js";
 import type { ReplyDelta, TimelineEvent } from "./timeline.js";
+import { chatStatusWire, classify, isBusyStatus, isWaitingStatus, stallOf } from "../shared/chat-status.js";
 import type { NativeStore } from "./store.js";
 import { PendingInput } from "./pending-input.js";
 import { FileLocks, lockedMessage, type FileClash } from "./file-locks.js";
@@ -264,8 +263,6 @@ export interface HostOptions {
 /** How long a warmed chat's agent process may sit idle before it is closed (a plain chat: `idleMs`, 30 min). */
 export const WARM_IDLE_MS = 3 * 3600_000;
 export const STALE_REQUEST = "That request is no longer waiting. Send a message to carry on.";
-const NEEDS = new Set<SessionStatus>(["awaiting_approval", "awaiting_plan", "awaiting_answer"]);
-const BUSY = new Set<SessionStatus>(["working", "stopping", ...NEEDS]);
 
 export function defaultRunnerFactory(
   codexBin?: string,
@@ -383,7 +380,7 @@ export class SessionHost extends EventEmitter {
       store: this.store,
       timeline: this.timeline,
       emit: (event) => this.emit("event", event satisfies HostEvent),
-      busy: (id) => BUSY.has(this.store.getSession(id)?.status ?? "idle"),
+      busy: (id) => isBusyStatus(this.store.getSession(id)?.status ?? "idle"),
       helper: (id) =>
         (this.foregroundHelpers.get(id) ?? 0) > 0 ? { label: this.helperLabels.get(id) ?? "helper" } : null,
     });
@@ -521,26 +518,8 @@ export class SessionHost extends EventEmitter {
     this.titler?.backfillWeak();
     // Chats made before a workspace was derived from their folder get it now, so they show under their stream.
     this.store.adoptWorkspaces();
-    // Ducks have no archive: chats archived before become Closed Ducks, once.
-    try {
-      this.store.migrateArchivedToClosed((s) => projectOfSession(this.store, s));
-    } catch (error) {
-      logHostError("archived to closed", error);
-    }
-    // Notes the Ducks-to-Pond move wrote counted as activity: hide them and restore the chats' last activity (once).
-    try {
-      this.store.repairHousekeepingNotes();
-    } catch (error) {
-      logHostError("hide move notes", error);
-    }
-    // Chats that run in a Stream's working copy move to the Pond's folder and join that Stream (once).
-    if (ducksOwnBranch()) {
-      void moveDucksToPond({ store: this.store, ...(this.projectsDir ? { projectsDir: this.projectsDir } : {}) }).catch(
-        (error) => logHostError("ducks to pond", error),
-      );
-    }
     for (const s of this.store.listSessions()) {
-      if (!BUSY.has(s.status)) continue;
+      if (!isBusyStatus(s.status)) continue;
       this.store.setStatus(s.id, "idle", true);
       this.store.appendMessage(s.id, "system", "system/restart", { text: "Squeak restarted; the turn was stopped" });
     }
@@ -699,7 +678,7 @@ export class SessionHost extends EventEmitter {
     const task = list.items.find((d) => d.status === "running")?.title;
     return {
       running: list.running,
-      keepWorking: !!session && !BUSY.has(session.status) && helpersKeepWorking(list, Date.now()),
+      keepWorking: !!session && !isBusyStatus(session.status) && helpersKeepWorking(list, Date.now()),
       ...(task ? { task } : {}),
     };
   }
@@ -803,7 +782,7 @@ export class SessionHost extends EventEmitter {
     }
     const ducklings = this.ducklingsOf(s.id);
     const size = s.agent === "claude" && ctx ? this.sizeOf(s) : null;
-    const gone = BUSY.has(s.status) ? null : this.streamMissingOf(s);
+    const gone = isBusyStatus(s.status) ? null : this.streamMissingOf(s);
     const row: SessionRow = {
       ...(s.status === "error" && this.retryable.has(s.id) ? { retryable: true } : {}),
       ...(gone ? { streamMissing: gone } : {}),
@@ -811,12 +790,12 @@ export class SessionHost extends EventEmitter {
         ? { large: { reason: size.reason, transcriptBytes: size.transcriptBytes, compacting: size.compacting } }
         : {}),
       ...(s.agent === "claude" ? { autoCompactAt: this.compactThreshold(s) } : {}),
-      ...(count > 0 && BUSY.has(s.status) ? { ...s, background: { count } } : s),
+      ...(count > 0 && isBusyStatus(s.status) ? { ...s, background: { count } } : s),
       ...(ducklings && ducklings.items.length > 0 ? { ducklings } : {}),
       ...(ctx ? { context: ctx } : {}),
-      ...(!BUSY.has(s.status) && helpersKeepWorking(ducklings, Date.now()) ? { helpersWorking: true } : {}),
+      ...(!isBusyStatus(s.status) && helpersKeepWorking(ducklings, Date.now()) ? { helpersWorking: true } : {}),
     };
-    const busy = BUSY.has(s.status) || this.runners.get(s.id)?.activity?.().busy === true;
+    const busy = isBusyStatus(s.status) || this.runners.get(s.id)?.activity?.().busy === true;
     const reason = needsYouReason(
       { state: toFleetState(s.status, s.lastTurnEndedAt), errorSeenAt: s.errorSeenAt, updatedAt: s.updatedAt },
       Date.now(),
@@ -825,7 +804,48 @@ export class SessionHost extends EventEmitter {
       const text = reason === "failed" ? (this.store.latestErrorText(s.id) ?? undefined) : undefined;
       row.needsYou = { reason, ...(text ? { text } : {}) };
     }
+    // The one rule, beside the old fields. Inputs: status, errorSeenAt, updatedAt (as for `needsYou` above) and the
+    // Ducklings that keep the chat working, and `stalled` (the one clock, `stalledOf`). No asks or looping input today.
+    const helpers = helpersKeepWorking(ducklings, Date.now()) ? Math.max(1, ducklings?.running ?? 0) : 0;
+    const nowMs = Date.now();
+    const c = classify(
+      {
+        status: s.status,
+        errorSeenAt: s.errorSeenAt,
+        updatedAt: s.updatedAt,
+        ducklingsRunning: helpers,
+        stalled: this.stalledOf(s.status, helpers > 0, ducklings, this.runners.get(s.id)?.activity?.(), nowMs),
+      },
+      { nowMs },
+    );
+    row.chatStatus = chatStatusWire(c);
     return busy ? { ...row, busy: true } : row;
+  }
+
+  /**
+   * The one stall rule for a native chat (01.10a): a turn runs, or a helper works, and no event of any kind arrived
+   * for 3 min (10 min while a tool call is open). The clock is the latest of the runner's last event (`lastAt`: output,
+   * progress, tool result) and a running Duckling's `lastSeenAt`, which `system/task_progress` rows advance. A chat
+   * that waits on a person is not stalled. A running shell counts as an open tool.
+   */
+  private stalledOf(
+    status: string,
+    helpersRunning: boolean,
+    ducklings: Ducklings | undefined | null,
+    act: { lastAt: number; toolOpen?: boolean } | undefined,
+    nowMs: number,
+  ): boolean {
+    if (status !== "working" && !helpersRunning) return false;
+    let lastEventAt = act?.lastAt ?? 0;
+    let toolOpen = act?.toolOpen === true;
+    if (helpersRunning) {
+      for (const d of ducklings?.items ?? []) {
+        if (d.status !== "running" || d.wait) continue;
+        lastEventAt = Math.max(lastEventAt, Date.parse(d.lastSeenAt ?? d.startedAt) || 0);
+        if (d.kind === "shell") toolOpen = true;
+      }
+    }
+    return stallOf({ lastEventAt, toolOpen, nowMs });
   }
 
   /**
@@ -834,7 +854,7 @@ export class SessionHost extends EventEmitter {
    * status follows what is really there: working with a live agent, idle otherwise.
    */
   reconcile(s: SessionRow): SessionRow {
-    if (!NEEDS.has(s.status)) return s;
+    if (!isWaitingStatus(s.status)) return s;
     const open = this.store.openRequests(s.id);
     if (open.some((r) => this.pending.has(r.id))) return s;
     for (const r of open) {
@@ -873,7 +893,7 @@ export class SessionHost extends EventEmitter {
     q: { since?: number; turns?: number; before?: number; limit?: number },
   ): { events: TimelineEvent[]; lastSeq: number; hasEarlier: boolean } {
     const s = this.require(id);
-    this.timeline.ensure(id, () => this.store.messagesBefore(id, null, 2000), BUSY.has(s.status));
+    this.timeline.ensure(id, () => this.store.messagesBefore(id, null, 2000), isBusyStatus(s.status));
     const log = this.timeline.log;
     if (q.since !== undefined) {
       const events = log.after(id, q.since, q.limit ?? 1000);
@@ -911,11 +931,11 @@ export class SessionHost extends EventEmitter {
     const s = this.require(id);
     // A new workspace's setup script is still running: the first message waits for it, in the queue.
     const settingUp = s.workspaceId ? this.store.getWorkspace(s.workspaceId)?.state === "setting_up" : false;
-    if (settingUp && !BUSY.has(s.status)) {
+    if (settingUp && !isBusyStatus(s.status)) {
       this.pendingInput.enqueue(id, text, options.author, options.clientNonce, options.room);
       return { queued: true };
     }
-    if (BUSY.has(s.status)) {
+    if (isBusyStatus(s.status)) {
       const runner = this.runners.get(id);
       // A `/compact` is never a steer: it cannot run inside a turn, so it waits in the queue for the chat to go idle.
       if (options.mode === "steer" && !compactRequest(text)) {
@@ -982,7 +1002,7 @@ export class SessionHost extends EventEmitter {
   async closeWorkspaceRunners(workspaceId: string): Promise<void> {
     for (const s of this.store.listSessions().filter((x) => x.workspaceId === workspaceId)) {
       const runner = this.runners.get(s.id);
-      if (!runner || BUSY.has(s.status)) continue;
+      if (!runner || isBusyStatus(s.status)) continue;
       this.runners.delete(s.id);
       this.clearTimer(s.id);
       await this.closeRunner(s.id, runner);
@@ -997,7 +1017,7 @@ export class SessionHost extends EventEmitter {
   async warm(id: string): Promise<{ warm: boolean; idleMs: number }> {
     const s = this.require(id);
     this.warmed.add(id);
-    if (s.agent === "claude" && !BUSY.has(s.status) && !this.runners.has(id)) {
+    if (s.agent === "claude" && !isBusyStatus(s.status) && !this.runners.has(id)) {
       let runner: Runner;
       try {
         runner = this.openRunner(s);
@@ -1016,7 +1036,7 @@ export class SessionHost extends EventEmitter {
         throw new HostError(error instanceof Error ? error.message : "the agent could not start", 503);
       }
     }
-    if (!BUSY.has(this.store.getSession(id)?.status ?? "idle")) this.armTimer(id);
+    if (!isBusyStatus(this.store.getSession(id)?.status ?? "idle")) this.armTimer(id);
     return { warm: this.runners.has(id), idleMs: WARM_IDLE_MS };
   }
 
@@ -1090,7 +1110,7 @@ export class SessionHost extends EventEmitter {
     const text = summary.trim();
     if (!text) throw new HostError("The first message cannot be empty.", 400);
     if (text.length > 20_000) throw new HostError("The first message is too long.", 400);
-    if (BUSY.has(s.status))
+    if (isBusyStatus(s.status))
       throw new HostError("The chat is working. Continue it in a new thread when it finishes.", 409);
     const base = (s.title ?? "Chat").replace(/ \(continued\)$/, "");
     const next = this.store.createSession({
@@ -1138,7 +1158,7 @@ export class SessionHost extends EventEmitter {
       this.runners.delete(id);
     }
     const now = this.store.getSession(id);
-    if (now && BUSY.has(now.status) && !this.runners.has(id)) {
+    if (now && isBusyStatus(now.status) && !this.runners.has(id)) {
       // the agent is gone: Stop still ends in idle, with the same stop row as any interrupt
       this.emitMessage(this.store.appendMessage(id, "agent", "error", { type: "error", content: "aborted by user" }));
       this.setStatus(id, "idle", true);
@@ -1270,8 +1290,8 @@ export class SessionHost extends EventEmitter {
    */
   async standDown(id: string, options: { stop?: boolean; timeoutMs?: number } = {}): Promise<void> {
     const s = this.require(id);
-    const waiting = NEEDS.has(s.status);
-    const working = BUSY.has(s.status) && !waiting;
+    const waiting = isWaitingStatus(s.status);
+    const working = isBusyStatus(s.status) && !waiting;
     if (!waiting && (working || this.runners.get(id)?.activity?.().busy === true) && options.stop !== true)
       throw new HostError("Stop the chat before closing it.", 409);
     if (waiting || working || options.stop === true) await this.stopForArchive(id, options.timeoutMs ?? 8000);
@@ -1294,7 +1314,7 @@ export class SessionHost extends EventEmitter {
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
       const now = this.store.getSession(id);
-      if (!now || !BUSY.has(now.status)) return;
+      if (!now || !isBusyStatus(now.status)) return;
       await new Promise((r) => setTimeout(r, 25));
     }
     // It will not settle: the chat is being stood down, so the agent is closed and the turn ends as a stop.
@@ -1302,7 +1322,7 @@ export class SessionHost extends EventEmitter {
     this.runners.delete(id);
     if (runner) await this.closeRunner(id, runner);
     const now = this.store.getSession(id);
-    if (now && BUSY.has(now.status)) {
+    if (now && isBusyStatus(now.status)) {
       this.emitMessage(this.store.appendMessage(id, "agent", "error", { type: "error", content: "aborted by user" }));
       this.setStatus(id, "idle", true);
       this.timeline.end(id, "stopped");
@@ -1378,7 +1398,7 @@ export class SessionHost extends EventEmitter {
     const s = this.require(id);
     const item = this.store.getQueued(id, queueId);
     if (!item) throw new HostError("no such queued message", 404);
-    if (!BUSY.has(s.status)) {
+    if (!isBusyStatus(s.status)) {
       this.pendingInput.startNow(id, queueId);
       await this.startTurn(s, item.text, false, item.author, undefined, {
         queuedId: queueId,
@@ -1462,14 +1482,14 @@ export class SessionHost extends EventEmitter {
     this.emit("event", { type: "message", ...m } satisfies HostEvent);
     // The agent began a turn by itself (a background command or helper reported in): the chat is working, so every
     // screen shows it working and offers Stop, until that turn ends like any other.
-    if (this.timeline.message(m.sessionId, m) && !BUSY.has(this.store.getSession(m.sessionId)?.status ?? "idle")) {
+    if (this.timeline.message(m.sessionId, m) && !isBusyStatus(this.store.getSession(m.sessionId)?.status ?? "idle")) {
       this.setStatus(m.sessionId, "working");
     }
   }
 
   private setStatus(id: string, status: SessionStatus, endedTurn = false): void {
     this.store.setStatus(id, status, endedTurn);
-    if (!BUSY.has(status)) {
+    if (!isBusyStatus(status)) {
       this.fileLocks.releaseSession(id);
       for (const k of this.clashed) if (k.startsWith(`${id}|`)) this.clashed.delete(k);
     }
@@ -1692,7 +1712,7 @@ export class SessionHost extends EventEmitter {
     joined: string | null = place.branch,
   ): Promise<SessionRow> {
     const s = this.require(id);
-    if (BUSY.has(s.status)) throw new HostError("The chat is working. Move it when it finishes.", 409);
+    if (isBusyStatus(s.status)) throw new HostError("The chat is working. Move it when it finishes.", 409);
     if (!this.streamMissingOf(s)) throw new HostError("This chat's folder is there, so there is nothing to move.", 409);
     if (!fs.existsSync(place.cwd)) throw new HostError("The new folder is not there.", 409);
     if (s.agent === "claude" && s.agentSessionId) carryTranscript(s.agentSessionId, place.cwd, this.projectsDir);
@@ -1806,7 +1826,7 @@ export class SessionHost extends EventEmitter {
         this.helperLabels.delete(id);
         this.noteDucklings(id);
         const current = this.store.getSession(id);
-        if (current && BUSY.has(current.status) && !this.finishing.has(id)) {
+        if (current && isBusyStatus(current.status) && !this.finishing.has(id)) {
           if (error instanceof ResumeFailedError) {
             void this.lostResume(id);
             return;
@@ -1856,7 +1876,7 @@ export class SessionHost extends EventEmitter {
    */
   async retry(id: string): Promise<{ resent: boolean; reason?: string }> {
     const s = this.require(id);
-    if (BUSY.has(s.status) || this.runners.get(id)?.activity?.().busy === true)
+    if (isBusyStatus(s.status) || this.runners.get(id)?.activity?.().busy === true)
       throw new HostError("The chat is working.", 409);
     const rows = this.store.messagesBefore(id, null, 400);
     let newest = -1;
@@ -1978,7 +1998,7 @@ export class SessionHost extends EventEmitter {
         startCheckpoint: t.startCommit ? { ref: checkpointRef(id, t.n, "start"), commit: t.startCommit } : null,
         endCheckpoint: t.endCommit ? { ref: checkpointRef(id, t.n, "end"), commit: t.endCommit } : null,
         files: t.startCommit && t.endCommit ? await this.checkpoints.changes(s.cwd, t.startCommit, t.endCommit) : [],
-        working: t.endSeq === null && BUSY.has(s.status),
+        working: t.endSeq === null && isBusyStatus(s.status),
       });
     }
     return out;
@@ -2026,16 +2046,16 @@ export class SessionHost extends EventEmitter {
 
   /** A chat, and any other chat in its folder, must be quiet before files or history move. */
   private requireQuiet(s: SessionRow, what: string): void {
-    if (BUSY.has(s.status) || this.finishing.has(s.id)) {
+    if (isBusyStatus(s.status) || this.finishing.has(s.id)) {
       throw new HostError(`Can't ${what} while this chat is working or waiting.`, 409);
     }
-    const other = this.store.listSessions().find((x) => x.id !== s.id && x.cwd === s.cwd && BUSY.has(x.status));
+    const other = this.store.listSessions().find((x) => x.id !== s.id && x.cwd === s.cwd && isBusyStatus(x.status));
     if (other) throw new HostError(`Can't ${what} while another chat in this folder is working or waiting.`, 409);
   }
 
   /** What a fork at `atTurn` (absent = the latest) would copy; throws when it cannot be done. No side effects. */
   private planFork(s: SessionRow, atTurn: number | undefined): ForkPlan {
-    if (BUSY.has(s.status) || this.finishing.has(s.id)) {
+    if (isBusyStatus(s.status) || this.finishing.has(s.id)) {
       throw new HostError("Can't fork a chat while it is working or waiting.", 409);
     }
     const turns = this.store.listTurns(s.id);
@@ -2229,7 +2249,7 @@ export class SessionHost extends EventEmitter {
         this.timers.delete(id);
         const s = this.store.getSession(id);
         const runner = this.runners.get(id);
-        if (s && runner && !BUSY.has(s.status)) {
+        if (s && runner && !isBusyStatus(s.status)) {
           this.runners.delete(id);
           this.warmed.delete(id);
           void this.closeRunner(id, runner);

@@ -1,5 +1,6 @@
 import { pondCounts, type DuckFlags, type PondCounts } from "../fleet/pond-counts.js";
 import type { CheckWork } from "../native/check-work.js";
+import { rollup, type ChatClassification, type ChatRollup } from "../shared/chat-status.js";
 import { placeInRows, type MainRepoFinder } from "../remote/pond-match.js";
 
 export { pondByFolder } from "../remote/pond-match.js";
@@ -60,6 +61,8 @@ export interface DirSession {
   state?: "working" | "needs" | "other";
   lastActivityAt?: string | null;
   retired?: boolean;
+  /** The chat's status by the one rule (`shared/chat-status.ts`), classified by the caller with the daemon's clock. */
+  chat?: ChatClassification;
 }
 
 export interface DirStream {
@@ -68,6 +71,8 @@ export interface DirStream {
   branch?: string;
   archived?: true;
   lastActivityAt?: string;
+  /** The rollup of this Stream's chats (`rollup` of the one rule); always set, idle when nothing runs. */
+  chatStatus?: ChatRollup;
 }
 
 export interface DirPond {
@@ -87,6 +92,8 @@ export interface DirPond {
   streams: DirStream[];
   archivedStreams?: number;
   counts: { threads: number; needsYou: number; working: number };
+  /** The rollup of the Pond's chats by the one rule (`shared/chat-status.ts`), beside `counts`. Always set. */
+  chatStatus?: ChatRollup;
   /**
    * The pond's duck numbers (open, working, needs you, closed, total), the same ones as `GET .../ducks` so the
    * sidebar needs no roster per pond. Project ponds only; absent from an older daemon (surfaces then ask the roster).
@@ -200,6 +207,8 @@ export function placeSessions(
   const other: string[] = [];
   const counts = new Map<string, DirPond["counts"]>(rows.map((r) => [r.id, { threads: 0, needsYou: 0, working: 0 }]));
   const last = new Map<string, number>();
+  const pondChats = new Map<string, ChatClassification[]>();
+  const streamChats = new Map<string, ChatClassification[]>();
   for (const s of sessions) {
     const projectId = s.native
       ? ((s.workspaceId ? wsProject.get(s.workspaceId) : undefined) ?? s.projectId)
@@ -212,6 +221,13 @@ export function placeSessions(
     }
     last.set(row.id, Math.max(last.get(row.id) ?? 0, ms(s.lastActivityAt)));
     if (s.retired) continue;
+    if (s.chat) {
+      (pondChats.get(row.id) ?? pondChats.set(row.id, []).get(row.id)!).push(s.chat);
+      if (s.workspaceId) {
+        const k = `${row.id}\u0000${s.workspaceId}`;
+        (streamChats.get(k) ?? streamChats.set(k, []).get(k)!).push(s.chat);
+      }
+    }
     const c = counts.get(row.id)!;
     c.threads += 1;
     if (s.state === "needs") c.needsYou += 1;
@@ -222,7 +238,16 @@ export function placeSessions(
       const at = last.get(r.id);
       const { lastActivityAt: _drop, ...rest } = r;
       void _drop;
-      return { ...rest, counts: counts.get(r.id)!, ...(at ? { lastActivityAt: new Date(at).toISOString() } : {}) };
+      return {
+        ...rest,
+        counts: counts.get(r.id)!,
+        chatStatus: rollup(pondChats.get(r.id) ?? []),
+        streams: r.streams.map((st) => ({
+          ...st,
+          chatStatus: rollup(streamChats.get(`${r.id}\u0000${st.id}`) ?? []),
+        })),
+        ...(at ? { lastActivityAt: new Date(at).toISOString() } : {}),
+      };
     }),
     threads,
     other,

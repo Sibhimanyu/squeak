@@ -230,6 +230,8 @@ export class ClaudeRunner implements Runner {
   /** Waiting briefly after the last background task for a turn the CLI may start on its own. */
   private graceTimer: NodeJS.Timeout | null = null;
   private lastStreamAt = 0;
+  /** Top-level tool calls without a result yet: the stall clock allows a long silence while one is open. */
+  private readonly openTools = new Set<string>();
   /** Agent/Task tool calls of the main thread not answered yet (id to a short label, oldest first): the turn is blocked on them (a steer waits). */
   private fgHelpers = new Map<string, string>();
   /** Between a request going out and its first stream event (or the CLI's retries): what surfaces say instead of "Thinking…". */
@@ -384,6 +386,7 @@ export class ClaudeRunner implements Runner {
     this.turnActive = false;
     this.endWait();
     this.setForegroundHelpers(() => this.fgHelpers.clear());
+    this.openTools.clear();
     if (this.tasks.size > 0) {
       this.tasks.clear();
       this.options.hooks.onBackground?.(0);
@@ -492,9 +495,11 @@ export class ClaudeRunner implements Runner {
       input?: Record<string, unknown>;
     }[]) {
       if (type === "assistant" && b?.type === "tool_use" && typeof b.id === "string") {
+        this.openTools.add(b.id);
         if ((b.name === "Agent" || b.name === "Task") && b.input?.run_in_background !== true)
           this.setForegroundHelpers(() => this.fgHelpers.set(b.id!, helperLabel(b.input)));
       } else if (type === "user" && b?.type === "tool_result" && typeof b.tool_use_id === "string") {
+        this.openTools.delete(b.tool_use_id);
         this.setForegroundHelpers(() => this.fgHelpers.delete(b.tool_use_id!));
       }
     }
@@ -546,10 +551,14 @@ export class ClaudeRunner implements Runner {
   }
 
   /** True while a turn is running, queued or settling, or the agent streamed in the last 30 s. */
-  activity(): { busy: boolean; lastAt: number } {
+  activity(): { busy: boolean; lastAt: number; toolOpen: boolean } {
     const live = this.query !== null;
     const pending = this.turnActive || this.held !== null || this.graceTimer !== null || this.tasks.size > 0;
-    return { busy: live && (pending || Date.now() - this.lastStreamAt < 30_000), lastAt: this.lastStreamAt };
+    return {
+      busy: live && (pending || Date.now() - this.lastStreamAt < 30_000),
+      lastAt: this.lastStreamAt,
+      toolOpen: this.openTools.size > 0,
+    };
   }
 
   /** `task_*` system messages keep the set of live background work. True when it was one. */

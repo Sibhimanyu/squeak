@@ -771,6 +771,24 @@ describe("ClaudeRunner", () => {
     }
   });
 
+  it("activity(): any event moves lastAt; toolOpen is true between a tool call and its result (01.10a)", async () => {
+    const { f, r } = await started();
+    expect(r.activity().toolOpen).toBe(false);
+    f.out.push({
+      type: "assistant",
+      message: { id: "m1", content: [{ type: "tool_use", id: "toolu_a", name: "Bash", input: { command: "ls" } }] },
+    });
+    await tick();
+    expect(r.activity().toolOpen).toBe(true);
+    f.out.push({
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: "toolu_a", content: "ok" }] },
+    });
+    await tick();
+    expect(r.activity().toolOpen).toBe(false);
+    expect(r.activity().lastAt).toBeGreaterThan(0);
+  });
+
   it("real CLI: Stop ends idle, records the 'aborted by user' row, and the interrupted result is not an error", async () => {
     const { f, r, log, uuid } = await started();
     await r.interrupt();

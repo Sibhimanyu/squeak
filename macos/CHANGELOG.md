@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.36.0
+
+**Start a Duck anywhere, and a smoother app.**
+
+- Start a Duck works from every place it is offered (the sidebar +, New duck, ⌘N, the Pond dashboard and a Stream's +), in a plain folder Pond too, and opens that Pond's own New duck page. If you can't start one, the reason shows right under the button.
+- Starting a Duck in a Pond that is only on your Mac no longer shows a false error mark.
+- Duck roles: put a role file in your Pond (for example a Reviewer that may only read) and pick it when you start a Duck.
+- If a pinned model isn't available, the Duck tries a second model instead of failing.
+- Joining an existing Stream never counts against a limit, and the hourly limit on new Streams is gone.
+- / lists /compact first in every chat, and /compact works while a Duck is busy: it waits its turn.
+- The pointer turns into a hand over everything you can click, and links in chats show it too.
+- Click a picture you sent to open it as a tab; hover it for a quick preview.
+- A Duckling shows its current step, how many steps so far and when it last moved; click it to see every step and stop it. A Duck that is only waiting says "Waiting until 3:40 PM" with Cancel.
+- The Pond dashboard says whether Ducks can check their work there (tests, lint or a run script).
+- The Pond colour at the top of the window fades smoothly, and the back and forward arrows no longer overlap when the sidebar is hidden.
+- Sharing screens show "Powered by Flotilla".
+- The Report window is newer (Heresay 0.2.55).
+
 ## 2.35.8
 
 **Compact when a chat is done.**

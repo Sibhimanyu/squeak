@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_LID_ACTIONS } from "./lid-actions.js";
 import { awakeRules } from "./power-monitor.js";
@@ -132,5 +132,76 @@ describe("/state duck fields", () => {
       branch: "rethink-presence",
     });
     expect(out.active[1]).not.toHaveProperty("duckId");
+  });
+});
+
+describe("/state chatStatus (01.4)", () => {
+  const NOW = Date.parse("2026-11-30T12:00:00.000Z");
+  const hours = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+  const row = (key: string, extra: Record<string, unknown>) => ({
+    key,
+    agent: "claude",
+    origin: "squeak",
+    title: key,
+    state: "finished",
+    lastActivityAt: hours(1),
+    ...extra,
+  });
+  const stateOf = (active: unknown[], pondIdOf?: (s: { key: string }) => string | null) => {
+    const m = {
+      snapshot: { generatedAt: "t", sessions: active, active, attention: [], codexUsage: null },
+    } as unknown as FleetMonitor;
+    return serializeState(m, null, null, null, undefined, undefined, null, pondIdOf as never) as {
+      active: Array<{ key: string; chatStatus: Record<string, unknown>; state: string }>;
+      pondStatus?: Record<string, unknown>;
+    };
+  };
+
+  it("a row last active 25 h ago is not recent; one 1 h ago is", () => {
+    vi.useFakeTimers({ now: NOW });
+    try {
+      const s = stateOf([row("old", { lastActivityAt: hours(25) }), row("new", {})]);
+      expect(s.active.find((r) => r.key === "old")!.chatStatus.recent).toBe(false);
+      expect(s.active.find((r) => r.key === "new")!.chatStatus).toEqual({ working: false, busy: false, recent: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("carries working, needsYou and the running Ducklings; the old fields stay", () => {
+    vi.useFakeTimers({ now: NOW });
+    try {
+      const s = stateOf([
+        row("w", { state: "working" }),
+        row("a", { state: "awaiting_approval" }),
+        row("d", { ducklings: { running: 1, items: [] } }),
+        row("q", { asks: "ok?" }),
+      ]);
+      const by = (k: string) => s.active.find((r) => r.key === k)!;
+      expect(by("w").chatStatus).toMatchObject({ working: true, busy: true });
+      expect(by("a").chatStatus.needsYou).toMatchObject({ reason: "approval" });
+      expect(by("d").chatStatus).toMatchObject({ working: true, busy: true });
+      expect(by("q").chatStatus.needsYou).toMatchObject({ reason: "question" });
+      expect(by("w").state).toBe("working");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a stalled turn needs you", () => {
+    vi.useFakeTimers({ now: NOW });
+    try {
+      const s = stateOf([
+        row("s", { origin: "terminal", state: "working", waitingOn: "model", waitingSince: hours(1) }),
+      ]);
+      expect(s.active[0]!.chatStatus.needsYou).toMatchObject({ reason: "stalled" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("each Pond in pondStatus has a rollup", () => {
+    const s = stateOf([row("a", { state: "working" }), row("b", {})], () => "p1");
+    expect(s.pondStatus).toEqual({ p1: { activity: "working", working: 1, needsYou: 0 } });
   });
 });

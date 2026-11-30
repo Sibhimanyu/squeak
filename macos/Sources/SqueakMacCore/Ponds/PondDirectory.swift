@@ -2,6 +2,15 @@ import Foundation
 
 /// `GET /native/directory`: the one list of ponds. The Mac draws it as sent: pond rows in its order, the Other group
 /// from `other`, each native thread under its pond by `threads`. Nothing here matches a pond by name.
+/// What the daemon found a Duck can check its work with in a Pond's folder, and the sentence to draw for it (spec 23.4).
+public struct PondCheckWork: Sendable, Equatable, Decodable {
+    /// `tests`, `lint`, `run`; kept as written.
+    public var found: [String]
+    /// The daemon's own words; drawn as sent.
+    public var line: String
+    public init(found: [String] = [], line: String) { self.found = found; self.line = line }
+}
+
 public struct PondDirectory: Sendable, Equatable, Decodable {
     public struct Member: Sendable, Equatable, Decodable { public var name: String; public var online: Bool }
     public struct Stream: Sendable, Equatable, Decodable, Identifiable {
@@ -36,13 +45,15 @@ public struct PondDirectory: Sendable, Equatable, Decodable {
         public var folder: String?
         /// The daemon's word for how this person belongs (`owner`, `remote`, `git`); nil from a daemon that does not say.
         public var access: PondMembership?
+        /// What a Duck can check its work with here; nil for a joined Pond and from an older daemon (draw nothing).
+        public var checkWork: PondCheckWork?
 
         public var isJoined: Bool { kind == "joined" }
         /// `access`, else `owner` for an own pond and `remote` for a joined one.
         public var membership: PondMembership { access ?? (isJoined ? .remote : .owner) }
 
         enum CodingKeys: String, CodingKey {
-            case id, kind, name, projectId, pondId, shared, members, hidden, colour, labels, lastActivityAt, streams, archivedStreams, counts, duckCounts, folder, access
+            case id, kind, name, projectId, pondId, shared, members, hidden, colour, labels, lastActivityAt, streams, archivedStreams, counts, duckCounts, folder, access, checkWork
         }
 
         public init(from decoder: Decoder) throws {
@@ -64,6 +75,7 @@ public struct PondDirectory: Sendable, Equatable, Decodable {
             duckCounts = try? c.decode(PondCounts.self, forKey: .duckCounts)
             folder = try? c.decode(String.self, forKey: .folder)
             access = (try? c.decode(String.self, forKey: .access)).flatMap(PondMembership.init(rawValue:))
+            checkWork = try? c.decode(PondCheckWork.self, forKey: .checkWork)
         }
 
         public init(id: String, kind: String = "project", name: String, projectId: String? = nil, pondId: String? = nil, shared: Bool = false,

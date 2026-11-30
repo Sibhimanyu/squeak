@@ -18,6 +18,15 @@ import Testing
 
     private func decode() throws -> PondDirectory { try JSONDecoder().decode(PondDirectory.self, from: Data(json.utf8)) }
 
+    @Test func checkWorkDecodesWhenSentAndIsNilWhenAbsentOrMalformed() throws {
+        #expect(try decode().ponds[0].checkWork == nil)
+        let sent = #"{"schema":1,"ponds":[{"id":"a","name":"a","checkWork":{"found":["tests","run"],"line":"Ducks can check their work here"}},{"id":"b","name":"b","checkWork":{"found":[],"line":"No tests found"}},{"id":"c","name":"c","checkWork":"junk"}]}"#
+        let d = try JSONDecoder().decode(PondDirectory.self, from: Data(sent.utf8))
+        #expect(d.ponds[0].checkWork == PondCheckWork(found: ["tests", "run"], line: "Ducks can check their work here"))
+        #expect(d.ponds[1].checkWork?.line == "No tests found")
+        #expect(d.ponds[2].checkWork == nil)
+    }
+
     @Test func duckCountsDecodeWhenSentAndAreNilFromAnOlderDaemon() throws {
         let d = try decode()
         #expect(d.ponds[0].duckCounts == nil)

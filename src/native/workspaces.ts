@@ -10,7 +10,8 @@ import { freePortBlock, LogBuffer, nextPortBlock, runScript, scriptEnv, type Run
 import type { NativeStore } from "./store.js";
 import { NO_STREAMS } from "./version-history.js";
 import { generateStreamName, slugify, uniqueSlug } from "./stream-names.js";
-import type { ProjectRow, SessionRow, SessionStatus, WorkspaceRow } from "./types.js";
+import { isBusyStatus } from "../shared/chat-status.js";
+import type { ProjectRow, SessionRow, WorkspaceRow } from "./types.js";
 
 export class WorkspaceError extends Error {}
 
@@ -67,14 +68,6 @@ export interface WorkspaceManagerOptions {
   /** Test seam for the copy-on-write clone of dependency folders (runner, volume probe). */
   clone?: CloneOptions;
 }
-
-const BUSY_STATUSES = new Set<SessionStatus>([
-  "working",
-  "stopping",
-  "awaiting_approval",
-  "awaiting_plan",
-  "awaiting_answer",
-]);
 
 export interface RunStatus {
   running: boolean;
@@ -610,7 +603,7 @@ export class WorkspaceManager extends EventEmitter {
     const project = this.store.getProject(ws.projectId)!;
     if (ws.state === "archived") return ws;
     if (ws.state === "setting_up") throw new WorkspaceError("The workspace is still being set up.");
-    const busy = this.store.listSessions().filter((s) => s.workspaceId === ws.id && BUSY_STATUSES.has(s.status));
+    const busy = this.store.listSessions().filter((s) => s.workspaceId === ws.id && isBusyStatus(s.status));
     if (busy.length > 0) {
       throw new WorkspaceError(
         busy.length === 1

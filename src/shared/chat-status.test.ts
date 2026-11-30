@@ -1,5 +1,19 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { classify, isBusyStatus, RECENT_MS, rollup, transition, type ChatStatusInput } from "./chat-status.js";
+import {
+  classify,
+  isBusyStatus,
+  isWaitingStatus,
+  RECENT_MS,
+  rollup,
+  STALL_MS,
+  STALL_TOOL_MS,
+  stallOf,
+  transition,
+  type ChatStatusInput,
+} from "./chat-status.js";
 
 const NOW = Date.parse("2026-11-30T12:00:00Z");
 const ctx = { nowMs: NOW };
@@ -138,5 +152,73 @@ describe("transition", () => {
     expect(transition(waiting, c({ status: "awaiting_approval" }))).toBeNull();
     expect(transition(waiting, c({ status: "working" }))).toBeNull();
     expect(transition(c({ status: "working" }), c({ status: "working" }))).toBeNull();
+  });
+});
+
+describe("isWaitingStatus", () => {
+  const table: Array<[string, boolean]> = [
+    ["awaiting_approval", true],
+    ["awaiting_plan", true],
+    ["awaiting_answer", true],
+    ["needs_user_permission", true],
+    ["needs_plan_response", true],
+    ["needs_user_input", true],
+    ["working", false],
+    ["stopping", false],
+    ["cancelling", false],
+    ["idle", false],
+    ["error", false],
+    ["finished", false],
+    ["nonsense", false],
+  ];
+  it.each(table)("%s -> %s", (status, expected) => {
+    expect(isWaitingStatus(status)).toBe(expected);
+  });
+  it("waiting is a subset of busy", () => {
+    for (const [status, waiting] of table) if (waiting) expect(isBusyStatus(status)).toBe(true);
+  });
+});
+
+describe("one busy predicate", () => {
+  it("no src/native module declares its own busy status set", () => {
+    const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "native");
+    const offenders = readdirSync(dir)
+      .filter((f) => f.endsWith(".ts") && !f.endsWith(".test.ts"))
+      .filter((f) => /\[\s*"working",\s*"stopping"/.test(readFileSync(join(dir, f), "utf8")));
+    expect(offenders).toEqual([]);
+  });
+});
+
+describe("stallOf: the one clock (01.10a)", () => {
+  const stalled = (silentMs: number, toolOpen = false) =>
+    stallOf({ lastEventAt: NOW - silentMs, toolOpen, nowMs: NOW });
+
+  it("progress every 8 s for 4 min stays working", () => {
+    for (let t = 0; t <= 240_000; t += 8_000) {
+      const lastEventAt = t - (t % 8_000);
+      expect(stallOf({ lastEventAt, toolOpen: false, nowMs: t + 7_999 })).toBe(false);
+    }
+  });
+
+  it("181 s of silence is stalled, 179 s is not", () => {
+    expect(STALL_MS).toBe(180_000);
+    expect(stalled(179_000)).toBe(false);
+    expect(stalled(181_000)).toBe(true);
+  });
+
+  it("an open tool call stays working until 10 min, stalled after", () => {
+    expect(STALL_TOOL_MS).toBe(600_000);
+    expect(stalled(181_000, true)).toBe(false);
+    expect(stalled(599_000, true)).toBe(false);
+    expect(stalled(601_000, true)).toBe(true);
+  });
+
+  it("no clock yet (0, null, undefined) is never stalled", () => {
+    for (const lastEventAt of [0, null, undefined, Number.NaN])
+      expect(stallOf({ lastEventAt, toolOpen: false, nowMs: NOW })).toBe(false);
+  });
+
+  it("feeds classify: stalled needs you", () => {
+    expect(reasonOf({ status: "working", stalled: stalled(200_000) })).toBe("stalled");
   });
 });

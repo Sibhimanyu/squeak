@@ -795,3 +795,39 @@ describe("host server errors", () => {
     expect(h.store.queued(s.id)).toEqual([]);
   });
 });
+
+describe("GET /native/sessions chatStatus (01.4)", () => {
+  it("a row with only a Duckling running is working", async () => {
+    const h = await start();
+    const made = await call(h, "POST", "/native/sessions", {
+      cwd: "/tmp",
+      agent: "claude",
+      model: "opus-5-1m",
+      permissionMode: "default",
+      text: "go",
+    });
+    const id = made.json.session.id as string;
+    const hooks = h.hooks[0]!;
+    hooks.onMessage("agent", "assistant", {
+      type: "assistant",
+      message: {
+        id: "m1",
+        content: [
+          { type: "tool_use", id: "toolu_1", name: "Agent", input: { description: "Editor page", prompt: "do it" } },
+        ],
+      },
+    });
+    hooks.onMessage("agent", "user", {
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: "toolu_1", content: "Async agent launched" }] },
+      tool_use_result: { status: "async_launched", isAsync: true },
+    });
+    hooks.onBackground!(1);
+    hooks.onTurnEnd("idle");
+    for (let i = 0; i < 100 && h.store.getSession(id)?.status !== "idle"; i++)
+      await new Promise((r) => setTimeout(r, 10));
+    const row = (await call(h, "GET", "/native/sessions")).json.sessions.find((s: { id: string }) => s.id === id);
+    expect(row.status).toBe("idle");
+    expect(row.chatStatus).toEqual({ working: true, busy: true, recent: true });
+  });
+});

@@ -1,4 +1,5 @@
 import { flag } from "../squeak/flags.js";
+import { classify, isBusyStatus, isWaitingStatus } from "../shared/chat-status.js";
 import { buildDirectory, mapOrder, type DirSession, type PondDirectory } from "../flotilla/directory.js";
 import { toFleetState } from "../fleet/observers/squeak-native.js";
 import { AgentSettings } from "./agent-settings.js";
@@ -554,10 +555,21 @@ export class NativeServer {
     const workspaces = projects.flatMap((p) => store.listWorkspaces(p.id));
     const records = (await this.options.flotilla?.records?.().catch(() => [])) ?? [];
     const order = this.prefs?.getOrder() ?? { mode: "recent" as const, order: [] };
+    const nowMs = Date.now();
     const sessions: DirSession[] = store
       .listSessions()
       .filter((s) => !s.archivedAt)
       .map((s) => ({
+        chat: classify(
+          {
+            status: s.status,
+            errorSeenAt: s.errorSeenAt,
+            updatedAt: s.updatedAt,
+            // Same input as the row's own chatStatus (host.ts): Ducklings that keep the chat working.
+            ducklingsRunning: this.options.host.helpersOf(s.id)?.keepWorking ? 1 : 0,
+          },
+          { nowMs },
+        ),
         key: `squeak-native:${s.id}`,
         native: true,
         workspaceId: s.workspaceId,
@@ -565,12 +577,11 @@ export class NativeServer {
         ...(s.workspaceId ? {} : { projectId: store.getProjectByRoot(s.cwd)?.id ?? null }),
         cwd: s.cwd,
         lastActivityAt: s.updatedAt,
-        state:
-          s.status === "working" || s.status === "stopping"
+        state: isWaitingStatus(s.status)
+          ? ("needs" as const)
+          : isBusyStatus(s.status)
             ? ("working" as const)
-            : s.status.startsWith("awaiting_") || s.status.startsWith("needs_")
-              ? ("needs" as const)
-              : ("other" as const),
+            : ("other" as const),
       }));
     const built = buildDirectory({
       projects,
@@ -801,12 +812,7 @@ export class NativeServer {
       const busy = store
         .duckSessionIds(id)
         .map((sid) => store.getSession(sid))
-        .filter(
-          (s) =>
-            s &&
-            !s.archivedAt &&
-            ["working", "stopping", "awaiting_approval", "awaiting_plan", "awaiting_answer"].includes(s.status),
-        );
+        .filter((s) => s && !s.archivedAt && isBusyStatus(s.status));
       if (busy.length > 0) throw new HttpError(409, "This duck is working or waiting on you. Stop it first.");
       for (const sid of store.deleteDuck(id))
         host.emit("event", {

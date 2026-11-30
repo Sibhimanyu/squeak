@@ -1,4 +1,5 @@
-import { isLoopingSession, type AttentionItem, type AttentionKind, type FleetSession } from "./types.js";
+import { failureCounts } from "../shared/chat-status.js";
+import { needsYou, isLoopingSession, type AttentionItem, type AttentionKind, type FleetSession } from "./types.js";
 
 /**
  * Base weights. The ordering is the whole product decision: something the
@@ -27,19 +28,14 @@ export const DEFAULT_CONTEXT_PRESSURE_PERCENT = 80;
 const CONTEXT_PRESSURE_STATES = new Set(["working", "finished", "awaiting_approval", "awaiting_input"]);
 
 /**
- * Kinds that earn an unsolicited Telegram message rather than a radar row.
- *
- * Finishing counts. "Tell me when it is done" is the main thing wanted from a
- * phone, and it stays quiet in practice because only *active* sessions reach
- * here — a retired workspace or a session abandoned on Tuesday never does.
+ * Kinds that earn an unsolicited Telegram or Cliq message rather than a radar row: what waits on a person, an
+ * approval or a question (a finish that ends on a question included). Plans have no fleet kind; they push through
+ * the native path. Stalls, loops and quiet finishes stay on the radar and in the apps (spec 01).
  */
 export const PUSH_KINDS: ReadonlySet<AttentionKind> = new Set<AttentionKind>([
   "blocked_approval",
   "blocked_question",
   "asked_question",
-  "stalled",
-  "looping",
-  "finished_unreviewed",
 ]);
 
 /**
@@ -57,6 +53,9 @@ export const PUSH_FINISH_WITHIN_MS = 15 * 60 * 1000;
  * past 10 minutes — sessions that never came back. Nobody sits in API retries
  * for 5 minutes on a healthy day. A long-running tool never counts: builds,
  * renders and test suites legitimately run for many minutes.
+ *
+ * For external/fleet sources only (no event clock). Native chats use `stallOf` (3 min, 10 with a tool open) in
+ * `src/shared/chat-status.ts`.
  */
 export const STALLED_AFTER_MS = { model: 10 * 60_000, api: 5 * 60_000 } as const;
 
@@ -67,6 +66,8 @@ export const STALLED_AFTER_MS = { model: 10 * 60_000, api: 5 * 60_000 } as const
  */
 export function isStalled(session: FleetSession, nowMs: number): boolean {
   const waitingOn = session.waitingOn;
+  // Squeak's own chats stall by the event clock (`stallOf`, decided in the session host), not by this timer.
+  if (session.origin === "squeak") return false;
   if (session.retired || (waitingOn !== "model" && waitingOn !== "api") || !session.waitingSince) {
     return false;
   }
@@ -83,6 +84,14 @@ export function isStalled(session: FleetSession, nowMs: number): boolean {
 /** Working, and repeating the same failing step (looping.ts reads it off the transcript tail). */
 export function isLooping(session: FleetSession): boolean {
   return isLoopingSession(session);
+}
+
+/**
+ * Needs you by the one rule, with the clock: blocked, asks, looping, stalled, or an unseen failure inside the
+ * 24 h window. What the radar and the duck count by.
+ */
+export function needsYouAt(session: FleetSession, nowMs: number): boolean {
+  return needsYou({ ...session, stalled: isStalled(session, nowMs), updatedAt: session.lastActivityAt }, nowMs);
 }
 
 /** Waiting longer raises priority, but never enough to outrank a worse kind. */
@@ -119,7 +128,15 @@ export function classifyAttentions(
       break;
     case "error":
       // A failure the person has opened or dismissed is not asking for anything any more.
-      if (!session.errorSeenAt) kinds.push("errored");
+      // An old one stops counting after the 24 h window (chat-status `failureCounts`, by last activity).
+      if (
+        failureCounts(
+          { errorSeenAt: session.errorSeenAt, updatedAt: session.lastActivityAt },
+          nowMs ?? Number.NEGATIVE_INFINITY,
+        )
+      ) {
+        kinds.push("errored");
+      }
       break;
     case "finished":
       // Work the user already signed off on should stop asking to be reviewed.

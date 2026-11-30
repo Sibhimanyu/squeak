@@ -54,6 +54,7 @@ import type { FleetDucklings, FleetSession } from "./types.js";
 import type { FleetObserver } from "../addons.js";
 import { ArchivedSessions } from "./archived-sessions.js";
 import { pondStatusOf } from "./pond-status.js";
+import { chatStatusWire, classify } from "../shared/chat-status.js";
 
 export interface FleetRuntimeOptions {
   /** Observers add-ons supply (a host app's chats), read at every refresh; each is inert while its add-on is off. */
@@ -217,6 +218,8 @@ function serializeSession(
   project: ProjectGuess | null = null,
   pondId: string | null = null,
 ): unknown {
+  const nowMs = Date.now();
+  const stalled = isStalled(session, nowMs);
   return {
     key: session.key,
     // The directory id of the pond it is in (the one placement the phone view uses); absent = Other.
@@ -256,8 +259,25 @@ function serializeSession(
     // The same as Conductor stores them, for the Mac app's model picker.
     ...(session.modelId ? { modelId: session.modelId } : {}),
     ...(session.effortId ? { effortId: session.effortId } : {}),
+    // The one rule (`shared/chat-status.ts`), beside the old fields; the daemon's clock only.
+    chatStatus: chatStatusWire(
+      classify(
+        {
+          status: session.state,
+          asks: session.asks,
+          looping: isLooping(session) ? session.looping : undefined,
+          retired: session.retired,
+          hostState: session.hostState,
+          errorSeenAt: session.errorSeenAt,
+          updatedAt: session.lastActivityAt,
+          stalled,
+          ducklingsRunning: session.ducklings?.running,
+        },
+        { nowMs },
+      ),
+    ),
     // Working with no word from the model for long enough that it seems stuck (attention.ts decides).
-    ...(isStalled(session, Date.now()) && session.waitingSince
+    ...(stalled && session.waitingSince
       ? { stalled: { on: session.waitingOn === "api" ? "api" : "model", since: session.waitingSince } }
       : {}),
     // Repeating the same failing step (looping.ts): the step's label and how many times, for the Mac's row and button.

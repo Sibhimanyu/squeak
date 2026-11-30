@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
+import { stallOf } from "../shared/chat-status.js";
 import { DucklingTracker, modelLabel } from "./ducklings.js";
 import type { MessageRow } from "./types.js";
 
@@ -37,6 +38,32 @@ describe("a helper's one model", () => {
     feedAll(t, 1); // only the launching row: the call's model
     expect(t.list(now).items[0]).toMatchObject({ title: "Build and deploy to Firebase", model: "Haiku" });
     expect(t.list(now).items[0]?.modelInherited).toBeUndefined();
+  });
+
+  it("a system/task_progress row advances the helper's lastSeenAt (01.10a)", () => {
+    const t = new DucklingTracker();
+    feedAll(t, 1);
+    const progress = recorded.find((r) => r.kind === "system/task_progress")!;
+    const later = "2026-11-25T04:16:59.000Z";
+    t.feed({ seq: ++seq, sessionId: "x", ...progress, createdAt: later });
+    expect(t.list(now).items[0]).toMatchObject({ status: "running", lastSeenAt: later });
+  });
+
+  it("the owner's case: 30 progress steps in 4 min read working throughout (01.10a)", () => {
+    const t = new DucklingTracker();
+    feedAll(t, 1);
+    const progress = recorded.find((r) => r.kind === "system/task_progress")!;
+    const start = Date.parse(recorded[0]!.createdAt);
+    for (let i = 1; i <= 30; i++) {
+      const at = start + i * 8_000;
+      const createdAt = new Date(at).toISOString();
+      t.feed({ seq: ++seq, sessionId: "x", ...progress, createdAt });
+      const item = t.list(at + 5_000).items[0]!;
+      expect(item.lastSeenAt).toBe(createdAt);
+      expect(stallOf({ lastEventAt: Date.parse(item.lastSeenAt!), toolOpen: false, nowMs: at + 5_000 })).toBe(false);
+    }
+    const last = start + 30 * 8_000;
+    expect(stallOf({ lastEventAt: last, toolOpen: false, nowMs: last + 181_000 })).toBe(true);
   });
 
   it("the helper's own reported model beats the call's alias", () => {

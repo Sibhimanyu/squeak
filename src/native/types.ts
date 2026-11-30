@@ -106,7 +106,7 @@ export interface Runner {
   /** When the agent process now running started (ms), 0 with none: helpers from an earlier process are gone. Claude only. */
   processSince?(): number;
   /** Whether the agent is mid-turn or has streamed lately (optional: Claude only). */
-  activity?(): { busy: boolean; lastAt: number };
+  activity?(): { busy: boolean; lastAt: number; toolOpen?: boolean };
 }
 
 export interface SessionRow {
@@ -144,6 +144,17 @@ export interface SessionRow {
   helpersWorking?: boolean;
   /** Added by the host: a turn runs, is settling, or the agent streamed in the last 30 s. Restarts must wait on it. */
   busy?: boolean;
+  /**
+   * Added by the host: the chat's status by the one rule (`shared/chat-status.ts` `classify`), beside the old
+   * `needsYou`/`busy`/`helpersWorking` (which stay as they are). `status` is taken by the native status string.
+   * `needsYou.reason` may be `plan`, which the old `needsYou` never carries.
+   */
+  chatStatus?: {
+    working: boolean;
+    busy: boolean;
+    needsYou?: { reason: import("../shared/chat-status.js").ChatNeedsYouReason; since?: string };
+    recent: boolean;
+  };
   /** Added by the host: how full the context window is; absent when unknown. */
   context?: { used: number; limit: number; percent: number };
   /** Added by the host when the chat is very large (slow, may fail): the Mac offers a new thread. Absent otherwise. */

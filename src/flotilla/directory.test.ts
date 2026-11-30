@@ -10,6 +10,7 @@ import {
   type DirWorkspace,
 } from "./directory.js";
 import { owner } from "./fixtures/owner-shape.js";
+import { classify } from "../shared/chat-status.js";
 import { phonePondsOf } from "../fleet/native-phone.js";
 
 const names = (d: ReturnType<typeof buildDirectory>): string[] => d.ponds.map((p) => p.name);
@@ -261,6 +262,56 @@ describe("the pond directory", () => {
       ["a", { threads: 1, needsYou: 0, working: 0 }],
     ]);
     expect(full.other).toEqual(["t2", "t3"]);
+  });
+});
+
+describe("chatStatus rollups on Ponds and Streams (01.4)", () => {
+  const now = Date.parse("2026-11-30T12:00:00.000Z");
+  const chat = (status: string, extra: Partial<Parameters<typeof classify>[0]> = {}) =>
+    classify({ status, updatedAt: "2026-11-30T11:00:00.000Z", ...extra }, { nowMs: now });
+  const world = (sessions: DirSession[]) =>
+    buildDirectory({
+      projects: [{ id: "a", name: "A", rootPath: "/repos/a" }],
+      workspaces: [
+        { id: "w1", projectId: "a", name: "one", branch: "x", state: "ready" },
+        { id: "w2", projectId: "a", name: "two", branch: "y", state: "ready" },
+      ],
+      records: [{ id: "j", name: "Joined", role: "member", status: "active" }],
+      prefs: () => undefined,
+      order: { mode: "newest", ids: [] },
+      sessions,
+    });
+
+  it("gives every Pond and Stream a rollup, idle when nothing runs there", () => {
+    const d = world([]);
+    const a = d.ponds.find((p) => p.id === "a")!;
+    expect(a.chatStatus).toEqual({ activity: "idle", working: 0, needsYou: 0 });
+    expect(a.streams.map((s) => s.chatStatus)).toEqual([
+      { activity: "idle", working: 0, needsYou: 0 },
+      { activity: "idle", working: 0, needsYou: 0 },
+    ]);
+    expect(d.ponds.find((p) => p.id === "j")!.chatStatus).toEqual({ activity: "idle", working: 0, needsYou: 0 });
+  });
+
+  it("a Stream counts its own chats; the Pond counts all of them, retired ones excepted", () => {
+    const d = world([
+      { key: "1", native: true, workspaceId: "w1", chat: chat("working") },
+      { key: "2", native: true, workspaceId: "w1", chat: chat("awaiting_approval") },
+      { key: "3", native: true, workspaceId: "w2", chat: chat("idle") },
+      { key: "4", native: true, workspaceId: "w2", chat: chat("working"), retired: true },
+    ]);
+    const a = d.ponds.find((p) => p.id === "a")!;
+    const by = Object.fromEntries(a.streams.map((s) => [s.id, s.chatStatus]));
+    expect(by.w1).toEqual({ activity: "needs_you", working: 1, needsYou: 1 });
+    expect(by.w2).toEqual({ activity: "idle", working: 0, needsYou: 0 });
+    expect(a.chatStatus).toEqual({ activity: "needs_you", working: 1, needsYou: 1 });
+  });
+
+  it("survives withFleetSessions, and phonePondsOf still sends none of it", () => {
+    const base = world([]);
+    const full = withFleetSessions(base, [{ key: "1", native: true, projectId: "a", chat: chat("working") }]);
+    expect(full.ponds.find((p) => p.id === "a")!.chatStatus).toEqual({ activity: "working", working: 1, needsYou: 0 });
+    expect(JSON.stringify(phonePondsOf(full))).not.toContain("chatStatus");
   });
 });
 

@@ -27,6 +27,23 @@ export type ChatActivity = "working" | "needs_you" | "error" | "idle";
 /** The one fixed "recent" window: how long an unseen failure keeps counting, and how long a chat stays recent. */
 export const RECENT_MS = 24 * 60 * 60 * 1000;
 
+/** A native chat is stalled after this long with no event of any kind (progress, output, tool result). */
+export const STALL_MS = 180_000;
+/** The same, while a tool call is open: builds, renders and test suites are legitimately silent for minutes. */
+export const STALL_TOOL_MS = 600_000;
+
+/**
+ * The one stall rule for native chats (Ducks and Ducklings). `lastEventAt` is the clock of the latest event of any
+ * kind (ms; a Duck's `activity().lastAt`, a Duckling's `lastSeenAt`). No clock yet reads as not stalled. The caller
+ * only asks while a turn or a helper is running. External/fleet sources with no event clock keep
+ * `STALLED_AFTER_MS` in `src/fleet/attention.ts`.
+ */
+export function stallOf(input: { lastEventAt: number | null | undefined; toolOpen: boolean; nowMs: number }): boolean {
+  const at = input.lastEventAt;
+  if (at === null || at === undefined || !Number.isFinite(at) || at <= 0) return false;
+  return input.nowMs - at > (input.toolOpen ? STALL_TOOL_MS : STALL_MS);
+}
+
 export interface ChatStatusInput {
   /** Native status, legacy native name, or fleet state. Unknown strings read as idle. */
   status: ChatStatusName;
@@ -83,6 +100,13 @@ export function isBusyStatus(status: ChatStatusName): boolean {
   return BUSY.has(canonical(status));
 }
 
+const WAITING: ReadonlySet<string> = new Set(["awaiting_approval", "awaiting_plan", "awaiting_answer"]);
+
+/** The chat waits on a person: an approval, a plan or an answer. Always also busy. */
+export function isWaitingStatus(status: ChatStatusName): boolean {
+  return WAITING.has(canonical(status));
+}
+
 /** An error the person has not seen, still young enough to count. */
 export function failureCounts(
   session: {
@@ -126,6 +150,24 @@ export function classify(input: ChatStatusInput, ctx: ChatStatusContext): ChatCl
   const out: ChatClassification = { busy, activity, recent };
   if (reason) out.needsYou = input.updatedAt ? { reason, since: input.updatedAt } : { reason };
   return out;
+}
+
+/** What a row carries on the wire: the classification without `activity` (a row says `working`, a rollup says the word). */
+export interface ChatStatusWire {
+  working: boolean;
+  busy: boolean;
+  needsYou?: { reason: ChatNeedsYouReason; since?: string };
+  recent: boolean;
+}
+
+/** One chat's classification as the row field `chatStatus`; the same shape on `/state`, `/native/sessions` and Ducks. */
+export function chatStatusWire(c: ChatClassification): ChatStatusWire {
+  return {
+    working: c.activity === "working",
+    busy: c.busy,
+    ...(c.needsYou ? { needsYou: c.needsYou } : {}),
+    recent: c.recent,
+  };
 }
 
 export interface ChatRollup {

@@ -67,8 +67,9 @@ local-agent-mode-sessions/<account>/<org>/local_<id>/`, so its transcripts
   `FleetStore.handleFor` allocates short integer aliases. Never put a raw
   session key in `callback_data`.
 - **The needs-you and rollup rule lives in `src/shared/chat-status.ts`** (`classify`, `rollup`, `transition`,
-  `isBusyStatus`). `fleet/needs-you.ts` and `fleet/status-rollup.ts` re-export it with the old 5-reason union:
+  `isBusyStatus`, `isWaitingStatus`). `src/native/` and `flotilla/directory` read those two predicates; never declare a status set of your own. `fleet/needs-you.ts` and `fleet/status-rollup.ts` re-export it with the old 5-reason union:
   `plan` never reaches the phone wire until 01.3b/01.6a.
+- **`chatStatus` is additive on every Mac-side shape** (01.4): `/state` rows (`{ working, busy, needsYou?, recent }`, from `chatStatusWire(classify(...))` in `runtime.ts`, stalled included), `/state.pondStatus`, Ducks (`DuckView.chatStatus`, a one-chat rollup), and `/native/directory` Ponds and Streams (`{ activity, working, needsYou }` from `rollup`, fed by `DirSession.chat`). The phone builders pick fields by name and send none of it; keep it that way. Note `pondStatus` (via `rollupStatus`, shared with the phone) does not pass `stalled`, rows do.
 - **Every list is newest first by last activity; urgency lives in Needs you, not in sort order.**
   Home projects by their newest chat, chats newest first inside a project and inside a status group
   (group order stays Needs you, Working, Done, Error, Idle), on the phone, web, Mac and the daemon's
@@ -79,10 +80,11 @@ local-agent-mode-sessions/<account>/<org>/local_<id>/`, so its transcripts
   and `SessionOrdering` mirror it), or quiet with a live process. Everything else stays
   tracked but hidden. On this machine that is 4 of 26; without the filter the
   radar is an archive rather than a status display.
-- Blocked sessions get pushed to Telegram wherever they run; a **finish only
-  pushes for a Conductor session** (`shouldPush` in `attention.ts`). Every
-  agent on the Mac ends turns all day and those finishes were the bulk of the
-  noise. Errored and low-on-context ones only appear on the radar.
+- **Telegram and Cliq push approvals, questions and plans only** (`PUSH_KINDS` in `attention.ts`: blocked approval,
+  blocked question, a finish that ends on a question). Stalls, loops, quiet finishes, errors and context pressure
+  stay on the radar and in the apps; they never push. An error older than 24 h (`RECENT_MS`, by last activity) yields
+  no `errored` item. `needsYou()` (`types.ts`) and `needsYouAt()` (`attention.ts`, with the clock) delegate to
+  `classify` in `src/shared/chat-status.ts`; the radar and the duck count by `needsYouAt`.
 - Push cards are **three short lines at most** — which session, what the agent
   said it did, what changed on disk — and the last one is only on a finish.
   They are lock-screen notifications, not documents: no commit counts
@@ -160,6 +162,7 @@ local-agent-mode-sessions/<account>/<org>/local_<id>/`, so its transcripts
   sessions have no such referee and can still flicker "finished" on the
   radar between workers; they never push a finish, so it stays visual.
 - **A `waiting` Conductor chat is finished when only an old shell is left.** The observer keeps `waiting` as `conductorWaiting` (still state `working`); `resolveWaiting` (`addons/conductor/waiting-resolve.ts`, run by the monitor with `BackgroundWorkReader` before hooks) makes it finished when the transcript's turn ended, no subagent runs and the newest running background shell began over 60 s ago (a dev server left up for preview), which also lets the Stop hook through; any subagent, a fresh shell, no task or no transcript stays `working`.
+- **Native chats stall by one clock (01.10a, `stallOf` in `src/shared/chat-status.ts`):** 3 min with no event of any kind (progress, output, tool result), 10 min while a tool call is open. A Duck's clock is the runner's `activity().lastAt`; a Duckling's is its `lastSeenAt`, which `system/task_progress` rows advance. `host.ts` `stalledOf` decides it. The 10/5 min `STALLED_AFTER_MS` below applies only to external/fleet sources that have no event clock.
 - **"Seems stuck" is timed from the transcript's last entry, not the session's
   activity.** The Claude observer records what an unfinished turn waits on
   (`waitingOn`: a running tool, the model, or an API retry) and since when;
@@ -170,7 +173,7 @@ local-agent-mode-sessions/<account>/<org>/local_<id>/`, so its transcripts
   never came back; long tools (builds, renders, 66 cases, median 10 min) are
   legitimate. A newer hook is a sign of life; Conductor's `updated_at` is not
   (its trigger bumps it on any write). Each stall is its own episode, keyed by
-  `waitingSince`, so it pushes once. Merged `lastActivityAt` includes
+  `waitingSince` (an attention item, never a push). Merged `lastActivityAt` includes
   Conductor's row, so do not time a stall from it. And a quiet transcript no
   longer makes a chat Conductor says is working look idle.
 - **Closed Conductor chats stay in the Conductor observation, flagged.**

@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 import { pondCounts, type PondCounts } from "../fleet/pond-counts.js";
 import { needsYouReason, type NeedsYouReason } from "../fleet/needs-you.js";
+import { classify, rollup, type ChatRollup } from "../shared/chat-status.js";
 import os from "node:os";
 import path from "node:path";
 
@@ -161,6 +162,8 @@ export interface DuckView {
   activity: DuckActivity;
   /** The Duck needs the person, by the one rule (`fleet/needs-you.ts`): waiting, or a failure not yet seen. Open or Closed. */
   needsYou: boolean;
+  /** The Duck's chat by the one rule (`shared/chat-status.ts`), as a rollup (idle with no chat yet). Beside `activity`/`needsYou`. */
+  chatStatus: ChatRollup;
   /** Why it needs the person; absent when it does not. */
   needsYouReason?: NeedsYouReason;
   /** The words of the failure (`needsYouReason` "failed"), so a badge can say why without opening the chat. */
@@ -362,8 +365,6 @@ export class Room extends EventEmitter {
     try {
       this.store.nameUnnamedDucks();
       this.migrateDucks();
-      this.store.releaseDuckNames();
-      this.store.repairNumberedDuckNames();
     } catch (error) {
       logger.warn("duck migration failed", { error: String(error) });
     }
@@ -1198,6 +1199,22 @@ export class Room extends EventEmitter {
     const chatTitle = s?.title?.trim() || undefined;
     const lastActiveAt = Number.isFinite(at) ? at : created;
     const ducklingsRunning = helpers?.running ?? 0;
+    // The Duck's chat by the one rule (a Duck is one chat plus its Ducklings), as a rollup of that one chat.
+    const duckChatStatus = rollup(
+      s
+        ? [
+            classify(
+              {
+                status: s.status,
+                errorSeenAt: s.errorSeenAt,
+                updatedAt: s.updatedAt,
+                ducklingsRunning: helpers?.keepWorking ? Math.max(1, ducklingsRunning) : 0,
+              },
+              { nowMs: this.now() },
+            ),
+          ]
+        : [],
+    );
     return {
       id: duck.id,
       projectId: duck.projectId,
@@ -1213,6 +1230,7 @@ export class Room extends EventEmitter {
       streamLabels: streams.length ? streams.map((x) => x.branch || x.title?.trim() || "Stream") : ["Pond"],
       activity,
       needsYou: reason !== null,
+      chatStatus: duckChatStatus,
       ...(reason ? { needsYouReason: reason } : {}),
       ...(failure ? { failure } : {}),
       ducklingsRunning,
