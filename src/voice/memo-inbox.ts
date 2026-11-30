@@ -1,3 +1,4 @@
+import { MEMO_HOLD_MAX_MS } from "./voice-constants.js";
 import crypto from "node:crypto";
 
 import type { ChannelDoc } from "../cloud/store.js";
@@ -351,7 +352,6 @@ const MAX_TALK_TURNS = 30;
 const PROPOSAL_TTL_MS = 5 * 60_000;
 /** On hold: how long a chat that never starts is waited for, how long in all, and how often a silence is broken. */
 const HOLD_START_MS = 60_000;
-const HOLD_MAX_MS = 10 * 60_000;
 const HOLD_REASSURE_MS = 45_000;
 /** A message by phone is a sentence or two, not a document. */
 const MAX_TALK_MESSAGE_CHARS = 600;
@@ -471,14 +471,16 @@ export class MemoInbox {
     const now = this.now();
     const a = this.activity;
     if (!a) return { busy: false };
-    const onHold = [...this.calls.values()].some((c) => c.hold && now - c.hold.since < HOLD_MAX_MS);
-    return now - a.last <= (onHold ? HOLD_MAX_MS : CALL_BUSY_MS) ? { busy: true, since: a.since } : { busy: false };
+    const onHold = [...this.calls.values()].some((c) => c.hold && now - c.hold.since < MEMO_HOLD_MAX_MS);
+    return now - a.last <= (onHold ? MEMO_HOLD_MAX_MS : CALL_BUSY_MS)
+      ? { busy: true, since: a.since }
+      : { busy: false };
   }
 
   private touchActivity(): void {
     const now = this.now();
     const a = this.activity;
-    this.activity = a && now - a.last <= HOLD_MAX_MS ? { since: a.since, last: now } : { since: now, last: now };
+    this.activity = a && now - a.last <= MEMO_HOLD_MAX_MS ? { since: a.since, last: now } : { since: now, last: now };
   }
 
   /** Loads a call in progress saved by an earlier run, dropping what has expired. */
@@ -1631,7 +1633,7 @@ export class MemoInbox {
       const ended = hold.ended(target, label);
       return reply(state.seenWorking ? ended : `${TALK_REPLY_SAYS.noStart} ${ended}`, "listen");
     }
-    if (now - state.since > HOLD_MAX_MS) {
+    if (now - state.since > MEMO_HOLD_MAX_MS) {
       call.hold = undefined;
       return reply(TALK_REPLY_SAYS.longHold, "end");
     }

@@ -1,3 +1,4 @@
+import { LINE_RATE } from "./voice-constants.js";
 import { execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -6,9 +7,6 @@ import { promisify } from "node:util";
 import { logger } from "../utils/logger.js";
 
 const run = promisify(execFile);
-
-/** 8 kHz mono 16-bit: what a phone line carries, and what baresip's `aufile` plays without resampling. */
-const SAMPLE_RATE = 8000;
 
 /** Silence added after every clip played into a call, so a late switch to the next file never starves the far jitter buffer. */
 export const CLIP_PAD_MS = 300;
@@ -36,7 +34,7 @@ export function wavFormat(wav: Buffer): { format: number; channels: number; rate
 /** True for what a G.711 line carries without resampling: PCM, mono, 8 kHz, 16-bit. */
 export function isLineFormat(wav: Buffer): boolean {
   const f = wavFormat(wav);
-  return f !== null && f.format === 1 && f.channels === 1 && f.rate === SAMPLE_RATE && f.bits === 16;
+  return f !== null && f.format === 1 && f.channels === 1 && f.rate === LINE_RATE && f.bits === 16;
 }
 
 /**
@@ -67,7 +65,7 @@ export function padClip(made: { file: string; durationMs: number }): { file: str
       at += 8 + size + (size % 2);
     }
     if (dataAt < 0) return made;
-    const pad = Buffer.alloc(Math.round((SAMPLE_RATE * 2 * CLIP_PAD_MS) / 1000));
+    const pad = Buffer.alloc(Math.round((LINE_RATE * 2 * CLIP_PAD_MS) / 1000));
     const data = Buffer.concat([wav.subarray(dataAt, dataAt + dataSize), pad]);
     const head = Buffer.alloc(44);
     head.write("RIFF", 0);
@@ -76,8 +74,8 @@ export function padClip(made: { file: string; durationMs: number }): { file: str
     head.writeUInt32LE(16, 16);
     head.writeUInt16LE(1, 20);
     head.writeUInt16LE(1, 22);
-    head.writeUInt32LE(SAMPLE_RATE, 24);
-    head.writeUInt32LE(SAMPLE_RATE * 2, 28);
+    head.writeUInt32LE(LINE_RATE, 24);
+    head.writeUInt32LE(LINE_RATE * 2, 28);
     head.writeUInt16LE(2, 32);
     head.writeUInt16LE(16, 34);
     head.write("data", 36);
@@ -108,7 +106,7 @@ export function wavDurationMs(wav: Buffer): number {
   while (at + 8 <= wav.length) {
     const id = wav.toString("ascii", at, at + 4);
     const size = wav.readUInt32LE(at + 4);
-    if (id === "data") return Math.round((Math.min(size, wav.length - at - 8) / (SAMPLE_RATE * 2)) * 1000);
+    if (id === "data") return Math.round((Math.min(size, wav.length - at - 8) / (LINE_RATE * 2)) * 1000);
     at += 8 + size + (size % 2);
   }
   return 0;
@@ -132,7 +130,7 @@ export class MacSpeaker implements Speaker {
       child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`say exited ${code}: ${stderr.trim()}`))));
       child.stdin.end(text);
     });
-    await run("afconvert", ["-f", "WAVE", "-d", `LEI16@${SAMPLE_RATE}`, "-c", "1", `${base}.aiff`, `${base}.wav`]);
+    await run("afconvert", ["-f", "WAVE", "-d", `LEI16@${LINE_RATE}`, "-c", "1", `${base}.aiff`, `${base}.wav`]);
     fs.rmSync(`${base}.aiff`, { force: true });
     return { file: `${base}.wav`, durationMs: wavDurationMs(fs.readFileSync(`${base}.wav`)) };
   }
@@ -172,7 +170,7 @@ export class EspeakSpeaker implements Speaker {
       "-i",
       `${base}.raw.wav`,
       "-ar",
-      String(SAMPLE_RATE),
+      String(LINE_RATE),
       "-ac",
       "1",
       "-c:a",
@@ -336,7 +334,7 @@ export class PiperSpeaker implements Speaker {
         "-i",
         `${base}.raw.wav`,
         "-ar",
-        String(SAMPLE_RATE),
+        String(LINE_RATE),
         "-ac",
         "1",
         "-c:a",

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
+import { STT_RATE } from "./voice-constants.js";
 
 const run = promisify(execFile);
 
@@ -27,8 +28,8 @@ export function wav16k(pcm: Buffer): Buffer {
   head.writeUInt32LE(16, 16);
   head.writeUInt16LE(1, 20);
   head.writeUInt16LE(1, 22);
-  head.writeUInt32LE(16000, 24);
-  head.writeUInt32LE(32000, 28);
+  head.writeUInt32LE(STT_RATE, 24);
+  head.writeUInt32LE(STT_RATE * 2, 28);
   head.writeUInt16LE(2, 32);
   head.writeUInt16LE(16, 34);
   head.write("data", 36, "ascii");
@@ -72,7 +73,7 @@ export class WhisperTranscriber implements Transcriber {
       fs.writeFileSync(input, audio);
       await run(
         this.paths.ffmpeg,
-        ["-y", "-loglevel", "error", "-i", input, "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav],
+        ["-y", "-loglevel", "error", "-i", input, "-ar", String(STT_RATE), "-ac", "1", "-c:a", "pcm_s16le", wav],
         {
           timeout: 30_000,
         },
@@ -91,7 +92,7 @@ export class WhisperTranscriber implements Transcriber {
       fs.writeFileSync(input, opus);
       const { stdout } = await run(
         this.paths.ffmpeg,
-        ["-loglevel", "error", "-i", input, "-ar", "16000", "-ac", "1", "-f", "s16le", "pipe:1"],
+        ["-loglevel", "error", "-i", input, "-ar", String(STT_RATE), "-ac", "1", "-f", "s16le", "pipe:1"],
         { timeout: 30_000, encoding: "buffer", maxBuffer: 64_000_000 },
       );
       return stdout;

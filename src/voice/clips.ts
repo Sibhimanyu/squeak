@@ -1,3 +1,4 @@
+import { LINE_RATE } from "./voice-constants.js";
 /**
  * Speech the Mac made, carried to the Home Assistant gateway inside the sealed call request (relay-protocol.ts):
  * the Mac has a far better voice than the add-on's, and a phone line is 8 kHz anyway, so what travels is the
@@ -16,7 +17,6 @@ export interface Clip {
 export const MAX_CLIP_BYTES = 380_000;
 const MAX_CLIPS = 16;
 const MAX_TEXT = 1200;
-const SAMPLE_RATE = 8000;
 
 const BIAS = 0x84;
 const CLIP = 32635;
@@ -60,8 +60,8 @@ export function mulawToWav(mulaw: Buffer): Buffer {
   header.writeUInt32LE(16, 16);
   header.writeUInt16LE(1, 20);
   header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(SAMPLE_RATE, 24);
-  header.writeUInt32LE(SAMPLE_RATE * 2, 28);
+  header.writeUInt32LE(LINE_RATE, 24);
+  header.writeUInt32LE(LINE_RATE * 2, 28);
   header.writeUInt16LE(2, 32);
   header.writeUInt16LE(16, 34);
   header.write("data", 36, "ascii");

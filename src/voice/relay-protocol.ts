@@ -6,6 +6,7 @@ import type { CallScript } from "./dialog.js";
 import { readClips, type Clip } from "./clips.js";
 import { readQuality, type CallQuality } from "./line-quality.js";
 import { EXTENSION } from "./settings.js";
+import { PIN_FORMAT } from "./voice-constants.js";
 
 /**
  * What the Mac and the Home Assistant gateway say to each other through the Realtime Database.
@@ -73,8 +74,7 @@ export interface PinChangeRequest {
   next: string;
 }
 
-/** 4 to 12 digits: what a keypad can enter before `#`. */
-export const PIN_FORMAT = /^\d{4,12}$/;
+export { PIN_FORMAT } from "./voice-constants.js";
 
 /** What an app may ask of the pin. Exactly these keys per action; never carries more than digits. */
 export type PinAction =

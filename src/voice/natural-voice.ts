@@ -1,3 +1,4 @@
+import { LINE_RATE, NATURAL_SOURCE_RATE } from "./voice-constants.js";
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -9,7 +10,6 @@ import { encodeMulaw, MAX_CLIP_BYTES, type Clip } from "./clips.js";
 import { inboundPrompts, readBackParts } from "./inbound-flow.js";
 import {
   assembleLine,
-  LINE_RATE,
   pcmOfWav,
   SentenceCache,
   speechGroups,
@@ -62,7 +62,6 @@ export const CLIPS_BUDGET_MS = 25_000;
 /** An add-on that cannot take clips after dialling gets them in the request, so the ring waits: keep that short. */
 export const OLD_GATEWAY_CLIPS_BUDGET_MS = 6_000;
 export const VOICE_PREVIEW_TEXT = "Hello, this is Squeak. Your agent needs an answer. Which way should we go?";
-const SOURCE_RATE = 24_000;
 /** Silence around every line clip: media takes a moment to start, and the first syllable was eaten ("egram"). */
 export const LEAD_SILENCE_MS = 300;
 export const TAIL_SILENCE_MS = 250;
@@ -1200,7 +1199,7 @@ export async function renderCallClips(
 /** A Kaiser-free, plain Hamming-windowed sinc low-pass at 3.6 kHz for the 3:1 step from 24 kHz to the line's 8 kHz. */
 const TAPS = (() => {
   const length = 97;
-  const cutoff = 3600 / SOURCE_RATE;
+  const cutoff = 3600 / NATURAL_SOURCE_RATE;
   const half = (length - 1) / 2;
   const taps = new Float64Array(length);
   let sum = 0;
@@ -1216,7 +1215,7 @@ const TAPS = (() => {
 
 /** 24 kHz to the phone line's 8 kHz: low-pass first (nothing above the line's band folds back), then every third sample. */
 export function downsampleToLine(pcm: Int16Array): Int16Array {
-  const step = SOURCE_RATE / LINE_RATE;
+  const step = NATURAL_SOURCE_RATE / LINE_RATE;
   const half = (TAPS.length - 1) / 2;
   const out = new Int16Array(Math.floor(pcm.length / step));
   for (let n = 0; n < out.length; n += 1) {

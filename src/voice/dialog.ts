@@ -1,4 +1,5 @@
 import type { ChoiceOption } from "../fleet/choices.js";
+import { PIN_MAX_LENGTH, PIN_TRIES } from "./voice-constants.js";
 
 /**
  * The keypad half of a call, with no dependency on the fleet: the Home Assistant gateway bundles
@@ -37,8 +38,7 @@ export type DialogAction =
   | { type: "hangup"; text?: string };
 
 /** Wrong PINs allowed in one call. */
-export const MAX_PIN_TRIES = 2;
-const MAX_PIN_LENGTH = 12;
+export const MAX_PIN_TRIES = PIN_TRIES;
 
 /**
  * The keypad, as a small state machine. Answering needs the PIN: a call goes to whoever picks the
@@ -122,7 +122,7 @@ export class CallDialog {
       return [];
     }
     if (digit !== "#") {
-      if (/^\d$/.test(digit) && this.entered.length < MAX_PIN_LENGTH) this.entered += digit;
+      if (/^\d$/.test(digit) && this.entered.length < PIN_MAX_LENGTH) this.entered += digit;
       return [];
     }
     const ok = this.pin !== null && this.entered === this.pin;
