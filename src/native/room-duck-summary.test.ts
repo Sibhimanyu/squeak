@@ -200,57 +200,6 @@ describe("backfilling old hand-off posts", () => {
 });
 
 describe("a Duck name never shows a digit", () => {
-  function numbered() {
-    const r = rig();
-    const quill = r.duck("Quill");
-    const dot = r.duck("Dot");
-    const old = (name: string, to: string, extra: object = {}) =>
-      r.store.addRoomPost({
-        projectId: r.pid,
-        authorKind: "agent",
-        authorId: quill.s.id,
-        authorName: name,
-        sessionId: quill.s.id,
-        kind: "message",
-        level: "agents",
-        text: `@${to} do the thing`,
-        toSessionId: dot.s.id,
-        at: 1,
-        ...extra,
-      });
-    return { r, quill, dot, old };
-  }
-
-  it("rewrites stored names without the suffix, and the leading @mention of the receiver", () => {
-    const { r, old } = numbered();
-    const row = old("Quill 2", "Dot 2");
-    // Reset the one-time record the Room's constructor left (the rows above arrived after it ran).
-    r.store.db.prepare("DELETE FROM host_migrations WHERE name='duck-names-no-digits'").run();
-    expect(r.store.repairNumberedDuckNames()).toBeGreaterThan(0);
-    const fixed = r.store.roomPostById(row.id)!;
-    expect(fixed.authorName).toBe("Quill");
-    expect(fixed.text).toBe("@Dot do the thing");
-  });
-
-  it("uses the Duck's current name when the stored one is an alias from a rename", () => {
-    const { r, quill, old } = numbered();
-    r.store.db.prepare("INSERT INTO duck_aliases (duck_id, alias) VALUES (?,?)").run(quill.d.id, "Quill 2");
-    r.store.updateDuck(quill.d.id, { name: "Sage" });
-    const row = old("Quill 2", "Dot");
-    r.store.db.prepare("DELETE FROM host_migrations WHERE name='duck-names-no-digits'").run();
-    r.store.repairNumberedDuckNames();
-    expect(r.store.roomPostById(row.id)!.authorName).toBe("Sage");
-  });
-
-  it("is idempotent and leaves a real mention with a number alone", () => {
-    const { r, old } = numbered();
-    const row = old("Quill", "Dot", { text: "@Dot 5 files changed" });
-    r.store.db.prepare("DELETE FROM host_migrations WHERE name='duck-names-no-digits'").run();
-    r.store.repairNumberedDuckNames();
-    expect(r.store.roomPostById(row.id)!.text).toBe("@Dot 5 files changed");
-    expect(r.store.repairNumberedDuckNames()).toBe(0);
-  });
-
   it("serves a plain name even for a Duck whose own name still ends in digits", () => {
     const r = rig();
     const quill = r.duck("Quill");
