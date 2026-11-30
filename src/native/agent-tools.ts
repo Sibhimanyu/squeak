@@ -481,7 +481,6 @@ export const LIMITS = {
   maxMessage: 20_000,
   pondChangesPerHour: 10,
   imagesPerHour: 30,
-  streamsPerHour: 5,
 };
 
 export const SHOW_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".svg", ".pdf"]);
@@ -1177,7 +1176,6 @@ export class AgentTools {
     const hour = this.now() - 3_600_000;
     while (this.sent.length && this.sent[0]!.at < hour) this.sent.shift();
     while (this.starts.length && this.starts[0]!.at < hour) this.starts.shift();
-    while (this.streamOpens.length && this.streamOpens[0]!.at < hour) this.streamOpens.shift();
     while (this.pondChanges.length && this.pondChanges[0]!.at < hour) this.pondChanges.shift();
     while (this.shown.length && this.shown[0]!.at < hour) this.shown.shift();
   }
@@ -1431,12 +1429,7 @@ export class AgentTools {
           ...(asked.from ? { from: asked.from } : {}),
         };
       }
-      this.prune();
-      if (this.streamOpens.filter((x) => x.from === s.id).length >= LIMITS.streamsPerHour) {
-        throw new ToolError("You created enough branches this hour; join one that exists with open_stream.");
-      }
       const opened = await placement.openStream(s.id, req);
-      if (opened.created) this.streamOpens.push({ from: s.id, at: this.now() });
       const label = opened.stream.title || opened.stream.branch;
       if (opened.created) this.streamLine(s, createdLine(label));
       else if (opened.joined) this.streamLine(s, joinedLine(label));
@@ -1455,8 +1448,6 @@ export class AgentTools {
       throw error;
     }
   }
-
-  private readonly streamOpens: { from: string; at: number }[] = [];
 
   /** `streams`: every branch with a working copy, who is in it, and which ones are yours. */
   private streamsText(s: SessionRow, placement: Placement): string {

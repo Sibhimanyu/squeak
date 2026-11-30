@@ -675,7 +675,7 @@ applies.
   (title, name or branch) or creates it, or opens the exact `branch` (joins the Stream that has it, opens an existing git
   branch, else cuts it new), branching off `from` (default: the default branch), and returns the folder;
   `leave_stream({name?})` leaves one (name optional when in just one). Squeak does the git work. Limits: 4 Streams per
-  Duck at once, 24 per Pond, 5 created per chat per hour. A folder Pond answers `streams` with "plain folder" and refuses
+  Duck at once, 24 per Pond; joining an existing Stream never counts against a limit. A folder Pond answers `streams` with "plain folder" and refuses
   `open_stream`. `branch_off`, `join_branch` and `move_to_main` are no longer listed; a chat begun before still gets
   `open_stream` / `leave_stream` behaviour from them.
 - **Main is read-only for Ducks in a git pond** (folder ponds edit the folder). Claude's PreToolUse hook (every mode) and

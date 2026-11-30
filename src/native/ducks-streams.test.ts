@@ -395,7 +395,19 @@ describe("agent tools: streams, open_stream, leave_stream", () => {
     ]);
   });
 
-  it("limits: at most four Streams per Duck, and five created per hour", async () => {
+  it("a Duck in four Streams is refused joining a fifth existing one, told to leave one", async () => {
+    flagOn(true);
+    const h = await start();
+    const a = await mainChat(h);
+    const b = await mainChat(h);
+    for (const n of ["one", "two", "three", "four"]) await h.tool(a.id, "open_stream", { name: n });
+    await h.tool(b.id, "open_stream", { name: "elsewhere" });
+    const join = await h.tool(a.id, "open_stream", { name: "elsewhere" });
+    expect(join.isError).toBe(true);
+    expect(text(join)).toMatch(/Leave one with leave_stream first/);
+  });
+
+  it("limits: at most four Streams per Duck; no hourly cap on creating or joining", async () => {
     flagOn(true);
     const h = await start();
     const a = await mainChat(h);
@@ -413,10 +425,16 @@ describe("agent tools: streams, open_stream, leave_stream", () => {
     await h.tool(a.id, "leave_stream", { name: "four" });
     expect((await h.tool(a.id, "open_stream", { name: "five" })).isError).toBeUndefined();
     await h.tool(a.id, "leave_stream", { name: "five" });
-    // That was the fifth creation this hour.
-    const sixth = await h.tool(a.id, "open_stream", { name: "six" });
-    expect(sixth.isError).toBe(true);
-    expect(text(sixth)).toMatch(/enough branches this hour/);
+    // Five creations so far this hour; more are never refused for count.
+    for (const n of ["six", "seven"]) {
+      expect((await h.tool(a.id, "open_stream", { name: n })).isError).toBeUndefined();
+      await h.tool(a.id, "leave_stream", { name: n });
+    }
+    // And after all those creations the Duck can still join an existing Stream it is not in.
+    await h.tool(b.id, "open_stream", { name: "eight" });
+    const joined = await h.tool(a.id, "open_stream", { name: "eight" });
+    expect(joined.isError).toBeUndefined();
+    expect(text(joined)).toMatch(/^Joined branch/);
   });
 
   it("branch off an existing branch with from; an unknown base is an error; the older tool names still answer", async () => {
