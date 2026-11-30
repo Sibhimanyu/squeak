@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { CatalystStore } from "./catalyst-store.js";
 import { FEED_KINDS } from "./change-feed.js";
+import { memoryPeople } from "../flotilla/relay-people.test-fixture.js";
 
 const require = createRequire(import.meta.url);
 const relayDir = new URL("../../cloud/catalyst-relay/functions/squeak_relay/", import.meta.url).pathname;
@@ -50,6 +51,7 @@ function relayStore(withFeed: boolean) {
 function relayFetch(withFeed = true) {
   const handle = createRelay({
     key: KEY,
+    people: memoryPeople(),
     store: relayStore(withFeed),
     streams: { channelId: async () => "c", publish: async () => undefined, token: async () => ({}) },
   });

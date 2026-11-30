@@ -19,6 +19,7 @@ import { admitMember } from "./admit-member.test-fixture.js";
 import { FakeHost, session } from "./journey-support.js";
 import { HttpPondRelay, RelayRefused } from "./relay.js";
 import { FlotillaService } from "./service.js";
+import { memoryPeople } from "./relay-people.test-fixture.js";
 
 // The stashed own-thread mode (docs/ponds.md): these tests exercise it, so it is on here.
 process.env.SQUEAK_POND_OWN_THREADS = "on";
@@ -109,6 +110,7 @@ beforeAll(async () => {
   const store = memoryStore();
   const common = {
     key: RELAY_KEY,
+    people: memoryPeople(),
     store,
     streams: streams.deps,
     hosted: true,

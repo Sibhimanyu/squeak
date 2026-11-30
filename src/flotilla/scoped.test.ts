@@ -14,6 +14,7 @@ import { HttpPondRelay } from "./relay.js";
 import { FlotillaService } from "./service.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
+import { memoryPeople } from "./relay-people.test-fixture.js";
 
 // The real relay handler (cloud/catalyst-relay) in process, over an in-memory store: the test double for the relay.
 const require = createRequire(import.meta.url);
@@ -31,6 +32,7 @@ function relayFetch() {
   const signedIn: { user: { userId: string; email: string; name: string } | null } = { user: null };
   const deps = {
     key: KEY,
+    people: memoryPeople(),
     currentUser: async () => signedIn.user,
     store: {
       ready: async () => true,
