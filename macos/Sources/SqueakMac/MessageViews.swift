@@ -283,7 +283,7 @@ struct TurnFooterView: View {
             } label: {
                 Lucide(.ellipsis, size: 14, color: Theme.muted).frame(width: 24, height: 24).contentShape(Rectangle())
             }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().pointerHand().help("More").accessibilityLabel("More")
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More").accessibilityLabel("More")
             Spacer(minLength: 0)
         }
         .frame(height: 24)
