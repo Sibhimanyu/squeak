@@ -1,14 +1,11 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import Database from "better-sqlite3";
 import { z } from "zod";
 import { normalizeRemoteUrl } from "../core/repository.js";
+import { defaultGit } from "../utils/git.js";
 import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import type { FleetSession } from "./types.js";
-
-const execFileAsync = promisify(execFile);
 
 /**
  * Which project (pond) a local session belongs to (Heresay Plan 12). Native chats carry a `projectId`; Conductor and
@@ -51,15 +48,11 @@ const DEFAULT_TTL_MS = 30_000;
 const MAX_REMOTE_READS = 4;
 
 async function defaultReadRemote(dir: string): Promise<string | null> {
-  try {
-    const { stdout } = await execFileAsync("git", ["-C", dir, "remote", "get-url", "origin"], {
-      timeout: 5_000,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
-    });
-    return stdout.trim() || null;
-  } catch {
-    return null;
-  }
+  const r = await defaultGit.run(process.cwd(), ["-C", dir, "remote", "get-url", "origin"], {
+    timeout: 5_000,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+  });
+  return r.ok ? r.stdout.trim() || null : null;
 }
 
 const within = (dir: string, root: string): boolean => {

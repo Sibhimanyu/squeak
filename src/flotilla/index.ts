@@ -1,5 +1,4 @@
-import { execFile } from "node:child_process";
-
+import { defaultGit } from "../utils/git.js";
 import { logger } from "../utils/logger.js";
 
 /** A pond thread the person starts without naming a mode begins in Skip approvals, like `NEW_THREAD_PERMISSION_MODE` in native/server.ts. */
@@ -78,12 +77,11 @@ export interface FlotillaDeps {
   removeProject?: (projectId: string) => Promise<void>;
 }
 
-const git = (cwd: string, args: string[]): Promise<string> =>
-  new Promise((resolve, reject) =>
-    execFile("git", args, { cwd, timeout: 15_000, maxBuffer: 8 * 1024 * 1024 }, (e, out) =>
-      e ? reject(e) : resolve(String(out)),
-    ),
-  );
+const git = async (cwd: string, args: string[]): Promise<string> => {
+  const r = await defaultGit.run(cwd, args, { timeout: 15_000, maxBuffer: 8 * 1024 * 1024 });
+  if (!r.ok) throw new Error(r.stderr || `git exited ${String(r.code)}`);
+  return r.stdout;
+};
 
 const normalizeRemote = (url: string): string =>
   url
