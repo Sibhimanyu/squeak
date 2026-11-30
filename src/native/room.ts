@@ -48,15 +48,15 @@ import {
 } from "./room-handoff-summary.js";
 import { stripNumberSuffix } from "./store.js";
 import { AttachmentError, checkAttachments, RoomAttachments, type RoomAttachment } from "./room-attachments.js";
+import { ROOM_CANVAS_CARDS_MAX, ROOM_DETAIL_MAX, ROOM_MAX_TEXT } from "../shared/room-documents.js";
 
-export const ROOM_MAX_TEXT = 500;
+export { ROOM_MAX_TEXT, ROOM_DETAIL_MAX, ROOM_CANVAS_CARDS_MAX };
 export const ROOM_AGENT_POSTS_PER_HOUR = 30;
 export const ROOM_THREAD_WINDOW_MS = 24 * 3_600_000;
 export const ROOM_VIEWED_MS = 10 * 60_000;
 
 export const ROOM_KINDS: readonly RoomPostKind[] = ["working", "done", "needs", "message", "handoff", "plan"];
 /** The Room line a Duck's status change posts, and a spec+plan card's body: expandable detail, never a long line. */
-export const ROOM_DETAIL_MAX = 4000;
 /** The most of a Duck-to-Duck message kept whole (the same cap as `send_to_chat`). */
 export const ROOM_FULL_BODY_MAX = 20_000;
 /** The posts that tell people a Duck's state changed; the ones a solo Pond skips. */
@@ -110,7 +110,6 @@ export interface RoomCanvasCard {
 }
 
 /** Most canvas cards one done line carries. */
-export const ROOM_CANVAS_CARDS_MAX = 6;
 
 function parseCanvases(raw: string | null): RoomCanvasCard[] {
   if (!raw) return [];

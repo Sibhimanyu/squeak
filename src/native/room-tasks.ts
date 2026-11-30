@@ -24,6 +24,7 @@ import { RULE } from "./room-voice.js";
 import type { DuckRow, NativeStore, RoomPostRow } from "./store.js";
 import type { SessionRow } from "./types.js";
 import { tokenize } from "./words.js";
+import type { TaskState } from "../shared/room-documents.js";
 
 /**
  * Room Tasks: a person's message that asks for work becomes a Task Squeak routes to a Duck. Squeak never chats (its
@@ -32,7 +33,7 @@ import { tokenize } from "./words.js";
  */
 
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
-export type TaskState = "waiting" | "working" | "blocked" | "done" | "dropped";
+export type { TaskState };
 
 /** The Room discussion a Task carries is never older than this before the message that made it. */
 export const TASK_DISCUSSION_WINDOW_MS = 2 * 3_600_000;
