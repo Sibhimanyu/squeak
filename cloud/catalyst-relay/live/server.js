@@ -6,6 +6,8 @@
 //                                         Events: hello {ponds, refused, maxAgeMs}, notice {pond, seq, kind}, typing {pond, user},
 //                                         removed {pond}, bye {} (the hub ends the stream at 40 s; the device has opened the next).
 //   POST /typing  {pond}                  passed to the Pond's watchers, never stored.
+//   POST /here  {pond}                    "here now" for the Pond (refresh about every 20 s; lapses at 30 s); event here {pond, user, ttlMs}.
+//   GET  /signals?pond=<id>               a member reads who is here and typing now: {here:[userId], typing:[userId], hereTtlMs, typingTtlMs}.
 //   GET  /presence?pond=<id>              the Pond's members: online (a renewed stream within a cycle) and last seen.
 //   GET  /health
 // The behaviour is in hub.js; this file only speaks HTTP and proves who is calling.
@@ -81,7 +83,7 @@ function createLiveServer({ hub, auth, people, lastSeen, minMacVersion, log = (s
     if (gone) hub.finish(conn, false);
   }
 
-  async function typing(req, res) {
+  async function typing(req, res, signal = "typing") {
     const who = await auth(req);
     if (!who) return json(res, 401, { error: "signin" });
     let text = "";
@@ -96,7 +98,15 @@ function createLiveServer({ hub, auth, people, lastSeen, minMacVersion, log = (s
       return json(res, 400, { error: "body" });
     }
     if (typeof body.pond !== "string") return json(res, 400, { error: "pond" });
-    return json(res, (await hub.typing(who.userId, body.pond)) ? 204 : 403, {});
+    return json(res, (await hub[signal === "here" ? "here" : "typing"](who.userId, body.pond)) ? 204 : 403, {});
+  }
+
+  async function signals(req, res, url) {
+    const who = await auth(req);
+    if (!who) return json(res, 401, { error: "signin" });
+    const pond = url.searchParams.get("pond") || "";
+    if (!(await hub.isMember(pond, who.userId))) return json(res, 403, {});
+    return json(res, 200, hub.signalsOf(pond));
   }
 
   async function presence(req, res, url) {
@@ -126,6 +136,8 @@ function createLiveServer({ hub, auth, people, lastSeen, minMacVersion, log = (s
     }
     if (req.method === "GET" && route === "/live") run = live(req, res, url);
     else if (req.method === "POST" && route === "/typing") run = typing(req, res);
+    else if (req.method === "POST" && route === "/here") run = typing(req, res, "here");
+    else if (req.method === "GET" && route === "/signals") run = signals(req, res, url);
     else if (req.method === "GET" && route === "/presence") run = presence(req, res, url);
     else return json(res, 404, {});
     run.catch((e) => {
