@@ -1,0 +1,93 @@
+// The NativeServer's Room routes (a pond's feed page, a person's post, and the moments that need a person), moved out of
+// its ladder unchanged. It owns parsing and error sentences only; the Room does the work. The live stream and the
+// attachment download stay in the ladder (they write their own bytes); Task routes are in tasks.ts.
+import { HttpError, json } from "../../shared/router.js";
+import { RoomError, type Room } from "../room.js";
+import { ROOM_ATTACH_BODY_BYTES } from "../room-attachments.js";
+import { roomMoments } from "../room-moments.js";
+import type { RoomTasks } from "../room-tasks.js";
+import type { NativeStore } from "../store.js";
+import type { NativeRoutes } from "./http-adapter.js";
+
+export interface RoomRouteDeps {
+  store: NativeStore;
+  room: Room;
+  jobs: RoomTasks;
+  /** The names of the pond's members as the last directory read held them (none before the first read). */
+  memberNames(projectId: string): string[];
+}
+
+export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void {
+  const { store, room, jobs } = d;
+
+  routes.route("GET", "/native/projects/:id/room/moments", (c) => {
+    // The Room moments that need a person (Telegram and Cliq read these; room-moments.ts). Read-only: it does not
+    // mark the Room viewed, so polling never hides a notification from the Room's own unread count.
+    const id = c.params.id!;
+    const project = store.getProject(id);
+    if (!project) throw new HttpError(404, "no such project");
+    const raw = c.query.get("since");
+    if (raw !== null && !/^\d+$/.test(raw)) throw new HttpError(400, "since must be a whole number");
+    return json(
+      roomMoments({
+        store,
+        room,
+        projectId: id,
+        pondName: project.name,
+        since: raw === null ? 0 : Number(raw),
+        tasks: jobs.list(id),
+        people: d.memberNames(id),
+      }),
+    );
+  });
+
+  routes.route("GET", "/native/projects/:id/room", (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    const num = (k: string): number | undefined => {
+      const raw = c.query.get(k);
+      if (raw === null) return undefined;
+      const n = Number(raw);
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n)) throw new HttpError(400, `${k} must be a whole number`);
+      return n;
+    };
+    const since = num("since");
+    const before = num("before");
+    const limit = num("limit");
+    room.markViewed(id);
+    return json({
+      ...room.page(id, {
+        ...(since !== undefined ? { since } : {}),
+        ...(before !== undefined ? { before } : {}),
+        ...(limit !== undefined ? { limit: Math.min(200, Math.max(1, limit)) } : {}),
+      }),
+      tasks: jobs.list(id),
+    });
+  });
+  routes.route("POST", "/native/projects/:id/room", async (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    const b = await c.body(ROOM_ATTACH_BODY_BYTES);
+    const unknown = Object.keys(b).filter(
+      (k) => k !== "text" && k !== "level" && k !== "attachments" && k !== "replyTo",
+    );
+    if (b.replyTo !== undefined && typeof b.replyTo !== "string") throw new HttpError(400, "replyTo must be text");
+    if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
+    if (b.level !== undefined && b.level !== "room" && b.level !== "agents") {
+      throw new HttpError(400, "level must be room or agents");
+    }
+    try {
+      const post = room.personPost(
+        id,
+        b.text === undefined && b.attachments !== undefined ? "" : b.text,
+        b.level === "agents" ? "agents" : "room",
+        b.attachments,
+        b.replyTo as string | undefined,
+      );
+      return json({ post: room.toPosts(id, [post])[0] }, 201);
+    } catch (error) {
+      if (error instanceof RoomError) throw new HttpError(400, error.message);
+      throw error;
+    }
+  });
+}

@@ -1,7 +1,6 @@
 import { flag } from "../squeak/flags.js";
 import { classify, isBusyStatus, isWaitingStatus } from "../shared/chat-status.js";
 import { buildDirectory, mapOrder, type DirSession, type PondDirectory } from "../flotilla/directory.js";
-import { toFleetState } from "../fleet/observers/squeak-native.js";
 import { AgentSettings } from "./agent-settings.js";
 import { squeakPluginPath } from "./agent-plugin.js";
 import { discoverSlashEntries } from "./slash-commands.js";
@@ -37,18 +36,15 @@ import { patchSettings, readConductorJson, SettingsError } from "./project-setti
 import { GIT_ACTIONS, type GitAction } from "./types.js";
 import { HostError, logHostError, type HostEvent, type SessionHost } from "./host.js";
 import type { NativeStore, RoomPostRow } from "./store.js";
-import { Room, RoomError } from "./room.js";
-import { ROOM_ATTACH_BODY_BYTES } from "./room-attachments.js";
+import { Room } from "./room.js";
 import { NotebookError, PondNotebook } from "./pond-notebook.js";
-import { roomMoments } from "./room-moments.js";
-import { TaskError, RoomTasks, type RoomTask } from "./room-tasks.js";
+import { RoomTasks, type RoomTask } from "./room-tasks.js";
 import { WorkspaceError, WorkspaceManager } from "./workspaces.js";
 import { RepoPickers, WorkspaceSources, type WorkspaceSource } from "./workspace-sources.js";
 import { checkWorkSplit, splitBrief } from "../fleet/work-split.js";
 import { Planner, PlannerError } from "./planner.js";
 import { GitPond, ghAdapter, githubRepoOf, type GitHubAdapter } from "./git-pond.js";
-import { HistoryError, VersionHistory } from "./version-history.js";
-import { mainBranchSoon } from "./main-place.js";
+import { VersionHistory } from "./version-history.js";
 import { PondChangesReader } from "./pond-changes.js";
 import { ducksOwnBranch, Placement, PlacementError } from "./placement.js";
 import { pondOf } from "./pond-of.js";
@@ -57,7 +53,10 @@ import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { logger } from "../utils/logger.js";
 import { registerDuckRoutes } from "./routes/ducks.js";
 import { NativeRoutes, safeEquals, str, TOKEN_HEADER } from "./routes/http-adapter.js";
+import { registerProjectRoutes } from "./routes/projects.js";
+import { registerRoomRoutes } from "./routes/room.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
+import { registerTaskRoutes } from "./routes/tasks.js";
 
 export const DEFAULT_HOST_PORT = 8479;
 /** A request slower than this is logged with its route, so a stall is visible after the fact. */
@@ -144,16 +143,6 @@ function readSource(v: unknown): WorkspaceSource {
     return { kind, number: v.number };
   }
   throw new HttpError(400, "from is { kind: branch|base, branch } or { kind: pr|issue, number }");
-}
-
-/** An optional display name; absent stays absent, a bad one is a 400 with the reason. */
-function optionalName(v: unknown): string | undefined {
-  if (v === undefined || v === null) return undefined;
-  try {
-    return WorkspaceManager.checkProjectName(v);
-  } catch (error) {
-    throw new HttpError(400, error instanceof Error ? error.message : "bad name");
-  }
 }
 
 /** An optional typed branch name (checked against git when the workspace is made). */
@@ -334,6 +323,24 @@ export class NativeServer {
       placement: this.placement,
       starter: this.starter,
     });
+    registerProjectRoutes(this.native, {
+      store: options.store,
+      workspaces,
+      pondChanges: this.pondChanges,
+      pondStreams: this.pondStreams,
+      history: this.history,
+      gitPond: this.gitPond,
+      pickers: this.pickers,
+      sources: this.sources,
+      prefsView: (key) => this.prefsView(key),
+    });
+    registerRoomRoutes(this.native, {
+      store: options.store,
+      room: this.room,
+      jobs: this.jobs,
+      memberNames: (id) => this.directoryLast?.value.ponds.find((p) => p.id === id)?.members.map((m) => m.name) ?? [],
+    });
+    registerTaskRoutes(this.native, { store: options.store, jobs: this.jobs });
   }
 
   private async returnToPond(id: string) {
@@ -743,15 +750,6 @@ export class NativeServer {
     if (area === "projects" && id && sub === "ducks" && parts.length === 4 && !store.getProject(id)) {
       throw new HttpError(404, "no such project");
     }
-    if (area === "projects" && id && sub === "changes" && parts.length === 4 && method === "GET") {
-      // Read-only: every Duck's changed files in the Pond by Stream, plus Main's uncommitted work.
-      // `?cached=1` answers the held list at once (and refreshes behind it); the Mac draws it, then asks again for the current one.
-      const reply = await this.pondChanges.read(id, {
-        cached: new URL(req.url ?? "", "http://x").searchParams.get("cached") === "1",
-      });
-      if (!reply) throw new HttpError(404, "no such project");
-      return this.json(res, 200, reply);
-    }
     if (area === "focus" && !id && parts.length === 2) {
       if (method === "GET") return this.json(res, 200, { sessionId: this.focus.current() });
       if (method === "POST") {
@@ -807,28 +805,6 @@ export class NativeServer {
         ...(b.answers !== undefined ? { answers: b.answers } : {}),
       });
       return this.json(res, 200, rule ? { ok: true, rule } : { ok: true });
-    }
-    if (area === "projects" && !id) {
-      if (method === "GET") {
-        // A git pond's Main place says which branch its folder is on.
-        const projects = await Promise.all(
-          store.listProjects().map(async (p) => {
-            const mainBranch = p.kind === "git" ? await mainBranchSoon(p.rootPath) : null;
-            return { ...p, ...this.prefsView(p.id), ...(mainBranch ? { mainBranch } : {}) };
-          }),
-        );
-        return this.json(res, 200, { projects });
-      }
-      if (method === "POST") {
-        const body = await this.body(req);
-        const rootPath = str(body.rootPath);
-        if (!rootPath) throw new HttpError(400, "rootPath is required");
-        return this.json(res, 201, { project: workspaces.addProject(rootPath, optionalName(body.name)) });
-      }
-    }
-    // Every Pond's Streams from the cached snapshot (no git); the daemon folds it into `/state.pondStreams`.
-    if (area === "pond-streams" && !id && method === "GET") {
-      return this.json(res, 200, { pondStreams: this.pondStreams.read() });
     }
     if (area === "directory" && !id && method === "GET") {
       return this.json(res, 200, await this.directory());
@@ -929,33 +905,6 @@ export class NativeServer {
       this.removeProject(key);
       return this.json(res, 200, cleanup ? { ok: true, cleanup } : { ok: true });
     }
-    if (
-      area === "projects" &&
-      id &&
-      sub === "history" &&
-      parts.length === 4 &&
-      (method === "GET" || method === "POST")
-    ) {
-      // "Turn on version history" for a plain-folder pond. GET says what a first commit would take; POST runs it, and
-      // commits what is in the folder only when the body carries `commit: true` (the person confirmed).
-      try {
-        if (method === "GET") {
-          const project = store.getProject(id);
-          if (!project) throw new HttpError(404, "no such project");
-          return this.json(res, 200, {
-            kind: project.kind,
-            ...(project.kind === "folder" ? { preview: await this.history.preview(id) } : {}),
-          });
-        }
-        const b = await this.body(req);
-        if (b.commit !== undefined && typeof b.commit !== "boolean")
-          throw new HttpError(400, "commit must be true or false");
-        return this.json(res, 200, await this.history.enableWithNote(id, { commit: b.commit === true }));
-      } catch (error) {
-        if (error instanceof HistoryError) return this.json(res, error.status, { error: error.message });
-        throw error;
-      }
-    }
     if (area === "github" && id === "status" && !sub && parts.length === 3) {
       // Read only: which GitHub sign-in (`gh`) this Mac uses, and, for a clone, whether the repository is private.
       if (method !== "GET") throw new HttpError(404, "not found");
@@ -963,18 +912,6 @@ export class NativeServer {
       const repo = githubRepoOf(url.searchParams.get("repo") ?? "");
       const visibility = status.ok && repo ? await this.github.visibility(repo) : undefined;
       return this.json(res, 200, { ...status, ...(repo ? { repo } : {}), ...(visibility ? { visibility } : {}) });
-    }
-    if (area === "projects" && id && sub === "git-pond" && parts.length === 4 && method === "POST") {
-      // "Make it a Git Pond": version history, a GitHub repo under the Owner's account (private unless asked), a push.
-      try {
-        const b = await this.body(req);
-        if (b.visibility !== undefined && b.visibility !== "private" && b.visibility !== "public")
-          throw new HttpError(400, "visibility must be private or public");
-        return this.json(res, 200, await this.gitPond.make(id, b.visibility === "public" ? "public" : "private"));
-      } catch (error) {
-        if (error instanceof HistoryError) return this.json(res, error.status, { error: error.message });
-        throw error;
-      }
     }
     if (area === "projects" && id && sub === "room" && parts[4] === "attachments" && parts.length === 6) {
       if (method !== "GET") throw new HttpError(404, "not found");
@@ -996,129 +933,18 @@ export class NativeServer {
         .end(found.bytes);
       return;
     }
-    if (
-      area === "projects" &&
-      id &&
-      sub === "room" &&
-      parts[4] === "tasks" &&
-      (parts.length === 5 || parts.length === 6)
-    ) {
+    // Forms of a moved Task route no route serves still meet its guard first (404 for an unknown project).
+    if (area === "projects" && id && sub === "room" && parts[4] === "tasks" && parts.length === 6) {
       if (!store.getProject(id)) throw new HttpError(404, "no such project");
-      if (method !== "POST") throw new HttpError(404, "not found");
-      const b = await this.body(req);
-      try {
-        if (parts.length === 5) {
-          const unknown = Object.keys(b).filter((k) => k !== "messageId" && k !== "parentTaskId");
-          if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
-          return this.json(res, 201, { task: this.jobs.fromMessage(id, b.messageId, b.parentTaskId) });
-        }
-        return this.json(res, 200, { task: await this.jobs.act(id, decodeURIComponent(parts[5]!), b) });
-      } catch (error) {
-        if (error instanceof TaskError) throw new HttpError(error.status, error.message);
-        throw error;
-      }
     }
-    if (area === "projects" && id && sub === "room" && parts[4] === "moments" && parts.length === 5) {
-      // The Room moments that need a person (Telegram and Cliq read these; room-moments.ts). Read-only: it does not
-      // mark the Room viewed, so polling never hides a notification from the Room's own unread count.
-      const project = store.getProject(id);
-      if (!project) throw new HttpError(404, "no such project");
-      if (method !== "GET") throw new HttpError(404, "not found");
-      const raw = url.searchParams.get("since");
-      if (raw !== null && !/^\d+$/.test(raw)) throw new HttpError(400, "since must be a whole number");
-      const members = this.directoryLast?.value.ponds.find((p) => p.id === id)?.members.map((m) => m.name) ?? [];
-      return this.json(
-        res,
-        200,
-        roomMoments({
-          store,
-          room: this.room,
-          projectId: id,
-          pondName: project.name,
-          since: raw === null ? 0 : Number(raw),
-          tasks: this.jobs.list(id),
-          people: members,
-        }),
-      );
-    }
+    // Room: the page and the post are routes; the live stream is here, and so is the guard (404 for an unknown project)
+    // that every other form of a Room path met first (a moved Task or moments route under another method, odd segments).
     if (area === "projects" && id && sub === "room" && (parts.length === 4 || parts.length === 5)) {
       if (!store.getProject(id)) throw new HttpError(404, "no such project");
       if (parts.length === 5) {
         if (parts[4] !== "stream" || method !== "GET") throw new HttpError(404, "not found");
         return this.roomStream(req, res, id);
       }
-      if (method === "GET") {
-        const num = (k: string): number | undefined => {
-          const raw = url.searchParams.get(k);
-          if (raw === null) return undefined;
-          const n = Number(raw);
-          if (!/^\d+$/.test(raw) || !Number.isSafeInteger(n)) throw new HttpError(400, `${k} must be a whole number`);
-          return n;
-        };
-        const since = num("since");
-        const before = num("before");
-        const limit = num("limit");
-        this.room.markViewed(id);
-        return this.json(res, 200, {
-          ...this.room.page(id, {
-            ...(since !== undefined ? { since } : {}),
-            ...(before !== undefined ? { before } : {}),
-            ...(limit !== undefined ? { limit: Math.min(200, Math.max(1, limit)) } : {}),
-          }),
-          tasks: this.jobs.list(id),
-        });
-      }
-      if (method === "POST") {
-        const b = await this.body(req, ROOM_ATTACH_BODY_BYTES);
-        const unknown = Object.keys(b).filter(
-          (k) => k !== "text" && k !== "level" && k !== "attachments" && k !== "replyTo",
-        );
-        if (b.replyTo !== undefined && typeof b.replyTo !== "string") throw new HttpError(400, "replyTo must be text");
-        if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
-        if (b.level !== undefined && b.level !== "room" && b.level !== "agents") {
-          throw new HttpError(400, "level must be room or agents");
-        }
-        try {
-          const post = this.room.personPost(
-            id,
-            b.text === undefined && b.attachments !== undefined ? "" : b.text,
-            b.level === "agents" ? "agents" : "room",
-            b.attachments,
-            b.replyTo as string | undefined,
-          );
-          return this.json(res, 201, { post: this.room.toPosts(id, [post])[0] });
-        } catch (error) {
-          if (error instanceof RoomError) throw new HttpError(400, error.message);
-          throw error;
-        }
-      }
-    }
-    if (area === "projects" && id && sub === "threads" && parts.length === 4 && method === "GET") {
-      // Every non-archived chat of one project, newest first (the phone's pond page; the fleet snapshot only holds the
-      // newest 100 native chats). Rows carry only what a thread row and its stream need.
-      const project = store.getProject(id);
-      if (!project) throw new HttpError(404, "no such project");
-      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit")) || 200));
-      const streams = new Map(store.listWorkspaces(id).map((w) => [w.id, w] as const));
-      const rows = store
-        .listSessions()
-        .filter((s) => !s.archivedAt && (s.workspaceId ? streams.has(s.workspaceId) : s.cwd === project.rootPath))
-        .sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || a.id.localeCompare(b.id));
-      return this.json(res, 200, {
-        total: rows.length,
-        threads: rows.slice(0, limit).map((s) => {
-          const w = s.workspaceId ? streams.get(s.workspaceId) : undefined;
-          return {
-            key: `squeak-native:${s.id}`,
-            title: s.title ?? "",
-            state: toFleetState(s.status, s.lastTurnEndedAt),
-            updatedAt: s.updatedAt,
-            cwd: s.cwd,
-            ...(w ? { workspaceTitle: w.title, branch: w.branch } : {}),
-            ...(s.duckId ? { duckId: s.duckId } : {}),
-          };
-        }),
-      });
     }
     if (area === "show-requests" && id === "stream" && parts.length === 3 && method === "GET") {
       return this.showStream(req, res);
@@ -1225,26 +1051,6 @@ export class NativeServer {
       return this.json(res, 200, {
         workspaces: rows.map((w, i) => (states[i] === "branch-deleted" ? { ...w, branchDeleted: true } : w)),
       });
-    }
-    if (area === "projects" && id && parts.length === 4 && method === "GET") {
-      if (sub === "branches") {
-        return this.json(res, 200, await this.pickers.branches(id, { fetch: url.searchParams.get("fetch") === "1" }));
-      }
-      if (sub === "pulls") return this.json(res, 200, await this.pickers.pulls(id));
-      if (sub === "issues") return this.json(res, 200, await this.pickers.issues(id));
-    }
-    if (area === "projects" && id === "clone" && !sub && method === "POST") {
-      const body = await this.body(req);
-      const url = str(body.url);
-      if (!url) throw new HttpError(400, "url is required");
-      return this.json(res, 201, {
-        project: await this.sources.clone(url, str(body.parentDir) ?? undefined, optionalName(body.name)),
-      });
-    }
-    if (area === "projects" && id && sub === "suggest-stream" && parts.length === 4 && method === "GET") {
-      const project = store.getProject(id);
-      if (!project) throw new HttpError(404, "no such project");
-      return this.json(res, 200, workspaces.suggest(project));
     }
     if (area === "projects" && id && sub === "workspaces" && method === "POST") {
       // A body is optional: none (or no `from`) is the usual new branch from the default.
