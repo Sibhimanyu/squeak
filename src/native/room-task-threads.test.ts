@@ -9,7 +9,6 @@ import { handleMcpMessage } from "./agent-tools.js";
 import { SessionHost } from "./host.js";
 import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
-import { TimelineLog } from "./timeline-log.js";
 import type { SessionRow } from "./types.js";
 import { WorkspaceManager } from "./workspaces.js";
 import { readRoomTaskDoc, taskDocOf } from "../shared/room-documents.js";
@@ -116,7 +115,7 @@ describe("Task threads (19.2, flag roomPostThreads)", () => {
   it("✅ lands on the card when the Task is done, with no finished line", async () => {
     const r = await rig(true);
     await r.pickUp();
-    const log = new TimelineLog(r.store.db);
+    const log = r.store.timelineLog();
     const at = new Date().toISOString();
     log.append(r.s.id, { type: "turn.started", turnId: "t1", promptMessageId: "m", text: r.job.text, at } as any);
     log.append(r.s.id, { type: "reply.done", turnId: "t1", messageId: "r1", text: "Spacing fixed.", at } as any);

@@ -15,7 +15,6 @@ import os from "node:os";
 import path from "node:path";
 
 import { logger } from "../utils/logger.js";
-import { flag } from "../squeak/flags.js";
 import type { HostEvent } from "./host.js";
 import type { FileClash } from "./file-locks.js";
 import type { DuckRow, DuckState, NativeStore, RoomAuthorKind, RoomLevel, RoomPostKind, RoomPostRow } from "./store.js";
