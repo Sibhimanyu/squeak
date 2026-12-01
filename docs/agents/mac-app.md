@@ -129,8 +129,12 @@ one shared view above the pages, `PondPageChrome`). Esc steps back one level (`E
   on open and select, never saves one, and drops a saved `.duck` entry (and `current`/`preview`) when it restores an old
   `tabs.pond.<id>` key. The old per-name `streamTabs` and `tabs.legacy.*` keys are no longer read (`adoptLegacy`,
   `adoptDucks`, `migrate` are gone). `AppModel.openDuckIds(pond:)` is the one read (the roster, less `TabStore.hiddenDucks`);
-  `streamThreads`, `hasDuckTab` and `resumableOpenChat` use it, and the classic strip starts the roster poll. Until 08.3b
-  sends the flag, closing a Duck tab in the classic strip only hides it for this run (`TabStore.closeDuck`, memory only,
-  forgotten by `reconcileDucks` when the roster stops listing it Open); the Duck stays Open and the tab is back after a
-  relaunch or when the Duck is chosen again. The new-layout strip (`PondWorkspaceStrip`) already drew Ducks from the roster.
+  `streamThreads`, `hasDuckTab` and `resumableOpenChat` use it, and the classic strip starts the roster poll. Closing or
+  reopening a Duck tab is the Duck's open flag (08.3b): the strip's close, the tab and sidebar menus (Close / Bring back),
+  ⌘W and the roster's Reopen all end in `NativeHostClient.setDuckOpen(duckId, open:)` (`POST /native/ducks/<id>/state`),
+  decided by `DuckTabPolicy.setOpen` (SqueakMacCore). `RoomClient.setOpen(duckId:)` and `DuckClient.perform(.setOpen)` call the same
+  method. Only the Host Mac sends it (`duckHostRef` is nil on a joined Pond): there the close is local (`TabStore.closeDuck`,
+  memory only, forgotten by `reconcileDucks` once the roster stops listing it Open) and the Duck's flag stays. A refused
+  close shows the tab again (`TabStore.showDuck`). Duck tabs no longer touch `closedChatTabs` (`WorkbenchPrefs` keeps it for
+  chats no Duck owns); ⇧⌘T does not reopen Ducks, bring one back from its menu or the roster. The new-layout strip (`PondWorkspaceStrip`) already drew Ducks from the roster.
 - Closed Ducks in the @ picker (cd/mac-picker-closed-names): `RoomThread.heading` is the Duck's name, open or closed, so the picker row and the inserted `@token` read the name (the daemon's `duckMentionTokens` matches the name for every Duck and the chat title only for a Closed one). A nameless import falls back to its chat title, else "Untitled chat". Typing a Closed Duck's chat title no longer finds it in the picker (the title still wakes it if typed by hand).

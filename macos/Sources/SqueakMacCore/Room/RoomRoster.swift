@@ -376,6 +376,10 @@ public struct DuckClient: Sendable {
     /// Runs a create / rename / role / open-or-closed request; answers the duck as the host now has it.
     public func perform(_ action: DuckAction) async throws -> PondDuck {
         struct R: Decodable { var duck: PondDuck }
+        if case .setOpen(let duck, let open) = action {
+            guard let d = try await host.setDuckOpen(duck, open: open) else { throw NativeHostError.badResponse }
+            return d
+        }
         let r = action.request
         let data = try await host.call(r.method, r.path, body: r.body, timeout: 15, maybeSent: r.method == "POST")
         do { return try JSONDecoder().decode(R.self, from: data).duck } catch { throw NativeHostError.badResponse }

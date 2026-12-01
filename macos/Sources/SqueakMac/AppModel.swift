@@ -474,6 +474,7 @@ final class AppModel {
     func closeDuckTab(_ s: HostSession, in workspace: SidebarWorkspace) -> SessionKey? {
         let shown = openDuckIds(pond: tabPond(of: s))
         let next = tabStore.closeDuck(TabItem.duckID(of: s), shown: shown)
+        if s.duckId != nil { setOpen(s, open: false) }
         return next.flatMap { chat(for: .duck($0))?.key }
     }
 
@@ -504,6 +505,9 @@ final class AppModel {
     func closeTabs(ofDuck id: String) {
         tabStore.hideDuck(id)
     }
+
+    /// A Duck's tab shows again (it was opened, or the host refused its close).
+    func showTab(ofDuck id: String) { tabStore.showDuck(id) }
 
     private func saveTabs(_ pond: String) { saveTabs([pond]) }
 
