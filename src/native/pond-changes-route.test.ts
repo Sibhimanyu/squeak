@@ -4,13 +4,17 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SessionHost } from "./host.js";
 import { PondChangesReader } from "./pond-changes.js";
 import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
 import { WorkspaceManager } from "./workspaces.js";
+
+// Every case spawns real git (init, worktrees, commits), which takes seconds on a loaded Mac: the 20 s default flaked
+// under the full CI run (#659, #669, #678), so this file gets a longer budget. Nothing else is slowed.
+vi.setConfig({ testTimeout: 60_000 });
 
 const open: Array<() => Promise<void>> = [];
 afterEach(async () => {
