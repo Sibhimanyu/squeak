@@ -1,3 +1,7 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import { pondOf } from "./pond-of.js";
@@ -72,11 +76,11 @@ describe("pondOf", () => {
     expect(pondOf(store, s)?.id).toBe(main.id);
   });
 
-  it("lenient ignores a trailing slash; strict is the exact folder", () => {
+  it("a trailing slash does not matter, strict or lenient", () => {
     const { store, main, chat } = setup();
     const s = chat(`${main.rootPath}/`);
     expect(pondOf(store, s, { lenient: true })?.id).toBe(main.id);
-    expect(pondOf(store, s)).toBeNull();
+    expect(pondOf(store, s)?.id).toBe(main.id);
   });
 
   it("the strict, own and lenient callers agree on a plain Main chat", () => {
@@ -86,5 +90,53 @@ describe("pondOf", () => {
       (p) => p?.id,
     );
     expect(ids).toEqual([main.id, main.id, main.id]);
+  });
+});
+
+describe("pondOf matches by realpath", () => {
+  function linked() {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pond-of-")));
+    const p = path.join(base, "p");
+    fs.mkdirSync(p);
+    const link = path.join(base, "link");
+    fs.symlinkSync(p, link);
+    const store = new NativeStore(":memory:");
+    const project = store.createProject({ name: "P", rootPath: p, defaultBranch: "main", kind: "folder" });
+    const s = store.createSession({
+      cwd: `${link}/`,
+      agent: "claude",
+      model: "sonnet",
+      permissionMode: "default",
+      title: "Chat",
+      workspaceId: null,
+    });
+    return { base, p, link, store, project, s };
+  }
+
+  it("a chat behind a symlink with a trailing slash joins the project's Pond, in every caller's mode", () => {
+    const { base, store, project, s } = linked();
+    try {
+      expect(pondOf(store, s)?.id).toBe(project.id);
+      expect(pondOf(store, s, { own: true })?.id).toBe(project.id);
+      expect(pondOf(store, s, { lenient: true })?.id).toBe(project.id);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it("a missing folder compares as the plain string", () => {
+    const { store, chat, main } = setup();
+    expect(pondOf(store, chat(`${main.rootPath}/`), { lenient: true })?.id).toBe(main.id);
+    expect(pondOf(store, chat("/tmp/pond-of/nope"))).toBeNull();
+  });
+
+  it("duplicate rows resolve oldest first, never by name", () => {
+    const { base, link, store, project, s } = linked();
+    try {
+      store.createProject({ name: "P", rootPath: link, defaultBranch: "main", kind: "folder" });
+      expect(pondOf(store, s)?.id).toBe(project.id);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
   });
 });
