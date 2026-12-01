@@ -1111,17 +1111,12 @@ function createRelay(deps) {
    *   200 {pondId, pond:{pondId,name}, invitation}   (Decline: 200 {invitation})
    *   refusal {error, code, message, invitation}     `invitation` is always the fresh view; `error` keeps the old words the
    *   deployed web reads (403 email, 409 full, 409 state + `state`, 404 invite), `code` is the rule's own.
-   * The older Mac's POST /invites/<id>/accept | /decline are aliases (legacy = true): the same answer plus `invite` (the old
-   * record they read) and `error` = the rule's code, with the masked address on a wrong address.
    */
-  async function handleInvitation(req, res, method, mac, inviteId, verb, legacy = false) {
+  async function handleInvitation(req, res, method, mac, inviteId, verb) {
     const out = (status, body) => send(res, status, body, NO_STORE);
     if (method !== "POST") return out(405, {});
     const user = await peopleUser(req, mac);
     if (!user) return out(401, { error: "signin" });
-    const old = async () => ({
-      invite: await deps.people.viewOf(await deps.people.getInvite(inviteId), { userId: user.userId, owner: true }),
-    });
     try {
       if (verb === "join") {
         const done = await pondAccess.join(user, inviteId);
@@ -1129,23 +1124,18 @@ function createRelay(deps) {
           pondId: done.pond.pondId,
           pond: done.pond,
           invitation: done.invitation,
-          ...(legacy ? await old() : {}),
         });
       }
       const done = await pondAccess.decline(user, inviteId);
-      return out(200, { invitation: done.invitation, ...(legacy ? await old() : {}) });
+      return out(200, { invitation: done.invitation });
     } catch (e) {
-      const r = refusalOf(e, legacy);
-      if (legacy && r.body.code === "wrong-address") {
-        const row = await deps.people.getInvite(inviteId);
-        if (row) r.body.masked = mailing.maskEmail(row.email);
-      }
+      const r = refusalOf(e);
       return out(r.status, r.body);
     }
   }
 
   /** What a refusal of the Invitation module is on the wire (see handleInvitation). */
-  function refusalOf(e, legacy = false) {
+  function refusalOf(e) {
     if (!(e && e.name === "PeopleError")) throw e;
     const code = e.code;
     const status =
@@ -1157,9 +1147,8 @@ function createRelay(deps) {
             ? 403
             : 409;
     const was = code.startsWith("was-") ? code.slice(4) : undefined;
-    const error = legacy
-      ? code
-      : code === "wrong-address"
+    const error =
+      code === "wrong-address"
         ? "email"
         : code === "pond-full"
           ? "full"
@@ -1174,7 +1163,7 @@ function createRelay(deps) {
         error,
         code,
         message: INVITE_WORDS[code] || e.message,
-        ...(was && !legacy ? { state: was } : {}),
+        ...(was ? { state: was } : {}),
         ...(e.invitation ? { invitation: e.invitation } : {}),
       },
     };
@@ -1689,12 +1678,10 @@ function createRelay(deps) {
    * GET /invites answer the same: {invitations:[InvitationView], invites:[{inviteId, pondId, pond, inviter, role, state,
    * expiresAt, invitation}]} (the old rows carry `inviter` as a string; the view's is {name}). Listed: the pending
    * invitations for the account's verified address, and the ones it joined whose Pond the Owner's Mac has not yet opened to it
-   * (state "joined": the device draws "Connecting"). Join and Decline: handleInvitation (POST /invites/<id>/accept is its alias).
+   * (state "joined": the device draws "Connecting"). Join and Decline: handleInvitation.
    */
-  async function handleMyInvites(req, res, method, mac, parts) {
+  async function handleMyInvites(req, res, method, mac) {
     const out = (status, body) => send(res, status, body, NO_STORE);
-    if (parts.length !== 1)
-      return handleInvitation(req, res, method, mac, parts[1], parts[2] === "accept" ? "join" : "decline", true);
     if (method !== "GET") return out(405, {});
     const user = await peopleUser(req, mac);
     if (!user || !user.email) return out(401, { error: "signin" });
@@ -1795,18 +1782,7 @@ function createRelay(deps) {
       if (route === "/account/ponds") return await handleAccountPonds(req, res, method, mac);
       if (route === "/account/pond-leaves") return await handlePondLeave(req, res, method, mac);
       if (route === "/account/pond-devices") return await handlePondDevice(req, res, method, mac);
-      if (
-        route === "/account/invitations" ||
-        route === "/invites" ||
-        /^\/invites\/[^/]+\/(accept|decline)$/.test(route)
-      )
-        return await handleMyInvites(
-          req,
-          res,
-          method,
-          mac,
-          route.startsWith("/invites/") ? route.split("/").slice(1) : ["list"],
-        );
+      if (route === "/account/invitations" || route === "/invites") return await handleMyInvites(req, res, method, mac);
       {
         const m = /^\/ponds\/([^/]+)\/share$/.exec(route);
         if (m) return await handlePondInvites(req, res, method, mac, [m[1], "share"]);

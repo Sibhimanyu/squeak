@@ -191,7 +191,7 @@ v.role === "viewer" ? "viewer" : "member"`. Two sources answer "who owns it" and
 - 2,315 lines, one closure, about 50 functions, every route family mixed: accounts and tokens, Mac provisioning and quota, avatars,
   Zoho OAuth, invitations and mail, People sheet, devices, overview, guests, blobs, store routes, notices. Header comment `:1`-`:103`
   duplicates the route list and is already stale in places (for example it describes `/account/devices` and the legacy
-  `/invites/*` aliases at length but not `/ponds/<id>/share`).
+  `/invites/*` list at length but not `/ponds/<id>/share`).
 - Dispatch order is the auth model: `handle` (`:1895`) checks the gate, then public routes, then cookie/app-token routes, then
   decides a Mac key, an account token, a pond token or the relay key by header presence (`:1949`-`:2095`). Two headers can name
   a Mac key (`x-squeak-mac-key` and a non-operator `x-squeak-relay`, `:1960`-`:1962`), and `/changes` has its own early branch
@@ -203,9 +203,8 @@ v.role === "viewer" ? "viewer" : "member"`. Two sources answer "who owns it" and
 
 ### 5.5 Dead, legacy and temporary code kept alive
 
-- `handleInvitation(... legacy)` and `refusalOf(e, legacy)` (`:1151`, `:1184`) keep the old Mac's `/invites/<id>/accept|decline`
-  answer shapes, although the version gate refuses Macs below 2.35.0 on Pond routes (`client-gate.js:14`). The aliases are
-  reachable only by a Mac the gate lets through, which already speaks the new route.
+- The old Mac's `/invites/<id>/accept|decline` aliases (`handleInvitation(... legacy)`, `refusalOf(e, legacy)`) are gone (02.10); the
+  version gate refuses Macs below 2.35.0 on Pond routes (`client-gate.js:14`). `GET /invites` (the list) stays for older apps.
 - `TOKEN_ROUTES` forward in `appsail/server.js:10`-`:55` is labelled TEMPORARY until `squeak-live` replaces `/token`; `/token`,
   `/pond-stream`, `/live/token`, `/live/publish` and `publishNotice` to the shared channel remain. The `sharedNotice` flag is
   commented as an off-switch "once every client sends `channel`" (`:311`).
@@ -277,8 +276,8 @@ Ranked by leverage per risk. 1 helps 2 and 3.
   because the tables are readable by the server and enforce uniqueness.
 - **Do we still support a relay without the people tables (`SQUEAK_PEOPLE_TABLES` off)?** It costs 65 guards. Recommend: no, make
   the tables required and delete the fallback branches.
-- **Can the old Mac `/invites/<id>/accept|decline` aliases and the shared `CLIQ_KEY` go?** Recommend: aliases yes now (the gate
-  refuses Macs below 2.35.0); `CLIQ_KEY` on its 2027-03-01 date.
+- **Can the old Mac `/invites/<id>/accept|decline` aliases and the shared `CLIQ_KEY` go?** Aliases: done in 02.10 (the gate
+  refuses Macs below 2.35.0); `CLIQ_KEY` recommend: on its 2027-03-01 date.
 - **Is the pairing-era account surface (`/account/link`, `/link-ticket`, `/device-request`) still a product feature?** The owner's
   rule is "no pairing codes anywhere" and iPhone is deferred. Recommend: confirm and mark it iPhone-only, then retire with iPhone.
 - **Who enforces a Viewer?** The relay refuses a Viewer's Room post and command by account; the Mac also enforces `decide`.

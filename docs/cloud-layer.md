@@ -385,8 +385,7 @@ email, ok, status, invitation, invite, queued } | { email, ok: false, status, er
 - **One Join route**: `POST /account/invitations/<id>/join` -> `200 { pondId, pond, invitation }`; `/decline` -> `200 { invitation }`.
   Refusals: `{ error, code, message, invitation }` with the old words the deployed web reads in `error` (403 `email`, 409 `full`,
   409 `state` + `state`, 404 `invite`) and the rule's own in `code`.
-- Aliases for older Macs: `POST /invites/<id>/accept` and `/decline` answer the same plus `invite` (the old record) and the rule's
-  code in `error`; a wrong address also carries `masked`.
+- The old aliases `POST /invites/<id>/accept` and `/decline` are gone (02.10); the version gate already refuses Macs below 2.35.0.
 - `GET /invites/preview?code=<inviteId>` (no sign-in) is unchanged (masked address, state, first names).
 
 Removed: the long-code and link invites, six-character codes, `POST /ponds/<id>/invites/email` (it took links),
