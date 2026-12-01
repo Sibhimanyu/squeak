@@ -39,8 +39,8 @@ export function needsYouReason(session: NeedsYouInput, nowMs: number): NeedsYouR
     },
     { nowMs },
   ).needsYou?.reason;
-  // A fleet state has no awaiting_plan, so `plan` is unreachable here; never let it widen the old union.
-  return !reason || reason === "plan" ? null : reason;
+  // A fleet state has no awaiting_plan and no access request, so `plan` and `access` are unreachable here; never widen the old union.
+  return !reason || reason === "plan" || reason === "access" ? null : reason;
 }
 
 /** An error the person has not seen, still young enough to count. */

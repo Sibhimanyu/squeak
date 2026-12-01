@@ -724,6 +724,9 @@ describe("the Owner answers an access request (13.2b)", () => {
 
   it("Allow once starts exactly one Duck with the Member's message, leaves the policy alone, and cannot be used again", async () => {
     await ask(B, "ans-key-0001");
+    // 13.2c: the Owner's Mac lists it for the Room's Needs you; the Member's Mac lists nothing to answer.
+    expect(A.service.ownerRequests(pondId).map((r) => r.key)).toEqual(["ans-key-0001"]);
+    expect(B.service.ownerRequests(pondId)).toEqual([]);
     lines.length = 0;
     const policy = (await A.service.view(pondId)).policy;
     expect(await A.service.answerRequest(pondId, "ans-key-0001", { choice: "allow-once" })).toEqual({
@@ -735,6 +738,7 @@ describe("the Owner answers an access request (13.2b)", () => {
     expect(lines.filter((l) => l.ref)).toEqual([expect.objectContaining({ ref: "ok:ans-key-0001" })]);
     expect((await A.service.view(pondId)).policy).toEqual(policy);
     expect((await A.service.view(pondId)).requests ?? []).toEqual([]);
+    expect(A.service.ownerRequests(pondId)).toEqual([]);
     // The thread is the Member's: their request id is on it.
     expect((await A.service.threads(pondId)).some((t) => t.requester?.requestId === "ans-key-0001")).toBe(true);
     // A second answer is a 409, a second replay starts nothing, and no other start of theirs may use the grant.

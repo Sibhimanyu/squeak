@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import { pondCounts, type PondCounts } from "../fleet/pond-counts.js";
 import {
   classify,
+  classifyAccessRequest,
   rollup,
   type ChatClassification,
   type ChatNeedsYouReason,
@@ -246,6 +247,43 @@ export interface RoomThread {
   filesChanged?: number;
 }
 
+/** An open Member access request as the Room's host hands it over (the Owner's Mac only; structurally `AccessRequestView`). */
+export interface OpenAccessRequest {
+  key: string;
+  requestId: string;
+  memberId: string;
+  name: string;
+  action: string;
+  title: string;
+  text?: string;
+  at: number;
+  mine: boolean;
+}
+
+/**
+ * An Owner-only Needs-you item (13.2c): same shape as a Duck's question (`ask`), with the three answers a request takes
+ * as its options (Allow once, Decline, Open). It is not a post and never in the Room feed; `chatStatus` is the one rule's
+ * rollup (reason `access`), which is what counts it and raises its notice.
+ */
+export interface AccessAskItem {
+  kind: "access";
+  id: string;
+  ownerOnly: true;
+  memberId: string;
+  name: string;
+  action: string;
+  title: string;
+  at: number;
+  ask: RoomAsk;
+  chatStatus: ChatRollup;
+}
+
+export const ACCESS_ASK_OPTIONS: RoomAsk["options"] = [
+  { letter: "A", text: "Allow once", recommended: false },
+  { letter: "B", text: "Decline", recommended: false },
+  { letter: "C", text: "Open", recommended: false },
+];
+
 export type { RoomAsk, RoomDucklings, RoomProgress, RoomTurn } from "./room-turns.js";
 
 export const DUCK_NAME_MAX = 32;
@@ -334,6 +372,8 @@ export interface RoomOptions {
   summaryWriters?: SummaryWriterPort[];
   /** A chat's Ducklings now (the host's `helpersOf`). Absent: none run (tests with no host). */
   helpers?: (sessionId: string) => DuckHelpers | null;
+  /** The pond's open Member access requests (the Owner's Mac; a Member's own asks, `mine`, are ignored). */
+  accessRequests?: (projectId: string) => OpenAccessRequest[];
 }
 
 /** Emits `post` (a `RoomPostRow`) for every new post. */
@@ -790,7 +830,14 @@ export class Room extends EventEmitter {
       limit?: number;
       /** Every stored row (an agent's `read_room`), not the readable feed. */ all?: boolean;
     },
-  ): { posts: RoomPost[]; latestSeq: number; threads: RoomThread[]; turns: RoomTurn[]; counts?: PondCounts } {
+  ): {
+    posts: RoomPost[];
+    latestSeq: number;
+    threads: RoomThread[];
+    turns: RoomTurn[];
+    counts?: PondCounts;
+    accessAsks?: AccessAskItem[];
+  } {
     const limit = Math.min(200, Math.max(1, opts.limit ?? 100));
     const rows = this.store.roomPosts(projectId, {
       ...(opts.since !== undefined ? { since: opts.since } : {}),
@@ -815,6 +862,7 @@ export class Room extends EventEmitter {
       threads: this.threads(projectId),
       turns: this.turns(projectId, from, to),
       counts: this.duckCounts(projectId),
+      ...this.accessAsksField(projectId),
     };
   }
 
@@ -1260,8 +1308,41 @@ export class Room extends EventEmitter {
     return out.sort((a, b) => b.lastActiveAt - a.lastActiveAt || a.id.localeCompare(b.id));
   }
 
-  /** The pond dashboard's numbers over the ducks `listDucks` lists (`fleet/pond-counts.ts`). */
+  /** The Owner's access-request asks for a pond, oldest first (13.2c). Never a Room post. */
+  accessAsks(projectId: string): AccessAskItem[] {
+    const open = (this.options.accessRequests?.(projectId) ?? []).filter((r) => !r.mine);
+    return open
+      .sort((a, b) => a.at - b.at)
+      .map((r) => ({
+        kind: "access" as const,
+        id: `access:${r.key}`,
+        ownerOnly: true as const,
+        memberId: r.memberId,
+        name: r.name,
+        action: r.action,
+        title: r.title,
+        at: r.at,
+        ask: {
+          question: `${r.name} asks to ${r.action === "start-duck" ? "start a Duck" : "message a Duck"}: ${r.title}`,
+          options: ACCESS_ASK_OPTIONS.map((o) => ({ ...o })),
+          requestId: r.key,
+        },
+        chatStatus: rollup([classifyAccessRequest(new Date(r.at).toISOString())]),
+      }));
+  }
+
+  private accessAsksField(projectId: string): { accessAsks?: AccessAskItem[] } {
+    const asks = this.accessAsks(projectId);
+    return asks.length ? { accessAsks: asks } : {};
+  }
+
+  /** The pond dashboard's numbers over the ducks `listDucks` lists (`fleet/pond-counts.ts`), and the Owner's open access requests. */
   duckCounts(projectId: string): PondCounts {
+    const counts = this.duckCountsOfDucks(projectId);
+    return { ...counts, needsYou: counts.needsYou + this.accessAsks(projectId).length };
+  }
+
+  private duckCountsOfDucks(projectId: string): PondCounts {
     return pondCounts(
       this.listDucks(projectId).map((d) => ({
         open: d.open,

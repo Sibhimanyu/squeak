@@ -20,7 +20,7 @@
 /** A native status (`src/native/types.ts` `SessionStatus`), a legacy native name, or a fleet state. */
 export type ChatStatusName = string;
 
-export type ChatNeedsYouReason = "approval" | "question" | "plan" | "looping" | "stalled" | "failed";
+export type ChatNeedsYouReason = "approval" | "question" | "plan" | "looping" | "stalled" | "failed" | "access";
 
 export type ChatActivity = "working" | "needs_you" | "error" | "idle";
 
@@ -152,6 +152,19 @@ export function classify(input: ChatStatusInput, ctx: ChatStatusContext): ChatCl
   return out;
 }
 
+/**
+ * An open Member access request, as the Owner's Needs you sees it (13.2c): not a chat, but classified the same way so it
+ * counts (`rollup`), notices (`transition`) and sorts like a Duck's question. `since` is when it was asked (ISO).
+ */
+export function classifyAccessRequest(since?: string | undefined): ChatClassification {
+  return {
+    busy: false,
+    activity: "needs_you",
+    needsYou: since ? { reason: "access", since } : { reason: "access" },
+    recent: true,
+  };
+}
+
 /** What a row carries on the wire: the classification without `activity` (a row says `working`, a rollup says the word). */
 export interface ChatStatusWire {
   working: boolean;
@@ -202,7 +215,7 @@ export interface ChatNotice {
 /**
  * Which notice kinds a surface wants. Structurally the daemon's per-channel notify settings (`ChannelNotify`), so a
  * channel's settings pass as they are; every field is optional and a missing one means on. Only approvals and
- * questions (a plan is a question) have a switch; looping, stalled and failed have none.
+ * questions (a plan or an access request is a question) have a switch; looping, stalled and failed have none.
  */
 export interface NoticeSettings {
   muted?: boolean;
@@ -214,7 +227,7 @@ function noticeWanted(kind: ChatNeedsYouReason, settings: NoticeSettings | undef
   if (!settings) return true;
   if (settings.muted) return false;
   if (kind === "approval") return settings.approval !== false;
-  if (kind === "question" || kind === "plan") return settings.question !== false;
+  if (kind === "question" || kind === "plan" || kind === "access") return settings.question !== false;
   return true;
 }
 
