@@ -1205,3 +1205,47 @@ describe("a role's tool kinds (22.8)", () => {
     expect((await can("Bash", { command: "ls" }, {})).behavior).toBe("allow");
   });
 });
+
+describe("a Duckling never exceeds its Duck (21.13)", () => {
+  async function started(mode: "default" | "bypassPermissions") {
+    const f = fakeQuery();
+    const { h, log } = hooks(() => ({ decision: "allow", answers: { q1: "A" } }));
+    const r = new ClaudeRunner({ cwd: "/dir", model: "m", permissionMode: mode, hooks: h, queryFn: f.queryFn });
+    await r.send("go");
+    await tick();
+    const options = f.calls[0]!;
+    type Can = (n: string, i: Record<string, unknown>, c: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    type Hook = (i: unknown) => Promise<{ hookSpecificOutput?: Record<string, unknown> }>;
+    const hook = (options.hooks as { PreToolUse: { hooks: Hook[] }[] }).PreToolUse[0]!.hooks[0]!;
+    return { can: options.canUseTool as Can, hook, log };
+  }
+
+  it("denies a subagent's question, chat start, hand-off and own subagents, and no request reaches people", async () => {
+    const { can, log } = await started("default");
+    const sub = { agentID: "sub1" };
+    for (const tool of ["AskUserQuestion", "mcp__squeak__start_chat", "mcp__squeak__hand_off", "Agent", "Task"]) {
+      expect(await can(tool, { questions: [] }, sub), tool).toMatchObject({ behavior: "deny" });
+    }
+    expect(String((await can("AskUserQuestion", {}, sub)).message)).toMatch(/ask your Duck/i);
+    expect(log.requests).toEqual([]);
+  });
+
+  it("leaves the Duck itself and a subagent's ordinary tools alone", async () => {
+    const { can } = await started("default");
+    expect((await can("mcp__squeak__start_chat", {}, {})).behavior).toBe("allow");
+    expect((await can("mcp__squeak__hand_off", {}, {})).behavior).toBe("allow");
+    expect((await can("AskUserQuestion", {}, {})).behavior).toBe("allow");
+    expect((await can("Read", {}, { agentID: "sub1" })).behavior).toBe("allow");
+    expect((await can("mcp__squeak__post_to_room", {}, { agentID: "sub1" })).behavior).toBe("allow");
+  });
+
+  it("the PreToolUse hook says the same in every mode, so Skip approvals does not open it", async () => {
+    const { hook } = await started("bypassPermissions");
+    for (const tool of ["AskUserQuestion", "mcp__squeak__start_chat", "mcp__squeak__hand_off", "Agent"]) {
+      const out = (await hook({ tool_name: tool, tool_input: {}, agent_id: "sub1" })).hookSpecificOutput;
+      expect(out, tool).toMatchObject({ permissionDecision: "deny" });
+    }
+    expect((await hook({ tool_name: "AskUserQuestion", tool_input: {} })).hookSpecificOutput).toBeUndefined();
+    expect((await hook({ tool_name: "Read", tool_input: {}, agent_id: "sub1" })).hookSpecificOutput).toBeUndefined();
+  });
+});
