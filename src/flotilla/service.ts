@@ -75,7 +75,7 @@ import {
   type PondInvites,
 } from "./invites-port.js";
 import { RelayRefused, type AccountDevice, type AccountNames, type PondRelay, type TokenScope } from "./relay.js";
-import { personName } from "../native/room-voice.js";
+import { grantedLine, personName } from "../native/room-voice.js";
 import { planStart, type StartAnswer } from "../native/chat-starter.js";
 import type { RoomPort, RoomSignedDoc } from "./room-sync.js";
 import { IdempotencyLedger, memoryKeys, type KeyBackend } from "./idempotency.js";
@@ -135,6 +135,7 @@ import {
   type Role,
   type ThreadEvent,
   ALLOWED_REF,
+  ALLOWED_ONCE_REF,
 } from "./types.js";
 
 /** A P-256 public point as standard base64 (x963, 65 bytes, starts 0x04), or null: what a device request's keys must be. */
@@ -2796,6 +2797,8 @@ export class FlotillaService extends EventEmitter {
   async setPolicy(
     pondId: string,
     input: { reachDucks?: unknown; startDucks?: unknown; overrides?: Record<string, unknown> },
+    /** `quiet`: the caller says its own Room line (Always allow, 13.6), so this change adds none. */
+    opts: { quiet?: boolean } = {},
   ): Promise<PondPolicy> {
     const pond = this.activePond(pondId);
     this.allow(pond, "set-policy", {}, "Only an owner can change what Members may do.");
@@ -2858,7 +2861,7 @@ export class FlotillaService extends EventEmitter {
         ...(pond.gitRemote ? { gitRemote: pond.gitRemote } : {}),
         policy: next,
       } satisfies PondMeta);
-      await this.ripple(pondId, "changed what members may do").catch(() => undefined);
+      if (!opts.quiet) await this.ripple(pondId, "changed what members may do").catch(() => undefined);
     }
     this.emit("changed", pondId);
     return next;
@@ -5400,11 +5403,15 @@ export class FlotillaService extends EventEmitter {
     };
     try {
       if (answer.choice === "always-allow") {
-        await this.setPolicy(pondId, {
-          overrides: {
-            [found.memberId]: found.action === "start-duck" ? { startDucks: "members" } : { reachDucks: "direct" },
+        await this.setPolicy(
+          pondId,
+          {
+            overrides: {
+              [found.memberId]: found.action === "start-duck" ? { startDucks: "members" } : { reachDucks: "direct" },
+            },
           },
-        });
+          { quiet: true },
+        );
       } else {
         pond.grants = [...(pond.grants ?? []), { memberId: found.memberId, action: found.action, key: found.key }];
       }
@@ -5415,14 +5422,18 @@ export class FlotillaService extends EventEmitter {
       reopen();
       throw error;
     }
-    const title = (found.title ?? found.text).replace(/\s+/g, " ").slice(0, 60);
-    await this.ripple(
-      pondId,
-      found.action === "start-duck" ? `was allowed to start the duck "${title}"` : "was allowed to message a duck",
-      { id: found.memberId, name: found.name },
-      undefined,
-      ALLOWED_REF + found.key,
-    ).catch(() => undefined);
+    // Always allow leaves one quiet Room line; Allow once leaves none, only the signal the Member's Mac clears "Waiting" by.
+    const owner = members.get(this.selfId(pond));
+    if (answer.choice === "always-allow")
+      await this.ripple(
+        pondId,
+        grantedLine(owner ? this.shownName(pond, owner) : this.identity.name, this.shownName(pond, from), found.action),
+        undefined,
+        undefined,
+        ALLOWED_REF + found.key,
+      ).catch(() => undefined);
+    else
+      await this.ripple(pondId, "allowed", undefined, undefined, ALLOWED_ONCE_REF + found.key).catch(() => undefined);
     return { key: found.key, state: "allowed" };
   }
 

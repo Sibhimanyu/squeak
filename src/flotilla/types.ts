@@ -121,6 +121,8 @@ export function memberOfDevice(members: Map<string, MemberDoc>, deviceId: string
 /** What a Ripple is about, so a surface can filter without reading its words. Absent on older Ripples and unsorted ones. */
 /** A ripple's `ref` that starts with this says the Owner allowed that request (the Room line id is `ln-ok-<key>`, not a decline). */
 export const ALLOWED_REF = "ok:";
+/** The same, for Allow once: the Member's Mac still hears it (`ln-ok-<key>`), but it is a quiet signal, never a line in the Room (13.6). */
+export const ALLOWED_ONCE_REF = "ok1:";
 
 export const RIPPLE_KINDS = [
   "finished",

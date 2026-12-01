@@ -476,12 +476,16 @@ once (a second answer is a 409, an unknown request a 404), and are token-gated l
   attributed to them. A request replays once (`replayed`); a second replay is a 409. Policy is unchanged. If the replay
   fails (the Duck is gone, the project is not here) the request goes back to open and the grant is dropped.
 - **Always allow**: writes that person's override through `setPolicy` (signed Pond meta): `startDucks: members` for a
-  start-duck, `reachDucks: direct` for a message-duck. Then the request replays as above (no grant is needed).
+  start-duck, `reachDucks: direct` for a message-duck (quietly: no "changed what members may do" line). Then the request
+  replays as above (no grant is needed). It leaves one quiet Room line from `RoomVoice.grantedLine`, "Sibhi let Asha start
+  Ducks" ("message Ducks"), names through `shownName` (left/Former marks) (13.6).
 - **Decline** with a reason (cut to 200 characters): the request stays `declined` for 24 h (it blocks asking again) and the
   Room says `declined ...: <reason>` in the line the Member's Mac already reads (`ln-dec-<key>`).
 
 An answered request stays in `requests` as `allowed` for 24 h, off the open list. The Member's Mac hears an allow from the Room
-line `ln-ok-<key>` (ripple `ref` `ok:<key>`) and stops saying "waiting"; it is not read as a decline.
+doc `ln-ok-<key>` and stops saying "waiting"; it is not read as a decline. Always allow's doc is the visible line (ripple
+`ref` `ok:<key>`). Allow once leaves no line: its doc is a `working` post (ripple `ref` `ok1:<key>`), which no Room feed
+shows and `RoomSync.read` skips, kept only as the signal.
 
 Routes (`POST /native/ponds/<id>/requests/<key>/...`, body `{ pondId }`):
 

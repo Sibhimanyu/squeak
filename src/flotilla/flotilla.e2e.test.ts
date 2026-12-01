@@ -734,8 +734,9 @@ describe("the Owner answers an access request (13.2b)", () => {
       state: "allowed",
     });
     expect(started).toEqual([{ text: "Fix the footer", agent: "claude", model: "m" }]);
-    // The Room line that tells the Member is an "allowed" line, never a decline.
-    expect(lines.filter((l) => l.ref)).toEqual([expect.objectContaining({ ref: "ok:ans-key-0001" })]);
+    // Allow once leaves no Room line (13.6): only the signal the Member's Mac stops saying "Waiting" by, never a decline.
+    expect(lines.filter((l) => l.ref)).toEqual([expect.objectContaining({ text: "allowed", ref: "ok1:ans-key-0001" })]);
+    expect(lines.some((l) => /allowed to|let /.test(l.text))).toBe(false);
     expect((await A.service.view(pondId)).policy).toEqual(policy);
     expect((await A.service.view(pondId)).requests ?? []).toEqual([]);
     expect(A.service.ownerRequests(pondId)).toEqual([]);
@@ -783,7 +784,12 @@ describe("the Owner answers an access request (13.2b)", () => {
 
   it("Always allow writes that person's override (and only theirs) and the request starts", async () => {
     await ask(C, "ans-key-0003");
+    lines.length = 0;
     await A.service.answerRequest(pondId, "ans-key-0003", { choice: "always-allow" });
+    // Always allow leaves one quiet Room line.
+    expect(lines.filter((l) => / let /.test(l.text) || /changed what/.test(l.text)).map((l) => l.text)).toEqual([
+      "Ora let Cai start Ducks",
+    ]);
     expect(started.map((s) => s.text)).toEqual(["Fix the footer", "Fix the footer"]);
     expect(await overrides()).toEqual({ [C.service.me.id]: { startDucks: "members" } });
     allowed(C, "ans-key-0003");
