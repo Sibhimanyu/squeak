@@ -87,7 +87,7 @@ struct PondActionsSection: View {
 
     enum Confirm: Identifiable { case rotate; var id: Self { self } }
 
-    private var can: PondCan { detail?.can ?? PondCan(role: pond.role) }
+    private var can: PondCan { ponds.chrome(key: pond.id).can }
 
     var body: some View {
         let canWrite = ponds.freshness(pond).canWrite
