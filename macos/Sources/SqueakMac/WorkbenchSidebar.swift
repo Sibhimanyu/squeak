@@ -23,6 +23,8 @@ struct WorkbenchSidebar: View {
     @AppStorage("sidebarShowHiddenPonds") private var showHiddenPonds = false
     /// Ducks mode: the ponds whose ducks are grouped by branch (JSON list of pond keys; `DuckGroupPrefs`).
     @AppStorage("sidebarDucksByBranch") private var groupedPonds = "[]"
+    /// 11.4a: the Streams layout (the daemon's `pondStreams`), off until switched on: `defaults write <bundle id> sidebarStreams -bool true`.
+    @AppStorage(SidebarStreamsFlag.key) private var sidebarStreams = false
     /// All, Shared (out or with me) or Not shared (`PondSharing.Scope` raw value).
     @AppStorage("sidebarPondScope") private var pondScope = PondSharing.Scope.all.rawValue
     private var scope: PondSharing.Scope { PondSharing.Scope.restore(pondScope) }
@@ -450,7 +452,11 @@ struct WorkbenchSidebar: View {
                     if let pond = PondsModel.shared.pond(key: key) { Button(pond.endOffer.words.menu) { endFor = key } }
                 }
             }
-            if !projectFolded && model.ducksMode {
+            if !projectFolded && sidebarStreams {
+                StreamSidebarRows(pondId: pondRecord?.id, projectId: native?.id, workspaces: workspaces, pins: prefs.pins.ids,
+                                  onOpen: { openWorkspace($0) }, onTogglePin: { prefs.togglePin($0) })
+                sharedThreads(of: key)
+            } else if !projectFolded && model.ducksMode {
                 // Ducks mode: the pond's ducks directly, newest first, each with its branch; no stream rows.
                 duckRows(of: key)
                 sharedThreads(of: key)
