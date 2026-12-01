@@ -7,7 +7,7 @@ import SwiftUI
 /// (`SQUEAK_MAC_DEMO=1`), the same way the other capture views are hosted:
 ///
 ///     let state = QuickContextCapture.state(model: AppModel.shared)
-///     host(QuickComposerView(close: {}).environment(AppModel.shared).environment(state))
+///     host(QuickComposerView(close: {}).environment(AppModel.shared).environment(PondsModel.shared).environment(state))
 ///
 /// `AppModel.shared.installDemo()` must have run, so the destination chip has a session.
 @MainActor
@@ -28,7 +28,7 @@ enum QuickContextCapture {
         s.text = fieldText
         s.context.expanded = expanded
         s.context.showEarlier = expanded
-        let host = NSHostingView(rootView: QuickComposerView(close: {}).environment(model).environment(s))
+        let host = NSHostingView(rootView: QuickComposerView(close: {}).environment(model).environment(PondsModel.shared).environment(s))
         host.frame = NSRect(x: 0, y: 0, width: QuickComposerView.windowWidth, height: screenHeight)
         for _ in 0..<5 {
             host.layoutSubtreeIfNeeded()

@@ -90,7 +90,7 @@ extension CaptureRunner {
             win.collectionBehavior = [.fullScreenNone]
             win.titleVisibility = .hidden
             win.appearance = NSAppearance(named: appearance)
-            win.contentView = NSHostingView(rootView: ConversationView(initiallySidebarCollapsed: collapsed).environment(model))
+            win.contentView = NSHostingView(rootView: ConversationView(initiallySidebarCollapsed: collapsed).environment(model).environment(PondsModel.shared))
             win.orderFront(nil)
             // Exercise the same resume -> Dashboard path a person uses, giving the history pair a real entry.
             if let resume = model.dashboardResumeSession {

@@ -32,6 +32,7 @@ private enum ViewerContent {
 private struct PDFBox: @unchecked Sendable { let document: PDFDocument }
 
 struct ArtifactViewerPage: View {
+    @Environment(PondsModel.self) private var pondsModel
     let pond: String
     let path: String
     var sidebarHidden = false
@@ -59,8 +60,8 @@ struct ArtifactViewerPage: View {
     private enum Fetch: Equatable { case downloading(Double?), failed(String) }
 
     /// A remote pond's artifact: `path` is the owner's wire id, not a path.
-    private var remote: Bool { PondsModel.shared.chrome(key: pond).inspectorPeopleRecentOnly }
-    private var ownerMac: String { PondsModel.shared.chrome(key: pond).ownerMac }
+    private var remote: Bool { pondsModel.chrome(key: pond).inspectorPeopleRecentOnly }
+    private var ownerMac: String { pondsModel.chrome(key: pond).ownerMac }
     /// What the viewer reads: the cached copy for a remote pond (empty until it arrives), else the file itself.
     private var filePath: String { remote ? (fetched?.path ?? "") : path }
     private var url: URL { URL(fileURLWithPath: filePath) }
@@ -68,21 +69,21 @@ struct ArtifactViewerPage: View {
     /// What the Pond's artifact list says about this file's content; a change means the file was rewritten.
     /// Only the list's own row counts: a fallback row built from "now" would change on every read.
     private var sourceStamp: String {
-        guard !remote, let id = PondsModel.shared.native(key: pond)?.id,
+        guard !remote, let id = pondsModel.native(key: pond)?.id,
               let row = ArtifactsStore.shared.model(for: id).items.first(where: { $0.path == path }) else { return "unlisted" }
         return "\(row.modifiedAt.timeIntervalSince1970)/\(row.size)"
     }
 
-    private var item: ArtifactItem { Self.item(pond: pond, path: path, remote: remote, fetched: fetched) }
+    private var item: ArtifactItem { Self.item(pond: pond, path: path, remote: remote, fetched: fetched, in: pondsModel) }
 
     /// The list's row for an artifact (its duck, branch and kind), else what the file itself says.
-    static func item(pond: String, path: String, remote: Bool, fetched: RemoteArtifactFile? = nil) -> ArtifactItem {
+    static func item(pond: String, path: String, remote: Bool, fetched: RemoteArtifactFile? = nil, in pondsModel: PondsModel) -> ArtifactItem {
         if remote {
             if let hit = RemoteArtifactsStore.shared.model(for: pond).items.first(where: { $0.path == path }) { return hit }
             if let f = fetched { return ArtifactItem(path: path, name: f.name, kind: f.kind, size: f.size) }
             return ArtifactItem(path: path, name: "File")
         }
-        let id = PondsModel.shared.native(key: pond)?.id
+        let id = pondsModel.native(key: pond)?.id
         if let id, let hit = ArtifactsStore.shared.model(for: id).items.first(where: { $0.path == path }) { return hit }
         let attrs = try? FileManager.default.attributesOfItem(atPath: path)
         return ArtifactItem(
@@ -90,7 +91,7 @@ struct ArtifactViewerPage: View {
     }
 
     /// Whether a pond's artifacts live on another Mac.
-    static func isRemote(pond: String) -> Bool { PondsModel.shared.chrome(key: pond).inspectorPeopleRecentOnly }
+    static func isRemote(pond: String, in pondsModel: PondsModel) -> Bool { pondsModel.chrome(key: pond).inspectorPeopleRecentOnly }
 
     private var isMissing: Bool { if case .missing = content { true } else { false } }
 
@@ -152,7 +153,7 @@ struct ArtifactViewerPage: View {
 
     /// Asks the owner's Mac for the file and waits for it (progress shown); false when it did not come.
     private func download() async -> Bool {
-        guard let pondId = PondsModel.shared.pond(key: pond)?.id else { fetching = .failed("This pond is not available."); return false }
+        guard let pondId = pondsModel.pond(key: pond)?.id else { fetching = .failed("This pond is not available."); return false }
         fetching = .downloading(nil)
         do {
             let answer = try await RemoteArtifacts.waitForFile(

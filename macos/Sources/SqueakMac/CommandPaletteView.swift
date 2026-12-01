@@ -20,6 +20,7 @@ extension Notification.Name {
 
 /// One modifier on the conversation window: ⌘K opens the palette, ⌘⌥/ the shortcut sheet.
 struct CommandPaletteHost: ViewModifier {
+    @Environment(PondsModel.self) private var pondsModel
     @Environment(AppModel.self) private var model
     @AppStorage("paletteRecents") private var recentsJSON = ""
     @State private var paletteOpen = false
@@ -61,7 +62,7 @@ struct CommandPaletteHost: ViewModifier {
     private var chat: HostSession? { model.selectedSession }
     private var chatIsNative: Bool { chat?.source == .squeak }
     private var nativeProject: NativeProject? {
-        chat.flatMap { PondsModel.shared.key(of: $0) }.flatMap { PondsModel.shared.native(key: $0) }
+        chat.flatMap { pondsModel.key(of: $0) }.flatMap { pondsModel.native(key: $0) }
     }
 
     private var context: PaletteContext {

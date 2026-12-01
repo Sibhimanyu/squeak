@@ -224,6 +224,7 @@ struct RoomUnreadDivider: View {
 /// One sender's run of messages (within five minutes of each other): the first row has the avatar and name, the others only
 /// their text. Tapping a row, the avatar or the name opens that Duck's chat at the turn the message came from.
 struct RoomGroupView: View {
+    @Environment(PondsModel.self) private var pondsModel
     let group: RoomMessageGroup
     let ducks: [RoomThread]
     let open: (String) -> Void
@@ -240,12 +241,12 @@ struct RoomGroupView: View {
     private var own: Bool { RoomRowPlan.isOwn(group.author) }
     private var displayName: String {
         guard own else { return group.author.name }
-        let n = PondsModel.shared.myName.trimmingCharacters(in: .whitespaces)
+        let n = pondsModel.myName.trimmingCharacters(in: .whitespaces)
         return n.isEmpty ? group.author.name : n
     }
     /// The account's email, on hover of a name: for you, the "you" member's; for another person, the one member of that name.
     private var nameEmail: String? {
-        let members = PondsModel.shared.homeProject.flatMap { PondsModel.shared.detail(key: $0) }?.members ?? []
+        let members = pondsModel.homeProject.flatMap { pondsModel.detail(key: $0) }?.members ?? []
         if own { return members.first(where: \.you).flatMap(PersonName.emailLine) }
         return PersonName.email(forName: displayName, in: members)
     }

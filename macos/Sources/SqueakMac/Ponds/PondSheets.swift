@@ -10,11 +10,19 @@ import SwiftUI
 
 extension View {
     /// Presents `PondsModel.sheet` over this view.
-    func pondSheets() -> some View {
-        @Bindable var ponds = PondsModel.shared
-        return sheet(item: $ponds.sheet) { sheet in
+    func pondSheets() -> some View { modifier(PondSheetsModifier()) }
+}
+
+private struct PondSheetsModifier: ViewModifier {
+    @Environment(PondsModel.self) private var pondsModel
+
+    func body(content: Content) -> some View {
+        @Bindable var ponds = pondsModel
+        content.sheet(item: $ponds.sheet) { sheet in
             switch sheet {
-            case .invite(let pondId): InvitePondSheet(pondId: pondId)
+            case .invite(let pondId):
+                let people = pondsModel.people[pondId]
+                InvitePondSheet(pondId: pondId, used: people?.used ?? pondsModel.details[pondId]?.members.count ?? 1, cap: people?.cap ?? 10)
             case .people(let pondId): PeopleSheet(pondId: pondId)
             case .askOwner(let pondId): AskOwnerSheet(pondId: pondId)
             }
@@ -31,7 +39,7 @@ struct AskOwnerSheet: View {
     /// One key per sheet: a retry of the same ask is the same request.
     @State private var key = UUID().uuidString.lowercased()
     @State private var sending = false
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
     private var owner: String { AskOwner.firstName(ponds.ponds.first { $0.id == pondId }?.ownerName) }
 
     var body: some View {
@@ -82,16 +90,14 @@ struct InvitePondSheet: View {
     @State private var rows = InviteSheetRows()
     @State private var draft = ""
     @FocusState private var fieldFocused: Bool
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
     private var pondName: String { ponds.ponds.first { $0.id == pondId }?.name ?? "the pond" }
     private var key: String { "invite:\(pondId)" }
     private var sending: Bool { ponds.actions.isPending(key) }
 
-    init(pondId: String) {
+    init(pondId: String, used: Int, cap: Int) {
         self.pondId = pondId
-        let people = PondsModel.shared.people[pondId]
-        _plan = State(initialValue: InviteSheetPlan(
-            used: people?.used ?? PondsModel.shared.details[pondId]?.members.count ?? 1, cap: people?.cap ?? 10))
+        _plan = State(initialValue: InviteSheetPlan(used: used, cap: cap))
     }
 
     var body: some View {
@@ -265,7 +271,7 @@ struct PeopleSheet: View {
     let pondId: String
     @Environment(\.dismiss) private var dismiss
     @State private var removing: PeopleSheetPlan.MemberRow?
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
     private var pond: PondSummary? { ponds.ponds.first { $0.id == pondId } }
     private var pondName: String { pond?.name ?? "the pond" }
     private func plan(_ people: PondPeople, now: Date) -> PeopleSheetPlan {

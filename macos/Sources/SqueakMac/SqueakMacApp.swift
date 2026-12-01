@@ -24,7 +24,7 @@ struct SqueakMacApp: App {
 
     var body: some Scene {
         Window("Squeak", id: "conversation") {
-            ConversationView().environment(model)
+            ConversationView().environment(model).environment(PondsModel.shared)
                 .reportAnchor("conversation")
                 // Once per install, say where reports live; only on the main window, never over Welcome.
                 .onAppear { if Self.reportsEnabled { Heresay.introduce() } }

@@ -8,6 +8,7 @@ import SwiftUI
 /// The pond inspector: one column beside both pond pages, in place while the centre slides. Both pages show the same
 /// sections in the same order (`PondInspectorSections`), so nothing fades or moves with the page.
 struct RoomInspector: View {
+    @Environment(PondsModel.self) private var pondsModel
     let key: String
     let room: PondRoomModel
     @Environment(AppModel.self) private var model
@@ -18,11 +19,11 @@ struct RoomInspector: View {
     @State private var notice: String?
     @State private var noticeLine = RoomRoster.noJobLine
     private var roster: RoomRosterModel { RoomRosterStore.shared.model(for: room.projectId) }
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
     private var pond: PondSummary? { ponds.pond(key: key) }
     private var detail: PondDetail? { ponds.detail(key: key) }
-    private var chrome: PondChrome { PondsModel.shared.chrome(key: key) }
-    private var me: String { PondsModel.shared.myName.isEmpty ? "You" : PondsModel.shared.myName }
+    private var chrome: PondChrome { pondsModel.chrome(key: key) }
+    private var me: String { pondsModel.myName.isEmpty ? "You" : pondsModel.myName }
 
     var body: some View {
         let needs = PondInspectorSections.needsYou(room.feed.threads, order: room.feed.needsYouOrder)

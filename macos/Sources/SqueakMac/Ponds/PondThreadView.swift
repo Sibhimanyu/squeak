@@ -34,7 +34,7 @@ struct PondThreadView: View {
     @State private var changesLine: String?
 
     private var draftKey: String { ContainerDrafts.pond(pondId, thread: threadId) }
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
     private var detail: PondDetail? { ponds.details[pondId] }
     private var thread: PondThread? { detail?.threads.first { $0.id == threadId } }
     private var members: [FlockMember] { detail?.members ?? [] }
@@ -487,7 +487,7 @@ struct PondQuestionCard: View {
     @State private var refusal: String?
     @State private var holdTask: Task<Void, Never>?
     @State private var sending = false
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 3)) { ctx in

@@ -92,6 +92,7 @@ private struct ArtifactSearchBar: View {
 }
 
 struct ArtifactsTab: View {
+    @Environment(PondsModel.self) private var pondsModel
     let projectId: String
     @Environment(AppModel.self) private var model
 
@@ -100,11 +101,11 @@ struct ArtifactsTab: View {
     @FocusState private var searchFocused: Bool
 
     private func open(_ item: ArtifactItem) {
-        model.openArtifact(pond: PondsModel.shared.key(forProject: projectId), path: item.path)
+        model.openArtifact(pond: pondsModel.key(forProject: projectId), path: item.path)
     }
 
     private func pinOpen(_ item: ArtifactItem) {
-        model.openArtifact(pond: PondsModel.shared.key(forProject: projectId), path: item.path, pin: true)
+        model.openArtifact(pond: pondsModel.key(forProject: projectId), path: item.path, pin: true)
     }
 
     var body: some View {
@@ -283,6 +284,7 @@ final class RemoteArtifactsStore {
 }
 
 struct RemoteArtifactsTab: View {
+    @Environment(PondsModel.self) private var pondsModel
     /// The pond's directory key.
     let key: String
     @Environment(AppModel.self) private var model
@@ -290,8 +292,8 @@ struct RemoteArtifactsTab: View {
     private var feed: RemoteArtifactsModel { RemoteArtifactsStore.shared.model(for: key) }
     @State private var query = ""
     @FocusState private var searchFocused: Bool
-    private var pondId: String? { PondsModel.shared.pond(key: key)?.id }
-    private var ownerMac: String { PondsModel.shared.chrome(key: key).ownerMac }
+    private var pondId: String? { pondsModel.pond(key: key)?.id }
+    private var ownerMac: String { pondsModel.chrome(key: key).ownerMac }
 
     private func reload(force: Bool = false) {
         guard let pondId else { return }

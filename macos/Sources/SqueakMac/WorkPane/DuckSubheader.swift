@@ -11,6 +11,7 @@ import SwiftUI
 // the chat with a shared Pond, Closed and Delete Duck.
 
 struct DuckSubheader: View {
+    @Environment(PondsModel.self) private var pondsModel
     static let height = CGFloat(PondBarMetrics.subheaderHeight)
     let session: HostSession
     let workspace: PondWorkspace
@@ -57,9 +58,9 @@ struct DuckSubheader: View {
 
     /// ⋯: the Duck's own actions. Items appear only when they serve a flow here.
     private var moreMenu: some View {
-        let pond = PondsModel.shared.pond(key: pondKey)
-        let detail = pond.flatMap { PondsModel.shared.details[$0.id] }
-        let chrome = PondsModel.shared.chrome(key: pondKey)
+        let pond = pondsModel.pond(key: pondKey)
+        let detail = pond.flatMap { pondsModel.details[$0.id] }
+        let chrome = pondsModel.chrome(key: pondKey)
         let hostId = model.hostId(session)
         let canShare = ShareDuckRule.offered(
             sharedPond: pond.map { !$0.local } ?? false, canMessage: chrome.can.allows(.startDuck), hostId: hostId,
@@ -75,8 +76,8 @@ struct DuckSubheader: View {
                 Divider()
                 // Flow: the person is in this Duck's chat and wants the flock to see it. Not on the Dashboard: it has no Duck.
                 SqueakMenu(ShareDuckWords.menu) {
-                    Button(ShareDuckWords.withPond) { Task { await PondsModel.shared.share(pond: pond.id, sessionId: hostId) } }
-                    Button(ShareDuckWords.privately) { Task { await PondsModel.shared.share(pond: pond.id, sessionId: hostId, isPrivate: true) } }
+                    Button(ShareDuckWords.withPond) { Task { await pondsModel.share(pond: pond.id, sessionId: hostId) } }
+                    Button(ShareDuckWords.privately) { Task { await pondsModel.share(pond: pond.id, sessionId: hostId, isPrivate: true) } }
                 }
             }
             if OpenInItems.isOffered(session, model: model) {

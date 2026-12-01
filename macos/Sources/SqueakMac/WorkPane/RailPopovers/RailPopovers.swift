@@ -244,6 +244,7 @@ extension WorkPaneScope {
 /// Flow: the person opens Artifacts to find something a Duck made and picks it to read it beside the list. The whole
 /// Pond's artifacts are listed, the current Duck's own first.
 struct RailArtifactsPopover: View {
+    @Environment(PondsModel.self) private var pondsModel
     let scope: WorkPaneScope
     let pick: (TabItem) -> Void
     @Environment(AppModel.self) private var model
@@ -305,7 +306,7 @@ struct RailArtifactsPopover: View {
     }
 
     private func open(_ item: ArtifactItem, projectId: String) {
-        pick(.artifact(pond: PondsModel.shared.key(forProject: projectId), path: item.path))
+        pick(.artifact(pond: pondsModel.key(forProject: projectId), path: item.path))
     }
 }
 

@@ -9,6 +9,7 @@ import SwiftUI
 
 /// Chooses what the centre shows for a pond route.
 struct PondRouteView: View {
+    @Environment(PondsModel.self) private var pondsModel
     let route: PondRoute
     let sidebarHidden: Bool
     /// The one top bar is drawn above by WorkbenchCentre; the Dashboard and Room draw only their pages.
@@ -17,13 +18,13 @@ struct PondRouteView: View {
 
     /// A pond opens on its Dashboard; the Room is the other page beside it (`PondSpace`), swapped by the switch or a
     /// two-finger swipe. A pond with no native project (or still waiting to join) has no room, so it keeps the dashboard.
-    private func roomProject(_ key: String) -> (id: String, member: Bool)? { Self.roomProject(key) }
+    private func roomProject(_ key: String) -> (id: String, member: Bool)? { Self.roomProject(key, in: pondsModel) }
 
-    static func roomProject(_ key: String) -> (id: String, member: Bool)? {
-        if let waiting = PondsModel.shared.pond(key: key), PondStates.isGreyedRow(waiting) { return nil }
+    static func roomProject(_ key: String, in pondsModel: PondsModel) -> (id: String, member: Bool)? {
+        if let waiting = pondsModel.pond(key: key), PondStates.isGreyedRow(waiting) { return nil }
         // Someone else's pond: its Room is the Owner's, read through the cloud by the pond's id.
-        if let pond = PondsModel.shared.pond(key: key), PondsModel.shared.chrome(key: key).isRemote, !pond.id.isEmpty { return (pond.id, true) }
-        return PondsModel.shared.native(key: key).map { ($0.id, false) }
+        if let pond = pondsModel.pond(key: key), pondsModel.chrome(key: key).isRemote, !pond.id.isEmpty { return (pond.id, true) }
+        return pondsModel.native(key: key).map { ($0.id, false) }
     }
 
     private var sidebarClearance: CGFloat {
@@ -33,7 +34,7 @@ struct PondRouteView: View {
     /// The pond key the route is for; a loaded directory without it means the pond is gone.
     private var goneKey: String? {
         switch route {
-        case .home(let p), .settings(let p), .thread(let p, _, _): PondsModel.shared.isGone(p) ? p : nil
+        case .home(let p), .settings(let p), .thread(let p, _, _): pondsModel.isGone(p) ? p : nil
         case .archived: nil
         }
     }
@@ -41,7 +42,7 @@ struct PondRouteView: View {
     var body: some View {
         if goneKey != nil {
             // Never an empty owner pond: the location is pruned to the Dashboard; nothing draws meanwhile.
-            Color.clear.onAppear { AppModel.shared.prunePonds(live: PondsModel.shared.liveKeys) }
+            Color.clear.onAppear { AppModel.shared.prunePonds(live: pondsModel.liveKeys) }
         } else if case .home(let project) = route, let room = roomProject(project) {
             let page = RoomViewPref.shared.mode(for: project)
             if let workspace = PondWorkspace(pond: project) {
@@ -77,9 +78,9 @@ struct PondRouteView: View {
                 Spacer(minLength: 0)
                 if case .home(let project) = route {
                     // The Dashboard carries its own ⋯ in its header; only the Room switch (and a waiting Pond's Leave) sit here.
-                    if let waiting = PondsModel.shared.pond(key: project), PondStates.isGreyedRow(waiting) {
-                        if PondsModel.shared.chrome(key: project).showsLeave { PondHeaderMenu(key: project, withActions: false).padding(.trailing, Space.xl) }
-                    } else if PondsModel.shared.native(key: project) != nil || roomProject(project) != nil {
+                    if let waiting = pondsModel.pond(key: project), PondStates.isGreyedRow(waiting) {
+                        if pondsModel.chrome(key: project).showsLeave { PondHeaderMenu(key: project, withActions: false).padding(.trailing, Space.xl) }
+                    } else if pondsModel.native(key: project) != nil || roomProject(project) != nil {
                         RoomModeSwitch(key: project).padding(.trailing, Space.xl)
                     }
                 }
@@ -87,7 +88,7 @@ struct PondRouteView: View {
             .frame(height: Metrics.header).background(WindowDragArea()) }
             switch route {
             case .home(let project):
-                if let waiting = PondsModel.shared.pond(key: project), PondStates.isGreyedRow(waiting) {
+                if let waiting = pondsModel.pond(key: project), PondStates.isGreyedRow(waiting) {
                     ScrollView {
                         PondStateCardView(pond: waiting)
                             .frame(maxWidth: 520).padding(Space.xl).frame(maxWidth: .infinity, alignment: .top)
@@ -159,6 +160,7 @@ struct FlockAvatar: View {
 
 /// The pond's icon: its first letter on its own soft tint (or a plain tile before it is a pond).
 struct PondTile: View {
+    @Environment(PondsModel.self) private var pondsModel
     let name: String
     /// The pond record's id (tint, shared badge).
     let pondId: String?
@@ -170,7 +172,7 @@ struct PondTile: View {
 
     var body: some View {
         icon.overlay(alignment: .bottomTrailing) {
-            if let badge = PondSharing.badge(for: PondsModel.shared.ponds.first { $0.id == pondId }) {
+            if let badge = PondSharing.badge(for: pondsModel.ponds.first { $0.id == pondId }) {
                 SharedPondBadge(badge: badge, size: max(12, (size * 0.36).rounded())).offset(x: size * 0.12, y: size * 0.12)
             }
         }
@@ -214,6 +216,7 @@ struct SharedPondBadge: View {
 /// The pond's members and what each is in, with "Remove from pond…" for those who may: the pond home's Flock and the
 /// settings page's, one view.
 struct PondFlockSection: View {
+    @Environment(PondsModel.self) private var pondsModel
     /// The pond's directory key; `project` reads its name.
     let key: String
     private var project: String { ponds.name(key: key) }
@@ -222,10 +225,10 @@ struct PondFlockSection: View {
     @Environment(AppModel.self) private var model
     @State private var removing: FlockMember?
 
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
     private var pond: PondSummary? { ponds.pond(key: key) }
     private var detail: PondDetail? { pond.flatMap { ponds.details[$0.id] } }
-    private var person: String { PondsModel.shared.myName.isEmpty ? "You" : PondsModel.shared.myName }
+    private var person: String { pondsModel.myName.isEmpty ? "You" : pondsModel.myName }
     private var can: PondCan { ponds.chrome(key: key).can }
     private var layout: PondHomeLayout {
         PondHomeLayout.build(
@@ -376,6 +379,7 @@ struct PondTopBar<Tile: View, Tabs: View, Trailing: View>: View {
 /// The one top bar of the new layout: the same view, in the same place, on the Dashboard, the Room, an item and inside a Duck
 /// (WorkbenchCentre hosts it above every page, so it never moves or rebuilds).
 struct PondSharedHeader: View {
+    @Environment(PondsModel.self) private var pondsModel
     let key: String
     let projectId: String
     var member = false
@@ -391,9 +395,9 @@ struct PondSharedHeader: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let name = PondsModel.shared.name(key: key)
-        let people = PondsModel.shared.detail(key: key)?.members.count ?? 1
-        let subtitle = RoomDucks.subtitle(people: people, counts: PondsModel.shared.native(key: key).flatMap { RoomRosterStore.shared.model(for: $0.id).counts })
+        let name = pondsModel.name(key: key)
+        let people = pondsModel.detail(key: key)?.members.count ?? 1
+        let subtitle = RoomDucks.subtitle(people: people, counts: pondsModel.native(key: key).flatMap { RoomRosterStore.shared.model(for: $0.id).counts })
         let centre = PondCentre(page: RoomViewPref.shared.mode(for: key), duck: inDuck ? (strip?.row.selectedDuck ?? "") : nil,
                                 item: itemShowing ? (strip?.currentItem ?? TabItem(.notebook, "")) : nil, newDuck: newDuck)
         PondTopBar(
@@ -407,8 +411,8 @@ struct PondSharedHeader: View {
             // The name and tile live in the Dashboard's header: the bar keeps the switch (and the tabs).
             showsName: false,
             tile: {
-                PondTile(name: name, pondId: PondsModel.shared.pond(key: key)?.id,
-                         projectId: PondsModel.shared.native(key: key)?.id, size: 32)
+                PondTile(name: name, pondId: pondsModel.pond(key: key)?.id,
+                         projectId: pondsModel.native(key: key)?.id, size: 32)
             },
             tabs: {
                 if let workspace, let strip {

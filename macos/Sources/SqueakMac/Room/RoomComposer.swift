@@ -6,6 +6,7 @@ import SwiftUI
 // starts a line. To a duck it is that chat's own send path (PondRoomView.sendTo); to the room it is a room message.
 
 struct RoomComposer: View {
+    @Environment(PondsModel.self) private var pondsModel
     @Bindable var room: PondRoomModel
     let pondName: String
     /// Where it goes, the words and the attachments; answers a sentence when it could not be prepared (nothing sent).
@@ -23,8 +24,8 @@ struct RoomComposer: View {
     @State private var fieldHandle = ComposerFieldHandle()
 
     private var people: [String] {
-        let me = PondsModel.shared.myName
-        let names = PondsModel.shared.homeProject.flatMap { PondsModel.shared.detail(key: $0) }?.members.filter { !$0.you }.map(\.name) ?? []
+        let me = pondsModel.myName
+        let names = pondsModel.homeProject.flatMap { pondsModel.detail(key: $0) }?.members.filter { !$0.you }.map(\.name) ?? []
         return names.filter { $0 != me }
     }
 

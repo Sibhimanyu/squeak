@@ -4,6 +4,7 @@ import SwiftUI
 /// Settings › Account: optional. Signed in, this Mac appears under "Your Macs" for the account's
 /// browsers and iPhones, and you still approve each one here.
 struct AccountSettings: View {
+    @Environment(PondsModel.self) private var pondsModel
     @Environment(AppModel.self) private var app
     @State private var confirmSignOut = false
     @State private var removing: AccountDeviceRow?
@@ -66,9 +67,9 @@ struct AccountSettings: View {
         .padding(.bottom, 28)
         .onDisappear { m.cancelPending(only: [.connect, .photo]) }
         .task { await m.refresh(); await app.cloud.refresh(); await app.cloud.pollWhileConnecting() }
-        .task { await PondsModel.shared.loadDevices() }
+        .task { await pondsModel.loadDevices() }
         .confirmationDialog("Remove this device?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { row in
-            Button("Remove \(row.name)", role: .destructive) { Task { await PondsModel.shared.removeDevice(row.id) } }
+            Button("Remove \(row.name)", role: .destructive) { Task { await pondsModel.removeDevice(row.id) } }
         } message: { row in
             Text(YourDevices.removeMessage(name: row.name))
         }
@@ -81,7 +82,7 @@ struct AccountSettings: View {
 
     /// Settings › Your devices: one list for the whole account. Nothing about a device is ever shown inside a Pond.
     @ViewBuilder private var yourDevices: some View {
-        let ponds = PondsModel.shared
+        let ponds = pondsModel
         let rows = YourDevices.rows(ponds.yourDevices)
         SettingsCard(title: YourDevices.title, subtitle: YourDevices.subtitle, symbol: "laptopcomputer.and.iphone") {
             ForEach(rows) { row in

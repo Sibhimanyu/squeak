@@ -18,7 +18,7 @@ struct GitHubLineView: View {
         _dismissed = State(initialValue: PondOnce().done(.gitHubLine, pond: key))
     }
 
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     var body: some View {
         let plain = ponds.native(key: key)?.isPlainFolder == true

@@ -8,19 +8,20 @@ import SwiftUI
 // What it says is decided in SqueakMacCore (`PondGlance`); this only draws.
 
 struct PondPanel: View {
+    @Environment(PondsModel.self) private var pondsModel
     let session: HostSession?
     @Environment(AppModel.self) private var model
 
     /// The pond: the open thread's, else the open pond page's.
     private var key: String? {
-        if let session { return PondsModel.shared.key(of: session) }
-        return PondsModel.shared.homeProject
+        if let session { return pondsModel.key(of: session) }
+        return pondsModel.homeProject
     }
 
     private var localThreads: [HostSession] {
         if let session { return model.sidebarTree.place(of: session.key)?.project.workspaces.flatMap(\.chats) ?? [session] }
         guard let key else { return [] }
-        let name = PondsModel.shared.name(key: key)
+        let name = pondsModel.name(key: key)
         return model.sidebarTree.projects.first { $0.name == name || $0.id == key }?.workspaces.flatMap(\.chats) ?? []
     }
 
@@ -29,10 +30,10 @@ struct PondPanel: View {
     }
 
     /// Ducks mode on a pond this Mac runs: the compact Pond tab (Open now, Recent, People); else today's look.
-    private var compact: Bool { model.ducksMode && key.map { !PondsModel.shared.chrome(key: $0).isRemote } == true }
+    private var compact: Bool { model.ducksMode && key.map { !pondsModel.chrome(key: $0).isRemote } == true }
 
     private func open(key: String) -> [PondOpenDucks.Row] {
-        let projectId = PondsModel.shared.entry(key)?.projectId
+        let projectId = pondsModel.entry(key)?.projectId
         let off = projectId.map { RoomRosterStore.shared.model(for: $0).closedSessions } ?? []  // the roster's list
         return PondOpenDucks.rows(
             model.duckRows(pond: key, fromPage: true), title: { model.workbenchTitle($0) }, looping: { $0.isLoopingNow },
@@ -41,8 +42,8 @@ struct PondPanel: View {
 
     var body: some View {
         if let key {
-            let detail = PondsModel.shared.detail(key: key)
-            let glance = PondGlance.build(detail: detail, local: localThreads.map(fact), youName: PondsModel.shared.myName)
+            let detail = pondsModel.detail(key: key)
+            let glance = PondGlance.build(detail: detail, local: localThreads.map(fact), youName: pondsModel.myName)
             VStack(spacing: 0) {
                 if compact { header(key: key) }
                 ScrollView {
@@ -123,7 +124,7 @@ struct PondPanel: View {
 
     private func open(_ r: PondGlance.NowRow, key: String) {
         if let k = r.localKey { model.openFromPond(k, pond: key, page: RoomViewPref.shared.mode(for: key)); return }
-        if let id = r.threadId, let pond = PondsModel.shared.pond(key: key) {
+        if let id = r.threadId, let pond = pondsModel.pond(key: key) {
             AppModel.shared.openPond(.thread(project: key, pondId: pond.id, threadId: id))
         }
     }
@@ -146,7 +147,7 @@ struct PondPanel: View {
 
     private func header(key: String) -> some View {
         HStack(spacing: Space.s) {
-            Text(verbatim: PondsModel.shared.name(key: key)).font(Typo.label).foregroundStyle(Theme.ink).lineLimit(1)
+            Text(verbatim: pondsModel.name(key: key)).font(Typo.label).foregroundStyle(Theme.ink).lineLimit(1)
             Spacer(minLength: 0)
             Button("Open dashboard") { AppModel.shared.openPondHome(key) }.buttonStyle(QuietButtonStyle())
         }
@@ -182,7 +183,7 @@ struct PondPanel: View {
 
     /// Member avatars in one row with Invite beside them.
     private func peopleRow(_ list: [PondGlance.Person], key: String, detail: PondDetail?) -> some View {
-        let pond = detail?.pond ?? PondsModel.shared.pond(key: key)
+        let pond = detail?.pond ?? pondsModel.pond(key: key)
         // Every Pond this person owns can invite, a local one with no Ducks included: the invite shares it first.
         let canInvite = detail.map { $0.can.allows(.invite) } ?? (pond?.mayInvite() ?? false)
         return section("People") {
@@ -194,7 +195,7 @@ struct PondPanel: View {
                 }
                 if list.count > 6 { Text(verbatim: "+\(list.count - 6)").font(Typo.meta).foregroundStyle(Theme.muted) }
                 Spacer(minLength: 0)
-                if canInvite, let pond { Button("Invite") { PondsModel.shared.startInvite(pondId: pond.id, account: model.account) }.buttonStyle(QuietButtonStyle()) }
+                if canInvite, let pond { Button("Invite") { pondsModel.startInvite(pondId: pond.id, account: model.account) }.buttonStyle(QuietButtonStyle()) }
             }
         }
     }
@@ -202,9 +203,9 @@ struct PondPanel: View {
     private func footer(key: String, detail: PondDetail?) -> some View {
         HStack(spacing: Space.s) {
             if let d = detail, d.can.allows(.invite) {
-                Button("Invite") { PondsModel.shared.startInvite(pondId: d.pond.id, account: model.account) }.buttonStyle(SecondaryButtonStyle())
-            } else if detail == nil, let pond = PondsModel.shared.pond(key: key) {
-                Button("Invite") { PondsModel.shared.startInvite(pondId: pond.id, account: model.account) }.buttonStyle(SecondaryButtonStyle())
+                Button("Invite") { pondsModel.startInvite(pondId: d.pond.id, account: model.account) }.buttonStyle(SecondaryButtonStyle())
+            } else if detail == nil, let pond = pondsModel.pond(key: key) {
+                Button("Invite") { pondsModel.startInvite(pondId: pond.id, account: model.account) }.buttonStyle(SecondaryButtonStyle())
             }
             Button("Open dashboard") { AppModel.shared.openPondHome(key) }.buttonStyle(SecondaryButtonStyle())
             Spacer(minLength: 0)

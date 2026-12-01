@@ -9,6 +9,7 @@ import SwiftUI
 // the same files and the open canvas redraws. A remote pond's canvas is the owner's copy, unpacked here: view and export only.
 
 struct CanvasViewerPage: View {
+    @Environment(PondsModel.self) private var pondsModel
     let pond: String
     let path: String
     var sidebarHidden = false
@@ -103,7 +104,7 @@ struct CanvasViewerPage: View {
     /// flow: change this canvas without leaving it). Zoom, Fit, folder and Copy are gone: zoom is Cmd+=, Cmd+-, Cmd+0.
     private var tabHeader: some View {
         let board = canvas?.pasteboard
-        let item = ArtifactViewerPage.item(pond: pond, path: path, remote: fixed != nil)
+        let item = ArtifactViewerPage.item(pond: pond, path: path, remote: fixed != nil, in: pondsModel)
         let busy: Bool = { if case .running = canvas?.export { true } else { false } }()
         let groups = ArtifactTabMenu.groups(kind: .canvas, canExportCanvas: !(canvas?.detail?.artboards.isEmpty ?? true) && !busy)
         let zoom = board.map { b in ArtifactZoomKeys(zoomIn: { b.zoomStep(in: true) }, zoomOut: { b.zoomStep(in: false) }, fit: { b.fit() }) }
@@ -225,6 +226,7 @@ struct CanvasViewerPage: View {
 /// A canvas of a remote pond: the owner's Mac sends it as one bundle file (through the pond, like any artifact); it is
 /// unpacked into a folder here and drawn by the same viewer, view and export only.
 struct RemoteCanvasViewer: View {
+    @Environment(PondsModel.self) private var pondsModel
     let pond: String
     /// The owner's wire id of the canvas (never a path).
     let id: String
@@ -237,7 +239,7 @@ struct RemoteCanvasViewer: View {
     @State private var attempt = 0
 
     private enum Phase: Equatable { case loading(Double?), failed(String), ready(CanvasDetail) }
-    private var ownerMac: String { PondsModel.shared.chrome(key: pond).ownerMac }
+    private var ownerMac: String { pondsModel.chrome(key: pond).ownerMac }
 
     var body: some View {
         Group {
@@ -264,7 +266,7 @@ struct RemoteCanvasViewer: View {
 
     private func load() async {
         phase = .loading(nil)
-        guard let pondId = PondsModel.shared.pond(key: pond)?.id else { phase = .failed("This pond is not available."); return }
+        guard let pondId = pondsModel.pond(key: pond)?.id else { phase = .failed("This pond is not available."); return }
         do {
             let answer = try await RemoteArtifacts.waitForFile(
                 PondsClient(host: model.nativeHost), pond: pondId, id: id, progress: { p in Task { @MainActor in if case .loading = phase { phase = .loading(p) } } })

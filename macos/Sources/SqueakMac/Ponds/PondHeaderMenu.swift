@@ -17,7 +17,7 @@ struct PondHeaderMenu: View {
     @State private var renaming = false
     @State private var newName = ""
 
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     var body: some View {
         let pond = ponds.pond(key: key)
@@ -70,16 +70,17 @@ extension View {
 }
 
 private struct EndPondDialog: ViewModifier {
+    @Environment(PondsModel.self) private var pondsModel
     @Binding var key: String?
 
     func body(content: Content) -> some View {
-        let offer = key.flatMap { PondsModel.shared.pond(key: $0)?.endOffer }
+        let offer = key.flatMap { pondsModel.pond(key: $0)?.endOffer }
         content.confirmationDialog(offer?.words.title ?? "", isPresented: Binding(get: { key != nil }, set: { if !$0 { key = nil } }), titleVisibility: .visible) {
             if let offer, offer.blockedBy == nil {
                 Button(offer.words.button, role: .destructive) {
                     guard let k = key else { return }
                     key = nil
-                    Task { _ = await PondsModel.shared.endAndDrop(key: k) }
+                    Task { _ = await pondsModel.endAndDrop(key: k) }
                 }
             }
             Button("Cancel", role: .cancel) { key = nil }
@@ -93,7 +94,7 @@ private struct EndPondDialog: ViewModifier {
 /// invites, agents, this Mac).
 struct PondsSettings: View {
     @Environment(AppModel.self) private var model
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     var body: some View {
         let list = SettingsPonds.ordered(ponds.directory?.ponds ?? [])

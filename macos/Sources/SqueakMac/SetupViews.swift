@@ -5,6 +5,7 @@ import SwiftUI
 
 /// The phone-calls setup checklist, at the foot of Settings › Phone calls (it lived on the Setup page).
 struct PhoneCallsSetupList: View {
+    @Environment(PondsModel.self) private var pondsModel
     @Environment(AppModel.self) private var model
     @State private var pairingGateway = false
 
@@ -39,7 +40,7 @@ struct PhoneCallsSetupList: View {
         }
         .padding(.horizontal, Space.m).padding(.vertical, Space.s)
         .sheet(isPresented: $pairingGateway, onDismiss: { m.endGatewayPairing() }) {
-            GatewayPairSheet().environment(model)
+            GatewayPairSheet().environment(model).environment(pondsModel)
         }
     }
 

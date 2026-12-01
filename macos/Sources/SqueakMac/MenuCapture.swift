@@ -63,9 +63,9 @@ extension CaptureRunner {
             menuPreview = win
             if ProcessInfo.processInfo.environment["SQUEAK_MAC_MENU_SIDEBAR"] == "1" {
                 win.setContentSize(NSSize(width: 1100, height: 760))
-                win.contentView = NSHostingView(rootView: ConversationView().environment(model))
+                win.contentView = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared))
             } else {
-                win.contentView = NSHostingView(rootView: MenuCaptureFixture(state: state).environment(model))
+                win.contentView = NSHostingView(rootView: MenuCaptureFixture(state: state).environment(model).environment(PondsModel.shared))
             }
             NSApp.activate(ignoringOtherApps: true)
             win.makeKeyAndOrderFront(nil)
@@ -73,7 +73,7 @@ extension CaptureRunner {
         }
         for (name, appearance) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
             win.appearance = NSAppearance(named: appearance)
-            win.contentView = NSHostingView(rootView: NewPondPage(state: state.pond).environment(model).background(Theme.bg))
+            win.contentView = NSHostingView(rootView: NewPondPage(state: state.pond).environment(model).environment(PondsModel.shared).background(Theme.bg))
             win.orderFront(nil)
             try? await Task.sleep(for: .milliseconds(400))
             writeTop(win.contentView, height: 210, to: "\(prefix)-new-pond-\(name).png")

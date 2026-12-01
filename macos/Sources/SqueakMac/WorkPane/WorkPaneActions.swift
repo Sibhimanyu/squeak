@@ -27,7 +27,7 @@ import SqueakMacCore
     /// The new layout shows this chat as a Duck view (rail, work pane, no tabs or dock).
     static func isDuckView(_ session: HostSession?) -> Bool {
         guard MacLayoutPreference.shared.isNew, let session, let pond = PondsModel.shared.key(of: session) else { return false }
-        return DuckAvatarRowView.isAvailable(pond: pond)
+        return DuckAvatarRowView.isAvailable(pond: pond, in: PondsModel.shared)
     }
 
     static func duckKey(_ session: HostSession) -> String {

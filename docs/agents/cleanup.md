@@ -26,6 +26,13 @@ Split along the suggested seam, one file per PR, tests moved alongside.
 - `ios/SqueakCore/Sources/SqueakCore/Models.swift` (2,552) — one file per model family (session, view, commands, ponds)
 - `ios/SqueakCore/Sources/SqueakUI/SessionView.swift` (2,461) — subviews (header, feed rows, composer) in own files
 - `macos/Sources/SqueakMac/AppModel.swift` (2,337) — extensions per feature, as on iPhone
+  - 05.17 (Ponds): `PondsModel` is the first feature model. The pond-scoped lookups and lists (`ducksMode`, `hasPonds`,
+    `pondsLoading`, `tabPond`, `mainPlace`, `pondSections`, `pondProject`, `duckRows`, `duckRow`, `archivedThreads`) live in
+    `Ponds/PondsModel+Scope.swift` over pure `SqueakMacCore/Ponds/PondScope.swift`; `AppModel+Projects` and `tabPond` keep
+    one-line forwarders (the chat tree and the Main places are AppModel's, passed in). 05.18 (Chats, Room) and 05.19
+    (Settings, Updates, Voice) repeat it: pure rules in Core, a `@MainActor @Observable` model in `SqueakMac/<Feature>/`
+    with its extensions, `.environment(...)` at the roots, views read `@Environment(<Model>.self)`, a scan test, then
+    forwarders on AppModel only where non-view code still calls them.
 - `src/native/host.ts` (1,994), `store.ts` (1,577), `server.ts` (1,558) — routes, turn runner, persistence
 - `src/voice/memo-inbox.ts` (1,839) — transcription, storage, routing
 - `addons/conductor/registry.ts` (1,499) — reads vs writes vs migrations

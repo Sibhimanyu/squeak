@@ -13,7 +13,7 @@ import SwiftUI
 /// "Refreshing…", "Reading the pond…", the host's offline line with what time it shows, or the app's own can't-reach line.
 struct PondFreshnessStrip: View {
     let pond: PondSummary?
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     var body: some View {
         let f = ponds.freshness(pond)
@@ -44,7 +44,7 @@ struct PondStateCardView: View {
     let pond: PondSummary
     var compact = false
     @State private var busy = false
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     var body: some View {
         if let card = PondStates.card(for: pond), pond.state != .active {
@@ -83,7 +83,7 @@ struct PondActionsSection: View {
     @State private var renaming = false
     @State private var name = ""
     @State private var confirm: Confirm?
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     enum Confirm: Identifiable { case rotate; var id: Self { self } }
 
@@ -156,7 +156,7 @@ struct PondActionsSection: View {
 struct PondEndSection: View {
     let pond: PondSummary
     @State private var confirming = false
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     var body: some View {
         let offer = pond.endOffer
@@ -193,10 +193,21 @@ struct PondEndSection: View {
 extension View {
     /// Tells the pond this person is here every 20 s while this is on screen, so "online" and "viewing" are right for others.
     func pondHeartbeat(pond: String?, viewing: String? = nil, typing: @escaping () -> Bool = { false }) -> some View {
-        task(id: pond ?? "") {
+        modifier(PondHeartbeat(pond: pond, viewing: viewing, typing: typing))
+    }
+}
+
+private struct PondHeartbeat: ViewModifier {
+    @Environment(PondsModel.self) private var pondsModel
+    let pond: String?
+    let viewing: String?
+    let typing: () -> Bool
+
+    func body(content: Content) -> some View {
+        content.task(id: pond ?? "") {
             guard let pond, !pond.isEmpty else { return }
             while !Task.isCancelled {
-                PondsModel.shared.presence(pond: pond, viewing: viewing, typing: typing())
+                pondsModel.presence(pond: pond, viewing: viewing, typing: typing())
                 try? await Task.sleep(for: .seconds(20))
             }
         }
