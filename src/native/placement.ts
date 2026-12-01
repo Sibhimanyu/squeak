@@ -365,11 +365,10 @@ export class Placement {
         const duck = store.duckRow(req.duckId);
         if (!duck || duck.projectId !== project.id) throw new PlacementError("no such duck in this pond", 404);
         if (!duck.currentSessionId) throw new PlacementError("that duck has not started yet, so it has no place", 409);
-        if (!duck.workspaceId && !duck.branch)
-          return { kind: "main", cwd: project.rootPath, workspaceId: null, branch: null };
-        const ws = duck.workspaceId ? store.getWorkspace(duck.workspaceId) : null;
-        if (ws && ws.state !== "archived") return this.placeOf(ws);
-        branch = duck.branch ?? ws?.branch;
+        const joined = store.duckStreams(duck.id)[0]; // membership: `duck_streams`, not the chat's own folder
+        if (!joined && !duck.branch) return { kind: "main", cwd: project.rootPath, workspaceId: null, branch: null };
+        if (joined) return this.placeOf(joined);
+        branch = duck.branch ?? undefined;
       }
       if (!branch) throw new PlacementError("no such branch", 404);
       const have = store

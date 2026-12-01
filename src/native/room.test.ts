@@ -997,6 +997,29 @@ describe("room MCP tools", () => {
   });
 });
 
+describe("11.2b: duckView membership is duck_streams, not where the chat runs", () => {
+  it("a Duck with no duck_streams row has no streams even while its chat runs in a worktree", () => {
+    const store = new NativeStore(":memory:");
+    const p = pond(store);
+    const ws = store.createWorkspace({ projectId: p.project.id, name: "a", path: "/w/a", branch: "bird" });
+    const s = store.createSession({
+      cwd: "/w/a",
+      agent: "claude",
+      model: "m",
+      permissionMode: "default",
+      workspaceId: ws.id,
+    });
+    const room = new Room({ store });
+    const d = store.createDuck({ projectId: p.project.id, name: "Pip", currentSessionId: s.id });
+    store.db.prepare("DELETE FROM duck_streams WHERE duck_id=?").run(d.id);
+    expect(room.duckView(store.duckRow(d.id)!).streams).toBeUndefined();
+    expect(room.duckView(store.duckRow(d.id)!).streamLabels).toEqual(["Pond"]);
+    expect(room.placeOf(s)).toMatchObject({ workspaceId: ws.id }); // where it runs is still readable
+    store.joinDuckStream(d.id, ws.id);
+    expect(room.duckView(store.duckRow(d.id)!).streams?.map((x) => x.workspaceId)).toEqual([ws.id]);
+  });
+});
+
 describe("Room reads chat status through classify (01.2c)", () => {
   function duckOn(status: "awaiting_plan" | "error", ageMs = 0) {
     const store = new NativeStore(":memory:");
