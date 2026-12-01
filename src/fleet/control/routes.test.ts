@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { expectRouteTable, expectTokenGated } from "../../shared/route-coverage.test-fixture.js";
 import { ControlRoutes } from "./http-adapter.js";
 import { registerPowerRoutes } from "./power.js";
+import { buildControlTables } from "./tables.js";
 import { registerVoiceRoutes } from "./voice.js";
 
 // Handlers only touch the control when a request reaches them, so the tables build without one.
@@ -61,5 +62,39 @@ describe("HookIngress voice route table", () => {
     for (const url of ["/control/voice/", "/control/voice/gateway/other", "/control/power", "/state"]) {
       expect(routes.dispatch({ url } as never, reply as never)).toBe(false);
     }
+  });
+});
+
+describe("HookIngress control tables, all of them", () => {
+  const tables = buildControlTables({ token: () => "secret", control: () => null });
+
+  it("refuses every route of every table without the token", async () => {
+    for (const table of [...tables.beforeAddons, ...tables.afterAddons]) await expectTokenGated(table.router);
+  });
+
+  it("leaves a path whose param does not fit to the ladder, and does not answer it", () => {
+    const reply = { writeHead: () => expect.fail("answered"), end: () => expect.fail("answered") };
+    const control = { sessionMessage: () => null, reply: () => Promise.resolve(null) };
+    const live = buildControlTables({ token: () => "secret", control: () => control });
+    const ask = (url: string): boolean =>
+      [...live.beforeAddons, ...live.afterAddons].some((table) => table.dispatch({ url } as never, reply as never));
+    // Too long, a dot, empty, a short task, a long device, a fourth cloud segment, a capital: none is a route.
+    for (const url of [
+      `/control/session/${"a".repeat(121)}/message`,
+      "/control/session/a.b/message",
+      "/control/session//message",
+      "/control/session/s1/subagent/short/activity",
+      `/control/remote/approve/${"a".repeat(65)}`,
+      "/control/cloud/a/b/c",
+      "/control/cloud/Sign",
+      "/control/cloud/",
+    ]) {
+      expect(ask(url), url).toBe(false);
+    }
+  });
+
+  it("refuses a pattern with a param that names no shape", () => {
+    const routes = new ControlRoutes<unknown>({ token: () => "secret", control: () => null });
+    expect(() => routes.route(["GET"], "/control/x/:id", () => undefined)).toThrow("needs a shape");
   });
 });
