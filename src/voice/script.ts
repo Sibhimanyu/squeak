@@ -4,6 +4,23 @@ import { chatTitle } from "../fleet/radar.js";
 import { shouldPush } from "../fleet/attention.js";
 import type { AttentionItem, AttentionKind } from "../fleet/types.js";
 import type { CallScript } from "./dialog.js";
+import {
+  APPROVE_ELSEWHERE,
+  attentionPhrase,
+  callbackGreeting,
+  CALLBACK_INVITATION,
+  CALLBACK_KEYPAD,
+  CALLBACK_REPLY,
+  callEnd,
+  callGreeting,
+  endedPhrase,
+  FOLLOW_UP_OFFER,
+  FULL_TEXT_NOTE,
+  OPEN_TO_ANSWER,
+  optionLine,
+  optionsLine,
+  VOICE_INVITATION,
+} from "./prompts.js";
 import { spokenChat, spokenWorkspace } from "./spoken-labels.js";
 
 export { CallDialog, MAX_PIN_TRIES, type CallScript, type DialogAction } from "./dialog.js";
@@ -38,7 +55,6 @@ function say(text: string): string {
 export const MAX_QUESTION_WORDS = 25;
 /** An option is a handful of words, not a sentence. */
 export const MAX_OPTION_WORDS = 6;
-export const FULL_TEXT_NOTE = "The full text is on your phone.";
 
 const words = (text: string): string[] => text.split(/\s+/).filter(Boolean);
 const LEADING_FILLER =
@@ -97,20 +113,6 @@ export function clipOption(title: string): string {
   return tidy(words(head).slice(0, MAX_OPTION_WORDS).join(" ")).replace(/[.!?]+$/, "");
 }
 
-/** The end of a voice-first opening: no options, no keys, only an invitation to speak. */
-export const VOICE_INVITATION = "Just tell me what to do, or ask me anything about it.";
-
-function describe(kind: AttentionKind): string {
-  switch (kind) {
-    case "blocked_approval":
-      return "is waiting for your approval";
-    case "blocked_question":
-      return "needs an answer";
-    default:
-      return "has a question for you";
-  }
-}
-
 /**
  * The script for one call. `lastText` is the agent's whole last message (a card's 180-character detail
  * is no use for reading options out); `canAnswer` is whether a reply could go back right now.
@@ -133,26 +135,24 @@ export function composeScript(
   const options = (choices?.options ?? []).slice(0, MAX_KEYPAD_OPTIONS);
   const askedRaw = choices?.question ?? summarizeOutcome(lastText, 600);
   const asked = askedRaw ? clipQuestion(askedRaw) : null;
-  const greeting = terse
-    ? `${label} ${describe(item.kind)}.`
-    : `Hello, this is Squeak. ${label} ${describe(item.kind)}.`;
+  const greeting = callGreeting(label, attentionPhrase(item.kind), terse);
 
   const parts: string[] = [];
   if (asked) parts.push(asked.cut ? `${asked.text} ${FULL_TEXT_NOTE}` : asked.text);
   if (canAnswer && options.length > 0) {
     const spoken = options.map((option, index) => {
-      const recommended = choices?.recommended === option.letter ? ", recommended" : "";
-      return `${index + 1}, ${clipOption(option.title)}${recommended}.`;
+      const recommended = choices?.recommended === option.letter;
+      return optionLine(index + 1, clipOption(option.title), recommended);
     });
-    parts.push(`Options. ${spoken.join(" ")}`);
+    parts.push(optionsLine(spoken));
   } else if (item.kind === "blocked_approval") {
-    parts.push("Approve it from the Mac or the phone app.");
+    parts.push(APPROVE_ELSEWHERE);
   } else {
-    parts.push("Open Squeak to answer.");
+    parts.push(OPEN_TO_ANSWER);
   }
   const follow = followUp && canAnswer;
-  if (follow) parts.push("Press 9 to send a message or ask a question about it, or 0 to hear where it stands.");
-  parts.push("Press star to hear this again, or hash to hang up.");
+  if (follow) parts.push(FOLLOW_UP_OFFER);
+  parts.push(callEnd);
   const keypad = parts.join(" ");
   // Voice first needs something to answer (the dialog's own rule): the options go to the model as context, never aloud.
   if (voice && canAnswer && options.length > 0) {
@@ -173,9 +173,6 @@ export function composeScript(
   };
 }
 
-/** What a call back invites once it has said how the work ended: questions, or the next thing to do. */
-export const CALLBACK_INVITATION = "Ask me anything about it, or tell me what to do next.";
-
 /**
  * The script for a call back ("call me back when you're done"): how the work ended, in a few words. Voice first when
  * the add-on can talk it through (a call with no options), else it only tells; it cannot take a key answer because
@@ -188,9 +185,7 @@ export function composeCallbackScript(
   terse = false,
 ): CallScript {
   const label = chatTitle(session) ? spokenChat(session) : spokenWorkspace(session);
-  const ended =
-    session.state === "error" ? "stopped on an error" : session.state === "finished" ? "is done" : "has stopped";
-  const greeting = terse ? `${label} ${ended}.` : `Hello, this is Squeak. ${label} ${ended}, as you asked.`;
+  const greeting = callbackGreeting(label, endedPhrase(session.state), terse);
   const outcome = summarizeOutcome(lastText, 600);
   const clipped = outcome ? clipQuestion(outcome) : null;
   const said = clipped ? (clipped.cut ? `${clipped.text} ${FULL_TEXT_NOTE}` : clipped.text) : "";
@@ -201,15 +196,12 @@ export function composeCallbackScript(
       options: [],
       followUp: { label },
       voice: true,
-      keypad:
-        "Press 9 to send a message or ask a question about it, or 0 to hear where it stands. Press star to hear this again, or hash to hang up.",
+      keypad: CALLBACK_KEYPAD,
     };
   }
   return {
     greeting,
-    question: [said, "Open Squeak to reply. Press star to hear this again, or hash to hang up."]
-      .filter(Boolean)
-      .join(" "),
+    question: [said, CALLBACK_REPLY].filter(Boolean).join(" "),
     options: [],
   };
 }

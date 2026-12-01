@@ -26,8 +26,17 @@ Telegram, the single fleet process, lint, ask-format, call voices.
 
 - **The voice JSON stores (`src/voice/` call-state, settings, favorites, callbacks, clip-store, ...) write through
   `src/utils/json-file.ts`**; only `natural-setup`/`natural-cache` rename files themselves (`atomic-write.test.ts`).
-- **Voice constants (PIN format and tries, the memo activity window, audio rates) live in `src/voice/voice-constants.ts`**;
+- **Voice constants (PIN format and tries, the memo activity window, menu size, audio rates) live in `src/voice/voice-constants.ts`**;
   it imports nothing, so the Home Assistant gateway bundle stays free of fleet and Cliq code.
+- **Every spoken line is written in `src/voice/prompts.ts`** (call-in `SAYS` and menus, the Mac's refusals and outcomes, call-out
+  scripts, waiting lines, status readouts), never as a literal where it is said. It imports only `voice-constants` and types
+  (the gateway bundle pulls it in). It also computes the lists made ahead: `callInTiers` (the uploaded set; `inboundPromptTiers`,
+  `inboundPrompts` and `uploadPrompts` in `inbound-flow.ts` only delegate and cut to the audio budget), `macSays` (what
+  `prepareMacSays` records) and `fixedPhrases` (idle prewarm). A new `SAYS` key needs a `SAYS_GROUP` entry (it does not compile
+  without), and a new export needs a `ROUTES` entry saying how it is prepared (`upload`, `mac`, `idle`, `readback`,
+  `directory`, or `live` with a reason). `prompts-scan.test.ts` fails on a sentence written anywhere else in `src/voice/` (its
+  allow-lists carry reasons) and on an export with no route; `prompts-pin.test.ts` pins every line and prewarm list to
+  `prompts-pin.fixture.json`, so change wording on purpose and regenerate with `PIN_WRITE=1`, never to make a move pass.
 - **Talk mode and pick by voice are gone (05.21).** No `talk-flow.ts`, `voice-pick.ts`, `talk`/`pick` wire messages or
   `pickByVoice`/`talk` directory flags; menus are the keypad's and a call is read, not talked through. Do not add a voice
   loop back without a new spec. What stayed and why: `docs/voice.md` "Cut: talk mode and pick by voice".

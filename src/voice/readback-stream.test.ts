@@ -6,7 +6,7 @@ import { RtdbRest } from "../remote/rtdb-rest.js";
 import { gatewaySupports, READBACK_STREAM_GATEWAY } from "./gateway-update.js";
 import { ANSWER_LATE_MS, readBackSpeech, speakReply, type AnswerFollower } from "./answer-audio.js";
 import type { Clip } from "./clips.js";
-import { newChatReadBack, readBackSentence } from "./inbound-flow.js";
+import { newChatReadBack, readBackSentence } from "./prompts.js";
 import { MemoInbox, type MemoInboxDependencies } from "./memo-inbox.js";
 import {
   audioPath,

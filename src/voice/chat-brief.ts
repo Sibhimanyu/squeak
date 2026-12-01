@@ -6,6 +6,17 @@ import { stripMarkdown, summarizeOutcome } from "../fleet/card-text.js";
 import type { GitState } from "../fleet/git-state.js";
 import type { FleetSession } from "../fleet/types.js";
 import { MAX_ANSWER_CHARS } from "./memo-protocol.js";
+import {
+  BRIEF_ASK_FAILED,
+  NOTHING_CHANGED,
+  readoutActivity,
+  readoutBackground,
+  readoutChanges,
+  readoutLast,
+  readoutNow,
+  readoutState,
+  readoutStuck,
+} from "./prompts.js";
 import { cutAtWord, speakable } from "./spoken-labels.js";
 
 /**
@@ -46,16 +57,12 @@ export function spokenAge(fromIso: string, nowMs: number): string {
   return days === 1 ? "a day ago" : `${days} days ago`;
 }
 
-const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
-
 function changesSentence(git: GitState | null): string | null {
   if (!git) return null;
   const touched = git.filesChanged + git.untracked;
-  if (touched === 0 && git.insertions === 0 && git.deletions === 0) return "Nothing has changed on disk.";
-  const parts = [`${plural(touched, "file")} changed`];
-  if (git.insertions > 0 || git.deletions > 0) parts.push(`${git.insertions} lines added and ${git.deletions} removed`);
+  if (touched === 0 && git.insertions === 0 && git.deletions === 0) return NOTHING_CHANGED;
   const unpushed = git.hasUpstream ? git.ahead > 0 : (git.aheadOfBase ?? 0) > 0;
-  return `${parts.join(", ")}${unpushed ? ", not pushed yet" : ""}.`;
+  return readoutChanges(touched, git.insertions, git.deletions, unpushed);
 }
 
 function backgroundSentence(tasks: BackgroundTask[]): string | null {
@@ -63,10 +70,7 @@ function backgroundSentence(tasks: BackgroundTask[]): string | null {
   if (running.length === 0) return null;
   const agents = running.filter((task) => task.kind === "agent").length;
   const shells = running.length - agents;
-  const bits = [];
-  if (agents > 0) bits.push(plural(agents, "duckling"));
-  if (shells > 0) bits.push(plural(shells, "background command"));
-  return `${bits.join(" and ")} still running.`;
+  return readoutBackground(agents, shells);
 }
 
 /** A step's own words, speakable and short; empty when nothing readable is left. */
@@ -77,22 +81,9 @@ function stepWords(text: string, max: number): string {
 function stateSentence(session: FleetSession, label: string, nowMs: number): string {
   if (isStalled(session, nowMs)) {
     const quiet = session.waitingSince ? spokenAge(session.waitingSince, nowMs).replace(" ago", "") : "a while";
-    return `${label} is working, but it looks stuck: nothing has come back for ${quiet}.`;
+    return readoutStuck(label, quiet);
   }
-  switch (session.state) {
-    case "working":
-      return `${label} is working.`;
-    case "awaiting_approval":
-      return `${label} is waiting for you to approve something.`;
-    case "awaiting_input":
-      return `${label} is waiting for your answer.`;
-    case "finished":
-      return session.asks ? `${label} finished and is asking you something.` : `${label} has finished.`;
-    case "error":
-      return `${label} stopped on an error.`;
-    default:
-      return `${label} is idle.`;
-  }
+  return readoutState(session.state, label, Boolean(session.asks));
 }
 
 /**
@@ -105,17 +96,17 @@ export function statusReadout(input: ChatBriefInputs): string {
   if (session.state === "working") {
     const latest = [...(input.activity?.steps ?? [])].reverse().find((step) => step.kind !== "you");
     const words = latest ? stepWords(latest.text, 110) : "";
-    if (words) out.push(`Right now: ${words}.`);
+    if (words) out.push(readoutNow(words));
   } else {
     const said = summarizeOutcome(input.lastTurnText ?? session.detail, 200);
     const words = said ? cutAtWord(speakable(said), 200) : "";
-    if (words) out.push(`Its last message: ${words.replace(/[.!?]+$/, "")}.`);
+    if (words) out.push(readoutLast(words.replace(/[.!?]+$/, "")));
   }
   const extras = [changesSentence(session.git), backgroundSentence(input.background)].filter(
     (sentence): sentence is string => sentence !== null,
   );
   out.push(...extras);
-  out.push(`Last activity ${spokenAge(session.lastActivityAt, nowMs)}.`);
+  out.push(readoutActivity(spokenAge(session.lastActivityAt, nowMs)));
   return clipSpoken(out.slice(0, 5).join(" "));
 }
 
@@ -225,14 +216,14 @@ export class ChatQuestioner {
     try {
       output = await this.run({ system: withPersona(SYSTEM_PROMPT, this.persona()), user, schema: ANSWER_SCHEMA });
     } catch {
-      throw new AskFailed("I could not get an answer.");
+      throw new AskFailed(BRIEF_ASK_FAILED);
     }
     const raw =
       output && typeof output === "object" && typeof (output as { answer?: unknown }).answer === "string"
         ? (output as { answer: string }).answer
         : "";
     const spoken = spokenAnswer(raw);
-    if (!spoken) throw new AskFailed("I could not get an answer.");
+    if (!spoken) throw new AskFailed(BRIEF_ASK_FAILED);
     return spoken;
   }
 }

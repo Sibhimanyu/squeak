@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { CallDialog } from "./dialog.js";
-import { ASK_FAILED, inboundPrompts, readBackSentence } from "./inbound-flow.js";
+import { inboundPrompts } from "./inbound-flow.js";
+import { ASK_FAILED, readBackSentence } from "./prompts.js";
 import { fixedPhrases } from "./natural-voice.js";
 import { composeCallbackScript, composeScript } from "./script.js";
 import { moodFor, moodOf } from "./voice-mood.js";

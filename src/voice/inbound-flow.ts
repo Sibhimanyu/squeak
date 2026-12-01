@@ -1,7 +1,28 @@
 import { LINE_RATE, PIN_TRIES } from "./voice-constants.js";
+import {
+  actionPrompt,
+  chatMenuPrompt,
+  callInTiers,
+  heardNothingPrompt,
+  hello,
+  lastChatPrompt,
+  menuPrompt,
+  NEW_CHAT_KEY,
+  newChatKeys,
+  newChatPrompt,
+  newChatReadBack,
+  newChatUnclear,
+  noneIn,
+  readBackSentence,
+  recordPrompt,
+  SAYS,
+  sentLine,
+  unclearPrompt,
+  workspaceMenuPrompt,
+} from "./prompts.js";
 import { recordForUpload, type RecordedUpload } from "./recording-upload.js";
 import { MAX_AUDIO_DOC_BYTES } from "./clips.js";
-import { FillerPicker, fillerLines } from "./fillers.js";
+import { FillerPicker } from "./fillers.js";
 import crypto from "node:crypto";
 
 import { logger } from "../utils/logger.js";
@@ -11,7 +32,6 @@ import {
   MAX_ANSWERS_PER_CALL,
   MAX_AUDIO_DOCS,
   MAX_MEMO_MS,
-  MENU_CHOICES,
   newMessageId,
   type DirectoryDoc,
   type DirectoryItem,
@@ -49,201 +69,11 @@ export interface InboundDependencies {
 }
 
 /**
- * The read-back of what was heard: said by the add-on, and made ahead by the Mac in its own voice. With `ask` (a Mac
- * that can answer questions) the keys are 1 send and hang up, 2 ask it as a question, 3 record again.
- */
-export function readBackSentence(text: string, label: string, ask = false): string {
-  const { head, tail } = readBackParts(text, label, ask);
-  return `${head} ${tail}`;
-}
-
-/** The read-back in two parts: what was heard (per call), and the fixed suffix (per chat, made ahead). */
-export function readBackParts(text: string, label: string, ask = false): { head: string; tail: string } {
-  return {
-    head: `I heard: ${text.replace(/[.!?\s]+$/, "")}.`,
-    tail: ask
-      ? `Press 1 to send it to ${label} and hang up, 2 to ask it as a question, 3 to record again, star to hear it again, or hash to cancel.`
-      : `Press 1 to send it to ${label}, 2 to record again, star to hear it again, or hash to cancel.`,
-  };
-}
-
-/** What the Mac says when it cannot answer a question (also what the add-on says when the Mac is silent). */
-export const ASK_FAILED = "I could not get an answer. You can try again.";
-const GREETING = "Hello, this is Squeak.";
-/** The opening words of a call in: none for a terse persona (the owner knows who is calling). */
-const hello = (terse: boolean): string => (terse ? "" : `${GREETING} `);
-const AGAIN = "Press star to hear this again";
-
-/** Every fixed sentence the flow says: also what is made ahead of time, so it is ready the moment a call connects. */
-export const SAYS = {
-  pin: "Please enter your PIN, then press hash. Press star to start over.",
-  pinAgain: "That PIN is not right. Try again, then press hash.",
-  pinFail: "That PIN is not right. Goodbye.",
-  noChat: "No chat can take a message right now. Goodbye.",
-  wait: "One moment.",
-  still: "Still working on it.",
-  nothing: "I did not hear anything. Let's try again.",
-  cancelled: "Cancelled. Goodbye.",
-  bye: "Goodbye.",
-  noMac: "I could not reach your Mac. Goodbye.",
-  notSure: "I could not reach your Mac, so I am not sure it was sent. Check the app. Goodbye.",
-  wrong: "Something went wrong.",
-  // Only with a Mac that answers questions (`DirectoryDoc.ask`).
-  recordAsk: "Speak your message or question after the beep, and press hash when you are done.",
-  askFail: ASK_FAILED,
-  followUp: `${AGAIN}, 1 for something else about this chat, or hash to hang up.`,
-  limit: "That is as many answers as I can give on one call. Goodbye.",
-  noSpeech: "I didn't hear anything. Press 1 to try again, or hash to hang up.",
-  cap: "I have to stop there.",
-  // A new chat from a call: what the add-on says when the Mac cannot be reached, or fails without a sentence of its own.
-  newChatNoMac: "I could not reach your Mac, so no chat was started. Goodbye.",
-  newChatNotSure: "I could not reach your Mac, so I am not sure the chat was started. Check the app. Goodbye.",
-  newChatFailed: "Your Mac could not start the chat. Goodbye.",
-};
-
-/** Said once a chat is chosen, before the beep. */
-const recordPrompt = (label: string): string =>
-  `${label}. Speak your message after the beep, and press hash when you are done.`;
-/** The first question once a chat is chosen, with a Mac that answers: say or ask something, or hear its status. */
-const actionPrompt = (label: string): string =>
-  `${label}. Press 9 to say a message or ask a question, or 0 to hear where it stands. ${AGAIN}, or hash to hang up.`;
-/** Offered first when the Mac names the chat used last: 1 takes it, 2 goes to the menus. */
-export const lastChatPrompt = (
-  label: string,
-  greet: boolean,
-  terse = false,
-  why: "used" | "waiting" = "used",
-): string =>
-  `${greet ? hello(terse) : ""}Press 1 for ${label}, ${why === "waiting" ? "it's waiting on you" : "the last one you used"}. Press 2 for another chat. ${AGAIN}, or hash to hang up.`;
-/** Said when the recording came back as silence or a stock hallucination; the key is "record again" for the flow. */
-export const heardNothingPrompt = (recordAgain: string): string =>
-  `I didn't hear anything. Press ${recordAgain} to record again, or hash to cancel.`;
-/** Said when the words are too few or too brief to trust; nothing is sent without a key. */
-export const unclearPrompt = (text: string, recordAgain: string): string =>
-  `I only heard: ${text.replace(/[.!?\s]+$/, "")}. Press ${recordAgain} to record again, 1 to send it anyway, star to hear it again, or hash to cancel.`;
-const sentLine = (label: string): string => `Done. Your message was sent to ${label}. Goodbye.`;
-
-const MENU_END = `${AGAIN}, or hash to hang up.`;
-
-/** The menu of chats outside the favourites (or all of them, with no workspaces). */
-function menuPrompt(directory: DirectoryDoc, greet: boolean): string {
-  const menu = directory.items
-    .slice(0, MENU_CHOICES)
-    .map((item) => `Press ${item.n} for ${item.label}.`)
-    .join(" ");
-  return `${greet ? hello(directory.terse === true) : ""}Which chat? ${menu} ${MENU_END}`;
-}
-
-/** The first thing said after the PIN when favourites are set: one key picks the workspace. */
-function workspaceMenuPrompt(directory: DirectoryDoc, greet: boolean): string {
-  const menu = (directory.workspaces ?? []).map((w) => `Press ${w.n} for ${w.label}.`).join(" ");
-  const other = directory.items.length > 0 ? " Press 0 for other chats." : "";
-  return `${greet ? hello(directory.terse === true) : ""}Which workspace? ${menu}${other} ${MENU_END}`;
-}
-
-/** The key for "a new chat" in a workspace's chat menu: chats take 1 to 9, so 0 is the one that never clashes. */
-export const NEW_CHAT_KEY = "0";
-
-function chatMenuPrompt(workspace: DirectoryWorkspace): string {
-  const menu = workspace.chats.map((chat) => `Press ${chat.n} for ${chat.label}.`).join(" ");
-  const fresh = workspace.newChat ? ` Press ${NEW_CHAT_KEY} for a new chat.` : "";
-  return `${workspace.label}. Which chat? ${menu}${fresh} ${AGAIN}, or hash to go back.`;
-}
-
-const noneIn = (workspace: DirectoryWorkspace): string =>
-  workspace.newChat
-    ? `Nothing in ${workspace.label} can take a message right now. Press ${NEW_CHAT_KEY} for a new chat. ${AGAIN}, or hash to go back.`
-    : `Nothing in ${workspace.label} can take a message right now.`;
-
-/** Said once a new chat is chosen, before the beep. */
-export const newChatPrompt = (label: string): string => `New chat in ${label}. Go ahead: say what you want it to do.`;
-
-/**
- * The read-back of a new chat: said by the add-on, and made ahead of the call by the Mac (it sends the clip with the
- * transcript). `model` is the model's name, or absent for "its usual model".
- */
-export const newChatReadBack = (text: string, label: string, model: string | undefined): string => {
-  const { head, tail } = newChatReadBackParts(label, model);
-  return `${head} ${text.replace(/[.!?\s]+$/, "")}. ${tail}`;
-};
-
-/** The fixed words either side of what was heard in a new chat's read-back (made ahead and cached by the Mac). */
-export const newChatReadBackParts = (label: string, model: string | undefined): { head: string; tail: string } => ({
-  head: `I'll start a new chat in ${label} with ${model ?? "its usual model"}:`,
-  tail: "Say yes to start it, or no.",
-});
-const newChatKeys = "Press 1 to start it, star to hear it again, or hash to cancel.";
-const newChatUnclear = (text: string): string =>
-  `I only heard: ${text.replace(/[.!?\s]+$/, "")}. Press 2 to record again, or hash to cancel.`;
-
-/** The words the menus will say for this list; the first menu carries the greeting only when no PIN prompt came first. */
-function menuPrompts(directory: DirectoryDoc, greet: boolean): string[] {
-  const out: string[] = [];
-  if (directory.workspaces?.length) {
-    out.push(workspaceMenuPrompt(directory, greet));
-    for (const workspace of directory.workspaces) {
-      out.push(workspace.chats.length === 0 ? noneIn(workspace) : chatMenuPrompt(workspace));
-    }
-    if (directory.items.length > 0) out.push(menuPrompt(directory, false));
-  } else if (directory.items.length > 0) {
-    out.push(menuPrompt(directory, greet));
-  }
-  return out;
-}
-
-/** Every chat a message can go to, whichever menu names it. */
-function allLabels(directory: DirectoryDoc): string[] {
-  const labels = [...directory.items.map((item) => item.label)];
-  for (const workspace of directory.workspaces ?? []) for (const chat of workspace.chats) labels.push(chat.label);
-  return [...new Set(labels)];
-}
-
-/**
- * What the add-on says on its own for this chat list, most used first, in tiers (the audio documents hold only so much,
- * so a list that is too long loses its tail, never its menus). Lines that come FROM the Mac (a refusal, a
- * new chat's outcome: `mac-says.ts`) are not here: the Mac attaches its own clip to the message that carries them.
- * Also what the Mac records in its own voice and sends along (voice/natural-voice.ts).
+ * What the add-on says on its own for this chat list, most used first, in tiers: computed from the catalog
+ * (`callInTiers` in prompts.ts), so a line cannot be said without being considered for making ahead.
  */
 export function inboundPromptTiers(directory: DirectoryDoc | null, askPin: boolean): string[][] {
-  const terse = directory?.terse === true;
-  const ask = directory?.ask === true;
-  const fresh = (directory?.workspaces ?? []).filter((w) => w.newChat);
-  const last = directory?.last ? [lastChatPrompt(directory.last.label, !askPin, terse, directory.last.why)] : [];
-  // With a last chat the offer carries the greeting, so the menus behind "another chat" do not.
-  const greetMenus = !askPin && last.length === 0;
-  const labels = directory ? allLabels(directory) : [];
-  const pin = askPin ? [`${hello(terse)}${SAYS.pin}`, SAYS.pin, SAYS.pinAgain, SAYS.pinFail] : [];
-
-  const keypadMenus = directory ? menuPrompts(directory, greetMenus) : [];
-  // Said on every call: the PIN, the menus, and the line that opens the chosen chat.
-  const opening = [
-    ...pin,
-    ...last,
-    ...keypadMenus,
-    ...labels.flatMap((label) =>
-      ask ? [actionPrompt(label), sentLine(label)] : [recordPrompt(label), sentLine(label)],
-    ),
-  ];
-  // What any call can hit, shortest and commonest first.
-  const common = [
-    // The waiting lines: the owner's character when the Mac sends one, else the two fixed lines.
-    ...(directory?.fillers ? fillerLines(directory.fillers) : [SAYS.wait, SAYS.still]),
-    SAYS.bye,
-    SAYS.noMac,
-    SAYS.noChat,
-    SAYS.wrong,
-    SAYS.nothing,
-    SAYS.cancelled,
-    SAYS.notSure,
-    SAYS.noSpeech,
-    SAYS.cap,
-    ...(ask ? [SAYS.recordAsk, SAYS.askFail, SAYS.followUp, SAYS.limit] : []),
-    ...fresh.flatMap((workspace) => [newChatPrompt(workspace.label)]),
-    ...(fresh.length > 0 ? [SAYS.newChatNoMac, SAYS.newChatNotSure, SAYS.newChatFailed] : []),
-  ];
-  // The keypad's rarer follow-ups.
-  const keypad = [...(fresh.length > 0 ? [newChatKeys] : []), heardNothingPrompt(ask ? "3" : "2")];
-  return [opening, common, keypad];
+  return callInTiers(directory, askPin);
 }
 
 /** Every line of the tiers, in order, for one PIN setting. */

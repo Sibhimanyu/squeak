@@ -6,6 +6,7 @@ import type { AssistantRunner } from "../fleet/assistant.js";
 import { logger } from "../utils/logger.js";
 import type { VoicePersona } from "./settings.js";
 import { writeJsonAtomic } from "../utils/json-file.js";
+import { BUILT_IN_FILLERS } from "./prompts.js";
 
 /**
  * The waiting lines of a call in ("One moment.", "Still working on it."), in the character the owner picked. The add-on
@@ -24,42 +25,9 @@ export const MAX_FILLERS = 10;
 /** A built-in line is at most 50 characters; one a model wrote may run to 60. */
 export const MAX_FILLER_CHARS = 60;
 
-export const TERSE_FILLERS: Fillers = {
-  wait: ["One sec.", "Checking.", "On it.", "One moment.", "Looking.", "Hang on.", "Give me a sec.", "Working on it."],
-  still: [
-    "Still on it.",
-    "Still working.",
-    "Almost there.",
-    "Still checking.",
-    "Bear with me.",
-    "Nearly done.",
-    "Still going.",
-    "Just a bit more.",
-  ],
-};
+export const TERSE_FILLERS: Fillers = BUILT_IN_FILLERS.terse;
 
-export const FRIENDLY_FILLERS: Fillers = {
-  wait: [
-    "One moment, please.",
-    "Let me check that for you.",
-    "Just a second.",
-    "Sure, one moment.",
-    "Let me have a look.",
-    "Give me just a moment.",
-    "Okay, checking now.",
-    "Hang on, I'm on it.",
-  ],
-  still: [
-    "Still working on it, thanks for waiting.",
-    "Thanks for your patience, nearly there.",
-    "Still on it, just a little longer.",
-    "Bear with me, I'm still checking.",
-    "Almost there, thanks for waiting.",
-    "Still looking, won't be long.",
-    "Thanks for holding, still working.",
-    "Just a bit longer, I promise.",
-  ],
-};
+export const FRIENDLY_FILLERS: Fillers = BUILT_IN_FILLERS.friendly;
 
 // A key, a token or a long code, however it is spelled (the same shapes chat-brief.ts redacts).
 const SECRET_SHAPE =

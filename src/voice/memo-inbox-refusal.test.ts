@@ -5,7 +5,7 @@ import { generateChannel } from "../remote/remote-crypto.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import type { Clip } from "./clips.js";
 import { MemoInbox, type MemoInboxDependencies, type MemoTarget } from "./memo-inbox.js";
-import { REFUSED_SAYS } from "./mac-says.js";
+import { REFUSED_SAYS } from "./prompts.js";
 import {
   audioPath,
   dirPath,

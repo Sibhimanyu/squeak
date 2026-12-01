@@ -1,16 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { item, QUESTION } from "./fixtures.js";
-import {
-  CALLBACK_INVITATION,
-  CallDialog,
-  clipOption,
-  clipQuestion,
-  composeCallbackScript,
-  composeScript,
-  FULL_TEXT_NOTE,
-  shouldCall,
-} from "./script.js";
+import { CALLBACK_INVITATION, FULL_TEXT_NOTE } from "./prompts.js";
+import { CallDialog, clipOption, clipQuestion, composeCallbackScript, composeScript, shouldCall } from "./script.js";
 
 describe("shouldCall", () => {
   it("rings only for what waits on you", () => {
