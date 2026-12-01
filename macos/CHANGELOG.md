@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.37.0
+
+**Ask the Owner, a calmer Needs you, and no more pairing codes.**
+
+- Members who hit a limit they can ask about now get an Ask the Owner button. The Owner sees it in Needs you and answers Allow once, Always allow or Decline; if the Owner is offline, the request waits for them. Always allow leaves one quiet line in the Room.
+- Choices a Duck asks about are one-tap buttons, and Needs you lists the most urgent first. Low-urgency asks no longer send a notification.
+- When a turn stops moving, a strip says so and offers Keep waiting. A message you send to a stalled or looping chat now waits in its queue, and Send and Stop follow what the chat is really doing.
+- Limit messages say what was reached and when you can try again, with clock times. If a Duck keeps hitting the same limit, it is told to stop and you see one line, not a stream of them.
+- Ducks no longer close on a timer: an idle Duck stays open until you close it.
+- A Duckling can no longer ask you questions, start chats or start Ducklings of its own; it goes through its Duck.
+- A folder reached through a symlink now joins the right Pond.
+- Ponds and Room say "Squeak's engine is finishing an update" instead of an error while an update settles.
+- QR codes and pairing codes are gone; sign in or accept an email invite instead.
+- Pin to top is removed from chats.
+- The chat, sidebar, menu bar and Room all show the same status for every chat.
+
 ## 2.36.0
 
 **Start a Duck anywhere, and a smoother app.**
