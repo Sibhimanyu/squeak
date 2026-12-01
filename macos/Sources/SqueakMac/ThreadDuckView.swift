@@ -10,7 +10,7 @@ struct ThreadDuckView: View {
     var agent: String?
     var size: CGFloat = 18
     /// A Conductor chat's own marker, at the top-right corner (the agent badge has the bottom-right).
-    var conductor = false
+    var hostBadge = false
     @Environment(\.colorScheme) private var scheme
 
     @MainActor private static var image: NSImage? = {
@@ -38,7 +38,7 @@ struct ThreadDuckView: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if conductor {
+            if hostBadge {
                 Image(systemName: "point.3.connected.trianglepath.dotted")
                     .font(.system(size: ThreadDuck.badgeSize(duck: size)))
                     .foregroundStyle(Theme.muted)
