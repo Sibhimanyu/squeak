@@ -283,6 +283,20 @@ public struct PondDashboardNeedsYouItem: Sendable, Equatable, Identifiable {
     public var asker: String?
     /// The sentence under an access request's buttons (what each one does); nil for everything else.
     public var note: String?
+    /// A Duck's chat session id, for answering and for the host's order; nil for everything else.
+    public var sessionId: String?
+    /// The open question behind a Duck's row, with its format and urgency (13.8a); nil when it waits on an approval or failed.
+    public var ask: RoomAsk?
+    /// A `whenever` question: drawn quieter, no amber triangle, not counted.
+    public var isQuiet: Bool { RoomAskPlan.isQuiet(ask) }
+    /// The id the host's `needsYouOrder` lists: the chat's session id, or `access:<key>`.
+    public var orderKey: String? {
+        switch kind {
+        case .duck: sessionId
+        case .accessRequest(let key), .accessWaiting(let key): "access:" + key
+        default: nil
+        }
+    }
     public var id: String {
         switch kind {
         case .duck(let id): "duck:" + id
@@ -298,14 +312,18 @@ public enum PondDashboardNeedsYou {
     /// "Waiting for Sibhi".
     public static func build(
         rows: [PondChatRow], tasks: [RoomTask], role: PondRole, ownerName: String?,
-        requests: [AccessRequestRow] = [], can: PondCan? = nil
+        requests: [AccessRequestRow] = [], can: PondCan? = nil, threads: [RoomThread] = [], order: [String] = []
     ) -> [PondDashboardNeedsYouItem] {
         let can = can ?? PondCan()
         var out: [PondDashboardNeedsYouItem] = []
         for r in rows where r.needsYou && !r.isFlock {
             let name = r.heading ?? r.title
             let line = r.failed ? (r.failureText.map { "Failed: \($0)" } ?? "Failed") : (r.statusLine ?? "Needs you")
-            out.append(PondDashboardNeedsYouItem(kind: .duck(rowId: r.id), title: name, line: line, needsDecision: true))
+            let sid = r.local?.hostSessionId
+            let ask = r.failed ? nil : sid.flatMap { id in threads.first { $0.sessionId == id }?.ask }
+            var item = PondDashboardNeedsYouItem(kind: .duck(rowId: r.id), title: name, line: line, needsDecision: !RoomAskPlan.isQuiet(ask))
+            item.sessionId = sid; item.ask = ask
+            out.append(item)
         }
         for r in requests where r.state == "open" {
             if can.allows(.approveStart), !r.mine, let n = AccessRequestNotice(request: r, pondId: "", pondName: "") {
@@ -331,7 +349,7 @@ public enum PondDashboardNeedsYou {
                 out.append(PondDashboardNeedsYouItem(kind: .taskBlocked(taskId: t.id), title: t.title, line: "Blocked", needsDecision: true))
             }
         }
-        return out
+        return NeedsYouOrder.apply(out, order: order, key: \.orderKey)
     }
 }
 

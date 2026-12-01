@@ -1239,7 +1239,7 @@ final class AppModel {
     func rememberStarted(_ s: HostSession) { startedChats.add(s, at: Date()) }
 
     var selectedSession: HostSession? { session(lastChat) }
-    var attentionCount: Int { _ = derivedRevision; return derived.attention.value { sessions.filter(\.needsYouNow).count } }
+    var attentionCount: Int { _ = derivedRevision; return derived.attention.value { sessions.filter { $0.needsYouNow && $0.chatStatus.needsYou?.isQuiet != true }.count } }
 
     func canSend(_ s: HostSession) -> Bool {
         guard s.capabilities.send.isOffered else { return false }

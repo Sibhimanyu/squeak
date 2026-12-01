@@ -411,12 +411,14 @@ public enum PondInspectorSections {
     }
 
     /// The ducks waiting on the person, newest first (ties by name): open, state waiting, with a chat to open.
-    public static func needsYou(_ threads: [RoomThread]) -> [InspectorNeedsYouRow] {
-        threads.filter { $0.state == .waiting && $0.isOpen && !$0.sessionId.isEmpty }
-            .sorted { a, b in
-                let ka = a.lastActiveAt ?? a.lastAt ?? 0, kb = b.lastActiveAt ?? b.lastAt ?? 0
-                return ka != kb ? ka > kb : (a.duckName.lowercased(), a.sessionId) < (b.duckName.lowercased(), b.sessionId)
-            }
+    public static func needsYou(_ threads: [RoomThread], order: [String] = []) -> [InspectorNeedsYouRow] {
+        let waiting = threads.filter { $0.state == .waiting && $0.isOpen && !$0.sessionId.isEmpty }
+        // The host's one order (13.7b) when it sent one; the Mac sorts only when it did not.
+        let rows = !order.isEmpty ? NeedsYouOrder.apply(waiting, order: order, key: \.sessionId) : waiting.sorted { a, b in
+            let ka = a.lastActiveAt ?? a.lastAt ?? 0, kb = b.lastActiveAt ?? b.lastAt ?? 0
+            return ka != kb ? ka > kb : (a.duckName.lowercased(), a.sessionId) < (b.duckName.lowercased(), b.sessionId)
+        }
+        return rows
             .map { InspectorNeedsYouRow(sessionId: $0.sessionId, name: $0.duckName, colourSeed: $0.colourSeed ?? $0.sessionId, agent: $0.agent, text: needsYouText($0.ask)) }
     }
 

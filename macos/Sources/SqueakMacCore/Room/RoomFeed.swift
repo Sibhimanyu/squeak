@@ -28,6 +28,8 @@ public struct RoomFeed: Sendable, Equatable {
     /// More history before the oldest row (false until a page says so by being full).
     public var hasMoreBefore = false
     public private(set) var threads: [RoomThread] = []
+    /// The host's Needs-you order from the last page read (13.7b); empty when the host sent none.
+    public private(set) var needsYouOrder: [String] = []
     /// Room v2 turns, oldest first by start (id breaks a tie); an update replaces in place, so a row never moves.
     public private(set) var turns: [RoomTurn] = []
     /// A host that serves turns says so once (even an empty list); until then the ripples fall back to posts.
@@ -57,6 +59,7 @@ public struct RoomFeed: Sendable, Equatable {
         let first = !loaded
         loaded = true
         setThreads(page.threads)
+        needsYouOrder = page.needsYouOrder ?? []
         if let t = page.turns { servesTurns = true; for turn in t { upsert(turn: turn) } }
         if let j = page.tasks { for job in j { upsert(job: job) } }
         for p in page.posts.sorted(by: { $0.seq < $1.seq }) { appendReal(p) }

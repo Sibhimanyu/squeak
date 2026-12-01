@@ -64,7 +64,8 @@ struct PondHomeView: View {
         let ducks = PondDuckSections.build(layout)
         let needs = PondDashboardNeedsYou.build(
             rows: ducks.open + ducks.closed, tasks: room?.feed.jobs ?? [], role: role, ownerName: pond?.ownerName,
-            requests: detail?.requests ?? [], can: detail?.can)
+            requests: detail?.requests ?? [], can: detail?.can,
+            threads: room?.feed.threads ?? [], order: room?.feed.needsYouOrder ?? [])
         let latest = PondLatest.build(room?.feed.rows.map(\.post) ?? [])
         let blocks = PondDashboardBlocks.of(needsYou: needs.count, ducks: ducks, latest: latest.count)
         GeometryReader { geometry in
@@ -266,7 +267,10 @@ struct PondHomeView: View {
                             Task { await ponds.answerRequest(pond: pondId, key: requestKey, choice: choice, name: item.asker ?? "", reason: reason) }
                         }
                     default:
-                        PondNeedsYouRow(item: item, open: { openNeeds(item, ducks: ducks) }, act: { act($0, on: item) })
+                        PondNeedsYouRow(item: item, open: { openNeeds(item, ducks: ducks) }, act: { act($0, on: item) }, answer: { text in
+                            guard let sid = item.sessionId else { return }
+                            model.answerAsk(sessionId: sid, text, threads: room?.feed.threads ?? [])
+                        })
                     }
                 }
             }
@@ -384,13 +388,38 @@ private struct PondNeedsYouRow: View {
     let item: PondDashboardNeedsYouItem
     let open: () -> Void
     let act: (RoomTaskAction) -> Void
+    let answer: (String) -> Void
+    @State private var sent = false
+    @State private var text = ""
+
+    private var actions: [RoomAskAction] { item.ask.map(RoomAskPlan.actions) ?? [] }
+    /// A text question (or one whose buttons the host did not send) is answered in a plain reply box, only when the host's ask has no request to answer.
+    private var replyBox: Bool { item.ask.map { RoomAskPlan.showsReplyBox($0) && $0.requestId == nil && !$0.question.isEmpty } ?? false }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            if item.needsDecision { Lucide(.triangleAlert, size: 14, color: Theme.warning).accessibilityHidden(true) }
+        HStack(alignment: .top, spacing: 12) {
+            if item.needsDecision { Lucide(.triangleAlert, size: 14, color: Theme.warning).accessibilityHidden(true).padding(.top, 2) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: item.title).font(Typo.label).foregroundStyle(Theme.ink).lineLimit(2)
+                HStack(spacing: 6) {
+                    Text(verbatim: item.title).font(Typo.label).foregroundStyle(Theme.ink).lineLimit(2)
+                    if item.isQuiet { Text("Whenever").font(Typo.meta).foregroundStyle(Theme.muted) }
+                }
                 Text(verbatim: item.line).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(2)
+                if !actions.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(actions) { a in
+                            Button(a.title) { guard !sent else { return }; sent = true; answer(a.letter) }
+                                .buttonStyle(SmallButtonStyle(role: a.isPrimary && !item.isQuiet ? .primary : .secondary)).disabled(sent)
+                        }
+                    }.padding(.top, 8)
+                } else if replyBox {
+                    HStack(spacing: 8) {
+                        TextField("Tell \(item.title)\u{2026}", text: $text).textFieldStyle(.plain).font(Typo.body).onSubmit(sendText).disabled(sent)
+                        if !text.trimmingCharacters(in: .whitespaces).isEmpty {
+                            Button("Send", action: sendText).buttonStyle(SmallButtonStyle(role: .secondary))
+                        }
+                    }.padding(.top, 8)
+                }
             }
             Spacer(minLength: 8)
             switch item.kind {
@@ -407,7 +436,14 @@ private struct PondNeedsYouRow: View {
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))
         .overlay(alignment: .leading) { if item.needsDecision { Rectangle().fill(Theme.warning).frame(width: 3) } }
         .clipShape(RoundedRectangle(cornerRadius: Radius.card))
+        .opacity(sent ? 0.6 : (item.isQuiet ? 0.85 : 1))
         .accessibilityElement(children: .contain)
+    }
+
+    private func sendText() {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty, !sent else { return }
+        sent = true; answer(clean)
     }
 }
 

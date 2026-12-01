@@ -25,7 +25,7 @@ struct RoomInspector: View {
     private var me: String { PondsModel.shared.myName.isEmpty ? "You" : PondsModel.shared.myName }
 
     var body: some View {
-        let needs = PondInspectorSections.needsYou(room.feed.threads)
+        let needs = PondInspectorSections.needsYou(room.feed.threads, order: room.feed.needsYouOrder)
         let sections = PondInspectorSections.sections(needsYou: needs.count, ducks: allDucks.count)
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
