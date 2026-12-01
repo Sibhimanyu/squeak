@@ -1,0 +1,1297 @@
+{
+  "view": {
+    "v": 1,
+    "mac": "Test Mac",
+    "generatedAt": "2026-09-25T03:00:00.000Z",
+    "duck": {
+      "blockedCount": 5,
+      "workingCount": 1
+    },
+    "usage": {
+      "claude": {
+        "fiveHour": {
+          "usedPercent": 42.3,
+          "resetsAt": "2026-09-25T05:10:00.000Z"
+        },
+        "sevenDay": {
+          "usedPercent": 18,
+          "resetsAt": "2026-09-29T08:00:00.000Z"
+        },
+        "observedAt": "2026-09-25T00:00:00.000Z"
+      },
+      "codex": {
+        "fiveHour": {
+          "usedPercent": 9,
+          "resetsAt": "2026-09-25T06:40:00.000Z"
+        },
+        "weekly": {
+          "usedPercent": 31.4,
+          "resetsAt": "2026-09-30T03:00:00.000Z"
+        },
+        "observedAt": "2026-09-25T02:59:30.000Z"
+      }
+    },
+    "keepAwake": true,
+    "awakeUntil": "2026-09-25T05:00:00.000Z",
+    "awakeLid": "on",
+    "awakeLidProblem": "p",
+    "awakeLidReady": true,
+    "awakeSafety": "Low Power Mode on · Battery at 38%",
+    "macPower": {
+      "percent": 38,
+      "onBattery": true,
+      "watts": 9,
+      "lidClosed": true
+    },
+    "macHeat": {
+      "cpu": 71,
+      "fans": [2400]
+    },
+    "awakeLidActions": {
+      "displayOff": true,
+      "mute": false,
+      "lowPower": true,
+      "freezeApps": true
+    },
+    "awakeOpenActions": {
+      "displayOff": false
+    },
+    "awakeRules": {
+      "lowPowerPercent": 35,
+      "endPercent": 8,
+      "heat": true
+    },
+    "awakeLastEnd": {
+      "reason": "battery",
+      "at": "2026-09-25T02:00:00.000Z",
+      "why": "Battery at 8%"
+    },
+    "awakeSleepProblem": "Sleep is disabled",
+    "hotspot": {
+      "ssid": "Pocket",
+      "on": false
+    },
+    "notify": {
+      "telegram": {
+        "finished": "conductor",
+        "blocked": true
+      },
+      "cliq": {
+        "finished": "conductor"
+      }
+    },
+    "addons": ["conductor", "rasanai"],
+    "sendDefault": "steer",
+    "claudeAccounts": {
+      "current": "work",
+      "accounts": ["work", "home"]
+    },
+    "presets": {
+      "agent": "claude"
+    },
+    "voice": {
+      "on": true,
+      "natural": {
+        "engine": "kokoro",
+        "sample": true
+      }
+    },
+    "telegramAvatar": true,
+    "account": {
+      "email": "me@x.io"
+    },
+    "channelsSetup": {
+      "telegram": {
+        "set": true
+      }
+    },
+    "usageStats": true,
+    "workSteps": true,
+    "macControls": {
+      "volume": 40
+    },
+    "local": {
+      "port": 4711,
+      "hosts": ["10.0.0.2"],
+      "tag": "tag1"
+    },
+    "workspaces": [
+      {
+        "id": "w-arm",
+        "label": "farm · arm",
+        "defaultAgent": "claude"
+      },
+      {
+        "id": "w-timer",
+        "label": "farm · timer",
+        "defaultAgent": "codex"
+      }
+    ],
+    "repos": [
+      {
+        "id": "repo1",
+        "name": "farm"
+      }
+    ],
+    "projectIcons": {
+      "farm": "data:image/png;base64,AAAA",
+      "orchard": "data:image/png;base64,BBBB"
+    },
+    "chatModels": [
+      {
+        "agent": "claude",
+        "id": "opus-5-5-1m",
+        "label": "Opus 5.5 · 1M",
+        "levels": ["low", "high"]
+      }
+    ],
+    "chatWorkers": [
+      {
+        "id": "sonnet",
+        "label": "Sonnet"
+      },
+      {
+        "id": "haiku",
+        "label": "Haiku"
+      },
+      {
+        "id": "opus",
+        "label": "Opus"
+      },
+      {
+        "id": "fable",
+        "label": "Fable"
+      }
+    ],
+    "ponds": [
+      {
+        "id": "p-shop",
+        "name": "Shop",
+        "shared": true,
+        "members": [
+          {
+            "name": "Asha",
+            "online": true
+          }
+        ]
+      },
+      {
+        "id": "p-docs",
+        "name": "Docs",
+        "shared": false,
+        "members": []
+      },
+      {
+        "id": "p-theirs",
+        "name": "Theirs",
+        "shared": true,
+        "members": [],
+        "kind": "joined",
+        "access": "remote"
+      }
+    ],
+    "sessions": [
+      {
+        "key": "claude-transcript:s1",
+        "conductorSessionId": "s1",
+        "hostSessionId": "s1",
+        "sessionId": "s1",
+        "actions": ["reply", "photos", "earlier"],
+        "source": {
+          "id": "conductor",
+          "label": "Conductor"
+        },
+        "pond": {
+          "id": "p-shop",
+          "name": "Shop"
+        },
+        "label": "farm · arm (Farm)",
+        "title": "Farm",
+        "agent": "claude",
+        "state": "finished",
+        "lastActivityAt": "2026-09-25T02:59:00.000Z",
+        "detail": "D1?",
+        "git": null,
+        "contextPercent": null,
+        "turnId": "turn-s1",
+        "lastUser": {
+          "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+          "at": "2026-09-25T02:30:00.000Z"
+        },
+        "message": "D1 - Arm it?\n\nA) Arm it now (recommended)\nB) Leave it off",
+        "choices": {
+          "question": "D1 - Arm it?",
+          "options": [
+            {
+              "letter": "A",
+              "title": "Arm it now"
+            },
+            {
+              "letter": "B",
+              "title": "Leave it off"
+            }
+          ],
+          "recommended": "A"
+        },
+        "activity": null,
+        "workflow": {
+          "step": 2
+        }
+      },
+      {
+        "key": "claude-transcript:s2",
+        "conductorSessionId": "s2",
+        "hostSessionId": "s2",
+        "sessionId": "s2",
+        "actions": ["reply", "archive", "photos", "earlier"],
+        "source": {
+          "id": "conductor",
+          "label": "Conductor"
+        },
+        "pond": {
+          "id": "p-shop",
+          "name": "Shop"
+        },
+        "label": "farm · timer",
+        "title": "Timer",
+        "agent": "claude",
+        "state": "working",
+        "lastActivityAt": "2026-09-25T02:59:00.000Z",
+        "detail": "Run tests",
+        "git": null,
+        "contextPercent": 41,
+        "model": "Opus 5.5 · 1M",
+        "effort": "Medium",
+        "fast": true,
+        "workspaceId": "w-timer",
+        "modelId": "opus-5-5-1m",
+        "effortId": "medium",
+        "turnId": "turn-s2",
+        "lastUser": {
+          "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+          "at": "2026-09-25T02:30:00.000Z"
+        },
+        "message": "Said by s2",
+        "choices": null,
+        "activity": {
+          "total": 9,
+          "steps": [
+            {
+              "kind": "note",
+              "text": "Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Ste…"
+            },
+            {
+              "kind": "note",
+              "text": "Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Ste…"
+            },
+            {
+              "kind": "note",
+              "text": "Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Ste…"
+            },
+            {
+              "kind": "note",
+              "text": "Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Ste…"
+            },
+            {
+              "kind": "note",
+              "text": "Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Ste…"
+            },
+            {
+              "kind": "note",
+              "text": "Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Ste…"
+            }
+          ]
+        },
+        "background": [
+          {
+            "id": "t1",
+            "kind": "subagent",
+            "label": "lint",
+            "status": "running",
+            "background": true,
+            "startedAt": "2026-09-25T02:57:00.000Z",
+            "summary": "checking",
+            "agentId": "a1",
+            "hasSteps": true
+          },
+          {
+            "id": "t2",
+            "kind": "shell",
+            "label": "dev",
+            "status": "done",
+            "endedAt": "2026-09-25T02:59:00.000Z"
+          }
+        ],
+        "stalled": {
+          "on": "model",
+          "since": "2026-09-25T02:30:00.000Z"
+        },
+        "compacting": true
+      },
+      {
+        "key": "claude-transcript:s3",
+        "conductorSessionId": "s3",
+        "hostSessionId": "s3",
+        "sessionId": "s3",
+        "actions": ["reply", "photos", "earlier"],
+        "source": {
+          "id": "conductor",
+          "label": "Conductor"
+        },
+        "pond": {
+          "id": "p-shop",
+          "name": "Shop"
+        },
+        "label": "farm · pr",
+        "title": "PR",
+        "agent": "claude",
+        "state": "finished",
+        "lastActivityAt": "2026-09-25T02:59:00.000Z",
+        "detail": "D1?",
+        "git": null,
+        "contextPercent": null,
+        "turnId": "turn-s3",
+        "lastUser": {
+          "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+          "at": "2026-09-25T02:30:00.000Z"
+        },
+        "message": "Said by s3",
+        "choices": null,
+        "activity": null,
+        "asks": "Want me to open a PR?"
+      },
+      {
+        "key": "claude-transcript:s4",
+        "conductorSessionId": "s4",
+        "hostSessionId": "s4",
+        "sessionId": "s4",
+        "actions": ["reply", "photos", "earlier"],
+        "source": {
+          "id": "conductor",
+          "label": "Conductor"
+        },
+        "pond": {
+          "id": "p-shop",
+          "name": "Shop"
+        },
+        "label": "farm · arm (Broken)",
+        "title": "Broken",
+        "agent": "claude",
+        "state": "error",
+        "lastActivityAt": "2026-09-25T02:59:00.000Z",
+        "open": true,
+        "detail": "D1?",
+        "git": null,
+        "contextPercent": null,
+        "turnId": "turn-s4",
+        "lastUser": {
+          "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+          "at": "2026-09-25T02:30:00.000Z"
+        },
+        "message": "Said by s4",
+        "choices": null,
+        "activity": null,
+        "failure": "Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate…"
+      },
+      {
+        "key": "claude-transcript:s5",
+        "conductorSessionId": "s5",
+        "hostSessionId": "s5",
+        "sessionId": "s5",
+        "actions": ["reply", "photos", "earlier"],
+        "source": {
+          "id": "conductor",
+          "label": "Conductor"
+        },
+        "pond": {
+          "id": "p-shop",
+          "name": "Shop"
+        },
+        "label": "farm · arm (Question)",
+        "title": "Question",
+        "agent": "claude",
+        "state": "awaiting_input",
+        "lastActivityAt": "2026-09-25T02:59:00.000Z",
+        "detail": "D1?",
+        "git": null,
+        "contextPercent": null,
+        "turnId": "turn-s5",
+        "lastUser": {
+          "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+          "at": "2026-09-25T02:30:00.000Z"
+        },
+        "message": "Said by s5",
+        "choices": null,
+        "activity": null,
+        "question": {
+          "toolUseId": "tu1",
+          "questions": [
+            {
+              "question": "Which?",
+              "header": "Pick",
+              "options": [],
+              "multiSelect": false
+            }
+          ]
+        }
+      },
+      {
+        "key": "squeak-native:n1",
+        "conductorSessionId": null,
+        "hostSessionId": null,
+        "sessionId": "squeak-native:n1",
+        "actions": [],
+        "source": {
+          "id": "squeak",
+          "label": "Squeak"
+        },
+        "pond": {
+          "id": "p-shop",
+          "name": "Shop"
+        },
+        "label": "farm · arm (Approval)",
+        "title": "Approval",
+        "agent": "claude",
+        "state": "awaiting_approval",
+        "lastActivityAt": "2026-09-25T02:59:00.000Z",
+        "detail": "Bash: npm test",
+        "git": null,
+        "contextPercent": null,
+        "turnId": "turn-squeak-native:n1",
+        "message": "Said by squeak-native:n1",
+        "choices": null,
+        "activity": null
+      },
+      {
+        "key": "squeak-native:n2",
+        "conductorSessionId": null,
+        "hostSessionId": null,
+        "sessionId": "squeak-native:n2",
+        "actions": [],
+        "source": {
+          "id": "squeak",
+          "label": "Squeak"
+        },
+        "pond": {
+          "id": "p-shop",
+          "name": "Shop"
+        },
+        "label": "farm · master",
+        "title": "Helpers",
+        "agent": "claude",
+        "state": "working",
+        "backgroundOnly": true,
+        "lastActivityAt": "2026-09-25T02:59:00.000Z",
+        "detail": "D1?",
+        "git": null,
+        "contextPercent": null,
+        "turnId": "turn-squeak-native:n2",
+        "message": "Said by squeak-native:n2",
+        "choices": null,
+        "activity": {
+          "total": 9,
+          "steps": [
+            {
+              "kind": "note",
+              "text": "Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Ste…"
+            },
+            {
+              "kind": "note",
+              "text": "Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Ste…"
+            },
+            {
+              "kind": "note",
+              "text": "Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Ste…"
+            },
+            {
+              "kind": "note",
+              "text": "Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Ste…"
+            },
+            {
+              "kind": "note",
+              "text": "Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Ste…"
+            },
+            {
+              "kind": "note",
+              "text": "Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Ste…"
+            }
+          ]
+        },
+        "background": [
+          {
+            "id": "t1",
+            "kind": "subagent",
+            "label": "lint",
+            "status": "running",
+            "background": true,
+            "startedAt": "2026-09-25T02:57:00.000Z",
+            "summary": "checking",
+            "agentId": "a1",
+            "hasSteps": true
+          },
+          {
+            "id": "t2",
+            "kind": "shell",
+            "label": "dev",
+            "status": "done",
+            "endedAt": "2026-09-25T02:59:00.000Z"
+          }
+        ]
+      }
+    ],
+    "films": [
+      {
+        "id": "f1"
+      }
+    ],
+    "recent": [
+      {
+        "key": "claude-transcript:r1",
+        "conductorSessionId": "r1",
+        "hostSessionId": "r1",
+        "sessionId": "r1",
+        "actions": ["reply", "photos", "earlier"],
+        "source": {
+          "id": "conductor",
+          "label": "Conductor"
+        },
+        "pond": {
+          "id": "p-shop",
+          "name": "Shop"
+        },
+        "label": "orchard · arm (Yesterday)",
+        "title": "Yesterday",
+        "agent": "claude",
+        "state": "finished",
+        "lastActivityAt": "2026-09-24T03:00:00.000Z",
+        "open": false,
+        "detail": "D1?",
+        "git": null,
+        "contextPercent": null,
+        "turnId": "turn-r1",
+        "lastUser": {
+          "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+          "at": "2026-09-25T02:30:00.000Z"
+        },
+        "message": "Said by r1",
+        "choices": null,
+        "activity": null
+      },
+      {
+        "key": "claude-transcript:r2",
+        "conductorSessionId": "r2",
+        "hostSessionId": "r2",
+        "sessionId": "r2",
+        "actions": ["reply", "photos", "earlier"],
+        "source": {
+          "id": "conductor",
+          "label": "Conductor"
+        },
+        "pond": {
+          "id": "p-shop",
+          "name": "Shop"
+        },
+        "label": "orchard · arm (Last week)",
+        "title": "Last week",
+        "agent": "claude",
+        "state": "finished",
+        "lastActivityAt": "2026-09-19T03:00:00.000Z",
+        "open": true,
+        "detail": "D1?",
+        "git": null,
+        "contextPercent": null,
+        "turnId": "turn-r2",
+        "lastUser": {
+          "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+          "at": "2026-09-25T02:30:00.000Z"
+        },
+        "message": "Said by r2",
+        "choices": null,
+        "activity": null
+      },
+      {
+        "key": "claude-transcript:r3",
+        "conductorSessionId": "r3",
+        "hostSessionId": "r3",
+        "sessionId": "r3",
+        "actions": ["reply", "photos", "earlier"],
+        "source": {
+          "id": "conductor",
+          "label": "Conductor"
+        },
+        "pond": {
+          "id": "p-shop",
+          "name": "Shop"
+        },
+        "label": "barn · arm",
+        "title": "A month back",
+        "agent": "claude",
+        "state": "finished",
+        "lastActivityAt": "2026-08-31T03:00:00.000Z",
+        "detail": "D1?",
+        "git": null,
+        "contextPercent": null,
+        "turnId": "turn-r3",
+        "lastUser": {
+          "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+          "at": "2026-09-25T02:30:00.000Z"
+        },
+        "message": "Said by r3",
+        "choices": null,
+        "activity": null
+      }
+    ],
+    "recentMore": false
+  },
+  "parts": {
+    "snapshot": {
+      "v": 1,
+      "mac": "Test Mac",
+      "generatedAt": "2026-09-25T03:00:00.000Z",
+      "duck": {
+        "blockedCount": 5,
+        "workingCount": 1
+      },
+      "usage": {
+        "claude": {
+          "fiveHour": {
+            "usedPercent": 42.3,
+            "resetsAt": "2026-09-25T05:10:00.000Z"
+          },
+          "sevenDay": {
+            "usedPercent": 18,
+            "resetsAt": "2026-09-29T08:00:00.000Z"
+          },
+          "observedAt": "2026-09-25T00:00:00.000Z"
+        },
+        "codex": {
+          "fiveHour": {
+            "usedPercent": 9,
+            "resetsAt": "2026-09-25T06:40:00.000Z"
+          },
+          "weekly": {
+            "usedPercent": 31.4,
+            "resetsAt": "2026-09-30T03:00:00.000Z"
+          },
+          "observedAt": "2026-09-25T02:59:30.000Z"
+        }
+      },
+      "keepAwake": true,
+      "awakeUntil": "2026-09-25T05:00:00.000Z",
+      "awakeLid": "on",
+      "awakeLidProblem": "p",
+      "awakeLidReady": true,
+      "awakeSafety": "Low Power Mode on · Battery at 38%",
+      "macPower": {
+        "percent": 38,
+        "onBattery": true,
+        "watts": 9,
+        "lidClosed": true
+      },
+      "macHeat": {
+        "cpu": 71,
+        "fans": [2400]
+      },
+      "awakeLidActions": {
+        "displayOff": true,
+        "mute": false,
+        "lowPower": true,
+        "freezeApps": true
+      },
+      "awakeOpenActions": {
+        "displayOff": false
+      },
+      "awakeRules": {
+        "lowPowerPercent": 35,
+        "endPercent": 8,
+        "heat": true
+      },
+      "awakeLastEnd": {
+        "reason": "battery",
+        "at": "2026-09-25T02:00:00.000Z",
+        "why": "Battery at 8%"
+      },
+      "awakeSleepProblem": "Sleep is disabled",
+      "hotspot": {
+        "ssid": "Pocket",
+        "on": false
+      },
+      "notify": {
+        "telegram": {
+          "finished": "conductor",
+          "blocked": true
+        },
+        "cliq": {
+          "finished": "conductor"
+        }
+      },
+      "addons": ["conductor", "rasanai"],
+      "sendDefault": "steer",
+      "claudeAccounts": {
+        "current": "work",
+        "accounts": ["work", "home"]
+      },
+      "presets": {
+        "agent": "claude"
+      },
+      "voice": {
+        "on": true,
+        "natural": {
+          "engine": "kokoro",
+          "sample": true
+        }
+      },
+      "telegramAvatar": true,
+      "account": {
+        "email": "me@x.io"
+      },
+      "channelsSetup": {
+        "telegram": {
+          "set": true
+        }
+      },
+      "usageStats": true,
+      "workSteps": true,
+      "macControls": {
+        "volume": 40
+      },
+      "local": {
+        "port": 4711,
+        "hosts": ["10.0.0.2"],
+        "tag": "tag1"
+      },
+      "repos": [
+        {
+          "id": "repo1",
+          "name": "farm"
+        }
+      ],
+      "ponds": [
+        {
+          "id": "p-shop",
+          "name": "Shop",
+          "shared": true,
+          "members": [
+            {
+              "name": "Asha",
+              "online": true
+            }
+          ]
+        },
+        {
+          "id": "p-docs",
+          "name": "Docs",
+          "shared": false,
+          "members": []
+        },
+        {
+          "id": "p-theirs",
+          "name": "Theirs",
+          "shared": true,
+          "members": [],
+          "kind": "joined",
+          "access": "remote"
+        }
+      ],
+      "sessions": [
+        {
+          "key": "claude-transcript:s1",
+          "conductorSessionId": "s1",
+          "hostSessionId": "s1",
+          "sessionId": "s1",
+          "actions": ["reply", "photos", "earlier"],
+          "source": {
+            "id": "conductor",
+            "label": "Conductor"
+          },
+          "pond": {
+            "id": "p-shop",
+            "name": "Shop"
+          },
+          "label": "farm · arm (Farm)",
+          "title": "Farm",
+          "agent": "claude",
+          "state": "finished",
+          "lastActivityAt": "2026-09-25T02:59:00.000Z",
+          "detail": "D1?",
+          "git": null,
+          "contextPercent": null,
+          "turnId": "turn-s1",
+          "lastUser": {
+            "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+            "at": "2026-09-25T02:30:00.000Z"
+          },
+          "message": "D1 - Arm it?\n\nA) Arm it now (recommended)\nB) Leave it off",
+          "choices": {
+            "question": "D1 - Arm it?",
+            "options": [
+              {
+                "letter": "A",
+                "title": "Arm it now"
+              },
+              {
+                "letter": "B",
+                "title": "Leave it off"
+              }
+            ],
+            "recommended": "A"
+          },
+          "activity": null,
+          "workflow": {
+            "step": 2
+          }
+        },
+        {
+          "key": "claude-transcript:s2",
+          "conductorSessionId": "s2",
+          "hostSessionId": "s2",
+          "sessionId": "s2",
+          "actions": ["reply", "archive", "photos", "earlier"],
+          "source": {
+            "id": "conductor",
+            "label": "Conductor"
+          },
+          "pond": {
+            "id": "p-shop",
+            "name": "Shop"
+          },
+          "label": "farm · timer",
+          "title": "Timer",
+          "agent": "claude",
+          "state": "working",
+          "lastActivityAt": "2026-09-25T02:59:00.000Z",
+          "detail": "Run tests",
+          "git": null,
+          "contextPercent": 41,
+          "model": "Opus 5.5 · 1M",
+          "effort": "Medium",
+          "fast": true,
+          "workspaceId": "w-timer",
+          "modelId": "opus-5-5-1m",
+          "effortId": "medium",
+          "turnId": "turn-s2",
+          "lastUser": {
+            "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+            "at": "2026-09-25T02:30:00.000Z"
+          },
+          "message": "Said by s2",
+          "choices": null,
+          "activity": {
+            "total": 9,
+            "steps": [
+              {
+                "kind": "note",
+                "text": "Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Ste…"
+              },
+              {
+                "kind": "note",
+                "text": "Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Ste…"
+              },
+              {
+                "kind": "note",
+                "text": "Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Ste…"
+              },
+              {
+                "kind": "note",
+                "text": "Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Ste…"
+              },
+              {
+                "kind": "note",
+                "text": "Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Ste…"
+              },
+              {
+                "kind": "note",
+                "text": "Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Ste…"
+              }
+            ]
+          },
+          "background": [
+            {
+              "id": "t1",
+              "kind": "subagent",
+              "label": "lint",
+              "status": "running",
+              "background": true,
+              "startedAt": "2026-09-25T02:57:00.000Z",
+              "summary": "checking",
+              "agentId": "a1",
+              "hasSteps": true
+            },
+            {
+              "id": "t2",
+              "kind": "shell",
+              "label": "dev",
+              "status": "done",
+              "endedAt": "2026-09-25T02:59:00.000Z"
+            }
+          ],
+          "stalled": {
+            "on": "model",
+            "since": "2026-09-25T02:30:00.000Z"
+          },
+          "compacting": true
+        },
+        {
+          "key": "claude-transcript:s3",
+          "conductorSessionId": "s3",
+          "hostSessionId": "s3",
+          "sessionId": "s3",
+          "actions": ["reply", "photos", "earlier"],
+          "source": {
+            "id": "conductor",
+            "label": "Conductor"
+          },
+          "pond": {
+            "id": "p-shop",
+            "name": "Shop"
+          },
+          "label": "farm · pr",
+          "title": "PR",
+          "agent": "claude",
+          "state": "finished",
+          "lastActivityAt": "2026-09-25T02:59:00.000Z",
+          "detail": "D1?",
+          "git": null,
+          "contextPercent": null,
+          "turnId": "turn-s3",
+          "lastUser": {
+            "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+            "at": "2026-09-25T02:30:00.000Z"
+          },
+          "message": "Said by s3",
+          "choices": null,
+          "activity": null,
+          "asks": "Want me to open a PR?"
+        },
+        {
+          "key": "claude-transcript:s4",
+          "conductorSessionId": "s4",
+          "hostSessionId": "s4",
+          "sessionId": "s4",
+          "actions": ["reply", "photos", "earlier"],
+          "source": {
+            "id": "conductor",
+            "label": "Conductor"
+          },
+          "pond": {
+            "id": "p-shop",
+            "name": "Shop"
+          },
+          "label": "farm · arm (Broken)",
+          "title": "Broken",
+          "agent": "claude",
+          "state": "error",
+          "lastActivityAt": "2026-09-25T02:59:00.000Z",
+          "open": true,
+          "detail": "D1?",
+          "git": null,
+          "contextPercent": null,
+          "turnId": "turn-s4",
+          "lastUser": {
+            "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+            "at": "2026-09-25T02:30:00.000Z"
+          },
+          "message": "Said by s4",
+          "choices": null,
+          "activity": null,
+          "failure": "Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate limited. Rate…"
+        },
+        {
+          "key": "claude-transcript:s5",
+          "conductorSessionId": "s5",
+          "hostSessionId": "s5",
+          "sessionId": "s5",
+          "actions": ["reply", "photos", "earlier"],
+          "source": {
+            "id": "conductor",
+            "label": "Conductor"
+          },
+          "pond": {
+            "id": "p-shop",
+            "name": "Shop"
+          },
+          "label": "farm · arm (Question)",
+          "title": "Question",
+          "agent": "claude",
+          "state": "awaiting_input",
+          "lastActivityAt": "2026-09-25T02:59:00.000Z",
+          "detail": "D1?",
+          "git": null,
+          "contextPercent": null,
+          "turnId": "turn-s5",
+          "lastUser": {
+            "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+            "at": "2026-09-25T02:30:00.000Z"
+          },
+          "message": "Said by s5",
+          "choices": null,
+          "activity": null,
+          "question": {
+            "toolUseId": "tu1",
+            "questions": [
+              {
+                "question": "Which?",
+                "header": "Pick",
+                "options": [],
+                "multiSelect": false
+              }
+            ]
+          }
+        },
+        {
+          "key": "squeak-native:n1",
+          "conductorSessionId": null,
+          "hostSessionId": null,
+          "sessionId": "squeak-native:n1",
+          "actions": [],
+          "source": {
+            "id": "squeak",
+            "label": "Squeak"
+          },
+          "pond": {
+            "id": "p-shop",
+            "name": "Shop"
+          },
+          "label": "farm · arm (Approval)",
+          "title": "Approval",
+          "agent": "claude",
+          "state": "awaiting_approval",
+          "lastActivityAt": "2026-09-25T02:59:00.000Z",
+          "detail": "Bash: npm test",
+          "git": null,
+          "contextPercent": null,
+          "turnId": "turn-squeak-native:n1",
+          "message": "Said by squeak-native:n1",
+          "choices": null,
+          "activity": null
+        },
+        {
+          "key": "squeak-native:n2",
+          "conductorSessionId": null,
+          "hostSessionId": null,
+          "sessionId": "squeak-native:n2",
+          "actions": [],
+          "source": {
+            "id": "squeak",
+            "label": "Squeak"
+          },
+          "pond": {
+            "id": "p-shop",
+            "name": "Shop"
+          },
+          "label": "farm · master",
+          "title": "Helpers",
+          "agent": "claude",
+          "state": "working",
+          "backgroundOnly": true,
+          "lastActivityAt": "2026-09-25T02:59:00.000Z",
+          "detail": "D1?",
+          "git": null,
+          "contextPercent": null,
+          "turnId": "turn-squeak-native:n2",
+          "message": "Said by squeak-native:n2",
+          "choices": null,
+          "activity": {
+            "total": 9,
+            "steps": [
+              {
+                "kind": "note",
+                "text": "Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Step 2 Ste…"
+              },
+              {
+                "kind": "note",
+                "text": "Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Step 3 Ste…"
+              },
+              {
+                "kind": "note",
+                "text": "Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Step 4 Ste…"
+              },
+              {
+                "kind": "note",
+                "text": "Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Step 5 Ste…"
+              },
+              {
+                "kind": "note",
+                "text": "Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Step 6 Ste…"
+              },
+              {
+                "kind": "note",
+                "text": "Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Step 7 Ste…"
+              }
+            ]
+          },
+          "background": [
+            {
+              "id": "t1",
+              "kind": "subagent",
+              "label": "lint",
+              "status": "running",
+              "background": true,
+              "startedAt": "2026-09-25T02:57:00.000Z",
+              "summary": "checking",
+              "agentId": "a1",
+              "hasSteps": true
+            },
+            {
+              "id": "t2",
+              "kind": "shell",
+              "label": "dev",
+              "status": "done",
+              "endedAt": "2026-09-25T02:59:00.000Z"
+            }
+          ]
+        }
+      ],
+      "films": [
+        {
+          "id": "f1"
+        }
+      ],
+      "split": true
+    },
+    "recent": {
+      "v": 1,
+      "recent": [
+        {
+          "key": "claude-transcript:r1",
+          "conductorSessionId": "r1",
+          "hostSessionId": "r1",
+          "sessionId": "r1",
+          "actions": ["reply", "photos", "earlier"],
+          "source": {
+            "id": "conductor",
+            "label": "Conductor"
+          },
+          "pond": {
+            "id": "p-shop",
+            "name": "Shop"
+          },
+          "label": "orchard · arm (Yesterday)",
+          "title": "Yesterday",
+          "agent": "claude",
+          "state": "finished",
+          "lastActivityAt": "2026-09-24T03:00:00.000Z",
+          "open": false,
+          "detail": "D1?",
+          "git": null,
+          "contextPercent": null,
+          "turnId": "turn-r1",
+          "lastUser": {
+            "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+            "at": "2026-09-25T02:30:00.000Z"
+          },
+          "message": "Said by r1",
+          "choices": null,
+          "activity": null
+        },
+        {
+          "key": "claude-transcript:r2",
+          "conductorSessionId": "r2",
+          "hostSessionId": "r2",
+          "sessionId": "r2",
+          "actions": ["reply", "photos", "earlier"],
+          "source": {
+            "id": "conductor",
+            "label": "Conductor"
+          },
+          "pond": {
+            "id": "p-shop",
+            "name": "Shop"
+          },
+          "label": "orchard · arm (Last week)",
+          "title": "Last week",
+          "agent": "claude",
+          "state": "finished",
+          "lastActivityAt": "2026-09-19T03:00:00.000Z",
+          "open": true,
+          "detail": "D1?",
+          "git": null,
+          "contextPercent": null,
+          "turnId": "turn-r2",
+          "lastUser": {
+            "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+            "at": "2026-09-25T02:30:00.000Z"
+          },
+          "message": "Said by r2",
+          "choices": null,
+          "activity": null
+        },
+        {
+          "key": "claude-transcript:r3",
+          "conductorSessionId": "r3",
+          "hostSessionId": "r3",
+          "sessionId": "r3",
+          "actions": ["reply", "photos", "earlier"],
+          "source": {
+            "id": "conductor",
+            "label": "Conductor"
+          },
+          "pond": {
+            "id": "p-shop",
+            "name": "Shop"
+          },
+          "label": "barn · arm",
+          "title": "A month back",
+          "agent": "claude",
+          "state": "finished",
+          "lastActivityAt": "2026-08-31T03:00:00.000Z",
+          "detail": "D1?",
+          "git": null,
+          "contextPercent": null,
+          "turnId": "turn-r3",
+          "lastUser": {
+            "text": "Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix the timer Fix…",
+            "at": "2026-09-25T02:30:00.000Z"
+          },
+          "message": "Said by r3",
+          "choices": null,
+          "activity": null
+        }
+      ],
+      "recentMore": false,
+      "workspaces": [
+        {
+          "id": "w-arm",
+          "label": "farm · arm",
+          "defaultAgent": "claude"
+        },
+        {
+          "id": "w-timer",
+          "label": "farm · timer",
+          "defaultAgent": "codex"
+        }
+      ],
+      "projectIcons": {
+        "farm": "data:image/png;base64,AAAA",
+        "orchard": "data:image/png;base64,BBBB"
+      },
+      "chatModels": [
+        {
+          "agent": "claude",
+          "id": "opus-5-5-1m",
+          "label": "Opus 5.5 · 1M",
+          "levels": ["low", "high"]
+        }
+      ],
+      "chatWorkers": [
+        {
+          "id": "sonnet",
+          "label": "Sonnet"
+        },
+        {
+          "id": "haiku",
+          "label": "Haiku"
+        },
+        {
+          "id": "opus",
+          "label": "Opus"
+        },
+        {
+          "id": "fable",
+          "label": "Fable"
+        }
+      ]
+    }
+  },
+  "addonKeys": ["films"]
+}
