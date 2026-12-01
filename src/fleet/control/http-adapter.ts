@@ -2,12 +2,13 @@
 // answers a `/control/...` request from one when its path is registered, else says so and the ingress ladder carries on.
 // It writes the bytes the ladder wrote (403 `forbidden` text, `respond` and `respondJson` headers, no CORS header) and
 // leaves every method check, 405/503 precedence and error sentence to the handlers. It must never answer a path nothing
-// registered, set an `access-control-*` header, or read a body a handler did not ask for.
+// registered, set an `access-control-*` header, or read a body a handler did not ask for. A path with `:params`
+// registers each param's exact shape, and a path whose shape does not fit is not registered (the ladder's 404). Each
+// table is typed by its own file's dependencies (`D`): nothing here knows what a control can do.
 import crypto from "node:crypto";
 import type http from "node:http";
 
 import { Router, type HandlerResult, type RouteMethod, type RouteRequest } from "../../shared/router.js";
-import type { IngressControl } from "../hook-ingress.js";
 
 const TOKEN_HEADER = "x-squeak-token";
 const MAX_BODY_BYTES = 256 * 1024;
@@ -22,37 +23,57 @@ export type ControlReply =
  * How a handler wants its JSON body read:
  * - `lenient`: up to 256 KB, a blank body is `{}`, any JSON value passes;
  * - `strict`: up to 256 KB, a blank body is bad JSON;
- * - `small`: up to 4 KB, a blank body is `{}`, anything but a plain object arrives as `null`.
+ * - `small`: up to 4 KB, a blank body is `{}`, anything but a plain object arrives as `null`;
+ * - `object`: up to 256 KB, a blank body is `{}`, anything but a plain object is bad JSON;
+ * - `{ raw }`: the text itself, up to that many characters, never parsed (the handler owns a parse failure).
  * A body over the cap is answered 413 (then the connection is dropped) and bad JSON 400 `bad json`.
  */
-export type BodyMode = "lenient" | "strict" | "small";
+export type BodyMode = "lenient" | "strict" | "small" | "object" | { raw: number };
 
 /** Not ok with a `reply` to return, or with none when the request failed mid-body (nothing is answered). */
 export type BodyRead = { ok: true; value: unknown } | { ok: false; reply: ControlReply | undefined };
 
-export interface ControlCall {
-  control: IngressControl;
+export interface ControlCall<D> {
+  control: D;
   /** The request's own method string, exactly as sent. */
   method: string;
   /** The path without its query. */
   pathname: string;
+  /** The path's `:params`, exactly as sent (each already checked against its shape). */
+  params: Record<string, string>;
   query: URLSearchParams;
   /** True once the client has gone away. */
   closed(): boolean;
   body(mode: BodyMode): Promise<BodyRead>;
 }
 
-export type ControlHandler = (call: ControlCall) => ControlReply | undefined | Promise<ControlReply | undefined>;
+export type ControlHandler<D> = (call: ControlCall<D>) => ControlReply | undefined | Promise<ControlReply | undefined>;
 
-export interface ControlRoutesIo {
+export interface ControlRoutesIo<D> {
   token(): string;
-  control(): IngressControl | null;
+  control(): D | null;
 }
 
-interface Slot {
+/** What the ingress needs of one table: the pinned route list and an answer for a request it registered. */
+export interface ControlTable {
+  readonly router: Router;
+  dispatch(req: http.IncomingMessage, res: http.ServerResponse): boolean;
+}
+
+/** A `:param` segment's exact shape (tested on the raw segment); a pattern with a param must name one for each. */
+export type ParamShapes = Record<string, RegExp>;
+
+interface Registered {
+  segments: string[];
+  shapes: ParamShapes;
+  method: RouteMethod;
+}
+
+interface Slot<D> {
   req: http.IncomingMessage;
   res: http.ServerResponse;
-  control: IngressControl;
+  control: D;
+  params: Record<string, string>;
   bodyRead: boolean;
   destroyAfter: boolean;
   settled?: { ok: true; reply: ControlReply | undefined } | { ok: false };
@@ -64,14 +85,14 @@ function safeEquals(left: string, right: string): boolean {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export class ControlRoutes {
+export class ControlRoutes<D> implements ControlTable {
   readonly router: Router;
-  /** Registered path -> the method its router entry was made under (the handler sees the real one). */
-  private readonly paths = new Map<string, RouteMethod>();
-  private readonly slots = new WeakMap<RouteRequest, Slot>();
-  private readonly io: ControlRoutesIo;
+  /** Registered paths, each with the method its router entry was made under (the handler sees the real one). */
+  private readonly paths: Registered[] = [];
+  private readonly slots = new WeakMap<RouteRequest, Slot<D>>();
+  private readonly io: ControlRoutesIo<D>;
 
-  constructor(io: ControlRoutesIo) {
+  constructor(io: ControlRoutesIo<D>) {
     this.io = io;
     this.router = new Router({
       authenticators: {
@@ -88,16 +109,23 @@ export class ControlRoutes {
    * Registers a token-gated path for `methods` (the table the route-coverage test pins). The handler runs for any
    * method on the path and decides its own 405, as the ladder did; `methods` is what the route is documented to take.
    */
-  route(methods: RouteMethod[], pattern: string, handler: ControlHandler): void {
+  route(methods: RouteMethod[], pattern: string, handler: ControlHandler<D>, shapes: ParamShapes = {}): void {
+    const segments = pattern.split("/").slice(1);
+    for (const segment of segments) {
+      if (segment.startsWith(":") && !shapes[segment.slice(1)]) {
+        throw new Error(`route ${pattern}: param ${segment} needs a shape`);
+      }
+    }
     for (const method of methods) {
       this.router.route(method, pattern, { auth: "token" }, async (ctx) => {
         const slot = this.slots.get(ctx.request);
         if (!slot) return { status: 500, kind: "text", text: "internal error" };
         const url = slot.req.url ?? "";
-        const call: ControlCall = {
+        const call: ControlCall<D> = {
           control: slot.control,
           method: slot.req.method ?? "",
           pathname: url.split("?")[0] ?? "",
+          params: slot.params,
           query: new URL(url, "http://localhost").searchParams,
           closed: () => slot.res.destroyed,
           body: (mode) => this.readBody(slot, mode),
@@ -110,24 +138,43 @@ export class ControlRoutes {
         return { status: 200, kind: "text", text: "" };
       });
     }
-    this.paths.set(pattern, methods[0] as RouteMethod);
+    this.paths.push({ segments, shapes, method: methods[0] as RouteMethod });
   }
 
   /** Answers the request from a registered path (true), or touches nothing and returns false. */
   dispatch(req: http.IncomingMessage, res: http.ServerResponse): boolean {
     const url = req.url ?? "";
-    const registered = this.paths.get(url.split("?")[0] ?? "");
+    const found = this.find(url.split("?")[0] ?? "");
     const control = this.io.control();
-    if (!registered || !control) return false;
-    void this.serve(req, res, control, registered, url);
+    if (!found || !control) return false;
+    void this.serve(req, res, control, found.method, found.params, url);
     return true;
+  }
+
+  private find(pathname: string): { method: RouteMethod; params: Record<string, string> } | null {
+    const parts = pathname.split("/").slice(1);
+    for (const entry of this.paths) {
+      if (entry.segments.length !== parts.length) continue;
+      const params: Record<string, string> = {};
+      const fits = entry.segments.every((want, index) => {
+        const got = parts[index] as string;
+        if (!want.startsWith(":")) return want === got;
+        const name = want.slice(1);
+        if (got === "" || !(entry.shapes[name] as RegExp).test(got)) return false;
+        params[name] = got;
+        return true;
+      });
+      if (fits) return { method: entry.method, params };
+    }
+    return null;
   }
 
   private async serve(
     req: http.IncomingMessage,
     res: http.ServerResponse,
-    control: IngressControl,
+    control: D,
     method: RouteMethod,
+    params: Record<string, string>,
     url: string,
   ): Promise<void> {
     const token = req.headers[TOKEN_HEADER];
@@ -137,7 +184,7 @@ export class ControlRoutes {
       headers: { [TOKEN_HEADER]: Array.isArray(token) ? token[0] : token },
       body: null,
     };
-    const slot: Slot = { req, res, control, bodyRead: false, destroyAfter: false };
+    const slot: Slot<D> = { req, res, control, params, bodyRead: false, destroyAfter: false };
     this.slots.set(request, slot);
     await this.router.handle(request);
     const settled = slot.settled;
@@ -156,9 +203,9 @@ export class ControlRoutes {
     if (slot.destroyAfter) req.destroy();
   }
 
-  private readBody(slot: Slot, mode: BodyMode): Promise<BodyRead> {
+  private readBody(slot: Slot<D>, mode: BodyMode): Promise<BodyRead> {
     slot.bodyRead = true;
-    const cap = mode === "small" ? SMALL_BODY_BYTES : MAX_BODY_BYTES;
+    const cap = typeof mode === "object" ? mode.raw : mode === "small" ? SMALL_BODY_BYTES : MAX_BODY_BYTES;
     const { req } = slot;
     return new Promise((resolve) => {
       let body = "";
@@ -179,9 +226,13 @@ export class ControlRoutes {
         if (aborted) return;
         try {
           let value: unknown;
-          if (mode === "lenient") value = JSON.parse(body || "{}");
+          if (typeof mode === "object") value = body;
+          else if (mode === "lenient") value = JSON.parse(body || "{}");
           else if (mode === "strict") value = JSON.parse(body);
-          else {
+          else if (mode === "object") {
+            value = JSON.parse(body || "{}");
+            if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("not an object");
+          } else {
             const parsed: unknown = body.trim() === "" ? {} : JSON.parse(body);
             value = typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? parsed : null;
           }
@@ -209,4 +260,9 @@ function write(res: http.ServerResponse, reply: ControlReply): void {
 function respond(res: http.ServerResponse, status: number, text: string): void {
   res.writeHead(status, { "content-type": "text/plain" });
   res.end(text);
+}
+
+/** An error's message for a log line (never for the wire). */
+export function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

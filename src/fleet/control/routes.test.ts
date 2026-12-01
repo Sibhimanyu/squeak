@@ -6,8 +6,8 @@ import { registerPowerRoutes } from "./power.js";
 import { registerVoiceRoutes } from "./voice.js";
 
 // Handlers only touch the control when a request reaches them, so the tables build without one.
-function build(register: (routes: ControlRoutes) => void): ControlRoutes {
-  const routes = new ControlRoutes({ token: () => "secret", control: () => null });
+function build<D>(register: (routes: ControlRoutes<D>) => void): ControlRoutes<D> {
+  const routes = new ControlRoutes<D>({ token: () => "secret", control: () => null });
   register(routes);
   return routes;
 }
