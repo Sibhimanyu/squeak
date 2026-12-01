@@ -359,6 +359,28 @@ describe("the Room reaches Members", () => {
     expect(said(older.posts)[0]!.text).toBe("Shall we start with the footer?");
   });
 
+  it("an edit and a delete reach the cloud as editedAt and deletedAt (19.4, flag on)", async () => {
+    process.env.SQUEAK_ROOM_POST_THREADS = "on";
+    try {
+      const p = host.room.personPost(host.project.id, "edit me later");
+      const q = host.room.personPost(host.project.id, "delete me later");
+      await host.sync.idle();
+      expect((await bSync.page(pondId)).posts.find((x) => x.id === p.id)?.editedAt).toBeUndefined();
+      host.room.editPost(p.id, { kind: "person", id: "owner" }, "edited text");
+      host.room.deletePost(q.id, { kind: "person", id: "owner" });
+      await host.sync.idle();
+      const posts = (await bSync.page(pondId, { limit: 200 })).posts;
+      const edited = posts.find((x) => x.id === p.id)!;
+      expect(edited.text).toBe("edited text");
+      expect(edited.editedAt).toBeGreaterThan(0);
+      const gone = posts.find((x) => x.id === q.id)!;
+      expect(gone.text).toBe("");
+      expect(gone.deletedAt).toBeGreaterThan(0);
+    } finally {
+      delete process.env.SQUEAK_ROOM_POST_THREADS;
+    }
+  });
+
   it("a post that waited longer than a week is dropped unread", async () => {
     const old = `${(clock.now - ROOM_INBOX_LIFE_MS - 1000).toString(36).padStart(9, "0")}-${randomId(6)}`;
     await rawInbox(B, pondId, old, "ancient", clock.now - ROOM_INBOX_LIFE_MS - 1000);

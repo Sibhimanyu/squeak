@@ -1,6 +1,7 @@
 import { EventEmitter } from "node:events";
 
 import { logger } from "../utils/logger.js";
+import { flag } from "../squeak/flags.js";
 import { isSqueakLine, Room, RoomError, ROOM_MAX_TEXT } from "../native/room.js";
 import { ALLOWED_ONCE_REF, ALLOWED_REF } from "./types.js";
 import { AttachmentError, checkAttachments } from "../native/room-attachments.js";
@@ -145,6 +146,8 @@ export class RoomSync extends EventEmitter {
   private readonly debounceMs: number;
   /** Per pond: the post ids already in the cloud (posts never change) and when the cloud was last compared. */
   private readonly published = new Map<string, Set<string>>();
+  /** 19.4 (flag `roomPostThreads`): per pond, the edit/delete stamp each written post carried, so a change is written again. */
+  private readonly marks = new Map<string, Map<string, string>>();
   /** Per pond: Members' post ids (`m-<doc id>`) the cloud numbered. Those are already in the Room as the Member's own document. */
   private readonly inboxPosts = new Map<string, Set<string>>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
@@ -174,6 +177,7 @@ export class RoomSync extends EventEmitter {
     // The Needs-you order changes with a Duck's state, not only with a post: cheap, so apart from the full publish.
     const onThread = (f: { projectId: string }): void => this.reorder(f.projectId);
     this.o.room.on("post", onPost);
+    this.o.room.on("post-updated", onPost);
     this.o.room.on("thread", onThread);
     this.o.jobs.on("job", onTask);
     this.o.service.on("pass", onPass);
@@ -186,6 +190,7 @@ export class RoomSync extends EventEmitter {
     const onDeparted = (pondId: string): void => {
       this.memory?.forget(pondId);
       this.published.delete(pondId);
+      this.marks.delete(pondId);
       this.inboxPosts.delete(pondId);
       const project = this.o.service.projectOfPond?.(pondId);
       if (project) this.changed(project);
@@ -193,6 +198,7 @@ export class RoomSync extends EventEmitter {
     const onWiped = (pondId: string): void => {
       this.memory?.forget(pondId);
       this.published.delete(pondId);
+      this.marks.delete(pondId);
       this.inboxPosts.delete(pondId);
     };
     this.o.service.on("departed", onDeparted);
@@ -202,6 +208,7 @@ export class RoomSync extends EventEmitter {
       () => this.o.service.off("wiped", onWiped),
       () => this.o.service.off("line", onLine),
       () => this.o.room.off("post", onPost),
+      () => this.o.room.off("post-updated", onPost),
       () => this.o.room.off("thread", onThread),
       () => this.o.jobs.off("job", onTask),
       () => this.o.service.off("pass", onPass),
@@ -482,6 +489,8 @@ export class RoomSync extends EventEmitter {
     const projectId = port.projectId;
     const known = this.published.get(pondId) ?? new Set<string>();
     const first = !this.published.has(pondId);
+    const threads = flag("roomPostThreads");
+    const marks = this.marks.get(pondId) ?? new Map<string, string>();
     const rows = this.o.store.roomPosts(projectId, { since: 0, limit: 1_000_000 }).filter((r) => !isSqueakLine(r));
     const attached = this.o.room.attachments.forPosts(
       projectId,
@@ -493,7 +502,7 @@ export class RoomSync extends EventEmitter {
       // First time since this Mac started: learn what the cloud already holds, so a restart rewrites nothing it need not.
       const want = new Map<string, string>();
       for (const row of rows) {
-        const doc = roomDocOf(row, port.ownerId, { attached: attached.has(row.id), standing: port.standing });
+        const doc = roomDocOf(row, port.ownerId, { attached: attached.has(row.id), standing: port.standing, threads });
         if (doc) want.set(doc.id, JSON.stringify(doc));
       }
       const held = await port.list("room");
@@ -526,13 +535,17 @@ export class RoomSync extends EventEmitter {
     const keep = new Set<string>();
     const inboxIds = this.inbox(pondId);
     for (const row of rows) {
-      const doc = roomDocOf(row, port.ownerId, { attached: attached.has(row.id), standing: port.standing });
+      const doc = roomDocOf(row, port.ownerId, { attached: attached.has(row.id), standing: port.standing, threads });
       // A Member's post the cloud numbered is in the cloud already, as their own signed document: not written twice.
       if (!doc || inboxIds.has(doc.id)) continue;
       keep.add(doc.id);
-      if (known.has(doc.id) || doc.at < floor) continue;
+      // An edit or a delete (19.4) writes the post again; a post the cloud already held as it is now has no mark yet.
+      const mark = threads ? `${row.editedAt ?? ""}:${row.deletedAt ?? ""}` : "";
+      const changed = known.has(doc.id) && (marks.get(doc.id) ?? mark) !== mark;
+      marks.set(doc.id, mark);
+      if ((known.has(doc.id) && !changed) || doc.at < floor) continue;
       const views = attached.get(row.id);
-      if (views && views.length > 0) {
+      if (views && views.length > 0 && !(threads && row.deletedAt)) {
         // Pictures first, so the post never names a blob that is not there. One the cloud refuses (too big, the Pond is
         // full, no bucket yet) stays on this Mac; a post of only that picture has nothing to say and is not sent.
         const refs: BlobRef[] = [];
@@ -574,6 +587,7 @@ export class RoomSync extends EventEmitter {
     }
     for (const id of current.keys()) if (!tasks.has(id)) await port.remove("rtasks", id).catch(() => undefined);
     this.published.set(pondId, known);
+    this.marks.set(pondId, marks);
     await this.writeOrder(pondId).catch(() => undefined);
   }
 
