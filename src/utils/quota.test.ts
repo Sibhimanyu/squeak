@@ -45,4 +45,16 @@ describe("Quota", () => {
     q.record("a");
     expect(q.full("a")).toBe(true);
   });
+
+  it("oldest() says when the first slot in the window was taken", () => {
+    let now = 10;
+    const q = new Quota(2, 100, () => now);
+    expect(q.oldest("a")).toBeNull();
+    q.take("a");
+    now = 40;
+    q.take("a");
+    expect(q.oldest("a")).toBe(10);
+    now = 120;
+    expect(q.oldest("a")).toBe(40);
+  });
 });

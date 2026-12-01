@@ -45,3 +45,8 @@ export function streamsPerDuckRefusal(mine: { branch: string | null }[]): string
 export function streamsPerPondRefusal(live: number): string {
   return `This project already has ${live} branches with working copies; join one with open_stream, or leave one first.`;
 }
+
+/** What an agent reads when the same refusal came twice in a row: stop, do not retry. Short and plain. */
+export function stopRetrying(): string {
+  return "Stop. That limit is still reached, so do not try it again; ask the person if it still needs doing.";
+}

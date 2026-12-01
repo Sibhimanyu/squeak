@@ -33,8 +33,9 @@ import { builtinChatModels } from "./model-catalog.js";
 import { ducksOwnBranch, Placement, PlacementError } from "./placement.js";
 import { agentName, Room, RoomError, ROOM_MAX_TEXT } from "./room.js";
 import { pondOf } from "./pond-of.js";
-import { HOUR_MS, LIMITS, messageTooLong, waitUntil } from "./limits.js";
-import { createdLine, joinedLine, leftLine, RULE } from "./room-voice.js";
+import { HOUR_MS, LIMITS, messageTooLong, stopRetrying, waitUntil } from "./limits.js";
+import { Quota } from "../utils/quota.js";
+import { createdLine, joinedLine, leftLine, limitStopLine, RULE } from "./room-voice.js";
 import type { DiffCommentRow, NativeStore } from "./store.js";
 import { NO_CHANGES, NO_STREAMS } from "./version-history.js";
 import type { AgentKind, SessionRow } from "./types.js";
@@ -568,15 +569,23 @@ function numberArgs<K extends string>(args: Record<string, unknown>, keys: K[]):
 }
 
 export class AgentTools {
-  private readonly sent: { from: string; to: string; at: number }[] = [];
-  private readonly starts: { from: string; at: number }[] = [];
+  // Message, start and image ledgers: in memory, so a restart forgets (a fresh hour).
+  private readonly perTarget: Quota;
+  private readonly perSender: Quota;
+  private readonly starts: Quota;
+  private readonly shown: Quota;
+  /** Each chat's last refusal and how many times in a row it came; a use of that ledger that gets through clears it. */
+  private readonly refused = new Map<string, { key: string; count: number }>();
   private readonly pondChanges: { from: string; at: number }[] = [];
-  private readonly shown: { from: string; at: number }[] = [];
   private readonly now: () => number;
   private readonly git: (cwd: string, args: string[]) => Promise<string>;
 
   constructor(private readonly deps: AgentToolDeps) {
     this.now = deps.now ?? Date.now;
+    this.perTarget = new Quota(LIMITS.perTargetPerHour, HOUR_MS, this.now);
+    this.perSender = new Quota(LIMITS.perSenderPerHour, HOUR_MS, this.now);
+    this.starts = new Quota(LIMITS.startsPerHour, HOUR_MS, this.now);
+    this.shown = new Quota(LIMITS.imagesPerHour, HOUR_MS, this.now);
     this.git =
       deps.git ??
       (async (cwd, args) => {
@@ -676,13 +685,13 @@ export class AgentTools {
       case "show_image": {
         const file = str("path");
         if (!file) throw new ToolError("path is required.");
-        this.prune();
-        const shownImages = this.shown.filter((x) => x.from === s.id);
-        if (shownImages.length >= LIMITS.imagesPerHour) {
-          throw new ToolError(waitUntil("This chat showed enough images this hour.", shownImages[0]!.at));
+        if (this.shown.full(s.id)) {
+          const sentence = waitUntil("This chat showed enough images this hour.", this.shown.oldest(s.id)!);
+          this.refuse(s, "show", "showing images and files", sentence);
         }
         const { real, size } = this.imageToShow(s, file);
-        this.shown.push({ from: s.id, at: this.now() });
+        this.shown.record(s.id);
+        this.cleared(s, "show");
         this.deps.post(s.id, "squeak/image", {
           path: real,
           name: path.basename(real),
@@ -694,13 +703,13 @@ export class AgentTools {
       case "show": {
         const file = str("path");
         if (!file) throw new ToolError("path is required.");
-        this.prune();
-        const shownFiles = this.shown.filter((x) => x.from === s.id);
-        if (shownFiles.length >= LIMITS.imagesPerHour) {
-          throw new ToolError(waitUntil("This chat showed enough files this hour.", shownFiles[0]!.at));
+        if (this.shown.full(s.id)) {
+          const sentence = waitUntil("This chat showed enough files this hour.", this.shown.oldest(s.id)!);
+          this.refuse(s, "show", "showing images and files", sentence);
         }
         const { real, relative, size } = this.fileToShow(s, file);
-        this.shown.push({ from: s.id, at: this.now() });
+        this.shown.record(s.id);
+        this.cleared(s, "show");
         const shownPath = path.join(s.cwd, relative);
         const pond = pondOf(this.deps.store, s, { lenient: true });
         if (pond) {
@@ -1233,12 +1242,33 @@ export class AgentTools {
     return `${target.title ?? "Untitled"} [${target.status}]\n\n${out.reverse().join("\n\n") || "No messages yet."}`;
   }
 
+  /**
+   * Throws a limit refusal. The same refusal twice in a row stops retries: the agent gets a stop sentence and the
+   * person one line (the second time only; a third try gets the stop sentence and says nothing more).
+   */
+  private refuse(s: SessionRow, key: string, what: string, sentence: string): never {
+    const last = this.refused.get(s.id);
+    const count = last?.key === key ? last.count + 1 : 1;
+    this.refused.set(s.id, { key, count });
+    if (count === 1) throw new ToolError(sentence);
+    if (count === 2) {
+      const duck = this.deps.store.duckBySession(s.id);
+      this.deps.post(s.id, "squeak/notify", {
+        title: null,
+        text: limitStopLine(duck?.name?.trim() || agentName(s), what),
+      });
+    }
+    throw new ToolError(stopRetrying());
+  }
+
+  /** A use that got through ends that refusal's streak. */
+  private cleared(s: SessionRow, key: string): void {
+    if (this.refused.get(s.id)?.key === key) this.refused.delete(s.id);
+  }
+
   private prune(): void {
     const hour = this.now() - HOUR_MS;
-    while (this.sent.length && this.sent[0]!.at < hour) this.sent.shift();
-    while (this.starts.length && this.starts[0]!.at < hour) this.starts.shift();
     while (this.pondChanges.length && this.pondChanges[0]!.at < hour) this.pondChanges.shift();
-    while (this.shown.length && this.shown[0]!.at < hour) this.shown.shift();
   }
 
   /**
@@ -1362,22 +1392,23 @@ export class AgentTools {
     if (this.deps.store.duckOf(chatId).state === "closed") {
       throw new ToolError("That chat is closed; the person has to reopen it or message it themselves.");
     }
-    this.prune();
-    const toTarget = this.sent.filter((x) => x.from === s.id && x.to === chatId);
-    if (toTarget.length >= LIMITS.perTargetPerHour) {
-      throw new ToolError(
-        waitUntil(
-          "Too many messages to that chat this hour.",
-          toTarget[0]!.at,
-          "or wait for its answer or ask the person",
-        ),
+    const targetKey = `${s.id}>${chatId}`;
+    if (this.perTarget.full(targetKey)) {
+      const sentence = waitUntil(
+        "Too many messages to that chat this hour.",
+        this.perTarget.oldest(targetKey)!,
+        "or wait for its answer or ask the person",
       );
+      this.refuse(s, `send:${chatId}`, "sending messages to other chats", sentence);
     }
-    const fromSender = this.sent.filter((x) => x.from === s.id);
-    if (fromSender.length >= LIMITS.perSenderPerHour) {
-      throw new ToolError(waitUntil("Too many messages to other chats this hour.", fromSender[0]!.at));
+    if (this.perSender.full(s.id)) {
+      const sentence = waitUntil("Too many messages to other chats this hour.", this.perSender.oldest(s.id)!);
+      this.refuse(s, "send", "sending messages to other chats", sentence);
     }
-    this.sent.push({ from: s.id, to: chatId, at: this.now() });
+    this.perTarget.record(targetKey);
+    this.perSender.record(s.id);
+    this.cleared(s, `send:${chatId}`);
+    this.cleared(s, "send");
     const header = `[Message from the Squeak chat "${s.title ?? "Untitled"}" (${s.id}). Reply in this chat; it can read your answer with read_chat.]`;
     const { queued } = await this.deps.send(chatId, `${header}\n\n${message}`);
     this.mirrorToRoom(s, chatId, message, summary);
@@ -1576,16 +1607,16 @@ export class AgentTools {
     const home = pondOf(this.deps.store, s, { lenient: true });
     const gate = home ? this.deps.startGate?.(home.id, s.id) : undefined;
     if (gate && !gate.ok) throw new ToolError(gate.sentence);
-    this.prune();
-    const started = this.starts.filter((x) => x.from === s.id);
-    if (started.length >= LIMITS.startsPerHour) {
-      throw new ToolError(waitUntil("This chat started enough chats this hour.", started[0]!.at));
+    if (this.starts.full(s.id)) {
+      const sentence = waitUntil("This chat started enough chats this hour.", this.starts.oldest(s.id)!);
+      this.refuse(s, "start", "starting new chats", sentence);
     }
     const agent: AgentKind = args.agent === "codex" ? "codex" : args.agent === "claude" ? "claude" : s.agent;
     const model = typeof args.model === "string" && args.model ? args.model : this.defaultModel(s, agent);
     const title = (typeof args.title === "string" && args.title.trim()) || message.split("\n")[0]!.slice(0, 60);
     const role = typeof args.role === "string" && args.role.trim() ? args.role.trim() : undefined;
-    this.starts.push({ from: s.id, at: this.now() });
+    this.starts.record(s.id);
+    this.cleared(s, "start");
     const child = await this.deps.create({
       cwd: s.cwd,
       agent,

@@ -242,3 +242,8 @@ export function needsYouLine(name: string): string {
 export function grantedLine(owner: string, person: string, action: "start-duck" | "message-duck"): string {
   return `${owner} let ${person} ${action === "start-duck" ? "start Ducks" : "message Ducks"}`;
 }
+
+/** The one line the person gets when a Duck hit the same limit twice and stopped trying. `what` is a plain phrase. */
+export function limitStopLine(name: string, what: string): string {
+  return `${name} reached its limit on ${what} and has stopped trying. Ask it to carry on later if it is still needed.`;
+}

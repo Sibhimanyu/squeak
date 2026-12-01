@@ -25,6 +25,11 @@ export class Quota {
     return this.prune(key, at).length >= this.limit;
   }
 
+  /** When the oldest slot still in the window was taken (when it frees up), or null when `key` has none. */
+  oldest(key: string, at?: number): number | null {
+    return this.prune(key, at)[0] ?? null;
+  }
+
   /** Counts one for `key` without checking the limit. */
   record(key: string, at?: number): void {
     this.prune(key, at).push(at ?? this.now());
