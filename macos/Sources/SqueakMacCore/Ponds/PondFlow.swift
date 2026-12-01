@@ -134,7 +134,7 @@ public enum PondClick {
         case .text: target(message: message)
         case .chip(let sessionId, _): .duck(sessionId)
         case .ducklings(let set): message.author.sessionId.map { .ducklings(duck: $0, labels: set.items.map(\.label)) }
-        case .ask, .offer: nil
+        case .ask, .offer, .card: nil
         }
     }
 

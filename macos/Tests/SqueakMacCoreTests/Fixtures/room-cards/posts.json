@@ -1,0 +1,23 @@
+[
+  {
+    "seq": 1, "id": "p1", "author": { "kind": "agent", "name": "Marlow" }, "sessionId": "s1", "kind": "message", "level": "room",
+    "text": "Greenroom 1.11.0 is out (Ready to try)\n- Full-screen editor\n- Recordings survive a crash\nFor you: update from the app.",
+    "fullBody": "The whole original message.",
+    "card": {
+      "headline": "Greenroom 1.11.0 is out", "status": "Ready to try",
+      "points": ["Full-screen editor", "Separate voices, and chat with each take", "Faster meeting video", "Recordings survive a crash"],
+      "forYou": "Update from the app, or download from the website.", "details": "The longer write-up."
+    },
+    "at": 1780000000000
+  },
+  {
+    "seq": 2, "id": "p2", "author": { "kind": "agent", "name": "Marlow" }, "sessionId": "s1", "kind": "message", "level": "room",
+    "text": "Plain old prose post from before cards.", "at": 1780000060000
+  },
+  {
+    "seq": 3, "id": "p3", "author": { "kind": "agent", "name": "Marlow" }, "sessionId": "s1", "kind": "message", "level": "room",
+    "text": "Newer status word.", "fullBody": "Whole message.",
+    "card": { "headline": "Waiting on a key", "status": "Parked", "points": [] },
+    "at": 1780000120000
+  }
+]
