@@ -1310,6 +1310,40 @@ function createRelay(deps) {
   }
 
   /**
+   * A person's own read marker in a Pond's Room (spec 19, slice 19.3): private to the account, never in a shared document,
+   * never in /changes, /doc or /list, never in a notice. A member of the Pond only; the account token or the account's Mac key.
+   *   GET /ponds/<id>/read              -> { readUpTo: <integer> | null }   (null: nothing read yet)
+   *   PUT /ponds/<id>/read {readUpTo}   -> { readUpTo }                     the stored marker; it never moves backwards, so an
+   *                                        older value answers the marker already held.
+   * `readUpTo` is the Pond feed seq of the last Room post the person has read.
+   */
+  async function handleRead(req, res, method, mac, pondId) {
+    const out = (status, body) => send(res, status, body, NO_STORE);
+    if (method !== "GET" && method !== "PUT") return out(405, {});
+    if (!scoped.POND.test(pondId)) return out(400, { error: "ids" });
+    const user = await accountOf(req, mac);
+    if (!user) return out(401, { error: "signin" });
+    if (mac && !(await tenants.channelAllowed(mac, pondId))) return out(403, {});
+    if (!(await deps.people.isMember(pondId, user.userId))) return out(403, {});
+    const held = async () => {
+      const row = parseOr(await deps.store.get(`readupto/${pondId}`, user.userId));
+      return row && Number.isSafeInteger(row.readUpTo) && row.readUpTo >= 0 ? row.readUpTo : null;
+    };
+    if (method === "GET") return out(200, { readUpTo: await held() });
+    const body = await readJson(req, 256);
+    if (!body || !Number.isSafeInteger(body.readUpTo) || body.readUpTo < 0 || Object.keys(body).length !== 1)
+      return out(400, { error: "readUpTo" });
+    const had = await held();
+    if (had !== null && had >= body.readUpTo) return out(200, { readUpTo: had });
+    await deps.store.put(
+      `readupto/${pondId}`,
+      user.userId,
+      JSON.stringify({ v: 1, readUpTo: body.readUpTo, at: Date.now() }),
+    );
+    return out(200, { readUpTo: body.readUpTo });
+  }
+
+  /**
    * The People sheet's data and the Owner's changes (account token; a Mac's own key stands for its account).
    *   GET    /ponds/<id>/people              any member: { owner, name, cap, members:[{userId,name,email,role,lastSeenAt}], invites } (invites: Owner only)
    *   POST   /ponds/<id>/members/<userId>/role {role}   Owner: member or viewer
@@ -1891,6 +1925,10 @@ function createRelay(deps) {
       if (route === "/account/pond-leaves") return await handlePondLeave(req, res, method, mac);
       if (route === "/account/pond-devices") return await handlePondDevice(req, res, method, mac);
       if (route === "/account/invitations" || route === "/invites") return await handleMyInvites(req, res, method, mac);
+      {
+        const m = /^\/ponds\/([^/]+)\/read$/.exec(route);
+        if (m) return await handleRead(req, res, method, mac, m[1]);
+      }
       {
         const m = /^\/ponds\/([^/]+)\/share$/.exec(route);
         if (m) return await handlePondInvites(req, res, method, mac, [m[1], "share"]);

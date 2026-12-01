@@ -1058,3 +1058,22 @@ newest, complete, act}], seq, at}`; the only document that wakes readers (a chan
   repeats, ignored when not newer than what is held, a gap recorded when they do not reach back to it (the Mac's catch-up fills
   it); a missing page means the Mac moved on, so nothing partial is merged. An old phone ignores it; an old Mac writes none.
   Fixture: `scripts/make-history-cloud-fixture.ts` writes the Mac's real output for the Swift and web tests.
+
+## Room read marker, presence and typing (2026-12-01, spec 19 slice 19.3)
+
+Additive: no existing kind, route or shape changed, and no new channel kind. The routes are inert until a client calls
+them (the daemon flag `roomPostThreads` gates the clients).
+
+- `GET /ponds/<id>/read` answers `{ readUpTo: <integer> | null }`. `PUT /ponds/<id>/read {readUpTo: <integer >= 0>}`
+  answers `{ readUpTo }`, the marker now held. `readUpTo` is the Pond feed seq of the last Room post the person read. It
+  never moves backwards: an older value answers the marker already held. Auth is the account (token or cookie) or the
+  account's own Mac key; the caller must be a member of the Pond (403 otherwise; a pond token is 401). The marker is
+  per Pond and person, kept in the relay's private `readupto/<pond>` rows, and is never in `/changes`, `/doc`, `/list`,
+  a notice or a Room document. No one can read another person's marker. (`notifiedUpTo` is slice 19.11.)
+- On `squeak-live`: `POST /typing {pond}` (existing) and new `POST /here {pond}` (204; 403 when not a member). The hub
+  passes each to the other connections watching the Pond as `typing {pond, user}` (unchanged) and `here {pond, user,
+ttlMs}`. Nothing is stored in the Room. Clients send `here` about every 20 s (it lapses after 30 s) and `typing` while
+  typing (it lapses after 6 s).
+- `GET /signals?pond=<id>` (members only) answers `{ here: [userId], typing: [userId], hereTtlMs, typingTtlMs }`: who
+  is here and typing right now, so a client that just opened a Room starts from the current state. Expired entries are
+  gone from the answer and swept from memory.

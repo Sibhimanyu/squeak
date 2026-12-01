@@ -19,6 +19,9 @@ const SWEEP_MS = 5_000;
 /** A membership read is reused this long; a removal does not wait for it (the `rm` message cuts it at once). */
 const MEMBER_TTL_MS = 120_000;
 const MAX_PONDS = 50;
+/** "Here now" lapses this long after its last refresh (clients refresh about every 20 s); a typing signal after TYPING_TTL_MS. */
+const HERE_TTL_MS = 30_000;
+const TYPING_TTL_MS = 6_000;
 
 const POND = /^[A-Za-z0-9_-]{22,64}$/;
 
@@ -39,6 +42,8 @@ function createHub(deps) {
   const devices = new Map();
   /** `${pond}:${user}` -> time of the last membership read that said yes. */
   const members = new Map();
+  /** pond -> user -> { here, typing }: the time of the last signal of each kind. Memory only, never stored; lapsed entries are dropped. */
+  const signals = new Map();
   let unsubscribe = null;
   let sweeper = null;
   let seq = 0;
@@ -72,6 +77,38 @@ function createHub(deps) {
       log("live: fan-out publish failed");
     }
   };
+
+  /** Notes a signal ("here" or "typing") from a user in a Pond, at this instant. */
+  function note(pond, user, kind) {
+    if (typeof pond !== "string" || typeof user !== "string") return;
+    let p = signals.get(pond);
+    if (!p) signals.set(pond, (p = new Map()));
+    const rec = p.get(user) || {};
+    rec[kind] = now();
+    p.set(user, rec);
+  }
+
+  /** Who is here and who is typing in a Pond right now: signals older than their TTL are gone. */
+  function signalsOf(pond) {
+    const here = [];
+    const typing = [];
+    for (const [user, rec] of signals.get(pond) ?? []) {
+      if (rec.here !== undefined && now() - rec.here <= HERE_TTL_MS) here.push(user);
+      if (rec.typing !== undefined && now() - rec.typing <= TYPING_TTL_MS) typing.push(user);
+    }
+    return { here, typing, hereTtlMs: HERE_TTL_MS, typingTtlMs: TYPING_TTL_MS };
+  }
+
+  function expireSignals() {
+    for (const [pond, p] of signals) {
+      for (const [user, rec] of p) {
+        if (rec.here !== undefined && now() - rec.here > HERE_TTL_MS) delete rec.here;
+        if (rec.typing !== undefined && now() - rec.typing > TYPING_TTL_MS) delete rec.typing;
+        if (rec.here === undefined && rec.typing === undefined) p.delete(user);
+      }
+      if (!p.size) signals.delete(pond);
+    }
+  }
 
   /** Ends a connection: `bye` first when the hub is rotating it, and always out of every index. */
   function finish(conn, bye) {
@@ -137,9 +174,15 @@ function createHub(deps) {
           for (const c of [...(byPond.get(msg.pond) ?? [])])
             c.send("notice", { pond: msg.pond, seq: msg.seq, kind: msg.kind });
         break;
-      case "ty": // typing: passed on, never stored
+      case "ty": // typing: passed on, held only for its TTL
+        note(msg.pond, msg.user, "typing");
         for (const c of [...(byPond.get(msg.pond) ?? [])])
           if (c.userId !== msg.user) c.send("typing", { pond: msg.pond, user: msg.user });
+        break;
+      case "hr": // here now: {t, pond, user}, refreshed by the device about every 20 s
+        note(msg.pond, msg.user, "here");
+        for (const c of [...(byPond.get(msg.pond) ?? [])])
+          if (c.userId !== msg.user) c.send("here", { pond: msg.pond, user: msg.user, ttlMs: HERE_TTL_MS });
         break;
       case "inv": // an invitation changed for an account: {t, user}; every connection of that account hears it (targeted, ADR 0005)
         for (const c of [...conns]) if (c.userId === msg.user) c.send("invites", {});
@@ -165,10 +208,19 @@ function createHub(deps) {
     return true;
   }
 
+  /** The user is here in a Pond (a short-lived refresh): told to the others on every instance. False when not a member. */
+  async function here(userId, pondId) {
+    if (!(await isMember(pondId, userId))) return false;
+    receive(JSON.stringify({ t: "hr", pond: pondId, user: userId }));
+    await publish({ t: "hr", pond: pondId, user: userId });
+    return true;
+  }
+
   const online = (rec) => now() - rec.at <= cycle;
 
   /** Devices not renewed for a whole cycle have lapsed: last seen is written once, by the instance that saw the last renewal. */
   function sweep() {
+    expireSignals();
     for (const [dev, rec] of devices) {
       if (online(rec)) continue;
       devices.delete(dev);
@@ -205,6 +257,9 @@ function createHub(deps) {
     finish,
     receive,
     typing,
+    here,
+    signalsOf,
+    isMember,
     sweep,
     presenceOf,
     start,
@@ -213,4 +268,4 @@ function createHub(deps) {
   };
 }
 
-module.exports = { createHub, HEARTBEAT_MS, MAX_AGE_MS, CYCLE_MS, MEMBER_TTL_MS };
+module.exports = { createHub, HEARTBEAT_MS, MAX_AGE_MS, CYCLE_MS, MEMBER_TTL_MS, HERE_TTL_MS, TYPING_TTL_MS };
