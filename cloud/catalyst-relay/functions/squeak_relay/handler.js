@@ -1031,24 +1031,30 @@ function createRelay(deps) {
   };
   const idemDoc = (scope, key) => crypto.createHash("sha256").update(`${scope}|${key}`).digest("hex");
   /**
-   * Runs `run()` (which returns {status, body}) once per (scope, key) in 24 h. Without a key it just runs. Two calls at once
-   * with one key wait on each other, so the second replays the first.
+   * Runs `run()` (which returns {status, body, keep?}) once per (scope, key) in 24 h. Without a key it just runs. Two calls at
+   * once with one key wait on each other, so the second replays the first. No secret rests in the row: a run that answers one
+   * (a token) returns `keep`, the secret-free part stored instead of `body`, and `replay(keep)` rebuilds the answer on a repeat
+   * (a fresh token). A row past 24 h is deleted when read, and each write deletes a few more (sweepIdem).
    */
-  async function once(scope, key, run) {
+  async function once(scope, key, run, replay) {
     if (!key) return run();
     const doc = idemDoc(scope, key);
     while (idemInFlight.has(doc)) await idemInFlight.get(doc).catch(() => undefined);
-    const kept = parseOr(await deps.store.get(IDEMPOTENCY_PK, doc));
+    const raw = await deps.store.get(IDEMPOTENCY_PK, doc);
+    const kept = parseOr(raw);
     if (kept && typeof kept.at === "number" && kept.at + DAY_MS > clock() && typeof kept.status === "number")
-      return { status: kept.status, body: kept.body };
+      return replay ? replay(kept.body, kept.status) : { status: kept.status, body: kept.body };
+    if (raw !== null && raw !== undefined) await gone(IDEMPOTENCY_PK, doc);
     const running = (async () => {
       const done = await run();
-      if (done.status >= 200 && done.status < 300)
+      if (done.status >= 200 && done.status < 300) {
         await deps.store.put(
           IDEMPOTENCY_PK,
           doc,
-          JSON.stringify({ at: clock(), status: done.status, body: done.body }),
+          JSON.stringify({ at: clock(), status: done.status, body: done.keep !== undefined ? done.keep : done.body }),
         );
+        await sweepIdem(doc);
+      }
       return done;
     })();
     idemInFlight.set(doc, running);
@@ -1056,6 +1062,33 @@ function createRelay(deps) {
       return await running;
     } finally {
       idemInFlight.delete(doc);
+    }
+  }
+  const IDEM_SWEEP_SCAN = 20;
+  const IDEM_SWEEP_DELETE = 5;
+  /**
+   * On a write: looks at up to IDEM_SWEEP_SCAN rows of the partition (from the written doc on, wrapping to the start, so
+   * successive writes cover it) and deletes up to IDEM_SWEEP_DELETE that are past 24 h. Bounded, best effort; the store's
+   * `range` is the only bounded read, so a store without it sweeps nothing (a row is still deleted when read).
+   */
+  async function sweepIdem(written) {
+    if (typeof deps.store.range !== "function") return;
+    try {
+      let rows = await deps.store.range(IDEMPOTENCY_PK, written, IDEM_SWEEP_SCAN);
+      if (rows.length < IDEM_SWEEP_SCAN)
+        rows = rows.concat(await deps.store.range(IDEMPOTENCY_PK, null, IDEM_SWEEP_SCAN - rows.length));
+      const now = clock();
+      let dropped = 0;
+      for (const r of rows) {
+        if (dropped >= IDEM_SWEEP_DELETE) break;
+        if (r.doc === written) continue;
+        const k = parseOr(r.json);
+        if (k && typeof k.at === "number" && k.at + DAY_MS > now) continue;
+        await gone(IDEMPOTENCY_PK, r.doc);
+        dropped++;
+      }
+    } catch {
+      // Best effort: the next write sweeps again.
     }
   }
   /** Counts one more use in a window kept under (pk, id); false once `limit` uses are spent. */
@@ -1367,7 +1400,7 @@ function createRelay(deps) {
       return out(400, { error: "nest" });
     const member = parseOr(await deps.store.get(`${ACCT_PONDS_PK}/${user.userId}`, body.pondId));
     if (!member || member.left === true) return out(403, { error: "pond" });
-    const made = await once(`ponddev|${user.userId}|${body.pondId}`, idemKeyOf(req, body), async () => {
+    const run = async () => {
       if (!(await spend(PONDDEV_RATE_PK, user.userId, 60 * 1000, PONDDEV_PER_MINUTE)))
         return { status: 429, body: { error: "rate" } };
       const deviceId = deviceIdOf(keys.publicKey);
@@ -1394,8 +1427,27 @@ function createRelay(deps) {
       );
       const issued = scoped.issue(deps.key, body.pondId, deviceId, now, PONDDEV_TOKEN_TTL_SEC, "join");
       if (!issued) return { status: 400, body: { error: "ids" } };
-      return { status: 200, body: { reqId: deviceId, token: issued.token, expiresAt: issued.expiresAt } };
-    });
+      // The kept row holds the device id only: a repeat issues its own fresh token (below), none rests in the store.
+      return {
+        status: 200,
+        body: { reqId: deviceId, token: issued.token, expiresAt: issued.expiresAt },
+        keep: { reqId: deviceId },
+      };
+    };
+    const made = await once(
+      `ponddev|${user.userId}|${body.pondId}`,
+      idemKeyOf(req, body),
+      run,
+      async (kept, status) => {
+        const deviceId = kept && kept.reqId;
+        if (typeof deviceId !== "string") return { status: 400, body: { error: "ids" } };
+        const revoked = await deps.store.get(`revoked/${body.pondId}`, deviceId);
+        if (revoked !== null && revoked !== undefined) return { status: 403, body: { error: "removed" } };
+        const issued = scoped.issue(deps.key, body.pondId, deviceId, clock(), PONDDEV_TOKEN_TTL_SEC, "join");
+        if (!issued) return { status: 400, body: { error: "ids" } };
+        return { status, body: { reqId: deviceId, token: issued.token, expiresAt: issued.expiresAt } };
+      },
+    );
     return out(made.status, made.body);
   }
 
