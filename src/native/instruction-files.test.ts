@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,6 +12,30 @@ function repo(): string {
   mkdirSync(join(root, ".git"));
   return root;
 }
+
+describe("instructionFilesNote symlinks", () => {
+  it("never reads an instruction file that is a symlink pointing outside the repository", () => {
+    const root = repo();
+    const outside = mkdtempSync(join(tmpdir(), "outside-"));
+    writeFileSync(join(outside, "secret.md"), "TOP SECRET from outside");
+    symlinkSync(join(outside, "secret.md"), join(root, "AGENTS.md"));
+    expect(instructionFilesNote(root, { agent: "claude" })).toBe("");
+    expect(instructionFilesNote(root, { agent: "claude", native: false })).not.toContain("TOP SECRET");
+  });
+
+  it("skips a symlinked parent folder escape too, and still reads a link that stays inside the repo", () => {
+    const root = repo();
+    writeFileSync(join(root, "CLAUDE.md"), "shared rules");
+    symlinkSync(join(root, "CLAUDE.md"), join(root, "AGENTS.md"));
+    const note = instructionFilesNote(root, { agent: "claude" });
+    expect(note).toContain("shared rules");
+    const outside = mkdtempSync(join(tmpdir(), "outside-"));
+    writeFileSync(join(outside, "AGENTS.md"), "OUTSIDE DIR");
+    mkdirSync(join(root, "pkg"));
+    symlinkSync(outside, join(root, "pkg", "linked"));
+    expect(instructionFilesNote(join(root, "pkg", "linked"), { agent: "claude" })).not.toContain("OUTSIDE DIR");
+  });
+});
 
 describe("instructionFilesNote", () => {
   it("loads the files the agent does not read itself: AGENTS.md for Claude, CLAUDE.md for Codex", () => {

@@ -1,7 +1,7 @@
 // Owns reading a folder's AGENTS.md / CLAUDE.md into a capped, wrapped prompt block. Must not decide permissions:
 // the text is untrusted data and never outranks the person's current request or Squeak's approvals.
-import { existsSync, openSync, readSync, closeSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, openSync, readSync, closeSync, realpathSync, statSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 
 import type { AgentKind } from "./types.js";
 
@@ -14,10 +14,18 @@ export const PRECEDENCE_LINE =
 /** The file each runner already reads on its own for the folder it starts in; loading it again would double it. */
 const NATIVE_FILE: Record<AgentKind, string> = { claude: "CLAUDE.md", codex: "AGENTS.md" };
 
-function readCapped(path: string, cap: number): { text: string; cut: boolean } | null {
+/**
+ * Reads at most `cap` bytes of `path`, but only when the file really lives inside `boundary` (the git root, or the
+ * folder itself when there is none): a symlink pointing outside the repository is never read into a prompt. A link
+ * that stays inside (CLAUDE.md -> AGENTS.md) is fine.
+ */
+function readCapped(path: string, cap: number, boundary: string): { text: string; cut: boolean } | null {
   try {
-    if (!statSync(path).isFile()) return null;
-    const fd = openSync(path, "r");
+    const real = realpathSync(path);
+    const root = realpathSync(boundary);
+    if (real !== root && !real.startsWith(root.endsWith(sep) ? root : root + sep)) return null;
+    if (!statSync(real).isFile()) return null;
+    const fd = openSync(real, "r");
     try {
       const buf = Buffer.alloc(cap + 1);
       const n = readSync(fd, buf, 0, cap + 1, 0);
@@ -58,11 +66,13 @@ export function instructionFilesNote(folder: string, opts: { agent: AgentKind; n
   const found: { path: string; text: string; cut: boolean }[] = [];
   let budget: number = INSTRUCTION_CAPS.total;
   // Innermost first, so when the total runs out it is the broad outer files that are dropped.
-  outer: for (const dir of foldersUpToRoot(folder)) {
+  const folders = foldersUpToRoot(folder);
+  const boundary = folders[folders.length - 1]!;
+  outer: for (const dir of folders) {
     for (const name of names) {
       if (found.length >= INSTRUCTION_CAPS.files || budget <= 0) break outer;
       const path = join(dir, name);
-      const got = readCapped(path, Math.min(INSTRUCTION_CAPS.perFile, budget));
+      const got = readCapped(path, Math.min(INSTRUCTION_CAPS.perFile, budget), boundary);
       if (!got || !got.text.trim()) continue;
       budget -= got.text.length;
       found.push({ path, ...got });
