@@ -522,7 +522,11 @@ describe("one connection state (#130)", () => {
     w.clock.t += 10 * 60_000;
     B.service.connectionChanged();
     const away = await B.service.view(pond.id);
-    expect(away.pond.connection).toEqual({ state: "owner-offline", line: "Sibhi\u2019s Mac offline" });
+    expect(away.pond.connection).toEqual({
+      state: "owner-offline",
+      line: "Sibhi\u2019s Mac offline",
+      waiting: "Sibhi will see this when their Mac is back",
+    });
     expect(B.service.overallConnection(await B.service.list()).state).toBe("owner-offline");
   });
 
