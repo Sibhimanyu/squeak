@@ -302,7 +302,7 @@ private struct RoomPicture: View {
     }
 }
 
-/// Quick Look in a sheet: the same preview the file viewer uses for a file it cannot read as text.
+/// Squeak's document viewer in a sheet: the same one the file viewer uses for a file it cannot read as text.
 private struct RoomAttachmentPreview: View {
     let url: URL
     let close: () -> Void
@@ -316,7 +316,7 @@ private struct RoomAttachmentPreview: View {
                 Button("Done", action: close).keyboardShortcut(.cancelAction)
             }
             .padding(12)
-            QuickLookPreview(url: url)
+            DocumentViewer(url: url)
         }
         .frame(minWidth: 560, idealWidth: 720, minHeight: 420, idealHeight: 560)
         .background(Theme.bg)
