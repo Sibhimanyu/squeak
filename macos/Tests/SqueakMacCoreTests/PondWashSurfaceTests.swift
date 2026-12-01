@@ -109,10 +109,10 @@ struct PondWashSurfaceTests {
         #expect(!c.contains(".workbenchTop"))
     }
 
-    /// The rail, the Work pane and the right columns are opaque (they slide over the chat, which must never show through) and
+    /// The rail and the right columns are opaque (they slide over the chat, which must never show through) and
     /// carry the same wash ground.
     @Test func slidingPanesAreOpaqueWithTheWashGround() throws {
-        for f in ["WorkPane/WorkPaneRail.swift", "WorkPane/WorkPanePane.swift", "InspectorTabsViews.swift", "DockViews.swift"] {
+        for f in ["WorkPane/WorkPaneRail.swift", "InspectorTabsViews.swift", "DockViews.swift"] {
             #expect(try source(f).contains(".pondWashGround()"), "\(f) lost its opaque wash ground")
         }
         #expect(try source("InspectorTabsViews.swift").components(separatedBy: ".pondWashGround()").count == 3, "Pond and Home inspectors")

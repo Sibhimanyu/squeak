@@ -3,16 +3,12 @@ import Testing
 @testable import SqueakMacCore
 
 @Suite struct EscapeStepTests {
-    private func step(new: Bool = true, overlay: Bool = false, pane: Bool = false, page: EscapeRule.Page, running: Bool = false) -> EscapeStep {
-        EscapeRule.step(isNewLayout: new, overlayOpen: overlay, paneOpen: pane, page: page, turnRunning: running)
+    private func step(new: Bool = true, overlay: Bool = false, page: EscapeRule.Page, running: Bool = false) -> EscapeStep {
+        EscapeRule.step(isNewLayout: new, overlayOpen: overlay, page: page, turnRunning: running)
     }
 
     @Test func overlaysComeFirst() {
-        #expect(step(overlay: true, pane: true, page: .duckChat) == .nothing)
-    }
-
-    @Test func anOpenPaneClosesBeforeAnyPageChange() {
-        for page in [EscapeRule.Page.duckChat, .room, .dashboard] { #expect(step(pane: true, page: page) == .closePane) }
+        #expect(step(overlay: true, page: .duckChat) == .nothing)
     }
 
     @Test func stepsBackDuckThenRoomThenStops() {
@@ -27,7 +23,7 @@ import Testing
     }
 
     @Test func classicLayoutOnlySwallows() {
-        #expect(step(new: false, pane: true, page: .duckChat) == .nothing)
+        #expect(step(new: false, page: .duckChat) == .nothing)
         #expect(step(new: false, page: .room) == .nothing)
     }
 }

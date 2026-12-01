@@ -9,9 +9,8 @@ import Testing
         #expect(RailTool.shown == RailTool.allCases)
     }
 
-    @Test func listsOpenPopoversNotebookATabAndTerminalThePane() {
-        for tool in [RailTool.changes, .files, .artifacts, .tasks, .notebook] { #expect(tool.opens == .popout) }
-        #expect(RailTool.terminal.opens == .pane)
+    @Test func everyToolOpensAPopoutAndCanExpand() {
+        for tool in RailTool.allCases { #expect(tool.opens == .popout && tool.canExpand) }
     }
 
     @Test func allSixIconsFitTheSmallestWindow() {

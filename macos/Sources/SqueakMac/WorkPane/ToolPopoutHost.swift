@@ -38,7 +38,9 @@ private struct ToolPopoutContent: View {
             Rectangle().fill(Theme.line).frame(height: 1)
             ToolHost(tool: tool, scope: scope, container: .popout)
         }
-        .frame(width: CGFloat(ToolPopoutMetrics.width(grown: grown)), height: CGFloat(ToolPopoutMetrics.height), alignment: .topLeading)
+        .frame(
+            width: CGFloat(tool == .terminal ? ToolPopoutMetrics.terminalWidth : ToolPopoutMetrics.width(grown: grown)),
+            height: CGFloat(tool == .terminal ? ToolPopoutMetrics.terminalHeight : ToolPopoutMetrics.height), alignment: .topLeading)
         .background(Theme.bg)
         .animation(Motion.standard, value: grown)
     }

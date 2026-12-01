@@ -1314,15 +1314,17 @@ produces sits beside its chat. The new layout is the default for everyone who ha
   away closes it too. Changes: on the Dashboard and in the Room every Duck's changed files grouped by Duck and branch (the
   host's `/native/projects/<id>/changes`), then Main; in a Duck, that Duck's only; each Duck has a "Review all from <Duck>"
   row. Artifacts: the whole Pond, the current Duck's first. Files: search, Recent (opened or shown by Ducks), then the tree
-  of the Pond's folder (a Duck's Stream in a Duck). The Notebook opens as a tab. Terminal opens the side pane, which holds
-  nothing else: no title row, no pin, no back row. The rail is on all three pages so the width never changes between them.
+  of the Pond's folder (a Duck's Stream in a Duck). The Notebook opens as a tab. Terminal is a popout like the rest (600 × 360, one pane, no preview split) with Expand to a
+  Pond tab; there is no side pane. Its shells belong to the app, not the popout: closing the popout (Esc, a click outside, the
+  icon, ⌘J) or the expanded tab leaves them running, and reopening or Expand shows the same session; only closing a shell
+  itself ends it. The rail is on all three pages so the width never changes between them.
   The classic layout keeps its Room column.
 - **One header for both pages.** The one top bar (tile, name, Dashboard | Room switch, strip, menu) sits
   above the two pages as one view; only the content below them slides or crossfades, at `motion-standard`
   (`PondPageChrome`). The header has the same height and the switch the same place on both pages; the Room keeps its scroll
   position and loaded feed across switches. The swipe follows the fingers and settles on the same curve.
 - **Esc steps back one level** (`EscapeRule`): anything that owns Esc first (popover, menu, @ or / list, sheet, inline
-  editor), then an open work pane (the Terminal) closes, then a Duck's chat goes to the Pond's Room, then the Room to the
+  editor), then a Duck's chat goes to the Pond's Room, then the Room to the
   Dashboard; on the Dashboard or anywhere else it does nothing. Esc never leaves full screen (the window's
   `cancelOperation:` swallows it); Ctrl-Cmd-F and the green button still do. Esc is not bound to stopping a turn or
   clearing the composer, and a draft is kept per Duck, so nothing is lost on the way. The classic layout keeps its behaviour

@@ -32,7 +32,6 @@ enum WindowEscape {
         let name = String(describing: type(of: window))
         guard window.styleMask.contains(.titled), !(window is NSPanel), window.sheetParent == nil, !name.contains("Popover") else { return false }
         let model = AppModel.shared
-        let pane = WorkPaneStore.shared.pane
         let isNew = MacLayoutPreference.shared.isNew
         var page = EscapeRule.Page.other
         if !model.focus.isSettings {
@@ -43,16 +42,15 @@ enum WindowEscape {
             }
         }
         let step = EscapeRule.step(
-            isNewLayout: isNew, overlayOpen: window.attachedSheet != nil, paneOpen: pane.shown != nil,
+            isNewLayout: isNew, overlayOpen: window.attachedSheet != nil,
             page: page, turnRunning: false)
-        if window.attachedSheet == nil, step != .closePane, let workspace = model.pondWorkspace,
+        if window.attachedSheet == nil, let workspace = model.pondWorkspace,
            PondCentre(page: RoomViewPref.shared.mode(for: workspace.pond), item: model.tabStore.currentPondItem(workspace.project.id)).item != nil {
             model.escapeCentre(pond: workspace.pond)
             return true
         }
         switch step {
         case .nothing: break
-        case .closePane: WorkPaneStore.shared.close()
         case .toRoom:
             if let session = model.selectedSession, let pond = PondsModel.shared.key(of: session) {
                 model.applyCentre(pond: pond) { $0.escape() }

@@ -1,7 +1,7 @@
 import Foundation
 import SqueakMacCore
 
-/// What a work pane belongs to: one Duck's chat, or the Pond itself (the Room and the Dashboard).
+/// What a rail belongs to: one Duck's chat, or the Pond itself (the Room and the Dashboard).
 @MainActor enum WorkPaneScope {
     case duck(HostSession)
     case pond(PondWorkScope)
@@ -21,7 +21,7 @@ import SqueakMacCore
     }
 }
 
-/// The new layout's gate and the ways into the work pane. The pane opens only through these, and only from something a
+/// The new layout's gate and the ways into the rail's popouts. A popout opens only through these, and only from something a
 /// person (or a Duck they asked) opened, never from data changing.
 @MainActor enum WorkPaneActions {
     /// The new layout shows this chat as a Duck view (rail, work pane, no tabs or dock).
@@ -49,14 +49,6 @@ import SqueakMacCore
         case .compose(.newThread, let pond, _): return pond ?? model.selectedSession.flatMap { PondsModel.shared.key(of: $0) }
         default: return nil
         }
-    }
-
-    /// Shows the Terminal pane for the page on screen. False when this is not a new-layout page (the caller keeps the old behaviour).
-    @discardableResult
-    static func open(_ view: WorkPaneView, model: AppModel) -> Bool {
-        guard let key = pageKey(model: model) else { return false }
-        WorkPaneStore.shared.open(view, duck: key)
-        return true
     }
 
     /// A shortcut or menu item for a list tool (Changes, Files): opens its popover on the rail, or closes it when it is the
@@ -101,26 +93,20 @@ import SqueakMacCore
     }
 
     /// The one Terminal toggle: ⌘J (Window menu), the rail's Terminal icon, the palette and the notification all end here.
-    /// Opens or closes the work pane for the page on screen, in the right folder, with the keys in the shell. False when the
-    /// page has no work pane (the caller keeps the classic dock).
+    /// Opens or closes the Terminal popout for the page on screen, in the right folder, with the keys in the shell (the shell
+    /// itself belongs to `TerminalHost`, so closing the popout never ends it). False when the page has no rail (the caller
+    /// keeps the classic dock).
     @discardableResult
     static func toggleTerminal(model: AppModel) -> Bool {
-        let store = WorkPaneStore.shared
-        let pane = store.pane
-        switch TerminalToggle.decide(page: terminalPage(model: model), shownFor: pane.shown == nil ? nil : pane.current) {
+        let popouts = RailPopoverState.shared
+        switch TerminalToggle.decide(page: terminalPage(model: model), shownFor: popouts.isOpen(.terminal) ? pageKey(model: model) : nil) {
         case .classic: return false
-        case .close: store.close()
-        case .open(let key, _):
-            // Before the pane mounts, so the shell takes the keys the moment it is drawn (also a shell that already exists).
+        case .close: popouts.close()
+        case .open:
+            // Before the popout mounts, so the shell takes the keys the moment it is drawn (also a shell that already exists).
             TerminalHost.shared.focusPending = true
-            store.open(.terminal, duck: key)
+            popouts.set(.terminal, open: true)
         }
         return true
-    }
-
-    /// A shortcut or menu item: the Terminal icon's own behaviour (opens, or closes when it is showing).
-    @discardableResult
-    static func toggle(_ view: WorkPaneView, model: AppModel) -> Bool {
-        toggleTerminal(model: model)
     }
 }
