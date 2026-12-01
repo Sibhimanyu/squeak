@@ -262,6 +262,7 @@ export class NativeServer {
         workspaces,
         send: (id, text) => host.send(id, text),
         create: (spec) => this.starter.create(spec),
+        onPullRequest: (workspaceId, state) => this.pondStreams.pullRequest(workspaceId, state),
       });
     // A new workspace's first message waits for its setup script; the first message names the branch.
     workspaces.on("setup-settled", (ws: { id: string }, failure: string | null) => {
@@ -436,6 +437,7 @@ export class NativeServer {
     this.planner.stop();
     this.artifacts.close();
     this.canvasWatcher.close();
+    this.pondStreams.stop();
     if (this.placementTimer) clearInterval(this.placementTimer);
     this.placementTimer = null;
     const server = this.server;

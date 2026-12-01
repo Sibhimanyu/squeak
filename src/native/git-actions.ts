@@ -153,6 +153,8 @@ export interface GitActionsOptions {
   /** Fixed path to `gh`, or null for "not installed"; default resolves it like the agent binaries. */
   ghBin?: string | null;
   ghTimeoutMs?: number;
+  /** Told each time a Stream's pull request was read (its workspace id and the state GitHub gave). Must not throw. */
+  onPullRequest?: (workspaceId: string, state: PullRequestInfo["state"]) => void;
 }
 
 /**
@@ -261,8 +263,16 @@ export class GitActions {
       }
     }
     const pr = await this.pullRequest(cwd, false);
-    if (pr.pr) out.pr = pr.pr;
-    else {
+    if (pr.pr) {
+      out.pr = pr.pr;
+      if (ws) {
+        try {
+          this.options.onPullRequest?.(ws.id, pr.pr.state);
+        } catch {
+          // a listener's bug must not fail the status read
+        }
+      }
+    } else {
       out.prReason = pr.reason;
       if (pr.message) out.prMessage = pr.message;
     }

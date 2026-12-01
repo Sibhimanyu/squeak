@@ -173,6 +173,52 @@ function idOf(...parts: Array<string | null>): string {
     .slice(0, 16);
 }
 
+/** The ref a branch must be merged into: the stream's target, else `origin/<default>` when present, else local. */
+async function baseRef(repo: string, base: string): Promise<string | null> {
+  for (const ref of [`refs/remotes/origin/${base}`, `refs/heads/${base}`]) {
+    if ((await git(repo, ["rev-parse", "--verify", "--quiet", ref])) !== null) return ref;
+  }
+  return null;
+}
+
+/**
+ * Is the branch fully merged into the target? By history (`merge-base --is-ancestor`); a squash merge only when `gh`
+ * (a path; null skips it) says a pull request from exactly this tip is MERGED. No `gh`, or no answer: not merged,
+ * never a guess. Shared by disk clean-up and the Pond's live Streams (`pond-streams.ts`).
+ */
+export async function branchMergeState(
+  project: ProjectRow,
+  branch: string,
+  target: string | null | undefined,
+  gh: string | null,
+): Promise<BranchState> {
+  const none: BranchState = { merged: false, byPullRequest: false, tip: null, base: null };
+  const repo = project.rootPath;
+  const base = target || project.defaultBranch;
+  if (!branch || branch === base || branch === project.defaultBranch) return none;
+  const tip = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+  if (!tip) return none;
+  const ref = await baseRef(repo, base);
+  if (!ref) return { ...none, tip };
+  const r = await runGit(["-C", repo, "merge-base", "--is-ancestor", tip, ref], 20_000);
+  if (r.code === 0) return { merged: true, byPullRequest: false, tip, base: ref };
+  if (!gh) return { ...none, tip, base: ref };
+  const pr = await run(
+    gh,
+    ["pr", "list", "--head", branch, "--state", "merged", "--json", "state,headRefOid", "--limit", "5"],
+    repo,
+    15_000,
+  );
+  if (pr.code !== 0) return { ...none, tip, base: ref };
+  try {
+    const rows = JSON.parse(pr.stdout) as Array<{ state?: string; headRefOid?: string }>;
+    const hit = rows.some((x) => x.state === "MERGED" && x.headRefOid === tip);
+    return { merged: hit, byPullRequest: hit, tip, base: ref };
+  } catch {
+    return { ...none, tip, base: ref };
+  }
+}
+
 export class DiskCleanup {
   private readonly sizes = new Map<string, { at: number; bytes: number | null }>();
   private readonly now: () => number;
@@ -187,45 +233,12 @@ export class DiskCleanup {
 
   // ---- merged branches -------------------------------------------------------------------------------------
 
-  /** The ref a branch must be merged into: the stream's target, else `origin/<default>` when present, else local. */
-  private async baseRef(repo: string, base: string): Promise<string | null> {
-    for (const ref of [`refs/remotes/origin/${base}`, `refs/heads/${base}`]) {
-      if ((await git(repo, ["rev-parse", "--verify", "--quiet", ref])) !== null) return ref;
-    }
-    return null;
-  }
-
   /**
    * Is the branch fully merged into the target? By history (`merge-base --is-ancestor`); a squash merge only when
    * `gh` says a pull request from exactly this tip is MERGED. No `gh`, or no answer: not merged, never a guess.
    */
-  async branchState(project: ProjectRow, branch: string, target?: string | null): Promise<BranchState> {
-    const none: BranchState = { merged: false, byPullRequest: false, tip: null, base: null };
-    const repo = project.rootPath;
-    const base = target || project.defaultBranch;
-    if (!branch || branch === base || branch === project.defaultBranch) return none;
-    const tip = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
-    if (!tip) return none;
-    const ref = await this.baseRef(repo, base);
-    if (!ref) return { ...none, tip };
-    const r = await runGit(["-C", repo, "merge-base", "--is-ancestor", tip, ref], 20_000);
-    if (r.code === 0) return { merged: true, byPullRequest: false, tip, base: ref };
-    const gh = this.gh();
-    if (!gh) return { ...none, tip, base: ref };
-    const pr = await run(
-      gh,
-      ["pr", "list", "--head", branch, "--state", "merged", "--json", "state,headRefOid", "--limit", "5"],
-      repo,
-      15_000,
-    );
-    if (pr.code !== 0) return { ...none, tip, base: ref };
-    try {
-      const rows = JSON.parse(pr.stdout) as Array<{ state?: string; headRefOid?: string }>;
-      const hit = rows.some((x) => x.state === "MERGED" && x.headRefOid === tip);
-      return { merged: hit, byPullRequest: hit, tip, base: ref };
-    } catch {
-      return { ...none, tip, base: ref };
-    }
+  branchState(project: ProjectRow, branch: string, target?: string | null): Promise<BranchState> {
+    return branchMergeState(project, branch, target, this.gh());
   }
 
   /** Can this archived stream's branch be offered for deletion? Used by the archive route. */

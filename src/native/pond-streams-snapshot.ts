@@ -46,7 +46,20 @@ export class PondStreamsSnapshot {
       concurrency?: number;
       gitEveryMs?: number;
     },
-  ) {}
+  ) {
+    // A merge, a removal or a new working copy seen by the watchers: the next read, and so the ETag, moves.
+    o.streams.onChange(() => this.invalidate());
+  }
+
+  /** A pull request's state, from `GitActions`: a merged one drops the Stream (`PondStreams.onPullRequest`). */
+  pullRequest(streamId: string, state: "open" | "closed" | "merged"): void {
+    this.o.streams.onPullRequest(streamId, state);
+  }
+
+  /** Stops the Pond watchers (host shutdown). */
+  stop(): void {
+    this.o.streams.stop();
+  }
 
   /** The last snapshot, rebuilt when older than the TTL or invalidated. Never waits on git. */
   read(): Record<string, PondStreamWire[]> {
@@ -56,6 +69,7 @@ export class PondStreamsSnapshot {
     for (const project of this.o.store.listProjects()) {
       value[project.id] = this.o.streams.streamsOf(project.id).map(streamWire);
       this.schedule(project.id, now);
+      this.o.streams.watch(project.id); // idempotent, and a no-op unless watching is on
     }
     this.last = { at: now, value };
     return value;
