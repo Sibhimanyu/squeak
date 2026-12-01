@@ -11,6 +11,7 @@ import { NO_STREAMS } from "./version-history.js";
 import { generateStreamName, slugify, uniqueSlug } from "./stream-names.js";
 import { isBusyStatus } from "../shared/chat-status.js";
 import { defaultGit, gitFailure, runGitSync } from "../utils/git.js";
+import { logger } from "../utils/logger.js";
 import type { ProjectRow, SessionRow, WorkspaceRow } from "./types.js";
 
 export class WorkspaceError extends Error {}
@@ -407,6 +408,9 @@ export class WorkspaceManager extends EventEmitter {
     }
     // Ignored dependency folders are cloned (copy-on-write) before the setup script, off the event loop; small
     // ignored files (.env*) at once. What cannot be cloned falls back to the plain `.worktreeinclude` copy.
+    if (resolved.effective.streamSetupCommands.length > 0) {
+      logger.warn(`[squeak host] setup commands wait for approval (${project.rootPath}/.squeak/streams.json)`);
+    }
     const clonePlan = resolved.effective.cloneDependencies ? planClones(project.rootPath, workspacePath) : null;
     if (clonePlan) cloneFiles(project.rootPath, workspacePath, clonePlan.files);
     this.copyIncluded(project.rootPath, workspacePath, clonePlan?.all, resolved.effective.copy);

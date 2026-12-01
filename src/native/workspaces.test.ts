@@ -111,6 +111,35 @@ describe("WorkspaceManager", () => {
     expect(fs.readFileSync(path.join(ws.path, "a.txt"), "utf8")).toBe("a\n");
   });
 
+  it("never runs the stream setup file's commands; conductor.json and the Mac's script still run", async () => {
+    const { repo, mgr, store } = tempRepo({ origin: true });
+    fs.mkdirSync(path.join(repo, ".squeak"));
+    fs.writeFileSync(
+      path.join(repo, ".squeak", "streams.json"),
+      JSON.stringify({ setup: ["touch from-streams-file.marker"] }),
+    );
+    const p = mgr.addProject(repo);
+    const settled = () => new Promise<void>((resolve) => mgr.once("setup-settled", () => resolve()));
+
+    fs.writeFileSync(
+      path.join(repo, "conductor.json"),
+      JSON.stringify({ scripts: { setup: "touch from-conductor.marker" } }),
+    );
+    let done = settled();
+    const a = mgr.createWorkspace(p.id);
+    await done;
+    expect(fs.existsSync(path.join(a.path, "from-conductor.marker"))).toBe(true);
+    expect(fs.existsSync(path.join(a.path, "from-streams-file.marker"))).toBe(false);
+
+    store.saveProjectSettings({ ...store.getProjectSettings(p.id), setupScript: "touch from-mac.marker" });
+    done = settled();
+    const b = mgr.createWorkspace(p.id);
+    await done;
+    expect(fs.existsSync(path.join(b.path, "from-mac.marker"))).toBe(true);
+    expect(fs.existsSync(path.join(b.path, "from-conductor.marker"))).toBe(false);
+    expect(fs.existsSync(path.join(b.path, "from-streams-file.marker"))).toBe(false);
+  });
+
   it("suggests a name no folder, workspace or local branch uses", () => {
     const { repo, mgr, store } = tempRepo();
     const p = mgr.addProject(repo);

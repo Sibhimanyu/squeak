@@ -33,12 +33,16 @@ describe("stream setup file (.squeak/streams.json)", () => {
     expect(r.sources.setupScript).toBe("project");
   });
 
-  it("the file's commands run when the Mac sets none, ahead of conductor.json", () => {
+  it("the file's commands are exposed but never become the setup script", () => {
     const p = pond({ setup: ["npm ci", "npm run build"] });
+    let r = settingsOf(p);
+    expect(r.effective.streamSetupCommands).toEqual(["npm ci", "npm run build"]);
+    expect(r.effective.setupScript).toBeNull();
+    expect(r.sources.setupScript).toBe("default");
     fs.writeFileSync(path.join(p.root, "conductor.json"), JSON.stringify({ scripts: { setup: "old" } }));
-    const r = settingsOf(p);
-    expect(r.effective.setupScript).toBe("npm ci\nnpm run build");
-    expect(r.sources.setupScript).toBe("streams.json");
+    r = settingsOf(p);
+    expect(r.effective.setupScript).toBe("old");
+    expect(r.sources.setupScript).toBe("conductor.json");
   });
 
   it("branchPrefix: the Mac wins, then the file, then the default", () => {
@@ -65,6 +69,7 @@ describe("stream setup file (.squeak/streams.json)", () => {
     expect(r.sources.setupScript).toBe("conductor.json");
     expect(r.effective.branchPrefix).toBe("test-user/");
     expect(r.effective.copy).toEqual([]);
+    expect(r.effective.streamSetupCommands).toEqual([]);
   });
 
   it("treats the file as untrusted: bad shapes, escapes and oversize are dropped", () => {

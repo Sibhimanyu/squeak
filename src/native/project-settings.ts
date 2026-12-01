@@ -115,6 +115,8 @@ export interface EffectiveSettings {
   branchPrefix: string;
   /** Files a new stream copies from the pond, from the repository's `.squeak/streams.json` (relative paths). */
   copy: string[];
+  /** Setup commands the repository file lists. Never run from here: 11.6a runs them once a Duck's approvals allow it. */
+  streamSetupCommands: string[];
   mergeMethod: MergeMethod;
   /** Review runs in a new chat with this model (and effort) when set; otherwise in the chat itself. */
   reviewModel: string | null;
@@ -133,7 +135,7 @@ export interface EffectiveSettings {
 export interface ResolvedSettings {
   /** What the project itself stores. */
   settings: ProjectSettingsRow;
-  /** What is used: stored value, else `.squeak/streams.json`, else conductor.json (scripts only), else the default. */
+  /** What is used: stored value, else conductor.json (scripts only), else the default. */
   effective: EffectiveSettings;
   sources: Record<"setupScript" | "runScript" | "archiveScript" | "branchPrefix" | "mergeMethod", SettingSource> & {
     prompts: Record<GitAction, SettingSource>;
@@ -145,14 +147,9 @@ export function resolveSettings(store: NativeStore, project: ProjectRow, gitUser
   const settings = store.getProjectSettings(project.id);
   const cj = readConductorJson(project.rootPath);
   const shared = readStreamSetup(project.rootPath);
-  const sharedSetup = shared.setup.length > 0 ? shared.setup.join("\n") : null;
   const script = (own: string | null, theirs: string | null): [string | null, SettingSource] =>
     own ? [own, "project"] : theirs ? [theirs, "conductor.json"] : [null, "default"];
-  const [setupScript, setupSource]: [string | null, SettingSource] = settings.setupScript
-    ? [settings.setupScript, "project"]
-    : sharedSetup
-      ? [sharedSetup, "streams.json"]
-      : script(null, cj.setup);
+  const [setupScript, setupSource] = script(settings.setupScript, cj.setup);
   const [runScript, runSource] = script(settings.runScript, cj.run);
   const [archiveScript, archiveSource] = script(settings.archiveScript, cj.archive);
   const prompts = {} as Record<GitAction, string>;
@@ -170,6 +167,7 @@ export function resolveSettings(store: NativeStore, project: ProjectRow, gitUser
       archiveScript,
       branchPrefix: settings.branchPrefix ?? shared.branchPrefix ?? `${slug(gitUser())}/`,
       copy: shared.copy,
+      streamSetupCommands: shared.setup,
       mergeMethod: settings.mergeMethod ?? "squash",
       reviewModel: settings.reviewModel,
       reviewEffort: settings.reviewEffort,
