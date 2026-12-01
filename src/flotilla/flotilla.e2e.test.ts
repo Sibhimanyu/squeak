@@ -109,7 +109,12 @@ afterAll(async () => {
 });
 
 type Mac = ReturnType<typeof mac>;
-function mac(name: string, nest: string | null = name + "-mac", now?: () => number) {
+function mac(
+  name: string,
+  nest: string | null = name + "-mac",
+  now?: () => number,
+  bridgeOptions: ConstructorParameters<typeof FlotillaBridge>[2] = {},
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flotilla-"));
   dirs.push(dir);
   const service = new FlotillaService({
@@ -120,7 +125,7 @@ function mac(name: string, nest: string | null = name + "-mac", now?: () => numb
     ...(now ? { now } : {}),
   });
   const host = new FakeHost();
-  const bridge = new FlotillaBridge(service, host, { flushMs: 60_000 });
+  const bridge = new FlotillaBridge(service, host, { flushMs: 60_000, ...bridgeOptions });
   bridge.start();
   return { dir, service, host, bridge, name };
 }
@@ -671,6 +676,176 @@ describe("access requests (13.2a)", () => {
     await A.service.setPolicy(pondId, { startDucks: "members" });
     await B.service.refresh(pondId);
     await expect(B.service.askOwner(pondId, { ...duck, key: "ask-key-0012" })).rejects.toThrow(/without asking/);
+  });
+});
+
+describe("the Owner answers an access request (13.2b)", () => {
+  let clock = Date.now();
+  let A: Mac;
+  let B: Mac;
+  let C: Mac;
+  let pondId = "";
+  let threadId = "";
+  const started: Array<{ text: string; agent: string; model: string }> = [];
+  const duck = { action: "start-duck" as const, text: "Fix the footer", agent: "claude" as const, model: "m" };
+  const ask = async (who: Mac, key: string, body: Record<string, unknown> = duck) => {
+    await who.service.askOwner(pondId, { ...(body as typeof duck), key });
+    await A.service.applyQueuedActsOf(pondId);
+  };
+  const lines: Array<{ text: string; ref?: string }> = [];
+  // What the Member's Mac does when the Room line for its request arrives.
+  const allowed = (who: Mac, ...keys: string[]) => who.service.noteAllowed(pondId, keys);
+  const overrides = async () => (await A.service.view(pondId)).policy?.overrides;
+  const ownerDevice = () => ({ id: A.service.me.id, name: "Ora", role: "owner" as const });
+  beforeAll(async () => {
+    let n = 0;
+    A = mac("Ora", "Ora-mac", () => clock, {
+      startChat: async (_projectId, spec) => {
+        started.push({ text: spec.text, agent: spec.agent, model: spec.model });
+        const id = `n${++n}`;
+        A.host.sessions.set(id, session(id, { title: "New chat" }));
+        return { sessionId: id };
+      },
+    });
+    B = mac("Bex");
+    C = mac("Cai");
+    const pond = await A.service.createPond({ name: "Answers", projectId: "proj-Answers" });
+    pondId = pond.id;
+    A.service.on("line", (_p: string, r: { text: string; ref?: string }) => lines.push(r));
+    await A.service.setPolicy(pondId, { reachDucks: "room", startDucks: "room" });
+    await admitMember(A.service, B.service, pondId, "member");
+    await admitMember(A.service, C.service, pondId, "member");
+    A.host.sessions.set("p1", session("p1"));
+    threadId = (await A.bridge.share(pondId, "p1")).id;
+    await A.bridge.flush();
+    await B.service.refresh(pondId);
+    await C.service.refresh(pondId);
+  });
+
+  it("Allow once starts exactly one Duck with the Member's message, leaves the policy alone, and cannot be used again", async () => {
+    await ask(B, "ans-key-0001");
+    lines.length = 0;
+    const policy = (await A.service.view(pondId)).policy;
+    expect(await A.service.answerRequest(pondId, "ans-key-0001", { choice: "allow-once" })).toEqual({
+      key: "ans-key-0001",
+      state: "allowed",
+    });
+    expect(started).toEqual([{ text: "Fix the footer", agent: "claude", model: "m" }]);
+    // The Room line that tells the Member is an "allowed" line, never a decline.
+    expect(lines.filter((l) => l.ref)).toEqual([expect.objectContaining({ ref: "ok:ans-key-0001" })]);
+    expect((await A.service.view(pondId)).policy).toEqual(policy);
+    expect((await A.service.view(pondId)).requests ?? []).toEqual([]);
+    // The thread is the Member's: their request id is on it.
+    expect((await A.service.threads(pondId)).some((t) => t.requester?.requestId === "ans-key-0001")).toBe(true);
+    // A second answer is a 409, a second replay starts nothing, and no other start of theirs may use the grant.
+    await expect(A.service.answerRequest(pondId, "ans-key-0001", { choice: "allow-once" })).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(A.service.replayRequest(pondId, "ans-key-0001")).rejects.toMatchObject({ status: 409 });
+    const from = { id: B.service.me.id, name: "Bex", role: "member" as const };
+    await expect(
+      A.service.receiveStart(pondId, from, {
+        id: "x1",
+        kind: "start",
+        threadId: "",
+        issuedAt: clock,
+        expiresAt: clock,
+        nonce: "",
+        text: "Again",
+        agent: "claude",
+        model: "m",
+        requestId: "x1",
+      }),
+    ).rejects.toMatchObject({ status: 403 });
+    expect(started).toHaveLength(1);
+    // Until the Member's Mac hears it, it still says "waiting"; then it asks again like anyone.
+    await expect(B.service.askOwner(pondId, { ...duck, key: "ans-key-0011" })).rejects.toThrow(/already asked/);
+    allowed(B, "ans-key-0001");
+    expect((await B.service.view(pondId)).requests).toBeUndefined();
+  });
+
+  it("Allow once on a message delivers the Member's words to that Duck, attributed, once", async () => {
+    await ask(B, "ans-key-0002", { action: "message-duck", text: "Use port 4000", threadId });
+    await A.service.answerRequest(pondId, "ans-key-0002", { choice: "allow-once" });
+    expect(A.host.sent).toEqual([
+      { id: "p1", text: "Use port 4000", mode: "queue", author: { id: B.service.me.id, name: "Bex" } },
+    ]);
+    await expect(A.service.replayRequest(pondId, "ans-key-0002")).rejects.toMatchObject({ status: 409 });
+    expect(A.host.sent).toHaveLength(1);
+    // Nothing was changed for next time: Bex's own message to the Duck is still refused on the Owner's Mac.
+    expect(await overrides()).toBeUndefined();
+    allowed(B, "ans-key-0002");
+  });
+
+  it("Always allow writes that person's override (and only theirs) and the request starts", async () => {
+    await ask(C, "ans-key-0003");
+    await A.service.answerRequest(pondId, "ans-key-0003", { choice: "always-allow" });
+    expect(started.map((s) => s.text)).toEqual(["Fix the footer", "Fix the footer"]);
+    expect(await overrides()).toEqual({ [C.service.me.id]: { startDucks: "members" } });
+    allowed(C, "ans-key-0003");
+    await C.service.refresh(pondId);
+    expect((await C.service.view(pondId)).me.can["start-duck"]).toBe(true);
+    await B.service.refresh(pondId);
+    expect((await B.service.view(pondId)).me.can["start-duck"]).not.toBe(true);
+  });
+
+  it("Always allow on a message sets reachDucks direct for that person", async () => {
+    await ask(C, "ans-key-0004", { action: "message-duck", text: "And lint", threadId });
+    await A.service.answerRequest(pondId, "ans-key-0004", { choice: "always-allow" });
+    expect(await overrides()).toEqual({ [C.service.me.id]: { startDucks: "members", reachDucks: "direct" } });
+    expect(A.host.sent.at(-1)).toMatchObject({ text: "And lint" });
+    allowed(C, "ans-key-0004");
+  });
+
+  it("Decline says the reason (bounded) in the Room and blocks asking again for 24 h", async () => {
+    await ask(B, "ans-key-0005");
+    lines.length = 0;
+    await A.service.answerRequest(pondId, "ans-key-0005", { choice: "decline", reason: `Not now ${"x".repeat(400)}` });
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.ref).toBe("ans-key-0005");
+    expect(lines[0]!.text).toMatch(/^declined the duck "Fix the footer": Not now x+$/);
+    expect(lines[0]!.text.length).toBeLessThanOrEqual("declined the duck \"Fix the footer\": ".length + 200);
+    expect(started).toHaveLength(2);
+    await expect(A.service.answerRequest(pondId, "ans-key-0005", { choice: "allow-once" })).rejects.toMatchObject({
+      status: 409,
+    });
+    await expect(A.service.answerRequest(pondId, "nope", { choice: "decline" })).rejects.toMatchObject({ status: 404 });
+    await B.service.queueForOwner(pondId, { key: "ans-key-0006", ask: duck });
+    await A.service.applyQueuedActsOf(pondId);
+    expect((await A.service.view(pondId)).requests ?? []).toEqual([]);
+    clock += 25 * 3600_000;
+    await B.service.queueForOwner(pondId, { key: "ans-key-0007", ask: duck });
+    await A.service.applyQueuedActsOf(pondId);
+    expect((await A.service.view(pondId)).requests).toEqual([expect.objectContaining({ key: "ans-key-0007" })]);
+    await A.service.answerRequest(pondId, "ans-key-0007", { choice: "decline" });
+  });
+
+  it("the Owner's web device answers with an `answer` act; a Member's act is dropped; a repeat is a no-op", async () => {
+    B.service.noteAnswered(pondId, ["ans-key-0005"]);
+    await ask(B, "ans-key-0008", { action: "message-duck", text: "Hello", threadId });
+    const before = A.host.sent.length;
+    const act = { key: "act-key-00001", answer: { key: "ans-key-0008", choice: "allow-once" as const } };
+    await A.service.applyMemberAct(pondId, { id: B.service.me.id, name: "Bex", role: "member" }, act);
+    expect(A.host.sent).toHaveLength(before);
+    await A.service.applyMemberAct(pondId, ownerDevice(), act);
+    expect(A.host.sent).toHaveLength(before + 1);
+    await A.service.applyMemberAct(pondId, ownerDevice(), act);
+    expect(A.host.sent).toHaveLength(before + 1);
+    // Decline by act, with its reason.
+    allowed(B, "ans-key-0008");
+    await ask(B, "ans-key-0010", { action: "message-duck", text: "Hello", threadId });
+    lines.length = 0;
+    await A.service.applyMemberAct(pondId, ownerDevice(), {
+      key: "act-key-00002",
+      answer: { key: "ans-key-0010", choice: "decline", reason: "Ask in the Room" },
+    });
+    expect(lines).toEqual([expect.objectContaining({ text: expect.stringContaining("Ask in the Room") })]);
+  });
+
+  it("only the Owner answers: a Member's own call is refused", async () => {
+    await expect(B.service.answerRequest(pondId, "ans-key-0010", { choice: "allow-once" })).rejects.toMatchObject({
+      status: 403,
+    });
   });
 });
 

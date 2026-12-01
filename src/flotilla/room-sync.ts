@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 
 import { logger } from "../utils/logger.js";
 import { isSqueakLine, Room, RoomError, ROOM_MAX_TEXT } from "../native/room.js";
+import { ALLOWED_REF } from "./types.js";
 import { AttachmentError, checkAttachments } from "../native/room-attachments.js";
 import { blobView, type BlobRef } from "./blobs.js";
 import { TaskError, type RoomTasks, type TaskOrigin } from "../native/room-tasks.js";
@@ -100,6 +101,8 @@ export interface RoomPort {
   setIngested(seq: number): void;
   /** A Member's Mac: start requests the Owner declined. */
   noteAnswered(requestIds: string[]): void;
+  /** A Member's Mac: requests the Owner allowed (they stop saying "Waiting"; nothing is declined). */
+  noteAllowed(requestIds: string[]): void;
 }
 
 /** What a Member's Mac draws: the same shape as the Owner's Room page, plus who is away. */
@@ -271,7 +274,11 @@ export class RoomSync extends EventEmitter {
       this.o.room.post({
         projectId: port.projectId,
         // A declined Duck request keeps the request's id in the line, so the Member's Mac can stop saying "Waiting".
-        id: ripple.ref ? `ln-dec-${ripple.ref}` : `ln-${ripple.id}`,
+        id: ripple.ref?.startsWith(ALLOWED_REF)
+          ? `ln-ok-${ripple.ref.slice(ALLOWED_REF.length)}`
+          : ripple.ref
+            ? `ln-dec-${ripple.ref}`
+            : `ln-${ripple.id}`,
         author: { kind: "squeak", name: "Squeak" },
         kind: "message",
         level: "room",
@@ -521,12 +528,14 @@ export class RoomSync extends EventEmitter {
     const entries: Array<{ post: RoomDoc; seq: number | undefined }> = [];
     const have = new Set<string>();
     const declined: string[] = [];
+    const allowed: string[] = [];
     for (const d of roomDocs) {
       const doc = readRoomDoc(d.value);
       // Only the Owner's Mac writes the Room: a Member's own document here is ignored, whatever it says.
       if (!doc || doc.id !== d.id || d.device !== port.ownerId) continue;
       have.add(doc.id);
       if (doc.id.startsWith("ln-dec-")) declined.push(doc.id.slice("ln-dec-".length));
+      if (doc.id.startsWith("ln-ok-")) allowed.push(doc.id.slice("ln-ok-".length));
       entries.push({ post: doc, seq: d.seq });
     }
     for (const d of inboxDocs) {
@@ -553,6 +562,7 @@ export class RoomSync extends EventEmitter {
       });
     }
     if (declined.length > 0) port.noteAnswered(declined);
+    if (allowed.length > 0) port.noteAllowed(allowed);
     const numbered = entries.every((e) => e.seq !== undefined);
     // With no cloud numbers: by time, then the Owner's own order for its posts, then id.
     const own = (e: { post: RoomDoc; seq: number | undefined }): number =>

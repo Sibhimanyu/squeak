@@ -23,7 +23,12 @@ import {
 import type { ChannelDoc } from "../cloud/store.js";
 import { realtimeDatabaseOrigin, relayBaseUrl, type CloudLocation } from "../cloud/location.js";
 import { readKey } from "../shared/pond-wire.js";
-import type { AskableAction, MemberAsk } from "../shared/pond-documents.js";
+import {
+  type AnswerChoice,
+  type AskableAction,
+  DECLINE_REASON_MAX,
+  type MemberAsk,
+} from "../shared/pond-documents.js";
 import {
   generateMemberKey,
   memberIdOf,
@@ -134,6 +139,7 @@ import {
   type RippleKind,
   type Role,
   type ThreadEvent,
+  ALLOWED_REF,
 } from "./types.js";
 
 /** A P-256 public point as standard base64 (x963, 65 bytes, starts 0x04), or null: what a device request's keys must be. */
@@ -317,12 +323,30 @@ interface LocalPond {
   nonces: Record<string, number>;
   /**
    * The Owner's Mac: what Members asked for (a Duck, a word with one), waiting for the Owner's answer, and the declines
-   * that still block a new ask for 24 h (never in the cloud). Only `open` and `declined` are kept; an allowed or
-   * withdrawn request is removed when it settles.
+   * that still block a new ask for 24 h (never in the cloud). `open`, `declined` and `allowed` (an answered request, kept a
+   * day so a second answer is a 409 and a replay runs once) are kept; a withdrawn request is removed when it settles.
    */
   requests?: AccessRequest[];
+  /**
+   * The Owner's Mac: one-time grants (Allow once) not yet used. A grant is for one person, one action and one request key, and
+   * is removed by the replay of that request (`replayRequest`); never in the cloud, never a policy change.
+   */
+  grants?: OneTimeGrant[];
   /** A Member's Mac: what this person asked for that the Owner has not answered yet. */
   asked?: AskedStart[];
+}
+
+/** What the bridge runs for an allowed request (`FlotillaService.replayRequest`). */
+export interface RequestReplayer {
+  start(pondId: string, request: StartRequest): Promise<unknown>;
+  message(pondId: string, request: AccessRequest): Promise<void>;
+}
+
+/** What Allow once leaves on the Owner's Mac until the request is replayed. */
+export interface OneTimeGrant {
+  memberId: string;
+  action: AskableAction;
+  key: string;
 }
 
 export type AccessRequestState = "open" | "allowed" | "declined" | "withdrawn";
@@ -349,6 +373,10 @@ export interface AccessRequest {
   threadId?: string;
   /** When it was declined: a decline blocks asking the same action again for 24 h. */
   settledAt?: number;
+  /** The Owner's reason for a decline (bounded), said to the Member in the Room. */
+  reason?: string;
+  /** An allowed request has been replayed: the action ran once and never runs again for this request. */
+  replayed?: true;
 }
 
 /** An access request for a Duck: the Duck's agent and model are named. */
@@ -4136,6 +4164,7 @@ export class FlotillaService extends EventEmitter {
         }
       },
       noteAnswered: (ids) => this.noteAnswered(pondId, ids),
+      noteAllowed: (ids) => this.noteAllowed(pondId, ids),
       can: (action, ctx = {}) => this.standing(pond).verdict(action, ctx),
       owner: async () => this.ownerStanding(pond, await this.members(pond)),
     };
@@ -4994,6 +5023,14 @@ export class FlotillaService extends EventEmitter {
       await this.receiveAsk(pondId, from, act.key, act.ask).catch(() => undefined);
     } else if (act.withdraw) {
       await this.settleRequest(pondId, act.withdraw.key, from.id).catch(() => undefined);
+    } else if (act.answer) {
+      // Only the Owner's own device (their browser) answers; a Member's or anyone else's is dropped.
+      if (!isOwnerMember(from) || from.id !== this.identity.id) return;
+      const a = act.answer;
+      await this.dedupe(pondId, from.id, act.key, async () => {
+        await this.answerRequest(pondId, a.key, { choice: a.choice, ...(a.reason ? { reason: a.reason } : {}) });
+        return "answered";
+      }).catch(() => undefined);
     } else if (act.start) {
       const r = act.start;
       // The Owner's own device (their browser) asks for a Duck: no approval, it starts at once, as it would on this Mac.
@@ -5040,6 +5077,18 @@ export class FlotillaService extends EventEmitter {
   private ownerStarter: ((pondId: string, request: StartRequest) => Promise<string | void>) | null = null;
   setOwnerStarter(starter: ((pondId: string, request: StartRequest) => Promise<string | void>) | null): void {
     this.ownerStarter = starter;
+  }
+
+  /** A Member's Mac learns the Owner allowed these requests: they are done, not waiting (and not declined). */
+  noteAllowed(pondId: string, requestIds: string[]): void {
+    const pond = this.pondsFile.data.ponds[pondId];
+    if (!pond || this.standing(pond).owner || requestIds.length === 0) return;
+    const gone = new Set(requestIds);
+    const left = (pond.asked ?? []).filter((a) => !gone.has(a.requestId));
+    if (left.length === (pond.asked ?? []).length) return;
+    pond.asked = left;
+    this.save();
+    this.emit("changed", pondId);
   }
 
   /** A Member's Mac learns the Owner answered (declined) these start requests: they stop saying "Waiting". */
@@ -5146,7 +5195,7 @@ export class FlotillaService extends EventEmitter {
     const kept = all.filter((r) =>
       r.state === "open"
         ? now - r.at < PENDING_START_LIFE_MS
-        : r.state === "declined" && now - (r.settledAt ?? r.at) < DECLINE_BLOCK_MS,
+        : (r.state === "declined" || r.state === "allowed") && now - (r.settledAt ?? r.at) < DECLINE_BLOCK_MS,
     );
     if (kept.length !== all.length) pond.requests = kept;
     return kept;
@@ -5273,23 +5322,153 @@ export class FlotillaService extends EventEmitter {
    * The Owner declines: the request stays as a decline (it blocks the same ask for 24 h) and the Room says so in one line,
    * naming the request for its Member's Mac.
    */
-  async declineStart(pondId: string, requestId: string): Promise<void> {
+  async declineStart(pondId: string, requestId: string, reason?: string): Promise<void> {
     const pond = this.activePond(pondId);
     this.allow(pond, "approve-start", {}, "Only an owner can decline a duck.");
     const found = this.findOpen(pond, requestId);
     if (!found) throw new FlotillaError("That duck is no longer waiting.", 404);
     found.state = "declined";
     found.settledAt = this.now();
+    const why = reason?.replace(/\s+/g, " ").trim().slice(0, DECLINE_REASON_MAX);
+    if (why) found.reason = why;
     this.save();
     this.emit("changed", pondId);
     const title = (found.title ?? found.text).replace(/\s+/g, " ").slice(0, 60);
+    const what =
+      found.action === "start-duck" ? `declined the duck "${title}"` : `declined a message to a duck "${title}"`;
     await this.ripple(
       pondId,
-      `declined the duck "${title}"`,
+      why ? `${what}: ${why}` : what,
       { id: found.memberId, name: found.name },
       undefined,
       found.requestId,
     ).catch(() => undefined);
+  }
+
+  /** Set by the bridge: runs what an allowed request asked for (a Duck with the Member's message, a message to a Duck). */
+  private replayer: RequestReplayer | null = null;
+  setReplayer(replayer: RequestReplayer | null): void {
+    this.replayer = replayer;
+  }
+
+  private requestAny(pond: LocalPond, id: string): AccessRequest | undefined {
+    return this.requestsOf(pond).find((r) => r.key === id || r.requestId === id);
+  }
+
+  /** Removes and returns the one-time grant for exactly this person, action and request, or false when there is none. */
+  private takeGrant(pond: LocalPond, request: AccessRequest): boolean {
+    const grants = pond.grants ?? [];
+    const at = grants.findIndex(
+      (g) => g.key === request.key && g.memberId === request.memberId && g.action === request.action,
+    );
+    if (at < 0) return false;
+    pond.grants = grants.filter((_, i) => i !== at);
+    return true;
+  }
+
+  /**
+   * The Owner answers an open access request (spec 13): `allow-once` leaves a one-time grant and replays the request;
+   * `always-allow` writes that person's override through `setPolicy` (the signed Pond meta) and replays it; `decline` settles it
+   * with the reason (bounded) and starts the 24 h block. 404 for an unknown request, 409 for one already answered.
+   */
+  async answerRequest(
+    pondId: string,
+    id: string,
+    answer: { choice: AnswerChoice; reason?: string },
+  ): Promise<{ key: string; state: AccessRequestState }> {
+    const pond = this.activePond(pondId);
+    this.allow(pond, "approve-start", {}, "Only an owner can answer a request.");
+    const members = await this.members(pond);
+    const found = this.requestAny(pond, id);
+    if (!found) throw new FlotillaError("That request is no longer waiting.", 404);
+    if (found.state !== "open") throw new FlotillaError("That request is already answered.", 409);
+    if (answer.choice === "decline") {
+      await this.declineStart(pondId, found.key, answer.reason);
+      return { key: found.key, state: "declined" };
+    }
+    const from = members.get(found.memberId);
+    if (!from || !isPlainMember(from)) {
+      pond.requests = (pond.requests ?? []).filter((r) => r !== found);
+      this.save();
+      this.emit("changed", pondId);
+      throw new FlotillaError(`${found.name} is no longer a member, so that request was dropped.`, 409);
+    }
+    // Settled before anything is awaited: a second answer to the same request sees it answered.
+    found.state = "allowed";
+    found.settledAt = this.now();
+    const reopen = (): void => {
+      found.state = "open";
+      delete found.settledAt;
+      pond.grants = (pond.grants ?? []).filter((g) => g.key !== found.key);
+      this.save();
+      this.emit("changed", pondId);
+    };
+    try {
+      if (answer.choice === "always-allow") {
+        await this.setPolicy(pondId, {
+          overrides: {
+            [found.memberId]: found.action === "start-duck" ? { startDucks: "members" } : { reachDucks: "direct" },
+          },
+        });
+      } else {
+        pond.grants = [...(pond.grants ?? []), { memberId: found.memberId, action: found.action, key: found.key }];
+      }
+      this.save();
+      this.emit("changed", pondId);
+      await this.replayRequest(pondId, found.key);
+    } catch (error) {
+      reopen();
+      throw error;
+    }
+    const title = (found.title ?? found.text).replace(/\s+/g, " ").slice(0, 60);
+    await this.ripple(
+      pondId,
+      found.action === "start-duck" ? `was allowed to start the duck "${title}"` : "was allowed to message a duck",
+      { id: found.memberId, name: found.name },
+      undefined,
+      ALLOWED_REF + found.key,
+    ).catch(() => undefined);
+    return { key: found.key, state: "allowed" };
+  }
+
+  /**
+   * Runs the action an allowed request asked for, once. The one-time grant is consumed here and the Pond policy decides again
+   * with it (`ctx.granted`): the request's own person, action and key, nothing else. A second replay is refused.
+   */
+  async replayRequest(pondId: string, id: string): Promise<void> {
+    const pond = this.activePond(pondId);
+    this.allow(pond, "approve-start", {}, "Only an owner can answer a request.");
+    const members = await this.members(pond);
+    const found = this.requestAny(pond, id);
+    if (!found) throw new FlotillaError("That request is no longer waiting.", 404);
+    if (found.state !== "allowed" || found.replayed) throw new FlotillaError("That request already ran.", 409);
+    const from = members.get(found.memberId);
+    if (!from || !isPlainMember(from)) throw new FlotillaError(`${found.name} is no longer a member.`, 409);
+    const replayer = this.replayer;
+    if (!replayer) throw new FlotillaError("This Mac can't run that right now.", 503);
+    if (found.action === "start-duck" && (!found.agent || !found.model))
+      throw new FlotillaError("That request is not a Duck to start.", 409);
+    const granted = this.takeGrant(pond, found);
+    const verdict = this.standingOfMember(pond, from).verdict(found.action, {
+      ...(found.action === "start-duck"
+        ? { via: "direct" as const }
+        : { thread: { starter: this.selfId(pond), private: false }, via: "direct" as const }),
+      ...(granted ? { granted: true as const } : {}),
+    });
+    if (!verdict.ok) throw new FlotillaError(verdict.reason, 403);
+    found.replayed = true;
+    this.save();
+    try {
+      if (found.action === "start-duck")
+        await replayer.start(pondId, { ...found, agent: found.agent!, model: found.model! });
+      else await replayer.message(pondId, found);
+    } catch (error) {
+      delete found.replayed;
+      if (granted)
+        pond.grants = [...(pond.grants ?? []), { memberId: found.memberId, action: found.action, key: found.key }];
+      this.save();
+      throw error;
+    }
   }
 
   /** What waits for the Owner, for the pond view: all of it for the Owner, a Member's own for that Member. */

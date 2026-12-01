@@ -290,7 +290,15 @@ export interface MemberAct {
   ask?: MemberAsk;
   /** A Member withdraws their own open request, by the key it was asked under. */
   withdraw?: { key: string };
+  /** The Owner's own device (their browser) answers an access request, by the key it was asked under (13.2b). */
+  answer?: { key: string; choice: AnswerChoice; reason?: string };
 }
+
+/** How the Owner answers an access request (spec 13): a one-time grant, a lasting one, or a no with a reason. */
+export const ANSWER_CHOICES = ["allow-once", "always-allow", "decline"] as const;
+export type AnswerChoice = (typeof ANSWER_CHOICES)[number];
+/** A decline's reason is cut to this many characters (it is said to the Member in the Room). */
+export const DECLINE_REASON_MAX = 200;
 
 /** The actions a Member may ask the Owner for (the policy-grantable ones: `askable` in pond-policy). */
 export const ASKABLE_ACTIONS = ["start-duck", "message-duck"] as const;
@@ -315,6 +323,15 @@ export function readMemberAct(v: unknown): MemberAct | null {
   if (rec(v.withdraw)) {
     const target = readKey(v.withdraw.key);
     return target ? { withdraw: { key: target }, ...k } : null;
+  }
+  const given = v.answer;
+  if (rec(given)) {
+    const target = readKey(given.key);
+    const choice = ANSWER_CHOICES.find((c) => c === given.choice);
+    const reason = given.reason;
+    if (!target || !choice || (reason !== undefined && typeof reason !== "string")) return null;
+    const text = typeof reason === "string" ? reason.trim().slice(0, DECLINE_REASON_MAX) : "";
+    return { answer: { key: target, choice, ...(text ? { reason: text } : {}) }, ...k };
   }
   if (rec(v.ask)) {
     // An ask is nothing without its key: the key is its identity (one open request per person per action, the ledger).

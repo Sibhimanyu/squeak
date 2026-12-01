@@ -303,6 +303,22 @@ export class FlotillaRoutes {
       ctx.json(200, { ok: true });
       return true;
     }
+    // The Owner answers an access request (spec 13): Allow once, Always allow, or Decline with a reason (bounded).
+    if (
+      b === "requests" &&
+      c &&
+      (d === "allow-once" || d === "always-allow" || d === "decline") &&
+      parts.length === 5 &&
+      method === "POST"
+    ) {
+      const body = await ctx.body();
+      if (body.pondId !== pondId || Object.keys(body).some((k) => k !== "pondId" && !(d === "decline" && k === "reason")))
+        throw new FlotillaError("the body is { pondId }, and a reason for a decline");
+      const reason = body.reason;
+      if (reason !== undefined && typeof reason !== "string") throw new FlotillaError("the reason is text");
+      ctx.json(200, await service.answerRequest(pondId, c, { choice: d, ...(reason ? { reason } : {}) }));
+      return true;
+    }
     if (b === "leave" && parts.length === 3 && method === "POST") {
       this.pondBody(await ctx.body(), pondId);
       await service.leave(pondId);

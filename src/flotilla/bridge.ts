@@ -162,6 +162,11 @@ export class FlotillaBridge {
       if (!isPrivate) void this.backfill(pondId, threadId).catch(() => undefined);
     };
     this.service.setOwnerStarter((pondId, request) => this.startFor(pondId, request, true));
+    // An access request the Owner allowed: the Member's Duck starts with their message, or their message reaches the Duck.
+    this.service.setReplayer({
+      start: (pondId, request) => this.startFor(pondId, request),
+      message: (pondId, request) => this.deliverAllowed(pondId, request),
+    });
     this.service.on("pass", pass);
     this.service.on("republish", republish);
     this.service.on("visibility", visibility);
@@ -170,6 +175,7 @@ export class FlotillaBridge {
       () => this.service.off("republish", republish),
       () => this.service.off("visibility", visibility),
       () => this.service.setOwnerStarter(null),
+      () => this.service.setReplayer(null),
     );
     for (const { pondId, threadId } of this.service.ownThreads()) this.track(pondId, threadId);
   }
@@ -682,8 +688,23 @@ export class FlotillaBridge {
   }
 
   /** The Owner declines: the request is dropped and the Room says so in one line. */
-  declineStart(pondId: string, requestId: string): Promise<void> {
-    return this.service.declineStart(pondId, requestId);
+  declineStart(pondId: string, requestId: string, reason?: string): Promise<void> {
+    return this.service.declineStart(pondId, requestId, reason);
+  }
+
+  /** An allowed request to message a Duck: the Member's words reach it as they would from a command, attributed to them. */
+  private async deliverAllowed(
+    pondId: string,
+    request: { memberId: string; name: string; text: string; threadId?: string | undefined },
+  ): Promise<void> {
+    const thread = request.threadId ? this.service.localThread(pondId, request.threadId) : null;
+    // A Duck made Private since is gone to everyone but its starter.
+    if (!thread || thread.private) throw new FlotillaError("That Duck is gone.", 404);
+    const session = this.host.getSession(thread.sessionId);
+    if (!session) throw new FlotillaError("that thread's chat is gone");
+    if (session.permissionMode === "bypassPermissions")
+      throw new FlotillaError("this thread runs without asking, so only its starter can message it");
+    await this.deliver(thread.sessionId, request.memberId, request.name, request.text, "queue");
   }
 
   /**
