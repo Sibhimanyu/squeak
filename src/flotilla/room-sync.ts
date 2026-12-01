@@ -490,6 +490,7 @@ export class RoomSync extends EventEmitter {
     const known = this.published.get(pondId) ?? new Set<string>();
     const first = !this.published.has(pondId);
     const threads = flag("roomPostThreads");
+    const cards = flag("roomCards");
     const marks = this.marks.get(pondId) ?? new Map<string, string>();
     const rows = this.o.store.roomPosts(projectId, { since: 0, limit: 1_000_000 }).filter((r) => !isSqueakLine(r));
     const attached = this.o.room.attachments.forPosts(
@@ -502,7 +503,12 @@ export class RoomSync extends EventEmitter {
       // First time since this Mac started: learn what the cloud already holds, so a restart rewrites nothing it need not.
       const want = new Map<string, string>();
       for (const row of rows) {
-        const doc = roomDocOf(row, port.ownerId, { attached: attached.has(row.id), standing: port.standing, threads });
+        const doc = roomDocOf(row, port.ownerId, {
+          attached: attached.has(row.id),
+          standing: port.standing,
+          threads,
+          cards,
+        });
         if (doc) want.set(doc.id, JSON.stringify(doc));
       }
       const held = await port.list("room");
@@ -535,7 +541,12 @@ export class RoomSync extends EventEmitter {
     const keep = new Set<string>();
     const inboxIds = this.inbox(pondId);
     for (const row of rows) {
-      const doc = roomDocOf(row, port.ownerId, { attached: attached.has(row.id), standing: port.standing, threads });
+      const doc = roomDocOf(row, port.ownerId, {
+        attached: attached.has(row.id),
+        standing: port.standing,
+        threads,
+        cards,
+      });
       // A Member's post the cloud numbered is in the cloud already, as their own signed document: not written twice.
       if (!doc || inboxIds.has(doc.id)) continue;
       keep.add(doc.id);

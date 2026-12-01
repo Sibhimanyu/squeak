@@ -94,12 +94,13 @@ describe("native.db schema", () => {
       "backup-before-idempotency-keys",
       "backup-before-memory-entries",
       "backup-before-chat-item-author",
+      "backup-before-room-post-card",
     ]) {
       expect(store.migrationDone(name)).toBe(true);
     }
   });
 
-  for (const back of [MIGRATIONS.length - 1, MIGRATIONS.length - 4, Math.floor(MIGRATIONS.length / 2), 1]) {
+  for (const back of [MIGRATIONS.length - 1, MIGRATIONS.length - 5, Math.floor(MIGRATIONS.length / 2), 1]) {
     it(`an old database at version ${back} migrates to the same schema as a new one`, () => {
       const file = tmp();
       oldShape(file, back);
@@ -113,9 +114,10 @@ describe("native.db schema", () => {
       const copies = fs.readdirSync(path.dirname(file)).filter((f) => f.startsWith("native.db.backup-before-"));
       expect(copies.sort()).toEqual(
         [
-          [MIGRATIONS.length - 4, "native.db.backup-before-idempotency-keys"],
-          [MIGRATIONS.length - 3, "native.db.backup-before-memory-entries"],
-          [MIGRATIONS.length - 1, "native.db.backup-before-chat-item-author"],
+          [MIGRATIONS.length - 5, "native.db.backup-before-idempotency-keys"],
+          [MIGRATIONS.length - 4, "native.db.backup-before-memory-entries"],
+          [MIGRATIONS.length - 2, "native.db.backup-before-chat-item-author"],
+          [MIGRATIONS.length - 1, "native.db.backup-before-room-post-card"],
         ]
           .filter(([i]) => (i as number) >= back)
           .map(([, n]) => n as string)

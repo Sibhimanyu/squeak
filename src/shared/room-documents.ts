@@ -2,7 +2,7 @@
 // writers the Owner's Mac uses, Node-free so the daemon and the web read the same bytes. Must not import node:*,
 // src/flotilla, src/native or src/remote; only src/shared. `flotilla/room-sync.ts` re-exports these.
 
-import { readEmoji, readMemberAct, type MemberAct } from "./pond-documents.js";
+import { readEmoji, readMemberAct, readRoomCard, type MemberAct, type RoomCard } from "./pond-documents.js";
 import { DOC_ID, readKey, TASK_STATES, type TaskState } from "./pond-wire.js";
 
 export type RoomPostKind = "working" | "done" | "needs" | "message" | "handoff" | "plan";
@@ -98,6 +98,8 @@ export interface RoomDoc {
   text: string;
   /** What a one-line post expands to (a `plan` card's spec and plan). Optional: older documents carry none. */
   detail?: string;
+  /** 17.1b (flag `roomCards`): a Duck's post as a card; `text` is its plain rendering. Optional: older documents carry none. */
+  card?: RoomCard;
   /** The canvases a Duck's Task made or changed (a `done` line); a Member views them, never edits. */
   canvases?: RoomCanvasDoc[];
   /** The `plan` card a person's comment is on. */
@@ -171,6 +173,7 @@ export function readRoomDoc(v: unknown): RoomDoc | null {
   const detail =
     typeof v.detail === "string" && v.detail.trim() && v.detail.length <= ROOM_DETAIL_MAX * 2 ? v.detail : "";
   const replyTo = typeof v.replyTo === "string" && DOC_ID.test(v.replyTo) && v.replyTo.length <= 80 ? v.replyTo : "";
+  const card = readRoomCard(v.card);
   const canvases = readCanvasDocs(v.canvases);
   const blobs = readBlobRefs(v.blobs);
   const threadOf = typeof v.threadOf === "string" && DOC_ID.test(v.threadOf) ? v.threadOf : "";
@@ -191,6 +194,7 @@ export function readRoomDoc(v: unknown): RoomDoc | null {
     level: "room",
     text: v.text,
     ...(detail ? { detail } : {}),
+    ...(card ? { card } : {}),
     ...(canvases.length > 0 ? { canvases } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(threadOf ? { threadOf } : {}),
@@ -293,6 +297,8 @@ export function roomDocOf(
     text: string;
     at: number;
     detail?: string | null;
+    /** 17.1b: JSON, `RoomCard`; carried only when `opts.cards` is on. */
+    card?: string | null;
     replyTo?: string | null;
     /** JSON, `RoomCanvasCard[]`. */
     canvases?: string | null;
@@ -309,6 +315,8 @@ export function roomDocOf(
     /** 19.1 (flag `roomPostThreads`): carry threadOf, editedAt, deletedAt and `reactions`; off, the document is what it was before. */
     threads?: boolean;
     reactions?: Record<string, string[]>;
+    /** 17.1b (flag `roomCards`): carry the post's `card`; off, the document is what it was before. */
+    cards?: boolean;
   } = {},
 ): RoomDoc | null {
   // A line Squeak says about the Pond (someone joined, left, was removed) travels as a message from Squeak.
@@ -322,6 +330,7 @@ export function roomDocOf(
   const reactions = opts.threads === true && !gone ? readReactions(opts.reactions) : {};
   const threadOf = opts.threads === true && row.threadOf && DOC_ID.test(row.threadOf) ? row.threadOf : "";
   const editedAt = opts.threads === true && !gone ? stamp(row.editedAt) : undefined;
+  const card = opts.cards === true && !gone ? cardOfJson(row.card) : null;
   return {
     v: 1,
     seq: row.seq,
@@ -343,6 +352,7 @@ export function roomDocOf(
     level: "room",
     text: gone ? "" : row.text.slice(0, ROOM_MAX_TEXT * 4),
     ...(row.detail && !gone ? { detail: row.detail.slice(0, ROOM_DETAIL_MAX * 2) } : {}),
+    ...(card ? { card } : {}),
     ...(canvases.length > 0 ? { canvases } : {}),
     ...(row.replyTo && DOC_ID.test(row.replyTo) ? { replyTo: row.replyTo } : {}),
     ...(threadOf ? { threadOf } : {}),
@@ -352,6 +362,15 @@ export function roomDocOf(
     ...(blobs.length > 0 ? { blobs } : {}),
     at: row.at,
   };
+}
+
+function cardOfJson(raw: string | null | undefined): RoomCard | null {
+  if (!raw) return null;
+  try {
+    return readRoomCard(JSON.parse(raw) as unknown);
+  } catch {
+    return null;
+  }
 }
 
 /** A done line's canvas cards for the cloud: the folder is dropped, the wire id stays. */

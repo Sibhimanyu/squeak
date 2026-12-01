@@ -138,6 +138,8 @@ export interface RoomPostRow {
   summary: string | null;
   /** The whole original message of a Duck-to-Duck post (`text` may be a clipped form of it); null on any other post. */
   fullBody: string | null;
+  /** 17.1b: the post as a card (`RoomCard`, JSON; read through `readRoomCard`); null on a post written as text. */
+  card: string | null;
   /** 19.1: the post that starts this post's thread (a reply's is the root of its reply chain); null for a post in no thread. */
   threadOf: string | null;
   /** 19.1: when the author edited the text, or deleted the post (the row stays as a tombstone); null otherwise. */
@@ -1510,7 +1512,17 @@ export class NativeStore {
   addRoomPost(
     input: Omit<
       RoomPostRow,
-      "seq" | "id" | "detail" | "replyTo" | "canvases" | "summary" | "fullBody" | "threadOf" | "editedAt" | "deletedAt"
+      | "seq"
+      | "id"
+      | "detail"
+      | "replyTo"
+      | "canvases"
+      | "summary"
+      | "fullBody"
+      | "card"
+      | "threadOf"
+      | "editedAt"
+      | "deletedAt"
     > & {
       threadOf?: string | null;
       id?: string;
@@ -1519,6 +1531,7 @@ export class NativeStore {
       canvases?: string | null;
       summary?: string | null;
       fullBody?: string | null;
+      card?: string | null;
     },
   ): RoomPostRow {
     const id = input.id ?? randomUUID();
@@ -1527,8 +1540,8 @@ export class NativeStore {
       input.threadOf ?? (flag("roomPostThreads") && input.replyTo ? this.threadRootOf(input.replyTo) : null);
     const info = this.db
       .prepare(
-        `INSERT INTO room_posts (id, project_id, author_kind, author_id, author_name, session_id, kind, level, text, to_session_id, detail, reply_to, canvases, summary, full_body, thread_of, at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO room_posts (id, project_id, author_kind, author_id, author_name, session_id, kind, level, text, to_session_id, detail, reply_to, canvases, summary, full_body, card, thread_of, at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         id,
@@ -1546,6 +1559,7 @@ export class NativeStore {
         input.canvases ?? null,
         input.summary ?? null,
         input.fullBody ?? null,
+        input.card ?? null,
         threadOf,
         input.at,
       );
@@ -1569,6 +1583,7 @@ export class NativeStore {
       canvases: input.canvases ?? null,
       summary: input.summary ?? null,
       fullBody: input.fullBody ?? null,
+      card: input.card ?? null,
     };
   }
 
@@ -1673,7 +1688,7 @@ export class NativeStore {
   editRoomPost(id: string, text: string, at: number): boolean {
     return (
       this.db
-        .prepare("UPDATE room_posts SET text=?, edited_at=? WHERE id=? AND deleted_at IS NULL AND text<>?")
+        .prepare("UPDATE room_posts SET text=?, card=NULL, edited_at=? WHERE id=? AND deleted_at IS NULL AND text<>?")
         .run(text, at, id, text).changes === 1
     );
   }
@@ -1683,7 +1698,7 @@ export class NativeStore {
     const changed =
       this.db
         .prepare(
-          "UPDATE room_posts SET text='', detail=NULL, canvases=NULL, deleted_at=? WHERE id=? AND deleted_at IS NULL",
+          "UPDATE room_posts SET text='', detail=NULL, canvases=NULL, card=NULL, full_body=NULL, deleted_at=? WHERE id=? AND deleted_at IS NULL",
         )
         .run(at, id).changes === 1;
     if (changed) this.db.prepare("DELETE FROM room_post_reactions WHERE post_id=?").run(id);
@@ -2475,6 +2490,7 @@ function roomPostRow(r: Row): RoomPostRow {
     canvases: (r.canvases as string | null) ?? null,
     summary: (r.summary as string | null) ?? null,
     fullBody: (r.full_body as string | null) ?? null,
+    card: (r.card as string | null) ?? null,
     threadOf: (r.thread_of as string | null) ?? null,
     editedAt: (r.edited_at as number | null) ?? null,
     deletedAt: (r.deleted_at as number | null) ?? null,

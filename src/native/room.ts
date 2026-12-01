@@ -1,3 +1,4 @@
+import { readRoomCard, type RoomCard } from "../shared/pond-documents.js";
 import { ASK_DEFAULT_URGENCY, type AskFormat, type AskUrgency } from "../shared/pond-wire.js";
 import { EventEmitter } from "node:events";
 import { flag } from "../squeak/flags.js";
@@ -103,6 +104,11 @@ export interface RoomPost {
   summary?: string;
   /** The whole original message of a Duck-to-Duck post (`text` may be clipped); the Room shows it behind "Show full message". */
   fullBody?: string;
+  /**
+   * 17.1b (flag `roomCards`): the post as a card, when a Duck wrote it as fields. `text` stays its plain rendering (what
+   * old readers show) and `details` is its long write-up (`fullBody`). Absent on a post written as text.
+   */
+  card?: RoomCard;
   /** The card (a `plan` post) this message comments on. */
   replyTo?: string;
   /** Pictures and files the person attached (a person's message only). */
@@ -319,8 +325,19 @@ export const DUCK_ROLE_MAX = 80;
 export const ROOM_TURNS_MAX = 100;
 export const ROOM_TURN_FRAME_MS = 500;
 
+/** A stored card read back: bad JSON or a shape the reader refuses is no card (the post reads as text), never an error. */
+export function cardOfRow(raw: string | null): RoomCard | null {
+  if (!raw) return null;
+  try {
+    return readRoomCard(JSON.parse(raw) as unknown);
+  } catch {
+    return null;
+  }
+}
+
 export function toRoomPost(r: RoomPostRow): RoomPost {
   const gone = flag("roomPostThreads") && r.deletedAt !== null;
+  const card = flag("roomCards") ? cardOfRow(r.card) : null;
   return {
     seq: r.seq,
     id: r.id,
@@ -338,6 +355,7 @@ export function toRoomPost(r: RoomPostRow): RoomPost {
     ...(r.detail && !gone ? { detail: r.detail } : {}),
     ...(r.summary && !gone ? { summary: r.summary } : {}),
     ...(r.fullBody && !gone ? { fullBody: r.fullBody } : {}),
+    ...(card && !gone ? { card } : {}),
     ...(r.replyTo ? { replyTo: r.replyTo } : {}),
     ...(parseCanvases(r.canvases).length > 0 && !gone ? { canvases: parseCanvases(r.canvases) } : {}),
     ...(r.id.startsWith(FINISH_ID_PREFIX) ? { onBehalf: true as const } : {}),
@@ -360,6 +378,8 @@ export interface NewRoomPost {
   summary?: string;
   /** A Duck-to-Duck message's whole body, kept when `text` is a clipped form of it. */
   fullBody?: string;
+  /** 17.1b: the Duck's card (flag `roomCards`); `text` is its plain rendering. Checked here; one that is not a card is dropped. */
+  card?: RoomCard;
   replyTo?: string;
   /** A person's pictures and files, as the Mac sent them (checked here: PNG/JPEG by bytes, size and count limits). */
   attachments?: unknown;
@@ -514,7 +534,15 @@ export class Room extends EventEmitter {
       if (!verdict.ok) throw new RoomError(refusal(verdict.rewrite));
     }
     const summary = duckToDuck && input.summary?.trim() ? cleanHandoffSummary(input.summary) : null;
-    const fullBody = duckToDuck && input.fullBody?.trim() ? input.fullBody.trim().slice(0, ROOM_FULL_BODY_MAX) : null;
+    // 17.1b: a Duck's own card (flag `roomCards`) is stored beside its plain `text`; its long write-up is the `full_body`.
+    const roomCard =
+      flag("roomCards") && input.author.kind === "agent" && level === "room" ? readRoomCard(input.card) : null;
+    const fullBody =
+      duckToDuck && input.fullBody?.trim()
+        ? input.fullBody.trim().slice(0, ROOM_FULL_BODY_MAX)
+        : roomCard?.details
+          ? roomCard.details.slice(0, ROOM_FULL_BODY_MAX)
+          : null;
     const replyTo = input.replyTo ? this.cardOf(input.projectId, input.replyTo) : null;
     if (input.replyTo && !replyTo) throw new RoomError("That card isn't in this room.");
     if (replyTo && input.author.kind !== "person") throw new RoomError("Only a person comments on a card.");
@@ -536,6 +564,7 @@ export class Room extends EventEmitter {
       detail,
       summary,
       fullBody,
+      card: roomCard ? JSON.stringify(roomCard) : null,
       replyTo: replyTo?.id ?? inThread?.id ?? null,
       canvases: input.canvases?.length ? JSON.stringify(input.canvases.slice(0, ROOM_CANVAS_CARDS_MAX)) : null,
       at: input.at ?? this.now(),
@@ -806,6 +835,8 @@ export class Room extends EventEmitter {
       toSessionId?: string;
       summary?: string;
       fullBody?: string;
+      /** 17.1b: the post as a card (flag `roomCards`); `text` is its plain rendering. */
+      card?: RoomCard;
       /** A `needs` post's typed ask (13.7a): how it is answered and how soon; the thread's `ask` is drawn from it. */
       ask?: { format: AskFormat; urgency: AskUrgency; choices: string[] };
       /** The post is a hand-off the Task carries to the Duck: do not also wake it with an @mention. */

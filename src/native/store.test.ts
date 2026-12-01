@@ -155,7 +155,7 @@ describe("NativeStore", () => {
     rawDbForTests(old).exec(
       "ALTER TABLE sessions DROP COLUMN title_stage; ALTER TABLE messages DROP COLUMN hidden; ALTER TABLE room_posts DROP COLUMN summary; ALTER TABLE room_posts DROP COLUMN full_body; ALTER TABLE sessions DROP COLUMN error_seen_at;",
     ); // the newest columns
-    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 30}`);
+    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 31}`);
     rawDbForTests(old)
       .prepare(
         "INSERT INTO messages (session_id,role,kind,payload,created_at) VALUES ('s','user','user/text','{}','t')",
@@ -209,7 +209,7 @@ describe("NativeStore", () => {
     rawDbForTests(old).exec(
       "ALTER TABLE sessions DROP COLUMN title_stage; ALTER TABLE messages DROP COLUMN hidden; ALTER TABLE room_posts DROP COLUMN summary; ALTER TABLE room_posts DROP COLUMN full_body; ALTER TABLE sessions DROP COLUMN error_seen_at;",
     ); // the newest columns
-    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 26}`);
+    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 27}`);
     old.close();
     const store = new NativeStore(file);
     expect(ids.map((id) => store.getSession(id)!.status)).toEqual([
@@ -253,7 +253,7 @@ describe("NativeStore", () => {
     const old = new NativeStore(file);
     const s = old.createSession({ cwd: "/x", agent: "claude", model: "m", permissionMode: "default" });
     rawDbForTests(old).exec("ALTER TABLE sessions DROP COLUMN role_name; ALTER TABLE sessions DROP COLUMN role_tools;");
-    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 5}`);
+    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 6}`);
     old.close();
     for (let pass = 0; pass < 2; pass++) {
       const store = new NativeStore(file);
@@ -276,7 +276,7 @@ describe("NativeStore", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-store-role2-"));
     const file = path.join(dir, "native.db");
     const old = new NativeStore(file);
-    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 5}`);
+    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 6}`);
     old.close();
     const store = new NativeStore(file);
     expect(rawDbForTests(store).pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
@@ -378,7 +378,7 @@ describe("NativeStore", () => {
       rawDbForTests(old).exec(
         "ALTER TABLE sessions DROP COLUMN title_stage; ALTER TABLE messages DROP COLUMN hidden; ALTER TABLE room_posts DROP COLUMN summary; ALTER TABLE room_posts DROP COLUMN full_body; ALTER TABLE sessions DROP COLUMN error_seen_at;",
       ); // the newest columns
-      rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 18}`);
+      rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 19}`);
       old.close();
       return { ws, onBranch, inMain, d1, d2 };
     };
