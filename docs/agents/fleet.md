@@ -8,14 +8,21 @@
 also reads every Claude Code and Codex session on the machine from their
 transcripts, and ranks them by what is blocked on the human.
 
-- **HookIngress control routes are moving to route tables (spec 04, 04.5).** Voice (`/control/voice*`) and power
-  (`/control/power*`, `heat/fan-rule`, `keep-awake*`) live in `src/fleet/control/{voice,power}.ts`, registered on the shared
-  `Router` through `control/http-adapter.ts` (`ControlRoutes`). The ladder's token gate stays first (403 `forbidden`, not
-  the router's 401), the adapter writes the ladder's bytes, and each handler keeps its own 405/503 precedence and error
-  sentences; a path no table registered falls through to the ladder. Everything else under `/control/` (accounts, chats,
-  sessions, hooks, ...) is still the `handleControl` if-ladder until 04.6. `control/route-characterisation.test.ts` pins
-  every ladder route and the voice and power bytes; keep it green and unedited when moving more. The `/hook` route and `/state`
-  (ETag, `?wait=`, 750 ms cache) are untouched.
+- **HookIngress control routes are route tables (spec 04, 04.5 and 04.6).** Every `/control/*` route except the add-on
+  routes lives in `src/fleet/control/<area>.ts` (remote, cloud, chats, flags, power, hooks, machine, usage, settings, voice,
+  channels, session, session-detail), registered on the shared `Router` through `control/http-adapter.ts` (`ControlRoutes`),
+  built in order by `control/tables.ts`. Each file declares its own narrow dependency type (`RemoteDeps`, `VoiceDeps`, ...)
+  for what the daemon must supply; `tables.ts` unions them into `ControlDeps` and `HookIngressServer.setControl` takes that
+  plus the add-on routes (`IngressDeps`). The 280-line `IngressControl` interface is gone: add a callback to the file that owns
+  the route, never to a shared interface. The ladder in `hook-ingress.ts` keeps `/state`, `/hook`, the token gate (403
+  `forbidden`, not the router's 401, before any table) and "503 control unavailable", then asks the tables before the add-on
+  routes (`beforeAddons`), the add-on routes (dynamic `:params` and methods, so they stay a loop), then the tables after
+  them (`afterAddons`, which an add-on route may shadow, as before), else 404. The adapter writes the ladder's bytes; each
+  handler keeps its own 405/503 precedence and fixed sentences; a `:param` registers its exact shape (a session id is 1 to 120
+  of `[A-Za-z0-9_:-]`) and a path that does not fit is the ladder's 404. A handler that throws at once is 500
+  `internal error`, never a crash. `control/route-characterisation.test.ts` pins the bytes of every route (keep it green and
+  unedited when moving or changing one) and `control/ingress-route-coverage.test.ts` lists every table route and every
+  ladder branch with its reason, failing on an unlisted one. `/state` (ETag, `?wait=`, 750 ms cache) is untouched.
 - **JSON stores write through `src/utils/json-file.ts`.** `writeJsonAtomic(file, value, {mode, space?, newline?})`
   (temp beside the file, rename, temp removed on failure) and `readJson(file, schema)` (null for missing, unreadable,
   bad JSON or schema mismatch). The caller keeps its own `mkdir`, its default on null and its exact byte format.

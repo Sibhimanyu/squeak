@@ -1,11 +1,35 @@
 // The HookIngress power control routes (`/control/power*`, `/control/heat/fan-rule`, `/control/keep-awake*`), moved out
 // of its ladder unchanged. It owns parsing and error sentences only; the energy mode, fan and awake behaviour live
-// behind `IngressControl`. It must never read the control for anything a route does not ask.
+// behind `PowerDeps`. It must never read the control for anything a route does not ask.
 import { json, text } from "../../shared/router.js";
 import { logger } from "../../utils/logger.js";
 import type { ControlRoutes } from "./http-adapter.js";
 
-export function registerPowerRoutes(routes: ControlRoutes): void {
+export interface PowerDeps {
+  /** The sudoers file lid-closed sessions need, for the Mac app to install with an admin prompt. */
+  lidRule?(): { path: string; rule: string } | null;
+  /** The energy mode sudoers file (fleet/power-mode.ts), for the Mac app to install with an admin prompt. */
+  powerRule?(): { path: string; rule: string } | null;
+  /** Applies one of the three energy mode choices through the existing PowerMode guard. */
+  power?(choice: unknown): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /**
+   * Fan control's sudoers file and where its root-owned helper goes (fleet/heat.ts), for the Mac
+   * app to install with an admin prompt; it copies the helper from its own bundle.
+   */
+  fanRule?(): { path: string; rule: string; helperPath: string } | null;
+  /**
+   * Starts, extends or ends an awake session (fleet/awake-session.ts,
+   * `readAwakeAction` shapes). Answers the session after, or why not.
+   */
+  awake?(
+    request: unknown,
+  ):
+    | Promise<{ ok: true; state: unknown } | { ok: false; reason: string }>
+    | { ok: true; state: unknown }
+    | { ok: false; reason: string };
+}
+
+export function registerPowerRoutes(routes: ControlRoutes<PowerDeps>): void {
   // The rule routes answer any method (the ladder never checked one).
   routes.route(["GET"], "/control/power/rule", (c) => {
     const rule = c.control.powerRule?.() ?? null;

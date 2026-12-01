@@ -22,7 +22,7 @@ Split along the suggested seam, one file per PR, tests moved alongside.
 - `ios/SqueakCore/Sources/SqueakUI/AppModel.swift` (3,497) — extensions per feature (sessions, channel, settings,
   ponds) in their own files
 - `src/squeak/app.ts` (2,940) — Telegram command and callback handlers out of the app wiring
-- `src/fleet/hook-ingress.ts` (2,569) — a route table with one file per route group (`/hook`, `/state`, `/control/*`)
+- `src/fleet/hook-ingress.ts` (about 500 after 04.6) — done: `/control/*` routes are tables in `src/fleet/control/`; `/hook` and `/state` stay
 - `ios/SqueakCore/Sources/SqueakCore/Models.swift` (2,552) — one file per model family (session, view, commands, ponds)
 - `ios/SqueakCore/Sources/SqueakUI/SessionView.swift` (2,461) — subviews (header, feed rows, composer) in own files
 - `macos/Sources/SqueakMac/AppModel.swift` (2,337) — extensions per feature, as on iPhone

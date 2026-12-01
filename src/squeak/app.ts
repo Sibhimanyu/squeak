@@ -70,7 +70,7 @@ import { isLooping } from "../fleet/attention.js";
 import { loopingSteer } from "../fleet/looping.js";
 import { FleetReplyRouter, replyTargetFor } from "../fleet/reply-router.js";
 import { newChatControl } from "../fleet/new-chat.js";
-import type { IngressControl } from "../fleet/hook-ingress.js";
+import type { HooksDeps } from "../fleet/control/hooks.js";
 import { AddonHost } from "../addon-host.js";
 import type { AddonConfig } from "../addons.js";
 import { lastAgentMessage } from "../fleet/last-agent-message.js";
@@ -1413,7 +1413,7 @@ export class SqueakApp {
 
   /** Hotspot failover's one entry: the phone's signed command and the Mac app's control route both end here. */
   /** Agent hooks from the Mac app (fleet/hooks-setup.ts) for the ingress's `/control/hooks*` routes. */
-  private hooksSetup(): NonNullable<IngressControl["hooks"]> {
+  private hooksSetup(): NonNullable<HooksDeps["hooks"]> {
     const setup = new HooksSetup({
       supportDir: this.config.supportDir,
       port: this.config.hookPort,
