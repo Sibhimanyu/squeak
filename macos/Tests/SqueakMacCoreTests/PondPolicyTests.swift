@@ -118,17 +118,29 @@ struct PondPolicyTests {
         let files = try #require(FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil))
         let banned = [#"[rR]ole\.can(Message|Invite|RemoveMembers)\b"#, #"(myRole|role)\s*[!=]=\s*\.(owner|viewer|member)\b"#, #"\.caps\b"#]
         var hits: [String] = []
-        // `PondCanLegacy.swift` keeps the old role answers for views that have no Pond page yet: deleted by 02.6b.
-        let allowed: Set<String> = ["PondCanLegacy.swift"]
-        for case let url as URL in files where url.pathExtension == "swift" && !allowed.contains(url.lastPathComponent) {
+        for case let url as URL in files where url.pathExtension == "swift" {
             let text = try String(contentsOf: url, encoding: .utf8)
             for (i, line) in text.components(separatedBy: "\n").enumerated() {
                 let code = line.components(separatedBy: "//").first ?? line
                 for b in banned where code.range(of: b, options: .regularExpression) != nil { hits.append("\(url.lastPathComponent):\(i + 1) \(line.trimmingCharacters(in: .whitespaces))") }
             }
         }
-        // `pond.role != .owner` in PondHome.roomProject says whose Room it is, not what a person may do.
-        hits.removeAll { $0.hasPrefix("PondHome.swift") && $0.contains("pond.role != .owner") }
         #expect(hits.isEmpty, "views compare a role: \(hits)")
+    }
+
+    /// 02.6b: no view builds a `PondCan` from a role and none defaults a missing role to Owner (all of `Sources`, no allowlist).
+    @Test func noRoleFallbackAnywhereInSources() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        let files = try #require(FileManager.default.enumerator(at: dir, includingPropertiesForKeys: nil))
+        var hits: [String] = []
+        for case let url as URL in files where url.pathExtension == "swift" {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            for (i, line) in text.components(separatedBy: "\n").enumerated() {
+                let code = line.components(separatedBy: "//").first ?? line
+                if code.contains("PondCan(role") || code.contains("?? .owner") { hits.append("\(url.lastPathComponent):\(i + 1)") }
+            }
+        }
+        #expect(hits.isEmpty, "role fallbacks: \(hits)")
     }
 }

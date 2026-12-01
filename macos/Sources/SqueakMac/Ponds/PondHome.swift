@@ -22,7 +22,7 @@ struct PondRouteView: View {
     static func roomProject(_ key: String) -> (id: String, member: Bool)? {
         if let waiting = PondsModel.shared.pond(key: key), PondStates.isGreyedRow(waiting) { return nil }
         // Someone else's pond: its Room is the Owner's, read through the cloud by the pond's id.
-        if let pond = PondsModel.shared.pond(key: key), pond.role != .owner, !pond.id.isEmpty { return (pond.id, true) }
+        if let pond = PondsModel.shared.pond(key: key), PondsModel.shared.chrome(key: key).isRemote, !pond.id.isEmpty { return (pond.id, true) }
         return PondsModel.shared.native(key: key).map { ($0.id, false) }
     }
 
@@ -226,7 +226,7 @@ struct PondFlockSection: View {
     private var pond: PondSummary? { ponds.pond(key: key) }
     private var detail: PondDetail? { pond.flatMap { ponds.details[$0.id] } }
     private var person: String { PondsModel.shared.myName.isEmpty ? "You" : PondsModel.shared.myName }
-    private var can: PondCan { detail?.can ?? PondCan(role: pond?.role ?? .owner) }
+    private var can: PondCan { ponds.chrome(key: key).can }
     private var layout: PondHomeLayout {
         PondHomeLayout.build(
             project: model.pondProject(key), detail: detail, me: person,

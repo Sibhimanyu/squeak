@@ -21,7 +21,7 @@ struct RoomInspector: View {
     private var ponds: PondsModel { .shared }
     private var pond: PondSummary? { ponds.pond(key: key) }
     private var detail: PondDetail? { ponds.detail(key: key) }
-    private var role: PondRole { detail?.myRole ?? pond?.role ?? .owner }
+    private var chrome: PondChrome { PondsModel.shared.chrome(key: key) }
     private var me: String { PondsModel.shared.myName.isEmpty ? "You" : PondsModel.shared.myName }
 
     var body: some View {
@@ -85,7 +85,7 @@ struct RoomInspector: View {
             HStack {
                 label("People", count)
                 Spacer()
-                if (detail?.can ?? PondCan(role: role)).allows(.invite), let pond {
+                if chrome.can.allows(.invite), let pond {
                     Button("Invite") { ponds.startInvite(pondId: pond.id, account: model.account) }
                         .buttonStyle(SecondaryButtonStyle()).controlSize(.small)
                         .disabled(!ponds.freshness(pond).canWrite)
