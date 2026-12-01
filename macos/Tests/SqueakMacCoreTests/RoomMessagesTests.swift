@@ -356,8 +356,7 @@ struct RoomMessagesTests {
         #expect(ducks.map(\.presenceLine) == ["Working \u{00B7} 3 of 5", "Waiting on you", "Idle \u{00B7} 2h ago", "Closed 2h ago"])
         #expect(ducks.map(\.presence) == [.working, .waiting, .idle, .off])
         #expect(ducks[2].roleLine == "Control bar" && ducks[0].roleLine == "T-work" && !ducks[3].isOpen)
-        #expect(RoomDucks.ago(ms - 86_400_000 + 1, now: now) == "yesterday" || true)
-        #expect(RoomDucks.ago(Int64(now.addingTimeInterval(-90_000).timeIntervalSince1970 * 1000), now: now) == "yesterday")
+        #expect(Words.ago(RoomDucks.seconds(Int64(now.addingTimeInterval(-90_000).timeIntervalSince1970 * 1000), now: now)) == "yesterday")
         #expect(RoomDucks.agentLabel("claude") == "Claude" && RoomDucks.agentLabel("codex") == "Codex" && RoomDucks.agentLabel(nil) == nil)
     }
 

@@ -49,26 +49,17 @@ public enum PondSentence {
         return "Changed \(files) \(files == 1 ? "file" : "files"), +\(added) \u{2212}\(removed)"
     }
 
-    /// "12 min", "2 h 5 min", "3 d": a span in words, never shorter than a minute.
-    public static func span(_ seconds: TimeInterval) -> String {
-        let m = max(1, Int(seconds / 60))
-        if m < 60 { return "\(m) min" }
-        let h = m / 60
-        if h < 24 { return m % 60 == 0 ? "\(h) h" : "\(h) h \(m % 60) min" }
-        return "\(h / 24) d"
-    }
-
     /// The This thread card's time line.
     public static func timing(state: SessionState, startedAt: Date?, lastActivityAt: Date?, now: Date) -> String? {
-        func ago(_ d: Date?) -> String? { d.map { "\(span(now.timeIntervalSince($0))) ago" } }
+        func ago(_ d: Date?) -> String? { d.map { "\(Words.span(now.timeIntervalSince($0))) ago" } }
         switch state {
         case .working:
-            if let startedAt { return "Working for \(span(now.timeIntervalSince(startedAt)))" }
+            if let startedAt { return "Working for \(Words.span(now.timeIntervalSince(startedAt)))" }
             return "Working now"
         case .blocked: return ago(lastActivityAt).map { "Waiting on you, since \($0)" } ?? "Waiting on you"
         case .finished: return ago(lastActivityAt).map { "Finished \($0)" }
         case .error: return ago(lastActivityAt).map { "Failed \($0)" }
-        case .idle: return lastActivityAt.map { "Quiet for \(span(now.timeIntervalSince($0)))" }
+        case .idle: return lastActivityAt.map { "Quiet for \(Words.span(now.timeIntervalSince($0)))" }
         case .unknown: return nil
         }
     }

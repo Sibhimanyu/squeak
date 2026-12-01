@@ -111,7 +111,7 @@ describe("People sheet: what each role sees", () => {
     const row = (id: string) => q(`[data-member="${id}"]`)!;
     expect(row("u-dev").textContent).toContain("dev@fernlabs.dev");
     expect(row("u-dev").querySelector(".presence")?.textContent).toBe("online");
-    expect(row("u-meera").querySelector(".presence")?.textContent).toBe("last seen yesterday");
+    expect(row("u-meera").querySelector(".presence")?.textContent).toBe("last seen 1 d ago");
     expect(row("u-eve").querySelector(".presence")?.textContent).toBe("last seen 2 h ago");
     // No name: the email stands in for it.
     expect(row("u-eve").querySelector("strong")?.textContent).toBe("eve@fernlabs.dev");
@@ -120,7 +120,7 @@ describe("People sheet: what each role sees", () => {
     expect(row("u-dev").querySelector("select")).not.toBeNull();
     // Invites: Joined moves up into Members, the rest show state and when.
     const line = (email: string) => q(`[data-invite="i-${email}"] .sub`)?.textContent;
-    expect(line("vikram@northwind.io")).toBe("Invited · 3 days ago · Member");
+    expect(line("vikram@northwind.io")).toBe("Invited · 3 d ago · Member");
     expect(line("neha@fernlabs.dev")).toBe("Declined · 2 h ago · Member");
     expect(line("tom@harbourworks.co")).toBe("Expired · Member");
     expect(line("old@fernlabs.dev")).toBe("Withdrawn · 1 h ago · Member");
@@ -320,7 +320,7 @@ describe("Settings", () => {
       "MacBook Air",
     ]);
     expect(q('[data-device="d-phone"] .sub')?.textContent).toBe("Squeak for iPhone · last seen 2 h ago");
-    expect(q('[data-device="d-mac"] .sub')?.textContent).toBe("Squeak for Mac · last seen yesterday");
+    expect(q('[data-device="d-mac"] .sub')?.textContent).toBe("Squeak for Mac · last seen 1 d ago");
     // Only the other devices have Remove; the browser's own id is unknown until its key loads, so wait for it.
     expect(text('[data-block="devices"] .note')).toBe("Removing a device removes it from every Pond.");
     await click(buttonIn('[data-device="d-phone"]', "Remove"));

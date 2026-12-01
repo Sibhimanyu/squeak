@@ -145,19 +145,14 @@ public enum PondBadge {
 public enum PondMembers {
     /// "Online", "Last seen 4 min ago", or nothing: never "Away" for a person the app has no reading of.
     public static func seen(_ m: FlockMember, presence: [PondPresenceEntry], threads: [PondThread], pondOffline: Bool, now: Date) -> String? {
-        if pondOffline { return m.lastSeenAt.map { "Last seen \(PondMembers.ago($0, now: now))" } }
+        if pondOffline { return m.lastSeenAt.map { "Last seen \(Words.agoLong(now.timeIntervalSince($0)))" } }
         if let p = presence.first(where: { $0.member == m.id }), p.online {
             if p.typingIn != nil { return "Typing" }
             if let id = p.viewing, let t = threads.first(where: { $0.id == id }), !t.title.isEmpty { return "Viewing \(t.title)" }
             return "Online"
         }
         if m.online { return "Online" }
-        return m.lastSeenAt.map { "Last seen \(PondMembers.ago($0, now: now))" }
-    }
-
-    public static func ago(_ date: Date, now: Date) -> String {
-        let s = now.timeIntervalSince(date)
-        return s < 60 ? "just now" : "\(PondSentence.span(s)) ago"
+        return m.lastSeenAt.map { "Last seen \(Words.agoLong(now.timeIntervalSince($0)))" }
     }
 
     /// The role chip's words (always shown, so a plain member and an unknown role never look alike).

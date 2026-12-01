@@ -150,13 +150,8 @@ public enum RelativeAge {
     public static func short(_ date: Date?, now: Date = Date()) -> String {
         guard let date else { return "" }
         let s = max(0, now.timeIntervalSince(date))
-        switch s {
-        case ..<60: return "now"
-        case ..<3600: return "\(Int(s / 60))m"
-        case ..<86_400: return "\(Int(s / 3600))h"
-        case ..<(7 * 86_400): return "\(Int(s / 86_400))d"
-        default: return "\(Int(s / (7 * 86_400)))w"
-        }
+        // A row's corner keeps counting weeks (Words.shortAge stops at eight and hands the date to its caller).
+        return Words.shortAge(s) ?? "\(Int(s / (7 * 86_400)))w"
     }
 }
 

@@ -17,13 +17,13 @@ public enum PondMeta {
     }
 
     public static func timing(state: SessionState, startedAt: Date?, lastActivityAt: Date?, now: Date) -> String? {
-        func ago(_ d: Date?) -> String? { d.map { "\(PondSentence.span(now.timeIntervalSince($0))) ago" } }
+        func ago(_ d: Date?) -> String? { d.map { "\(Words.span(now.timeIntervalSince($0))) ago" } }
         switch state {
-        case .working: return startedAt.map { "working for \(PondSentence.span(now.timeIntervalSince($0)))" } ?? "working now"
+        case .working: return startedAt.map { "working for \(Words.span(now.timeIntervalSince($0)))" } ?? "working now"
         case .blocked: return "waiting on you"
         case .finished: return ago(lastActivityAt).map { "finished \($0)" }
         case .error: return ago(lastActivityAt).map { "failed \($0)" }
-        case .idle: return lastActivityAt.map { "quiet for \(PondSentence.span(now.timeIntervalSince($0)))" }
+        case .idle: return lastActivityAt.map { "quiet for \(Words.span(now.timeIntervalSince($0)))" }
         case .unknown: return nil
         }
     }
