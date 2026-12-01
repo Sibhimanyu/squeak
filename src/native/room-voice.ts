@@ -4,13 +4,16 @@
  *
  * - `RULE`: the one writing rule every prompt that produces Room text includes (the post_to_room tool, the chat's
  *   context, the Codex guide, and the model-written lines).
- * - `check(text)`: refuses a post that reads like a commit log, with a reason the Duck can act on.
+ * - `check(text)`: refuses a post that reads like a commit log, with a reason the Duck can act on. `check(card)` does
+ *   the same per field of a Room card (17.1) and also refuses prose and over-long fields.
  * - Words: `duckName`, `personName`, `statusLine`, and the plain fixed lines.
  *
  * Precision beats recall: an ordinary plain sentence must never be refused, so each rule below matches one clear
  * technical shape (a commit code, a file path, a code span, an identifier, a test count, an internal term) and
  * product names are allowed. Pure; no I/O.
  */
+
+import { ROOM_CARD_LIMITS, ROOM_CARD_STATUSES, type RoomCard } from "../shared/pond-documents.js";
 
 /** The one writing rule for Room text. Prompts include it as is. */
 export const RULE = [
@@ -140,10 +143,54 @@ function reasonOf(raw: string): string | null {
   return null;
 }
 
-/** Is this Room text fit for a non-technical reader? When not, `rewrite` says why, for the writer to act on. */
-export function check(text: string): Verdict {
-  const reason = reasonOf(text);
-  return reason ? { ok: false, rewrite: reason } : { ok: true };
+/** A second sentence starts after a full stop, "!" or "?" and a space: a headline or a point is one sentence. */
+const SECOND_SENTENCE = /[.!?]["')”]?\s+["“(]?[A-Z0-9]/;
+
+/** The first reason one card field is not a short line, or null. `max` is its limit in characters. */
+function lineReason(value: string, max: number, oneSentence: boolean): string | null {
+  const text = value.trim();
+  if (!text) return "it is empty";
+  if ([...text].length > max) return `it is over ${max} characters; keep it to one short line`;
+  if (/[\r\n]/.test(text)) return "it has more than one line";
+  if (/^(?:[-*•]|\d+[.)])\s/.test(text)) return "it starts with a bullet; the card draws the bullets";
+  if (oneSentence && SECOND_SENTENCE.test(text)) return "it reads as a paragraph; say one thing";
+  return null;
+}
+
+/**
+ * Is this Room text, or every field of this card, fit for a non-technical reader? When not, `rewrite` says why, for
+ * the writer to act on. A card is refused for an unknown status, more than four points, a field that is empty, over
+ * its limit, several lines or a paragraph, and for any technical shape the text check finds in a field (details too).
+ */
+export function check(input: string | RoomCard): Verdict {
+  if (typeof input === "string") {
+    const reason = reasonOf(input);
+    return reason ? { ok: false, rewrite: reason } : { ok: true };
+  }
+  const L = ROOM_CARD_LIMITS;
+  if (!(ROOM_CARD_STATUSES as readonly string[]).includes(input.status)) {
+    return { ok: false, rewrite: `the status must be one of: ${ROOM_CARD_STATUSES.join(", ")}` };
+  }
+  if (input.points.length > L.points) {
+    return { ok: false, rewrite: `it has ${input.points.length} points; keep to ${L.points}` };
+  }
+  const fields: { name: string; value: string; max: number; one: boolean }[] = [
+    { name: "the headline", value: input.headline, max: L.headline, one: true },
+    ...input.points.map((value, i) => ({ name: `point ${i + 1}`, value, max: L.point, one: true })),
+    ...(input.forYou === undefined
+      ? []
+      : [{ name: "the For you line", value: input.forYou, max: L.forYou, one: false }]),
+  ];
+  for (const f of fields) {
+    const reason = lineReason(f.value, f.max, f.one) ?? reasonOf(f.value);
+    if (reason) return { ok: false, rewrite: `${f.name}: ${reason}` };
+  }
+  if (input.details !== undefined) {
+    const reason =
+      [...input.details].length > L.details ? `it is over ${L.details} characters` : reasonOf(input.details);
+    if (reason) return { ok: false, rewrite: `the details: ${reason}` };
+  }
+  return { ok: true };
 }
 
 // MARK: Words

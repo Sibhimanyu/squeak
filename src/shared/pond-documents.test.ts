@@ -7,6 +7,7 @@ import {
   readCommand,
   readHold,
   readMemberAct,
+  readRoomCard,
   readThread,
   readThreadEvent,
   type CommandDoc,
@@ -134,5 +135,46 @@ describe("pond documents: one definition the daemon and the web read", () => {
     expect(readMemberAct({ answer: { key: "key-12345", choice: "maybe" } })).toBeNull();
     expect(readMemberAct({ answer: { key: "x", choice: "allow-once" } })).toBeNull();
     expect(readMemberAct({ answer: { key: "key-12345", choice: "decline", reason: 5 } })).toBeNull();
+  });
+});
+
+describe("RoomCard reader (17.1)", () => {
+  const card = {
+    headline: "Greenroom 1.11.0 is out",
+    status: "Ready to try",
+    points: ["Full-screen editor", "Recordings survive a crash"],
+    forYou: "Update from the app.",
+    details: "Longer write-up.",
+  };
+
+  it("reads a whole card and a bare one, trimming", () => {
+    expect(readRoomCard(wire(card))).toEqual(card);
+    expect(readRoomCard({ headline: " Done ", status: "Done", points: [], forYou: "  ", details: "" })).toEqual({
+      headline: "Done",
+      status: "Done",
+      points: [],
+    });
+  });
+
+  it("refuses what is not a card", () => {
+    for (const bad of [
+      null,
+      "text",
+      { ...card, status: "Shipped" },
+      { ...card, status: undefined },
+      { ...card, headline: "" },
+      { ...card, headline: "x".repeat(81) },
+      { ...card, headline: 5 },
+      { ...card, points: undefined },
+      { ...card, points: ["a", "b", "c", "d", "e"] },
+      { ...card, points: [""] },
+      { ...card, points: ["x".repeat(91)] },
+      { ...card, points: [3] },
+      { ...card, forYou: "x".repeat(121) },
+      { ...card, forYou: 1 },
+      { ...card, details: "x".repeat(2001) },
+    ]) {
+      expect(readRoomCard(wire(bad))).toBeNull();
+    }
   });
 });

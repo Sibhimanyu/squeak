@@ -12,6 +12,59 @@ import {
   statusLine,
   waitingLine,
 } from "./room-voice.js";
+import type { RoomCard } from "../shared/pond-documents.js";
+
+describe("check(card): a Room card, field by field (17.1)", () => {
+  const good: RoomCard = {
+    headline: "Greenroom 1.11.0 is out",
+    status: "Ready to try",
+    points: ["Full-screen editor", "Separate voices, and chat with each take", "Recordings survive a crash"],
+    forYou: "Update from the app, or download from the website.",
+    details: "A longer write-up for people who want it.",
+  };
+  const why = (card: RoomCard): string => {
+    const v = check(card);
+    return v.ok ? "" : v.rewrite;
+  };
+
+  it("passes the spec's example and a bare card", () => {
+    expect(check(good)).toEqual({ ok: true });
+    expect(check({ headline: "Done", status: "Done", points: [] })).toEqual({ ok: true });
+  });
+
+  it("refuses a paragraph in the headline or a point", () => {
+    const prose = "Greenroom 1.11.0 is out. It brings the new editor and separate voices.";
+    expect(why({ ...good, headline: prose })).toMatch(/^the headline: it reads as a paragraph/);
+    expect(why({ ...good, points: ["Fine", prose] })).toMatch(/^point 2: it reads as a paragraph/);
+  });
+
+  it("refuses over-long, empty, multi-line and bulleted fields with the limit in the reason", () => {
+    expect(why({ ...good, headline: "x".repeat(81) })).toMatch(/headline: it is over 80 characters/);
+    expect(why({ ...good, points: ["x".repeat(91)] })).toMatch(/point 1: it is over 90 characters/);
+    expect(why({ ...good, forYou: "x".repeat(121) })).toMatch(/For you line: it is over 120 characters/);
+    expect(why({ ...good, headline: "  " })).toMatch(/headline: it is empty/);
+    expect(why({ ...good, points: ["one\ntwo"] })).toMatch(/point 1: it has more than one line/);
+    expect(why({ ...good, points: ["• Full-screen editor"] })).toMatch(/point 1: it starts with a bullet/);
+    expect(why({ ...good, details: "x".repeat(2001) })).toMatch(/details: it is over 2000/);
+  });
+
+  it("refuses more than four points and an unknown status", () => {
+    expect(why({ ...good, points: ["a", "b", "c", "d", "e"] })).toMatch(/5 points; keep to 4/);
+    expect(why({ ...good, status: "Shipped" as RoomCard["status"] })).toMatch(/status must be one of/);
+  });
+
+  it("runs the technical-shape check on every field, details included", () => {
+    expect(why({ ...good, headline: "Merged 831a4d9" })).toMatch(/^the headline: it has a commit code/);
+    expect(why({ ...good, points: ["Fine", "Edited CameraLook.swift"] })).toMatch(/^point 2: it names a file/);
+    expect(why({ ...good, forYou: "Rebase your branch" })).toMatch(/^the For you line: it says "rebase"/);
+    expect(why({ ...good, details: "1,859 tests pass" })).toMatch(/^the details: it counts tests/);
+  });
+
+  it("keeps the text check as it was", () => {
+    expect(check("It is ready to try.")).toEqual({ ok: true });
+    expect(check("main moved to 831a4d9")).toEqual({ ok: false, rewrite: "it has a commit code, 831a4d9" });
+  });
+});
 
 // The two real posts a Duck made in the owner's Room, and a plain rewrite of each.
 const POST_ONE =
