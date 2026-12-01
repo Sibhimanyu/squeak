@@ -1242,6 +1242,23 @@ export class SessionHost extends EventEmitter {
     this.emitMessage(this.store.appendMessage(id, "system", kind, payload));
   }
 
+  /**
+   * Raises one approval request in a chat outside any agent turn (a new Stream's setup commands) and resolves with the
+   * answer; the chat shows "needs you" meanwhile and goes back to what it was. An interrupt answers it with a deny.
+   */
+  requestApproval(id: string, kind: RequestKind, payload: unknown): Promise<Resolution> {
+    const before = this.require(id).status;
+    this.setStatus(id, "awaiting_approval");
+    return new Promise<Resolution>((resolve) => {
+      const row = this.store.createRequest(id, kind, payload);
+      this.pending.set(row.id, (r) => {
+        if (this.store.getSession(id)?.status === "awaiting_approval") this.setStatus(id, before);
+        resolve(r);
+      });
+      this.emit("event", { type: "request", sessionId: id, request: row } satisfies HostEvent);
+    });
+  }
+
   setGuestTurn(id: string, on: boolean): void {
     if (on) this.guestTurns.add(id);
     else this.guestTurns.delete(id);

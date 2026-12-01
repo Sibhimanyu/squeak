@@ -181,6 +181,21 @@ describe("SessionHost", () => {
     expect(plain.runners[0]!.interrupted).toBe(1);
   });
 
+  it("requestApproval raises one request outside a turn, shows needs-you, and restores the status when answered", async () => {
+    const { host, store, events } = setup();
+    const s = await host.create({ ...spec });
+    const answer = host.requestApproval(s.id, "command", { command: "npm install" });
+    const open = store.openRequests(s.id);
+    expect(open).toHaveLength(1);
+    expect(open[0]).toMatchObject({ kind: "command", payload: { command: "npm install" } });
+    expect(store.getSession(s.id)?.status).toBe("awaiting_approval");
+    expect(events.some((e) => e.type === "request" && e.sessionId === s.id)).toBe(true);
+    host.respond(open[0]!.id, { decision: "deny" });
+    await expect(answer).resolves.toEqual({ decision: "deny" });
+    expect(store.getSession(s.id)?.status).toBe("idle");
+    expect(store.openRequests(s.id)).toHaveLength(0);
+  });
+
   it("a request waits for respond, flips the status, and respond resolves it once", async () => {
     const { host, runners, store } = setup();
     const s = await host.create({ ...spec, text: "go" });
