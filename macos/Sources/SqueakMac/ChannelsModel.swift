@@ -380,7 +380,7 @@ final class ChannelsModel {
     // Test call ("Call me now"): the daemon's `lastTest` carries the result; this is only the press in flight.
     // The realistic voice install, run by the daemon: this only starts it and watches its status.
     private(set) var naturalSetup: NaturalSetupStatus?
-    /// Set when the app, not the daemon, has the reason: an old daemon, or one that stopped answering.
+    /// Set when the app, not the daemon, has the reason: a route the daemon does not have, or a daemon that stopped answering.
     private(set) var naturalSetupNote: String?
     @ObservationIgnored private var naturalSetupPoll: Task<Void, Never>?
 
@@ -523,7 +523,7 @@ final class ChannelsModel {
     var gatewayUpdating: Bool { gatewayUpdatePhase == .updating }
     private var gatewayUpdateWatch: Task<Void, Never>?
 
-    /// Check for updates: spinner while it runs, "Checked just now" until the next refresh, hidden on an older daemon.
+    /// Check for updates: spinner while it runs, "Checked just now" until the next refresh, hidden when the gateway has no update check (404/503).
     private(set) var gatewayChecking = false
     private(set) var gatewayCheckedNow = false
     private(set) var gatewayCheckUnavailable = false
@@ -703,7 +703,7 @@ final class ChannelsModel {
         }
     }
 
-    /// The typed-code flow. A found code moves the pairing view to a request; an old daemon sets `gatewayClaimUnavailable`.
+    /// The typed-code flow. A found code moves the pairing view to a request; a gateway without the claim route (404/503) sets `gatewayClaimUnavailable`.
     private(set) var gatewayClaimUnavailable = false
 
     func claimGateway(code: String) async {

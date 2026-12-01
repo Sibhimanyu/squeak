@@ -2,8 +2,8 @@ import Foundation
 
 /// What needs the person, as a list words it. The reason is the daemon's (`chatStatus.needsYou.reason`, the one rule in
 /// `src/shared/chat-status.ts`): the Mac only maps it to words. The sidebar's pond mark, the Pond Dashboard's tile, the
-/// board, the Duck badges and the lists all read it, so they cannot count differently. A row with no `chatStatus` (an
-/// older daemon) needs nobody.
+/// board, the Duck badges and the lists all read it, so they cannot count differently. A row with no `chatStatus`
+/// (not ruled on yet) needs nobody.
 public enum NeedsYouReason: Equatable, Sendable {
     case approval, answer, plan, looping, stalled, failed
 
@@ -33,7 +33,7 @@ public enum NeedsYouReason: Equatable, Sendable {
 }
 
 public extension HostSession {
-    /// Why this chat needs the person, as the daemon said; nil when it does not (or an older daemon said nothing).
+    /// Why this chat needs the person, as the daemon said; nil when it does not (or the row has no `chatStatus` yet).
     var needsYouReason: NeedsYouReason? { chatStatus?.needsYou.map { NeedsYouReason($0.reason) } }
 }
 

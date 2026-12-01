@@ -19,7 +19,7 @@ public enum ClaudeActivity: Equatable, Sendable {
 
     /// What the chat is doing, from the daemon's own words: `chatStatus.working` says something works, and the host's
     /// `ducklings.onlyDucklings` says Claude waits on a foreground duckling (`hostDucklingsOnly`). A row with no
-    /// `chatStatus` (an older daemon) reads as nothing running.
+    /// `chatStatus` (not ruled on yet) reads as nothing running.
     public static func of(_ s: HostSession) -> ClaudeActivity {
         guard s.chatStatus?.working == true else { return .none }
         guard s.state == .working else { return .ducklingsOnly(turnOpen: false) }

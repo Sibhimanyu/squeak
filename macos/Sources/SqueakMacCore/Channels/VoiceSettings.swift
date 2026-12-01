@@ -9,37 +9,39 @@ public struct VoiceSettings: Sendable, Equatable, Decodable {
     public var callee: String?
     /// The extension the daemon's own config or the add-on falls back to.
     public var defaultCallee: String?
-    /// "set" / "off" / "none" / "unknown"; nil from a daemon that predates PIN management (hide the section).
+    /// "set" / "off" / "none" / "unknown". The daemon always sends it; a decoded value is never nil (optional only so
+    /// tests and demo data can leave it out).
     public var pin: String?
-    /// When the PIN is asked; nil from a daemon that predates the policy (hide the section).
+    /// When the PIN is asked; nil while the add-on has not reported its policy (hide the section).
     public var policy: PinPolicy?
 
     /// Calls paused: `until` in ms since 1970, nil inside = until turned back on. Nil = not paused.
     public var pause: VoicePause?
-    /// True when the daemon sent a `pause` key at all (even null); false from an older daemon (hide the row).
+    /// True for every decoded answer: the daemon always sends the `pause` key (null while not paused), so decoding fails
+    /// without it. False only for a value built by hand with no pause.
     public var pauseKnown = false
-    /// The owner's on/off switch for Phone calls (the setup is kept when off); nil from a daemon that predates it.
+    /// The owner's on/off switch for Phone calls (the setup is kept when off). Always sent; optional only so tests and
+    /// demo data can leave it out.
     public var enabled: Bool?
-    /// The realistic voice this Mac makes for calls; nil from a daemon that predates it (hide the row).
+    /// The realistic voice this Mac makes for calls. Always sent (same note as `enabled`).
     public var natural: NaturalVoice?
-    /// Quick workspaces (keypad number to workspace); nil from a daemon that predates them (hide the section).
+    /// Quick workspaces (keypad number to workspace). Always sent (same note as `enabled`).
     public var favorites: [FavoriteWorkspace]?
-    /// Workspaces a favourite can be picked from; nil from an older daemon.
+    /// Workspaces a favourite can be picked from. Always sent (same note as `enabled`).
     public var workspaces: [WorkspaceChoice]?
-    /// The newest test call ("Call me now"); nil until one has been asked for, or from an older daemon.
+    /// The newest test call ("Call me now"); nil until one has been asked for.
     public var lastTest: LastTest?
-    /// How the call's assistant speaks; nil from a daemon that predates it (hide the section).
+    /// How the call's assistant speaks. Always sent (same note as `enabled`).
     public var persona: VoicePersona?
-    /// When a call rings; nil from a daemon that predates it (hide the group).
+    /// When a call rings. Always sent (same note as `enabled`).
     public var hold: CallHold?
-    /// The preset a chat started from a call uses; nil = the workspace's usual model (also an older daemon).
+    /// The preset a chat started from a call uses; nil = the workspace's usual model (the daemon sends null).
     public var newChatModel: CallNewChatModel?
-    /// The presets it can be picked from (the same list as `GET /control/models`); nil from a daemon that predates
-    /// the setting (hide the row).
+    /// The presets it can be picked from (the same list as `GET /control/models`). Always sent (same note as `enabled`).
     public var chatModels: [DaemonChatModel]?
-    /// Start a call with the chat that is waiting on you; nil from a daemon that predates it (hide the toggle).
+    /// Start a call with the chat that is waiting on you. Always sent (same note as `enabled`).
     public var offerWaitingChat: Bool?
-    /// Answer a call's menus by saying a workspace or chat; nil from a daemon that predates it (hide the toggle).
+    /// Answer a call's menus by saying a workspace or chat. Always sent (same note as `enabled`).
     public var menusByVoice: Bool?
 
     public struct LastTest: Sendable, Equatable, Decodable {
@@ -89,21 +91,23 @@ public struct VoiceSettings: Sendable, Equatable, Decodable {
         mode = (try? c.decode(String.self, forKey: .mode)) ?? "off"
         callee = try? c.decode(String.self, forKey: .callee)
         defaultCallee = try? c.decode(String.self, forKey: .defaultCallee)
-        pin = try? c.decode(String.self, forKey: .pin)
+        // What `GET /control/voice` always sends (src/squeak/app.ts `voiceView`) is required: a body without it is not read.
+        pin = try c.decode(String.self, forKey: .pin)
         policy = try? c.decode(PinPolicy.self, forKey: .policy)
-        pauseKnown = c.contains(.pause)
-        enabled = try? c.decode(Bool.self, forKey: .enabled)
+        guard c.contains(.pause) else { throw DecodingError.keyNotFound(Keys.pause, .init(codingPath: c.codingPath, debugDescription: "pause")) }
+        pauseKnown = true
+        enabled = try c.decode(Bool.self, forKey: .enabled)
         pause = try? c.decode(VoicePause.self, forKey: .pause)
-        natural = try? c.decode(NaturalVoice.self, forKey: .natural)
-        favorites = try? c.decode([FavoriteWorkspace].self, forKey: .favorites)
-        workspaces = try? c.decode([WorkspaceChoice].self, forKey: .workspaces)
+        natural = try c.decode(NaturalVoice.self, forKey: .natural)
+        favorites = try c.decode([FavoriteWorkspace].self, forKey: .favorites)
+        workspaces = try c.decode([WorkspaceChoice].self, forKey: .workspaces)
         lastTest = try? c.decode(LastTest.self, forKey: .lastTest)
-        persona = try? c.decode(VoicePersona.self, forKey: .persona)
-        hold = try? c.decode(CallHold.self, forKey: .hold)
+        persona = try c.decode(VoicePersona.self, forKey: .persona)
+        hold = try c.decode(CallHold.self, forKey: .hold)
         newChatModel = try? c.decode(CallNewChatModel.self, forKey: .newChatModel)
-        chatModels = (try? c.decode([Failable<DaemonChatModel>].self, forKey: .chatModels))?.compactMap(\.value)
-        offerWaitingChat = try? c.decode(Bool.self, forKey: .offerWaitingChat)
-        menusByVoice = try? c.decode(Bool.self, forKey: .menusByVoice)
+        chatModels = try c.decode([Failable<DaemonChatModel>].self, forKey: .chatModels).compactMap(\.value)
+        offerWaitingChat = try c.decode(Bool.self, forKey: .offerWaitingChat)
+        menusByVoice = try c.decode(Bool.self, forKey: .menusByVoice)
     }
 
     public var isOn: Bool { mode != "off" }
@@ -294,11 +298,9 @@ public struct NaturalVoiceOption: Sendable, Equatable, Decodable, Identifiable, 
     private enum Keys: String, CodingKey { case id, label }
 
     public init(from decoder: Decoder) throws {
-        // A bare string is also an id (an older daemon listed names only).
-        if let single = try? decoder.singleValueContainer().decode(String.self) { id = single; label = single; return }
         let c = try decoder.container(keyedBy: Keys.self)
         id = try c.decode(String.self, forKey: .id)
-        label = (try? c.decode(String.self, forKey: .label)) ?? id
+        label = try c.decode(String.self, forKey: .label)
     }
 }
 
@@ -350,12 +352,12 @@ public struct NaturalEngine: Sendable, Equatable, Decodable, Identifiable, Hasha
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         id = try c.decode(String.self, forKey: .id)
-        label = (try? c.decode(String.self, forKey: .label)) ?? id
-        summary = (try? c.decode(String.self, forKey: .summary)) ?? ""
+        label = try c.decode(String.self, forKey: .label)
+        summary = try c.decode(String.self, forKey: .summary)
         size = try? c.decode(String.self, forKey: .size)
-        installed = (try? c.decode(Bool.self, forKey: .installed)) ?? false
-        emotion = (try? c.decode(Bool.self, forKey: .emotion)) ?? false
-        voices = (try? c.decode([NaturalVoiceOption].self, forKey: .voices)) ?? []
+        installed = try c.decode(Bool.self, forKey: .installed)
+        emotion = try c.decode(Bool.self, forKey: .emotion)
+        voices = try c.decode([NaturalVoiceOption].self, forKey: .voices)
         voice = try? c.decode(String.self, forKey: .voice)
         licence = try? c.decode(String.self, forKey: .licence)
     }
@@ -365,22 +367,22 @@ public struct NaturalEngine: Sendable, Equatable, Decodable, Identifiable, Hasha
 }
 
 /// `natural`: the realistic voice this Mac makes (`squeak voice-tts-setup` installs it); the daemon owns the rules.
-/// A daemon that predates engines sends none of `engine`, `emotion`, `engines`: that is Kokoro alone, as before.
+/// The daemon always sends `engine`, `emotion`, `speed`, `engines` and `voices` (`naturalView` in src/squeak/app.ts).
 public struct NaturalVoice: Sendable, Equatable, Decodable {
     public var installed: Bool
     public var enabled: Bool
     public var voice: String
-    /// The current engine's id; nil from a daemon without engines (Kokoro).
+    /// The current engine's id. Always sent; optional only so tests can build one without it (then Kokoro).
     public var engine: String?
-    /// "off", "subtle" or "strong"; nil from a daemon without engines.
+    /// "off", "subtle" or "strong". Always sent.
     public var emotion: String?
-    /// Speaking speed multiplier; nil from a daemon that predates it (the control is hidden).
+    /// Speaking speed multiplier. Always sent.
     public var speed: Double?
-    /// Every engine the daemon knows; empty from a daemon without engines.
+    /// Every engine the daemon knows.
     public var engines: [NaturalEngine]
-    /// The current engine's voices; empty from an older daemon (Kokoro's list below stands in).
+    /// The current engine's voices; empty while the engine has none yet (Kokoro's list below stands in).
     public var voices: [NaturalVoiceOption]
-    /// Whether a changed voice is ready for calls yet; nil from a daemon that predates it (no line).
+    /// Whether a changed voice is ready for calls yet; nil when no readiness is being tracked (no line).
     public var readiness: VoiceReadiness?
 
     public init(installed: Bool, enabled: Bool, voice: String, engine: String? = nil, emotion: String? = nil,
@@ -397,11 +399,11 @@ public struct NaturalVoice: Sendable, Equatable, Decodable {
         installed = try c.decode(Bool.self, forKey: .installed)
         enabled = try c.decode(Bool.self, forKey: .enabled)
         voice = try c.decode(String.self, forKey: .voice)
-        engine = try? c.decode(String.self, forKey: .engine)
-        emotion = try? c.decode(String.self, forKey: .emotion)
-        speed = try? c.decode(Double.self, forKey: .speed)
-        engines = (try? c.decode([NaturalEngine].self, forKey: .engines)) ?? []
-        voices = (try? c.decode([NaturalVoiceOption].self, forKey: .voices)) ?? []
+        engine = try c.decode(String.self, forKey: .engine)
+        emotion = try c.decode(String.self, forKey: .emotion)
+        speed = try c.decode(Double.self, forKey: .speed)
+        engines = try c.decode([NaturalEngine].self, forKey: .engines)
+        voices = try c.decode([NaturalVoiceOption].self, forKey: .voices)
         readiness = try? c.decode(VoiceReadiness.self, forKey: .readiness)
     }
 

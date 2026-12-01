@@ -28,7 +28,7 @@ public enum ComposerPaste {
     }
 
     /// Raw picture types, best first: PNG keeps transparency, TIFF is what most apps offer, then the camera and web formats.
-    /// The legacy names are what older apps still put on the pasteboard.
+    /// The legacy names are what apps that predate the UTI names still put on the pasteboard.
     public static let imageTypes = [
         "public.png", "Apple PNG pasteboard type", "public.tiff", "NeXT TIFF v4.0 pasteboard type",
         "public.jpeg", "public.heic", "com.compuserve.gif",

@@ -35,7 +35,7 @@ final class QueueStore {
     func refresh(sessionId: String) async {
         guard !demo else { return }
         guard let read = try? await client.queue(sessionId: sessionId) else {
-            // Older daemon, relay down or not a Conductor chat: nothing to show, nothing to say.
+            // No such queue, relay down or not a Conductor chat: nothing to show, nothing to say.
             if !items.isEmpty { items = [] }
             return
         }

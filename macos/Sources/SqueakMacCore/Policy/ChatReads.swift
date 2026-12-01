@@ -1,7 +1,7 @@
 import Foundation
 
 /// The few questions the app model asks of a chat, answered from the daemon's `chatStatus` and nothing else
-/// (docs/specs/01-chat-status.md). A row with no `chatStatus` (an older daemon) is not working, waits on nobody and
+/// (docs/specs/01-chat-status.md). A row with no `chatStatus` (the daemon has not ruled on it) is not working, waits on nobody and
 /// has no recent reply: it draws as nothing.
 public extension HostSession {
     /// Something works on this chat: a turn, or a helper the daemon counts.

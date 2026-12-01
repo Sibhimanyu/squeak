@@ -312,7 +312,7 @@ public struct TurnTimeline: Equatable, Sendable {
 
         case .step(let s):
             // A steer our composer sent: the host took it into the turn. The step we drew at the press becomes it, in
-            // place and under the same row id, so nothing moves; an older Mac's press row (a turn of its own) goes.
+            // place and under the same row id, so nothing moves; a press row that stands as a turn of its own goes.
             if s.kind == .steer, case .string(let n)? = s.detail["clientNonce"] {
                 turns.removeAll { $0.clientNonce == n && $0.turnId == nil && ($0.state == .sending || $0.state == .queued) }
                 if let (ti, si) = localSteer(nonce: n) {

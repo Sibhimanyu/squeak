@@ -18,22 +18,34 @@ struct CloudLayerTests {
         DaemonClient(baseURL: URL(string: "http://127.0.0.1:1")!, transport: t, tokenProvider: { "tok" })
     }
     private func decode(_ json: String) throws -> CloudState { try JSONDecoder().decode(CloudState.self, from: Data(json.utf8)) }
+    /// A hosted block as `HostedCloud.view` builds it: `state`, `signInUrl` and `webUrl` are always there.
+    private func hosted(_ fields: String) throws -> HostedCloud? {
+        try decode(#"{"hosted":{\#(fields),"signInUrl":"https://x.test/app/index.html","webUrl":"https://x.test/web"}}"#).hosted
+    }
 
     @Test func decodesTheFullBlock() throws {
-        let s = try decode(#"{"hosted":{"state":"error","email":"a@b.c","error":"Relay unreachable.","legacy":"firebase","moving":false}}"#)
-        #expect(s.hosted == HostedCloud(phase: .error, email: "a@b.c", error: "Relay unreachable.", legacy: .firebase, moving: false))
+        let s = try hosted(#""state":"error","email":"a@b.c","error":"Relay unreachable.","legacy":"firebase","moving":false"#)
+        #expect(s == HostedCloud(phase: .error, email: "a@b.c", error: "Relay unreachable.", legacy: .firebase, moving: false,
+                                 signInUrl: "https://x.test/app/index.html", webUrl: "https://x.test/web"))
     }
 
     @Test func decodesAPartialBlock() throws {
-        let s = try decode(#"{"hosted":{"state":"ready","legacy":null}}"#)
-        #expect(s.hosted?.phase == .ready)
-        #expect(s.hosted?.email == nil)
-        #expect(s.hosted?.legacy == nil)
+        let s = try hosted(#""state":"ready","legacy":null"#)
+        #expect(s?.phase == .ready)
+        #expect(s?.email == nil)
+        #expect(s?.legacy == nil)
+    }
+
+    @Test func aBlockWithoutAnAlwaysSentFieldIsNotRead() throws {
+        // `state`, `signInUrl` and `webUrl` are in every view the daemon builds; a block missing one is dropped.
+        #expect(try decode(#"{"hosted":{"signInUrl":"https://x.test/a","webUrl":"https://x.test/w"}}"#).hosted == nil)
+        #expect(try decode(#"{"hosted":{"state":"ready","webUrl":"https://x.test/w"}}"#).hosted == nil)
+        #expect(try decode(#"{"hosted":{"state":"ready","signInUrl":"https://x.test/a"}}"#).hosted == nil)
     }
 
     @Test func anAbsentBlockOrUnknownValuesDecodeQuietly() throws {
         #expect(try decode("{}").hosted == nil)
-        let h = try decode(#"{"hosted":{"state":"future","legacy":"other"}}"#).hosted
+        let h = try hosted(#""state":"future","legacy":"other""#)
         #expect(h?.phase == nil && h?.legacy == nil)
         #expect(h?.statusSentence() == nil)
     }
@@ -74,7 +86,7 @@ struct CloudLayerTests {
         #expect(HostedCloud(phase: .needsSignIn).connectionLine(accountKnown: false) == nil)
         #expect(HostedCloud(phase: .needsSignIn).connectionLine(accountKnown: true)?.retry == true)
         #expect(HostedCloud(phase: nil).connectionLine(accountKnown: true) == nil)
-        #expect(try decode(#"{"hosted":{"state":"connecting","moveDeferred":true}}"#).hosted?.moveDeferred == true)
+        #expect(try hosted(#""state":"connecting","moveDeferred":true"#)?.moveDeferred == true)
     }
 
     @Test func legacySentencePerKindAndMoving() {

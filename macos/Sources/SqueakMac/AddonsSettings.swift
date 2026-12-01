@@ -108,7 +108,7 @@ private struct ExtensionRow: View {
     }
 
     private func remove() {
-        // An older daemon has no switch for calls: the page holds its settings.
+        // Calls that are not set up have no switch: the page holds their settings.
         if item.kind == .calls, !item.callsConfigured, let section = item.section { model.openSettingsInPlace(section) } else { confirmingRemove = true }
     }
 

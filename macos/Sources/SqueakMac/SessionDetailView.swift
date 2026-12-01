@@ -492,7 +492,7 @@ struct SessionDetail: View {
             }
         )
         .environment(\.attachedPictures, attached)
-        // Only a steer the host holds that is no step of any turn here (an older host) is drawn on its own.
+        // Only a steer the host holds that is no step of any turn here is drawn on its own.
         ForEach(feed.looseSteers) { card in
             SteerCard(text: card.text, state: .waiting(helper: card.waitingForHelper ? (card.helper ?? "helper") : nil), cwd: nil,
                       sendNow: card.canSendNow ? { await model.nativeSendSteerNow(session, card.id) } : nil)
@@ -924,7 +924,7 @@ struct SessionDetail: View {
     }
 
     /// `@` lists the chat's folder; `/` draws the daemon's list as served (built-ins first). A native chat asks for its
-    /// own list; an older daemon without that route, and add-on chats, get the folder's list.
+    /// own list; a chat whose host has no such list (404), and add-on chats, get the folder's list.
     private var pickerSource: ComposerPickerSource? {
         guard let cwd = session.cwd, !cwd.isEmpty else { return nil }
         let host = model.nativeHost, hostId = session.key.hostSessionId

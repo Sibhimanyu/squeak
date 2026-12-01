@@ -23,7 +23,7 @@ final class PermissionExplainerModel {
     }
 
     /// One reading. Squeak Hands holds Accessibility, Automation and Location itself; the daemon asks it
-    /// (`GET /control/hands/grants`). Only when that gives nothing (an old daemon or Hands) do they stay
+    /// (`GET /control/hands/grants`). Only when that gives nothing (Hands is off or not installed) do they stay
     /// `unreadable` until the person says they are on.
     func refresh() async {
         guard !demo else { return }

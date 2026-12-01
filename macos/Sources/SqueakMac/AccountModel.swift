@@ -150,7 +150,7 @@ final class AccountModel: NSObject, ASWebAuthenticationPresentationContextProvid
         await refresh()
     }
 
-    /// nil = not offered (an older daemon, or a cloud that is not Squeak's own).
+    /// nil = not offered (the daemon sends it only on Squeak's own hosted cloud).
     var keepHistoryInCloud: Bool? { state?.keepHistoryInCloud }
 
     func setKeepHistoryInCloud(_ on: Bool) async {

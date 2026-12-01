@@ -32,7 +32,7 @@ import Testing
         #expect(calls(VoiceSettings(mode: "off", enabled: false)).callsConfigured == false)
         #expect(calls(VoiceSettings(mode: "direct")).status == .added)
         #expect(String(data: VoiceSettings.enabledRequestBody(false), encoding: .utf8) == "{\"enabled\":false}")
-        let decoded = try JSONDecoder().decode(VoiceSettings.self, from: Data("{\"mode\":\"direct\",\"enabled\":false}".utf8))
+        let decoded = try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data("{\"mode\":\"direct\",\"enabled\":false}"))
         #expect(decoded.enabled == false && decoded.callsOn == false)
     }
 

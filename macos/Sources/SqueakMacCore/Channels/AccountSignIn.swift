@@ -7,12 +7,12 @@ public struct AccountState: Decodable, Sendable, Equatable {
     public var email: String?
     /// Present only when the Mac's cloud is Catalyst.
     public var signInUrl: String?
-    /// When true, the owner approves their own devices too; nil from an older daemon (treated as off).
+    /// When true, the owner approves their own devices too; nil when no account is linked (treated as off).
     public var askOwnDevices: Bool?
-    /// When the account's photo last changed (ms); nil = none, or an older daemon.
+    /// When the account's photo last changed (ms); nil = no photo, or no account.
     public var avatarAt: Double?
-    /// "Keep recent chats in Squeak's cloud (encrypted)": present only on Squeak's hosted cloud with a daemon that has it;
-    /// nil hides the switch (an older daemon, or a cloud of your own).
+    /// "Keep recent chats in Squeak's cloud (encrypted)": present only on Squeak's hosted cloud;
+    /// nil hides the switch (a cloud of your own).
     public var keepHistoryInCloud: Bool?
 
     public init(linked: Bool = false, email: String? = nil, signInUrl: String? = nil, askOwnDevices: Bool? = nil, avatarAt: Double? = nil,
@@ -23,7 +23,7 @@ public struct AccountState: Decodable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        linked = (try? c.decode(Bool.self, forKey: .linked)) ?? false
+        linked = try c.decode(Bool.self, forKey: .linked)   // always sent (`accountState` in remote-bridge.ts)
         email = (try? c.decode(String.self, forKey: .email)).flatMap { $0.isEmpty ? nil : $0 }
         signInUrl = (try? c.decode(String.self, forKey: .signInUrl)).flatMap { $0.isEmpty ? nil : $0 }
         askOwnDevices = try? c.decode(Bool.self, forKey: .askOwnDevices)
@@ -37,7 +37,7 @@ public struct AccountState: Decodable, Sendable, Equatable {
 
 /// `POST /control/remote/account/link` answer.
 public struct AccountLinkResult: Decodable, Sendable, Equatable {
-    /// The daemon's sentence for a body it does not accept; how an older daemon answers `{ ticket, token }`.
+    /// The daemon's sentence for a body it does not accept; the daemon's answer to a link body it cannot read.
     public static let unreadable = "That sign-in could not be read. Sign in again."
     public var ok: Bool
     public var email: String?

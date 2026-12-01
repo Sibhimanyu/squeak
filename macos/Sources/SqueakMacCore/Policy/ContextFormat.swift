@@ -70,7 +70,7 @@ public enum ContextFormat {
                 compact: state)
         }
 
-        /// The real rule: the chat compacts at its threshold; an older host that did not say keeps the vague line.
+        /// The real rule: the chat compacts at its threshold; a chat whose threshold is not known keeps the vague line.
         public static func autoLine(_ at: Int??) -> String {
             switch at {
             case .none: return "Compacts automatically near the limit"

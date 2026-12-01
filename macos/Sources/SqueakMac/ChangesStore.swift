@@ -82,7 +82,7 @@ final class ChangesStore {
         let read = try? await readChanges(sessionKey: sessionKey)
         lastRead = Date()
         guard let read else {
-            // Older daemon, no folder, not a repository: nothing to draw, and nothing to say but "no changes".
+            // No folder, not a repository, or an unreadable read: nothing to draw, and nothing to say but "no changes".
             if changes != nil { changes = nil }
             phase = .unavailable
             return

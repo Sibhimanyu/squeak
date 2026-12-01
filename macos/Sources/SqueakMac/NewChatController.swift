@@ -297,7 +297,7 @@ extension AppModel {
         }
     }
 
-    /// The models a new chat can pick from; empty from an older daemon or when it can't be reached.
+    /// The models a new chat can pick from; empty when it can't be read.
     func newChatModels() async -> [DaemonChatModel] {
         if demoMode { return DemoData.chatModels }
         if !chatModels.isEmpty { return chatModels }

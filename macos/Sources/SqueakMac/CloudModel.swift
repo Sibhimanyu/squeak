@@ -3,7 +3,7 @@ import Observation
 import SqueakMacCore
 
 /// Settings › Account's cloud block and the pairing steps: what the daemon says about Squeak's hosted cloud.
-/// `available` is false until the daemon answers `/control/cloud`; a 404 (an older daemon) hides the block.
+/// `available` is false until the daemon answers `/control/cloud`; a 404 (no `/control/cloud` route: the cloud is off) hides the block.
 @MainActor @Observable
 final class CloudModel {
     private(set) var state: CloudState?
@@ -23,7 +23,7 @@ final class CloudModel {
         do {
             if let s = try await client.cloudState() { state = s; available = true } else { state = nil; available = false }
         } catch {
-            // The daemon being down or busy is not "older": keep what was shown.
+            // The daemon being down or busy is not "cloud off": keep what was shown.
         }
     }
 

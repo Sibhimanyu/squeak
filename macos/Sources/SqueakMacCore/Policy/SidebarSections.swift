@@ -183,7 +183,7 @@ public struct SharedThreadRow: Equatable, Sendable, Identifiable {
     public var state: PondThreadState
     public var lastActivityAt: Date?
     public var avatar: AvatarSpec
-    /// "approval" or "question" while the thread waits on a person; nil otherwise and from an older host.
+    /// "approval" or "question" while the thread waits on a person; nil otherwise.
     public var waitingOn: String?
     public var id: String { "\(pondId)/\(threadId)" }
 
