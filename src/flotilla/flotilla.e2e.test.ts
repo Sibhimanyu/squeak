@@ -804,7 +804,7 @@ describe("the Owner answers an access request (13.2b)", () => {
     expect(lines).toHaveLength(1);
     expect(lines[0]!.ref).toBe("ans-key-0005");
     expect(lines[0]!.text).toMatch(/^declined the duck "Fix the footer": Not now x+$/);
-    expect(lines[0]!.text.length).toBeLessThanOrEqual("declined the duck \"Fix the footer\": ".length + 200);
+    expect(lines[0]!.text.length).toBeLessThanOrEqual('declined the duck "Fix the footer": '.length + 200);
     expect(started).toHaveLength(2);
     await expect(A.service.answerRequest(pondId, "ans-key-0005", { choice: "allow-once" })).rejects.toMatchObject({
       status: 409,

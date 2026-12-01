@@ -312,7 +312,10 @@ export class FlotillaRoutes {
       method === "POST"
     ) {
       const body = await ctx.body();
-      if (body.pondId !== pondId || Object.keys(body).some((k) => k !== "pondId" && !(d === "decline" && k === "reason")))
+      if (
+        body.pondId !== pondId ||
+        Object.keys(body).some((k) => k !== "pondId" && !(d === "decline" && k === "reason"))
+      )
         throw new FlotillaError("the body is { pondId }, and a reason for a decline");
       const reason = body.reason;
       if (reason !== undefined && typeof reason !== "string") throw new FlotillaError("the reason is text");

@@ -23,12 +23,7 @@ import {
 import type { ChannelDoc } from "../cloud/store.js";
 import { realtimeDatabaseOrigin, relayBaseUrl, type CloudLocation } from "../cloud/location.js";
 import { readKey } from "../shared/pond-wire.js";
-import {
-  type AnswerChoice,
-  type AskableAction,
-  DECLINE_REASON_MAX,
-  type MemberAsk,
-} from "../shared/pond-documents.js";
+import { type AnswerChoice, type AskableAction, DECLINE_REASON_MAX, type MemberAsk } from "../shared/pond-documents.js";
 import {
   generateMemberKey,
   memberIdOf,

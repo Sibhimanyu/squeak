@@ -378,6 +378,18 @@ describe("flotilla routes", () => {
     expect((await h.call("POST", `/native/ponds/${pond.id}/policy`, { nonsense: 1 })).status).toBe(400);
   });
 
+  it("answering a request is token-gated route work: an unknown request is a 404, a bad body a 400 (13.2b)", async () => {
+    const h = await boot(true, null);
+    const pond = (await h.call("POST", "/native/ponds", { name: "Ans", projectId: "proj-Ans" })).json.pond;
+    const base = `/native/ponds/${pond.id}/requests/nope-key-0001`;
+    expect((await h.call("POST", `${base}/allow-once`, { pondId: pond.id })).status).toBe(404);
+    expect((await h.call("POST", `${base}/always-allow`, { pondId: pond.id })).status).toBe(404);
+    expect((await h.call("POST", `${base}/decline`, { pondId: pond.id, reason: "Not now" })).status).toBe(404);
+    expect((await h.call("POST", `${base}/allow-once`, {})).status).toBe(400);
+    expect((await h.call("POST", `${base}/allow-once`, { pondId: pond.id, reason: "x" })).status).toBe(400);
+    expect((await h.call("POST", `${base}/decline`, { pondId: pond.id, reason: 5 })).status).toBe(400);
+  });
+
   it("every row of the list carries canStartHere as a boolean, and the view carries me.can and the offer", async () => {
     const h = await boot(true, null, ({ store }) => ({ projects: () => store.listProjects() }));
     h.store.createProject({ name: "One", rootPath: os.tmpdir(), defaultBranch: "main" });

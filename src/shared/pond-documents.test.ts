@@ -123,4 +123,16 @@ describe("pond documents: one definition the daemon and the web read", () => {
     expect(readMemberAct({ withdraw: { key: "x" } })).toBeNull();
     expect(readMemberAct({ answer: { key: "key-12345" } })).toBeNull();
   });
+
+  it("reads an Owner's answer strictly: a key, one of three choices, a reason cut to 200 characters (13.2b)", () => {
+    const answer = { key: "key-12345", choice: "decline" as const, reason: "Ask in the Room" };
+    expect(readMemberAct(wire({ key: "key-99999", answer }))).toEqual({ key: "key-99999", answer });
+    expect(readMemberAct(wire({ answer: { key: "key-12345", choice: "allow-once" } }))).toEqual({
+      answer: { key: "key-12345", choice: "allow-once" },
+    });
+    expect(readMemberAct({ answer: { ...answer, reason: "x".repeat(500) } })?.answer?.reason).toHaveLength(200);
+    expect(readMemberAct({ answer: { key: "key-12345", choice: "maybe" } })).toBeNull();
+    expect(readMemberAct({ answer: { key: "x", choice: "allow-once" } })).toBeNull();
+    expect(readMemberAct({ answer: { key: "key-12345", choice: "decline", reason: 5 } })).toBeNull();
+  });
 });
