@@ -3401,6 +3401,10 @@ describe("NativeServer canvases, settings, notebook, planner and Stream routes, 
       body: { error: "no such project" },
     });
     expect(await json("DELETE", "/native/projects/clone")).toMatchObject({ status: 404, body: { error: "not found" } });
+    expect(await json("DELETE", "/native/projects/%zz")).toMatchObject({
+      status: 400,
+      body: { error: "bad project key" },
+    });
     const busy = store.createWorkspace({ projectId: pond.id, name: "w", path: pond.rootPath, branch: "w" });
     const chat = store.createSession({
       cwd: pond.rootPath,
@@ -3518,6 +3522,15 @@ describe("NativeServer canvases, settings, notebook, planner and Stream routes, 
     expect(typeof saved.body.modifiedAt).toBe("number");
     expect(await json("PUT", `/native/canvases/artboard?${q}&id=${first}`, { html: 5 })).toMatchObject({ status: 400 });
     expect(await json("PUT", `/native/canvases/artboard?${q}&id=..%2Fx`, { html: "x" })).toMatchObject({ status: 400 });
+    // The artboard's own cap (twice the HTML cap) is wider than the ladder's 1 MiB; the other canvas routes keep 1 MiB.
+    const wide = await send("PUT", `/native/canvases/artboard?${q}&id=${first}`, {
+      body: JSON.stringify({ html: "x".repeat(1024 * 1024 + 10) }),
+    });
+    expect(wide.status).toBe(400);
+    const tooBig = await send("POST", `/native/canvases/manage?${q}`, {
+      body: JSON.stringify({ op: "add", name: "x".repeat(1024 * 1024 + 10) }),
+    });
+    expect([tooBig.status, JSON.parse(tooBig.text)]).toEqual([413, { error: "body too large" }]);
     const plain = await send("PUT", `/native/canvases/artboard?${q}&id=${first}`, { body: "{}", type: "text/plain" });
     expect([plain.status, JSON.parse(plain.text)]).toEqual([415, { error: "JSON only" }]);
     expect((await json("GET", base)).body.canvases[0].artboards).toBe(2);
@@ -3606,6 +3619,12 @@ describe("NativeServer canvases, settings, notebook, planner and Stream routes, 
       status: 400,
       body: { error: "path is required" },
     });
+    expect(await json("GET", `${base}/changes/file?path=a%00b`)).toMatchObject({
+      status: 400,
+      body: { error: "path is required" },
+    });
+    const changes = await json("GET", `${base}/changes`);
+    expect(changes).toMatchObject({ status: 404, body: { error: "this stream has no changes to read" } });
     expect(await json("GET", `${base}/run`)).toMatchObject({ status: 200 });
     expect(await json("POST", `${base}/run`, {})).toMatchObject({
       status: 400,
