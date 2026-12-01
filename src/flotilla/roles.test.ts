@@ -115,14 +115,14 @@ function seedHeld(
   r: { requestId: string; text: string; title?: string; agent: "claude" | "codex" },
 ) {
   const svc = A.service as unknown as {
-    startRequest(from: { id: string; name: string }, r: Record<string, unknown>): unknown;
+    startQueue: { startRequest(from: { id: string; name: string }, r: Record<string, unknown>): unknown };
     pond(id: string): { requests?: unknown[] };
     save(): void;
   };
   const pond = svc.pond(pondId);
   pond.requests = [
     ...(pond.requests ?? []),
-    svc.startRequest({ id: B.service.me.id, name: "Aarav2" }, { ...r, model: "m" }),
+    svc.startQueue.startRequest({ id: B.service.me.id, name: "Aarav2" }, { ...r, model: "m" }),
   ];
   svc.save();
 }

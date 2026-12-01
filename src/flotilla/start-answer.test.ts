@@ -36,7 +36,6 @@ function mac(name: string) {
 
 interface Inside {
   commandRefusal(kind: string, reason: string): string;
-  ownerStarter: ((pondId: string, request: { memberId: string }) => Promise<void>) | null;
   pond(id: string): { requests?: Array<{ state: string }> };
   identity: { id: string };
 }
@@ -96,7 +95,7 @@ describe("one start answer", () => {
     const A = mac("Sibhi");
     const created = await A.createPond({ name: "Site", projectId: "p1", gitRemote: "git@github.com:a/s.git" });
     const started: string[] = [];
-    inside(A).ownerStarter = async (_p, r) => void started.push(r.memberId);
+    A.setOwnerStarter(async (_p, r) => void started.push(r.memberId));
     expect(A.startAnswer(created.id).where).toBe("this-mac");
     const id = inside(A).identity.id;
     await A.applyMemberAct(
