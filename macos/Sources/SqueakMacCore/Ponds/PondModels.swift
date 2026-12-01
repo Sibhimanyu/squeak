@@ -177,10 +177,12 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
 public struct PondConnectionInfo: Sendable, Equatable, Decodable {
     public var state: PondConnection
     public var line: String
+    /// Only while the Owner's Mac is offline: what a Member's ask is doing meanwhile ("Sibhi will see this when their Mac is back"), the daemon's words.
+    public var waiting: String?
 
-    public init(state: PondConnection, line: String) { self.state = state; self.line = line }
+    public init(state: PondConnection, line: String, waiting: String? = nil) { self.state = state; self.line = line; self.waiting = waiting }
 
-    enum CodingKeys: String, CodingKey { case state, line }
+    enum CodingKeys: String, CodingKey { case state, line, waiting }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -189,6 +191,7 @@ public struct PondConnectionInfo: Sendable, Equatable, Decodable {
         }
         self.state = state
         self.line = c.lenient(String.self, .line) ?? ""
+        self.waiting = c.lenient(String.self, .waiting).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 
@@ -439,14 +442,17 @@ public struct PondMe: Sendable, Equatable, Decodable {
     public var can: PondVerdicts
     /// This person's effective policy; absent on a Pond that never set one.
     public var policy: PondEffectivePolicy? = nil
+    /// `me.askable`: the refused actions in `can` that an Owner's grant could lift (13.4a). Unknown names are skipped.
+    public var askable: [String] = []
 
-    enum CodingKeys: String, CodingKey { case id, name, role, nest, can, policy }
+    enum CodingKeys: String, CodingKey { case id, name, role, nest, can, policy, askable }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         can = try c.decode(PondVerdicts.self, forKey: .can)
         policy = c.lenient(PondEffectivePolicy.self, .policy)
+        askable = c.lenient([String].self, .askable) ?? []
         name = try c.decode(String.self, forKey: .name)
         role = PondRole(raw: try c.decode(String.self, forKey: .role))
         nest = c.lenient(String.self, .nest)
@@ -470,8 +476,10 @@ public struct PondDetail: Sendable, Equatable, Decodable {
     public var starts: [PondPendingStart]
     /// The Pond's policy as the Owner set it (nil on a Pond that never set one: Room first, nothing custom).
     public var policy: PondPolicy?
+    /// Every open request: all of them on the Owner's Mac, a Member's own (`mine`) on theirs; empty from an older host.
+    public var requests: [AccessRequestRow]
 
-    enum CodingKeys: String, CodingKey { case pond, members, threads, ripples, presence, holds, me, starts, offline, asOf, offlineLine, policy }
+    enum CodingKeys: String, CodingKey { case pond, members, threads, ripples, presence, holds, me, starts, offline, asOf, offlineLine, policy, requests }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -484,6 +492,7 @@ public struct PondDetail: Sendable, Equatable, Decodable {
         me = try c.decode(PondMe.self, forKey: .me)
         starts = c.list(PondPendingStart.self, .starts)
         policy = c.lenient(PondPolicy.self, .policy)
+        requests = c.list(AccessRequestRow.self, .requests)
         // The contract puts `offline` on the pond; a host may also write it beside it.
         if c.lenient(Bool.self, .offline) == true { pond.offline = true }
         if pond.asOf == nil { pond.asOf = PondTime.decode(c, CodingKeys.asOf) }
@@ -495,7 +504,7 @@ public struct PondDetail: Sendable, Equatable, Decodable {
         presence: [PondPresenceEntry] = [], holds: [PondHold] = [], me: PondMe = PondMe(id: ""),
         starts: [PondPendingStart] = []
     ) {
-        self.starts = starts
+        self.starts = starts; self.requests = []
         self.pond = pond; self.members = members; self.threads = threads; self.ripples = ripples
         self.presence = presence; self.holds = holds; self.me = me
     }
@@ -503,8 +512,8 @@ public struct PondDetail: Sendable, Equatable, Decodable {
     /// This Mac's person: the member the host marks `you`, else the one `me` names.
     public var meMember: FlockMember? { members.first { $0.you } ?? members.first { $0.id == me.id } }
     public var myRole: PondRole { me.role }
-    /// What this person may do here: the daemon's `me.can`. Views ask this.
-    public var can: PondCan { PondCan(me.can) }
+    /// What this person may do here: the daemon's `me.can`, plus what it lists as askable. Views ask this.
+    public var can: PondCan { PondCan(me.can, askable: Set(me.askable.compactMap(PondAction.init(rawValue:)))) }
     /// The policy that applies to this person.
     public var myPolicy: PondEffectivePolicy? { me.policy ?? meMember?.policy }
     /// One member's `can`, for the per-person menu.

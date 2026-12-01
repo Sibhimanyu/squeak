@@ -74,12 +74,18 @@ public struct PondDashboardHeader: Sendable, Equatable {
         public var canWrite: Bool
         /// The daemon's sentence on whether a Duck can check its work in this Pond; nil: draw nothing.
         public var checkWorkLine: String?
+        /// The Pond's requests (`requests`): a Member's own open ask turns the Ask button into "Asked <Owner> · waiting".
+        public var requests: [AccessRequestRow]
+        /// The daemon's connection, whose `waiting` sentence says what a waiting ask is doing while the Owner's Mac is away.
+        public var connectionInfo: PondConnectionInfo?
 
         public init(
             role: PondRole, hasPond: Bool = true, isLocal: Bool = false, plainFolder: Bool = false, isRemote: Bool = false,
             ownerName: String? = nil, people: Int = 1, connection: PondConnection = .live, connectionLine: String? = nil, start: PondChrome.Start = .own,
-            canWrite: Bool = true, can: PondCan? = nil, startReason: String? = nil, checkWorkLine: String? = nil
+            canWrite: Bool = true, can: PondCan? = nil, startReason: String? = nil, checkWorkLine: String? = nil,
+            requests: [AccessRequestRow] = [], connectionInfo: PondConnectionInfo? = nil
         ) {
+            self.requests = requests; self.connectionInfo = connectionInfo
             self.checkWorkLine = checkWorkLine
             self.can = can ?? PondCan(); self.startReason = startReason
             self.role = role; self.hasPond = hasPond; self.isLocal = isLocal; self.plainFolder = plainFolder; self.isRemote = isRemote
@@ -92,6 +98,10 @@ public struct PondDashboardHeader: Sendable, Equatable {
     public enum Start: Sendable, Equatable {
         case open(label: String, help: String)
         case closed(reason: String)
+        /// A refused start the daemon says an Owner's grant could lift: "Ask Sibhi", with the daemon's reason beside it (13.4a).
+        case ask(label: String, reason: String)
+        /// After asking: "Asked Sibhi · waiting" and Withdraw; `waiting` is the daemon's sentence while the Owner's Mac is offline.
+        case asked(line: String, withdrawKey: String, waiting: String?)
         case hidden
     }
 
@@ -138,7 +148,14 @@ public struct PondDashboardHeader: Sendable, Equatable {
         case .hidden:
             start = .closed(reason: closedStartReason(f))
         }
-        if !f.can.allows(.startDuck) { start = .closed(reason: closedStartReason(f)) }
+        if !f.can.allows(.startDuck) {
+            start = .closed(reason: closedStartReason(f))
+            if let asked = AskOwner.asked(.startDuck, requests: f.requests, ownerName: f.ownerName, connection: f.connectionInfo) {
+                start = .asked(line: asked.line, withdrawKey: asked.withdrawKey, waiting: asked.waiting)
+            } else if case .askOwner(let label)? = AskOwner.offer(.startDuck, can: f.can, ownerName: f.ownerName) {
+                start = .ask(label: label, reason: closedStartReason(f))
+            }
+        }
         if case .closed(let reason) = start { closedLine = reason }
 
         let owns = f.role == .owner && !f.isRemote

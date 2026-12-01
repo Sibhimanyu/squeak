@@ -10,11 +10,14 @@ import SqueakMacCore
 enum PondSheet: Identifiable, Equatable {
     case invite(pondId: String)
     case people(pondId: String)
+    /// 13.4a: the small sheet a Member asks the Owner with (message optional).
+    case askOwner(pondId: String)
 
     var id: String {
         switch self {
         case .invite(let id): "invite:\(id)"
         case .people(let id): "people:\(id)"
+        case .askOwner(let id): "ask:\(id)"
         }
     }
 }
@@ -650,6 +653,16 @@ final class PondsModel {
             case .inviteAgain: _ = try await self.client!.inviteAgain(pond: pond, invite: invite.id)
             }
         }
+    }
+
+    /// A Member asks the Owner to start a Duck (13.4a). `key` is the sheet's idempotency key: Try again passes the same one.
+    func askOwner(pond: String, action: PondAction, text: String, key: String) async -> Bool {
+        await act("ask:\(pond)", pond: pond, success: nil) { try await self.client!.askOwner(pond: pond, action: action, text: text, key: key) }
+    }
+
+    /// Withdraw on the "Asked <Owner> · waiting" control: settles the Owner's Needs you item.
+    func withdrawAsk(pond: String, key: String) async {
+        _ = await act("withdraw-ask:\(pond)", pond: pond, success: nil) { try await self.client!.withdrawAsk(pond: pond, key: key) }
     }
 
     func rotateKey(pond: String) async {

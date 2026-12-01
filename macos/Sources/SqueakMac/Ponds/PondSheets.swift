@@ -16,7 +16,59 @@ extension View {
             switch sheet {
             case .invite(let pondId): InvitePondSheet(pondId: pondId)
             case .people(let pondId): PeopleSheet(pondId: pondId)
+            case .askOwner(let pondId): AskOwnerSheet(pondId: pondId)
             }
+        }
+    }
+}
+
+// MARK: Ask the Owner (13.4a, mock ask-the-owner 1b)
+
+struct AskOwnerSheet: View {
+    let pondId: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    /// One key per sheet: a retry of the same ask is the same request.
+    @State private var key = UUID().uuidString.lowercased()
+    @State private var sending = false
+    private var ponds: PondsModel { .shared }
+    private var owner: String { AskOwner.firstName(ponds.ponds.first { $0.id == pondId }?.ownerName) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.l) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(verbatim: "Ask \(owner) to start a Duck").font(Typo.title).foregroundStyle(Theme.ink)
+                Text(verbatim: "\(owner) will see this in Needs you and get a notification.").font(Typo.footnote).foregroundStyle(Theme.muted)
+            }
+            VStack(alignment: .leading, spacing: Space.s) {
+                Text("Message \u{00B7} optional").font(Typo.footnote).foregroundStyle(Theme.muted)
+                TextField("Start a Duck to fix the login page", text: $text, axis: .vertical).textFieldStyle(.plain).font(Typo.body)
+                    .lineLimit(3...6).padding(10).frame(minHeight: 70, alignment: .topLeading)
+                    .background(Theme.bg, in: RoundedRectangle(cornerRadius: Radius.control))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.lineStrong))
+            }
+            if let note = ponds.note {
+                Text(verbatim: note).font(Typo.footnote).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+            }
+            HStack(spacing: Space.s) {
+                Spacer(minLength: 0)
+                Button("Cancel") { dismiss() }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+                Button { send() } label: { Text(verbatim: "Ask \(owner)").lineLimit(1).fixedSize() }
+                    .buttonStyle(PondPrimaryButtonStyle()).disabled(sending).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(Space.xl).frame(width: 460).background(Theme.surface)
+        .onAppear { ponds.note = nil }
+    }
+
+    private func send() {
+        sending = true
+        // Left empty, the request still says what it is for: the daemon words it from the action.
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            let ok = await ponds.askOwner(pond: pondId, action: .startDuck, text: words.isEmpty ? "Start a Duck" : words, key: key)
+            sending = false
+            if ok { dismiss() }
         }
     }
 }
