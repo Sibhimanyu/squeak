@@ -9,7 +9,7 @@ const src = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 /** File (relative to src/) and the reason it may keep renameSync. */
 const EXCLUDED: Record<string, string> = {
   "native/agent-sdk.ts": "moves a whole downloaded install folder into place",
-  "native/store.ts": "VACUUM INTO copy of native.db, renamed into place",
+  "native/store-schema.ts": "VACUUM INTO copy of native.db, renamed into place",
   "native/disk-cleanup.ts": "moves a whole folder to the trash destination",
   "remote/remote-bridge.ts": "the account avatar is binary photo bytes (the JSON config save uses json-file)",
 };
