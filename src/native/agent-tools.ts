@@ -1063,7 +1063,7 @@ export class AgentTools {
         ...(threadOf ? { threadOf } : {}),
         text: card ? renderCard(card) : (args.text as string),
         ...(typeof args.detail === "string" ? { detail: args.detail } : {}),
-        ...(card ? { summary: card.headline, ...(card.details ? { fullBody: card.details } : {}) } : {}),
+        ...(card ? { card } : {}),
         ...(toSessionId ? { toSessionId } : {}),
         ...(summary && toSessionId && !card ? { summary } : {}),
         ...(ask ? { ask } : {}),
