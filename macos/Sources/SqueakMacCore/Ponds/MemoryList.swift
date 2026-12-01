@@ -54,14 +54,14 @@ public struct MemoryListModel: Sendable, Equatable {
     }
 
     static func when(_ e: NativeMemory.Entry, now: Date) -> String {
-        let added = "Added \(ago(now.timeIntervalSince(e.createdAt)))"
+        let added = "Added \(sinceInWords(now.timeIntervalSince(e.createdAt)))"
         // The host starts `lastUsedAt` at the moment of adding: later than that means a Duck has read it.
-        let used = e.lastUsedAt.timeIntervalSince(e.createdAt) > 1 ? "Used \(ago(now.timeIntervalSince(e.lastUsedAt)))" : "Not used yet"
+        let used = e.lastUsedAt.timeIntervalSince(e.createdAt) > 1 ? "Used \(sinceInWords(now.timeIntervalSince(e.lastUsedAt)))" : "Not used yet"
         return "\(added) \u{00B7} \(used)"
     }
 
     /// "just now", "2 minutes ago", "1 hour ago", "yesterday", "3 days ago", "2 weeks ago", "5 months ago".
-    static func ago(_ seconds: TimeInterval) -> String {
+    static func sinceInWords(_ seconds: TimeInterval) -> String {
         let s = Int(max(0, seconds))
         func unit(_ n: Int, _ name: String) -> String { "\(n) \(name)\(n == 1 ? "" : "s") ago" }
         if s < 60 { return "just now" }
