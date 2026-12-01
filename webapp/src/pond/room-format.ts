@@ -46,6 +46,8 @@ export interface RoomTask {
   state: TaskState;
   /** Set while the Task waits for the Owner's approval (a Member made it). */
   approver: string | null;
+  /** Who stopped the Duck holding it (08.5); null on a Task from an Owner Mac that does not send the field. */
+  stoppedBy: string | null;
   result: string | null;
   updatedAt: number;
 }
@@ -101,6 +103,7 @@ export function readRoomTask(value: unknown): RoomTask | null {
     title: doc.title,
     state: doc.state,
     approver: doc.needsApproval?.name ?? null,
+    stoppedBy: doc.state === "working" ? (doc.stopped?.by ?? null) : null,
     result: doc.result ?? null,
     updatedAt: doc.updatedAt,
   };

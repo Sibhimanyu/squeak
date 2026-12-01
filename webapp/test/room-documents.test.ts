@@ -256,6 +256,7 @@ describe("Room documents: shared writers in, web readers out", () => {
       title: "Fix it",
       state: "waiting",
       approver: "Asha",
+      stoppedBy: null,
       result: "Done.",
       updatedAt: 2,
     });
@@ -268,7 +269,18 @@ describe("Room documents: shared writers in, web readers out", () => {
       createdAt: 1,
       updatedAt: 2,
     });
-    expect(readRoomTask(wire(plain))).toMatchObject({ approver: null, result: null });
+    expect(readRoomTask(wire(plain))).toMatchObject({ approver: null, stoppedBy: null, result: null });
+    const held = taskDocOf({
+      id: "t",
+      messageId: "m",
+      text: "",
+      title: "T",
+      state: "working",
+      stopped: { by: "Sibhi", at: 3 },
+      createdAt: 1,
+      updatedAt: 2,
+    });
+    expect(readRoomTask(wire(held))).toMatchObject({ stoppedBy: "Sibhi" });
   });
 
   it("the web's Room readers are the shared strict ones: what a viewer no longer sees", () => {

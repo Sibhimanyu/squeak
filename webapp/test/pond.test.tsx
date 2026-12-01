@@ -408,6 +408,25 @@ describe("Room tab", () => {
     expect(q(".composer .note")).toBeNull();
   });
 
+  it('a Task a person stopped reads "Stopped by <name>", text only; one without the field reads as before', async () => {
+    await open("owner", "#/ponds/p-green/room", (s) => {
+      post(s.mac, 1, "a1", "write the changelog");
+      const task = { v: 1, messageId: "a1", text: "", state: "working", createdAt: 1, updatedAt: 2 };
+      s.mac.put("rtasks", "task-1", {
+        ...task,
+        id: "task-1",
+        title: "Write the changelog",
+        stopped: { by: "Sibhi", at: 3 },
+      });
+      s.mac.put("rtasks", "task-2", { ...task, id: "task-2", title: "Fix the build" });
+    });
+    expect(texts('[data-block="tasks"] li').sort()).toEqual([
+      "Fix the build · working",
+      "Write the changelog · Stopped by Sibhi",
+    ]);
+    expect(q('[data-block="tasks"] button, [data-block="tasks"] a')).toBeNull();
+  });
+
   it("a Viewer reads, sees the reason in one line, and has no box, no Make task and no Start a Duck", async () => {
     await open("viewer", "#/ponds/p-green/room", (s) => post(s.mac, 1, "a1", "readable"));
     expect(texts('[data-feed="room"] .bubble p')).toEqual(["readable"]);
