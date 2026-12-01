@@ -463,7 +463,34 @@ accepts an older Member's `start`.
 - Decline keeps the request as `declined` in `requests` for 24 h and blocks the same person asking the same action
   again; the rule reads only that record, never the capped `asked`/`answered` caches. After 24 h it is purged.
   Withdraw (by the person who asked) and Allow remove the request.
-- Allow once / Always allow (and a reasoned Decline) are 13.2b; only Decline exists here.
+
+### Answering (13.2b)
+
+The Owner answers an open request one of three ways. All three are the Owner's alone (`approve-start`), settle the request
+once (a second answer is a 409, an unknown request a 404), and are token-gated like every control route (no CORS).
+
+- **Allow once**: the Owner's Mac records a one-time grant (`LocalPond.grants`: person, action, request key; never in the
+  cloud) and replays the request. The replay consumes the grant and asks `decide` again with `ctx.granted`, which lifts an
+  `askable` refusal and nothing else, so only that person's own request can use it. A start-duck starts the Duck with the
+  Member's message (agent, model and title from the request); a message-duck delivers the Member's words to that Duck,
+  attributed to them. A request replays once (`replayed`); a second replay is a 409. Policy is unchanged. If the replay
+  fails (the Duck is gone, the project is not here) the request goes back to open and the grant is dropped.
+- **Always allow**: writes that person's override through `setPolicy` (signed Pond meta): `startDucks: members` for a
+  start-duck, `reachDucks: direct` for a message-duck. Then the request replays as above (no grant is needed).
+- **Decline** with a reason (cut to 200 characters): the request stays `declined` for 24 h (it blocks asking again) and the
+  Room says `declined ...: <reason>` in the line the Member's Mac already reads (`ln-dec-<key>`).
+
+An answered request stays in `requests` as `allowed` for 24 h, off the open list. The Member's Mac hears an allow from the Room
+line `ln-ok-<key>` (ripple `ref` `ok:<key>`) and stops saying "waiting"; it is not read as a decline.
+
+Routes (`POST /native/ponds/<id>/requests/<key>/...`, body `{ pondId }`):
+
+- `allow-once`, `always-allow`: answer `{ key, state: "allowed" }`.
+- `decline`: body `{ pondId, reason? }`; answer `{ key, state: "declined" }`.
+
+The Owner's web device answers through the Owner's Mac with an `answer` act in the same `rposts` queue:
+`{ key, answer: { key: <request key>, choice: "allow-once" | "always-allow" | "decline", reason? } }`. The Mac applies it only
+from the Owner's own signed device (a Member's is dropped), once per act `key` (the idempotency ledger).
 
 ## Permissions
 

@@ -370,6 +370,15 @@ describe("Pond policy: decide(actor, action, ctx, policy)", () => {
     expect(canMap(member, room)["start-duck"]).toBe(START_FROM_ROOM);
   });
 
+  it("a one-time grant (ctx.granted) lifts an askable refusal and nothing else", () => {
+    expect(decide(member, "start-duck", { via: "direct", granted: true }, room)).toEqual({ ok: true });
+    expect(decide(member, "message-duck", { ...thread("O"), granted: true }, room)).toEqual({ ok: true });
+    for (const action of ["approve-edit", "stop", "invite", "set-policy"] as const)
+      expect(decide(member, action, { ...thread("O"), granted: true }, room).ok, action).toBe(false);
+    expect(decide(viewer, "start-duck", { via: "direct", granted: true }, room).ok).toBe(false);
+    expect(decide(viewer, "message-duck", { ...thread("O"), granted: true }, room).ok).toBe(false);
+  });
+
   it("the per-person view says which setting is their own", () => {
     const policy: PondPolicy = { ...room, overrides: { M: { reachDucks: "direct" } } };
     expect(memberPolicyView(policy, "M")).toEqual({

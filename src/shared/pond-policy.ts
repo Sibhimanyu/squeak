@@ -130,6 +130,11 @@ export interface Context {
    * default) is a person asking for a Duck themselves. Only `direct` is refused under `startDucks: room`.
    */
   via?: "room" | "direct";
+  /**
+   * The Owner allowed this exact request once (13.2b): lifts an `askable` refusal and nothing else. Only the Owner's Mac sets
+   * it, after matching a one-time grant to this person, action and request and consuming it (`FlotillaService.replayRequest`).
+   */
+  granted?: true;
 }
 
 /** `approval`: allowed, but the Owner approves first (a Member's Duck or Task under `members-approval`). */
@@ -176,7 +181,7 @@ function pondLevel(actor: Actor, action: PondAction, ctx: Context, policy: Polic
       if (actor.role === "viewer") return no(WATCH);
       if (owner) return yes;
       const direct = (ctx.via ?? "direct") === "direct";
-      if (policy.startDucks === "room") return direct ? askable(START_FROM_ROOM) : yes;
+      if (policy.startDucks === "room") return direct && !ctx.granted ? askable(START_FROM_ROOM) : yes;
       return policy.startDucks === "members-approval" ? { ok: true, approval: true } : yes;
     }
   }
@@ -200,7 +205,7 @@ function threadLevel(actor: Actor, action: ThreadAction, ctx: Context, policy: P
       if (actor.role === "viewer") return no(WATCH);
       // Room first: a Member says it in the Room. An agent acts inside the Pond, and the Owner is never held back.
       // A Duck a Member started themselves (their own Mac) is theirs to talk to.
-      if (actor.role === "member" && actor.kind === "human" && policy.reachDucks === "room" && !starter)
+      if (actor.role === "member" && actor.kind === "human" && policy.reachDucks === "room" && !starter && !ctx.granted)
         return askable(TALK_IN_ROOM);
       return yes;
     case "answer-question":
