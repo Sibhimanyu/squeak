@@ -9,7 +9,7 @@ import { terminateProcess, trackAgentProcess, untrackAgentProcess } from "./agen
 import { loadAgentSdk } from "./agent-sdk.js";
 import { ApiWaitTracker, STALL_DETAIL, stallMsFromEnv } from "./api-wait.js";
 import { ARTIFACT_TOOLS } from "./agent-settings.js";
-import { isSqueakTool, MCP_SERVER_NAME, type McpEndpoint } from "./agent-tools.js";
+import { isSqueakTool, MCP_SERVER_NAME, subagentDenial, type McpEndpoint } from "./agent-tools.js";
 import { requireAgentBinary } from "./binaries.js";
 import { isInside } from "./placement.js";
 import { READ_ONLY_TOOLS } from "./rules.js";
@@ -302,13 +302,18 @@ export class ClaudeRunner implements Runner {
                 const files = editedFiles(toolName, toolInput);
                 const locked = !reason && files.length > 0 ? hooks.guardEdit?.(files) : null;
                 const barred = !reason && !locked ? hooks.guardTool?.(toolName) : null;
-                if (reason || locked || barred) {
+                // Same bound as canUseTool, but certain in every mode ("Skip approvals" never reaches canUseTool).
+                const bounded =
+                  !reason && !locked && !barred && typeof call.agent_id === "string" && call.agent_id
+                    ? subagentDenial(toolName)
+                    : null;
+                if (reason || locked || barred || bounded) {
                   return {
                     continue: true,
                     hookSpecificOutput: {
                       hookEventName: "PreToolUse",
                       permissionDecision: "deny",
-                      permissionDecisionReason: reason ?? locked ?? barred,
+                      permissionDecisionReason: reason ?? locked ?? barred ?? bounded,
                     },
                   };
                 }
@@ -723,6 +728,9 @@ export class ClaudeRunner implements Runner {
     // A role's tool kinds come first: they bind in every mode (the hook says the same).
     const barred = this.options.hooks.guardTool?.(toolName);
     if (barred) return { behavior: "deny", message: barred };
+    // A subagent never exceeds its Duck (21.13): no question to people, no chats, no hand-offs, no subagents.
+    const bounded = typeof ctx.agentID === "string" && ctx.agentID ? subagentDenial(toolName) : null;
+    if (bounded) return { behavior: "deny", message: bounded };
     if (isSqueakTool(toolName)) return { behavior: "allow", updatedInput: input };
     const refused = readOnlyDenial(this.options.readOnlyRoot, this.options.cwd, toolName, input);
     if (refused) return { behavior: "deny", message: refused };

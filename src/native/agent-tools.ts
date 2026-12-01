@@ -513,6 +513,25 @@ export function isSqueakTool(toolName: string): boolean {
   const name = currentToolName(toolName.slice(MCP_TOOL_PREFIX.length));
   return TOOLS.some((t) => t.name === name) || PLACEMENT_NAMES.has(name);
 }
+const SUBAGENT_BARRED = new Set(["start_chat", "hand_off"]);
+
+/**
+ * Why a subagent (Duckling) may not call this tool, or null. A Duckling never exceeds its Duck: it cannot ask people,
+ * start chats, hand work off or start Ducklings of its own; its Duck does those.
+ */
+export function subagentDenial(toolName: string): string | null {
+  if (toolName === "AskUserQuestion")
+    return "A subagent cannot ask the person. Ask your Duck instead: say what you need in your reply.";
+  if (toolName === "Agent" || toolName === "Task")
+    return "A subagent cannot start subagents. Do the work yourself or tell your Duck.";
+  if (
+    toolName.startsWith(MCP_TOOL_PREFIX) &&
+    SUBAGENT_BARRED.has(currentToolName(toolName.slice(MCP_TOOL_PREFIX.length)))
+  )
+    return "A subagent cannot start chats or hand work off. Ask your Duck instead.";
+  return null;
+}
+
 export function isReadOnlySqueakTool(toolName: string): boolean {
   return toolName.startsWith(MCP_TOOL_PREFIX) && READ_ONLY.has(currentToolName(toolName.slice(MCP_TOOL_PREFIX.length)));
 }
