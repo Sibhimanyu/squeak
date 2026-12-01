@@ -30,6 +30,9 @@ public struct RoomAskCard: Sendable, Equatable {
     public var options: [RoomAskOption]
     /// The Duck is waiting on its question tool: answering sends that request's answer, and "write a different message" opens its chat.
     public var requestId: String? = nil
+    /// The host's format and urgency, carried for drawing (`RoomAskPlan`).
+    public var format: RoomAskFormat? = nil
+    public var urgency: RoomAskUrgency? = nil
 }
 
 /// A duck offering to take a job, or asking to take it after its turn.
@@ -377,7 +380,7 @@ public enum RoomMessages {
         let q = th.ask?.question ?? ""
         let text = q.isEmpty ? (fallback?.outcomeText ?? th.workingOn ?? "Waiting on you") : q
         if let a = th.ask, !a.options.isEmpty || !q.isEmpty {
-            return .ask(RoomAskCard(sessionId: th.sessionId, name: th.duckName, question: text, options: a.options, requestId: a.requestId))
+            return .ask(RoomAskCard(sessionId: th.sessionId, name: th.duckName, question: text, options: a.options, requestId: a.requestId, format: a.format, urgency: a.urgency))
         }
         return .text(text, .attention)
     }

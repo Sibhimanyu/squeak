@@ -14,18 +14,24 @@ public struct ChatStatus: Codable, Equatable, Hashable, Sendable {
         public var reason: Reason
         /// ISO time the chat last changed, as the daemon wrote it; nil when it sent none.
         public var since: String?
+        /// How soon the person is needed (13.7b): `whenever` waits quietly. Absent reads as `now`.
+        public var urgency: String?
+        /// A `whenever` ask: drawn quieter, never counted in the attention number. The host decides; this only reads its word.
+        public var isQuiet: Bool { urgency == "whenever" }
 
-        public init(reason: Reason, since: String? = nil) {
+        public init(reason: Reason, since: String? = nil, urgency: String? = nil) {
             self.reason = reason
             self.since = since
+            self.urgency = urgency
         }
 
-        enum CodingKeys: String, CodingKey { case reason, since }
+        enum CodingKeys: String, CodingKey { case reason, since, urgency }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             reason = (try? c.decodeIfPresent(Reason.self, forKey: .reason)) ?? .question
             since = (try? c.decodeIfPresent(String.self, forKey: .since)) ?? nil
+            urgency = (try? c.decodeIfPresent(String.self, forKey: .urgency)) ?? nil
         }
     }
 

@@ -207,17 +207,31 @@ struct AskCardView: View {
     let open: (String) -> Void
     @State private var text = ""
     @State private var sent = false
+    private var ask: RoomAsk { RoomAsk(question: card.question, options: card.options, format: card.format, urgency: card.urgency) }
+    private var actions: [RoomAskAction] { RoomAskPlan.actions(ask) }
+    private var quiet: Bool { RoomAskPlan.isQuiet(ask) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Lucide(.triangleAlert, size: 13, color: Theme.warning)
-                Text(verbatim: "\(card.name) needs you").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
+                if !quiet { Lucide(.triangleAlert, size: 13, color: Theme.warning) }
+                Text(verbatim: quiet ? "\(card.name) asks" : "\(card.name) needs you").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
+                if quiet { Text("Whenever").font(.system(size: 11)).foregroundStyle(Theme.muted) }
             }
             .padding(.bottom, 6)
             Text(verbatim: card.question).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
-            if !card.options.isEmpty {
-                VStack(spacing: 6) { ForEach(card.options) { o in OptionRow(option: o, disabled: sent) { send(o.letter) } } }.padding(.top, 10)
+            if !actions.isEmpty {
+                // One tap answers, in the order the host sent (13.8a). Yes/No is two buttons; the recommended one is filled.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
+                    ForEach(actions) { a in
+                        Button(a.title) { send(a.letter) }
+                            .buttonStyle(SmallButtonStyle(role: a.isPrimary ? .primary : .secondary)).disabled(sent)
+                            .accessibilityLabel(a.title + (a.isPrimary && card.format == .choices ? ", recommended" : ""))
+                    }
+                }.padding(.top, 10)
+                if let rec = card.options.first(where: \.recommended), card.format != .yesno {
+                    Text(verbatim: "\(card.name) recommends \(rec.text).").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 8)
+                }
             }
             if card.requestId != nil {
                 // A question asked with the question tool is answered by an option; words of one's own go to the chat.
@@ -241,7 +255,7 @@ struct AskCardView: View {
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: 640, alignment: .leading)
         .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(alignment: .leading) { Rectangle().fill(Theme.warning).frame(width: 3) }
+        .overlay(alignment: .leading) { Rectangle().fill(quiet ? Theme.line : Theme.warning).frame(width: 3) }
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .opacity(sent ? 0.6 : 1)
         .accessibilityElement(children: .contain).accessibilityLabel("\(card.name) asks. \(card.question)")
@@ -251,31 +265,6 @@ struct AskCardView: View {
     private func sendText() {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !clean.isEmpty { send(clean) }
-    }
-}
-
-private struct OptionRow: View {
-    let option: RoomAskOption
-    let disabled: Bool
-    let action: () -> Void
-    @State private var hover = false
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 11) {
-                Text(verbatim: option.letter).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.muted)
-                    .frame(width: 20, height: 20).background(Theme.selectedStrong, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                Text(verbatim: option.text).font(.system(size: 14)).foregroundStyle(Theme.ink).lineLimit(2).multilineTextAlignment(.leading)
-                Spacer(minLength: 8)
-                if option.recommended { Text("recommended").font(.system(size: 11)).foregroundStyle(Theme.subtle) }
-            }
-            .padding(.horizontal, 11).padding(.vertical, 6).frame(maxWidth: .infinity)
-            .background(hover && !disabled ? Theme.selected : Color.white.opacity(0.02), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(option.recommended ? Theme.lineStrong : Theme.line))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.squeakPlain).disabled(disabled).onHover { hover = $0 }
-        .accessibilityLabel("\(option.letter). \(option.text)" + (option.recommended ? ", recommended" : ""))
     }
 }
 

@@ -296,19 +296,33 @@ public struct RoomAskOption: Sendable, Equatable, Decodable, Identifiable {
     }
 }
 
+/// How a Duck's question is answered (13.7a): two Yes/No buttons, one button per option, or the plain reply box.
+public enum RoomAskFormat: String, Sendable, Equatable { case yesno, choices, text }
+
+/// How soon the person is needed (13.7a): `whenever` can wait and is drawn quieter.
+public enum RoomAskUrgency: String, Sendable, Equatable { case now, whenever }
+
 /// The question a needs-you thread is waiting on, with its lettered options (may be none: a free-text question).
 public struct RoomAsk: Sendable, Equatable, Decodable {
     public var question: String
     public var options: [RoomAskOption]
+    /// The host's word for how it is answered; nil from a host that sends none (an older ask reads from its options).
+    public var format: RoomAskFormat?
+    /// The host's word for how soon; nil reads as `now`.
+    public var urgency: RoomAskUrgency?
     /// Set when the Duck asked with its question tool: an option answers that request (the same answer the chat's card sends), and either place settles it.
     public var requestId: String?
-    public init(question: String, options: [RoomAskOption] = [], requestId: String? = nil) { self.question = question; self.options = options; self.requestId = requestId }
-    private enum CodingKeys: String, CodingKey { case question, options, requestId }
+    public init(question: String, options: [RoomAskOption] = [], requestId: String? = nil, format: RoomAskFormat? = nil, urgency: RoomAskUrgency? = nil) {
+        self.question = question; self.options = options; self.requestId = requestId; self.format = format; self.urgency = urgency
+    }
+    private enum CodingKeys: String, CodingKey { case question, options, requestId, format, urgency }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         question = (try? c.decode(String.self, forKey: .question)) ?? ""
         options = ((try? c.decode([Failable<RoomAskOption>].self, forKey: .options)) ?? []).compactMap(\.value)
         requestId = try? c.decodeIfPresent(String.self, forKey: .requestId)
+        format = (try? c.decodeIfPresent(String.self, forKey: .format)).flatMap { $0 }.flatMap(RoomAskFormat.init(rawValue:))
+        urgency = (try? c.decodeIfPresent(String.self, forKey: .urgency)).flatMap { $0 }.flatMap(RoomAskUrgency.init(rawValue:))
     }
 }
 
@@ -409,13 +423,16 @@ public struct RoomPage: Sendable, Equatable, Decodable {
     public var ownerOffline: String?
     /// A Member's page only: false when the Owner turned off messaging for this Member (the Room is read-only).
     public var canPost: Bool
+    /// The Owner's Needs-you list in the host's one order (13.7b): thread session ids and `access:<key>` ids. Nil or empty when the
+    /// host sent none; the Mac never sorts on its own.
+    public var needsYouOrder: [String]?
 
-    public init(posts: [RoomPost] = [], latestSeq: Int = 0, threads: [RoomThread] = [], turns: [RoomTurn]? = nil, tasks: [RoomTask]? = nil, ownerOffline: String? = nil, canPost: Bool = true) {
+    public init(posts: [RoomPost] = [], latestSeq: Int = 0, threads: [RoomThread] = [], turns: [RoomTurn]? = nil, tasks: [RoomTask]? = nil, ownerOffline: String? = nil, canPost: Bool = true, needsYouOrder: [String]? = nil) {
         self.posts = posts; self.latestSeq = latestSeq; self.threads = threads; self.turns = turns; self.tasks = tasks
-        self.ownerOffline = ownerOffline; self.canPost = canPost
+        self.ownerOffline = ownerOffline; self.canPost = canPost; self.needsYouOrder = needsYouOrder
     }
 
-    private enum CodingKeys: String, CodingKey { case posts, latestSeq, threads, turns, tasks, ownerOffline, canPost }
+    private enum CodingKeys: String, CodingKey { case posts, latestSeq, threads, turns, tasks, ownerOffline, canPost, needsYouOrder }
     private struct OfflineLine: Decodable { var line: String? }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -426,5 +443,6 @@ public struct RoomPage: Sendable, Equatable, Decodable {
         tasks = (try? c.decode([Failable<RoomTask>].self, forKey: .tasks)).map { $0.compactMap(\.value) }
         ownerOffline = (try? c.decode(OfflineLine.self, forKey: .ownerOffline))?.line
         canPost = (try? c.decode(Bool.self, forKey: .canPost)) ?? true
+        needsYouOrder = (try? c.decode([Failable<String>].self, forKey: .needsYouOrder)).map { $0.compactMap(\.value) }
     }
 }
