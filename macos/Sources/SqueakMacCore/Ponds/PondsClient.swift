@@ -247,13 +247,20 @@ public struct PondsClient: Sendable {
         return try decode(R.self, try await host.call("POST", "\(Self.p(pond))/start", body: .object(body), timeout: 30)).requestId
     }
 
-    /// A Member asks the Owner for an action their role is refused but a grant could lift (13.4a). `key` is the idempotency key:
-    /// a retry passes the same one. NOTE: the daemon's `FlotillaService.askOwner` has no HTTP route yet (13.2c).
+    /// A Member asks the Owner for an action their role is refused but a grant could lift (13.4a), `POST /ponds/:id/ask`. `key`
+    /// is the idempotency key: a retry passes the same one. The daemon needs an agent and a model to start a Duck, so a
+    /// start sends Claude and its default model (what the web does); a message to a Duck sends nothing extra.
     public func askOwner(pond: String, action: PondAction, text: String, key: String) async throws {
-        _ = try await host.call("POST", "\(Self.p(pond))/ask", body: .object(["action": .string(action.rawValue), "text": .string(text), "key": .string(key)]), timeout: 30)
+        _ = try await host.call("POST", "\(Self.p(pond))/ask", body: .object(Self.askBody(pond: pond, action: action, text: text, key: key)), timeout: 30)
     }
 
-    /// A Member withdraws their own open request. NOTE: `FlotillaService.withdrawAsk` has no HTTP route yet (13.2c).
+    static func askBody(pond: String, action: PondAction, text: String, key: String) -> [String: NativeJSON] {
+        var body: [String: NativeJSON] = ["pondId": .string(pond), "action": .string(action.rawValue), "text": .string(text), "key": .string(key)]
+        if action == .startDuck { body["agent"] = .string("claude"); body["model"] = .string("default") }
+        return body
+    }
+
+    /// A Member withdraws their own open request, `POST /ponds/:id/requests/:key/withdraw`.
     public func withdrawAsk(pond: String, key: String) async throws {
         _ = try await host.call("POST", "\(Self.p(pond))/requests/\(NativeHostClient.id(key))/withdraw", body: .object(["pondId": .string(pond)]), timeout: 30)
     }

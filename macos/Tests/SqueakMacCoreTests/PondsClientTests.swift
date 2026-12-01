@@ -54,6 +54,20 @@ struct PondsClientTests {
         #expect(body(2)?["role"]?.string == "viewer")
     }
 
+    @Test func askingForADuckSendsAgentAndModelAndAMessageSendsNeither() async throws {
+        let t = PondStub(body: #"{"key":"k1","ownerName":"S"}"#)
+        let c = client(t)
+        try await c.askOwner(pond: "p9", action: .startDuck, text: "Do it", key: "k1")
+        try await c.askOwner(pond: "p9", action: .messageDuck, text: "Hi", key: "k2")
+        try await c.withdrawAsk(pond: "p9", key: "k1")
+        #expect(t.requests.map { "\($0.method) \($0.url.path)" } == ["POST /native/ponds/p9/ask", "POST /native/ponds/p9/ask", "POST /native/ponds/p9/requests/k1/withdraw"])
+        func body(_ i: Int) -> NativeJSON? { t.requests[i].body.flatMap { NativeJSON.parse(String(decoding: $0, as: UTF8.self)) } }
+        #expect(body(0)?["agent"]?.string == "claude" && body(0)?["model"]?.string == "default")
+        #expect(body(0)?["pondId"]?.string == "p9" && body(0)?["action"]?.string == "start-duck" && body(0)?["key"]?.string == "k1")
+        #expect(body(1)?["agent"] == nil && body(1)?["model"] == nil && body(1)?["action"]?.string == "message-duck")
+        #expect(body(2)?["pondId"]?.string == "p9")
+    }
+
     private static let record = #"{"id":"i1","email":"a@x.co","role":"member","state":"pending","invitedBy":"S","createdAt":1,"expiresAt":2,"settledAt":0}"#
 
     @Test func peopleReadsTheHostsRouteAndAnAbsentRouteIsNil() async throws {
