@@ -4,7 +4,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { AgentTools, LIMITS, TOOLS } from "./agent-tools.js";
+import { AgentTools, TOOLS } from "./agent-tools.js";
+import { LIMITS } from "./limits.js";
 import { POND_COLOUR_NAMES, PrefsError, ProjectPrefs, readColour } from "./project-prefs.js";
 import { NativeStore } from "./store.js";
 
@@ -166,7 +167,9 @@ describe("pond upkeep tools", () => {
     const h = setup({ now: () => t });
     for (let i = 0; i < LIMITS.pondChangesPerHour; i++)
       await h.tools.call(h.s.id, "set_pond_colour", { colour: "blue" });
-    await expect(h.tools.call(h.s.id, "set_pond_colour", { colour: "red" })).rejects.toThrow(/enough this hour/);
+    await expect(h.tools.call(h.s.id, "set_pond_colour", { colour: "red" })).rejects.toThrow(
+      /enough this hour\. Wait until \d{1,2}:\d{2} (AM|PM), or ask the person/,
+    );
     expect(await h.tools.call(h.s.id, "pond_appearance", {})).toContain("blue");
     t += 3_600_001;
     await h.tools.call(h.s.id, "set_pond_colour", { colour: "red" });

@@ -88,7 +88,7 @@ One in-memory limiter (`Quota`, `src/utils/quota.ts`) backs every per-person and
 | Room posts from a Member's phone or web              | 60 (`ROOM_MEMBER_POSTS_PER_HOUR`) | 1 hour, by the post's own time | Member in a Pond | `RoomSync.takeSlot`                |
 | Device adds (a Member's new device, a joined person) | 5 (`DEVICE_ADDS_PER_MINUTE`)      | 60 seconds                     | Pond             | `adoptDeviceRequests`              |
 
-Duck limits (Streams per Duck and per Pond, messages, starts, images) are separate: see spec 07.8, "Duck limits" in `docs/specs/07-shared-pieces.md` (`LIMITS` in `src/native/agent-tools.ts`).
+Duck limits (Streams per Duck and per Pond, messages, starts, images) are separate: see spec 07.8, "Duck limits" in `docs/specs/07-shared-pieces.md` (`src/native/limits.ts`).
 
 ## Trust
 

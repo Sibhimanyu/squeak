@@ -117,8 +117,9 @@ Grouped by concern. "Deep" and "shallow" follow the codebase-design vocabulary.
 - `workspaces.ts` (674): `WorkspaceManager`. Create, archive, delete a Stream (git worktree), run scripts
   (`scripts.ts`, 143), settings (`project-settings.ts`, 302), setup status, clone dependencies (`clone-deps.ts`, 209).
 - `workspace-sources.ts` (466): make a workspace from a branch, base, PR or issue, or clone.
+- `limits.ts`: every Duck limit (`LIMITS`, `MAX_STREAMS_PER_DUCK` 4, `MAX_STREAMS_PER_POND` 24) and the refusal sentences built by `waitUntil` and friends; a refusal says what to do (leave a Stream first, wait until a clock time).
 - `placement.ts` (586): `Placement`. Where a Duck stands: join and leave Streams, limits
-  (`MAX_STREAMS_PER_DUCK` 4, `MAX_STREAMS_PER_POND` 24), `mainReadOnlyRoot`, `joinedStreamDirs`, `activeBranches`.
+  (the caps live in `limits.ts`), `mainReadOnlyRoot`, `joinedStreamDirs`, `activeBranches`.
 - `stream-edits.ts` (37), `stream-missing.ts` (88), `stream-migration.ts` (97), `main-place.ts` (82),
   `git-pond.ts` (140), `git-actions.ts` (389): stream edits, missing-folder recovery, migration of old Ducks, the main
   folder's branch, folder-to-git conversion, git and `gh` actions on a Stream (commit, push, PR).
@@ -176,7 +177,7 @@ In memory (lost on restart, rebuilt or not):
 - HTTP `/native/*` (127.0.0.1:8479, `x-squeak-token`): consumers are the daemon (`client.ts`), the Mac app
   (`NativeHostClient.swift`), and the web app. The host decides every field; shapes are `SessionRow` etc. in `types.ts`.
 - `/mcp/<chat id>` (`server.ts:399`, `agent-tools.ts:1544` `handleMcpMessage`): each agent calls Squeak's tools; a started
-  chat is never wider than its parent (`agent-tools.ts` LIMITS :477).
+  chat is never wider than its parent (`limits.ts` LIMITS).
 - `native.db` read-only by the fleet observer (`fleet/observers/squeak-native.ts`). The seam is a schema, not an interface.
 - In-process event bus: `host.on("event", HostEvent)` (`host.ts:88`) feeds `Room` (`attachSqueakPosts`), `RoomTasks.attach`,
   the SSE `stream`, and Flotilla (`flotilla/bridge.ts:2`, `flotilla/journey-support.ts:3`, `flotilla/index.ts:12`). Also the

@@ -24,6 +24,7 @@ import { builtinChatModels } from "./model-catalog.js";
 import { ducksOwnBranch, Placement, PlacementError } from "./placement.js";
 import { agentName, Room, RoomError, ROOM_MAX_TEXT } from "./room.js";
 import { pondOf } from "./pond-of.js";
+import { HOUR_MS, LIMITS, messageTooLong, waitUntil } from "./limits.js";
 import { createdLine, joinedLine, leftLine, RULE } from "./room-voice.js";
 import type { DiffCommentRow, NativeStore } from "./store.js";
 import { NO_CHANGES, NO_STREAMS } from "./version-history.js";
@@ -488,16 +489,6 @@ export function isReadOnlySqueakTool(toolName: string): boolean {
 
 export class ToolError extends Error {}
 
-/** Agent-to-agent limits: per sender, per target per hour, and how many chats one chat may start. */
-export const LIMITS = {
-  perTargetPerHour: 6,
-  perSenderPerHour: 30,
-  startsPerHour: 5,
-  maxMessage: 20_000,
-  pondChangesPerHour: 10,
-  imagesPerHour: 30,
-};
-
 export const SHOW_IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".heic", ".svg", ".pdf"]);
 export const MAX_SHOW_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_SHOW_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -637,8 +628,9 @@ export class AgentTools {
         const file = str("path");
         if (!file) throw new ToolError("path is required.");
         this.prune();
-        if (this.shown.filter((x) => x.from === s.id).length >= LIMITS.imagesPerHour) {
-          throw new ToolError("This chat showed enough images this hour.");
+        const shownImages = this.shown.filter((x) => x.from === s.id);
+        if (shownImages.length >= LIMITS.imagesPerHour) {
+          throw new ToolError(waitUntil("This chat showed enough images this hour.", shownImages[0]!.at));
         }
         const { real, size } = this.imageToShow(s, file);
         this.shown.push({ from: s.id, at: this.now() });
@@ -654,8 +646,9 @@ export class AgentTools {
         const file = str("path");
         if (!file) throw new ToolError("path is required.");
         this.prune();
-        if (this.shown.filter((x) => x.from === s.id).length >= LIMITS.imagesPerHour) {
-          throw new ToolError("This chat showed enough files this hour.");
+        const shownFiles = this.shown.filter((x) => x.from === s.id);
+        if (shownFiles.length >= LIMITS.imagesPerHour) {
+          throw new ToolError(waitUntil("This chat showed enough files this hour.", shownFiles[0]!.at));
         }
         const { real, relative, size } = this.fileToShow(s, file);
         this.shown.push({ from: s.id, at: this.now() });
@@ -1092,8 +1085,11 @@ export class AgentTools {
       });
     }
     this.prune();
-    if (this.pondChanges.filter((x) => x.from === s.id).length >= LIMITS.pondChangesPerHour) {
-      throw new ToolError("This chat changed the pond enough this hour; ask the person to do more.");
+    const changes = this.pondChanges.filter((x) => x.from === s.id);
+    if (changes.length >= LIMITS.pondChangesPerHour) {
+      throw new ToolError(
+        waitUntil("This chat changed the pond enough this hour.", changes[0]!.at, "or ask the person to do more"),
+      );
     }
     let done: string;
     let ripple: string;
@@ -1187,7 +1183,7 @@ export class AgentTools {
   }
 
   private prune(): void {
-    const hour = this.now() - 3_600_000;
+    const hour = this.now() - HOUR_MS;
     while (this.sent.length && this.sent[0]!.at < hour) this.sent.shift();
     while (this.starts.length && this.starts[0]!.at < hour) this.starts.shift();
     while (this.pondChanges.length && this.pondChanges[0]!.at < hour) this.pondChanges.shift();
@@ -1311,16 +1307,24 @@ export class AgentTools {
     if (chatId === s.id) throw new ToolError("That is this chat.");
     const target = this.deps.store.getSession(chatId);
     if (!target) throw new ToolError("No chat with that id.");
-    if (message.length > LIMITS.maxMessage) throw new ToolError(`Keep it under ${LIMITS.maxMessage} characters.`);
+    if (message.length > LIMITS.maxMessage) throw new ToolError(messageTooLong());
     if (this.deps.store.duckOf(chatId).state === "closed") {
       throw new ToolError("That chat is closed; the person has to reopen it or message it themselves.");
     }
     this.prune();
-    if (this.sent.filter((x) => x.from === s.id && x.to === chatId).length >= LIMITS.perTargetPerHour) {
-      throw new ToolError("Too many messages to that chat this hour; wait for its answer or ask the person.");
+    const toTarget = this.sent.filter((x) => x.from === s.id && x.to === chatId);
+    if (toTarget.length >= LIMITS.perTargetPerHour) {
+      throw new ToolError(
+        waitUntil(
+          "Too many messages to that chat this hour.",
+          toTarget[0]!.at,
+          "or wait for its answer or ask the person",
+        ),
+      );
     }
-    if (this.sent.filter((x) => x.from === s.id).length >= LIMITS.perSenderPerHour) {
-      throw new ToolError("Too many messages to other chats this hour.");
+    const fromSender = this.sent.filter((x) => x.from === s.id);
+    if (fromSender.length >= LIMITS.perSenderPerHour) {
+      throw new ToolError(waitUntil("Too many messages to other chats this hour.", fromSender[0]!.at));
     }
     this.sent.push({ from: s.id, to: chatId, at: this.now() });
     const header = `[Message from the Squeak chat "${s.title ?? "Untitled"}" (${s.id}). Reply in this chat; it can read your answer with read_chat.]`;
@@ -1516,14 +1520,15 @@ export class AgentTools {
   private async startChat(s: SessionRow, args: Record<string, unknown>): Promise<string> {
     const message = typeof args.message === "string" ? args.message.trim() : "";
     if (!message) throw new ToolError("message is required.");
-    if (message.length > LIMITS.maxMessage) throw new ToolError(`Keep it under ${LIMITS.maxMessage} characters.`);
+    if (message.length > LIMITS.maxMessage) throw new ToolError(messageTooLong());
     // The one start answer: a Duck acting in a shared Pond is held to the Pond policy, in the policy's own words.
     const home = pondOf(this.deps.store, s, { lenient: true });
     const gate = home ? this.deps.startGate?.(home.id, s.id) : undefined;
     if (gate && !gate.ok) throw new ToolError(gate.sentence);
     this.prune();
-    if (this.starts.filter((x) => x.from === s.id).length >= LIMITS.startsPerHour) {
-      throw new ToolError("This chat started enough chats this hour.");
+    const started = this.starts.filter((x) => x.from === s.id);
+    if (started.length >= LIMITS.startsPerHour) {
+      throw new ToolError(waitUntil("This chat started enough chats this hour.", started[0]!.at));
     }
     const agent: AgentKind = args.agent === "codex" ? "codex" : args.agent === "claude" ? "claude" : s.agent;
     const model = typeof args.model === "string" && args.model ? args.model : this.defaultModel(s, agent);
