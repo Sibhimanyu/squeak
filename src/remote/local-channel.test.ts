@@ -26,6 +26,7 @@ import {
 import { MirrorStore } from "./mirror-store.js";
 import { RemoteBridge, type ChannelStore } from "./remote-bridge.js";
 import { open, seal } from "./remote-crypto.js";
+import { openTestChannel, requestTestPairing } from "./test-pairing.js";
 
 class MemoryStore implements ChannelStore {
   readonly docs = new Map<string, ChannelDoc>();
@@ -126,15 +127,11 @@ async function harness(options: { paired?: boolean } = {}) {
     onDevicesChanged: () => void server?.refresh(),
     macName: "Test Mac",
   });
-  const pairing = bridge.startPairing();
-  const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString()) as {
-    c: string;
-    k: string;
-  };
+  const payload = openTestChannel(bridge);
   const channel = `channels/${payload.c}`;
   const phone = device();
   if (options.paired !== false) {
-    await cloud.set(`${channel}/pairing/iphone-1`, { box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }) });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
     await bridge.approve("iphone-1");
   }
@@ -328,9 +325,7 @@ describe("the direct path's server", () => {
     const h = await harness({ paired: false });
     expect(h.server.port).toBeNull();
     expect(h.server.endpoint()).toBeNull();
-    await h.cloud.set(`${h.channel}/pairing/iphone-1`, {
-      box: seal(h.payload.k, { name: "iPhone", publicKey: h.phone.x963 }),
-    });
+    requestTestPairing(h.bridge, "iphone-1", "iPhone", h.phone.x963);
     await h.bridge.tick();
     await h.bridge.approve("iphone-1");
     await h.server.refresh();
@@ -363,14 +358,8 @@ describe("the direct path's server", () => {
     await h.bridge.tick();
     const oldKey = h.localKey;
     h.bridge.reset();
-    const fresh = h.bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(fresh.url).searchParams.get("d")!, "base64url").toString()) as {
-      c: string;
-      k: string;
-    };
-    await h.cloud.set(`channels/${payload.c}/pairing/iphone-2`, {
-      box: seal(payload.k, { name: "iPhone 2", publicKey: h.phone.x963 }),
-    });
+    const payload = openTestChannel(h.bridge);
+    requestTestPairing(h.bridge, "iphone-2", "iPhone 2", h.phone.x963);
     await h.bridge.tick();
     await h.bridge.approve("iphone-2");
     await h.server.refresh();

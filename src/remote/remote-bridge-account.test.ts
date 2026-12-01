@@ -12,6 +12,7 @@ import { generateMemberKey, openFromMember } from "../flotilla/crypto.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import { RemoteBridge } from "./remote-bridge.js";
 import { pairingCode, seal } from "./remote-crypto.js";
+import { openTestChannel, requestTestPairing } from "./test-pairing.js";
 
 const NOW = Date.parse("2026-11-10T03:00:00.000Z");
 const CATALYST: CloudLocation = {
@@ -111,12 +112,9 @@ async function setup(
     macName: "Test Mac",
     now: () => now,
   });
-  const pairing = bridge.startPairing();
-  const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+  const payload = openTestChannel(bridge);
   const phone = device();
-  await store.set(`channels/${payload.c}/pairing/iphone-1`, {
-    box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }),
-  });
+  requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
   await bridge.tick();
   await bridge.approve("iphone-1");
   const config = () => JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
@@ -255,14 +253,14 @@ describe("web accounts: device requests", () => {
     return r;
   };
 
-  it("lists a valid request as pending, without the pairing window, with the QR derivation's code", async () => {
+  it("lists a valid request as pending, without the pairing window, with the six-digit code", async () => {
     const t = await setup();
     await t.run({ kind: "accountLink", ticket: "T" });
     t.bridge.setAccountSettings({ askOwnDevices: true });
     const r = putReq(t, "r1");
     await t.bridge.tick();
-    const status = t.bridge.status() as { pending: Array<Record<string, unknown>>; pairingOpen: boolean };
-    expect(status.pairingOpen).toBe(true); // the window of setup; the request needs none (see below)
+    const status = t.bridge.status() as { pending: Array<Record<string, unknown>> };
+    expect(status).not.toHaveProperty("pairingOpen");
     expect(status.pending).toEqual([
       expect.objectContaining({
         id: "r1",
@@ -281,7 +279,6 @@ describe("web accounts: device requests", () => {
     t.advance(60 * 60_000);
     putReq(t, "r1", { at: NOW + 60 * 60_000 });
     await t.bridge.tick();
-    expect((t.bridge.status() as { pairingOpen: boolean }).pairingOpen).toBe(false);
     expect((t.bridge.status() as { pending: unknown[] }).pending).toHaveLength(1);
   });
 
@@ -322,10 +319,7 @@ describe("web accounts: device requests", () => {
     });
     const answer = t.relay!.docs.get(`${t.channel}/devresults/r1`) as { box: string };
     const opened = openFromMember<Record<string, unknown>>(r.box.privateKey, answer.box);
-    const qr = JSON.parse(
-      Buffer.from(new URL(t.bridge.startPairing().url).searchParams.get("d")!, "base64url").toString(),
-    );
-    expect(opened).toEqual(qr);
+    expect(opened).toEqual(openTestChannel(t.bridge));
     expect(opened).toMatchObject({
       v: 1,
       c: t.payload.c,
