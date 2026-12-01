@@ -24,7 +24,7 @@ export interface RouteDuck {
   name: string | null;
   state: DuckState;
   currentSessionId: string | null;
-  /** The title of its current chat; a closed Duck can be @mentioned by it. */
+  /** The title of its current chat; a Duck can be @mentioned by it, open or closed. */
   title: string | null;
 }
 
@@ -49,7 +49,7 @@ const NOBODY: Route = { to: null, why: "none" };
 
 /**
  * Thread reply (a person's comment on a card) → the card's holder; an @mention → the named Duck (the longest name
- * wins; a closed Duck only for a person, and it reopens); a person's Room message that reads like work → the decider;
+ * wins; anyone's mention gives a closed Duck work and reopens it, only Squeak's own lines never do, ADR 0007); a person's Room message that reads like work → the decider;
  * otherwise nobody.
  */
 export async function routeRoomPost(post: RoutePost, ctx: RouteCtx): Promise<Route> {
@@ -68,7 +68,7 @@ function mentionRoute(post: RoutePost, ctx: RouteCtx): Route | null {
     if (!sid || sid === post.sessionId) continue;
     const token = mentionedToken(post.text, duckMentionTokens(duck, duck.title));
     if (!token || ctx.routedTo(duck.id)) continue;
-    if (duck.state === "closed" && post.authorKind !== "person") continue;
+    if (duck.state === "closed" && post.authorKind === "squeak") continue;
     if (!best || token.length > best.len) best = { duck, len: token.length };
   }
   if (!best) return null;
