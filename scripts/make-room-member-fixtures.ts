@@ -15,7 +15,8 @@ import { FlotillaBridge } from "../src/flotilla/bridge.js";
 import { hostPortFor } from "../src/flotilla/index.js";
 import { FlotillaRoutes } from "../src/flotilla/mount.js";
 import { RoomSync } from "../src/flotilla/room-sync.js";
-import { FlotillaService, PRESENCE_TTL_MS } from "../src/flotilla/service.js";
+import { FlotillaService } from "../src/flotilla/service.js";
+import { PRESENCE_MS } from "../src/flotilla/types.js";
 import { SessionHost } from "../src/native/host.js";
 import { Room } from "../src/native/room.js";
 import { RoomTasks } from "../src/native/room-tasks.js";
@@ -148,7 +149,7 @@ await A.pass(pondId);
 await ownerSync.idle();
 
 // The owner's Mac goes away: the page says so, and a post waits.
-clock.now += PRESENCE_TTL_MS + 60_000;
+clock.now += PRESENCE_MS + 60_000;
 save("room-member-post-offline", await call("POST", `/native/ponds/${pondId}/room`, { text: "Anyone there?" }), 202);
 save("room-member-page-offline", await call("GET", `/native/ponds/${pondId}/room?limit=3`), 200);
 

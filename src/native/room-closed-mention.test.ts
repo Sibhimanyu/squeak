@@ -58,12 +58,12 @@ describe("Closed Ducks by title", () => {
     const off = r.offDuck("Login redirect bug");
     r.room.personPost(r.project.id, `@${off.s.id} are you there?`);
     expect(r.delivered.map((d) => d.id)).toEqual([off.s.id]);
-    const again = r.offDuck("Settings page polish", "Sage");
+    const again = r.offDuck("Settings page polish", "Quasar Nine");
     r.delivered.length = 0;
     r.room.agentPost(r.store.createSession({ cwd: r.dir, agent: "claude", model: "m", permissionMode: "default" }), {
       kind: "message",
       level: "agents",
-      text: "@Sage ping",
+      text: "@Quasar Nine ping",
     });
     expect(r.delivered.map((d) => d.id)).toEqual([again.s.id]);
     expect(r.store.duckRow(again.d.id)!.state).toBe("open");
