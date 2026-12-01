@@ -9,7 +9,7 @@
 import type { PondsOverview, PondSummary } from "../../../src/shared/shapes.js";
 import type { KeyValueStore } from "../auth/session.js";
 import type { Device } from "../pond/device.js";
-import { lineOf, needsYouOf, type NeedsYouItem, type PondDerived } from "../pond/derive.js";
+import { lineOf, needsYouOf, orderNeedsYou, ownerOrder, type NeedsYouItem, type PondDerived } from "../pond/derive.js";
 import { createSession, type PondSession } from "../pond/session.js";
 import type { Relay } from "../relay/client.js";
 import { createLive, readPresence, type Connection, type LiveOptions } from "../relay/live.js";
@@ -121,14 +121,19 @@ export function createPondsStore(deps: PondsStoreDeps): PondsStore {
       derived[pond.pondId] = {
         line: s.data ? lineOf(pond, s.data) : connectingLine(pond.ownerName),
         working: s.data?.ducks.some((d) => d.state === "working") ?? false,
-        needsYou: items.length > 0,
+        needsYou: items.some((i) => i.urgency !== "whenever"),
         // A Pond never opened on this browser is not "unread": there is nothing to compare to yet.
         unread: seen !== null && head > Number(seen),
         connecting: s.access === "connecting",
       };
     }
-    needsYou.sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1));
-    state = { ...state, derived, needsYou };
+    const orders = new Map(
+      [...sessions.values()].map(({ session, pond }) => [
+        pond.pondId,
+        ownerOrder(session.state().data ?? { members: [] }),
+      ]),
+    );
+    state = { ...state, derived, needsYou: orderNeedsYou(needsYou, (id) => orders.get(id) ?? []) };
     emit();
   };
 

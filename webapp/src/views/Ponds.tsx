@@ -5,7 +5,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Invitation, PondSummary } from "../../../src/shared/shapes.js";
 import { age, initial } from "../format.js";
-import type { NeedsYouItem, PondDerived } from "../pond/derive.js";
+import { countedNeedsYou, type NeedsYouItem, type PondDerived } from "../pond/derive.js";
 import type { Connection } from "../relay/live.js";
 import { routePath } from "../router.js";
 import type { PondsState } from "../state/ponds-store.js";
@@ -57,19 +57,22 @@ function InvitationCard(props: {
 
 function NeedsYouRow({ item, now }: { item: NeedsYouItem; now: number }) {
   return (
-    <li>
+    <li data-urgency={item.urgency}>
       <a
         class="item"
         href={`#${routePath(item.access ? { name: "pond", pondId: item.pondId, tab: "room" } : { name: "duck", pondId: item.pondId, duckId: item.duckId })}`}
       >
         <span class="duck" style={tint(item.duckId || item.pondId)} aria-hidden="true" />
         <span class="text">
-          <strong>{item.title}</strong>
+          <strong>
+            {item.title}
+            {item.urgency === "whenever" ? <span class="tag">Whenever</span> : null}
+          </strong>
           <span class="sub">
             {item.pondName} · {item.duckName} · {age(now, item.at)}
           </span>
         </span>
-        <Warning />
+        {item.urgency === "whenever" ? null : <Warning />}
       </a>
     </li>
   );
@@ -218,7 +221,7 @@ export function PondsScreen(props: PondsScreenProps) {
           {needsYou.length > 0 ? (
             <section aria-labelledby="h-needs" data-block="needs-you">
               <h2 id="h-needs">
-                Needs you <span class="count">{needsYou.length}</span>
+                Needs you <span class="count">{countedNeedsYou(needsYou)}</span>
               </h2>
               <ul class="card list-card">
                 {needsYou.map((item) => (
