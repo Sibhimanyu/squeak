@@ -247,6 +247,17 @@ public struct PondsClient: Sendable {
         return try decode(R.self, try await host.call("POST", "\(Self.p(pond))/start", body: .object(body), timeout: 30)).requestId
     }
 
+    /// A Member asks the Owner for an action their role is refused but a grant could lift (13.4a). `key` is the idempotency key:
+    /// a retry passes the same one. NOTE: the daemon's `FlotillaService.askOwner` has no HTTP route yet (13.2c).
+    public func askOwner(pond: String, action: PondAction, text: String, key: String) async throws {
+        _ = try await host.call("POST", "\(Self.p(pond))/ask", body: .object(["action": .string(action.rawValue), "text": .string(text), "key": .string(key)]), timeout: 30)
+    }
+
+    /// A Member withdraws their own open request. NOTE: `FlotillaService.withdrawAsk` has no HTTP route yet (13.2c).
+    public func withdrawAsk(pond: String, key: String) async throws {
+        _ = try await host.call("POST", "\(Self.p(pond))/requests/\(NativeHostClient.id(key))/withdraw", body: .object(["pondId": .string(pond)]), timeout: 30)
+    }
+
     /// Publishes a host chat as a shared thread.
     public func share(pond: String, sessionId: String, isPrivate: Bool = false) async throws {
         _ = try await host.call("POST", "\(Self.p(pond))/share", body: .object(["sessionId": .string(sessionId), "private": .bool(isPrivate)]), timeout: 30)

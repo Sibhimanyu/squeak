@@ -103,6 +103,8 @@ public struct PondChrome: Sendable, Equatable {
     public var runsOnLine: String { "Runs on \(ownerMac)" }
 
     public var start: Start {
+        // An askable refusal (`me.askable`) is "Ask <Owner>", on any Pond: the daemon says which actions a grant could lift.
+        if let ask = AskOwner.offer(.startDuck, can: can, ownerName: ownerName) { return ask }
         guard isRemote else { return .own }
         return canStart ? .askOwner(label: "Ask \(ownerMac) to start") : .hidden
     }

@@ -17,7 +17,8 @@ extension PondsModel {
             role: role, hasPond: pond != nil, isLocal: pond.map { $0.sharingState != .shared } ?? true, plainFolder: native(key: key)?.isPlainFolder == true,
             isRemote: chrome.isRemote, ownerName: pond?.ownerName, people: detail(key: key)?.members.count ?? pond?.memberCount ?? 1,
             connection: PondConnection.resolve(pond?.connection, freshness: freshness, role: role), connectionLine: pond?.connection?.line, start: chrome.start, canWrite: freshness.canWrite,
-            can: can, startReason: chrome.startReason, checkWorkLine: entry(key)?.checkWork?.line))
+            can: can, startReason: chrome.startReason, checkWorkLine: entry(key)?.checkWork?.line,
+            requests: detail(key: key)?.requests ?? [], connectionInfo: pond?.connection))
     }
 }
 
@@ -27,6 +28,7 @@ struct PondHomeView: View {
     private var project: String { ponds.name(key: key) }
     @Environment(AppModel.self) private var model
     @State private var closedOpen = false
+    @State private var askReasonOpen = false
     @State private var confirmGitPond = false
     @State private var gitPondBusy = false
     @State private var gitFailure: String?
@@ -197,6 +199,40 @@ struct PondHomeView: View {
                 .font(Typo.label).foregroundStyle(Theme.muted).padding(.horizontal, 12).frame(minHeight: 28)
                 .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.lineStrong))
                 .help(reason).accessibilityLabel("\(PondDashboardHeader.startLabel), closed. \(reason)")
+        case .ask(let label, let reason):
+            // 13.4a: the closed control; its popover gives the daemon's reason and the one way out (mock ask-the-owner 1a).
+            Button { askReasonOpen.toggle() } label: {
+                Label(PondDashboardHeader.startLabel, systemImage: "lock").lineLimit(1).fixedSize()
+                    .font(Typo.label).foregroundStyle(Theme.muted).padding(.horizontal, 12).frame(minHeight: 28)
+                    .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.lineStrong))
+            }
+            .buttonStyle(.squeakPlain).help(reason).accessibilityLabel("\(PondDashboardHeader.startLabel), closed. \(reason)")
+            .popover(isPresented: $askReasonOpen, arrowEdge: .bottom) {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(verbatim: reason).font(Typo.body).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 8) {
+                        Button {
+                            askReasonOpen = false
+                            if let p = pond { ponds.sheet = .askOwner(pondId: p.id) }
+                        } label: { Text(verbatim: label).lineLimit(1).fixedSize() }
+                            .buttonStyle(PondPrimaryButtonStyle())
+                        Text("\(AskOwner.firstName(pond?.ownerName)) decides").font(Typo.footnote).foregroundStyle(Theme.muted)
+                    }
+                }
+                .padding(16).frame(width: 340, alignment: .leading)
+            }
+        case .asked(let line, let key, let waiting):
+            // 13.4a: replaces the button until the Owner answers; the offline sentence is the daemon's (`connection.waiting`).
+            VStack(alignment: .trailing, spacing: 4) {
+                HStack(spacing: 8) {
+                    Text(verbatim: line).font(Typo.label).foregroundStyle(Theme.ink)
+                    Button { if let p = pond { Task { await ponds.withdrawAsk(pond: p.id, key: key) } } } label: { Text("Withdraw").font(Typo.footnote).lineLimit(1).fixedSize() }
+                        .buttonStyle(.squeakPlain).foregroundStyle(Theme.muted)
+                        .padding(.horizontal, 8).frame(minHeight: 24).background(Theme.surfaceRaised, in: Capsule())
+                }
+                .padding(.leading, 12).padding(.trailing, 4).frame(minHeight: 32).background(Theme.surface, in: Capsule())
+                if let waiting { Text(verbatim: waiting).font(Typo.footnote).foregroundStyle(Theme.muted) }
+            }
         case .hidden: EmptyView()
         }
     }
