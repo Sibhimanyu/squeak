@@ -8,6 +8,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 
 import { compactPayload } from "./compact.js";
+import { logger } from "../utils/logger.js";
 import type { RoomPostKind } from "../shared/room-documents.js";
 
 import type {
@@ -273,7 +274,23 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
     if (!have.has("role_name")) db.exec("ALTER TABLE sessions ADD COLUMN role_name TEXT");
     if (!have.has("role_tools")) db.exec("ALTER TABLE sessions ADD COLUMN role_tools TEXT");
   },
+  // Idempotency keys (21.6b): a 7-day ledger of the keys of commands, Member asks and inbox documents already done, so a
+  // repeat is acknowledged without running again. Scope is the pond and the sender's member id. Additive; native.db is
+  // copied first (`backupBeforeMigration`).
+  `
+  CREATE TABLE IF NOT EXISTS idempotency_keys (
+    key TEXT NOT NULL, scope TEXT NOT NULL, result TEXT NOT NULL, created_at INTEGER NOT NULL,
+    PRIMARY KEY (scope, key)
+  );
+  CREATE INDEX IF NOT EXISTS idempotency_keys_age ON idempotency_keys(created_at);
+  `,
 ];
+
+/**
+ * Migrations that copy `native.db` first: the index of the step, and its own `host_migrations` key (so the copy is made
+ * once). Never two untested migrations in one release.
+ */
+const BACKUP_BEFORE: ReadonlyMap<number, string> = new Map([[MIGRATIONS.length - 1, "backup-before-idempotency-keys"]]);
 
 /** Posts a pond's room keeps; the oldest go when a new one lands past this. */
 export const ROOM_KEEP_POSTS = 2000;
@@ -507,7 +524,7 @@ export interface NewSession {
 export class NativeStore {
   readonly db: InstanceType<typeof Database>;
 
-  constructor(dbPath: string) {
+  constructor(private readonly dbPath: string) {
     if (dbPath !== ":memory:") {
       fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     }
@@ -685,6 +702,8 @@ export class NativeStore {
   private migrate(): void {
     const current = this.db.pragma("user_version", { simple: true }) as number;
     for (let v = current; v < MIGRATIONS.length; v++) {
+      const backup = BACKUP_BEFORE.get(v);
+      if (backup && current > 0) this.backupBeforeMigration(backup);
       this.db.transaction(() => {
         const step = MIGRATIONS[v]!;
         if (typeof step === "string") this.db.exec(step);
@@ -692,6 +711,61 @@ export class NativeStore {
         this.db.pragma(`user_version = ${v + 1}`);
       })();
     }
+    // A new database has nothing to copy. An older one whose copy failed earlier tries again on a start that migrated nothing.
+    for (const name of BACKUP_BEFORE.values()) {
+      if (current === 0) this.recordMigration(name);
+      else if (current === MIGRATIONS.length) this.backupBeforeMigration(name);
+    }
+  }
+
+  /**
+   * Copies the whole database beside itself (`native.db.<name>`, a consistent snapshot even in WAL mode) before a migration,
+   * once: the copy is recorded under its own `host_migrations` key, and an existing copy is never overwritten. A database
+   * in memory has nothing to lose. A copy that fails (a full disk, a permission error) never stops the store opening: it is
+   * logged, the partial file removed and the key left unrecorded, so the next open tries again.
+   */
+  private backupBeforeMigration(name: string): void {
+    if (this.dbPath === ":memory:" || this.migrationDone(name)) return;
+    const copy = `${this.dbPath}.${name}`;
+    const partial = `${copy}.partial`;
+    try {
+      if (!fs.existsSync(copy)) {
+        fs.rmSync(partial, { force: true });
+        this.copyDatabase(partial);
+        fs.renameSync(partial, copy);
+      }
+      this.recordMigration(name);
+    } catch (error) {
+      fs.rmSync(partial, { force: true, recursive: true });
+      logger.warn("native.db backup before a migration failed; opening without it, will retry next start", {
+        backup: name,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  /** A consistent copy of the database at `dest` (a seam for tests). */
+  protected copyDatabase(dest: string): void {
+    this.db.prepare("VACUUM INTO ?").run(dest);
+  }
+
+  /** The result of a key already done in this scope, else undefined (the flotilla idempotency ledger). */
+  idempotencyGet(scope: string, key: string): string | undefined {
+    const row = this.db.prepare("SELECT result FROM idempotency_keys WHERE scope=? AND key=?").get(scope, key) as
+      | { result: string }
+      | undefined;
+    return row?.result;
+  }
+
+  idempotencyPut(scope: string, key: string, result: string, at: number): void {
+    this.db
+      .prepare("INSERT OR IGNORE INTO idempotency_keys (key, scope, result, created_at) VALUES (?,?,?,?)")
+      .run(key, scope, result, at);
+  }
+
+  /** Drops keys written before `before` (ms). */
+  idempotencyPurge(before: number): void {
+    this.db.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").run(before);
   }
 
   close(): void {
