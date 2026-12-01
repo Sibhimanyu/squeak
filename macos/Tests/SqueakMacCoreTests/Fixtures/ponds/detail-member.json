@@ -1,13 +1,13 @@
 {
   "pond": {
-    "id": "rhD-QSAwwvS2WjCwi_3dWw",
+    "id": "05G38Cyu2rmaxGl5d-CZrg",
     "name": "Orchard",
     "role": "member",
     "memberCount": 3,
     "threadCount": 1,
     "needsYou": 0,
     "gitRemote": "git@github.com:acme/orchard.git",
-    "tint": "#3FB68B",
+    "tint": "#E8A33D",
     "status": "active",
     "statusLine": "You're a member of Orchard.",
     "ownerName": "Sibhi",
@@ -30,7 +30,7 @@
   "cloud": false,
   "members": [
     {
-      "id": "jYdrt7sl4K2lVNOa",
+      "id": "JBiYXBwQ5IYkcpa8",
       "name": "Sibhi",
       "email": "sibhi@example.com",
       "role": "owner",
@@ -66,7 +66,7 @@
       "you": false
     },
     {
-      "id": "wf_Wek1kWnV274Bd",
+      "id": "91WJ5ZKSWYiO1ea6",
       "name": "Aarav",
       "email": "aarav@example.com",
       "role": "member",
@@ -99,11 +99,11 @@
         "stop": "Only the Owner can do that."
       },
       "online": true,
-      "lastSeenAt": 1796101508584,
+      "lastSeenAt": 1767268813000,
       "you": true
     },
     {
-      "id": "yPzVL6CrXwi5bO-h",
+      "id": "LRccVcJOQNpqH7q5",
       "name": "Vera",
       "email": "vera@example.com",
       "role": "viewer",
@@ -141,9 +141,9 @@
   ],
   "threads": [
     {
-      "id": "ATSH6G8i2JSsRg",
+      "id": "PCeJ5XRkSugwTg",
       "title": "Fix irrigation",
-      "starter": "jYdrt7sl4K2lVNOa",
+      "starter": "JBiYXBwQ5IYkcpa8",
       "starterName": "Sibhi",
       "nest": "Sibhi's Mac",
       "agent": "claude",
@@ -151,13 +151,13 @@
       "state": "working",
       "private": false,
       "mode": "shared",
-      "updatedAt": 1796101508536,
+      "updatedAt": 1767268802000,
       "permissionMode": "default",
       "participants": [
         {
-          "memberId": "jYdrt7sl4K2lVNOa",
+          "memberId": "JBiYXBwQ5IYkcpa8",
           "name": "Sibhi",
-          "lastAt": "2026-12-01T05:05:08.528Z"
+          "lastAt": "2026-01-01T12:00:02.000Z"
         }
       ],
       "asks": true,
@@ -171,16 +171,16 @@
   "presence": [],
   "holds": [
     {
-      "requestId": "100f3b9d-47ff-47a1-aeaa-2ed6eeb13f00",
-      "by": "wf_Wek1kWnV274Bd",
+      "requestId": "494aa3cc-2e61-4929-9cfe-acbf98c1e51b",
+      "by": "91WJ5ZKSWYiO1ea6",
       "byName": "Aarav",
-      "until": 1796101628559,
-      "heldBy": "wf_Wek1kWnV274Bd",
+      "until": 1767268927000,
+      "heldBy": "91WJ5ZKSWYiO1ea6",
       "heldByName": "Aarav"
     }
   ],
   "me": {
-    "id": "wf_Wek1kWnV274Bd",
+    "id": "91WJ5ZKSWYiO1ea6",
     "name": "Aarav",
     "role": "member",
     "nest": "Aarav's Mac",

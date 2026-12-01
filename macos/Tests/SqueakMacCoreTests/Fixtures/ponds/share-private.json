@@ -1,8 +1,8 @@
 {
   "thread": {
-    "id": "1pmJrOQiGvS7FA",
+    "id": "DVEKUMVaMHKrOw",
     "title": "Scratch",
-    "starter": "jYdrt7sl4K2lVNOa",
+    "starter": "JBiYXBwQ5IYkcpa8",
     "starterName": "Sibhi",
     "nest": "Sibhi's Mac",
     "agent": "codex",
@@ -10,15 +10,15 @@
     "state": "idle",
     "private": true,
     "mode": "shared",
-    "updatedAt": 1796101508574,
+    "updatedAt": 1767268811000,
     "permissionMode": "default",
     "participants": [
       {
-        "memberId": "jYdrt7sl4K2lVNOa",
+        "memberId": "JBiYXBwQ5IYkcpa8",
         "name": "Sibhi",
-        "lastAt": "2026-12-01T05:05:08.573Z"
+        "lastAt": "2026-01-01T12:00:11.000Z"
       }
     ],
-    "sessionId": "335c4771-47a4-4f10-8d50-376bd7df0fdc"
+    "sessionId": "2e7d4f1b-3007-408c-8e68-ac8f775332ce"
   }
 }

@@ -2,17 +2,17 @@
   "events": [
     {
       "seq": 4,
-      "at": 1796101508525,
+      "at": 1767268802000,
       "type": "timeline",
       "ev": {
         "seq": 1,
-        "at": "2026-12-01T05:05:08.525Z",
+        "at": "2026-01-01T12:00:02.000Z",
         "type": "turn.started",
         "turnId": "t1",
         "promptMessageId": "native-1",
         "text": "Fix the irrigation timer",
         "author": {
-          "id": "jYdrt7sl4K2lVNOa",
+          "id": "JBiYXBwQ5IYkcpa8",
           "name": "Sibhi",
           "initial": "S"
         }
@@ -20,11 +20,11 @@
     },
     {
       "seq": 5,
-      "at": 1796101508526,
+      "at": 1767268802000,
       "type": "timeline",
       "ev": {
         "seq": 2,
-        "at": "2026-12-01T05:05:08.526Z",
+        "at": "2026-01-01T12:00:02.000Z",
         "type": "reply.done",
         "turnId": "t1",
         "messageId": "native-2",
@@ -34,11 +34,11 @@
     },
     {
       "seq": 6,
-      "at": 1796101508526,
+      "at": 1767268802000,
       "type": "timeline",
       "ev": {
         "seq": 3,
-        "at": "2026-12-01T05:05:08.526Z",
+        "at": "2026-01-01T12:00:02.000Z",
         "type": "step.updated",
         "turnId": "t1",
         "stepId": "tu1",
@@ -49,11 +49,11 @@
     },
     {
       "seq": 7,
-      "at": 1796101508527,
+      "at": 1767268802000,
       "type": "timeline",
       "ev": {
         "seq": 4,
-        "at": "2026-12-01T05:05:08.527Z",
+        "at": "2026-01-01T12:00:02.000Z",
         "type": "step.updated",
         "turnId": "t1",
         "stepId": "tu1",
@@ -64,15 +64,15 @@
     },
     {
       "seq": 8,
-      "at": 1796101508532,
+      "at": 1767268802000,
       "type": "state",
       "state": "working"
     },
     {
       "seq": 9,
-      "at": 1796101508537,
+      "at": 1767268803000,
       "type": "question",
-      "requestId": "100f3b9d-47ff-47a1-aeaa-2ed6eeb13f00",
+      "requestId": "494aa3cc-2e61-4929-9cfe-acbf98c1e51b",
       "text": "Which port?",
       "options": [
         "3000",

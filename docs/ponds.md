@@ -162,7 +162,7 @@ The Duck document also carries `status?: { needsYou: { reason: "approval"|"quest
 `me { id, name, role, nest }`. `PondSummary` also carries `projectId?` (local to the host: the project the pond was made from, set by
 `POST /ponds { projectId }`, never written to the cloud or an invite) and `status`. A 409 from `hold` and `answers` is
 `{ error: "<name> is answering", heldBy: "<name>" }`; a pending device returns its state with no shared content.
-The Mac's decoders are pinned to the real answers saved by `scripts/make-pond-fixtures.ts` in `macos/Tests/SqueakMacCoreTests/Fixtures/ponds/`. Roles: `owner`, `member`, `viewer` (viewers only watch).
+The Mac's decoders are pinned to the real answers saved by `scripts/make-pond-fixtures.ts` in `macos/Tests/SqueakMacCoreTests/Fixtures/ponds/` (deterministic; `--check` fails when they are stale). Roles: `owner`, `member`, `viewer` (viewers only watch).
 
 ## Wire details (as built, `src/flotilla/`)
 

@@ -1,7 +1,7 @@
 {
   "ponds": [
     {
-      "id": "rhD-QSAwwvS2WjCwi_3dWw",
+      "id": "05G38Cyu2rmaxGl5d-CZrg",
       "name": "Orchard",
       "role": "owner",
       "memberCount": 1,
@@ -9,7 +9,7 @@
       "needsYou": 0,
       "gitRemote": "git@github.com:acme/orchard.git",
       "projectId": "proj-1",
-      "tint": "#3FB68B",
+      "tint": "#E8A33D",
       "status": "active",
       "statusLine": "Shared, and nobody has joined yet.",
       "ownerName": "Sibhi",
