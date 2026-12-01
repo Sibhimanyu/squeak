@@ -555,6 +555,17 @@ describe("SessionHost", () => {
     ]);
   });
 
+  it("a new chat's first turn carries the Room post it answers (fromRoom on create)", async () => {
+    const { host } = setup({ canSteer: false });
+    const k = await host.create({ ...spec, text: "first", room: true, fromRoom: { postId: "post-1" } });
+    const turn = host.timelinePage(k.id, { since: 0 }).events.find((e) => e.type === "turn.started") as {
+      room?: true;
+      fromRoom?: { postId: string };
+    };
+    expect(turn.fromRoom).toEqual({ postId: "post-1" });
+    expect(turn.room).toBe(true);
+  });
+
   it("steerQueued on an idle chat starts that message", async () => {
     const { host, store, runners } = setup({ canSteer: false });
     const k = await host.create({ ...spec, text: "go" });

@@ -173,6 +173,8 @@ export interface CreateSpec {
   duckId?: string;
   /** The first message comes from the pond's room (a job): its turn is a room turn. */
   room?: boolean;
+  /** The Room post that made this first message (a mention hand-off): its turn links back to it, like `send`'s `fromRoom`. */
+  fromRoom?: { postId: string };
 }
 
 /** Where in an agent's own history a fork stops. */
@@ -936,7 +938,12 @@ export class SessionHost extends EventEmitter {
     const created = this.store.createSession(spec);
     if (spec.duckId) this.store.attachSessionToDuck(spec.duckId, created.id);
     if (spec.agentPrefix && spec.text) this.firstBrief.set(created.id, spec.agentPrefix);
-    if (spec.text) await this.send(created.id, spec.text, spec.room ? { room: true } : {});
+    if (spec.text)
+      await this.send(
+        created.id,
+        spec.text,
+        spec.room ? { room: true, ...(spec.fromRoom ? { fromRoom: spec.fromRoom } : {}) } : {},
+      );
     return this.store.getSession(created.id)!;
   }
 

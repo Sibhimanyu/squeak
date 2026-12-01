@@ -250,6 +250,8 @@ export interface StartSpec {
   attach?: (cwd: string) => string;
   /** A Duck role by name (spec 22.7). */
   role?: string;
+  /** The Room post whose @mention made this Task: the first turn links back to it (16.1b). */
+  fromRoom?: { postId: string };
 }
 
 /** How a Pond starts routed Tasks (its settings). */
@@ -1652,6 +1654,7 @@ export class RoomTasks extends EventEmitter {
     this.o.room.setOpenById(duck.id, true);
     const role = this.o.start ? await this.roleFor(projectId, job) : undefined;
     let child: SessionRow;
+    const fromRoom = this.fromRoomFor(job, duck);
     try {
       if (this.o.start) {
         child = await this.o.start({
@@ -1659,6 +1662,7 @@ export class RoomTasks extends EventEmitter {
           duck,
           ...(place ? { place } : {}),
           ...(role ? { role } : {}),
+          ...(fromRoom ? { fromRoom } : {}),
           text: this.briefingOf(projectId, job, duck),
           title: job.title,
           ...(this.hasAttachments(job) ? { attach: (cwd: string) => this.attachLines(projectId, job, cwd) } : {}),
