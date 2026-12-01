@@ -122,15 +122,17 @@ export class TimelineLog {
   /**
    * The file names the chat changed (its "Edit <file>" and "Write <file>" tool steps), newest first, each once: the
    * code areas the decider matches a new Task against. Names only: the timeline keeps the label, not the path.
+   * With `turnId`, only that turn's.
    */
-  touchedFiles(sessionId: string, limit = 40): string[] {
+  touchedFiles(sessionId: string, limit = 40, turnId?: string): string[] {
     const rows = this.db
       .prepare(
         `SELECT body FROM timeline_events WHERE session_id=? AND type IN ('step.added','step.updated')
+           AND (? IS NULL OR turn_id=?)
            AND body LIKE '%"kind":"tool"%' AND (body LIKE '%"label":"Edit %' OR body LIKE '%"label":"Write %')
            ORDER BY seq DESC LIMIT 400`,
       )
-      .all(sessionId) as Row[];
+      .all(sessionId, turnId ?? null, turnId ?? null) as Row[];
     const out: string[] = [];
     for (const r of rows) {
       const label = (JSON.parse(r.body as string) as { label?: unknown }).label;
@@ -139,6 +141,20 @@ export class TimelineLog {
       if (out.length >= limit) break;
     }
     return out;
+  }
+
+  /** Did this turn push (a command step whose label says `git push`, or a described "Push ...")? */
+  pushedIn(sessionId: string, turnId: string): boolean {
+    const rows = this.db
+      .prepare(
+        `SELECT body FROM timeline_events WHERE session_id=? AND turn_id=? AND type IN ('step.added','step.updated')
+           AND body LIKE '%"kind":"tool"%' AND body LIKE '%"label":"%ush%' AND body NOT LIKE '%"status":"failed"%' LIMIT 200`,
+      )
+      .all(sessionId, turnId) as Row[];
+    return rows.some((r) => {
+      const label = (JSON.parse(r.body as string) as { label?: unknown }).label;
+      return typeof label === "string" && /^(?:Run )?(?:.*\bgit push\b|push\b)/i.test(label);
+    });
   }
 
   /** The newest progress-strip update after a seq (the strip is one step, id `progress`), if any. */

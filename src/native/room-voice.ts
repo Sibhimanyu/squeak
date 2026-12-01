@@ -309,3 +309,32 @@ export function limitStopLine(name: string, what: string): string {
 
 /** The Room line when Ducks have woken each other 8 times in a row with no person in between (16.6). */
 export const DUCKS_PAUSED_LINE = "Ducks paused, waiting for a person";
+
+/** A file name as people say it: "LoginPage.tsx" is "login page". */
+export function humanFile(name: string): string {
+  const stem = name.replace(/^.*[\\/]/, "").replace(/\.[A-Za-z0-9]+$/, "");
+  return stem
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_\-.]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+/** What a direct turn did, for its one Room line (16.2a). */
+export interface TraceChange {
+  files: string[];
+  pushed: boolean;
+  shown: boolean;
+}
+
+/** "Upma changed the login page for Sibhi": the one plain-words line a changing direct turn leaves in the Room. */
+export function traceLine(duck: string, person: string, c: TraceChange): string {
+  const parts: string[] = [];
+  if (c.files.length === 1) parts.push(`changed the ${humanFile(c.files[0]!) || "file"}`);
+  else if (c.files.length > 1) parts.push(`changed ${c.files.length} files`);
+  if (c.pushed) parts.push("pushed the changes");
+  if (c.shown) parts.push("showed something new");
+  const did = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : (parts[0] ?? "");
+  return `${duck} ${did} for ${person}`;
+}
