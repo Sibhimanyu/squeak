@@ -1,0 +1,110 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { describe, expect, it, vi } from "vitest";
+
+import { Placement } from "./placement.js";
+import { PondStreams } from "./pond-streams.js";
+import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
+import { NativeStore } from "./store.js";
+import { WorkspaceManager } from "./workspaces.js";
+
+function rig(runGit: (dir: string, args: string[]) => Promise<string>, ponds = 1) {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pond-snap-")));
+  const store = new NativeStore(":memory:");
+  const placement = new Placement({ store, workspaces: new WorkspaceManager({ store, workspacesRoot: base }) });
+  const streams = new PondStreams({ store, placement, runGit, ttlMs: 0 });
+  const ids = Array.from({ length: ponds }, (_, i) => {
+    const root = path.join(base, `pond${i}`);
+    fs.mkdirSync(root);
+    return {
+      id: store.createProject({ name: `pond${i}`, rootPath: root, defaultBranch: "main", kind: "git" }).id,
+      root,
+    };
+  });
+  return { base, store, streams, ids };
+}
+
+const porcelain = (root: string, extra: string) => `worktree ${root}\nHEAD abc\nbranch refs/heads/main\n\n${extra}`;
+
+describe("PondStreamsSnapshot Git driver", () => {
+  it("shows a Git-known worktree with its +/- counts in the next read after a background refresh", async () => {
+    const r0 = rig(async () => "");
+    const wt = path.join(r0.base, "outside");
+    fs.mkdirSync(wt);
+    const run = async (dir: string, args: string[]) =>
+      args[0] === "worktree"
+        ? porcelain(r0.ids[0]!.root, `worktree ${wt}\nHEAD def\nbranch refs/heads/feature\n`)
+        : " 1 file changed, 5 insertions(+), 2 deletions(-)";
+    const streams = new PondStreams({
+      store: r0.store,
+      placement: new Placement({ store: r0.store, workspaces: new WorkspaceManager({ store: r0.store }) }),
+      runGit: run,
+      ttlMs: 0,
+    });
+    const snap = new PondStreamsSnapshot({ store: r0.store, streams, ttlMs: 60_000 });
+    const pond = r0.ids[0]!.id;
+
+    const first = snap.read();
+    expect(first[pond]!.map((s) => s.id)).toEqual(["main"]);
+    await vi.waitFor(() => {
+      const next = snap.read()[pond]!;
+      expect(next.map((s) => s.branch)).toEqual(["main", "feature"]);
+    });
+    const feature = snap.read()[pond]![1]!;
+    expect(feature).toMatchObject({ hasRow: false, path: wt, added: 5, removed: 2, ducks: [], main: false });
+    expect(snap.read()[pond]![0]).toMatchObject({ hasRow: true, path: null });
+  });
+
+  it("starts at most 2 Ponds at once, none twice, and finishes them all", async () => {
+    let live = 0;
+    let peak = 0;
+    const started: string[] = [];
+    const gates: Array<() => void> = [];
+    const run = async (dir: string, args: string[]) => {
+      if (args[0] !== "worktree") return "";
+      started.push(dir);
+      live += 1;
+      peak = Math.max(peak, live);
+      await new Promise<void>((resolve) => gates.push(resolve));
+      live -= 1;
+      return `worktree ${dir}\nHEAD a\nbranch refs/heads/main\n`;
+    };
+    const r = rig(run, 5);
+    const snap = new PondStreamsSnapshot({ store: r.store, streams: r.streams, ttlMs: 0, gitEveryMs: 0 });
+    snap.read();
+    snap.read(); // a second read while Ponds run or wait must not queue them again
+    await vi.waitFor(() => expect(started.length).toBe(2));
+    expect(peak).toBe(2);
+    for (let done = 0; done < 5; done++) {
+      await vi.waitFor(() => expect(gates.length).toBeGreaterThan(done));
+      gates[done]!();
+    }
+    await vi.waitFor(() => expect(started.length).toBe(5));
+    expect(peak).toBe(2);
+    expect(new Set(started).size).toBe(5);
+  });
+
+  it("never waits on git: a read returns at once while a Git read hangs", () => {
+    const run = (): Promise<string> => new Promise(() => undefined);
+    const r = rig(run);
+    const snap = new PondStreamsSnapshot({ store: r.store, streams: r.streams, ttlMs: 0 });
+    const out = snap.read();
+    expect(out[r.ids[0]!.id]!.map((s) => s.id)).toEqual(["main"]);
+    expect(snap.read()[r.ids[0]!.id]!.length).toBe(1);
+  });
+
+  it("leaves the snapshot alone when a refresh changes nothing", async () => {
+    const calls: string[] = [];
+    const r = rig(async (dir, args) => {
+      calls.push(args[0]!);
+      return `worktree ${dir}\nHEAD a\nbranch refs/heads/main\n`;
+    });
+    const snap = new PondStreamsSnapshot({ store: r.store, streams: r.streams, ttlMs: 60_000 });
+    const first = snap.read();
+    await vi.waitFor(() => expect(calls).toContain("worktree"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(snap.read()).toBe(first);
+  });
+});

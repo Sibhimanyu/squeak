@@ -242,6 +242,11 @@ describe("/state chatStatus (01.4)", () => {
   });
 });
 
+/** No git in these tests: the background read fails quietly. */
+const noGit = async (): Promise<string> => {
+  throw new Error("no git");
+};
+
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = net.createServer();
@@ -280,7 +285,11 @@ describe("/state pondStreams (11.3a)", () => {
     const duck = store.duckForSession(s.id, project.id)!;
     const placement = new Placement({ store, workspaces: new WorkspaceManager({ store, workspacesRoot: dir }) });
     // A TTL of 0 so every read is fresh, as the next read sees a membership write.
-    const snapshot = new PondStreamsSnapshot({ store, streams: new PondStreams({ store, placement }), ttlMs: 0 });
+    const snapshot = new PondStreamsSnapshot({
+      store,
+      streams: new PondStreams({ store, placement, runGit: noGit }),
+      ttlMs: 0,
+    });
     return { dir, store, project, ws, duck, placement, snapshot };
   }
 
@@ -320,7 +329,7 @@ describe("/state pondStreams (11.3a)", () => {
     expect(views.map((v) => v.id)).toEqual(["main", r.ws.id]);
     expect(views[0]).toMatchObject({ main: true, branch: "main", ducks: [] });
     expect(Object.keys(views[1]!).sort()).toEqual(
-      ["added", "branch", "ducks", "id", "lastActiveAt", "main", "name", "removed", "status"].sort(),
+      ["added", "branch", "ducks", "hasRow", "id", "lastActiveAt", "main", "name", "path", "removed", "status"].sort(),
     );
     expect(serializeState(monitor)).not.toHaveProperty("pondStreams");
   });
@@ -331,7 +340,7 @@ describe("/state pondStreams (11.3a)", () => {
     const calls = vi.spyOn(r.store, "listProjects");
     const cached = new PondStreamsSnapshot({
       store: r.store,
-      streams: new PondStreams({ store: r.store, placement: r.placement }),
+      streams: new PondStreams({ store: r.store, placement: r.placement, runGit: noGit }),
       now: () => now,
     });
     cached.read();
@@ -358,6 +367,8 @@ describe("PondStreamsFeed", () => {
     status: { activity: "idle", working: 0, needsYou: 0 },
     added: 0,
     removed: 0,
+    hasRow: true,
+    path: null,
     lastActiveAt: 0,
   });
 

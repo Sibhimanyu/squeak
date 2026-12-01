@@ -167,9 +167,13 @@ export interface PondStreamWire {
   main: boolean;
   ducks: string[];
   status: ChatRollup;
-  /** Changed lines; 0 until the changed-line cache lands (11.1b). */
+  /** Changed lines against HEAD; 0 until the host's background Git read has run. */
   added: number;
   removed: number;
+  /** False for a working copy only Git knows about (made outside Squeak): joining it gives it a row. */
+  hasRow: boolean;
+  /** The working copy's folder (so a surface can open it); null for Main. */
+  path: string | null;
   /** Newest chat activity of its Ducks (epoch ms). */
   lastActiveAt: number;
 }

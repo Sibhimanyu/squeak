@@ -6,6 +6,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { NativeHostClient } from "./client.js";
 import { SessionHost } from "./host.js";
+import { Placement } from "./placement.js";
+import { PondStreams } from "./pond-streams.js";
+import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
 import { WorkspaceManager } from "./workspaces.js";
@@ -21,13 +24,24 @@ describe("GET /native/pond-streams (11.3a)", () => {
     const store = new NativeStore(":memory:");
     const host = new SessionHost({ store });
     const tokenPath = path.join(dir, "hook-token");
+    const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws"), gitUser: "t" });
     const srv = new NativeServer({
       host,
       store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws"), gitUser: "t" }),
+      workspaces,
       tokenPath,
       port: 0,
       routines: false,
+      pondStreams: new PondStreamsSnapshot({
+        store,
+        streams: new PondStreams({
+          store,
+          placement: new Placement({ store, workspaces }),
+          runGit: async () => {
+            throw new Error("no git");
+          },
+        }),
+      }),
     });
     open.push(async () => {
       await srv.stop();
@@ -74,7 +88,7 @@ describe("GET /native/pond-streams (11.3a)", () => {
     expect(streams[ponds[0]!]!.map((s) => s.main)).toEqual([true, false, false, false, false]);
     expect(typeof streams[ponds[0]!]![1]!.ducks[0]).toBe("string");
     const bytes = Buffer.byteLength(JSON.stringify(streams));
-    // Measured 25,341 bytes (about 250 bytes per Stream) at 20 Ponds x 5 Streams.
-    expect(bytes).toBeLessThan(30_000);
+    // Measured 34,381 bytes (about 340 bytes per Stream, with hasRow and path) at 20 Ponds x 5 Streams.
+    expect(bytes).toBeLessThan(40_000);
   });
 });
