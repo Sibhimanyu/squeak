@@ -432,6 +432,8 @@ describe("room turns", () => {
         { letter: "A", text: "Client side", recommended: false },
         { letter: "B", text: "Server side", recommended: true },
       ],
+      format: "choices",
+      urgency: "now",
     });
   });
 

@@ -1,3 +1,4 @@
+import { ASK_DEFAULT_URGENCY, type AskFormat, type AskUrgency } from "../shared/pond-wire.js";
 import { EventEmitter } from "node:events";
 import { pondCounts, type PondCounts } from "../fleet/pond-counts.js";
 import {
@@ -650,6 +651,8 @@ export class Room extends EventEmitter {
       toSessionId?: string;
       summary?: string;
       fullBody?: string;
+      /** A `needs` post's typed ask (13.7a): how it is answered and how soon; the thread's `ask` is drawn from it. */
+      ask?: { format: AskFormat; urgency: AskUrgency; choices: string[] };
       /** The post is a hand-off the Task carries to the Duck: do not also wake it with an @mention. */
       noWake?: boolean;
     },
@@ -667,18 +670,26 @@ export class Room extends EventEmitter {
       throw new RoomError("This chat has posted enough to the room this hour; keep to what matters.");
     }
     const cards = input.kind === "done" && (input.level ?? "room") === "room" ? this.touchedCanvasCards(s.id) : [];
+    const { ask: typed, ...rest } = input;
     const row = this.post({
       projectId: pond.id,
       author: { kind: "agent", id: s.id, name: this.maskOf(s) },
       sessionId: s.id,
-      ...input,
+      ...rest,
       ...(cards.length > 0 ? { canvases: cards } : {}),
     });
     if (cards.length > 0) this.touched.delete(s.id);
+    if (typed && input.kind === "needs") this.typedAsks.set(s.id, { question: row.text, at: row.at, ...typed });
     recent.push(this.now());
     this.sent.set(s.id, recent);
     return row;
   }
+
+  /** The latest typed `needs` ask each chat posted (13.7a); in memory, gone once the chat's next turn starts. */
+  private readonly typedAsks = new Map<
+    string,
+    { question: string; at: number; format: AskFormat; urgency: AskUrgency; choices: string[] }
+  >();
 
   /** Canvas folders each chat made or changed since its last done line: newest touch last. */
   private readonly touched = new Map<string, Map<string, number>>();
@@ -1325,6 +1336,8 @@ export class Room extends EventEmitter {
         ask: {
           question: `${r.name} asks to ${r.action === "start-duck" ? "start a Duck" : "message a Duck"}: ${r.title}`,
           options: ACCESS_ASK_OPTIONS.map((o) => ({ ...o })),
+          format: "choices" as const,
+          urgency: ASK_DEFAULT_URGENCY,
           requestId: r.key,
         },
         chatStatus: rollup([classifyAccessRequest(new Date(r.at).toISOString())]),
@@ -1424,6 +1437,16 @@ export class Room extends EventEmitter {
       .at(-1);
     const asked = request ? askOfRequest(request.id, request.payload) : null;
     if (asked) return asked;
+    const typed = this.typedAsks.get(s.id);
+    if (typed && last && last.startedAt > typed.at) this.typedAsks.delete(s.id);
+    else if (typed && state !== "working") {
+      return {
+        question: typed.question,
+        options: typed.choices.map((text, i) => ({ letter: String.fromCharCode(65 + i), text, recommended: false })),
+        format: typed.format,
+        urgency: typed.urgency,
+      };
+    }
     if (state === "waiting") return askOf(last?.reply);
     const endedAt = last?.endedAt;
     if (

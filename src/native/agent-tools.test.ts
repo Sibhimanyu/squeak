@@ -6,7 +6,17 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { AgentTools, isReadOnlySqueakTool, isSqueakTool, mcpTokenFor, mcpTokenValid, TOOLS } from "./agent-tools.js";
+import {
+  AgentTools,
+  handleMcpMessage,
+  isReadOnlySqueakTool,
+  isSqueakTool,
+  mcpTokenFor,
+  mcpTokenValid,
+  TOOLS,
+} from "./agent-tools.js";
+import { Room } from "./room.js";
+import { askOfRequest } from "./room-turns.js";
 import { LIMITS } from "./limits.js";
 import { builtinChatModels } from "./model-catalog.js";
 import { codexMcpConfig } from "./codex-runner.js";
@@ -487,5 +497,106 @@ describe("tools for a chat started before the server listens", () => {
     const id = chat(h, h.dir, "early").id;
     const port = Number(new URL(h.base).port);
     expect(mcpEndpointAt(path.join(h.dir, "hook-token"), port, id)).toEqual(h.server.mcpEndpoint(id));
+  });
+});
+
+describe("typed asks (13.7a)", () => {
+  function rig() {
+    const store = new NativeStore(":memory:");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typed-asks-"));
+    const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
+    const room = new Room({ store, ownerName: () => "Sam", members: () => 1, deliver: async () => {} });
+    const s = store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title: "Pip" });
+    const d = store.createDuck({ projectId: project.id, name: "Pip" });
+    store.attachSessionToDuck(d.id, s.id);
+    const tools = new AgentTools({
+      store,
+      room,
+      send: async () => ({ queued: false }),
+      create: async () => {
+        throw new Error("unused");
+      },
+      post: () => {},
+    } as never);
+    const needs = (args: Record<string, unknown>) =>
+      handleMcpMessage(tools, s.id, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "post_to_room", arguments: { kind: "needs", text: "Which database should I use?", ...args } },
+      }) as Promise<any>;
+    const askOnThread = () => room.threads(project.id).find((t) => t.sessionId === s.id)?.ask;
+    return { store, s, needs, askOnThread, pid: project.id };
+  }
+
+  it("refuses format choices with one choice and accepts two", async () => {
+    const r = rig();
+    const one = await r.needs({ format: "choices", choices: ["Postgres"] });
+    expect(JSON.stringify(one)).toContain("choices needs 2 to 8 options");
+    expect(r.store.roomPosts(r.pid, { limit: 5 })).toHaveLength(0);
+    const two = await r.needs({ format: "choices", choices: ["Postgres", "SQLite"] });
+    expect(JSON.stringify(two)).toContain("Posted to the room");
+  });
+
+  it("refuses an unknown format or urgency", async () => {
+    const r = rig();
+    expect(JSON.stringify(await r.needs({ format: "poll" }))).toContain("format must be");
+    expect(JSON.stringify(await r.needs({ urgency: "soon" }))).toContain("urgency must be");
+  });
+
+  it("gives the thread's ask its format and urgency, urgency defaulting to now", async () => {
+    const r = rig();
+    await r.needs({ format: "choices", choices: ["Postgres", "SQLite"] });
+    r.store.setStatus(r.s.id, "idle");
+    expect(r.askOnThread()).toMatchObject({
+      format: "choices",
+      urgency: "now",
+      options: [
+        { letter: "A", text: "Postgres" },
+        { letter: "B", text: "SQLite" },
+      ],
+    });
+  });
+
+  it("carries whenever, and yesno becomes Yes and No", async () => {
+    const r = rig();
+    await r.needs({ format: "yesno", urgency: "whenever" });
+    r.store.setStatus(r.s.id, "idle");
+    expect(r.askOnThread()).toMatchObject({ format: "yesno", urgency: "whenever" });
+    expect(r.askOnThread()?.options.map((o) => o.text)).toEqual(["Yes", "No"]);
+  });
+
+  it("maps an AskUserQuestion's options to choices with urgency now, and no options to text", () => {
+    const q = { input: { questions: [{ question: "Which?", options: [{ label: "A one" }, { label: "B two" }] }] } };
+    expect(askOfRequest("r1", q)).toMatchObject({ format: "choices", urgency: "now", requestId: "r1" });
+    expect(askOfRequest("r2", { input: { questions: [{ question: "Why?" }] } })).toMatchObject({
+      format: "text",
+      urgency: "now",
+    });
+  });
+
+  it("gives an access request's ask a format and urgency", () => {
+    const store = new NativeStore(":memory:");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "typed-access-"));
+    const p = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
+    const room = new Room({
+      store,
+      ownerName: () => "Sam",
+      members: () => 1,
+      deliver: async () => {},
+      accessRequests: () => [
+        {
+          key: "k1",
+          requestId: "q1",
+          memberId: "m1",
+          name: "Ana",
+          action: "start-duck",
+          title: "Fix it",
+          at: 1,
+          mine: false,
+        },
+      ],
+    });
+    expect(room.accessAsks(p.id)[0]!.ask).toMatchObject({ format: "choices", urgency: "now" });
   });
 });

@@ -21,6 +21,18 @@ export const POND_ID = /^[A-Za-z0-9_-]{22,64}$/;
 export const MEMBER_ID = /^[A-Za-z0-9_-]{1,64}$/;
 /** A document id inside a channel kind: 1-80 URL-safe characters. */
 export const DOC_ID = /^[A-Za-z0-9_-]{1,80}$/;
+/** How an ask is answered (13.7a): one of two buttons, one of several, or typed words. */
+export type AskFormat = "yesno" | "choices" | "text";
+export const ASK_FORMATS: readonly AskFormat[] = ["yesno", "choices", "text"];
+/** How soon the person is needed (13.7a): `now` blocks the duck and notifies; `whenever` can wait. */
+export type AskUrgency = "now" | "whenever";
+export const ASK_URGENCIES: readonly AskUrgency[] = ["now", "whenever"];
+/** What an ask carries when nobody said (13.7a). */
+export const ASK_DEFAULT_URGENCY: AskUrgency = "now";
+/** The fewest and most options a `choices` ask takes. */
+export const ASK_CHOICES_MIN = 2;
+export const ASK_CHOICES_MAX = 8;
+
 /** An optional idempotency key on a command, a Member's ask, an inbox document or a Room post: 8-80 URL-safe characters. */
 export const IDEMPOTENCY_KEY = /^[A-Za-z0-9_.:-]{8,80}$/;
 /** A valid key, or undefined: a missing, mistyped or odd key is dropped and the document it rides on still reads. */
@@ -51,7 +63,7 @@ export type KindTag = "feed" | "pond" | "write-scope" | "relay-owned" | "room-co
  * Every relay document kind, in kinds.json order (the generated file keeps this order byte for byte).
  *
  * Later specs, not here yet: kinds `access-request` / `access-answer` (a person asks for access; the Owner answers),
- * a document `key` and `author` field (who wrote it), an ask `format` and `urgency`, and the Task state `paused`.
+ * a document `key` and `author` field (who wrote it), and the Task state `paused`.
  */
 export const RELAY_KINDS: ReadonlyArray<{ kind: string; tags: readonly KindTag[] }> = [
   { kind: "state", tags: [] },

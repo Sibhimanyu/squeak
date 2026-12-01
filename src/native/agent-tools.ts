@@ -5,6 +5,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import {
+  ASK_CHOICES_MAX,
+  ASK_CHOICES_MIN,
+  ASK_DEFAULT_URGENCY,
+  ASK_FORMATS,
+  ASK_URGENCIES,
+  type AskFormat,
+  type AskUrgency,
+} from "../shared/pond-wire.js";
 import { defaultGit, gitFailure } from "../utils/git.js";
 import { logger } from "../utils/logger.js";
 import {
@@ -167,6 +176,24 @@ function upgradeLegacyCall(
   return { name: old.name, args: out };
 }
 
+/** A `needs` post's typed ask (13.7a): format text, urgency now when not given; `choices` takes 2 to 8 options. */
+function askArgs(args: Record<string, unknown>): { format: AskFormat; urgency: AskUrgency; choices: string[] } {
+  const format = args.format === undefined ? "text" : args.format;
+  if (!ASK_FORMATS.includes(format as AskFormat)) throw new ToolError("format must be yesno, choices or text.");
+  const urgency = args.urgency === undefined ? ASK_DEFAULT_URGENCY : args.urgency;
+  if (!ASK_URGENCIES.includes(urgency as AskUrgency)) throw new ToolError("urgency must be now or whenever.");
+  let choices: string[] = [];
+  if (format === "yesno") choices = ["Yes", "No"];
+  if (format === "choices") {
+    const raw = Array.isArray(args.choices) ? args.choices : [];
+    choices = raw.filter((c): c is string => typeof c === "string" && !!c.trim()).map((c) => c.trim().slice(0, 70));
+    if (choices.length < ASK_CHOICES_MIN || choices.length > ASK_CHOICES_MAX) {
+      throw new ToolError(`choices needs ${ASK_CHOICES_MIN} to ${ASK_CHOICES_MAX} options.`);
+    }
+  }
+  return { format: format as AskFormat, urgency: urgency as AskUrgency, choices };
+}
+
 export const TOOLS: ToolDef[] = [
   {
     name: "stream_changes",
@@ -320,7 +347,7 @@ export const TOOLS: ToolDef[] = [
     description:
       "Write a message in this pond's room, the shared chat the person and the other chats read. Use kind message. Write one when you finish a task from the room, and when someone in the room asked you something: two or three plain sentences saying what you did, what you found, and what you need from the reader (leave that out if nothing). Start with the substance, with no greeting or preamble, and never paste tool output, logs or code. " +
       RULE +
-      ' A post that reads like a commit log is refused; the details are in your chat, which the reader can open from your message. A "took it" or "finished" line is not needed: the room already shows the task moving. Other kinds: needs (you are blocked and need the person; say what you need), handoff (you are passing work on; name the chat in toChatId), plan (a spec and plan card, only for a task that is more than small: text is its title, detail the spec and plan; people comment on it and you get the comments at your next turn). done and working still post, but the room shows only what a person would read, so prefer a message. level: room (default, what the person sees) or agents (coordination the person need not see; shown collapsed). When you write to another chat with toChatId, also give summary: one plain sentence (two at most) of what this tells that chat to do or know, which is what the room shows. At most 500 characters of text, 4000 of detail; 30 posts per chat per hour. In a pond nobody else reads, status lines are skipped and you are told so.',
+      ' A post that reads like a commit log is refused; the details are in your chat, which the reader can open from your message. A "took it" or "finished" line is not needed: the room already shows the task moving. Other kinds: needs (you are blocked and need the person; say what you need; format: yesno, choices with choices of 2 to 8 short options, or text (default); urgency: now (default) or whenever when it can wait), handoff (you are passing work on; name the chat in toChatId), plan (a spec and plan card, only for a task that is more than small: text is its title, detail the spec and plan; people comment on it and you get the comments at your next turn). done and working still post, but the room shows only what a person would read, so prefer a message. level: room (default, what the person sees) or agents (coordination the person need not see; shown collapsed). When you write to another chat with toChatId, also give summary: one plain sentence (two at most) of what this tells that chat to do or know, which is what the room shows. At most 500 characters of text, 4000 of detail; 30 posts per chat per hour. In a pond nobody else reads, status lines are skipped and you are told so.',
     inputSchema: obj(
       {
         text: { type: "string" },
@@ -329,6 +356,9 @@ export const TOOLS: ToolDef[] = [
         level: { type: "string", enum: ["room", "agents"] },
         toChatId: { type: "string" },
         summary: { type: "string" },
+        format: { type: "string", enum: ["yesno", "choices", "text"] },
+        choices: { type: "array", items: { type: "string" } },
+        urgency: { type: "string", enum: ["now", "whenever"] },
       },
       ["text", "kind"],
     ),
@@ -902,6 +932,7 @@ export class AgentTools {
     const summary = typeof args.summary === "string" && args.summary.trim() ? args.summary : undefined;
     const level = args.level === undefined ? "room" : args.level;
     if (level !== "room" && level !== "agents") throw new ToolError("level must be room or agents.");
+    const ask = kind === "needs" ? askArgs(args) : undefined;
     let toSessionId: string | undefined;
     if (args.toChatId !== undefined) {
       if (typeof args.toChatId !== "string") throw new ToolError("toChatId must be a chat id.");
@@ -919,6 +950,7 @@ export class AgentTools {
         ...(typeof args.detail === "string" ? { detail: args.detail } : {}),
         ...(toSessionId ? { toSessionId } : {}),
         ...(summary && toSessionId ? { summary } : {}),
+        ...(ask ? { ask } : {}),
       });
     } catch (error) {
       if (error instanceof RoomError) throw new ToolError(error.message);

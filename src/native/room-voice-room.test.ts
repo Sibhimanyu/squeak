@@ -223,7 +223,7 @@ describe("Questions reach the Room", () => {
         ],
       },
     };
-    expect(askOfRequest("r1", two)).toEqual({ question: "Which?", options: [] });
+    expect(askOfRequest("r1", two)).toEqual({ question: "Which?", options: [], format: "text", urgency: "now" });
     expect(askOfRequest("r2", { input: { questions: [] } })).toBeNull();
     expect(
       askOfRequest("r3", {
@@ -232,6 +232,8 @@ describe("Questions reach the Room", () => {
     ).toEqual({
       question: "Pick",
       options: [],
+      format: "text",
+      urgency: "now",
     });
   });
 
