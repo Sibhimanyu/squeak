@@ -1,0 +1,71 @@
+// The NativeServer's routes for what a pond keeps for its ducks and its owner (the Notebook, the Duck roles, the backlog
+// and routines), moved out of its ladder unchanged. It owns parsing and error sentences only; PondNotebook, ChatStarter
+// and Planner do the work and decide what is allowed.
+import { HttpError, json } from "../../shared/router.js";
+import type { ChatStarter } from "../chat-starter.js";
+import type { Planner } from "../planner.js";
+import { NotebookError, type PondNotebook } from "../pond-notebook.js";
+import type { NativeStore } from "../store.js";
+import type { NativeRoutes } from "./http-adapter.js";
+
+export interface PondDataRouteDeps {
+  store: NativeStore;
+  notebook: PondNotebook;
+  starter: ChatStarter;
+  planner: Planner;
+}
+
+export function registerPondDataRoutes(routes: NativeRoutes, d: PondDataRouteDeps): void {
+  const { store, notebook, planner } = d;
+
+  routes.route("GET", "/native/projects/:id/roles", (c) => {
+    // Duck roles for the picker (spec 22.7): the Pond's files first, then the person's own, and the files skipped.
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    return json(d.starter.roles(id));
+  });
+
+  // The pond's shared Notebook: the owner reads and edits it (a duck adds through the note_to_notebook tool).
+  routes.route("GET", "/native/projects/:id/notebook", (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    return json(notebook.view(id));
+  });
+  routes.route("PUT", "/native/projects/:id/notebook", async (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    const body = await c.body();
+    try {
+      return json(notebook.replace(id, body.entries));
+    } catch (error) {
+      if (error instanceof NotebookError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
+  });
+
+  routes.route("GET", "/native/projects/:id/backlog", (c) => json({ backlog: planner.backlog(c.params.id!) }));
+  routes.route("POST", "/native/projects/:id/backlog", async (c) =>
+    json({ item: planner.addBacklog(c.params.id!, await c.body()) }, 201),
+  );
+  routes.route("GET", "/native/projects/:id/routines", (c) => json({ routines: planner.routines(c.params.id!) }));
+  routes.route("POST", "/native/projects/:id/routines", async (c) =>
+    json({ routine: planner.addRoutine(c.params.id!, await c.body()) }, 201),
+  );
+  routes.route("DELETE", "/native/backlog/:id", (c) => {
+    planner.removeBacklog(c.params.id!);
+    return json({ ok: true });
+  });
+  routes.route("POST", "/native/backlog/:id/start", async (c) =>
+    json({ session: await planner.startBacklog(c.params.id!, await c.body()) }, 201),
+  );
+  routes.route("PATCH", "/native/routines/:id", async (c) =>
+    json({ routine: planner.updateRoutine(c.params.id!, await c.body()) }),
+  );
+  routes.route("DELETE", "/native/routines/:id", (c) => {
+    planner.removeRoutine(c.params.id!);
+    return json({ ok: true });
+  });
+  routes.route("POST", "/native/routines/:id/run", async (c) =>
+    json({ session: await planner.runRoutine(c.params.id!) }, 201),
+  );
+}

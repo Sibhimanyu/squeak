@@ -1,9 +1,10 @@
 // The NativeServer's project and Stream routes (the pond list, adding and cloning one, every pond's streams, a pond's
 // changes, threads, version history, Git Pond and pickers), moved out of its ladder unchanged. It owns parsing and error
-// sentences only; the store, workspaces, history and pickers do the work. The icon, prefs, delete, workspaces, settings
-// and other live routes stay in the ladder.
+// sentences only; the store, workspaces, history and pickers do the work. "Remove from Squeak" is here; the icon's bytes,
+// the Stream list and create (they answer any number of extra segments) and the live streams stay in the ladder.
 import { toFleetState } from "../../fleet/observers/squeak-native.js";
 import { HttpError, json } from "../../shared/router.js";
+import type { DiskCleanup } from "../disk-cleanup.js";
 import type { GitPond } from "../git-pond.js";
 import { mainBranchSoon } from "../main-place.js";
 import type { PondChangesReader } from "../pond-changes.js";
@@ -12,7 +13,7 @@ import type { NativeStore } from "../store.js";
 import { HistoryError, type VersionHistory } from "../version-history.js";
 import type { RepoPickers, WorkspaceSources } from "../workspace-sources.js";
 import { WorkspaceManager } from "../workspaces.js";
-import { str, type NativeRoutes } from "./http-adapter.js";
+import { decodeKey, str, type NativeRoutes } from "./http-adapter.js";
 
 export interface ProjectRouteDeps {
   store: NativeStore;
@@ -25,6 +26,14 @@ export interface ProjectRouteDeps {
   sources: WorkspaceSources;
   /** What the sidebar keeps for a project: hidden, labels, and the icon's URL and time. */
   prefsView(key: string): Record<string, unknown>;
+  cleanup: DiskCleanup;
+  /** Throws the 409 sentence while a chat of the project works or waits on the person. */
+  refuseWhileBusy(projectId: string): void;
+  removeProject(projectId: string): void;
+  /** Why a shared Pond's project is not removed from under it, or null/undefined. */
+  projectRemovalBlock(projectId: string): string | null | undefined;
+  /** Ends the shared Pond first (`?endPond=1`); throws a plain sentence. */
+  endProjectPond(projectId: string): Promise<void> | undefined;
 }
 
 /** An optional display name; absent stays absent, a bad one is a 400 with the reason. */
@@ -64,6 +73,44 @@ export function registerProjectRoutes(routes: NativeRoutes, d: ProjectRouteDeps)
       { project: await d.sources.clone(source, str(body.parentDir) ?? undefined, optionalName(body.name)) },
       201,
     );
+  });
+
+  routes.route("DELETE", "/native/projects/:id", async (c) => {
+    // "Remove from Squeak": the project and its workspace rows go; chats keep their history; no file or git is touched.
+    // `/native/projects/clone` is not a project key: the ladder never served it.
+    if (c.params.id === "clone") throw new HttpError(404, "not found");
+    const key = decodeKey(c.params.id!);
+    if (!store.getProject(key)) throw new HttpError(404, "no such project");
+    d.refuseWhileBusy(key);
+    // A project whose pond is shared is not removed from under it: the owner deletes the pond first.
+    // `?endPond=1` is the person's answer to that sentence ("deletes the Pond for everyone"): the Pond is ended first, the
+    // right way (PondEnding, cloud first, resumable), and only then does the project go. A failed end leaves both as they were.
+    const blocked = d.projectRemovalBlock(key);
+    if (blocked) {
+      if (c.query.get("endPond") !== "1") throw new HttpError(409, blocked);
+      try {
+        await d.endProjectPond(key);
+      } catch (error) {
+        throw new HttpError(
+          (error as { status?: number }).status ?? 503,
+          error instanceof Error && error.message
+            ? error.message
+            : "Squeak couldn't finish deleting the Pond. Try again.",
+        );
+      }
+    }
+    // Optional (`?cleanup=1`): the pond's streams' folders go the same way as in Clean up disk (safe ones only,
+    // to the Trash or `git worktree remove`; anything with unsaved work stays). Default keeps every file.
+    let cleanup: unknown;
+    if (c.query.get("cleanup") === "1") {
+      const scan = await d.cleanup.scan({ pondId: key, includeLive: true });
+      cleanup = await d.cleanup.clean(
+        scan.items.filter((i) => !i.unsavedWork).map((i) => ({ id: i.id })),
+        { pondId: key, includeLive: true },
+      );
+    }
+    d.removeProject(key);
+    return json(cleanup ? { ok: true, cleanup } : { ok: true });
   });
 
   // Every Pond's Streams from the cached snapshot (no git); the daemon folds it into `/state.pondStreams`.
