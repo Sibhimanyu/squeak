@@ -32,6 +32,7 @@ describe("router skeleton: Ponds, Pond (Room | Ducks), Duck", () => {
     expect(parsePath("/ponds/p1")).toEqual({ name: "pond", pondId: "p1", tab: "room" });
     expect(parsePath("/ponds/p1/room")).toEqual({ name: "pond", pondId: "p1", tab: "room" });
     expect(parsePath("/ponds/p1/ducks")).toEqual({ name: "pond", pondId: "p1", tab: "ducks" });
+    expect(parsePath("/ponds/p1/memory")).toEqual({ name: "pond", pondId: "p1", tab: "memory" });
     expect(parsePath("/ponds/p1/ducks/d9")).toEqual({ name: "duck", pondId: "p1", duckId: "d9" });
     expect(parsePath("/invite/K7P4QD")).toEqual({ name: "invite", code: "K7P4QD" });
     expect(parsePath("/join/K7P4QD")).toEqual({ name: "invite", code: "K7P4QD" });

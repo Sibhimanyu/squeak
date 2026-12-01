@@ -930,7 +930,10 @@ taskTitle?}, createdAt, lastUsedAt, pinned}], maxEntries, maxChars}` (`src/share
   (`flotilla/memory-sync.ts`; an empty Memory removes the document). `readSharedMemory(port)` is the Member-side reader and
   counts only a document the Owner signed. The entry TEXT leaves the Owner's Mac for the Members: switch it off with
   `shareMemory` / `SQUEAK_SHARE_MEMORY=off` (`docs/flags.md`); a copy already in the cloud is then removed. A local Pond
-  publishes nothing. The Mac and iPhone do not read it yet; the web's Memory (slice 10.5) is to.
+  publishes nothing. The Mac and iPhone do not read it yet. The web reads it (slice 10.5): `webapp/src/pond/feed.ts` opens
+  `memory/memory` like the Owner's other documents (signed by the Owner's key, `readMemoryDoc`; a missing, forged or
+  malformed one is the empty state), and the Pond's Memory tab (`#/ponds/<id>/memory`, `webapp/src/pond/memory-format.ts`)
+  lists it newest first, read only: no edit controls, the Owner edits on the Mac.
 - The agent note adds "You are <name>, a duck in <pond>; your role: <role>", the current stream (from the note's own
   "This thread" line).
 

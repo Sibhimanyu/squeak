@@ -12,6 +12,7 @@ import type { FetchLike, Relay, SealedDoc } from "../relay/client.js";
 import { readDuck, readDuckEvents, threadOfEventDoc, type Duck, type DuckEvent } from "./duck-format.js";
 import { DEFAULT_POLICY, readPolicy, type PondPolicy } from "../../../src/shared/pond-policy.js";
 import { emptyAskDocs, readAsks, ALLOWED_LINE, DECLINED_LINE, type AccessAsk } from "./asks.js";
+import { readMemoryDoc, MEMORY_DOC_ID, type MemoryDoc } from "../../../src/shared/memory-document.js";
 import { readMemberAct } from "../../../src/shared/pond-documents.js";
 import { readMemberDoc, type Member } from "./people-format.js";
 import { readMemberPost, readRoomPost, readRoomTask, type RoomPost, type RoomTask } from "./room-format.js";
@@ -35,6 +36,8 @@ export interface PondData {
   /** The Room's posts in the order the Room reads: `seq`, then id. Oldest first. */
   posts: RoomPost[];
   tasks: RoomTask[];
+  /** The Pond's Memory the Owner's Mac published (`memory/memory`); null when there is none or it does not read. */
+  memory: MemoryDoc | null;
   /** Access requests (spec 13) the Pond's documents carry, newest first: read from signed documents, never decided here. */
   asks: AccessAsk[];
   /** The Pond policy the Owner signed into `pond/meta`; the defaults (Room first) when none is there or none reads. */
@@ -45,7 +48,7 @@ export interface PondData {
 
 export type SyncResult = "ok" | "unauthorized" | "forbidden" | "unreachable";
 
-const KINDS = new Set(["pond", "members", "threads", "tevents", "room", "rtasks", "rposts", "roomnote"]);
+const KINDS = new Set(["pond", "members", "threads", "tevents", "room", "rtasks", "rposts", "roomnote", "memory"]);
 
 interface Held {
   seq: number;
@@ -185,6 +188,7 @@ export function createPondFeed(o: PondFeedOptions): PondFeed {
       events: new Map(),
       posts: [],
       tasks: [],
+      memory: null,
       asks: [],
       policy: DEFAULT_POLICY,
       earlier: false,
@@ -238,6 +242,17 @@ export function createPondFeed(o: PondFeedOptions): PondFeed {
       if (!op || op.doc.device !== owner || !(await signedBy("rtasks", id, h, op, [o.ownerKey], o.ownerKey))) continue;
       const task = readRoomTask(op.value);
       if (task) out.tasks.push(task);
+    }
+    // The Memory: the Owner's one document, believed only when the Owner's key signed it.
+    const memHeld = held.get(`memory/${MEMORY_DOC_ID}`);
+    if (memHeld) {
+      const op = await openOne(`memory/${MEMORY_DOC_ID}`, "memory", MEMORY_DOC_ID, memHeld, keys);
+      if (
+        op &&
+        op.doc.device === owner &&
+        (await signedBy("memory", MEMORY_DOC_ID, memHeld, op, [o.ownerKey], o.ownerKey))
+      )
+        out.memory = readMemoryDoc(op.value);
     }
     // Members' own documents: a Duck, and who is online. Signed by a key of the member named in `device`.
     for (const [name, h] of ofKind("threads")) {
