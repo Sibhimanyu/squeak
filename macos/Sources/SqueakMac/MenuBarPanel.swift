@@ -145,7 +145,7 @@ final class MenuBarController: NSObject {
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.onEscape = { [weak self] in self?.close() }
-        let host = MenuHostingView(rootView: PopoverView().environment(model).environment(PondsModel.shared))
+        let host = MenuHostingView(rootView: PopoverView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared))
         host.sizingOptions = [.intrinsicContentSize]
         host.onWantedSize = { [weak self] size in self?.resize(to: size) }
         p.contentView = host

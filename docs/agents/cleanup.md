@@ -35,6 +35,11 @@ Split along the suggested seam, one file per PR, tests moved alongside.
     (Settings, Updates, Voice) repeat it: pure rules in Core, a `@MainActor @Observable` model in `SqueakMac/<Feature>/`
     with its extensions, `.environment(...)` at the roots, views read `@Environment(<Model>.self)`, a scan test, then
     forwarders on AppModel only where non-view code still calls them.
+  - 05.18 stage A (Artifacts, History, Chats start): `ArtifactsStore` and `HistoryModel` are environment-injected (Core
+    rules `ArtifactsFeed`, `HistoryRules`, `ChatsRules`; `ChatsModel` holds the chat index, `AppModel.session` forwards).
+    Still on AppModel: the chat list, selection and `lastChat` (entangled with drafts, docks and the loaded transcript);
+    the history actions (`forkChat`, `submitEdit`, `restoreFiles`) need `native`, `broker` and `git`. Stage B (Room:
+    `PondRoomStore`, `RemoteArtifactsStore`) is next.
 - `src/native/host.ts` (1,994), `store.ts` (1,577), `server.ts` (1,558) — routes, turn runner, persistence
 - `src/voice/memo-inbox.ts` (1,839) — transcription, storage, routing
 - `addons/conductor/registry.ts` (1,499) — reads vs writes vs migrations

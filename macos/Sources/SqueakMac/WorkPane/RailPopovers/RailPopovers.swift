@@ -244,6 +244,7 @@ extension WorkPaneScope {
 /// Flow: the person opens Artifacts to find something a Duck made and picks it to read it beside the list. The whole
 /// Pond's artifacts are listed, the current Duck's own first.
 struct RailArtifactsPopover: View {
+    @Environment(ArtifactsStore.self) private var artifacts
     @Environment(PondsModel.self) private var pondsModel
     let scope: WorkPaneScope
     let pick: (TabItem) -> Void
@@ -255,7 +256,7 @@ struct RailArtifactsPopover: View {
     var body: some View {
         RailListFrame {
             if let projectId {
-                let feed = ArtifactsStore.shared.model(for: projectId)
+                let feed = artifacts.model(for: projectId)
                 let groups = RailArtifacts.groups(feed.items, currentDuckId: currentDuckId, query: query)
                 if !feed.items.isEmpty { searchField }
                 if groups.isEmpty {
@@ -283,7 +284,7 @@ struct RailArtifactsPopover: View {
         }
         // The rail already follows the feed (`RailWarmer`); this only makes sure, and never stops it on close.
         .task(id: projectId) {
-            if let projectId { ArtifactsStore.shared.model(for: projectId).ensureFollowing(projectId, host: model.nativeHost) }
+            if let projectId { artifacts.model(for: projectId).ensureFollowing(projectId, host: model.nativeHost) }
         }
     }
 

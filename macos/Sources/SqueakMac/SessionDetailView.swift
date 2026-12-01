@@ -79,6 +79,7 @@ struct SessionDetail: View {
     @Environment(PondsModel.self) private var pondsModel
     let session: HostSession
     @Environment(AppModel.self) private var model
+    @Environment(HistoryModel.self) private var historyModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.workbenchVisible) private var workbenchVisible
     @State private var focusToken = 0
@@ -181,11 +182,11 @@ struct SessionDetail: View {
     private var turnFilesLine: String? {
         guard isNative, !isWorking else { return nil }
         let hid = model.hostId(session)
-        return NativeHistory.latestTurn(in: model.history.turns(for: hid)).flatMap { NativeHistory.filesChangedLine($0.files) }
+        return NativeHistory.latestTurn(in: historyModel.turns(for: hid)).flatMap { NativeHistory.filesChangedLine($0.files) }
     }
     private func historyHandle(for m: ChatMessage) -> HistoryHandle? {
         guard isNative, m.role == .user, let hid = model.hostId(session),
-              let turn = NativeHistory.turn(forMessageId: m.id, in: model.history.turns(for: hid)) else { return nil }
+              let turn = NativeHistory.turn(forMessageId: m.id, in: historyModel.turns(for: hid)) else { return nil }
         return HistoryHandle(session: session, turn: turn, disabled: NativeHistory.disabledReason(working: isWorking || liveInFlight))
     }
     private var canStop: Bool { dock.canStop }
@@ -237,7 +238,7 @@ struct SessionDetail: View {
             guard isNative else { return }
             await model.loadTurns(session)
         }
-        .sheet(item: Bindable(model.history).restoreAsk) { RestoreSheet(ask: $0) }
+        .sheet(item: Bindable(historyModel).restoreAsk) { RestoreSheet(ask: $0) }
         .sheet(isPresented: Binding(get: { model.native.handoff != nil && model.native.key == session.key },
                                     set: { if !$0 { model.native.handoff = nil } })) {
             if let draft = model.native.handoff {

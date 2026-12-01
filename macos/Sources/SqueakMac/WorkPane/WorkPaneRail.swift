@@ -9,6 +9,7 @@ struct WorkPaneRail: View {
     @Environment(PondsModel.self) private var pondsModel
     let scope: WorkPaneScope
     @Environment(AppModel.self) private var model
+    @Environment(ArtifactsStore.self) private var artifacts
 
     var body: some View {
         let popovers = RailPopoverState.shared
@@ -36,7 +37,7 @@ struct WorkPaneRail: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Rail")
         // The lists behind the icons (and the Changes badge) are kept loaded while this page shows, so they open at once.
-        .task(id: scope.key) { await RailWarmer.keepWarm(scope: scope, model: model) }
+        .task(id: scope.key) { await RailWarmer.keepWarm(scope: scope, model: model, artifacts: artifacts) }
         // The page changed: a list belongs to the page it was opened on.
         .onChange(of: scope.key) { RailPopoverState.shared.close() }
     }

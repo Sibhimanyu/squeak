@@ -11,6 +11,7 @@ struct PondWorkspaceTabStrip: View {
     var leadingInset: CGFloat = 0
     var embedded = false
     @Environment(AppModel.self) private var model
+    @Environment(ArtifactsStore.self) private var artifacts
     @Environment(\.workbenchVisible) private var visible
     private var live: PondLiveTabs { PondLiveTabsModel.shared.live(workspace.project.id) }
     @State private var overflow = PondStripOverflow(contentStart: 0, contentEnd: 0, viewport: 0)
@@ -136,7 +137,7 @@ struct PondWorkspaceTabStrip: View {
     }
 
     private func label(for item: TabItem) -> PondItemLabel {
-        PondItemLabel(item: item, workspace: workspace, model: model)
+        PondItemLabel(item: item, workspace: workspace, model: model, artifacts: artifacts)
     }
 }
 
@@ -150,7 +151,7 @@ struct PondItemLabel {
         self.title = title; self.symbol = symbol; self.help = help ?? title; self.colourSeed = colourSeed
     }
 
-    @MainActor init(item: TabItem, workspace: PondWorkspace, model: AppModel) {
+    @MainActor init(item: TabItem, workspace: PondWorkspace, model: AppModel, artifacts: ArtifactsStore) {
         let source = item.diffSource.flatMap { SessionKey(stringValue: $0.session) }.flatMap { model.session($0) }
         let nativeId = source.flatMap(NativeAdapter.nativeId)
         let duck = workspace.roster.ducks?.first { $0.id == source?.duckId || (nativeId != nil && $0.currentSessionId == nativeId) }
@@ -176,7 +177,7 @@ struct PondItemLabel {
             symbol = "square.stack"
         case .artifact:
             let path = ArtifactTabID.parse(item.id)?.path ?? item.id
-            let artifact = ArtifactsStore.shared.model(for: workspace.project.id).items.first { $0.path == path }
+            let artifact = artifacts.model(for: workspace.project.id).items.first { $0.path == path }
             title = artifact?.name ?? ChangesPresentation.fileName(path)
             help = path
             symbol = "photo.on.rectangle"
