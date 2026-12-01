@@ -10,6 +10,7 @@ import {
   type ProjectSettingsRow,
 } from "./types.js";
 import type { NativeStore } from "./store.js";
+import { BRANCH_PREFIX_PATTERN, readStreamSetup } from "./stream-setup.js";
 
 /** Room Tasks: how many Ducks may work at once in a Pond unless the Pond says otherwise. */
 export const DEFAULT_MAX_WORKING_DUCKS = 4;
@@ -17,7 +18,7 @@ export const MAX_WORKING_DUCKS_CAP = 50;
 /** The default auto-compact threshold for a 1M model, for places that show one number without a model. */
 export const DEFAULT_AUTO_COMPACT_TOKENS = 900_000;
 
-export type SettingSource = "project" | "conductor.json" | "default";
+export type SettingSource = "project" | "streams.json" | "conductor.json" | "default";
 
 /** Plain words. `{base}` and `{branch}` are filled in when the prompt is sent. */
 /**
@@ -112,6 +113,8 @@ export interface EffectiveSettings {
   archiveScript: string | null;
   /** Ends in "/" or is empty. */
   branchPrefix: string;
+  /** Files a new stream copies from the pond, from the repository's `.squeak/streams.json` (relative paths). */
+  copy: string[];
   mergeMethod: MergeMethod;
   /** Review runs in a new chat with this model (and effort) when set; otherwise in the chat itself. */
   reviewModel: string | null;
@@ -130,7 +133,7 @@ export interface EffectiveSettings {
 export interface ResolvedSettings {
   /** What the project itself stores. */
   settings: ProjectSettingsRow;
-  /** What is used: stored value, else conductor.json (scripts only), else the default. */
+  /** What is used: stored value, else `.squeak/streams.json`, else conductor.json (scripts only), else the default. */
   effective: EffectiveSettings;
   sources: Record<"setupScript" | "runScript" | "archiveScript" | "branchPrefix" | "mergeMethod", SettingSource> & {
     prompts: Record<GitAction, SettingSource>;
@@ -141,9 +144,15 @@ export interface ResolvedSettings {
 export function resolveSettings(store: NativeStore, project: ProjectRow, gitUser: () => string): ResolvedSettings {
   const settings = store.getProjectSettings(project.id);
   const cj = readConductorJson(project.rootPath);
+  const shared = readStreamSetup(project.rootPath);
+  const sharedSetup = shared.setup.length > 0 ? shared.setup.join("\n") : null;
   const script = (own: string | null, theirs: string | null): [string | null, SettingSource] =>
     own ? [own, "project"] : theirs ? [theirs, "conductor.json"] : [null, "default"];
-  const [setupScript, setupSource] = script(settings.setupScript, cj.setup);
+  const [setupScript, setupSource]: [string | null, SettingSource] = settings.setupScript
+    ? [settings.setupScript, "project"]
+    : sharedSetup
+      ? [sharedSetup, "streams.json"]
+      : script(null, cj.setup);
   const [runScript, runSource] = script(settings.runScript, cj.run);
   const [archiveScript, archiveSource] = script(settings.archiveScript, cj.archive);
   const prompts = {} as Record<GitAction, string>;
@@ -159,7 +168,8 @@ export function resolveSettings(store: NativeStore, project: ProjectRow, gitUser
       setupScript,
       runScript,
       archiveScript,
-      branchPrefix: settings.branchPrefix ?? `${slug(gitUser())}/`,
+      branchPrefix: settings.branchPrefix ?? shared.branchPrefix ?? `${slug(gitUser())}/`,
+      copy: shared.copy,
       mergeMethod: settings.mergeMethod ?? "squash",
       reviewModel: settings.reviewModel,
       reviewEffort: settings.reviewEffort,
@@ -173,7 +183,7 @@ export function resolveSettings(store: NativeStore, project: ProjectRow, gitUser
       setupScript: setupSource,
       runScript: runSource,
       archiveScript: archiveSource,
-      branchPrefix: settings.branchPrefix ? "project" : "default",
+      branchPrefix: settings.branchPrefix ? "project" : shared.branchPrefix ? "streams.json" : "default",
       mergeMethod: settings.mergeMethod ? "project" : "default",
       prompts: promptSources,
     },
@@ -192,7 +202,7 @@ export function agentForModel(model: string): AgentKind | null {
   return null;
 }
 
-const BRANCH_PREFIX = /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*\/?$/;
+const BRANCH_PREFIX = BRANCH_PREFIX_PATTERN;
 
 /** Applies a PATCH body onto stored settings. null or "" clears a field; anything wrong is a plain sentence. */
 export function patchSettings(current: ProjectSettingsRow, body: Record<string, unknown>): ProjectSettingsRow {

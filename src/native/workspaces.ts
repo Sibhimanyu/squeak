@@ -409,7 +409,7 @@ export class WorkspaceManager extends EventEmitter {
     // ignored files (.env*) at once. What cannot be cloned falls back to the plain `.worktreeinclude` copy.
     const clonePlan = resolved.effective.cloneDependencies ? planClones(project.rootPath, workspacePath) : null;
     if (clonePlan) cloneFiles(project.rootPath, workspacePath, clonePlan.files);
-    this.copyIncluded(project.rootPath, workspacePath, clonePlan?.all);
+    this.copyIncluded(project.rootPath, workspacePath, clonePlan?.all, resolved.effective.copy);
     fs.mkdirSync(path.join(workspacePath, ".context"), { recursive: true });
     const cloneDirs = clonePlan?.dirs ?? [];
     const hasSetup = Boolean(resolved.effective.setupScript) || cloneDirs.length > 0;
@@ -651,16 +651,22 @@ export class WorkspaceManager extends EventEmitter {
     return this.store.getWorkspace(ws.id)!;
   }
 
-  /** `.worktreeinclude`: one path per line (comments with #); copies those that exist and stay inside the repo. */
-  private copyIncluded(root: string, dest: string, skip?: Set<string>): void {
+  /**
+   * `.worktreeinclude` (one path per line, comments with #) plus the stream setup file's copy list, each path once;
+   * copies those that exist and stay inside the repo. The file's paths never overwrite what the new worktree has.
+   */
+  private copyIncluded(root: string, dest: string, skip?: Set<string>, shared: string[] = []): void {
     const file = path.join(root, ".worktreeinclude");
-    if (!fs.existsSync(file)) return;
-    for (const raw of fs.readFileSync(file, "utf8").split("\n")) {
+    const lines = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n") : [];
+    const own = new Set(lines.map((l) => path.normalize(l.trim()).replace(/\/+$/, "")));
+    const wanted = [...lines, ...shared.filter((p) => !own.has(p))];
+    for (const raw of wanted) {
       const rel = raw.trim();
       if (!rel || rel.startsWith("#") || skip?.has(path.normalize(rel).replace(/\/+$/, ""))) continue;
       const from = path.resolve(root, rel);
       const to = path.resolve(dest, rel);
       if (!from.startsWith(root + path.sep) || !to.startsWith(dest + path.sep) || !fs.existsSync(from)) continue;
+      if (shared.includes(rel) && !own.has(rel) && fs.existsSync(to)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.cpSync(from, to, { recursive: true });
     }
