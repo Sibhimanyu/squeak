@@ -195,7 +195,8 @@ describe("addToIndex (the Mac's add)", () => {
     const w = await world("member");
     await w.access.addToIndex(POND, [USER], info);
     const row = w.rows.get(`acctponds/${USER}\u0000${POND}`)!;
-    expect(JSON.parse(row)).toMatchObject({ v: 1, ownerKey: "owner-key", role: "viewer", ownerName: "Sam" });
+    expect(JSON.parse(row)).toEqual({ v: 1, ownerKey: "owner-key", at: expect.any(Number) });
+    expect(await w.people.getPond(POND)).toMatchObject({ name: "Greenroom", ownerName: "Sam" });
     expect((await w.people.membershipOf(POND, USER)).role).toBe("viewer");
     const once = await w.snapshot();
     await w.access.addToIndex(POND, [USER, USER], info);
@@ -211,7 +212,7 @@ describe("addToIndex (the Mac's add)", () => {
 });
 
 describe("setRole", () => {
-  it("member to viewer to viewer is one change: tables, pointer, one note", async () => {
+  it("member to viewer to viewer is one change: tables, one note", async () => {
     const w = await world("member");
     await w.access.setRole(POND, USER, "viewer");
     const once = await w.snapshot();
@@ -221,7 +222,7 @@ describe("setRole", () => {
     expect(await w.snapshot()).toEqual(once);
     expect(w.notices.length).toBe(noticesOnce);
     expect((await w.people.membershipOf(POND, USER)).role).toBe("viewer");
-    expect(JSON.parse(w.rows.get(`acctponds/${USER}\u0000${POND}`)!).role).toBe("viewer");
+    expect(JSON.parse(w.rows.get(`acctponds/${USER}\u0000${POND}`)!).role).toBe("member"); // 02.9c: an old row is left as it is; the tables hold the role
   });
 });
 

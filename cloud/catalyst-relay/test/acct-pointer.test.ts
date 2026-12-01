@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- the relay is untyped CommonJS */
-// 02.9b: `acctponds/<user>` is a per-account pointer (pondId, ownerKey, left, deleted); a Pond's name, its owner's name and
+// 02.9b/02.9c: `acctponds/<user>` is a per-account pointer (pondId, ownerKey, left, deleted); a Pond's name, its owner's name and
 // the account's role come from the people tables at read time. An old fat row reads back the same, and the two routes that
 // draw the rows answer byte for byte what they answered before the pointer.
 import { createRequire } from "node:module";
@@ -162,5 +162,118 @@ describe("acctponds pointer (02.9b)", () => {
     });
     const list = JSON.parse(await get(deps, "/account/ponds", "asha"));
     expect(list.ponds.find((p: any) => p.pondId === BLUE)).toMatchObject({ name: "Old Name", ownerName: "Old Owner" });
+  });
+
+  describe("02.9c: new writes are pointers; the Mac's display names live in the tables", () => {
+    const NEW = "N".repeat(32);
+    const post = async (deps: any, pond: string, body: unknown) => {
+      const req: any = new EventEmitter();
+      req.method = "POST";
+      req.url = `/server/squeak_relay/ponds/${pond}/members/accounts`;
+      req.headers = { "x-squeak-relay": KEY };
+      let status = 0;
+      const res: any = { writeHead: (s: number) => void (status = s), end: () => undefined };
+      const done = createRelay(deps)(req, res);
+      setImmediate(() => {
+        req.emit("data", Buffer.from(JSON.stringify(body)));
+        req.emit("end");
+      });
+      await done;
+      return status;
+    };
+    const mac = { ownerKey: "key-N", name: "Night Shift", ownerName: "Dana (Mac)", ownerUserId: "dana" };
+    const keys = (rows: Map<string, string>, user: string, pond: string) =>
+      Object.keys(JSON.parse(rows.get(`acctponds/${user}\u0000${pond}`)!)).sort();
+
+    it("writes the pointer only and reads the Mac's names back through both routes", async () => {
+      const { deps, rows, people } = await world();
+      expect(await post(deps, NEW, { ...mac, add: ["asha"], remove: [], roles: { asha: "member" } })).toBe(204);
+      expect(keys(rows, "asha", NEW)).toEqual(["at", "ownerKey", "v"]);
+      // The tables now carry the Mac's display names (the account's sign-in name for Dana stays "Dana").
+      expect(await people.getPond(NEW)).toMatchObject({
+        name: "Night Shift",
+        ownerName: "Dana (Mac)",
+        ownerUserId: "dana",
+      });
+      expect((await people.getAccount("dana")).name).toBe("Dana");
+      const list = JSON.parse(await get(deps, "/account/ponds", "asha"));
+      expect(list.ponds.find((p: any) => p.pondId === NEW)).toEqual({
+        pondId: NEW,
+        ownerKey: "key-N",
+        name: "Night Shift",
+        ownerName: "Dana (Mac)",
+      });
+      const view = JSON.parse(await get(deps, "/account/overview", "asha"));
+      expect(view.ponds.find((p: any) => p.pondId === NEW)).toMatchObject({
+        name: "Night Shift",
+        ownerName: "Dana (Mac)",
+        mine: false,
+      });
+    });
+
+    it("a new pointer row and an old fat row with the same data answer the same bytes", async () => {
+      const a = await world();
+      const b = await world();
+      await post(a.deps, NEW, { ...mac, add: ["asha"], remove: [], roles: { asha: "member" } });
+      // The same Pond as the old relay wrote it: fat row, and the tables as an invite had made them (no display name).
+      await b.people.createPond({ pondId: NEW, ownerUserId: "dana", name: "Night Shift" });
+      await b.people.addMember({ pondId: NEW, userId: "asha", role: "member" });
+      b.rows.set(
+        `acctponds/asha\u0000${NEW}`,
+        JSON.stringify({
+          v: 1,
+          ownerKey: "key-N",
+          name: "Night Shift",
+          ownerName: "Dana (Mac)",
+          ownerUserId: "dana",
+          role: "member",
+          at: JSON.parse(a.rows.get(`acctponds/asha\u0000${NEW}`)!).at,
+        }),
+      );
+      await a.people.addMember({ pondId: NEW, userId: "asha", role: "member" }).catch(() => undefined);
+      for (const [url] of [["/account/ponds"], ["/account/overview"]] as const)
+        expect(await get(a.deps, url, "asha")).toBe(await get(b.deps, url, "asha"));
+    });
+
+    it("a fat row is shrunk to the pointer the next time the Mac adds the account", async () => {
+      const { deps, rows } = await world();
+      expect(keys(rows, "asha", BLUE)).toContain("name");
+      await post(deps, BLUE, {
+        ownerKey: "key-B",
+        name: "Blue Hour",
+        ownerName: "Dana",
+        ownerUserId: "dana",
+        add: ["asha"],
+        remove: [],
+        roles: { asha: "viewer" },
+      });
+      expect(keys(rows, "asha", BLUE)).toEqual(["at", "ownerKey", "v"]);
+      // Same list bytes as the fat row gave (no `at` in /account/ponds).
+      expect(await get(deps, "/account/ponds", "asha")).toBe(GOLDEN["/account/ponds asha"]);
+      const view = JSON.parse(await get(deps, "/account/overview", "asha"));
+      expect(view.ponds.find((p: any) => p.pondId === BLUE)).toMatchObject({
+        name: "Blue Hour",
+        ownerName: "Dana",
+        role: "viewer",
+      });
+    });
+
+    it("keeps the names on the row when the tables cannot take them (no owner account sent, Pond not in the tables)", async () => {
+      const { deps, rows } = await world();
+      await post(deps, NEW, {
+        ownerKey: "key-N",
+        name: "Night Shift",
+        ownerName: "Dana (Mac)",
+        add: ["asha"],
+        remove: [],
+        roles: {},
+      });
+      expect(keys(rows, "asha", NEW)).toEqual(["at", "name", "ownerKey", "ownerName", "v"]);
+      const list = JSON.parse(await get(deps, "/account/ponds", "asha"));
+      expect(list.ponds.find((p: any) => p.pondId === NEW)).toMatchObject({
+        name: "Night Shift",
+        ownerName: "Dana (Mac)",
+      });
+    });
   });
 });

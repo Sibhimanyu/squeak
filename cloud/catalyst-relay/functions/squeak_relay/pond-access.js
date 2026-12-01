@@ -9,27 +9,22 @@
 const { ACCT_PONDS_PK, revokedPk } = require("./relay-keys");
 
 /**
- * `acctponds/<userId>/<pondId>` is a per-account POINTER (02.9b): `{ v: 1, ownerKey, left?, leftAt?, deleted?, deletedAt? }`.
- * A Pond's name, its owner's name and the account's role are read through `describe`: the row's own name, ownerName and
- * ownerUserId first (today's answer), the tables when the row lacks them; the role from the tables first.
- * Rows written before 02.9b are fat (they also carry name, ownerName, ownerUserId, role and at) and read the same way: the
- * pointer fields are taken and the rest is kept apart as `legacy`, used only where the tables cannot answer (below).
+ * `acctponds/<userId>/<pondId>` is a per-account POINTER: `{ v: 1, ownerKey, at, left?, leftAt?, deleted?, deletedAt? }`
+ * (02.9b read it, 02.9c writes only it). A Pond's name, its owner's name and the account's role are read through `describe`.
+ * The Owner's Mac's display names live in the people tables (`people_ponds.name`, `.ownerName`; `addToIndex` records them
+ * through `people.setPondNames`). Rows written before 02.9c are fat (also name, ownerName, ownerUserId, role): they are read
+ * the same way, reconciled on read with no bulk rewrite, and shrink to a pointer when the Mac next adds the account. Their
+ * fields are kept apart as `legacy` and used only where the tables cannot answer.
  *
- * ROLLBACK SAFETY: a relay rollback does not undo a rewritten row, so for one release `addToIndex` still writes the fat fields
- * BESIDE the pointer fields (the fat row is a superset of the pointer; an old relay reads it unchanged) and nothing reads them
- * except as the fallbacks listed here. `v` stays 1 for that reason: the shape is only ever added to, never changed, and nothing
- * reads `v`.
- * TODO(02.9c, the release after 02.9b has been live): stop writing name, ownerName, ownerUserId and role in `addToIndex` and
- * `indexRole`; keep `at` until the feed head always exists. Old rows then shrink as they are next written.
- *
- * Precedence, field by field (today's answers; the routes must not change):
- * - `name`, `ownerName`, `ownerUserId`: the row's own value first (the Owner's Mac wrote it; the tables hold the account's
- *   sign-in name, which can differ, e.g. "Owen Reyes" against the Mac's "Owen"); the tables only when the row lacks it, and
- *   alone for a Pond that has no row value.
- * - `role`: the tables first (the account's membership), the row only when the tables say nothing (a deleted Pond, one never
- *   entered in the tables).
- * - `at`: the overview's `lastActivityAt` only when the Pond's feed has no row yet.
- * TODO(02.9c): give the tables the Mac's display name for the owner and the Pond before the row fields can go.
+ * Precedence, field by field (the routes' answers must not change for an old row or a new one with the same data):
+ * - `name`: the row's legacy name first (a fat row not yet rewritten may differ from the table's Pond name), then the tables.
+ * - `ownerName`: the tables' display name first (written only from the Mac), then the row's legacy value, then the owner's
+ *   sign-in name (people_accounts).
+ * - `ownerUserId`: the tables' Owner, then the row's legacy value.
+ * - `role`: the tables first (the account's membership), the row's legacy role only when the tables say nothing.
+ * - `at`: kept on the row; the overview's `lastActivityAt` only when the Pond's feed has no row yet.
+ * ROLLBACK: a relay older than 02.9c reads a pointer-only row fine but draws the sign-in name and the table's Pond name
+ * (no Mac display name) until the Mac next adds the account on that relay, and "A pond" if the Pond is not in the tables.
  */
 function pointerOf(json) {
   let v;
@@ -141,15 +136,14 @@ function createPondAccess(deps) {
   }
 
   /**
-   * What a pointer says about its Pond. PRECEDENCE is today's, field by field (the routes' answers must not change):
-   * name, ownerName, ownerUserId: the row's own value first (the Owner's Mac wrote it), the tables only when the row has none;
-   * role: the tables first (the caller's `people.pondsOf` entry or its membership), the row only when the tables say nothing.
+   * What a pointer says about its Pond; precedence is in the header above (names from the tables, the fat row's legacy fields
+   * only where the tables are silent; role from the tables first).
    * `known` is the account's `people.pondsOf` entry for this Pond when the caller already has it ({ name, ownerUserId, role }).
    * Answers { name, ownerName, ownerUserId, role }, each "" when nothing has it.
    */
   async function describe(pondId, userId, pointer, known) {
     const pond = known || (await people.getPond(pondId).catch(() => null));
-    let ownerName = pointer.legacy.ownerName;
+    let ownerName = (pond && pond.ownerName) || pointer.legacy.ownerName;
     if (!ownerName && pond && pond.ownerUserId) {
       const owner = await people.getAccount(pond.ownerUserId).catch(() => null);
       ownerName = (owner && owner.name) || "";
@@ -162,7 +156,7 @@ function createPondAccess(deps) {
     return {
       name: pointer.legacy.name || (pond && pond.name) || "",
       ownerName,
-      ownerUserId: pointer.legacy.ownerUserId || (pond && pond.ownerUserId) || "",
+      ownerUserId: (pond && pond.ownerUserId) || pointer.legacy.ownerUserId || "",
       role: role || pointer.legacy.role,
     };
   }
@@ -257,20 +251,32 @@ function createPondAccess(deps) {
    */
   async function addToIndex(pondId, userIds, info) {
     const at = Date.now();
-    for (const userId of new Set(userIds)) {
+    const ids = [...new Set(userIds)];
+    // The Mac's display names go to the tables first, so a pointer-only row can be read back with them.
+    const recorded =
+      ids.length > 0 &&
+      (await people
+        .setPondNames({ pondId, ownerUserId: info.ownerUserId, name: info.name, ownerName: info.ownerName })
+        .catch(() => false));
+    for (const userId of ids) {
       const role = info.roles[userId];
       if (role === "member" || role === "viewer") {
         const had = await people.membershipOf(pondId, userId).catch(() => null);
         if (had && had.leftAt === 0 && had.slot >= 0 && had.role !== role)
           await people.setRole({ pondId, userId, role }).catch(() => undefined);
       }
+      // The pointer only (02.9c); the Mac's names live in the tables. If the Pond could not be recorded there (the Mac sent no
+      // owner or name and the tables have no row), the names stay on the row so they are not lost.
       const row = {
         v: 1,
         ownerKey: info.ownerKey,
-        ...(info.name ? { name: info.name } : {}),
-        ...(info.ownerName ? { ownerName: info.ownerName } : {}),
-        ...(info.ownerUserId ? { ownerUserId: info.ownerUserId } : {}),
-        ...(role === "owner" || role === "member" || role === "viewer" ? { role } : {}),
+        ...(recorded
+          ? {}
+          : {
+              ...(info.name ? { name: info.name } : {}),
+              ...(info.ownerName ? { ownerName: info.ownerName } : {}),
+              ...(info.ownerUserId ? { ownerUserId: info.ownerUserId } : {}),
+            }),
       };
       const pk = `${ACCT_PONDS_PK}/${userId}`;
       const have = parseOr(await store.get(pk, pondId));
@@ -279,20 +285,12 @@ function createPondAccess(deps) {
     }
   }
 
-  /** The account's `acctponds` row for a Pond says its role now (what the overview draws). Written only when it changes. */
-  async function indexRole(pondId, userId, role) {
-    const pk = `${ACCT_PONDS_PK}/${userId}`;
-    const row = parseOr(await store.get(pk, pondId));
-    if (row && row.role !== role) await store.put(pk, pondId, JSON.stringify({ ...row, role }));
-  }
-
   /**
    * The Owner changes a Member's role (member or viewer; the route has checked who is asking and that the target is a Member):
-   * tables, the pointer, then the one "role" note. Setting the role a Member already has changes nothing and notes nothing new.
+   * tables, then the one "role" note. Setting the role a Member already has changes nothing and notes nothing new.
    */
   async function setRole(pondId, userId, role) {
     await people.setRole({ pondId, userId, role });
-    await indexRole(pondId, userId, role);
     await note(pondId, userId, "role", role);
   }
 

@@ -124,7 +124,7 @@ describe("People sheet routes (issue #138)", () => {
     const r = await call(deps, "POST", `/ponds/${POND}/members/asha/role`, as("sibhi"), { role: "viewer" });
     expect(r.status).toBe(204);
     expect((await people.membershipOf(POND, "asha")).role).toBe("viewer");
-    expect(JSON.parse(rows.get(`acctponds/asha\u0000${POND}`)!).role).toBe("viewer");
+    expect(JSON.parse(rows.get(`acctponds/asha\u0000${POND}`)!).role).toBe("member"); // 02.9c: not rewritten; the tables hold the role
     const note = JSON.parse(rows.get(`channels/${POND}/devreqs\u0000pn-role-asha`)!);
     expect(note).toMatchObject({ v: 1, userId: "asha", act: "role", role: "viewer" });
     // Not the Owner, not the Owner's own, not a stranger, not a bad role.
