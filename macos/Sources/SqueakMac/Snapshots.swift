@@ -32,7 +32,7 @@ enum SnapshotRunner {
     }
 
     private static func render(_ shot: Shot, to path: String) -> Bool {
-        let host = NSHostingView(rootView: shot.view.environment(\.colorScheme, shot.dark ? .dark : .light).environment(AppModel.shared).environment(PondsModel.shared))
+        let host = NSHostingView(rootView: shot.view.environment(\.colorScheme, shot.dark ? .dark : .light).environment(AppModel.shared).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared))
         host.appearance = NSAppearance(named: shot.dark ? .darkAqua : .aqua)
         host.frame = NSRect(x: 0, y: 0, width: shot.width, height: shot.height)
         host.layoutSubtreeIfNeeded()

@@ -3,14 +3,9 @@ import SqueakMacCore
 import SwiftUI
 
 // DESIGN.md §8.10, a Squeak chat's history: quiet actions on a hovered message (Edit, Fork from here, Restore files),
-// the inline editor, the restore confirm and the "N files changed" on the fold. The host does the work
+// the inline editor, the restore confirm and the "N files changed" on the fold (`RestoreAsk`, `HistoryHandle` and the turn
+// bookkeeping are `HistoryRules` in SqueakMacCore; views read `@Environment(HistoryModel.self)`, 05.18). The host does the work
 // (src/native/host.ts: turns, revert, fork, edit); the words and rules are `NativeHistory`.
-
-struct RestoreAsk: Identifiable, Equatable {
-    var id: Int { turn.turn }
-    var hostId: String
-    var turn: NativeTurn
-}
 
 @MainActor @Observable
 final class HistoryModel {
@@ -25,19 +20,8 @@ final class HistoryModel {
     var busy = false
     var restoreError: String?
 
-    func turns(for id: String?) -> [NativeTurn] { id == hostId ? turns : [] }
+    func turns(for id: String?) -> [NativeTurn] { HistoryRules.turns(for: id, hostId: hostId, turns: turns) }
     func cancelEdit() { editingTurn = nil; editText = ""; alsoRestore = false }
-}
-
-/// What a user message needs to offer its actions.
-struct HistoryHandle: Equatable {
-    var session: HostSession
-    var turn: NativeTurn
-    /// Why the actions are off right now; nil when they work.
-    var disabled: String?
-
-    /// What a row draws from it: the chat, the turn and whether the actions are on (not the session's every changing field).
-    static func == (a: HistoryHandle, b: HistoryHandle) -> Bool { a.session.key == b.session.key && a.turn == b.turn && a.disabled == b.disabled }
 }
 
 extension AppModel {
@@ -45,15 +29,15 @@ extension AppModel {
 
     func loadTurns(_ s: HostSession) async {
         guard !demoMode, !captureMode, let id = hostId(s) else { return }
-        if history.hostId != id { history.hostId = id; history.turns = []; history.cancelEdit() }
+        if HistoryRules.switchesHost(current: history.hostId, new: id) { history.hostId = id; history.turns = []; history.cancelEdit() }
         // A host that predates checkpoints answers 404: no actions, nothing said.
         let read = (try? await nativeHost.turns(sessionId: id)) ?? []
-        if history.hostId == id, read != history.turns { history.turns = read }
+        if HistoryRules.applies(read: read, for: id, hostId: history.hostId, held: history.turns) { history.turns = read }
     }
 
     /// Fork the chat at a turn (nil: its latest) and open the copy.
     func forkChat(_ s: HostSession, atTurn: Int? = nil) {
-        guard let id = hostId(s), !history.busy else { return }
+        guard let id = hostId(s), HistoryRules.canStart(hostId: id, busy: history.busy) else { return }
         if demoMode { native.note = "Demo data: nothing is forked."; return }
         if let why = NativeHistory.disabledReason(working: s.isTurnInFlight) { native.note = why; return }
         history.busy = true
@@ -133,19 +117,20 @@ extension AppModel {
 struct HistoryActions: View {
     let handle: HistoryHandle
     @Environment(AppModel.self) private var model
+    @Environment(HistoryModel.self) private var history
 
     var body: some View {
         HStack(spacing: 2) {
             action(.squarePen, "Edit message") {
-                model.history.editText = handle.turn.text
-                model.history.alsoRestore = false
-                model.history.editingTurn = handle.turn.turn
+                history.editText = handle.turn.text
+                history.alsoRestore = false
+                history.editingTurn = handle.turn.turn
             }
             action(.gitBranch, "Fork from here") { model.forkChat(handle.session, atTurn: handle.turn.turn) }
             if NativeHistory.canRestore(handle.turn) {
                 action(.history, "Restore files to before this") {
-                    model.history.restoreError = nil
-                    if let id = model.hostId(handle.session) { model.history.restoreAsk = RestoreAsk(hostId: id, turn: handle.turn) }
+                    history.restoreError = nil
+                    if let id = model.hostId(handle.session) { history.restoreAsk = RestoreAsk(hostId: id, turn: handle.turn) }
                 }
             }
         }
@@ -157,7 +142,7 @@ struct HistoryActions: View {
                 .frame(width: 24, height: 24).contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain)
-        .disabled(handle.disabled != nil || model.history.busy)
+        .disabled(handle.disabled != nil || history.busy)
         .help(handle.disabled ?? label)
         .accessibilityLabel(label)
     }
@@ -168,10 +153,11 @@ struct HistoryActions: View {
 struct HistoryEditor: View {
     let handle: HistoryHandle
     @Environment(AppModel.self) private var model
+    @Environment(HistoryModel.self) private var historyModel
     @FocusState private var focused: Bool
 
     var body: some View {
-        @Bindable var history = model.history
+        @Bindable var history = historyModel
         VStack(alignment: .leading, spacing: Space.s) {
             TextEditor(text: $history.editText)
                 .font(.system(size: 14)).scrollContentBackground(.hidden)
@@ -187,16 +173,16 @@ struct HistoryEditor: View {
             HStack(spacing: Space.s) {
                 Text("Sends a copy of the chat from here; this one stays as it is.").font(Typo.meta).foregroundStyle(Theme.muted)
                 Spacer(minLength: 0)
-                Button("Cancel") { model.history.cancelEdit() }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+                Button("Cancel") { history.cancelEdit() }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
                 Button { model.submitEdit(handle.session, turn: handle.turn.turn) } label: {
                     HStack(spacing: 6) {
-                        if model.history.busy { TideGlyph(color: Theme.muted, grid: .mini) }
+                        if history.busy { TideGlyph(color: Theme.muted, grid: .mini) }
                         Text("Send")
                         Text("⌘↵").font(Typo.meta)
                     }
                 }
                 .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.return, modifiers: .command)
-                .disabled(NativeHistory.trimmedEdit(model.history.editText) == nil || model.history.busy || handle.disabled != nil)
+                .disabled(NativeHistory.trimmedEdit(history.editText) == nil || history.busy || handle.disabled != nil)
             }
         }
         .frame(maxWidth: .infinity)
@@ -209,6 +195,7 @@ struct HistoryEditor: View {
 struct RestoreSheet: View {
     let ask: RestoreAsk
     @Environment(AppModel.self) private var model
+    @Environment(HistoryModel.self) private var history
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
@@ -230,19 +217,19 @@ struct RestoreSheet: View {
                 }
                 .frame(maxHeight: 160)
             }
-            if let error = model.history.restoreError {
+            if let error = history.restoreError {
                 Text(verbatim: error).font(Typo.body).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: Space.s) {
                 Spacer(minLength: 0)
-                Button("Cancel") { model.history.restoreAsk = nil }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
+                Button("Cancel") { history.restoreAsk = nil }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
                 Button { model.restoreFiles(ask) } label: {
                     HStack(spacing: 6) {
-                        if model.history.busy { TideGlyph(color: Theme.muted, grid: .mini) }
+                        if history.busy { TideGlyph(color: Theme.muted, grid: .mini) }
                         Text("Restore files")
                     }
                 }
-                .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction).disabled(model.history.busy)
+                .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction).disabled(history.busy)
             }
         }
         .padding(Space.l).frame(width: 440)

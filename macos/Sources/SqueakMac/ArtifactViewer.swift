@@ -33,6 +33,7 @@ private struct PDFBox: @unchecked Sendable { let document: PDFDocument }
 
 struct ArtifactViewerPage: View {
     @Environment(PondsModel.self) private var pondsModel
+    @Environment(ArtifactsStore.self) private var artifacts
     let pond: String
     let path: String
     var sidebarHidden = false
@@ -70,21 +71,21 @@ struct ArtifactViewerPage: View {
     /// Only the list's own row counts: a fallback row built from "now" would change on every read.
     private var sourceStamp: String {
         guard !remote, let id = pondsModel.native(key: pond)?.id,
-              let row = ArtifactsStore.shared.model(for: id).items.first(where: { $0.path == path }) else { return "unlisted" }
+              let row = artifacts.model(for: id).items.first(where: { $0.path == path }) else { return "unlisted" }
         return "\(row.modifiedAt.timeIntervalSince1970)/\(row.size)"
     }
 
-    private var item: ArtifactItem { Self.item(pond: pond, path: path, remote: remote, fetched: fetched, in: pondsModel) }
+    private var item: ArtifactItem { Self.item(pond: pond, path: path, remote: remote, fetched: fetched, in: pondsModel, artifacts: artifacts) }
 
     /// The list's row for an artifact (its duck, branch and kind), else what the file itself says.
-    static func item(pond: String, path: String, remote: Bool, fetched: RemoteArtifactFile? = nil, in pondsModel: PondsModel) -> ArtifactItem {
+    static func item(pond: String, path: String, remote: Bool, fetched: RemoteArtifactFile? = nil, in pondsModel: PondsModel, artifacts: ArtifactsStore) -> ArtifactItem {
         if remote {
             if let hit = RemoteArtifactsStore.shared.model(for: pond).items.first(where: { $0.path == path }) { return hit }
             if let f = fetched { return ArtifactItem(path: path, name: f.name, kind: f.kind, size: f.size) }
             return ArtifactItem(path: path, name: "File")
         }
         let id = pondsModel.native(key: pond)?.id
-        if let id, let hit = ArtifactsStore.shared.model(for: id).items.first(where: { $0.path == path }) { return hit }
+        if let id, let hit = artifacts.model(for: id).items.first(where: { $0.path == path }) { return hit }
         let attrs = try? FileManager.default.attributesOfItem(atPath: path)
         return ArtifactItem(
             path: path, modifiedAt: (attrs?[.modificationDate] as? Date) ?? Date(), size: (attrs?[.size] as? NSNumber)?.int64Value ?? 0)

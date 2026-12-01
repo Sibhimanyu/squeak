@@ -13,7 +13,7 @@ extension CaptureRunner {
         ]
         for (name, awake, ready) in states {
             model.installDemoAwake(awake, lidReady: ready)
-            let host = NSHostingView(rootView: AwakeRow().environment(model).environment(PondsModel.shared).frame(width: PopoverView.width)
+            let host = NSHostingView(rootView: AwakeRow().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).frame(width: PopoverView.width)
                 .background(Color(red: 0.14, green: 0.14, blue: 0.16)).padding(16).background(Color(red: 0.10, green: 0.10, blue: 0.12)))
             host.appearance = NSAppearance(named: .darkAqua)
             let win = NSWindow(contentRect: NSRect(x: 200, y: 200, width: PopoverView.width + 32, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -32,7 +32,7 @@ extension CaptureRunner {
             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         sw.titlebarAppearsTransparent = true
         sw.titleVisibility = .hidden
-        sw.contentView = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared))
+        sw.contentView = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared))
         sw.setContentSize(NSSize(width: 1100, height: 1500))
         sw.makeKeyAndOrderFront(nil)
         let hotspot = DaemonHotspot(configured: true, ssid: "Sibhi's iPhone", enabled: true, onHotspot: false, lastNote: "Joined Sibhi's iPhone's hotspot at 9:12 AM.", lastOk: true)

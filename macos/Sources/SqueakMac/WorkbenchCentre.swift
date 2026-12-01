@@ -429,6 +429,7 @@ private struct OpenInMenu: View {
 /// Workspace tabs hold their order across activity updates, workspace switches and relaunches.
 private struct WorkbenchTabs: View {
     @Environment(PondsModel.self) private var pondsModel
+    @Environment(ArtifactsStore.self) private var artifacts
     let workspace: SidebarWorkspace
     let files: FilesModel?
     /// The artifact tab on screen, when the centre shows one of this strip's.
@@ -527,7 +528,7 @@ private struct WorkbenchTabs: View {
         var titles = chats.map { model.workbenchTitle($0) }
         titles += (files?.open ?? []).filter { dock.files.zone(of: $0.path) == .centre }.map(\.name)
         titles += dock.ducklings.ducklings(in: .centre).map { r in model.session(r.session).flatMap { model.ducklings(for: $0)?.items.first { $0.id == r.taskId }?.title } ?? "Duckling" }
-        titles += artifactTabs.map { ArtifactViewerPage.item(pond: $0.pond, path: $0.path, remote: ArtifactViewerPage.isRemote(pond: $0.pond, in: pondsModel), in: pondsModel).name }
+        titles += artifactTabs.map { ArtifactViewerPage.item(pond: $0.pond, path: $0.path, remote: ArtifactViewerPage.isRemote(pond: $0.pond, in: pondsModel), in: pondsModel, artifacts: artifacts).name }
         titles += dock.layout.centre.panels.filter { $0 != .terminal }.map(\.title)
         titles += dockTerminalTabs(in: .centre, session: chats.first)?.tabs.map { TerminalHost.shared.tabTitle(of: $0) } ?? []
         // Measuring is the cost: once per (titles, width bucket), not once per body.
@@ -829,6 +830,7 @@ private struct TerminalDockSync: ViewModifier {
 /// An artifact open as a tab of the chat strip: its file-type icon and name, closable.
 private struct ArtifactStripTab: View {
     @Environment(PondsModel.self) private var pondsModel
+    @Environment(ArtifactsStore.self) private var artifacts
     let pond: String
     let path: String
     let selected: Bool
@@ -840,7 +842,7 @@ private struct ArtifactStripTab: View {
     let close: () -> Void
 
     var body: some View {
-        let item = ArtifactViewerPage.item(pond: pond, path: path, remote: ArtifactViewerPage.isRemote(pond: pond, in: pondsModel), in: pondsModel)
+        let item = ArtifactViewerPage.item(pond: pond, path: path, remote: ArtifactViewerPage.isRemote(pond: pond, in: pondsModel), in: pondsModel, artifacts: artifacts)
         let tab = TabItem.artifact(pond: pond, path: path)
         StripTab(selected: selected, height: height, indicator: indicator, closeLabel: "Close \(item.name)",
                  titleWidth: TabTitleMeasure.width(item.name, semibold: false), close: close,

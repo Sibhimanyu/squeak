@@ -24,7 +24,7 @@ struct SqueakMacApp: App {
 
     var body: some Scene {
         Window("Squeak", id: "conversation") {
-            ConversationView().environment(model).environment(PondsModel.shared)
+            ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared)
                 .reportAnchor("conversation")
                 // Once per install, say where reports live; only on the main window, never over Welcome.
                 .onAppear { if Self.reportsEnabled { Heresay.introduce() } }
@@ -151,7 +151,7 @@ struct SqueakCommands: Commands {
                 ForEach(0..<9, id: \.self) { i in
                     if let tab = strip.target(at: i) {
                         let title = strip.row.ducks.first(where: { tab == .duck($0.id) })?.name
-                            ?? PondItemLabel(item: tab, workspace: workspace, model: model).title
+                            ?? PondItemLabel(item: tab, workspace: workspace, model: model, artifacts: .shared).title
                         Button(title) { model.selectPondTab(tab) }
                             .keyboardShortcut(KeyEquivalent(Character("\(i + 1)")), modifiers: .command)
                     }

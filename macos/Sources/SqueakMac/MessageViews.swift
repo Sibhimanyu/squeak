@@ -55,6 +55,7 @@ struct MessageView: View {
     @State private var hovering = false
     @State private var settled = false
     @Environment(AppModel.self) private var model
+    @Environment(HistoryModel.self) private var historyModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.pathLinker) private var linker
 
@@ -65,7 +66,7 @@ struct MessageView: View {
     private var pictures: (words: String, paths: [String]) { ImageAttachments.split(message.text) }
 
     var body: some View {
-        if message.role == .user, message.steered == true, history == nil || model.history.editingTurn != history?.turn.turn {
+        if message.role == .user, message.steered == true, history == nil || historyModel.editingTurn != history?.turn.turn {
             SteerCard(text: message.text, state: .taken, cwd: linker?.cwd)
         } else if message.role == .user { userBody } else { agentBody.opacity(muted ? 0.62 : 1) }
     }
@@ -78,7 +79,7 @@ struct MessageView: View {
         return VStack(alignment: .trailing, spacing: 4) {
             // A teammate's message in this chat says who wrote it, so it never reads as the person's own.
             if let who = message.authorName { Text(verbatim: who).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1).padding(.trailing, 4).accessibilityLabel("From \(who)") }
-            if let history, model.history.editingTurn == history.turn.turn, model.history.hostId == model.hostId(history.session) {
+            if let history, historyModel.editingTurn == history.turn.turn, historyModel.hostId == model.hostId(history.session) {
                 HistoryEditor(handle: history)
             } else { UserBubbleLayout(id: message.id, content: message.text.hashValue) {
                 VStack(alignment: .leading, spacing: 8) {
@@ -111,7 +112,7 @@ struct MessageView: View {
             } }
             HStack(spacing: 8) {
                 // Reserved, so hovering never moves the line.
-                if let history, model.history.editingTurn != history.turn.turn {
+                if let history, historyModel.editingTurn != history.turn.turn {
                     HistoryActions(handle: history).opacity(hovering ? 1 : 0)
                 }
                 if look == .failed {

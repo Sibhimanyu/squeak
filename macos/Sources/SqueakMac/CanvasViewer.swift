@@ -10,6 +10,7 @@ import SwiftUI
 
 struct CanvasViewerPage: View {
     @Environment(PondsModel.self) private var pondsModel
+    @Environment(ArtifactsStore.self) private var artifacts
     let pond: String
     let path: String
     var sidebarHidden = false
@@ -104,7 +105,7 @@ struct CanvasViewerPage: View {
     /// flow: change this canvas without leaving it). Zoom, Fit, folder and Copy are gone: zoom is Cmd+=, Cmd+-, Cmd+0.
     private var tabHeader: some View {
         let board = canvas?.pasteboard
-        let item = ArtifactViewerPage.item(pond: pond, path: path, remote: fixed != nil, in: pondsModel)
+        let item = ArtifactViewerPage.item(pond: pond, path: path, remote: fixed != nil, in: pondsModel, artifacts: artifacts)
         let busy: Bool = { if case .running = canvas?.export { true } else { false } }()
         let groups = ArtifactTabMenu.groups(kind: .canvas, canExportCanvas: !(canvas?.detail?.artboards.isEmpty ?? true) && !busy)
         let zoom = board.map { b in ArtifactZoomKeys(zoomIn: { b.zoomStep(in: true) }, zoomOut: { b.zoomStep(in: false) }, fit: { b.fit() }) }
