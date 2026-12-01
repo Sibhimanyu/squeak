@@ -534,8 +534,11 @@ public struct DaemonState: Decodable, Sendable, Equatable {
     public var hostWorkspaces: [String]?
     /// Helpers running across every session; nil when the daemon sends none.
     public var ducklingsRunning: Int?
+    /// Each Pond's Streams, keyed by pond id, in the daemon's order (Main first, then newest activity); empty from a daemon without them.
+    public var pondStreams: [String: [PondStream]] = [:]
 
     enum CodingKeys: String, CodingKey {
+        case pondStreams
         case generatedAt, notices, active, others, archived, claudeLimits, codexUsage, awake, keepAwake, awakeLidReady, hotspot, heat, power
         case awakeLidActions, awakeOpenActions, awakeLidClosedNow, awakeLastEnd, awakeSleepProblem, awakeRules, hostWorkspaces, ducklingsRunning
         case oldWorkspaces = "conductorWorkspaces"
@@ -576,6 +579,8 @@ public struct DaemonState: Decodable, Sendable, Equatable {
         awakeRules = c.lenient(DaemonAwakeRules.self, .awakeRules)
         hostWorkspaces = c.lenient([String].self, .hostWorkspaces) ?? c.lenient([String].self, .oldWorkspaces)
         ducklingsRunning = c.lenient(Int.self, .ducklingsRunning)
+        let rawStreams = c.lenient([String: Failable<[Failable<PondStream>]>].self, .pondStreams) ?? [:]
+        pondStreams = rawStreams.compactMapValues { $0.value?.compactMap(\.value) }
     }
 
     public init(generatedAt: Date? = nil, sessions: [DaemonSession], claudeUsage: ProviderUsage? = nil, codexUsage: ProviderUsage? = nil) {

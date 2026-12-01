@@ -146,3 +146,66 @@ import Testing
         #expect(ElapsedFormat.live(-5) == "0s")
     }
 }
+
+/// 11.4a: the sidebar draws the daemon's `pondStreams` and groups nothing itself.
+@Suite struct SidebarPondStreamsTests {
+    private func wire(_ json: String) throws -> [PondStream] {
+        try JSONDecoder().decode([Failable<PondStream>].self, from: Data(json.utf8)).compactMap(\.value)
+    }
+
+    @Test func aDuckInTwoStreamsAppearsUnderBoth() throws {
+        let streams = try wire("""
+        [{"id":"main","name":"Main","branch":"main","main":true,"ducks":["m"],"status":{"activity":"idle","working":0,"needsYou":0},"added":0,"removed":0,"hasRow":true,"path":null,"lastActiveAt":1000},
+         {"id":"w1","name":"Transcript search","branch":"feat/a","main":false,"ducks":["kiwi","upma"],"status":{"activity":"working","working":1,"needsYou":0},"added":184,"removed":32,"hasRow":true,"path":"/wt/a","lastActiveAt":3000},
+         {"id":"w2","name":"Consent banner","branch":"feat/b","main":false,"ducks":["kiwi","pixel"],"status":{"activity":"needs_you","working":1,"needsYou":1},"added":42,"removed":6,"hasRow":true,"path":"/wt/b","lastActiveAt":2000}]
+        """)
+        let rows = SidebarStreams.rows(streams, ducks: [PondDuck(id: "kiwi", name: "Kiwi", colourSeed: "k")])
+        #expect(rows.map(\.id) == ["main", "w1", "w2"])   // the daemon's order, untouched
+        #expect(rows[1].avatars.map(\.id) == ["kiwi", "upma"] && rows[2].avatars.map(\.id) == ["kiwi", "pixel"])
+        #expect(rows[1].avatars.first?.name == "Kiwi" && rows[1].avatars.last?.colourSeed == "upma")
+        #expect(rows.filter { $0.avatars.contains { $0.id == "kiwi" } }.count == 2)
+    }
+
+    @Test func oneMarkSlotNeedsYouOutranksWorkingAndIdleDrawsNothing() throws {
+        let streams = try wire("""
+        [{"id":"a","name":"A","ducks":[],"status":{"activity":"working","working":2,"needsYou":0}},
+         {"id":"b","name":"B","ducks":[],"status":{"activity":"needs_you","working":1,"needsYou":1}},
+         {"id":"c","name":"C","ducks":[],"status":{"activity":"idle","working":0,"needsYou":0}},
+         {"id":"d","name":"D","ducks":[],"status":{"activity":"error","working":0,"needsYou":1}}]
+        """)
+        #expect(SidebarStreams.rows(streams).map(\.mark) == [.working, .waiting, .idle, .failed])
+    }
+
+    @Test func decodingToleratesMissingAndUnknownKeysAndDropsOnlyWhatHasNoId() throws {
+        let streams = try wire(#"[{"id":"x","extra":{"k":1}},{"name":"no id"},{"id":"y","name":7,"ducks":["a",3],"added":"many","lastActiveAt":"soon","status":{"activity":"later"}}]"#)
+        #expect(streams.map(\.id) == ["x", "y"])
+        #expect(streams[0].ducks.isEmpty && streams[0].status.state == .idle && streams[0].added == 0 && streams[0].lastActiveAt == nil)
+        #expect(streams[1].ducks == ["a"] && streams[1].name.isEmpty && streams[1].added == 0 && streams[1].status.state == .idle)
+        #expect(SidebarStreams.rows(streams).map(\.title) == ["Stream", "Stream"])
+    }
+
+    @Test func aRowReadsNameThenBranchAndMainIsAlwaysMain() throws {
+        let streams = try wire(#"[{"id":"main","name":"x","main":true},{"id":"a","name":"","branch":"feat/q"},{"id":"b","name":"Named","branch":"feat/z","added":3500,"removed":2,"lastActiveAt":5000}]"#)
+        let rows = SidebarStreams.rows(streams)
+        #expect(rows.map(\.title) == ["Main", "feat/q", "Named"] && rows[0].isMain)
+        #expect(rows[2].changeWords?.added == "3.5k" && rows[2].changeWords?.removed == "2" && rows[1].changeWords == nil)
+        #expect(rows[2].accessibilityLabel == "Named, +3.5k \u{2212}2")
+    }
+
+    @Test func stateCarriesPondStreamsPerPond() throws {
+        let body = #"{"active":[],"others":[],"pondStreams":{"p1":[{"id":"main","main":true,"ducks":["d"]},{"nope":1}],"p2":"bad"}}"#
+        let state = try JSONDecoder().decode(DaemonState.self, from: Data(body.utf8))
+        #expect(state.pondStreams["p1"]?.map(\.id) == ["main"] && state.pondStreams["p2"] == nil)
+        let none = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[],"others":[]}"#.utf8))
+        #expect(none.pondStreams.isEmpty)
+    }
+
+    @Test func theSidebarViewNoLongerGroupsDucksItself() throws {
+        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        let sidebar = try String(contentsOf: sources.appendingPathComponent("SqueakMac/WorkbenchSidebar.swift"), encoding: .utf8)
+        #expect(!sidebar.contains("DuckList.groups"))
+        #expect(!sidebar.contains("DuckGroupPrefs"))
+        #expect(!sidebar.contains("pondRollup") && !sidebar.contains("diffStat("))
+    }
+}
