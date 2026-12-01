@@ -1,57 +1,149 @@
 {
   "pond": {
-    "id": "Vib_NnlcmSa591oJg-Vgtw",
+    "id": "rhD-QSAwwvS2WjCwi_3dWw",
     "name": "Orchard",
     "role": "member",
     "memberCount": 3,
     "threadCount": 1,
     "needsYou": 0,
     "gitRemote": "git@github.com:acme/orchard.git",
-    "tint": "#D9588F",
+    "tint": "#3FB68B",
     "status": "active",
     "statusLine": "You're a member of Orchard.",
+    "ownerName": "Sibhi",
     "endOffer": {
       "primary": "leave",
       "words": {
         "menu": "Leave Pond…",
         "title": "Leave Orchard?",
-        "message": "Your messages stay in the Room under your name. To come back you need a new invite from the owner.",
+        "message": "Your messages stay in the Room under your name. To come back you need a new invite from Sibhi.",
         "button": "Leave"
-      }
+      },
+      "blockedBy": "Squeak can't reach its cloud from here. Try again when you're back online."
+    },
+    "sharing": "shared",
+    "connection": {
+      "state": "live",
+      "line": "Live"
     }
   },
   "cloud": false,
   "members": [
     {
-      "id": "jabIhdbQMhAtB1Dt",
+      "id": "jYdrt7sl4K2lVNOa",
       "name": "Sibhi",
+      "email": "sibhi@example.com",
       "role": "owner",
       "nest": "Sibhi's Mac",
-      "online": true,
+      "nestName": "Sibhi's Mac",
+      "client": "mac",
+      "policy": {
+        "reachDucks": "direct",
+        "startDucks": "members-approval",
+        "custom": {
+          "reachDucks": false,
+          "startDucks": false
+        }
+      },
+      "can": {
+        "post-room": true,
+        "make-task": true,
+        "start-duck": true,
+        "message-duck": true,
+        "answer-question": true,
+        "request-diff": true,
+        "invite": true,
+        "remove-member": true,
+        "change-role": true,
+        "rename-pond": true,
+        "delete-pond": true,
+        "approve-start": true,
+        "set-policy": true,
+        "approve-edit": true,
+        "stop": true
+      },
+      "online": false,
       "you": false
     },
     {
-      "id": "6waJ2UN0mBfmMZZR",
+      "id": "wf_Wek1kWnV274Bd",
       "name": "Aarav",
+      "email": "aarav@example.com",
       "role": "member",
       "nest": "Aarav's Mac",
+      "nestName": "Aarav's Mac",
+      "client": "mac",
+      "policy": {
+        "reachDucks": "direct",
+        "startDucks": "members-approval",
+        "custom": {
+          "reachDucks": false,
+          "startDucks": false
+        }
+      },
+      "can": {
+        "post-room": true,
+        "make-task": true,
+        "start-duck": true,
+        "message-duck": true,
+        "answer-question": true,
+        "request-diff": true,
+        "invite": "Only an owner can do that.",
+        "remove-member": "Only an owner can do that.",
+        "change-role": "Only the Owner can do that.",
+        "rename-pond": "Only the Owner can do that.",
+        "delete-pond": "Only the Owner can do that.",
+        "approve-start": "Only the Owner can do that.",
+        "set-policy": "Only the Owner can do that.",
+        "approve-edit": "Only the Owner can do that.",
+        "stop": "Only the Owner can do that."
+      },
       "online": true,
+      "lastSeenAt": 1796101508584,
       "you": true
     },
     {
-      "id": "wtSubigQLYPNB7hT",
+      "id": "yPzVL6CrXwi5bO-h",
       "name": "Vera",
+      "email": "vera@example.com",
       "role": "viewer",
       "nest": null,
+      "nestName": null,
+      "client": "web",
+      "policy": {
+        "reachDucks": "direct",
+        "startDucks": "members-approval",
+        "custom": {
+          "reachDucks": false,
+          "startDucks": false
+        }
+      },
+      "can": {
+        "post-room": "viewers only watch",
+        "make-task": "viewers only watch",
+        "start-duck": "viewers only watch",
+        "message-duck": "viewers only watch",
+        "answer-question": "viewers only watch",
+        "request-diff": true,
+        "invite": "Only an owner can do that.",
+        "remove-member": "Only an owner can do that.",
+        "change-role": "Only the Owner can do that.",
+        "rename-pond": "Only the Owner can do that.",
+        "delete-pond": "Only the Owner can do that.",
+        "approve-start": "Only the Owner can do that.",
+        "set-policy": "Only the Owner can do that.",
+        "approve-edit": "Only the Owner can do that.",
+        "stop": "Only the Owner can do that."
+      },
       "online": false,
       "you": false
     }
   ],
   "threads": [
     {
-      "id": "7NOSZ47PEkiG-Q",
+      "id": "ATSH6G8i2JSsRg",
       "title": "Fix irrigation",
-      "starter": "jabIhdbQMhAtB1Dt",
+      "starter": "jYdrt7sl4K2lVNOa",
       "starterName": "Sibhi",
       "nest": "Sibhi's Mac",
       "agent": "claude",
@@ -59,75 +151,36 @@
       "state": "working",
       "private": false,
       "mode": "shared",
-      "updatedAt": 1794371473315,
+      "updatedAt": 1796101508536,
       "permissionMode": "default",
       "participants": [
         {
-          "memberId": "jabIhdbQMhAtB1Dt",
+          "memberId": "jYdrt7sl4K2lVNOa",
           "name": "Sibhi",
-          "lastAt": "2026-11-11T04:31:13.307Z"
+          "lastAt": "2026-12-01T05:05:08.528Z"
         }
-      ]
+      ],
+      "asks": true,
+      "waitingOn": null,
+      "starterOnline": false,
+      "nestName": "Sibhi's Mac",
+      "stateLine": "Sibhi's Mac is offline"
     }
   ],
-  "ripples": [
-    {
-      "id": "0mwbmg1xx-B6Bb",
-      "at": 1794371473365,
-      "actor": "jabIhdbQMhAtB1Dt",
-      "text": "Sibhi shared Scratch"
-    },
-    {
-      "id": "0mwbmg1wd-FN3c",
-      "at": 1794371473309,
-      "actor": "jabIhdbQMhAtB1Dt",
-      "text": "Sibhi shared Fix irrigation"
-    },
-    {
-      "id": "0mwbmg1vv-s7Du",
-      "at": 1794371473291,
-      "actor": "jabIhdbQMhAtB1Dt",
-      "text": "Vera joined"
-    },
-    {
-      "id": "0mwbmg1vg-iFrp",
-      "at": 1794371473276,
-      "actor": "jabIhdbQMhAtB1Dt",
-      "text": "Aarav joined"
-    },
-    {
-      "id": "0mwbmg1to-ssk7",
-      "at": 1794371473212,
-      "actor": "jabIhdbQMhAtB1Dt",
-      "text": "Sibhi made the pond"
-    }
-  ],
-  "presence": [
-    {
-      "memberId": "6waJ2UN0mBfmMZZR",
-      "online": true,
-      "until": 1794371533359,
-      "viewing": "7NOSZ47PEkiG-Q",
-      "typing": "7NOSZ47PEkiG-Q"
-    },
-    {
-      "memberId": "jabIhdbQMhAtB1Dt",
-      "online": true,
-      "until": 1794371533361,
-      "viewing": "7NOSZ47PEkiG-Q"
-    }
-  ],
+  "ripples": [],
+  "presence": [],
   "holds": [
     {
-      "requestId": "d0db22c3-af68-4ca1-8853-404d1f4208db",
-      "by": "6waJ2UN0mBfmMZZR",
+      "requestId": "100f3b9d-47ff-47a1-aeaa-2ed6eeb13f00",
+      "by": "wf_Wek1kWnV274Bd",
       "byName": "Aarav",
-      "until": 1794371503341
+      "until": 1796101628559,
+      "heldBy": "wf_Wek1kWnV274Bd",
+      "heldByName": "Aarav"
     }
   ],
-  "joins": [],
   "me": {
-    "id": "6waJ2UN0mBfmMZZR",
+    "id": "wf_Wek1kWnV274Bd",
     "name": "Aarav",
     "role": "member",
     "nest": "Aarav's Mac",
@@ -147,6 +200,23 @@
       "set-policy": "Only the Owner can do that.",
       "approve-edit": "Only the Owner can do that.",
       "stop": "Only the Owner can do that."
+    },
+    "askable": [],
+    "policy": {
+      "reachDucks": "direct",
+      "startDucks": "members-approval",
+      "custom": {
+        "reachDucks": false,
+        "startDucks": false
+      }
     }
+  },
+  "policy": {
+    "reachDucks": "direct",
+    "startDucks": "members-approval"
+  },
+  "connection": {
+    "state": "live",
+    "line": "Live"
   }
 }

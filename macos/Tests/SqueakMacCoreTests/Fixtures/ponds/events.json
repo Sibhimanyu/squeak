@@ -2,21 +2,21 @@
   "events": [
     {
       "seq": 1,
-      "at": 1794371473305,
+      "at": 1796101508525,
       "type": "user",
-      "by": "jabIhdbQMhAtB1Dt",
+      "by": "jYdrt7sl4K2lVNOa",
       "text": "Fix the irrigation timer",
       "byName": "Sibhi"
     },
     {
       "seq": 2,
-      "at": 1794371473305,
+      "at": 1796101508526,
       "type": "agent",
       "text": "Looking at the timer."
     },
     {
       "seq": 3,
-      "at": 1794371473305,
+      "at": 1796101508526,
       "type": "tool",
       "label": "Read timer.ts",
       "state": "running",
@@ -24,15 +24,77 @@
     },
     {
       "seq": 4,
-      "at": 1794371473312,
+      "at": 1796101508525,
+      "type": "timeline",
+      "ev": {
+        "seq": 1,
+        "at": "2026-12-01T05:05:08.525Z",
+        "type": "turn.started",
+        "turnId": "t1",
+        "promptMessageId": "native-1",
+        "text": "Fix the irrigation timer",
+        "author": {
+          "id": "jYdrt7sl4K2lVNOa",
+          "name": "Sibhi",
+          "initial": "S"
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "at": 1796101508526,
+      "type": "timeline",
+      "ev": {
+        "seq": 2,
+        "at": "2026-12-01T05:05:08.526Z",
+        "type": "reply.done",
+        "turnId": "t1",
+        "messageId": "native-2",
+        "text": "Looking at the timer.",
+        "blockKey": "row-2:0"
+      }
+    },
+    {
+      "seq": 6,
+      "at": 1796101508526,
+      "type": "timeline",
+      "ev": {
+        "seq": 3,
+        "at": "2026-12-01T05:05:08.526Z",
+        "type": "step.updated",
+        "turnId": "t1",
+        "stepId": "tu1",
+        "kind": "tool",
+        "label": "Read timer.ts",
+        "status": "running"
+      }
+    },
+    {
+      "seq": 7,
+      "at": 1796101508527,
+      "type": "timeline",
+      "ev": {
+        "seq": 4,
+        "at": "2026-12-01T05:05:08.527Z",
+        "type": "step.updated",
+        "turnId": "t1",
+        "stepId": "tu1",
+        "kind": "tool",
+        "label": "Read timer.ts",
+        "status": "done"
+      }
+    },
+    {
+      "seq": 8,
+      "at": 1796101508532,
       "type": "state",
       "state": "working"
     },
     {
-      "seq": 5,
-      "at": 1794371473316,
+      "seq": 9,
+      "at": 1796101508537,
       "type": "question",
-      "requestId": "d0db22c3-af68-4ca1-8853-404d1f4208db",
+      "requestId": "100f3b9d-47ff-47a1-aeaa-2ed6eeb13f00",
       "text": "Which port?",
       "options": [
         "3000",
@@ -40,6 +102,6 @@
       ]
     }
   ],
-  "lastSeq": 5,
+  "lastSeq": 9,
   "gap": false
 }
