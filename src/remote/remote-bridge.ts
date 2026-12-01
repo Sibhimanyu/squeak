@@ -1,5 +1,4 @@
 import { isUnclaimedHeadless } from "../fleet/active.js";
-import { pondCounts, type PondCounts } from "../fleet/pond-counts.js";
 import { PHONE_CALLS_CAP } from "../voice/phone-voice.js";
 import { isEngineId } from "../voice/voice-engines.js";
 import { parsePinAction, type PinAction } from "../voice/relay-protocol.js";
@@ -23,13 +22,10 @@ import os from "node:os";
 import path from "node:path";
 
 import { logger } from "../utils/logger.js";
-import type { ParsedChoices } from "../fleet/choices.js";
-import { parseChoices } from "../fleet/choices.js";
 import type { FleetSnapshot } from "../fleet/fleet-monitor.js";
-import { describeGitState } from "../fleet/git-state.js";
 import { NEW_CHAT_MAX_TEXT, checkChatModel, type NewChatWorkspace } from "../fleet/new-chat.js";
 import { type NewChatAgent, type StartChatOutcome } from "../fleet/chat-starter.js";
-import { chatTitle, distinctTitles, sessionLabel } from "../fleet/radar.js";
+import { chatTitle, sessionLabel } from "../fleet/radar.js";
 import { resolveSendMode, type SendDefault } from "../fleet/send-default.js";
 import type { QueueAction, QueueItem, ReplyMode, ReplyOptions, ReplyOutcome } from "../fleet/reply-types.js";
 import type { TranscriptResult } from "../fleet/transcript.js";
@@ -54,15 +50,38 @@ import {
   type HistCandidate,
 } from "./history-cloud.js";
 import { parseCursor, type TranscriptMessage } from "../fleet/transcript.js";
-import type { CodexUsage } from "../fleet/codex-usage.js";
 import type { FleetSession } from "../fleet/types.js";
-import { rollupStatus, type RollupActivity, type StatusRollup } from "../fleet/status-rollup.js";
-import { isLooping, isStalled, needsYouAt } from "../fleet/attention.js";
 import { resolveSetup } from "../fleet/chat-setup.js";
 import type { BackgroundTask } from "../fleet/background-work.js";
 import type { QuestionPrompt } from "../fleet/pending-question.js";
 import type { AddonCommandHandler, AddonPhoneCall, PhoneMediaResult } from "../addons.js";
 import { NonceLedger, NONCE_WINDOW_MS } from "./nonce-ledger.js";
+import {
+  PHONE_GENERIC_CAP,
+  PHONE_RECENT_LIMIT,
+  PHONE_RECENT_MAX,
+  PHONE_WORKSPACE_LIMIT,
+  buildPhoneView,
+  recentSessions,
+  type PhoneAwakeInput,
+  type PhoneSessionFacts,
+  type PhoneView,
+  type PhoneVoiceInput,
+  type PhoneWorkspace,
+} from "./phone-view.js";
+import { PhoneSessionReader } from "./phone-view-facts.js";
+import { PHONE_PONDS2_CAP } from "./phone-view-pond.js";
+// The view's names live in phone-view*.ts; these re-exports keep every importer of this module where it was.
+export {
+  PHONE_GENERIC_CAP,
+  PHONE_RECENT_MAX,
+  PHONE_WORKSPACE_LIMIT,
+  phoneDucklings,
+  phoneUsage,
+  type PhoneUsage,
+  type PhoneWorkspace,
+} from "./phone-view.js";
+export { PHONE_PONDS2_CAP, type PhoneViewPond } from "./phone-view-pond.js";
 import { gatePhoneCommand, withinAddonSize, type PhoneVerdict } from "./phone-gate.js";
 import { AnswerRateLimit, runAnswerCommand } from "../fleet/answer-command.js";
 import type { AnswerCommand, Answerer } from "../fleet/answer-command.js";
@@ -75,10 +94,8 @@ import { PhoneAttachments } from "../fleet/phone-attachments.js";
 import {
   checkAnswers,
   NATIVE_PERMISSION_MODES,
-  PHONE_DUCKLINGS_CAP,
   PHONE_NATIVE_CAP,
   type NativeProjectChoice,
-  type PhoneNativeRequest,
   type PhoneDuckPlace,
   type PhoneHostThread,
   type PhonePond,
@@ -108,7 +125,7 @@ import {
 } from "./flock-thread.js";
 import { flag } from "../squeak/flags.js";
 import { buildPondRoom, PHONE_POND_ROOM_CAP, pondRoomDoc, ROOM_MESSAGE_MAX } from "./pond-room.js";
-import { buildPondThreads, onMainFolder, PHONE_POND_THREADS_CAP, pondThreadsDoc } from "./pond-threads.js";
+import { buildPondThreads, PHONE_POND_THREADS_CAP, pondThreadsDoc } from "./pond-threads.js";
 import { SubagentFeedPublisher, subagentFeedDoc } from "./subagent-feed.js";
 import { TASK_ID_PATTERN, type SubagentActivity } from "../fleet/subagent-activity.js";
 import {
@@ -440,7 +457,6 @@ export interface MediaCommand {
 const AUTO_ADD_PER_MINUTE = 5;
 const PONDS_REFRESH_MS = 30_000;
 const NATIVE_ICONS_REFRESH_MS = 60_000;
-const PHONE_PONDS_MAX = 30;
 /** A bare Squeak chat for a host-listed thread the snapshot lacks: enough to open it for history and queue, nothing more. */
 function hostThreadSession(thread: PhoneHostThread, pond: PhonePond): FleetSession {
   return {
@@ -472,58 +488,10 @@ function hostThreadSession(thread: PhoneHostThread, pond: PhonePond): FleetSessi
   } as FleetSession;
 }
 
-/** A phone whose presence caps name this reads a pond's prefs, streams, the order and the open pond's page. */
-export const PHONE_PONDS2_CAP = "ponds2";
 /** The pond a phone has open is read at most this often, and never for longer than 3 s. */
 const POND_DETAIL_REFRESH_MS = 10_000;
 /** The most pond ids an `order` command may carry. */
 const POND_ORDER_MAX = 200;
-export interface PhoneViewPond {
-  id: string;
-  name: string;
-  shared: boolean;
-  members: Array<{ name: string; online: boolean }>;
-  /** "joined": someone else's pond (no project on this Mac); its id is the pond's own. Absent from an older Mac. */
-  kind?: "project" | "joined";
-  /** What the person may do here, from the Mac's directory: "remote" shows no code UI. Absent from an older Mac. */
-  access?: "owner" | "remote" | "git";
-  /** Only for a phone that names `ponds2`. */
-  projectId?: string;
-  hidden?: true;
-  colour?: string;
-  labels?: string[];
-  lastActivityAt?: string;
-  streams?: Array<{
-    id: string;
-    name: string;
-    branch?: string;
-    pinned?: true;
-    archived?: true;
-    lastActivityAt?: string;
-    activity?: RollupActivity;
-    working?: number;
-    needsYou?: number;
-  }>;
-  archivedStreams?: number;
-  /**
-   * Ducks own their branch (`ducksOwnBranch` on the Mac): the pond's active branches, newest activity first. `ducks`
-   * counts the ducks on it; `pr` is reserved for the branch's PR state (the Mac does not read it for a phone yet).
-   * `streams` stays for an older phone. Absent with the flag off.
-   */
-  branches?: Array<{
-    name: string;
-    ducks: number;
-    lastActivityAt?: string;
-    pr?: "open" | "merged" | "closed";
-  }>;
-  /** Server-side rollup of this pond's chats (`status-rollup.ts`); absent from an older Mac. */
-  activity?: RollupActivity;
-  working?: number;
-  needsYou?: number;
-  /** The pond dashboard's numbers (`pond-counts.ts`); the phone draws them, and counts its own only when absent. */
-  counts?: PondCounts;
-}
-
 /**
  * A signed change to the pond list: hide or show one (`hide`, the Mac's Hide/Unhide), or set the order (`order`: the
  * keys of ponds this Mac shows, in the person's order, or `mode: "newest"` to go back to newest first). A pond's key
@@ -557,7 +525,6 @@ export const MEDIA_CHUNK_BYTES = 384 * 1024;
 export const MEDIA_CHUNK_TIMEOUT_MS = 90_000;
 /** How long chunks stay in the channel before the Mac deletes them. */
 /** The newest user message a phone session row carries. */
-export const LAST_USER_CHARS = 200;
 export const MEDIA_TTL_MS = 30 * 60_000;
 /** One voice sample per device in this long. */
 export const VOICE_SAMPLE_GAP_MS = 5_000;
@@ -1113,9 +1080,6 @@ export interface RemoteBridgeDependencies {
   macName?: string;
 }
 
-/** A pending question as the phone gets it: its prompts, or (for ExitPlanMode) the plan's text. */
-type PhoneQuestion = { toolUseId: string; questions: QuestionPrompt[]; plan?: string };
-
 /** A command older than this is refused even if nothing else is wrong. */
 const RESULT_WRITE_ATTEMPTS = 3;
 const RESULT_WRITE_RETRY_MS = 400;
@@ -1159,42 +1123,11 @@ const WATCH_DEBOUNCE_MS = 50;
  */
 export const RESULT_RETENTION_MS = 15 * 60_000;
 const RESULT_SWEEP_EVERY_MS = 5 * 60_000;
-const MESSAGE_MAX_CHARS = 8_000;
-/** An errored row's reason: one or two lines on the phone. */
-const FAILURE_MAX_CHARS = 200;
-/**
- * A phone that names this in its presence `caps` reads the generic chat fields (`sessionId`, `actions`, `source`,
- * `addons`), `kind: "groups"` front-app tabs and `finished: "replyable"`. Older phones get the same view they
- * always had: `conductorSessionId`, `kind: "conductor"` and `finished: "conductor"`.
- */
-export const PHONE_GENERIC_CAP = "generic-sessions";
 
-/**
- * Recent chats: Conductor chats that are no longer active, so a phone can
- * pick one up again. A short list, each with a shorter message: they change
- * rarely, but every published view carries them.
- */
-const PHONE_RECENT_LIMIT = 10;
-/** "Show more" on the phone asks for up to this many, and reaches back further. */
-export const PHONE_RECENT_MAX = 50;
-const PHONE_RECENT_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
-const PHONE_RECENT_MORE_AGE_MS = 30 * 24 * 60 * 60_000;
-const RECENT_MESSAGE_MAX_CHARS = 2_000;
-/** Past the first PHONE_RECENT_LIMIT, a preview: enough to recognise the chat, small enough to send 50. */
-const RECENT_MORE_MESSAGE_MAX_CHARS = 300;
-/** How many workspaces the snapshot offers a phone for a new chat. */
-export const PHONE_WORKSPACE_LIMIT = 20;
 /** One start per device in this window: a stolen phone cannot fan out agents. */
 export const START_MIN_GAP_MS = 15_000;
 /** The longest note a phone may send with a No to a Squeak chat's request. */
 const NATIVE_MESSAGE_MAX = 500;
-/**
- * The phone gets less of a turn than the Mac window does: what leaves the Mac
- * is only what the phone must render (docs/remote-channel.md), so the newest
- * few steps, each clipped, and only while the session works.
- */
-const PHONE_ACTIVITY_STEPS = 6;
-const PHONE_ACTIVITY_STEP_CHARS = 200;
 const ACTIVITY_LIMIT = 50;
 /** A phone-chosen message id: what Conductor accepts, in the one spelling the phone sends. */
 const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -1301,16 +1234,11 @@ export class RemoteBridge {
   /** The pond the phone's last presence said is open (its page), or null. */
   private presencePond: string | null = null;
 
-  private readonly nativeRequestCache = new Map<string, PhoneNativeRequest | null>();
   private readonly activity: RemoteActivity[] = [];
-  private readonly messageCache = new Map<string, { text: string | null; choices: ParsedChoices | null }>();
-  private readonly failureCache = new Map<string, string | null>();
-  private readonly activityCache = new Map<string, PhoneActivity | null>();
-  private readonly questionCache = new Map<string, PhoneQuestion | null>();
+  private readonly reader: PhoneSessionReader;
   private readonly answerLimit = new AnswerRateLimit();
   /** Media in the channel now, by phone copy, so watching again reuses the upload. */
   /** Chats whose earlier-messages page is being read now: one at a time each. */
-  private readonly lastUserCache = new Map<string, { text: string; at: string | null } | null>();
   private readonly historyBusy = new Set<string>();
   /** The cloud copy of recent history (history-cloud.ts); made when the setting is on, on Squeak's hosted relay. */
   private historyCloud: { sync: HistoryCloudSync; channel: string; token: string } | null = null;
@@ -1387,6 +1315,7 @@ export class RemoteBridge {
     this.now = deps.now ?? Date.now;
     this.config = readConfig(deps.configPath);
     this.nonces = new NonceLedger(path.dirname(deps.configPath), this.now);
+    this.reader = new PhoneSessionReader(deps);
     // Verbose needs the Realtime Database: a write a second is what it is
     // cheap at, and Firestore's rules have no `live` collection.
     const liveActivity = deps.store.watch ? deps.liveActivity : null;
@@ -1568,7 +1497,7 @@ export class RemoteBridge {
 
   /** What the phone's Recent list shows, cheaply: a change here publishes promptly like an active one. */
   private recentSignature(snapshot: FleetSnapshot): string {
-    const { recent } = this.recentSessions(snapshot, this.phoneOpen() ? this.recentWanted : PHONE_RECENT_LIMIT);
+    const { recent } = recentSessions(snapshot, this.phoneOpen() ? this.recentWanted : PHONE_RECENT_LIMIT, this.now());
     return JSON.stringify(
       recent.map((session) => [
         session.key,
@@ -1887,7 +1816,7 @@ export class RemoteBridge {
     if (active) {
       return { session: active, active: true };
     }
-    const { recent } = this.recentSessions(snapshot, this.phoneOpen() ? this.recentWanted : PHONE_RECENT_LIMIT);
+    const { recent } = recentSessions(snapshot, this.phoneOpen() ? this.recentWanted : PHONE_RECENT_LIMIT, this.now());
     const session = recent.find((candidate) => candidate.key === key);
     if (session && this.handleOf(session)) return { session, active: false };
     // An older thread listed on the pond page the phone has open: opened like a Recent chat (history and queue).
@@ -2289,137 +2218,6 @@ export class RemoteBridge {
       value = null;
     }
     this.pondDetailCache = { at: this.now(), id, value };
-  }
-
-  /** `pondOrder` and `pondDetail` for a phone that names `ponds2`; each absent when unknown. */
-  private phonePondExtras(): Record<string, unknown> {
-    if (!this.phoneCaps.includes(PHONE_PONDS2_CAP)) return {};
-    const detail = this.pondDetailCache;
-    return {
-      ...(this.pondOrderCache ? { pondOrder: this.pondOrderCache } : {}),
-      ...(detail?.value && detail.id === this.presencePond ? { pondDetail: detail.value } : {}),
-    };
-  }
-
-  /** `ponds` for the phone: newest activity first (a pond's newest chat), capped, no keys or member ids. Absent when unknown. */
-  private phonePonds(sessions: FleetSession[]): { ponds?: PhoneViewPond[]; ducksOwnBranch?: true } {
-    const ponds = this.pondsCache.value;
-    if (!ponds || ponds.length === 0) return {};
-    const newest = new Map<string, number>();
-    const newestByBranch = new Map<string, number>();
-    const byPond = new Map<string, FleetSession[]>();
-    const byBranch = new Map<string, FleetSession[]>();
-    const stalledAt = (list: FleetSession[]) => list.map((s) => ({ ...s, stalled: isStalled(s, this.now()) }));
-    const roll = (r: StatusRollup) => ({ activity: r.activity, working: r.working, needsYou: r.needsYou });
-    for (const session of sessions) {
-      const pond = this.pondOf(session);
-      if (!pond) continue;
-      byPond.set(pond.id, [...(byPond.get(pond.id) ?? []), session]);
-      if (session.branch) {
-        const k = `${pond.id}\u0000${session.branch}`;
-        byBranch.set(k, [...(byBranch.get(k) ?? []), session]);
-      }
-      const at = Date.parse(session.lastActivityAt) || 0;
-      newest.set(pond.id, Math.max(newest.get(pond.id) ?? 0, at));
-      if (session.branch) {
-        const key = `${pond.id}\u0000${session.branch}`;
-        newestByBranch.set(key, Math.max(newestByBranch.get(key) ?? 0, at));
-      }
-    }
-    // The directory's rows, newest chat first (ties by name); every pond a chat in the view points at stays, past the cap.
-    const ordered = [...ponds].sort(
-      (a, b) => (newest.get(b.id) ?? 0) - (newest.get(a.id) ?? 0) || a.name.localeCompare(b.name),
-    );
-    const richer = this.phoneCaps.includes(PHONE_PONDS2_CAP);
-    const iso = (ms: number | undefined): string | undefined => (ms ? new Date(ms).toISOString() : undefined);
-    const ducksOwn = flag("ducksOwnBranch");
-    // One duck per chat's duck (its newest chat speaks for it), else one per chat; archived chats are not ducks.
-    const countsOf = (list: FleetSession[]): PondCounts => {
-      const ducks = new Map<string, FleetSession>();
-      for (const s of list) {
-        if (s.retired) continue;
-        const key = s.duckId ?? s.key;
-        const seen = ducks.get(key);
-        if (!seen || (Date.parse(s.lastActivityAt) || 0) > (Date.parse(seen.lastActivityAt) || 0)) ducks.set(key, s);
-      }
-      return pondCounts(
-        [...ducks.values()].map((s) => ({
-          open: !s.duckClosed,
-          needsYou: needsYouAt(s, this.now()),
-          working: s.state === "working" || (s.ducklings?.running ?? 0) > 0,
-        })),
-      );
-    };
-    // Ducks own their branch: each pond's branches (not Main), with how many ducks work on one and its newest activity.
-    const branchesOf = (pond: PhonePond): NonNullable<PhoneViewPond["branches"]> => {
-      const found = new Map<string, { ducks: Set<string>; ms: number }>();
-      for (const session of byPond.get(pond.id) ?? []) {
-        if (!session.duckId || !session.branch || session.branch === "HEAD") continue;
-        if (onMainFolder(session.cwd, pond.folder)) continue;
-        const entry = found.get(session.branch) ?? { ducks: new Set<string>(), ms: 0 };
-        entry.ducks.add(session.duckId);
-        entry.ms = Math.max(entry.ms, Date.parse(session.lastActivityAt) || 0);
-        found.set(session.branch, entry);
-      }
-      return [...found.entries()]
-        .sort((a, b) => b[1].ms - a[1].ms || a[0].localeCompare(b[0]))
-        .slice(0, 20)
-        .map(([name, entry]) => ({
-          name,
-          ducks: entry.ducks.size,
-          ...(entry.ms ? { lastActivityAt: iso(entry.ms) as string } : {}),
-        }));
-    };
-    return {
-      ...(ducksOwn ? { ducksOwnBranch: true as const } : {}),
-      ponds: ordered
-        .filter((pond, index) => index < PHONE_PONDS_MAX || newest.has(pond.id))
-        .map((pond): PhoneViewPond => {
-          const base: PhoneViewPond = {
-            id: pond.id,
-            name: pond.name,
-            shared: pond.shared,
-            members: pond.members,
-            ...(pond.kind ? { kind: pond.kind } : {}),
-            ...(pond.access ? { access: pond.access } : {}),
-          };
-          if (!richer) return base;
-          const last = iso(newest.get(pond.id));
-          const streams = pond.streams
-            ?.map((stream) => {
-              const at = iso(newestByBranch.get(`${pond.id}\u0000${stream.branch ?? ""}`));
-              return {
-                ms: newestByBranch.get(`${pond.id}\u0000${stream.branch ?? ""}`) ?? 0,
-                row: {
-                  id: stream.id,
-                  name: stream.name,
-                  ...(stream.branch ? { branch: stream.branch } : {}),
-                  ...(stream.pinned ? { pinned: true as const } : {}),
-                  ...(at ? { lastActivityAt: at } : {}),
-                  ...roll(
-                    rollupStatus(stalledAt(byBranch.get(`${pond.id}\u0000${stream.branch ?? ""}`) ?? []), this.now()),
-                  ),
-                },
-              };
-            })
-            // Newest first (a stream with no chat keeps the host's order, which is newest made first).
-            .map((entry, index) => ({ ...entry, index }))
-            .sort((a, b) => b.ms - a.ms || a.index - b.index);
-          return {
-            ...base,
-            ...(pond.projectId ? { projectId: pond.projectId } : {}),
-            ...(pond.hidden ? { hidden: true as const } : {}),
-            ...(pond.colour ? { colour: pond.colour } : {}),
-            ...(pond.labels && pond.labels.length > 0 ? { labels: pond.labels } : {}),
-            ...(last ? { lastActivityAt: last } : {}),
-            ...roll(rollupStatus(stalledAt(byPond.get(pond.id) ?? []), this.now())),
-            ...(pond.kind !== "joined" ? { counts: countsOf(byPond.get(pond.id) ?? []) } : {}),
-            ...(streams ? { streams: streams.slice(0, 20).map((entry) => entry.row) } : {}),
-            ...(ducksOwn && pond.kind !== "joined" ? { branches: branchesOf(pond) } : {}),
-            ...(pond.archivedStreams !== undefined ? { archivedStreams: pond.archivedStreams } : {}),
-          };
-        }),
-    };
   }
 
   /** The directory id of a chat's pond, for `/state`: the same placement as the phone view. Null = Other or not known yet. */
@@ -4422,7 +4220,7 @@ export class RemoteBridge {
     if (snapshot.active.some((session) => this.namesSession(session, sessionId))) {
       return true;
     }
-    const { recent } = this.recentSessions(snapshot, this.phoneOpen() ? this.recentWanted : PHONE_RECENT_LIMIT);
+    const { recent } = recentSessions(snapshot, this.phoneOpen() ? this.recentWanted : PHONE_RECENT_LIMIT, this.now());
     // A chat whose tab is closed in Conductor is listed, flagged, but never acted on from here: a
     // reply would go through the background CLI into a chat Conductor is not showing.
     return recent.some((session) => this.namesSession(session, sessionId) && session.closed !== true);
@@ -5672,357 +5470,126 @@ export class RemoteBridge {
     };
   }
 
-  phoneView() {
+  phoneView(): PhoneView {
     const snapshot = this.deps.snapshot();
-    const { recent, more } = this.recentSessions(snapshot, this.phoneOpen() ? this.recentWanted : PHONE_RECENT_LIMIT);
-    const titles = distinctTitles([...snapshot.active, ...recent]);
-    // Blocked, or finished on a question put to you (`asks`): both wait on you.
-    // By ChatStatus (01.3b): an unseen failure under 24 h and a stall count too.
-    const nowMs = this.now();
-    const blocked = snapshot.active.filter((session) => needsYouAt(session, nowMs)).length;
-    const working = snapshot.active.filter(
-      (session) => session.state === "working" && !needsYouAt(session, nowMs),
-    ).length;
+    const recentLimit = this.phoneOpen() ? this.recentWanted : PHONE_RECENT_LIMIT;
+    const { recent } = recentSessions(snapshot, recentLimit, this.now());
     const addonFields = this.deps.addonPhone?.viewFields(snapshot, this.phoneCaps) ?? {};
     this.addonViewKeys = Object.keys(addonFields).sort();
+    const facts = new Map<string, PhoneSessionFacts>();
+    for (const session of [...snapshot.active, ...recent]) {
+      facts.set(session.key, this.sessionFacts(session));
+    }
+    const deps = this.deps;
+    const detail = this.pondDetailCache;
+    const claudeAccounts = deps.claudeAccounts?.state();
+    return buildPhoneView({
+      now: this.now(),
+      macName: this.macName(),
+      caps: this.phoneCaps,
+      recentLimit,
+      fleet: snapshot,
+      claudeLimits: deps.claudeLimits?.() ?? null,
+      awake: this.awakeInput(),
+      hotspot: deps.hotspot ? { value: deps.hotspot.state() } : null,
+      notify: deps.notify ? { value: deps.notify.state() } : null,
+      addons: deps.addons ? { value: deps.addons() } : null,
+      sendDefault: deps.sendDefault ? { value: deps.sendDefault.state() } : null,
+      claudeAccounts: claudeAccounts ? { value: claudeAccounts } : null,
+      presets: deps.presets ? { value: deps.presets.state() } : null,
+      voice: deps.voice ? { value: this.voiceInput(deps.voice) } : null,
+      telegramAvatar: Boolean(deps.telegramAvatar),
+      account: this.config?.account ? { email: this.config.account.email } : null,
+      channelsSetup: deps.channelsSetup ? { value: deps.channelsSetup.state() } : null,
+      usageStats: Boolean(deps.stats),
+      workSteps: Boolean(deps.replier.workBetween && deps.verbose !== false),
+      macControls: deps.controls ? { value: deps.controls.state() } : null,
+      local: deps.localEndpoint?.() ?? null,
+      workspaces: deps.newChat ? { value: this.phoneWorkspaces() } : null,
+      repos: this.phoneRepos(),
+      projectIcons: this.phoneProjectIcons(),
+      chatModels: this.phoneChatModels(),
+      native: this.phoneNative(),
+      ponds: {
+        ponds: this.pondsCache.value,
+        order: this.pondOrderCache,
+        detail: detail?.value && detail.id === this.presencePond ? detail.value : null,
+      },
+      ducksOwn: flag("ducksOwnBranch"),
+      addonFields,
+      facts,
+    });
+  }
+
+  /** What one chat's row reads from the daemon's readers; the pure builder shapes it (phone-view.ts). */
+  private sessionFacts(session: FleetSession): PhoneSessionFacts {
+    const conductorSessionId = session.hostSessionId;
+    const handle = this.handleOf(session);
     return {
-      v: 1,
-      mac: this.macName(),
-      generatedAt: new Date(this.now()).toISOString(),
-      duck: { blockedCount: blocked, workingCount: working },
-      // Read-only. Refreshing Claude's reading is a Mac action; commands are plain replies only.
-      usage: phoneUsage(snapshot.codexUsage, this.deps.claudeLimits?.() ?? null),
-      // The "Keep Mac awake" switch; absent when this Mac does not offer it (phones then hide it).
-      ...this.phoneAwake(),
-      // Hotspot failover: name, switch, whether the Mac is on it, the last switch. Never the password.
-      ...(this.deps.hotspot ? { hotspot: this.deps.hotspot.state() } : {}),
-      // What Telegram and Cliq may push, and which of them this Mac has. Absent: the page is hidden.
-      ...(this.deps.notify ? { notify: this.notifyForPhone(this.deps.notify.state()) } : {}),
-      // The add-ons enabled on this Mac: a host app's own screens show only when it is in the list. Absent on an
-      // older Mac (the phone then judges by `conductorSessionId`).
-      ...(this.deps.addons ? { addons: this.deps.addons() } : {}),
-      // What an unlabelled reply to a working chat does: queue or steer. Absent on an older Mac.
-      ...(this.deps.sendDefault ? { sendDefault: this.deps.sendDefault.state() } : {}),
-      // Saved Claude accounts (claude-swap), only when this Mac can switch .
-      ...this.claudeAccountsView(),
-      // The shared new chat presets (what a person changed; absent keys mean the built-in rule). Absent on an older Mac.
-      ...(this.deps.presets ? { presets: this.deps.presets.state() } : {}),
-      // Who phone calls ring, whether they are set up, and how the last test went. Absent: the page is hidden.
-      ...(this.deps.voice ? { voice: this.phoneVoice(this.deps.voice) } : {}),
-      // The Mac can set the Telegram bot's photo to Squeak's logo. Absent on an older Mac: the button is hidden.
-      ...(this.deps.telegramAvatar ? { telegramAvatar: true as const } : {}),
-      // The owner account this Mac is linked to (web accounts): the email only. Absent when unlinked.
-      ...(this.config?.account ? { account: { email: this.config.account.email } } : {}),
-      // Telegram and Cliq setup, non-secret only (set or not, linked chats, owner). Absent on an older Mac: hidden.
-      ...(this.deps.channelsSetup ? { channelsSetup: this.deps.channelsSetup.state() } : {}),
-      // Usage › Details is offered: the numbers themselves come only in a `stats` command's answer.
-      ...(this.deps.stats ? { usageStats: true } : {}),
-      // The steps behind a "Worked" row can be read on demand (`work` command). Absent on an older Mac, and when
-      // verbose is off here: rows stay plain.
-      ...(this.deps.replier.workBetween && this.deps.verbose !== false ? { workSteps: true as const } : {}),
-      // Volume, brightness, fans: what the phone's Mac controls page draws. Absent: the page is hidden.
-      ...(this.deps.controls ? { macControls: this.deps.controls.state() } : {}),
-      // Where this Mac listens on the local network, for the direct path; absent when it does not.
-      ...this.phoneLocal(),
-      // Where a phone may start a chat; absent when this Mac can't (phones then hide the button).
-      ...(this.deps.newChat ? { workspaces: this.phoneWorkspaces() } : {}),
-      // Repositories a new workspace can be made in; its presence says this Mac archives and makes workspaces and
-      // asks for PRs. Older phones ignore it.
-      ...this.phoneRepos(),
-      ...this.phoneProjectIcons(),
-      ...this.phoneChatModels(),
-      ...this.phoneNative(),
-      ...this.phonePonds([...snapshot.active, ...recent]),
-      ...this.phonePondExtras(),
-      sessions: snapshot.active.map((session) => this.phoneSession(session, titles, MESSAGE_MAX_CHARS)),
-      // What enabled add-ons add (RasanAI's films, for a phone whose presence says it reads them).
-      ...addonFields,
-      // Older phones ignore it; newer ones list it under Recent and can reply to any of them.
-      recent: recent.map((session, index) =>
-        this.phoneSession(
-          session,
-          titles,
-          index < PHONE_RECENT_LIMIT ? RECENT_MESSAGE_MAX_CHARS : RECENT_MORE_MESSAGE_MAX_CHARS,
-        ),
+      handle,
+      message: handle ? this.reader.message(handle, session.lastActivityAt) : null,
+      source: this.sourceOf(session),
+      actions: handle ? this.actionsFor(session) : null,
+      pond: this.pondOf(session),
+      turnId: handle ? this.deps.replier.lastTurnId(handle) : null,
+      lastUser: conductorSessionId ? this.reader.lastUserFor(conductorSessionId, session.lastActivityAt) : {},
+      activity: session.state === "working" ? this.reader.activityFor(session) : null,
+      background: this.reader.backgroundFor(session),
+      compacting: Boolean(
+        session.state === "working" && conductorSessionId && this.deps.replier.isCompacting?.(conductorSessionId),
       ),
-      // Whether "Show more" would find anything; older phones ignore it.
-      recentMore: more,
+      question: session.state === "awaiting_input" ? this.reader.questionFor(session) : null,
+      nativeRequest:
+        session.nativeRequest && this.phoneCaps.includes(PHONE_NATIVE_CAP)
+          ? this.reader.nativeRequestView(session)
+          : {},
+      failure:
+        session.state === "error" && conductorSessionId
+          ? this.reader.failure(conductorSessionId, session.lastActivityAt)
+          : null,
+      addonFields: this.deps.addonPhone?.sessionFields(session) ?? {},
     };
   }
 
-  /** `finished: "replyable"` is spelled `conductor` for a phone that predates the add-on split. */
-  private notifyForPhone(state: unknown): unknown {
-    if (this.phoneCaps.includes(PHONE_GENERIC_CAP)) return state;
-    const walk = (value: unknown): unknown => {
-      if (Array.isArray(value)) return value.map(walk);
-      if (typeof value !== "object" || value === null) return value;
-      return Object.fromEntries(
-        Object.entries(value).map(([key, item]) => [
-          key,
-          key === "finished" && item === "replyable" ? "conductor" : walk(item),
-        ]),
-      );
+  /** The awake session's readings; null when this Mac has none (phones then hide it). */
+  private awakeInput(): PhoneAwakeInput | null {
+    const awake = this.deps.awake;
+    if (!awake) {
+      return null;
+    }
+    return {
+      state: awake.state(),
+      lidReady: Boolean(awake.lidReady?.()),
+      power: awake.power?.() ?? null,
+      heat: awake.heat?.() ?? null,
+      lidActions: awake.lidActions ? { value: awake.lidActions() } : null,
+      openActions: awake.openActions ? { value: awake.openActions() } : null,
+      rules: awake.rules ? { value: awake.rules() } : null,
+      lastEnd: awake.lastEnd?.() ?? null,
+      sleepProblem: awake.sleepProblem?.() ?? null,
     };
-    return walk(state);
+  }
+
+  /** The voice page's readings; the calls log only for a phone that named `calls`, and it never breaks the view. */
+  private voiceInput(voice: NonNullable<RemoteBridgeDependencies["voice"]>): PhoneVoiceInput {
+    const state = voice.state();
+    // A phone is offered the sample only when this Mac can make one and leave media in the channel.
+    const canSample = Boolean(voice.preview && this.deps.store.watch);
+    let calls: PhoneVoiceInput["calls"] = null;
+    if (voice.calls && this.phoneCaps.includes(PHONE_CALLS_CAP) && typeof state === "object" && state !== null) {
+      try {
+        calls = { value: voice.calls() };
+      } catch (error) {
+        logger.debug("could not list calls", { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+    return { state, calls, canSample };
   }
 
   /** Front-app tabs in the shape this phone reads: a host's own kind becomes `groups` for a phone that knows it. */
   private tabsForPhone(tabs: FrontTabs): FrontTabs {
     if (!this.phoneCaps.includes(PHONE_GENERIC_CAP) || tabs.kind === "tabs" || tabs.kind === "none") return tabs;
     return { ...tabs, kind: "groups" };
-  }
-
-  /** The voice view; the calls log rides along only for a phone that named `calls`, and never breaks the view. */
-  private phoneVoice(voice: NonNullable<RemoteBridgeDependencies["voice"]>): unknown {
-    // A phone is offered the sample only when this Mac can make one and leave media in the channel.
-    const state = this.withSampleOffer(voice, voice.state());
-    if (!voice.calls || !this.phoneCaps.includes(PHONE_CALLS_CAP) || typeof state !== "object" || state === null) {
-      return state;
-    }
-    try {
-      return { ...state, calls: voice.calls() };
-    } catch (error) {
-      logger.debug("could not list calls", { error: error instanceof Error ? error.message : String(error) });
-      return state;
-    }
-  }
-
-  /** `natural.sample: true` when a phone may ask for a voice sample (Realtime Database, own server, a preview here). */
-  private withSampleOffer(voice: NonNullable<RemoteBridgeDependencies["voice"]>, state: unknown): unknown {
-    if (!voice.preview || !this.deps.store.watch) return state;
-    if (typeof state !== "object" || state === null) return state;
-    const natural = (state as { natural?: unknown }).natural;
-    if (typeof natural !== "object" || natural === null) return state;
-    return { ...state, natural: { ...natural, sample: true } };
-  }
-
-  private phoneLocal(): { local?: { port: number; hosts: string[]; tag: string } } {
-    const endpoint = this.deps.localEndpoint?.();
-    return endpoint ? { local: endpoint } : {};
-  }
-
-  /** The awake session for the phone: on/off, and its end when it has one. Absent when this Mac can't. */
-  private phoneAwake(): {
-    keepAwake?: boolean;
-    awakeUntil?: string;
-    awakeLid?: string;
-    awakeLidProblem?: string;
-    awakeLidReady?: boolean;
-    awakeSafety?: string;
-    macPower?: { percent: number | null; onBattery: boolean | null; watts: number | null; lidClosed: boolean | null };
-    macHeat?: PhoneHeat;
-    awakeLidActions?: LidActionSettings;
-    awakeOpenActions?: OpenActionSettings;
-    awakeRules?: AwakeRules;
-    awakeLastEnd?: AwakeEnd;
-    awakeSleepProblem?: string;
-  } {
-    const awake = this.deps.awake;
-    if (!awake) {
-      return {};
-    }
-    const state = awake.state();
-    return {
-      keepAwake: state !== null,
-      ...(state?.until ? { awakeUntil: state.until } : {}),
-      // "on" / "starting" / "failed" for a lid-closed session; absent otherwise.
-      ...(state?.lid ? { awakeLid: state.lidStatus } : {}),
-      ...(state?.lidProblem ? { awakeLidProblem: state.lidProblem } : {}),
-      ...(awake.lidReady?.() ? { awakeLidReady: true } : {}),
-      // A safety rule acting now: "Low Power Mode on · Battery at 38%".
-      ...(state?.safety ? { awakeSafety: state.lowPower ? `Low Power Mode on · ${state.safety}` : state.safety } : {}),
-      // Battery, draw and lid, for the phone's "Your Mac".
-      ...(awake.power?.() ? { macPower: awake.power()! } : {}),
-      ...(awake.heat?.() ? { macHeat: awake.heat()! } : {}),
-      // What a closed lid does, the safety floors, how the last session ended, a sleep problem; each
-      // optional, and older phones ignore them.
-      ...(awake.lidActions ? { awakeLidActions: awake.lidActions() } : {}),
-      ...(awake.openActions ? { awakeOpenActions: awake.openActions() } : {}),
-      ...(awake.rules ? { awakeRules: awake.rules() } : {}),
-      ...(awake.lastEnd?.() ? { awakeLastEnd: awake.lastEnd()! } : {}),
-      ...(awake.sleepProblem?.() ? { awakeSleepProblem: awake.sleepProblem()! } : {}),
-    };
-  }
-
-  /**
-   * Conductor chats that are not active any more, newest first: not closed,
-   * not in an archived workspace (`retired`), touched in the last week. Only
-   * Conductor chats, because those are what a phone can reply to.
-   */
-  private recentSessions(snapshot: FleetSnapshot, limit: number): { recent: FleetSession[]; more: boolean } {
-    const active = new Set(snapshot.active.map((session) => session.key));
-    // The first page is the last week; asking for more reaches back a month.
-    const since = this.now() - (limit > PHONE_RECENT_LIMIT ? PHONE_RECENT_MORE_AGE_MS : PHONE_RECENT_MAX_AGE_MS);
-    const monthAgo = this.now() - PHONE_RECENT_MORE_AGE_MS;
-    const eligible = snapshot.sessions
-      .filter(
-        (session) =>
-          !active.has(session.key) &&
-          // Archived in Squeak: hidden from the phone's lists too (it is retired, but its workspace lives on).
-          session.archivedAt === undefined &&
-          // A closed chat is retired too, but its workspace lives on: list it, flagged `open: false`.
-          !(session.workspaceRetired ?? session.retired) &&
-          Boolean(session.hostSessionId) &&
-          !isUnclaimedHeadless(session),
-      )
-      .sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt));
-    const candidates = eligible.filter((session) => Date.parse(session.lastActivityAt) >= monthAgo);
-    const inWindow = candidates.filter((session) => Date.parse(session.lastActivityAt) >= since);
-    // Every chat whose tab is still open in Conductor is always listed (the phone can filter to them),
-    // however quiet; the page size only limits the closed ones and the rest.
-    const head = inWindow.slice(0, limit);
-    const have = new Set(head.map((session) => session.key));
-    const open = candidates.filter((session) => session.closed === false && !have.has(session.key));
-    // Home lists projects: every project with no active session and no chat in the head gets its newest quiet chat,
-    // however old, so a project is never missing from the phone for being quiet. Same doc shape, more rows.
-    const projectOf = (session: FleetSession): string => session.repoName ?? "";
-    const covered = new Set([...snapshot.active, ...head].map(projectOf));
-    const extras: FleetSession[] = [];
-    for (const session of eligible) {
-      const project = projectOf(session);
-      if (covered.has(project)) continue;
-      covered.add(project);
-      if (!have.has(session.key) && !open.some((other) => other.key === session.key)) extras.push(session);
-    }
-    const recent = [...head, ...open, ...extras]
-      .sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt))
-      .slice(0, PHONE_RECENT_MAX);
-    // Extras are outside the page size, so they never count as "more": only the candidates left unlisted do.
-    const listed = new Set(recent.map((session) => session.key));
-    const unlisted = candidates.some((session) => !listed.has(session.key));
-    return { recent, more: limit < PHONE_RECENT_MAX && unlisted };
-  }
-
-  private phoneSession(session: FleetSession, titles: Map<string, string | null>, maxChars: number) {
-    const conductorSessionId = session.hostSessionId;
-    const handle = this.handleOf(session);
-    const title = titles.get(session.key);
-    const message = handle ? this.message(handle, session.lastActivityAt) : null;
-    const source = this.sourceOf(session);
-    const git = session.git ? describeGitState(session.git, { countCommits: false }) : null;
-    const text =
-      message?.text && message.text.length > maxChars ? `${message.text.slice(0, maxChars)}…` : (message?.text ?? null);
-    return {
-      key: session.key,
-      conductorSessionId,
-      // Same value under the new name; the iPhone reads the old key until its next release (06.1c).
-      hostSessionId: conductorSessionId,
-      // What a phone addresses the chat by, what it may do there, and who it belongs to; absent on an older
-      // Mac (the phone then falls back to `conductorSessionId` and today's rules).
-      ...(handle ? { sessionId: handle, actions: this.actionsFor(session) } : {}),
-      ...(source ? { source } : {}),
-      // The pond the chat's project is in; absent when none or the host cannot say. Older phones ignore it.
-      ...this.pondRef(session),
-      // Ducks own their branch (flag on): the chat's duck and where it works (a branch, or `onMain`). Older phones ignore them.
-      ...this.duckRef(session),
-      // Its duck is closed (absent = open); older phones ignore it.
-      ...(session.duckClosed ? { duckClosed: true as const } : {}),
-      label: title ? `${sessionLabel(session)} (${title})` : sessionLabel(session),
-      // The phone's row headline (DESIGN.md §8.2); older phones ignore it.
-      title: chatTitle(session),
-      agent: session.agent,
-      state: session.state,
-      // Working only through its ducklings (Claude waits on one, or its turn ended): the phone shows them, not "Working".
-      ...(session.backgroundOnly && session.state === "working" ? { backgroundOnly: true } : {}),
-      lastActivityAt: session.lastActivityAt,
-      // Whether the chat's tab is open in Conductor; absent when the Mac cannot tell. Older phones ignore it.
-      ...(session.closed === undefined ? {} : { open: !session.closed }),
-      detail: session.detail,
-      git: git && git !== "clean" ? git : null,
-      contextPercent: session.contextPercent,
-      // What the chat runs ("Opus 5.5 · 1M", "Medium", fast on), named on the Mac; absent for a terminal agent
-      // or when Conductor stores none. Older phones ignore them.
-      ...(session.model ? { model: session.model } : {}),
-      ...(session.effort ? { effort: session.effort } : {}),
-      ...(session.fast ? { fast: true } : {}),
-      // The chat's Conductor workspace, for the phone's Archive workspace and Open a PR; older phones ignore it.
-      ...(session.hostWorkspaceId ? { workspaceId: session.hostWorkspaceId } : {}),
-      // The same as Conductor stores them, so the phone's picker starts on what the chat runs; older phones ignore them.
-      ...(session.modelId ? { modelId: session.modelId } : {}),
-      ...(session.effortId ? { effortId: session.effortId } : {}),
-      turnId: handle ? this.deps.replier.lastTurnId(handle) : null,
-      // The newest thing you typed, so an answer given at the laptop shows even when the chat is closed here.
-      // Older phones ignore it.
-      ...(conductorSessionId ? this.lastUserFor(conductorSessionId, session.lastActivityAt) : {}),
-      message: text,
-      choices: message?.choices ?? null,
-      activity: session.state === "working" ? this.activityFor(session) : null,
-      // Subagents and background shells while the chat works: what each is, and whether it still runs. Absent
-      // when there are none; older phones ignore it.
-      ...this.backgroundFor(session),
-      // A Squeak chat's background helpers (the chat is ready while they run), only for a phone that names
-      // `ducklings` in its caps; `background` above stays for older phones.
-      ...(session.ducklings && session.ducklings.items.length > 0 && this.phoneCaps.includes(PHONE_DUCKLINGS_CAP)
-        ? { ducklings: phoneDucklings(session.ducklings) }
-        : {}),
-      // Working but no word from the model (or only API retries) for long enough that it seems stuck: what it
-      // waits on and since when, so the phone can say so and offer Stop. Absent otherwise; older phones ignore it.
-      ...(isStalled(session, this.now()) && session.waitingSince
-        ? { stalled: { on: session.waitingOn === "api" ? "api" : "model", since: session.waitingSince } }
-        : {}),
-      // The same failing step repeated (looping.ts): label and count, so the phone can say so. Older phones ignore it.
-      ...(isLooping(session) && session.looping
-        ? { looping: { label: session.looping.label, count: session.looping.count, since: session.looping.since } }
-        : {}),
-      // Claude is compacting this chat's context: the phone says so instead of a bare "working". Older phones ignore it.
-      ...(session.state === "working" && conductorSessionId && this.deps.replier.isCompacting?.(conductorSessionId)
-        ? { compacting: true }
-        : {}),
-      // A finished turn that closes on a question for you ("Want me to open a PR?"): the phone shows it as
-      // needing you while the chat stays replyable. Absent otherwise; older phones ignore it and show "done".
-      ...(session.state === "finished" && session.asks ? { asks: session.asks } : {}),
-      // Only while it waits for an answer; older phones ignore it.
-      ...(session.state === "awaiting_input" ? { question: this.questionFor(session) } : {}),
-      // A Squeak chat's open approval, plan or question in full, only for a phone that names `native` in its caps.
-      ...(session.nativeRequest && this.phoneCaps.includes(PHONE_NATIVE_CAP) ? this.nativeRequestView(session) : {}),
-      // What add-ons add to a row (a workflow's own card, where the film stands); older phones ignore it.
-      ...(this.deps.addonPhone?.sessionFields(session) ?? {}),
-      // Why an errored chat failed, so its row can say so; older phones ignore it.
-      ...(session.state === "error" && conductorSessionId
-        ? { failure: this.failure(conductorSessionId, session.lastActivityAt) }
-        : {}),
-    };
-  }
-
-  private duckRef(session: FleetSession): { duckId?: string; branch?: string; onMain?: true } {
-    if (!flag("ducksOwnBranch") || !session.duckId) return {};
-    const pond = this.pondOf(session);
-    if (pond && onMainFolder(session.cwd, pond.folder)) return { duckId: session.duckId, onMain: true };
-    return {
-      duckId: session.duckId,
-      ...(session.branch && session.branch !== "HEAD" ? { branch: session.branch } : {}),
-    };
-  }
-
-  private pondRef(session: FleetSession): { pond?: { id: string; name: string } } {
-    const pond = this.pondOf(session);
-    return pond ? { pond: { id: pond.id, name: pond.name } } : {};
-  }
-
-  /** The open request's display fields, read once per request id (the request never changes once asked). */
-  private nativeRequestView(session: FleetSession): { nativeRequest?: PhoneNativeRequest } {
-    const request = session.nativeRequest;
-    const native = this.deps.native;
-    if (!request || !native || !session.sourceId) {
-      return {};
-    }
-    const cached = this.nativeRequestCache.get(request.id);
-    if (cached !== undefined) {
-      return cached ? { nativeRequest: cached } : {};
-    }
-    let value: PhoneNativeRequest | null = null;
-    try {
-      value = native.detail(session.sourceId, request);
-    } catch (error) {
-      logger.debug("could not read a native request", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-    if (this.nativeRequestCache.size > 100) {
-      this.nativeRequestCache.clear();
-    }
-    this.nativeRequestCache.set(request.id, value);
-    return value ? { nativeRequest: value } : {};
   }
 
   /** Projects and workspaces a Squeak chat can start in, and the models; only for a phone that names `native`. */
@@ -6046,35 +5613,6 @@ export class RemoteBridge {
     } catch {
       return {};
     }
-  }
-
-  /** Read once per change: the key moves with the session's activity. */
-  private questionFor(session: FleetSession): PhoneQuestion | null {
-    const read = this.deps.question;
-    if (!read) {
-      return null;
-    }
-    const key = `${session.key}|${session.lastActivityAt}`;
-    if (this.questionCache.has(key)) {
-      return this.questionCache.get(key) ?? null;
-    }
-    let value: PhoneQuestion | null = null;
-    try {
-      const found = read(session);
-      // toolUseId lets the phone answer exactly this question (kind "answer"); a plan carries its text.
-      value = found
-        ? { toolUseId: found.toolUseId, questions: found.questions, ...(found.plan ? { plan: found.plan } : {}) }
-        : null;
-    } catch (error) {
-      logger.debug("could not read a pending question", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-    if (this.questionCache.size > 100) {
-      this.questionCache.clear();
-    }
-    this.questionCache.set(key, value);
-    return value;
   }
 
   /** The icon Conductor shows for each repository, so the phone can mark a project with it; absent when there are none. */
@@ -6126,131 +5664,6 @@ export class RemoteBridge {
     }
   }
 
-  /** Read once per step: the key moves with the session's activity. */
-  private backgroundFor(session: FleetSession): { background?: PhoneBackgroundTask[] } {
-    if (session.state !== "working" || !this.deps.background) return {};
-    try {
-      const tasks = this.deps.background(session);
-      if (tasks.length === 0) return {};
-      return {
-        background: tasks.map((task) => ({
-          id: task.id,
-          kind: task.kind,
-          label: task.label,
-          status: task.status,
-          ...(task.background ? { background: true } : {}),
-          ...(task.startedAt ? { startedAt: task.startedAt } : {}),
-          ...(task.endedAt ? { endedAt: task.endedAt } : {}),
-          ...(task.summary ? { summary: task.summary } : {}),
-          ...(task.agentId ? { agentId: task.agentId } : {}),
-          ...(task.hasSteps ? { hasSteps: true as const } : {}),
-        })),
-      };
-    } catch (error) {
-      logger.debug("could not read background work for the phone", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return {};
-    }
-  }
-
-  private activityFor(session: FleetSession): PhoneActivity | null {
-    const read = this.deps.activity;
-    if (!read) {
-      return null;
-    }
-    const key = `${session.key}|${session.lastActivityAt}`;
-    if (this.activityCache.has(key)) {
-      return this.activityCache.get(key) ?? null;
-    }
-    let value: PhoneActivity | null = null;
-    try {
-      const activity = read(session);
-      if (activity && activity.steps.length > 0) {
-        value = {
-          total: activity.total,
-          steps: activity.steps.slice(-PHONE_ACTIVITY_STEPS).map((step) => ({
-            kind: step.kind,
-            text:
-              step.text.length > PHONE_ACTIVITY_STEP_CHARS
-                ? `${step.text.slice(0, PHONE_ACTIVITY_STEP_CHARS - 1).trimEnd()}…`
-                : step.text,
-          })),
-        };
-      }
-    } catch (error) {
-      logger.debug("could not read activity for the phone", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-    }
-    if (this.activityCache.size > 200) {
-      this.activityCache.clear();
-    }
-    this.activityCache.set(key, value);
-    return value;
-  }
-
-  private failure(sessionId: string, activity: string): string | null {
-    const key = `${sessionId}|${activity}`;
-    if (this.failureCache.has(key)) {
-      return this.failureCache.get(key) ?? null;
-    }
-    const full = this.deps.replier.lastTurnError?.(sessionId) ?? null;
-    const value = full && full.length > FAILURE_MAX_CHARS ? `${full.slice(0, FAILURE_MAX_CHARS)}…` : full;
-    if (this.failureCache.size > 200) {
-      this.failureCache.clear();
-    }
-    this.failureCache.set(key, value);
-    return value;
-  }
-
-  /** `{ lastUser }` for a chat, read once per change of its activity; nothing when it can't be read or has none. */
-  private lastUserFor(sessionId: string, activity: string): { lastUser?: { text: string; at: string | null } } {
-    const read = this.deps.replier.transcript;
-    if (!read) {
-      return {};
-    }
-    const key = `${sessionId}|${activity}`;
-    let value = this.lastUserCache.get(key);
-    if (value === undefined) {
-      value = null;
-      try {
-        const messages = read.call(this.deps.replier, sessionId, 4).messages;
-        const user = [...messages].reverse().find((message) => message.role === "user");
-        if (user) {
-          value = {
-            text:
-              user.text.length > LAST_USER_CHARS ? `${user.text.slice(0, LAST_USER_CHARS - 1).trimEnd()}…` : user.text,
-            at: user.at,
-          };
-        }
-      } catch {
-        value = null;
-      }
-      if (this.lastUserCache.size > 200) {
-        this.lastUserCache.clear();
-      }
-      this.lastUserCache.set(key, value);
-    }
-    return value ? { lastUser: value } : {};
-  }
-
-  private message(sessionId: string, activity: string): { text: string | null; choices: ParsedChoices | null } {
-    const key = `${sessionId}|${activity}`;
-    const cached = this.messageCache.get(key);
-    if (cached) {
-      return cached;
-    }
-    const full = this.deps.replier.lastTurnText(sessionId);
-    const text = full && full.length > MESSAGE_MAX_CHARS ? `${full.slice(0, MESSAGE_MAX_CHARS)}…` : full;
-    const value = { text, choices: parseChoices(full, { prose: true }) };
-    if (this.messageCache.size > 200) {
-      this.messageCache.clear();
-    }
-    this.messageCache.set(key, value);
-    return value;
-  }
-
   /* ---------- bookkeeping ---------- */
 
   private createChannel(): RemoteConfig {
@@ -6282,51 +5695,6 @@ export class RemoteBridge {
   private macName(): string {
     return this.deps.macName ?? os.hostname().replace(/\.local$/, "");
   }
-}
-
-/** One plan window as the phone draws it: percent used (0-100) and when it resets. */
-interface PhoneUsageWindow {
-  usedPercent: number;
-  resetsAt: string;
-}
-
-/** Both agents' readings in one shape, each with when it was observed. */
-export interface PhoneUsage {
-  claude: { fiveHour: PhoneUsageWindow | null; sevenDay: PhoneUsageWindow | null; observedAt: string } | null;
-  codex: { fiveHour: PhoneUsageWindow | null; weekly: PhoneUsageWindow | null; observedAt: string } | null;
-}
-
-export function phoneUsage(codex: CodexUsage | null, claude: ClaudeLimits | null): PhoneUsage {
-  const claudeWindow = (window: ClaudeLimits["fiveHour"]): PhoneUsageWindow | null =>
-    window ? { usedPercent: Math.round(window.utilization * 1000) / 10, resetsAt: window.resetsAt } : null;
-  const codexWindow = (window: CodexUsage["primary"]): PhoneUsageWindow | null =>
-    window ? { usedPercent: Math.round(window.usedPercent * 10) / 10, resetsAt: window.resetsAt } : null;
-  return {
-    claude: claude
-      ? {
-          fiveHour: claudeWindow(claude.fiveHour),
-          sevenDay: claudeWindow(claude.sevenDay),
-          observedAt: claude.observedAt,
-        }
-      : null,
-    codex: codex
-      ? { fiveHour: codexWindow(codex.primary), weekly: codexWindow(codex.secondary), observedAt: codex.observedAt }
-      : null,
-  };
-}
-
-/** A workspace as the phone lists it for a new chat. */
-export interface PhoneWorkspace {
-  id: string;
-  /** "repo · branch" */
-  label: string;
-  defaultAgent: NewChatAgent;
-}
-
-/** What the phone gets of a turn: no timestamps, fewer and shorter steps. */
-interface PhoneActivity {
-  total: number;
-  steps: Array<{ kind: string; text: string }>;
 }
 
 function readConfig(configPath: string): RemoteConfig | null {
@@ -6365,17 +5733,4 @@ export function stepsSignature(snapshot: FleetSnapshot): string {
       .filter((session) => session.state === "working")
       .map((session) => [session.key, session.lastActivityAt]),
   );
-}
-
-/** The phone's contract has no `unknown` yet: a helper whose end nobody saw reads as stopped there, still listed. */
-export function phoneDucklings(set: NonNullable<FleetSession["ducklings"]>): NonNullable<FleetSession["ducklings"]> {
-  if (!set.items.some((i) => i.status === "unknown")) return set;
-  return {
-    ...set,
-    items: set.items.map((i) => {
-      if (i.status !== "unknown") return i;
-      const { lastSeenAt, ...rest } = i;
-      return { ...rest, status: "stopped" as const, endedAt: lastSeenAt ?? i.startedAt };
-    }),
-  };
 }

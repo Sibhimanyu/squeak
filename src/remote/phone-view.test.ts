@@ -378,7 +378,7 @@ function deps(configPath: string, extra: Partial<RemoteBridgeDependencies> = {})
     now: () => NOW,
     macName: "Test Mac",
     ...extra,
-  };
+  } as unknown as RemoteBridgeDependencies;
 }
 
 const ALL_CAPS = ["generic-sessions", "native", "ponds2", "ducklings", "films", "calls", "z", "split"];
