@@ -4,6 +4,7 @@ import { pondCounts, type PondCounts } from "../fleet/pond-counts.js";
 import {
   classify,
   classifyAccessRequest,
+  needsYouOrder,
   rollup,
   type ChatClassification,
   type ChatNeedsYouReason,
@@ -848,6 +849,7 @@ export class Room extends EventEmitter {
     turns: RoomTurn[];
     counts?: PondCounts;
     accessAsks?: AccessAskItem[];
+    needsYouOrder?: string[];
   } {
     const limit = Math.min(200, Math.max(1, opts.limit ?? 100));
     const rows = this.store.roomPosts(projectId, {
@@ -859,22 +861,45 @@ export class Room extends EventEmitter {
     // The turns that started inside the posts' time window: the newest page covers the last 24 h.
     let from = this.now() - ROOM_THREAD_WINDOW_MS;
     let to = Infinity;
+    const threads = this.threads(projectId);
+    const order = this.needsYouOrder(projectId, threads);
     if (opts.since !== undefined) {
       from = this.store.roomPostAtSeq(projectId, opts.since) ?? posts[0]?.at ?? from;
     } else if (opts.before !== undefined) {
       if (posts.length === 0)
-        return { posts, latestSeq: this.store.latestRoomSeq(projectId), threads: this.threads(projectId), turns: [] };
+        return { posts, latestSeq: this.store.latestRoomSeq(projectId), threads, turns: [], ...this.orderField(order) };
       from = posts[0]!.at;
       to = posts[posts.length - 1]!.at;
     }
     return {
       posts,
       latestSeq: this.store.latestRoomSeq(projectId),
-      threads: this.threads(projectId),
+      threads,
       turns: this.turns(projectId, from, to),
       counts: this.duckCounts(projectId),
       ...this.accessAsksField(projectId),
+      ...this.orderField(order),
     };
+  }
+
+  private orderField(order: string[]): { needsYouOrder?: string[] } {
+    return order.length ? { needsYouOrder: order } : {};
+  }
+
+  /**
+   * The Owner's Needs-you list in the one order (13.7b, `needsYouOrder` in `shared/chat-status.ts`): the ids of the
+   * waiting threads (`sessionId`) and access asks (`id`), `now` before `whenever`, then newest first. Surfaces draw
+   * this order and never sort on their own.
+   */
+  needsYouOrder(projectId: string, threads: RoomThread[] = this.threads(projectId)): string[] {
+    const waiting = threads
+      .filter((t) => t.sessionId && (t.state === "waiting" || t.ask))
+      .map((t) => ({ id: t.sessionId, urgency: t.ask?.urgency, at: t.lastActiveAt }));
+    const access = this.accessAsks(projectId).map((a) => ({ id: a.id, urgency: a.ask.urgency, at: a.at }));
+    return needsYouOrder([...waiting, ...access], (i) => ({
+      urgency: i.urgency,
+      ...(Number.isFinite(i.at) ? { since: new Date(i.at).toISOString() } : {}),
+    })).map((i) => i.id);
   }
 
   /** Turns that started in `[from, to]`, oldest to newest, at most the newest 100. */

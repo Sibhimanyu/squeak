@@ -22,6 +22,9 @@ export type ChatStatusName = string;
 
 export type ChatNeedsYouReason = "approval" | "question" | "plan" | "looping" | "stalled" | "failed" | "access";
 
+/** How soon an ask wants an answer (`shared/pond-wire.ts` `AskUrgency`, the same two words). Only `now` notifies. */
+export type ChatUrgency = "now" | "whenever";
+
 export type ChatActivity = "working" | "needs_you" | "error" | "idle";
 
 /** The one fixed "recent" window: how long an unseen failure keeps counting, and how long a chat stays recent. */
@@ -49,6 +52,8 @@ export interface ChatStatusInput {
   status: ChatStatusName;
   /** The chat finished on a question put to the person. */
   asks?: unknown;
+  /** The urgency of the ask the chat waits on, where it is known (13.7b). Absent reads as `now`. */
+  askUrgency?: ChatUrgency | undefined;
   looping?: unknown;
   retired?: boolean | undefined;
   /** The host's own view of the turn (fleet sessions only). */
@@ -71,7 +76,7 @@ export interface ChatClassification {
   /** A turn is in flight or the chat waits on a person (the native busy set), or a Duckling runs. */
   busy: boolean;
   activity: ChatActivity;
-  needsYou?: { reason: ChatNeedsYouReason; since?: string };
+  needsYou?: { reason: ChatNeedsYouReason; since?: string; urgency?: ChatUrgency };
   /** Last changed within `RECENT_MS` (true when there is no date to judge by). */
   recent: boolean;
 }
@@ -148,7 +153,13 @@ export function classify(input: ChatStatusInput, ctx: ChatStatusContext): ChatCl
       ? "working"
       : "idle";
   const out: ChatClassification = { busy, activity, recent };
-  if (reason) out.needsYou = input.updatedAt ? { reason, since: input.updatedAt } : { reason };
+  if (reason) {
+    out.needsYou = {
+      reason,
+      ...(input.updatedAt ? { since: input.updatedAt } : {}),
+      ...(input.askUrgency ? { urgency: input.askUrgency } : {}),
+    };
+  }
   return out;
 }
 
@@ -169,7 +180,7 @@ export function classifyAccessRequest(since?: string | undefined): ChatClassific
 export interface ChatStatusWire {
   working: boolean;
   busy: boolean;
-  needsYou?: { reason: ChatNeedsYouReason; since?: string };
+  needsYou?: { reason: ChatNeedsYouReason; since?: string; urgency?: ChatUrgency };
   recent: boolean;
 }
 
@@ -206,6 +217,24 @@ export function rollup(statuses: readonly ChatClassification[]): ChatRollup {
   return { activity, working, needsYou: needs };
 }
 
+/**
+ * The one Needs-you order (13.7b): `now` before `whenever` (no urgency reads as `now`), then newest first by `since`
+ * (ISO; an item with no date sorts last in its group), ties kept in input order. The daemon sends this order and no
+ * surface sorts on its own. Returns a new array.
+ */
+export function needsYouOrder<T>(
+  items: readonly T[],
+  read: (item: T) => { urgency?: ChatUrgency | undefined; since?: string | undefined },
+): T[] {
+  const keyed = items.map((item, i) => {
+    const { urgency, since } = read(item);
+    const at = since ? Date.parse(since) : Number.NaN;
+    return { item, i, rank: urgency === "whenever" ? 1 : 0, at: Number.isFinite(at) ? at : -Infinity };
+  });
+  keyed.sort((a, b) => a.rank - b.rank || (a.at === b.at ? 0 : b.at - a.at) || a.i - b.i);
+  return keyed.map((k) => k.item);
+}
+
 export interface ChatNotice {
   /** The reason the chat now needs you; callers own any wording. */
   kind: ChatNeedsYouReason;
@@ -240,7 +269,11 @@ export function transition(
   next: ChatClassification,
   settings?: NoticeSettings,
 ): ChatNotice | null {
-  if (!next.needsYou || prev?.needsYou?.reason === next.needsYou.reason) return null;
+  if (!next.needsYou) return null;
+  // Only urgent asks notify (13.7b); a `whenever` ask waits in Needs you. One that turns urgent notices once.
+  if (next.needsYou.urgency === "whenever") return null;
+  const wasQuiet = prev?.needsYou?.urgency === "whenever";
+  if (prev?.needsYou?.reason === next.needsYou.reason && !wasQuiet) return null;
   const { reason, since } = next.needsYou;
   if (!noticeWanted(reason, settings)) return null;
   return since ? { kind: reason, since } : { kind: reason };
