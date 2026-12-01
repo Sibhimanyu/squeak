@@ -58,6 +58,77 @@ public struct RoomCanvasCard: Sendable, Equatable, Decodable, Identifiable {
     public func openPath(memberView: Bool) -> String { memberView ? id : path }
 }
 
+/// The status words of a Room card (spec 17). An unknown word still draws (as its own text), so a newer daemon never hides a card.
+public enum RoomCardStatus: Sendable, Equatable {
+    case ready, done, inProgress, blocked, needsYou
+    case other(String)
+
+    public init(words: String) {
+        switch words {
+        case "Ready to try": self = .ready
+        case "Done": self = .done
+        case "In progress": self = .inProgress
+        case "Blocked": self = .blocked
+        case "Needs you": self = .needsYou
+        default: self = .other(words)
+        }
+    }
+
+    public var words: String {
+        switch self {
+        case .ready: "Ready to try"
+        case .done: "Done"
+        case .inProgress: "In progress"
+        case .blocked: "Blocked"
+        case .needsYou: "Needs you"
+        case .other(let w): w
+        }
+    }
+
+    /// Blocked and Needs you wait on a person: a `warning` triangle beside the words, never red (red is failure only, DESIGN.md).
+    public var waitsOnYou: Bool { self == .blocked || self == .needsYou }
+}
+
+/// A Duck's Room post as a short card (the daemon's `RoomPost.card`, served only while the `roomCards` flag is on).
+public struct RoomCard: Sendable, Equatable, Decodable {
+    public static let maxPoints = 4
+    public var headline: String
+    public var status: RoomCardStatus
+    public var points: [String]
+    public var forYou: String?
+    /// The long write-up behind Details.
+    public var details: String?
+
+    public init(headline: String, status: RoomCardStatus, points: [String] = [], forYou: String? = nil, details: String? = nil) {
+        self.headline = headline; self.status = status; self.points = points; self.forYou = forYou; self.details = details
+    }
+
+    private enum CodingKeys: String, CodingKey { case headline, status, points, forYou, details }
+    /// A card with no headline is not a card (the post falls back to its text).
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let h = try c.decode(String.self, forKey: .headline).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !h.isEmpty else { throw DecodingError.dataCorruptedError(forKey: .headline, in: c, debugDescription: "empty headline") }
+        headline = h
+        status = RoomCardStatus(words: (try? c.decode(String.self, forKey: .status)) ?? "")
+        points = Array(((try? c.decode([String].self, forKey: .points)) ?? []).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.prefix(Self.maxPoints))
+        forYou = (try? c.decode(String.self, forKey: .forYou)).flatMap { $0.isEmpty ? nil : $0 }
+        details = (try? c.decode(String.self, forKey: .details)).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The card as plain lines (Copy, Reply's quote, VoiceOver): "Headline - Status", the points, then the For you line.
+    public var plain: String {
+        var lines = ["\(headline) \u{00B7} \(status.words)"]
+        lines += points.map { "\u{2022} \($0)" }
+        if let forYou { lines.append("For you: \(forYou)") }
+        return lines.joined(separator: "\n")
+    }
+
+    /// What Details opens: the card's own write-up, else the post's whole message; nil hides the button.
+    public func detailsText(fullBody: String?) -> String? { details ?? fullBody }
+}
+
 public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
     public var seq: Int
     public var id: String
@@ -75,6 +146,8 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
     public var summary: String?
     /// The whole original message of a Duck-to-Duck post (`text` may be clipped); nil from a host that sends none.
     public var fullBody: String?
+    /// The post as a short card (flag `roomCards`); nil from a host that serves none, a post then draws as its text.
+    public var card: RoomCard?
     /// The spec+plan card a person's comment is on.
     public var replyTo: String?
     /// Pictures and files a person attached; empty for a host that does not send them.
@@ -100,7 +173,7 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
         self.level = level; self.text = text; self.toSessionId = toSessionId; self.attachments = attachments; self.at = at
     }
 
-    private enum CodingKeys: String, CodingKey { case seq, id, author, sessionId, kind, level, text, toSessionId, toName, detail, summary, fullBody, replyTo, attachments, canvases, turnId, fallback, at }
+    private enum CodingKeys: String, CodingKey { case seq, id, author, sessionId, kind, level, text, toSessionId, toName, detail, summary, fullBody, card, replyTo, attachments, canvases, turnId, fallback, at }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         // A post with no seq or id cannot be placed; the page drops it (see `Failable`).
@@ -116,6 +189,7 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
         detail = try? c.decode(String.self, forKey: .detail)
         summary = (try? c.decode(String.self, forKey: .summary)).flatMap { $0.isEmpty ? nil : $0 }
         fullBody = (try? c.decode(String.self, forKey: .fullBody)).flatMap { $0.isEmpty ? nil : $0 }
+        card = try? c.decode(RoomCard.self, forKey: .card)
         replyTo = try? c.decode(String.self, forKey: .replyTo)
         attachments = ((try? c.decode([Failable<RoomAttachment>].self, forKey: .attachments)) ?? []).compactMap(\.value)
         canvases = ((try? c.decode([Failable<RoomCanvasCard>].self, forKey: .canvases)) ?? []).compactMap(\.value)

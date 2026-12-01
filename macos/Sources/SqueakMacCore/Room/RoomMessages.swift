@@ -58,6 +58,8 @@ public enum RoomPart: Sendable, Equatable {
     case ducklings(RoomDucklings)
     case ask(RoomAskCard)
     case offer(RoomOffer)
+    /// A Duck's post as a card (spec 17): drawn by `RoomCardView`; `fullBody` is what Details opens when the card has no write-up.
+    case card(RoomCard, fullBody: String?)
 }
 
 public struct RoomMessage: Sendable, Equatable, Identifiable {
@@ -312,7 +314,8 @@ public enum RoomMessages {
                 let sid = p.sessionId ?? ""
                 let a = author(sid, p.author.name, nil)
                 let tone: RoomPart.Tone = p.kind == .needs ? .attention : .normal
-                var said = RoomMessage(id: r.id, at: p.at, author: a, parts: [.text(p.text, tone)])
+                let part: RoomPart = p.card.map { .card($0, fullBody: p.fullBody) } ?? .text(p.text, tone)
+                var said = RoomMessage(id: r.id, at: p.at, author: a, parts: [part])
                 said.turnId = p.turnId.map { RoomTurnId.bare($0, session: sid) }
                 said.fallback = p.fallback
                 add(said, order: 1)
