@@ -228,9 +228,12 @@ describe("host sender lines", () => {
 
   it("keeps merged steers from different people as separate blocks", async () => {
     const { host, store, runners } = setup(false);
-    const s = await host.create({ ...spec, text: "go" });
+    // Aarav started the turn (only the starter steers: anyone else queues, 21.11); the Owner sends Bea's queued note in.
+    const s = await host.create({ ...spec });
+    await host.send(s.id, "go", { author: aarav });
     await host.send(s.id, "left", { mode: "steer", author: aarav });
     await host.send(s.id, "right", { mode: "steer", author: bea });
+    await host.steerQueued(s.id, host.queue(s.id)[0]!.id);
     runners[0]!.hooks.onTurnEnd("error", "stopped");
     await tick(20);
     expect(runners[0]!.sent.at(-1)).toBe("[from Aarav · teammate]\nleft\n\n[from Bea · teammate]\nright");
@@ -244,7 +247,8 @@ describe("host sender lines", () => {
 
   it("prefixes a live steer on a runner that can steer", async () => {
     const { host, runners } = setup(true);
-    const s = await host.create({ ...spec, text: "go" });
+    const s = await host.create({ ...spec });
+    await host.send(s.id, "go", { author: aarav });
     await host.send(s.id, "nudge", { mode: "steer", author: aarav });
     expect(runners[0]!.steered).toEqual(["[from Aarav · teammate]\nnudge"]);
   });

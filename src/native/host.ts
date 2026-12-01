@@ -74,6 +74,7 @@ import type { ReplyDelta, TimelineEvent } from "./timeline.js";
 import { isBusyStatus, isWaitingStatus, stallOf } from "../shared/chat-status.js";
 import type { NativeStore } from "./store.js";
 import { PendingInput } from "./pending-input.js";
+import { routeIncoming } from "./route-incoming.js";
 import { FileLocks, lockedMessage, type FileClash } from "./file-locks.js";
 import {
   ResumeFailedError,
@@ -90,7 +91,18 @@ import {
   type TurnRow,
   type MessageAuthor,
   type PendingItem,
+  authorKindOf,
 } from "./types.js";
+
+/** An author as `routeIncoming` reads it: the Owner (no author, or an owner-kind one) is `undefined`. */
+const asSender = (author: MessageAuthor | undefined): MessageAuthor | undefined =>
+  author && authorKindOf({ author }) !== "owner" ? author : undefined;
+
+/** Whether `by` may change a queued message: the Owner (`by` absent or owner-kind) always, anyone else only their own. */
+const mayChangeQueued = (by: MessageAuthor | undefined, row: { author?: MessageAuthor | undefined }): boolean => {
+  const who = asSender(by);
+  return who === undefined || row.author?.id === who.id;
+};
 
 export type HostEvent =
   /** Persisted: has a `seq`, replayable. */
@@ -428,6 +440,8 @@ export class SessionHost extends EventEmitter {
   private readonly checkFolders: boolean;
   /** When each running turn began: a failure card says how long it ran. */
   private readonly turnStarts = new Map<string, number>();
+  /** Who started each running turn (21.11): absent for the Owner's own. `routeIncoming` reads it. */
+  private readonly turnStarters = new Map<string, MessageAuthor>();
   private readonly lastAutoCompact = new Map<string, number>();
   /** Chats whose last turn failed by a lost connection and not since sent again. */
   private readonly retryable = new Set<string>();
@@ -970,8 +984,14 @@ export class SessionHost extends EventEmitter {
     }
     if (isBusyStatus(s.status)) {
       const runner = this.runners.get(id);
+      const route = routeIncoming(
+        { from: asSender(options.author), empty: !text.trim() },
+        { startedBy: this.turnStarters.get(id) },
+      );
+      if (route === "drop") return { queued: false };
       // A `/compact` is never a steer: it cannot run inside a turn, so it waits in the queue for the chat to go idle.
-      if (options.mode === "steer" && !compactRequest(text)) {
+      // Only who started the turn steers it (`routeIncoming`); anyone else's message waits in the queue.
+      if (options.mode === "steer" && !compactRequest(text) && route === "steer") {
         if (runner?.canSteer) {
           if (await runner.steer(this.agentText(id, text, options.author))) {
             const row = this.store.appendMessage(id, "user", "user/text", { text, steered: true }, options.author);
@@ -1183,8 +1203,15 @@ export class SessionHost extends EventEmitter {
   }
 
   /** `by`: the person who pressed Stop; a Task the chat holds is left held and marked stopped by them (08.5). */
-  async interrupt(id: string, opts: { by?: string } = {}): Promise<void> {
-    this.require(id);
+  async interrupt(id: string, opts: { by?: string; from?: MessageAuthor } = {}): Promise<void> {
+    const s = this.require(id);
+    // A Stop by name (21.11): only who started the turn, or the Owner (no `from`), may stop it.
+    if (
+      opts.from &&
+      isBusyStatus(s.status) &&
+      routeIncoming({ from: asSender(opts.from), stop: true }, { startedBy: this.turnStarters.get(id) }) === "drop"
+    )
+      throw new HostError("only who started this turn, or the Owner, can stop it", 403);
     if (opts.by) this.onStopped?.(id, opts.by);
     for (const r of this.store.openRequests(id)) this.settle(r.id, { decision: "deny", message: "Interrupted" });
     try {
@@ -1425,16 +1452,25 @@ export class SessionHost extends EventEmitter {
     return this.pendingInput.queued(id);
   }
 
-  removeQueued(id: string, queueId: string): void {
+  removeQueued(id: string, queueId: string, by?: MessageAuthor): void {
     this.require(id);
+    this.guardQueued(id, queueId, by);
     const result = this.pendingInput.remove(id, queueId);
     if (result === "steering") throw new HostError("already steering", 409);
     if (result === "missing") throw new HostError("no such queued message", 404);
   }
 
+  /** Only the sender or the Owner may withdraw, edit or promote a queued message (21.11). An unknown id is left to the caller's 404. */
+  private guardQueued(id: string, queueId: string, by: MessageAuthor | undefined): void {
+    const row = this.store.getQueued(id, queueId);
+    if (row && !mayChangeQueued(by, row))
+      throw new HostError("only the sender or the Owner can change a queued message", 403);
+  }
+
   /** Changes a queued message's words and/or holds it (being edited: not sent) or releases it. */
-  editQueued(id: string, queueId: string, patch: string | { text?: string; held?: boolean }): void {
+  editQueued(id: string, queueId: string, patch: string | { text?: string; held?: boolean }, by?: MessageAuthor): void {
     const s = this.require(id);
+    this.guardQueued(id, queueId, by);
     const { text, held } = typeof patch === "string" ? { text: patch, held: undefined } : patch;
     if (!this.pendingInput.edit(id, queueId, { text, held })) throw new HostError("no such queued message", 404);
     // Released while the chat is idle: nothing else would start it.
@@ -1453,10 +1489,11 @@ export class SessionHost extends EventEmitter {
    * message pushed mid-turn becomes its own turn) is interrupted and the message starts the next turn at once,
    * ahead of the rest of the queue. Idle: it simply starts.
    */
-  async steerQueued(id: string, queueId: string): Promise<void> {
+  async steerQueued(id: string, queueId: string, by?: MessageAuthor): Promise<void> {
     const s = this.require(id);
     const item = this.store.getQueued(id, queueId);
     if (!item) throw new HostError("no such queued message", 404);
+    this.guardQueued(id, queueId, by);
     if (!isBusyStatus(s.status)) {
       this.pendingInput.startNow(id, queueId);
       await this.startTurn(s, item.text, false, item.author, undefined, {
@@ -1655,6 +1692,9 @@ export class SessionHost extends EventEmitter {
     const turn = this.store.addTurn(s.id, text, userRow.seq);
     if (!steered) {
       this.turnStarts.set(s.id, Date.now());
+      const starter = asSender(author);
+      if (starter) this.turnStarters.set(s.id, starter);
+      else this.turnStarters.delete(s.id);
       this.retryable.delete(s.id);
     }
     // A chat's first message names it, in the background; the send never waits.
@@ -1877,6 +1917,7 @@ export class SessionHost extends EventEmitter {
             outcome === "error" ? this.lastFailure.get(id) : undefined,
           );
           this.turnStarts.delete(id);
+          this.turnStarters.delete(id);
         }).then(() => {
           // The first finished turn with real tool work gives the chat its meaningful title, in the background.
           if (outcome === "idle") this.titler?.turnFinished(id);
@@ -2010,6 +2051,7 @@ export class SessionHost extends EventEmitter {
       for (const r of this.store.openRequests(id)) this.settle(r.id, { decision: "deny", message: "Turn failed" });
       this.failureRow(id, text);
       this.turnStarts.delete(id);
+      this.turnStarters.delete(id);
       this.setStatus(id, "error", true);
       this.timeline.end(id, "failed", this.lastFailure.get(id));
     });
