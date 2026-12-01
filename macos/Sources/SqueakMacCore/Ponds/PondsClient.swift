@@ -270,14 +270,12 @@ public struct PondsClient: Sendable {
         _ = try await host.call("POST", "\(Self.p(pond))/share", body: .object(["sessionId": .string(sessionId), "private": .bool(isPrivate)]), timeout: 30)
     }
 
-    /// Owner: approve a Duck a Member asked for. It starts through the normal path and gets the Member's first message.
-    public func approveStart(pond: String, request: String) async throws {
-        _ = try await host.call("POST", "\(Self.p(pond))/starts/\(NativeHostClient.id(request))/approve", body: .object([:]), timeout: 60)
-    }
-
-    /// Owner: decline a Duck a Member asked for; the Room says so in one line.
-    public func declineStart(pond: String, request: String) async throws {
-        _ = try await host.call("POST", "\(Self.p(pond))/starts/\(NativeHostClient.id(request))/decline", body: .object([:]), timeout: 60)
+    /// Owner: answer an open access request, `POST /ponds/:id/requests/:key/allow-once|always-allow|decline`. A decline may carry a
+    /// one-line reason the Room tells the Member. Always allow is only ever sent from inside the app, never from a notification.
+    public func answerRequest(pond: String, key: String, choice: AccessAnswer, reason: String? = nil) async throws {
+        var body: [String: NativeJSON] = ["pondId": .string(pond)]
+        if choice == .decline, let reason, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { body["reason"] = .string(reason) }
+        _ = try await host.call("POST", "\(Self.p(pond))/requests/\(NativeHostClient.id(key))/\(choice.rawValue)", body: .object(body), timeout: 60)
     }
 
     public func setPrivate(pond: String, thread: String, isPrivate: Bool) async throws {

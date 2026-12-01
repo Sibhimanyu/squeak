@@ -64,7 +64,7 @@ struct PondHomeView: View {
         let ducks = PondDuckSections.build(layout)
         let needs = PondDashboardNeedsYou.build(
             rows: ducks.open + ducks.closed, tasks: room?.feed.jobs ?? [], role: role, ownerName: pond?.ownerName,
-            starts: detail?.starts ?? [], can: detail?.can)
+            requests: detail?.requests ?? [], can: detail?.can)
         let latest = PondLatest.build(room?.feed.rows.map(\.post) ?? [])
         let blocks = PondDashboardBlocks.of(needsYou: needs.count, ducks: ducks, latest: latest.count)
         GeometryReader { geometry in
@@ -260,10 +260,13 @@ struct PondHomeView: View {
             VStack(spacing: 8) {
                 ForEach(items) { item in
                     switch item.kind {
+                    case .accessRequest(let requestKey):
+                        PondAccessRequestRow(item: item) { choice, reason in
+                            guard let pondId = pond?.id else { return }
+                            Task { await ponds.answerRequest(pond: pondId, key: requestKey, choice: choice, name: item.asker ?? "", reason: reason) }
+                        }
                     default:
-                        PondNeedsYouRow(
-                            item: item, open: { openNeeds(item, ducks: ducks) }, act: { act($0, on: item) },
-                            decideStart: { approve in decideStart(item, approve: approve) })
+                        PondNeedsYouRow(item: item, open: { openNeeds(item, ducks: ducks) }, act: { act($0, on: item) })
                     }
                 }
             }
@@ -274,12 +277,6 @@ struct PondHomeView: View {
     private func openNeeds(_ item: PondDashboardNeedsYouItem, ducks: PondDuckSections) {
         if case .duck(let rowId) = item.kind, let row = (ducks.open + ducks.closed).first(where: { $0.id == rowId }) { open(row); return }
         model.applyCentre(pond: key) { $0.switchTo(.room) }
-    }
-
-    /// A Member's waiting Duck: Approve starts it on this Mac through the normal path, Decline tells the Room.
-    private func decideStart(_ item: PondDashboardNeedsYouItem, approve: Bool) {
-        guard case .startApproval(let requestId) = item.kind, let pondId = pond?.id else { return }
-        Task { await ponds.decideStart(pond: pondId, request: requestId, approve: approve) }
     }
 
     private func act(_ action: RoomTaskAction, on item: PondDashboardNeedsYouItem) {
@@ -387,7 +384,6 @@ private struct PondNeedsYouRow: View {
     let item: PondDashboardNeedsYouItem
     let open: () -> Void
     let act: (RoomTaskAction) -> Void
-    let decideStart: (Bool) -> Void
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -403,10 +399,7 @@ private struct PondNeedsYouRow: View {
             case .taskApproval:
                 Button("Decline") { act(.drop) }.buttonStyle(SecondaryButtonStyle())
                 Button("Approve") { act(.approve) }.buttonStyle(PondPrimaryButtonStyle())
-            case .startApproval:
-                Button("Decline") { decideStart(false) }.buttonStyle(SecondaryButtonStyle())
-                Button("Approve") { decideStart(true) }.buttonStyle(PondPrimaryButtonStyle())
-            case .taskWaiting, .startWaiting: EmptyView()
+            case .taskWaiting, .accessWaiting, .accessRequest: EmptyView()
             }
         }
         .padding(.leading, 16).padding(.trailing, 14).padding(.vertical, 12)
@@ -415,5 +408,52 @@ private struct PondNeedsYouRow: View {
         .overlay(alignment: .leading) { if item.needsDecision { Rectangle().fill(Theme.warning).frame(width: 3) } }
         .clipShape(RoundedRectangle(cornerRadius: Radius.card))
         .accessibilityElement(children: .contain)
+    }
+}
+
+/// 13.4b, the Owner's access request (mock ask-the-owner 3a, 3b): the asker and what they asked, then Allow once, Always allow
+/// <name> (here only, never in the notification) and Decline, which opens an optional one-line reason before it sends.
+private struct PondAccessRequestRow: View {
+    let item: PondDashboardNeedsYouItem
+    let answer: (AccessAnswer, String?) -> Void
+    @State private var declining = false
+    @State private var reason = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Lucide(.triangleAlert, size: 14, color: Theme.warning).accessibilityHidden(true).padding(.top, 2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: item.title).font(Typo.label).foregroundStyle(Theme.ink).lineLimit(2)
+                    Text(verbatim: item.line).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(3)
+                }
+                Spacer(minLength: 8)
+            }
+            if declining {
+                HStack(spacing: 8) {
+                    TextField("Add a reason (optional)", text: $reason).textFieldStyle(.roundedBorder).onSubmit(send)
+                    Button("Back") { declining = false; reason = "" }.buttonStyle(SecondaryButtonStyle())
+                    Button("Decline", action: send).buttonStyle(PondPrimaryButtonStyle())
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button("Allow once") { answer(.allowOnce, nil) }.buttonStyle(PondPrimaryButtonStyle())
+                    Button("Always allow \(item.asker ?? "them")") { answer(.alwaysAllow, nil) }.buttonStyle(SecondaryButtonStyle())
+                    Button("Decline") { declining = true }.buttonStyle(SecondaryButtonStyle())
+                }
+            }
+            if let note = item.note { Text(verbatim: note).font(Typo.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
+        }
+        .padding(.leading, 16).padding(.trailing, 14).padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))
+        .overlay(alignment: .leading) { Rectangle().fill(Theme.warning).frame(width: 3) }
+        .clipShape(RoundedRectangle(cornerRadius: Radius.card))
+        .accessibilityElement(children: .contain)
+    }
+
+    private func send() {
+        let text = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        answer(.decline, text.isEmpty ? nil : text)
     }
 }

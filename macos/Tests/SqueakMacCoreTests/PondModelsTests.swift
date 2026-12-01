@@ -53,7 +53,7 @@ struct PondModelsTests {
     @Test func aPageWithOnlyTheRequiredFieldsDecodesAndOptionalOnesAreEmpty() throws {
         let d = try JSONDecoder().decode(PondDetail.self, from: page(pond: row()))
         #expect(d.can.allows(.invite) && d.myRole == .owner)
-        #expect(d.members.isEmpty && d.threads.isEmpty && d.starts.isEmpty && d.policy == nil && d.myPolicy == nil)
+        #expect(d.members.isEmpty && d.threads.isEmpty && d.policy == nil && d.myPolicy == nil)
     }
 
     @Test func aSendAnswerMustCarryItsState() throws {

@@ -179,23 +179,6 @@ import Testing
         #expect(member.last?.needsDecision == false)
     }
 
-    @Test func aMembersDuckWaitsForTheOwnerWhoApprovesOrDeclinesAndTheMemberReadsWaitingForTheOwner() {
-        let asked = PondPendingStart(requestId: "r1", memberId: "a", name: "Asha", title: "Login bug", text: "Fix it", mine: false)
-        let owner = PondDashboardNeedsYou.build(rows: [row("pip", .needsYou, needs: true)], tasks: [], role: .owner, ownerName: "Sibhi", starts: [asked], can: .daemon(.owner))
-        #expect(owner.map(\.kind) == [.duck(rowId: "pip"), .startApproval(requestId: "r1")])
-        #expect(owner.last?.title == "Login bug" && owner.last?.line == "Asha asked for this Duck" && owner.last?.needsDecision == true)
-
-        let mine = PondPendingStart(requestId: "r1", memberId: "a", name: "Asha", title: "Login bug", mine: true)
-        let member = PondDashboardNeedsYou.build(rows: [], tasks: [], role: .member, ownerName: "Sibhi", starts: [mine], can: .daemon(.member))
-        #expect(member.map(\.kind) == [.startWaiting(requestId: "r1")])
-        #expect(member.first?.line == "Waiting for Sibhi" && member.first?.needsDecision == false)
-
-        // A Viewer, or a Member looking at someone else's request, never gets Approve.
-        #expect(PondDashboardNeedsYou.build(rows: [], tasks: [], role: .viewer, ownerName: nil, starts: [asked], can: .daemon(.viewer)).isEmpty)
-        #expect(PondDashboardNeedsYou.build(rows: [], tasks: [], role: .member, ownerName: nil, starts: [asked], can: .daemon(.member)).isEmpty)
-        #expect(PondDashboardNeedsYou.build(rows: [], tasks: [], role: .member, ownerName: nil, starts: [mine], can: .daemon(.member)).first?.line == "Waiting for The owner")
-    }
-
     @Test func aFailedDuckSaysWhy() {
         var r = row("x", .failed, needs: true)
         r.failed = true; r.failureText = "out of credit"
