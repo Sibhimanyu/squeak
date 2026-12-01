@@ -52,6 +52,8 @@ import { mainBranchSoon } from "./main-place.js";
 import { PondChangesReader } from "./pond-changes.js";
 import { ducksOwnBranch, Placement, PlacementError, parsePlace } from "./placement.js";
 import { pondOf } from "./pond-of.js";
+import { PondStreams } from "./pond-streams.js";
+import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { logger } from "../utils/logger.js";
 
 export const DEFAULT_HOST_PORT = 8479;
@@ -82,6 +84,8 @@ export interface NativeServerOptions {
   focus?: ChatFocus;
   /** The Placement the shared agent tools use (main.ts), so both move chats through one instance. */
   placement?: Placement;
+  /** The cached Streams of every Pond for `GET /native/pond-streams` (11.3a); default is built from the store. */
+  pondStreams?: PondStreamsSnapshot;
   /** The one way a chat starts (main.ts builds it for the jobs too); default is built from the host and store. */
   starter?: ChatStarter;
   /** Flotilla's routes (`src/flotilla`), only when it is on. */
@@ -205,6 +209,7 @@ export class NativeServer {
   readonly starter: ChatStarter;
   /** Ducks own their branch (flag): place requests, moves, clean-up of unused working copies. */
   readonly placement: Placement;
+  readonly pondStreams: PondStreamsSnapshot;
   private placementTimer: NodeJS.Timeout | null = null;
   private readonly pickers: RepoPickers;
   readonly planner: Planner;
@@ -251,6 +256,12 @@ export class NativeServer {
       options.pondChanges?.(this.room) ?? new PondChangesReader({ store: options.store, room: this.room });
     this.sources = options.sources ?? new WorkspaceSources({ store: options.store, workspaces });
     this.placement = options.placement ?? new Placement({ store: options.store, workspaces, sources: this.sources });
+    this.pondStreams =
+      options.pondStreams ??
+      new PondStreamsSnapshot({
+        store: options.store,
+        streams: new PondStreams({ store: options.store, placement: this.placement }),
+      });
     this.starter =
       options.starter ??
       new ChatStarter({
@@ -468,9 +479,9 @@ export class NativeServer {
     try {
       await this.route(req, res);
       // Whatever a write changed shows in the next directory, not 750 ms later.
-      if ((req.method ?? "GET") !== "GET") this.invalidateDirectory();
+      if ((req.method ?? "GET") !== "GET") this.invalidateWrites();
     } catch (error) {
-      if ((req.method ?? "GET") !== "GET") this.invalidateDirectory();
+      if ((req.method ?? "GET") !== "GET") this.invalidateWrites();
       if (res.headersSent) {
         res.end();
         return;
@@ -517,6 +528,11 @@ export class NativeServer {
     }
     if (Date.now() - last.at >= DIRECTORY_TTL_MS) void this.rebuildDirectory().catch(() => undefined);
     return last.value.ponds.find((p) => p.id === projectId)?.members.length ?? 0;
+  }
+
+  private invalidateWrites(): void {
+    this.invalidateDirectory();
+    this.pondStreams.invalidate();
   }
 
   /** A write changed something: the next ask waits for a fresh build rather than serve the last one. */
@@ -1237,6 +1253,10 @@ export class NativeServer {
         if (!rootPath) throw new HttpError(400, "rootPath is required");
         return this.json(res, 201, { project: workspaces.addProject(rootPath, optionalName(body.name)) });
       }
+    }
+    // Every Pond's Streams from the cached snapshot (no git); the daemon folds it into `/state.pondStreams`.
+    if (area === "pond-streams" && !id && method === "GET") {
+      return this.json(res, 200, { pondStreams: this.pondStreams.read() });
     }
     if (area === "directory" && !id && method === "GET") {
       return this.json(res, 200, await this.directory());

@@ -1,5 +1,6 @@
 import fs from "node:fs";
 
+import type { PondStreamWire } from "../shared/shapes.js";
 import type { RoomMoments } from "./room-moments.js";
 import type { Resolution, SessionRow } from "./types.js";
 
@@ -48,6 +49,15 @@ export class NativeHostClient {
   async listSessions(): Promise<SessionRow[]> {
     const body = await this.call("GET", "/native/sessions");
     return Array.isArray(body.sessions) ? (body.sessions as SessionRow[]) : [];
+  }
+
+  /** Every Pond's Streams from the host's cached snapshot (`/state.pondStreams`). */
+  async pondStreams(): Promise<Record<string, PondStreamWire[]>> {
+    const body = await this.call("GET", "/native/pond-streams");
+    const value = body.pondStreams;
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, PondStreamWire[]>)
+      : {};
   }
 
   async send(id: string, text: string, mode: "queue" | "steer" = "queue"): Promise<{ queued: boolean }> {

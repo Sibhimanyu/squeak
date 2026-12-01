@@ -55,6 +55,7 @@ import type { FleetObserver } from "../addons.js";
 import { ArchivedSessions } from "./archived-sessions.js";
 import { pondStatusOf } from "./pond-status.js";
 import { chatStatusWire } from "../shared/chat-status.js";
+import type { PondStreamWire } from "../shared/shapes.js";
 import { classifySession } from "./notice-log.js";
 
 export interface FleetRuntimeOptions {
@@ -68,6 +69,8 @@ export interface FleetRuntimeOptions {
   watch?: () => WatchSpec[];
   /** Fields add-ons add to `/state` (which add-ons are enabled, and what each reports about itself). */
   stateFields?: () => Record<string, unknown>;
+  /** Every Pond's Streams for `/state.pondStreams` (11.3a): a plain read of a cached snapshot, never git or the host. */
+  pondStreams?: () => Record<string, PondStreamWire[]>;
   /** The hosted cloud's state for `/state` `.cloud.hosted` (cloud/hosted.ts `HostedView`); absent: no `cloud` key. */
   cloudHosted?: () => unknown;
   /** Squeak's own session host's database (`<support dir>/native.db`); absent: no native chats are seen. */
@@ -166,7 +169,9 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
         canReply,
         claudeLimits?.() ?? null,
         awake?.() ?? null,
-        options.stateFields?.(),
+        options.pondStreams
+          ? { ...options.stateFields?.(), pondStreams: options.pondStreams() }
+          : options.stateFields?.(),
         options.cloudHosted ? { hosted: options.cloudHosted() } : undefined,
         options.projects,
         options.pondIdOf,

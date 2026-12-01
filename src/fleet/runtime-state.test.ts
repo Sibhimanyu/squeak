@@ -1,4 +1,18 @@
-import { describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { Placement } from "../native/placement.js";
+import { PondStreams } from "../native/pond-streams.js";
+import { PondStreamsSnapshot } from "../native/pond-streams-snapshot.js";
+import { NativeStore } from "../native/store.js";
+import { WorkspaceManager } from "../native/workspaces.js";
+import type { PondStreamWire } from "../shared/shapes.js";
+import { HookIngressServer } from "./hook-ingress.js";
+import { PondStreamsFeed } from "./pond-streams-feed.js";
 
 import { DEFAULT_LID_ACTIONS } from "./lid-actions.js";
 import { awakeRules } from "./power-monitor.js";
@@ -225,5 +239,160 @@ describe("/state chatStatus (01.4)", () => {
   it("each Pond in pondStatus has a rollup", () => {
     const s = stateOf([row("a", { state: "working" }), row("b", {})], () => "p1");
     expect(s.pondStatus).toEqual({ p1: { activity: "working", working: 1, needsYou: 0 } });
+  });
+});
+
+/** No git in these tests: the background read fails quietly. */
+const noGit = async (): Promise<string> => {
+  throw new Error("no git");
+};
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address() as net.AddressInfo;
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
+describe("/state pondStreams (11.3a)", () => {
+  const servers: HookIngressServer[] = [];
+  afterEach(async () => {
+    while (servers.length) await servers.pop()!.stop();
+  });
+
+  function rig() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "state-streams-"));
+    const store = new NativeStore(":memory:");
+    const project = store.createProject({ name: "demo", rootPath: path.join(dir, "demo"), defaultBranch: "main" });
+    const ws = store.createWorkspace({
+      projectId: project.id,
+      name: "ws",
+      path: path.join(dir, "ws"),
+      branch: "sq/ws",
+    });
+    const s = store.createSession({
+      cwd: path.join(dir, "demo"),
+      agent: "claude",
+      model: "m",
+      permissionMode: "default",
+      title: "Pip",
+      workspaceId: null,
+    });
+    const duck = store.duckForSession(s.id, project.id)!;
+    const placement = new Placement({ store, workspaces: new WorkspaceManager({ store, workspacesRoot: dir }) });
+    // A TTL of 0 so every read is fresh, as the next read sees a membership write.
+    const snapshot = new PondStreamsSnapshot({
+      store,
+      streams: new PondStreams({ store, placement, runGit: noGit }),
+      ttlMs: 0,
+    });
+    return { dir, store, project, ws, duck, placement, snapshot };
+  }
+
+  const stateWith = (pondStreams: unknown) =>
+    serializeState(monitor, null, null, null, { pondStreams }) as { pondStreams: Record<string, PondStreamWire[]> };
+
+  it("lists a Duck under the Stream it joined, and the ETag changes with the membership write", async () => {
+    const r = rig();
+    const port = await freePort();
+    const ingress = new HookIngressServer({
+      port,
+      tokenPath: path.join(r.dir, "hook-token"),
+      onEvent: () => undefined,
+      readState: () => stateWith(r.snapshot.read()),
+      stateTtlMs: 0,
+    });
+    await ingress.start();
+    servers.push(ingress);
+    const url = `http://127.0.0.1:${port}/state`;
+
+    const before = await fetch(url);
+    const beforeBody = (await before.json()) as { pondStreams: Record<string, PondStreamWire[]> };
+    const stream = (b: typeof beforeBody) => b.pondStreams[r.project.id]!.find((s) => s.id === r.ws.id)!;
+    expect(stream(beforeBody).ducks).toEqual([]);
+
+    r.store.joinDuckStream(r.duck.id, r.ws.id);
+    const after = await fetch(url, { headers: { "if-none-match": before.headers.get("etag")! } });
+    expect(after.status).toBe(200);
+    expect(after.headers.get("etag")).not.toBe(before.headers.get("etag"));
+    expect(stream((await after.json()) as typeof beforeBody).ducks).toEqual([r.duck.id]);
+  });
+
+  it("carries Main first, ids only (no Duck notebook), and leaves the key out when nothing provides it", () => {
+    const r = rig();
+    r.store.joinDuckStream(r.duck.id, r.ws.id);
+    const views = stateWith(r.snapshot.read()).pondStreams[r.project.id]!;
+    expect(views.map((v) => v.id)).toEqual(["main", r.ws.id]);
+    expect(views[0]).toMatchObject({ main: true, branch: "main", ducks: [] });
+    expect(Object.keys(views[1]!).sort()).toEqual(
+      ["added", "branch", "ducks", "hasRow", "id", "lastActiveAt", "main", "name", "path", "removed", "status"].sort(),
+    );
+    expect(serializeState(monitor)).not.toHaveProperty("pondStreams");
+  });
+
+  it("reads a cached snapshot: no store work inside the TTL", () => {
+    const r = rig();
+    let now = 1_000;
+    const calls = vi.spyOn(r.store, "listProjects");
+    const cached = new PondStreamsSnapshot({
+      store: r.store,
+      streams: new PondStreams({ store: r.store, placement: r.placement, runGit: noGit }),
+      now: () => now,
+    });
+    cached.read();
+    cached.read();
+    now += 700;
+    cached.read();
+    expect(calls).toHaveBeenCalledTimes(1);
+    now += 100;
+    cached.read();
+    expect(calls).toHaveBeenCalledTimes(2);
+    cached.invalidate();
+    cached.read();
+    expect(calls).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe("PondStreamsFeed", () => {
+  const wire = (id: string): PondStreamWire => ({
+    id,
+    name: id,
+    branch: id,
+    main: false,
+    ducks: [],
+    status: { activity: "idle", working: 0, needsYou: 0 },
+    added: 0,
+    removed: 0,
+    hasRow: true,
+    path: null,
+    lastActiveAt: 0,
+  });
+
+  it("answers at once from the last fetch, refreshes in the background, and survives a host that is down", async () => {
+    let now = 0;
+    let fail = false;
+    let n = 0;
+    const feed = new PondStreamsFeed({
+      fetch: async () => {
+        n += 1;
+        if (fail) throw new Error("down");
+        return { p: [wire(`s${n}`)] };
+      },
+      now: () => now,
+    });
+    expect(feed.read()).toEqual({});
+    await new Promise((r) => setTimeout(r, 0));
+    now = 100;
+    expect(feed.read().p![0]!.id).toBe("s1");
+    expect(n).toBe(1);
+    now = 1_000;
+    fail = true;
+    feed.read();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(feed.read().p![0]!.id).toBe("s1");
   });
 });

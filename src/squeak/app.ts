@@ -6,6 +6,7 @@ import path from "node:path";
 import process from "node:process";
 import type { ChangeSet } from "../fleet/diff-view.js";
 import type { FleetDucklings, FleetSession } from "../fleet/types.js";
+import { PondStreamsFeed } from "../fleet/pond-streams-feed.js";
 import { readArchiveRequest, setThreadArchived, type ThreadArchiveResult } from "../fleet/thread-archive.js";
 import { applyProjectCorrection, ProjectInference, readKnownPonds } from "../fleet/project-inference.js";
 import { workFolder } from "../fleet/session-folder.js";
@@ -293,6 +294,8 @@ export class SqueakApp {
   private readonly router: FleetReplyRouter;
   /** Talks to `squeak host`; calls fail with "not running" when it is down, which never breaks the daemon. */
   private readonly nativeHost: NativeHostClient;
+  /** The host's Pond Streams as `/state.pondStreams` carries them; a plain read that refreshes in the background. */
+  private readonly pondStreamsFeed = new PondStreamsFeed({ fetch: () => this.nativeHost.pondStreams() });
   private readonly remote: RemoteBridge | null;
   /** The phone channel's store, behind a switch so a move to Catalyst (or back) needs no restart; null when none is set up. */
   private readonly cloud: SwitchableStore | null;
@@ -549,6 +552,8 @@ export class SqueakApp {
       liveness: this.addons.liveness(),
       acceptHooks: () => this.externalOn(),
       stateFields: () => this.addons.stateFields(),
+      // Each Pond's Streams (11.3a): the last copy of the host's cached snapshot, refreshed off the `/state` read.
+      pondStreams: () => this.pondStreamsFeed.read(),
       cloudHosted: () => this.hosted.view(),
       // Read-only; a missing file (host never run) is simply no native chats.
       nativeDbPath: path.join(config.supportDir, "native.db"),

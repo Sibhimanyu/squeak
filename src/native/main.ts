@@ -13,6 +13,8 @@ import { startSystemProxy } from "../squeak/system-proxy.js";
 import { adoptLoginShellPath } from "./shell-env.js";
 import { DEFAULT_HOST_PORT, mcpEndpointAt, NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
+import { PondStreams } from "./pond-streams.js";
+import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { WorkspaceManager } from "./workspaces.js";
 import { createFlotilla, flotillaEnabled, type Flotilla } from "../flotilla/index.js";
 import { agentSdkPresent, prefetchAgentSdk } from "./agent-sdk.js";
@@ -232,6 +234,8 @@ export async function runHost(supportDir: string): Promise<void> {
     sources,
     placement,
     starter,
+    // `/state.pondStreams` (11.3a): the daemon reads this cached snapshot, never git.
+    pondStreams: new PondStreamsSnapshot({ store, streams: new PondStreams({ store, placement }) }),
     room,
     jobs,
     notebook,
