@@ -1,6 +1,8 @@
 // Message shapes the web app and the daemon agree on, with a reader for each that accepts only what it can draw. Only the
 // shapes the web needs today are here; the daemon's channel documents move in as web screens need them (never copied twice).
 
+import type { ChatRollup } from "./chat-status.js";
+
 /** What `GET /me` says about a signed-in account (name and email come from sign-in and are not editable). */
 export interface AccountInfo {
   userId: string;
@@ -152,4 +154,22 @@ export function parsePondsOverview(value: unknown): PondsOverview | null {
     ponds: list(value["ponds"], parsePondSummary).slice(0, 200),
     invitations: list(value["invitations"], parseInvitation).slice(0, 50),
   };
+}
+
+/**
+ * One Stream of a Pond as `/state.pondStreams[pondId]` carries it (spec 11): Main first (id "main"), then Streams by
+ * activity. `ducks` are Duck ids (a Duck in several Streams is in each); the surface draws, it groups nothing itself.
+ */
+export interface PondStreamWire {
+  id: string;
+  name: string;
+  branch: string;
+  main: boolean;
+  ducks: string[];
+  status: ChatRollup;
+  /** Changed lines; 0 until the changed-line cache lands (11.1b). */
+  added: number;
+  removed: number;
+  /** Newest chat activity of its Ducks (epoch ms). */
+  lastActiveAt: number;
 }
