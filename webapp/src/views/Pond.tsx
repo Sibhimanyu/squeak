@@ -361,7 +361,6 @@ function RoomTab(props: {
         placeholder="Message the Room"
         send={compose}
         taskOption={can.makeTask === true}
-        note={can.waitsForOwner.makeTask ? `${owner} approves Tasks` : undefined}
       />
     </div>
   );
@@ -424,7 +423,6 @@ function DucksTab(props: {
           label="First message for the new Duck"
           placeholder="What should the Duck do?"
           send={start}
-          note={can.waitsForOwner.startDuck ? `${owner} approves new Ducks` : undefined}
         />
       ) : (
         <div class="start">
@@ -448,8 +446,6 @@ function DucksTab(props: {
                 />
               ) : null}
             </>
-          ) : can.waitsForOwner.startDuck ? (
-            <span class="note">{owner} approves new Ducks</span>
           ) : null}
         </div>
       )}

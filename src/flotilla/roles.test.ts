@@ -107,6 +107,26 @@ describe("Ducks that exist before a Pond's first invite start Private", () => {
   });
 });
 
+/** A request held before `members-approval` was retired (13.1b): nothing new holds one, but a saved one is still decided. */
+function seedHeld(
+  A: Mac,
+  B: Mac,
+  pondId: string,
+  r: { requestId: string; text: string; title?: string; agent: "claude" | "codex" },
+) {
+  const svc = A.service as unknown as {
+    startRequest(from: { id: string; name: string }, r: Record<string, unknown>): unknown;
+    pond(id: string): { requests?: unknown[] };
+    save(): void;
+  };
+  const pond = svc.pond(pondId);
+  pond.requests = [
+    ...(pond.requests ?? []),
+    svc.startRequest({ id: B.service.me.id, name: "Aarav2" }, { ...r, model: "m" }),
+  ];
+  svc.save();
+}
+
 describe("Viewer, Member and the Owner", () => {
   let A: Mac;
   let B: Mac;
@@ -168,78 +188,50 @@ describe("Viewer, Member and the Owner", () => {
     ]);
   });
 
-  it("a Member's Duck waits for the Owner: recorded with who asked and the first message, nothing started", async () => {
-    const asked = { text: "Fix the login bug", title: "Login bug", agent: "claude" as const, model: "m" };
-    const { requestId, ownerName } = await B.service.requestStart(pondId, asked);
-    expect(ownerName).toBe("Sibhi2");
-    // The Member sees it wait, without the message body.
-    const mine = (await B.service.view(pondId)).starts!;
-    expect(mine).toEqual([expect.objectContaining({ requestId, title: "Login bug", mine: true })]);
-    expect(mine[0]).not.toHaveProperty("text");
-    await A.bridge.runCommands(pondId); // the queued ask is applied: recorded as waiting
+  it("a saved waiting Duck shows who asked and the first message, and a Member or Viewer cannot decide it", async () => {
+    seedHeld(A, B, pondId, { requestId: "held1", text: "Fix the login bug", title: "Login bug", agent: "claude" });
     expect(startedChats).toEqual([]);
-    expect(A.service.ownThreads().some((t) => t.thread.sessionId.startsWith("n"))).toBe(false);
-    // The Owner sees who asked and what, to Approve or Decline.
     expect((await A.service.view(pondId)).starts).toEqual([
       expect.objectContaining({
-        requestId,
+        requestId: "held1",
         name: "Aarav2",
         title: "Login bug",
         text: "Fix the login bug",
         mine: false,
       }),
     ]);
-    // A Member and a Viewer cannot decide it, by the service or the bridge.
     for (const who of [B, V]) {
-      await expect(who.service.takeStart(pondId, requestId)).rejects.toThrow(/Only an owner/);
-      await expect(who.bridge.approveStart(pondId, requestId)).rejects.toThrow(/Only an owner/);
-      await expect(who.bridge.declineStart(pondId, requestId)).rejects.toThrow(/Only an owner/);
+      await expect(who.service.takeStart(pondId, "held1")).rejects.toThrow(/Only an owner/);
+      await expect(who.bridge.approveStart(pondId, "held1")).rejects.toThrow(/Only an owner/);
+      await expect(who.bridge.declineStart(pondId, "held1")).rejects.toThrow(/Only an owner/);
     }
     expect((await A.service.view(pondId)).starts).toHaveLength(1);
   });
 
-  it("Approve starts the Duck through the normal path with the first message; the Member then sees the Duck", async () => {
-    const [waiting] = (await A.service.view(pondId)).starts!;
-    await A.bridge.approveStart(pondId, waiting!.requestId);
+  it("Approve starts the Duck through the normal path with the first message", async () => {
+    await A.bridge.approveStart(pondId, "held1");
     expect(startedChats).toEqual([{ projectId: "p-roles2", text: "Fix the login bug", permissionMode: "default" }]);
     expect(A.host.notes).toContain("Aarav2 started this thread.");
     expect((await A.service.view(pondId)).starts).toBeUndefined();
-    await B.service.refresh(pondId);
-    const view = await B.service.view(pondId);
-    expect(view.starts).toBeUndefined();
-    expect(view.threads.find((t) => t.requester?.requestId === waiting!.requestId)).toMatchObject({
-      title: "Login bug",
-    });
     // Approving twice, or a request nobody made, is a plain 404.
-    await expect(A.bridge.approveStart(pondId, waiting!.requestId)).rejects.toThrow(/no longer waiting/);
+    await expect(A.bridge.approveStart(pondId, "held1")).rejects.toThrow(/no longer waiting/);
   });
 
-  it("Decline tells the Member in one line and starts nothing", async () => {
-    const { requestId } = await B.service.requestStart(pondId, {
-      text: "Rewrite everything",
-      title: "Rewrite",
-      agent: "codex",
-      model: "m",
-    });
-    await A.bridge.runCommands(pondId);
-    await A.bridge.declineStart(pondId, requestId);
+  it("Decline starts nothing and says it in one line", async () => {
+    seedHeld(A, B, pondId, { requestId: "held2", text: "Rewrite everything", title: "Rewrite", agent: "codex" });
+    await A.bridge.declineStart(pondId, "held2");
     expect(startedChats).toHaveLength(1);
     expect((await A.service.view(pondId)).starts).toBeUndefined();
-    B.service.noteAnswered(pondId, [requestId]);
-    const view = await B.service.view(pondId);
-    expect(view.starts).toBeUndefined();
-    // The Owner's Mac keeps the line and says it in the Room (room-sync.test.ts): the Member stops saying "Waiting" from that.
-    const line = (await A.service.view(pondId)).ripples.find((r) => r.ref === requestId)!;
+    const line = (await A.service.view(pondId)).ripples.find((r) => r.ref === "held2")!;
     expect(`${line.actorName} ${line.text}`).toBe('Aarav2 declined the duck "Rewrite"');
   });
 
   it("a Member made Viewer loses their waiting Ducks: they cannot be approved", async () => {
-    const { requestId } = await B.service.requestStart(pondId, { text: "later", agent: "claude", model: "m" });
-    await A.bridge.runCommands(pondId);
+    seedHeld(A, B, pondId, { requestId: "held3", text: "later", agent: "claude" });
     expect((await A.service.view(pondId)).starts).toHaveLength(1);
     await A.service.changeRole(pondId, B.service.me.id, "viewer");
     expect((await A.service.view(pondId)).starts).toBeUndefined();
-    await expect(A.bridge.approveStart(pondId, requestId)).rejects.toThrow(/no longer a member/);
+    await expect(A.bridge.approveStart(pondId, "held3")).rejects.toThrow(/no longer a member/);
     await A.service.changeRole(pondId, B.service.me.id, "member");
     expect(startedChats).toHaveLength(1);
   });

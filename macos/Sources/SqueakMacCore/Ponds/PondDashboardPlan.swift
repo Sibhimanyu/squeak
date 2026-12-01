@@ -378,11 +378,10 @@ public struct PondDashboardBlocks: Sendable, Equatable {
     }
 
     /// The one sentence under the duck in an empty Ducks block, for the role.
-    /// The same from what the daemon says: a Duck waits for the Owner only when the policy says so.
-    public static func emptySentence(can: PondCan, policy: PondEffectivePolicy?) -> String {
+    /// The same from what the daemon says.
+    public static func emptySentence(can: PondCan) -> String {
         if can.allows(.approveStart) { return "No ducks yet. Start one and it gets to work in this Pond." }
         if !can.allows(.postRoom) { return "No ducks to see yet." }
-        if policy?.startDucks.waitsForOwner == true { return "No ducks here yet. Start one and it goes to the Owner to approve." }
         if can.allows(.startDuck) { return "No ducks here yet. Start one and it gets to work in this Pond." }
         return "No ducks here yet. Say what you need in the Room and one will be started."
     }

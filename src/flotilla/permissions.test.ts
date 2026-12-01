@@ -38,7 +38,7 @@ const viewer = actor("viewer", "V");
 const thread = (starter: string, isPrivate = false): Context => ({ thread: { starter, private: isPrivate } });
 // The thread tables below ask under the "direct" policy, where talking to a Duck is the role's alone; the Pond policy's own
 // matrix (reachDucks, startDucks, overrides) is the next describe.
-const DIRECT: PondPolicy = { reachDucks: "direct", startDucks: "members-approval" };
+const DIRECT: PondPolicy = { reachDucks: "direct", startDucks: "members" };
 const ok = (a: Actor, action: Action, c: Context = {}, policy: PondPolicy = DIRECT) => decide(a, action, c, policy).ok;
 const can = (a: Actor, action: Action, c: Context = {}, policy: PondPolicy = DIRECT) => decide(a, action, c, policy);
 
@@ -204,7 +204,7 @@ describe("Pond policy: decide(actor, action, ctx, policy)", () => {
     startDucks,
   });
   const REACH = ["room", "direct"] as const;
-  const START = ["room", "members-approval", "members"] as const;
+  const START = ["room", "members"] as const;
 
   it("defaults are Room first: reachDucks room, startDucks room", () => {
     expect(DEFAULT_POLICY).toEqual({ reachDucks: "room", startDucks: "room" });
@@ -269,44 +269,53 @@ describe("Pond policy: decide(actor, action, ctx, policy)", () => {
     expect(ok(member, "answer-question", thread("O"), pol("room", "room"))).toBe(true);
   });
 
-  it("start-duck: refused directly under room, approval under members-approval, free under members; the Room's decider always may", () => {
+  it("a retired members-approval reads as room, also in a per-person override (13.1b)", () => {
+    expect(readPolicy({ startDucks: "members-approval" }).startDucks).toBe("room");
+    const r = readPolicy({
+      reachDucks: "direct",
+      startDucks: "members",
+      overrides: { N: { startDucks: "members-approval" } },
+    });
+    expect(r.overrides?.N).toEqual({ startDucks: "room" });
+    expect(r.startDucks).toBe("members");
+  });
+
+  it("start-duck: refused directly under room, free under members; the Room's decider always may", () => {
     const direct = (policy: PondPolicy) => can(member, "start-duck", { via: "direct" }, policy);
     expect(direct(pol("room", "room"))).toEqual({ ok: false, reason: START_FROM_ROOM, askable: true });
-    expect(direct(pol("direct", "members-approval"))).toEqual({ ok: true, approval: true });
     expect(direct(pol("direct", "members"))).toEqual({ ok: true });
     // No `via` is a direct ask.
     expect(can(member, "start-duck", {}, pol("room", "room")).ok).toBe(false);
     const viaRoom = (policy: PondPolicy) => can(member, "start-duck", { via: "room" }, policy);
     expect(viaRoom(pol("room", "room"))).toEqual({ ok: true });
-    expect(viaRoom(pol("room", "members-approval"))).toEqual({ ok: true, approval: true });
     expect(viaRoom(pol("room", "members"))).toEqual({ ok: true });
     for (const start of START) {
       expect(can(owner, "start-duck", { via: "direct" }, pol("room", start))).toEqual({ ok: true });
     }
   });
 
-  it("make-task: a Member's Task waits only under members-approval", () => {
-    expect(can(member, "make-task", {}, pol("room", "room"))).toEqual({ ok: true });
-    expect(can(member, "make-task", {}, pol("room", "members-approval"))).toEqual({ ok: true, approval: true });
-    expect(can(member, "make-task", {}, pol("room", "members"))).toEqual({ ok: true });
-    expect(can(owner, "make-task", {}, pol("room", "members-approval"))).toEqual({ ok: true });
+  it("make-task: never waits on a policy", () => {
+    for (const start of START) {
+      expect(can(member, "make-task", {}, pol("room", start))).toEqual({ ok: true });
+      expect(can(owner, "make-task", {}, pol("room", start))).toEqual({ ok: true });
+    }
   });
 
   it("per-person overrides win over the Pond's setting, for that person only", () => {
     const policy: PondPolicy = {
       reachDucks: "room",
       startDucks: "room",
-      overrides: { M: { reachDucks: "direct", startDucks: "members" }, N: { startDucks: "members-approval" } },
+      overrides: { M: { reachDucks: "direct", startDucks: "members" }, N: { startDucks: "room" } },
     };
     expect(ok(member, "message-duck", thread("O"), policy)).toBe(true);
     expect(ok(other, "message-duck", thread("O"), policy)).toBe(false);
     expect(can(member, "start-duck", { via: "direct" }, policy)).toEqual({ ok: true });
-    expect(can(other, "start-duck", { via: "direct" }, policy)).toEqual({ ok: true, approval: true });
+    expect(can(other, "start-duck", { via: "direct" }, policy)).toMatchObject({ ok: false, askable: true });
     // The other way round: the Pond is open, one person is held to the Room.
     const open: PondPolicy = { reachDucks: "direct", startDucks: "members", overrides: { M: { reachDucks: "room" } } };
     expect(ok(member, "message-duck", thread("O"), open)).toBe(false);
     expect(ok(other, "message-duck", thread("O"), open)).toBe(true);
-    expect(effectivePolicy(policy, "N")).toEqual({ reachDucks: "room", startDucks: "members-approval" });
+    expect(effectivePolicy(policy, "N")).toEqual({ reachDucks: "room", startDucks: "room" });
     expect(effectivePolicy(policy, "nobody")).toEqual({ reachDucks: "room", startDucks: "room" });
     // An override cannot lift what only the Owner may do, nor a Viewer's read-only place.
     const wide = { reachDucks: "direct", startDucks: "members" } as const;

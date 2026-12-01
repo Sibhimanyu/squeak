@@ -76,7 +76,7 @@ const events = (mac: OwnerMac, id: string, first: number, list: Record<string, u
   });
 
 /** The Owner's signed Pond meta carrying the Pond policy. */
-const OLDER = { reachDucks: "direct", startDucks: "members-approval" };
+const OLDER = { reachDucks: "direct", startDucks: "members" };
 const policy = (mac: OwnerMac, value: Record<string, unknown>) =>
   mac.put("pond", "meta", {
     id: "p-green",
@@ -276,12 +276,12 @@ describe("Room tab", () => {
     expect(qa('[data-feed="room"] .state-line')).toHaveLength(1);
   });
 
-  it("a Member posts and Makes a task; the Owner approves tasks, and the line says so", async () => {
+  it("a Member posts and Makes a task, with no approval line", async () => {
     const setup = await open("member", "#/ponds/p-green/room", (s) => {
       policy(s.mac, OLDER);
       post(s.mac, 1, "a1", "can someone fix the footer?");
     });
-    expect(app!.text(".composer .note")).toBe("Sibhi approves Tasks");
+    expect(q(".composer .note")).toBeNull();
     act(() => q<HTMLButtonElement>(".make-task")!.click());
     await until(() => setup.mac.pond.writes.length === 1, "make task");
     const write = setup.mac.pond.writes[0]!;
@@ -457,7 +457,7 @@ describe("Room tab", () => {
 });
 
 describe("Ducks tab", () => {
-  it("puts what is working first, then Earlier newest first; a Member's new Duck waits for the Owner", async () => {
+  it("puts what is working first, then Earlier newest first; a Member's new Duck has no approval line", async () => {
     const setup = await open("member", "#/ponds/p-green/ducks", (s) => {
       policy(s.mac, OLDER);
       duck(s.mac, "older", { title: "older chat", updatedAt: 1000 });
@@ -468,7 +468,7 @@ describe("Ducks tab", () => {
     expect(texts('[data-block="working"] .item strong')).toEqual(["busy duck"]);
     expect(texts('[data-block="earlier"] .item strong')).toEqual(["newer chat", "older chat"]);
     expect(q('[data-block="working"] .tide')).not.toBeNull();
-    expect(app!.text(".start .note")).toBe("Sibhi approves new Ducks");
+    expect(q(".start .note")).toBeNull();
     act(() =>
       qa("button")
         .find((b) => b.textContent === "Start a Duck")!

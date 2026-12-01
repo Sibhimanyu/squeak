@@ -161,7 +161,10 @@ export class FlotillaBridge {
     const visibility = (pondId: string, threadId: string, isPrivate: boolean): void => {
       if (!isPrivate) void this.backfill(pondId, threadId).catch(() => undefined);
     };
-    this.service.setOwnerStarter((pondId, request) => this.startFor(pondId, request, true));
+    // The Owner's own Duck is just theirs; a Member's, started at once under `startDucks: members`, keeps its requester.
+    this.service.setOwnerStarter((pondId, request) =>
+      this.startFor(pondId, request, request.memberId === this.service.me.id),
+    );
     // An access request the Owner allowed: the Member's Duck starts with their message, or their message reaches the Duck.
     this.service.setReplayer({
       start: (pondId, request) => this.startFor(pondId, request),

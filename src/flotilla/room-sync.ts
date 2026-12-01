@@ -340,12 +340,11 @@ export class RoomSync extends EventEmitter {
         (seq !== undefined || now - doc.at <= ROOM_INBOX_LIFE_MS) &&
         this.takeSlot(pondId, from.device, doc.at)
       ) {
-        // A Duck started on a Member's Room words waits for the Owner only under `startDucks: members-approval`.
         const start = from.can("start-duck", { via: "room" });
         const origin: TaskOrigin = {
           memberId: from.device,
           name: from.name,
-          canStart: from.role === "owner" || (start.ok && !start.approval),
+          canStart: from.role === "owner" || start.ok,
         };
         // The key is written after the post or Task landed (a refused one leaves it, so a retry can run); the same key
         // arriving while this runs waits for it.

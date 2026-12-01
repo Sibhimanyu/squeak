@@ -696,7 +696,7 @@ const SUMMARY_TTL_MS = 20_000;
 /** Said when a member's own-Mac thread is asked for while the stashed mode is off (docs/ponds.md). */
 /** The answer to "may this person start a Duck here" (`FlotillaService.startAnswer`). */
 export interface StartDecision {
-  where: "this-mac" | "owner" | "ask" | "refuse";
+  where: "this-mac" | "owner" | "refuse";
   /** The sentence, when refused. */
   reason?: string;
   plan: StartAnswer;
@@ -1164,8 +1164,7 @@ export class FlotillaService extends EventEmitter {
    * decided by `planStart` (spec 22). The Ponds list's `canStartHere`, the start queue (`applyMemberAct`, `receiveStart`),
    * the command refusal for a `start` and `assertCanStart` all read this and nothing else.
    *
-   * `this-mac` runs on this Mac; `owner` is a signed request the Owner's Mac runs at once; `ask` is one it holds for the
-   * Owner to approve; `refuse` carries the calm sentence. `requester` is another member (a signed sender); without it, this
+   * `this-mac` runs on this Mac; `owner` is a signed request the Owner's Mac runs at once; `refuse` carries the calm sentence. `requester` is another member (a signed sender); without it, this
    * Mac's own person. `opts.ask` is the Owner's Mac answering a request: a Member's Duck never runs there as "this-mac".
    * `plan` is the full `StartAnswer` (defaults, refusal reason) the Ponds list draws.
    */
@@ -1196,8 +1195,7 @@ export class FlotillaService extends EventEmitter {
     );
     if (!plan.may) return { where: "refuse", reason: plan.refusal!.sentence, plan };
     if (plan.runsOn === "here" && !opts.ask) return { where: "this-mac", plan };
-    const verdict = who.verdict("start-duck", { via: "direct" });
-    return { where: verdict.ok && verdict.approval ? "ask" : "owner", plan };
+    return { where: "owner", plan };
   }
 
   /**
@@ -2777,8 +2775,7 @@ export class FlotillaService extends EventEmitter {
       settings.reachDucks = input.reachDucks;
     }
     if (input.startDucks !== undefined) {
-      if (!isStartDucks(input.startDucks))
-        throw new FlotillaError("Ducks are started by the room, by members with approval, or by members.");
+      if (!isStartDucks(input.startDucks)) throw new FlotillaError("Ducks are started by the room or by members.");
       settings.startDucks = input.startDucks;
     }
     const overrides: Record<string, Partial<PolicySettings>> = { ...current.overrides };
@@ -2802,7 +2799,7 @@ export class FlotillaService extends EventEmitter {
         if ("startDucks" in w) {
           if (w.startDucks === null) delete next.startDucks;
           else if (isStartDucks(w.startDucks)) next.startDucks = w.startDucks;
-          else throw new FlotillaError("Ducks are started by the room, by members with approval, or by members.");
+          else throw new FlotillaError("Ducks are started by the room or by members.");
         }
         if (Object.keys(next).length === 0) delete overrides[memberId];
         else overrides[memberId] = next;
@@ -5071,8 +5068,7 @@ export class FlotillaService extends EventEmitter {
 
   /**
    * The Owner's Mac: a Member asks for a Duck of their own. The Pond policy decides (`start-duck`): refused under
-   * `startDucks: room` (they say it in the Room), held for the Owner's approval under `members-approval`, started at once
-   * under `members`. Every way a request arrives (a verified command, a queued ask) comes through here.
+   * `startDucks: room` (they say it in the Room), started at once under `members`. Every way a request arrives (a verified command, a queued ask) comes through here.
    */
   async receiveStart(
     pondId: string,
@@ -5086,10 +5082,6 @@ export class FlotillaService extends EventEmitter {
       // The one start answer, asked as the Owner's Mac answers a request: its sentence is the refusal.
       const answer = this.startAnswer(pondId, from, { ask: true });
       if (answer.where === "refuse") throw new FlotillaError(answer.reason!, 403);
-      if (answer.where === "ask") {
-        await this.holdStart(pondId, from, cmd);
-        return "held";
-      }
       const text = cmd.text?.trim();
       const agent = cmd.agent === "codex" ? "codex" : cmd.agent === "claude" ? "claude" : null;
       if (!text || !agent || !cmd.model) throw new FlotillaError("choose Claude or Codex and a model");
@@ -5171,31 +5163,6 @@ export class FlotillaService extends EventEmitter {
     return this.requestsOf(pond).find(
       (r) => r.state === "open" && (r.key === id || r.requestId === id) && (!action || r.action === action),
     );
-  }
-
-  /**
-   * The Owner's Mac: a Member's verified `start` is recorded as waiting (who asked and the first message) and shown to
-   * the Owner to Approve or Decline. Nothing runs, and nothing is spent, until then. Said to the Room in one line.
-   */
-  async holdStart(pondId: string, from: { id: string; name: string }, cmd: CommandDoc): Promise<void> {
-    const pond = this.activePond(pondId);
-    if (!this.standing(pond).owner) throw new FlotillaError("Only the Owner's Mac holds a Duck for approval.", 403);
-    const text = cmd.text?.trim();
-    const agent = cmd.agent === "codex" ? "codex" : cmd.agent === "claude" ? "claude" : null;
-    if (!text || !agent || !cmd.model) throw new FlotillaError("choose Claude or Codex and a model");
-    const requestId = cmd.requestId ?? cmd.id;
-    const kept = this.requestsOf(pond);
-    if (kept.some((p) => p.state === "open" && (p.requestId === requestId || p.key === (cmd.key ?? requestId)))) return;
-    if (kept.filter((p) => p.state === "open" && p.memberId === from.id).length >= PENDING_STARTS_PER_MEMBER) {
-      throw new FlotillaError("too many ducks waiting for approval");
-    }
-    pond.requests = [
-      ...kept,
-      this.startRequest(from, { requestId, key: cmd.key, text, agent, model: cmd.model, title: cmd.title }),
-    ];
-    this.save();
-    this.emit("changed", pondId);
-    await this.ripple(pondId, "asked for a duck", { id: from.id, name: from.name }).catch(() => undefined);
   }
 
   /**

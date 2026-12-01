@@ -1,5 +1,5 @@
 {
-  "case": "git with remote, shared, member, the Owner approves Members' Ducks",
+  "case": "git with remote, shared, member, Members start Ducks, project not held here",
   "ponds": [
     {
       "id": "p",

@@ -319,18 +319,15 @@ describe("a member starts a thread on the owner's Mac", () => {
     }
   });
 
-  it("the owner's Mac makes a normal chat in the pond's folder and publishes it for everyone, once the Owner approves", async () => {
+  it("the owner's Mac makes a normal chat in the pond's folder and publishes it for everyone, as soon as the Member asks", async () => {
     const { requestId } = await B.service.requestStart(pondId, {
       text: "Draft the outline",
       title: "Outline",
       agent: "claude",
       model: "claude-opus",
     });
+    // Under `startDucks: members` the Owner's Mac starts it at once.
     await A.bridge.runCommands(pondId);
-    // Held, not started: it spends the Owner's tokens, so it waits for the Owner.
-    expect(started).toHaveLength(0);
-    expect(A.service.ownThreads()).toHaveLength(0);
-    await A.bridge.approveStart(pondId, requestId);
     // The folder: Main, in the pond's project. Never bypassPermissions, though the owner's default says so.
     expect(started[0]).toMatchObject({
       projectId: "proj1",
@@ -378,10 +375,9 @@ describe("a member starts a thread on the owner's Mac", () => {
   });
 
   it("only the owner's Mac answers a start; a member's Mac leaves it alone", async () => {
-    const { requestId } = await B.service.requestStart(pondId, { text: "more", agent: "codex", model: "gpt-x" });
+    await B.service.requestStart(pondId, { text: "more", agent: "codex", model: "gpt-x" });
     expect(await B.bridge.runCommands(pondId)).toEqual([]);
     await A.bridge.runCommands(pondId);
-    await A.bridge.approveStart(pondId, requestId);
     expect(started[1]!.spec).toMatchObject({ agent: "codex", permissionMode: "default" });
   });
 
@@ -406,9 +402,9 @@ describe("a member starts a thread on the owner's Mac", () => {
       const [o] = await A.bridge.runCommands(pondId);
       accepted.push(o!.ok);
     }
-    // Two were already used above (one before, one more). They wait for the Owner: none has started.
+    // Two were already used above (one before, one more); each accepted one started.
     expect(accepted.filter(Boolean).length).toBe(START_PER_HOUR - 3);
-    expect(started.length - before).toBe(0);
+    expect(started.length - before).toBe(START_PER_HOUR - 3);
     clock.now += 61 * 60_000;
     await rawCommand(
       B,
@@ -419,7 +415,7 @@ describe("a member starts a thread on the owner's Mac", () => {
     expect((await A.bridge.runCommands(pondId))[0]).toMatchObject({ ok: true });
   });
 
-  it("the Owner's own device starts a Duck at once: no approval, in the owner's own mode; a Member's still waits", async () => {
+  it("the Owner's own device starts a Duck at once: no approval, in the owner's own mode; a Member's starts as theirs", async () => {
     const before = started.length;
     const me = { id: A.service.me.id, name: "Sibhi", role: "owner" as const };
     // the queued ask a browser writes (rposts), applied by the Owner's Mac
@@ -440,14 +436,14 @@ describe("a member starts a thread on the owner's Mac", () => {
     expect(await A.bridge.runCommands(pondId)).toEqual([expect.objectContaining({ ok: true, kind: "start" })]);
     expect(started).toHaveLength(before + 2);
     expect(started.at(-1)!.spec).toMatchObject({ agent: "codex", text: "And lint" });
-    // a Member's identical ask is held, never run
+    // a Member's identical ask starts at once under `members`, as theirs
     await A.service.applyMemberAct(
       pondId,
       { id: B.service.me.id, name: "Aarav", role: "member" },
       { start: { requestId: "m-1", text: "Mine", agent: "claude", model: "m" } },
     );
-    expect(started).toHaveLength(before + 2);
-    expect(((await A.service.view(pondId)).starts ?? []).map((s) => s.requestId)).toContain("m-1");
+    expect(started).toHaveLength(before + 3);
+    expect(((await A.service.view(pondId)).starts ?? []).map((s) => s.requestId)).not.toContain("m-1");
     // a Viewer's is dropped
     await A.service.applyMemberAct(
       pondId,
@@ -455,7 +451,7 @@ describe("a member starts a thread on the owner's Mac", () => {
       { start: { requestId: "v-1", text: "No", agent: "claude", model: "m" } },
     );
     expect(((await A.service.view(pondId)).starts ?? []).map((s) => s.requestId)).not.toContain("v-1");
-    expect(started).toHaveLength(before + 2);
+    expect(started).toHaveLength(before + 3);
   });
 });
 
@@ -464,7 +460,7 @@ describe("a member starts a thread on the owner's Mac", () => {
 describe("start answers: a Member's or Viewer's ask, as requestStart answers it today", () => {
   interface Case {
     name: string;
-    pond: { kind: string; remote: boolean; role: string; startDucks?: "room" | "members-approval" | "members" };
+    pond: { kind: string; remote: boolean; role: string; startDucks?: "room" | "members" };
     answer: { may: boolean; runsOn: string | null; refusal: null | { reason: string; sentence: string } };
   }
   const cases = (

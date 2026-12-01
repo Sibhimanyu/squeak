@@ -508,7 +508,7 @@ interface StartCase {
     shared: boolean;
     role: "owner" | "member" | "viewer";
     heldHere: boolean;
-    startDucks?: "room" | "members-approval" | "members";
+    startDucks?: "room" | "members";
   };
   answer: {
     may: boolean;

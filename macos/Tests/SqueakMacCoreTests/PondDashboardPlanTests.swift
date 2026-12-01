@@ -159,7 +159,7 @@ import Testing
 
     @Test func emptySentenceIsOneSentencePerRole() {
         for role in [PondRole.owner, .member, .viewer] {
-            #expect(!PondDashboardBlocks.emptySentence(can: .daemon(role), policy: nil).isEmpty)
+            #expect(!PondDashboardBlocks.emptySentence(can: .daemon(role)).isEmpty)
         }
     }
 
