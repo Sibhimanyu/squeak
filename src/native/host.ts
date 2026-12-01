@@ -36,8 +36,8 @@ import { activeBranches, ducksOwnBranch, joinedStreamDirs, mainReadOnlyRoot } fr
 import { pondOf } from "./pond-of.js";
 import { streamEdits } from "./stream-edits.js";
 import { resolveOwnerName, threadContextFor, withSender } from "./thread-context.js";
-import { needsYouReason } from "../fleet/needs-you.js";
-import { toFleetState } from "../fleet/observers/squeak-native.js";
+import { compactThresholdOf, shouldAutoCompact } from "./compaction-policy.js";
+import { listRowOf } from "./session-rows.js";
 import {
   deriveRule,
   describeRule,
@@ -57,8 +57,6 @@ import {
 } from "./model-catalog.js";
 import { AutoTitler, defaultTitleCall, type TitleModelCall } from "./auto-title.js";
 import {
-  autoCompactDue,
-  autoCompactThreshold,
   chatSize,
   classifyConnectionFailure,
   claudeTranscriptBytes,
@@ -73,7 +71,7 @@ import {
 import { compactRequest } from "./slash-commands.js";
 import { DEFAULT_PAGE_TURNS, TimelineLog, TimelineRecorder } from "./timeline-log.js";
 import type { ReplyDelta, TimelineEvent } from "./timeline.js";
-import { chatStatusWire, classify, isBusyStatus, isWaitingStatus, stallOf } from "../shared/chat-status.js";
+import { isBusyStatus, isWaitingStatus, stallOf } from "../shared/chat-status.js";
 import type { NativeStore } from "./store.js";
 import { PendingInput } from "./pending-input.js";
 import { FileLocks, lockedMessage, type FileClash } from "./file-locks.js";
@@ -441,7 +439,11 @@ export class SessionHost extends EventEmitter {
   compactThreshold(s: SessionRow): number | null {
     if (s.agent !== "claude") return null;
     const project = pondOf(this.store, s);
-    return autoCompactThreshold(project ? this.store.getProjectSettings(project.id).autoCompactTokens : null, s.model);
+    return compactThresholdOf(
+      s.agent,
+      s.model,
+      project ? this.store.getProjectSettings(project.id).autoCompactTokens : null,
+    );
   }
 
   private transcriptBytesOf(s: SessionRow): number | null {
@@ -789,45 +791,21 @@ export class SessionHost extends EventEmitter {
       ctx = this.contextOf(s);
     }
     const ducklings = this.ducklingsOf(s.id);
-    const size = s.agent === "claude" && ctx ? this.sizeOf(s) : null;
-    const gone = isBusyStatus(s.status) ? null : this.streamMissingOf(s);
-    const row: SessionRow = {
-      ...(s.status === "error" && this.retryable.has(s.id) ? { retryable: true } : {}),
-      ...(gone ? { streamMissing: gone } : {}),
-      ...(size?.large && size.reason
-        ? { large: { reason: size.reason, transcriptBytes: size.transcriptBytes, compacting: size.compacting } }
-        : {}),
-      ...(s.agent === "claude" ? { autoCompactAt: this.compactThreshold(s) } : {}),
-      ...(count > 0 && isBusyStatus(s.status) ? { ...s, background: { count } } : s),
-      ...(ducklings && ducklings.items.length > 0 ? { ducklings } : {}),
-      ...(ctx ? { context: ctx } : {}),
-      ...(!isBusyStatus(s.status) && helpersKeepWorking(ducklings, Date.now()) ? { helpersWorking: true } : {}),
-    };
-    const busy = isBusyStatus(s.status) || this.runners.get(s.id)?.activity?.().busy === true;
-    const reason = needsYouReason(
-      { state: toFleetState(s.status, s.lastTurnEndedAt), errorSeenAt: s.errorSeenAt, updatedAt: s.updatedAt },
-      Date.now(),
-    );
-    if (reason) {
-      const text = reason === "failed" ? (this.store.latestErrorText(s.id) ?? undefined) : undefined;
-      row.needsYou = { reason, ...(text ? { text } : {}) };
-    }
-    // The one rule, beside the old fields. Inputs: status, errorSeenAt, updatedAt (as for `needsYou` above) and the
-    // Ducklings that keep the chat working, and `stalled` (the one clock, `stalledOf`). No asks or looping input today.
-    const helpers = helpersKeepWorking(ducklings, Date.now()) ? Math.max(1, ducklings?.running ?? 0) : 0;
     const nowMs = Date.now();
-    const c = classify(
-      {
-        status: s.status,
-        errorSeenAt: s.errorSeenAt,
-        updatedAt: s.updatedAt,
-        ducklingsRunning: helpers,
-        stalled: this.stalledOf(s.id, s.status, helpers > 0, ducklings, this.runners.get(s.id)?.activity?.(), nowMs),
-      },
-      { nowMs },
-    );
-    row.chatStatus = chatStatusWire(c);
-    return busy ? { ...row, busy: true } : row;
+    const helpers = helpersKeepWorking(ducklings, nowMs) ? Math.max(1, ducklings?.running ?? 0) : 0;
+    return listRowOf(s, {
+      now: nowMs,
+      retryable: this.retryable.has(s.id),
+      streamMissing: isBusyStatus(s.status) ? null : this.streamMissingOf(s),
+      size: s.agent === "claude" && ctx ? this.sizeOf(s) : null,
+      autoCompactAt: s.agent === "claude" ? this.compactThreshold(s) : null,
+      backgroundCount: count,
+      ducklings,
+      context: ctx,
+      runnerBusy: this.runners.get(s.id)?.activity?.().busy === true,
+      failureText: () => this.store.latestErrorText(s.id),
+      stalled: this.stalledOf(s.id, s.status, helpers > 0, ducklings, this.runners.get(s.id)?.activity?.(), nowMs),
+    });
   }
 
   /**
@@ -2308,9 +2286,16 @@ export class SessionHost extends EventEmitter {
    * message goes after). The CLI is told the same window, which covers a long turn; this covers the turn that ended.
    */
   private autoCompactIfDue(s: SessionRow): boolean {
-    if (s.agent !== "claude") return false;
     const now = Date.now();
-    if (!autoCompactDue(this.contexts.get(s.id) ?? null, this.compactThreshold(s), this.lastAutoCompact.get(s.id), now))
+    if (
+      !shouldAutoCompact(
+        s.agent,
+        this.contexts.get(s.id) ?? null,
+        this.compactThreshold(s),
+        this.lastAutoCompact.get(s.id),
+        now,
+      )
+    )
       return false;
     this.lastAutoCompact.set(s.id, now);
     this.emitMessage(
