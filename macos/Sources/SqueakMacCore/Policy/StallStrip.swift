@@ -28,11 +28,10 @@ public struct StallStrip: Equatable, Sendable {
         return "No progress for \(age)"
     }
 
-    /// The strip for a chat, or nil. A row with a `chatStatus` is judged by it alone (so a Duckling-only stall shows it);
-    /// a row with none yet falls back to its `stalled` field. Keep waiting only exists on Squeak's own host.
-    public static func of(chatStatus: ChatStatus?, stall: DaemonStall?, canKeepWaiting: Bool, now: Date = Date()) -> StallStrip? {
-        let stalled = chatStatus.map { $0.needsYou?.reason == .stalled } ?? (stall != nil)
-        guard stalled else { return nil }
+    /// The strip for a chat, or nil. A row is judged by its `chatStatus` alone (so a Duckling-only stall shows it);
+    /// `stall` only words how long. Keep waiting only exists on Squeak's own host.
+    public static func of(chatStatus: ChatStatus, stall: DaemonStall?, canKeepWaiting: Bool, now: Date = Date()) -> StallStrip? {
+        guard chatStatus.needsYou?.reason == .stalled else { return nil }
         return StallStrip(text: text(since: stall?.since, now: now), actions: canKeepWaiting ? [.stop, .keepWaiting] : [.stop])
     }
 }

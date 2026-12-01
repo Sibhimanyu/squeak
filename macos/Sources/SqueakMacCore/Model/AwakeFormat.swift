@@ -74,7 +74,7 @@ public enum AwakeFormat {
         return what + why + "."
     }
 
-    /// What older daemons enforce and say nothing about; used only when `awakeRules` is absent.
+    /// The daemon's own floors, used only when it sends no `awakeRules`.
     public static let defaultRules = DaemonAwakeRules(lowPowerPercent: 40, endPercent: 10, heat: true)
 
     public static func lowPowerTitle(_ rules: DaemonAwakeRules?) -> String {

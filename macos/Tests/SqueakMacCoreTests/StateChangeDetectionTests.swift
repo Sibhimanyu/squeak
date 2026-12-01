@@ -28,8 +28,8 @@ private final class Tick: @unchecked Sendable {
     func advance(_ s: TimeInterval) { lock.withLock { t = t.addingTimeInterval(s) } }
 }
 
-private let stateA = #"{"active":[{"key":"conductor:c1","origin":"conductor","agent":"claude","state":"working","title":"A"}]}"#
-private let stateB = #"{"active":[{"key":"conductor:c1","origin":"conductor","agent":"claude","state":"finished","title":"A"}]}"#
+private let stateA = #"{"active":[{"key":"conductor:c1","chatStatus":{"working":false,"busy":false,"recent":true},"origin":"conductor","agent":"claude","state":"working","title":"A"}]}"#
+private let stateB = #"{"active":[{"key":"conductor:c1","chatStatus":{"working":false,"busy":false,"recent":true},"origin":"conductor","agent":"claude","state":"finished","title":"A"}]}"#
 
 @Suite("State change detection")
 struct StateChangeDetectionTests {

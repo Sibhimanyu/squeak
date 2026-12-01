@@ -1,7 +1,7 @@
 import Foundation
 
 /// The daemon's `GET /control/presets`: custom `names`, and the three shared presets resolved (`presets`, built-in
-/// defaults and edits). An older daemon sends the per-agent `setups` only; its Claude ones are the presets.
+/// defaults and edits). A daemon may send the per-agent `setups` only; its Claude ones are the presets.
 public struct DaemonChatPresets: Codable, Equatable, Sendable {
     public var names: [String: String]
     public var setups: [String: [String: ChatSetup]]
@@ -57,7 +57,7 @@ public enum ChatPresetSync {
     public enum Result: Equatable, Sendable {
         /// The copy now matches the daemon.
         case synced
-        /// Daemon down, an older daemon or no token: the copy stands as it is, queued changes are kept.
+        /// Daemon down or no token: the copy stands as it is, queued changes are kept.
         case unavailable
     }
 

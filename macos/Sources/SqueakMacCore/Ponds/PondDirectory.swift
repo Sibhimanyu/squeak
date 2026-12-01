@@ -139,7 +139,7 @@ public struct PondDirectory: Sendable, Equatable, Decodable {
     /// (a terminal, Claude or Codex chat: the host sees native chats only) is placed by its folder inside a pond's
     /// folder (the longest folder wins), never by a name.
     /// The daemon's own placement (`pondId` on its `/state` session: one function for every surface, worktrees included)
-    /// wins; the folder rule below is only for a daemon too old to send it.
+    /// wins; the folder rule below is only for a daemon that sent none.
     public func place(sessionKey: String, cwd: String?, pondId: String? = nil) -> String? {
         if let pondId, !pondId.isEmpty { return pondId }
         if let placed = threads[sessionKey] { return placed }

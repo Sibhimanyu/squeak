@@ -38,6 +38,9 @@ public struct ChatStatus: Codable, Equatable, Hashable, Sendable {
         }
     }
 
+    /// A row the host has not ruled on (the reply that creates a chat carries no `chatStatus`): nothing happening, not recent.
+    public static let unruled = ChatStatus(working: false, busy: false, needsYou: nil, recent: false)
+
     public init(working: Bool, busy: Bool, needsYou: NeedsYou? = nil, recent: Bool) {
         self.working = working
         self.busy = busy

@@ -106,7 +106,7 @@ public struct DaemonClient: Sendable {
 
     // MARK: Queue (Conductor chats; nil / a clear result means the daemon predates the routes)
 
-    /// The messages waiting for the turn to end, oldest first. nil when they cannot be read: an older daemon
+    /// The messages waiting for the turn to end, oldest first. nil when they cannot be read: a daemon without the route
     /// (404/503), a chat that is not Conductor's, or Conductor's relay being down.
     public func queue(sessionId: String) async throws -> [QueuedMessage]? {
         let r = try await get("/control/session/\(Self.encode(sessionId))/queue", token: true)
@@ -569,7 +569,7 @@ public struct DaemonClient: Sendable {
     public func remoteRevoke(deviceId: String) async throws -> Bool { try await remoteAction("revoke", deviceId) }
     public func remoteReset() async throws -> Bool { try await remoteAction("reset", nil) }
 
-    /// nil when the daemon has no such route (older daemon) or no phone channel.
+    /// nil when the daemon has no such route or no phone channel.
     public func remoteAccount() async throws -> AccountState? {
         let r = try await get("/control/remote/account", token: true)
         if r.status == 404 || r.status == 503 { return nil }
@@ -577,7 +577,7 @@ public struct DaemonClient: Sendable {
         return AccountState.decode(r.body)
     }
 
-    /// The account's photo (JPEG) or nil: no photo, an older daemon, or no account. `refresh` asks the relay first.
+    /// The account's photo (JPEG) or nil: no photo, or no account. `refresh` asks the relay first.
     public func remoteAccountAvatar(refresh: Bool = false) async throws -> Data? {
         let r = try await get("/control/remote/account/avatar" + (refresh ? "?refresh=1" : ""), token: true)
         if r.status == 404 || r.status == 503 || r.body.isEmpty { return nil }
@@ -594,7 +594,7 @@ public struct DaemonClient: Sendable {
         return AccountLinkResult.decode(r.body)
     }
 
-    /// The one-step sign-in: `{ ticket, token }` in one call (the daemon provisions, then links). An older daemon refuses
+    /// The one-step sign-in: `{ ticket, token }` in one call (the daemon provisions, then links). A daemon without the route refuses
     /// the pair with its "could not be read" sentence, so they go separately, ticket first, as before.
     public func remoteAccountLink(ticket: String, token: String) async throws -> AccountLinkResult {
         let body = try JSONEncoder().encode(["ticket": ticket, "token": token])
@@ -805,7 +805,7 @@ public struct DaemonClient: Sendable {
 
     // MARK: Chat and workspace actions
 
-    /// The models a chat can run, as Conductor's picker lists them; empty from an older daemon.
+    /// The models a chat can run, as Conductor's picker lists them; empty when the daemon sends none.
     public func chatModels() async -> [DaemonChatModel] {
         guard let r = try? await get("/control/models", token: true), r.status == 200,
               let body = try? JSONDecoder().decode(DaemonChatModels.self, from: r.body) else { return [] }

@@ -92,10 +92,10 @@ public struct DaemonAdapter: HostAdapter {
             ducklings: d.ducklings,
             looping: d.state == "working" ? d.looping : nil,
             archivedAt: d.archivedAt,
-            pondId: nonEmpty(d.pondId)
+            pondId: nonEmpty(d.pondId),
+            chatStatus: d.chatStatus
         )
         mapped.duckId = nonEmpty(d.duckId)
-        mapped.chatStatus = d.chatStatus
         return mapped
     }
 
@@ -126,7 +126,7 @@ public struct DaemonAdapter: HostAdapter {
                 return ChatMessage(id: m.id, role: role, text: m.text, at: m.at, turnId: m.turnId, cursor: m.cursor)
             }
         }
-        // Older daemon: only the last assistant turn is available.
+        // No transcript route (404): only the last assistant turn is available.
         guard let last = try await client.lastMessage(replyTarget: target), !last.text.isEmpty else { return [] }
         let digest = SHA256.hash(data: Data(last.text.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         return [ChatMessage(id: "last-\(digest)", role: .assistant, text: last.text, at: nil, turnId: nil)]
@@ -135,7 +135,7 @@ public struct DaemonAdapter: HostAdapter {
     public func transcriptPage(for session: HostSession, limit: Int, before: String?) async throws -> TranscriptPage {
         let target = Self.historyTarget(session)
         guard let t = try await client.transcript(replyTarget: target, limit: limit, before: before) else {
-            // Older daemon: no paging, only the last turn.
+            // No transcript route (404): no paging, only the last turn.
             guard before == nil else { return TranscriptPage(messages: [], nextBefore: nil) }
             return TranscriptPage(messages: try await transcript(for: session, limit: limit), nextBefore: nil)
         }

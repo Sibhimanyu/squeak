@@ -4,7 +4,8 @@ import Testing
 
 @Suite struct QuietLoaderAndRulesTests {
     private func session(_ extra: String) throws -> DaemonSession {
-        try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k","state":"working","origin":"conductor"\#(extra)}"#.utf8))
+        let sent = extra.contains("chatStatus") ? "" : #","chatStatus":{"working":false,"busy":false,"recent":true}"#
+        return try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k","state":"working","origin":"conductor"\#(sent)\#(extra)}"#.utf8))
     }
 
     @Test func hostWaitingIsOptionalAndReachesTheMark() throws {

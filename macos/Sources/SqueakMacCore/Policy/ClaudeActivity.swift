@@ -21,7 +21,7 @@ public enum ClaudeActivity: Equatable, Sendable {
     /// `ducklings.onlyDucklings` says Claude waits on a foreground duckling (`hostDucklingsOnly`). A row with no
     /// `chatStatus` (not ruled on yet) reads as nothing running.
     public static func of(_ s: HostSession) -> ClaudeActivity {
-        guard s.chatStatus?.working == true else { return .none }
+        guard s.chatStatus.working else { return .none }
         guard s.state == .working else { return .ducklingsOnly(turnOpen: false) }
         return s.hostDucklingsOnly == true ? .ducklingsOnly(turnOpen: true) : .claude
     }

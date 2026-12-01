@@ -57,7 +57,7 @@ struct SidebarTreeTests {
 
     @Test func nativeChatsGroupByRepoAndFolderWithoutAConductorChip() throws {
         let json = """
-        {"active":[{"key":"claude:abc","agent":"claude","origin":"squeak","state":"working","title":"Fix it",
+        {"active":[{"key":"claude:abc","chatStatus":{"working":false,"busy":false,"recent":true},"agent":"claude","origin":"squeak","state":"working","title":"Fix it",
         "repoName":"squeak","branch":"sib/mallard","cwd":"/w/squeak/mallard","replyTarget":"claude:abc"}]}
         """
         let native = try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8)).sessions.map { DaemonAdapter.map($0) }[0]

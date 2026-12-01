@@ -309,7 +309,7 @@ public enum WebAppLink {
     public static let fallbackBase = "https://squeak-60083782173.development.catalystserverless.in/app/index.html"
 
     /// The page the link opens: the hosted relay's own `<origin>/app/index.html` (from the daemon's `signInUrl`), else the fallback.
-    /// `webUrl` (the daemon's `hosted.webUrl`, the web app's own home) wins when it is https; older daemons do not send it.
+    /// `webUrl` (the daemon's `hosted.webUrl`, the web app's own home) wins when it is https; the daemon sends it only when hosted.
     public static func base(signInUrl: String?, webUrl: String? = nil) -> String {
         if let webUrl, let w = URLComponents(string: webUrl), w.scheme == "https", let host = w.host, !host.isEmpty {
             return "https://\(host)\(w.port.map { ":\($0)" } ?? "")" + (w.path.isEmpty || w.path == "/" ? "/" : w.path)

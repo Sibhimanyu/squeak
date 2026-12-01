@@ -21,7 +21,7 @@ public struct DirectoryLoad: Equatable, Sendable {
         n >= 1 && n <= backoff.count ? backoff[n - 1] : steady
     }
 
-    /// True while a retry is owed: never loaded, not an old host.
+    /// True while a retry is owed: never loaded, not a host without the route.
     public var needsRetry: Bool { !loaded && !unsupported }
     public var nextDelay: TimeInterval { Self.delay(afterFailures: max(failures, 1)) }
     /// The sidebar shows "Loading ponds…" (or nothing) rather than the empty message.

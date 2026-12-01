@@ -27,13 +27,13 @@ public struct Duckling: Hashable, Codable, Sendable, Identifiable {
     public var reportedAt: Date?
     /// A background command's exit code once it ended; nil for subagents, for a host that does not say, and while running.
     public var exitCode: Int?
-    /// A running subagent's live progress from the host (all nil from an older host, and once it ended): its latest step as
+    /// A running subagent's live progress from the host (all nil when the host sends none, and once it ended): its latest step as
     /// a plain label, how many steps it has taken, and when the latest landed. `DucklingProgress` words them.
     public var currentStep: String?
     public var stepCount: Int?
     public var lastUpdateAt: Date?
     /// A background command that only waits (`sleep 600`) is the Duck's own timer, not a Duckling: when it ends, from the host
-    /// (nil for every real helper and from an older host). It is never counted, never a chip; the strip says "Waiting until".
+    /// (nil for every real helper and when the host sends none). It is never counted, never a chip; the strip says "Waiting until".
     public var wait: Wait?
     public var waitUntil: Date? { wait?.until }
     public var isWait: Bool { wait != nil }
@@ -142,7 +142,7 @@ public struct DucklingSet: Hashable, Codable, Sendable {
     public var running: Int
     /// Newest first.
     public var items: [Duckling]
-    /// The host says the chat's open turn waits on a foreground duckling and Claude itself does nothing; nil from an older host.
+    /// The host says the chat's open turn waits on a foreground duckling and Claude itself does nothing; nil when the host sends none.
     public var onlyDucklings: Bool?
 
     public init(running: Int, items: [Duckling] = [], onlyDucklings: Bool? = nil) {
@@ -151,7 +151,7 @@ public struct DucklingSet: Hashable, Codable, Sendable {
 
     enum CodingKeys: String, CodingKey { case running, items, onlyDucklings }
     /// Lenient: a bad item is skipped, a missing count is the running items. (A wholly wrong field decodes to nil
-    /// through `lenient`, which is how older hosts that omit it look.)
+    /// through `lenient`, which is how a host that omits it looks.)
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         items = (c.lenient([Failable<Duckling>].self, .items) ?? []).compactMap(\.value).filter { !$0.id.isEmpty }

@@ -16,11 +16,11 @@ public struct StatusRollup: Equatable, Sendable {
     /// A trivial count over the rows' `chatStatus` (the daemon's own `rollup` word is read where it sends one): the chats
     /// that need the person, the chats that work. Which word wins is the daemon's order (needs you, working, error), drawn
     /// here without a rule of its own: it only reads the counts.
-    public static func counting(_ statuses: [ChatStatus?]) -> StatusRollup {
-        let needs = statuses.compactMap { $0?.needsYou }
+    public static func counting(_ statuses: [ChatStatus]) -> StatusRollup {
+        let needs = statuses.compactMap(\.needsYou)
         let failed = needs.filter { $0.reason == .failed }.count
         let waiting = needs.count - failed
-        let working = statuses.filter { $0?.needsYou == nil && $0?.working == true }.count
+        let working = statuses.filter { $0.needsYou == nil && $0.working }.count
         let state: StreamGlyphState = waiting > 0 ? .waiting : (working > 0 ? .working : (failed > 0 ? .failed : .idle))
         return StatusRollup(state: state, working: working, needsYou: needs.count)
     }

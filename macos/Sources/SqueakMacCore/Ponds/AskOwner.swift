@@ -37,7 +37,7 @@ public enum AskOwner {
     }
 
     /// `.askOwner(label: "Ask Sibhi")` for a refused action the daemon says a grant could lift; nil for anything else (an
-    /// Owner-only action, an allowed one, an older daemon that sent no `askable`).
+    /// Owner-only action, an allowed one, a daemon that sent no `askable`).
     public static func offer(_ action: PondAction, can: PondCan, ownerName: String?) -> PondChrome.Start? {
         can.askable(action) ? .askOwner(label: "Ask \(firstName(ownerName))") : nil
     }

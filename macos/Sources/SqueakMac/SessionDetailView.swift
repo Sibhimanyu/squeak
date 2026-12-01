@@ -619,7 +619,7 @@ struct SessionDetail: View {
 
     /// The agent's last message, when it is the last thing in the chat and the chat needs you.
     private var needsYouMessageID: String? {
-        guard !liveInFlight, session.chatStatus?.needsYou?.reason != .failed, let last = model.displayMessages.last, last.role == .assistant else { return nil }
+        guard !liveInFlight, session.chatStatus.needsYou?.reason != .failed, let last = model.displayMessages.last, last.role == .assistant else { return nil }
         return last.id
     }
 

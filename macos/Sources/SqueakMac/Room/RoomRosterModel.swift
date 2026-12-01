@@ -13,7 +13,7 @@ final class RoomRosterModel {
     /// The one feed: a single poll per Pond, however many views read this model.
     private var poll: Task<Void, Never>?
     static let pollSeconds = 5
-    /// The daemon's dashboard numbers; nil from an older daemon (the page then counts its rows).
+    /// The daemon's dashboard numbers; nil when the daemon sends none (the page then counts its rows).
     private(set) var counts: PondCounts?
     /// Chats whose duck is closed: the dashboard's Closed filter.
     var closedSessions: Set<String> { Set((ducks ?? []).filter { $0.isOpen == false }.compactMap(\.currentSessionId)) }

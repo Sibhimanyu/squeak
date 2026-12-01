@@ -133,7 +133,7 @@ public struct NewChatForm: Sendable, Equatable {
     public private(set) var agent: NewChatAgent = .claude
     private var agentChosen = false
     public var text = ""
-    /// The daemon's models (empty until loaded or from an older daemon) and the chosen setup.
+    /// The daemon's models (empty until loaded or when the daemon lists none) and the chosen setup.
     public private(set) var models: [DaemonChatModel] = []
     public private(set) var setup = ChatSetup()
     private let store: ChatChoiceStore?

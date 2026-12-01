@@ -73,7 +73,7 @@ import Testing
     }
 
     @Test func aLocalChatReadsTheDaemonsStatus() {
-        func chat(_ status: ChatStatus?) -> HostSession {
+        func chat(_ status: ChatStatus) -> HostSession {
             var s = HostSession(key: SessionKey(provider: "squeak", hostSessionId: "x"), title: "x", repoName: "p", branch: nil, cwd: "/w", state: .finished, lastActivityAt: nil, workspaceName: "w")
             s.chatStatus = status
             return s
@@ -83,6 +83,6 @@ import Testing
         #expect(PondThreadState(chat(ChatStatus(working: false, busy: false, needsYou: .init(reason: .stalled), recent: true))) == .needsYou)
         #expect(PondThreadState(chat(ChatStatus(working: false, busy: false, needsYou: .init(reason: .failed), recent: true))) == .failed)
         #expect(PondThreadState(chat(ChatStatus(working: false, busy: false, recent: true))) == .finished)
-        #expect(PondThreadState(chat(nil)) == .finished)
+        #expect(PondThreadState(chat(.unruled)) == .finished)
     }
 }

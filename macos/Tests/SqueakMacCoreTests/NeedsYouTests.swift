@@ -47,10 +47,10 @@ struct NeedsYouTests {
         #expect(seen.errorSeenAt != nil && seen.needsYouReason == nil && !NeedsYou.failureCounts(seen))
     }
 
-    @Test func aRowFromAnOlderDaemonNeedsNobodyAndDrawsNothing() {
-        // No `chatStatus`: not working, not needing you, no mark, no crash.
+    @Test func aRowTheHostHasNotRuledOnNeedsNobodyAndDrawsNothing() {
+        // Unruled: not working, not needing you, no mark, no crash.
         let old = HostSession(key: SessionKey(provider: "squeak", hostSessionId: "o"), state: .blocked, lastActivityAt: now, alive: true)
-        #expect(old.chatStatus == nil && old.needsYouReason == nil && !NeedsYou.failureCounts(old) && !old.isLoopingNow)
+        #expect(old.chatStatus == .unruled && old.needsYouReason == nil && !NeedsYou.failureCounts(old) && !old.isLoopingNow)
         #expect(ChatMark.of(old, unread: false) == nil)
         #expect(StatusRollup.counting([old.chatStatus]).state == .idle)
         #expect(ClaudeActivity.of(old) == .none && !SessionOrdering.isActive(old))

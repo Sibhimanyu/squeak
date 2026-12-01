@@ -386,7 +386,7 @@ private func session(_ id: String = "n1", provider: String = "claude-squeak") ->
 struct NativeAdapterTests {
     @Test func discoversFromTheHostAndOverlaysTheDaemonsDisplayFields() async throws {
         let t = FakeTransport()
-        await t.json("GET", "/state", #"{"active":[{"key":"squeak-native:n1","agent":"claude","origin":"squeak","title":"Fix build","distinctTitle":"Fix build (2)","repoName":"squeak","branch":"fix-build","contextPercent":41}]}"#)
+        await t.json("GET", "/state", #"{"active":[{"key":"squeak-native:n1","chatStatus":{"working":false,"busy":false,"recent":true},"agent":"claude","origin":"squeak","title":"Fix build","distinctTitle":"Fix build (2)","repoName":"squeak","branch":"fix-build","contextPercent":41}]}"#)
         let daemon = DaemonClient(baseURL: URL(string: "http://127.0.0.1:8477")!, transport: t, tokenProvider: { "tok" })
         let a = nativeAdapter(Stub { _ in ok(nativeSessionsJSON) }, daemon: daemon)
         let found = try await a.discover()
@@ -491,7 +491,7 @@ struct NativeAdapterTests {
 
     @Test func registersInSessionSourcesAndWinsItsKeysOverTheDaemonAdapter() async throws {
         let t = FakeTransport()
-        await t.json("GET", "/state", #"{"active":[{"key":"squeak-native:n1","agent":"claude","origin":"squeak","state":"working","title":"Fix build","replyTarget":"squeak-native:n1"}]}"#)
+        await t.json("GET", "/state", #"{"active":[{"key":"squeak-native:n1","chatStatus":{"working":false,"busy":false,"recent":true},"agent":"claude","origin":"squeak","state":"working","title":"Fix build","replyTarget":"squeak-native:n1"}]}"#)
         let daemon = DaemonClient(baseURL: URL(string: "http://127.0.0.1:8477")!, transport: t, tokenProvider: { "tok" })
         let adapters = await SessionSources.adapters(client: daemon, native: host(Stub { _ in ok(nativeSessionsJSON) }))
         #expect(adapters.map(\.id) == ["squeak-native", "daemon"])

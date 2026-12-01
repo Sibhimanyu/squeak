@@ -28,7 +28,7 @@ extension ChatStatus {
 extension HostSession {
     /// A hand-built row that carries the daemon's word for it (for tests about layout and lists, not about the rule: the
     /// rule is the daemon's, tested there, and the fixtures above carry its answers).
-    func saying(_ status: ChatStatus?) -> HostSession {
+    func saying(_ status: ChatStatus) -> HostSession {
         var s = self
         s.chatStatus = status
         return s

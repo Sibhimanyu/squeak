@@ -2,7 +2,7 @@ import Foundation
 
 /// `/state` is 50+ KB and wanted by several readers (the broker's two adapters, usage, awake). This keeps the last
 /// answer and its ETag so an unchanged state costs a 304 and no decode, shares one read among readers that ask at
-/// once or within `window`, and hands back the same decoded value while the body is byte-identical. An older daemon
+/// once or within `window`, and hands back the same decoded value while the body is byte-identical. A daemon
 /// sends no ETag and gets plain reads, only de-duplicated.
 final class DaemonStateCache: @unchecked Sendable {
     private let window: TimeInterval

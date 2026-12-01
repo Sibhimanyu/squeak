@@ -3,14 +3,9 @@ import Testing
 @testable import SqueakMacCore
 
 /// The Mac app is shipped with the daemon it talks to (`DaemonInstaller` updates it at launch, never downgrades), so no
-/// comment in the app, Channels, Policy, Timeline or Updates explains a behaviour by an "older daemon" (06.6c). What the
+/// comment anywhere under Sources explains a behaviour by an "older daemon" (06.6c, widened to all of Sources in 06.6d). What the
 /// daemon always sends is required in decoding; what it sends only sometimes says that real reason.
 @Suite struct NoOlderDaemonTests {
-    /// Directories under `Sources` not scanned yet, each with why: Ponds and Room were reviewed in 06.6a, Adapters and
-    /// Model still hold their own older-daemon comments for a later slice.
-    private static let notScanned: [String] = ["SqueakMac/Ponds", "SqueakMac/Room", "SqueakMacCore/Ponds", "SqueakMacCore/Room",
-                                               "SqueakMacCore/Adapters", "SqueakMacCore/Model"]
-
     @Test func noCommentBlamesAnOlderDaemon() throws {
         let sources = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -19,16 +14,23 @@ import Testing
         var offenders: [String] = []
         var scanned = 0
         for case let url as URL in files where url.pathExtension == "swift" {
-            let path = url.path
-            if Self.notScanned.contains(where: { path.contains("/Sources/\($0)/") }) { continue }
             scanned += 1
             for (n, line) in try String(contentsOf: url, encoding: .utf8).components(separatedBy: "\n").enumerated()
             where line.contains(/(?i)\b(older|old) (daemons?|hosts?)\b/) {
                 offenders.append("\(url.lastPathComponent):\(n + 1)")
             }
         }
-        #expect(scanned > 80)
+        #expect(scanned > 150)
         #expect(offenders.isEmpty, "Older-daemon wording: \(offenders)")
+    }
+
+    /// 06.6d: the daemon's `/state` row always carries `chatStatus` (src/fleet/runtime.ts), so a row without it is not read.
+    @Test func stateRowWithoutChatStatusIsNotRead() throws {
+        let row = #"{"key":"k","chatStatus":{"activity":"working","working":true,"busy":true,"recent":true}}"#
+        let ok = try JSONDecoder().decode(DaemonSession.self, from: Data(row.utf8))
+        #expect(ok.chatStatus.working && ok.chatStatus.busy)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k"}"#.utf8)) }
+        #expect(DaemonAdapter.map(ok).chatStatus == ok.chatStatus)
     }
 
     @Test func accountAnswerAlwaysSaysWhetherItIsLinked() throws {

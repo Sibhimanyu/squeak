@@ -30,13 +30,13 @@ import Testing
         #expect(mixed.state == .working && mixed.working == 1 && mixed.needsYou == 1)
         #expect(try rollup(["failed-unseen"]).state == .failed)
         #expect(try rollup(["idle-old", "working"]).state == .working)
-        // A row with no `chatStatus` (an older daemon) is counted as nothing.
-        #expect(StatusRollup.counting([nil, nil]).state == .idle)
+        // A row the host has not ruled on is counted as nothing.
+        #expect(StatusRollup.counting([.unruled, .unruled]).state == .idle)
     }
 
     @Test func aChatWithOnlyADucklingRunningIsWorkingAndItsMarkIsStill() throws {
         let chat = try StatusFixture.session("duckling-only-working")
-        #expect(chat.chatStatus?.working == true && chat.chatStatus?.needsYou == nil)
+        #expect(chat.chatStatus.working && chat.chatStatus.needsYou == nil)
         #expect(ChatMark.of(chat, unread: false) == ChatMark(.working, quiet: true))
         #expect(StatusRollup.counting([chat.chatStatus]).state == .working)
         #expect(SessionOrdering.isActive(chat))
