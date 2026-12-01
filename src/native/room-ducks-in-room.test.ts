@@ -255,7 +255,7 @@ describe("waking", () => {
     expect(r.delivered[0]!.text).toContain("can you look at the build");
   });
 
-  it("wakes on a Duck's @mention in the agents level, never itself, and never a closed Duck", () => {
+  it("wakes on a Duck's @mention in the agents level, never itself, and a closed Duck opens", () => {
     const r = rig({ members: 1 });
     const pip = r.duck("Pip");
     const sage = r.duck("Sage");
@@ -266,7 +266,8 @@ describe("waking", () => {
       level: "agents",
       text: "@Sage @Mina @Pip the API changed",
     });
-    expect(r.delivered.map((d) => d.id)).toEqual([sage.s.id]);
+    expect(r.delivered.map((d) => d.id).sort()).toEqual([sage.s.id, mina.s.id].sort());
+    expect(r.store.duckRow(mina.d.id)!.state).toBe("open");
   });
 
   it("matches whole names, case-insensitively", () => {

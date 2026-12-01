@@ -369,18 +369,6 @@ export class RoomTasks extends EventEmitter {
     };
   }
 
-  /** Ducks holding an open Task (waiting on them or being worked): never closed for being quiet. */
-  busyDuckIds(): Set<string> {
-    const out = new Set<string>();
-    for (const p of this.o.store.listProjects()) {
-      for (const t of this.list(p.id)) {
-        if ((t.state === "working" || t.state === "waiting") && t.handedTo?.duckId) out.add(t.handedTo.duckId);
-        if (t.state === "waiting" && t.routing?.kind === "duck" && t.routing.duckId) out.add(t.routing.duckId);
-      }
-    }
-    return out;
-  }
-
   get(id: string): { job: RoomTask; projectId: string } | null {
     const r = this.o.store.roomJobRow(id);
     return r ? { job: JSON.parse(r.data) as RoomTask, projectId: r.projectId } : null;
@@ -911,7 +899,7 @@ export class RoomTasks extends EventEmitter {
     state: RoomThread["state"];
   }> {
     const tasks = this.o.store.roomJobRows(projectId).map((r) => JSON.parse(r.data) as RoomTask);
-    return this.o.room.duckCandidates(projectId, 30 * 24 * 3_600_000, { closed: true }).map((c) => {
+    return this.o.room.duckCandidates(projectId, 30 * 24 * 3_600_000).map((c) => {
       const texts: string[] = [];
       const add = (t: string | null | undefined): void => {
         const clean = (t ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -1195,7 +1183,6 @@ export class RoomTasks extends EventEmitter {
   /** Suggested jobs of this pond, best fit for `session`'s duck first (the agent's `open_jobs`). */
   openFor(projectId: string, session: SessionRow): Array<{ job: RoomTask; why: string }> {
     const marks = this.o.store.latestRoomMarks(projectId);
-    // a closed duck is not a candidate, so it is offered nothing.
     const me = this.o.room.duckCandidates(projectId, JOB_MATCH_WINDOW_MS).find((c) => c.session?.id === session.id);
     if (!me) return [];
     const out: Array<{ job: RoomTask; why: string; score: number }> = [];
@@ -1228,9 +1215,6 @@ export class RoomTasks extends EventEmitter {
     const job = found.job;
     if (job.state !== "waiting") throw new TaskError("That task is no longer open.", 409);
     if (job.approval) throw new TaskError("That task is waiting for the Owner's approval.", 409);
-    if (this.o.store.duckOf(session.id).state === "closed") {
-      throw new TaskError("You are closed, so you can't take jobs; the person can reopen you.", 409);
-    }
     const c = job.claim;
     if (c && c.sessionId === session.id) {
       throw new TaskError(
@@ -1390,9 +1374,7 @@ export class RoomTasks extends EventEmitter {
             if (id) {
               const s = this.o.store.getSession(id);
               const inPond =
-                s &&
-                !s.archivedAt &&
-                this.o.room.candidates(projectId, Infinity, { closed: true }).some((c) => c.session.id === s.id);
+                s && !s.archivedAt && this.o.room.candidates(projectId, Infinity).some((c) => c.session.id === s.id);
               if (!s || !inPond) throw new TaskError("That thread isn't available in this pond any more.", 409);
               duck = this.o.room.duckOfSession(s);
               // The person picked that very thread: it continues there, wherever it is.
@@ -1519,7 +1501,7 @@ export class RoomTasks extends EventEmitter {
     job.state = "working";
     job.handedTo = { sessionId: s.id, duckId: duck.id, title: this.o.room.duckName(s), newThread: false };
     job.updatedAt = this.now();
-    // The person sending a job to a closed duck reopens it.
+    // A job handed to a Closed Duck opens it.
     this.o.room.setOpenById(duck.id, true);
     try {
       await this.o.send(s.id, this.briefingOf(projectId, job, duck) + this.attachLines(projectId, job, s.cwd));
@@ -1600,6 +1582,8 @@ export class RoomTasks extends EventEmitter {
       throw new TaskError(error instanceof Error ? error.message : "Could not start a thread.", 409);
     }
     this.o.store.attachSessionToDuck(duck.id, child.id);
+    // A new thread is a turn: a Closed Duck given the job opens (it emits when the flag changes).
+    this.o.room.setOpenById(duck.id, true);
     this.o.room.emitDuck(duck.id);
     job.state = "working";
     job.handedTo = {

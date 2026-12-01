@@ -44,7 +44,7 @@ describe("the Duck state column (an older native.db has a column of 'on' / 'off'
     const store = new NativeStore(dbPath);
 
     expect(store.duckRow(ids.open)).toMatchObject({ name: "Pip", state: "open" });
-    expect(store.duckRow(ids.closed)).toMatchObject({ state: "closed", lastName: "Moss" });
+    expect(store.duckRow(ids.closed)).toMatchObject({ state: "closed", name: "Moss" });
     for (const table of ["ducks", "session_ducks"]) {
       expect(columns(store, table)).toContain("state");
       expect(columns(store, table)).not.toContain("duty");

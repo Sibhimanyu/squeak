@@ -8,7 +8,7 @@ import { Room, duckMentionTokens, mentionedToken } from "./room.js";
 import { RoomTasks } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 
-/** Names are masks: A Closed Duck is known by its chat title, and an @mention of that title wakes it. */
+/** A Closed Duck keeps its name; its chat title and session id still name it, and an @mention wakes it. */
 
 function rig() {
   const store = new NativeStore(":memory:");
@@ -53,20 +53,20 @@ describe("Closed Ducks by title", () => {
     expect(r.store.duckRow(off.d.id)!.state).toBe("open");
   });
 
-  it("an @mention of the session id wakes it too, and a Duck's mention never does", () => {
+  it("an @mention of the session id wakes it too, and so does a Duck's mention of its name", () => {
     const r = rig();
     const off = r.offDuck("Login redirect bug");
     r.room.personPost(r.project.id, `@${off.s.id} are you there?`);
     expect(r.delivered.map((d) => d.id)).toEqual([off.s.id]);
-    const again = r.offDuck("Settings page polish");
+    const again = r.offDuck("Settings page polish", "Sage");
     r.delivered.length = 0;
     r.room.agentPost(r.store.createSession({ cwd: r.dir, agent: "claude", model: "m", permissionMode: "default" }), {
       kind: "message",
       level: "agents",
-      text: "@Settings page polish ping",
+      text: "@Sage ping",
     });
-    expect(r.delivered).toHaveLength(0);
-    expect(r.store.duckRow(again.d.id)!.state).toBe("closed");
+    expect(r.delivered.map((d) => d.id)).toEqual([again.s.id]);
+    expect(r.store.duckRow(again.d.id)!.state).toBe("open");
   });
 
   it("an @mention of the title that asks for work is a Task for that Duck", () => {

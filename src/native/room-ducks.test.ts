@@ -120,14 +120,14 @@ describe("ducks", () => {
     await until("event: thread");
     expect(buf).toContain('"open":false');
     expect(buf).toContain(`"sessionId":"${s.id}"`);
-    // A name is worn while open only: reopened the Duck takes a fresh one, which a rename then replaces.
+
     expect(await (await h.call("POST", url, { open: true })).json()).toEqual({ open: true });
     await h.call("PATCH", `/native/sessions/${s.id}/duck`, { name: "Pip" });
     await until('"name":"Pip"');
     await reader.cancel();
   });
 
-  it("a closed duck is not a candidate, gets no open jobs, cannot claim, and is not woken by agents", async () => {
+  it("a closed duck stays a candidate, gets open jobs, can claim, and an agent's message opens it", async () => {
     const h = await server();
     const a = h.chat("Layout builder");
     const b = h.chat("Other work");
@@ -137,16 +137,14 @@ describe("ducks", () => {
     const job = h.srv.jobs.get(made.id)!.job;
     expect(job.suggestion?.sessionId).toBe(a.id);
     h.srv.room.setOpen(a.id, false);
-    expect(h.srv.room.candidates(h.project.id, Infinity).map((c) => c.session.id)).not.toContain(a.id);
-    expect(h.srv.room.candidates(h.project.id, Infinity, { closed: true }).map((c) => c.session.id)).toContain(a.id);
-    expect(h.srv.jobs.rank(h.project.id, "fix the layout builder spacing")).toEqual([]);
-    expect((await h.tool(a, "open_jobs")).content[0]!.text).toBe("No open jobs fit this chat.");
+    expect(h.srv.room.candidates(h.project.id, Infinity).map((c) => c.session.id)).toContain(a.id);
+    expect(h.srv.jobs.rank(h.project.id, "fix the layout builder spacing").length).toBeGreaterThan(0);
+    expect((await h.tool(a, "open_jobs")).content[0]!.text).not.toBe("No open jobs fit this chat.");
     const claim = await h.tool(a, "claim_job", { jobId: job.id });
-    expect(claim.isError).toBe(true);
-    expect(claim.content[0]!.text).toMatch(/closed/);
+    expect(claim.isError).not.toBe(true);
     const wake = await h.tool(b, "send_to_chat", { chatId: a.id, message: "hello there" });
-    expect(wake.isError).toBe(true);
-    expect(wake.content[0]!.text).toMatch(/closed/);
+    expect(wake.isError).not.toBe(true);
+    expect(h.store.duckOf(a.id).state).toBe("open");
   });
 
   it("a person's message to a closed duck reopens it", async () => {

@@ -1003,7 +1003,6 @@ export class AgentTools {
       target = this.deps.store.listDucks(pond.id).find((d) => d.name?.toLowerCase() === want);
       if (!target?.name) throw new ToolError(`No duck named ${args.toDuck.trim()} in this pond.`);
       if (target.currentSessionId === s.id) throw new ToolError("That is you: do the work yourself.");
-      if (target.state === "closed") throw new ToolError(`${target.name} is closed; hand the work to someone else.`);
     }
     const body = args.text.trim();
     const parent = jobs.currentFor(s.id);
@@ -1389,9 +1388,6 @@ export class AgentTools {
     const target = this.deps.store.getSession(chatId);
     if (!target) throw new ToolError("No chat with that id.");
     if (message.length > LIMITS.maxMessage) throw new ToolError(messageTooLong());
-    if (this.deps.store.duckOf(chatId).state === "closed") {
-      throw new ToolError("That chat is closed; the person has to reopen it or message it themselves.");
-    }
     const targetKey = `${s.id}>${chatId}`;
     if (this.perTarget.full(targetKey)) {
       const sentence = waitUntil(
@@ -1411,6 +1407,8 @@ export class AgentTools {
     this.cleared(s, "send");
     const header = `[Message from the Squeak chat "${s.title ?? "Untitled"}" (${s.id}). Reply in this chat; it can read your answer with read_chat.]`;
     const { queued } = await this.deps.send(chatId, `${header}\n\n${message}`);
+    // A message that starts a turn in a Closed Duck's chat opens the Duck (ADR 0007).
+    this.openDuckOf(target);
     this.mirrorToRoom(s, chatId, message, summary);
     this.deps.post(s.id, "squeak/agent-message", {
       text: `Sent to "${target.title ?? "Untitled"}"`,
@@ -1419,6 +1417,16 @@ export class AgentTools {
       queued,
     });
     return queued ? "Queued: that chat is busy and will get it next." : "Sent; that chat is working on it.";
+  }
+
+  /** A Closed Duck that was given work opens its tab; never fails the send. */
+  private openDuckOf(chat: SessionRow): void {
+    try {
+      const duck = this.deps.store.duckBySession(chat.id);
+      if (duck && duck.state === "closed") this.deps.room?.setOpenById(duck.id, true);
+    } catch (error) {
+      logger.warn("could not open the duck", { error: String(error) });
+    }
   }
 
   /** A sent message also lands in the room's agents level, from the sender; never fails the send. */
