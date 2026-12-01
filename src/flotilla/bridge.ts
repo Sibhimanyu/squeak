@@ -620,6 +620,7 @@ export class FlotillaBridge {
       this.host.respond(cmd.requestId, {
         decision: "allow",
         answers: Normalizer.answersFor(request.payload, cmd.answer),
+        approver: { kind: "person", id: from.id, name: from.name },
       });
       await this.service.ripple(pondId, "answered a question", { id: from.id, name: from.name }).catch(() => undefined);
       return;

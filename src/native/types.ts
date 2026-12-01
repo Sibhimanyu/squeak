@@ -39,6 +39,8 @@ export interface Resolution {
   message?: string;
   /** Answers to an AskUserQuestion, merged into the tool's input. */
   answers?: unknown;
+  /** Who answered (21.8). Absent on a request answered before 21.8. */
+  approver?: MessageAuthor;
 }
 
 /** What a client may answer a request with: `allowEditsForChat` = allow this and keep a rule for edits inside the workspace. */
@@ -178,10 +180,19 @@ export interface MessageRow {
   author?: MessageAuthor;
 }
 
+/** Who wrote a chat item (21.8). No author at all reads as the owner (`authorKindOf`). */
+export type AuthorKind = "person" | "duck" | "room" | "owner";
+
 export interface MessageAuthor {
   id: string;
   name: string;
+  /** Absent on an author written before 21.8: a person (a pond member). */
+  kind?: AuthorKind;
 }
+
+/** The kind of whoever wrote a chat item: an item with no author is the owner's own. */
+export const authorKindOf = (item: { author?: MessageAuthor | undefined }): AuthorKind =>
+  item.author ? (item.author.kind ?? "person") : "owner";
 
 export interface RequestRow {
   id: string;

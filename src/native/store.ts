@@ -30,6 +30,7 @@ import type {
   ProjectSettingsRow,
   MergeMethod,
   TurnRow,
+  AuthorKind,
   MessageAuthor,
 } from "./types.js";
 
@@ -319,6 +320,18 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
       CREATE INDEX IF NOT EXISTS room_posts_thread ON room_posts(thread_of);
     `);
   },
+  // Chat item authors (21.8): who wrote a message or queued prompt (`author_kind`: person, duck, room or owner) beside the
+  // `author_id`/`author_name` already there. Additive; old rows stay NULL and read as before (no author id: the owner,
+  // an id: a person). The data backfill is the separate guarded `backfillAuthorKinds`. native.db is copied first
+  // (`backupBeforeMigration`).
+  (db) => {
+    for (const table of ["messages", "queue"]) {
+      const have = new Set(
+        (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name),
+      );
+      if (!have.has("author_kind")) db.exec(`ALTER TABLE ${table} ADD COLUMN author_kind TEXT`);
+    }
+  },
 ];
 
 /**
@@ -326,8 +339,9 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
  * once). Never two untested migrations in one release.
  */
 const BACKUP_BEFORE: ReadonlyMap<number, string> = new Map([
-  [MIGRATIONS.length - 3, "backup-before-idempotency-keys"],
-  [MIGRATIONS.length - 2, "backup-before-memory-entries"],
+  [MIGRATIONS.length - 4, "backup-before-idempotency-keys"],
+  [MIGRATIONS.length - 3, "backup-before-memory-entries"],
+  [MIGRATIONS.length - 1, "backup-before-chat-item-author"],
 ]);
 
 /** Posts a pond's room keeps; the oldest go when a new one lands past this. */
@@ -428,10 +442,15 @@ export interface RoomPostRow {
   at: number;
 }
 
-const authorOf = (r: Record<string, unknown>): { author?: MessageAuthor } =>
-  typeof r.author_id === "string" && typeof r.author_name === "string"
-    ? { author: { id: r.author_id, name: r.author_name } }
-    : {};
+const AUTHOR_KINDS: ReadonlySet<string> = new Set(["person", "duck", "room", "owner"]);
+const authorOf = (r: Record<string, unknown>): { author?: MessageAuthor } => {
+  if (typeof r.author_name !== "string") return {};
+  const kind =
+    typeof r.author_kind === "string" && AUTHOR_KINDS.has(r.author_kind) ? (r.author_kind as AuthorKind) : null;
+  // The owner's own writes carry no author: absent reads as the owner.
+  if (typeof r.author_id !== "string") return {};
+  return { author: { id: r.author_id, name: r.author_name, ...(kind ? { kind } : {}) } };
+};
 
 export interface DiffCommentRow {
   id: string;
@@ -1402,9 +1421,18 @@ export class NativeStore {
     if (role === "agent") payload = compactPayload(kind, payload) ?? payload;
     const info = this.db
       .prepare(
-        "INSERT INTO messages (session_id,role,kind,payload,created_at,author_id,author_name) VALUES (?,?,?,?,?,?,?)",
+        "INSERT INTO messages (session_id,role,kind,payload,created_at,author_id,author_name,author_kind) VALUES (?,?,?,?,?,?,?,?)",
       )
-      .run(sessionId, role, kind, JSON.stringify(payload ?? null), createdAt, author?.id ?? null, author?.name ?? null);
+      .run(
+        sessionId,
+        role,
+        kind,
+        JSON.stringify(payload ?? null),
+        createdAt,
+        author?.id ?? null,
+        author?.name ?? null,
+        author?.kind ?? null,
+      );
     if (housekeeping?.hidden) this.db.prepare("UPDATE messages SET hidden=1 WHERE seq=?").run(info.lastInsertRowid);
     if (!housekeeping?.quiet && !housekeeping?.hidden)
       this.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(createdAt, sessionId);
@@ -1452,7 +1480,7 @@ export class NativeStore {
   helperRows(sessionId: string, sinceIso: string, limit = 20_000): MessageRow[] {
     const rows = this.db
       .prepare(
-        `SELECT seq, session_id, role, kind, payload, created_at, author_id, author_name FROM messages INDEXED BY messages_session_created
+        `SELECT seq, session_id, role, kind, payload, created_at, author_id, author_name, author_kind FROM messages INDEXED BY messages_session_created
            WHERE session_id=? AND role='agent' AND created_at>=?
            AND (kind='assistant' OR kind='user' OR kind LIKE 'system/task_%')
            AND payload NOT LIKE '%"parent_tool_use_id":"%'
@@ -1487,8 +1515,11 @@ export class NativeStore {
   /** Whether anyone other than the owner (a pond member) has written in this chat. */
   hasGuestAuthor(sessionId: string): boolean {
     return (
-      this.db.prepare("SELECT 1 FROM messages WHERE session_id=? AND author_id IS NOT NULL LIMIT 1").get(sessionId) !==
-      undefined
+      this.db
+        .prepare(
+          "SELECT 1 FROM messages WHERE session_id=? AND author_id IS NOT NULL AND (author_kind IS NULL OR author_kind='person') LIMIT 1",
+        )
+        .get(sessionId) !== undefined
     );
   }
   lastSeq(sessionId: string): number {
@@ -1625,9 +1656,19 @@ export class NativeStore {
     const createdAt = nowIso();
     this.db
       .prepare(
-        "INSERT INTO queue (id,session_id,text,created_at,author_id,author_name,client_nonce,room) VALUES (?,?,?,?,?,?,?,?)",
+        "INSERT INTO queue (id,session_id,text,created_at,author_id,author_name,author_kind,client_nonce,room) VALUES (?,?,?,?,?,?,?,?,?)",
       )
-      .run(id, sessionId, text, createdAt, author?.id ?? null, author?.name ?? null, clientNonce ?? null, room ? 1 : 0);
+      .run(
+        id,
+        sessionId,
+        text,
+        createdAt,
+        author?.id ?? null,
+        author?.name ?? null,
+        author?.kind ?? null,
+        clientNonce ?? null,
+        room ? 1 : 0,
+      );
     return {
       id,
       sessionId,
@@ -1868,6 +1909,36 @@ export class NativeStore {
         const root = this.threadRootOf(r.reply_to);
         if (root !== r.id) changed += set.run(root, r.id).changes;
       }
+      this.recordMigration(key);
+    })();
+    return changed;
+  }
+
+  /**
+   * 21.8, once (`chat-item-author-kinds`, after a copy of `native.db`): a user message or queued prompt written before
+   * `author_kind` existed gets its kind: no author id is the owner's own, an id is a person (a pond member). Idempotent;
+   * returns how many rows changed, or null when the backup failed (nothing touched, the next start tries again).
+   */
+  backfillAuthorKinds(): number | null {
+    const key = "chat-item-author-kinds";
+    if (this.migrationDone(key)) return 0;
+    if (!this.backupBeforeMigration(`backup-before-${key}`)) return null;
+    let changed = 0;
+    this.db.transaction(() => {
+      changed += this.db
+        .prepare(
+          "UPDATE messages SET author_kind='owner' WHERE role='user' AND author_kind IS NULL AND author_id IS NULL",
+        )
+        .run().changes;
+      changed += this.db
+        .prepare("UPDATE messages SET author_kind='person' WHERE author_kind IS NULL AND author_id IS NOT NULL")
+        .run().changes;
+      changed += this.db
+        .prepare("UPDATE queue SET author_kind='owner' WHERE author_kind IS NULL AND author_id IS NULL")
+        .run().changes;
+      changed += this.db
+        .prepare("UPDATE queue SET author_kind='person' WHERE author_kind IS NULL AND author_id IS NOT NULL")
+        .run().changes;
       this.recordMigration(key);
     })();
     return changed;

@@ -348,7 +348,15 @@ describe("two Macs over one store", () => {
     await B.bridge.answer(pondId, threadId, "q1", "4000");
     expect((await A.bridge.runCommands(pondId))[0]).toMatchObject({ ok: true, kind: "answer" });
     expect(A.host.responded).toEqual([
-      { requestId: "q1", resolution: { decision: "allow", answers: { "Which port?": "4000" } } },
+      {
+        requestId: "q1",
+        resolution: {
+          decision: "allow",
+          answers: { "Which port?": "4000" },
+          // the member who answered is the approver (21.8)
+          approver: { kind: "person", id: expect.any(String), name: "Aarav" },
+        },
+      },
     ]);
     await A.bridge.flush();
     await expect(B.bridge.answer(pondId, threadId, "q1", "3000")).rejects.toMatchObject({ status: 409 });

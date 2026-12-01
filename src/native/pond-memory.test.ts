@@ -141,7 +141,7 @@ describe("migration to Memory entries", () => {
     ins.run("nb_3", p.id, "migrated", "earlier ducks", 3, 7);
     ins.run("nb_4", p.id, "no author", null, 4, 8);
     old.db.exec("DELETE FROM host_migrations WHERE name='backup-before-memory-entries'");
-    old.db.pragma(`user_version = ${MIGRATIONS.length - 2}`);
+    old.db.pragma(`user_version = ${MIGRATIONS.length - 3}`);
     old.close();
     for (let pass = 0; pass < 2; pass++) {
       const store = new NativeStore(file);
