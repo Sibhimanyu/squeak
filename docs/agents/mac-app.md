@@ -133,3 +133,4 @@ one shared view above the pages, `PondPageChrome`). Esc steps back one level (`E
   sends the flag, closing a Duck tab in the classic strip only hides it for this run (`TabStore.closeDuck`, memory only,
   forgotten by `reconcileDucks` when the roster stops listing it Open); the Duck stays Open and the tab is back after a
   relaunch or when the Duck is chosen again. The new-layout strip (`PondWorkspaceStrip`) already drew Ducks from the roster.
+- Closed Ducks in the @ picker (cd/mac-picker-closed-names): `RoomThread.heading` is the Duck's name, open or closed, so the picker row and the inserted `@token` read the name (the daemon's `duckMentionTokens` matches the name for every Duck and the chat title only for a Closed one). A nameless import falls back to its chat title, else "Untitled chat". Typing a Closed Duck's chat title no longer finds it in the picker (the title still wakes it if typed by hand).
