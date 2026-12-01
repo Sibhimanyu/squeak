@@ -169,8 +169,9 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
         let t = title.trimmingCharacters(in: .whitespaces)
         return t.isEmpty ? "Duck" : t
     }
-    /// What the Duck is known by in lists: its name while open; its chat title when closed (names are masks).
-    public var heading: String { isOpen ? duckName : RoomRoster.closedHeading(title: title) }
+    /// What the Duck is known by in the @ picker: its name while open; its chat title when closed (what a mention of a Closed
+    /// Duck types). The roster rows use `RosterDuck.heading` (the name) instead.
+    public var heading: String { isOpen ? duckName : RoomRoster.untitledFallback(title) }
 
     public init(
         sessionId: String, title: String, agent: String? = nil, state: RoomThreadState, workingOn: String? = nil, workingOnAt: Int64? = nil,

@@ -3,7 +3,7 @@ import Testing
 
 @testable import SqueakMacCore
 
-/// Names are masks: A Closed Duck is known by its chat title.
+/// A Closed Duck is known by its name; with none (a nameless import) by its chat title.
 @Suite struct ClosedByTitleTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     func ms(_ ago: TimeInterval) -> Int64 { Int64((now.timeIntervalSince1970 - ago) * 1000) }
@@ -19,22 +19,22 @@ import Testing
     @Test func closedRowLeadsWithTheTitleAndSaysWhenItWentOff() {
         let off = PondDuck(id: "a", name: "Pip", isOpen: false, currentSessionId: "s", lastActiveAt: ms(3 * 86_400 + 60), chatTitle: "Zoom Marketplace review fixes", lastSummary: "Fixed the review comments.")
         let row = RoomRoster.row(off, now: now)
-        #expect(row.heading == "Zoom Marketplace review fixes")
+        #expect(row.heading == "Pip" && row.chatTitle == "Zoom Marketplace review fixes")
         #expect(row.presenceLine == "Closed 3d ago" && row.lastSummary == "Fixed the review comments.")
-        // No title: never the name.
-        #expect(RoomRoster.row(PondDuck(id: "b", name: "Pip", isOpen: false), now: now).heading == "Untitled chat")
+        // No name sent and no title: "Untitled chat".
+        #expect(RoomRoster.row(PondDuck(id: "b", name: "Pip", isOpen: false, wearsName: false), now: now).heading == "Untitled chat")
         // Open keeps its name.
         #expect(RoomRoster.row(PondDuck(id: "c", name: "Pip", chatTitle: "Whatever"), now: now).heading == "Pip")
     }
 
-    @Test func searchFindsClosedDucksByTitleAndSummaryNotByName() {
+    @Test func searchFindsClosedDucksByNameTitleAndSummary() {
         let ducks = [
             PondDuck(id: "a", name: "Pip", isOpen: false, lastActiveAt: ms(10), chatTitle: "Zoom Marketplace review fixes", lastSummary: "Fixed the dark mode toggle."),
             PondDuck(id: "b", name: "Sage", lastActiveAt: ms(10), chatTitle: "Unrelated"),
         ]
         #expect(RoomRoster.visible(ducks, query: "marketplace", now: now).map(\.id) == ["a"])
         #expect(RoomRoster.visible(ducks, query: "dark mode", now: now).map(\.id) == ["a"])
-        #expect(RoomRoster.visible(ducks, query: "pip", now: now).isEmpty)
+        #expect(RoomRoster.visible(ducks, query: "pip", now: now).map(\.id) == ["a"])
         #expect(RoomRoster.visible(ducks, query: "sage", now: now).map(\.id) == ["b"])
     }
 

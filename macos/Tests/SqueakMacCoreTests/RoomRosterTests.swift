@@ -21,6 +21,27 @@ import Testing
         #expect(RoomRoster.header(4) == "Ducks \u{00B7} 4" && RoomRoster.closedLabel(1) == "Closed \u{00B7} 1")
     }
 
+    @Test func aClosedDuckIsKnownByItsNameNotItsChatTitle() throws {
+        let kiwi = PondDuck(id: "k", name: "Kiwi", isOpen: false, lastActiveAt: ms(10), chatTitle: "Fix the login bug")
+        #expect(RoomRoster.row(kiwi, now: now).heading == "Kiwi")
+        // The host's heading can be the chat title for a Closed Duck: the name still wins.
+        let old = try PondRowJSON.duck(#"{"id":"k","name":"Kiwi","open":false,"chatTitle":"Fix the login bug","heading":"Fix the login bug"}"#)
+        #expect(RoomRoster.row(old, now: now).heading == "Kiwi")
+        // No name sent: the chat title stands in, else "Untitled chat".
+        let bare = try PondRowJSON.duck(#"{"id":"n","open":false,"chatTitle":"Fix the login bug"}"#)
+        #expect(RoomRoster.row(bare, now: now).heading == "Fix the login bug")
+        let none = try PondRowJSON.duck(#"{"id":"m","open":false}"#)
+        #expect(RoomRoster.row(none, now: now).heading == "Untitled chat")
+    }
+
+    @Test func headerDucksStayOpenOnesOnly() {
+        let ducks = [
+            PondDuck(id: "k", name: "Kiwi", isOpen: false, lastActiveAt: ms(10), chatTitle: "Fix the login bug"),
+            PondDuck(id: "o", name: "Olive", lastActiveAt: ms(20)),
+        ]
+        #expect(RoomDucks.headerDucks(roster: ducks, now: now).map(\.name) == ["Olive"])
+    }
+
     @Test func defaultListIsAvailableOnlyAndSearchCoversEveryDuck() {
         let ducks = [
             PondDuck(id: "a", name: "Ada", role: "Layout builder", lastActiveAt: ms(7200)),
