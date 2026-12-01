@@ -59,6 +59,7 @@ import {
   type SummaryWriterPort,
 } from "./room-handoff-summary.js";
 import { stripNumberSuffix } from "./store.js";
+import { Conversation } from "./conversation.js";
 import { AttachmentError, checkAttachments, RoomAttachments, type RoomAttachment } from "./room-attachments.js";
 import { ROOM_CANVAS_CARDS_MAX, ROOM_DETAIL_MAX, ROOM_MAX_TEXT } from "../shared/room-documents.js";
 
@@ -74,9 +75,6 @@ export const ROOM_FULL_BODY_MAX = 20_000;
 /** The posts that tell people a Duck's state changed; the ones a solo Pond skips. */
 export const STATUS_KINDS: readonly RoomPostKind[] = ["working", "done"];
 export const ROOM_LEVELS: readonly RoomLevel[] = ["room", "agents"];
-
-/** Duck-to-Duck wakes in a row, with no person between, before the Ducks pause (16.6). */
-const DUCK_WAKES_IN_A_ROW_MAX = 8;
 
 export class RoomError extends Error {}
 
@@ -530,7 +528,7 @@ export class Room extends EventEmitter {
     this.emit("post", row);
     if (duckToDuck && !summary) this.summariseLater(row);
     // A person's post ends the run of Duck-to-Duck wakes (16.6).
-    if (row.authorKind === "person") this.duckWakes.delete(row.projectId);
+    if (row.authorKind === "person") this.conversation.personPosted(row.projectId);
     if (!input.noWake) this.wake(row);
     return row;
   }
@@ -593,23 +591,35 @@ export class Room extends EventEmitter {
       const targets = new Map<string, string>();
       const woke = new Set<string>();
       const card = row.replyTo ? this.store.roomPostById(row.replyTo) : null;
-      if (card?.sessionId && row.authorKind === "person") {
-        targets.set(
-          card.sessionId,
-          `[Room] ${row.authorName} commented on your plan "${card.text}":\n${row.text.trim()}`,
-        );
-      }
-      // Squeak's own lines (a Stream line, a status) never wake anyone, open or Closed.
-      if (row.text && row.kind === "message" && row.authorKind !== "squeak") {
-        for (const duck of this.store.listDucks(row.projectId)) {
-          const sid = duck.currentSessionId;
-          if (!sid || sid === row.sessionId || targets.has(sid)) continue;
-          if (!mentionedToken(row.text, duckMentionTokens(duck, this.store.getSession(sid)?.title))) continue;
+      const ducks = this.store.listDucks(row.projectId).map((d) => {
+        const title = d.currentSessionId ? (this.store.getSession(d.currentSessionId)?.title ?? null) : null;
+        return { id: d.id, name: d.name, state: d.state, currentSessionId: d.currentSessionId, title };
+      });
+      const routes = this.conversation.wakes(
+        row.projectId,
+        {
+          authorKind: row.authorKind,
+          kind: row.kind,
+          level: row.level,
+          text: row.text,
+          sessionId: row.sessionId,
+          replyTo: row.replyTo,
+        },
+        {
+          ducks,
+          threadHolder: card?.sessionId ?? null,
           // A message that is already a Task routed to this Duck reaches it as the Task, not as a second nudge.
-          if (this.routedTo(row.id, duck.id)) continue;
-          // Ducks waking each other with no person between stop at the cap (16.6).
-          if (row.authorKind === "agent" && !this.countDuckWake(row.projectId)) continue;
-          if (duck.state === "closed") {
+          routedTo: (duckId) => this.routedTo(row.id, duckId),
+          isWorkLike: () => false,
+        },
+      );
+      for (const route of routes) {
+        if (route.why === "thread") {
+          targets.set(route.to, `[Room] ${row.authorName} commented on your plan "${card?.text}":\n${row.text.trim()}`);
+        } else if (route.why === "mention") {
+          const duck = ducks.find((d) => d.id === route.to)!;
+          const sid = duck.currentSessionId!;
+          if (route.reopen) {
             // Anyone's mention gives a Closed Duck work (ADR 0007).
             this.setOpenById(duck.id, true);
             woke.add(sid);
@@ -631,37 +641,21 @@ export class Room extends EventEmitter {
     }
   }
 
-  /**
-   * Ducks waking each other (an @mention or a hand-off) in a row since a person last posted, per Pond, in memory (a
-   * restart resets it). Hand-offs count; the decider's pick and a person's mention do not (16.6).
-   */
-  private readonly duckWakes = new Map<string, { n: number; said: boolean }>();
-
-  /** Count one Duck-to-Duck wake; false (and the one Room line, once) when the cap of 8 in a row is reached. */
-  private countDuckWake(projectId: string): boolean {
-    const w = this.duckWakes.get(projectId) ?? { n: 0, said: false };
-    this.duckWakes.set(projectId, w);
-    if (w.n < DUCK_WAKES_IN_A_ROW_MAX) {
-      w.n += 1;
-      return true;
+  /** Delivery's routing table and the Duck-to-Duck wake cap (spec 21). */
+  private readonly conversation = new Conversation((projectId, text) => {
+    try {
+      this.post({
+        projectId,
+        author: { kind: "squeak", name: "Squeak" },
+        kind: "message",
+        level: "room",
+        text,
+        noWake: true,
+      });
+    } catch (error) {
+      logger.warn("room pause line failed", { error: String(error) });
     }
-    if (!w.said) {
-      w.said = true;
-      try {
-        this.post({
-          projectId,
-          author: { kind: "squeak", name: "Squeak" },
-          kind: "message",
-          level: "room",
-          text: DUCKS_PAUSED_LINE,
-          noWake: true,
-        });
-      } catch (error) {
-        logger.warn("room pause line failed", { error: String(error) });
-      }
-    }
-    return false;
-  }
+  });
 
   /** True when the message is a Task that was routed straight to `duckId` (an @mention hand-off). */
   private routedTo(messageId: string, duckId: string): boolean {
@@ -721,7 +715,8 @@ export class Room extends EventEmitter {
       if (this.postedThisTurn(s.id, input.kind)) return null;
     }
     // A hand-off to a named Duck is a Duck-to-Duck wake too: past the cap it is refused (16.6).
-    if (input.noWake && input.toSessionId && !this.countDuckWake(pond.id)) throw new RoomError(DUCKS_PAUSED_LINE + ".");
+    if (input.noWake && input.toSessionId && !this.conversation.countDuckWake(pond.id))
+      throw new RoomError(DUCKS_PAUSED_LINE + ".");
     const hour = this.now() - 3_600_000;
     const recent = (this.sent.get(s.id) ?? []).filter((t) => t > hour);
     if (recent.length >= ROOM_AGENT_POSTS_PER_HOUR) {

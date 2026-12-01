@@ -244,7 +244,7 @@ export class NativeServer {
       new RoomTasks({
         store: options.store,
         room: this.room,
-        send: (id, text) => host.send(id, text, { room: true }),
+        send: (id, text, o) => host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) }),
         newThread: (projectId, text, title, attach) => this.starter.jobThread(projectId, text, title, attach),
         notebook: (projectId) => this.notebook.forBriefing(projectId),
         start: (spec) => this.starter.startDuck(spec),

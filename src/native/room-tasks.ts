@@ -7,6 +7,7 @@ import { logger } from "../utils/logger.js";
 import { defaultTitleCall, TITLE_TIMEOUT_MS, type TitleModelCall } from "./auto-title.js";
 import { Decider, haikuDecider, type DeciderDuck, type DeciderModelPort, type ScoredDuck } from "./decider.js";
 import { duckMentionTokens, mentionedToken, mentions, type HostEvents, type Room, type RoomThread } from "./room.js";
+import { routeByRules, type Route } from "./conversation.js";
 import { DEFAULT_MAX_WORKING_DUCKS } from "./project-settings.js";
 import { pondOf } from "./pond-of.js";
 import { AttachmentError, stripAttachmentLines } from "./room-attachments.js";
@@ -264,7 +265,7 @@ export interface RoomTasksOptions {
   store: NativeStore;
   room: Room;
   /** A new turn for an existing chat, from the person (queued if busy). */
-  send: (sessionId: string, text: string) => Promise<unknown>;
+  send: (sessionId: string, text: string, opts?: { fromRoom?: { postId: string } }) => Promise<unknown>;
   /** A new thread in the pond with `text`, run by the owner's defaults (used when `start` is absent). */
   newThread: (projectId: string, text: string, title: string, attach?: (cwd: string) => string) => Promise<SessionRow>;
   /** Starts a fresh session for `duck` in `place` (creating the stream when it is new) with its identity. */
@@ -400,10 +401,14 @@ export class RoomTasks extends EventEmitter {
   attach(host: HostEvents): () => void {
     const onPost = (p: RoomPostRow): void => {
       if (p.authorKind !== "person" || p.kind !== "message" || p.level !== "room") return;
-      // "make it a task" is rules, not a model: it works with the check switched off.
-      if (this.fromMention(p)) return;
-      if (asksForTask(p.text)) this.fromPhrase(p);
-      else this.check(p);
+      // The Conversation's table says what the post is for; a mention or a thread comment is delivered by the Room,
+      // so the model never second-guesses it as a Task. "make it a task" is rules, not a model: it works with the check off.
+      const route = this.routeOf(p);
+      if (route?.why === "thread") return;
+      if (route?.why === "mention") {
+        if (!this.fromMention(p, route.to) && asksForTask(p.text)) this.fromPhrase(p);
+      } else if (route?.to === "decider") this.fromPhrase(p);
+      else if (!route) this.check(p);
     };
     const onEvent = (e: HostEvent): void => {
       try {
@@ -491,9 +496,9 @@ export class RoomTasks extends EventEmitter {
    * A person's message that @mentions a Duck and asks it for work ("@Pixel fix the login") is a Task for that Duck at
    * once, no decider. A bare ping ("@Pixel thanks") and a name that is no Duck's stay ordinary chat. True when handled.
    */
-  private fromMention(post: RoomPostRow): boolean {
+  private fromMention(post: RoomPostRow, duckId: string): boolean {
     try {
-      const duck = this.mentionedDuck(post.projectId, post.text);
+      const duck = this.o.store.duckRow(duckId);
       if (!duck) return false;
       const token = mentionedToken(
         post.text,
@@ -510,6 +515,33 @@ export class RoomTasks extends EventEmitter {
       logger.warn("@mention hand-off failed", { error: String(error) });
       return false;
     }
+  }
+
+  /** What the Conversation's table says a person's post is for, by the rules alone (null: only the model can tell). */
+  private routeOf(post: RoomPostRow): Route | null {
+    const card = post.replyTo ? this.o.store.roomPostById(post.replyTo) : null;
+    return routeByRules(
+      {
+        authorKind: post.authorKind,
+        kind: post.kind,
+        level: post.level,
+        text: post.text,
+        sessionId: post.sessionId,
+        replyTo: post.replyTo,
+      },
+      {
+        ducks: this.o.store.listDucks(post.projectId).map((d) => ({
+          id: d.id,
+          name: d.name,
+          state: d.state,
+          currentSessionId: d.currentSessionId,
+          title: d.currentSessionId ? (this.o.store.getSession(d.currentSessionId)?.title ?? null) : null,
+        })),
+        threadHolder: card?.sessionId ?? null,
+        routedTo: () => false,
+        isWorkLike: () => false,
+      },
+    );
   }
 
   /** The Duck of the pond @mentioned in `text`; the longest matching name wins ("@Pip Squeak" is not "Pip"). */
@@ -1532,6 +1564,18 @@ export class RoomTasks extends EventEmitter {
     }
   }
 
+  /**
+   * The Room post a Task's first turn links back to: the message that made it, when that message @mentions the Duck it
+   * goes to (a mention hand-off), like a plain mention's nudge does (16.1b). Read from the stored message, so it holds
+   * after a restart or a wait.
+   */
+  private fromRoomFor(job: RoomTask, duck: DuckRow): { postId: string } | undefined {
+    const post = this.o.store.roomPostById(job.messageId);
+    if (!post || post.kind !== "message" || post.authorKind === "squeak") return undefined;
+    const title = duck.currentSessionId ? this.o.store.getSession(duck.currentSessionId)?.title : null;
+    return mentionedToken(post.text, duckMentionTokens(duck, title)) ? { postId: post.id } : undefined;
+  }
+
   /** Hands the job to `duck`: the next turn of its current chat when that is in the place, else a fresh session there. */
   private async handTo(
     projectId: string,
@@ -1550,7 +1594,12 @@ export class RoomTasks extends EventEmitter {
     // A job handed to a Closed Duck opens it.
     this.o.room.setOpenById(duck.id, true);
     try {
-      await this.o.send(s.id, this.briefingOf(projectId, job, duck) + this.attachLines(projectId, job, s.cwd));
+      const fromRoom = this.fromRoomFor(job, duck);
+      await this.o.send(
+        s.id,
+        this.briefingOf(projectId, job, duck) + this.attachLines(projectId, job, s.cwd),
+        ...(fromRoom ? [{ fromRoom }] : []),
+      );
     } catch (error) {
       delete job.handedTo;
       job.state = "waiting";

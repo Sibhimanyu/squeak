@@ -137,7 +137,7 @@ export async function runHost(supportDir: string): Promise<void> {
   const jobs = new RoomTasks({
     store,
     room,
-    send: (id, text) => host.send(id, text, { room: true }),
+    send: (id, text, o) => host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) }),
     newThread: (projectId, text, title, attach) => starter.jobThread(projectId, text, title, attach),
     notebook: (projectId) => notebook.forBriefing(projectId),
     start: (spec) => starter.startDuck(spec),
