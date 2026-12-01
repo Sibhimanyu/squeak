@@ -65,5 +65,11 @@ export function pondOf(store: NativeStore, s: PondSession, opts: PondOfOptions =
       null
     );
   }
-  return store.getProjectByRoot(s.cwd) ?? (real !== s.cwd ? store.getProjectByRoot(real) : null);
+  return (
+    store.getProjectByRoot(s.cwd) ??
+    (real !== s.cwd ? store.getProjectByRoot(real) : null) ??
+    // A project registered before 07.5 may store a symlink path: compare its folder after realpath too.
+    store.listProjects().find((p) => realFolder(p.rootPath) === real) ??
+    null
+  );
 }
