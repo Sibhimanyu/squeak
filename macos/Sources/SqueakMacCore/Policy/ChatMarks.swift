@@ -51,7 +51,7 @@ public struct ChatMark: Equatable, Sendable {
     }
 
     /// The mark a chat shows, or nil (the age shows): read from the daemon's `chatStatus`, never derived. A row with no
-    /// `chatStatus` (an older daemon) shows none. `unread` is the person's own record (`ChatSeenLog`), not the daemon's.
+    /// `chatStatus` (not ruled on yet) shows none. `unread` is the person's own record (`ChatSeenLog`), not the daemon's.
     public static func of(_ s: HostSession, unread: Bool) -> ChatMark? {
         guard let status = s.chatStatus else { return nil }
         if let reason = s.needsYouReason {

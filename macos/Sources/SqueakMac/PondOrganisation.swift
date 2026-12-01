@@ -84,7 +84,7 @@ final class PondOrderStore {
     }
 
     func load(host: NativeHostClient) async {
-        // A thrown error (host down) keeps what we have; nil is an older host (404).
+        // A thrown error (host down) keeps what we have; nil is a host without the route (404).
         let result: PondOrderState?
         do { result = try await host.pondOrder() } catch { return }
         guard let remote = result else { hostKnowsRoute = false; return }

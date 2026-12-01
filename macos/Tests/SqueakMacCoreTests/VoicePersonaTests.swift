@@ -4,11 +4,12 @@ import Testing
 
 @Suite struct VoicePersonaTests {
     private func decode(_ json: String) throws -> VoiceSettings {
-        try JSONDecoder().decode(VoiceSettings.self, from: Data(json.utf8))
+        try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(json))
     }
 
-    @Test func aDaemonWithoutPersonasHidesTheSection() throws {
-        #expect(try decode(#"{"mode":"gateway"}"#).persona == nil)
+    @Test func theDaemonAlwaysSendsAPersona() throws {
+        #expect(try decode(#"{"mode":"gateway"}"#).persona != nil)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data("{}", drop: ["persona"])) }
     }
 
     @Test func readsTheStyleAndItsDescription() throws {

@@ -3,7 +3,7 @@ import Testing
 @testable import SqueakMacCore
 
 private func voice(_ json: String) -> VoiceSettings {
-    try! JSONDecoder().decode(VoiceSettings.self, from: Data(json.utf8))
+    try! JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(json))
 }
 
 private func gateway(_ state: GatewayStatusState = .ok, version: String? = "0.11.0", latest: String? = "0.11.0", update: Bool = false) -> GatewayView {
@@ -83,8 +83,6 @@ private func facts(_ v: VoiceSettings?, gateway g: GatewayView? = gateway(), set
         #expect(pin("off")?.state == .done)
         #expect(pin("none")?.state == .todo && pin("none")?.action == .setPin)
         #expect(pin("unknown")?.state == .working)
-        // An older daemon without PIN management has no PIN step at all.
-        #expect(PhoneCallsChecklist(facts(voice(#"{"mode":"gateway","callee":"101"}"#))).step(.pin) == nil)
     }
 
     @Test func realisticVoiceStatesAreOptionalAndCarryTheirButton() {

@@ -82,7 +82,7 @@ public enum NaturalSetupOutcome: Sendable, Equatable {
 public enum NaturalSetup {
     public static let requestBody = Data("{}".utf8)
 
-    /// `{}` for Kokoro (what an older daemon expects), `{"engine":"<id>"}` for any other.
+    /// `{}` for Kokoro (the route's default engine), `{"engine":"<id>"}` for any other.
     public static func requestBody(engine: String?) -> Data {
         guard let engine, engine != NaturalVoice.kokoroID else { return requestBody }
         return (try? JSONSerialization.data(withJSONObject: ["engine": engine], options: [.sortedKeys])) ?? requestBody

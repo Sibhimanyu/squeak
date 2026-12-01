@@ -43,16 +43,16 @@ import Testing
         #expect(VoiceSettings(mode: "direct").testBlockedReason == "No extension is set yet, so no call can be placed.")
         #expect(VoiceSettings(mode: "direct", callee: "101").testBlockedReason == nil)
         #expect(VoiceSettings(mode: "gateway", defaultCallee: "102").testBlockedReason == nil)
-        let v = try JSONDecoder().decode(VoiceSettings.self, from: Data(#"{"mode":"direct","callee":"101","lastTest":{"at":5,"status":"ringing"}}"#.utf8))
+        let v = try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"mode":"direct","callee":"101","lastTest":{"at":5,"status":"ringing"}}"#))
         #expect(v.isRinging && v.lastTest?.at == 5)
         let body = try JSONSerialization.jsonObject(with: VoiceSettings.testRequestBody()) as? [String: Any]
         #expect(body?.count == 1 && body?["test"] as? Bool == true)
     }
 
     @Test func decodesTheDaemonsAnswer() throws {
-        let body = Data(#"{"mode":"gateway","callee":"101","defaultCallee":null}"#.utf8)
+        let body = try VoiceJSON.data(#"{"mode":"gateway","callee":"101","defaultCallee":null}"#)
         let v = try JSONDecoder().decode(VoiceSettings.self, from: body)
-        #expect(v == VoiceSettings(mode: "gateway", callee: "101", defaultCallee: nil) && v.isOn)
+        #expect(v.mode == "gateway" && v.callee == "101" && v.defaultCallee == nil && v.isOn)
     }
 
     @Test func voiceIsLinkableAndGrouped() {
@@ -90,11 +90,11 @@ import Testing
 
     @Test func decodesThePinFieldAndItsAbsence() throws {
         for (raw, state) in [("set", PinState.set), ("off", .off), ("none", .none), ("unknown", .unknown)] {
-            let v = try JSONDecoder().decode(VoiceSettings.self, from: Data(#"{"mode":"direct","pin":"\#(raw)"}"#.utf8))
+            let v = try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"mode":"direct","pin":"\#(raw)"}"#))
             #expect(v.pinState == state)
         }
-        let old = try JSONDecoder().decode(VoiceSettings.self, from: Data(#"{"mode":"direct","callee":null}"#.utf8))
-        #expect(old.pin == nil && old.pinState == nil)
+        // The daemon always sends `pin`: a body without it is not read.
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"mode":"direct"}"#, drop: ["pin"])) }
     }
 
     @Test func effectivePolicyFollowsPinStateWithoutChangingSavedChoices() throws {
@@ -138,11 +138,11 @@ import Testing
 
     @Test func decodesPolicyAndToleratesUnknown() throws {
         let d = JSONDecoder()
-        let v = try d.decode(VoiceSettings.self, from: Data(#"{"mode":"direct","policy":{"outgoing":"skip","incoming":"ask"}}"#.utf8))
+        let v = try d.decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"mode":"direct","policy":{"outgoing":"skip","incoming":"ask"}}"#))
         #expect(v.policy == PinPolicy(outgoing: .skip, incoming: .ask))
-        let odd = try d.decode(VoiceSettings.self, from: Data(#"{"mode":"direct","policy":{"outgoing":"maybe","incoming":7}}"#.utf8))
+        let odd = try d.decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"mode":"direct","policy":{"outgoing":"maybe","incoming":7}}"#))
         #expect(odd.policy == PinPolicy(outgoing: .ask, incoming: .ask))
-        let none = try d.decode(VoiceSettings.self, from: Data(#"{"mode":"direct"}"#.utf8))
+        let none = try d.decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"mode":"direct"}"#))
         #expect(none.policy == nil)
     }
 }
@@ -150,10 +150,16 @@ import Testing
 @Suite struct NaturalVoiceTests {
     @Test func decodesTheDaemonsNaturalVoiceAndHidesWhenAbsent() throws {
         let d = JSONDecoder()
-        let on = try d.decode(VoiceSettings.self, from: Data(#"{"mode":"gateway","natural":{"installed":true,"enabled":true,"voice":"af_heart"}}"#.utf8))
-        #expect(on.natural == NaturalVoice(installed: true, enabled: true, voice: "af_heart"))
-        let old = try d.decode(VoiceSettings.self, from: Data(#"{"mode":"gateway"}"#.utf8))
-        #expect(old.natural == nil)
+        let on = try d.decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"mode":"gateway","natural":{"installed":true,"enabled":true,"voice":"af_heart","engine":"kokoro","emotion":"off","speed":1,"engines":[],"voices":[]}}"#))
+        #expect(on.natural == NaturalVoice(installed: true, enabled: true, voice: "af_heart", engine: "kokoro", emotion: "off", speed: 1))
+        // The daemon always sends `natural`, and in it `engine`, `emotion`, `speed`, `engines` and `voices`.
+        #expect(throws: DecodingError.self) { try d.decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"mode":"gateway"}"#, drop: ["natural"])) }
+        for key in ["engine", "emotion", "speed", "engines", "voices"] {
+            var natural = try #require(VoiceJSON.defaults["natural"] as? [String: Any])
+            natural[key] = nil
+            let body = try VoiceJSON.data(natural: natural)
+            #expect(throws: DecodingError.self) { try d.decode(VoiceSettings.self, from: body) }
+        }
     }
 
     @Test func requestsCarryOnlyWhatChanged() throws {
@@ -174,20 +180,20 @@ import Testing
      "engine":"qwen3","emotion":"strong",
      "engines":[{"id":"kokoro","label":"Kokoro (fast, plain)","summary":"Fast","size":"about 350 MB","installed":true,"emotion":false,"voices":[{"id":"af_heart","label":"Heart"}],"voice":"af_heart","licence":"Apache-2.0"},
                 {"id":"qwen3","label":"Qwen3-TTS (expressive)","summary":"Expressive","size":"about 3 GB","installed":true,"emotion":true,"voices":[{"id":"Ryan","label":"Ryan"}],"voice":"Ryan","licence":"Apache-2.0"},
-                {"id":"ming","label":"Ming","installed":false,"emotion":true,"voices":[]}]}}
+                {"id":"ming","label":"Ming","summary":"Slow","installed":false,"emotion":true,"voices":[]}]}}
     """#
 
-    @Test func oldDaemonIsKokoroOnly() throws {
-        let v = try JSONDecoder().decode(VoiceSettings.self, from: Data(#"{"mode":"gateway","natural":{"installed":true,"enabled":true,"voice":"bf_emma"}}"#.utf8))
+    @Test func kokoroAloneHasNoEngineList() throws {
+        let v = try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"mode":"gateway","natural":{"installed":true,"enabled":true,"voice":"bf_emma","engine":"kokoro","emotion":"off","speed":1,"engines":[],"voices":[]}}"#))
         let n = try #require(v.natural)
-        #expect(!n.hasEngines && n.engine == nil && n.emotion == nil)
+        #expect(!n.hasEngines && n.engine == "kokoro" && n.emotion == "off")
         #expect(n.currentEngineID == "kokoro" && !n.hasEmotion("kokoro"))
         #expect(n.voiceOptions(for: "kokoro").map(\.id) == NaturalVoice.voices.map(\.id))
-        #expect(n.emotionLevel == .subtle)
+        #expect(n.emotionLevel == .off)
     }
 
     @Test func newPayloadCarriesEnginesVoicesAndEmotion() throws {
-        let n = try #require(try JSONDecoder().decode(VoiceSettings.self, from: Data(Self.payload.utf8)).natural)
+        let n = try #require(try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(Self.payload)).natural)
         #expect(n.hasEngines && n.engines.count == 3 && n.currentEngineID == "qwen3")
         #expect(n.currentEngine?.label == "Qwen3-TTS (expressive)" && n.currentEngine?.size == "about 3 GB")
         #expect(n.voiceOptions(for: "qwen3").first == NaturalVoiceOption(id: "Ryan", label: "Ryan"))
@@ -197,9 +203,11 @@ import Testing
         #expect(n.voiceOptions(for: "ming").isEmpty)
     }
 
-    @Test func voicesMayBeBareStrings() throws {
-        let n = try #require(try JSONDecoder().decode(VoiceSettings.self, from: Data(#"{"natural":{"installed":true,"enabled":false,"voice":"a","voices":["a","b"]}}"#.utf8)).natural)
+    @Test func aVoiceIsAnIdAndALabel() throws {
+        let n = try #require(try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"natural":{"installed":true,"enabled":false,"voice":"a","engine":"kokoro","emotion":"off","speed":1,"engines":[],"voices":[{"id":"a","label":"A"},{"id":"b","label":"B"}]}}"#)).natural)
         #expect(n.voiceOptions(for: "kokoro").map(\.id) == ["a", "b"])
+        // A bare string is not a voice: the daemon sends `{ id, label }` for each.
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"natural":{"installed":true,"enabled":false,"voice":"a","engine":"kokoro","emotion":"off","speed":1,"engines":[],"voices":["a","b"]}}"#)) }
     }
 
     @Test func requestBodyCarriesEngineAndEmotion() throws {
@@ -222,11 +230,12 @@ import Testing
 
 @Suite struct QuickWorkspacesTests {
     @Test func decodesPresentAndAbsent() throws {
-        let v = try JSONDecoder().decode(VoiceSettings.self, from: Data(#"{"mode":"direct","favorites":[{"n":1,"workspace":"k","label":"L"}],"workspaces":[{"key":"k","label":"L"}]}"#.utf8))
+        let v = try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"mode":"direct","favorites":[{"n":1,"workspace":"k","label":"L"}],"workspaces":[{"key":"k","label":"L"}]}"#))
         #expect(v.favorites == [FavoriteWorkspace(n: 1, workspace: "k", label: "L")])
         #expect(v.workspaces == [WorkspaceChoice(key: "k", label: "L")])
-        let old = try JSONDecoder().decode(VoiceSettings.self, from: Data(#"{"mode":"direct"}"#.utf8))
-        #expect(old.favorites == nil && old.workspaces == nil)
+        for key in ["favorites", "workspaces"] {
+            #expect(throws: DecodingError.self) { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"mode":"direct"}"#, drop: [key])) }
+        }
     }
 
     @Test func requestBodyBytes() {

@@ -14,7 +14,7 @@ public struct ChatFeed: Equatable, Sendable {
     public var turns: [TimelineTurn]
     /// Steer steps the agent has not taken in yet: drawn dimmed, in their place.
     public var waitingSteers: Set<String>
-    /// Steers the host holds that are not a step of any turn held here (an older host): drawn dimmed after the turns.
+    /// Steers the host holds that are not a step of any turn held here (a steer whose step is not in the timeline yet): drawn dimmed after the turns.
     public var looseSteers: [NativePendingStack.Card]
     /// The turn whose last row is the text being written (the running one).
     public var streamingTurn: String?
@@ -25,7 +25,7 @@ public struct ChatFeed: Equatable, Sendable {
         var waiting: Set<String> = []
         // Not read by the agent yet: our own press the host has not named, or a host step that says so ("running").
         // Only the steps say it, never the pending cards beside them, so a steer cannot dim, light and dim again as
-        // two streams arrive in either order. (An older host's steps are always done: drawn solid, once.)
+        // two streams arrive in either order. (A step with no `running` status is done: drawn solid, once.)
         for turn in turns.suffix(6) {
             for step in turn.steps where step.kind == .steer && step.status == .running { waiting.insert(step.id) }
         }

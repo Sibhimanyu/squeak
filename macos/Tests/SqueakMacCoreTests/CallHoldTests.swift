@@ -3,10 +3,11 @@ import Testing
 @testable import SqueakMacCore
 
 @Suite struct CallHoldTests {
-    private func view(_ json: String) throws -> VoiceSettings { try JSONDecoder().decode(VoiceSettings.self, from: Data(json.utf8)) }
+    private func view(_ json: String) throws -> VoiceSettings { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(json)) }
 
-    @Test func anOlderDaemonHidesTheGroup() throws {
-        #expect(try view(#"{"mode":"gateway"}"#).hold == nil)
+    @Test func theDaemonAlwaysSendsHold() throws {
+        #expect(try view(#"{"mode":"gateway"}"#).hold != nil)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data("{}", drop: ["hold"])) }
     }
 
     @Test func decodesTheHoldObjectAndFillsDefaults() throws {

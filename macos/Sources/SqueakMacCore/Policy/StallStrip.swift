@@ -29,7 +29,7 @@ public struct StallStrip: Equatable, Sendable {
     }
 
     /// The strip for a chat, or nil. A row with a `chatStatus` is judged by it alone (so a Duckling-only stall shows it);
-    /// an older daemon's row falls back to its `stalled` field. Keep waiting only exists on Squeak's own host.
+    /// a row with none yet falls back to its `stalled` field. Keep waiting only exists on Squeak's own host.
     public static func of(chatStatus: ChatStatus?, stall: DaemonStall?, canKeepWaiting: Bool, now: Date = Date()) -> StallStrip? {
         let stalled = chatStatus.map { $0.needsYou?.reason == .stalled } ?? (stall != nil)
         guard stalled else { return nil }

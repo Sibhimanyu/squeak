@@ -166,7 +166,7 @@ extension AppModel {
             if chatModels.isEmpty { chatModels = DemoData.chatModels }
             return
         }
-        // Opening the chat warms its agent, once per opening; an older host's 404 is ignored.
+        // Opening the chat warms its agent, once per opening; a host without the route (404) is ignored.
         if native.warmGate.shouldWarm(key) { Task { await nativeAdapter.warm(s) } }
         // A keep-alive every 30 minutes while the chat stays on screen (this task ends with it).
         let keepAlive = Task { [weak self] in
@@ -373,7 +373,7 @@ extension AppModel {
 
     func refreshNativeRules(_ s: HostSession) async {
         guard let c = nativeControls(for: s) else { return }
-        // nil (404, an older host) hides the section; a failed read keeps what was last shown.
+        // nil (the host has no rules route, 404) hides the section; a failed read keeps what was last shown.
         do {
             let rules = try await c.rules(for: s)
             if native.key == s.key, rules != native.rules { native.rules = rules }
@@ -445,7 +445,7 @@ extension AppModel {
         nativeCardAction(s) { c, card in await c.respond(requestId: card.id, allow: true, message: nil, answers: nil) }
     }
 
-    /// Allow this request and keep an allow rule for the chat. An older host says to update the service.
+    /// Allow this request and keep an allow rule for the chat. A host that refuses answers with its own sentence.
     func nativeAllowForSession(_ s: HostSession) {
         nativeCardAction(s) { c, card in
             let r = await c.allowForSession(requestId: card.id)

@@ -9,7 +9,7 @@ public enum NotifyChannel: String, Sendable, CaseIterable {
 }
 
 public enum NotifyFinished: String, Sendable, CaseIterable, Equatable {
-    /// Chats Squeak can answer (the daemon's "replyable"; an older daemon says "conductor" for the same).
+    /// Chats Squeak can answer (the daemon's "replyable"; "conductor" is the spelling from before the host became an add-on, still read from stored settings).
     case replyable, all, off
     public init?(rawValue: String) {
         switch rawValue {

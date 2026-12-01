@@ -7,11 +7,13 @@ import Testing
         DaemonChatModel(id: "opus", agent: "claude", label: "Opus 5.5", levels: ["low", "high", "xhigh"], defaultLevel: "high"),
         DaemonChatModel(id: "haiku", agent: "claude", label: "Haiku", levels: []),
     ]
-    private func view(_ json: String) throws -> VoiceSettings { try JSONDecoder().decode(VoiceSettings.self, from: Data(json.utf8)) }
+    private func view(_ json: String) throws -> VoiceSettings { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(json)) }
 
-    @Test func anOlderDaemonHidesTheRow() throws {
+    @Test func theDaemonAlwaysSendsThePresetList() throws {
+        // `chatModels` is always there (empty when none); `newChatModel` is null for the workspace's usual model.
         let v = try view(#"{"mode":"gateway"}"#)
-        #expect(v.chatModels == nil && v.newChatModel == nil)
+        #expect(v.chatModels == [] && v.newChatModel == nil)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data("{}", drop: ["chatModels"])) }
     }
 
     @Test func decodesThePickAndThePresets() throws {
@@ -56,9 +58,10 @@ import Testing
         #expect(CallNewChatModel.summary(.init(id: "haiku"), in: models) == "Haiku")
     }
 
-    @Test func callFlowTogglesDecodeAndHideWhenAbsent() throws {
-        let old = try view("{}")
-        #expect(old.offerWaitingChat == nil && old.menusByVoice == nil)
+    @Test func callFlowTogglesAreAlwaysSent() throws {
+        for key in ["offerWaitingChat", "menusByVoice"] {
+            #expect(throws: DecodingError.self) { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data("{}", drop: [key])) }
+        }
         let v = try view(#"{"offerWaitingChat":false,"menusByVoice":true}"#)
         #expect(v.offerWaitingChat == false && v.menusByVoice == true)
     }

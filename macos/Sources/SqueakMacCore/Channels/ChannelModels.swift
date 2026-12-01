@@ -117,7 +117,7 @@ public struct RemoteStatus: Decodable, Sendable, Equatable {
         public var name: String
         public var pairedAt: Date?
         public var revokedAt: Date?
-        /// "account": added through the owner's Squeak account (older daemons: nil).
+        /// "account": added through the owner's Squeak account (nil for a device paired with a code).
         public var via: String?
         /// True when no code was entered: the account was enough.
         public var addedAutomatically: Bool?
@@ -142,7 +142,7 @@ public struct RemoteStatus: Decodable, Sendable, Equatable {
         public var name: String
         public var code: String
         public var requestedAt: Date?
-        /// "account": a browser signed in to the owner's Squeak account asks to be added (older daemons: nil).
+        /// "account": a browser signed in to the owner's Squeak account asks to be added (nil for a code request).
         public var via: String?
         public var email: String?
         public var isAccountRequest: Bool { via == "account" }
@@ -160,7 +160,7 @@ public struct RemoteStatus: Decodable, Sendable, Equatable {
             email = c.lenient(String.self, .email)
         }
     }
-    /// The Squeak account linked to this Mac; nil when none (or an older daemon).
+    /// The Squeak account linked to this Mac; nil when none.
     public struct Account: Decodable, Sendable, Equatable {
         public var email: String
         public init(email: String) { self.email = email }

@@ -7,10 +7,10 @@ public struct PhoneCallsFacts: Sendable, Equatable {
     /// False while the daemon does not answer: nothing can be known, so nothing is claimed.
     public var daemonReachable: Bool
     public var voice: VoiceSettings?
-    /// The daemon predates phone calls.
+    /// The daemon has no `/control/voice` route (404): calls are not offered.
     public var voiceOutdated: Bool
     public var gateway: GatewayView?
-    /// False once the gateway routes answered 404/503 (an older daemon, or no phone channel database).
+    /// False once the gateway routes answered 404/503 (no phone channel database).
     public var gatewayAvailable: Bool
     public var naturalSetup: NaturalSetupStatus?
     /// A test call is being placed right now (before the daemon has said "ringing").

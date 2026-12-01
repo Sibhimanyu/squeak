@@ -95,9 +95,9 @@ import Testing
     }
 
     @Test func decodesPauseTolerantly() throws {
-        func v(_ j: String) throws -> VoiceSettings { try JSONDecoder().decode(VoiceSettings.self, from: Data(j.utf8)) }
-        let old = try v(#"{"mode":"gateway"}"#)
-        #expect(!old.pauseKnown && old.pause == nil)
+        func v(_ j: String) throws -> VoiceSettings { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(j)) }
+        // The daemon always sends the `pause` key (null while not paused): a body without it is not read.
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data("{}", drop: ["pause"])) }
         let off = try v(#"{"mode":"gateway","pause":null}"#)
         #expect(off.pauseKnown && off.pause == nil)
         let timed = try v(#"{"mode":"gateway","pause":{"until":5000}}"#)

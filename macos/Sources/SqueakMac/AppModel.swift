@@ -1631,7 +1631,7 @@ final class AppModel {
         get { awakeStore.powerModeNote }
         set { publishIfChanged(awakeStore, \.powerModeNote, newValue) }
     }
-    /// The Mac's energy mode, and whether its rule is in; nil from an older daemon or a Mac with none.
+    /// The Mac's energy mode, and whether its rule is in; nil on a Mac with none.
     private(set) var power: DaemonPower? {
         get { awakeStore.power }
         set { publishIfChanged(awakeStore, \.power, newValue) }
@@ -1666,7 +1666,7 @@ final class AppModel {
         get { awakeStore.awakeSleepProblem }
         set { publishIfChanged(awakeStore, \.awakeSleepProblem, newValue) }
     }
-    /// The daemon's effective safety floors; nil from an older daemon (the views then say 40 and 10).
+    /// The daemon's effective safety floors; nil until the daemon's state has been read (the views then say 40 and 10).
     private(set) var awakeRules: DaemonAwakeRules? {
         get { awakeStore.awakeRules }
         set { publishIfChanged(awakeStore, \.awakeRules, newValue) }

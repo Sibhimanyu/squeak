@@ -1,7 +1,7 @@
 import Foundation
 
 // The Squeak cloud's Mac side: one relay for everyone, reached by signing in (docs/cloud-layer.md).
-// Decoding is tolerant on purpose: an older daemon sends no `hosted` block, and every field is optional.
+// Decoding is tolerant on purpose: the daemon sends the `hosted` block only on a cloud that has one, and several fields come and go with the phase.
 
 /// The daemon's hosted-cloud block (`GET /control/cloud` `hosted`, `/state` `cloud.hosted`).
 public struct HostedCloud: Decodable, Sendable, Equatable {
@@ -13,11 +13,11 @@ public struct HostedCloud: Decodable, Sendable, Equatable {
     public var error: String?
     public var legacy: Legacy?
     public var moving: Bool?
-    /// The key is held but the move onto Squeak's cloud is on hold (older daemons: nil).
+    /// The key is held but the move onto Squeak's cloud is on hold (sent only while it is).
     public var moveDeferred: Bool?
     /// The page the browser opens to sign in on Squeak's cloud (the daemon's own relay, which may not be the account's old one).
     public var signInUrl: String?
-    /// The web app's home (additive; older daemons: nil). "Copy web link" and the QR for a browser prefer it to `signInUrl`'s origin.
+    /// The web app's home. "Copy web link" and the QR for a browser prefer it to `signInUrl`'s origin.
     public var webUrl: String?
 
     public init(phase: Phase? = nil, email: String? = nil, error: String? = nil, legacy: Legacy? = nil, moving: Bool? = nil, moveDeferred: Bool? = nil, signInUrl: String? = nil, webUrl: String? = nil) {
@@ -27,17 +27,18 @@ public struct HostedCloud: Decodable, Sendable, Equatable {
     private enum Keys: String, CodingKey { case state, email, error, legacy, moving, moveDeferred, signInUrl, webUrl }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
-        phase = (try? c.decode(String.self, forKey: .state)).flatMap(Phase.init(rawValue:))
+        // `state`, `signInUrl` and `webUrl` are in every hosted view the daemon builds (`HostedCloud.view`): required.
+        phase = Phase(rawValue: try c.decode(String.self, forKey: .state))
         email = (try? c.decode(String.self, forKey: .email)).flatMap { $0.isEmpty ? nil : $0 }
         error = (try? c.decode(String.self, forKey: .error)).flatMap { $0.isEmpty ? nil : $0 }
         legacy = (try? c.decode(String.self, forKey: .legacy)).flatMap(Legacy.init(rawValue:))
         moving = try? c.decode(Bool.self, forKey: .moving)
         moveDeferred = try? c.decode(Bool.self, forKey: .moveDeferred)
-        signInUrl = (try? c.decode(String.self, forKey: .signInUrl)).flatMap { $0.isEmpty ? nil : $0 }
-        webUrl = (try? c.decode(String.self, forKey: .webUrl)).flatMap { $0.isEmpty ? nil : $0 }
+        signInUrl = Optional(try c.decode(String.self, forKey: .signInUrl)).flatMap { $0.isEmpty ? nil : $0 }
+        webUrl = Optional(try c.decode(String.self, forKey: .webUrl)).flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// The status line: what the cloud is doing. Nil when the daemon did not say (an older one).
+    /// The status line: what the cloud is doing. Nil when the daemon sent no state.
     /// `accountKnown`: the Mac app already knows the signed-in account, so "sign in" would contradict it.
     public func statusSentence(accountKnown: Bool = false) -> String? {
         switch phase {
@@ -121,7 +122,7 @@ public struct CloudAck: Sendable, Equatable {
 }
 
 extension DaemonClient {
-    /// nil when the daemon has no `/control/cloud` (404): an older daemon.
+    /// nil when the daemon has no `/control/cloud` (404): the cloud is off.
     public func cloudState() async throws -> CloudState? {
         let r = try await getControl("/control/cloud")
         if r.status == 404 { return nil }

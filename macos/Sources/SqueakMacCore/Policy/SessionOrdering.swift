@@ -9,7 +9,7 @@ public struct OrderedSessions: Equatable, Sendable {
 
 public enum SessionOrdering {
     /// Active first: the daemon says the chat is busy or changed within its one recent window (`chatStatus`); a row with
-    /// no `chatStatus` (an older daemon) is not active.
+    /// no `chatStatus` (not ruled on yet) is not active.
     public static func isActive(_ s: HostSession) -> Bool {
         guard let status = s.chatStatus else { return false }
         return status.busy || status.recent

@@ -40,7 +40,7 @@ public struct PressLedger: Equatable, Sendable {
         public let beginsWorking: Bool
         /// A timeline row named by the nonce the host echoes.
         public let timelineRow: Bool
-        /// An older host's chat: a card in the queue stack, kept locally.
+        /// A mid-turn press in a Squeak chat whose timeline has no row for it: a card in the queue stack, kept locally.
         public let localCard: Bool
         /// An add-on host's queue stack card.
         public let queueCard: Bool
