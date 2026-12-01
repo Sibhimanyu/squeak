@@ -67,7 +67,7 @@ Archive/Close/Diff/Work/History/HistoryAfter/Subagent/Image/AddonImage/AddonComm
   the voice settings and call plumbing (1455-2345, about 900 lines, `memoTargets`, `naturalView`, `gatewayView`, pin actions...),
   the `apply*` setting handlers (2345-2460), notification fan-out (`announce`, `pushToChannel`), the Telegram poll loop and
   `handleUpdate` (2568-2674), and `createCliq/createVoice`. Shallow: it is a composition root plus three other jobs.
-- `cli.ts` (399): `main(argv)`, commands `start, host, native-compact, ponds-repair-plan, setup, init, config-path, install-hooks,
+- `cli.ts` (399): `main(argv)`, commands `start, host, native-compact, setup, init, config-path, install-hooks,
 uninstall-hooks, hooks-status, uninstall, cliq-relay, voice-*`, plus any add-on's CLI commands (`addonCommands`, 55). Loads heavy
   modules lazily on purpose.
 - `config.ts` (336): `loadSqueakConfig`, `SqueakConfig` (135-195), env parsing and validation. `paths.ts` (27): support dir and `.env` paths.

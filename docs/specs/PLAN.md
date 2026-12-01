@@ -510,7 +510,7 @@ Spec 06, residue
   `PondDashboardPlan`, `PondsClient`, `PondPolicy`, `RoomModels`, ...); genuinely optional fields stay lenient.
   `SqueakMacCore/Ponds/*`, `SqueakMacCore/Room/*`. M. after: 02.6b, 01.7d. flag: no. migration: no. mock: no. lane: D.
 - 06.6b Same in Adapters, Broker and Model (`DaemonModels`, `NativeHostClient`, `DaemonClient`, `HostSession`, `NativeAdapter`)
-  and `NativeStatus` goes (the Conductor add-on's observer maps old status words first; `store.ts:128-135` status rewrite removed).
+  and `NativeStatus` goes (the Conductor add-on's observer emits the new status words only; the `store.ts` positional status migration stays, since deleting it shifts every later `user_version` step).
   `SqueakMacCore/Adapters/*`, `SqueakMacCore/Model/*`, `src/fleet/observers/squeak-native.ts`, `src/native/store.ts`. M. after:
   06.2, 06.6a, 12.2. flag: no. migration: no. mock: no. lane: D.
 - 06.6c Same in Channels, Policy, Timeline, Updates and the app views (`VoiceSettings`, `CloudLayer`, `ChannelModels`,
