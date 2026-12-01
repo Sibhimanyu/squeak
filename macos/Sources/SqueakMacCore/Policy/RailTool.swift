@@ -1,7 +1,7 @@
 import Foundation
 
 // DESIGN.md 8.12: the one rail on the right of the Dashboard, the Room and every Duck. Each icon is a tool: Changes, Files,
-// Artifacts, Tasks, the Notebook and the Terminal open the one popout (spec 09: Expand makes it a tab; the Terminal's
+// Artifacts, Tasks, Memory (the case is still `notebook`) and the Terminal open the one popout (spec 09: Expand makes it a tab; the Terminal's
 // shells belong to the app, so they survive close and Expand). There is no side pane. Pure, so the order, what each icon opens and the room for all six are tested rather than drawn.
 
 public enum RailTool: String, CaseIterable, Identifiable, Sendable {
@@ -17,7 +17,7 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     public var opens: Opens { .popout }
 
     /// Picking an item in the list previews it inside the popout, which grows (a Task previews too; its Duck opens from there).
-    /// The Notebook has no list to pick from: its content fills the popout as it is.
+    /// Memory has no item to pick from: its list fills the popout as it is.
     public var hasPreview: Bool {
         switch self {
         case .changes, .files, .artifacts, .tasks: true
@@ -34,7 +34,7 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
         case .files: "Files"
         case .artifacts: "Artifacts"
         case .tasks: "Tasks"
-        case .notebook: "Notebook"
+        case .notebook: "Memory"
         case .terminal: "Terminal"
         }
     }

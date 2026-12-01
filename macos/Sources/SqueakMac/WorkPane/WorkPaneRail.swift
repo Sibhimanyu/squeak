@@ -13,12 +13,12 @@ struct WorkPaneRail: View {
         let popovers = RailPopoverState.shared
         VStack(spacing: CGFloat(RailMetrics.spacing)) {
             // Flow per icon: Changes, Files and Artifacts open the one popout under the icon (pick an item: it previews beside the
-            // list; Expand makes the tool a tab); Tasks previews the picked Task there (its Open Duck opens the Duck); Notebook opens
-            // the Pond Notebook in the same popout; Terminal opens its popout (Expand makes it a tab; the shell keeps running).
+            // list; Expand makes the tool a tab); Tasks previews the picked Task there (its Open Duck opens the Duck); Memory opens
+            // the Pond Memory list in the same popout (a dot when Ducks added entries since you last looked); Terminal opens its popout (Expand makes it a tab; the shell keeps running).
             ForEach(RailTool.shown) { tool in
                 switch tool.opens {
                 case .popout:
-                    RailButton(title: tool.title, symbol: tool.symbol, selected: popovers.isOpen(tool), badge: badge(tool)) {
+                    RailButton(title: tool.title, symbol: tool.symbol, selected: popovers.isOpen(tool), badge: badge(tool), dot: tool == .notebook && MemoryDot.shows(unseen: unseenMemory, open: popovers.isOpen(tool))) {
                         if tool == .terminal { TerminalActions.toggle(AppModel.shared) } else { popovers.toggle(tool) }
                     }
                     .help(tool.title)
@@ -40,6 +40,15 @@ struct WorkPaneRail: View {
         .onChange(of: scope.key) { RailPopoverState.shared.close() }
     }
 
+    /// Entries Ducks added to this Pond's Memory since this person last opened it (the daemon's `/state.pondMemory`).
+    private var unseenMemory: Int? {
+        let projectId: String? = switch scope {
+        case .pond(let p): p.projectId
+        case .duck(let s): PondsModel.shared.key(of: s).flatMap { PondsModel.shared.native(key: $0)?.id }
+        }
+        return projectId.flatMap { model.pondMemoryUnseen[$0] }
+    }
+
     private func badge(_ tool: RailTool) -> String? {
         guard tool == .changes else { return nil }
         return WorkPaneMetrics.badge(count: RailChanges.total(RailChangesSource.sections(scope: scope, model: model)))
@@ -51,6 +60,8 @@ private struct RailButton: View {
     let symbol: String
     let selected: Bool
     let badge: String?
+    /// A mark with no number: Ducks added something here since you last looked (Memory).
+    var dot = false
     let action: () -> Void
     @State private var hovering = false
 
@@ -69,6 +80,9 @@ private struct RailButton: View {
                             .offset(x: 4, y: -2)
                     }
                 }
+                .overlay(alignment: .topTrailing) {
+                    if dot { Circle().fill(Theme.duck).frame(width: 8, height: 8).offset(x: -6, y: 6) }
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain)
@@ -79,7 +93,7 @@ private struct RailButton: View {
         .onHover { hovering = $0 }
         .animation(Motion.quick, value: hovering)
         .animation(Motion.quick, value: selected)
-        .accessibilityLabel(badge.map { "\(title), \($0)" } ?? title)
+        .accessibilityLabel(dot ? "\(title), new entries" : (badge.map { "\(title), \($0)" } ?? title))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }

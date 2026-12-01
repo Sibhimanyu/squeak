@@ -536,9 +536,11 @@ public struct DaemonState: Decodable, Sendable, Equatable {
     public var ducklingsRunning: Int?
     /// Each Pond's Streams, keyed by pond id, in the daemon's order (Main first, then newest activity); empty from a daemon without them.
     public var pondStreams: [String: [PondStream]] = [:]
+    /// Each Pond's Memory entries added by Ducks since this person last opened it, keyed by pond id; empty from a daemon without them.
+    public var pondMemory: [String: Int] = [:]
 
     enum CodingKeys: String, CodingKey {
-        case pondStreams
+        case pondStreams, pondMemory
         case generatedAt, notices, active, others, archived, claudeLimits, codexUsage, awake, keepAwake, awakeLidReady, hotspot, heat, power
         case awakeLidActions, awakeOpenActions, awakeLidClosedNow, awakeLastEnd, awakeSleepProblem, awakeRules, hostWorkspaces, ducklingsRunning
         case oldWorkspaces = "conductorWorkspaces"
@@ -581,6 +583,9 @@ public struct DaemonState: Decodable, Sendable, Equatable {
         ducklingsRunning = c.lenient(Int.self, .ducklingsRunning)
         let rawStreams = c.lenient([String: Failable<[Failable<PondStream>]>].self, .pondStreams) ?? [:]
         pondStreams = rawStreams.compactMapValues { $0.value?.compactMap(\.value) }
+        struct Unseen: Decodable { var unseen: Int? }
+        let rawMemory = c.lenient([String: Failable<Unseen>].self, .pondMemory) ?? [:]
+        pondMemory = rawMemory.compactMapValues { $0.value?.unseen }
     }
 
     public init(generatedAt: Date? = nil, sessions: [DaemonSession], claudeUsage: ProviderUsage? = nil, codexUsage: ProviderUsage? = nil) {

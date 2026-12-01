@@ -48,6 +48,7 @@ private struct Case: Sendable, CustomTestStringConvertible {
 private let project = #"{"project":{"id":"p","name":"n","rootPath":"/r","defaultBranch":"main"}}"#
 private let workspace = #"{"workspace":{"id":"w","projectId":"p","name":"w","path":"/w","branch":"b"}}"#
 private let routine = #"{"routine":{"id":"r","title":"t","prompt":"p","schedule":{"kind":"daily","at":"09:00"},"agent":"claude","model":"m","enabled":true,"newWorkspace":true}}"#
+private let memoryEntry = #"{"entry":{"id":"e1","text":"t","by":{"kind":"person","name":"Me"},"createdAt":1,"lastUsedAt":1,"pinned":true}}"#
 private let session = #"{"session":{"id":"s1"}}"#
 private let comment = #"{"comment":{"id":"c","file":"f","line":1,"body":"b","author":"user"}}"#
 
@@ -196,6 +197,12 @@ private let cases: [Case] = [
     Case(name: "setRoutineEnabled", reply: routine, expect: #"PATCH /native/routines/r1 t=8 body={"enabled":false}"#) { _ = try await $0.setRoutineEnabled(id: "r1", false) },
     Case(name: "removeRoutine", reply: "{}", expect: "DELETE /native/routines/r1 t=8 body=-") { try await $0.removeRoutine(id: "r1") },
     Case(name: "runRoutine", reply: "{}", expect: "POST /native/routines/r1/run t=120 body={}") { try await $0.runRoutine(id: "r1") },
+    // Memory
+    Case(name: "memory", reply: #"{"entries":[],"maxEntries":40,"maxChars":6000}"#, expect: "GET /native/projects/p1/memory t=8 body=-") { _ = try await $0.memory(projectId: "p1") },
+    Case(name: "addMemory", reply: memoryEntry, expect: #"POST /native/projects/p1/memory t=8 body={"text":"Use pnpm"}"#) { _ = try await $0.addMemory(projectId: "p1", text: "Use pnpm") },
+    Case(name: "editMemory", reply: memoryEntry, expect: #"PATCH /native/projects/p1/memory/e%2F1 t=8 body={"text":"Use npm"}"#) { _ = try await $0.editMemory(projectId: "p1", entryId: "e/1", text: "Use npm") },
+    Case(name: "deleteMemory", reply: #"{"ok":true}"#, expect: "DELETE /native/projects/p1/memory/e1 t=8 body=-") { try await $0.deleteMemory(projectId: "p1", entryId: "e1") },
+    Case(name: "markMemorySeen", reply: #"{"ok":true}"#, expect: "POST /native/projects/p1/memory/seen t=8 body={}") { try await $0.markMemorySeen(projectId: "p1") },
 ]
 
 @Suite struct NativeHostClientRoutesTests {

@@ -11,6 +11,7 @@ public enum PondAction: String, Sendable, CaseIterable {
     case messageDuck = "message-duck", answerQuestion = "answer-question", requestDiff = "request-diff"
     case invite, removeMember = "remove-member", changeRole = "change-role", renamePond = "rename-pond", deletePond = "delete-pond"
     case approveStart = "approve-start", setPolicy = "set-policy", approveEdit = "approve-edit", stop
+    case editMemory = "edit-memory"
 }
 
 /// The daemon's verdict on one action: allowed, or refused with its sentence (nil when it gave none).

@@ -215,8 +215,8 @@ import Testing
             for needle in [".popover(", ".sheet(", "NSPopover"] where text.contains(needle) { hits.append("\(name): \(needle)") }
         }
         // The Notebook is hosted through ToolHost now: its own view must not pick a container either.
-        let notebook = try String(contentsOf: root.appendingPathComponent("Ponds/PondNotebookSection.swift"), encoding: .utf8)
-        for needle in [".popover(", ".sheet(", "NSPopover"] where notebook.contains(needle) { hits.append("PondNotebookSection.swift: \(needle)") }
+        let notebook = try String(contentsOf: root.appendingPathComponent("Ponds/PondMemoryView.swift"), encoding: .utf8)
+        for needle in [".popover(", ".sheet(", "NSPopover"] where notebook.contains(needle) { hits.append("PondMemoryView.swift: \(needle)") }
         #expect(seen > 5)
         #expect(hits.isEmpty, "\(hits)")
     }

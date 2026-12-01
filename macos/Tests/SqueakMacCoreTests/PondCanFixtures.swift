@@ -10,7 +10,7 @@ extension PondVerdicts {
             switch a {
             case .requestDiff: ok = true
             case .postRoom, .makeTask, .messageDuck, .answerQuestion, .startDuck: ok = role != .viewer
-            case .setPolicy, .invite, .removeMember, .changeRole, .renamePond, .deletePond, .approveStart, .approveEdit, .stop: ok = role == .owner
+            case .setPolicy, .invite, .removeMember, .changeRole, .renamePond, .deletePond, .approveStart, .approveEdit, .stop, .editMemory: ok = role == .owner
             }
             map[a.rawValue] = ok ? .allowed : .refused(nil)
         }

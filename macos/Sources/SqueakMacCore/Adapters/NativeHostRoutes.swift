@@ -7,7 +7,7 @@ import Foundation
 /// One route of the session host (`src/native/server.ts`). `{name}` in the pattern is a path segment that `path` percent-encodes.
 struct NativeRoute: Sendable, Equatable {
     enum Family: String, CaseIterable, Sendable {
-        case sessions, ducks, review, queue, projects, workspaces, backlog, settings, events
+        case sessions, ducks, review, queue, projects, workspaces, backlog, memory, settings, events
     }
 
     let family: Family
@@ -133,6 +133,14 @@ enum NativeRoutes {
     static let routineRemove = NativeRoute(.backlog, "DELETE", "/native/routines/{id}", clients: ["removeRoutine"])
     static let routineRun = NativeRoute(.backlog, "POST", "/native/routines/{id}/run", clients: ["runRoutine"])
 
+    // MARK: Memory
+
+    static let memoryList = NativeRoute(.memory, "GET", "/native/projects/{id}/memory", clients: ["memory"])
+    static let memoryAdd = NativeRoute(.memory, "POST", "/native/projects/{id}/memory", clients: ["addMemory"])
+    static let memoryEdit = NativeRoute(.memory, "PATCH", "/native/projects/{id}/memory/{entry}", clients: ["editMemory"])
+    static let memoryDelete = NativeRoute(.memory, "DELETE", "/native/projects/{id}/memory/{entry}", clients: ["deleteMemory"])
+    static let memorySeen = NativeRoute(.memory, "POST", "/native/projects/{id}/memory/seen", clients: ["markMemorySeen"])
+
     // MARK: Agent settings
 
     static let agentSettingsGet = NativeRoute(.settings, "GET", "/native/agent-settings", clients: ["claudeAiConnectors", "deciderModel"])
@@ -153,6 +161,7 @@ enum NativeRoutes {
         projectList, projectAdd, projectClone, projectPrefs, labelList, directory, pondOrderGet, pondOrderSet, projectIconGet, projectIconSet, projectIconRemove,
         workspaceList, workspaceCreate, suggestStream, branchList, pullList, issueList,
         backlogList, backlogAdd, backlogRemove, routineList, routineAdd, routineEnable, routineRemove, routineRun,
+        memoryList, memoryAdd, memoryEdit, memoryDelete, memorySeen,
         agentSettingsGet, agentSettingsSet,
         sessionStream,
     ]

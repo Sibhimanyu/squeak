@@ -1,0 +1,69 @@
+import Foundation
+
+// A Pond's Memory as the session host sends it (spec 10, `GET/POST /native/projects/:id/memory`, `PATCH/DELETE .../:entryId`).
+// Owns the decoded shapes only; the words and order live in `Ponds/MemoryList.swift`, the calls in `NativeHostClient+Memory.swift`.
+// Must not decide who may edit (the daemon's `me.can` does) or parse lines.
+
+public struct NativeMemory: Sendable, Equatable, Decodable {
+    public struct Author: Sendable, Equatable, Decodable {
+        public enum Kind: String, Sendable { case person, duck }
+        public var kind: Kind
+        public var name: String
+        /// The Task a Duck was doing when it added the entry.
+        public var taskTitle: String?
+
+        public init(kind: Kind, name: String, taskTitle: String? = nil) { self.kind = kind; self.name = name; self.taskTitle = taskTitle }
+
+        enum CodingKeys: String, CodingKey { case kind, name, taskTitle }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            // Anything but a person reads as a Duck: an entry is never dropped for a kind this Mac does not know.
+            kind = c.lenient(String.self, .kind).flatMap(Kind.init(rawValue:)) ?? .duck
+            name = c.lenient(String.self, .name) ?? ""
+            taskTitle = c.lenient(String.self, .taskTitle)
+        }
+    }
+
+    public struct Entry: Sendable, Equatable, Decodable, Identifiable {
+        public var id: String
+        public var text: String
+        public var by: Author
+        public var createdAt: Date
+        public var lastUsedAt: Date
+        /// A person's entry: never dropped to make room.
+        public var pinned: Bool
+
+        public init(id: String, text: String, by: Author, createdAt: Date, lastUsedAt: Date, pinned: Bool) {
+            self.id = id; self.text = text; self.by = by; self.createdAt = createdAt; self.lastUsedAt = lastUsedAt; self.pinned = pinned
+        }
+
+        enum CodingKeys: String, CodingKey { case id, text, by, createdAt, lastUsedAt, pinned }
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            id = try c.decode(String.self, forKey: .id)
+            text = try c.decode(String.self, forKey: .text)
+            by = c.lenient(Author.self, .by) ?? Author(kind: .duck, name: "")
+            let made = c.lenient(Double.self, .createdAt) ?? 0
+            createdAt = Date(timeIntervalSince1970: made / 1000)
+            lastUsedAt = Date(timeIntervalSince1970: (c.lenient(Double.self, .lastUsedAt) ?? made) / 1000)
+            pinned = c.lenient(Bool.self, .pinned) ?? (by.kind == .person)
+        }
+    }
+
+    public var entries: [Entry]
+    /// What the host keeps: entries and characters in all.
+    public var maxEntries: Int
+    public var maxChars: Int
+
+    public init(entries: [Entry] = [], maxEntries: Int = 40, maxChars: Int = 6000) {
+        self.entries = entries; self.maxEntries = maxEntries; self.maxChars = maxChars
+    }
+
+    enum CodingKeys: String, CodingKey { case entries, maxEntries, maxChars }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        entries = c.lenient([Failable<Entry>].self, .entries)?.compactMap(\.value) ?? []
+        maxEntries = c.lenient(Int.self, .maxEntries) ?? 40
+        maxChars = c.lenient(Int.self, .maxChars) ?? 6000
+    }
+}

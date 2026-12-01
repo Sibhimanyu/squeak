@@ -1,7 +1,7 @@
 import Foundation
 
 // The Room's right side in the new layout (DESIGN.md "New layout"): the Pond panel. Who is present, which Ducks are
-// working, which Tasks wait or are blocked, and a way to the Notebook. Only host values, grouped; no decisions here.
+// working, which Tasks wait or are blocked, and a way to Memory. Only host values, grouped; no decisions here.
 
 public struct RoomPondPanel: Equatable, Sendable {
     public struct Person: Equatable, Sendable, Identifiable {
