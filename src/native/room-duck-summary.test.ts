@@ -61,34 +61,7 @@ function rig(writers: SummaryWriterPort[] = []) {
   return { store, room, tools, duck, pid: project.id, wire };
 }
 
-const LONG =
-  "The global shortcuts moved to Control Option Command, so fold them into the site rebuild. " +
-  "Also update every screenshot. ".repeat(30) +
-  "Lines still wrap wrong in the category a";
-
 describe("Duck-to-Duck posts carry a summary and the whole message", () => {
-  it("send_to_chat stores the sender's summary and the full message; the row text is clipped at a word end", async () => {
-    const r = rig();
-    const quill = r.duck("Quill");
-    const dot = r.duck("Dot");
-    await r.tools.call(quill.s.id, "send_to_chat", {
-      chatId: dot.s.id,
-      message: LONG,
-      summary: "Heads-up: the global shortcuts moved to Control Option Command; fold them into the site rebuild.",
-    });
-    const post = r.wire().find((p) => p.toSessionId === dot.s.id)!;
-    expect(post.summary).toBe(
-      "Heads-up: the global shortcuts moved to Control Option Command; fold them into the site rebuild.",
-    );
-    expect(post.fullBody).toBe(LONG);
-    expect(post.toName).toBe("Dot");
-    // The stored text is cut at a word end, never mid-word.
-    expect(post.text.length).toBeLessThanOrEqual(500);
-    expect(post.text.endsWith("…")).toBe(true);
-    expect(LONG.startsWith(post.text.slice(0, -1).trimEnd())).toBe(true);
-    expect(LONG.charAt(post.text.slice(0, -1).trimEnd().length)).toBe(" ");
-  });
-
   it("hand_off stores its summary and body and points at the receiving chat", async () => {
     const r = rig();
     const quill = r.duck("Quill");
@@ -107,7 +80,7 @@ describe("Duck-to-Duck posts carry a summary and the whole message", () => {
   });
 
   it("asks the sending Duck for a summary in plain, neutral words", () => {
-    for (const name of ["send_to_chat", "hand_off"]) {
+    for (const name of ["hand_off"]) {
       const t = TOOLS.find((x) => x.name === name)!;
       expect((t.inputSchema as { required: string[] }).required).toContain("summary");
       const ask = /summary: [^.]*\./.exec(t.description)![0];
@@ -129,7 +102,7 @@ describe("Duck-to-Duck posts carry a summary and the whole message", () => {
     const dot = r.duck("Dot");
     const updated: string[] = [];
     r.room.on("post-updated", (row: { id: string }) => updated.push(row.id));
-    await r.tools.call(quill.s.id, "send_to_chat", { chatId: dot.s.id, message: "move the shortcuts please" });
+    await r.tools.call(quill.s.id, "hand_off", { text: "move the shortcuts please", toDuck: "Dot", summary: " " });
     expect(r.wire().find((p) => p.toSessionId === dot.s.id)!.summary).toBeUndefined();
     await new Promise((res) => setTimeout(res, 20));
     const post = r.wire().find((p) => p.toSessionId === dot.s.id)!;
@@ -142,7 +115,7 @@ describe("Duck-to-Duck posts carry a summary and the whole message", () => {
     const r = rig([{ write: async () => null }]);
     const quill = r.duck("Quill");
     const dot = r.duck("Dot");
-    await r.tools.call(quill.s.id, "send_to_chat", { chatId: dot.s.id, message: "Rename the tabs. Then ship it." });
+    await r.tools.call(quill.s.id, "hand_off", { text: "Rename the tabs. Then ship it.", toDuck: "Dot", summary: " " });
     await new Promise((res) => setTimeout(res, 20));
     expect(r.wire().find((p) => p.toSessionId === dot.s.id)!.summary).toBe("Rename the tabs. Then ship it.");
   });

@@ -406,6 +406,19 @@ describe("timeline projector", () => {
     });
   });
 
+  it("an old squeak/agent-message row (from the removed send_to_chat) still draws as a step", () => {
+    const p = new TimelineProjector();
+    p.begin({ promptSeq: 1, text: "x", at: "t" });
+    const out = p.message({
+      seq: 2,
+      role: "system",
+      kind: "squeak/agent-message",
+      payload: { text: 'Sent to "Builder"', to: "b", message: "Build the parser", queued: false },
+      createdAt: "t",
+    });
+    expect(out[0]).toMatchObject({ stepId: "squeak-2", label: 'Sent to "Builder"' });
+  });
+
   it("a subagent's own messages never become steps of the chat", () => {
     const p = new TimelineProjector();
     p.begin({ promptSeq: 1, text: "x", at: "t" });

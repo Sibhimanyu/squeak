@@ -1,10 +1,8 @@
 // Owns every limit a Duck can hit (the numbers and the refusal sentences) so each refusal says what to do.
 // Pure: no clock of its own (callers pass times in) and no store access.
 
-/** Agent-to-agent limits: per sender, per target per hour, and how many chats one chat may start. */
+/** Agent limits: how many chats one chat may start, and how much one chat may post or show per hour. */
 export const LIMITS = {
-  perTargetPerHour: 6,
-  perSenderPerHour: 30,
   startsPerHour: 5,
   maxMessage: 20_000,
   pondChangesPerHour: 10,

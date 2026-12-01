@@ -61,7 +61,7 @@ export const ROOM_VIEWED_MS = 10 * 60_000;
 
 export const ROOM_KINDS: readonly RoomPostKind[] = ["working", "done", "needs", "message", "handoff", "plan"];
 /** The Room line a Duck's status change posts, and a spec+plan card's body: expandable detail, never a long line. */
-/** The most of a Duck-to-Duck message kept whole (the same cap as `send_to_chat`). */
+/** The most of a Duck-to-Duck message kept whole. */
 export const ROOM_FULL_BODY_MAX = 20_000;
 /** The posts that tell people a Duck's state changed; the ones a solo Pond skips. */
 export const STATUS_KINDS: readonly RoomPostKind[] = ["working", "done"];

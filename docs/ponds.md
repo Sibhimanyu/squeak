@@ -595,8 +595,7 @@ Routes (token-gated, no CORS, strict JSON bodies, an unknown key is a 400):
 
 Text is trimmed, at most 500 characters, never empty; everything but `message` is one line. Agents use
 `post_to_room { text, kind, level?, toChatId? }` (30 a chat an hour; `toChatId` must be in the same pond) and
-`read_room { last?, level? }` (compact `[hh:mm] name (kind): text` lines plus "Working now"); every `send_to_chat` is
-mirrored as an `agents` message. While a chat works and its room was viewed in the last 10 minutes,
+`read_room { last?, level? }` (compact `[hh:mm] name (kind): text` lines plus "Working now"); there is no direct chat-to-chat tool (`send_to_chat` was removed in 16.1a); Ducks reach each other here. While a chat works and its room was viewed in the last 10 minutes,
 a chat that posts nothing for 90 s and has taken three new steps gets one Haiku-written `working` line posted for it
 (`room-summary.ts`, at most one per chat per 3 minutes, one running per pond, `SQUEAK_ROOM_SUMMARY=off` disables it);
 that line (or an agent's own) is the running turn's `intent`.
@@ -854,9 +853,9 @@ Stream` Room lines as compact moment lines (`DuckStreams.swift`, `RailLists.swif
   active in 24 h, and always while it has had no session. `RoomTurn.duckId` names the duck that worked a turn.
   `RoomThread` still carries `name`, `role?`, `open`, `lastActiveAt` and `RoomTurn.ducklings?` as before.
 - Closed (ADR 0007): keeps its name (counted as taken, so no other Duck of the Pond gets it) and can still be given work:
-  a job candidate and suggestion, `open_jobs`, `claim_job`, `hand_off toDuck` and `send_to_chat` all reach it, and an
+  a job candidate and suggestion, `open_jobs`, `claim_job`, and `hand_off toDuck` all reach it, and an
   @mention by anyone but Squeak's own lines. Any delivery that starts a turn (a person's message, a Go/Allow on a job, a
-  hand-off, an @mention, `send_to_chat`) opens it. A Member's direct message from the web chat page does not (08.2).
+  hand-off, an @mention) opens it. A Member's direct message from the web chat page does not (08.2).
 - Matching ranks **ducks**: name, role and the current chat's title count 3 each, the `working` intent 2, notebook words (none now) and
   the duck's last four turns (across all its sessions) 1.5. `suggestion.sessionId` is its current session ("" for a duck
   with none), `suggestion.duckId` its id; a working duck is suggested with `state: "working"` (it can claim "after this").

@@ -27,11 +27,10 @@ import {
 import { addArtboard, CanvasError, createCanvas, readCanvas, resolveCanvasDir, updateArtboard } from "./canvases.js";
 import { NOTEBOOK_PER_TASK, NotebookError, PondNotebook } from "./pond-notebook.js";
 import { TaskError, type RoomTasks } from "./room-tasks.js";
-import { clipAtWord } from "./room-handoff-summary.js";
 import { newestClaude } from "./chat-starter.js";
 import { builtinChatModels } from "./model-catalog.js";
 import { ducksOwnBranch, Placement, PlacementError } from "./placement.js";
-import { agentName, Room, RoomError, ROOM_MAX_TEXT } from "./room.js";
+import { agentName, Room, RoomError } from "./room.js";
 import { pondOf } from "./pond-of.js";
 import { HOUR_MS, LIMITS, messageTooLong, stopRetrying, waitUntil } from "./limits.js";
 import { Quota } from "../utils/quota.js";
@@ -104,7 +103,7 @@ export interface AgentToolDeps {
     prefs: ProjectPrefs;
     ripple?: (projectId: string, projectName: string, text: string, by?: string) => Promise<void> | void;
   };
-  /** The pond's room (`post_to_room`, `read_room`, and `send_to_chat` mirrored into it). Absent: those tools say so. */
+  /** The pond's room (`post_to_room`, `read_room`). Absent: those tools say so. */
   room?: Room;
   /** The Pond Notebook (`note_to_notebook`); default: one over the store. */
   notebook?: PondNotebook;
@@ -322,7 +321,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "list_chats",
     description:
-      "The other Squeak chats on this Mac: id, title, folder, agent and whether it is working. Use it to find a chat to ask or hand work to.",
+      "The other Squeak chats on this Mac: id, title, folder, agent and whether it is working. Use it to find a chat to read, or to name in the room (post_to_room, hand_off).",
     inputSchema: obj({ sameProject: { type: "boolean" } }),
     readOnly: true,
   },
@@ -331,17 +330,6 @@ export const TOOLS: ToolDef[] = [
     description: "The latest messages of another Squeak chat (by id from list_chats), text only, newest last.",
     inputSchema: obj({ chatId: { type: "string" }, last: { type: "integer", minimum: 1, maximum: 20 } }, ["chatId"]),
     readOnly: true,
-  },
-  {
-    name: "send_to_chat",
-    description:
-      "Send a message to another Squeak chat, as a new turn there (queued if it is busy). The person sees it, marked as from you. Use it to ask another agent something or hand over work; then read_chat later for its answer. summary: one plain sentence (two at most) of what this message asks that chat to do or know; the room shows it in place of the full message. Limited to a few messages per chat per hour.",
-    inputSchema: obj({ chatId: { type: "string" }, message: { type: "string" }, summary: { type: "string" } }, [
-      "chatId",
-      "message",
-      "summary",
-    ]),
-    readOnly: false,
   },
   {
     name: "post_to_room",
@@ -570,8 +558,6 @@ function numberArgs<K extends string>(args: Record<string, unknown>, keys: K[]):
 
 export class AgentTools {
   // Message, start and image ledgers: in memory, so a restart forgets (a fresh hour).
-  private readonly perTarget: Quota;
-  private readonly perSender: Quota;
   private readonly starts: Quota;
   private readonly shown: Quota;
   /** Each chat's last refusal and how many times in a row it came; a use of that ledger that gets through clears it. */
@@ -582,8 +568,6 @@ export class AgentTools {
 
   constructor(private readonly deps: AgentToolDeps) {
     this.now = deps.now ?? Date.now;
-    this.perTarget = new Quota(LIMITS.perTargetPerHour, HOUR_MS, this.now);
-    this.perSender = new Quota(LIMITS.perSenderPerHour, HOUR_MS, this.now);
     this.starts = new Quota(LIMITS.startsPerHour, HOUR_MS, this.now);
     this.shown = new Quota(LIMITS.imagesPerHour, HOUR_MS, this.now);
     this.git =
@@ -829,8 +813,6 @@ export class AgentTools {
         return this.listChats(s, args.sameProject === true);
       case "read_chat":
         return this.readChat(s, str("chatId"), typeof args.last === "number" ? args.last : 4);
-      case "send_to_chat":
-        return this.sendToChat(s, str("chatId"), str("message"), str("summary"));
       case "start_chat":
         return this.startChat(s, args);
       case "post_to_room":
@@ -1375,80 +1357,6 @@ export class AgentTools {
     if (!stat.isFile()) throw new ToolError("That is not a file.");
     if (stat.size > MAX_SHOW_FILE_BYTES) throw new ToolError("That file is over 10 MB.");
     return { real, relative: path.relative(base, real), size: stat.size };
-  }
-
-  private async sendToChat(
-    s: SessionRow,
-    chatId: string | undefined,
-    message: string | undefined,
-    summary?: string,
-  ): Promise<string> {
-    if (!chatId || !message?.trim()) throw new ToolError("chatId and message are required.");
-    if (chatId === s.id) throw new ToolError("That is this chat.");
-    const target = this.deps.store.getSession(chatId);
-    if (!target) throw new ToolError("No chat with that id.");
-    if (message.length > LIMITS.maxMessage) throw new ToolError(messageTooLong());
-    const targetKey = `${s.id}>${chatId}`;
-    if (this.perTarget.full(targetKey)) {
-      const sentence = waitUntil(
-        "Too many messages to that chat this hour.",
-        this.perTarget.oldest(targetKey)!,
-        "or wait for its answer or ask the person",
-      );
-      this.refuse(s, `send:${chatId}`, "sending messages to other chats", sentence);
-    }
-    if (this.perSender.full(s.id)) {
-      const sentence = waitUntil("Too many messages to other chats this hour.", this.perSender.oldest(s.id)!);
-      this.refuse(s, "send", "sending messages to other chats", sentence);
-    }
-    this.perTarget.record(targetKey);
-    this.perSender.record(s.id);
-    this.cleared(s, `send:${chatId}`);
-    this.cleared(s, "send");
-    const header = `[Message from the Squeak chat "${s.title ?? "Untitled"}" (${s.id}). Reply in this chat; it can read your answer with read_chat.]`;
-    const { queued } = await this.deps.send(chatId, `${header}\n\n${message}`);
-    // A message that starts a turn in a Closed Duck's chat opens the Duck (ADR 0007).
-    this.openDuckOf(target);
-    this.mirrorToRoom(s, chatId, message, summary);
-    this.deps.post(s.id, "squeak/agent-message", {
-      text: `Sent to "${target.title ?? "Untitled"}"`,
-      to: chatId,
-      message: message.slice(0, 4000),
-      queued,
-    });
-    return queued ? "Queued: that chat is busy and will get it next." : "Sent; that chat is working on it.";
-  }
-
-  /** A Closed Duck that was given work opens its tab; never fails the send. */
-  private openDuckOf(chat: SessionRow): void {
-    try {
-      const duck = this.deps.store.duckBySession(chat.id);
-      if (duck && duck.state === "closed") this.deps.room?.setOpenById(duck.id, true);
-    } catch (error) {
-      logger.warn("could not open the duck", { error: String(error) });
-    }
-  }
-
-  /** A sent message also lands in the room's agents level, from the sender; never fails the send. */
-  private mirrorToRoom(s: SessionRow, toChatId: string, message: string, summary?: string): void {
-    try {
-      const pond = pondOf(this.deps.store, s, { lenient: true });
-      if (!this.deps.room || !pond) return;
-      this.deps.room.post({
-        projectId: pond.id,
-        author: { kind: "agent", id: s.id, name: agentName(s) },
-        sessionId: s.id,
-        kind: "message",
-        level: "agents",
-        // The row's text is a word-boundary clip; the whole message is kept beside it (never cut mid-word).
-        text: clipAtWord(message.trim(), ROOM_MAX_TEXT),
-        fullBody: message.trim(),
-        ...(summary?.trim() ? { summary } : {}),
-        toSessionId: toChatId,
-      });
-    } catch (error) {
-      logger.warn("room mirror failed", { error: String(error) });
-    }
   }
 
   /**

@@ -981,26 +981,6 @@ describe("room MCP tools", () => {
     expect(r.content[0]!.text).toMatch(/posted enough/);
   });
 
-  it("send_to_chat is mirrored into the agents level, clipped to 500", async () => {
-    const h = await start();
-    const p = pond(h.store);
-    const a = p.chat("Planner");
-    const b = p.chat("Builder");
-    const long = "y".repeat(800);
-    expect((await tools(h, a.id, "send_to_chat", { chatId: b.id, message: long })).isError).toBeFalsy();
-    const [post] = h.store.roomPosts(p.project.id, { limit: 5 });
-    expect(post).toMatchObject({
-      kind: "message",
-      level: "agents",
-      authorId: a.id,
-      toSessionId: b.id,
-      sessionId: a.id,
-    });
-    expect(post!.text).toHaveLength(500);
-    expect((await tools(h, a.id, "send_to_chat", { chatId: a.id, message: "me" })).isError).toBe(true);
-    expect(h.store.roomPosts(p.project.id, { limit: 5 })).toHaveLength(1);
-  });
-
   it("tells agents about the room in the MCP instructions and lists both tools", async () => {
     const h = await start();
     const a = pond(h.store).chat("A");
