@@ -798,9 +798,11 @@ applies.
   a message to a chat in Main goes to that chat. An explicit `place` (`new`, `join`) or `newWorkspace` still starts the
   chat inside a Stream and records the Duck as joined.
 - **Model.** `duck_streams (duck_id, workspace_id, joined_at)`, many to many; `NativeStore.joinDuckStream`,
-  `leaveDuckStream`, `duckStreams(duckId)` (usable working copies, join order) and `ducksInStream(workspaceId)` (also
-  counts older Ducks whose chat runs in the folder). `ducks.workspace_id` / `ducks.branch` stay for old Ducks until the
-  migration ticket. A working copy is removed by the clean-up only when no Duck is in it.
+  `leaveDuckStream`, `duckStreams(duckId)` (usable working copies, join order) and `ducksInStream(workspaceId)` (members
+  only). `duck_streams` is the only membership (11.2a): `recordImpliedDuckStreams` (`duck-streams-implied`) joined once
+  every Duck the old `ducks.workspace_id` / current-chat reads implied, whatever `ducksOwnBranch` says; placing a chat
+  (`createDuck`, `attachSessionToDuck`, `syncDuckLinks`, `moveSessionPlace`) now joins the Stream instead of writing
+  `ducks.workspace_id`, a column left in the table and unread (`DuckRow.workspaceId` is the current chat's workspace). A working copy is removed by the clean-up only when no Duck is in it.
 - **Tools** (plain wording, listed only with the flag on): `streams()` lists the Pond's branches with working copies, each
   folder and who is in it, and which are yours; `open_stream({name?, branch?, from?})` joins the Stream called `name`
   (title, name or branch) or creates it, or opens the exact `branch` (joins the Stream that has it, opens an existing git

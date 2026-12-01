@@ -40,6 +40,7 @@ describe("streamsOf", () => {
     const r = rig();
     const ws = r.stream("ws");
     const pip = r.duck("Pip", ws.id); // chat runs in ws; no duck_streams row
+    r.store.leaveDuckStream(pip.d.id, ws.id); // placing a chat joins the Stream (11.2a): an older Duck has no row
     const views = r.streams.streamsOf(r.project.id);
     expect(views.map((v) => v.id)).toEqual(["main", ws.id]);
     expect(views[0]!.main).toBe(true);

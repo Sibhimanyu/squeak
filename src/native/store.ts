@@ -1024,7 +1024,11 @@ export class NativeStore {
     if (branch) {
       // The branch is denormalised onto the chats in this working copy and the ducks sitting in it.
       this.db.prepare("UPDATE sessions SET branch=? WHERE workspace_id=?").run(branch, id);
-      this.db.prepare("UPDATE ducks SET branch=? WHERE workspace_id=?").run(branch, id);
+      this.db
+        .prepare(
+          "UPDATE ducks SET branch=? WHERE current_session_id IN (SELECT s.id FROM sessions s WHERE s.workspace_id=?)",
+        )
+        .run(branch, id);
     }
   }
 
@@ -1175,9 +1179,11 @@ export class NativeStore {
       this.db
         .prepare("UPDATE sessions SET cwd=?, workspace_id=?, branch=? WHERE id=?")
         .run(place.cwd, place.workspaceId, place.branch, id);
-      this.db
-        .prepare("UPDATE ducks SET workspace_id=?, branch=? WHERE current_session_id=?")
-        .run(place.workspaceId, duckBranch, id);
+      this.db.prepare("UPDATE ducks SET branch=? WHERE current_session_id=?").run(duckBranch, id);
+      if (place.workspaceId) {
+        const duck = this.db.prepare("SELECT id FROM ducks WHERE current_session_id=?").get(id) as Row | undefined;
+        if (duck) this.joinDuckStream(duck.id as string, place.workspaceId);
+      }
     })();
   }
 
@@ -1943,14 +1949,20 @@ export class NativeStore {
 
   duckRow(id: string): DuckRow | null {
     this.ducksTable();
-    const r = this.db.prepare("SELECT * FROM ducks WHERE id=?").get(id) as Row | undefined;
+    const r = this.db
+      .prepare(
+        "SELECT d.*, (SELECT s.workspace_id FROM sessions s WHERE s.id = d.current_session_id) AS chat_workspace_id FROM ducks d WHERE d.id=?",
+      )
+      .get(id) as Row | undefined;
     return r ? duckRow(r) : null;
   }
 
   duckBySession(sessionId: string): DuckRow | null {
     this.ducksTable();
     const r = this.db
-      .prepare("SELECT d.* FROM ducks d JOIN duck_sessions ds ON ds.duck_id=d.id WHERE ds.session_id=?")
+      .prepare(
+        "SELECT d.*, (SELECT s.workspace_id FROM sessions s WHERE s.id = d.current_session_id) AS chat_workspace_id FROM ducks d JOIN duck_sessions ds ON ds.duck_id=d.id WHERE ds.session_id=?",
+      )
       .get(sessionId) as Row | undefined;
     return r ? duckRow(r) : null;
   }
@@ -1958,7 +1970,11 @@ export class NativeStore {
   listDucks(projectId: string): DuckRow[] {
     this.ducksTable();
     return (
-      this.db.prepare("SELECT * FROM ducks WHERE project_id=? ORDER BY created_at, id").all(projectId) as Row[]
+      this.db
+        .prepare(
+          "SELECT d.*, (SELECT s.workspace_id FROM sessions s WHERE s.id = d.current_session_id) AS chat_workspace_id FROM ducks d WHERE d.project_id=? ORDER BY d.created_at, d.id",
+        )
+        .all(projectId) as Row[]
     ).map(duckRow);
   }
 
@@ -1997,8 +2013,8 @@ export class NativeStore {
     const name = given ?? this.freshDuckName(input.projectId, seed);
     this.db
       .prepare(
-        `INSERT INTO ducks (id, project_id, name, last_name, role, colour_seed, notebook, current_session_id, created_at, state, workspace_id, branch)
-         VALUES (?,?,?,?,?,?,'',?,?,?,?,?)`,
+        `INSERT INTO ducks (id, project_id, name, last_name, role, colour_seed, notebook, current_session_id, created_at, state, branch)
+         VALUES (?,?,?,?,?,?,'',?,?,?,?)`,
       )
       .run(
         id,
@@ -2010,9 +2026,9 @@ export class NativeStore {
         input.currentSessionId ?? null,
         input.createdAt ?? nowIso(),
         input.state ?? "open",
-        at?.workspaceId ?? null,
         at?.branch ?? null,
       );
+    if (at?.workspaceId) this.joinDuckStream(id, at.workspaceId);
     return this.duckRow(id)!;
   }
 
@@ -2098,6 +2114,39 @@ export class NativeStore {
     return changed;
   }
 
+  /**
+   * 11.2a, once (`duck-streams-implied`, after a copy of `native.db`): `duck_streams` is the only Duck membership, so the
+   * memberships the old reads implied are recorded as joined: the Stream in `ducks.workspace_id`, and the working copy of
+   * the Duck's current chat when that is not archived. Same meaning whatever `ducksOwnBranch` says (the old read ignored the
+   * flag too), so no Duck gains or loses a Stream. `ducks.workspace_id` stays in the table, unread. Returns how many
+   * memberships were added, or null when the backup failed (nothing touched, the next start tries again).
+   */
+  recordImpliedDuckStreams(): number | null {
+    const key = "duck-streams-implied";
+    if (this.migrationDone(key)) return 0;
+    if (!this.backupBeforeMigration(`backup-before-${key}`)) return null;
+    this.ducksTable();
+    let added = 0;
+    this.db.transaction(() => {
+      const at = nowIso();
+      const rows = this.db
+        .prepare(
+          `SELECT d.id AS duck_id, d.workspace_id AS ws FROM ducks d WHERE d.workspace_id IS NOT NULL AND d.workspace_id<>''
+           UNION
+           SELECT d.id, s.workspace_id FROM ducks d JOIN sessions s ON s.id = d.current_session_id
+            WHERE s.archived_at IS NULL AND s.workspace_id IS NOT NULL AND s.workspace_id<>''
+           ORDER BY 1, 2`,
+        )
+        .all() as { duck_id: string; ws: string }[];
+      const ins = this.db.prepare(
+        "INSERT OR IGNORE INTO duck_streams (duck_id, workspace_id, joined_at) VALUES (?,?,?)",
+      );
+      for (const r of rows) added += ins.run(r.duck_id, r.ws, at).changes;
+      this.recordMigration(key);
+    })();
+    return added;
+  }
+
   /** Old names a Duck still answers to (@mentions, hand_off), after it was renamed. */
   duckAliases(duckId: string): string[] {
     this.ducksTable();
@@ -2143,22 +2192,17 @@ export class NativeStore {
 
   /** The duck's working copy and branch follow its current session's. */
   syncDuckLinks(duckId: string): void {
+    this.ducksTable();
     this.db
       .prepare(
         `UPDATE ducks SET
-           workspace_id = (SELECT s.workspace_id FROM sessions s WHERE s.id = ducks.current_session_id),
            branch = (SELECT s.branch FROM sessions s WHERE s.id = ducks.current_session_id)
          WHERE id=? AND current_session_id IS NOT NULL`,
       )
       .run(duckId);
-  }
-
-  /** Ducks of a pond whose working copy is `workspaceId` (any state), for placement and clean-up. */
-  ducksInWorkspace(workspaceId: string): DuckRow[] {
-    this.ducksTable();
-    return (
-      this.db.prepare("SELECT * FROM ducks WHERE workspace_id=? ORDER BY created_at, id").all(workspaceId) as Row[]
-    ).map(duckRow);
+    const at = this.duckRow(duckId)?.currentSessionId;
+    const ws = at ? this.getSession(at)?.workspaceId : null;
+    if (ws) this.joinDuckStream(duckId, ws);
   }
 
   /** The Duck joins a Stream (a working copy). True when it was not in it yet. */
@@ -2191,16 +2235,16 @@ export class NativeStore {
       .filter((w): w is WorkspaceRow => !!w && w.state !== "archived");
   }
 
-  /** Every Duck in a Stream: those that joined it, and older Ducks whose chat runs in its folder (any state). */
+  /** Every Duck in a Stream: those that joined it (`duck_streams` is the only membership; any state). */
   ducksInStream(workspaceId: string): DuckRow[] {
     this.ducksTable();
     return (
       this.db
         .prepare(
-          `SELECT * FROM ducks WHERE workspace_id=? OR id IN (SELECT duck_id FROM duck_streams WHERE workspace_id=?)
-           ORDER BY created_at, id`,
+          `SELECT d.*, (SELECT s.workspace_id FROM sessions s WHERE s.id = d.current_session_id) AS chat_workspace_id FROM ducks d
+            WHERE d.id IN (SELECT duck_id FROM duck_streams WHERE workspace_id=?) ORDER BY d.created_at, d.id`,
         )
-        .all(workspaceId, workspaceId) as Row[]
+        .all(workspaceId) as Row[]
     ).map(duckRow);
   }
 
@@ -2213,8 +2257,9 @@ export class NativeStore {
         .run(sessionId, duckId, nowIso());
       const at = this.getSession(sessionId);
       this.db
-        .prepare("UPDATE ducks SET current_session_id=?, workspace_id=?, branch=? WHERE id=?")
-        .run(sessionId, at?.workspaceId ?? null, at?.branch ?? null, duckId);
+        .prepare("UPDATE ducks SET current_session_id=?, branch=? WHERE id=?")
+        .run(sessionId, at?.branch ?? null, duckId);
+      if (at?.workspaceId) this.joinDuckStream(duckId, at.workspaceId);
     })();
   }
 
@@ -2389,7 +2434,8 @@ function duckRow(r: Row): DuckRow {
     currentSessionId: (r.current_session_id as string | null) ?? null,
     createdAt: r.created_at as string,
     state: r.state === "closed" ? "closed" : "open",
-    workspaceId: (r.workspace_id as string | null) ?? null,
+    // Where the current chat runs (not membership: that is `duck_streams`). `ducks.workspace_id` is no longer read.
+    workspaceId: (r.chat_workspace_id as string | null) ?? null,
     branch: (r.branch as string | null) ?? null,
   };
 }
