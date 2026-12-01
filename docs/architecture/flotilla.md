@@ -84,11 +84,48 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
 - It reaches nothing through `this`: `MembershipHost` (`membership.ts`) lists what it asks of the service (relay port, identity,
   clock, `emit`, `PondEnding`, the device-add quota, `Invites.joining`/`told`, `activePond`/`allow`/`standing`/`members`,
   the store, `writeMember`/`put`/`ripple`/`save`, `settleIndex`/`indexAccounts`/`ownAccountId`, `deletePond`, `queueForOwner`,
-  `forgetPond`). `FlotillaService` keeps every public name as a real prototype method (the `WRITES` patch wraps them
-  untouched) plus the private `tokenFor`/`sendKeyTo`/`adoptDeviceRequests` that tests reach.
+  `forgetPond`). `FlotillaService` keeps every public name as a real prototype method (guarded by `offlineWrite`, 2.3g) plus the private `tokenFor`/`sendKeyTo`/`adoptDeviceRequests` that tests reach.
 - Pinned by `membership.test.ts` (written before the move), `leave-remove.test.ts`, `roles.test.ts`, `offline-rotate.test.ts`,
   `account-members.relay.test.ts` and `service.test.ts`. Left in `service.ts` for 05.11: the `WRITES` patch, the account
   index (`indexAccounts`, `settleIndex`, `reconcileAccountIndex`, `ownAccountId`), Sync, ThreadHub, StartQueue.
+
+### 2.3e `start-queue.ts` (`StartQueue`, 05.11a, split 4 of `FlotillaService`)
+
+- Owns the Members' asks to the Owner's Mac: `requestStart`, `askOwner`/`withdrawAsk`, `queueForOwner` (the sealed `rposts`
+  queue), `applyQueuedActs`/`applyMemberAct`, `receiveStart`/`receiveAsk`, the Owner's open requests (`takeStart`,
+  `restoreStart`, `declineStart`, `settleRequest`, `answerRequest`, `replayRequest`, `ownerRequests`), the Member's own
+  "Waiting" rows (`requestsView`, `noteAllowed`, `noteAnswered`), the idempotency helpers (`dedupe`, `keySeen`), the start-slot
+  quota and the bridge's `setOwnerStarter`/`setReplayer`.
+- `StartQueueHost` lists what it asks back (clock, identity, registry, ledger, `activePond`/`allow`/`standing`, the store and
+  signed reads, `put`, `ripple`, `setPolicy`, the guarded `removeDevice`, `removeAndRotate`). Pinned by `start-answer.test.ts`,
+  `roles.test.ts`, `shared-diff-start.test.ts` and the e2e rig. Tests that poked `ownerStarter`/`startRequest` now go through
+  `setOwnerStarter` / `service.startQueue`.
+
+### 2.3f `thread-hub.ts` (`ThreadHub`, 05.11b, split 5 of `FlotillaService`)
+
+- Owns the Pond's Ducks as a Mac serves and reads them: the read model (`threadsOf`, `threads`, `view`, `idleView`, `staleView`,
+  `readView`, `liveView`, `rippleView`), the thread and event documents (`publishThread`, `updateThread`, `noteParticipant`,
+  `setThreadPrivate`, `allocSeq`, `publishEvents`, `readEvents`), the commands, diffs and files a member asks for
+  (`sendCommand`/`sendCommandTo`, `requestDiff`, `publishDiffResult`, `diffResult`, `requestArtifacts`, `artifactFile`...)
+  and the starter's side (`processCommands`, `drainCommands`, `verifyCommand`, `commandRefusal`). The download map, the
+  command chains and the file quota moved with it (`forgetDownloads` for `wipeLocalCopy`).
+- `ThreadHubHost` is the 40-odd things it asks back (the largest host: the view reads members, policy, summary rows, holds,
+  connection and the membership's `rotate`). `PondThread` and `readThread` are untouched. `REMOTE_NO_CODE`, `VIEWERS_READ`,
+  `noMessageWithoutAsking` moved here and are re-exported by `service.ts`. Left in `service.ts`: `roomPort` (the Room's port),
+  `setPresence`, `ripple`, holds (`hold`, `releaseHold`, `heldBy`), the pond list and `summary`.
+
+### 2.3g `sync.ts` (`Sync`) and `writes.ts`, 05.11c
+
+- `Sync` owns how a Mac keeps its Ponds in step with the relay: `syncAccountPonds`, `refresh` (pending and active passes),
+  `refreshMemberNames`, `syncKeys`, `watch`/`onNotice`, `start`/`stop`, `schedule`/`wake`/`backOff`/`pass`, the five-minute
+  counters (`takeStats`, `backoffLeft`) and their maps (`watches`, `wakeTimers`, `backoffs`...). `SyncHost` lists what it asks
+  back. `FlotillaService` keeps `pendingWake`/`indexChecks` (the list's `refreshSoon` and the account index use them).
+- `writes.ts` replaces the loop at the end of `service.ts` that patched nine prototype methods (`WRITES`). `offlineWrite(work)`
+  turns a 503 `CLOUD_DOWN` into the one `OFFLINE_WRITE` sentence and passes every other error through; `removeMember`,
+  `removeDevice`, `changeRole`, `leave`, `rotateKey` (to `Membership`), `sendCommandTo` (to `ThreadHub`), and `renamePond`,
+  `deletePond`, `hold` (bodies renamed `...Now`) call it themselves, so each stays a real, async-safe prototype method.
+  Pinned by `writes-guard.test.ts` (written before the change). The shared sentences (`CLOUD_DOWN`, `OFFLINE_WRITE`,
+  `ACCESS_ENDED`, `WAITING_FOR_KEY`, `OWN_THREADS_OFF`) live in `sentences.ts`; `service.ts` re-exports the public ones.
 
 ### 2.4 `pond-ending.ts` (324): `PondEnding`
 

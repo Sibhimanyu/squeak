@@ -48,6 +48,7 @@ import { INVITATIONS_TTL_MS, Invites, type InvitesHost } from "./invites.js";
 import { LOCAL_ONLY, Membership, type MembershipHost } from "./membership.js";
 import { NAME_REFRESH_MS, Sync, TERMINAL, type SyncHost } from "./sync.js";
 import { StartQueue, type StartQueueHost } from "./start-queue.js";
+import { offlineWrite } from "./writes.js";
 import { ACCESS_ENDED, CLOUD_DOWN, OFFLINE_WRITE, OWN_THREADS_OFF } from "./sentences.js";
 export { CLOUD_DOWN, OFFLINE_WRITE, OWN_THREADS_OFF } from "./sentences.js";
 import { ThreadHub, type ThreadHubHost } from "./thread-hub.js";
@@ -1785,10 +1786,10 @@ export class FlotillaService extends EventEmitter {
     return this.membership.adoptDeviceRequests(pond);
   }
   removeMember(pondId: string, memberId: string): Promise<void> {
-    return this.membership.removeMember(pondId, memberId);
+    return offlineWrite(() => this.membership.removeMember(pondId, memberId));
   }
   removeDevice(pondId: string, memberId: string, deviceKeyId: string): Promise<void> {
-    return this.membership.removeDevice(pondId, memberId, deviceKeyId);
+    return offlineWrite(() => this.membership.removeDevice(pondId, memberId, deviceKeyId));
   }
   removeOwnDevice(pondId: string, deviceId: string): Promise<void> {
     return this.membership.removeOwnDevice(pondId, deviceId);
@@ -1801,13 +1802,13 @@ export class FlotillaService extends EventEmitter {
     return this.membership.isRemoving(pondId, memberId);
   }
   changeRole(pondId: string, memberId: string, role: Role): Promise<void> {
-    return this.membership.changeRole(pondId, memberId, role);
+    return offlineWrite(() => this.membership.changeRole(pondId, memberId, role));
   }
   leave(pondId: string): Promise<void> {
-    return this.membership.leave(pondId);
+    return offlineWrite(() => this.membership.leave(pondId));
   }
   rotateKey(pondId: string): Promise<void> {
-    return this.membership.rotateKey(pondId);
+    return offlineWrite(() => this.membership.rotateKey(pondId));
   }
 
   /** What Membership reaches back for: the parts of a Pond it does not own (membership.ts, `MembershipHost`). */
@@ -2047,7 +2048,11 @@ export class FlotillaService extends EventEmitter {
   }
 
   /** Owner: renames the pond for everyone (the meta document), and here. */
-  async renamePond(pondId: string, name: string): Promise<void> {
+  renamePond(pondId: string, name: string): Promise<void> {
+    return offlineWrite(() => this.renamePondNow(pondId, name));
+  }
+
+  private async renamePondNow(pondId: string, name: string): Promise<void> {
     const pond = this.activePond(pondId);
     this.allow(pond, "rename-pond", {}, "Only an owner can rename the pond.");
     const next = name.trim();
@@ -2075,7 +2080,11 @@ export class FlotillaService extends EventEmitter {
    * Owner: Delete. A local Pond is forgotten here (same id kept aside, Ducks stay linked); a shared one ends for everyone,
    * cloud first, with progress recorded so a half-done delete resumes (PondEnding).
    */
-  async deletePond(pondId: string): Promise<void> {
+  deletePond(pondId: string): Promise<void> {
+    return offlineWrite(() => this.deletePondNow(pondId));
+  }
+
+  private async deletePondNow(pondId: string): Promise<void> {
     const pond = this.pond(pondId);
     // Who may delete is the Pond policy's call (a Pond mid-delete is still this Owner's: the resume needs no new check).
     if (pond.status === "active" && !pond.ending)
@@ -2421,7 +2430,7 @@ export class FlotillaService extends EventEmitter {
     input: { kind: (typeof COMMAND_KINDS)[number]; text?: string; requestId?: string; answer?: string; path?: string },
     lifeMs = 5 * 60_000,
   ): Promise<{ id: string; starterName: string }> {
-    return this.threadHub.sendCommandTo(pondId, threadId, input, lifeMs);
+    return offlineWrite(() => this.threadHub.sendCommandTo(pondId, threadId, input, lifeMs));
   }
 
   requestDiff(pondId: string, threadId: string, path?: string): Promise<{ requestId: string }> {
@@ -2616,7 +2625,14 @@ export class FlotillaService extends EventEmitter {
    * Whoever starts answering holds the question for 2 minutes, renewed while they type (the Mac stops renewing after a
    * pause). First writer wins: a hold somebody else has is refused (409, naming who), and the writer reads it back.
    */
-  async hold(pondId: string, requestId: string): Promise<{ ok: true; heldBy: string } | { ok: false; heldBy: string }> {
+  hold(pondId: string, requestId: string): Promise<{ ok: true; heldBy: string } | { ok: false; heldBy: string }> {
+    return offlineWrite(() => this.holdNow(pondId, requestId));
+  }
+
+  private async holdNow(
+    pondId: string,
+    requestId: string,
+  ): Promise<{ ok: true; heldBy: string } | { ok: false; heldBy: string }> {
     const pond = this.activePond(pondId);
     const members = await this.members(pond);
     this.allow(
@@ -2979,34 +2995,4 @@ export class FlotillaService extends EventEmitter {
     this.sync.forgetBackoff(pondId);
     this.wipeLocalCopy(pondId);
   }
-}
-
-/**
- * A write that cannot reach the relay always says the one fixed sentence (`OFFLINE_WRITE`), whichever read it failed on
- * first (a removal reads the members before it deletes anything); reads say `CLOUD_DOWN`.
- */
-const WRITES = [
-  "removeMember",
-  "removeDevice",
-  "changeRole",
-  "leave",
-  "renamePond",
-  "deletePond",
-  "rotateKey",
-  "hold",
-  "sendCommandTo",
-] as const;
-for (const name of WRITES) {
-  const proto = FlotillaService.prototype as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
-  const original = proto[name]!;
-  proto[name] = async function (this: FlotillaService, ...args: unknown[]) {
-    try {
-      return await original.apply(this, args);
-    } catch (error) {
-      if (error instanceof FlotillaError && error.status === 503 && error.message === CLOUD_DOWN) {
-        throw new FlotillaError(OFFLINE_WRITE, 503);
-      }
-      throw error;
-    }
-  };
 }
