@@ -115,8 +115,8 @@ Telegram avatar, Cliq. Callers: `runtime.ts:153` constructs it; `squeak/app.ts` 
 
 ### 2.11 Small areas
 
-- `src/core/repository.ts` (13): `normalizeRemoteUrl`; callers `fleet/project-inference.ts:6`, `fleet/repo-identity.ts:4`,
-  `flotilla/repair.ts:4`. The whole `core/` directory is one function.
+- `src/core/repository.ts` (13): `normalizeRemoteUrl`; callers `fleet/project-inference.ts:6`, `fleet/repo-identity.ts:4`.
+  The whole `core/` directory is one function.
 - `src/workflows/types.ts` (27): `WorkflowStatus`/`WorkflowProgress`, carried opaque through `FleetSession` (`fleet/types.ts:13`);
   the RasanAI add-on owns meaning. Pure types, correct seam.
 - `src/shared/` (613): `pond-policy.ts` (264, ADR 0006, pure `decide(actor, action, ctx, policy)`), `shapes.ts`, `box.ts`,

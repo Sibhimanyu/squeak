@@ -28,7 +28,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
   3423); `roomPort` (3860, a 230-line closure adapter for `RoomSync`); thread publish and command intake (`publishEvents`
   4205, `processCommands` 4984, `commandRefusal` 5037); diffs and artifacts (`requestDiff` 4330, `requestArtifacts` 4412,
   `artifactsResult` 4521); the Owner's approval queue for Member-asked Ducks (`receiveStart` 4802, `holdStart`, `takeStart`
-  4864, `declineStart` 4892, `applyMemberAct` 4735); the start-clean migration and repair (`startClean` 5113).
+  4864, `declineStart` 4892, `applyMemberAct` 4735); the start-clean migration (`startClean` 5113).
 - Interface: the class is the public surface. Callers use `index.ts`'s `Flotilla` wrapper, `mount.ts` routes, the
   bridge and `RoomSync`; none of them can use less than the whole class. It also emits events (`pass`, `line`, `departed`,
   `wiped`) consumed by `RoomSync.start` (`room-sync.ts:396`).
@@ -113,8 +113,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
 - `crypto.ts` (157): AES-GCM sealing bound to a document path, member keypairs, `SecretFile` (0600 JSON). `blobs.ts` (91):
   sealed pictures and files. `connection.ts` (66): `connectionOf` = live / reconnecting / owner-offline / update-required,
   pure. `standing.ts` (15), `person.ts` (27, computer name), `normalize.ts` (121).
-- `repair.ts` (193) + `repair-cli.ts` (55): `planRepair` / `applyRepair` over `ponds.json`, with backup journal; a one-off
-  migration kept in the tree. `index.ts` (358): `createFlotilla(deps)` wires service, relay, invites, bridge, room sync and
+- `index.ts` (358): `createFlotilla(deps)` wires service, relay, invites, bridge, room sync and
   `hostPortFor(host)` (152); it is the composition root and the only file that knows all of them.
 - Test-only: `admit-member`, `relay-mac`, `relay-world`, `live-relay-world`, `people-journey`, `room-host`,
   `named-account` fixtures and `journey-support.ts` (82, `FakeHost`, shipped as a non-test `.ts` file in `src/`).
@@ -143,7 +142,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
 - Support dir `flotilla/` (0600 via `SecretFile`, `service.ts:660-663`): `identity.json` (this Mac's member key pair and
   account), `ponds.json` (`LocalPond`, `service.ts:210-292`: keys by version, role, `ownerKey`, local flag, status, ending,
   policy, threads, nonces, issued tokens, pending starts, asked), `snapshot.json` (the last good read per Pond, so offline
-  views draw something). Written only by `FlotillaService.save` (892); read by it, `repair-cli.ts`, `directory`.
+  views draw something). Written only by `FlotillaService.save` (892); read by it and `directory`.
 - Source of truth: people (accounts, memberships, invites, devices) in the relay's Data Store tables (ADR 0005); Pond content
   (threads, Room posts, Tasks, blobs) sealed in the NoSQL table and Stratus bucket, numbered by the relay's per-Pond
   `seq`; the Pond key only on devices; Pond policy in the Owner-signed `pond/meta` document; the local `LocalPond` is a copy
@@ -253,7 +252,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
 ### 5.7 Others
 
 - `journey-support.ts` (82) with `FakeHost` is a test helper in a non-test filename, so it ships into `dist/`.
-- `repair.ts`, `repair-cli.ts`, `startClean` (`service.ts:5113`, `index.ts` `cleanStartRequested`), `SQUEAK_CLEAN_START`: one-off migrations kept
+- `startClean` (`service.ts:5113`, `index.ts` `cleanStartRequested`), `SQUEAK_CLEAN_START`: one-off migration kept
   live in the service, flagged off until a release flips them.
 - Two Room "caps" paths: `RoomPort.caps()` (old) and `RoomPort.can()` (new) both in `room-sync.ts:60-70`.
 - `docs/agents/cleanup.md:21` says `service.ts` is 4,491 lines and "publish/invite, members, threads, timeline sync as
@@ -292,7 +291,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
 7. **Move `connection.ts`/`crypto.ts` to where their callers are**. `connection.ts` into `src/cloud/`, and sealing into
    `src/shared/`-adjacent `src/crypto/` or `src/shared` (daemon half). Removes the cloud-to-flotilla back edge (5.6). Risk: low,
    mechanical.
-8. **Rename `journey-support.ts` to `*.test-fixture.ts`** and drop the repair/clean-start migrations when the release that
+8. **Rename `journey-support.ts` to `*.test-fixture.ts`** and drop the clean-start migration when the release that
    flips them has shipped (Q3). Tiny.
 
 ## 7. Open questions for the owner
@@ -302,7 +301,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
    Recommended: yes; add "Host Mac" or reuse the GLOSSARY term and use it in code (needed by candidate 1).
 2. Is Firebase self-hosting dead for Ponds and Cloud, so Pond and cloud code may drop Firebase? Recommended: yes for Ponds
    (candidate 5); keep Realtime Database for the phone channel only.
-3. Are `SQUEAK_CLEAN_START` and the `repair` plan still needed on any Mac in the field? Recommended: remove once the
+3. Is `SQUEAK_CLEAN_START` still needed on any Mac in the field? Recommended: remove once the
    release that sets the flag has been out for one version.
 4. Should a Member's per-hour limits (starts 10, artifact fetches 30, Room posts 60) be Pond policy the Owner can see, or
    stay product constants? Recommended: constants, but one `Quota` and one documented table in `docs/ponds.md`.

@@ -922,11 +922,11 @@ Order: 06.8 (#233) → 06.3a (#228) → 06.9a (#234) → 06.9b (#438) → 06.9c 
 
 ### 06.6b (#446), lane D, M, phase-2 release
 
-- Goal: Same in Adapters, Broker and Model (`DaemonModels`, `NativeHostClient`, `DaemonClient`, `HostSession`, `NativeAdapter`) and `NativeStatus` goes (the Conductor add-on's observer maps old status words first; `store.ts:128-135` status rewrite removed).
+- Goal: Same in Adapters, Broker and Model (`DaemonModels`, `NativeHostClient`, `DaemonClient`, `HostSession`, `NativeAdapter`) and `NativeStatus` goes (the Conductor add-on's observer emits the new status words only; the `store.ts` positional status migration stays, since deleting it shifts every later `user_version` step).
 - Files: `SqueakMacCore/Adapters/*`, `SqueakMacCore/Model/*`, `src/fleet/observers/squeak-native.ts`, `src/native/store.ts`.
 - After: 06.2 (#227), 06.6a (#231), 12.2 (#165). Gates: flag no, migration no, mock no.
 - First failing test: `NativeStatusTests` deleted; a daemon test shows the Conductor observer emits new status words only.
-- Done when: `NativeStatus` gone; `store.ts:128-135` status rewrite gone. Tests green beside the code; matching `docs/agents/*.md` updated.
+- Done when: `NativeStatus` gone; the `store.ts` status migration stays (positional). Tests green beside the code; matching `docs/agents/*.md` updated.
 - Risks: `NativeHostClient.swift` order: 12.2, 06.6b, 04.12.
 
 ### 06.6c (#447), lane D, M, phase-2 release
