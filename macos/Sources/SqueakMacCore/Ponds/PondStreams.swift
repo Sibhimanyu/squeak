@@ -22,7 +22,6 @@ public struct PondStream: Equatable, Sendable, Identifiable, Decodable {
     public var lastActiveAt: Date?
 
     enum CodingKeys: String, CodingKey { case id, name, branch, main, ducks, status, added, removed, hasRow, path, lastActiveAt }
-    private struct Status: Decodable { var activity: String?; var working: Int?; var needsYou: Int? }
 
     public init(id: String, name: String = "", branch: String = "", isMain: Bool = false, ducks: [String] = [], status: StatusRollup = StatusRollup(state: .idle),
                 added: Int = 0, removed: Int = 0, hasRow: Bool = true, path: String? = nil, lastActiveAt: Date? = nil) {
@@ -37,8 +36,7 @@ public struct PondStream: Equatable, Sendable, Identifiable, Decodable {
         branch = c.lenient(String.self, .branch) ?? ""
         isMain = c.lenient(Bool.self, .main) ?? (id == Self.mainId)
         ducks = (c.lenient([Failable<String>].self, .ducks) ?? []).compactMap(\.value)
-        let s = c.lenient(Status.self, .status)
-        status = StatusRollup.of(activity: s?.activity, working: s?.working, needsYou: s?.needsYou) ?? StatusRollup(state: .idle)
+        status = c.lenient(StatusRollup.self, .status) ?? StatusRollup(state: .idle)
         added = max(0, c.lenient(Int.self, .added) ?? 0)
         removed = max(0, c.lenient(Int.self, .removed) ?? 0)
         hasRow = c.lenient(Bool.self, .hasRow) ?? true
