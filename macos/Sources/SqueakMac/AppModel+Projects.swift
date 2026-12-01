@@ -24,20 +24,16 @@ extension AppModel {
     }
 
     /// Flag `ducksOwnBranch` (the daemon's directory says): ducks, not streams, fill the sidebar and the tab strip. Off = today's UI.
-    var ducksMode: Bool { PondsModel.shared.directory?.ducksMode == true }
+    var ducksMode: Bool { PondsModel.shared.ducksMode }
 
     /// The pond's ducks as the sidebar and strip list them (newest first, one per duck), by directory key; ducks mode only.
     func duckRows(pond key: String, fromPage: Bool = false) -> [DuckRow] {
-        let tree = fromPage ? pondPageTree : sidebarTree
-        let sections = SidebarSections.split(tree, directory: PondsModel.shared.directory ?? PondDirectory(), mains: mainPlaces)
-        let chats = sections.workspaces(of: key).flatMap(\.chats)
-        return DuckList.rows(chats, main: mainPlace(key: key))
+        PondsModel.shared.duckRows(pond: key, tree: fromPage ? pondPageTree : sidebarTree, mains: mainPlaces)
     }
 
     /// A duck's place words, for the header and the focus: "main" on a pond's own folder, else its branch.
     func duckRow(_ s: HostSession) -> DuckRow {
-        let main = PondsModel.shared.key(of: s).flatMap { mainPlace(key: $0) }
-        return DuckRow(session: s, isMain: main?.contains(s) ?? false)
+        PondsModel.shared.duckRow(s, mains: mainPlaces)
     }
 
     /// Every git pond's Main place (its own folder and the branch it is on); a plain-folder pond has none.
@@ -45,8 +41,7 @@ extension AppModel {
 
     /// The Main place of a pond, by its directory key.
     func mainPlace(key: String) -> MainPlace? {
-        guard let projectId = PondsModel.shared.entry(key)?.projectId else { return nil }
-        return mainPlaces.first { $0.projectId == projectId }
+        PondsModel.shared.mainPlace(key: key, mains: mainPlaces)
     }
 
     /// Every non-archived chat, earlier ones too: the pond page's threads and counts (the sidebar keeps the active set).
@@ -60,21 +55,17 @@ extension AppModel {
 
     /// The fleet's chats laid out under the directory's ponds (`SidebarSections`); Other holds what no pond has.
     var pondSections: SidebarSections {
-        SidebarSections.split(sidebarTree, directory: PondsModel.shared.directory ?? PondDirectory(), mains: mainPlaces)
+        PondsModel.shared.pondSections(sidebarTree, mains: mainPlaces)
     }
 
     /// A pond's streams and chats as the tree draws them, by directory key.
     func pondProject(_ key: String) -> SidebarProject {
-        let sections = SidebarSections.split(pondPageTree, directory: PondsModel.shared.directory ?? PondDirectory(), mains: mainPlaces)
-        var workspaces = sections.workspaces(of: key)
-        // Ducks mode: one row per duck (its newest chat), not one per chat.
-        if ducksMode { workspaces = workspaces.map { var w = $0; if w.isDucks { w.chats = DuckList.collapse(w.chats) }; return w } }
-        return SidebarProject(name: PondsModel.shared.name(key: key), workspaces: workspaces)
+        PondsModel.shared.pondProject(key, tree: pondPageTree, mains: mainPlaces)
     }
 
     /// A pond's archived chats, newest archived first.
     func archivedThreads(in key: String) -> [HostSession] {
-        ThreadArchive.archived(allSessions).filter { PondsModel.shared.key(of: $0) == key }
+        PondsModel.shared.archivedThreads(in: key, all: allSessions)
     }
 
     /// The chat holding this pond's Main right now (working or waiting), or nil.
@@ -84,9 +75,9 @@ extension AppModel {
 extension AppModel {
     /// Whether the sidebar lists any pond: a project Squeak runs chats in, or a Conductor one the add-on shows.
     var hasPonds: Bool {
-        !(PondsModel.shared.directory?.ponds.isEmpty ?? true)
+        PondsModel.shared.hasPonds
     }
 
     /// The directory has not loaded yet (and the host is not known to lack it): not the same as "no ponds".
-    var pondsLoading: Bool { PondsModel.shared.directory == nil && PondsModel.shared.directoryLoad.isLoading }
+    var pondsLoading: Bool { PondsModel.shared.pondsLoading }
 }
