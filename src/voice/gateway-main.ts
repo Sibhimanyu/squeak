@@ -26,7 +26,6 @@ import type { CallResult } from "./baresip-line.js";
 import type { CallDialog } from "./dialog.js";
 import { readVoiceConfig, readVoiceRelayConfig, type VoiceEnv } from "./config.js";
 import { VoiceGateway } from "./gateway.js";
-import { talkFlow } from "./talk-flow.js";
 import { followUpFlow, handleIncoming, inboundPrompts } from "./inbound-flow.js";
 import { DirectoryCache } from "./directory-cache.js";
 import { incomingGate, PinKeeper } from "./pin-keeper.js";
@@ -225,7 +224,7 @@ export async function resolveCredentials(
 export interface FollowUpInfo {
   callId: string;
   label: string;
-  /** The script is voice first: after the question the call listens and talks (`talkFlow`), keys are the fallback. */
+  /** The script was voice first (a Mac from before the voice cut): there is no talk loop now, so the keys take over. */
   voice?: boolean;
 }
 
@@ -238,8 +237,6 @@ export function phoneLine(
   quality: () => CallQuality | null = () => null,
   /** Runs the 9 (a message for the chat) and 0 (its status) keys of a call that offers them. */
   followUp?: (call: PhoneCall, info: FollowUpInfo, kind: "message" | "status") => Promise<"back" | "ended">,
-  /** Talks a voice-first call through after its question: "ended" is done, "keys" falls back to the keypad. */
-  converse?: (call: PhoneCall, info: FollowUpInfo) => Promise<"ended" | "keys">,
 ): {
   call(
     callee: string,
@@ -282,7 +279,6 @@ export function phoneLine(
       dialog,
       onEvent ? (line) => onEvent("info", line) : undefined,
       follow && followUp ? (kind) => followUp(call, follow, kind) : undefined,
-      follow?.voice && converse ? () => converse(call, follow) : undefined,
     );
   };
   return {
@@ -553,17 +549,6 @@ export async function runGateway(): Promise<number> {
               { callId: info.callId, label: info.label, ask: directoryCache?.current()?.ask === true },
               kind,
             ),
-          (call, info) =>
-            talkFlow(
-              call,
-              {
-                uplink,
-                encode: encodeOpus,
-                trace: (line) => note("info", line),
-                seed: (clips) => phone.seed?.(clips),
-              },
-              info,
-            ),
         ),
         onEvent: note,
         callee: voice.callee,
@@ -595,17 +580,6 @@ export async function runGateway(): Promise<number> {
           encode: encodeOpus,
           trace: (line) => note("info", line),
           seed: (clips) => phone.seed?.(clips),
-          talk: (call, info) =>
-            talkFlow(
-              call,
-              {
-                uplink,
-                encode: encodeOpus,
-                trace: (line) => note("info", line),
-                seed: (clips) => phone.seed?.(clips),
-              },
-              info,
-            ),
         }).catch((error: unknown) =>
           logger.warn("voice call-in failed", { error: error instanceof Error ? error.message : String(error) }),
         );

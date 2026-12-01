@@ -46,7 +46,6 @@ describe("MemoInbox across a restart", () => {
       },
       caller: () => "35210",
       note: () => undefined,
-      converse: async () => ({ intent: "say", spoken: "ok" }) as never,
       stateFile: file,
       now: () => clock,
     });
@@ -81,26 +80,15 @@ describe("MemoInbox across a restart", () => {
   }
   const memo = (dirVersion: string) =>
     ({ v: 1, kind: "memo", dirVersion, choice: 1, audio: Buffer.from("opus").toString("base64") }) as const;
-  const talk = (dirVersion: string) =>
-    ({
-      v: 1,
-      kind: "talk",
-      dirVersion,
-      choice: 1,
-      callId: "call-1",
-      phase: "say",
-      audio: Buffer.from("opus").toString("base64"),
-    }) as const;
-
   async function versionOf(): Promise<string> {
     return readDirectory(key, (await store.get(dirPath(channel)))!, clock)!.version;
   }
 
-  it("keeps a call going: a talk turn, and a memo against the list the call heard", async () => {
+  it("keeps a call going: a memo before and after the restart, against the list the call heard", async () => {
     const first = make();
     await first.publish();
     const oldVersion = await versionOf();
-    expect(await upload(first, talk(oldVersion))).toMatchObject({ status: "talk" });
+    expect(await upload(first, memo(oldVersion))).toMatchObject({ status: "transcript" });
     first.stop();
 
     // The daemon restarts with a different list (a new chat appeared), so a new version goes out.
@@ -109,7 +97,6 @@ describe("MemoInbox across a restart", () => {
     await second.publish();
     expect(await versionOf()).not.toBe(oldVersion);
 
-    expect(await upload(second, talk(oldVersion))).toMatchObject({ status: "talk" });
     const heard = await upload(second, memo(oldVersion));
     expect(heard).toMatchObject({ status: "transcript", label: "squeak voice" });
     // Nothing is sent without the person's own confirm.
@@ -134,7 +121,7 @@ describe("MemoInbox across a restart", () => {
     const first = make();
     await first.publish();
     const version = await versionOf();
-    await upload(first, talk(version));
+    await upload(first, memo(version));
     first.stop();
 
     clock += 31 * 60_000;
@@ -143,7 +130,6 @@ describe("MemoInbox across a restart", () => {
       status: "refused",
       reason: expect.stringContaining("out of date"),
     });
-    expect(await upload(second, talk(version))).toMatchObject({ status: "refused" });
   });
 
   it("refuses a replayed message after a restart", async () => {
@@ -165,7 +151,7 @@ describe("MemoInbox across a restart", () => {
     expect(inbox.busy()).toEqual({ busy: false });
     await inbox.publish();
     const version = await versionOf();
-    await upload(inbox, talk(version));
+    await upload(inbox, memo(version));
     expect(fs.statSync(file).mode & 0o777).toBe(0o600);
     expect(inbox.busy()).toEqual({ busy: true, since: clock });
     clock += 4 * 60_000;

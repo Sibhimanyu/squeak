@@ -285,10 +285,8 @@ have no new chat.
    answer (the read-back repeats, a few times at most).
 5. Yes: the Mac starts the chat through the same `newChatControl().startChat` as the phone app (same validation, 20,000
    character cap, the workspace must be one Conductor offers and not archived) with the words it kept at read-back and the
-   model pick below. "Started. It's working on it." If the call can carry it (add-on holds, a Mac that talks, the call id)
-   it adds the hold offer ("Want me to stay on the line while it works?") and the add-on goes on as a `talk` turn with phase
-   `confirm` (`TalkDependencies`/`talkFlow` `phase`), the Mac having registered the call `in:<callId>` with the new chat as
-   target and `fresh` (a chat not yet on the radar is waited for 60 s, not "lost"). Else "Goodbye."
+   model pick below. "Started. It's working on it. Goodbye." (The hold offer that used to follow, a `talk` turn in `confirm`, was cut
+   with talk mode: see "Cut: talk mode and pick by voice".)
 6. Failures are fixed sentences, never Conductor's or a model's words: "Your Mac could not start the chat." (the real
    reason is in the call trace as a warning), "Too many new chats by phone this hour." (6 an hour), "That new chat is no
    longer waiting. Call again." (aged out after 10 min, used, or being answered), "That list is out of date. Call again."
@@ -307,7 +305,7 @@ have no new chat.
   Answered by `voicedown` `transcript` (+ optional `model`).
 - `voiceup` `start`: `{ memoId, callId?, audio? }`. `memoId` is the `newchat` message's id. No `audio`: the keypad's
   explicit 1. `audio`: the spoken answer. Answered by `voicedown` `newchat`: `{ outcome: "started" | "declined" | "again",
-text, audio?, audioFollows?, hold? }`, or `refused` with one of the sentences above.
+text, audio?, audioFollows? }`, or `refused` with one of the sentences above.
 - A transcript alone never starts anything: only a `start` for a pending read-back does, the pending entry is taken
   before the start (so a replay cannot start twice), and the workspace, words and model are the ones kept at read-back,
   never anything the gateway sends with the `start`.
@@ -339,7 +337,7 @@ when each clip was sent, and what played first.
 An answer or a conversation turn used to wait for the Mac to render the whole text before replying, 7-9 s on a real
 call. For an add-on from 0.17.0 (`ANSWER_STREAM_GATEWAY`, read from the add-on's status like the others) and a text of two
 or more sentences, the Mac replies as soon as the first sentence's clip is ready (or the usual 20 s budget ends, then
-text only as before). The `answer` / `talk` message carries the full `text`, `audio` (the clip of the first sentence
+text only as before). The `answer` message carries the full `text`, `audio` (the clip of the first sentence
 only) and `audioFollows: { parts }`: every sentence in order, each exactly the words its clip says
 (`splitSentences`, at most 30). Sentence n (n >= 1) then follows as the `voicedir` document
 `replyaudio-<message id>-<n>`, sealed and signed like `callaudio-` (`sealAudio`, version = the message id) and written in
@@ -376,8 +374,8 @@ clip; an older Mac never sends it, so a newer add-on speaks the whole answer as 
 
 A 41 s recording used to be encoded and sent only after it ended: 6.5 s from "Recorded" on the add-on to "Recording
 received" on the Mac, then 1.3 s of Whisper. Now the add-on sends it in pieces while the person is still talking, so
-when they stop only the last piece is in flight. It applies to every recording that goes up: `memo`, `newchat`, a `talk`
-turn and a `start` with a spoken answer.
+when they stop only the last piece is in flight. It applies to every recording that goes up: `memo`, `newchat` and a `start`
+with a spoken answer.
 
 - **Gating.** The Mac sets `upParts: true` in the `voicedir` list when its transcriber can decode pieces and transcribe
   them joined (Whisper with ffmpeg: always, here). The add-on sends pieces only when the latest list it has
@@ -392,8 +390,7 @@ turn and a `start` with a spoken answer.
   already accepts ids matching `^[A-Za-z0-9_-]{1,80}$`, and these are at most 33 characters.
 - **The message.** When the recording ends the rest (everything after the bytes already cut, read from the finished WAV)
   goes as the last piece, then the up message carries no `audio` but `audioParts`: the SHA-256 (lowercase hex) of each
-  piece's Opus bytes, in order. `readUp` accepts exactly one of `audio` and `audioParts` (1 to 40 well-formed hashes; a
-  talk turn that is a key press, `hold` or `peek`, takes no pieces). If any piece failed to encode or write, the pieces
+  piece's Opus bytes, in order. `readUp` accepts exactly one of `audio` and `audioParts` (1 to 40 well-formed hashes). If any piece failed to encode or write, the pieces
   are deleted and the whole recording goes as `audio`: a message is never lost to this.
 - **The Mac** (`memo-inbox.ts`) never reads an `upaudio-` document as a message. Each pass takes them in first (seal, id,
   stream, number) and decodes each to 16 kHz PCM in the background (`Transcriber.decode`), cached per stream for 3 min.
@@ -411,14 +408,14 @@ turn and a `start` with a spoken answer.
 
 The daemon keeps what a call in progress needs in `voice-call-state.json` (support dir, 0600, written atomically):
 the last few list versions with their chats and new-chat workspaces (kept 30 minutes after a message last named
-them), the calls registered or started by talk (30 minutes), a message or new chat read back and waiting for its
-yes, a proposed message (10 and 5 minutes), and the ids of messages already handled (10 minutes, so a signed message
+them), the calls registered for a call out (30 minutes), a message or new chat read back and waiting for its
+yes (10 minutes), and the ids of messages already handled (10 minutes, so a signed message
 written again after the restart is still refused). It is loaded when `MemoInbox` is made, before the first pass, and
 expired entries are dropped then. Audio is never saved. Everything waiting for a yes still needs the person's own
 yes after the restart; nothing is sent from the file alone.
 
 `GET /control/voice/busy` (token-gated) answers `{ busy, since? }`: true while a call out is up or the gateway sent
-something in the last 3 minutes (10 while a call is on hold). `scripts/ship.sh` asks before it swaps and restarts,
+something in the last 3 minutes. `scripts/ship.sh` asks before it swaps and restarts,
 waits up to 15 minutes (`CALL_WAIT` seconds) and then goes on with a warning. A daemon that does not answer, or has no
 such route, counts as not busy.
 
@@ -434,7 +431,7 @@ Qwen3 0.8, Chatterbox 1.0. `MemoInbox.streamedSpeech` holds the reply (first cli
 `canStartAnswer`: audio rendered so far (ms) >= remaining characters / (14 x speed) x 1000 x rtf + 500 ms, or until
 everything is rendered, or until the budget (20 s answers, 8 s read-back) runs out, when what is ready goes. The
 add-on's waiting lines cover the wait. Kokoro/Ming usually go right after the first part; Chatterbox waits longer.
-The add-on's trace says `Sent 3 pieces (2 while recording)` (or `Sent 1 piece`). A voice-pick listen ended by a key
+The add-on's trace says `Sent 3 pieces (2 while recording)` (or `Sent 1 piece`). A recording ended by a key
 traces `Recording ended because: key 1` (`hash` only for `#`).
 
 ### The chat you used last, and recordings it will not send blind
@@ -483,69 +480,26 @@ traces `Recording ended because: key 1` (`hash` only for `#`).
   “<first 80 characters>”". It is on by default, replaces the earlier longer "Sent by phone" note, and is held for a
   channel that is muted or in its quiet hours. Failures of a call in are still announced as before.
 
-## One conversation per call (calls out, voice first)
+## Cut: talk mode and pick by voice (slice 05.21)
 
-A voice-first call keeps one `claude` process (Haiku, no tools, no MCP, no settings) open for its whole length
-(`claudeConversationOpener`, `--input-format stream-json`): each turn is a stdin message ended by a `result` event, so
-no turn after the first pays a process start and the model remembers what was said earlier on the call. The first turn
-carries the chat, the question and the options; later turns carry only what was said, plus an updated CHAT block when
-the chat changed. The chat block now includes its last six messages (what you asked, what it answered), so "what did it
-do last time" has an answer. Up to 30 turns a call. The process is closed when the call ends (goodbye, a send, giving
-up, aged out) and after 5 minutes idle; a dead or stuck one is dropped and the next turn starts fresh with the whole
-picture. Sending is unchanged: the model only proposes words, and your spoken yes at the read-back sends them.
-Measured against the real CLI: ~1.3-2.2 s a turn after the first.
+Two features were removed outright; nothing replaced them, and a call that used to enter one takes the keypad path it
+always had (the one an older Mac or add-on gets).
 
-**Calling in is the same conversation (add-on 0.13.0).** The directory carries `talk: true` when the Mac can converse
-(`DirectoryDoc.talk`; with `ask`). After the chat is chosen the add-on says "<chat>. Go ahead: ask me about it, or tell
-me what to do." and runs the same `talkFlow`, each turn a `talk` message with a `callId` (the call's own id, so calls
-never share a conversation) and `dirVersion` + `choice` naming a chat of the published list; the Mac makes the call's
-record on its first turn (`in:<callId>`) and refuses a version or number the list does not hold. A call in has no
-script, so the options are read from the lettered options in the chat's last message, if any. The yes before a send, the
-hourly limits and the read-only model are unchanged; if the Mac cannot be reached the keypad menus take over. An older
-Mac sends no `talk` and an older add-on ignores it, so the keys stay as they were.
-
-## Call me back when you're done (add-on 0.14.0)
-
-On a voice-first call (out or in) the person can end it with "call me back when you're done with the tests", or give an
-instruction and ask for the same ("go with B, then call me back"). The model's reply to such an utterance is the
-`callback` intent (or `send` with `callback: true`); `MemoInbox` carries it out with `requestCallback`, never the model.
-
-- **Plain request**: the chat must be working (`App.requestCallback`); otherwise the call says "Nothing is running in
-  <chat> right now, so there is nothing to wait for." and keeps listening. Otherwise: "Okay, I'll call you back when
-  <chat> is done. Goodbye." and the call ends. Nothing is sent to the chat.
-- **With a send**: the read-back says "...then call you back when it's done. Say yes to send." Only the yes sends, and
-  only a send that went arranges the call back ("Sent. I'll call you back when it's done. Goodbye.").
-- **Kept** in `voice-callbacks.json` (0600): chat, spoken name, a clipped note, when. One per chat, 20 at most, 12 hours.
-- **Fires** (`VoiceChannel.checkCallbacks`, on every fleet snapshot, `judgeCallback`): when the chat has been seen
-  working since the request and is no longer working (finished, idle, error). A request made with a send waits up to
-  10 minutes for the chat to start working. If the chat stopped to ask something, the ordinary call for that question
-  covers it and the request is dropped. Paused, quiet hours, the 5 minute gap or a call in progress hold it (looked at
-  again every minute); it is spent by its one call.
-- **The call**: "Hello, this is Squeak. <chat> is done, as you asked." plus the end of its last message, then "Ask me
-  anything about it, or tell me what to do next." It is a voice call with no options (`CallDialog` converses without
-  options; keys 1 to 8 do nothing, 9 and 0 work). An add-on older than 0.14.0 gets a short call that only tells.
-- **Nobody picks up, or it cannot be placed**: Telegram and Cliq get a text with how it ended. Calls are recorded in
-  the history with reason `callback`.
-
-## Staying on the line while it works (add-on 0.15.0)
-
-After a message the person approved (the yes at the read-back), a voice-first call no longer just says "Sent. Goodbye."
-It asks: "Sent. Want me to stay on the line while it works? Say yes to hold, or no to hang up." A no (or two unclear
-answers) hangs up; a call back asked for with the send hangs up too, since that was the choice already made. If the person already asked to wait on the line ("and let me wait while it works"), the conversation sets `hold`, the read-back says "and stay on the line", and the yes goes straight into the hold ("Sent. I'll stay on the line while it works...") without the offer; a call back wins if both are set, and without hold support the send just ends the call.
-
-- **Hold**: "Okay, I'll stay on the line. Press 1 any time to hear what it's thinking, or hash to hang up." The add-on
-  waits on the keypad and checks in with the Mac every 10 s (`talk` turns with phase `hold`, no recording, answered
-  `next: "hold"` with an empty text, which says nothing). Every 45 s of quiet it says "Still working. Press 1 to hear
-  what it's thinking."
-- **Peek (key 1)**: a `peek` turn; the Mac reads the newest steps of the chat in plain words (`thinkingReadout`: "Right
-  now: ... Before that: ... Earlier: ...", thinking summaries and notes in their own words, tools as labels, no paths,
-  secrets removed, nothing from your own messages). Read-only, no model.
-- **When it stops** (finished, asking, blocked, error): the Mac says how it ended (`endedReadout`) and invites a
-  question, and the call goes back to listening, so the conversation carries on. A chat that never starts working is
-  waited for 60 s, then reported ("I don't see it working yet."). The hold ends after 10 minutes ("You'll get a card
-  when it's done") or when the chat disappears. Hash hangs up at any time.
-- Offered only to an add-on that runs the hold loop (`HOLD_GATEWAY`, 0.15.0); older ones hang up after the send as
-  before. `MemoInbox` `hold` dependency: `supported`, `state`, `ended`, `peek`.
+- **Talk mode** (voice first: after the question the call listened and talked, `talk-flow.ts`, `ChatConverser`, the
+  `talk` message and reply, `DirectoryDoc.talk`, "Go ahead: ask me about it", the hold-on-the-line offer with its peek key,
+  and requesting a call back by voice). The Mac never sets `voiceFirst` or `callbackVoice` now, so a call out reads its
+  options and the keypad ends it ("Press 9 ... or 0 ..." as before), a call back only tells, and a call in goes to the
+  action menu (9 say or ask, 0 status) or, with no `ask`, record and read back. An older Mac that still sends a
+  voice-first script to the new add-on gets the keypad after the question (`converse` is no longer wired in
+  `gateway-main.ts`; `runDialog` falls back to "keys"). The wire no longer knows `talk` messages or replies, the `hold`
+  flag of a started new chat, or `talk` / `pickByVoice` in the directory (an old value is ignored on read).
+- **Pick by voice** (menus asked as questions and answered by speech: `voice-pick.ts`, the `pick` message and reply,
+  `DirectoryDoc.pickByVoice`, "You can also press a number"). Menus are the keypad's "Press 1 for ..." again, always.
+  The `menusByVoice` setting is still stored and shown by the apps but nothing reads it.
+- Left in place on purpose (they are separate paths, or a later slice's): `CallbackRequests` and its firing in
+  `VoiceChannel` (nothing can add a request now), `composeScript` / `composeCallbackScript`'s `voice` branch and the
+  dialog's `converse` action (never produced), `claudeConversationOpener`, and the `recordForUpload` options only the pick
+  listen used (`endSilenceMs`, `noSpeechMs`, `endOnAnyKey`).
 
 ## Terse by default, and a character you set (Squeak for Mac 2.12.32)
 
@@ -594,21 +548,20 @@ hash | silence | cap | no speech`.
 
 Two kinds of fixed line, two routes (add-on 0.20.0 for the second):
 
-- **What the add-on says on its own** (the PIN lines, the menus, each chat's opening, `SAYS`, `TALK_SAYS`, the waiting lines) is
+- **What the add-on says on its own** (the PIN lines, the menus, each chat's opening, `SAYS`, the waiting lines) is
   uploaded as the audio documents: `uploadPrompts` in `inbound-flow.ts`, in tiers (`inboundPromptTiers`): 1 the PIN, the menus and
-  each chat's opening line (said on every call); 2 the fixed lines any call can hit; 3 the keypad's wording when the conversation
-  falls back to keys. The documents hold 8 of 330 KB of 8 kHz mu-law (about 41 s each, ~330 s), so the list is cut where the
+  each chat's opening line (said on every call); 2 the fixed lines any call can hit; 3 the keypad's rarer follow-ups. The documents hold 8 of 330 KB of 8 kHz mu-law (about 41 s each, ~330 s), so the list is cut where the
   estimated speech (characters / 14 per second, plus 0.55 s of padding per clip) passes 90% of that: a long list loses its keypad
   tail, never a menu. Nothing past the cut is rendered either. `prompt-budget.test.ts` fails if the 8-chat example grows past it.
-- **What comes from the Mac** (a refusal, a talk reply, a new chat's outcome, the lines that name a chat: `mac-says.ts`) is not
-  uploaded. Each rides in the message that carries it: answers, talk replies and new-chat outcomes already had `audio`; `refused`
+- **What comes from the Mac** (a refusal, a new chat's outcome, the lines that name a chat: `mac-says.ts`) is not
+  uploaded. Each rides in the message that carries it: answers and new-chat outcomes already had `audio`; `refused`
   now has an optional `audio` (the clip of exactly `reason`, dropped on read if it says anything else), attached by the Mac within
   1.5 s (`REFUSAL_AUDIO_BUDGET_MS`) and only to an add-on that reports 0.20.0 or newer (`VOICE_MENU_GATEWAY`). The add-on hands it
   to the phone (`refusalWords`) and then says the reason. The Mac makes all of these sentences ahead of any call
   (`prepareMacSays`: `NaturalVoice.prewarm`, background priority, local only), so attaching is a cache hit. The add-on says a
   refusal and "Goodbye." as two lines (it used to join them).
 
-Measured for 8 chats in 2 workspaces (ask, talk, new chat; `prompt-budget.test.ts`): 150 prompts, ~609 s of estimated speech
+Measured, before the voice cut, for 8 chats in 2 workspaces (ask, talk, new chat; `prompt-budget.test.ts`): 150 prompts, ~609 s of estimated speech
 after the commit that put every Mac line in the set (menus after the fixed lines, so cut); 57 prompts, ~272 s (~303 s with
 padding) now, with the menus first. That is the same count as before that commit: the Mac's lines left the set again.
 
@@ -631,43 +584,7 @@ earlier pass or a still-kept version already holds, by a digest of their clips, 
 - The sets are part of the directory's version, sent only to an add-on that reports 0.20.0 or newer, and recorded among the prompts (in the
   second tier, instead of the two fixed lines), so they are always the Mac's voice. An older add-on ignores `fillers` and says the two fixed lines.
 - The add-on keeps one `FillerPicker` per call: a random line of the set, never the line it said last from the same set. It is used by every
-  place the call waits on the Mac (status, a recording, a question, a new chat, the talk flow's slow-answer reassurance).
-
-## Menus answered by voice instead of keys (add-on 0.20.0)
-
-With `pickByVoice: true` in the directory (the Mac sets it only when the add-on reports 0.20.0 or newer, and calling in is on, which needs
-Whisper) the call-in menus are questions, not "Press 1 for...":
-
-- **Phrasing** (`voiceMenuPrompt`, from `pickMenuSpec` in `voice-pick.ts`): "Which workspace? squeak, motion graphics skill, or other
-  chats?", "Which chat in squeak? Telegram Cliq content difference, UI planning, or a new chat?", "Which chat? ...". The persona's terse
-  setting still decides the greeting. The first menu of a call ends with one hint, "You can also press a number."; nothing else says
-  "press" in the main line (no "say star to hear again").
-- **Listening**: after the question the add-on records with no tone (the question is the cue), ends after 1.0 s of quiet once speech was
-  heard (a message waits 1.6 s), 5 s with nothing said counts as a miss, 6 s at most. Any key pressed while it listens ends it at once and
-  counts as that key (the keypad still works everywhere: `*` repeats, `#` hangs up, or goes back from a chat menu). A key pressed while the
-  question is still being said counts too. New `PhoneCall.record` options: `endSilenceMs`, `noSpeechMs`, `endOnAnyKey`.
-- **Up**: a new sealed `voiceup` kind `pick` `{ dirVersion, menu, audio | audioParts }`, `menu` being `workspaces`, `chats` (the chats outside
-  the workspaces) or `workspace:<n>`. The recording goes up in pieces like any other (`recordForUpload`). Every check of the other kinds
-  applies: sealed and signed for its own id, expiry (5 min), clock skew, replay (an id is run once), deleted before it runs. Up to 120 an hour.
-- **Matching** (`matchPick`, on the Mac, deterministic, no model): numbers and ordinals ("two", "the second one", "number three"), names
-  (the words of a label, any of them: "telegram", "the cliq one"; near misses of a longer word; the best label must be unique and no other
-  label may have heard words it lacks, so "squeak or motion graphics" is no choice), and the extras the menu offers: "new chat" (a workspace
-  that can start one), "go back" (a chat menu), "another chat" / "something else" (the workspaces' other-chats entry), and always
-  "repeat" / "say that again" and "hang up" / "bye" / "nothing". Garbage, a tie, a name from another menu, a long ramble or two different
-  signals are no choice. It is matched against the menu as it was spoken for that list version.
-- **Down**: a new status `pick` `{ choice?: 1-9, action?: "new" | "back" | "repeat" | "hangup" | "other", heard }`. `choice` is the digit the
-  keypad would have pressed; neither is "not understood". (The `other` action was added beyond the first four for the workspaces' "other
-  chats".) A list the Mac no longer holds, a recording that did not arrive, or a failed transcription answers `pick` with no choice, never a
-  refusal line.
-- **A pick only selects.** Nothing in `handlePick` reaches `send`, `canSend`, `newChat` or a writer. Sending and starting keep their own
-  spoken yes. A new chat picked by voice goes to the same recording step as key 0. The PIN stays keypad-only and is never spoken.
-- **Not understood**: the add-on says "Sorry, which one? <options>?" and listens again; after two misses, or at once when the Mac does not
-  answer, the old keypad wording for that menu ("Which workspace? Press 1 for ...") takes over for that menu.
-- **Prompts**: the questions (with the hint, and the first menu without it for a repeat) and each menu's "Sorry, which one?" are recorded in
-  the first two tiers; the keypad's menus move to the last, since they are the rare path.
-- **Trace**: the Mac writes `heard: <words>` (as for a message); the add-on writes `step: Picked <label> by voice` (also for "a new chat in
-  X" and "other chats") or `step: Pick not understood`, and `key: ...` when a key answered.
-- Old add-on with a new Mac: no flag, no questions, the keypad exactly as before. New add-on with an old Mac: no flag, the same.
+  place the call waits on the Mac (status, a recording, a question, a new chat).
 
 ## Later
 
@@ -692,6 +609,6 @@ presence). `POST /control/voice` and the phone's signed `voice` command take exa
 
 - `offerWaitingChat` (default false): the call-in directory again offers the newest chat waiting on the person first
   (`DirectoryDoc.last`, why `waiting`). "The last one you used" is gone for good (`lastChat` stays unwired).
-- `menusByVoice` (default true): false leaves `pickByVoice` out of the directory, so the add-on uses the keypad menus.
+- `menusByVoice` (default true): stored and shown, but unread since pick by voice was cut (05.21); the menus are the keypad's.
 
 The persona block also carries `customLinesByClaude: true`: a custom character's waiting lines are written by `claude -p`.

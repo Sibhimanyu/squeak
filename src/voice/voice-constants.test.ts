@@ -16,16 +16,10 @@ describe("voice constants", () => {
     expect(constants.PIN_TRIES).toBe(2);
     expect(constants.PIN_MIN_LENGTH).toBe(4);
     expect(constants.PIN_MAX_LENGTH).toBe(12);
-    expect(constants.CALL_HOLD_MAX_MS).toBe(11 * 60_000);
     expect(constants.MEMO_HOLD_MAX_MS).toBe(10 * 60_000);
-    expect(constants.CALL_HOLD_POLL_MS).toBe(10_000);
     expect(constants.LINE_RATE).toBe(8000);
     expect(constants.STT_RATE).toBe(16000);
     expect(constants.NATURAL_SOURCE_RATE).toBe(24000);
-  });
-
-  it("keeps the call and memo hold maxima as two separate values", () => {
-    expect(constants.CALL_HOLD_MAX_MS).not.toBe(constants.MEMO_HOLD_MAX_MS);
   });
 
   it("builds the same PIN format as the old literal", () => {
@@ -47,7 +41,6 @@ describe("voice constants", () => {
     const bare: Record<string, RegExp[]> = {
       "dialog.ts": [/MAX_PIN_TRIES = 2\b/, /PIN_LENGTH = 12\b/],
       "inbound-flow.ts": [/PIN_TRIES = 2\b/, /\/ 8000\b/],
-      "talk-flow.ts": [/HOLD_MAX_MS = 11 \*/, /HOLD_POLL_MS = 10_000/],
       "memo-inbox.ts": [/HOLD_MAX_MS = 10 \*/],
       "config.ts": [/\\d\{4,12\}/],
       "relay-protocol.ts": [/\\d\{4,12\}/],

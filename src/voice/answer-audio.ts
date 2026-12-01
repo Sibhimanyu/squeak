@@ -37,8 +37,8 @@ export interface SpeakReplyDependencies {
   lateMs?: number;
 }
 
-/** What `say` needs of a reply: an answer or talk with its first clip and, perhaps, the sentences that follow. */
-export type SpokenReply = Extract<DownMessage, { status: "answer" | "talk" | "newchat" | "transcript" }>;
+/** What `say` needs of a reply: an answer with its first clip and, perhaps, the sentences that follow. */
+export type SpokenReply = Extract<DownMessage, { status: "answer" | "newchat" | "transcript" }>;
 
 export async function speakReply(call: PhoneCall, reply: SpokenReply, deps: SpeakReplyDependencies): Promise<void> {
   const parts = reply.audioFollows?.parts;

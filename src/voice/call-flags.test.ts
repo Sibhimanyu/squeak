@@ -79,14 +79,12 @@ describe("the call-in directory and the flags", () => {
   let store: RtdbRest;
   let inbox: MemoInbox;
   let offer = false;
-  let voiceMenus = false;
   let targets: MemoTarget[];
 
   beforeEach(async () => {
     db = new FakeRtdb();
     store = new RtdbRest(await db.start());
     offer = false;
-    voiceMenus = false;
     targets = [
       { target: "c1", label: "squeak · voice", workspace: null },
       { target: "c2", label: "blume · hub", workspace: null },
@@ -102,7 +100,6 @@ describe("the call-in directory and the flags", () => {
       caller: () => "35210",
       lastChat: { get: () => "c1", set: () => undefined },
       offerWaitingChat: () => offer,
-      pickByVoice: () => voiceMenus,
       note: () => undefined,
       now: () => clock,
     });
@@ -124,16 +121,5 @@ describe("the call-in directory and the flags", () => {
     targets[1]!.waiting = false;
     await inbox.publish();
     expect((await directory()).last).toBeUndefined();
-  });
-
-  it("sets pickByVoice only while menus are by voice", async () => {
-    await inbox.publish();
-    expect((await directory()).pickByVoice).toBeUndefined();
-    voiceMenus = true;
-    await inbox.publish();
-    expect((await directory()).pickByVoice).toBe(true);
-    voiceMenus = false;
-    await inbox.publish();
-    expect((await directory()).pickByVoice).toBeUndefined();
   });
 });

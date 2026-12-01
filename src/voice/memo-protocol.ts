@@ -4,7 +4,6 @@ import type { ChannelDoc } from "../cloud/store.js";
 import { readAudioClips, readClip, type Clip } from "./clips.js";
 import { CLOCK_SKEW_MS, isRecord, openBody, sealBody } from "./relay-protocol.js";
 import { readFillers, type Fillers } from "./fillers.js";
-import { PICK_MENU, type PickAction } from "./voice-pick.js";
 
 /**
  * Calling in: you phone Squeak, pick a chat, speak a message and confirm it. The Home Assistant gateway
@@ -83,12 +82,7 @@ export interface DirectoryDoc {
    */
   ask?: true;
   /**
-   * The Mac can talk a call in through (`talk` messages naming a chat of this list, with a `callId`): once a chat is
-   * chosen the call is a conversation and the keypad only a fallback. Absent from an older Mac, and the keys go on.
-   */
-  talk?: true;
-  /**
-   * The Mac takes a recording in pieces while it is still being made (`audioParts` on a memo, newchat, talk or start,
+   * The Mac takes a recording in pieces while it is still being made (`audioParts` on a memo, newchat or start,
    * the pieces as `upaudio-` documents): an add-on 0.19.0 or newer sends them only when the list it has says so.
    * Absent from an older Mac, and a recording goes up whole as `audio`, as it always has.
    */
@@ -105,12 +99,6 @@ export interface DirectoryDoc {
    */
   last?: { choice: number; label: string; why?: "used" | "waiting" };
   /**
-   * The menus are answered by voice (add-on 0.20.0 and newer, and a Mac that can transcribe): the add-on asks "Which
-   * workspace? ..." as a question and listens (`pick` messages), the keypad working throughout and after two misses.
-   * Absent: "Press 1 for ..." as before.
-   */
-  pickByVoice?: true;
-  /**
    * The waiting lines in the owner's character (add-on 0.20.0 and newer): the add-on says a random one of `wait` when it
    * hands something to the Mac and one of `still` when that is slow, never the same twice in a row. Absent: "One moment."
    * and "Still working on it." as before. Each line is also one of the recorded prompts.
@@ -121,14 +109,13 @@ export interface DirectoryDoc {
 }
 
 export const MAX_AUDIO_DOCS = 8;
-const PICK_ACTIONS: readonly PickAction[] = ["new", "back", "repeat", "hangup", "other"];
 const AUDIO_ID = /^[A-Za-z0-9_-]{1,80}$/;
 
 export const audioDocId = (version: string, index: number): string => `audio-${version}-${index}`;
 /** The Mac's clips for one outbound call, one document each, written while the phone rings (`audioFollows`). */
 export const callAudioId = (callId: string, index: number): string => `callaudio-${callId}-${index}`;
 /**
- * One later sentence of a spoken answer (`audioFollows` on an `answer` or `talk`), keyed by the answer's own message id;
+ * One later sentence of a spoken answer (`audioFollows` on an `answer`), keyed by the answer's own message id;
  * `n` counts from 1, since sentence 0 travels in the answer. Same sealing and document shape as `callaudio-`.
  */
 export const replyAudioId = (messageId: string, index: number): string => `replyaudio-${messageId}-${index}`;
@@ -241,7 +228,7 @@ export type UpMessage =
   /**
    * Start the new chat the Mac read back (`memoId` is the `newchat` message's id). Without `audio` it is the keypad's
    * explicit 1; with `audio` it is the person's spoken answer, which the Mac transcribes and only a plain yes accepts.
-   * `callId` names the call, so the Mac can offer to hold the line for the chat it started.
+   * `callId` names the call; the Mac no longer uses it (it only served the hold offer) but still accepts it.
    */
   | {
       v: 1;
@@ -254,53 +241,10 @@ export type UpMessage =
       audio?: string;
       audioParts?: string[];
     }
-  /**
-   * A menu answered by voice: `menu` names which one ("workspaces", "chats" for the chats outside the workspaces, or
-   * "workspace:<n>" for that workspace's chats) of the list `dirVersion`. The Mac matches the words against exactly what
-   * that menu offered and answers with a `pick`; it selects, never sends or starts.
-   */
-  | {
-      v: 1;
-      id: string;
-      at: number;
-      expiresAt: number;
-      kind: "pick";
-      dirVersion: string;
-      menu: string;
-      audio?: string;
-      audioParts?: string[];
-    }
   /** The recording is a question about its chat: answer it aloud; send nothing to the chat. */
   | { v: 1; id: string; at: number; expiresAt: number; kind: "ask"; memoId: string }
   /** Read out where a chat stands: no recording. Names the chat as a memo does. */
-  | { v: 1; id: string; at: number; expiresAt: number; kind: "status"; dirVersion: string; choice: number }
-  /**
-   * One turn of a voice-first call out: a recording of what the person said. `dirVersion` is the call's id (never a
-   * published list), `choice` is always 1. `phase` "confirm" is the person's yes or no to a message read back.
-   */
-  | {
-      v: 1;
-      id: string;
-      at: number;
-      expiresAt: number;
-      kind: "talk";
-      dirVersion: string;
-      choice: number;
-      phase: TalkPhase;
-      /** Exactly one of `audio` (the whole recording) and `audioParts` (hashes of its `upaudio-` pieces, in order). */
-      audio?: string;
-      audioParts?: string[];
-      /** A call in: names the call (its conversation), and `dirVersion` and `choice` name the chat in the list. */
-      callId?: string;
-    };
-
-/** What a voice-first call's turn is: what the person said, or whether to send what was read back to them. */
-export type TalkPhase = "say" | "confirm" | "hold" | "peek";
-/**
- * "hold": the call stays on the line while the chat works (`text` may be empty: nothing to say yet). The add-on then
- * checks in with `hold` turns, and a key asks for `peek` (what the agent is thinking). Both carry no recording.
- */
-export type TalkNext = "listen" | "confirm" | "end" | "hold";
+  | { v: 1; id: string; at: number; expiresAt: number; kind: "status"; dirVersion: string; choice: number };
 
 /**
  * The rest of a spoken answer is still being made (add-on 0.17.0 and newer): `audio` is the clip of `parts[0]` only
@@ -328,8 +272,8 @@ export type DownMessage =
       model?: string;
     }
   /**
-   * The outcome of a `start`: "started" (`hold`: the Mac offered to stay on the line, so the call goes on as a talk
-   * turn in `confirm`), "declined" (a spoken no, or two answers that were no yes or no) or "again" (say yes or no).
+   * The outcome of a `start`: "started", "declined" (a spoken no, or two answers that were no yes or no) or "again"
+   * (say yes or no).
    */
   | {
       v: 1;
@@ -340,32 +284,15 @@ export type DownMessage =
       text: string;
       audio?: Clip;
       audioFollows?: AudioFollows;
-      hold?: true;
     }
   | { v: 1; id: string; at: number; status: "sent" }
-  /**
-   * What a `pick` heard. `choice` is the digit the keypad would have pressed in that menu; `action` one of the menu's
-   * spoken extras; neither: not understood (or a tie), and the add-on asks again. `heard` is the transcript, for the call log.
-   */
-  | { v: 1; id: string; at: number; status: "pick"; choice?: number; action?: PickAction; heard: string }
   /** What to read aloud for an `ask` or `status`: plain sentences, at most `MAX_ANSWER_CHARS`. */
   | { v: 1; id: string; at: number; status: "answer"; text: string; audio?: Clip; audioFollows?: AudioFollows }
   /**
    * A refusal. `audio` (add-on 0.20.0 and newer) is the Mac's clip of exactly `reason`, so a line the Mac chose at call
    * time is in the Mac's voice without the add-on holding a recording of it ahead of the call.
    */
-  | { v: 1; id: string; at: number; status: "refused"; reason: string; audio?: Clip }
-  /** What to say for a `talk` turn, and what the call does next: listen again, listen for yes or no, or end. */
-  | {
-      v: 1;
-      id: string;
-      at: number;
-      status: "talk";
-      text: string;
-      audio?: Clip;
-      audioFollows?: AudioFollows;
-      next: TalkNext;
-    };
+  | { v: 1; id: string; at: number; status: "refused"; reason: string; audio?: Clip };
 
 /** `audioFollows` from a sealed message: only with a first clip that says `parts[0]`, and well-formed parts. */
 function readFollows(value: unknown, first: Clip | undefined): AudioFollows | undefined {
@@ -440,9 +367,7 @@ export function readDirectory(key: string, doc: ChannelDoc, now: number): Direct
   const fillers = body.fillers === undefined ? undefined : (readFillers(body.fillers) ?? undefined);
   return {
     ...(fillers ? { fillers } : {}),
-    ...(body.pickByVoice === true ? { pickByVoice: true as const } : {}),
     ...(body.ask === true ? { ask: true as const } : {}),
-    ...(body.talk === true ? { talk: true as const } : {}),
     ...(body.upParts === true ? { upParts: true as const } : {}),
     ...(body.terse === true ? { terse: true as const } : {}),
     v: 1,
@@ -527,18 +452,6 @@ export function readUp(
       },
     };
   }
-  if (body.kind === "pick") {
-    const { dirVersion, menu } = body;
-    if (typeof dirVersion !== "string" || dirVersion.length === 0 || dirVersion.length > 64) {
-      return { ok: false, reason: "not a voice message" };
-    }
-    if (typeof menu !== "string" || !PICK_MENU.test(menu)) return { ok: false, reason: "not a voice message" };
-    const heard = readUpAudio(body, { required: true });
-    if (!heard.ok) return { ok: false, reason: "no audio" };
-    const { ok: _ok, ...spoken } = heard;
-    void _ok;
-    return { ok: true, message: { ...base, kind: "pick", dirVersion, menu, ...spoken } };
-  }
   if (body.kind === "ask" && typeof body.memoId === "string" && body.memoId.length <= 64) {
     return { ok: true, message: { ...base, kind: "ask", memoId: body.memoId } };
   }
@@ -549,45 +462,6 @@ export function readUp(
       return { ok: false, reason: "not a voice message" };
     }
     return { ok: true, message: { ...base, kind: "status", dirVersion, choice } };
-  }
-  if (body.kind === "talk") {
-    const { dirVersion, choice, phase, callId } = body;
-    if (typeof dirVersion !== "string" || dirVersion.length === 0 || dirVersion.length > 64) {
-      return { ok: false, reason: "not a voice message" };
-    }
-    if (callId !== undefined && (typeof callId !== "string" || !/^[A-Za-z0-9_-]{4,64}$/.test(callId))) {
-      return { ok: false, reason: "not a voice message" };
-    }
-    // A call out is always chat 1 of its own one-chat list; a call in names a chat of the published list.
-    const choiceOk =
-      callId === undefined
-        ? choice === 1
-        : typeof choice === "number" && Number.isInteger(choice) && choice >= 1 && choice <= MAX_CHOICES;
-    if (!choiceOk || !["say", "confirm", "hold", "peek"].includes(phase as string))
-      return { ok: false, reason: "not a voice message" };
-    // A hold check-in or a peek is a key press, not speech: no recording goes with it.
-    const isSpeech = phase === "say" || phase === "confirm";
-    // A key press (hold, peek) carries an empty whole audio; speech is the whole recording or its pieces.
-    const heard: ReturnType<typeof readUpAudio> = isSpeech
-      ? readUpAudio(body, { required: true })
-      : body.audioParts === undefined && typeof body.audio === "string" && body.audio.length <= MAX_AUDIO_CHARS
-        ? { ok: true, audio: body.audio }
-        : { ok: false };
-    if (!heard.ok) return { ok: false, reason: "no audio" };
-    const { ok: _ok, ...spoken } = heard;
-    void _ok;
-    return {
-      ok: true,
-      message: {
-        ...base,
-        kind: "talk",
-        dirVersion,
-        choice: choice as number,
-        phase: phase as TalkPhase,
-        ...spoken,
-        ...(callId !== undefined ? { callId: callId as string } : {}),
-      },
-    };
   }
   return { ok: false, reason: "not a voice message" };
 }
@@ -618,27 +492,6 @@ export function readDown(key: string, id: string, doc: ChannelDoc): DownMessage 
     }
     case "sent":
       return { ...base, status: "sent" };
-    case "pick": {
-      if (typeof body.heard !== "string") return null;
-      const choice = body.choice;
-      const action = body.action;
-      if (
-        choice !== undefined &&
-        !(typeof choice === "number" && Number.isInteger(choice) && choice >= 1 && choice <= 9)
-      ) {
-        return null;
-      }
-      if (action !== undefined && !PICK_ACTIONS.includes(action as PickAction)) return null;
-      // One answer or none: a choice and an action together never come from the Mac.
-      if (choice !== undefined && action !== undefined) return null;
-      return {
-        ...base,
-        status: "pick",
-        heard: body.heard.slice(0, 200),
-        ...(choice !== undefined ? { choice: choice as number } : {}),
-        ...(action !== undefined ? { action: action as PickAction } : {}),
-      };
-    }
     case "answer": {
       if (typeof body.text !== "string" || body.text.trim() === "") return null;
       const spoken = readClip(body.audio);
@@ -647,21 +500,6 @@ export function readDown(key: string, id: string, doc: ChannelDoc): DownMessage 
         ...base,
         status: "answer",
         text: body.text.slice(0, MAX_ANSWER_CHARS),
-        ...(spoken ? { audio: spoken } : {}),
-        ...(follows ? { audioFollows: follows } : {}),
-      };
-    }
-    case "talk": {
-      if (typeof body.text !== "string") return null;
-      if (body.next !== "listen" && body.next !== "confirm" && body.next !== "end" && body.next !== "hold") return null;
-      if (body.text.trim() === "" && body.next !== "hold") return null;
-      const spoken = readClip(body.audio);
-      const follows = readFollows(body.audioFollows, spoken);
-      return {
-        ...base,
-        status: "talk",
-        text: body.text.slice(0, MAX_ANSWER_CHARS),
-        next: body.next,
         ...(spoken ? { audio: spoken } : {}),
         ...(follows ? { audioFollows: follows } : {}),
       };
@@ -678,7 +516,6 @@ export function readDown(key: string, id: string, doc: ChannelDoc): DownMessage 
         text: body.text.slice(0, MAX_ANSWER_CHARS),
         ...(spoken ? { audio: spoken } : {}),
         ...(follows ? { audioFollows: follows } : {}),
-        ...(body.hold === true && body.outcome === "started" ? { hold: true as const } : {}),
       };
     }
     case "refused": {

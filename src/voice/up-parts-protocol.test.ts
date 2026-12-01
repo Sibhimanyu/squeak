@@ -50,7 +50,7 @@ describe("an up message carries its audio whole or in pieces", () => {
     expect(up({ ...memo, audioParts: many.slice(0, MAX_UP_PARTS) })).toMatchObject({ ok: true });
   });
 
-  it("takes pieces on newchat, on start (optional) and on a talk turn that is speech", () => {
+  it("takes pieces on newchat, and on start (optional)", () => {
     const parts = [hash("a")];
     expect(up({ kind: "newchat", dirVersion: "v1", workspace: 1, audioParts: parts })).toMatchObject({ ok: true });
     expect(up({ kind: "newchat", dirVersion: "v1", workspace: 1, audio: "x", audioParts: parts })).toMatchObject({
@@ -58,11 +58,6 @@ describe("an up message carries its audio whole or in pieces", () => {
     });
     expect(up({ kind: "start", memoId: "m0", audioParts: parts })).toMatchObject({ ok: true });
     expect(up({ kind: "start", memoId: "m0" })).toMatchObject({ ok: true });
-    const talk = { kind: "talk", dirVersion: "v1", choice: 1, callId: "call-1234" };
-    expect(up({ ...talk, phase: "say", audioParts: parts })).toMatchObject({ ok: true });
-    expect(up({ ...talk, phase: "hold", audioParts: parts })).toMatchObject({ ok: false });
-    expect(up({ ...talk, phase: "hold", audio: "" })).toMatchObject({ ok: true });
-    expect(up({ ...talk, phase: "say", audio: "" })).toMatchObject({ ok: false });
   });
 });
 

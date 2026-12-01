@@ -32,7 +32,6 @@ import {
 } from "./memo-protocol.js";
 import type { IncomingCall, PhoneCall } from "./phone.js";
 import { NEW_CHAT_LEVEL_REFUSAL, NEW_CHAT_MODEL_GONE_REFUSAL, VoiceSettingsStore } from "./settings.js";
-import { talkFlow } from "./talk-flow.js";
 import type { Uplink } from "./uplink.js";
 
 const { channelId: channel, key } = generateChannel();
@@ -140,11 +139,10 @@ describe("the new chat messages (readUp, readDirectory, readDown)", () => {
       model: "Opus 5.5",
     });
     expect(down({ status: "transcript", text: "hi", label: "a", model: 5 })).not.toHaveProperty("model");
-    expect(down({ status: "newchat", outcome: "started", text: "Started.", hold: true })).toMatchObject({
-      outcome: "started",
-      hold: true,
-    });
-    expect(down({ status: "newchat", outcome: "declined", text: "No.", hold: true })).not.toHaveProperty("hold");
+    // The hold offer was cut with talk mode: a `hold` an older Mac still sends is not read.
+    const started = down({ status: "newchat", outcome: "started", text: "Started.", hold: true });
+    expect(started).toMatchObject({ outcome: "started" });
+    expect(started).not.toHaveProperty("hold");
     expect(down({ status: "newchat", outcome: "maybe", text: "x" })).toBeNull();
     expect(down({ status: "newchat", outcome: "started", text: " " })).toBeNull();
   });
@@ -163,7 +161,6 @@ describe("MemoInbox: a new chat from a call", () => {
   let supported = true;
   let model: { id: string; level?: string; agent: "claude" | "codex"; label: string } | null = null;
   let startResult: { ok: true; sessionId: string } | { ok: false; reason: string } = { ok: true, sessionId: "sess-9" };
-  let holdSupported = false;
   const starts: Array<Parameters<NonNullable<MemoInboxDependencies["newChat"]>["start"]>[0]> = [];
   const sent: string[] = [];
   const notes: string[] = [];
@@ -178,7 +175,6 @@ describe("MemoInbox: a new chat from a call", () => {
     supported = true;
     model = null;
     startResult = { ok: true, sessionId: "sess-9" };
-    holdSupported = false;
     starts.length = 0;
     sent.length = 0;
     notes.length = 0;
@@ -201,13 +197,6 @@ describe("MemoInbox: a new chat from a call", () => {
       caller: () => "35210",
       note: (text) => notes.push(text),
       favorites: () => [{ n: 1, workspace: "ws-b", label: "blume" }],
-      converse: async () => ({ intent: "unclear", spoken: "" }),
-      hold: {
-        supported: () => holdSupported,
-        state: () => null,
-        ended: () => "done",
-        peek: () => null,
-      },
       newChat: {
         supported: () => supported,
         workspaceId: (workspaceKey) => known[workspaceKey] ?? null,
@@ -481,56 +470,17 @@ describe("MemoInbox: a new chat from a call", () => {
     });
   });
 
-  describe("holding the line for the chat it started", () => {
-    it("offers to hold, and answers the hold turn for the new chat", async () => {
-      holdSupported = true;
-      const { id } = await readBack(1);
-      const down = await upload({ kind: "start", memoId: id, callId: "call-xyz1" });
-      expect(down).toMatchObject({
-        outcome: "started",
-        hold: true,
-        text: `${NEW_CHAT_SAYS.started} ${NEW_CHAT_SAYS.offerHold}`,
-      });
-      heard = "yes please";
-      const turn = await upload({
-        kind: "talk",
-        dirVersion: "ignored",
-        choice: 1,
-        phase: "confirm",
-        callId: "call-xyz1",
-        audio,
-      });
-      expect(turn).toMatchObject({ status: "talk", next: "hold" });
-    });
-
-    it("waits for a chat that is not on the radar yet instead of losing it", async () => {
-      holdSupported = true;
-      const { id } = await readBack(1);
-      await upload({ kind: "start", memoId: id, callId: "call-xyz1" });
-      heard = "yes";
-      await upload({ kind: "talk", dirVersion: "d", choice: 1, phase: "confirm", callId: "call-xyz1", audio });
-      clock += 15_000;
-      const check = await upload({
-        kind: "talk",
-        dirVersion: "d",
-        choice: 1,
-        phase: "hold",
-        callId: "call-xyz1",
-        audio: "",
-      });
-      expect(check).toMatchObject({ status: "talk", next: "hold" });
-    });
-
-    it("just says goodbye when the call cannot hold, or has no call id", async () => {
+  describe("a start never offers to hold the line (cut with talk mode)", () => {
+    it("says goodbye after a started chat, with or without a call id", async () => {
       const first = await readBack(1);
       expect(await upload({ kind: "start", memoId: first.id, callId: "call-xyz1" })).toMatchObject({
         outcome: "started",
         text: `${NEW_CHAT_SAYS.started} ${NEW_CHAT_SAYS.bye}`,
       });
-      holdSupported = true;
       const second = await readBack(1);
       const down = await upload({ kind: "start", memoId: second.id });
-      expect(down?.status === "newchat" && down.hold).toBeUndefined();
+      expect(down).toMatchObject({ outcome: "started", text: `${NEW_CHAT_SAYS.started} ${NEW_CHAT_SAYS.bye}` });
+      expect(down).not.toHaveProperty("hold");
     });
   });
 
@@ -608,7 +558,6 @@ function flow(
     newChats: [] as Array<{ workspace: number; dirVersion: string }>,
     starts: [] as Array<{ memoId: string; callId?: string | undefined; spoken: boolean }>,
     memos: 0,
-    talks: [] as unknown[],
     sends: 0,
     memoIds: [] as string[],
   };
@@ -632,7 +581,7 @@ function flow(
     outcome: "started",
     text: "Started. It's working on it. Goodbye.",
   };
-  const uplink: Omit<Uplink, "talk"> = {
+  const uplink: Uplink = {
     memo: async () => {
       log.memos += 1;
       return null;
@@ -664,10 +613,6 @@ function flow(
     directory: async () => options.directory ?? dir,
     uplink,
     encode: async () => Buffer.from("opus"),
-    talk: async (_call, info) => {
-      log.talks.push(info);
-      return "ended";
-    },
   };
   return { incoming, deps, log };
 }
@@ -740,7 +685,7 @@ describe("call in: a new chat", () => {
     expect(t.log.starts[0]).toMatchObject({ spoken: true, callId: expect.stringMatching(/^[A-Za-z0-9_-]{4,}$/) });
   });
 
-  it("goes on to the hold offer as a talk turn in confirm when the Mac made one", async () => {
+  it("just speaks a start reply that offers to hold: no talk turn follows (the hold offer was cut)", async () => {
     const call = new FakeCall(["2", "0", null], [speech, yes]);
     const t = flow(call, {
       startReply: {
@@ -751,13 +696,12 @@ describe("call in: a new chat", () => {
         outcome: "started",
         hold: true,
         text: "Started. It's working on it. Want me to stay on the line while it works? Say yes to hold, or no to hang up.",
-      },
+      } as never,
     });
     await handleIncoming(t.incoming, t.deps);
-    expect(t.log.talks).toEqual([
-      { callId: t.log.starts[0]!.callId, label: "blume", from: { dirVersion: "v1", choice: 1 }, phase: "confirm" },
-    ]);
     expect(call.said.at(-1)).toContain("stay on the line");
+    expect(call.said.filter((text) => text.includes("Goodbye."))).toEqual([]);
+    expect(t.log.starts).toHaveLength(1);
   });
 
   it("starts nothing on a hash, whether pressed while it is read back or as the answer", async () => {
@@ -807,7 +751,6 @@ describe("call in: a new chat", () => {
     });
     await handleIncoming(t.incoming, t.deps);
     expect(call.said.at(-1)).toBe("Okay, I won't start it. Goodbye.");
-    expect(t.log.talks).toEqual([]);
   });
 
   it("asks for yes or no again when the Mac could not tell", async () => {
@@ -885,27 +828,6 @@ describe("call in: a new chat", () => {
     expect(prompts).toContain(newChatPrompt("empty"));
     expect(prompts).not.toContain(newChatPrompt("plain"));
     expect(inboundPrompts({ ...dir, workspaces: dir.workspaces!.slice(3) }, false).join(" ")).not.toContain("new chat");
-  });
-});
-
-describe("talkFlow continuing a hold offer", () => {
-  it("makes its first turn a confirm when told to", async () => {
-    const call = new FakeCall([], [{ durationMs: 900 }]);
-    const phases: string[] = [];
-    await talkFlow(
-      call,
-      {
-        encode: async () => Buffer.from("x"),
-        uplink: {
-          talk: async (_callId, phase) => {
-            phases.push(phase);
-            return { v: 1, id: "t", at: 0, status: "talk", text: "Okay, I'll stay on the line.", next: "end" };
-          },
-        },
-      },
-      { callId: "call-xyz1", label: "blume", from: { dirVersion: "v1", choice: 1 }, phase: "confirm" },
-    );
-    expect(phases).toEqual(["confirm"]);
   });
 });
 
