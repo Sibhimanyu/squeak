@@ -199,6 +199,25 @@ struct RoomTasksTests {
 
     private func msg(_ id: String, _ author: String = "Sam", _ text: String = "hi") -> RoomTaskMessage { RoomTaskMessage(id: id, author: author, text: text, at: 1) }
 
+    @Test func aStoppedTaskReadsStoppedByNameWithContinueAndDrop() throws {
+        let json = #"{"id":"job:1","messageId":"p1","text":"t","state":"working","stopped":{"by":"Sibhi","at":5},"future":1,"handedTo":{"sessionId":"s1","title":"G"}}"#
+        let task = try JSONDecoder().decode(RoomTask.self, from: Data(json.utf8))
+        #expect(task.stoppedBy == "Sibhi")
+        let card = try #require(RoomTasks.card(for: task, among: [task]))
+        #expect(card.status == "Stopped by Sibhi")
+        #expect(card.actions == [.continue, .drop])
+        #expect(RoomTaskAction.continueTask.body == .object(["action": .string("continue")]))
+        // A Task with no `stopped`: a working Task reads as before; a garbled one is ignored.
+        let plain = try JSONDecoder().decode(RoomTask.self, from: Data(#"{"id":"job:2","messageId":"p1","state":"working"}"#.utf8))
+        let plainCard = try #require(RoomTasks.card(for: plain, among: [plain]))
+        #expect(plainCard.status == "Working" && plainCard.actions == [.drop])
+        let bad = try JSONDecoder().decode(RoomTask.self, from: Data(#"{"id":"job:3","messageId":"p1","state":"working","stopped":{"by":7}}"#.utf8))
+        #expect(bad.stoppedBy == nil)
+        // A stopped mark means nothing once the Task is no longer working.
+        var done = task; done.state = .done
+        #expect(RoomTasks.card(for: done, among: [done])?.actions == [])
+    }
+
     @Test func aTaskDecodesItsStateTitleParentDiscussionAndResult() throws {
         let json = """
         {"id":"task:1","messageId":"p1","text":"Fix the bar. Now.","title":"Fix the bar","state":"done","parentTaskId":"task:0","result":"Fixed.",

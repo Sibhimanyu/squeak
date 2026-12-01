@@ -146,7 +146,7 @@ struct RoomTaskCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 glyph.frame(width: 18, height: 18)
-                Text(verbatim: card.stateLabel).font(.system(size: 12, weight: .semibold)).textCase(.uppercase).tracking(0.4).foregroundStyle(card.state == .blocked ? Theme.negative : Theme.muted)
+                Text(verbatim: card.status).font(.system(size: 12, weight: .semibold)).textCase(.uppercase).tracking(0.4).foregroundStyle(card.state == .blocked ? Theme.negative : Theme.muted)
                 owner
                 Spacer(minLength: 8)
                 if at > 0 { Text(verbatim: RoomRipples.clock(at)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.subtle) }
@@ -160,7 +160,7 @@ struct RoomTaskCardView: View {
             if let line = card.routing { routingLine(line).padding(.top, 4) }
             if let p = card.parentTitle { Text(verbatim: "Part of \(p)").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 4) }
             if let e = card.error { Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative).padding(.top, 4) }
-            if open != nil || card.trimmable || card.canDrop {
+            if open != nil || card.trimmable || !card.actions.isEmpty {
                 HStack(spacing: 8) {
                     if let open {
                         Button(action: open) {
@@ -175,7 +175,10 @@ struct RoomTaskCardView: View {
                         .buttonStyle(.squeakPlain).accessibilityLabel("Choose the messages this task carries")
                         .popover(isPresented: $trimming, arrowEdge: .bottom) { trimList }
                     }
-                    if card.canDrop { Button("Drop") { act(card.taskId, .drop, nil) }.buttonStyle(SmallButtonStyle(role: .quiet)) }
+                    if card.actions.contains(.continue) {
+                        Button("Continue") { act(card.taskId, .continueTask, nil) }.buttonStyle(SmallButtonStyle(role: .primary))
+                    }
+                    if card.actions.contains(.drop) { Button("Drop") { act(card.taskId, .drop, nil) }.buttonStyle(SmallButtonStyle(role: .quiet)) }
                 }
                 .padding(.top, 12)
             }

@@ -181,6 +181,8 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     /// Set while the Task waits for the Owner's approval: the name of the Member who made it (their start permission is off).
     /// The Owner's host says `approval { by, name }`; a Member's page says `needsApproval { name }`.
     public var approvalName: String?
+    /// Who pressed Stop on the Duck holding it (08.5): still working, held until continued or dropped. nil when absent.
+    public var stoppedBy: String?
     public var createdAt: Int64
     public var updatedAt: Int64
 
@@ -188,8 +190,10 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
         id: String, messageId: String, text: String = "", title: String? = nil, state: RoomTaskState = .waiting, proposed: Bool = false,
         parentTaskId: String? = nil, discussion: [RoomTaskMessage] = [], suggestion: RoomTaskTarget? = nil,
         candidates: [RoomTaskTarget] = [], claim: RoomTaskClaim? = nil, handedTo: RoomTaskHandedTo? = nil, result: String? = nil,
-        createdAt: Int64 = 0, updatedAt: Int64 = 0, place: RoomTaskPlace? = nil, routing: RoomTaskRouting? = nil, approvalName: String? = nil
+        createdAt: Int64 = 0, updatedAt: Int64 = 0, place: RoomTaskPlace? = nil, routing: RoomTaskRouting? = nil, approvalName: String? = nil,
+        stoppedBy: String? = nil
     ) {
+        self.stoppedBy = stoppedBy
         self.place = place; self.routing = routing; self.approvalName = approvalName
         self.id = id; self.messageId = messageId; self.text = text; self.title = title ?? RoomTasks.title(of: text)
         self.state = state; self.proposed = proposed; self.parentTaskId = parentTaskId; self.discussion = discussion
@@ -200,9 +204,10 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, messageId, text, title, state, proposed, parentTaskId, discussion, suggestion, candidates, routing, place, claim, handedTo, result
-        case createdAt, updatedAt, approval, needsApproval
+        case createdAt, updatedAt, approval, needsApproval, stopped
     }
     private struct Approver: Decodable { var name: String }
+    private struct Stopper: Decodable { var by: String }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         // A Task with no id, message or readable state cannot be placed or acted on; the page drops it.
@@ -226,6 +231,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
         result = (try? c.decode(String.self, forKey: .result)).flatMap { $0.isEmpty ? nil : $0 }
         let approver = (try? c.decode(Approver.self, forKey: .approval)) ?? (try? c.decode(Approver.self, forKey: .needsApproval))
         approvalName = approver.map { $0.name.trimmingCharacters(in: .whitespaces).isEmpty ? "A Member" : $0.name }
+        stoppedBy = (try? c.decode(Stopper.self, forKey: .stopped)).flatMap { $0.by.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0.by }
         createdAt = c.ms(.createdAt) ?? 0
         updatedAt = c.ms(.updatedAt) ?? createdAt
     }
@@ -251,6 +257,8 @@ public enum RoomTaskAction: Sendable, Equatable {
     case reroute(duckId: String?)
     /// The Owner lets a Member's Task go ahead (it waited for approval).
     case approve
+    /// Carry on with a Task a person stopped.
+    case continueTask
 
     public var body: NativeJSON { body(place: nil) }
 
@@ -271,6 +279,7 @@ public enum RoomTaskAction: Sendable, Equatable {
             if let id { r["duckId"] = .string(id) }
             return .object(r)
         case .approve: return .object(["action": .string("approve")])
+        case .continueTask: return .object(["action": .string("continue")])
         }
         if let place { o["place"] = place.json }
         if let include { o["messageIds"] = .array(include.map { .string($0) }) }
@@ -388,7 +397,7 @@ extension RoomTasks {
                 l.targetTitle = local?.pendingTitle ?? job.suggestion?.title
                 return l
             case .newThread: return base(.handing, mark: .working, lead: "Starting a new duck")
-            case .allow, .deny, .reroute, .approve: break  // a claim's answer shows on the claim card; the line keeps its words
+            case .allow, .deny, .reroute, .approve, .continueTask: break  // a claim's answer shows on the claim card; the line keeps its words
             }
         }
         switch job.state {
@@ -625,6 +634,11 @@ public struct RoomTaskCard: Sendable, Equatable, Identifiable {
     public var discussion: [RoomTaskMessage]
     public var excluded: Set<String>
     public var canDrop: Bool
+    /// The line the card's state label shows: "Working", or "Stopped by Sibhi" while a person's stop holds it.
+    public var status: String { stateLabel }
+    /// The buttons the card offers, in order: a stopped Task offers Continue first.
+    public var actions: [Action] = []
+    public enum Action: Sendable, Equatable { case `continue`, drop }
     public var error: String?
     /// The one quiet routing line ("\u{2192} given to Pixel (related to icon work)"); nil until the decider has chosen.
     public var routing: RoomRoutingLine? = nil
@@ -651,15 +665,19 @@ extension RoomTasks {
         if local?.pending == .drop { return nil }
         let carried = task.state == .waiting ? task.discussion.filter { $0.id != task.messageId } : []
         let approval = task.state == .waiting && !task.proposed ? task.approvalName : nil
+        // Only a working Task is held by a stop (the daemon clears it when the Task ends).
+        let stopper = task.state == .working ? task.stoppedBy : nil
+        let canDrop = task.state != .done
         return RoomTaskCard(
             taskId: task.id, title: task.title, state: task.state,
-            stateLabel: approval != nil ? approvalLabel(memberView: memberView) : task.proposed && task.state == .waiting ? "Suggested" : task.state.label,
+            stateLabel: stopper.map { "Stopped by \($0)" } ?? (approval != nil ? approvalLabel(memberView: memberView) : task.proposed && task.state == .waiting ? "Suggested" : task.state.label),
             parentTitle: task.parentTaskId.flatMap { p in tasks.first { $0.id == p }?.title },
             result: task.state == .done ? task.result : nil,
             opens: task.handedTo?.sessionId,
             opensTurn: task.handedTo.flatMap { h in h.turnId.map { RoomTurnId.bare($0, session: h.sessionId) } },
             discussion: carried, excluded: excluded.intersection(carried.map(\.id)),
-            canDrop: task.state != .done, error: local?.error, routing: routingLine(for: task), approvalName: approval)
+            canDrop: canDrop,
+            actions: local?.pending == .continueTask ? [] : (stopper != nil ? [.continue] : []) + (canDrop ? [.drop] : []), error: local?.error, routing: routingLine(for: task), approvalName: approval)
     }
 
     /// "\u{2192} given to Pixel (related to icon work)"; a new Duck and a wait read the same way.
