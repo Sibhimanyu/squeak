@@ -20,7 +20,7 @@ import {
   standingOf,
 } from "./pond-standing.js";
 import type { ChannelDoc } from "../cloud/store.js";
-import { realtimeDatabaseOrigin, relayBaseUrl, type CloudLocation } from "../cloud/location.js";
+import { type CloudLocation } from "../cloud/location.js";
 import { readKey, type AskUrgency } from "../shared/pond-wire.js";
 import { type AnswerChoice, type AskableAction, DECLINE_REASON_MAX, type MemberAsk } from "../shared/pond-documents.js";
 import {
@@ -54,6 +54,7 @@ import {
   type PolicySettings,
   type PondPolicy,
 } from "./permissions.js";
+import { PondRegistry, readPondLocation, type PondLocation, type PondSnapshot } from "./pond-registry.js";
 import { connectionOf, overallConnection, type Connection } from "./connection.js";
 import { AnnouncedInvites, buildPeople, owedLines, type PeopleView } from "./pond-people.js";
 import {
@@ -230,22 +231,9 @@ const NEEDS_PROJECT = "A pond is made from a project. Choose a project; names ar
 const ONE_PER_PROJECT = "That project already has a pond.";
 const TERMINAL: readonly StoredStatus[] = ["removed", "denied", "revoked", "expired"];
 
-/** Where a Pond's store is: a Mac's own location, or a member device's relay URL alone (it holds a pond token, never the key). */
-export type PondLocation = CloudLocation | { provider: "catalyst"; relayUrl: string };
+export { readPondLocation, type PondLocation, type PondSnapshot };
 
-/**
- * A stored Pond's location as a valid one, or null: a value this build cannot use never stops a Pond from loading, it is
- * read as "no location of its own" and the Mac's store answers (as for a Pond made before locations).
- */
-export function readPondLocation(value: unknown): PondLocation | null {
-  const at = value as { provider?: unknown; databaseUrl?: unknown; relayUrl?: unknown; relayKey?: unknown } | null;
-  if (!at || typeof at !== "object") return null;
-  if (at.provider === "firebase") return realtimeDatabaseOrigin(at.databaseUrl) ? (value as PondLocation) : null;
-  if (at.provider !== "catalyst" || !relayBaseUrl(at.relayUrl)) return null;
-  return at.relayKey === undefined || typeof at.relayKey === "string" ? (value as PondLocation) : null;
-}
-
-interface LocalPond {
+export interface LocalPond {
   id: string;
   name: string;
   status: StoredStatus;
@@ -640,13 +628,6 @@ export interface PondView {
   connection?: Connection;
 }
 
-/** What the last good read of a pond left on disk: metadata only, never a thread's events or a message body. */
-interface PondSnapshot {
-  asOf: number;
-  counts: { members: number; threads: number; needsYou: number };
-  view?: PondView;
-}
-
 export const OFFLINE_WRITE = "The pond can't be reached right now, so it is read-only until the connection returns.";
 /** What a read says when the relay did not answer: never `fetch failed` or a status code. */
 /** A leave the cloud did not confirm stays a Member's: the Mac shows this and Try again (issue #130). */
@@ -727,10 +708,8 @@ type ReadMany = (
 export class FlotillaService extends EventEmitter {
   private readonly now: () => number;
   private readonly identityFile: SecretFile<{ identity: Identity | null }>;
-  private readonly pondsFile: SecretFile<{
-    ponds: Record<string, LocalPond>;
-    leftUntil?: Record<string, number>;
-  }>;
+  /** This Mac's own Ponds (ponds.json) and the last good read of each (snapshot.json) (pond-registry.ts). */
+  private readonly registry: PondRegistry;
   /** Keys of commands, asks and inbox documents already done, by pond and sender (`idempotency.ts`). */
   private readonly ledger: IdempotencyLedger;
   private readonly watches = new Map<string, () => void>();
@@ -745,7 +724,6 @@ export class FlotillaService extends EventEmitter {
   private accountSyncAt = 0;
   private accountSyncing = false;
   private readonly commandChains = new Map<string, Promise<void>>();
-  private readonly snapshotFile: SecretFile<{ ponds: Record<string, PondSnapshot> }>;
   private readonly budgetMs: number;
   private statsTimer: NodeJS.Timeout | null = null;
   private stats: SyncStats = FlotillaService.emptyStats();
@@ -770,10 +748,7 @@ export class FlotillaService extends EventEmitter {
     this.budgetMs = options.budgetMs ?? DEFAULT_BUDGET_MS;
     const dir = path.join(options.supportDir, "flotilla");
     this.identityFile = new SecretFile(path.join(dir, "identity.json"), () => ({ identity: null }));
-    this.pondsFile = new SecretFile(path.join(dir, "ponds.json"), () => ({ ponds: {} }));
-    // Same at-rest protection as the keys beside it (0600, in the 0700 folder).
-    this.snapshotFile = new SecretFile(path.join(dir, "snapshot.json"), () => ({ ponds: {} }));
-    for (const pond of Object.values(this.pondsFile.data.ponds)) pond.location = readPondLocation(pond.location);
+    this.registry = new PondRegistry(dir, this.now);
     this.on("changed", (pondId: string) => this.summaryCache.delete(pondId));
   }
 
@@ -802,21 +777,6 @@ export class FlotillaService extends EventEmitter {
   backoffLeft(pondId: string): number {
     const b = this.backoffs.get(pondId);
     return b ? Math.max(0, b.until - this.now()) : 0;
-  }
-
-  /** Remembers a good read. Written only when it changed, so a busy page does not rewrite the file. */
-  private remember(pondId: string, snap: Omit<PondSnapshot, "asOf">): void {
-    const before = this.snapshotFile.data.ponds[pondId];
-    const next: PondSnapshot = { ...snap, asOf: this.now() };
-    if (before && JSON.stringify({ ...before, asOf: 0 }) === JSON.stringify({ ...next, asOf: 0 })) return;
-    this.snapshotFile.data.ponds[pondId] = next;
-    this.snapshotFile.save();
-  }
-
-  private forgetSnapshot(pondId: string): void {
-    if (!(pondId in this.snapshotFile.data.ponds)) return;
-    delete this.snapshotFile.data.ponds[pondId];
-    this.snapshotFile.save();
   }
 
   /** A relay failure, not an answer: a refusal the relay gave (403, 404) is never served from the cache. */
@@ -962,7 +922,7 @@ export class FlotillaService extends EventEmitter {
     if (!changed) return false;
     this.identityFile.save();
     const me = this.identity;
-    for (const pond of Object.values(this.pondsFile.data.ponds)) {
+    for (const pond of this.registry.all()) {
       if (!this.standing(pond).owner || pond.local || pond.status !== "active") continue;
       try {
         const mine = (await this.members(pond)).get(me.id);
@@ -981,7 +941,7 @@ export class FlotillaService extends EventEmitter {
   }
 
   private pond(id: string): LocalPond {
-    const pond = this.pondsFile.data.ponds[id];
+    const pond = this.registry.get(id);
     if (!pond) throw new FlotillaError("no such pond", 404);
     return pond;
   }
@@ -1002,8 +962,13 @@ export class FlotillaService extends EventEmitter {
     return pond;
   }
 
+  /** The ponds file, for the tests that write or read a stored record. */
+  private get pondsFile(): PondRegistry["file"] {
+    return this.registry.file;
+  }
+
   private save(): void {
-    this.pondsFile.save();
+    this.registry.save();
   }
 
   private storeOf(pond: LocalPond): CloudStore {
@@ -1028,7 +993,7 @@ export class FlotillaService extends EventEmitter {
 
   /** The thread this Mac recorded for a chat it started (what a start answers with when a later step failed). */
   threadOfSession(pondId: string, sessionId: string): PondThread | null {
-    const pond = this.pondsFile.data.ponds[pondId];
+    const pond = this.registry.get(pondId);
     const found = pond && Object.entries(pond.threads).find(([, t]) => t.sessionId === sessionId);
     if (!pond || !found) return null;
     const [id, local] = found;
@@ -1040,18 +1005,20 @@ export class FlotillaService extends EventEmitter {
   }
 
   localThread(pondId: string, threadId: string): LocalThread | null {
-    return this.pondsFile.data.ponds[pondId]?.threads[threadId] ?? null;
+    return this.registry.get(pondId)?.threads[threadId] ?? null;
   }
 
   /** Every thread this Mac started, in every pond, for the bridge to resume after a restart. */
   ownThreads(): Array<{ pondId: string; threadId: string; thread: LocalThread }> {
-    return Object.values(this.pondsFile.data.ponds)
+    return this.registry
+      .all()
       .filter((p) => p.status === "active" && !p.local)
       .flatMap((p) => Object.entries(p.threads).map(([threadId, thread]) => ({ pondId: p.id, threadId, thread })));
   }
 
   pondIds(): string[] {
-    return Object.values(this.pondsFile.data.ponds)
+    return this.registry
+      .all()
       .filter((p) => (p.status === "active" || p.status === "pending") && !p.local)
       .map((p) => p.id);
   }
@@ -1063,19 +1030,18 @@ export class FlotillaService extends EventEmitter {
    * A local Pond has no one in it and goes with the project.
    */
   projectRemovalBlock(projectId: string): string | null {
-    const pond = Object.values(this.pondsFile.data.ponds).find(
-      (p) => p.projectId === projectId && p.status === "active" && !p.local,
-    );
+    const pond = this.registry.findOfProject(projectId, (p) => p.status === "active" && !p.local);
     if (!pond) return null;
-    const others = Math.max(0, (this.snapshotFile.data.ponds[pond.id]?.counts.members ?? 1) - 1);
+    const others = Math.max(0, (this.registry.snapshot(pond.id)?.counts.members ?? 1) - 1);
     const who = others > 0 ? `It is shared with ${others} ${others === 1 ? "person" : "people"}. ` : "It is shared. ";
     return `${who}Removing ${pond.name} from Squeak deletes the Pond for everyone.`;
   }
 
   /** Ends the project's shared Pond the way PondEnding offers (delete for everyone), before the project is removed. */
   async endProjectPond(projectId: string): Promise<void> {
-    const pond = Object.values(this.pondsFile.data.ponds).find(
-      (p) => p.projectId === projectId && (p.status === "active" || p.status === "pending") && !p.local,
+    const pond = this.registry.findOfProject(
+      projectId,
+      (p) => (p.status === "active" || p.status === "pending") && !p.local,
     );
     if (!pond) return;
     const offer = this.endings.offer(pond.id);
@@ -1100,7 +1066,7 @@ export class FlotillaService extends EventEmitter {
     );
     return summaries.map((summary, i) => {
       const members = memberLists[i];
-      const stored = this.pondsFile.data.ponds[summary.id];
+      const stored = this.registry.get(summary.id);
       return {
         id: summary.id,
         name: summary.name,
@@ -1117,7 +1083,7 @@ export class FlotillaService extends EventEmitter {
   }
 
   projectRemoved(projectId: string): void {
-    for (const pond of Object.values(this.pondsFile.data.ponds)) {
+    for (const pond of this.registry.all()) {
       if (pond.projectId === projectId && pond.local) this.forgetPond(pond.id);
     }
   }
@@ -1373,16 +1339,14 @@ export class FlotillaService extends EventEmitter {
       threads: {},
       nonces: {},
     };
-    this.pondsFile.data.ponds[id] = pond;
+    this.registry.set(pond);
     this.save();
     return pond;
   }
 
   /** The pond a project already has, local or published. By project id only: a name never finds or makes a pond. */
   private pondOfProject(input: { projectId?: string }): LocalPond | null {
-    if (!input.projectId) return null;
-    const all = Object.values(this.pondsFile.data.ponds).filter((p) => p.status === "active" || p.status === "pending");
-    return all.find((p) => p.projectId === input.projectId) ?? null;
+    return input.projectId ? this.registry.ofProject(input.projectId) : null;
   }
 
   /** Whether a project already has a pond here, local or published (by project id). */
@@ -1509,7 +1473,7 @@ export class FlotillaService extends EventEmitter {
    * the Owner's member document is written again only when the list changed. A Member's Mac and a local pond write nothing.
    */
   async setNeedsYouOrder(pondId: string, ids: readonly string[]): Promise<void> {
-    const pond = this.pondsFile.data.ponds[pondId];
+    const pond = this.registry.get(pondId);
     if (!pond || pond.local || pond.status !== "active" || !this.standing(pond).owner) return;
     const bySession = new Map<string, string>();
     for (const [threadId, local] of Object.entries(pond.threads)) {
@@ -1533,7 +1497,7 @@ export class FlotillaService extends EventEmitter {
    */
   authorStanding(projectId: string, authorId: string): Standing | undefined {
     const pondId = this.sharedPondOfProject(projectId);
-    const departed = pondId ? this.pondsFile.data.ponds[pondId]?.departed : undefined;
+    const departed = pondId ? this.registry.get(pondId)?.departed : undefined;
     if (!departed) return undefined;
     for (const d of Object.values(departed)) if (d.ids.includes(authorId)) return d.former ? "former" : "left";
     return undefined;
@@ -1619,7 +1583,7 @@ export class FlotillaService extends EventEmitter {
   }
 
   private staleSummary(pond: LocalPond): PondSummary {
-    const snap = this.snapshotFile.data.ponds[pond.id];
+    const snap = this.registry.snapshot(pond.id);
     if (!snap) return this.summary(pond, 0, 0, 0);
     return {
       ...this.summary(pond, snap.counts.members, snap.counts.threads, snap.counts.needsYou),
@@ -1644,8 +1608,8 @@ export class FlotillaService extends EventEmitter {
       }
       const threads = await this.threadsOf(pond, members);
       const needsYou = this.needsCount(pond, threads);
-      const view = this.snapshotFile.data.ponds[pond.id]?.view;
-      this.remember(pond.id, {
+      const view = this.registry.snapshot(pond.id)?.view;
+      this.registry.remember(pond.id, {
         counts: { members: members.size, threads: threads.length, needsYou },
         ...(view ? { view } : {}),
       });
@@ -1655,7 +1619,7 @@ export class FlotillaService extends EventEmitter {
       if (FlotillaService.isAccessEnded(error)) {
         const verdict = await this.onAccessEnded(pond);
         if (verdict === "removed") return this.summary(pond, 0, 0, 0);
-        const snap = this.snapshotFile.data.ponds[pond.id];
+        const snap = this.registry.snapshot(pond.id);
         if (verdict === "ok") return this.staleSummary(pond);
         // Waiting for a new key: not offline, not removed. The last counts stand.
         return snap
@@ -1668,7 +1632,7 @@ export class FlotillaService extends EventEmitter {
 
   async list(): Promise<PondSummary[]> {
     this.syncAccountPondsSoon();
-    const ponds = Object.values(this.pondsFile.data.ponds).filter(
+    const ponds = this.registry.all().filter(
       // A declined, lapsed, withdrawn or removed pond stays listed until its person presses Remove, so the app can say so.
       (p) => p.status === "active" || p.status === "pending" || TERMINAL.includes(p.status),
     );
@@ -1686,7 +1650,7 @@ export class FlotillaService extends EventEmitter {
       }),
     );
     // A pond that is gone (forgotten, left) is gone from the cache too.
-    for (const id of Object.keys(this.snapshotFile.data.ponds)) if (!live.has(id)) this.forgetSnapshot(id);
+    for (const id of this.registry.snapshotIds()) if (!live.has(id)) this.registry.forgetSnapshot(id);
     // Joined in the cloud, not let in yet: a Connecting row from the relay's record, replaced by the real Pond once it arrives.
     void this.invitations().catch(() => undefined);
     return [...out.map((row) => this.withConnection(row)), ...this.connectingRows().filter((r) => !live.has(r.id))];
@@ -1969,7 +1933,7 @@ export class FlotillaService extends EventEmitter {
 
   /** This device holds the Pond as one it is in or waiting for; a removed, denied or expired entry is only a note of what was. */
   private holds(pondId: string): boolean {
-    const pond = this.pondsFile.data.ponds[pondId];
+    const pond = this.registry.get(pondId);
     return !!pond && !TERMINAL.includes(pond.status);
   }
 
@@ -1995,12 +1959,9 @@ export class FlotillaService extends EventEmitter {
     const { pondId, invitation } = answer;
     // Coming back (docs/spec.md "Coming back"): what this device kept of the earlier stay (a removed Pond's note, the day's
     // "do not ask to be added back" after a leave) must not stand in the way of the new invitation.
-    const stale = this.pondsFile.data.ponds[pondId];
+    const stale = this.registry.get(pondId);
     if (stale && TERMINAL.includes(stale.status)) this.forgetPond(pondId);
-    if (this.pondsFile.data.leftUntil?.[pondId] !== undefined) {
-      delete this.pondsFile.data.leftUntil[pondId];
-      this.pondsFile.save();
-    }
+    this.registry.unskipLeft(pondId);
     const joined: Invitation = { ...(known ?? invitation), ...invitation, state: "joined", youAreMember: true };
     this.expecting.set(pondId, joined);
     this.learn(joined);
@@ -2532,24 +2493,7 @@ export class FlotillaService extends EventEmitter {
   accountChanged(): void {
     this.accountSyncAt = 0;
     this.deviceSkips.clear();
-    if (this.pondsFile.data.leftUntil) {
-      delete this.pondsFile.data.leftUntil;
-      this.pondsFile.save();
-    }
-  }
-
-  /** Forgets leave skips that ran out, or whose pond the account no longer lists (the owner's Mac removed this member). */
-  private pruneLeft(listed: Set<string>): void {
-    const left = this.pondsFile.data.leftUntil;
-    if (!left) return;
-    let changed = false;
-    for (const [id, until] of Object.entries(left)) {
-      if (until > this.now() && listed.has(id)) continue;
-      delete left[id];
-      changed = true;
-    }
-    if (Object.keys(left).length === 0) delete this.pondsFile.data.leftUntil;
-    if (changed) this.pondsFile.save();
+    this.registry.clearLeft();
   }
 
   /** Runs `syncAccountPonds` in the background at most every few minutes; never throws. */
@@ -2578,30 +2522,30 @@ export class FlotillaService extends EventEmitter {
         return 0;
       }
       const me = this.identity;
-      this.pruneLeft(new Set(list.filter((e) => !e.left && !e.deleted).map((e) => e.pondId)));
+      this.registry.pruneLeft(new Set(list.filter((e) => !e.left && !e.deleted).map((e) => e.pondId)));
       for (const entry of list) {
         if (entry.deleted) {
           // The Owner deleted the pond and this device missed the Owner's note: it still reads "<Pond> was deleted".
-          const mine = this.pondsFile.data.ponds[entry.pondId];
+          const mine = this.registry.get(entry.pondId);
           if (mine && !this.standing(mine).owner && !TERMINAL.includes(mine.status))
             this.markEnded(mine, "removed", true);
           continue;
         }
         if (entry.left) {
           // This account left the pond on another device: drop it here and never ask for it again.
-          const mine = this.pondsFile.data.ponds[entry.pondId];
+          const mine = this.registry.get(entry.pondId);
           if (mine && !this.standing(mine).owner) {
             this.forgetPond(entry.pondId);
             this.emit("changed", entry.pondId);
           }
           continue;
         }
-        const existing = this.pondsFile.data.ponds[entry.pondId];
+        const existing = this.registry.get(entry.pondId);
         const lapsed =
           existing?.deviceJoin && existing.status === "pending" && (existing.inviteExpiresAt ?? 0) <= this.now();
         if (existing && !TERMINAL.includes(existing.status) && !lapsed) continue;
         if ((this.deviceSkips.get(entry.pondId) ?? 0) > this.now()) continue;
-        if ((this.pondsFile.data.leftUntil?.[entry.pondId] ?? 0) > this.now()) continue;
+        if ((this.registry.leftUntil(entry.pondId) ?? 0) > this.now()) continue;
         if (!POND_ID.test(entry.pondId)) continue;
         let issued;
         try {
@@ -2618,7 +2562,7 @@ export class FlotillaService extends EventEmitter {
           continue;
         }
         const at = this.now();
-        this.pondsFile.data.ponds[entry.pondId] = {
+        this.registry.set({
           id: entry.pondId,
           name: (entry.name ?? "A pond").slice(0, 200),
           ...(entry.ownerName ? { ownerName: entry.ownerName.slice(0, 100) } : {}),
@@ -2635,7 +2579,7 @@ export class FlotillaService extends EventEmitter {
           requestedAt: at,
           threads: {},
           nonces: {},
-        };
+        });
         this.save();
         asked += 1;
         this.watch(entry.pondId);
@@ -2963,12 +2907,12 @@ export class FlotillaService extends EventEmitter {
 
   /** The steps PondEnding runs. Each is safe to run twice; the sequence and the progress record are PondEnding's. */
   private endingPort(): EndingPort {
-    const record = (id: string): LocalPond | undefined => this.pondsFile.data.ponds[id];
+    const record = (id: string): LocalPond | undefined => this.registry.get(id);
     return {
       facts: (id) => {
         const p = record(id);
         if (!p) return null;
-        const members = this.snapshotFile.data.ponds[id]?.counts.members ?? 1;
+        const members = this.registry.snapshot(id)?.counts.members ?? 1;
         return {
           id,
           name: p.name,
@@ -3007,7 +2951,8 @@ export class FlotillaService extends EventEmitter {
         this.save();
       },
       unfinished: () =>
-        Object.values(this.pondsFile.data.ponds)
+        this.registry
+          .all()
           .filter((p) => p.ending || (p.unindexed?.length ?? 0) > 0)
           .map((p) => p.id),
     };
@@ -3036,8 +2981,7 @@ export class FlotillaService extends EventEmitter {
         this.forgetPond(pondId);
         if (leaving) {
           // Kept on disk: a restart inside the day must not ask to be added back.
-          this.pondsFile.data.leftUntil = { ...this.pondsFile.data.leftUntil, [pondId]: this.now() + LEFT_SKIP_MS };
-          this.pondsFile.save();
+          this.registry.skipLeft(pondId, this.now() + LEFT_SKIP_MS);
         }
         return;
       }
@@ -3121,7 +3065,7 @@ export class FlotillaService extends EventEmitter {
 
   /** The relay's account index lists no account this Owner removed; throws a plain sentence when it still does. */
   private async settleIndex(pondId: string): Promise<void> {
-    const pond = this.pondsFile.data.ponds[pondId];
+    const pond = this.registry.get(pondId);
     const pending = pond?.unindexed ?? [];
     if (!pond || pending.length === 0) return;
     try {
@@ -3204,7 +3148,7 @@ export class FlotillaService extends EventEmitter {
 
   /** Reads what changed that this Mac must act on: an approval, a rotated key, a removal. Then tells listeners. */
   async refresh(pondId: string, options: { quiet?: boolean } = {}): Promise<void> {
-    const pond = this.pondsFile.data.ponds[pondId];
+    const pond = this.registry.get(pondId);
     if (!pond || TERMINAL.includes(pond.status)) return;
     if (pond.local) return;
     const before = options.quiet ? JSON.stringify(pond) : "";
@@ -3214,7 +3158,7 @@ export class FlotillaService extends EventEmitter {
       await this.refreshActive(pond);
     }
     // A safety poll that found this Mac's own record unchanged says nothing: the app need not read the pond again.
-    if (options.quiet && JSON.stringify(this.pondsFile.data.ponds[pondId]) === before) return;
+    if (options.quiet && JSON.stringify(this.registry.get(pondId)) === before) return;
     this.emit("changed", pondId);
   }
 
@@ -3432,11 +3376,11 @@ export class FlotillaService extends EventEmitter {
   // watching: a wake-up only, never data
 
   watch(pondId: string): void {
-    const pond = this.pondsFile.data.ponds[pondId];
+    const pond = this.registry.get(pondId);
     if (!pond || pond.local || this.watches.has(pondId)) return;
     let stop: () => void;
     try {
-      const alone = (this.snapshotFile.data.ponds[pondId]?.counts.members ?? 0) <= 1;
+      const alone = (this.registry.snapshot(pondId)?.counts.members ?? 0) <= 1;
       stop = this.storeOf(pond).watch(`channels/${pondId}`, (source) => this.onNotice(pondId, source), {
         pollMs: alone ? POLL_ALONE_MS : POLL_SHARED_MS,
       });
@@ -3450,7 +3394,7 @@ export class FlotillaService extends EventEmitter {
   /** The old invite records (a code carried the pond key) and join words are gone: they leave `ponds.json` too. */
   private dropOldInvites(): void {
     let changed = false;
-    for (const pond of Object.values(this.pondsFile.data.ponds)) {
+    for (const pond of this.registry.all()) {
       const old = pond as unknown as Record<string, unknown>;
       for (const key of ["invites", "words", "requestedRole"]) {
         if (key in old) {
@@ -3714,7 +3658,7 @@ export class FlotillaService extends EventEmitter {
   }
 
   private staleView(pond: LocalPond): PondView | null {
-    const snap = this.snapshotFile.data.ponds[pond.id];
+    const snap = this.registry.snapshot(pond.id);
     if (!snap?.view) return null;
     const { counts } = snap;
     // A snapshot an older daemon wrote may lack `me.can`: filled here the way the live view does.
@@ -3737,7 +3681,7 @@ export class FlotillaService extends EventEmitter {
   private async readView(pond: LocalPond): Promise<PondView> {
     try {
       const view = await this.liveView(pond);
-      this.remember(pond.id, {
+      this.registry.remember(pond.id, {
         counts: { members: view.members.length, threads: view.threads.length, needsYou: view.pond.needsYou },
         view: this.metadataOnly(view),
       });
@@ -4033,13 +3977,14 @@ export class FlotillaService extends EventEmitter {
    * Members. A local pond never leaves the Mac.
    */
   projectOfPond(pondId: string): string | null {
-    const p = this.pondsFile.data.ponds[pondId];
+    const p = this.registry.get(pondId);
     return p && this.standing(p).owner && !p.local ? (p.projectId ?? null) : null;
   }
 
   sharedPondOfProject(projectId: string): string | null {
-    const found = Object.values(this.pondsFile.data.ponds).find(
-      (p) => p.projectId === projectId && this.standing(p).owner && p.status === "active" && !p.local,
+    const found = this.registry.findOfProject(
+      projectId,
+      (p) => this.standing(p).owner && p.status === "active" && !p.local,
     );
     return found ? found.id : null;
   }
@@ -4595,7 +4540,7 @@ export class FlotillaService extends EventEmitter {
   }
 
   private async deleteResult(pondId: string, doc: string): Promise<void> {
-    const pond = this.pondsFile.data.ponds[pondId];
+    const pond = this.registry.get(pondId);
     if (!pond) return;
     await this.storeOf(pond).delete(this.docPath(pond.id, "tevents", doc));
     pond.results = (pond.results ?? []).filter((r) => r.doc !== doc);
@@ -4988,7 +4933,7 @@ export class FlotillaService extends EventEmitter {
    * deleted when applied.
    */
   async applyQueuedActsOf(pondId: string): Promise<void> {
-    const pond = this.pondsFile.data.ponds[pondId];
+    const pond = this.registry.get(pondId);
     if (pond && this.standing(pond).owner && pond.status === "active" && !pond.local) await this.applyQueuedActs(pond);
   }
 
@@ -5099,7 +5044,7 @@ export class FlotillaService extends EventEmitter {
 
   /** A Member's Mac learns the Owner allowed these requests: they are done, not waiting (and not declined). */
   noteAllowed(pondId: string, requestIds: string[]): void {
-    const pond = this.pondsFile.data.ponds[pondId];
+    const pond = this.registry.get(pondId);
     if (!pond || this.standing(pond).owner || requestIds.length === 0) return;
     const gone = new Set(requestIds);
     const left = (pond.asked ?? []).filter((a) => !gone.has(a.requestId));
@@ -5111,7 +5056,7 @@ export class FlotillaService extends EventEmitter {
 
   /** A Member's Mac learns the Owner answered (declined) these start requests: they stop saying "Waiting". */
   noteAnswered(pondId: string, requestIds: string[]): void {
-    const pond = this.pondsFile.data.ponds[pondId];
+    const pond = this.registry.get(pondId);
     if (!pond || this.standing(pond).owner || requestIds.length === 0) return;
     const have = new Set(pond.answered ?? []);
     const fresh = requestIds.filter((id) => !have.has(id));
@@ -5472,7 +5417,7 @@ export class FlotillaService extends EventEmitter {
    * (a Member never sees another's ask, and their own `mine` rows are not asks to answer).
    */
   ownerRequests(pondId: string): AccessRequestView[] {
-    const pond = this.pondsFile.data.ponds[pondId];
+    const pond = this.registry.get(pondId);
     if (!pond || pond.status !== "active" || !this.standing(pond).owner) return [];
     return this.requestsOf(pond)
       .filter((p) => p.state === "open")
@@ -5569,7 +5514,7 @@ export class FlotillaService extends EventEmitter {
     pondId: string,
     run: (verified: VerifiedCommand) => Promise<void>,
   ): Promise<CommandOutcome[]> {
-    const pond = this.pondsFile.data.ponds[pondId];
+    const pond = this.registry.get(pondId);
     // An owner's Mac also answers `start`, which names no thread; any other Mac needs a thread of its own to answer for.
     if (!pond || pond.status !== "active" || (Object.keys(pond.threads).length === 0 && !this.standing(pond).owner))
       return [];
@@ -5696,7 +5641,7 @@ export class FlotillaService extends EventEmitter {
    * memory (listeners of "wiped"). Never touches the Pond's row: that stays to say "You were removed" until it is dismissed.
    */
   wipeLocalCopy(pondId: string): void {
-    this.forgetSnapshot(pondId);
+    this.registry.forgetSnapshot(pondId);
     this.summaryCache.delete(pondId);
     for (const key of [...this.downloads.keys()]) if (key.startsWith(`${pondId}:`)) this.downloads.delete(key);
     fs.rmSync(path.join(this.options.supportDir, "artifact-cache", pondId), { recursive: true, force: true });
@@ -5707,7 +5652,7 @@ export class FlotillaService extends EventEmitter {
   forgetPond(pondId: string): void {
     this.watches.get(pondId)?.();
     this.watches.delete(pondId);
-    delete this.pondsFile.data.ponds[pondId];
+    this.registry.remove(pondId);
     // An invitation read before this (a joined one waiting for the Owner's Mac) must not bring the Pond back as Connecting.
     this.expecting.delete(pondId);
     if (this.myInvitations)
