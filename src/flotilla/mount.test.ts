@@ -378,6 +378,59 @@ describe("flotilla routes", () => {
     expect((await h.call("POST", `/native/ponds/${pond.id}/policy`, { nonsense: 1 })).status).toBe(400);
   });
 
+  it("answering a request is token-gated route work: an unknown request is a 404, a bad body a 400 (13.2b)", async () => {
+    const h = await boot(true, null);
+    const pond = (await h.call("POST", "/native/ponds", { name: "Ans", projectId: "proj-Ans" })).json.pond;
+    const base = `/native/ponds/${pond.id}/requests/nope-key-0001`;
+    expect((await h.call("POST", `${base}/allow-once`, { pondId: pond.id })).status).toBe(404);
+    expect((await h.call("POST", `${base}/always-allow`, { pondId: pond.id })).status).toBe(404);
+    expect((await h.call("POST", `${base}/decline`, { pondId: pond.id, reason: "Not now" })).status).toBe(404);
+    expect((await h.call("POST", `${base}/allow-once`, {})).status).toBe(400);
+    expect((await h.call("POST", `${base}/allow-once`, { pondId: pond.id, reason: "x" })).status).toBe(400);
+    expect((await h.call("POST", `${base}/decline`, { pondId: pond.id, reason: 5 })).status).toBe(400);
+  });
+
+  it("the Owner declines an open request over the route with a bounded reason; a second answer is a 409 (13.2b)", async () => {
+    const h = await boot(true, null);
+    const pond = (await h.call("POST", "/native/ponds", { name: "Dec", projectId: "proj-Dec" })).json.pond;
+    const seed = (key: string) => {
+      const file = (
+        h.service as unknown as { pondsFile: { data: { ponds: Record<string, { requests?: unknown[] }> } } }
+      ).pondsFile;
+      file.data.ponds[pond.id]!.requests = [
+        ...(file.data.ponds[pond.id]!.requests ?? []),
+        {
+          key,
+          requestId: key,
+          memberId: "M1",
+          name: "Mia",
+          action: "start-duck",
+          text: "do it",
+          at: Date.now(),
+          state: "open",
+        },
+      ];
+    };
+    seed("req-decline-0001");
+    const base = `/native/ponds/${pond.id}/requests/req-decline-0001`;
+    const done = await h.call("POST", `${base}/decline`, { pondId: pond.id, reason: "r".repeat(500) });
+    expect(done.status).toBe(200);
+    expect(done.json).toEqual({ key: "req-decline-0001", state: "declined" });
+    expect((await h.call("POST", `${base}/decline`, { pondId: pond.id })).status).toBe(409);
+    expect((await h.call("POST", `${base}/allow-once`, { pondId: pond.id })).status).toBe(409);
+    // No token, no answer.
+    expect((await h.call("POST", `${base}/decline`, { pondId: pond.id }, null)).status).toBe(401);
+    // Allowing a request whose person is no longer a member drops it (409) rather than starting anything.
+    seed("req-gone-0002");
+    const gone = await h.call("POST", `/native/ponds/${pond.id}/requests/req-gone-0002/allow-once`, {
+      pondId: pond.id,
+    });
+    expect(gone.status).toBe(409);
+    expect(
+      (await h.call("POST", `/native/ponds/${pond.id}/requests/req-gone-0002/allow-once`, { pondId: pond.id })).status,
+    ).toBe(404);
+  });
+
   it("every row of the list carries canStartHere as a boolean, and the view carries me.can and the offer", async () => {
     const h = await boot(true, null, ({ store }) => ({ projects: () => store.listProjects() }));
     h.store.createProject({ name: "One", rootPath: os.tmpdir(), defaultBranch: "main" });
