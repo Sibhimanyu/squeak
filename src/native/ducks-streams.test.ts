@@ -341,6 +341,22 @@ describe("agent tools: streams, open_stream, leave_stream", () => {
     expect(h.store.listWorkspaces(h.pond.id)).toHaveLength(1);
   });
 
+  it("open_stream hands back the folder's AGENTS.md and CLAUDE.md, wrapped as data (10.6)", async () => {
+    flagOn(true);
+    const h = await start();
+    const first = await mainChat(h);
+    await h.tool(first.id, "open_stream", { name: "Docs work" });
+    const duck = h.store.duckForSession(first.id, h.pond.id)!;
+    const folder = h.store.duckStreams(duck.id)[0]!.path;
+    fs.writeFileSync(`${folder}/AGENTS.md`, "Run lint before you finish.");
+    fs.writeFileSync(`${folder}/CLAUDE.md`, "Prefer small commits.");
+    const again = text(await h.tool(first.id, "open_stream", { name: "Docs work" }));
+    expect(again).toContain("Run lint before you finish.");
+    expect(again).toContain("Prefer small commits.");
+    expect(again).toContain("what the person asks you in the moment wins");
+    expect(again).toContain("<instruction-file");
+  });
+
   it("another Duck joins by name or branch; a Duck may be in several Streams; streams lists who is in each; leave_stream leaves", async () => {
     flagOn(true);
     const h = await start();

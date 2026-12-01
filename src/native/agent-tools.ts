@@ -34,6 +34,7 @@ import { agentName, Room, RoomError } from "./room.js";
 import { pondOf } from "./pond-of.js";
 import { HOUR_MS, LIMITS, messageTooLong, stopRetrying, waitUntil } from "./limits.js";
 import { Quota } from "../utils/quota.js";
+import { instructionFilesNote } from "./instruction-files.js";
 import { createdLine, joinedLine, leftLine, limitStopLine, RULE } from "./room-voice.js";
 import type { DiffCommentRow, NativeStore } from "./store.js";
 import { NO_CHANGES, NO_STREAMS } from "./version-history.js";
@@ -1458,10 +1459,13 @@ export class AgentTools {
         : opened.joined
           ? `Joined branch ${opened.stream.branch}`
           : `You are already in branch ${opened.stream.branch}`;
-      return [
+      const result = [
         `${lead}. Its working copy is ${folder}.`,
         `Edit files there by their full path (for example ${folder}/<file>) and run commands from that folder. Your own folder is read-only. You are in: ${opened.streams.map((w) => w.branch).join(", ")}.`,
       ].join(" ");
+      // The agent was not started in this folder, so its runner has not read the folder's instruction files.
+      const files = instructionFilesNote(folder, { agent: s.agent, native: false });
+      return files ? `${result}\n\n${files}` : result;
     } catch (error) {
       if (error instanceof PlacementError) throw new ToolError(error.message);
       throw error;
