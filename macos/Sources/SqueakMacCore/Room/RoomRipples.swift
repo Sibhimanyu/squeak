@@ -121,7 +121,7 @@ public enum RoomMention {
                 if t.isOpen {
                     return Candidate(id: "t:" + t.sessionId, addressee: .thread(sessionId: t.sessionId, title: t.duckName), subtitle: RoomDucks.duck(t).presenceLine)
                 }
-                // Closed: known by its chat title; "Closed 3d ago" and its last summary under it; picking it types a mention that wakes it.
+                // Closed: known by its name (its chat title when nameless); "Closed 3d ago" and its last summary under it; picking it types a mention that wakes it.
                 let line = RoomRoster.closedAgo(t.lastActiveAt, now: now)
                 return Candidate(
                     id: "t:" + t.sessionId, addressee: .thread(sessionId: t.sessionId, title: t.heading),

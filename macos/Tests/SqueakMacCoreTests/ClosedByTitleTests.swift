@@ -38,17 +38,24 @@ import Testing
         #expect(RoomRoster.visible(ducks, query: "sage", now: now).map(\.id) == ["b"])
     }
 
-    @Test func atListShowsClosedByTitleAndInsertsAMentionThatWakesIt() {
-        let off = RoomThread(sessionId: "s1", title: "Zoom Marketplace review fixes", state: .idle, name: "Pip", isOpen: false, lastActiveAt: ms(3 * 86_400 + 60))
+    @Test func atListShowsAClosedDuckByNameAndInsertsItsName() {
+        let off = RoomThread(sessionId: "s1", title: "Zoom Marketplace review fixes", state: .idle, name: "Kiwi", isOpen: false, lastActiveAt: ms(3 * 86_400 + 60))
         var withSummary = off
         withSummary.lastSummary = "Fixed the review comments."
         let on = RoomThread(sessionId: "s2", title: "Other", state: .idle, name: "Sage")
-        let c = RoomMention.candidates(query: "zoom", threads: [withSummary, on], people: [], now: now)
+        let c = RoomMention.candidates(query: "kiw", threads: [withSummary, on], people: [], now: now)
         #expect(c.count == 1)
-        #expect(c[0].addressee.label == "Zoom Marketplace review fixes")
+        #expect(c[0].addressee.label == "Kiwi")
         #expect(c[0].subtitle == "Closed 3d ago \u{00B7} Fixed the review comments.")
+        #expect(c[0].insertion == "@Kiwi ")
+        #expect(RoomMention.candidates(query: "zoom", threads: [withSummary], people: [], now: now).isEmpty)
+    }
+
+    @Test func atListFallsBackToTheChatTitleForANamelessClosedDuck() {
+        let nameless = RoomThread(sessionId: "s3", title: "Zoom Marketplace review fixes", state: .idle, isOpen: false, lastActiveAt: ms(60))
+        let c = RoomMention.candidates(query: "zoom", threads: [nameless], people: [], now: now)
+        #expect(c.count == 1 && c[0].addressee.label == "Zoom Marketplace review fixes")
         #expect(c[0].insertion == "@Zoom Marketplace review fixes ")
-        #expect(RoomMention.candidates(query: "pip", threads: [withSummary], people: [], now: now).isEmpty)
     }
 
     @Test func dashboardClosedRowsCarryTheirNote() {

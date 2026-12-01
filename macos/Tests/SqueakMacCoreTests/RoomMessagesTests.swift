@@ -405,9 +405,10 @@ struct RoomMessagesTests {
         #expect(RoomMention.active(in: "mail a@b") == nil)
         let threads = [thread("a", name: "Pip", state: .working), thread("b", name: "Pia", isOpen: false), thread("c", name: "Nibs")]
         let c = RoomMention.candidates(query: "pi", threads: threads, people: ["Pia Nair"])
-        // Names are masks: the Closed Duck "b" is known by its chat title ("T-b"), not "Pia".
-        #expect(c.map(\.id) == ["t:a", "p:Pia Nair"])
-        #expect(RoomMention.candidates(query: "t-b", threads: threads, people: []).map(\.id) == ["t:b"])
+        // A Closed Duck keeps its name (08.4a): "b" is found as "Pia", after the open one, not by its chat title ("T-b").
+        #expect(c.map(\.id) == ["t:a", "t:b", "p:Pia Nair"])
+        #expect(c[1].insertion == "@Pia ")
+        #expect(RoomMention.candidates(query: "t-b", threads: threads, people: []).isEmpty)
         #expect(c[0].addressee == .thread(sessionId: "a", title: "Pip") && c[0].insertion == nil)
         #expect(RoomMention.roomText("look", to: .person(name: "Priya")) == "@Priya look")
         #expect(RoomMention.roomText("are you done?", to: .thread(sessionId: "s1", title: "Pickle")) == "@Pickle are you done?")
