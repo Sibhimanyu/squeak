@@ -37,10 +37,10 @@ struct DaemonDecodingTests {
     @Test func aFinishedSessionThatAsksReadsAsBlockedWithItsQuestionAndStaysReplyable() throws {
         let json = #"""
         {"active":[
-          {"key":"conductor:c1","origin":"conductor","agent":"claude","state":"finished","title":"PR","replyTarget":"c1","conductorSessionId":"c1","conductorWorkspaceId":"w1","asks":"Want me to open a PR?"},
-          {"key":"conductor:c2","origin":"conductor","agent":"claude","state":"finished","title":"Plain","replyTarget":"c2","asks":null},
-          {"key":"conductor:c3","origin":"conductor","agent":"claude","state":"working","title":"Moved on","replyTarget":"c3","asks":"Stale?"},
-          {"key":"conductor:c4","origin":"conductor","agent":"claude","state":"finished","title":"Blank","replyTarget":"c4","asks":"  "}
+          {"key":"conductor:c1","chatStatus":{"working":false,"busy":false,"recent":true},"origin":"conductor","agent":"claude","state":"finished","title":"PR","replyTarget":"c1","conductorSessionId":"c1","conductorWorkspaceId":"w1","asks":"Want me to open a PR?"},
+          {"key":"conductor:c2","chatStatus":{"working":false,"busy":false,"recent":true},"origin":"conductor","agent":"claude","state":"finished","title":"Plain","replyTarget":"c2","asks":null},
+          {"key":"conductor:c3","chatStatus":{"working":false,"busy":false,"recent":true},"origin":"conductor","agent":"claude","state":"working","title":"Moved on","replyTarget":"c3","asks":"Stale?"},
+          {"key":"conductor:c4","chatStatus":{"working":false,"busy":false,"recent":true},"origin":"conductor","agent":"claude","state":"finished","title":"Blank","replyTarget":"c4","asks":"  "}
         ]}
         """#
         let mapped = try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8)).sessions.map { DaemonAdapter.map($0) }
@@ -57,7 +57,7 @@ struct DaemonDecodingTests {
 
     @Test func theHostIdsDecodeFromTheNewKeysAndFromTheOldOnesAlike() throws {
         func session(_ ids: String) throws -> HostSession {
-            let json = #"{"active":[{"key":"conductor:c1","origin":"conductor","agent":"claude","state":"finished","title":"PR","replyTarget":"c1",\#(ids)}]}"#
+            let json = #"{"active":[{"key":"conductor:c1","chatStatus":{"working":false,"busy":false,"recent":true},"origin":"conductor","agent":"claude","state":"finished","title":"PR","replyTarget":"c1",\#(ids)}]}"#
             return DaemonAdapter.map(try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8)).sessions[0])
         }
         let new = try session(#""hostSessionId":"c1","hostWorkspaceId":"w1""#)
@@ -66,7 +66,7 @@ struct DaemonDecodingTests {
         #expect(old.hostSessionId == "c1" && old.hostWorkspaceId == "w1")
         let both = try session(#""hostSessionId":"c1","conductorSessionId":"stale","hostWorkspaceId":"w1""#)
         #expect(both.hostSessionId == "c1")
-        let waiting = try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k","hostWaiting":true}"#.utf8))
+        let waiting = try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k","chatStatus":{"working":false,"busy":false,"recent":true},"hostWaiting":true}"#.utf8))
         #expect(waiting.hostWaiting == true)
         let picked = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"hostWorkspaces":["a"]}"#.utf8))
         #expect(picked.hostWorkspaces == ["a"])
@@ -76,7 +76,7 @@ struct DaemonDecodingTests {
 
     @Test func importedNativeChatKeepsNoHostIdsAndMergesWithTheNativeRow() throws {
         let json = #"""
-        {"active":[{"key":"squeak-native:n1","origin":"squeak","agent":"claude","state":"finished","title":"Imported","replyTarget":"squeak-native:n1","conductorSessionId":"agent-1","conductorWorkspaceId":"w1"}]}
+        {"active":[{"key":"squeak-native:n1","chatStatus":{"working":false,"busy":false,"recent":true},"origin":"squeak","agent":"claude","state":"finished","title":"Imported","replyTarget":"squeak-native:n1","conductorSessionId":"agent-1","conductorWorkspaceId":"w1"}]}
         """#
         let d = try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8)).sessions[0]
         let mapped = DaemonAdapter.map(d)

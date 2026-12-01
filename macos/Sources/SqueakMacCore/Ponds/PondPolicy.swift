@@ -47,7 +47,7 @@ public struct PondVerdicts: Sendable, Equatable, Decodable {
 /// yet) refuses every action, which draws the person as a Viewer. Every view and plan asks this; none compares a role.
 public struct PondCan: Sendable, Equatable {
     public var verdicts: PondVerdicts?
-    /// The refused actions an Owner's grant could lift (`me.askable`): the only ones that offer "Ask <Owner>". Empty from an older daemon.
+    /// The refused actions an Owner's grant could lift (`me.askable`): the only ones that offer "Ask <Owner>". Empty when the daemon names none.
     public var askableActions: Set<PondAction>
 
     public init(_ verdicts: PondVerdicts? = nil, askable: Set<PondAction> = []) { self.verdicts = verdicts; self.askableActions = askable }

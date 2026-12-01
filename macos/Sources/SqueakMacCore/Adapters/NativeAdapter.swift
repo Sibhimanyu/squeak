@@ -17,11 +17,11 @@ public protocol NativeChatControls: Sendable {
     /// Answers an open request: allow or deny, with the person's words (a deny's reason, "tell it what to do instead")
     /// and, for an AskUserQuestion, the chosen answers.
     func respond(requestId: String, allow: Bool, message: String?, answers: NativeJSON?) async -> NativeActionResult
-    /// Allows a tool approval and keeps an allow rule for the chat. An older host refuses with a fixed sentence.
+    /// Allows a tool approval and keeps an allow rule for the chat. A host without the route refuses with a fixed sentence.
     func allowForSession(requestId: String) async -> NativeActionResult
     /// Allows an Edit/Write approval and every edit for the rest of the chat. `.refused` from a host that lacks it.
     func allowEditsForChat(requestId: String) async -> NativeActionResult
-    /// Has the host get the chat's agent ready (the chat was opened). Never fails visibly; an older host ignores it.
+    /// Has the host get the chat's agent ready (the chat was opened). Never fails visibly; a host without the route ignores it.
     func warm(_ session: HostSession) async
     /// The chat's allow rules; nil when this host has no rules route (the section stays hidden).
     func rules(for session: HostSession) async throws -> [NativeRule]?
@@ -39,7 +39,7 @@ public protocol NativeChatControls: Sendable {
     func editQueued(_ session: HostSession, queueId: String, text: String) async -> NativeActionResult
     /// Holds a queued message while it is edited (nothing is sent meanwhile) or releases it, saving `text` when given.
     func holdQueued(_ session: HostSession, queueId: String, held: Bool, text: String?) async -> NativeActionResult
-    /// The queue stack's items (queued and steering); an older host's plain queue stands in as all-queued.
+    /// The queue stack's items (queued and steering); a host's plain queue stands in as all-queued.
     func pending(for session: HostSession) async throws -> [NativePendingItem]
     /// Codex steers the running turn; Claude answers refused "can't steer" and the queue keeps the message.
     func steerQueued(_ session: HostSession, queueId: String) async -> NativeActionResult
@@ -78,7 +78,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     private let daemon: DaemonClient?
     /// The newest rows read per chat, so a refresh asks the host only for rows after the last seq held.
     public let rowCache = NativeRowCache()
-    /// Chats a message moved to a new branch: old host id -> new host id, until the app takes it.
+    /// Chats a message moved to a new branch: previous host id -> new host id, until the app takes it.
     public let moved = MovedChats()
     /// Chats whose next message comes from a pond's room (an @duck send): the host marks that turn as the room's.
     public let roomSends = MovedChats()
@@ -180,9 +180,9 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
         h.failureText = s.failureText
         // The host's row is the word; it feeds no question or looping input yet (the finished-on-a-question and the repeated
         // failing step live in the fleet's row), so a needs-you the fleet's `chatStatus` names for those two is carried over.
-        h.chatStatus = s.chatStatus
-        if let fleet = d?.chatStatus?.needsYou, h.chatStatus?.needsYou == nil, fleet.reason == .question || fleet.reason == .looping {
-            h.chatStatus = ChatStatus(working: h.chatStatus?.working ?? false, busy: h.chatStatus?.busy ?? false, needsYou: fleet, recent: h.chatStatus?.recent ?? true)
+        h.chatStatus = s.chatStatus ?? .unruled
+        if let fleet = d?.chatStatus.needsYou, h.chatStatus.needsYou == nil, fleet.reason == .question || fleet.reason == .looping {
+            h.chatStatus = ChatStatus(working: h.chatStatus.working, busy: h.chatStatus.busy, needsYou: fleet, recent: h.chatStatus.recent)
         }
         return h
     }

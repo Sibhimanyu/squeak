@@ -102,7 +102,7 @@ public struct OptimisticWork: Equatable, Sendable {
             out.state = w.resolve(host: s.state, now: now)
             // What the Mac just did reads working at once, over a failure or an idle row, until the daemon's next update.
             if out.state == .working, s.state != .working {
-                out.chatStatus = ChatStatus(working: true, busy: true, needsYou: nil, recent: s.chatStatus?.recent ?? true)
+                out.chatStatus = ChatStatus(working: true, busy: true, needsYou: nil, recent: s.chatStatus.recent)
             }
             return out
         }

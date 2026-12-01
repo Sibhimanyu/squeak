@@ -117,7 +117,7 @@ public struct CloudState: Decodable, Sendable, Equatable {
 public struct CloudAck: Sendable, Equatable {
     public var ok: Bool
     public var error: String?
-    public static let olderDaemon = CloudAck(ok: false, error: "Update the Squeak service on this Mac to do that.")
+    public static let routeMissing = CloudAck(ok: false, error: "Update the Squeak service on this Mac to do that.")
     public static func failed(_ s: String) -> CloudAck { CloudAck(ok: false, error: s) }
 }
 
@@ -141,7 +141,7 @@ extension DaemonClient {
                 headers: ["x-squeak-token": t, "content-type": "application/json"], body: Data("{}".utf8), timeout: 30))
             switch r.status {
             case 200..<300: return CloudAck(ok: true, error: nil)
-            case 404, 410: return .olderDaemon
+            case 404, 410: return .routeMissing
             case 401, 403: return .failed("Squeak rejected the access token")
             case 409: return .failed("Sign in to Squeak first.")
             default: return .failed("That didn't work.")

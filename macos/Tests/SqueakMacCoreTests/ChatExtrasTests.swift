@@ -10,7 +10,7 @@ struct ChatExtrasTests {
 
     @Test func readsWhatTheChatRunsAndWhetherItSeemsStuck() throws {
         let d = try session(#"""
-        {"key":"claude-transcript:s1","agent":"claude","state":"working","conductorSessionId":"s1",
+        {"key":"claude-transcript:s1","chatStatus":{"working":false,"busy":false,"recent":true},"agent":"claude","state":"working","conductorSessionId":"s1",
          "conductorWorkspaceId":"w1","model":"Opus 5.5 · 1M","effort":"Extra high","fast":true,
          "modelId":"opus-5-5-1m","effortId":"xhigh","stalled":{"on":"model","since":"2026-10-24T10:00:00.000Z"}}
         """#)
@@ -22,7 +22,7 @@ struct ChatExtrasTests {
     }
 
     @Test func aRestingChatIsNeverStuckAndHasNoBackgroundWork() throws {
-        let d = try session(#"{"key":"k","agent":"claude","state":"finished","stalled":{"on":"api","since":"2026-10-24T10:00:00Z"}}"#)
+        let d = try session(#"{"key":"k","chatStatus":{"working":false,"busy":false,"recent":true},"agent":"claude","state":"finished","stalled":{"on":"api","since":"2026-10-24T10:00:00Z"}}"#)
         let extras = ChatExtras(d, background: [DaemonBackgroundTask(id: "t", kind: "agent", label: "x", status: "running")])
         #expect(extras.stalled == nil)
         #expect(extras.background.isEmpty)
@@ -66,29 +66,29 @@ struct ChatExtrasTests {
 
 @Suite struct LoopingDecodeTests {
     @Test func decodesTheDaemonsLoopingStep() throws {
-        let json = #"{"key":"claude-transcript:a","state":"working","looping":{"label":"Run npm test","count":4,"since":"2026-11-12T10:00:00Z"}}"#
+        let json = #"{"key":"claude-transcript:a","state":"working","chatStatus":{"working":false,"busy":false,"recent":true},"looping":{"label":"Run npm test","count":4,"since":"2026-11-12T10:00:00Z"}}"#
         let s = try JSONDecoder().decode(DaemonSession.self, from: Data(json.utf8))
         #expect(s.looping == DaemonLoop(label: "Run npm test", count: 4))
         #expect(s.looping?.line == "Run npm test failed 4 times in a row")
         #expect(ChatExtras(s).looping?.count == 4)
     }
 
-    @Test func absentFromAnOlderDaemonAndOnlyWhileWorking() throws {
-        let old = try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k","state":"working"}"#.utf8))
-        #expect(old.looping == nil)
-        let done = try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k","state":"finished","looping":{"label":"x","count":3}}"#.utf8))
+    @Test func absentWhenTheDaemonSendsNoneAndOnlyWhileWorking() throws {
+        let sent = try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k","state":"working","chatStatus":{"working":false,"busy":false,"recent":true}}"#.utf8))
+        #expect(sent.looping == nil)
+        let done = try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k","state":"finished","chatStatus":{"working":false,"busy":false,"recent":true},"looping":{"label":"x","count":3}}"#.utf8))
         #expect(ChatExtras(done).looping == nil)
     }
 }
 
 @Suite struct NativeLoopingTests {
     @Test func aNativeChatCarriesTheDaemonsLoopOnItsSession() throws {
-        let json = #"{"key":"squeak-native:n1","state":"working","origin":"squeak","looping":{"label":"Run npm test","count":4}}"#
+        let json = #"{"key":"squeak-native:n1","chatStatus":{"working":false,"busy":false,"recent":true},"state":"working","origin":"squeak","looping":{"label":"Run npm test","count":4}}"#
         let d = try JSONDecoder().decode(DaemonSession.self, from: Data(json.utf8))
         let s = DaemonAdapter.map(d)
         #expect(s.looping == DaemonLoop(label: "Run npm test", count: 4))
         #expect(s.key.hostSessionId == "squeak-native:n1")
-        let done = try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"squeak-native:n1","state":"finished","looping":{"label":"x","count":3}}"#.utf8))
+        let done = try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"squeak-native:n1","chatStatus":{"working":false,"busy":false,"recent":true},"state":"finished","looping":{"label":"x","count":3}}"#.utf8))
         #expect(DaemonAdapter.map(done).looping == nil)
     }
 

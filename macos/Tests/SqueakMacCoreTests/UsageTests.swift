@@ -77,8 +77,8 @@ struct UsageTests {
          "codexUsage":{"primary":{"usedPercent":9,"windowMinutes":300,"resetsAt":"2026-10-19T12:40:00.000Z"},
                        "secondary":{"usedPercent":31.4,"windowMinutes":10080,"resetsAt":"2026-10-24T03:00:00.000Z"},
                        "observedAt":"2026-10-19T08:59:30.000Z"},
-         "active":[{"key":"a","lastActivityAt":"2026-10-19T08:00:00Z","costUsd":2.5},
-                   {"key":"b","lastActivityAt":"2026-10-18T08:00:00Z","costUsd":7}],
+         "active":[{"key":"a","chatStatus":{"working":false,"busy":false,"recent":true},"lastActivityAt":"2026-10-19T08:00:00Z","costUsd":2.5},
+                   {"key":"b","chatStatus":{"working":false,"busy":false,"recent":true},"lastActivityAt":"2026-10-18T08:00:00Z","costUsd":7}],
          "others":[]}
         """
         let state = try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8))

@@ -12,9 +12,9 @@ struct OrderingTests {
         let freshFinish = makeSession("f", state: .finished, at: now.addingTimeInterval(-300)).saying(.quiet)
         let oldFinish = makeSession("of", state: .finished, at: now.addingTimeInterval(-25 * 3600)).saying(ChatStatus(working: false, busy: false, recent: false))
         let unknownTime = makeSession("u", state: .idle, at: nil).saying(ChatStatus(working: false, busy: false, recent: false))
-        let fromAnOlderDaemon = makeSession("old", state: .working, at: now).saying(nil)
+        let unruled = makeSession("old", state: .working, at: now).saying(.unruled)
 
-        let o = SessionOrdering.order([unknownTime, oldFinish, freshFinish, working, blocked, fromAnOlderDaemon])
+        let o = SessionOrdering.order([unknownTime, oldFinish, freshFinish, working, blocked, unruled])
         #expect(o.active.map(\.key.hostSessionId) == ["b", "w", "f"])
         // Newest first; unknown time last; a row with no `chatStatus` is not active.
         #expect(o.recent.map(\.key.hostSessionId) == ["old", "of", "u"])

@@ -1,7 +1,7 @@
 import Foundation
 
 // docs/ponds.md, "Host routes": every route the Mac calls, over the session host's token-gated HTTP (`x-squeak-token`,
-// no CORS, under /native). Built against the contract, so a host without the routes // older host) answers nil from `ponds()` and the app behaves as it did before ponds.
+// no CORS, under /native). Built against the contract, so a host without the routes answers nil from `ponds()` and the app behaves as it did before ponds.
 
 public enum PondAnswerResult: Sendable, Equatable {
     case sent

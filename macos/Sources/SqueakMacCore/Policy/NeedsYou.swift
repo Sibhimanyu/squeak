@@ -2,8 +2,8 @@ import Foundation
 
 /// What needs the person, as a list words it. The reason is the daemon's (`chatStatus.needsYou.reason`, the one rule in
 /// `src/shared/chat-status.ts`): the Mac only maps it to words. The sidebar's pond mark, the Pond Dashboard's tile, the
-/// board, the Duck badges and the lists all read it, so they cannot count differently. A row with no `chatStatus`
-/// (not ruled on yet) needs nobody.
+/// board, the Duck badges and the lists all read it, so they cannot count differently. A row the host has
+/// not ruled on yet needs nobody.
 public enum NeedsYouReason: Equatable, Sendable {
     case approval, answer, plan, looping, stalled, failed
 
@@ -33,14 +33,14 @@ public enum NeedsYouReason: Equatable, Sendable {
 }
 
 public extension HostSession {
-    /// Why this chat needs the person, as the daemon said; nil when it does not (or the row has no `chatStatus` yet).
-    var needsYouReason: NeedsYouReason? { chatStatus?.needsYou.map { NeedsYouReason($0.reason) } }
+    /// Why this chat needs the person, as the daemon said; nil when it does not (or the host has not ruled on the row yet).
+    var needsYouReason: NeedsYouReason? { chatStatus.needsYou.map { NeedsYouReason($0.reason) } }
 }
 
 public enum NeedsYou {
     /// A failure the person has not seen, still young enough to count: the daemon's word (`chatStatus.needsYou.reason`
     /// is `failed`; it stops saying so once the failure is seen, dismissed or a day old).
-    public static func failureCounts(_ s: HostSession) -> Bool { s.chatStatus?.needsYou?.reason == .failed }
+    public static func failureCounts(_ s: HostSession) -> Bool { s.chatStatus.needsYou?.reason == .failed }
 }
 
 /// One chat that needs the person, as a list draws it.

@@ -62,7 +62,7 @@ public struct ArchiveOutcome: Sendable, Equatable, Decodable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         workspace = try c.decode(NativeWorkspace.self, forKey: .workspace)
-        branchDeletable = (try? c.decode(Bool.self, forKey: .branchDeletable)) ?? false   // an older host says nothing
+        branchDeletable = (try? c.decode(Bool.self, forKey: .branchDeletable)) ?? false   // absent means not deletable
         branch = try? c.decode(String.self, forKey: .branch)
     }
 }

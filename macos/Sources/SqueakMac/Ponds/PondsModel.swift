@@ -101,7 +101,7 @@ final class PondsModel {
     private(set) var actions = PondActionTracker()
     /// Messages sent into other people's threads that the starter's Mac has not shown yet, by thread id.
     var outbox: [String: [PondOutgoing]] = [:]
-    /// Whether the host has a cloud store an invite could publish to (an older host does not say: assumed).
+    /// Whether the host has a cloud store an invite could publish to (the host may not say: assumed).
     private(set) var cloud = true
     /// The pond directory (`GET /native/directory`): the one list every pond row, home and setting is drawn from. The last good
     /// read stays while the host is down. Nothing matches a pond by name; a pond's key is its directory id.

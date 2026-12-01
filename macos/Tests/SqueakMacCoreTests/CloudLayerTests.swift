@@ -107,6 +107,6 @@ struct CloudLayerTests {
         #expect(ok.requests.first?.url.path == "/control/cloud/hosted/connect")
         #expect(ok.requests.first?.method == "POST")
         #expect(await client(CloudStub(status: 409, body: #"{"error":"not-signed-in"}"#)).connectHosted().error == "Sign in to Squeak first.")
-        #expect(await client(CloudStub(status: 410, body: "")).connectHosted() == .olderDaemon)
+        #expect(await client(CloudStub(status: 410, body: "")).connectHosted() == .routeMissing)
     }
 }

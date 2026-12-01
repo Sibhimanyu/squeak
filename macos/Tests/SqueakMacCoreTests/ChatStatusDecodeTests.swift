@@ -44,11 +44,11 @@ private func host(_ name: String) throws -> HostSession {
         #expect(s == ChatStatus(working: false, busy: false, needsYou: nil, recent: false))
     }
 
-    @Test func aRowWithoutChatStatusDecodesWithNil() throws {
+    @Test func aCreatedRowWithoutChatStatusIsUnruled() throws {
         let data = try Data(contentsOf: try #require(Bundle.module.url(forResource: "session-codex-done", withExtension: "json", subdirectory: "native")))
         struct Wrapper: Decodable { var session: NativeSession }
         let s = NativeAdapter.map(try JSONDecoder().decode(Wrapper.self, from: data).session, overlay: nil)
-        #expect(s.chatStatus == nil)
+        #expect(s.chatStatus == .unruled)
     }
 
     @Test func anUnknownReasonStillNeedsYouAsAQuestion() throws {
@@ -57,9 +57,9 @@ private func host(_ name: String) throws -> HostSession {
         #expect(s.needsYou?.reason == .question)
     }
 
-    @Test func aMalformedStatusDecodesWithNilNotAThrow() throws {
+    @Test func aMalformedStatusDecodesAsUnruledNotAThrow() throws {
         let json = #"{"id":"a","status":"idle","chatStatus":"nope"}"#
         let ns = try JSONDecoder().decode(NativeSession.self, from: Data(json.utf8))
-        #expect(NativeAdapter.map(ns, overlay: nil).chatStatus == nil)
+        #expect(NativeAdapter.map(ns, overlay: nil).chatStatus == .unruled)
     }
 }

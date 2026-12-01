@@ -71,7 +71,7 @@ public struct HooksActionResult: Sendable, Equatable {
         self.ok = ok; self.status = status; self.reason = reason
     }
 
-    /// An older daemon (404/503) answers none of the hooks routes.
+    /// A daemon without the hooks routes (404/503) answers none of the hooks routes.
     public static let updateService = HooksActionResult(ok: false, reason: ServiceSentence.updateService)
 }
 

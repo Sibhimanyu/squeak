@@ -10,7 +10,7 @@ extension DaemonClient {
         return try decode(ConductorLinkState.self, r.body)
     }
 
-    /// Links or unlinks Conductor; the daemon answers with the state it ended in. Nil on an older daemon.
+    /// Links or unlinks Conductor; the daemon answers with the state it ended in. Nil when the daemon has no such route.
     public func setConductorLink(_ linked: Bool) async throws -> Bool? {
         let r = try await postControl("/control/conductor/link", body: Data(#"{"linked":\#(linked)}"#.utf8))
         if r.status == 404 || r.status == 503 { return nil }
@@ -18,7 +18,7 @@ extension DaemonClient {
         return try decode(ConductorLinkAnswer.self, r.body).linked ?? linked
     }
 
-    /// Conductor's workspaces and which are picked. Nil on an older daemon.
+    /// Conductor's workspaces and which are picked. Nil when the daemon has no such route.
     public func hostWorkspaces() async throws -> ConductorWorkspaceList? {
         let r = try await getControl("/control/conductor/workspaces")
         if r.status == 404 || r.status == 503 { return nil }
@@ -26,7 +26,7 @@ extension DaemonClient {
         return try decode(ConductorWorkspaceList.self, r.body)
     }
 
-    /// Picks or drops one workspace; the daemon answers with the whole list. Nil on an older daemon.
+    /// Picks or drops one workspace; the daemon answers with the whole list. Nil when the daemon has no such route.
     public func setConductorWorkspace(id: String, picked: Bool) async throws -> ConductorWorkspaceList? {
         struct Body: Encodable { let id: String; let picked: Bool }
         let r = try await postControl("/control/conductor/workspaces", body: try JSONEncoder().encode(Body(id: id, picked: picked)))

@@ -36,12 +36,6 @@ import Testing
         #expect(StallStrip.of(chatStatus: ChatStatus(working: true, busy: true, recent: true), stall: DaemonStall(on: "model", since: nil), canKeepWaiting: true) == nil)
     }
 
-    @Test func olderDaemonFallsBackToItsStalledField() {
-        let strip = StallStrip.of(chatStatus: nil, stall: DaemonStall(on: "model", since: now.addingTimeInterval(-400)), canKeepWaiting: false, now: now)
-        #expect(strip?.text == "No progress for 6 min")
-        #expect(strip?.actions == [.stop])
-    }
-
     @Test func stalledCountsAsStoppedResponding() {
         #expect(ChatMark(.waiting, waiting: .stalled).words == "Stopped responding")
     }

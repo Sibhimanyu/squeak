@@ -14,7 +14,7 @@ import Testing
         s.title = id; s.repoName = "p"; s.branch = id; s.cwd = "/w/\(id)"
         s.lastActivityAt = now.addingTimeInterval(-30); s.workspaceName = "ws-\(id)"
         // The step's words come with the fleet's row (`looping`); whether the chat needs you is the daemon's `chatStatus`.
-        if s.chatStatus?.needsYou?.reason == .looping { s.looping = DaemonLoop(label: "Run npm test", count: 4) }
+        if s.chatStatus.needsYou?.reason == .looping { s.looping = DaemonLoop(label: "Run npm test", count: 4) }
         return s
     }
 

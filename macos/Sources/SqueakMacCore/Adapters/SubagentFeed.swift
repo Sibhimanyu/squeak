@@ -43,7 +43,7 @@ public struct SubagentFeedPresentation: Equatable, Sendable {
         /// Nothing answered yet.
         case loading
         /// The daemon answered 404: it predates the route, or no longer has the task.
-        case olderDaemon
+        case noFeedRoute
         /// The daemon could not be reached; the last steps (if any) stay.
         case unreachable
         /// The subagent's transcript is not readable yet.
@@ -59,12 +59,12 @@ public struct SubagentFeedPresentation: Equatable, Sendable {
     /// "Showing the newest 50 of 120 steps", only when the daemon clipped.
     public var clippedNote: String?
 
-    public static let olderDaemonText = "Update Squeak's background service to see duckling steps."
+    public static let noFeedRouteText = "Update Squeak's background service to see duckling steps."
 
     public var message: String? {
         switch body {
         case .loading: "Reading the duckling's steps…"
-        case .olderDaemon: Self.olderDaemonText
+        case .noFeedRoute: Self.noFeedRouteText
         case .unreachable: "Squeak's background service did not answer. Trying again."
         case .notReadable: "The duckling's steps can't be read yet."
         case .noSteps: "No steps yet."
@@ -82,7 +82,7 @@ public struct SubagentFeedPresentation: Equatable, Sendable {
             if case .steps = kept.body {} else { kept.body = .unreachable }
             return kept
         case .success(let feed):
-            guard let feed else { return SubagentFeedPresentation(body: .olderDaemon, chip: chip(fallbackStatus), chipStatus: fallbackStatus) }
+            guard let feed else { return SubagentFeedPresentation(body: .noFeedRoute, chip: chip(fallbackStatus), chipStatus: fallbackStatus) }
             let status = feed.status ?? fallbackStatus
             let steps = feed.steps.map { ActivityStep(kind: $0.kind, text: $0.text, at: $0.at) }
             let body: Body = feed.available == false ? .notReadable : steps.isEmpty ? .noSteps : .steps(steps)

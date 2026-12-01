@@ -123,7 +123,7 @@ public struct PermissionFlow: Sendable, Equatable {
         return !kind.hasSystemPrompt || (requested && kind != .notifications)
     }
 
-    /// Hands' grant is read from the daemon; only when that cannot be (an old Hands or daemon) does the
+    /// Hands' grant is read from the daemon; only when that cannot be (Hands or the daemon cannot say) does the
     /// person say when it is on, once the pane was opened.
     public var offersConfirm: Bool { grant == .unreadable && requested && !confirmed }
 

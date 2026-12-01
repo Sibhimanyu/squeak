@@ -127,7 +127,7 @@ final class AppModel {
     var addonCatalogue: [AddonInfo] = []
     var enabledAddons: Set<String> = []
     /// The daemon predates add-ons.
-    var addonsOldDaemon = false
+    var addonsRouteMissing = false
     var extensionState = ExtensionActionState()
     @ObservationIgnored var addonsLoaded = false
     @ObservationIgnored var addonsApplied = false

@@ -17,7 +17,7 @@ public struct NativePendingItem: Sendable, Equatable, Decodable, Identifiable {
     public var waitingForHelper = false
     /// The short name of the helper it waits on, when the host says (`helper`).
     public var helper: String?
-    /// The host can deliver this steer now (`canSendNow`); an older host never says so.
+    /// The host can deliver this steer now (`canSendNow`); the host says nothing on a row it did not stamp.
     public var canSendNow = false
 
     enum CodingKeys: String, CodingKey { case id, text, state, createdAt, held, seq, waitingFor, helper, canSendNow }

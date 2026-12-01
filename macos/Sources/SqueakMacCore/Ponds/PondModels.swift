@@ -476,7 +476,7 @@ public struct PondDetail: Sendable, Equatable, Decodable {
     public var starts: [PondPendingStart]
     /// The Pond's policy as the Owner set it (nil on a Pond that never set one: Room first, nothing custom).
     public var policy: PondPolicy?
-    /// Every open request: all of them on the Owner's Mac, a Member's own (`mine`) on theirs; empty from an older host.
+    /// Every open request: all of them on the Owner's Mac, a Member's own (`mine`) on theirs; empty when the host lists none.
     public var requests: [AccessRequestRow]
 
     enum CodingKeys: String, CodingKey { case pond, members, threads, ripples, presence, holds, me, starts, offline, asOf, offlineLine, policy, requests }

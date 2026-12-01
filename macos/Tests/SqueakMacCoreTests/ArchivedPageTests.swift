@@ -72,9 +72,9 @@ import Testing
 
     @Test func theDaemonsArchivedListBecomesArchivedThreadsAndStaysOffTheActiveLists() throws {
         let json = """
-        {"active":[{"key":"claude:a","state":"working","title":"Live"}],
-         "others":[{"key":"claude:b","state":"finished","title":"Old"}],
-         "archived":[{"key":"claude:c","state":"finished","title":"Away","archived":true,"archivedAt":"2026-11-13T10:00:00.000Z"}]}
+        {"active":[{"key":"claude:a","state":"working","title":"Live","chatStatus":{"working":false,"busy":false,"recent":true}}],
+         "others":[{"key":"claude:b","state":"finished","title":"Old","chatStatus":{"working":false,"busy":false,"recent":true}}],
+         "archived":[{"key":"claude:c","state":"finished","title":"Away","archived":true,"archivedAt":"2026-11-13T10:00:00.000Z","chatStatus":{"working":false,"busy":false,"recent":true}}]}
         """
         let state = try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8))
         #expect(state.sessions.map(\.key) == ["claude:a", "claude:b", "claude:c"])
@@ -85,8 +85,8 @@ import Testing
         #expect(ThreadArchive.kind(mapped[2]) == .fleet)
     }
 
-    @Test func anOlderDaemonSendsNoArchivedListAndNothingIsArchived() throws {
-        let state = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[{"key":"claude:a","state":"idle"}]}"#.utf8))
+    @Test func aStateWithNoArchivedListArchivesNothing() throws {
+        let state = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[{"key":"claude:a","state":"idle","chatStatus":{"working":false,"busy":false,"recent":true}}]}"#.utf8))
         #expect(state.sessions.allSatisfy { $0.archivedAt == nil })
     }
 

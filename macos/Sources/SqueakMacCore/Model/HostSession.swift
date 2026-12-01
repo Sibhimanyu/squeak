@@ -30,7 +30,7 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
     public var repoName: String?
     public var branch: String?
     public var cwd: String?
-    /// The pond the daemon placed the chat in (the directory id); nil = Other, or an older daemon.
+    /// The pond the daemon placed the chat in (the directory id); nil = Other, or the daemon placed it nowhere.
     public var pondId: String?
     public var agent: String?
     public var state: SessionState
@@ -62,7 +62,7 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
     public var backgroundCount: Int?
     /// Background helpers (ducklings) the host or daemon reports; nil from an older one. Never makes the chat working.
     public var ducklings: DucklingSet?
-    /// Repeating the same failing step (the daemon's `looping`, only while working); nil otherwise or from an older daemon.
+    /// Repeating the same failing step (the daemon's `looping`, only while working); nil otherwise or when the daemon sends none.
     public var looping: DaemonLoop?
     /// When the person archived this Squeak chat; nil for a chat in the list. Archived chats leave every list.
     public var archivedAt: Date?
@@ -70,20 +70,20 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
     public var largeChat: Bool? = nil
     /// With `largeChat`: automatic compaction is on, so the chat compacts itself soon.
     public var largeCompacting: Bool? = nil
-    /// The context size at which the chat compacts itself: nil = unknown (older host), .some(nil) = automatic compaction is off.
+    /// The context size at which the chat compacts itself: nil = unknown, .some(nil) = automatic compaction is off.
     public var autoCompactAt: Int?? = nil
     /// This Squeak chat's last turn failed in a way "Try again" can resend.
     public var retryable: Bool? = nil
     /// The host says this chat's folder (its Stream's working copy) is gone from disk, so no agent can start there; nil otherwise.
     public var streamMissing: StreamMissing? = nil
-    /// The host says only a duckling works in this working chat (`ClaudeActivity`); nil from an older host.
+    /// The host says only a duckling works in this working chat (`ClaudeActivity`); nil when the host sends none.
     public var hostDucklingsOnly: Bool? = nil
     /// The host's own word that this chat's helpers keep it working although its turn ended (`helpersKeepWorking`: a running
     /// subagent, an unreported one, a shell started in the last minute; an old shell, a dev server left up, does not).
-    /// nil: the host says nothing (an older host, a daemon row), so a running helper counts as it used to.
+    /// nil: the host says nothing (a daemon row), so a running helper counts as it used to.
     public var helpersWorking: Bool? = nil
     /// The chat's own turn is over and only helpers (or a background wait) keep it working: the quiet mark, no Working line.
-    public var onlyHelpersWork: Bool { chatStatus?.working == true && (state != .working || backgroundWaiting == true) }
+    public var onlyHelpersWork: Bool { chatStatus.working && (state != .working || backgroundWaiting == true) }
     /// Set by `ClaudeActivity.apply`: the chat reads as ready (its state) but Claude's turn is still open, waiting on a
     /// foreground duckling, so a message is queued or steered, never started as a new turn.
     public var turnOpen: Bool? = nil
@@ -95,8 +95,9 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
     public var errorSeenAt: Date? = nil
     /// A failed chat: the failure's own words (the host's `needsYou.text`); nil when it sent none.
     public var failureText: String? = nil
-    /// The daemon's one rule for this chat's status (`chatStatus` on its row); nil from an older daemon, which draws as not working and not needing you.
-    public var chatStatus: ChatStatus? = nil
+    /// The daemon's one rule for this chat's status (`chatStatus` on its row, always sent). Adapters pass it; a hand-built row
+    /// (demo, tests) defaults to `.unruled`, which draws as not working and not needing you.
+    public var chatStatus: ChatStatus
 
     public var id: SessionKey { key }
 
@@ -118,7 +119,7 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
 
     /// Repeating a failing step: the daemon's `chatStatus` says `looping` (and `looping` carries the step's words), so it
     /// sits under Needs you (one rule for every list, count and mark). Clears when the daemon stops saying it.
-    public var isLoopingNow: Bool { chatStatus?.needsYou?.reason == .looping && looping != nil }
+    public var isLoopingNow: Bool { chatStatus.needsYou?.reason == .looping && looping != nil }
 
     /// "Repeating a failing step: <label> ×N", the Needs you row's words; nil unless `isLoopingNow`.
     public var loopingSentence: String? {
@@ -135,8 +136,9 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
         awaitingApproval: Bool? = nil, pendingQuestion: String? = nil, contextPercent: Double? = nil,
         workspaceName: String? = nil, backgroundWaiting: Bool? = nil, workspaceTitle: String? = nil,
         backgroundCount: Int? = nil, contextTokens: Int? = nil, contextLimit: Int? = nil, ducklings: DucklingSet? = nil,
-        looping: DaemonLoop? = nil, archivedAt: Date? = nil, pondId: String? = nil
+        looping: DaemonLoop? = nil, archivedAt: Date? = nil, pondId: String? = nil, chatStatus: ChatStatus = .unruled
     ) {
+        self.chatStatus = chatStatus
         self.pondId = pondId
         self.archivedAt = archivedAt
         self.looping = looping

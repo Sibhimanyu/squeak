@@ -32,7 +32,7 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
     public var repoName: String?
     public var branch: String?
     public var cwd: String?
-    /// The pond the daemon placed this chat in (its directory id); nil = Other, or an older daemon.
+    /// The pond the daemon placed this chat in (its directory id); nil = Other, or the daemon placed it nowhere.
     public var pondId: String?
     /// The duck this chat belongs to (daemon with `ducksOwnBranch`); nil otherwise.
     public var duckId: String?
@@ -46,10 +46,10 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
     /// The estimated cost of the whole session so far, when the model is priced.
     public var costUsd: Double?
     /// The question a finished session's last message closes on ("Want me to open a PR?"). Present means the
-    /// agent waits on an answer: the daemon counts it as needing you, and so does this app. Nil from an older daemon.
+    /// agent waits on an answer: the daemon counts it as needing you, and so does this app. Nil when the daemon sends none.
     public var asks: String?
     /// What the chat runs, named by the daemon ("Opus 5.5 · 1M", "Extra high"), and as Conductor stores it
-    /// (`opus-5-5-1m`, `xhigh`) for the model picker. Nil from an older daemon or a terminal agent.
+    /// (`opus-5-5-1m`, `xhigh`) for the model picker. Nil when the daemon sends none or a terminal agent.
     public var model: String?
     public var effort: String?
     public var fast: Bool?
@@ -57,16 +57,16 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
     public var effortId: String?
     /// Working with no word from the model for long enough that it seems stuck. Nil otherwise.
     public var stalled: DaemonStall?
-    /// Repeating the same failing step again and again (the daemon's `looping`). Nil otherwise or from an older daemon.
+    /// Repeating the same failing step again and again (the daemon's `looping`). Nil otherwise or when the daemon sends none.
     public var looping: DaemonLoop?
-    /// The daemon's one rule for this chat's status (`chatStatus`); nil from an older daemon.
-    public var chatStatus: ChatStatus?
-    /// A host chat whose own turn ended while background work runs (the quiet loader). Nil from an older daemon.
+    /// The daemon's one rule for this chat's status (`chatStatus`); the daemon sends it on every row.
+    public var chatStatus: ChatStatus
+    /// A host chat whose own turn ended while background work runs (the quiet loader). Nil when the daemon sends none.
     public var hostWaiting: Bool?
-    /// Background helpers; nil from an older daemon.
+    /// Background helpers; nil when the daemon sends none.
     public var ducklings: DucklingSet?
     /// When the person archived this thread in Squeak (the daemon's `archived-sessions.json`); nil for a thread in the
-    /// lists and from an older daemon.
+    /// lists and when the daemon sends none.
     public var archivedAt: Date?
 
     enum CodingKeys: String, CodingKey {
@@ -114,7 +114,7 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
         stalled = c.lenient(DaemonStall.self, .stalled)
         if c.lenient(Bool.self, .archived) == true { archivedAt = c.lenient(String.self, .archivedAt).flatMap(DaemonDate.parse) ?? Date(timeIntervalSince1970: 0) }
         looping = c.lenient(DaemonLoop.self, .looping)
-        chatStatus = c.lenient(ChatStatus.self, .chatStatus)
+        chatStatus = try c.decode(ChatStatus.self, forKey: .chatStatus)
         hostWaiting = c.lenient(Bool.self, .hostWaiting) ?? c.lenient(Bool.self, .oldWaiting)
         ducklings = c.lenient(DucklingSet.self, .ducklings)
     }
@@ -124,7 +124,7 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
         return s
     }
 
-    public init(key: String) { self.key = key }
+    public init(key: String, chatStatus: ChatStatus = .unruled) { self.key = key; self.chatStatus = chatStatus }
 }
 
 /// What a stuck chat waits on (`model` or `api`) and since when.
@@ -178,7 +178,7 @@ public struct DaemonBackgroundTask: Decodable, Sendable, Equatable, Identifiable
     public var startedAt: Date?
     public var endedAt: Date?
     public var summary: String?
-    /// The subagent's own id and whether its transcript can be read now; absent from an older daemon.
+    /// The subagent's own id and whether its transcript can be read now; absent when the daemon sends none.
     public var agentId: String?
     public var hasSteps: Bool?
     public init(id: String, kind: String, label: String, status: String, startedAt: Date? = nil, endedAt: Date? = nil, summary: String? = nil,
@@ -414,7 +414,7 @@ public struct DaemonHotspot: Decodable, Sendable, Equatable {
 }
 
 /// Heat as `/state` reports it (`heat`, src/fleet/heat.ts): temperatures, fans, and what Squeak is
-/// doing about them. Every field optional on the wire; an older daemon sends none.
+/// doing about them. Every field optional on the wire; the daemon sends only what it knows.
 public struct DaemonHeat: Decodable, Sendable, Equatable {
     /// "ok", "warm" or "hot".
     public var level: String
@@ -518,21 +518,21 @@ public struct DaemonState: Decodable, Sendable, Equatable {
     public var awakeLidReady = false
     public var hotspot: DaemonHotspot?
     public var heat: DaemonHeat?
-    /// The energy mode and whether its rule is installed; nil from an older daemon, or a Mac with none.
+    /// The energy mode and whether its rule is installed; nil when the daemon sends none, or a Mac with none.
     public var power: DaemonPower?
     /// What a closed lid does, whether the lid is closed now, how the last session ended, and a sleep
-    /// problem that outlives a session. All optional: older daemons send none of them.
+    /// problem that outlives a session. All optional: the daemon sends each only when it has it.
     public var awakeLidActions: DaemonLidActions?
     /// What a session does with the lid open; nil from a daemon without the two modes.
     public var awakeOpenActions: DaemonOpenActions?
     public var awakeLidClosedNow = false
     public var awakeLastEnd: DaemonAwakeEnd?
     public var awakeSleepProblem: String?
-    /// The effective safety floors; nil from an older daemon, and surfaces then say 40 and 10.
+    /// The effective safety floors; nil when the daemon sends none, and surfaces then say 40 and 10.
     public var awakeRules: DaemonAwakeRules?
     /// Picked host workspace ids; nil from a daemon that predates the opt-in host.
     public var hostWorkspaces: [String]?
-    /// Helpers running across every session; nil from an older daemon.
+    /// Helpers running across every session; nil when the daemon sends none.
     public var ducklingsRunning: Int?
 
     enum CodingKeys: String, CodingKey {
@@ -655,7 +655,7 @@ public struct DaemonActivity: Decodable, Sendable, Equatable {
         }
     }
     public var steps: [Step]
-    /// A Claude chat's subagents and background shells; empty from an older daemon.
+    /// A Claude chat's subagents and background shells; empty when the daemon sends none.
     public var background: [DaemonBackgroundTask]
     enum CodingKeys: String, CodingKey { case steps, background }
     public init(from decoder: Decoder) throws {

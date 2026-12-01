@@ -144,25 +144,25 @@ let syntheticState = """
   "attention": {"items": []},
   "brandNewTopLevelField": true,
   "active": [
-    {"key": "claude-transcript:aaaa-1111", "agent": "claude", "origin": "conductor", "originLabel": null,
+    {"key": "claude-transcript:aaaa-1111", "chatStatus": {"working": false, "busy": false, "recent": true}, "agent": "claude", "origin": "conductor", "originLabel": null,
      "source": "Conductor", "state": "working", "title": "Paint the bikeshed", "repoName": "orchard",
      "branch": "feature/shed", "cwd": "/tmp/orchard", "detail": null,
      "lastActivityAt": "2030-01-02T03:04:00Z", "contextPercent": 12.5, "alive": true,
      "conductorSessionId": "aaaa-1111", "conductorWorkspaceId": "ws-orchard", "replyTarget": "aaaa-1111",
      "distinctTitle": null, "git": {"branch": "feature/shed", "filesChanged": 2}, "costUsd": 0.5,
      "someFutureField": {"nested": true}},
-    {"key": "codex-rollout:bbbb-2222", "agent": "codex", "origin": "terminal", "source": "Codex",
+    {"key": "codex-rollout:bbbb-2222", "chatStatus": {"working": false, "busy": false, "recent": true}, "agent": "codex", "origin": "terminal", "source": "Codex",
      "state": "awaiting_approval", "title": "Tune the kettle", "repoName": "pantry", "branch": "main",
      "cwd": "/tmp/pantry", "lastActivityAt": "2030-01-02T03:03:00.250Z", "alive": true,
      "conductorSessionId": "", "conductorWorkspaceId": "", "replyTarget": "codex-rollout:bbbb-2222",
      "distinctTitle": "Tune the kettle (second)"}
   ],
   "others": [
-    {"key": "claude-transcript:aaaa-1111", "agent": "claude", "origin": "conductor", "state": "idle", "title": "duplicate listing"},
-    {"key": "claude-transcript:cccc-3333", "agent": "claude", "origin": "desktop", "state": "finished",
+    {"key": "claude-transcript:aaaa-1111", "chatStatus": {"working": false, "busy": false, "recent": true}, "agent": "claude", "origin": "conductor", "state": "idle", "title": "duplicate listing"},
+    {"key": "claude-transcript:cccc-3333", "chatStatus": {"working": false, "busy": false, "recent": true}, "agent": "claude", "origin": "desktop", "state": "finished",
      "title": "Sort the spice rack", "repoName": "", "lastActivityAt": 1893553000, "alive": false,
      "replyTarget": null},
-    {"key": "claude-transcript:dddd-4444", "agent": "claude", "origin": "sdk", "state": "mystery-state",
+    {"key": "claude-transcript:dddd-4444", "chatStatus": {"working": false, "busy": false, "recent": true}, "agent": "claude", "origin": "sdk", "state": "mystery-state",
      "title": 42, "alive": "yes", "contextPercent": "lots"},
     {"agent": "claude", "origin": "conductor", "title": "has no key"}
   ]

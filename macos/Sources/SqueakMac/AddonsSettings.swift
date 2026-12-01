@@ -10,7 +10,7 @@ struct AddonsSettings: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Space.l) {
-                if model.addonsOldDaemon {
+                if model.addonsRouteMissing {
                     Text("Update Squeak's background service (Settings › Connections) to add or remove extensions.")
                         .font(Typo.body).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 } else if !model.addonsLoaded {

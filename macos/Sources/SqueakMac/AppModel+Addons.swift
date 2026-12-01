@@ -56,12 +56,12 @@ extension AppModel {
         guard !demoMode, !captureMode else { return }
         do {
             guard let list = try await client.addons() else {
-                addonsOldDaemon = true
+                addonsRouteMissing = true
                 addonsLoaded = true
                 await applyAddons([])
                 return
             }
-            addonsOldDaemon = false
+            addonsRouteMissing = false
             addonsLoaded = true
             addonCatalogue = list
             await applyAddons(Set(list.filter(\.enabled).map(\.id)))

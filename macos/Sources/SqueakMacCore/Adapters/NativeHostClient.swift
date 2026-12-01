@@ -75,19 +75,19 @@ public struct NativeSession: Sendable, Equatable, Decodable, Identifiable {
     public var backgroundCount: Int?
     /// Background helpers, when the host speaks the ducklings contract.
     public var ducklings: DucklingSet?
-    /// The host says background helpers keep the chat working although its turn ended (its rule, `helpersKeepWorking`); false from an older host.
+    /// The host says background helpers keep the chat working although its turn ended (its rule, `helpersKeepWorking`); false when the host sends none.
     public var helpersWorking: Bool = false
-    /// The host says only a duckling works in this working chat (Claude waits on it); nil from an older host.
+    /// The host says only a duckling works in this working chat (Claude waits on it); nil when the host sends none.
     public var ducklingsOnly: Bool? { ducklings?.onlyDucklings }
-    /// The host says the chat is very large (slow, may fail); false from an older host.
+    /// The host says the chat is very large (slow, may fail); false when the host sends none.
     public var isLarge: Bool = false
     /// With `isLarge`: auto-compaction is on, so the chat compacts itself soon.
     public var largeCompacting: Bool = false
-    /// Context tokens at which the chat compacts itself: .none = an older host did not say, .some(nil) = automatic compaction is off.
+    /// Context tokens at which the chat compacts itself: .none = the host did not say, .some(nil) = automatic compaction is off.
     public var autoCompactAt: Int?? = .none
-    /// The last turn failed in a way "Try again" can resend; false from an older host.
+    /// The last turn failed in a way "Try again" can resend; false when the host sends none.
     public var retryable: Bool = false
-    /// The host says the chat's folder is gone from disk (a removed Stream); nil when it is there or from an older host.
+    /// The host says the chat's folder is gone from disk (a removed Stream); nil when it is there or when the host sends none.
     public var streamMissing: StreamMissing?
     /// Tokens in the chat's context and the model's window (`context: {used, limit, percent}`); nil when the host does not know.
     public var contextTokens: Int?
@@ -102,7 +102,7 @@ public struct NativeSession: Sendable, Equatable, Decodable, Identifiable {
     public var errorSeenAt: Date?
     /// The failure's own words (`needsYou.text`, the host's one rule); nil when the host sent none.
     public var failureText: String?
-    /// The host's one rule for the chat's status (`chatStatus`); nil from an older host.
+    /// The host's one rule for the chat's status (`chatStatus`); nil on the reply that creates, forks or hands off a chat.
     public var chatStatus: ChatStatus?
 
     enum CodingKeys: String, CodingKey {
@@ -505,7 +505,7 @@ public struct NativeProject: Sendable, Equatable, Decodable, Identifiable {
     /// A named pond colour (`PondColours`), only when one was chosen.
     public var colour: String?
     /// `git` (streams, changes, pull requests) or `folder` (any folder: chats run in it, no version history yet).
-    /// An older host sends none, and every project it holds is a repository.
+    /// A host that sends none holds only repositories.
     public var kind: String
     /// A git pond's Main place: the branch its own folder is on (a detached head is its short sha). Nil for a plain
     /// folder, and from a host that does not say.
@@ -931,13 +931,13 @@ public struct NativeHostClient: Sendable {
         }
     }
 
-    /// Asks the host to have the chat's agent ready before the first send. An older host has no route (404): ignored.
+    /// Asks the host to have the chat's agent ready before the first send. No route (404): ignored.
     public func warm(id: String) async {
         _ = try? await call("POST", "/native/sessions/\(Self.id(id))/warm", body: .object([:]))
     }
 
     /// The chat's timeline log: `since` a seq (a reconnect, a gap), or whole turns (the newest `turns`, or the `turns`
-    /// before `before`). An older host has no route (404).
+    /// before `before`). No route (404).
     public func timeline(id: String, since: Int? = nil, turns: Int? = nil, before: Int? = nil, limit: Int? = nil) async throws -> TimelinePage {
         var q: [String] = []
         if let since { q.append("since=\(since)") }
@@ -981,7 +981,7 @@ public struct NativeHostClient: Sendable {
     }
 
     /// Tells the host which chat is in front (`nil`: none). It silences that chat's needs-you notices and forgets the word
-    /// after a minute, so the caller repeats it while the chat stays in front. Best effort: an older host has no route (404).
+    /// after a minute, so the caller repeats it while the chat stays in front. Best effort: no route answers 404.
     public func setFocus(sessionId: String?) async {
         let body: NativeJSON = .object(["sessionId": sessionId.map { .string($0) } ?? .null])
         _ = try? await call("POST", "/native/focus", body: body, timeout: 4)
@@ -1075,7 +1075,7 @@ public struct NativeHostClient: Sendable {
             body: .object(["decision": .string("allowEditsForChat")]))
     }
 
-    /// The chat's allow rules, oldest first; nil when the host does not have the route (404, an older host).
+    /// The chat's allow rules, oldest first; nil when the host does not have the route (404).
     public func rules(id: String) async throws -> [NativeRule]? {
         do { return try await decode(Rules.self, try await call("GET", "/native/sessions/\(Self.id(id))/rules")).rules }
         catch NativeHostError.http(404, _) { return nil }
@@ -1125,14 +1125,14 @@ public struct NativeHostClient: Sendable {
     }
 
     /// Holds a queued message while it is edited (`held: true`: the host does not send it) or releases it; `text`
-    /// saves the edit in the same change. An older host rejects `held` with 400.
+    /// saves the edit in the same change. A host that does not know `held` rejects it with 400.
     public func holdQueued(id: String, queueId: String, held: Bool, text: String? = nil) async throws {
         var body: [String: NativeJSON] = ["held": .bool(held)]
         if let text { body["text"] = .string(text) }
         _ = try await call("PATCH", "/native/sessions/\(Self.id(id))/pending/\(Self.id(queueId))", body: .object(body))
     }
 
-    /// Everything waiting beside the running turn (queued messages, steers in flight). An older host answers 404.
+    /// Everything waiting beside the running turn (queued messages, steers in flight). No route answers 404.
     public func pending(id: String) async throws -> [NativePendingItem] {
         try await decode(Pending.self, try await call("GET", "/native/sessions/\(Self.id(id))/pending")).pending
     }
@@ -1142,7 +1142,7 @@ public struct NativeHostClient: Sendable {
         _ = try await call("POST", "/native/sessions/\(Self.id(id))/queue/\(Self.id(queueId))/steer", body: .object([:]), timeout: 20)
     }
 
-    /// A steer waiting on a helper, delivered now: the helper is stopped and the words start the next turn. An older host answers 404.
+    /// A steer waiting on a helper, delivered now: the helper is stopped and the words start the next turn. No route answers 404.
     public func sendSteerNow(id: String, itemId: String) async throws {
         _ = try await call("POST", "/native/sessions/\(Self.id(id))/pending/\(Self.id(itemId))/send-now", body: .object([:]), timeout: 20)
     }

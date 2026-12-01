@@ -107,7 +107,7 @@ import UniformTypeIdentifiers
     }
 
     @Test func attachmentsNeedAFolderToWriteTo() throws {
-        let json = #"{"active":[{"key":"conductor:a","origin":"conductor","state":"finished","replyTarget":"a","cwd":"/tmp/ws"},{"key":"conductor:b","origin":"conductor","state":"finished","replyTarget":"b"}]}"#
+        let json = #"{"active":[{"key":"conductor:a","chatStatus":{"working":false,"busy":false,"recent":true},"origin":"conductor","state":"finished","replyTarget":"a","cwd":"/tmp/ws"},{"key":"conductor:b","chatStatus":{"working":false,"busy":false,"recent":true},"origin":"conductor","state":"finished","replyTarget":"b"}]}"#
         let mapped = try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8)).sessions.map { DaemonAdapter.map($0) }
         #expect(mapped[0].capabilities.attachments.isSupported)
         #expect(!mapped[1].capabilities.attachments.isSupported)

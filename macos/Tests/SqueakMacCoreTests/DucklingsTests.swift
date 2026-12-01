@@ -18,7 +18,7 @@ struct DucklingsTests {
         let state = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"ducklingsRunning":3}"#.utf8))
         #expect(state.ducklingsRunning == 3)
         #expect(try JSONDecoder().decode(DaemonState.self, from: Data("{}".utf8)).ducklingsRunning == nil)
-        let d = try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k","ducklings":{"running":2,"items":[]}}"#.utf8))
+        let d = try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k","chatStatus":{"working":false,"busy":false,"recent":true},"ducklings":{"running":2,"items":[]}}"#.utf8))
         #expect(NativeAdapter.started(NativeSession(id: "x", ducklings: d.ducklings)).ducklings?.running == 2)
     }
 

@@ -33,7 +33,7 @@ public enum PondThreadState: Sendable, Equatable {
     /// (approval, answer, plan, a looping step, a stalled turn) needs you, working is working, the rest is finished. A failure the
     /// person has seen carries no red mark (the daemon stops saying it); a row with no rollup draws as finished.
     public init(_ s: HostSession) {
-        switch s.chatStatus?.needsYou?.reason {
+        switch s.chatStatus.needsYou?.reason {
         case .failed?: self = .failed
         case _?: self = .needsYou
         case nil: self = s.isWorkingNow ? .working : .finished
