@@ -4,14 +4,14 @@ import { buildDirectory, mapOrder, type DirSession, type PondDirectory } from ".
 import { toFleetState } from "../fleet/observers/squeak-native.js";
 import { AgentSettings } from "./agent-settings.js";
 import { squeakPluginPath } from "./agent-plugin.js";
-import { discoverSlashEntries, slashListFor } from "./slash-commands.js";
+import { discoverSlashEntries } from "./slash-commands.js";
 import { MAX_ICON_BYTES, PrefsError, ProjectPrefs } from "./project-prefs.js";
-import crypto from "node:crypto";
 import http from "node:http";
 import path from "node:path";
 
 import { CleanupError, DiskCleanup } from "./disk-cleanup.js";
 import { HookIngressServer } from "../fleet/hook-ingress.js";
+import { HttpError } from "../shared/router.js";
 import { Artifacts } from "./artifacts.js";
 import { ShowRelay } from "./show-relay.js";
 import {
@@ -50,14 +50,16 @@ import { GitPond, ghAdapter, githubRepoOf, type GitHubAdapter } from "./git-pond
 import { HistoryError, VersionHistory } from "./version-history.js";
 import { mainBranchSoon } from "./main-place.js";
 import { PondChangesReader } from "./pond-changes.js";
-import { ducksOwnBranch, Placement, PlacementError, parsePlace } from "./placement.js";
+import { ducksOwnBranch, Placement, PlacementError } from "./placement.js";
 import { pondOf } from "./pond-of.js";
 import { PondStreams } from "./pond-streams.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { logger } from "../utils/logger.js";
+import { registerDuckRoutes } from "./routes/ducks.js";
+import { NativeRoutes, safeEquals, str, TOKEN_HEADER } from "./routes/http-adapter.js";
+import { registerSessionRoutes } from "./routes/sessions.js";
 
 export const DEFAULT_HOST_PORT = 8479;
-const TOKEN_HEADER = "x-squeak-token";
 /** A request slower than this is logged with its route, so a stall is visible after the fact. */
 export const SLOW_REQUEST_MS = 500;
 const DIRECTORY_TTL_MS = 750;
@@ -122,12 +124,6 @@ export interface NativeServerOptions {
   showRelay?: ShowRelay;
 }
 
-function safeEquals(left: string, right: string): boolean {
-  const a = Buffer.from(left);
-  const b = Buffer.from(right);
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
 function decodeKey(raw: string): string {
   try {
     return decodeURIComponent(raw);
@@ -136,17 +132,7 @@ function decodeKey(raw: string): string {
   }
 }
 
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
 
 function readSource(v: unknown): WorkspaceSource {
   if (!isRecord(v)) throw new HttpError(400, "from must be an object");
@@ -226,6 +212,8 @@ export class NativeServer {
   private readonly showRelay: ShowRelay;
   private readonly canvasWatcher = new CanvasWatcher();
   private readonly notebook: PondNotebook;
+  /** The routes moved out of the ladder (`routes/*`), tried before it. */
+  private readonly native: NativeRoutes;
 
   constructor(private readonly options: NativeServerOptions) {
     const { host, workspaces } = options;
@@ -328,6 +316,24 @@ export class NativeServer {
         openShown: (req) => this.showRelay.request(req),
         ...(this.prefs ? { pond: { prefs: this.prefs } } : {}),
       });
+    this.native = new NativeRoutes({ token: () => this.token, readBody: (req, max) => this.body(req, max) });
+    registerSessionRoutes(this.native, {
+      host,
+      store: options.store,
+      room: this.room,
+      git: this.git,
+      createSession: (body) => this.createSession(body),
+      restoreWoken: (id) => this.restoreWoken(id),
+      returnToPond: (id) => this.returnToPond(id),
+      diskSlashEntries: (cwd) => this.diskSlashEntries(cwd),
+    });
+    registerDuckRoutes(this.native, {
+      host,
+      store: options.store,
+      room: this.room,
+      placement: this.placement,
+      starter: this.starter,
+    });
   }
 
   private async returnToPond(id: string) {
@@ -703,6 +709,7 @@ export class NativeServer {
     const method = req.method ?? "GET";
     if (parts[0] !== "native") throw new HttpError(404, "not found");
     const [, area, id, sub] = parts;
+    if (await this.native.dispatch(req, res)) return;
 
     if (area === "search" && !id && method === "GET") {
       const q = (url.searchParams.get("q") ?? "").slice(0, 200);
@@ -713,12 +720,6 @@ export class NativeServer {
     if (area === "commands" && !id && method === "GET") {
       // The `/` list: the user's and the project's skills and commands, then each enabled plugin's, like Claude Code.
       return this.json(res, 200, { commands: this.diskSlashEntries(url.searchParams.get("cwd") || null) });
-    }
-    if (area === "sessions" && id && sub === "commands" && parts.length === 4 && method === "GET") {
-      // The chat's whole `/` list: Squeak's built-ins first, then (Claude) its disk skills and commands.
-      const s = store.getSession(id);
-      if (!s) throw new HttpError(404, "no such session");
-      return this.json(res, 200, { commands: slashListFor(s.agent, () => this.diskSlashEntries(s.cwd)) });
     }
     if (area === "disk-cleanup" && !id) {
       const pondId = url.searchParams.get("pond") || null;
@@ -733,76 +734,14 @@ export class NativeServer {
         return this.json(res, 200, await this.cleanup.clean(items, { pondId, alsoOnGitHub: b.alsoOnGitHub === true }));
       }
     }
-    if (area === "sessions" && !id) {
-      if (method === "GET") return this.json(res, 200, { sessions: host.list() });
-      if (method === "POST") return this.json(res, 201, { session: await this.createSession(await this.body(req)) });
-    }
-    if (area === "sessions" && id && parts.length === 3 && method === "GET") {
-      const s = host.get(id);
-      if (!s) throw new HttpError(404, "no such session");
-      return this.json(res, 200, { session: s });
-    }
-    if (area === "sessions" && id && sub === "ducklings" && parts.length === 5 && method === "GET") {
-      if (!store.getSession(id)) throw new HttpError(404, "no such session");
-      const detail = host.ducklingDetail(id, parts[4]!);
-      if (!detail) throw new HttpError(404, "no such duckling");
-      return this.json(res, 200, detail);
-    }
     if (area === "sessions" && id && sub === "ducklings" && parts.length === 6 && parts[5] === "stop") {
       if (method !== "POST") throw new HttpError(405, "POST only");
       await host.stopDuckling(id, parts[4]!);
       return this.json(res, 200, { ok: true });
     }
-    if (area === "sessions" && id && sub === "messages" && parts.length === 4) {
-      if (method === "GET") {
-        if (!store.getSession(id)) throw new HttpError(404, "no such session");
-        const limit = Number(url.searchParams.get("limit") ?? 500) || 500;
-        const beforeParam = url.searchParams.get("before");
-        if (beforeParam !== null) {
-          // The newest rows below a cursor ("latest": the tail), oldest first.
-          const before = beforeParam === "latest" ? null : Number(beforeParam);
-          if (before !== null && !Number.isFinite(before))
-            throw new HttpError(400, "before must be a number or latest");
-          return this.json(res, 200, { messages: store.messagesBefore(id, before, limit) });
-        }
-        const after = Number(url.searchParams.get("after") ?? 0) || 0;
-        return this.json(res, 200, { messages: store.messagesAfter(id, after, limit) });
-      }
-      if (method === "POST") {
-        const b = await this.body(req);
-        const text = str(b.text);
-        if (!text) throw new HttpError(400, "text is required");
-        const mode = b.mode === "steer" ? "steer" : "queue";
-        const clientNonce = str(b.clientNonce)?.slice(0, 80);
-        // Set by the Mac's room composer for an @duck send: that turn is the room's (a direct chat's never is).
-        const room = b.room === true;
-        // The person messaging a closed duck reopens it.
-        if (store.duckOf(id).state === "closed") {
-          this.room.setOpen(id, true);
-          await this.restoreWoken(id);
-        }
-        return this.json(
-          res,
-          200,
-          await host.send(id, text, { mode, ...(clientNonce ? { clientNonce } : {}), ...(room ? { room } : {}) }),
-        );
-      }
-    }
-    if (area === "projects" && id && sub === "ducks" && parts.length === 4) {
-      if (!store.getProject(id)) throw new HttpError(404, "no such project");
-      if (method === "GET")
-        return this.json(res, 200, { ducks: this.room.listDucks(id), counts: this.room.duckCounts(id) });
-      if (method === "POST") {
-        const b = await this.body(req);
-        const unknown = Object.keys(b).filter((k) => k !== "name" && k !== "role");
-        if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
-        try {
-          return this.json(res, 201, { duck: this.room.createDuck(id, b) });
-        } catch (error) {
-          if (error instanceof RoomError) throw new HttpError(400, error.message);
-          throw error;
-        }
-      }
+    // Forms of a moved Duck-list route no route serves still meet its guard first (404 for an unknown project).
+    if (area === "projects" && id && sub === "ducks" && parts.length === 4 && !store.getProject(id)) {
+      throw new HttpError(404, "no such project");
     }
     if (area === "projects" && id && sub === "changes" && parts.length === 4 && method === "GET") {
       // Read-only: every Duck's changed files in the Pond by Stream, plus Main's uncommitted work.
@@ -812,164 +751,6 @@ export class NativeServer {
       });
       if (!reply) throw new HttpError(404, "no such project");
       return this.json(res, 200, reply);
-    }
-    if (area === "ducks" && id && parts.length === 3 && method === "PATCH") {
-      if (!store.duckRow(id)) throw new HttpError(404, "no such duck");
-      const b = await this.body(req);
-      const unknown = Object.keys(b).filter((k) => k !== "name" && k !== "role");
-      if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
-      if (b.name === undefined && b.role === undefined) throw new HttpError(400, "name or role is required");
-      try {
-        this.room.setDuckById(id, b);
-        return this.json(res, 200, { duck: this.room.duckView(store.duckRow(id)!) });
-      } catch (error) {
-        if (error instanceof RoomError) throw new HttpError(400, error.message);
-        throw error;
-      }
-    }
-    if (area === "ducks" && id && parts.length === 3 && method === "DELETE") {
-      // "Delete Duck…": the duck goes for good (its chats stay in history, archived). Refused while one of its chats is busy.
-      const duck = store.duckRow(id);
-      if (!duck) throw new HttpError(404, "no such duck");
-      const busy = store
-        .duckSessionIds(id)
-        .map((sid) => store.getSession(sid))
-        .filter((s) => s && !s.archivedAt && isBusyStatus(s.status));
-      if (busy.length > 0) throw new HttpError(409, "This duck is working or waiting on you. Stop it first.");
-      for (const sid of store.deleteDuck(id))
-        host.emit("event", {
-          type: "archived",
-          sessionId: sid,
-          archived: true,
-          archivedAt: new Date().toISOString(),
-        } as never);
-      return this.json(res, 200, { ok: true, deleted: true });
-    }
-    if (area === "ducks" && id && sub === "state" && parts.length === 4 && method === "POST") {
-      if (!store.duckRow(id)) throw new HttpError(404, "no such duck");
-      const b = await this.body(req);
-      const unknown = Object.keys(b).filter((k) => k !== "open");
-      if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
-      if (typeof b.open !== "boolean") throw new HttpError(400, "open must be true or false");
-      const open = this.room.setOpenById(id, b.open);
-      return this.json(res, 200, { open, duck: this.room.duckView(store.duckRow(id)!) });
-    }
-    if (area === "ducks" && id && sub === "place" && parts.length === 4 && method === "POST") {
-      const duck = store.duckRow(id);
-      if (!duck) throw new HttpError(404, "no such duck");
-      if (!ducksOwnBranch()) throw new HttpError(400, "place needs ducksOwnBranch (SQUEAK_DUCKS_OWN_BRANCH) turned on");
-      const b = await this.body(req);
-      const unknown = Object.keys(b).filter((k) => k !== "place" && k !== "message");
-      if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
-      if (b.message !== undefined && typeof b.message !== "string") throw new HttpError(400, "message must be text");
-      let want;
-      try {
-        want = parsePlace(b.place);
-      } catch (error) {
-        if (error instanceof PlacementError) throw new HttpError(error.status, error.message);
-        throw error;
-      }
-      const current = duck.currentSessionId ? store.getSession(duck.currentSessionId) : null;
-      if (!current) throw new HttpError(409, "this duck has no chat to move yet");
-      if (current.status === "working" || current.status === "stopping") {
-        throw new HttpError(409, "this duck is working: wait for it to finish");
-      }
-      try {
-        const moved = await this.placement.move(
-          current.id,
-          want,
-          (spec) => this.starter.create(spec),
-          b.message as string | undefined,
-        );
-        return this.json(res, 200, { sessionId: (moved.session ?? current).id });
-      } catch (error) {
-        if (error instanceof PlacementError) throw new HttpError(error.status, error.message);
-        throw error;
-      }
-    }
-    // A Duck whose Stream folder is gone returns to the Pond (its main folder), history kept.
-    if (area === "sessions" && id && sub === "recover-stream" && parts.length === 4 && method === "POST") {
-      const b = await this.body(req);
-      const unknown = Object.keys(b);
-      if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
-      if (!store.getSession(id)) throw new HttpError(404, "no such session");
-      if (!host.streamMissingOf(store.getSession(id)!)) {
-        throw new HttpError(409, "This chat's folder is there, so there is nothing to move.");
-      }
-      try {
-        const moved = await this.returnToPond(id);
-        return this.json(res, 200, {
-          ok: true,
-          place: moved.place.kind,
-          cwd: moved.place.cwd,
-          branch: moved.place.branch,
-          session: moved.session,
-        });
-      } catch (error) {
-        if (error instanceof PlacementError) throw new HttpError(error.status, error.message);
-        throw error;
-      }
-    }
-    if (area === "sessions" && id && sub === "duck" && parts.length === 4 && method === "PATCH") {
-      if (!store.getSession(id)) throw new HttpError(404, "no such session");
-      const b = await this.body(req);
-      const unknown = Object.keys(b).filter((k) => k !== "name" && k !== "role");
-      if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
-      if (b.name === undefined && b.role === undefined) throw new HttpError(400, "name or role is required");
-      try {
-        return this.json(res, 200, this.room.setDuck(id, b));
-      } catch (error) {
-        if (error instanceof RoomError) throw new HttpError(400, error.message);
-        throw error;
-      }
-    }
-    if (area === "sessions" && id && sub === "state" && parts.length === 4 && method === "POST") {
-      if (!store.getSession(id)) throw new HttpError(404, "no such session");
-      const b = await this.body(req);
-      const unknown = Object.keys(b).filter((k) => k !== "open");
-      if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
-      if (typeof b.open !== "boolean") throw new HttpError(400, "open must be true or false");
-      return this.json(res, 200, { open: this.room.setOpen(id, b.open) });
-    }
-    if (area === "sessions" && id && sub === "timeline" && parts.length === 4 && method === "GET") {
-      if (!store.getSession(id)) throw new HttpError(404, "no such session");
-      const num = (k: string): number | undefined => {
-        const v = url.searchParams.get(k);
-        if (v === null || v === "") return undefined;
-        const n = Number(v);
-        if (!Number.isFinite(n) || n < 0) throw new HttpError(400, `${k} must be a number`);
-        return n;
-      };
-      const since = num("since");
-      const turns = num("turns");
-      const before = num("before");
-      const limit = num("limit");
-      return this.json(
-        res,
-        200,
-        host.timelinePage(id, {
-          ...(since !== undefined ? { since } : {}),
-          ...(turns !== undefined ? { turns } : {}),
-          ...(before !== undefined ? { before } : {}),
-          ...(limit !== undefined ? { limit } : {}),
-        }),
-      );
-    }
-    if (area === "sessions" && id && sub === "turns" && parts.length === 5 && method === "GET") {
-      // GET /native/sessions/:id/turns/:turnId. Open a Duck's chat at a turn (a Room item's `sessionId` + `turnId`): where the turn sits in the timeline.
-      // Load the timeline with `since=<startSeq - 1>` to start at it. The turn's `RoomTurn.id` is `${id}:${turnId}`.
-      if (!store.getSession(id)) throw new HttpError(404, "no such session");
-      const turnId = decodeURIComponent(parts[4]!);
-      const turn = this.room.sessionTurns(id).find((t) => t.turnId === turnId);
-      if (!turn) throw new HttpError(404, "no such turn");
-      return this.json(res, 200, {
-        sessionId: id,
-        turnId: turn.turnId,
-        startSeq: turn.startSeq,
-        startedAt: turn.startedAt,
-        ...(turn.endedAt !== undefined ? { endedAt: turn.endedAt } : {}),
-        ...(turn.outcome ? { outcome: turn.outcome } : {}),
-      });
     }
     if (area === "focus" && !id && parts.length === 2) {
       if (method === "GET") return this.json(res, 200, { sessionId: this.focus.current() });
@@ -988,39 +769,9 @@ export class NativeServer {
         return this.json(res, 200, { ok: true });
       }
     }
-    if (area === "sessions" && id && sub === "warm" && parts.length === 4 && method === "POST") {
-      return this.json(res, 200, { ok: true, ...(await host.warm(id)) });
-    }
-    if (area === "sessions" && id && sub === "keep-waiting" && parts.length === 4 && method === "POST") {
-      if (!host.keepWaiting(id)) throw new HttpError(404, "no such session");
-      return this.json(res, 200, { ok: true });
-    }
     if (area === "sessions" && id && sub === "interrupt" && method === "POST") {
       await host.interrupt(id);
       return this.json(res, 200, { ok: true });
-    }
-    if (area === "sessions" && id && sub === "compact" && parts.length === 4 && method === "POST") {
-      // The body is optional: older Macs send none.
-      const b = /^application\/json\b/i.test(req.headers["content-type"] ?? "") ? await this.body(req) : {};
-      if (b.instructions !== undefined && typeof b.instructions !== "string") {
-        throw new HttpError(400, "instructions must be a string");
-      }
-      const instructions = typeof b.instructions === "string" ? b.instructions.trim().slice(0, 2000) : "";
-      return this.json(res, 200, await host.compact(id, instructions || undefined));
-    }
-    if (area === "sessions" && id && sub === "dismiss-error" && parts.length === 4 && method === "POST") {
-      return this.json(res, 200, host.dismissError(id));
-    }
-    if (area === "sessions" && id && sub === "retry" && parts.length === 4 && method === "POST") {
-      return this.json(res, 200, await host.retry(id));
-    }
-    if (area === "sessions" && id && sub === "handoff-draft" && parts.length === 4 && method === "POST") {
-      return this.json(res, 200, await host.handoffDraft(id));
-    }
-    if (area === "sessions" && id && sub === "handoff" && parts.length === 4 && method === "POST") {
-      const summary = str((await this.body(req)).summary);
-      if (!summary) throw new HttpError(400, "summary is required");
-      return this.json(res, 201, { session: await host.handoff(id, summary) });
     }
     if (area === "sessions" && id && sub === "mode" && method === "POST") {
       const mode = str((await this.body(req)).permissionMode);
@@ -1028,188 +779,9 @@ export class NativeServer {
       await host.setMode(id, mode);
       return this.json(res, 200, { ok: true });
     }
-    if (area === "sessions" && id && sub === "title" && parts.length === 4 && method === "POST") {
-      const b = await this.body(req);
-      const unknown = Object.keys(b).filter((k) => k !== "title");
-      if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
-      if (!store.getSession(id)) throw new HttpError(404, "no such session");
-      let title: string;
-      try {
-        title = host.rename(id, b.title);
-      } catch (error) {
-        throw new HttpError(400, error instanceof Error ? error.message : "bad title");
-      }
-      return this.json(res, 200, { ok: true, title });
-    }
-    if (
-      area === "sessions" &&
-      id &&
-      (sub === "archive" || sub === "unarchive") &&
-      parts.length === 4 &&
-      method === "POST"
-    ) {
-      const b = await this.body(req);
-      const unknown = Object.keys(b).filter((k) => !(sub === "archive" && k === "stop"));
-      if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
-      if (b.stop !== undefined && typeof b.stop !== "boolean") throw new HttpError(400, "stop must be true or false");
-      if (!store.getSession(id)) throw new HttpError(404, "no such session");
-      // Ducks have no archive: the old routes map to Closed (and reopened).
-      if (sub === "archive") await host.standDown(id, { stop: b.stop === true });
-      const open = this.room.setOpen(id, sub === "unarchive");
-      return this.json(res, 200, { ok: true, archived: false, open });
-    }
-    if (area === "sessions" && id && sub === "model" && parts.length === 4 && method === "POST") {
-      const b = await this.body(req);
-      const model = str(b.model);
-      if (!model) throw new HttpError(400, "model is required");
-      if (b.effort !== undefined && b.effort !== null && typeof b.effort !== "string") {
-        throw new HttpError(400, "effort must be a string or null");
-      }
-      // A preset picked in a Claude chat: its split becomes the brief on the next message ({} or null clears it).
-      let brief: string | null | undefined;
-      if (b.split !== undefined) {
-        const agent = store.getSession(id)?.agent === "claude" ? "claude" : "codex";
-        const checked = b.split === null ? { ok: true as const } : checkWorkSplit(agent, b.split);
-        if (!checked.ok) throw new HttpError(400, checked.reason);
-        brief = splitBrief(checked.split) ?? null;
-      }
-      await host.setModel(id, model, b.effort === undefined ? undefined : (b.effort as string | null) || null, brief);
-      return this.json(res, 200, { ok: true });
-    }
-    if (area === "sessions" && id && sub === "requests" && parts.length === 4 && method === "GET") {
-      if (!store.getSession(id)) throw new HttpError(404, "no such session");
-      return this.json(res, 200, { requests: store.openRequests(id) });
-    }
-    if (area === "sessions" && id && sub === "comments") {
-      const s = store.getSession(id);
-      if (!s) throw new HttpError(404, "no such session");
-      const key = s.workspaceId ?? `cwd:${s.cwd}`;
-      if (parts.length === 4 && method === "GET") {
-        const file = url.searchParams.get("file") || undefined;
-        return this.json(res, 200, { comments: store.diffComments(key, file) });
-      }
-      if (parts.length === 4 && method === "POST") {
-        const b = await this.body(req);
-        const file = str(b.file);
-        const text = str(b.body);
-        const line = b.line;
-        if (!file || !text || typeof line !== "number" || !Number.isInteger(line) || line < 1) {
-          throw new HttpError(400, "file, a line number from 1 and body are required");
-        }
-        const comment = store.addDiffComment({
-          workspaceKey: key,
-          sessionId: id,
-          file,
-          line,
-          body: text.slice(0, 4000),
-          author: "user",
-        });
-        return this.json(res, 201, { comment });
-      }
-      if (parts.length === 6 && parts[5] === "resolve" && method === "POST") {
-        if (!store.resolveDiffComment(key, parts[4]!)) throw new HttpError(404, "no such open comment");
-        return this.json(res, 200, { ok: true });
-      }
-    }
-    if (area === "sessions" && id && sub === "rules") {
-      const rid = parts[4];
-      if (parts.length === 4 && method === "GET") return this.json(res, 200, { rules: host.rules(id) });
-      if (parts.length === 5 && rid && method === "DELETE") {
-        host.removeRule(id, rid);
-        return this.json(res, 200, { ok: true });
-      }
-    }
-    if (area === "sessions" && id && sub === "pending") {
-      const qid = parts[4];
-      if (parts.length === 4 && method === "GET") return this.json(res, 200, { pending: host.pendingItems(id) });
-      if (parts.length === 5 && qid && method === "DELETE") {
-        host.removeQueued(id, qid);
-        return this.json(res, 200, { ok: true });
-      }
-      if (parts.length === 5 && qid && method === "PATCH") {
-        const b = await this.body(req);
-        const text = typeof b.text === "string" && b.text ? b.text : undefined;
-        if (b.held !== undefined && typeof b.held !== "boolean") throw new HttpError(400, "held must be a boolean");
-        if (text === undefined && b.held === undefined) throw new HttpError(400, "text or held is required");
-        host.editQueued(id, qid, {
-          ...(text !== undefined ? { text } : {}),
-          ...(b.held !== undefined ? { held: b.held } : {}),
-        });
-        return this.json(res, 200, { ok: true });
-      }
-      if (parts.length === 6 && qid && parts[5] === "steer" && method === "POST") {
-        await host.steerQueued(id, qid);
-        return this.json(res, 200, { ok: true });
-      }
-    }
-    if (area === "sessions" && id && sub === "queue") {
-      const qid = parts[4];
-      if (parts.length === 4 && method === "GET") return this.json(res, 200, { queue: host.queue(id) });
-      if (parts.length === 5 && qid && method === "DELETE") {
-        host.removeQueued(id, qid);
-        return this.json(res, 200, { ok: true });
-      }
-      if (parts.length === 5 && qid && method === "PATCH") {
-        const text = str((await this.body(req)).text);
-        if (!text) throw new HttpError(400, "text is required");
-        host.editQueued(id, qid, text);
-        return this.json(res, 200, { ok: true });
-      }
-      if (parts.length === 6 && qid && parts[5] === "steer" && method === "POST") {
-        await host.steerQueued(id, qid);
-        return this.json(res, 200, { ok: true });
-      }
-    }
-    if (
-      area === "sessions" &&
-      id &&
-      sub === "pending" &&
-      parts.length === 6 &&
-      parts[5] === "send-now" &&
-      method === "POST"
-    ) {
-      const result = await host.sendSteerNow(id, parts[4]!);
-      return this.json(res, 200, { ok: true, ...result });
-    }
-    if (area === "sessions" && id && sub === "turns" && parts.length === 4 && method === "GET") {
-      return this.json(res, 200, { turns: await host.turns(id) });
-    }
-    if (area === "sessions" && id && sub === "revert" && parts.length === 4 && method === "POST") {
-      const b = await this.body(req);
-      if (typeof b.turn !== "number" || !Number.isInteger(b.turn)) throw new HttpError(400, "turn is required");
-      if (b.to !== "start" && b.to !== "end") throw new HttpError(400, "to must be start or end");
-      return this.json(res, 200, { ok: true, ...(await host.revertFiles(id, b.turn, b.to, b.confirm === true)) });
-    }
-    if (area === "sessions" && id && sub === "fork" && parts.length === 4 && method === "POST") {
-      const b = await this.body(req);
-      if (b.atTurn !== undefined && (typeof b.atTurn !== "number" || !Number.isInteger(b.atTurn))) {
-        throw new HttpError(400, "atTurn must be a whole number");
-      }
-      return this.json(res, 201, { session: await host.fork(id, b.atTurn as number | undefined) });
-    }
-    if (area === "sessions" && id && sub === "edit" && parts.length === 4 && method === "POST") {
-      const b = await this.body(req);
-      const text = str(b.text);
-      if (typeof b.turn !== "number" || !Number.isInteger(b.turn)) throw new HttpError(400, "turn is required");
-      if (!text) throw new HttpError(400, "text is required");
-      if (b.revertFiles !== undefined && typeof b.revertFiles !== "boolean") {
-        throw new HttpError(400, "revertFiles must be true or false");
-      }
-      const out = await host.edit(id, { turn: b.turn, text, revertFiles: b.revertFiles === true });
-      return this.json(res, 201, out);
-    }
-    if (area === "sessions" && id && sub === "git" && parts.length === 4 && method === "GET") {
-      return this.json(res, 200, await this.git.status(id));
-    }
-    if (area === "sessions" && id && sub === "actions" && parts.length === 5 && method === "POST") {
-      const action = parts[4]!;
-      if (action === "merge") {
-        const b = await this.body(req);
-        if (b.confirm !== true) throw new HttpError(400, "Merging needs confirm: true.");
-        return this.json(res, 200, { ok: true, ...(await this.git.merge(id)) });
-      }
-      if (!(GIT_ACTIONS as readonly string[]).includes(action)) throw new HttpError(404, "no such action");
-      return this.json(res, 200, { ok: true, ...(await this.git.runAction(id, action as GitAction)) });
+    // Forms of a moved chat-comments route no route serves still meet its guard first (404 for an unknown chat).
+    if (area === "sessions" && id && sub === "comments" && !store.getSession(id)) {
+      throw new HttpError(404, "no such session");
     }
     if (area === "sessions" && id && sub === "stream" && method === "GET") {
       const tl = url.searchParams.get("tl");

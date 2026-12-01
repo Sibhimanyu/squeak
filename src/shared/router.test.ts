@@ -193,6 +193,16 @@ describe("Router: body handling", () => {
     expect(router.bodyLimit("GET", "/state")).toBe(0);
     expect(router.bodyLimit("POST", "/unknown")).toBe(0);
   });
+
+  it("says whether a route serves an exact method and path, without answering", () => {
+    const router = build();
+    expect(router.matches("GET", "/control/things/7?q=1")).toBe(true);
+    expect(router.matches("get", "/state")).toBe(true);
+    expect(router.matches("PUT", "/state")).toBe(false);
+    expect(router.matches("GET", "/state/")).toBe(false);
+    expect(router.matches("GET", "/unknown")).toBe(false);
+    expect(router.matches("GET", "/control/things/%zz")).toBe(false);
+  });
 });
 
 describe("Router: errors and headers", () => {

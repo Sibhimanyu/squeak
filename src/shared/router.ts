@@ -160,6 +160,15 @@ export class Router {
     }
   }
 
+  /** True when a route serves this exact method and path; an adapter that shares its server with an older ladder asks first. */
+  matches(method: string, path: string): boolean {
+    try {
+      return this.match(method, path) !== null;
+    } catch {
+      return false;
+    }
+  }
+
   async handle(request: RouteRequest): Promise<RouteReply> {
     try {
       return await this.dispatch(request);
