@@ -13,6 +13,8 @@ export interface Connection {
   state: ConnectionState;
   /** The words, made here so no surface words them: "Live", "Reconnecting…" or "Sibhi's Mac offline". */
   line: string;
+  /** Only with `owner-offline`: what a Member's ask or post is doing meanwhile, "Sibhi will see this when their Mac is back". */
+  waiting?: string;
 }
 
 export interface ConnectionFacts {
@@ -38,11 +40,19 @@ export function ownerOfflineWord(name: string | undefined): string {
   return `${first || "The owner"}’s Mac offline`;
 }
 
+/** What the Member is told about their ask while the Owner's Mac is away: it waits in the cloud (13.3). */
+export function ownerWaitingLine(name: string | undefined): string {
+  const first = (name ?? "").trim().split(/\s+/)[0];
+  return `${first || "The owner"} will see this when their Mac is back`;
+}
+
 export function connectionOf(f: ConnectionFacts): Connection {
   if (f.updateRequired) return { state: "update-required", line: UPDATE_LINE };
   // Without a connection nothing else can be known (not even the Owner's presence), so this word wins.
   if (!f.reachable || f.stream === "reconnecting") return { state: "reconnecting", line: RECONNECTING_LINE };
-  if (!f.owner && f.ownerOnline === false) return { state: "owner-offline", line: ownerOfflineWord(f.ownerName) };
+  if (!f.owner && f.ownerOnline === false) {
+    return { state: "owner-offline", line: ownerOfflineWord(f.ownerName), waiting: ownerWaitingLine(f.ownerName) };
+  }
   return { state: "live", line: LIVE_LINE };
 }
 
