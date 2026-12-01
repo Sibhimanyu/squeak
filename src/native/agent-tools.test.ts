@@ -6,15 +6,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  AgentTools,
-  isReadOnlySqueakTool,
-  isSqueakTool,
-  LIMITS,
-  mcpTokenFor,
-  mcpTokenValid,
-  TOOLS,
-} from "./agent-tools.js";
+import { AgentTools, isReadOnlySqueakTool, isSqueakTool, mcpTokenFor, mcpTokenValid, TOOLS } from "./agent-tools.js";
+import { LIMITS } from "./limits.js";
 import { builtinChatModels } from "./model-catalog.js";
 import { codexMcpConfig } from "./codex-runner.js";
 import { START_FROM_ROOM } from "../shared/pond-policy.js";
@@ -176,6 +169,7 @@ describe("agent tools over MCP", () => {
     const over = await callTool(h, a.id, "send_to_chat", { chatId: b.id, message: "one more" });
     expect(over.isError).toBe(true);
     expect(over.content[0]!.text).toMatch(/Too many/);
+    expect(over.content[0]!.text).toMatch(/wait until \d{1,2}:\d{2} (AM|PM)/i);
   });
 
   it("start_chat opens a chat in the same folder that never has wider permissions", async () => {

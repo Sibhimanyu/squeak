@@ -7,6 +7,7 @@ import { defaultGit as sharedGit } from "../utils/git.js";
 import { pondOf } from "./pond-of.js";
 import { stripNumberSuffix, type DuckRow, type NativeStore } from "./store.js";
 import type { AgentKind, ProjectRow, SessionRow, WorkspaceRow } from "./types.js";
+import { MAX_STREAMS_PER_DUCK, MAX_STREAMS_PER_POND, streamsPerDuckRefusal, streamsPerPondRefusal } from "./limits.js";
 import { NO_STREAMS } from "./version-history.js";
 import type { WorkspaceSources } from "./workspace-sources.js";
 import { WorkspaceError, type WorkspaceManager, type WorktreePlan } from "./workspaces.js";
@@ -54,10 +55,6 @@ export interface ResolvedPlace {
 export function ducksOwnBranch(): boolean {
   return flag("ducksOwnBranch");
 }
-
-/** How many Streams one Duck may be in at once, and how many working copies a Pond may keep. */
-export const MAX_STREAMS_PER_DUCK = 4;
-export const MAX_STREAMS_PER_POND = 24;
 
 /** What a Duck asks `open_stream` for: a name (joins the Stream called that, else creates it) or an exact branch. */
 export interface OpenStreamRequest {
@@ -274,23 +271,14 @@ export class Placement {
     let created = false;
     const mine = store.duckStreams(duck.id);
     if (stream && !mine.some((w) => w.id === stream!.id) && mine.length >= MAX_STREAMS_PER_DUCK) {
-      throw new PlacementError(
-        `You are already in ${mine.length} branches (${mine.map((w) => w.branch).join(", ")}). Leave one with leave_stream first.`,
-        409,
-      );
+      throw new PlacementError(streamsPerDuckRefusal(mine), 409);
     }
     if (!stream) {
       if (mine.length >= MAX_STREAMS_PER_DUCK) {
-        throw new PlacementError(
-          `You are already in ${mine.length} branches (${mine.map((w) => w.branch).join(", ")}). Leave one with leave_stream first.`,
-          409,
-        );
+        throw new PlacementError(streamsPerDuckRefusal(mine), 409);
       }
       if (live.length >= MAX_STREAMS_PER_POND) {
-        throw new PlacementError(
-          `This project already has ${live.length} branches with working copies; join one with open_stream, or leave one first.`,
-          409,
-        );
+        throw new PlacementError(streamsPerPondRefusal(live.length), 409);
       }
       const from = req.from?.trim();
       let place: ResolvedPlace;
