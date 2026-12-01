@@ -203,6 +203,83 @@ private let cases: [Case] = [
     Case(name: "editMemory", reply: memoryEntry, expect: #"PATCH /native/projects/p1/memory/e%2F1 t=8 body={"text":"Use npm"}"#) { _ = try await $0.editMemory(projectId: "p1", entryId: "e/1", text: "Use npm") },
     Case(name: "deleteMemory", reply: #"{"ok":true}"#, expect: "DELETE /native/projects/p1/memory/e1 t=8 body=-") { try await $0.deleteMemory(projectId: "p1", entryId: "e1") },
     Case(name: "markMemorySeen", reply: #"{"ok":true}"#, expect: "POST /native/projects/p1/memory/seen t=8 body={}") { try await $0.markMemorySeen(projectId: "p1") },
+    // Branches, archive, project settings and disk cleanup (NativeGit.swift, NativeDiskCleanup.swift)
+    Case(name: "gitStatus", reply: "{}", expect: "GET /native/sessions/s1/git t=15 body=-") { _ = try? await $0.gitStatus(sessionId: "s1") },
+    Case(name: "gitAction", reply: "{}", expect: "POST /native/sessions/s1/actions/create-pr t=20 body={}") { _ = try await $0.gitAction(sessionId: "s1", action: .createPR) },
+    Case(name: "gitAction encodes the id", reply: "{}", expect: "POST /native/sessions/a%2Fb/actions/resolve-conflicts t=20 body={}") {
+        _ = try await $0.gitAction(sessionId: "a/b", action: .resolveConflicts)
+    },
+    Case(name: "merge", reply: "{}", expect: #"POST /native/sessions/s1/actions/merge t=90 body={"confirm":true}"#) { _ = try await $0.merge(sessionId: "s1") },
+    Case(name: "streamChanges", reply: "{}", expect: "GET /native/workspaces/w1/changes t=15 body=-") { _ = try? await $0.streamChanges(workspaceId: "w1") },
+    Case(name: "streamChangePatch", reply: "{}", expect: "GET /native/workspaces/w1/changes/file?path=a%2Fb%20c.ts t=15 body=-") {
+        _ = try? await $0.streamChangePatch(workspaceId: "w1", path: "a/b c.ts")
+    },
+    Case(name: "streamGitStatus", reply: "{}", expect: "GET /native/workspaces/w1/git t=15 body=-") { _ = try? await $0.streamGitStatus(workspaceId: "w1") },
+    Case(name: "streamGitAction", reply: "{}", expect: #"POST /native/workspaces/w1/actions/commit-push t=20 body={"sessionId":"s1"}"#) {
+        _ = try await $0.streamGitAction(workspaceId: "w1", sessionId: "s1", action: .commitPush)
+    },
+    Case(name: "streamMerge", reply: "{}", expect: #"POST /native/workspaces/w1/actions/merge t=90 body={"confirm":true}"#) { _ = try await $0.streamMerge(workspaceId: "w1") },
+    Case(name: "workspaceLog", reply: "{}", expect: "GET /native/workspaces/w1/log t=8 body=-") { _ = try? await $0.workspaceLog(workspaceId: "w1") },
+    Case(name: "runStatus", reply: "{}", expect: "GET /native/workspaces/w1/run t=8 body=-") { _ = try? await $0.runStatus(workspaceId: "w1") },
+    Case(name: "setRun start", reply: "{}", expect: #"POST /native/workspaces/w1/run t=30 body={"action":"start"}"#) { _ = try? await $0.setRun(workspaceId: "w1", start: true) },
+    Case(name: "setRun stop", reply: "{}", expect: #"POST /native/workspaces/w1/run t=30 body={"action":"stop"}"#) { _ = try? await $0.setRun(workspaceId: "w1", start: false) },
+    Case(name: "archive", reply: "{}", expect: "POST /native/workspaces/w1/archive t=60 body={}") { _ = try? await $0.archive(workspaceId: "w1") },
+    Case(name: "archive force", reply: "{}", expect: #"POST /native/workspaces/w1/archive t=60 body={"force":true}"#) { _ = try? await $0.archive(workspaceId: "w1", force: true) },
+    Case(name: "archiveReportingBranch", reply: "{}", expect: "POST /native/workspaces/w1/archive t=60 body={}") { _ = try? await $0.archiveReportingBranch(workspaceId: "w1") },
+    Case(name: "archiveReportingBranch force", reply: "{}", expect: #"POST /native/workspaces/w1/archive t=60 body={"force":true}"#) {
+        _ = try? await $0.archiveReportingBranch(workspaceId: "w1", force: true)
+    },
+    Case(name: "projectSettings", reply: "{}", expect: "GET /native/projects/p1/settings t=8 body=-") { _ = try? await $0.projectSettings(projectId: "p1") },
+    Case(name: "patchProjectSettings", reply: "{}", expect: #"PATCH /native/projects/p1/settings t=15 body={"a":true,"b":"x"}"#) {
+        _ = try? await $0.patchProjectSettings(projectId: "p1", body: ["a": .bool(true), "b": .string("x")])
+    },
+    Case(name: "removeProject", reply: "{}", expect: "DELETE /native/projects/p1 t=15 body=-") { try await $0.removeProject(projectId: "p1") },
+    Case(name: "removeProject without cleaning", reply: "{}", expect: "DELETE /native/projects/p1 t=15 body=-") { _ = try await $0.removeProject(projectId: "p1", cleaningStreams: false) },
+    Case(name: "removeProject cleaning", reply: "{}", expect: "DELETE /native/projects/p1?cleanup=1 t=900 body=-") { _ = try await $0.removeProject(projectId: "p1", cleaningStreams: true) },
+    Case(name: "removeProject ending the pond", reply: "{}", expect: "DELETE /native/projects/p1?endPond=1 t=900 body=-") {
+        _ = try await $0.removeProject(projectId: "p1", cleaningStreams: false, endPond: true)
+    },
+    Case(name: "removeProject cleaning and ending the pond", reply: "{}", expect: "DELETE /native/projects/p%201?cleanup=1&endPond=1 t=900 body=-") {
+        _ = try await $0.removeProject(projectId: "p 1", cleaningStreams: true, endPond: true)
+    },
+    Case(name: "versionHistoryPreview", reply: "{}", expect: "GET /native/projects/p1/history t=90 body=-") { _ = try? await $0.versionHistoryPreview(projectId: "p1") },
+    Case(name: "turnOnVersionHistory", reply: "{}", expect: #"POST /native/projects/p1/history t=180 body={"commit":true}"#) { try await $0.turnOnVersionHistory(projectId: "p1", commit: true) },
+    Case(name: "makeGitPond", reply: "{}", expect: #"POST /native/projects/p1/git-pond t=300 body={"visibility":"private"}"#) { _ = try await $0.makeGitPond(projectId: "p1", isPublic: false) },
+    Case(name: "makeGitPond public", reply: "{}", expect: #"POST /native/projects/p1/git-pond t=300 body={"visibility":"public"}"#) { _ = try await $0.makeGitPond(projectId: "p1", isPublic: true) },
+    Case(name: "githubSignIn", reply: "{}", expect: "GET /native/github/status t=20 body=-") { _ = try? await $0.githubSignIn() },
+    Case(name: "githubSignIn blank repo", reply: "{}", expect: "GET /native/github/status t=20 body=-") { _ = try? await $0.githubSignIn(repo: "") },
+    Case(name: "githubSignIn repo", reply: "{}", expect: "GET /native/github/status?repo=o%2Fr%20x t=20 body=-") { _ = try? await $0.githubSignIn(repo: "o/r x") },
+    Case(name: "diskCleanupScan", reply: "{}", expect: "GET /native/disk-cleanup t=600 body=-") { _ = try? await $0.diskCleanupScan() },
+    Case(name: "diskCleanupScan of a pond", reply: "{}", expect: "GET /native/disk-cleanup?pond=p%201 t=600 body=-") { _ = try? await $0.diskCleanupScan(pondId: "p 1") },
+    Case(name: "diskCleanup", reply: "{}", expect: #"POST /native/disk-cleanup t=900 body={"alsoOnGitHub":false,"items":[{"confirmUnsaved":false,"id":"a"}]}"#) {
+        _ = try? await $0.diskCleanup(ids: ["a"], confirmUnsaved: [])
+    },
+    Case(name: "diskCleanup of a pond", reply: "{}", expect: #"POST /native/disk-cleanup?pond=p1 t=900 body={"alsoOnGitHub":true,"items":[{"confirmUnsaved":true,"id":"a"}]}"#) {
+        _ = try? await $0.diskCleanup(ids: ["a"], confirmUnsaved: ["a"], pondId: "p1", alsoOnGitHub: true)
+    },
+    Case(name: "deleteBranch", reply: "{}", expect: #"POST /native/workspaces/w1/delete-branch t=60 body={"alsoOnGitHub":true}"#) { _ = try? await $0.deleteBranch(workspaceId: "w1", alsoOnGitHub: true) },
+    // Notebook, turns and search
+    Case(name: "notebook", reply: "{}", expect: "GET /native/projects/p1/notebook t=8 body=-") { _ = try? await $0.notebook(projectId: "p1") },
+    Case(name: "saveNotebook", reply: "{}", expect: #"PUT /native/projects/p1/notebook t=15 body={"entries":["a","b"]}"#) { _ = try? await $0.saveNotebook(projectId: "p1", lessons: ["a", "b"]) },
+    Case(name: "turns", reply: "{}", expect: "GET /native/sessions/s1/turns t=20 body=-") { _ = try? await $0.turns(sessionId: "s1") },
+    Case(name: "revertFiles", reply: "{}", expect: #"POST /native/sessions/s1/revert t=60 body={"confirm":true,"to":"start","turn":2}"#) { try await $0.revertFiles(sessionId: "s1", turn: 2) },
+    Case(name: "revertFiles to the end", reply: "{}", expect: #"POST /native/sessions/s1/revert t=60 body={"confirm":true,"to":"end","turn":2}"#) { try await $0.revertFiles(sessionId: "s1", turn: 2, to: "end") },
+    Case(name: "fork all", reply: "{}", expect: "POST /native/sessions/s1/fork t=60 body={}") { _ = try? await $0.fork(sessionId: "s1", atTurn: nil) },
+    Case(name: "fork at a turn", reply: "{}", expect: #"POST /native/sessions/s1/fork t=60 body={"atTurn":3}"#) { _ = try? await $0.fork(sessionId: "s1", atTurn: 3) },
+    Case(name: "edit", reply: "{}", expect: #"POST /native/sessions/s1/edit t=90 body={"revertFiles":true,"text":"t","turn":2}"#) { _ = try? await $0.edit(sessionId: "s1", turn: 2, text: "t", revertFiles: true) },
+    Case(name: "search", reply: #"{"results":[]}"#, expect: "GET /native/search?q=a%20b&limit=50 t=10 body=-") { _ = try await $0.search(query: "a b", projectId: nil) },
+    Case(name: "search in a project", reply: #"{"results":[]}"#, expect: "GET /native/search?q=x&limit=5&project=p%201 t=10 body=-") { _ = try await $0.search(query: "x", projectId: "p 1", limit: 5) },
+    // Canvases, artifacts, a pond's changes, show requests
+    Case(name: "canvases", reply: #"{"canvases":[]}"#, expect: "GET /native/projects/p1/canvases t=15 body=-") { _ = try await $0.canvases(projectId: "p1") },
+    Case(name: "createCanvas", reply: "{}", expect: #"POST /native/projects/p1/canvases t=15 body={"kind":"deck","title":"T"}"#) { _ = try? await $0.createCanvas(projectId: "p1", title: "T", kind: .deck) },
+    Case(name: "canvasDetail", reply: "{}", expect: "GET /native/canvases?path=%2Fa%20b.html t=15 body=-") { _ = try? await $0.canvasDetail(path: "/a b.html") },
+    Case(name: "saveArtboard", reply: "{}", expect: #"PUT /native/canvases/artboard?path=%2Fa&id=i%201 t=20 body={"html":"<p>"}"#) { _ = try await $0.saveArtboard(path: "/a", id: "i 1", html: "<p>") },
+    Case(name: "manageCanvas", reply: "{}", expect: #"POST /native/canvases/manage?path=%2Fa t=15 body={"op":"reorder","order":["a","b"]}"#) { _ = try? await $0.manageCanvas(path: "/a", .reorder(["a", "b"])) },
+    Case(name: "artifacts", reply: #"{"artifacts":[]}"#, expect: "GET /native/projects/p1/artifacts t=15 body=-") { _ = try await $0.artifacts(projectId: "p1") },
+    Case(name: "pondChanges", reply: "{}", expect: "GET /native/projects/p1/changes t=20 body=-") { _ = try? await $0.pondChanges(projectId: "p1") },
+    Case(name: "pondChanges cached", reply: "{}", expect: "GET /native/projects/p%201/changes?cached=1 t=20 body=-") { _ = try? await $0.pondChanges(projectId: "p 1", cached: true) },
+    Case(name: "ackShow opened", reply: "{}", expect: #"POST /native/show-requests/r%201/ack t=8 body={"ok":true}"#) { await $0.ackShow(id: "r 1", outcome: .opened) },
+    Case(name: "ackShow refused", reply: "{}", expect: #"POST /native/show-requests/r1/ack t=8 body={"message":"no","ok":false}"#) { await $0.ackShow(id: "r1", outcome: .refused("no")) },
 ]
 
 @Suite struct NativeHostClientRoutesTests {
@@ -257,6 +334,56 @@ private let cases: [Case] = [
         for _ in 0..<200 where seen.first == nil { try await Task.sleep(for: .milliseconds(10)) }
         task.cancel()
         #expect(seen.first?.url.absoluteString == "http://127.0.0.1:8479/native/sessions/s1/stream?after=0")
+    }
+
+    /// The first request a stream method opens: GET, the token header, ninety seconds, no body.
+    private func firstStreamRequest(_ open: @Sendable (NativeHostClient) -> Task<Void, Never>) async throws -> HTTPRequest {
+        let seen = SeenLines()
+        let client = NativeHostClient(
+            baseURL: URL(string: "http://127.0.0.1:8479")!, transport: Tape("{}"), tokenProvider: { "tok" },
+            lineSource: { req in
+                seen.add(req)
+                return AsyncThrowingStream { $0.finish() }
+            })
+        let task = open(client)
+        for _ in 0..<200 where seen.first == nil { try await Task.sleep(for: .milliseconds(10)) }
+        task.cancel()
+        return try #require(seen.first)
+    }
+
+    @Test func theCanvasArtifactAndShowStreamsOpenTheirRoutes() async throws {
+        let sleep: @Sendable (Duration) async throws -> Void = { _ in try await Task.sleep(for: .seconds(60)) }
+        let canvas = try await firstStreamRequest { c in Task { for await _ in c.canvasEvents(path: "/a b", sleep: sleep) {} } }
+        #expect(canvas.method == "GET" && canvas.url.absoluteString == "http://127.0.0.1:8479/native/canvases/stream?path=%2Fa%20b")
+        #expect(canvas.headers == ["x-squeak-token": "tok"] && canvas.timeout == 90 && canvas.body == nil)
+        let artifacts = try await firstStreamRequest { c in Task { for await _ in c.artifactEvents(projectId: "p 1", sleep: sleep) {} } }
+        #expect(artifacts.method == "GET" && artifacts.url.absoluteString == "http://127.0.0.1:8479/native/projects/p%201/artifacts/stream")
+        #expect(artifacts.headers == ["x-squeak-token": "tok"] && artifacts.timeout == 90 && artifacts.body == nil)
+        let show = try await firstStreamRequest { c in Task { for await _ in c.showRequests(sleep: sleep) {} } }
+        #expect(show.method == "GET" && show.url.absoluteString == "http://127.0.0.1:8479/native/show-requests/stream")
+        #expect(show.headers == ["x-squeak-token": "tok"] && show.timeout == 90 && show.body == nil)
+    }
+
+    @Test func aMissingRouteOfTheGitAndPondFamiliesReadsAsNil() async throws {
+        func gone() -> NativeHostClient { makeClient(Tape("{}", status: 404)) }
+        #expect(try await gone().streamChanges(workspaceId: "w") == nil)
+        #expect(try await gone().streamChangePatch(workspaceId: "w", path: "p") == nil)
+        #expect(try await gone().pondChanges(projectId: "p") == nil)
+        do { _ = try await gone().gitStatus(sessionId: "s"); Issue.record("no throw") }
+        catch { #expect(error as? NativeHostError == .http(404, nil)) }
+        do { _ = try await makeClient(Tape(#"{"error":"busy"}"#, status: 409)).archive(workspaceId: "w"); Issue.record("no throw") }
+        catch { #expect(error as? NativeHostError == .http(409, "busy")) }
+        // A removed project whose reply carries no cleanup is nil; a GitHub sign-in read is a plain call.
+        #expect(try await makeClient(Tape("{}")).removeProject(projectId: "p", cleaningStreams: true) == nil)
+    }
+
+    @Test func aGitActionMayHaveGoneWhenTheConnectionDrops() async throws {
+        do { _ = try await makeClient(Tape("{}", failure: .timedOut)).merge(sessionId: "s"); Issue.record("no throw") }
+        catch { #expect(error as? NativeHostError == .uncertain("Squeak's session host didn't answer, so the message may or may not have gone. Check the chat.")) }
+        do { _ = try await makeClient(Tape("{}", failure: .connectionLost)).fork(sessionId: "s", atTurn: nil); Issue.record("no throw") }
+        catch { #expect(error as? NativeHostError == .uncertain("The connection to Squeak's session host dropped, so the message may or may not have gone. Check the chat.")) }
+        do { _ = try await makeClient(Tape("{}", failure: .connectionLost)).gitStatus(sessionId: "s"); Issue.record("no throw") }
+        catch { #expect(error as? NativeHostError == .hostDown) }
     }
 
     // Error mapping, per the method's own contract.
