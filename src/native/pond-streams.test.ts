@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PondStreams } from "./pond-streams.js";
 import { Placement } from "./placement.js";
@@ -198,5 +198,190 @@ describe("Streams Git knows about", () => {
     await r.streams.refresh(r.project.id);
     const views = r.streams.streamsOf(r.project.id);
     expect(views.map((v) => v.branch).sort()).toEqual(["main", "mine"]);
+  });
+});
+
+describe("live Streams (11.3b)", () => {
+  const made: string[] = [];
+  afterEach(() => {
+    for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const sh = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } })
+      .toString()
+      .trim();
+
+  function liveRig(extra: Partial<ConstructorParameters<typeof PondStreams>[0]> = {}) {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pond-live-")));
+    made.push(base);
+    const root = path.join(base, "demo");
+    fs.mkdirSync(root);
+    sh(root, "init", "-q", "-b", "main");
+    sh(root, "config", "user.email", "t@example.com");
+    sh(root, "config", "user.name", "t");
+    fs.writeFileSync(path.join(root, "a.txt"), "one\n");
+    sh(root, "add", ".");
+    sh(root, "commit", "-q", "-m", "init");
+    const store = new NativeStore(":memory:");
+    const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(base, "ws") });
+    const project = store.createProject({ name: "demo", rootPath: root, defaultBranch: "main" });
+    const placement = new Placement({ store, workspaces });
+    const streams = new PondStreams({ store, placement, ...extra });
+    const changes: string[] = [];
+    streams.onChange((pondId) => changes.push(pondId));
+    /** A Stream with a real working copy, one commit on its branch, and one Duck in it. */
+    const stream = (name: string, commit = true) => {
+      const dir = path.join(base, "ws", name);
+      sh(root, "worktree", "add", dir, "-b", `sq/${name}`);
+      if (commit) {
+        fs.writeFileSync(path.join(dir, `${name}.txt`), "work\n");
+        sh(dir, "add", ".");
+        sh(dir, "commit", "-q", "-m", name);
+      }
+      const ws = store.createWorkspace({ projectId: project.id, name, path: dir, branch: `sq/${name}` });
+      const s = store.createSession({
+        cwd: dir,
+        agent: "claude",
+        model: "m",
+        permissionMode: "default",
+        title: name,
+        workspaceId: ws.id,
+      });
+      const duck = store.duckForSession(s.id, project.id)!;
+      return { ws, dir, duck };
+    };
+    return { base, root, store, project, streams, changes, stream };
+  }
+
+  const ids = (r: ReturnType<typeof liveRig>) => r.streams.streamsOf(r.project.id).map((v) => v.id);
+
+  it("onMergedOrRemoved drops the memberships and the Stream, and tells the snapshot", () => {
+    const r = liveRig();
+    const a = r.stream("a");
+    r.store.joinDuckStream(a.duck.id, a.ws.id);
+    expect(r.store.ducksInStream(a.ws.id)).toHaveLength(1);
+    r.streams.onMergedOrRemoved(a.ws.id);
+    expect(r.store.ducksInStream(a.ws.id)).toEqual([]);
+    expect(ids(r)).toEqual(["main"]);
+    // the Duck falls back to Main
+    expect(r.streams.streamsOf(r.project.id)[0]!.ducks.map((d) => d.id)).toEqual([a.duck.id]);
+    expect(r.changes).toEqual([r.project.id]);
+  });
+
+  it(
+    "a Stream whose branch merged into main is dropped, one with work not yet merged stays",
+    { timeout: 60_000 },
+    async () => {
+      const r = liveRig();
+      const merged = r.stream("merged");
+      const open = r.stream("open");
+      const fresh = r.stream("fresh", false); // a new branch is an ancestor of main too: it is not "merged"
+      sh(r.root, "merge", "--no-edit", "sq/merged");
+      await r.streams.checkLanded(r.project.id);
+      expect(r.store.ducksInStream(merged.ws.id)).toEqual([]);
+      expect(ids(r)).toEqual(expect.arrayContaining(["main", open.ws.id, fresh.ws.id]));
+      expect(ids(r)).not.toContain(merged.ws.id);
+      expect(r.store.ducksInStream(open.ws.id).map((d) => d.id)).toEqual([open.duck.id]);
+      // the merged copy is still on disk, but the Git-only listing does not bring it back
+      await r.streams.refresh(r.project.id);
+      expect(r.streams.streamsOf(r.project.id).map((v) => v.branch)).not.toContain("sq/merged");
+    },
+  );
+
+  it("a Stream whose working copy was removed is dropped", { timeout: 60_000 }, async () => {
+    const r = liveRig();
+    const gone = r.stream("gone");
+    sh(r.root, "worktree", "remove", "--force", gone.dir);
+    await r.streams.checkLanded(r.project.id);
+    expect(r.store.ducksInStream(gone.ws.id)).toEqual([]);
+    expect(ids(r)).toEqual(["main"]);
+  });
+
+  it(
+    "a squash merge counts only when the pull request is confirmed, and a later commit revives the Stream",
+    { timeout: 60_000 },
+    async () => {
+      let prMerged = false;
+      const seen: boolean[] = [];
+      const r = liveRig({
+        mergeState: async (_project, ws, withPr) => {
+          seen.push(withPr);
+          const tip = sh(ws.path, "rev-parse", "HEAD");
+          return { merged: withPr && prMerged, byPullRequest: withPr && prMerged, tip, base: "refs/heads/main" };
+        },
+      });
+      const a = r.stream("a");
+      await r.streams.checkLanded(r.project.id); // history only: nothing merged
+      expect(ids(r)).toContain(a.ws.id);
+      prMerged = true;
+      await r.streams.checkLanded(r.project.id, { pullRequests: true });
+      expect(ids(r)).not.toContain(a.ws.id);
+      expect(seen).toEqual([false, true]);
+      // the person keeps working on the branch: another commit, and the Stream is back
+      fs.writeFileSync(path.join(a.dir, "more.txt"), "more\n");
+      sh(a.dir, "add", ".");
+      sh(a.dir, "commit", "-q", "-m", "more");
+      prMerged = false;
+      await r.streams.checkLanded(r.project.id);
+      expect(ids(r)).toContain(a.ws.id);
+    },
+  );
+
+  it("onPullRequest drops the Stream only for a merged pull request", () => {
+    const r = liveRig();
+    const a = r.stream("a");
+    r.streams.onPullRequest(a.ws.id, "open");
+    expect(ids(r)).toContain(a.ws.id);
+    r.streams.onPullRequest(a.ws.id, "merged");
+    expect(ids(r)).not.toContain(a.ws.id);
+  });
+
+  it(
+    "a worktree added in Terminal shows within one watch tick, and stop() ends the watchers",
+    { timeout: 90_000 },
+    async () => {
+      const r = liveRig({ watch: true, debounceMs: 50 });
+      sh(r.root, "worktree", "add", path.join(r.base, "x"), "-b", "x"); // so .git/worktrees exists
+      r.streams.watch(r.project.id);
+      r.streams.watch(r.project.id); // idempotent
+      await vi.waitFor(() => expect(r.changes.length).toBeGreaterThan(0), { timeout: 30_000 });
+      r.changes.length = 0;
+      sh(r.root, "worktree", "add", path.join(r.base, "y"), "-b", "y");
+      await vi.waitFor(() => expect(ids(r)).toContain("git:y"), { timeout: 30_000 });
+      r.streams.stop();
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      r.changes.length = 0;
+      sh(r.root, "worktree", "add", path.join(r.base, "z"), "-b", "z");
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(r.changes).toEqual([]);
+    },
+  );
+
+  it("runs at most two checks at once however many Ponds change", async () => {
+    let now = 0;
+    let peak = 0;
+    const r = liveRig({
+      mergeState: async () => {
+        now += 1;
+        peak = Math.max(peak, now);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        now -= 1;
+        return { merged: false, byPullRequest: false, tip: null, base: null };
+      },
+      runGit: async () => "",
+    });
+    const second = r.store.createProject({ name: "two", rootPath: path.join(r.base, "two"), defaultBranch: "main" });
+    const third = r.store.createProject({ name: "three", rootPath: path.join(r.base, "three"), defaultBranch: "main" });
+    for (const p of [r.project, second, third]) {
+      for (const n of ["p", "q"]) {
+        const dir = path.join(r.base, `${p.id}-${n}`);
+        fs.mkdirSync(dir);
+        r.store.createWorkspace({ projectId: p.id, name: n, path: dir, branch: `${p.id}-${n}` });
+      }
+    }
+    await Promise.all([r.project, second, third].map((p) => r.streams.checkLanded(p.id)));
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(peak).toBeGreaterThan(0);
   });
 });

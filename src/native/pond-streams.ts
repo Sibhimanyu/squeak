@@ -11,10 +11,12 @@ import path from "node:path";
 import { parseWorktrees, readDiffCounts } from "../fleet/git-state.js";
 import { defaultGit } from "../utils/git.js";
 import { classify, rollup, type ChatClassification, type ChatRollup } from "../shared/chat-status.js";
+import { resolveGhBinary } from "./binaries.js";
+import { branchMergeState, type BranchState } from "./disk-cleanup.js";
 import type { OpenedStream, OpenStreamRequest, Placement } from "./placement.js";
 import { PlacementError } from "./placement.js";
 import type { DuckRow, NativeStore } from "./store.js";
-import type { WorkspaceRow } from "./types.js";
+import type { ProjectRow, WorkspaceRow } from "./types.js";
 
 /** The id of the Pond's Main in a `StreamView` (a Stream's id is its workspace id). */
 export const MAIN_STREAM_ID = "main";
@@ -46,6 +48,14 @@ export interface PondStreamsOptions {
   runGit?: (dir: string, args: string[]) => Promise<string>;
   /** How long `refreshIfStale` trusts the cache (ms). */
   ttlMs?: number;
+  /** Turns on `watch` (file watchers on each Pond repository). Off by default: only the live host asks for it. */
+  watch?: boolean;
+  /** Quiet time after the last file event before the check runs (ms). Default 500. */
+  debounceMs?: number;
+  /** Fixed path to `gh`, or null for "not installed"; default resolves it. */
+  ghBin?: string | null;
+  /** Is this Stream's branch merged? `withPr`: GitHub may be asked too (a squash merge). Default: disk-cleanup's rule. */
+  mergeState?: (project: ProjectRow, ws: WorkspaceRow, withPr: boolean) => Promise<BranchState>;
 }
 
 /** A working copy `git worktree list` reports that no live workspace row covers. */
@@ -64,6 +74,22 @@ interface PondCache {
 
 const DIFF_BATCH = 3;
 const GIT_ID = "git:";
+/** How many Pond checks (merge and removal) run Git at once. */
+const CHECK_CONCURRENCY = 2;
+/** Names in `.git` whose change means a fetch, a merge or a new branch tip: the only ones worth a check. */
+const GIT_DIR_EVENTS = new Set(["FETCH_HEAD", "packed-refs", "HEAD", "ORIG_HEAD"]);
+
+/** A Stream taken out of the list because its branch merged or its working copy went. */
+interface Retired {
+  pondId: string;
+  branch: string;
+  /** The branch tip when it merged; null when the folder was gone; undefined = not read yet. */
+  tip: string | null | undefined;
+}
+
+interface PondWatch {
+  handles: Map<string, fs.FSWatcher>;
+}
 
 export class PondStreams {
   private readonly now: () => number;
@@ -71,11 +97,229 @@ export class PondStreams {
   private readonly ttlMs: number;
   private readonly cache = new Map<string, PondCache>();
   private readonly inFlight = new Map<string, Promise<void>>();
+  private readonly retired = new Map<string, Retired>();
+  private readonly listeners: Array<(pondId: string) => void> = [];
+  private readonly watched = new Map<string, PondWatch>();
+  private readonly timers = new Map<string, NodeJS.Timeout>();
+  /** Pending file events per Pond: true when a fetch asks for the pull-request check as well. */
+  private readonly pending = new Map<string, boolean>();
+  private readonly checking = new Set<string>();
+  private active = 0;
+  private readonly waiting: Array<() => void> = [];
+  private stopped = false;
 
   constructor(private readonly o: PondStreamsOptions) {
     this.now = o.now ?? Date.now;
     this.runGit = o.runGit ?? defaultRunGit;
     this.ttlMs = o.ttlMs ?? 30_000;
+  }
+
+  /** `cb(pondId)` runs whenever a Pond's Streams changed outside a request (merge, removal, a new working copy). */
+  onChange(cb: (pondId: string) => void): void {
+    this.listeners.push(cb);
+  }
+
+  private emit(pondId: string): void {
+    for (const cb of this.listeners) {
+      try {
+        cb(pondId);
+      } catch {
+        // a listener's bug must not stop the others
+      }
+    }
+  }
+
+  /**
+   * A Stream's branch merged into the Pond's default branch, or its working copy was removed: every Duck leaves it
+   * (`duck_streams` rows go; a Duck in no Stream is in Main), it leaves the list, and listeners (the snapshot) refresh.
+   * Never runs git.
+   */
+  onMergedOrRemoved(streamId: string, tip?: string | null): void {
+    const { store } = this.o;
+    const ws = store.getWorkspace(streamId);
+    if (!ws) return;
+    for (const duck of store.ducksInStream(streamId)) store.leaveDuckStream(duck.id, streamId);
+    this.retired.set(streamId, { pondId: ws.projectId, branch: ws.branch, tip });
+    this.emit(ws.projectId);
+  }
+
+  /** GitHub's state for the pull request of a Stream's branch (from `GitActions`): a merged one retires the Stream. */
+  onPullRequest(streamId: string, state: "open" | "closed" | "merged"): void {
+    if (state === "merged" && !this.retired.has(streamId)) this.onMergedOrRemoved(streamId);
+  }
+
+  /**
+   * Looks at each live Stream of the Pond: working copy gone, or branch merged (history; with `pullRequests`, GitHub
+   * too, which is how a squash merge is seen), and retires those. A retired Stream whose branch moved on (a new commit)
+   * or whose folder came back is listed again. Reads Git for the Pond first, so a new working copy shows too.
+   * Never throws; at most two run at once, each Pond one at a time.
+   */
+  async checkLanded(pondId: string, opts: { pullRequests?: boolean } = {}): Promise<void> {
+    if (this.checking.has(pondId)) {
+      this.pending.set(pondId, (this.pending.get(pondId) ?? false) || opts.pullRequests === true);
+      return;
+    }
+    this.checking.add(pondId);
+    try {
+      await this.gated(() => this.check(pondId, opts.pullRequests === true));
+    } catch {
+      // a repository git cannot read keeps what it had
+    } finally {
+      this.checking.delete(pondId);
+      if (this.pending.has(pondId) && !this.stopped && !this.timers.has(pondId)) this.kick(pondId, false);
+    }
+  }
+
+  private async gated<T>(fn: () => Promise<T>): Promise<T> {
+    while (this.active >= CHECK_CONCURRENCY) await new Promise<void>((resolve) => this.waiting.push(resolve));
+    this.active += 1;
+    try {
+      return await fn();
+    } finally {
+      this.active -= 1;
+      this.waiting.shift()?.();
+    }
+  }
+
+  private async check(pondId: string, withPr: boolean): Promise<void> {
+    const { store } = this.o;
+    const project = store.getProject(pondId);
+    if (!project || project.kind !== "git") return;
+    // A removed one is dropped before Git is asked: its folder is the proof.
+    for (const ws of store.listWorkspaces(pondId)) {
+      if (this.stopped) return;
+      if (ws.state !== "ready" || this.retired.has(ws.id)) continue;
+      if (!fs.existsSync(ws.path)) this.onMergedOrRemoved(ws.id, null);
+    }
+    await this.unretire(project);
+    for (const ws of store.listWorkspaces(pondId)) {
+      if (this.stopped) return;
+      if (ws.state !== "ready" || this.retired.has(ws.id)) continue;
+      const state = await this.mergeStateOf(project, ws, withPr);
+      if (state.merged && (state.byPullRequest || (await this.hadWork(project, ws.branch)))) {
+        this.onMergedOrRemoved(ws.id, state.tip);
+      }
+    }
+    if (this.stopped) return;
+    await this.refresh(pondId);
+    this.emit(pondId); // known copies may have appeared or gone
+  }
+
+  private mergeStateOf(project: ProjectRow, ws: WorkspaceRow, withPr: boolean): Promise<BranchState> {
+    if (this.o.mergeState) return this.o.mergeState(project, ws, withPr);
+    const gh = withPr ? (this.o.ghBin !== undefined ? this.o.ghBin : (resolveGhBinary() ?? null)) : null;
+    return branchMergeState(project, ws.branch, this.o.store.getTargetBranch(ws.id), gh);
+  }
+
+  /**
+   * A fresh branch is an ancestor of main (it has not diverged), so "merged by history" needs proof that the branch
+   * ever held its own work: a reflog entry besides its creation. No reflog: not merged, never a guess.
+   */
+  private async hadWork(project: ProjectRow, branch: string): Promise<boolean> {
+    try {
+      const out = await this.runGit(project.rootPath, ["reflog", "show", "--format=%gs", `refs/heads/${branch}`]);
+      return out
+        .split("\n")
+        .map((l) => l.trim())
+        .some((l) => l !== "" && !l.startsWith("branch: Created from"));
+    } catch {
+      return false;
+    }
+  }
+
+  /** Lists a retired Stream again when its branch has a new tip or its folder came back. */
+  private async unretire(project: ProjectRow): Promise<void> {
+    for (const [id, r] of [...this.retired]) {
+      if (r.pondId !== project.id) continue;
+      const ws = this.o.store.getWorkspace(id);
+      if (!ws || ws.state === "archived") {
+        this.retired.delete(id);
+        continue;
+      }
+      if (!fs.existsSync(ws.path)) continue;
+      let tip: string | null;
+      try {
+        tip = (
+          await this.runGit(project.rootPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${r.branch}`])
+        ).trim();
+      } catch {
+        tip = null;
+      }
+      if (r.tip === undefined) r.tip = tip;
+      else if (r.tip === null || tip !== r.tip) this.retired.delete(id);
+    }
+  }
+
+  // ---- watching ---------------------------------------------------------------------------------------------
+
+  /**
+   * Starts watching the Pond repository (a no-op unless the option is on, for a plain folder, a repository without a
+   * `.git` folder, or one already watched): `.git/worktrees` (a working copy added or removed), `.git/refs/heads` (a
+   * merge landed), and `.git` itself for a fetch or a new `worktrees` folder. At most three non-persistent watchers per
+   * Pond; their events are debounced into one `checkLanded`, the first after a quiet moment from this call.
+   */
+  watch(pondId: string): void {
+    if (!this.o.watch || this.stopped || this.watched.has(pondId)) return;
+    const project = this.o.store.getProject(pondId);
+    if (!project || project.kind !== "git") return;
+    const gitDir = path.join(project.rootPath, ".git");
+    try {
+      if (!fs.statSync(gitDir).isDirectory()) return;
+    } catch {
+      return;
+    }
+    const w: PondWatch = { handles: new Map() };
+    this.watched.set(pondId, w);
+    const open = (key: string, dir: string, on: (name: string) => void): void => {
+      if (w.handles.has(key)) return;
+      try {
+        const h = fs.watch(dir, { persistent: false }, (_event, name) => on(name === null ? "" : String(name)));
+        h.on("error", () => {
+          h.close();
+          w.handles.delete(key);
+        });
+        w.handles.set(key, h);
+      } catch {
+        // the folder is not there (yet): the `.git` watcher opens it when it appears
+      }
+    };
+    const openWorktrees = (): void => open("worktrees", path.join(gitDir, "worktrees"), () => this.kick(pondId, false));
+    open("git", gitDir, (name) => {
+      if (name === "worktrees") {
+        openWorktrees();
+        this.kick(pondId, false);
+      } else if (name === "FETCH_HEAD") this.kick(pondId, true);
+      else if (GIT_DIR_EVENTS.has(name)) this.kick(pondId, false);
+    });
+    openWorktrees();
+    open("heads", path.join(gitDir, "refs", "heads"), () => this.kick(pondId, false));
+    this.kick(pondId, false);
+  }
+
+  /** Notes an event for the Pond; the check runs once events have been quiet for the debounce. */
+  private kick(pondId: string, withPr: boolean): void {
+    if (this.stopped) return;
+    this.pending.set(pondId, (this.pending.get(pondId) ?? false) || withPr);
+    const old = this.timers.get(pondId);
+    if (old) clearTimeout(old);
+    const timer = setTimeout(() => {
+      this.timers.delete(pondId);
+      const pr = this.pending.get(pondId) ?? false;
+      this.pending.delete(pondId);
+      if (!this.stopped) void this.checkLanded(pondId, { pullRequests: pr });
+    }, this.o.debounceMs ?? 500);
+    timer.unref();
+    this.timers.set(pondId, timer);
+  }
+
+  /** Closes every watcher and timer; later events, checks and `watch` calls do nothing. */
+  stop(): void {
+    this.stopped = true;
+    for (const t of this.timers.values()) clearTimeout(t);
+    this.timers.clear();
+    this.pending.clear();
+    for (const w of this.watched.values()) for (const h of w.handles.values()) h.close();
+    this.watched.clear();
   }
 
   /**
@@ -133,12 +377,13 @@ export class PondStreams {
     const { store } = this.o;
     const project = store.getProject(pondId);
     if (!project) return [];
-    const live = store.listWorkspaces(pondId).filter((w) => w.state !== "archived");
+    // A merged or removed Stream is not listed (its row stays until someone archives it); no git here.
+    const live = store.listWorkspaces(pondId).filter((w) => w.state !== "archived" && !this.retired.has(w.id));
     const members = new Map<string, DuckRow[]>(live.map((w) => [w.id, []]));
     const inMain: DuckRow[] = [];
     for (const duck of store.listDucks(pondId)) {
       if (duck.currentSessionId && store.getSession(duck.currentSessionId)?.archivedAt) continue;
-      const mine = store.duckStreams(duck.id);
+      const mine = store.duckStreams(duck.id).filter((w) => members.has(w.id)); // not a retired Stream
       if (mine.length === 0) inMain.push(duck);
       for (const w of mine) members.get(w.id)?.push(duck);
     }

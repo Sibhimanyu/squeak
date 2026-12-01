@@ -235,7 +235,7 @@ export async function runHost(supportDir: string): Promise<void> {
     placement,
     starter,
     // `/state.pondStreams` (11.3a): the daemon reads this cached snapshot, never git.
-    pondStreams: new PondStreamsSnapshot({ store, streams: new PondStreams({ store, placement }) }),
+    pondStreams: new PondStreamsSnapshot({ store, streams: new PondStreams({ store, placement, watch: true }) }),
     room,
     jobs,
     notebook,

@@ -107,4 +107,21 @@ describe("PondStreamsSnapshot Git driver", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(snap.read()).toBe(first);
   });
+
+  it("drops a Stream at once when its pull request is merged, and stop() reaches the watchers", () => {
+    const r = rig(async () => "");
+    const ws = r.store.createWorkspace({
+      projectId: r.ids[0]!.id,
+      name: "feat",
+      path: path.join(r.base, "feat"),
+      branch: "sq/feat",
+    });
+    const snap = new PondStreamsSnapshot({ store: r.store, streams: r.streams, ttlMs: 60_000 });
+    expect(snap.read()[r.ids[0]!.id]!.map((s) => s.id)).toContain(ws.id);
+    snap.pullRequest(ws.id, "merged");
+    expect(snap.read()[r.ids[0]!.id]!.map((s) => s.id)).toEqual(["main"]); // the 60 s TTL did not hold the old one
+    const stop = vi.spyOn(r.streams, "stop");
+    snap.stop();
+    expect(stop).toHaveBeenCalledOnce();
+  });
 });
