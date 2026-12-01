@@ -101,7 +101,7 @@ struct DuckMenuItems: View {
         }
         if model.hasDuckLife(session) {
             Divider()
-            // Closing a tab never opens or closes the duck: resting is a choice made here, not a side effect of closing.
+            // A Duck's tab is its open flag: closing the tab closes the Duck, and this item does the same.
             if model.isOpen(session) { Button("Close") { model.setOpen(session, open: false) } }
             else { Button(RoomRoster.bringBackTitle) { model.setOpen(session, open: true) } }
             Button("Delete Duck\u{2026}", role: .destructive) { model.confirmDeleteDuck(session) }
@@ -132,11 +132,16 @@ extension AppModel {
         return RoomRosterStore.shared.model(for: r.project).list.first { $0.currentSessionId == r.id }?.isOpen ?? true
     }
 
+    /// Closes or opens a Duck's tab by its open flag (`NativeHostClient.setDuckOpen`, through `DuckTabPolicy`). Only the Host Mac
+    /// sends it: on a joined Pond the tab just hides here and the Duck's flag stays. A host that refuses brings the tab back.
     func setOpen(_ s: HostSession, open: Bool) {
-        guard let r = duckHostRef(s) else { return }
-        Task {
-            await PondRoomStore.shared.model(for: r.project).setOpen(sessionId: r.id, open: open, host: nativeHost)
-            await RoomRosterStore.shared.model(for: r.project).refresh(host: nativeHost)
+        let ref = duckHostRef(s)
+        let tab = TabItem.duckID(of: s)
+        if open { showTab(ofDuck: tab) } else { closeTabs(ofDuck: tab) }
+        Task { [nativeHost] in
+            let out = await DuckTabPolicy.setOpen(duckId: s.duckId, open: open, isHostMac: ref != nil, via: nativeHost)
+            if out == .failed { showTab(ofDuck: tab) }
+            if let ref { await RoomRosterStore.shared.model(for: ref.project).refresh(host: nativeHost) }
         }
     }
 

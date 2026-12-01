@@ -684,7 +684,7 @@ private struct WorkbenchTabs: View {
 
     /// Hides the tab (the chat is untouched); closing the open one moves to the tab beside it. The last one leaves for
     /// the pond's overview page, or stays on a file tab open in the stream.
-    /// Closing a tab only closes it: the duck stays open or closed as it was.
+    /// A Duck's tab is its open flag: closing it closes the Duck (the Host Mac sends it; on a joined Pond the tab only hides).
     private func closeLabel(_ s: HostSession) -> String { "Close \(model.workbenchTitle(s))" }
 
     private func closeTab(_ s: HostSession) {
@@ -698,7 +698,7 @@ private struct WorkbenchTabs: View {
             back = back ?? PondOrigin.shared.closed(tab: PondOrigin.ducklingTab(r))
         }
         back = PondOrigin.shared.closed(tab: s.key.stringValue) ?? back
-        WorkbenchPrefs.shared.closeTab(s.key, in: workspace.id)
+        if s.duckId == nil { WorkbenchPrefs.shared.closeTab(s.key, in: workspace.id) }
         let next = model.closeDuckTab(s, in: workspace)
         if let back, wasOpen { PondOrigin.shared.goBack(to: back); return }
         if shown.count == 1 {

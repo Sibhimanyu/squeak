@@ -242,11 +242,11 @@ final class PondRoomModel {
         } catch { return RoomTasks.refusal(error) }
     }
 
-    /// Put a duck open or closed (`POST .../state`): shown at once, put back if the host refuses.
-    func setOpen(sessionId: String, open: Bool, host: NativeHostClient) async {
+    /// Put a duck open or closed (`NativeHostClient.setDuckOpen`): shown at once, put back if the host refuses.
+    func setOpen(sessionId: String, duckId: String, open: Bool, host: NativeHostClient) async {
         let before = feed.threads.first { $0.sessionId == sessionId }
         if var t = before, t.isOpen != open { t.isOpen = open; feed.upsert(thread: t) }
-        do { try await RoomClient(host: host).setOpen(sessionId: sessionId, open: open) }
+        do { try await RoomClient(host: host).setOpen(duckId: duckId, open: open) }
         catch { if let before { feed.upsert(thread: before) } }
     }
 
@@ -474,8 +474,8 @@ struct PondRoomView: View {
             return
         }
         openNote = nil
-        if plan.reopen, let id = plan.sessionId {
-            Task { await room.setOpen(sessionId: id, open: true, host: model.nativeHost) }
+        if plan.reopen, let id = plan.sessionId, let duckId = session(id)?.duckId {
+            Task { await room.setOpen(sessionId: id, duckId: duckId, open: true, host: model.nativeHost) }
         }
     }
 

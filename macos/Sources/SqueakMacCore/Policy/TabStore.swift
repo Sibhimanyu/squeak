@@ -65,6 +65,9 @@ public struct TabStore: Equatable, Sendable {
     /// Forgets every hidden Duck the roster no longer lists Open (closed or deleted there): when it opens again it shows.
     public mutating func reconcileDucks(open ids: Set<String>) { hiddenDucks.formIntersection(ids) }
 
+    /// A Duck whose close the host refused: its tab shows again.
+    public mutating func showDuck(_ id: String) { hiddenDucks.remove(id) }
+
     /// A Duck deleted or hidden at once, before the roster's next answer.
     public mutating func hideDuck(_ id: String) { hiddenDucks.insert(id) }
 

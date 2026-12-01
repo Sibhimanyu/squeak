@@ -901,6 +901,16 @@ public struct NativeHostClient: Sendable {
         _ = try await call("DELETE", "/native/ducks/\(Self.id(duckId))", timeout: 15)
     }
 
+    /// Opens or closes a Duck, the one call every Duck tab close or reopen goes through (the strip's close, the menus, ⌘W and
+    /// the roster's Reopen): `POST /native/ducks/<id>/state { open }`. Answers the Duck as the host now has it (nil when the
+    /// answer carries none). Only the Host Mac makes this call; a joined Pond's close is local.
+    @discardableResult
+    public func setDuckOpen(_ duckId: String, open: Bool) async throws -> PondDuck? {
+        struct R: Decodable { var duck: PondDuck? }
+        let data = try await call("POST", "/native/ducks/\(Self.id(duckId))/state", body: .object(["open": .bool(open)]), timeout: 15, maybeSent: true)
+        return try? JSONDecoder().decode(R.self, from: data).duck
+    }
+
     /// Sends a message; true when the host queued it behind a running turn. A refused connection (`hostDown`: nothing
     /// was written) is tried again twice, 300 ms and 1 s apart; anything else (a timeout, a dropped connection, any
     /// answer from the host) is final, so a message the host may have accepted is never sent twice.

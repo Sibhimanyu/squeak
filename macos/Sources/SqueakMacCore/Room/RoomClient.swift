@@ -116,9 +116,9 @@ public struct RoomClient: Sendable {
         return (j?["name"]?.string, j?["role"]?.string)
     }
 
-    /// Put a duck open or closed: `POST /native/sessions/<id>/state { open }`.
-    public func setOpen(sessionId: String, open: Bool) async throws {
-        _ = try await host.call("POST", "/native/sessions/\(NativeHostClient.id(sessionId))/state", body: .object(["open": .bool(open)]), timeout: 15)
+    /// Put a duck open or closed through the one client call (`NativeHostClient.setDuckOpen`).
+    public func setOpen(duckId: String, open: Bool) async throws {
+        try await host.setDuckOpen(duckId, open: open)
     }
 
     /// The stream sends the bare Task; a wrapped `{ task }` is read too.
