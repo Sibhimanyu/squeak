@@ -227,3 +227,11 @@ describe("RoomVoice.limitStopLine", () => {
     }
   });
 });
+
+describe("startedLine (16.3)", () => {
+  it("words a Duck starting a Duck, and a chat with no Duck name yet", async () => {
+    const { startedLine } = await import("./room-voice.js");
+    expect(startedLine("Upma", "Kiwi", "Check the tests.")).toBe("Upma started Kiwi to check the tests");
+    expect(startedLine("Upma", undefined, "Fix API docs")).toBe("Upma started a new chat to fix API docs");
+  });
+});

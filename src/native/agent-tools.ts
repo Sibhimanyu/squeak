@@ -35,7 +35,7 @@ import { pondOf } from "./pond-of.js";
 import { HOUR_MS, LIMITS, messageTooLong, stopRetrying, waitUntil } from "./limits.js";
 import { Quota } from "../utils/quota.js";
 import { instructionFilesNote } from "./instruction-files.js";
-import { createdLine, joinedLine, leftLine, limitStopLine, RULE } from "./room-voice.js";
+import { createdLine, joinedLine, leftLine, limitStopLine, RULE, startedLine } from "./room-voice.js";
 import type { DiffCommentRow, NativeStore } from "./store.js";
 import { NO_CHANGES, NO_STREAMS } from "./version-history.js";
 import type { AgentKind, SessionRow } from "./types.js";
@@ -1519,6 +1519,16 @@ export class AgentTools {
     }
   }
 
+  /** The Room line for a started Duck, worded by room-voice. Never fails the tool. */
+  private startedLine(s: SessionRow, child: SessionRow, title: string): void {
+    const { room, store } = this.deps;
+    const project = pondOf(store, s, { lenient: true });
+    if (!room || !project) return;
+    const starter = store.duckBySession(s.id)?.name?.trim() || agentName(s);
+    const started = store.duckBySession(child.id)?.name?.trim();
+    this.streamLine(s, startedLine(starter, started, title));
+  }
+
   private async startChat(s: SessionRow, args: Record<string, unknown>): Promise<string> {
     const message = typeof args.message === "string" ? args.message.trim() : "";
     if (!message) throw new ToolError("message is required.");
@@ -1549,6 +1559,7 @@ export class AgentTools {
       ...(role ? { role } : {}),
     });
     this.deps.post(s.id, "squeak/agent-started", { text: `Started "${title}"`, chatId: child.id, agent });
+    this.startedLine(s, child, title);
     return `Started chat ${child.id} ("${title}").`;
   }
 }

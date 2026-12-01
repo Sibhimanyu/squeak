@@ -268,6 +268,36 @@ describe("agent tools over MCP", () => {
     expect(h.store.listSessions()).toHaveLength(2);
   });
 
+  it("start_chat posts 'Upma started Kiwi to check the tests' and a refused start posts nothing (16.3)", async () => {
+    const store = new NativeStore(":memory:");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "start-line-"));
+    const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
+    const room = new Room({ store, ownerName: () => "Sam", members: () => 1, deliver: async () => {} });
+    const a = store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title: "Upma" });
+    store.attachSessionToDuck(store.createDuck({ projectId: project.id, name: "Upma" }).id, a.id);
+    let verdict: { ok: true } | { ok: false; sentence: string } = { ok: false, sentence: START_FROM_ROOM };
+    const tools = new AgentTools({
+      store,
+      room,
+      send: async () => ({ queued: false }),
+      create: async (spec: any) => {
+        const child = store.createSession({ ...spec, title: spec.title ?? null });
+        store.attachSessionToDuck(store.createDuck({ projectId: project.id, name: "Kiwi" }).id, child.id);
+        return child;
+      },
+      post: () => {},
+      startGate: () => verdict,
+    } as never);
+    const lines = () => store.roomPosts(project.id, { limit: 10 }).map((p) => p.text);
+    await expect(tools.call(a.id, "start_chat", { message: "x", title: "Check the tests" })).rejects.toThrow(
+      START_FROM_ROOM,
+    );
+    expect(lines()).toEqual([]);
+    verdict = { ok: true };
+    await tools.call(a.id, "start_chat", { message: "x", title: "Check the tests" });
+    expect(lines()).toEqual(["Upma started Kiwi to check the tests"]);
+  });
+
   it("terminal_output reads the run and setup scripts and refuses a chat without a workspace", async () => {
     const h = await start();
     const a = chat(h, h.dir, "A");
