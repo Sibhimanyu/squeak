@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { inboundPrompts, SAYS, uploadPrompts } from "./inbound-flow.js";
+import { inboundPrompts, uploadPrompts } from "./inbound-flow.js";
+import { SAYS } from "./prompts.js";
 import { macFixedSays, macLabelSays } from "./mac-says.js";
 import type { DirectoryDoc } from "./memo-protocol.js";
 

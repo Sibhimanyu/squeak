@@ -11,13 +11,8 @@ import {
 } from "./chat-brief.js";
 import type { ChatBriefInputs } from "./chat-brief.js";
 import { session } from "./fixtures.js";
-import {
-  ASK_FAILED,
-  handleIncoming,
-  inboundPrompts,
-  readBackSentence,
-  type InboundDependencies,
-} from "./inbound-flow.js";
+import { handleIncoming, inboundPrompts, type InboundDependencies } from "./inbound-flow.js";
+import { ASK_FAILED, readBackSentence } from "./prompts.js";
 import { MAX_ANSWER_CHARS, readDirectory, readDown, readUp, sealDirectory, sealDown, sealUp } from "./memo-protocol.js";
 import type { DirectoryDoc, DownMessage, UpMessage } from "./memo-protocol.js";
 import type { IncomingCall, PhoneCall } from "./phone.js";

@@ -546,14 +546,17 @@ hash | silence | cap | no speech`.
 
 ## Every fixed line is the Mac's voice
 
+Every spoken line is written once, in `src/voice/prompts.ts` (the `Prompts` catalog), which also computes the lists made ahead from
+the same entries; see `docs/agents/misc.md` for the rules a new line must follow.
+
 Two kinds of fixed line, two routes (add-on 0.20.0 for the second):
 
 - **What the add-on says on its own** (the PIN lines, the menus, each chat's opening, `SAYS`, the waiting lines) is
-  uploaded as the audio documents: `uploadPrompts` in `inbound-flow.ts`, in tiers (`inboundPromptTiers`): 1 the PIN, the menus and
+  uploaded as the audio documents: `uploadPrompts` in `inbound-flow.ts`, in tiers computed from the catalog (`callInTiers` in `prompts.ts`): 1 the PIN, the menus and
   each chat's opening line (said on every call); 2 the fixed lines any call can hit; 3 the keypad's rarer follow-ups. The documents hold 8 of 330 KB of 8 kHz mu-law (about 41 s each, ~330 s), so the list is cut where the
   estimated speech (characters / 14 per second, plus 0.55 s of padding per clip) passes 90% of that: a long list loses its keypad
   tail, never a menu. Nothing past the cut is rendered either. `prompt-budget.test.ts` fails if the 8-chat example grows past it.
-- **What comes from the Mac** (a refusal, a new chat's outcome, the lines that name a chat: `mac-says.ts`) is not
+- **What comes from the Mac** (a refusal, a new chat's outcome, the lines that name a chat: `macSays` in `prompts.ts`) is not
   uploaded. Each rides in the message that carries it: answers and new-chat outcomes already had `audio`; `refused`
   now has an optional `audio` (the clip of exactly `reason`, dropped on read if it says anything else), attached by the Mac within
   1.5 s (`REFUSAL_AUDIO_BUDGET_MS`) and only to an add-on that reports 0.20.0 or newer (`VOICE_MENU_GATEWAY`). The add-on hands it

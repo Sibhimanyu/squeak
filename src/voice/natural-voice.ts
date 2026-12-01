@@ -7,7 +7,7 @@ import readline from "node:readline";
 
 import { logger } from "../utils/logger.js";
 import { encodeMulaw, MAX_CLIP_BYTES, type Clip } from "./clips.js";
-import { inboundPrompts, readBackParts } from "./inbound-flow.js";
+import { fixedPhrases as catalogFixedPhrases, readBackParts, VOICE_PREVIEW } from "./prompts.js";
 import {
   assembleLine,
   pcmOfWav,
@@ -61,7 +61,6 @@ const MLX_RENDER_TIMEOUT_MS = 60_000;
 export const CLIPS_BUDGET_MS = 25_000;
 /** An add-on that cannot take clips after dialling gets them in the request, so the ring waits: keep that short. */
 export const OLD_GATEWAY_CLIPS_BUDGET_MS = 6_000;
-export const VOICE_PREVIEW_TEXT = "Hello, this is Squeak. Your agent needs an answer. Which way should we go?";
 /** Silence around every line clip: media takes a moment to start, and the first syllable was eaten ("egram"). */
 export const LEAD_SILENCE_MS = 300;
 export const TAIL_SILENCE_MS = 250;
@@ -859,7 +858,7 @@ export class NaturalVoice {
    */
   async preview(voice: string, engine?: EngineId, speed?: number): Promise<Buffer | null> {
     const pcm = await this.render(
-      VOICE_PREVIEW_TEXT,
+      VOICE_PREVIEW,
       resolveVoiceRequest(engine ?? this.engine, voice) as string,
       "urgent",
       engine,
@@ -986,19 +985,7 @@ export function engineTag(paths: NaturalPaths, engine: EngineId): string {
  * Pre-rendered at idle (`NaturalVoice.prewarm`) so they are instant when a call needs them.
  */
 export function fixedPhrases(): string[] {
-  const dialog = new CallDialog({ greeting: "Hello, this is Squeak.", question: "", options: [] }, "0000", true);
-  return [
-    ...new Set([
-      "Hello, this is Squeak.",
-      "Goodbye.",
-      "Press star to hear this again",
-      ...dialog.prompts().slice(0, 1),
-      "That PIN is not right. Try again, then press hash.",
-      "That PIN is not right. Goodbye.",
-      ...inboundPrompts(null, true),
-      ...inboundPrompts(null, false),
-    ]),
-  ].filter((text) => text.trim().length > 0);
+  return catalogFixedPhrases();
 }
 
 /** Plays the natural voice where it works, the plain one where it does not. */

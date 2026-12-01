@@ -34,8 +34,6 @@ export const MAX_MEMO_MS = 60_000;
 export const MAX_AUDIO_CHARS = 450_000;
 /** Most chats a directory can name (a memo's `choice` indexes them); a keypad shows at most nine at a time. */
 export const MAX_CHOICES = 40;
-/** The chats read out in one menu without workspaces: a keypad's digits, and a menu a person can hold in mind. */
-export const MENU_CHOICES = 6;
 export const MAX_WORKSPACES = 9;
 /** The most a call reads out for one answer: a phone line is a poor place for a document. */
 export const MAX_ANSWER_CHARS = 600;

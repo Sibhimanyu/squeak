@@ -7,14 +7,10 @@ import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { generateChannel } from "../remote/remote-crypto.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { gatewaySupports, NEW_CHAT_GATEWAY } from "./gateway-update.js";
-import {
-  handleIncoming,
-  inboundPrompts,
-  newChatPrompt,
-  newChatReadBack,
-  type InboundDependencies,
-} from "./inbound-flow.js";
-import { MemoInbox, NEW_CHAT_SAYS, spokenModelLabel, type MemoInboxDependencies } from "./memo-inbox.js";
+import { handleIncoming, inboundPrompts, type InboundDependencies } from "./inbound-flow.js";
+import { newChatPrompt, newChatReadBack } from "./prompts.js";
+import { MemoInbox, spokenModelLabel, type MemoInboxDependencies } from "./memo-inbox.js";
+import { NEW_CHAT_SAYS } from "./prompts.js";
 import {
   dirPath,
   downPath,

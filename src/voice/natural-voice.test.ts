@@ -630,7 +630,7 @@ describe("read-back clips", () => {
 
   it("renders only what was heard per call and keeps the suffix", async () => {
     const { ReadBackClips } = await import("./natural-voice.js");
-    const { readBackSentence } = await import("./inbound-flow.js");
+    const { readBackSentence } = await import("./prompts.js");
     const said: string[] = [];
     const natural = {
       usable: true,

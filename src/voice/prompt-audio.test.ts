@@ -5,7 +5,8 @@ import { generateChannel } from "../remote/remote-crypto.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { chunkClips, clipBytes, MAX_AUDIO_DOC_BYTES, readClip, type Clip } from "./clips.js";
 import { DirectoryCache } from "./directory-cache.js";
-import { inboundPrompts, readBackSentence } from "./inbound-flow.js";
+import { inboundPrompts } from "./inbound-flow.js";
+import { readBackSentence } from "./prompts.js";
 import { MemoInbox } from "./memo-inbox.js";
 import { LEAD_SILENCE_MS, padLine, PromptClipCache, TAIL_SILENCE_MS } from "./natural-voice.js";
 import {

@@ -4,7 +4,8 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { incomingGate, PinKeeper } from "./pin-keeper.js";
-import { handleIncoming, inboundPrompts, readBackSentence, type InboundDependencies } from "./inbound-flow.js";
+import { handleIncoming, inboundPrompts, type InboundDependencies } from "./inbound-flow.js";
+import { readBackSentence } from "./prompts.js";
 import type { DirectoryDoc, DownMessage } from "./memo-protocol.js";
 import type { IncomingCall, PhoneCall } from "./phone.js";
 

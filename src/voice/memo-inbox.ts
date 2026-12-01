@@ -1,4 +1,4 @@
-import { MEMO_HOLD_MAX_MS } from "./voice-constants.js";
+import { MEMO_HOLD_MAX_MS, MENU_CHOICES } from "./voice-constants.js";
 import crypto from "node:crypto";
 
 import type { ChannelDoc } from "../cloud/store.js";
@@ -7,15 +7,16 @@ import type { ReplyFailureHandler, ReplyOutcome } from "../fleet/reply-types.js"
 import { logger } from "../utils/logger.js";
 import { chunkClips, type Clip } from "./clips.js";
 import {
+  ASK_FAILED,
   NEW_CHAT_SAYS,
   PARTS_SAYS,
   REFUSED_SAYS,
   chatBusy,
   couldNotFind,
-  macFixedSays,
-  macLabelSays,
-} from "./mac-says.js";
-import { ASK_FAILED, newChatReadBack, uploadPrompts } from "./inbound-flow.js";
+  macSays,
+  newChatReadBack,
+} from "./prompts.js";
+import { uploadPrompts } from "./inbound-flow.js";
 import type { StartChatOutcome } from "../fleet/chat-starter.js";
 import type { Fillers } from "./fillers.js";
 import { numberRepeats } from "./spoken-labels.js";
@@ -42,7 +43,6 @@ import {
   MAX_ANSWER_CHARS,
   MAX_CHOICES,
   MAX_WORKSPACES,
-  MENU_CHOICES,
   readUp,
   readUpPart,
   UP_AUDIO_PREFIX,
@@ -225,7 +225,6 @@ const PENDING_TTL_MS = 10 * 60_000;
 /** A chat started by phone is a deliberate act: a few an hour is a person, more is a stuck loop. */
 const MAX_NEW_CHATS_PER_HOUR = 6;
 const MAX_PENDING_NEW_CHATS = 10;
-export { NEW_CHAT_SAYS };
 const MAX_PENDING = 20;
 /** How long the chat used by phone stays "the last one you used". */
 export const LAST_CHAT_FRESH_MS = 2 * 60 * 60_000;
@@ -656,9 +655,7 @@ export class MemoInbox {
     await this.dropStaleAudio();
     if (this.deps.prepareMacSays && !this.stopped) {
       const labels = [...doc.items, ...(doc.workspaces ?? []).flatMap((w) => w.chats)].map((i) => i.label);
-      await this.deps
-        .prepareMacSays([...new Set([...macFixedSays(), ...[...new Set(labels)].flatMap((l) => macLabelSays(l))])])
-        .catch(() => undefined);
+      await this.deps.prepareMacSays(macSays(labels)).catch(() => undefined);
     }
     if (this.deps.prepareReadBack && !this.stopped) {
       const labels = [...doc.items, ...(doc.workspaces ?? []).flatMap((w) => w.chats)].map((i) => i.label);

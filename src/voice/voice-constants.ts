@@ -8,6 +8,9 @@ export const PIN_FORMAT = new RegExp(`^\\d{${PIN_MIN_LENGTH},${PIN_MAX_LENGTH}}$
 /** Wrong PINs allowed in one call, on the gateway's dialog and on the Mac's inbound flow alike. */
 export const PIN_TRIES = 2;
 
+/** The chats read out in one menu without workspaces: a keypad's digits, and a menu a person can hold in mind. */
+export const MENU_CHOICES = 6;
+
 /** How long the Mac keeps a call's activity window open across a silent gap (10 minutes). */
 export const MEMO_HOLD_MAX_MS = 10 * 60_000;
 

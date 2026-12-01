@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { generateChannel } from "../remote/remote-crypto.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
-import { ASK_FAILED } from "./inbound-flow.js";
+import { ASK_FAILED } from "./prompts.js";
 import { MemoInbox, type MemoInboxDependencies } from "./memo-inbox.js";
 import {
   dirPath,

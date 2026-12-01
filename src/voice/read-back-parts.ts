@@ -1,4 +1,4 @@
-import { newChatReadBackParts as newChatPieces, readBackParts } from "./inbound-flow.js";
+import { HEARD_HEAD, newChatReadBackParts as newChatPieces, readBackParts } from "./prompts.js";
 import { groupLaterSentences, splitSentences } from "./natural-cache.js";
 
 /**
@@ -16,7 +16,7 @@ function cut(head: string, words: string, tail: string): string[] {
 
 /** The memo read-back ("I heard: <words>. Press 1 to send it to ...") as clips to make. */
 export function memoReadBackSpeech(text: string, label: string, ask = false): string[] {
-  return cut("I heard:", text, readBackParts("", label, ask).tail);
+  return cut(HEARD_HEAD, text, readBackParts("", label, ask).tail);
 }
 
 /** The new chat's read-back ("I'll start a new chat in X with Y: <words>. Say yes to start it, or no."). */
@@ -27,7 +27,7 @@ export function newChatReadBackSpeech(text: string, label: string, model: string
 
 /** The fixed parts of the memo read-back for these chats: made ahead so a call finds them in the cache. */
 export function fixedMemoReadBackSpeech(labels: readonly string[], ask = false): string[] {
-  return ["I heard:", ...new Set(labels.map((label) => readBackParts("", label, ask).tail))];
+  return [HEARD_HEAD, ...new Set(labels.map((label) => readBackParts("", label, ask).tail))];
 }
 
 /** The fixed parts of the new chat read-back for these workspaces, with the model's spoken name. */

@@ -1,9 +1,10 @@
 import type { ChoiceOption } from "../fleet/choices.js";
 import { PIN_MAX_LENGTH, PIN_TRIES } from "./voice-constants.js";
+import { answeredLine, CALL_PIN_ASK, SAYS } from "./prompts.js";
 
 /**
  * The keypad half of a call, with no dependency on the fleet: the Home Assistant gateway bundles
- * this file and `baresip-line.ts`, and nothing else of Squeak.
+ * this file, `prompts.ts` (which imports only voice-constants) and `baresip-line.ts`, and nothing else of Squeak.
  */
 
 /** What a call says and listens for (composed on the Mac by `script.ts`). */
@@ -73,14 +74,9 @@ export class CallDialog {
    */
   prompts(): string[] {
     const out = this.asksPin
-      ? [
-          `${this.script.greeting} Please enter your PIN, then press hash.`,
-          this.script.question,
-          "That PIN is not right. Try again, then press hash.",
-          "That PIN is not right. Goodbye.",
-        ]
+      ? [`${this.script.greeting} ${CALL_PIN_ASK}`, this.script.question, SAYS.pinAgain, SAYS.pinFail]
       : [`${this.script.greeting} ${this.script.question}`];
-    for (const option of this.script.options) out.push(`Sent ${option.letter}. Goodbye.`);
+    for (const option of this.script.options) out.push(answeredLine(option.letter));
     return out;
   }
 
@@ -92,7 +88,7 @@ export class CallDialog {
   start(): DialogAction[] {
     if (this.asksPin) {
       this.stage = "pin";
-      return [{ type: "play", text: `${this.script.greeting} Please enter your PIN, then press hash.` }];
+      return [{ type: "play", text: `${this.script.greeting} ${CALL_PIN_ASK}` }];
     }
     this.stage = "question";
     const play: DialogAction = { type: "play", text: `${this.script.greeting} ${this.script.question}` };
@@ -135,9 +131,9 @@ export class CallDialog {
     this.tries += 1;
     if (this.tries >= MAX_PIN_TRIES) {
       this.stage = "done";
-      return [{ type: "hangup", text: "That PIN is not right. Goodbye." }];
+      return [{ type: "hangup", text: SAYS.pinFail }];
     }
-    return [{ type: "play", text: "That PIN is not right. Try again, then press hash." }];
+    return [{ type: "play", text: SAYS.pinAgain }];
   }
 
   /** The question once more, after a follow-up (a status read out) has had its say. */
@@ -164,7 +160,7 @@ export class CallDialog {
     this.stage = "done";
     return [
       { type: "answer", letter: option.letter },
-      { type: "hangup", text: `Sent ${option.letter}. Goodbye.` },
+      { type: "hangup", text: answeredLine(option.letter) },
     ];
   }
 }
