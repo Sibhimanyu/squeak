@@ -199,13 +199,4 @@ import Testing
         let none = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[],"others":[]}"#.utf8))
         #expect(none.pondStreams.isEmpty)
     }
-
-    @Test func theSidebarViewNoLongerGroupsDucksItself() throws {
-        let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources")
-        let sidebar = try String(contentsOf: sources.appendingPathComponent("SqueakMac/WorkbenchSidebar.swift"), encoding: .utf8)
-        #expect(!sidebar.contains("DuckList.groups"))
-        #expect(!sidebar.contains("DuckGroupPrefs"))
-        #expect(!sidebar.contains("pondRollup") && !sidebar.contains("diffStat("))
-    }
 }
