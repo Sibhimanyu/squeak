@@ -130,7 +130,7 @@ extension AppModel {
     var setupFacts: SetupFacts {
         // A development link to Conductor counts only while the Conductor add-on is on.
         let link = isAddonOn("conductor") ? addons.hostLink : nil
-        let conductorHere = link?.reading?.hostInstalled
+        let hostHere = link?.reading?.hostInstalled
             ?? FileManager.default.fileExists(atPath: "/Applications/Conductor.app")
         let c = channels.channels
         let configured = (c?.telegram.configured ?? false) || (c?.cliq.oneWay ?? false) || (c?.cliq.twoWay ?? false)
@@ -138,7 +138,7 @@ extension AppModel {
         return SetupFacts(
             service: serviceFact,
             hooks: setup.hooks, hooksNeedUpdate: setup.hooksNeedUpdate, hooksProblem: setup.hooksProblem,
-            linkAvailable: link != nil, link: link?.reading, linkNeedUpdate: link?.needsServiceUpdate ?? false, hostInstalled: conductorHere,
+            linkAvailable: link != nil, link: link?.reading, linkNeedUpdate: link?.needsServiceUpdate ?? false, hostInstalled: hostHere,
             hostSkipped: setup.hostSkipped, notifications: setup.notifications,
             inputMonitoringOK: setup.inputMonitoringOK, channelsConfigured: configured)
     }

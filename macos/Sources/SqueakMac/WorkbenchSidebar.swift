@@ -463,7 +463,7 @@ struct WorkbenchSidebar: View {
                         running: mainRow.chats.contains { $0.isWorkingNow },
                         unread: mainRow.chats.contains { model.isUnread($0) },
                         streamState: StatusRollup.counting(mainRow.chats.map(\.chatStatus)).state,
-                        conductor: false,
+                        hostBadge: false,
                         diff: diffStat(mainRow),
                         onAdd: { model.openStart(pondKey: PondsModel.shared.key(forProject: native.id)) },
                         addHelp: "New duck in Main",
@@ -491,7 +491,7 @@ struct WorkbenchSidebar: View {
                         lifecycle: nativeWorkspace.flatMap { WorkspaceLifecycle.mark($0.state) },
                         runPort: run?.running == true ? (run?.port ?? nativeWorkspace?.port) : nil,
                         pinned: prefs.pins.contains(workspace.id),
-                        conductor: workspace.chats.contains { $0.showsHostBadge },
+                        hostBadge: workspace.chats.contains { $0.showsHostBadge },
                         diff: diffStat(workspace),
                         onAdd: nativeWorkspace.map { w in { model.openNewThread(projectId: w.projectId, workspaceId: w.id) } },
                         addHelp: "New duck in \(workspace.displayTitle)",
@@ -632,7 +632,7 @@ private struct FoldRow: View {
     var runPort: Int?
     var pinned = false
     /// Conductor holds this workspace: its mark sits after the name.
-    var conductor = false
+    var hostBadge = false
     /// The workspace's lines added and removed, when read.
     var diff: (added: Int, removed: Int)?
     /// The "+": always visible on a pond row (new branch), on hover on a branch row (new thread); nil where there is none.
@@ -788,7 +788,7 @@ private struct FoldRow: View {
                 // An open pond shows its chats, each with its own mark: the rollup would only repeat them.
                 if depth == 0, newLayout { newMarks }
                 if depth == 0, folded || count != nil, !(newLayout && hasNewMarks) { pondMark }
-                if conductor { ConductorMarker(size: 12) }
+                if hostBadge { HostMarker(size: 12) }
                 if pinned { Lucide(.pin, size: 11, color: Theme.subtle).accessibilityLabel("Pinned") }
                 Spacer(minLength: 0)
                 if depth == 1, !(hovering && onAdd != nil) { trailing }
@@ -875,7 +875,7 @@ struct WorkbenchChatRow: View {
                     Text(verbatim: model.workbenchTitle(session)).font(loud ? Typo.label : Typo.body)
                         .foregroundStyle(selected || loud ? Theme.ink : Theme.muted).lineLimit(1)
                 }
-                if session.showsHostBadge { ConductorMarker() }
+                if session.showsHostBadge { HostMarker() }
                 Spacer(minLength: 0)
                 if let branch {
                     Text(verbatim: branch).font(Typo.code).foregroundStyle(Theme.subtle).lineLimit(1).truncationMode(.middle)
@@ -951,7 +951,7 @@ struct SharedThreadRowView: View {
 }
 
 /// A plain SF Symbol after a title, 14pt, in the muted colour, where Conductor holds the chat. Tooltip "Conductor chat".
-struct ConductorMarker: View {
+struct HostMarker: View {
     var size: CGFloat = 14
 
     var body: some View {

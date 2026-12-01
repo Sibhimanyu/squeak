@@ -752,7 +752,7 @@ private struct WorkbenchTabs: View {
                                  Text(verbatim: model.workbenchTitle(s)).font(Typo.body.weight(model.isUnread(s) ? .semibold : .regular))
                                      .foregroundStyle(selected || model.isUnread(s) ? Theme.ink : Theme.muted).lineLimit(1).truncationMode(.tail)
                              }
-                             if s.showsHostBadge { ConductorMarker().fixedSize() }
+                             if s.showsHostBadge { HostMarker().fixedSize() }
                          }
                      })
         }
