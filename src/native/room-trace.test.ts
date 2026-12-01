@@ -13,9 +13,9 @@ import { TimelineLog } from "./timeline-log.js";
 import type { HostEvent } from "./host.js";
 import { rawDbForTests } from "./store-test-support.js";
 
-const iso = (minAgo: number): string => new Date(Date.now() - minAgo * 60_000).toISOString();
+const isoAgo = (minAgo: number): string => new Date(Date.now() - minAgo * 60_000).toISOString();
 
-function rig(members: number) {
+function rig(members: number, opts: { isPrivate?: (sessionId: string, projectId: string) => boolean } = {}) {
   const store = new NativeStore(":memory:");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trace-"));
   const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
@@ -26,10 +26,11 @@ function rig(members: number) {
     return s;
   };
   const log = new TimelineLog(rawDbForTests(store));
-  const trace = new RoomTrace({ store, room });
+  const trace = new RoomTrace({ store, room, ...(opts.isPrivate ? { isPrivate: opts.isPrivate } : {}) });
   const listeners: Array<(e: HostEvent) => void> = [];
   trace.attach({ on: (_n: string, l: any) => void listeners.push(l), off: () => undefined } as any);
-  const turn = (sessionId: string, turnId: string, labels: string[], opts: { room?: boolean } = {}) => {
+  const turn = (sessionId: string, turnId: string, labels: string[], opts: { room?: boolean; ago?: number } = {}) => {
+    const iso = (minAgo: number): string => isoAgo(minAgo + (opts.ago ?? 0));
     log.append(sessionId, {
       type: "turn.started",
       turnId,
@@ -104,6 +105,61 @@ describe("RoomTrace (16.2a)", () => {
     const r = rig(1);
     const s = r.chat("Upma");
     r.turn(s.id, "t1", ["Edit LoginPage.tsx"], { room: true });
+    await r.trace.idle();
+    expect(r.lines()).toEqual([]);
+  });
+
+  it("two changing turns 10 minutes apart leave one line that names both changes", async () => {
+    const r = rig(1);
+    const s = r.chat("Upma");
+    const updated: string[] = [];
+    r.room.on("post-updated", (row: { text: string }) => updated.push(row.text));
+    r.turn(s.id, "t1", ["Edit LoginPage.tsx"], { ago: 10 });
+    await r.trace.idle();
+    r.turn(s.id, "t2", ["Run git push origin work"]);
+    await r.trace.idle();
+    const rows = r.lines();
+    expect(rows.map((p) => p.text)).toEqual(["Upma changed the login page and pushed the changes for Sibhi"]);
+    expect(rows[0]!.editedAt).toBeFalsy();
+    expect(updated).toEqual(["Upma changed the login page and pushed the changes for Sibhi"]);
+  });
+
+  it("two file edits in a row say how many files", async () => {
+    const r = rig(1);
+    const s = r.chat("Upma");
+    r.turn(s.id, "t1", ["Edit LoginPage.tsx"], { ago: 10 });
+    await r.trace.idle();
+    r.turn(s.id, "t2", ["Edit SettingsPage.tsx"]);
+    await r.trace.idle();
+    expect(r.lines().map((p) => p.text)).toEqual(["Upma changed 2 files for Sibhi"]);
+  });
+
+  it("two changing turns 40 minutes apart leave two lines", async () => {
+    const r = rig(1);
+    const s = r.chat("Upma");
+    r.turn(s.id, "t1", ["Edit LoginPage.tsx"], { ago: 40 });
+    await r.trace.idle();
+    r.turn(s.id, "t2", ["Edit SettingsPage.tsx"]);
+    await r.trace.idle();
+    expect(r.lines().map((p) => p.text)).toEqual([
+      "Upma changed the login page for Sibhi",
+      "Upma changed the settings page for Sibhi",
+    ]);
+  });
+
+  it("turns that end together still settle into one line", async () => {
+    const r = rig(1);
+    const s = r.chat("Upma");
+    r.turn(s.id, "t1", ["Edit LoginPage.tsx"], { ago: 10 });
+    r.turn(s.id, "t2", ["Run git push origin work"]);
+    await r.trace.idle();
+    expect(r.lines()).toHaveLength(1);
+  });
+
+  it("a private Duck's turn leaves none", async () => {
+    const r = rig(1, { isPrivate: () => true });
+    const s = r.chat("Upma");
+    r.turn(s.id, "t1", ["Edit LoginPage.tsx"]);
     await r.trace.idle();
     expect(r.lines()).toEqual([]);
   });

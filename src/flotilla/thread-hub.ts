@@ -997,6 +997,13 @@ export class ThreadHub {
     return out;
   }
 
+  /** 16.2b: whether this chat is private in any pond of the project (the narrow question the Room's trace lines ask). */
+  isPrivateDuck(projectId: string, sessionId: string): boolean {
+    return !!this.host.registry.findOfProject(projectId, (p) =>
+      Object.values(p.threads).some((th) => th.private && th.sessionId === sessionId),
+    );
+  }
+
   /** A member's Mac asks the pond owner's Mac for its artifacts (`kind: "artifacts"`) or one file (`"artifact"`). */
   async requestArtifacts(pondId: string, id?: string): Promise<{ requestId: string; ownerName: string }> {
     const pond = this.host.activePond(pondId);

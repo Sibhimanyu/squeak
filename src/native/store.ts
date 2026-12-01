@@ -1693,6 +1693,18 @@ export class NativeStore {
     );
   }
 
+  /**
+   * 16.2b: Squeak rewrites the text of a line it wrote on a Duck's behalf (a trace line grows with the Duck's next change).
+   * Not an edit: `edited_at` stays unset, so no reader shows "(edited)". True when the post is there, not deleted, and the
+   * text changed.
+   */
+  updateRoomPostText(id: string, text: string): boolean {
+    return (
+      this.db.prepare("UPDATE room_posts SET text=? WHERE id=? AND deleted_at IS NULL AND text<>?").run(text, id, text)
+        .changes === 1
+    );
+  }
+
   /** 19.1: the author's delete: the row stays as a tombstone (text and detail cleared, reactions gone). True when it changed. */
   tombstoneRoomPost(id: string, at: number): boolean {
     const changed =

@@ -156,7 +156,12 @@ export async function runHost(supportDir: string): Promise<void> {
     contextPercent: (s) => host.contextOf(s)?.percent ?? null,
   });
   jobs.attach(host);
-  new RoomTrace({ store, room }).attach(host);
+  // A private Duck leaves no trace line: the Pond's private flag lives in Flotilla, reached through this one question.
+  new RoomTrace({
+    store,
+    room,
+    isPrivate: (sessionId, projectId) => flotilla?.service?.isPrivateDuck(projectId, sessionId) ?? false,
+  }).attach(host);
   workspaces.recover();
   for (const project of store.listProjects()) workspaces.reconcileGone(project.id);
   host.start();

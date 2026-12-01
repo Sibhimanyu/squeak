@@ -22,6 +22,7 @@ import {
   readRoomDoc,
   readRoomTaskDoc,
   roomDocOf,
+  TRACE_POST_PREFIX,
   taskDocId,
   taskDocOf,
   type RoomCanvasDoc,
@@ -551,7 +552,10 @@ export class RoomSync extends EventEmitter {
       if (!doc || inboxIds.has(doc.id)) continue;
       keep.add(doc.id);
       // An edit or a delete (19.4) writes the post again; a post the cloud already held as it is now has no mark yet.
-      const mark = threads ? `${row.editedAt ?? ""}:${row.deletedAt ?? ""}` : "";
+      // A trace line (16.2b) grows in place with the Duck's next change, with no edit stamp: its text is its mark.
+      const mark =
+        (threads ? `${row.editedAt ?? ""}:${row.deletedAt ?? ""}` : "") +
+        (row.id.startsWith(TRACE_POST_PREFIX) ? `:${row.text}` : "");
       const changed = known.has(doc.id) && (marks.get(doc.id) ?? mark) !== mark;
       marks.set(doc.id, mark);
       if ((known.has(doc.id) && !changed) || doc.at < floor) continue;
