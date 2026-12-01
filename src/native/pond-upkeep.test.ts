@@ -93,7 +93,8 @@ describe("pond upkeep tools", () => {
     expect(names).toEqual(
       expect.arrayContaining(["pond_appearance", "set_pond_icon", "set_pond_colour", "set_pond_labels"]),
     );
-    expect(names.filter((n) => /hide|rename|invite|member/.test(n))).toEqual([]);
+    // Whole snake_case words: `remember` (Memory) contains "member" but is not a member-management tool.
+    expect(names.filter((n) => /(^|_)(hide|rename|invite|member)(_|$)/.test(n))).toEqual([]);
     expect(TOOLS.find((t) => t.name === "pond_appearance")!.readOnly).toBe(true);
   });
 
