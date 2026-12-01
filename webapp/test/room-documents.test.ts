@@ -271,19 +271,42 @@ describe("Room documents: shared writers in, web readers out", () => {
     expect(readRoomTask(wire(plain))).toMatchObject({ approver: null, result: null });
   });
 
-  it("the web's Room readers stay more lenient than the shared ones (differences pinned; a planner call to tighten)", () => {
-    const long = "x".repeat(5000);
+  it("the web's Room readers are the shared strict ones: what a viewer no longer sees", () => {
+    const long = "x".repeat(2001);
     const from = { id: "m", name: "A" };
-    const lax = { id: "has space", text: long, at: 1, kind: "message", author: { kind: "person", name: "A" } };
-    // No `v`, `level` or `seq`, an id outside the URL-safe shape, text past 2000 characters: the shared reader refuses all.
-    expect(readRoomPost(lax, 5)).toMatchObject({ id: "has space", seq: 5 });
-    expect(readMemberPost({ v: 1, id: "has space", text: long, at: 1 }, 1, from)).not.toBeNull();
-    expect(readInboxDoc({ v: 1, id: "has space", text: long, at: 1 })).toBeNull();
-    // A canvas without `artboards`, a Task without `v`, `text` or `createdAt`, a bad `result`: web reads, shared refuses.
-    expect(readRoomPost({ ...lax, id: "p", canvases: [{ id: "c", title: "T", kind: "k" }] }, 1)?.canvases).toHaveLength(
-      1,
-    );
-    const task = { id: "t", messageId: "m", title: "T", state: "done", updatedAt: 1, result: 5 };
-    expect(readRoomTask(task)).toMatchObject({ result: null });
+    const ok = {
+      v: 1,
+      seq: 1,
+      id: "p1",
+      text: "hi",
+      at: 1,
+      kind: "message",
+      level: "room",
+      author: { kind: "person", name: "A" },
+    };
+    expect(readRoomPost(ok, 5)).toMatchObject({ id: "p1", seq: 5 });
+    // No v, seq or level: refused.
+    for (const k of ["v", "seq", "level"]) expect(readRoomPost({ ...ok, [k]: undefined }, 5)).toBeNull();
+    // Text past 2000 characters, or an id off the URL-safe shape: refused.
+    expect(readRoomPost({ ...ok, text: long }, 5)).toBeNull();
+    expect(readRoomPost({ ...ok, id: "has space" }, 5)).toBeNull();
+    // A bad replyTo drops only itself; an over-long author id refuses the post.
+    expect(readRoomPost({ ...ok, replyTo: "bad id" }, 5)?.replyTo).toBeNull();
+    expect(readRoomPost({ ...ok, author: { kind: "person", name: "A", id: "x".repeat(81) } }, 5)).toBeNull();
+    // A canvas without `artboards` is dropped.
+    expect(readRoomPost({ ...ok, canvases: [{ id: "c", title: "T", kind: "k" }] }, 1)?.canvases).toEqual([]);
+    expect(
+      readRoomPost({ ...ok, canvases: [{ id: "c", title: "T", kind: "k", artboards: 2 }] }, 1)?.canvases,
+    ).toHaveLength(1);
+    // A Member's message: text past 2000, a bad id or no `v` is refused, like the Owner's Mac refuses it.
+    expect(readMemberPost({ v: 1, id: "has space", text: "hi", at: 1 }, 1, from)).toBeNull();
+    expect(readMemberPost({ v: 1, id: "m1", text: long, at: 1 }, 1, from)).toBeNull();
+    expect(readMemberPost({ id: "m1", text: "hi", at: 1 }, 1, from)).toBeNull();
+    expect(readMemberPost({ v: 1, id: "m1", text: "hi", at: 1 }, 1, from)).not.toBeNull();
+    // A Task without `v`, `text` or `createdAt` is refused; a bad `result` refuses it too.
+    const task = { v: 1, id: "t", messageId: "m", title: "T", text: "", state: "done", createdAt: 1, updatedAt: 1 };
+    expect(readRoomTask(task)).not.toBeNull();
+    for (const k of ["v", "text", "createdAt"]) expect(readRoomTask({ ...task, [k]: undefined })).toBeNull();
+    expect(readRoomTask({ ...task, result: 5 })).toBeNull();
   });
 });

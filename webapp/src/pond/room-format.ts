@@ -1,9 +1,10 @@
 // The Room's cloud format as the browser draws it (docs/ponds.md, "The Room reaches Members"). The document shapes, kinds,
 // states and limits come from src/shared (`room-documents.ts`, `pond-wire.ts`); this file owns the web's own view types
-// (`RoomPost`, `RoomTask`), the readers that make them, and the three documents a Member's browser writes (`inboxDoc`,
-// `taskRequestDoc`, `startDuckDoc`; the daemon never writes those, it only reads them with `readInboxDoc`). The web's
-// readers are deliberately more lenient than the shared strict ones (no `v`, `level`, `seq`, id shape or `artboards`
-// checks, longer text), so they stay readers here and `webapp/test/room-documents.test.ts` pins each difference.
+// (`RoomPost`, `RoomTask`), the mappers that make them from the shared strict readers, and the three documents a Member's
+// browser writes (`inboxDoc`, `taskRequestDoc`, `startDuckDoc`; the daemon never writes those, it only reads them with
+// `readInboxDoc`). The web reads with the shared strict readers (03.2d): a document without `v`/`seq`/`level`, with text over
+// 2000 characters, or an id off the URL-safe shape is not drawn, exactly as the Owner's Mac would not read it;
+// `webapp/test/room-documents.test.ts` pins it.
 //
 // As of #122: the Room is kept whole in the cloud and ordered by the cloud's own `seq` (the feed row's, which replaces any `seq`
 // inside a document). Kind `room`: the Owner's posts, Duck lines and Pond lines (a message from "Squeak"), signed by the Owner's
@@ -11,8 +12,8 @@
 // or an ask for the Owner's Mac (`task:{messageId}`, `start:{...}`, `leave`, `removeDevice`), which is not a post. Kind `rtasks`:
 // Tasks. Kind `roomnote` (`trim`): the relay's plain note that it paged the oldest out (25 MB cap per Pond).
 
-import { ROOM_POST_KINDS, type RoomPostKind } from "../../../src/shared/room-documents.js";
-import { TASK_STATES, type TaskState } from "../../../src/shared/pond-wire.js";
+import { readInboxDoc, readRoomDoc, readRoomTaskDoc, type RoomPostKind } from "../../../src/shared/room-documents.js";
+import type { TaskState } from "../../../src/shared/pond-wire.js";
 import type { AnswerChoice, MemberAsk } from "../../../src/shared/pond-documents.js";
 import { newKey } from "./duck-format.js";
 
@@ -49,37 +50,21 @@ export interface RoomTask {
   updatedAt: number;
 }
 
-const rec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const str = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
-const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-
-/** One `room` document. `feedSeq` orders a post whose document carries no `seq` of its own (a later format). */
+/** One `room` document. `feedSeq` is the cloud's order, which replaces the document's own `seq`. */
 export function readRoomPost(value: unknown, feedSeq: number): RoomPost | null {
-  if (!rec(value) || !str(value["id"], 80) || !value["id"] || !str(value["text"], 80_000) || !num(value["at"]))
-    return null;
-  const kind = value["kind"];
-  const author = value["author"];
-  if (typeof kind !== "string" || !ROOM_POST_KINDS.includes(kind)) return null;
-  if (!rec(author) || (author["kind"] !== "person" && author["kind"] !== "agent")) return null;
-  if (!str(author["name"], 100) || !author["name"]) return null;
-  const canvases = Array.isArray(value["canvases"])
-    ? value["canvases"].flatMap((c) =>
-        rec(c) && str(c["id"], 80) && str(c["title"], 200) && str(c["kind"], 40)
-          ? [{ id: c["id"], title: c["title"], kind: c["kind"] }]
-          : [],
-      )
-    : [];
+  const doc = readRoomDoc(value);
+  if (!doc) return null;
   return {
-    id: value["id"],
+    id: doc.id,
     // The cloud's number is the one order everyone draws; the document's own `seq` is only the Owner's.
     seq: feedSeq,
-    author: { kind: author["kind"], id: str(author["id"], 80) ? author["id"] : null, name: author["name"] },
-    kind: kind as PostKind,
-    text: value["text"],
-    detail: str(value["detail"], 80_000) && value["detail"].trim() ? value["detail"] : null,
-    canvases,
-    replyTo: str(value["replyTo"], 80) && value["replyTo"] ? value["replyTo"] : null,
-    at: value["at"],
+    author: { kind: doc.author.kind, id: doc.author.id ?? null, name: doc.author.name },
+    kind: doc.kind,
+    text: doc.text,
+    detail: doc.detail ?? null,
+    canvases: (doc.canvases ?? []).map((c) => ({ id: c.id, title: c.title, kind: c.kind })),
+    replyTo: doc.replyTo ?? null,
+    at: doc.at,
   };
 }
 
@@ -88,41 +73,36 @@ export function readRoomPost(value: unknown, feedSeq: number): RoomPost | null {
  * leaving, ending a device) is not a post: null.
  */
 export function readMemberPost(value: unknown, feedSeq: number, from: { id: string; name: string }): RoomPost | null {
-  if (!rec(value) || value["v"] !== 1 || !str(value["id"], 80) || !value["id"]) return null;
-  if (!str(value["text"], 80_000) || !value["text"].trim() || !num(value["at"])) return null;
+  const doc = readInboxDoc(value);
+  if (!doc || doc.act || doc.task || !doc.text.trim()) return null;
+  // An ask the shared reader could not parse reads there as a plain message; here it is still not a post.
+  const raw = value as Record<string, unknown>;
   for (const ask of ["task", "start", "leave", "removeDevice", "ask", "withdraw", "answer"])
-    if (value[ask] !== undefined) return null;
+    if (raw[ask] !== undefined) return null;
   return {
-    id: value["id"],
+    id: doc.id,
     seq: feedSeq,
     author: { kind: "person", id: from.id, name: from.name },
     kind: "message",
-    text: value["text"],
+    text: doc.text,
     detail: null,
     canvases: [],
-    replyTo: str(value["replyTo"], 80) && value["replyTo"] ? value["replyTo"] : null,
-    at: value["at"],
+    replyTo: doc.replyTo ?? null,
+    at: doc.at,
   };
 }
 
 export function readRoomTask(value: unknown): RoomTask | null {
-  if (!rec(value) || !str(value["id"], 80) || !value["id"] || !str(value["messageId"], 80)) return null;
-  if (
-    !str(value["title"], 300) ||
-    typeof value["state"] !== "string" ||
-    !(TASK_STATES as readonly string[]).includes(value["state"])
-  )
-    return null;
-  if (!num(value["updatedAt"])) return null;
-  const approval = value["needsApproval"];
+  const doc = readRoomTaskDoc(value);
+  if (!doc) return null;
   return {
-    id: value["id"],
-    messageId: value["messageId"],
-    title: value["title"],
-    state: value["state"] as TaskState,
-    approver: rec(approval) && str(approval["name"], 100) ? approval["name"] : null,
-    result: str(value["result"], 1000) && value["result"] ? value["result"] : null,
-    updatedAt: value["updatedAt"],
+    id: doc.id,
+    messageId: doc.messageId,
+    title: doc.title,
+    state: doc.state,
+    approver: doc.needsApproval?.name ?? null,
+    result: doc.result ?? null,
+    updatedAt: doc.updatedAt,
   };
 }
 
