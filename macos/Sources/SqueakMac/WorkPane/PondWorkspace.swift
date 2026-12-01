@@ -61,6 +61,7 @@ extension AppModel {
     func closePondItem(_ item: TabItem) {
         guard let workspace = pondWorkspace else { return }
         let wasCurrent = tabStore.currentPondItem(workspace.project.id) == item
+        if let tool = item.railTool { RailPopoverState.shared.tabClosed(tool) }
         updatePondItems(in: workspace.project.id) { $0.closePondItem(item, in: workspace.project.id) }
         if wasCurrent { returnToParent(of: item, pond: workspace.pond) }
     }

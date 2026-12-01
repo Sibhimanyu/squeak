@@ -10,8 +10,8 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
 
     /// What picking the icon does.
     public enum Opens: Equatable, Sendable {
-        /// A one-shot list anchored to the icon; picking an item opens it as a tab and closes the list. Nothing pins it.
-        case popover
+        /// The one popout anchored to the icon (spec 09): the tool's list, an item previewed beside it, Expand to a tab.
+        case popout
         /// A tab in the centre.
         case tab
         /// The side pane beside the centre (the Terminal).
@@ -20,9 +20,18 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
 
     public var opens: Opens {
         switch self {
-        case .changes, .files, .artifacts, .tasks: .popover
+        case .changes, .files, .artifacts, .tasks: .popout
         case .notebook: .tab
         case .terminal: .pane
+        }
+    }
+
+    /// Picking an item previews it inside the popout and Expand makes a tab (09.1: Changes, Files, Artifacts). Tasks is a list
+    /// only until its own slice, so it shows no Expand.
+    public var hasPreview: Bool {
+        switch self {
+        case .changes, .files, .artifacts: true
+        case .tasks, .notebook, .terminal: false
         }
     }
 

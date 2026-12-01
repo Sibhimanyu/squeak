@@ -2,29 +2,24 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-// DESIGN.md 8.12: the rail's one-shot lists. Each is a popover anchored to its icon; picking a row opens a tab (the
-// existing open-tab API on AppModel) and closes the popover. Nothing pins them. Labels are never cut: a long name widens
+// DESIGN.md 8.12 / spec 09: the rail tools' list content. These views draw lists only; `ToolHost` puts them in a container
+// (the popout or an expanded tab) and previews the picked item beside them. Picking a row reports the item through `pick`
+// (the host decides what that means); Tasks has no preview and acts on the row. Labels are never cut: a long name widens
 // the row and the list scrolls sideways, like the strip's "all tabs" list.
 
 private enum RailPopoverMetrics {
-    static let width: CGFloat = 380
-    static let height: CGFloat = 460
+    static let width = CGFloat(ToolPopoutMetrics.listWidth)
 }
 
-/// The list's frame: a quiet title line, then the scrolling body.
-private struct RailPopoverFrame<Content: View>: View {
-    let title: String
+/// The list's body: fills the room its host gives it (the popout's fixed height, or the whole tab).
+private struct RailListFrame<Content: View>: View {
     @ViewBuilder let content: Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(verbatim: title).font(Typo.label).foregroundStyle(Theme.muted)
-                .padding(.horizontal, Space.m).frame(height: 34, alignment: .leading)
-            Rectangle().fill(Theme.line).frame(height: 1)
-            content
-        }
-        .frame(width: RailPopoverMetrics.width, height: RailPopoverMetrics.height)
-        .background(Theme.bg)
+        VStack(alignment: .leading, spacing: 0) { content }
+            .frame(width: RailPopoverMetrics.width)
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(Theme.bg)
     }
 }
 
@@ -81,16 +76,16 @@ private struct RailEmptyLine: View {
 
 // MARK: Changes
 
-/// Flow: the person opens Changes to see what Ducks changed and picks a file to read its diff in a tab, or picks
-/// "Review all from <Duck>" to read every change of that Duck in one tab. On the Dashboard and in the Room the list is
+/// Flow: the person opens Changes to see what Ducks changed and picks a file to read its diff beside the list, or picks
+/// "Review all from <Duck>" to read every change of that Duck there. On the Dashboard and in the Room the list is
 /// the whole Pond's, by Duck; in a Duck it is that Duck's only.
 struct RailChangesPopover: View {
     let scope: WorkPaneScope
-    let close: () -> Void
+    let pick: (TabItem) -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        RailPopoverFrame(title: "Changes") {
+        RailListFrame {
             let sections = RailChangesSource.sections(scope: scope, model: model)
             let filter = RailPopoverState.shared.changesFilter
             if let filter { filterBar(filter) }
@@ -167,13 +162,11 @@ struct RailChangesPopover: View {
     }
 
     private func open(_ row: RailChangeRow, in section: RailChangeSection) {
-        if let session = session(section) { model.openPondDiff(session: session, path: row.path, stream: stream(section)) }
-        close()
+        if let session = session(section) { pick(.diff(session: session.key.stringValue, path: row.path, stream: stream(section))) }
     }
 
     private func reviewAll(_ section: RailChangeSection) {
-        if let session = session(section) { model.openPondDiff(session: session, path: nil, stream: stream(section)) }
-        close()
+        if let session = session(section) { pick(.reviewAll(session: session.key.stringValue, stream: stream(section))) }
     }
 }
 
@@ -248,18 +241,18 @@ extension WorkPaneScope {
 
 // MARK: Artifacts
 
-/// Flow: the person opens Artifacts to find something a Duck made and picks it to read it full size in a tab. The whole
+/// Flow: the person opens Artifacts to find something a Duck made and picks it to read it beside the list. The whole
 /// Pond's artifacts are listed, the current Duck's own first.
 struct RailArtifactsPopover: View {
     let scope: WorkPaneScope
-    let close: () -> Void
+    let pick: (TabItem) -> Void
     @Environment(AppModel.self) private var model
     @State private var query = ""
 
     private var projectId: String? { model.pondWorkspace?.project.id }
 
     var body: some View {
-        RailPopoverFrame(title: "Artifacts") {
+        RailListFrame {
             if let projectId {
                 let feed = ArtifactsStore.shared.model(for: projectId)
                 let groups = RailArtifacts.groups(feed.items, currentDuckId: currentDuckId, query: query)
@@ -312,8 +305,7 @@ struct RailArtifactsPopover: View {
     }
 
     private func open(_ item: ArtifactItem, projectId: String) {
-        model.openArtifact(pond: PondsModel.shared.key(forProject: projectId), path: item.path)
-        close()
+        pick(.artifact(pond: PondsModel.shared.key(forProject: projectId), path: item.path))
     }
 }
 
@@ -326,7 +318,7 @@ struct RailTasksPopover: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        RailPopoverFrame(title: "Tasks") {
+        RailListFrame {
             let rows = rows()
             if rows.isEmpty {
                 RailEmptyLine(text: RailTasks.emptyLine)
@@ -362,10 +354,10 @@ struct RailTasksPopover: View {
 // MARK: Files
 
 /// Flow: the person opens Files to find a file: types in the search, or picks from Recent (opened or shown by Ducks),
-/// or walks the tree of the Pond's folder (in a Duck, that Duck's Stream). Picking a file opens it as a tab.
+/// or walks the tree of the Pond's folder (in a Duck, that Duck's Stream). Picking a file previews it beside the list.
 struct RailFilesPopover: View {
     let scope: WorkPaneScope
-    let close: () -> Void
+    let pick: (TabItem) -> Void
     @Environment(AppModel.self) private var model
 
     private var root: String? {
@@ -376,9 +368,9 @@ struct RailFilesPopover: View {
     }
 
     var body: some View {
-        RailPopoverFrame(title: "Files") {
+        RailListFrame {
             if let root, FileManager.default.fileExists(atPath: root) {
-                FilesList(files: model.filesModel(root: root), root: root, close: close)
+                FilesList(files: model.filesModel(root: root), root: root, pick: pick)
             } else {
                 RailEmptyLine(text: "This folder is not on this Mac.")
                 Spacer(minLength: 0)
@@ -390,7 +382,7 @@ struct RailFilesPopover: View {
 private struct FilesList: View {
     let files: FilesModel
     let root: String
-    let close: () -> Void
+    let pick: (TabItem) -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -399,7 +391,7 @@ private struct FilesList: View {
                 Lucide(.search, size: 13, color: Theme.muted)
                 TextField("Find a file", text: Bindable(files).filter).textFieldStyle(.plain).font(Typo.body)
                     .accessibilityLabel("Find a file")
-                    .onSubmit { if let first = files.filtered.first { pick(first) } }
+                    .onSubmit { if let first = files.filtered.first { choose(first) } }
                 if files.isFiltering {
                     Button { files.filter = "" } label: { Lucide(.x, size: 12, color: Theme.muted).frame(width: 20, height: 20) }
                         .buttonStyle(.squeakPlain).accessibilityLabel("Clear the search")
@@ -432,7 +424,7 @@ private struct FilesList: View {
                     let item = TabItem(.file, id)
                     let path = item.fileSource?.path ?? id
                     RailPickRow(title: ChangesPresentation.fileName(path), detail: ChangeListing.split(path).folder.nilIfEmpty,
-                                action: { model.openPondItem(item); close() },
+                                action: { pick(item) },
                                 leading: { Lucide(.fileText, size: 13, color: Theme.muted) }, trailing: { EmptyView() })
                 }
             }
@@ -447,13 +439,13 @@ private struct FilesList: View {
 
     private func fileRow(_ path: String) -> some View {
         RailPickRow(title: ChangesPresentation.fileName(path), detail: ChangeListing.split(path).folder.nilIfEmpty,
-                    action: { pick(path) }, leading: { Lucide(.fileText, size: 13, color: Theme.muted) }, trailing: { EmptyView() })
+                    action: { choose(path) }, leading: { Lucide(.fileText, size: 13, color: Theme.muted) }, trailing: { EmptyView() })
     }
 
     private func treeRow(_ row: FileRow) -> some View {
         let e = row.entry
         return Button {
-            if e.isDirectory { files.toggle(e.path) } else { pick(e.path) }
+            if e.isDirectory { files.toggle(e.path) } else { choose(e.path) }
         } label: {
             HStack(spacing: 5) {
                 Group {
@@ -472,8 +464,5 @@ private struct FilesList: View {
         .accessibilityLabel(e.isDirectory ? "\(e.name), folder, \(row.expanded ? "open" : "closed")" : e.name)
     }
 
-    private func pick(_ path: String) {
-        files.openFile(path)
-        close()
-    }
+    private func choose(_ path: String) { pick(.pondFile(root: root, path: path)) }
 }
