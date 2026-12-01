@@ -237,3 +237,8 @@ export function waitingLine(name: string, holder: string): string {
 export function needsYouLine(name: string): string {
   return `${name} needs you`;
 }
+
+/** The one quiet Room line for an Always allow (13.6): "Sibhi let Asha start Ducks". Names are the shown names (left/Former marks). */
+export function grantedLine(owner: string, person: string, action: "start-duck" | "message-duck"): string {
+  return `${owner} let ${person} ${action === "start-duck" ? "start Ducks" : "message Ducks"}`;
+}

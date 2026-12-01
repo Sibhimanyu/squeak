@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import { check, duckName, needsYouLine, personName, refusal, RULE, statusLine, waitingLine } from "./room-voice.js";
+import {
+  check,
+  duckName,
+  grantedLine,
+  needsYouLine,
+  personName,
+  refusal,
+  RULE,
+  statusLine,
+  waitingLine,
+} from "./room-voice.js";
 
 // The two real posts a Duck made in the owner's Room, and a plain rewrite of each.
 const POST_ONE =
@@ -144,5 +154,12 @@ describe("RoomVoice names", () => {
   it("fixed lines are plain and pass the check", () => {
     for (const t of [waitingLine("Upma", "Tilly"), needsYouLine("Upma")]) expect(check(t)).toEqual({ ok: true });
     expect(waitingLine("Upma", "Tilly")).not.toMatch(/lock|Stream/i);
+  });
+});
+
+describe("RoomVoice.grantedLine", () => {
+  it("says an Always allow in one quiet line", () => {
+    expect(grantedLine("Sibhi", "Asha", "start-duck")).toBe("Sibhi let Asha start Ducks");
+    expect(grantedLine("Sibhi", "Asha (left)", "message-duck")).toBe("Sibhi let Asha (left) message Ducks");
   });
 });

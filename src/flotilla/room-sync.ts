@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 
 import { logger } from "../utils/logger.js";
 import { isSqueakLine, Room, RoomError, ROOM_MAX_TEXT } from "../native/room.js";
-import { ALLOWED_REF } from "./types.js";
+import { ALLOWED_ONCE_REF, ALLOWED_REF } from "./types.js";
 import { AttachmentError, checkAttachments } from "../native/room-attachments.js";
 import { blobView, type BlobRef } from "./blobs.js";
 import { TaskError, type RoomTasks, type TaskOrigin } from "../native/room-tasks.js";
@@ -276,11 +276,14 @@ export class RoomSync extends EventEmitter {
         // A declined Duck request keeps the request's id in the line, so the Member's Mac can stop saying "Waiting".
         id: ripple.ref?.startsWith(ALLOWED_REF)
           ? `ln-ok-${ripple.ref.slice(ALLOWED_REF.length)}`
-          : ripple.ref
-            ? `ln-dec-${ripple.ref}`
-            : `ln-${ripple.id}`,
+          : ripple.ref?.startsWith(ALLOWED_ONCE_REF)
+            ? `ln-ok-${ripple.ref.slice(ALLOWED_ONCE_REF.length)}`
+            : ripple.ref
+              ? `ln-dec-${ripple.ref}`
+              : `ln-${ripple.id}`,
         author: { kind: "squeak", name: "Squeak" },
-        kind: "message",
+        // Allow once is a signal only (the Member's Mac stops saying "Waiting"): a `working` line, which no Room feed shows.
+        kind: ripple.ref?.startsWith(ALLOWED_ONCE_REF) ? "working" : "message",
         level: "room",
         text: text.slice(0, ROOM_MAX_TEXT),
         at: ripple.at,
@@ -536,6 +539,7 @@ export class RoomSync extends EventEmitter {
       have.add(doc.id);
       if (doc.id.startsWith("ln-dec-")) declined.push(doc.id.slice("ln-dec-".length));
       if (doc.id.startsWith("ln-ok-")) allowed.push(doc.id.slice("ln-ok-".length));
+      if (doc.id.startsWith("ln-ok-") && doc.kind === "working") continue; // Allow once: a signal, not a line
       entries.push({ post: doc, seq: d.seq });
     }
     for (const d of inboxDocs) {
