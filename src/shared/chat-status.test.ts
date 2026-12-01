@@ -6,6 +6,7 @@ import {
   classify,
   isBusyStatus,
   isWaitingStatus,
+  needsYouOrder,
   RECENT_MS,
   rollup,
   STALL_MS,
@@ -235,5 +236,40 @@ describe("stallOf: the one clock (01.10a)", () => {
 
   it("feeds classify: stalled needs you", () => {
     expect(reasonOf({ status: "working", stalled: stalled(200_000) })).toBe("stalled");
+  });
+});
+
+describe("urgency (13.7b)", () => {
+  const c = (input: ChatStatusInput) => classify(input, ctx);
+  const working = c({ status: "working" });
+  it("Needs-you order puts now before whenever, then newest first", () => {
+    const items = [
+      { id: "old-now", urgency: "now" as const, since: ago(3000) },
+      { id: "new-whenever", urgency: "whenever" as const, since: ago(1000) },
+      { id: "new-now", since: ago(2000) },
+      { id: "old-whenever", urgency: "whenever" as const, since: ago(5000) },
+    ];
+    const ordered = needsYouOrder(items, (i) => ({ urgency: i.urgency, since: i.since }));
+    expect(ordered.map((i) => i.id)).toEqual(["new-now", "old-now", "new-whenever", "old-whenever"]);
+    expect(items[0]?.id).toBe("old-now"); // input untouched
+  });
+  it("ties and missing dates stay stable", () => {
+    const items = [{ id: "a" }, { id: "b" }];
+    expect(needsYouOrder(items, () => ({})).map((i) => i.id)).toEqual(["a", "b"]);
+  });
+  it("classify carries the ask's urgency onto needsYou", () => {
+    expect(c({ status: "awaiting_answer", askUrgency: "whenever" }).needsYou?.urgency).toBe("whenever");
+    expect(c({ status: "awaiting_answer" }).needsYou?.urgency).toBeUndefined();
+  });
+  it("transition emits no notice for a whenever ask", () => {
+    expect(transition(working, c({ status: "awaiting_answer", askUrgency: "whenever" }))).toBeNull();
+    expect(transition(working, c({ status: "awaiting_answer", askUrgency: "now" }))).toEqual({ kind: "question" });
+  });
+  it("a whenever ask that becomes urgent notices once", () => {
+    const quiet = c({ status: "awaiting_answer", askUrgency: "whenever" });
+    expect(transition(quiet, c({ status: "awaiting_answer", askUrgency: "now" }))).toEqual({ kind: "question" });
+    expect(
+      transition(c({ status: "awaiting_answer" }), c({ status: "awaiting_answer", askUrgency: "now" })),
+    ).toBeNull();
   });
 });

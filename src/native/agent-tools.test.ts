@@ -526,7 +526,7 @@ describe("typed asks (13.7a)", () => {
         params: { name: "post_to_room", arguments: { kind: "needs", text: "Which database should I use?", ...args } },
       }) as Promise<any>;
     const askOnThread = () => room.threads(project.id).find((t) => t.sessionId === s.id)?.ask;
-    return { store, s, needs, askOnThread, pid: project.id };
+    return { store, s, needs, askOnThread, pid: project.id, room, dir, project, tools };
   }
 
   it("refuses format choices with one choice and accepts two", async () => {
@@ -564,6 +564,31 @@ describe("typed asks (13.7a)", () => {
     r.store.setStatus(r.s.id, "idle");
     expect(r.askOnThread()).toMatchObject({ format: "yesno", urgency: "whenever" });
     expect(r.askOnThread()?.options.map((o) => o.text)).toEqual(["Yes", "No"]);
+  });
+
+  it("Room.needsYouOrder lists urgent asks before whenever ones, newest first, and the page carries it", async () => {
+    const r = rig();
+    const s2 = r.store.createSession({
+      cwd: r.dir,
+      agent: "claude",
+      model: "m",
+      permissionMode: "default",
+      title: "Bo",
+    });
+    r.store.attachSessionToDuck(r.store.createDuck({ projectId: r.pid, name: "Bo" }).id, s2.id);
+    const ask = (id: string, args: Record<string, unknown>) =>
+      handleMcpMessage(r.tools, id, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "post_to_room", arguments: { kind: "needs", text: "Which?", ...args } },
+      });
+    await ask(r.s.id, { urgency: "whenever" });
+    await ask(s2.id, { urgency: "now" });
+    r.store.setStatus(r.s.id, "idle");
+    r.store.setStatus(s2.id, "idle");
+    expect(r.room.needsYouOrder(r.pid)).toEqual([s2.id, r.s.id]);
+    expect(r.room.page(r.pid, {}).needsYouOrder).toEqual([s2.id, r.s.id]);
   });
 
   it("maps an AskUserQuestion's options to choices with urgency now, and no options to text", () => {
