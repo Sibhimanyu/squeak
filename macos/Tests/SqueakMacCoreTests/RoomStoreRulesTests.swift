@@ -1,9 +1,10 @@
 import Foundation
 import Testing
+@testable import SqueakMacCore
 
 /// 05.18 stage B characterisation: the Room rules `PondRoomModel` and `PondRoomStore` followed inline (in the app target,
-/// which tests cannot import), pinned as pure functions exactly as they were written there. The next commit moves them to
-/// SqueakMacCore and these same cases then run against the moved code.
+/// which tests cannot import), pinned as pure functions exactly as they were written there. They now live in SqueakMacCore
+/// (`RoomStoreRules.swift`); `RoomStoreMovedRulesTests` holds the moved code to the pinned behaviour.
 enum LegacyRoomRules {
     static func seenKey(_ projectId: String) -> String { "squeak.room.seenAt.\(projectId)" }
     /// `markSeen`: what is written, nil when nothing is.
@@ -54,5 +55,34 @@ enum LegacyRoomRules {
         #expect(LegacyRoomRules.queuedOwner(nil) == LegacyRoomRules.ownerAwayLine)
         #expect(LegacyRoomRules.queuedOwner("") == "")
         #expect(LegacyRoomRules.queuedOwner("x") == "x")
+    }
+}
+
+@Suite struct RoomStoreMovedRulesTests {
+    @Test func movedRulesMatchThePinnedOnes() {
+        #expect(RoomVisit.seenKey(projectId: "p1") == LegacyRoomRules.seenKey("p1"))
+        let ints: [Int64?] = [nil, 0, 4, 5, 6]
+        for n in ints { for s in ints { #expect(RoomVisit.markToWrite(newest: n, stored: s) == LegacyRoomRules.markToWrite(newest: n, stored: s)) } }
+        for text in ["", "  \n", " hi ", "hi"] { for n in 0...2 { for member in [false, true] {
+            #expect(RoomPostRules.accepts(text: text, attachmentCount: n, member: member) == LegacyRoomRules.accepts(text: text, attachmentCount: n, member: member))
+        } } }
+        #expect(RoomPostRules.clean("\t hi there \n") == LegacyRoomRules.clean("\t hi there \n"))
+        #expect(RoomOwnerLine.away == LegacyRoomRules.ownerAwayLine)
+        for line in [nil, "", "Back soon"] as [String?] {
+            #expect(RoomOwnerLine.streamed(line) == LegacyRoomRules.streamedOwner(line))
+            #expect(RoomOwnerLine.queued(line) == LegacyRoomRules.queuedOwner(line))
+        }
+    }
+
+    @Test func theRegistryMakesOnePerKeyAndKeepsIt() {
+        final class Box {}
+        var registry = KeyedRegistry<Box>()
+        var made = 0
+        let a = registry.value(for: "a") { made += 1; return Box() }
+        let again = registry.value(for: "a") { made += 1; return Box() }
+        let b = registry.value(for: "b") { made += 1; return Box() }
+        #expect(a === again)
+        #expect(a !== b)
+        #expect(made == 2)
     }
 }
