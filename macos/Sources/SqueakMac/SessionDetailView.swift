@@ -113,6 +113,8 @@ struct SessionDetail: View {
     /// row, Stop and the composer's ↵ / ⌘↵ routing never wait for the host's first word.
     private var liveWorking: Bool { model.effectiveWorking(session) }
     /// The status as the timeline and dock take it, built from `chatStatus` (`HostSession.drawnState`).
+    /// The gate twin of `liveWorking`: the turn is running, including a stalled or looping one (`chatStatus.busy`).
+    private var liveInFlight: Bool { model.effectiveTurnInFlight(session) }
     private var shownState: SessionState { session.drawnState(working: liveWorking) }
     /// The timeline's rows without its working row: the working row is drawn last, below the turn's steps.
     /// Computed once per change (`ChatRowsCache`), not once per read: the body asks for it many times.
@@ -183,7 +185,7 @@ struct SessionDetail: View {
     private func historyHandle(for m: ChatMessage) -> HistoryHandle? {
         guard isNative, m.role == .user, let hid = model.hostId(session),
               let turn = NativeHistory.turn(forMessageId: m.id, in: model.history.turns(for: hid)) else { return nil }
-        return HistoryHandle(session: session, turn: turn, disabled: NativeHistory.disabledReason(working: isWorking || liveWorking))
+        return HistoryHandle(session: session, turn: turn, disabled: NativeHistory.disabledReason(working: isWorking || liveInFlight))
     }
     private var canStop: Bool { dock.canStop }
     private func stop() { Task { if isNative { await model.nativeInterrupt(session) } else { await model.stopChat(session) } } }
@@ -248,7 +250,7 @@ struct SessionDetail: View {
             if isNative {
                 Button("Fork this chat") { model.forkChat(session) }
                     .keyboardShortcut(.return, modifiers: [.command, .option])
-                    .disabled(isWorking || liveWorking)
+                    .disabled(isWorking || liveInFlight)
                     .opacity(0).accessibilityHidden(true)
             }
         }
@@ -617,7 +619,7 @@ struct SessionDetail: View {
 
     /// The agent's last message, when it is the last thing in the chat and the chat needs you.
     private var needsYouMessageID: String? {
-        guard !liveWorking, session.chatStatus?.needsYou?.reason != .failed, let last = model.displayMessages.last, last.role == .assistant else { return nil }
+        guard !liveInFlight, session.chatStatus?.needsYou?.reason != .failed, let last = model.displayMessages.last, last.role == .assistant else { return nil }
         return last.id
     }
 
@@ -852,7 +854,7 @@ struct SessionDetail: View {
     /// While the agent is mid-turn a message is either queued behind the turn or steered into it.
     /// Claude's turn is also open while it waits on a foreground duckling (`session.turnOpen`): the chat reads as ready,
     /// but a message is queued or steered into that turn.
-    private var working: Bool { liveWorking || session.turnOpen == true }
+    private var working: Bool { liveInFlight || session.turnOpen == true }
 
     private var hasText: Bool { !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     /// While a card waits the duck primary is on the card and Send is off (DESIGN.md §8.10).

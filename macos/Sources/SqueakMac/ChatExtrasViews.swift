@@ -12,7 +12,7 @@ struct ChatSetupLine: View {
     var inline = false
     @Environment(AppModel.self) private var model
 
-    private var midTurn: Bool { model.effectiveWorking(session) || session.isBlockedOnAsk && session.pendingQuestion == nil }
+    private var midTurn: Bool { model.effectiveTurnInFlight(session) || session.isBlockedOnAsk && session.pendingQuestion == nil }
 
     var body: some View {
         if let line = extras.setupLine {
@@ -62,7 +62,7 @@ struct ChatActionsMenu: View {
     let session: HostSession
     @Environment(AppModel.self) private var model
 
-    private var resting: Bool { !model.effectiveWorking(session) && !(session.isBlockedOnAsk && session.pendingQuestion == nil) }
+    private var resting: Bool { !model.effectiveTurnInFlight(session) && !(session.isBlockedOnAsk && session.pendingQuestion == nil) }
 
     var body: some View {
         SqueakMenu {

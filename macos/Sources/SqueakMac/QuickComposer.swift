@@ -434,7 +434,7 @@ struct QuickComposerView: View {
                     placeholder: placeholder,
                     isEnabled: !state.sending, focusToken: state.focus, onSend: { send(primaryMode) }, onEscape: close,
                     onContentHeight: { fieldHeight = $0 }, fontSize: 16,
-                    onOptionReturn: target?.isWorkingNow == true ? { send(model.sendDefault.other) } : nil,
+                    onOptionReturn: target?.isTurnInFlight == true ? { send(model.sendDefault.other) } : nil,
                     onImages: canAttach ? { state.images.add($0) } : nil
                 )
                 .frame(height: dictation.state.showsMeter ? 0 : min(max(fieldHeight, QuickLayout.minFieldHeight), QuickLayout.maxFieldHeight))
@@ -494,7 +494,7 @@ struct QuickComposerView: View {
     private var hints: some View {
         HStack(spacing: 8) {
             Text("⌘↩ send")
-            if target?.isWorkingNow == true { Text("·").foregroundStyle(Theme.subtle); Text("⌥↩ \(SendDefault.title(model.sendDefault.other).lowercased())") }
+            if target?.isTurnInFlight == true { Text("·").foregroundStyle(Theme.subtle); Text("⌥↩ \(SendDefault.title(model.sendDefault.other).lowercased())") }
             Text("·").foregroundStyle(Theme.subtle)
             Text("esc close")
         }
@@ -525,7 +525,7 @@ struct QuickComposerView: View {
     }
 
     /// Return and the arrow follow Settings › Sending while the chat works; a chat at rest just sends.
-    private var primaryMode: SendMode { target?.isWorkingNow == true ? model.sendDefault.primary : .queue }
+    private var primaryMode: SendMode { target?.isTurnInFlight == true ? model.sendDefault.primary : .queue }
 
     private var sendButton: some View {
         Button { send(primaryMode) } label: {
@@ -536,7 +536,7 @@ struct QuickComposerView: View {
         }
         .buttonStyle(.squeakPlain)
         .disabled(!canSend)
-        .accessibilityLabel(target?.isWorkingNow == true ? SendDefault.title(model.sendDefault.primary) : "Send")
+        .accessibilityLabel(target?.isTurnInFlight == true ? SendDefault.title(model.sendDefault.primary) : "Send")
     }
 
     private var canSend: Bool {
@@ -661,7 +661,7 @@ struct QuickComposerView: View {
         // Images are saved into the chat's folder only now; if that fails nothing is sent and everything stays.
         guard let outgoing = state.images.prepareToSend(text: text, folder: target?.cwd) else { return }
         let epoch = state.epoch
-        let mode: SendMode = target?.isWorkingNow == true ? mode : .queue
+        let mode: SendMode = target?.isTurnInFlight == true ? mode : .queue
         state.beginSend(to: key)
         Task {
             let r = await model.send(outgoing, to: key, mode: mode)

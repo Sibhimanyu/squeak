@@ -198,7 +198,7 @@ struct PopupSessionFooter: View {
 
     var body: some View {
         let session = model.session(key)
-        let working = session?.isWorkingNow == true
+        let working = session?.isTurnInFlight == true
         let canSend = session.map { model.canSend($0) } ?? false
         VStack(spacing: 0) {
             PopupDivider()

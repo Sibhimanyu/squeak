@@ -384,7 +384,7 @@ struct OpenInItems: View {
 
     private var canOpen: Bool { session.capabilities.openInHost.isSupported }
     private var hasActions: Bool { session.conductorSessionId != nil && model.workspaceRepos != nil }
-    private var resting: Bool { !session.isWorkingNow && !session.isBlockedOnAsk }
+    private var resting: Bool { !session.isTurnInFlight && !session.isBlockedOnAsk }
 
     var body: some View {
         if canOpen {

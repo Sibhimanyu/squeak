@@ -302,7 +302,7 @@ struct WorkbenchSidebar: View {
 
     private func toggleRead(_ workspace: SidebarWorkspace) {
         let unread = workspace.chats.contains { model.isUnread($0) }
-        for chat in workspace.chats where !chat.isWorkingNow && !chat.needsYouNow { model.setSeen(chat, seen: unread) }
+        for chat in workspace.chats where !chat.isTurnInFlight && !chat.needsYouNow { model.setSeen(chat, seen: unread) }
     }
 
     private func rowKey(_ key: Character, _ workspace: SidebarWorkspace) {
