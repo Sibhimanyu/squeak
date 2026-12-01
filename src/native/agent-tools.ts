@@ -1048,7 +1048,7 @@ export class AgentTools {
     if (!slot) throw new ToolError(`This task has already added ${NOTEBOOK_PER_TASK} lessons; that is enough.`);
     const by = store.duckBySession(s.id)?.name ?? s.title ?? null;
     try {
-      const r = notebook.add(pond.id, args.lesson, by);
+      const r = notebook.add(pond.id, args.lesson, by, working.task.title);
       return r.added ? "Added to the Pond Notebook." : "That lesson was already in the Notebook.";
     } catch (error) {
       if (error instanceof NotebookError) throw new ToolError(error.message);

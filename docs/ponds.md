@@ -871,8 +871,21 @@ Stream` Room lines as compact moment lines (`DuckStreams.swift`, `RailLists.swif
   The Owner reads and edits it: `GET`/`PUT /native/projects/<id>/notebook` (`{entries: string[]}` replaces the list in
   that order; over the caps is a 400, not a trim), drawn in Pond settings > Agents (`PondNotebookSection.swift`,
   `NativeNotebook.swift`). The old per-duck notebooks moved into it once at startup (`migrateDuckNotebooks`, one entry
-  per line, by "earlier ducks", then cleared); nothing writes `ducks.notebook` any more, and a duck's agent note no
+  per line, a Duck entry of unknown author, then cleared); nothing writes `ducks.notebook` any more, and a duck's agent note no
   longer carries a notebook.
+- **Memory entries** (spec 10, slice 10.1; the Notebook's new name, daemon only so far): every entry carries
+  `by: {kind: "person" | "duck", name, taskTitle?}`, `createdAt`, `lastUsedAt` and `pinned` (a person's entry). `overCap`
+  never drops a pinned entry: past the caps only Duck-added entries go, least recently used first; a person's add that
+  the people's entries alone would push past the caps is a 400. Per-entry routes, the Owner's (token holders; the service
+  refuses any role but the Owner with 403 "Only the Owner can do that."): `GET /native/projects/<id>/memory`
+  (`{entries, maxEntries, maxChars}`), `POST .../memory {text}` (201 `{entry}`, 409 for the same text, 400 empty or over
+  the caps), `PATCH .../memory/<entryId> {text}` (an edit makes the entry the person's, pinned; times kept),
+  `DELETE .../memory/<entryId>`. The old `GET`/`PUT .../notebook` stays unchanged on the wire until the Mac moves
+  (`by` is one string there: a Duck's name, "owner", null when unknown): a `PUT` keeps a line that matches an entry
+  whole (a Duck's stays a Duck's), a changed or new line is the person's, a line left out is removed. Migration
+  (`MIGRATIONS`, last step, `native.db` copied first as `backup-before-memory-entries`): existing lessons become Duck
+  entries with an empty name; one whose old `by` was "owner" becomes a pinned person's entry. Later slices: `/state`
+  `memory.unseen` and `me.can` `edit-memory`.
 - The agent note adds "You are <name>, a duck in <pond>; your role: <role>", the current stream (from the note's own
   "This thread" line).
 

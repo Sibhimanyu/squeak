@@ -150,7 +150,7 @@ const no = (reason: string): Decision => ({ ok: false, reason });
 const askable = (reason: string): Decision => ({ ok: false, reason, askable: true });
 
 const WATCH = "viewers only watch";
-const OWNER_ONLY = "Only the Owner can do that.";
+export const OWNER_ONLY = "Only the Owner can do that.";
 /** Said when a Member messages a Duck directly under `reachDucks: room`. */
 export const TALK_IN_ROOM = "Ducks answer in the Room here: say it there and the right one picks it up.";
 /** Said when a Member asks for a Duck directly under `startDucks: room`. */
