@@ -8,6 +8,11 @@ export interface TimelineAuthor {
   initial: string;
 }
 
+/** The link from a chat message to the Room post that sent it. */
+export interface FromRoom {
+  postId: string;
+}
+
 export type StepKind = "thinking" | "tool" | "note" | "waiting" | "retrying" | "steer" | "error" | "progress";
 export type StepStatus = "running" | "done" | "failed";
 export type TurnOutcome = "done" | "stopped" | "failed";
@@ -28,6 +33,8 @@ export type TimelineBody =
       auto?: true;
       /** Sent from the pond's room (an @duck send, a job): the only turns the room shows. A direct chat has none. */
       room?: true;
+      /** The Room post that put this message here (an @mention): the chat links back to it. Absent: not from a post. */
+      fromRoom?: FromRoom;
       at: string;
     }
   | {
@@ -112,6 +119,9 @@ export function readTimelineEvent(v: unknown): TimelineEvent | null {
         ...withAuthor,
         ...(okStr(e.queuedId, 100) ? { queuedId: e.queuedId } : {}),
         ...(e.auto === true ? { auto: true as const } : {}),
+        ...(rec(e.fromRoom) && okStr(rec(e.fromRoom)!.postId, 100)
+          ? { fromRoom: { postId: rec(e.fromRoom)!.postId as string } }
+          : {}),
       };
     case "prompt.queued":
       if (!okStr(e.queuedId, 100) || !okStr(e.text)) return null;

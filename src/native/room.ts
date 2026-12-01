@@ -378,7 +378,11 @@ export interface RoomOptions {
   deliver?: (
     sessionId: string,
     text: string,
-    opts?: { woke: boolean; onSteered?: (steer: { seq: number; waiting: boolean }) => void },
+    opts?: {
+      woke: boolean;
+      fromRoom?: { postId: string };
+      onSteered?: (steer: { seq: number; waiting: boolean }) => void;
+    },
   ) => Promise<unknown> | void;
   // `deliver` steers a working Duck (the message goes into the running turn); the answer comes back to the Room.
   /** Writes the summary of a Duck-to-Duck message its sender left out: on-device first, Haiku after. */
@@ -616,6 +620,7 @@ export class Room extends EventEmitter {
         void Promise.resolve(
           deliver(sid, text, {
             woke: woke.has(sid),
+            fromRoom: { postId: row.id },
             onSteered: (st) => this.followSteer(sid, st.seq, !st.waiting),
           }),
         ).catch((error) => logger.warn("room wake failed", { error: String(error) }));

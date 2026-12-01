@@ -1,6 +1,13 @@
 import { clip, describeClaudeTool } from "../fleet/activity.js";
 
-import type { StepKind, StepStatus, TimelineAuthor, TimelineBody, TurnOutcome } from "../shared/timeline-event.js";
+import type {
+  FromRoom,
+  StepKind,
+  StepStatus,
+  TimelineAuthor,
+  TimelineBody,
+  TurnOutcome,
+} from "../shared/timeline-event.js";
 import type { MessageAuthor } from "./types.js";
 
 /**
@@ -121,6 +128,7 @@ export class TimelineProjector {
     queuedId?: string | undefined;
     auto?: boolean | undefined;
     room?: boolean | undefined;
+    fromRoom?: FromRoom | undefined;
     at: string;
   }): TimelineBody[] {
     const out: TimelineBody[] = [];
@@ -151,6 +159,7 @@ export class TimelineProjector {
       ...(input.queuedId ? { queuedId: input.queuedId } : {}),
       ...(input.auto ? { auto: true as const } : {}),
       ...(input.room ? { room: true as const } : {}),
+      ...(input.fromRoom ? { fromRoom: input.fromRoom } : {}),
       at: input.at,
     });
     return out;
@@ -167,6 +176,7 @@ export class TimelineProjector {
     author?: MessageAuthor | undefined;
     clientNonce?: string | undefined;
     waiting?: boolean | undefined;
+    fromRoom?: FromRoom | undefined;
     at: string;
   }): TimelineBody[] {
     const t = this.turn;
@@ -182,6 +192,7 @@ export class TimelineProjector {
         text: input.text,
         messageId: `native-${input.seq}`,
         ...(input.clientNonce ? { clientNonce: input.clientNonce } : {}),
+        ...(input.fromRoom ? { fromRoom: input.fromRoom } : {}),
       },
       status: input.waiting ? "running" : "done",
       ...(author ? { author } : {}),

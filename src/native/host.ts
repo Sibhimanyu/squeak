@@ -940,6 +940,28 @@ export class SessionHost extends EventEmitter {
     return this.store.getSession(created.id)!;
   }
 
+  /**
+   * The Room post a queued message came from, until its turn starts. In memory on purpose (no column): a restart
+   * between the mention and its turn loses the link, never the message.
+   */
+  private readonly queuedFromRoom = new Map<string, { postId: string }>();
+
+  private enqueueFrom(
+    id: string,
+    text: string,
+    options: { author?: MessageAuthor; clientNonce?: string; room?: boolean; fromRoom?: { postId: string } },
+  ): void {
+    const row = this.pendingInput.enqueue(id, text, options.author, options.clientNonce, options.room);
+    if (options.fromRoom) this.queuedFromRoom.set(row.id, options.fromRoom);
+  }
+
+  private takeQueuedFromRoom(queuedId: string | undefined): { postId: string } | undefined {
+    if (!queuedId) return undefined;
+    const link = this.queuedFromRoom.get(queuedId);
+    this.queuedFromRoom.delete(queuedId);
+    return link;
+  }
+
   async send(
     id: string,
     text: string,
@@ -948,6 +970,8 @@ export class SessionHost extends EventEmitter {
       author?: MessageAuthor;
       clientNonce?: string;
       room?: boolean;
+      /** The Room post this message came from (an @mention): the chat's turn links back to it. */
+      fromRoom?: { postId: string };
       /** Told when the message went into the running turn as a steer (its step's seq, and whether the agent has yet to read it). */
       onSteered?: (steer: { seq: number; waiting: boolean }) => void;
     } = {},
@@ -956,7 +980,7 @@ export class SessionHost extends EventEmitter {
     // A new workspace's setup script is still running: the first message waits for it, in the queue.
     const settingUp = s.workspaceId ? this.store.getWorkspace(s.workspaceId)?.state === "setting_up" : false;
     if (settingUp && !isBusyStatus(s.status)) {
-      this.pendingInput.enqueue(id, text, options.author, options.clientNonce, options.room);
+      this.enqueueFrom(id, text, options);
       return { queued: true };
     }
     if (isBusyStatus(s.status)) {
@@ -973,6 +997,7 @@ export class SessionHost extends EventEmitter {
               author: options.author,
               clientNonce: options.clientNonce,
               waiting: Boolean(runner.lastSteerUuid),
+              fromRoom: options.fromRoom,
               at: row.createdAt,
             });
             this.noteSteered(id, text, options.author, row.seq, runner);
@@ -984,7 +1009,7 @@ export class SessionHost extends EventEmitter {
           return { queued: false };
         }
       }
-      this.pendingInput.enqueue(id, text, options.author, options.clientNonce, options.room);
+      this.enqueueFrom(id, text, options);
       return { queued: true };
     }
     // A Duck whose Stream folder is gone has nothing to lose in the Pond: it moves there (same chat, same agent
@@ -1001,6 +1026,7 @@ export class SessionHost extends EventEmitter {
     await this.startTurn(current, text, false, options.author, undefined, {
       clientNonce: options.clientNonce,
       room: options.room,
+      fromRoom: options.fromRoom,
     });
     return { queued: false };
   }
@@ -1601,7 +1627,12 @@ export class SessionHost extends EventEmitter {
     steered = false,
     author?: MessageAuthor,
     agentBody?: string,
-    extra: { clientNonce?: string | undefined; queuedId?: string | undefined; room?: boolean | undefined } = {},
+    extra: {
+      clientNonce?: string | undefined;
+      queuedId?: string | undefined;
+      room?: boolean | undefined;
+      fromRoom?: { postId: string } | undefined;
+    } = {},
   ): Promise<void> {
     // The one point where a message's text reaches a Codex runner: `/compact [..]` is a turn like any other for the
     // chat (the person's prompt, its clientNonce echo, Working, then Codex's own note), but the runner is asked to
@@ -1628,6 +1659,7 @@ export class SessionHost extends EventEmitter {
       clientNonce: extra.clientNonce,
       queuedId: extra.queuedId,
       room: extra.room,
+      fromRoom: extra.fromRoom ?? this.takeQueuedFromRoom(extra.queuedId),
       at: userRow.createdAt,
     });
     const turn = this.store.addTurn(s.id, text, userRow.seq);
