@@ -24,6 +24,11 @@ const { idsJsText, kindsJsonText, kindTagsJsonText } = (await import(GEN)) as {
 const read = (name: string) => fs.readFileSync(path.join(RELAY, name), "utf8");
 
 describe("pond-wire", () => {
+  it("kinds.json has no pairing kind (the relay no longer serves QR or code pairing)", () => {
+    expect(JSON.parse(read("kinds.json"))).not.toContain("pairing");
+    expect(RELAY_KINDS.map((k) => k.kind)).not.toContain("pairing");
+  });
+
   it("kinds.json is the generated list, byte for byte", () => {
     expect(JSON.parse(read("kinds.json"))).toEqual(RELAY_KINDS.map((k) => k.kind));
     expect(kindsJsonText()).toBe(read("kinds.json"));
@@ -51,7 +56,7 @@ describe("pond-wire", () => {
     expect(kindsWith("feed")).toHaveLength(12);
     expect(new Set(kindsWith("write-scope"))).toEqual(new Set(["tcmds", "joins", "holds", "rposts"]));
     expect(kindsWith("relay-owned")).toEqual(["devreqs", "devresults"]);
-    expect(RELAY_KINDS).toHaveLength(28);
+    expect(RELAY_KINDS).toHaveLength(27);
   });
   it("normEmail is null-safe", () => {
     expect(normEmail("  Pat@Example.COM ")).toBe("pat@example.com");

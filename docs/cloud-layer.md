@@ -48,7 +48,7 @@ the in-memory double most tests use) stays, for what is still live:
 - The Cliq inbox in the Realtime Database, read next to the Catalyst `cliq` kind until the handlers are pasted again.
 - `firebase/` Hosting: `squeak-mac.web.app` only forwards to `squeak.onslate.in` (the same page Catalyst serves at `/app/index.html`,
   `cloud/catalyst-relay/client/`; an invite code becomes `/invite?code=`), and `squeak-5c9gvo.web.app` keeps the SideStore source.
-  Disable both after 2027-02-12. The database rules stay for the iPhone (`pairing`, `commands`, `results`, ...) and the voice add-on.
+  Disable both after 2027-02-12. The database rules stay for the iPhone (`commands`, `results`, ...) and the voice add-on.
 
 Remove each when its owner is gone.
 
@@ -61,7 +61,7 @@ an old Mac that sends no header but its own key (`x-squeak-mac-key`), with `426 
 using shared Ponds" }`. Pond routes: `/ponds/*`, `/invites*`, `/account/ponds`, `/account/pond-leaves`, `/account/pond-devices`,
 `/account/invitations/*`, `/changes`, `/blob`, `/live*`, `/typing`, `/presence`, and `/doc` and `/list` on a Pond kind (`pond`,
 `members`, `joins`, `threads`, `tevents`, `holds`, `tcmds`, `keys`, `room`, `rposts`, `rtasks`, `roomnote`). Exempt: everything the iPhone
-app and the voice add-on use (a grant's key under `x-squeak-relay`, no client header; `/doc` and `/list` on `state`, `pairing`, `commands`,
+app and the voice add-on use (a grant's key under `x-squeak-relay`, no client header; `/doc` and `/list` on `state`, `commands`,
 `results`, `live`, `media`, `voice*`, `devreqs`, `devresults`, `cliq`, `hist`; `/token`; `/account/devices`), the web (an account token, no
 client header) and every non-Pond route. The daemon marks a 426 (`updateGate`); `/state` and each Pond row then carry `connection:
 { state: "update-required", line: "Update Squeak to keep using shared Ponds" }`, which the Mac draws as its connection word.
@@ -152,8 +152,10 @@ Code: `functions/squeak_relay/room-cloud.js`, `src/flotilla/room-sync.ts`; the d
 - **Kinds removed.** `ripples`, `presence`, `grants`, `claims`, `tasks`, `locks` are no longer kinds (`kinds.json`, `FEED_KINDS`, the RTDB
   rules, the guest token's write set), and `/ponds/short` and `/ponds/short/redeem` are gone. A write to a removed kind is a 400 (403 for a
   token). `guest` remains the name of the token a web or iPhone member device holds (writes: `tcmds`, `joins`, `holds`, `rposts`).
-  What the iPhone still uses, unchanged: `state`, `pairing`, `commands`, `results`, `live`, `media`, `voice*`, `hist`, `cliq`, `devreqs`,
+  What the iPhone still uses, unchanged: `state`, `commands`, `results`, `live`, `media`, `voice*`, `hist`, `cliq`, `devreqs`,
   `devresults`; its pond view still decodes `ripples` (the Mac serves the Owner's recent lines, empty for a Member) and `presence` (empty).
+  The `pairing` kind is gone from the relay (06.7b): QR and code pairing no longer exist, so `kinds.json` lists no `pairing`.
+  The relay part ships with the next relay release; nothing is deployed by the change itself.
 
 ### Pictures and files (issue #123)
 

@@ -38,7 +38,7 @@ describe("kinds.js", () => {
     expect(sorted(kinds.ROOM_KINDS)).toEqual(["room", "rposts"]);
     expect(sorted(blobs.REF_KINDS)).toEqual(["room", "rposts"]);
     expect(sorted(rules.KINDS)).toEqual(sorted(kinds.ALL_KINDS));
-    expect(kinds.ALL_KINDS.size).toBe(28);
+    expect(kinds.ALL_KINDS.size).toBe(27);
   });
   it("every tagged kind is a real kind", () => {
     for (const set of [kinds.FEED_KINDS, kinds.WRITE_SCOPE_KINDS, kinds.RELAY_OWNED_KINDS, kinds.ROOM_KINDS]) {

@@ -55,7 +55,6 @@ export type KindTag = "feed" | "pond" | "write-scope" | "relay-owned" | "room-co
  */
 export const RELAY_KINDS: ReadonlyArray<{ kind: string; tags: readonly KindTag[] }> = [
   { kind: "state", tags: [] },
-  { kind: "pairing", tags: [] },
   { kind: "commands", tags: [] },
   { kind: "results", tags: [] },
   { kind: "live", tags: [] },

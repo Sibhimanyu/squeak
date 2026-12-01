@@ -767,6 +767,7 @@ publicKey, boxKey, at }` and announces it. On each pass (and on a `devreqs` noti
   unless `askOwnDevices`; then they join the same pending list as any other request
   (with `via: "account"`, `email`), with the same six-digit code (`pairingCode(publicKey)`: first four bytes of
   SHA-256 of the key, mod 10^6).
+  The relay no longer has a `pairing` document kind (06.7b, ships with the next relay release); web approvals go through `devreqs`.
 - **Answer.** Approve adds the device (`via: "account"`), seals the channel payload (`{ v, c, k, n, cu, ck }`, no `p`) to
   `boxKey` with the ponds' ECDH seal (`sealToMember`: ephemeral key, HKDF `squeak-pond-key-v1`, AES-GCM), writes
   `devresults/<reqId>` = `{ box }` and deletes the request. Reject writes `{ denied: true }` and deletes it.
