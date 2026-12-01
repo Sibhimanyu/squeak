@@ -1187,7 +1187,7 @@ final class ChannelsModel {
         notify = NotifySettings(telegram: ChannelNotify(), cliq: cliqNotify, telegramSetUp: true, cliqSetUp: true)
         voice = VoiceSettings(mode: "gateway", callee: "101")
         remote = RemoteStatus(
-            available: true, configured: true, phoneOpen: true, pairingOpen: true,
+            available: true, configured: true, phoneOpen: true,
             devices: [.init(id: "d1", name: "Sibhi's iPhone", pairedAt: Date().addingTimeInterval(-86400 * 12))],
             pending: [.init(id: "d2", name: "iPhone 17", code: "4821", requestedAt: Date().addingTimeInterval(-20))])
         // SQUEAK_MAC_DEMO_STATE lets a capture show the other states.

@@ -15,6 +15,7 @@ import { filmsViewFields, sessionFields } from "../addons/rasanai/phone.js";
 import type { FleetSnapshot } from "../src/fleet/fleet-monitor.js";
 import type { FleetSession } from "../src/fleet/types.js";
 import { RemoteBridge, type ChannelStore } from "../src/remote/remote-bridge.js";
+import { openTestChannel } from "../src/remote/test-pairing.js";
 import { seal } from "../src/remote/remote-crypto.js";
 import { buildFlockThreadDoc, reduceFlockEvents } from "../src/remote/flock-thread.js";
 import { buildPondThreads } from "../src/remote/pond-threads.js";
@@ -340,8 +341,7 @@ const bridge = new RemoteBridge({
   macName: "Test Mac",
 });
 
-const pairingURL = bridge.startPairing().url;
-const key = JSON.parse(Buffer.from(new URL(pairingURL).searchParams.get("d")!, "base64url").toString()).k as string;
+const key = openTestChannel(bridge).k;
 // The phone in front of this Mac reads films and Squeak chats' requests: its presence would say so.
 (bridge as unknown as { phoneCaps: string[] }).phoneCaps = ["films", "native", "ponds2"];
 // ... and has the pond "p-shop" open.

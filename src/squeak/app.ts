@@ -908,8 +908,6 @@ export class SqueakApp {
         switch (action) {
           case "status":
             return { available: true, ...(remote.status() as object) };
-          case "pair":
-            return remote.startPairing();
           case "approve":
             return { ok: deviceId ? await remote.approve(deviceId) : false };
           case "reject":

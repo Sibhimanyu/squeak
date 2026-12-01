@@ -94,7 +94,7 @@ export interface IngressControl {
    */
   subagentActivity?(sessionKey: string, taskId: string): unknown;
   /**
-   * The phone channel: status, pair, approve, reject, revoke, reset; `GET /control/remote/account` answers
+   * The phone channel: status, approve, reject, revoke, reset; `GET /control/remote/account` answers
    * `{ linked, email?, askOwnDevices? }`, `POST /control/remote/account/settings` `{ askOwnDevices: boolean }` or `{ keepHistoryInCloud: boolean }` (strict, one key; action `account-settings`) and `POST /control/remote/account/unlink` `{ ok: true }` or `{ ok: false, reason }`
    * (actions `account`, `account-unlink`); `GET /control/remote/account/avatar[?refresh=1]` is the linked owner's photo (JPEG, or 404); `GET` also carries `signInUrl` on Catalyst. `POST /control/remote/account/link`
    * `{ ticket }` (at most 512 characters) links this Mac, `{ token }` signs it in to the hosted cloud, `{ ticket, token }` does both in one call (token at most 1024): `{ ok: true, email }` or `{ ok: false, reason }` (action `account-link`).
@@ -666,7 +666,7 @@ export class HookIngressServer {
       return;
     }
 
-    const remote = /^\/control\/remote\/(status|pair|approve|reject|revoke|reset)(?:\/([A-Za-z0-9_-]{1,64}))?$/.exec(
+    const remote = /^\/control\/remote\/(status|approve|reject|revoke|reset)(?:\/([A-Za-z0-9_-]{1,64}))?$/.exec(
       (request.url ?? "").split("?")[0] ?? "",
     );
     if (remote) {

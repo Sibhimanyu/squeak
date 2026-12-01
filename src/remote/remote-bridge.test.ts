@@ -32,7 +32,8 @@ import {
   type RemoteAddonPhone,
   type StartCommand,
 } from "./remote-bridge.js";
-import { open, pairingCode, seal } from "./remote-crypto.js";
+import { open, seal } from "./remote-crypto.js";
+import { openTestChannel, requestTestPairing } from "./test-pairing.js";
 import { AddonHost } from "../addon-host.js";
 import type { AddonHandle } from "../addons.js";
 import { historyPageDoc, liveHandle } from "./live-turn.js";
@@ -254,13 +255,12 @@ function fixture(
     macName: "Test Mac",
   });
 
-  const pairing = bridge.startPairing();
-  const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+  const payload = openTestChannel(bridge);
   const channel = `channels/${payload.c}`;
   const phone = device();
 
   const pair = async () => {
-    await store.set(`${channel}/pairing/iphone-1`, { box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }) });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
     await bridge.approve("iphone-1");
   };
@@ -547,38 +547,22 @@ function fixture(
   };
 }
 
-describe("RemoteBridge pairing", () => {
-  it("hands out a QR payload with the channel, key and project, and keeps the secret on disk 0600", () => {
+describe("RemoteBridge has no QR or code pairing", () => {
+  it("offers no startPairing and no pairingOpen in status()", () => {
+    const t = fixture();
+    expect((t.bridge as unknown as Record<string, unknown>).startPairing).toBeUndefined();
+    expect(t.bridge.status()).not.toHaveProperty("pairingOpen");
+    t.bridge.stop();
+  });
+});
+
+describe("RemoteBridge channel", () => {
+  it("makes a channel with a key and project, and keeps the secret on disk 0600", () => {
     const { payload, configPath } = fixture();
     expect(payload).toMatchObject({ v: 1, p: "squeak-test", n: "Test Mac" });
     expect(payload.c).toMatch(/^[A-Za-z0-9_-]{22}$/);
     expect(Buffer.from(payload.k, "base64")).toHaveLength(32);
     expect(fs.statSync(configPath).mode & 0o777).toBe(0o600);
-  });
-
-  it("holds a pairing request until it is approved on the Mac, showing the code the phone shows", async () => {
-    const { bridge, store, channel, payload, phone } = fixture();
-    await store.set(`${channel}/pairing/iphone-1`, { box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }) });
-    await bridge.tick();
-
-    const status = bridge.status() as { pending: Array<{ id: string; code: string }>; devices: unknown[] };
-    expect(status.pending).toEqual([expect.objectContaining({ id: "iphone-1", code: pairingCode(phone.x963) })]);
-    expect(status.devices).toEqual([]);
-
-    expect(await bridge.approve("iphone-1")).toBe(true);
-    expect((bridge.status() as { devices: unknown[] }).devices).toHaveLength(1);
-    const answer = store.docs.get(`${channel}/results/pair-iphone-1`)!;
-    expect(open(payload.k, answer.box)).toMatchObject({ approved: true });
-    expect(store.docs.has(`${channel}/pairing/iphone-1`)).toBe(false);
-  });
-
-  it("ignores pairing requests it cannot decrypt", async () => {
-    const { bridge, store, channel } = fixture();
-    await store.set(`${channel}/pairing/intruder`, {
-      box: seal(crypto.randomBytes(32).toString("base64"), { name: "x", publicKey: "y" }),
-    });
-    await bridge.tick();
-    expect((bridge.status() as { pending: unknown[] }).pending).toEqual([]);
   });
 });
 
@@ -2479,8 +2463,7 @@ describe("RemoteBridge on a streaming store (Realtime Database)", () => {
       now: () => Date.now(),
       macName: "Test Mac",
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     return { bridge, store, sends, payload, channel: `channels/${payload.c}`, phone: device() };
   }
 
@@ -2493,15 +2476,11 @@ describe("RemoteBridge on a streaming store (Realtime Database)", () => {
     expect(fixture().payload.r).toBeUndefined();
   });
 
-  it("watches only what phones write: presence, pairing and commands", async () => {
+  it("watches only what phones write: presence and commands", async () => {
     vi.useFakeTimers();
     const { bridge, store, channel } = streaming();
     bridge.start();
-    expect([...store.watchers.keys()].sort()).toEqual([
-      `${channel}/commands`,
-      `${channel}/pairing`,
-      `${channel}/state/presence`,
-    ]);
+    expect([...store.watchers.keys()].sort()).toEqual([`${channel}/commands`, `${channel}/state/presence`]);
     bridge.stop();
     expect(store.watchers.size).toBe(0);
   });
@@ -2511,7 +2490,7 @@ describe("RemoteBridge on a streaming store (Realtime Database)", () => {
     const { bridge, store, channel, payload, phone, sends } = streaming();
     bridge.start();
     await vi.advanceTimersByTimeAsync(10);
-    await store.set(`${channel}/pairing/iphone-1`, { box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }) });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await vi.advanceTimersByTimeAsync(100);
     await bridge.approve("iphone-1");
 
@@ -2545,11 +2524,13 @@ describe("RemoteBridge on a streaming store (Realtime Database)", () => {
 
   it("a change during a pass runs another pass right after it", async () => {
     vi.useFakeTimers();
-    const { bridge, store, channel } = streaming();
+    const { bridge, store, channel, phone } = streaming();
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
+    await bridge.approve("iphone-1");
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const list = vi.spyOn(store, "list");
-    // Hold the first pass inside its pairing read.
+    // Hold the first pass inside its commands read.
     list.mockImplementationOnce(async () => {
       await gate;
       return [];
@@ -2559,7 +2540,7 @@ describe("RemoteBridge on a streaming store (Realtime Database)", () => {
     release();
     await first;
     await vi.advanceTimersByTimeAsync(5);
-    expect(list.mock.calls.filter(([p]) => p === `${channel}/pairing`).length).toBeGreaterThanOrEqual(2);
+    expect(list.mock.calls.filter(([p]) => p === `${channel}/commands`).length).toBeGreaterThanOrEqual(2);
     bridge.stop();
   });
 });
@@ -2607,8 +2588,7 @@ describe("RemoteBridge verbose view (live turn)", () => {
       ...(options.verbose === undefined ? {} : { verbose: options.verbose }),
       now: () => now,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     const channel = `channels/${payload.c}`;
     const phone = device();
     const presence = (watching?: string, caps?: string[]) =>
@@ -2617,9 +2597,7 @@ describe("RemoteBridge verbose view (live turn)", () => {
       });
     const liveDocs = () => [...store.docs.keys()].filter((key) => key.startsWith(`${channel}/live/`));
     const pair = async () => {
-      await store.set(`${channel}/pairing/iphone-1`, {
-        box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }),
-      });
+      requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
       await bridge.tick();
       await bridge.approve("iphone-1");
     };
@@ -2889,11 +2867,9 @@ describe("RemoteBridge awake session from the phone", () => {
       ...(options.offered === false ? {} : { awake: { state: () => session.state, apply } }),
       now: () => NOW,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
-    const channel = `channels/${payload.c}`;
+    const payload = openTestChannel(bridge);
     const phone = device();
-    await store.set(`${channel}/pairing/iphone-1`, { box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }) });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
     await bridge.approve("iphone-1");
     const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
@@ -3008,12 +2984,9 @@ describe("RemoteBridge detailed usage for the phone", () => {
       ...(offered ? { stats } : {}),
       now: () => NOW,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     const phone = device();
-    await store.set(`channels/${payload.c}/pairing/iphone-1`, {
-      box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }),
-    });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
     await bridge.approve("iphone-1");
     const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
@@ -3084,12 +3057,9 @@ describe("RemoteBridge live controls from the phone", () => {
       ...(options.offered === false ? {} : { controls: { state: () => state, apply } }),
       now: () => NOW,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     const phone = device();
-    await store.set(`channels/${payload.c}/pairing/iphone-1`, {
-      box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }),
-    });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
     await bridge.approve("iphone-1");
     const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
@@ -3205,12 +3175,9 @@ describe("RemoteBridge lid actions from the phone", () => {
           }),
       now: () => NOW,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     const phone = device();
-    await store.set(`channels/${payload.c}/pairing/iphone-1`, {
-      box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }),
-    });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
     await bridge.approve("iphone-1");
     const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
@@ -3363,11 +3330,9 @@ describe("RemoteBridge usage refresh from the phone", () => {
       ...(options.refresh === false ? {} : { refreshUsage }),
       now: () => NOW,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
-    const channel = `channels/${payload.c}`;
+    const payload = openTestChannel(bridge);
     const phone = device();
-    await store.set(`${channel}/pairing/iphone-1`, { box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }) });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
     await bridge.approve("iphone-1");
     const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
@@ -3574,8 +3539,7 @@ describe("RemoteBridge recent chats, Show more", () => {
       snapshot: () => ({ sessions, active: [], attention: [], generatedAt: "", codexUsage: null }) as FleetSnapshot,
       now: () => NOW,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     await store.set(`channels/${payload.c}/state/presence`, {
       box: seal(payload.k, { at: NOW, ...(wanted === undefined ? {} : { recent: wanted }) }),
     });
@@ -3628,8 +3592,7 @@ describe("RemoteBridge alive answer", () => {
       snapshot: () => ({ sessions: [], active: [], attention: [], generatedAt: "", codexUsage: null }) as FleetSnapshot,
       now: () => now,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     const channel = `channels/${payload.c}`;
     return {
       bridge,
@@ -4572,8 +4535,7 @@ describe("RemoteBridge subagent feed", () => {
       ...(options.verbose === undefined ? {} : { verbose: options.verbose }),
       now: () => now,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     const channel = `channels/${payload.c}`;
     const phone = device();
     const presence = (watching?: string) =>
@@ -4602,9 +4564,7 @@ describe("RemoteBridge subagent feed", () => {
     };
     const feedDoc = () => store.docs.get(`${channel}/live/${subagentFeedDoc(KEY)}`);
     const pair = async () => {
-      await store.set(`${channel}/pairing/iphone-1`, {
-        box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }),
-      });
+      requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
       await bridge.tick();
       await bridge.approve("iphone-1");
     };
@@ -4783,12 +4743,9 @@ describe("RemoteBridge chat presets from the phone", () => {
       ...(options.offered === false ? {} : { presets: { state: () => presets.snapshot(), apply } }),
       now: () => NOW,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     const phone = device();
-    await store.set(`channels/${payload.c}/pairing/iphone-1`, {
-      box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }),
-    });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
     await bridge.approve("iphone-1");
     const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
@@ -4898,12 +4855,9 @@ describe("RemoteBridge notification settings from the phone", () => {
       ...(options.offered === false ? {} : { notify: { state: view, apply } }),
       now: () => NOW,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     const phone = device();
-    await store.set(`channels/${payload.c}/pairing/iphone-1`, {
-      box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }),
-    });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
     await bridge.approve("iphone-1");
     const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
@@ -5050,12 +5004,9 @@ describe("RemoteBridge phone-call settings from the phone", () => {
           }),
       now: () => clock.t,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     const phone = device();
-    await store.set(`channels/${payload.c}/pairing/iphone-1`, {
-      box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }),
-    });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
     await bridge.approve("iphone-1");
     const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
@@ -5508,12 +5459,9 @@ describe("RemoteBridge Telegram avatar from the phone", () => {
       ...(options.offered === false ? {} : { telegramAvatar: { apply } }),
       now: () => NOW,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     const phone = device();
-    await store.set(`channels/${payload.c}/pairing/iphone-1`, {
-      box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }),
-    });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
     await bridge.approve("iphone-1");
     const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));
@@ -5600,12 +5548,9 @@ describe("RemoteBridge Telegram and Cliq setup from the phone", () => {
       ...(options.offered === false ? {} : { channelsSetup: { state, telegram, cliq } }),
       now: () => NOW,
     });
-    const pairing = bridge.startPairing();
-    const payload = JSON.parse(Buffer.from(new URL(pairing.url).searchParams.get("d")!, "base64url").toString());
+    const payload = openTestChannel(bridge);
     const phone = device();
-    await store.set(`channels/${payload.c}/pairing/iphone-1`, {
-      box: seal(payload.k, { name: "iPhone", publicKey: phone.x963 }),
-    });
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
     await bridge.approve("iphone-1");
     const config = JSON.parse(fs.readFileSync(path.join(dir, "remote.json"), "utf8"));

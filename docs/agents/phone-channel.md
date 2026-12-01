@@ -6,13 +6,13 @@ Threat model and design: `docs/remote-channel.md` — read it before touching `s
   reply only if a paired, unrevoked device's P-256 key signed the exact box,
   it has not expired (≤10 min), its nonce is new, it names the chat's
   _current_ turn, and it is a plain reply. Keep every check; add tests for
-  any new one. A device of another account or a QR pairing always waits for the human to approve on the Mac; your own
-  account's devices join by signing in (below), with no code, QR or pairing screen on any surface.
+  any new one. A device of another account always waits for the human to approve on the Mac; your own
+  account's devices join by signing in (below), with no code, QR or pairing screen on any surface. The daemon has no QR or code pairing at all (06.7a): no `startPairing`, no `pair` control route, no `pairingOpen` in `status()`; only the six-digit `pairingCode` a web account approval shows remains.
 - **One owner-chosen exception to "the Mac trusts a key, not a server":** a device signed in to the same Squeak account
   the Mac is linked to (relay `devreqs`, `userId` equal) is added without a code, because Catalyst vouches for the
   account. It is told at once (remote activity, a Telegram/Cliq card that is never muted, the Mac app's
   notification via `addedAutomatically`) and revocable. "Ask before adding my own devices" (`askOwnDevices`,
-  `POST /control/remote/account/settings`) restores the code. Other accounts' requests are dropped, and QR and pond
+  `POST /control/remote/account/settings`) restores the code. Other accounts' requests are dropped, and pond
   guests always need the Mac's approval. Docs: `docs/remote-channel.md`, "Web accounts".
 - **The channel can live in the Realtime Database** (`SQUEAK_REMOTE_DATABASE_URL`),
   streamed over Server-Sent Events instead of polled. A stream event only wakes

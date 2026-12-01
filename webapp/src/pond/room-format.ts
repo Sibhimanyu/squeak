@@ -18,8 +18,7 @@ import { newKey } from "./duck-format.js";
 export type PostKind = RoomPostKind;
 export type { TaskState };
 
-/** The kinds this module reads and the one it writes. */
-export const ROOM_READ_KINDS: readonly string[] = ["room", "rtasks", "rposts", "roomnote"];
+/** The kind this module writes. */
 export const ROOM_WRITE_KIND = "rposts";
 /** What the Room says above its first post once the cloud has paged the oldest out (`EARLIER_LINE` in room-sync.ts). */
 export const EARLIER_LINE = "Earlier messages are no longer kept in the cloud";
