@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { withSystemProxyEnv } from "../squeak/system-proxy.js";
+import { checkedOutAt } from "../fleet/git-state.js";
 import { defaultGit } from "../utils/git.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -159,12 +160,7 @@ export class WorkspaceSources {
   /** Where `branch` is checked out already (a branch can be in one worktree only), or null. */
   private async checkedOutAt(project: ProjectRow, branch: string): Promise<string | null> {
     const r = await this.git(project.rootPath, ["worktree", "list", "--porcelain"]);
-    let at: string | null = null;
-    for (const line of r.stdout.split("\n")) {
-      if (line.startsWith("worktree ")) at = line.slice("worktree ".length);
-      if (line === `branch refs/heads/${branch}`) return at;
-    }
-    return null;
+    return checkedOutAt(r.stdout, branch);
   }
 
   /** A plan that checks `branch` out as is (from origin when there is no local one). */
