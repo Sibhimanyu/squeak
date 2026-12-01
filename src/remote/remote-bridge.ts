@@ -62,7 +62,8 @@ import { resolveSetup } from "../fleet/chat-setup.js";
 import type { BackgroundTask } from "../fleet/background-work.js";
 import type { QuestionPrompt } from "../fleet/pending-question.js";
 import type { AddonCommandHandler, AddonPhoneCall, PhoneMediaResult } from "../addons.js";
-import { ADDON_COMMAND_MAX_CHARS } from "./command-kinds.js";
+import { NonceLedger, NONCE_WINDOW_MS } from "./nonce-ledger.js";
+import { gatePhoneCommand, withinAddonSize, type PhoneVerdict } from "./phone-gate.js";
 import { AnswerRateLimit, runAnswerCommand } from "../fleet/answer-command.js";
 import type { AnswerCommand, Answerer } from "../fleet/answer-command.js";
 import type { CloudLocation } from "../cloud/location.js";
@@ -118,7 +119,7 @@ import {
   type AccountRelay,
 } from "../cloud/account.js";
 import { sealToMember } from "../flotilla/crypto.js";
-import { generateChannel, open, pairingCode, seal, verifyDeviceSignature } from "./remote-crypto.js";
+import { generateChannel, open, pairingCode, seal } from "./remote-crypto.js";
 import { workFolder } from "../fleet/session-folder.js";
 import { writeJsonAtomic } from "../utils/json-file.js";
 
@@ -1119,7 +1120,7 @@ type PhoneQuestion = { toolUseId: string; questions: QuestionPrompt[]; plan?: st
 const RESULT_WRITE_ATTEMPTS = 3;
 const RESULT_WRITE_RETRY_MS = 400;
 
-export const MAX_COMMAND_LIFETIME_MS = 10 * 60_000;
+export const MAX_COMMAND_LIFETIME_MS = NONCE_WINDOW_MS;
 /** How long a phone counts as "open" after its last presence ping. */
 const PRESENCE_WINDOW_MS = 60_000;
 /**
@@ -1201,12 +1202,94 @@ const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 /** How often the linked owner's photo is looked up again. */
 const AVATAR_REFRESH_MS = 10 * 60_000;
 
+/** What a kind's handler is given once the gate has passed a message. */
+interface PhoneCall {
+  config: RemoteConfig;
+  device: PairedDevice;
+  id: string;
+  kind: string;
+  command: Record<string, unknown>;
+  now: number;
+}
+type PhoneHandler = (call: PhoneCall) => Promise<PhoneVerdict> | PhoneVerdict;
+
 export class RemoteBridge {
   private readonly deps: RemoteBridgeDependencies;
   private readonly now: () => number;
   private config: RemoteConfig | null;
   private readonly pending = new Map<string, PendingPairing>();
-  private readonly seenNonces = new Map<string, number>();
+  private readonly nonces: NonceLedger;
+  /**
+   * Core phone kinds by name (`CORE_COMMAND_KINDS` minus "reply"; `command-kinds.test.ts` reads this list). A plain
+   * reply stays in `handleCommand`: it has no kind, and its guards share locals with the rest of that method (04.11).
+   */
+  private readonly handlers: ReadonlyMap<string, PhoneHandler> = new Map<string, PhoneHandler>([
+    ["start", (c) => this.handleStart(c.device, c.id, c.command as unknown as StartCommand, c.now)],
+    ["native", (c) => this.handleNative(c.device, c.id, c.command as unknown as Record<string, unknown>, c.now)],
+    ["hotspot", (c) => this.handleHotspot(c.device, c.id, c.command as unknown as Record<string, unknown>)],
+    ["awake", (c) => this.handleAwake(c.device, c.id, c.command as unknown as AwakeCommand)],
+    ["stats", (c) => this.handleStats(c.device, c.id, c.command as unknown as StatsCommand)],
+    ["controls", (c) => this.handleControls(c.device, c.id, c.command as unknown as ControlsCommand)],
+    ["notify", (c) => this.handleNotify(c.device, c.id, c.command as unknown as Record<string, unknown>)],
+    ["sendDefault", (c) => this.handleSendDefault(c.device, c.id, c.command as unknown as Record<string, unknown>)],
+    ["claudeAccount", (c) => this.handleClaudeAccount(c.device, c.id, c.command as unknown as Record<string, unknown>)],
+    [
+      "telegram",
+      (c) =>
+        this.handleChannelSetup(
+          c.device,
+          c.id,
+          c.kind as "telegram" | "cliq",
+          c.command as unknown as Record<string, unknown>,
+        ),
+    ],
+    [
+      "cliq",
+      (c) =>
+        this.handleChannelSetup(
+          c.device,
+          c.id,
+          c.kind as "telegram" | "cliq",
+          c.command as unknown as Record<string, unknown>,
+        ),
+    ],
+    ["presets", (c) => this.handlePresets(c.device, c.id, c.command as unknown as Record<string, unknown>)],
+    ["voice", (c) => this.handleVoice(c.device, c.id, c.command as unknown as Record<string, unknown>)],
+    [
+      "voiceSample",
+      (c) => this.handleVoiceSample(c.config, c.device, c.id, c.command as unknown as Record<string, unknown>),
+    ],
+    [
+      "accountLink",
+      (c) => this.handleAccountLink(c.config, c.device, c.id, c.command as unknown as Record<string, unknown>),
+    ],
+    [
+      "accountUnlink",
+      (c) => this.handleAccountUnlink(c.config, c.device, c.id, c.command as unknown as Record<string, unknown>),
+    ],
+    [
+      "telegramAvatar",
+      (c) => this.handleTelegramAvatar(c.device, c.id, c.command as unknown as Record<string, unknown>),
+    ],
+    ["lidActions", (c) => this.handleLidActions(c.device, c.id, c.command as unknown as LidActionsCommand)],
+    ["usage", (c) => this.handleUsage(c.device, c.id, c.command as unknown as UsageCommand)],
+    ["history", (c) => this.handleHistory(c.config, c.device, c.id, c.command as unknown as HistoryCommand, c.now)],
+    ["subagent", (c) => this.handleSubagent(c.device, c.id, c.command as unknown as SubagentCommand)],
+    ["queue", (c) => this.handleQueue(c.device, c.id, c.command as unknown as QueueCommand)],
+    ["image", (c) => this.handleImage(c.device, c.id, c.command as unknown as ImageCommand)],
+    ["diff", (c) => this.handleDiff(c.device, c.id, c.command as unknown as DiffCommand)],
+    ["work", (c) => this.handleWork(c.device, c.id, c.command as unknown as WorkCommand)],
+    ["stop", (c) => this.handleStop(c.device, c.id, c.command as unknown as StopCommand)],
+    ["attach", (c) => this.handleAttach(c.device, c.id, c.command as unknown as AttachCommand)],
+    ["workspace", (c) => this.handleWorkspace(c.device, c.id, c.command as unknown as WorkspaceCommand)],
+    ["setup", (c) => this.handleSetup(c.device, c.id, c.command as unknown as SetupCommand)],
+    ["rename", (c) => this.handleRename(c.device, c.id, c.command as unknown as RenameCommand)],
+    ["close", (c) => this.handleClose(c.device, c.id, c.command as unknown as CloseCommand)],
+    ["archive", (c) => this.handleArchive(c.device, c.id, c.command as unknown as ArchiveCommand)],
+    ["pond", (c) => this.handlePond(c.device, c.id, c.command as unknown as Record<string, unknown>)],
+    ["media", (c) => this.handleMedia(c.config, c.device, c.id, c.command as unknown as MediaCommand)],
+    ["answer", (c) => this.handleAnswer(c.device, c.id, c.command as unknown as AnswerCommand, c.now)],
+  ]);
   private readonly lastStartAt = new Map<string, number>();
   /** The host's ponds, refreshed in the pass (the view is built synchronously); null = unknown, so the fields are absent. */
   private nativeIconsCache: { at: number; value: Record<string, string> | null } = { at: 0, value: null };
@@ -1303,6 +1386,7 @@ export class RemoteBridge {
     this.deps = deps;
     this.now = deps.now ?? Date.now;
     this.config = readConfig(deps.configPath);
+    this.nonces = new NonceLedger(path.dirname(deps.configPath), this.now);
     // Verbose needs the Realtime Database: a write a second is what it is
     // cheap at, and Firestore's rules have no `live` collection.
     const liveActivity = deps.store.watch ? deps.liveActivity : null;
@@ -1499,6 +1583,7 @@ export class RemoteBridge {
 
   stop(): void {
     this.stopped = true;
+    this.nonces.flush();
     if (this.avatarTimer) clearInterval(this.avatarTimer);
     this.avatarTimer = null;
     this.live?.stop();
@@ -2549,153 +2634,35 @@ export class RemoteBridge {
     id: string,
     doc: ChannelDoc,
   ): Promise<{ write: boolean; result: Record<string, unknown> }> {
-    const device = config.devices.find((candidate) => candidate.id === doc.device);
-    // 1. A paired, unrevoked device signed exactly this box.
-    if (!device || device.revokedAt || !doc.sig || !verifyDeviceSignature(device.publicKey, doc.box, doc.sig)) {
-      this.log(device?.name ?? "unknown device", "rejected", "signature did not verify");
-      // No result: an unsigned writer learns nothing, not even that it failed.
-      return { write: false, result: {} };
+    const gate = gatePhoneCommand({
+      config,
+      id,
+      doc,
+      now: this.now,
+      ledger: this.nonces,
+      log: (device, outcome, detail) => this.log(device, outcome, detail),
+    });
+    if (!gate.pass) {
+      return gate.verdict;
     }
-
-    let command: RemoteCommand;
-    try {
-      command = open<RemoteCommand>(config.key, doc.box);
-    } catch {
-      this.log(device.name, "rejected", "could not be decrypted");
-      return { write: false, result: {} };
-    }
-
+    const { device, command, now } = gate;
     const refuse = (reason: string) => {
       this.log(device.name, "rejected", reason);
       return { write: true, result: { id, status: "refused", reason } };
     };
 
-    // 2. Fresh, and never seen before.
-    const now = this.now();
-    this.forgetOldNonces(now);
-    if (
-      typeof command.expiresAt !== "number" ||
-      command.expiresAt < now ||
-      command.expiresAt > now + MAX_COMMAND_LIFETIME_MS
-    ) {
-      return refuse("That reply expired before this Mac saw it. Send it again.");
-    }
-    if (typeof command.nonce !== "string" || command.nonce.length < 16 || this.seenNonces.has(command.nonce)) {
-      return refuse("That reply was already received.");
-    }
-    this.seenNonces.set(command.nonce, command.expiresAt);
-
-    // 3. The actions there are: a reply to an existing chat, a new chat, a usage
-    // refresh, or a change to a queued message.
+    // 3. The kind's handler: the registry owns every core kind but a plain reply (kept below).
     const kind = (command as { kind?: unknown }).kind;
-    if (kind === "start") {
-      return this.handleStart(device, id, command as unknown as StartCommand, now);
-    }
-    if (kind === "native") {
-      return this.handleNative(device, id, command as unknown as Record<string, unknown>, now);
-    }
-    if (kind === "hotspot") {
-      return this.handleHotspot(device, id, command as unknown as Record<string, unknown>);
-    }
-    if (kind === "awake") {
-      return this.handleAwake(device, id, command as unknown as AwakeCommand);
-    }
-    if (kind === "stats") {
-      return this.handleStats(device, id, command as unknown as StatsCommand);
-    }
-    if (kind === "controls") {
-      return this.handleControls(device, id, command as unknown as ControlsCommand);
-    }
-    if (kind === "notify") {
-      return this.handleNotify(device, id, command as unknown as Record<string, unknown>);
-    }
-    if (kind === "sendDefault") {
-      return this.handleSendDefault(device, id, command as unknown as Record<string, unknown>);
-    }
-    if (kind === "claudeAccount") {
-      return this.handleClaudeAccount(device, id, command as unknown as Record<string, unknown>);
-    }
-    if (kind === "telegram" || kind === "cliq") {
-      return this.handleChannelSetup(device, id, kind, command as unknown as Record<string, unknown>);
-    }
-    if (kind === "presets") {
-      return this.handlePresets(device, id, command as unknown as Record<string, unknown>);
-    }
-    if (kind === "voice") {
-      return this.handleVoice(device, id, command as unknown as Record<string, unknown>);
-    }
-    if (kind === "voiceSample") {
-      return this.handleVoiceSample(config, device, id, command as unknown as Record<string, unknown>);
-    }
-    if (kind === "accountLink") {
-      return this.handleAccountLink(config, device, id, command as unknown as Record<string, unknown>);
-    }
-    if (kind === "accountUnlink") {
-      return this.handleAccountUnlink(config, device, id, command as unknown as Record<string, unknown>);
-    }
-    if (kind === "telegramAvatar") {
-      return this.handleTelegramAvatar(device, id, command as unknown as Record<string, unknown>);
-    }
-    if (kind === "lidActions") {
-      return this.handleLidActions(device, id, command as unknown as LidActionsCommand);
-    }
-    if (kind === "usage") {
-      return this.handleUsage(device, id, command as unknown as UsageCommand);
-    }
-    if (kind === "history") {
-      return this.handleHistory(config, device, id, command as unknown as HistoryCommand, now);
-    }
-    if (kind === "subagent") {
-      return this.handleSubagent(device, id, command as unknown as SubagentCommand);
-    }
-    if (kind === "queue") {
-      return this.handleQueue(device, id, command as unknown as QueueCommand);
-    }
-    if (kind === "image") {
-      return this.handleImage(device, id, command as unknown as ImageCommand);
-    }
-    if (kind === "diff") {
-      return this.handleDiff(device, id, command as unknown as DiffCommand);
-    }
-    if (kind === "work") {
-      return this.handleWork(device, id, command as unknown as WorkCommand);
-    }
-    if (kind === "stop") {
-      return this.handleStop(device, id, command as unknown as StopCommand);
-    }
-    if (kind === "attach") {
-      return this.handleAttach(device, id, command as unknown as AttachCommand);
-    }
-    if (kind === "workspace") {
-      return this.handleWorkspace(device, id, command as unknown as WorkspaceCommand);
-    }
-    if (kind === "setup") {
-      return this.handleSetup(device, id, command as unknown as SetupCommand);
-    }
-    if (kind === "rename") {
-      return this.handleRename(device, id, command as unknown as RenameCommand);
-    }
-    if (kind === "close") {
-      return this.handleClose(device, id, command as unknown as CloseCommand);
-    }
-    if (kind === "archive") {
-      return this.handleArchive(device, id, command as unknown as ArchiveCommand);
-    }
-    if (kind === "pond") {
-      return this.handlePond(device, id, command as unknown as Record<string, unknown>);
-    }
-    if (kind === "media") {
-      return this.handleMedia(config, device, id, command as unknown as MediaCommand);
-    }
-    if (kind === "answer") {
-      const result = await runAnswerCommand(command as unknown as AnswerCommand, {
-        answerer: this.deps.answerer ?? null,
-        limit: this.answerLimit,
-        deviceId: device.id,
+    const handler = typeof kind === "string" ? this.handlers.get(kind) : undefined;
+    if (handler) {
+      return handler({
+        config,
+        device,
+        id,
+        kind: kind as string,
+        command: command as unknown as Record<string, unknown>,
         now,
       });
-      this.log(device.name, result.status === "answered" ? "sent" : "refused", "answer to a question");
-      return { write: true, result: { id, ...result } };
     }
     if (kind !== undefined && kind !== "reply") {
       // Only now, once every core kind has had its turn (and an add-on cannot register one): a kind an add-on owns.
@@ -4149,7 +4116,7 @@ export class RemoteBridge {
     if ("disabled" in found) {
       return refuse("This Mac can't answer that from a phone.");
     }
-    if (JSON.stringify(command).length > ADDON_COMMAND_MAX_CHARS) {
+    if (!withinAddonSize(command)) {
       return refuse("Not a request this Mac understands.");
     }
     let result: Awaited<ReturnType<AddonCommandHandler>>;
@@ -5526,12 +5493,20 @@ export class RemoteBridge {
     };
   }
 
-  private forgetOldNonces(now: number): void {
-    for (const [nonce, expiresAt] of this.seenNonces) {
-      if (expiresAt < now) {
-        this.seenNonces.delete(nonce);
-      }
-    }
+  private async handleAnswer(
+    device: PairedDevice,
+    id: string,
+    command: AnswerCommand,
+    now: number,
+  ): Promise<{ write: boolean; result: Record<string, unknown> }> {
+    const result = await runAnswerCommand(command, {
+      answerer: this.deps.answerer ?? null,
+      limit: this.answerLimit,
+      deviceId: device.id,
+      now,
+    });
+    this.log(device.name, result.status === "answered" ? "sent" : "refused", "answer to a question");
+    return { write: true, result: { id, ...result } };
   }
 
   /** The phone's whole view, encrypted. Written only when it changed. */

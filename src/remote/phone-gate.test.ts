@@ -173,7 +173,7 @@ describe("the phone gate: what a message must pass before any kind sees it", () 
   });
 
   it("spends the nonce even when the kind then refuses", async () => {
-    const t = await setUp({ refreshUsage: undefined });
+    const t = await setUp({ refreshUsage: null });
     const signed = t.doc({ kind: "usage", nonce: "q".repeat(20) });
     expect((await t.run("a", signed)).result).toMatchObject({
       status: "refused",

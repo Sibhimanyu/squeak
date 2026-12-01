@@ -8,6 +8,15 @@ Threat model and design: `docs/remote-channel.md` — read it before touching `s
   _current_ turn, and it is a plain reply. Keep every check; add tests for
   any new one. A device of another account always waits for the human to approve on the Mac; your own
   account's devices join by signing in (below), with no code, QR or pairing screen on any surface. The daemon has no QR or code pairing at all (06.7a): no `startPairing`, no `pair` control route, no `pairingOpen` in `status()`; only the six-digit `pairingCode` a web account approval shows remains.
+- **One gate, then a registry.** `handleCommand` calls `gatePhoneCommand` (`src/remote/phone-gate.ts`): signature, decryption,
+  expiry (≤10 min), nonce; the first failure wins, a bad signature or an unopenable box gets no result at all, and the nonce
+  is spent before any kind runs. Never re-check those in a handler. Core kinds are the `handlers` map in `remote-bridge.ts`
+  (kind -> handler; `command-kinds.test.ts` reads it and `CORE_COMMAND_KINDS` must list each). A plain reply (no kind, or
+  `reply`) stays in `handleCommand` and add-on kinds fall through to `handleAddonCommand` (it owns the 64,000-character cap,
+  `withinAddonSize`): both are 04.11's, with the phone view builder. `phone-gate.test.ts` pins every refusal sentence.
+- **Seen nonces survive a restart.** `NonceLedger` (`src/remote/nonce-ledger.ts`) keeps them in `phone-nonces.json` beside
+  `remote.json` (0600, atomic, damaged file = empty, pruned past expiry, at most 2,000, written 100 ms after a change and on
+  `stop()`, never inside a message). A replayed nonce is refused across a restart.
 - **One owner-chosen exception to "the Mac trusts a key, not a server":** a device signed in to the same Squeak account
   the Mac is linked to (relay `devreqs`, `userId` equal) is added without a code, because Catalyst vouches for the
   account. It is told at once (remote activity, a Telegram/Cliq card that is never muted, the Mac app's
