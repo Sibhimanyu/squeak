@@ -1,5 +1,4 @@
 import AppKit
-import Quartz
 import SqueakMacCore
 import SwiftUI
 
@@ -50,27 +49,9 @@ final class InlineChipSource {
         guard let url = previewURL(token) else { NSSound.beep(); return }
         switch ImageChipOpen.route(path: url.path) {
         case .pondTab: if !AppModel.shared.openImage(path: url.path) { NSWorkspace.shared.open(url) }
-        case .quickLook: QuickLookPanel.shared.show(url)
+        case .system: NSWorkspace.shared.open(url)
         }
     }
-}
-
-/// The system's Quick Look panel on one file (a chip's picture), opened from a click.
-@MainActor
-final class QuickLookPanel: NSObject, @preconcurrency QLPreviewPanelDataSource {
-    static let shared = QuickLookPanel()
-    private var url: URL?
-
-    func show(_ url: URL) {
-        self.url = url
-        guard let panel = QLPreviewPanel.shared() else { NSWorkspace.shared.open(url); return }
-        panel.dataSource = self
-        panel.reloadData()
-        panel.makeKeyAndOrderFront(nil)
-    }
-
-    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { url == nil ? 0 : 1 }
-    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! { url as NSURL? }
 }
 
 /// One inline chip as an image the text system lays out like a character (DESIGN.md §8.12): a `selected` pill, radius 6,

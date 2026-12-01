@@ -280,7 +280,7 @@ struct ArtifactViewerPage: View {
                 if let c = controller as? PDFController { ArtifactPDFViewer(controller: c) }
             case .canvas:
                 if let c = controller as? CanvasController { ArtifactCanvasViewer(controller: c) }
-            case .quickLook(let u): QuickLookPreview(url: u)
+            case .quickLook(let u): DocumentViewer(url: u)
             case .media(let u, let audio): ArtifactMediaPlayer(url: u, audio: audio)
             case .illustrator(let thumb): illustrator(thumb)
             }

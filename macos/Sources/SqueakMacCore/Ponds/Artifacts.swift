@@ -266,13 +266,13 @@ public enum ArtifactPreview: Equatable, Sendable {
     case image
     /// SVG, drawn by a web view and zoomable.
     case svg
-    /// Quick Look draws it with its own page and slide navigation: Office, iWork, RTF, spreadsheets.
+    /// A document: Squeak's `DocumentViewer` draws it (attributed text where the system reads it, else a card with Open): Office, iWork, RTF, spreadsheets.
     case quickLook
     /// AVKit: video and audio.
     case media
     /// A `.canvas` folder: the canvas viewer (artboards on a pasteboard).
     case canvas
-    /// Nothing above knows it: Quick Look first, then the file's icon with Open and Reveal.
+    /// Nothing above knows it: the file's icon with Open and Reveal.
     case other
 
     public static func kind(for path: String) -> ArtifactPreview {
@@ -290,8 +290,8 @@ public enum ArtifactPreview: Equatable, Sendable {
         }
     }
 
-    /// Where a viewer that could not draw the file ends up: a picture or PDF falls to Quick Look; Illustrator, Quick
-    /// Look and the rest have nowhere further (the icon with Open and Reveal).
+    /// Where a viewer that could not draw the file ends up: a picture or PDF falls to the document viewer; Illustrator, the
+    /// document viewer and the rest have nowhere further (the icon with Open and Reveal).
     public static func fallback(after preview: ArtifactPreview) -> ArtifactPreview? {
         switch preview {
         case .pdf, .image, .svg, .media, .web, .markdown: .quickLook

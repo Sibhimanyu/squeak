@@ -1,14 +1,26 @@
 import Foundation
 
-/// What a click on an image chip (a sent prompt, the composer before sending, an image a Duck shows) opens. An image is
-/// one Pond tab in Squeak's own viewer (an artifact tab, drawn by the image viewer), deduped by path: opening it again
-/// selects the tab it already has. Other files keep Quick Look.
+/// What a click on a file chip (a sent prompt, the composer before sending, an image a Duck shows) opens. An image, a PDF
+/// or a document is one Pond tab in Squeak's own viewer (an artifact tab), deduped by path: opening it again selects the
+/// tab it already has. Only a file Squeak has no viewer for goes to the system's default app. Quick Look is never used.
 public enum ImageChipOpen {
-    public enum Route: Equatable, Sendable { case pondTab, quickLook }
+    public enum Route: Equatable, Sendable { case pondTab, system }
 
-    /// Images go to Squeak's viewer, everything else to Quick Look.
+    /// What kind of file a chip points at.
+    public enum FileKind: Equatable, Sendable { case image, pdf, document, other }
+
+    public static func fileKind(path: String) -> FileKind {
+        switch ArtifactPreview.kind(for: path) {
+        case .image, .svg: .image
+        case .pdf, .illustrator: .pdf
+        case .other: .other
+        case .quickLook, .web, .markdown, .media, .canvas: .document
+        }
+    }
+
+    /// Images, PDFs and documents go to Squeak's viewer; anything it cannot draw goes to the system.
     public static func route(path: String) -> Route {
-        ArtifactPreview.kind(for: path) == .image ? .pondTab : .quickLook
+        fileKind(path: path) == .other ? .system : .pondTab
     }
 
     /// The tab an image is: the same identity for the same path, so it is never opened twice.

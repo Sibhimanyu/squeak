@@ -1,5 +1,4 @@
 import AppKit
-import QuickLookUI
 import SqueakIcons
 import SqueakMacCore
 import SqueakMarkup
@@ -32,7 +31,7 @@ struct FileViewer: View {
             case .image(let image):
                 ImageCanvas(image: image, name: file.name)
             case .preview(let url):
-                QuickLookPreview(url: url)
+                DocumentViewer(url: url)
             case .listing(let url, let entries):
                 FolderListing(files: files, folder: url, entries: entries)
             }
@@ -411,26 +410,7 @@ final class LineNumberRuler: NSRulerView {
     }
 }
 
-// MARK: Preview and folder listing
-
-/// Any file the viewer cannot read as text or an image (video, an archive, a big PDF): Quick Look inside the tab.
-struct QuickLookPreview: NSViewRepresentable {
-    let url: URL
-
-    func makeNSView(context: Context) -> NSView {
-        guard let view = QLPreviewView(frame: .zero, style: .normal) else { return NSView() }
-        view.autostarts = true
-        view.previewItem = url as NSURL
-        return view
-    }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        guard let view = view as? QLPreviewView else { return }
-        if (view.previewItem as? NSURL)?.absoluteURL != url { view.previewItem = url as NSURL }
-    }
-
-    static func dismantleNSView(_ view: NSView, coordinator: ()) { (view as? QLPreviewView)?.close() }
-}
+// MARK: Folder listing
 
 /// A folder outside the chat's folder, as a list: a click on a name opens it inside Squeak the same way.
 struct FolderListing: View {

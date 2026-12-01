@@ -1404,7 +1404,7 @@ produces sits beside its chat. The new layout is the default for everyone who ha
   or the duck or person, in the model's place), dictate and Send. New duck's toolbar holds its agent, preset and Options,
   then "↩ starts" and Start. A pasted, dropped or picked picture goes in where the caret is, as an inline chip (a 16pt
   thumbnail and the name on a `selected` pill, radius 6, 22pt): one character to the caret and Backspace, copied and pasted
-  as its token, a click shows it in Quick Look, ✕ on hover removes it. The stored text keeps Conductor's token at that
+  as its token, a click opens it in Squeak's viewer as a Pond tab (a PDF or document too), ✕ on hover removes it. The stored text keeps Conductor's token at that
   place; a sent message draws the same chips where they were typed, and the host sends the picture itself after its token
   (Claude: an image block; Codex: `localImage`). Drafts, ⌘L, ⇧⌘D and the pickers are unchanged. A message's footer is not drawn: time, duration,
   Copy and "…" are one small raised bar (`MessageActionBar`) that floats over the message's top trailing corner while the
