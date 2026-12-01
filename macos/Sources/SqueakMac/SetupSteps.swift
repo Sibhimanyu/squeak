@@ -187,7 +187,7 @@ struct AgentsStep: View {
     }
 
     private func proof(_ flow: SetupFlow) -> some View {
-        let live = model.sessions.filter { $0.state == .working || $0.state == .blocked || $0.state == .finished || $0.alive == true }
+        let live = model.sessions.filter { $0.isWorkingNow || $0.needsYouNow || $0.hasRecentReply(now: Date(), within: .infinity) || $0.alive == true }
         return VStack(alignment: .leading, spacing: Space.s) {
             Text("Sessions Squeak can see").font(Typo.label).foregroundStyle(Theme.ink)
             if live.isEmpty {

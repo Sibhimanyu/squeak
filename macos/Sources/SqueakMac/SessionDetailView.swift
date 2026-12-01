@@ -109,12 +109,14 @@ struct SessionDetail: View {
     @State private var composerExpanded = false
 
     private var agent: String { SessionText.agentName(session.agent) ?? "Agent" }
-    /// The host's state, with the chat read as working from the moment Send is pressed (`OptimisticWork`), so the live
+    /// Whether the chat reads working: the daemon's status, or the press of Send (`OptimisticWork`), so the live
     /// row, Stop and the composer's ↵ / ⌘↵ routing never wait for the host's first word.
-    private var liveState: SessionState { model.effectiveState(session) }
+    private var liveWorking: Bool { model.effectiveWorking(session) }
+    /// The status as the timeline and dock take it, built from `chatStatus` (`HostSession.drawnState`).
+    private var shownState: SessionState { session.drawnState(working: liveWorking) }
     /// The timeline's rows without its working row: the working row is drawn last, below the turn's steps.
     /// Computed once per change (`ChatRowsCache`), not once per read: the body asks for it many times.
-    private var rows: [ChatTimeline.Row] { rowsCache.rows(messages: model.displayMessages, state: liveState) }
+    private var rows: [ChatTimeline.Row] { rowsCache.rows(messages: model.displayMessages, state: shownState) }
     private var rowsCache: ChatRowsCache { model.chatCaches.caches(for: session.key).rows }
     /// Ids, turn ids and attached pictures of `rows`, rebuilt only when the rows are (`RowDerivedCache`).
     private var derivedCache: RowDerivedCache { model.chatCaches.caches(for: session.key).derived }
@@ -124,7 +126,7 @@ struct SessionDetail: View {
     private var dock: ChatDock.Resolved {
         let info = isNative && model.native.key == session.key ? model.native.info : nil
         return ChatDock.resolve(
-            liveState: liveState, messages: model.displayMessages,
+            liveState: shownState, messages: model.displayMessages,
             awaitingApproval: session.awaitingApproval == true || nativeCard?.kind == .approval,
             backgroundCount: session.backgroundCount ?? 0, backgroundWaiting: session.backgroundWaiting == true,
             hostStatus: info?.status, hostBackgroundCount: info?.backgroundCount, optimistic: model.optimistic[session.key]?.isStarted == true,
@@ -181,7 +183,7 @@ struct SessionDetail: View {
     private func historyHandle(for m: ChatMessage) -> HistoryHandle? {
         guard isNative, m.role == .user, let hid = model.hostId(session),
               let turn = NativeHistory.turn(forMessageId: m.id, in: model.history.turns(for: hid)) else { return nil }
-        return HistoryHandle(session: session, turn: turn, disabled: NativeHistory.disabledReason(working: isWorking || liveState == .working))
+        return HistoryHandle(session: session, turn: turn, disabled: NativeHistory.disabledReason(working: isWorking || liveWorking))
     }
     private var canStop: Bool { dock.canStop }
     private func stop() { Task { if isNative { await model.nativeInterrupt(session) } else { await model.stopChat(session) } } }
@@ -246,7 +248,7 @@ struct SessionDetail: View {
             if isNative {
                 Button("Fork this chat") { model.forkChat(session) }
                     .keyboardShortcut(.return, modifiers: [.command, .option])
-                    .disabled(isWorking || liveState == .working)
+                    .disabled(isWorking || liveWorking)
                     .opacity(0).accessibilityHidden(true)
             }
         }
@@ -528,12 +530,12 @@ struct SessionDetail: View {
     }
 
     /// The footers of the finished turns (elapsed, time, copy), by their last message's id.
-    private var footers: [String: TurnFooter] { rowCache.footers(model.displayMessages, working: liveState == .working) }
+    private var footers: [String: TurnFooter] { rowCache.footers(model.displayMessages, working: liveWorking) }
 
     @ViewBuilder private func rowView(_ row: ChatTimeline.Row, footers: [String: TurnFooter] = [:], newest: String? = nil) -> some View {
         if case .message(let m, let muted) = row {
             MessageRowView(
-                message: m, agentName: agent, canOpenHost: model.openURL != nil, agentWorking: liveState == .working,
+                message: m, agentName: agent, canOpenHost: model.openURL != nil, agentWorking: liveWorking,
                 layout: choiceLayout(for: m, muted: muted),
                 canAnswer: sendBlock == nil && model.isReachable(session), onChoose: choose, muted: muted,
                 history: historyHandle(for: m), footer: footers[m.id], isNewest: m.id == newest
@@ -615,7 +617,7 @@ struct SessionDetail: View {
 
     /// The agent's last message, when it is the last thing in the chat and the chat needs you.
     private var needsYouMessageID: String? {
-        guard liveState != .working, liveState != .error, let last = model.displayMessages.last, last.role == .assistant else { return nil }
+        guard !liveWorking, session.chatStatus?.needsYou?.reason != .failed, let last = model.displayMessages.last, last.role == .assistant else { return nil }
         return last.id
     }
 
@@ -850,7 +852,7 @@ struct SessionDetail: View {
     /// While the agent is mid-turn a message is either queued behind the turn or steered into it.
     /// Claude's turn is also open while it waits on a foreground duckling (`session.turnOpen`): the chat reads as ready,
     /// but a message is queued or steered into that turn.
-    private var working: Bool { liveState == .working || session.turnOpen == true }
+    private var working: Bool { liveWorking || session.turnOpen == true }
 
     private var hasText: Bool { !model.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     /// While a card waits the duck primary is on the card and Send is off (DESIGN.md §8.10).

@@ -8,7 +8,7 @@ extension CaptureRunner {
     /// Exercise the real SwiftUI scene, including its native title bar and toolbar safe area.
     static func runWindowChromeDemo(prefix: String, model: AppModel) async {
         for _ in 0..<60 where !model.hasLoaded { try? await Task.sleep(for: .milliseconds(100)) }
-        guard let chat = model.sessions.first(where: { $0.state == .working }) else { preconditionFailure("Missing fixture chat") }
+        guard let chat = model.sessions.first(where: { $0.isWorkingNow }) else { preconditionFailure("Missing fixture chat") }
         let defaults = UserDefaults.standard
         let keys = ["sidebarCollapsed", "inspectorOpen"]
         let saved = keys.map { defaults.object(forKey: $0) }
@@ -55,7 +55,7 @@ extension CaptureRunner {
     static func runDashboardDemo(prefix: String, model: AppModel) async {
         let env = ProcessInfo.processInfo.environment
         for _ in 0..<40 where !model.hasLoaded { try? await Task.sleep(for: .milliseconds(100)) }
-        if let chat = model.sessions.first(where: { $0.state == .working }) { model.select(chat.key) }
+        if let chat = model.sessions.first(where: { $0.isWorkingNow }) { model.select(chat.key) }
         WorkbenchNav.goHome(model)
         if let state = env["SQUEAK_MAC_SIDEBAR_UPDATE_STATE"] { model.updater.demoSidebarState(state) }
         if env["SQUEAK_MAC_DASHBOARD_COLD_START"] == "1" {

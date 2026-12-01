@@ -21,11 +21,8 @@ import Testing
         #"\b(?:info|session|chat|native)\??\.status\s*[!=]=\s*""#,
     ]
 
-    /// Today's view files that still compare a chat's state. Slices 01.7a to 01.7e empty it.
-    static let allowlist: Set<String> = [
-        "ChatExtrasViews.swift", "DashboardCapture.swift",
-        "SessionDetailView.swift", "SetupSteps.swift", "TipsModel.swift",
-    ]
+    /// Empty since 01.7e: no view compares a chat's state. Nothing may be added.
+    static let allowlist: Set<String> = []
 
     static func matches(_ line: String) -> Bool {
         let t = line.trimmingCharacters(in: .whitespaces)
@@ -52,6 +49,8 @@ import Testing
         let found = try Self.filesWithMatches()
         #expect(found.subtracting(Self.allowlist).isEmpty, "Read `session.chatStatus` instead of comparing state: \(found.subtracting(Self.allowlist).sorted())")
     }
+
+    @Test func theAllowlistIsEmpty() { #expect(Self.allowlist.isEmpty) }
 
     @Test func theAllowlistOnlyShrinks() throws {
         let found = try Self.filesWithMatches()

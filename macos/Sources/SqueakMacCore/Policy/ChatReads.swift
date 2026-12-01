@@ -26,6 +26,17 @@ public extension HostSession {
         }
     }
 
+    /// The state the chat view hands the timeline and the dock, built from `chatStatus` and the working read the view
+    /// already has (the daemon's word, or Send's overlay): working, else failed, else waiting, else idle.
+    func drawnState(working: Bool) -> SessionState {
+        if working { return .working }
+        switch chatStatus?.needsYou?.reason {
+        case nil: return .idle
+        case .failed?: return .error
+        default: return .blocked
+        }
+    }
+
     /// A chat whose latest reply the menu may preview: not working, not waiting, inside the daemon's recent window
     /// and touched within `within` seconds of `now`.
     func hasRecentReply(now: Date, within: TimeInterval) -> Bool {
