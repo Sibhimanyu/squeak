@@ -182,6 +182,38 @@ describe("agent tools over MCP", () => {
     expect(over.content[0]!.text).toMatch(/wait until \d{1,2}:\d{2} (AM|PM)/i);
   });
 
+  it("the same refusal twice in a row stops retries: a stop result and one person-facing line, none on a third try (07.9b)", async () => {
+    const h = await start();
+    const a = chat(h, h.dir, "A");
+    const b = chat(h, h.dir, "B");
+    const posts: { kind: string; payload: any }[] = [];
+    let clock = 1_000_000;
+    const tools = new AgentTools({
+      store: h.store,
+      send: async () => ({ queued: false }),
+      create: async (spec) => h.store.createSession({ ...spec, title: spec.title ?? null }),
+      post: (_id, kind, payload) => void posts.push({ kind, payload }),
+      now: () => clock,
+    });
+    const send = () => tools.call(a.id, "send_to_chat", { chatId: b.id, message: "hi" });
+    for (let i = 0; i < LIMITS.perTargetPerHour; i++) await send();
+    posts.length = 0;
+    // First refusal: the usual wait sentence, nothing said to the person.
+    await expect(send()).rejects.toThrow(/Wait until/);
+    expect(posts).toHaveLength(0);
+    // Same refusal again: a short stop sentence and exactly one line for the person.
+    const second = await send().catch((e: Error) => e.message);
+    expect(second).toMatch(/^Stop\b/);
+    expect(second).not.toMatch(/Wait until/);
+    expect(posts.filter((p) => p.kind === "squeak/notify")).toHaveLength(1);
+    // A third try still stops and says nothing more.
+    await expect(send()).rejects.toThrow(/^Stop\b/);
+    expect(posts.filter((p) => p.kind === "squeak/notify")).toHaveLength(1);
+    // Once the hour passes the ledger forgets and a send goes through again.
+    clock += 3_700_000;
+    await expect(send()).resolves.toMatch(/Sent/);
+  });
+
   it("start_chat opens a chat in the same folder that never has wider permissions", async () => {
     const h = await start();
     const a = h.store.createSession({

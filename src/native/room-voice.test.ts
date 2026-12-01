@@ -4,6 +4,7 @@ import {
   check,
   duckName,
   grantedLine,
+  limitStopLine,
   needsYouLine,
   personName,
   refusal,
@@ -161,5 +162,15 @@ describe("RoomVoice.grantedLine", () => {
   it("says an Always allow in one quiet line", () => {
     expect(grantedLine("Sibhi", "Asha", "start-duck")).toBe("Sibhi let Asha start Ducks");
     expect(grantedLine("Sibhi", "Asha (left)", "message-duck")).toBe("Sibhi let Asha (left) message Ducks");
+  });
+});
+
+describe("RoomVoice.limitStopLine", () => {
+  it("is plain words a non-engineer reads, never refused by check", () => {
+    for (const what of ["sending messages to other chats", "starting new chats", "showing images and files"]) {
+      const line = limitStopLine("Maple", what);
+      expect(line).toContain("Maple");
+      expect(check(line)).toEqual({ ok: true });
+    }
   });
 });
