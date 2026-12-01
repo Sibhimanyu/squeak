@@ -178,3 +178,95 @@ describe("A Closed Duck keeps its name", () => {
     expect(r.store.duckNames(off)).toContain(worn);
   });
 });
+
+describe("Closed Ducks keep their names (08.1c)", () => {
+  const KEY = "closed-ducks-keep-names";
+  const BACKUP = `backup-before-${KEY}`;
+
+  /** A Pond with an Open "Pixel" and a nameless Closed Duck whose old name is `lastName` (the pre-08.1b shape). */
+  function seed(file: string, lastName: string) {
+    const store = new NativeStore(file);
+    const p = store.createProject({ name: "app", rootPath: path.dirname(file), defaultBranch: "main", kind: "folder" });
+    const open = store.createDuck({ projectId: p.id, name: "Pixel" });
+    const closed = store.createDuck({ projectId: p.id, name: "Temp", state: "closed" });
+    store.db.prepare("UPDATE ducks SET name=NULL, last_name=? WHERE id=?").run(lastName, closed.id);
+    return { store, p, open, closed };
+  }
+  const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "names-08-1c-"));
+
+  it("gives a Closed Duck its last name back, copying the database first", () => {
+    const dir = tmp();
+    const file = path.join(dir, "native.db");
+    const { store, closed } = seed(file, "Kiwi");
+    expect(store.keepClosedDuckNames()).toBe(1);
+    expect(store.duckRow(closed.id)?.name).toBe("Kiwi");
+    expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(true);
+    // the copy holds the data from before the change
+    const copy = new NativeStore(`${file}.${BACKUP}`);
+    expect(copy.duckRow(closed.id)?.name).toBeNull();
+    copy.close();
+    store.close();
+  });
+
+  it("a name an Open Duck wears now is not taken back: the Closed Duck gets a fresh unique one", () => {
+    const dir = tmp();
+    const { store, p, closed } = seed(path.join(dir, "native.db"), "pixel");
+    store.keepClosedDuckNames();
+    const name = store.duckRow(closed.id)?.name;
+    expect(name).toBeTruthy();
+    expect(name?.toLowerCase()).not.toBe("pixel");
+    const names = store.listDucks(p.id).map((d) => d.name?.toLowerCase());
+    expect(new Set(names).size).toBe(names.length);
+    store.close();
+  });
+
+  it("two Closed Ducks with one old name do not end up sharing it", () => {
+    const dir = tmp();
+    const { store, p, closed } = seed(path.join(dir, "native.db"), "Kiwi");
+    const other = store.createDuck({ projectId: p.id, name: "Temp2", state: "closed" });
+    store.db.prepare("UPDATE ducks SET name=NULL, last_name='Kiwi' WHERE id=?").run(other.id);
+    expect(store.keepClosedDuckNames()).toBe(2);
+    const names = [closed.id, other.id].map((id) => store.duckRow(id)?.name?.toLowerCase());
+    expect(new Set(names).size).toBe(2);
+    store.close();
+  });
+
+  it("runs once: a second run changes nothing and makes no second copy", () => {
+    const dir = tmp();
+    const file = path.join(dir, "native.db");
+    const { store, p, closed } = seed(file, "Kiwi");
+    store.keepClosedDuckNames();
+    const mtime = fs.statSync(`${file}.${BACKUP}`).mtimeMs;
+    const before = store.listDucks(p.id).map((d) => [d.id, d.name]);
+    expect(store.keepClosedDuckNames()).toBe(0);
+    expect(store.listDucks(p.id).map((d) => [d.id, d.name])).toEqual(before);
+    expect(fs.statSync(`${file}.${BACKUP}`).mtimeMs).toBe(mtime);
+    expect(store.migrationDone(KEY)).toBe(true);
+    expect(store.duckRow(closed.id)?.name).toBe("Kiwi");
+    store.close();
+  });
+
+  it("a failed backup changes nothing and records nothing; the next start does it", () => {
+    class Failing extends NativeStore {
+      protected override copyDatabase(dest: string): void {
+        fs.writeFileSync(dest, "half a copy");
+        throw new Error("disk full");
+      }
+    }
+    const dir = tmp();
+    const file = path.join(dir, "native.db");
+    seed(file, "Kiwi").store.close();
+    const bad = new Failing(file);
+    expect(bad.keepClosedDuckNames()).toBeNull();
+    expect(bad.listDucks(bad.listProjects()[0]!.id).filter((d) => d.state === "closed")[0]?.name).toBeNull();
+    expect(bad.migrationDone(KEY)).toBe(false);
+    bad.close();
+    expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(false);
+
+    const good = new NativeStore(file);
+    new Room({ store: good, ownerName: () => "Sam" }); // the Room runs it at start-up
+    expect(good.listDucks(good.listProjects()[0]!.id).find((d) => d.state === "closed")?.name).toBe("Kiwi");
+    expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(true);
+    good.close();
+  });
+});

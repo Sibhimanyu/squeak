@@ -722,10 +722,12 @@ export class NativeStore {
    * Copies the whole database beside itself (`native.db.<name>`, a consistent snapshot even in WAL mode) before a migration,
    * once: the copy is recorded under its own `host_migrations` key, and an existing copy is never overwritten. A database
    * in memory has nothing to lose. A copy that fails (a full disk, a permission error) never stops the store opening: it is
-   * logged, the partial file removed and the key left unrecorded, so the next open tries again.
+   * logged, the partial file removed and the key left unrecorded, so the next open tries again. Returns whether the copy
+   * is there: a data migration that runs after the open (08.1c, later 11.2a and 21.8) calls this first and does nothing
+   * when it is false. The copy is synchronous (`VACUUM INTO`), so the Room's start waits for it by construction.
    */
-  private backupBeforeMigration(name: string): void {
-    if (this.dbPath === ":memory:" || this.migrationDone(name)) return;
+  backupBeforeMigration(name: string): boolean {
+    if (this.dbPath === ":memory:" || this.migrationDone(name)) return true;
     const copy = `${this.dbPath}.${name}`;
     const partial = `${copy}.partial`;
     try {
@@ -735,12 +737,14 @@ export class NativeStore {
         fs.renameSync(partial, copy);
       }
       this.recordMigration(name);
+      return true;
     } catch (error) {
       fs.rmSync(partial, { force: true, recursive: true });
       logger.warn("native.db backup before a migration failed; opening without it, will retry next start", {
         backup: name,
         error: error instanceof Error ? error.message : String(error),
       });
+      return false;
     }
   }
 
@@ -2056,6 +2060,42 @@ export class NativeStore {
       .filter((d) => d.id !== exceptId && d.name)
       .map((d) => d.name as string);
     return pickDuckName(seed, taken);
+  }
+
+  /**
+   * 08.1c, once (`closed-ducks-keep-names`, after a copy of `native.db`): a Closed Duck wears its old name again (ADR 0007:
+   * closing keeps the name). Its `last_name` becomes its `name`, unless another Duck of the Pond already wears that name
+   * (an Open Duck took it meanwhile, or a Closed one got it back first): then it gets a fresh unique one. Oldest first, so
+   * every host gets the same result. Returns how many Ducks changed, or null when the backup failed (nothing touched,
+   * the next start tries again).
+   */
+  keepClosedDuckNames(): number | null {
+    const key = "closed-ducks-keep-names";
+    if (this.migrationDone(key)) return 0;
+    if (!this.backupBeforeMigration(`backup-before-${key}`)) return null;
+    this.ducksTable();
+    const rows = this.db
+      .prepare(
+        `SELECT id FROM ducks WHERE state='closed' AND (name IS NULL OR TRIM(name)='')
+           AND last_name IS NOT NULL AND TRIM(last_name)<>'' ORDER BY created_at, id`,
+      )
+      .all() as Row[];
+    let changed = 0;
+    this.db.transaction(() => {
+      for (const r of rows) {
+        const d = this.duckRow(r.id as string);
+        if (!d?.lastName) continue;
+        const wanted = d.lastName.trim();
+        const taken = this.listDucks(d.projectId).some(
+          (o) => o.id !== d.id && o.name && o.name.trim().toLowerCase() === wanted.toLowerCase(),
+        );
+        const name = taken ? this.freshDuckName(d.projectId, d.colourSeed, d.id) : wanted;
+        this.db.prepare("UPDATE ducks SET name=? WHERE id=?").run(name, d.id);
+        changed++;
+      }
+      this.recordMigration(key);
+    })();
+    return changed;
   }
 
   /** Old names a Duck still answers to (@mentions, hand_off), after it was renamed. */
