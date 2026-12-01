@@ -52,6 +52,9 @@ export type TaskPlace = { kind: "stream"; workspaceId: string; branch: string } 
  */
 export interface RoomTaskItem extends RoomTask {
   owner?: { duckId?: string; name: string; sessionId: string };
+  /** 19.2 (flag `roomPostThreads`): replies in the card's thread and the newest one. Additive; absent with none. */
+  replyCount?: number;
+  lastReply?: { at: number; by: string; text: string };
   open?: { sessionId: string; turnId?: string };
 }
 
@@ -366,17 +369,33 @@ export class RoomTasks extends EventEmitter {
   /** The feed item of a Task: the Task, its owner Duck by its current name, where to open it, and on done its summary. */
   item(job: RoomTask): RoomTaskItem {
     const to = job.handedTo;
-    if (!to) return job;
+    const thread = this.threadFields(job);
+    if (!to) return { ...job, ...thread };
     const name = (
       to.duckId ? this.o.store.duckRow(to.duckId)?.name : this.o.store.duckBySession(to.sessionId)?.name
     )?.trim();
     const bare = to.turnId?.startsWith(`${to.sessionId}:`) ? to.turnId.slice(to.sessionId.length + 1) : to.turnId;
     return {
       ...job,
+      ...thread,
       ...(job.state === "done" && !job.summary && job.result ? { summary: job.result } : {}),
       owner: { ...(to.duckId ? { duckId: to.duckId } : {}), name: name || to.title, sessionId: to.sessionId },
       open: { sessionId: to.sessionId, ...(bare ? { turnId: bare } : {}) },
     };
+  }
+
+  /** 19.2 (flag `roomPostThreads`): the card's reply count and its newest reply; nothing while the thread is empty. */
+  private threadFields(job: RoomTask): Pick<RoomTaskItem, "replyCount" | "lastReply"> {
+    if (!flag("roomPostThreads")) return {};
+    const { count, last } = this.o.store.threadReplyStats(job.messageId);
+    if (count === 0 || !last) return {};
+    return { replyCount: count, lastReply: { at: last.at, by: last.authorName, text: last.text.slice(0, 200) } };
+  }
+
+  /** 19.2: the Duck took the Task up: a 👀 on the card instead of a "took it" line. */
+  private pickedUp(job: RoomTask): void {
+    const to = job.handedTo;
+    if (to) this.o.room.react(job.messageId, to.duckId ?? to.sessionId, "👀");
   }
 
   get(id: string): { job: RoomTask; projectId: string } | null {
@@ -402,6 +421,11 @@ export class RoomTasks extends EventEmitter {
   /** Watches the room: every person message gets the background check. Returns the detach. */
   attach(host: HostEvents): () => void {
     const onPost = (p: RoomPostRow): void => {
+      // 19.2: a reply in a Task's thread changes its card (count, newest reply).
+      if (p.threadOf && flag("roomPostThreads")) {
+        const card = this.o.store.roomJobRowByMessage(p.threadOf);
+        if (card) this.emit("job", { projectId: card.projectId, job: this.item(JSON.parse(card.data) as RoomTask) });
+      }
       if (p.authorKind !== "person" || p.kind !== "message" || p.level !== "room") return;
       // The Conversation's table says what the post is for; a mention or a thread comment is delivered by the Room,
       // so the model never second-guesses it as a Task. "make it a task" is rules, not a model: it works with the check off.
@@ -1608,6 +1632,7 @@ export class RoomTasks extends EventEmitter {
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
     }
     this.save(projectId, job);
+    this.pickedUp(job);
     return this.reconcileJob(projectId, job);
   }
 
@@ -1693,6 +1718,7 @@ export class RoomTasks extends EventEmitter {
     };
     if (place) job.place = place;
     this.save(projectId, job);
+    this.pickedUp(job);
     return this.reconcileJob(projectId, job);
   }
 
@@ -1762,6 +1788,8 @@ export class RoomTasks extends EventEmitter {
       if (job.state === "done") delete job.stopped;
       if (job.state === "done" && was !== "done") {
         try {
+          // 19.2: ✅ on the card instead of a "finished" line.
+          this.o.room.react(job.messageId, to.duckId ?? to.sessionId, "✅");
           this.o.onTaskDone?.(to.sessionId);
         } catch {
           // a title is never worth a Task's bookkeeping

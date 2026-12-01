@@ -145,6 +145,9 @@ export interface RoomTaskDoc {
   needsApproval?: { name: string };
   /** A person stopped the Duck holding it (08.5): still `working`, held until continued or dropped. */
   stopped?: { by: string; at: number };
+  /** 19.2 (flag `roomPostThreads`): replies in the Task's thread and the newest one. Additive; absent with none. */
+  replyCount?: number;
+  lastReply?: { at: number; by: string };
   parentTaskId?: string;
   result?: string;
   createdAt: number;
@@ -257,6 +260,9 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
   // The newer field is optional, and a wrong one drops only itself: the Task still reads.
   const st = v.stopped;
   const stopped = rec(st) && str(st.by, 100) && st.by && num(st.at) ? { by: st.by, at: st.at } : null;
+  const lr = v.lastReply;
+  const lastReply = rec(lr) && str(lr.by, 100) && num(lr.at) ? { at: lr.at, by: lr.by } : null;
+  const replyCount = num(v.replyCount) && Number.isInteger(v.replyCount) && v.replyCount > 0 ? v.replyCount : 0;
   return {
     v: 1,
     id: v.id,
@@ -266,6 +272,7 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
     state: v.state as TaskState,
     ...(rec(na) && typeof na.name === "string" ? { needsApproval: { name: na.name } } : {}),
     ...(stopped ? { stopped } : {}),
+    ...(replyCount ? { replyCount, ...(lastReply ? { lastReply } : {}) } : {}),
     ...(typeof v.parentTaskId === "string" && v.parentTaskId ? { parentTaskId: v.parentTaskId } : {}),
     ...(typeof v.result === "string" && v.result ? { result: v.result } : {}),
     createdAt: v.createdAt,
@@ -369,6 +376,8 @@ export interface RoomTaskSource {
   result?: string;
   approval?: { name: string };
   stopped?: { by: string; at: number };
+  replyCount?: number;
+  lastReply?: { at: number; by: string };
   createdAt: number;
   updatedAt: number;
 }
@@ -384,6 +393,12 @@ export function taskDocOf(t: RoomTaskSource): RoomTaskDoc | null {
     state: t.state,
     ...(t.approval && t.state === "waiting" ? { needsApproval: { name: t.approval.name } } : {}),
     ...(t.stopped && t.state === "working" ? { stopped: { by: t.stopped.by.slice(0, 100), at: t.stopped.at } } : {}),
+    ...(t.replyCount && t.replyCount > 0
+      ? {
+          replyCount: t.replyCount,
+          ...(t.lastReply ? { lastReply: { at: t.lastReply.at, by: t.lastReply.by.slice(0, 100) } } : {}),
+        }
+      : {}),
     ...(t.parentTaskId ? { parentTaskId: t.parentTaskId.slice(0, 80) } : {}),
     ...(t.result ? { result: t.result.slice(0, 1000) } : {}),
     createdAt: t.createdAt,

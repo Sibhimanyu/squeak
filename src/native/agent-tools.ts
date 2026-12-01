@@ -1045,11 +1045,22 @@ export class AgentTools {
       if (!target || there?.id !== mine.id) throw new ToolError("toChatId must be a chat in this pond.");
       toSessionId = target.id;
     }
+    // 19.2: a Duck holding a Task from the Room posts its updates, questions and hand-offs in the Task's thread; its
+    // "took it" line is a 👀 on the card (flag `roomPostThreads`; off, every post is a main-Room line as before).
+    const held =
+      level === "room" && !toSessionId && flag("roomPostThreads") ? this.deps.jobs?.workingTaskOf(s.id) : null;
+    if (held && kind === "working") {
+      const duck = this.deps.store.duckBySession(s.id);
+      room.react(held.task.messageId, duck?.id ?? s.id, "👀");
+      return "Noted on the task with a 👀; no line is needed.";
+    }
+    const threadOf = held && kind !== "message" ? held.task.messageId : undefined;
     let row: ReturnType<Room["agentPost"]>;
     try {
       row = room.agentPost(s, {
         kind,
         level,
+        ...(threadOf ? { threadOf } : {}),
         text: card ? renderCard(card) : (args.text as string),
         ...(typeof args.detail === "string" ? { detail: args.detail } : {}),
         ...(card ? { summary: card.headline, ...(card.details ? { fullBody: card.details } : {}) } : {}),

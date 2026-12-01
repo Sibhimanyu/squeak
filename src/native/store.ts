@@ -1614,6 +1614,21 @@ export class NativeStore {
     return id;
   }
 
+  /** 19.2: how many live replies a thread has and its newest one (null with none). Deleted posts do not count. */
+  threadReplyStats(threadId: string): { count: number; last: RoomPostRow | null } {
+    const count = (
+      this.db
+        .prepare("SELECT COUNT(*) AS n FROM room_posts WHERE thread_of=? AND deleted_at IS NULL")
+        .get(threadId) as {
+        n: number;
+      }
+    ).n;
+    const r = this.db
+      .prepare("SELECT * FROM room_posts WHERE thread_of=? AND deleted_at IS NULL ORDER BY seq DESC LIMIT 1")
+      .get(threadId) as Row | undefined;
+    return { count, last: r ? roomPostRow(r) : null };
+  }
+
   /** 19.1: one person's reaction to a post, on or off. True when it changed. A post that is not there takes none. */
   setPostReaction(postId: string, actorId: string, emoji: string, on: boolean, at: number): boolean {
     if (on) {
