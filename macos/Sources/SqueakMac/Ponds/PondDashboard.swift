@@ -11,8 +11,7 @@ extension PondsModel {
     /// The Dashboard header's plan for this Pond and this person (also the ⋯ menu's).
     func dashboardHeader(key: String) -> PondDashboardHeader {
         let pond = self.pond(key: key), chrome = self.chrome(key: key)
-        let role = detail(key: key)?.myRole ?? pond?.role ?? .owner
-        let can = detail(key: key)?.can ?? PondCan(role: role)
+        let role = chrome.role, can = chrome.can
         let freshness = self.freshness(pond)
         return PondDashboardHeader.make(.init(
             role: role, hasPond: pond != nil, isLocal: pond.map { $0.sharingState != .shared } ?? true, plainFolder: native(key: key)?.isPlainFolder == true,
@@ -39,7 +38,7 @@ struct PondHomeView: View {
     private var roster: RoomRosterModel? { native.map { RoomRosterStore.shared.model(for: $0.id) } }
     private var localSessions: [HostSession] { model.pondProject(key).workspaces.flatMap(\.chats) }
     private var person: String { PondsModel.shared.myName.isEmpty ? "You" : PondsModel.shared.myName }
-    private var role: PondRole { detail?.myRole ?? pond?.role ?? .owner }
+    private var role: PondRole { chrome.role }
     private var chrome: PondChrome { ponds.chrome(key: key) }
     private var room: PondRoomModel? { PondRouteView.roomProject(key).map { PondRoomStore.shared.model(for: $0.id, member: $0.member) } }
 
@@ -260,7 +259,7 @@ struct PondHomeView: View {
     private var emptyGuide: some View {
         VStack(spacing: 14) {
             ThreadDuckView(id: key, size: 56).accessibilityHidden(true)
-            Text(verbatim: PondDashboardBlocks.emptySentence(can: detail?.can ?? PondCan(role: role), policy: detail?.myPolicy)).font(Typo.body).foregroundStyle(Theme.muted)
+            Text(verbatim: PondDashboardBlocks.emptySentence(can: chrome.can, policy: chrome.policy)).font(Typo.body).foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
         .padding(32).frame(maxWidth: .infinity)

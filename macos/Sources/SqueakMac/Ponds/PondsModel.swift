@@ -232,18 +232,13 @@ final class PondsModel {
 
     /// How this person belongs to a pond: the directory's `access`, else own / joined (`PondDirectory.Pond.membership`).
     func membership(of key: String) -> PondMembership {
-        (directory?.pond(id: key) ?? directory?.pond(pondId: key))?.membership ?? .owner
+        (directory?.pond(id: key) ?? directory?.pond(pondId: key))?.membership ?? PondMembership.resolve(nil, isJoined: false)
     }
 
     /// Which chrome a pond shows (`PondChrome`): its access, the owner's name, and what this member's caps allow.
     func chrome(key: String) -> PondChrome {
-        let pond = pond(key: key)
-        let detail = detail(key: key)
-        // What this person may do is the daemon's answer (`me.can`); the role only stands in for an older daemon, inside `PondCan`.
-        let can = detail?.can ?? PondCan(role: pond?.role ?? .owner)
-        var chrome = PondChrome(access: membership(of: key), ownerName: pond.flatMap(PondSharing.sharerName), can: can, policy: detail?.myPolicy)
-        if !chrome.canMessage, chrome.reason == nil { chrome.reason = ThreadAccess.watchLine }
-        return chrome
+        // Built once from the daemon's fields: the Pond summary and, once read, the Pond page's `me.can`. Views ask this and nothing else.
+        PondChrome(access: membership(of: key), ownerName: pond(key: key).flatMap(PondSharing.sharerName), pond: pond(key: key), detail: detail(key: key))
     }
 
     /// What the pond is called: the directory's name.

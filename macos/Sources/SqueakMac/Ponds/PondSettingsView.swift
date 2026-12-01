@@ -37,7 +37,7 @@ struct PondSettingsView: View {
     private var pond: PondSummary? { ponds.pond(key: key) }
     /// Removing the project deletes its shared Pond for everyone first (the daemon's PondEnding); a local Pond just goes with it.
     private var removeEndsPond: Bool { pond.map { !$0.local && $0.endOffering.primary == .delete && $0.state == .active } ?? false }
-    private var role: PondRole { ponds.detail(key: key)?.myRole ?? pond?.role ?? .owner }
+    private var chrome: PondChrome { ponds.chrome(key: key) }
     private var native: NativeProject? { ponds.native(key: key) }
     private var detail: PondDetail? { pond.flatMap { ponds.details[$0.id] } }
 
@@ -73,7 +73,7 @@ struct PondSettingsView: View {
                                 branches(native).id("Streams")
                                 scripts.id("Scripts")
                             }
-                            if let pond, !pond.local, PondPermissions.offered(detail?.can ?? PondCan(role: role)) {
+                            if let pond, !pond.local, PondPermissions.offered(chrome.can) {
                                 PondPermissionsSection(pondId: pond.id).id("Permissions")
                             }
                             VStack(alignment: .leading, spacing: 12) {
@@ -337,7 +337,7 @@ struct PondSettingsView: View {
     }
 
     @ViewBuilder private var invite: some View {
-        if (detail?.can ?? PondCan(role: role)).allows(.invite), let p = pond {
+        if chrome.can.allows(.invite), let p = pond {
             Button("Invite") { ponds.startInvite(pondId: p.id, account: model.account) }.buttonStyle(SecondaryButtonStyle())
         }
     }

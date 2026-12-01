@@ -39,13 +39,13 @@ struct PondThreadView: View {
     private var thread: PondThread? { detail?.threads.first { $0.id == threadId } }
     private var members: [FlockMember] { detail?.members ?? [] }
     private var me: String? { detail?.meMember?.id ?? detail?.me?.id }
-    private var role: PondRole { detail?.myRole ?? .viewer }
+    private var role: PondRole { ponds.chrome(key: key).role }
     private var rows: [ThreadRow] {
         replica.hasTimeline ? ThreadTimeline.rows(events, replica: replica, starter: thread?.starter ?? "") : ThreadTimeline.rows(events)
     }
     private var state: PondThreadState { ThreadTimeline.latestState(events) ?? PondThreadState(raw: thread?.state ?? "") }
     private var working: Bool { state == .working }
-    private var can: PondCan { detail?.can ?? PondCan(role: role) }
+    private var can: PondCan { ponds.chrome(key: key).can }
     private var access: ThreadAccess { ThreadAccess(role: role, starter: thread?.starter ?? "", me: me, starterName: starterName, asks: thread?.asks, can: can) }
     private var starterMember: FlockMember? { members.first { $0.id == thread?.starter } }
     private var laid: [GroupChat.Entry] {

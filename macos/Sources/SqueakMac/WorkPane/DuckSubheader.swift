@@ -59,10 +59,10 @@ struct DuckSubheader: View {
     private var moreMenu: some View {
         let pond = PondsModel.shared.pond(key: pondKey)
         let detail = pond.flatMap { PondsModel.shared.details[$0.id] }
-        let role = detail?.myRole ?? pond?.role ?? .owner
+        let chrome = PondsModel.shared.chrome(key: pondKey)
         let hostId = model.hostId(session)
         let canShare = ShareDuckRule.offered(
-            sharedPond: pond.map { !$0.local } ?? false, canMessage: (detail?.can ?? PondCan(role: role)).allows(.startDuck), hostId: hostId,
+            sharedPond: pond.map { !$0.local } ?? false, canMessage: chrome.can.allows(.startDuck), hostId: hostId,
             sharedSessionIds: Set((detail?.threads ?? []).compactMap(\.sessionId)))
         return SqueakMenu {
             Button("Copy branch name") {
