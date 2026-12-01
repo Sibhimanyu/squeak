@@ -1,5 +1,4 @@
 import { defaultGit } from "../utils/git.js";
-import { logger } from "../utils/logger.js";
 
 /** A pond thread the person starts without naming a mode begins in Skip approvals, like `NEW_THREAD_PERMISSION_MODE` in native/server.ts. */
 const NEW_THREAD_MODE = "bypassPermissions";
@@ -17,7 +16,6 @@ import type { Room } from "../native/room.js";
 import type { RoomTasks } from "../native/room-tasks.js";
 import type { WorkspaceSources } from "../native/workspace-sources.js";
 import type { WorkspaceManager } from "../native/workspaces.js";
-import { MainRepoFinder } from "../fleet/repo-identity.js";
 import { FlotillaBridge, type HostPort } from "./bridge.js";
 import { FlotillaRoutes, startInPond, type RouteContext } from "./mount.js";
 import { computerName, oldDefaults } from "./person.js";
@@ -265,19 +263,6 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
     },
   });
   service.start();
-  // The one-time repair (idempotent: nothing to do after the first run): ponds.json obeys the directory's invariants.
-  try {
-    const done = service.repairPonds(
-      deps.store
-        .listProjects()
-        .map((p) => ({ id: p.id, name: p.name, remote: new MainRepoFinder().identity(p.rootPath)?.remote ?? null })),
-    );
-    for (const a of done) logger.info("pond repair", { op: a.op, pond: a.pondId, name: a.name, why: a.why });
-  } catch (error) {
-    logger.warn("pond repair failed; ponds.json is unchanged", {
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
   // An install made before real names kept the login name and hostname: bring them up to date (and republish).
   void service.updateOwnProfile({ nest: computerName() }, oldDefaults()).catch(() => undefined);
   bridge.start();

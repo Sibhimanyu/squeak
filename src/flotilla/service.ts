@@ -1,4 +1,3 @@
-import { applyRepair, backupAndJournal, planRepair, type RepairAction, type RepairRecord } from "./repair.js";
 import { joinedAccess, type DirRecord } from "./directory.js";
 import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
@@ -1077,37 +1076,6 @@ export class FlotillaService extends EventEmitter {
     const offer = this.endings.offer(pond.id);
     if (!offer) return;
     await this.endings.end(pond.id, offer.primary);
-  }
-
-  /**
-   * The start-up repair (`repair.ts`): idempotent, journalled, `ponds.json` backed up first, a published record never
-   * deleted. Returns what it did (nothing the second time). `dryRun` only plans.
-   */
-  repairPonds(
-    projects: Array<{ id: string; name: string; remote?: string | null }>,
-    options: { dryRun?: boolean } = {},
-  ): RepairAction[] {
-    const ponds = this.pondsFile.data.ponds;
-    const records: RepairRecord[] = Object.values(ponds).map((p) => ({
-      id: p.id,
-      name: p.name,
-      role: p.role,
-      status: p.status,
-      projectId: p.projectId ?? null,
-      ...(p.local ? { local: true } : {}),
-      ...(p.kind ? { kind: p.kind } : {}),
-      ...(p.gitRemote ? { gitRemote: p.gitRemote } : {}),
-      threads: p.threads,
-      memberCount: this.snapshotFile.data.ponds[p.id]?.counts.members ?? 0,
-    }));
-    const plan = planRepair(records, projects).filter((a) => a.op !== "keep");
-    if (options.dryRun || plan.length === 0) return plan;
-    const dir = path.join(this.options.supportDir, "flotilla");
-    backupAndJournal(path.join(dir, "ponds.json"), dir, plan, this.now());
-    const done = applyRepair(ponds, plan);
-    for (const a of done) if (a.op === "delete") this.forgetSnapshot(a.pondId);
-    this.save();
-    return done;
   }
 
   /** The records the directory is built from; a shared pond's members come from its page. */
