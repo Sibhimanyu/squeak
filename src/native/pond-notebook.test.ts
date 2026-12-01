@@ -4,7 +4,8 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { AgentTools, ToolError } from "./agent-tools.js";
+import { AgentTools, TOOLS, ToolError } from "./agent-tools.js";
+import { check } from "./room-voice.js";
 import { NativeServer } from "./server.js";
 import { SessionHost } from "./host.js";
 import { WorkspaceManager } from "./workspaces.js";
@@ -69,7 +70,7 @@ function rig() {
 }
 
 const note = (r: ReturnType<typeof rig>, sessionId: string, args: Record<string, unknown>) =>
-  r.tools.call(sessionId, "note_to_notebook", args);
+  r.tools.call(sessionId, "remember", args);
 
 describe("Pond Notebook storage", () => {
   it("adds a lesson once, one line, and a repeat only counts as used", () => {
@@ -119,7 +120,27 @@ describe("Pond Notebook storage", () => {
   });
 });
 
-describe("note_to_notebook: Task end only", () => {
+describe("the remember tool and its old name", () => {
+  it("lists remember, not note_to_notebook, and describes it in plain words", () => {
+    const names = TOOLS.map((t) => t.name);
+    expect(names).toContain("remember");
+    expect(names).not.toContain("note_to_notebook");
+    const description = TOOLS.find((t) => t.name === "remember")!.description;
+    expect(check(description)).toEqual({ ok: true });
+    expect(description).not.toMatch(/notebook/i);
+  });
+
+  it("a chat resumed from before the rename can still call note_to_notebook", async () => {
+    const r = rig();
+    const pip = await r.working("Pip");
+    await expect(
+      r.tools.call(pip.s.id, "note_to_notebook", { lesson: "Mind the cache.", taskDone: true }),
+    ).resolves.toMatch(/Saved/);
+    expect(r.notebook.view(r.pid).entries[0]).toMatchObject({ text: "Mind the cache.", by: "Pip" });
+  });
+});
+
+describe("remember: Task end only", () => {
   it("refuses a chat that holds no Task from the Room", async () => {
     const r = rig();
     const { s } = r.duck("Pip");
@@ -133,7 +154,7 @@ describe("note_to_notebook: Task end only", () => {
     await expect(note(r, pip.s.id, { lesson: "Mind the cache.", taskDone: false })).rejects.toBeInstanceOf(ToolError);
     await expect(note(r, pip.s.id, { lesson: "Mind the cache." })).rejects.toThrow(/finishing/);
     expect(r.notebook.view(r.pid).entries).toEqual([]);
-    await expect(note(r, pip.s.id, { lesson: "Mind the cache.", taskDone: true })).resolves.toMatch(/Added/);
+    await expect(note(r, pip.s.id, { lesson: "Mind the cache.", taskDone: true })).resolves.toMatch(/Saved/);
     expect(r.notebook.view(r.pid).entries[0]).toMatchObject({ text: "Mind the cache.", by: "Pip" });
   });
 
@@ -174,7 +195,7 @@ describe("the briefing and the owner", () => {
     const text = r.jobs.briefingOf(r.pid, task, sage.d);
     expect(text).toContain("Pond Notebook");
     expect(text).toContain("- Run npm run ci before pushing.");
-    expect(text).toMatch(/note_to_notebook/);
+    expect(text).toMatch(/remember/);
     expect(text).toMatch(/will last/);
   });
 

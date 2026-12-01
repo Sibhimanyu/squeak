@@ -106,7 +106,7 @@ export interface AgentToolDeps {
   };
   /** The pond's room (`post_to_room`, `read_room`). Absent: those tools say so. */
   room?: Room;
-  /** The Pond Notebook (`note_to_notebook`); default: one over the store. */
+  /** The Pond's Memory (`remember`); default: one over the store. */
   notebook?: PondNotebook;
   /** The pond's room jobs (`open_jobs`, `claim_job`). Absent: those tools say so. */
   jobs?: RoomTasks;
@@ -149,6 +149,7 @@ const LEGACY_TOOLS: Record<string, { name: string; keys?: Record<string, string>
   review_comments: { name: "list_review_notes", keys: { file: "path" } },
   add_review_comment: { name: "add_review_note", keys: { file: "path", comment: "text" } },
   resolve_review_comment: { name: "resolve_review_note" },
+  note_to_notebook: { name: "remember" },
   notify_user: { name: "page_person" },
   update_progress: { name: "set_progress" },
   set_target_branch: { name: "set_merge_branch" },
@@ -375,10 +376,13 @@ export const TOOLS: ToolDef[] = [
     readOnly: true,
   },
   {
-    name: "note_to_notebook",
+    name: "remember",
     description:
-      "Add a lesson to the pond's shared Notebook, which every duck reads when it takes a task. Only at the very end of the task you took from the room, and only a lesson that will last (a command that must run, a trap, a convention); never a log of what you did. Pass taskDone true to say the task is finished. Refused when you have no task from the room, mid-task, or past a few lessons per task. One short sentence each, 300 characters at most.",
-    inputSchema: obj({ lesson: { type: "string" }, taskDone: { type: "boolean" } }, ["lesson", "taskDone"]),
+      "Save one thing worth remembering in the pond's shared Memory, which every duck reads when it takes a task. Only at the very end of the task you took from the room, and only something that will last, like a command that must run, a trap or a habit of the team; never a log of what you did. Say in the call that the task is finished; it is refused when you have no task from the room, mid-task, or past a few per task. One short sentence each, 300 characters at most.",
+    inputSchema: obj(
+      { lesson: { type: "string" }, taskDone: { type: "boolean", description: "true when the task is finished" } },
+      ["lesson", "taskDone"],
+    ),
     readOnly: false,
   },
   {
@@ -822,7 +826,7 @@ export class AgentTools {
         return this.handOff(s, args);
       case "read_room":
         return this.readRoom(s, args);
-      case "note_to_notebook":
+      case "remember":
         return this.noteToNotebook(s, args);
       case "open_jobs":
         return this.openJobs(s);
@@ -1035,10 +1039,10 @@ export class AgentTools {
     if (typeof args.lesson !== "string" || !args.lesson.trim()) throw new ToolError("lesson is required.");
     const working = jobs.workingTaskOf(s.id);
     if (!working) {
-      throw new ToolError("The Notebook is written only at the end of a task you took from the room; you have none.");
+      throw new ToolError("Memory is written only at the end of a task you took from the room; you have none.");
     }
     if (args.taskDone !== true) {
-      throw new ToolError("Not yet: add to the Notebook only when you are finishing the task (taskDone true).");
+      throw new ToolError("Not yet: add to Memory only when you are finishing the task (taskDone true).");
     }
     const { store } = this.deps;
     let slot = 0;
@@ -1049,7 +1053,7 @@ export class AgentTools {
     const by = store.duckBySession(s.id)?.name ?? s.title ?? null;
     try {
       const r = notebook.add(pond.id, args.lesson, by, working.task.title);
-      return r.added ? "Added to the Pond Notebook." : "That lesson was already in the Notebook.";
+      return r.added ? "Saved to the pond's Memory." : "That was already in Memory.";
     } catch (error) {
       if (error instanceof NotebookError) throw new ToolError(error.message);
       throw error;

@@ -868,7 +868,7 @@ Stream` Room lines as compact moment lines (`DuckStreams.swift`, `RailLists.swif
 - **Pond Notebook** (`pond-notebook.ts`, table `pond_notebook`, migration after `room_posts` detail): one shared list of
   lessons per pond, at most 40 lessons and 6000 characters in all (300 each, one line). Past either cap the lessons
   given out in a briefing longest ago go first (`last_used_at`, then oldest). Written only at Task end: the agent tool
-  `note_to_notebook {lesson, taskDone: true}` is refused unless the chat holds a working Task from the Room and says
+  `remember {lesson, taskDone: true}` (renamed from `note_to_notebook`, still answered as an alias) is refused unless the chat holds a working Task from the Room and says
   `taskDone`, and after 3 lessons for that Task. Every new Duck's catch-up briefing (`RoomTasks.briefingOf`, the
   `notebook` hook) lists it and tells the Duck to add only lessons that will last; reading marks each lesson used.
   The Owner reads and edits it: `GET`/`PUT /native/projects/<id>/notebook` (`{entries: string[]}` replaces the list in
