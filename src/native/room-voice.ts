@@ -294,3 +294,6 @@ export function grantedLine(owner: string, person: string, action: "start-duck" 
 export function limitStopLine(name: string, what: string): string {
   return `${name} reached its limit on ${what} and has stopped trying. Ask it to carry on later if it is still needed.`;
 }
+
+/** The Room line when Ducks have woken each other 8 times in a row with no person in between (16.6). */
+export const DUCKS_PAUSED_LINE = "Ducks paused, waiting for a person";

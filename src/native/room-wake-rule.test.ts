@@ -142,4 +142,48 @@ describe("the wake rule", () => {
     });
     expect(r.delivered).toHaveLength(0);
   });
+
+  describe("the wake cap (16.6)", () => {
+    const PAUSED = "Ducks paused, waiting for a person";
+    const pauseLines = (r: ReturnType<typeof rig>) =>
+      r.store.roomPosts(r.pid, { limit: 500 }).filter((p) => p.text === PAUSED && p.authorKind === "squeak");
+
+    it("the 9th Duck-to-Duck wake is not delivered and posts the pause line once; a person's post resets it", () => {
+      const r = rig();
+      const pip = r.duck("Pip");
+      const sage = r.duck("Sage");
+      const say = (n: number) =>
+        r.room.agentPost(pip.s, { kind: "message", text: `@Sage ping ${n}`, toSessionId: sage.s.id });
+      for (let i = 1; i <= 8; i++) say(i);
+      expect(r.delivered).toHaveLength(8);
+      say(9);
+      say(10);
+      expect(r.delivered).toHaveLength(8);
+      expect(pauseLines(r)).toHaveLength(1);
+      r.room.personPost(r.pid, "carry on");
+      say(11);
+      expect(r.delivered).toHaveLength(9);
+      expect(pauseLines(r)).toHaveLength(1);
+    });
+
+    it("a person's mentions never count", () => {
+      const r = rig();
+      r.duck("Pip");
+      r.duck("Sage");
+      for (let i = 0; i < 12; i++) r.room.personPost(r.pid, `@Sage look ${i}`);
+      expect(r.delivered).toHaveLength(12);
+      expect(pauseLines(r)).toHaveLength(0);
+    });
+
+    it("hand-offs count as wakes: the 9th is refused", () => {
+      const r = rig();
+      const pip = r.duck("Pip");
+      const sage = r.duck("Sage");
+      const hand = (n: number) =>
+        r.room.agentPost(pip.s, { kind: "message", text: `@Sage task ${n}`, toSessionId: sage.s.id, noWake: true });
+      for (let i = 1; i <= 8; i++) hand(i);
+      expect(() => hand(9)).toThrow(/paused/);
+      expect(pauseLines(r)).toHaveLength(1);
+    });
+  });
 });
