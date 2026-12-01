@@ -61,8 +61,19 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
   `ofProject`/`findOfProject`), the leave skips (`leftUntil`: `skipLeft`, `unskipLeft`, `clearLeft`, `pruneLeft`) and
   `snapshot.json` (`snapshot`, `snapshotIds`, `remember`, `forgetSnapshot`). It decides nothing about a Pond.
 - `FlotillaService` keeps its public methods and delegates through `this.registry`; the private `pondsFile` getter stays only
-  for tests that write a stored record. Pinned by `pond-registry.test.ts`. Left in `service.ts` for 05.10/05.11: standing,
-  members, threads, views, invites, account sync, the `WRITES` prototype patch.
+  for tests that write a stored record. Pinned by `pond-registry.test.ts`. Left in `service.ts` for 05.10b/05.11: standing,
+  members, threads, views, account sync, the `WRITES` prototype patch.
+
+### 2.3c `invites.ts` (`Invites`, 05.10, split 2 of `FlotillaService`; Membership stays for 05.10b)
+
+- Owns both sides of the relay's invite record: the owner's `prepareFirstInvite`, `inviteEmails`, `people`, `resendInvite`,
+  `withdrawInvite`, `inviteAgain`, the Room's join/decline lines (`tellInvites`, `syncInvites`, `AnnouncedInvites`), and the
+  invited person's `invitations`/`invitationsRead`/`invitationsChanged`, `joinInvitation`, `declineInvitation`, the
+  Connecting rows and the joined-but-not-yet-Members map (`joining`, read by `adoptDeviceRequests`).
+- It reaches nothing through `this`: `InvitesHost` (`invites.ts`) is the explicit list of what it asks of the service (the
+  relay port, clock, `changed`, the `PondRegistry`, `activePond`, the owner check, `view`/`members`, `share`, `ripple`,
+  `indexAccounts`, `summary`, `forgetPond`, the account-sync nudge). `FlotillaService` keeps every public name and delegates.
+- Pinned by `invites.test.ts` (the facade), `people-invites.test.ts` (owner side) and `invitee.test.ts` (invited side).
 
 ### 2.4 `pond-ending.ts` (324): `PondEnding`
 

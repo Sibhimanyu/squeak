@@ -56,7 +56,8 @@ import {
 } from "./permissions.js";
 import { PondRegistry, readPondLocation, type PondLocation, type PondSnapshot } from "./pond-registry.js";
 import { connectionOf, overallConnection, type Connection } from "./connection.js";
-import { AnnouncedInvites, buildPeople, owedLines, type PeopleView } from "./pond-people.js";
+import { type PeopleView } from "./pond-people.js";
+import { INVITATIONS_TTL_MS, Invites, type InvitesHost } from "./invites.js";
 import {
   PondEnding,
   type EndKind,
@@ -67,13 +68,7 @@ import {
   type EndingView,
   type Sharing,
 } from "./pond-ending.js";
-import {
-  InviteRefused,
-  type Invitation,
-  type InviteRecord,
-  type InviteResult,
-  type PondInvites,
-} from "./invites-port.js";
+import { type Invitation, type InviteRecord, type InviteResult, type PondInvites } from "./invites-port.js";
 import { RelayRefused, type AccountDevice, type AccountNames, type PondRelay, type TokenScope } from "./relay.js";
 import { grantedLine, personName } from "../native/room-voice.js";
 import { planStart, type StartAnswer } from "../native/chat-starter.js";
@@ -572,8 +567,6 @@ export interface MemberView {
 }
 
 /** An owner's Mac re-reads its members' account names at most this often per pond (one relay call per 50 members). */
-/** Most addresses in one send (the relay refuses more). */
-const MAX_EMAILS_PER_SEND = 10;
 const NAME_REFRESH_MS = 30 * 60_000;
 /** A Ripple a member writes to ask the owner's Mac to end one of their own devices: `removed my device <id>`. */
 const DEVICE_REMOVE_PREFIX = "removed my device ";
@@ -584,8 +577,6 @@ const isDeviceRipple = (text: string): boolean =>
 const DEVICE_REQUEST_MAX_MS = 24 * 60 * 60_000;
 /** An owner's Mac adds at most this many devices a minute to one pond: a stolen account token cannot spray keys. */
 const DEVICE_ADDS_PER_MINUTE = 5;
-/** How often an invited person's Mac asks the relay for its invitations. */
-const INVITATIONS_TTL_MS = 10_000;
 /** A Mac asks the relay for its account's ponds at most this often (and at sign-in). */
 const ACCOUNT_SYNC_MS = 5 * 60_000;
 /** After this device leaves a pond, the account sync leaves it alone this long. */
@@ -739,6 +730,8 @@ export class FlotillaService extends EventEmitter {
   private readonly pendingWake = new Map<string, number>();
   /** Every way a Pond ends, and how it becomes shared (pond-ending.ts). It alone decides local versus shared. */
   private readonly endings: PondEnding;
+  /** The relay's invite record, both sides: the owner's invites and the invited person's invitations (invites.ts). */
+  private readonly invites: Invites;
 
   constructor(private readonly options: FlotillaOptions) {
     super();
@@ -749,6 +742,7 @@ export class FlotillaService extends EventEmitter {
     const dir = path.join(options.supportDir, "flotilla");
     this.identityFile = new SecretFile(path.join(dir, "identity.json"), () => ({ identity: null }));
     this.registry = new PondRegistry(dir, this.now);
+    this.invites = new Invites(this.invitesHost());
     this.on("changed", (pondId: string) => this.summaryCache.delete(pondId));
   }
 
@@ -1653,7 +1647,10 @@ export class FlotillaService extends EventEmitter {
     for (const id of this.registry.snapshotIds()) if (!live.has(id)) this.registry.forgetSnapshot(id);
     // Joined in the cloud, not let in yet: a Connecting row from the relay's record, replaced by the real Pond once it arrives.
     void this.invitations().catch(() => undefined);
-    return [...out.map((row) => this.withConnection(row)), ...this.connectingRows().filter((r) => !live.has(r.id))];
+    return [
+      ...out.map((row) => this.withConnection(row)),
+      ...this.invites.connectingRows().filter((r) => !live.has(r.id)),
+    ];
   }
 
   /** The one connection state of a row (connection.ts): from the live stream, the last read and the Owner's presence. */
@@ -1755,301 +1752,69 @@ export class FlotillaService extends EventEmitter {
     return "removed";
   }
 
-  // invites and joining
+  // invites and joining: Invites (invites.ts) holds the relay's record; these keep the names every caller uses
 
-  /**
-   * The owner's first invite: a local pond is published, and every Duck already shared in it becomes Private, so
-   * sharing never reveals old chats by surprise (making one visible again is one click: `setThreadPrivate`). Ducks
-   * shared after this are visible. A pond that already has other members is past its first invite.
-   */
-  async prepareFirstInvite(pondId: string): Promise<void> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "invite", {}, "Only an owner can invite.");
-    // Sharing is PondEnding's: publish, then make the Pond exist at the relay; idempotent, so every invite re-checks it.
-    await this.endings.share(pond.id);
-    if (pond.invited) return;
-    const members = await this.members(pond).catch(() => null);
-    if (!members) return; // unreadable now: ask again at the next invite rather than guess
-    if (members.size <= 1) {
-      for (const [threadId, local] of Object.entries(pond.threads)) {
-        if (!local.private) await this.setThreadPrivate(pond.id, threadId, true).catch(() => undefined);
-      }
-    }
-    pond.invited = true;
-    this.save();
+  prepareFirstInvite(pondId: string): Promise<void> {
+    return this.invites.prepareFirstInvite(pondId);
   }
-
-  // ---- people and invitations (#126): the relay's invite record is the only source of truth ----
-
-  private announcedInvites?: AnnouncedInvites;
-  private told(): AnnouncedInvites {
-    return (this.announcedInvites ??= new AnnouncedInvites(path.join(this.options.supportDir, "flotilla")));
+  inviteEmails(pondId: string, emails: string[], role: Role): Promise<{ results: InviteResult[] }> {
+    return this.invites.inviteEmails(pondId, emails, role);
   }
-  /** The relay's invite port, or the sentence that says what is missing. */
-  private invitePort(): PondInvites {
-    const port = this.options.invites;
-    if (!port) throw new FlotillaError("Invites need Squeak's cloud. Sign in to Squeak, then try again.", 503);
-    return port;
+  people(pondId: string): Promise<PeopleView> {
+    return this.invites.people(pondId);
   }
-  /** A refusal from the relay keeps its plain sentence and status. */
-  private async viaRelay<T>(run: () => Promise<T>): Promise<T> {
-    try {
-      return await run();
-    } catch (error) {
-      if (error instanceof InviteRefused) throw new FlotillaError(error.message, error.status);
-      throw error;
-    }
+  resendInvite(pondId: string, inviteId: string): Promise<{ invite: InviteRecord; mailed: boolean }> {
+    return this.invites.resendInvite(pondId, inviteId);
   }
-
-  /**
-   * Invites by email, one record each at the relay. A local Pond is published first (quietly, with its earlier Ducks Private).
-   * An address the relay refuses (already in, already invited, Pond full) comes back with its sentence and the rest go out.
-   */
-  async inviteEmails(pondId: string, emails: string[], role: Role): Promise<{ results: InviteResult[] }> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "invite", {}, "Only an owner can invite.");
-    if (!isGrantableRole(role)) throw new FlotillaError("An invite is for a member or a viewer.");
-    if (emails.length < 1 || emails.length > MAX_EMAILS_PER_SEND)
-      throw new FlotillaError(`Invite between 1 and ${MAX_EMAILS_PER_SEND} people at a time.`);
-    const port = this.invitePort();
-    await this.prepareFirstInvite(pondId);
-    const results = await this.viaRelay(() => port.create(pond.id, { emails, role }));
-    this.emit("changed", pond.id);
-    return { results };
+  withdrawInvite(pondId: string, inviteId: string): Promise<{ invite: InviteRecord }> {
+    return this.invites.withdrawInvite(pondId, inviteId);
   }
-
-  /**
-   * Who is in a Pond and every invite as the relay holds it. A Pond nobody has been invited to has no invites to read. Reading
-   * the invites also puts the Room line a join or a decline is owed (once each).
-   */
-  async people(pondId: string): Promise<PeopleView> {
-    const pond = this.activePond(pondId);
-    const view = await this.view(pondId);
-    let invites: InviteRecord[] = [];
-    if (this.standing(pond).owner && !pond.local && this.options.invites) {
-      invites = await this.viaRelay(() => this.options.invites!.list(pond.id));
-      await this.tellInvites(pond, invites);
-    }
-    return buildPeople(view.members, invites);
+  inviteAgain(pondId: string, inviteId: string, role?: Role): Promise<{ invite: InviteRecord; mailed: boolean }> {
+    return this.invites.inviteAgain(pondId, inviteId, role);
   }
-
-  async resendInvite(pondId: string, inviteId: string): Promise<{ invite: InviteRecord; mailed: boolean }> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "invite", {}, "Only an owner can invite.");
-    return this.viaRelay(() => this.invitePort().resend(pond.id, inviteId));
+  invitations(fresh = false): Promise<Invitation[]> {
+    return this.invites.invitations(fresh);
   }
-
-  async withdrawInvite(pondId: string, inviteId: string): Promise<{ invite: InviteRecord }> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "invite", {}, "Only an owner can invite.");
-    const invite = await this.viaRelay(() => this.invitePort().withdraw(pond.id, inviteId));
-    this.emit("changed", pond.id);
-    return { invite };
+  invitationsRead(fresh = false): Promise<{ invitations: Invitation[]; stale: boolean }> {
+    return this.invites.invitationsRead(fresh);
   }
-
-  async inviteAgain(pondId: string, inviteId: string, role?: Role): Promise<{ invite: InviteRecord; mailed: boolean }> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "invite", {}, "Only an owner can invite.");
-    if (role !== undefined && !isGrantableRole(role)) throw new FlotillaError("An invite is for a member or a viewer.");
-    const made = await this.viaRelay(() => this.invitePort().again(pond.id, inviteId, role));
-    this.emit("changed", pond.id);
-    return made;
-  }
-
-  /** The Room says each join and each decline once (never a withdrawal or an expiry), in the words of the person it is about. */
-  private async tellInvites(pond: LocalPond, invites: InviteRecord[]): Promise<void> {
-    const told = this.told();
-    for (const line of owedLines(invites, told.of(pond.id))) {
-      await this.ripple(pond.id, line.text, line.who, line.kind);
-      told.mark(pond.id, line.inviteId, line.state);
-    }
-  }
-
-  /** The Owner's own pass over the record (the relay wakes it on every change), so the Room lines come without a sheet open. */
-  private async syncInvites(pond: LocalPond): Promise<InviteRecord[]> {
-    if (!this.standing(pond).owner || pond.local || !this.options.invites) return [];
-    const invites = await this.options.invites.list(pond.id);
-    await this.tellInvites(pond, invites);
-    await this.openToJoined(pond, invites);
-    return invites;
-  }
-
-  // ---- the invited person's side (#127): the relay's record of the invitations for this Mac's account ----
-
-  private myInvitations: { at: number; list: Invitation[]; stale: boolean } | null = null;
-
-  /**
-   * The invitations for this Mac's account, as the relay holds them: the ones to answer (`pending`) and the ones joined whose
-   * Pond the Owner's Mac has not opened to this account yet (`joined`, drawn as Connecting). Read at most every ten seconds,
-   * again at once on a notice or an action's answer; when the cloud cannot be read the last good list stays and `stale` is
-   * true, so the surface says so ("Couldn't refresh") instead of showing an old list as if it were new. A Pond already here
-   * is no invitation.
-   */
-  async invitations(fresh = false): Promise<Invitation[]> {
-    return (await this.invitationsRead(fresh)).invitations;
-  }
-
-  async invitationsRead(fresh = false): Promise<{ invitations: Invitation[]; stale: boolean }> {
-    const port = this.options.invites;
-    if (!port?.mine) return { invitations: [], stale: false };
-    if (fresh || !this.myInvitations || this.now() - this.myInvitations.at >= INVITATIONS_TTL_MS) {
-      try {
-        this.myInvitations = { at: this.now(), list: await port.mine(), stale: false };
-      } catch {
-        // Signed out, or the cloud did not answer: keep the last good list and say it is old.
-        this.myInvitations = { at: this.now(), list: this.myInvitations?.list ?? [], stale: true };
-      }
-    }
-    const open = this.myInvitations.list.filter((i) => !this.holds(i.pondId));
-    // Joined and waiting for the Owner's Mac: ask for this device as soon as the Pond is listed for the account. The relay stops
-    // listing the invitation the moment it is, so what was seen joined is remembered until the Pond is here.
-    for (const i of open) if (i.state === "joined") this.expecting.set(i.pondId, i);
-    for (const id of [...this.expecting.keys()]) if (this.holds(id)) this.expecting.delete(id);
-    if (this.expecting.size > 0 && (fresh || this.now() - this.accountSyncAt >= INVITATIONS_TTL_MS)) {
-      this.accountSyncAt = 0;
-      void this.syncAccountPonds().catch(() => undefined);
-    }
-    return { invitations: open, stale: this.myInvitations.stale };
-  }
-
-  /** The relay told this account's stream that an invitation changed (accounts/<userId>/invites): read them again. */
   invitationsChanged(): void {
-    void this.invitations(true)
-      .then(() => this.emit("changed", ""))
-      .catch(() => undefined);
+    this.invites.invitationsChanged();
+  }
+  joinInvitation(inviteId: string): Promise<{ pondId: string; invitation: Invitation }> {
+    return this.invites.joinInvitation(inviteId);
+  }
+  declineInvitation(inviteId: string): Promise<{ invitation: Invitation }> {
+    return this.invites.declineInvitation(inviteId);
   }
 
-  /** The cache learns from an action's answer: the fresh view replaces the row, and a row that is no longer open goes. */
-  private learn(view: Invitation): void {
-    const list = this.myInvitations?.list ?? [];
-    const open = view.state === "pending" || view.state === "joined";
-    const rest = list.filter((i) => i.id !== view.id);
-    this.myInvitations = {
-      at: this.now(),
-      list: open ? [view, ...rest] : rest,
-      stale: this.myInvitations?.stale ?? false,
+  /** What Invites reaches back for: the parts of a Pond it does not own (invites.ts, `InvitesHost`). */
+  private invitesHost(): InvitesHost {
+    return {
+      port: () => this.options.invites,
+      supportDir: this.options.supportDir,
+      now: () => this.now(),
+      changed: (pondId) => void this.emit("changed", pondId),
+      registry: this.registry,
+      activePond: (id) => this.activePond(id),
+      allowInvite: (pond) => this.allow(pond, "invite", {}, "Only an owner can invite."),
+      isOwner: (pond) => this.standing(pond).owner,
+      view: (id) => this.view(id),
+      members: (pond) => this.members(pond),
+      share: (id) => this.endings.share(id),
+      setThreadPrivate: (id, threadId, value) => this.setThreadPrivate(id, threadId, value),
+      save: () => this.save(),
+      ripple: (id, text, who, kind) => this.ripple(id, text, who, kind),
+      forgetPond: (id) => this.forgetPond(id),
+      syncAccountPondsIfDue: (fresh) => {
+        if (fresh || this.now() - this.accountSyncAt >= INVITATIONS_TTL_MS) {
+          this.accountSyncAt = 0;
+          void this.syncAccountPonds().catch(() => undefined);
+        }
+      },
+      indexAccounts: (pond, add, remove, invited) => this.indexAccounts(pond, add, remove, invited),
+      summary: (pond, m, th, n) => this.summary(pond, m, th, n),
     };
-  }
-
-  /** This device holds the Pond as one it is in or waiting for; a removed, denied or expired entry is only a note of what was. */
-  private holds(pondId: string): boolean {
-    const pond = this.registry.get(pondId);
-    return !!pond && !TERMINAL.includes(pond.status);
-  }
-
-  /** Ponds this account joined in the cloud that this Mac has not been let into yet. */
-  private readonly expecting = new Map<string, Invitation>();
-
-  /**
-   * Join, idempotent at the relay: the person is a Member in the cloud at once (already joined, or already a Member, is the same
-   * success); the Pond shows as Connecting until the Owner's Mac lets this device in. The cache and the Connecting row come from
-   * the relay's answer. A refusal (withdrawn, expired, another address) keeps its sentence and the relay's fresh view, and the
-   * row is redrawn or dropped from that view.
-   */
-  async joinInvitation(inviteId: string): Promise<{ pondId: string; invitation: Invitation }> {
-    const accept = this.options.invites?.accept;
-    if (!accept) throw new FlotillaError("Invitations need Squeak's cloud. Sign in to Squeak, then try again.", 503);
-    const known = this.myInvitations?.list.find((i) => i.id === inviteId);
-    let answer;
-    try {
-      answer = await accept.call(this.options.invites, inviteId);
-    } catch (error) {
-      throw this.refused(error);
-    }
-    const { pondId, invitation } = answer;
-    // Coming back (docs/spec.md "Coming back"): what this device kept of the earlier stay (a removed Pond's note, the day's
-    // "do not ask to be added back" after a leave) must not stand in the way of the new invitation.
-    const stale = this.registry.get(pondId);
-    if (stale && TERMINAL.includes(stale.status)) this.forgetPond(pondId);
-    this.registry.unskipLeft(pondId);
-    const joined: Invitation = { ...(known ?? invitation), ...invitation, state: "joined", youAreMember: true };
-    this.expecting.set(pondId, joined);
-    this.learn(joined);
-    this.emit("changed", pondId);
-    return { pondId, invitation: joined };
-  }
-
-  /** Decline: the relay settles the invite and answers it; the row goes from the answer. */
-  async declineInvitation(inviteId: string): Promise<{ invitation: Invitation }> {
-    const decline = this.options.invites?.decline;
-    if (!decline) throw new FlotillaError("Invitations need Squeak's cloud. Sign in to Squeak, then try again.", 503);
-    let invitation;
-    try {
-      invitation = await decline.call(this.options.invites, inviteId);
-    } catch (error) {
-      throw this.refused(error);
-    }
-    this.learn(invitation);
-    this.emit("changed", "");
-    return { invitation };
-  }
-
-  /** A refusal of Join or Decline: its sentence and status, and the relay's fresh view, which also updates what is shown. */
-  private refused(error: unknown): unknown {
-    if (!(error instanceof InviteRefused)) return error;
-    if (error.invitation) {
-      this.learn(error.invitation);
-      this.emit("changed", "");
-    }
-    return new FlotillaError(error.message, error.status, error.invitation ? { invitation: error.invitation } : {});
-  }
-
-  /** The rows of Ponds joined in the cloud that this Mac has not been let into yet, from the last read of the relay's record. */
-  private connectingRows(): PondSummary[] {
-    return [...this.expecting.values()]
-      .filter((i) => !this.holds(i.pondId))
-      .map((i) =>
-        this.summary(
-          {
-            id: i.pondId,
-            name: i.pondName,
-            ownerName: i.inviter,
-            status: "pending",
-            role: i.role,
-            ownerKey: "",
-            location: null,
-            deviceJoin: true,
-            keys: {},
-            current: 0,
-            threads: {},
-            nonces: {},
-          } as LocalPond,
-          0,
-          0,
-          0,
-        ),
-      );
-  }
-
-  /** Accounts that joined in the cloud and are not yet Members here: invite id to the record, per Pond, from the last pass. */
-  private readonly joining = new Map<string, Map<string, InviteRecord>>();
-  private readonly indexedJoined = new Set<string>();
-
-  /**
-   * A person who joined in the cloud has a membership there and nothing here yet. The Pond is listed under their account (with
-   * the invited role), so their devices can ask in; the request is then turned into a Member document by `adoptDeviceRequests`.
-   * An invite already made into a Member is never made again (a person removed later stays out until invited again).
-   */
-  private async openToJoined(pond: LocalPond, invites: InviteRecord[]): Promise<void> {
-    if ((pond.location as { provider?: string } | null)?.provider !== "catalyst") return;
-    const told = this.told();
-    const members = await this.members(pond);
-    const inMembers = new Set([...members.values()].map((m) => m.accountId).filter((a): a is string => !!a));
-    const waiting = new Map<string, InviteRecord>();
-    for (const i of invites) {
-      if (i.state !== "joined" || !i.userId || inMembers.has(i.userId) || told.admitted(pond.id, i.id)) continue;
-      waiting.set(i.id, i);
-    }
-    this.joining.set(pond.id, waiting);
-    const fresh = [...waiting.values()].filter((i) => !this.indexedJoined.has(`${pond.id}/${i.id}`));
-    if (fresh.length === 0) return;
-    await this.indexAccounts(
-      pond,
-      fresh.map((i) => i.userId!),
-      [],
-      Object.fromEntries(fresh.map((i) => [i.userId!, i.role])),
-    );
-    for (const i of fresh) this.indexedJoined.add(`${pond.id}/${i.id}`);
   }
 
   /** A pond-scoped token for a member of a Catalyst pond, or undefined where there is no relay (Firebase). */
@@ -2308,7 +2073,7 @@ export class FlotillaService extends EventEmitter {
       // A person who joined in the cloud (the relay's invite record says so) and is no Member here yet: this is their first device.
       const invite = member
         ? undefined
-        : [...(this.joining.get(pond.id)?.values() ?? [])].find((i) => i.userId === req.userId);
+        : [...(this.invites.joining.get(pond.id)?.values() ?? [])].find((i) => i.userId === req.userId);
       if (
         !publicKey ||
         !boxKey ||
@@ -2339,7 +2104,7 @@ export class FlotillaService extends EventEmitter {
         try {
           await this.sendKeyToDevice(pond, doc, devicesOf(doc)[0]!);
           await this.writeMember(pond, doc);
-          this.told().markAdmitted(pond.id, invite.id);
+          this.invites.told().markAdmitted(pond.id, invite.id);
         } catch (error) {
           logger.warn("could not make a joined person a member", { pond: pond.id, error: String(error) });
           continue;
@@ -2347,7 +2112,7 @@ export class FlotillaService extends EventEmitter {
         this.deviceAdds.record(pond.id, now);
         members.set(doc.id, doc);
         byAccount.set(invite.userId!, doc);
-        this.joining.get(pond.id)?.delete(invite.id);
+        this.invites.joining.get(pond.id)?.delete(invite.id);
         await this.dropDeviceRequest(pond, row.id);
         this.emit("changed", pond.id);
         continue;
@@ -3082,7 +2847,7 @@ export class FlotillaService extends EventEmitter {
     const pond = this.pond(pondId);
     const port = this.options.invites;
     if (!port?.ensurePond) return;
-    await this.viaRelay(() => port.ensurePond!(pond.id, pond.name));
+    await this.invites.viaRelay(() => port.ensurePond!(pond.id, pond.name));
   }
 
   /** Owner only: a new pond key sealed to every current member, whose old tokens are ended and issued again. */
@@ -3260,7 +3025,7 @@ export class FlotillaService extends EventEmitter {
     if (this.standing(pond).owner) {
       await this.applyQueuedActs(pond).catch(() => undefined);
       // The relay's invite record first: a person who joined is listed so their devices can ask, and is made a Member when one does.
-      await this.syncInvites(pond).catch(() => undefined);
+      await this.invites.syncInvites(pond).catch(() => undefined);
       await this.adoptDeviceRequests(pond).catch(() => undefined);
       await this.reconcileAccountIndex(pond).catch(() => undefined);
       await this.renewTokens(pond).catch(() => undefined);
@@ -5654,9 +5419,7 @@ export class FlotillaService extends EventEmitter {
     this.watches.delete(pondId);
     this.registry.remove(pondId);
     // An invitation read before this (a joined one waiting for the Owner's Mac) must not bring the Pond back as Connecting.
-    this.expecting.delete(pondId);
-    if (this.myInvitations)
-      this.myInvitations = { ...this.myInvitations, list: this.myInvitations.list.filter((i) => i.pondId !== pondId) };
+    this.invites.forget(pondId);
     this.save();
     this.lastPresence.delete(pondId);
     this.echoes.delete(pondId);
