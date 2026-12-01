@@ -1,3 +1,4 @@
+import { ASK_DEFAULT_URGENCY, type AskFormat, type AskUrgency } from "../shared/pond-wire.js";
 import { stripMarkdown } from "../fleet/card-text.js";
 import { parseChoices } from "../fleet/choices.js";
 
@@ -53,6 +54,10 @@ export interface RoomProgress {
 export interface RoomAsk {
   question: string;
   options: Array<{ letter: string; text: string; recommended: boolean }>;
+  /** How it is answered (13.7a): `choices` when it has options, `yesno` for two Yes/No buttons, else `text`. */
+  format: AskFormat;
+  /** How soon the person is needed (13.7a); `now` unless the Duck said `whenever`. */
+  urgency: AskUrgency;
   /**
    * Set when the Duck asked with its question tool and is waiting on that very request: answering it (here or in the
    * chat) is `POST /native/requests/:id` with `answers` of `{ [question]: option text }`, and either settles it. Unset
@@ -175,7 +180,12 @@ export function numberedAskOf(text: string | undefined): RoomAsk | null {
   }
   if (run.length >= 2 && run.length >= best.length) best = run;
   if (best.length < 2) return null;
-  return { question: stripMarkdown(question.trim()) || "Needs your answer", options: best };
+  return {
+    question: stripMarkdown(question.trim()) || "Needs your answer",
+    options: best,
+    format: "choices",
+    urgency: ASK_DEFAULT_URGENCY,
+  };
 }
 
 /** The option a pick names in one text: lettered options, or a numbered list that asks. Never a guess. */
@@ -216,6 +226,8 @@ export function askOf(text: string | undefined): RoomAsk | null {
       text: o.title,
       recommended: o.letter === parsed.recommended,
     })),
+    format: "choices",
+    urgency: ASK_DEFAULT_URGENCY,
   };
 }
 
@@ -325,5 +337,7 @@ export function askOfRequest(requestId: string, payload: unknown): RoomAsk | nul
     })
     .slice(0, 8);
   const single = qs.length === 1 && first.multiSelect !== true && options.length >= 2;
-  return single ? { question, options, requestId } : { question, options: [] };
+  return single
+    ? { question, options, format: "choices", urgency: ASK_DEFAULT_URGENCY, requestId }
+    : { question, options: [], format: "text", urgency: ASK_DEFAULT_URGENCY };
 }
