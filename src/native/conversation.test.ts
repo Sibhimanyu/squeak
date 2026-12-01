@@ -75,14 +75,19 @@ describe("routeRoomPost", () => {
     expect(r).toEqual(nobody);
   });
 
-  it("a closed Duck is mentioned by a person only, and reopens", async () => {
+  it("anyone's mention gives a closed Duck work and reopens it; Squeak's own lines never do", async () => {
     const closed = ctx({ ducks: [duck("pixel", "Pixel", { state: "closed" })] });
     expect(await routeRoomPost(post({ text: "@Pixel back?" }), closed)).toEqual({
       to: "pixel",
       why: "mention",
       reopen: true,
     });
-    expect(await routeRoomPost(post({ authorKind: "agent", text: "@Pixel back?" }), closed)).toEqual(nobody);
+    expect(await routeRoomPost(post({ authorKind: "agent", text: "@Pixel back?" }), closed)).toEqual({
+      to: "pixel",
+      why: "mention",
+      reopen: true,
+    });
+    expect(await routeRoomPost(post({ authorKind: "squeak", text: "@Pixel back?" }), closed)).toEqual(nobody);
   });
 
   it("an unknown @name is not a mention", async () => {
