@@ -107,8 +107,9 @@ struct NeedsYouTests {
 
     private func duck(_ id: String, off: Bool = false, reason: String? = nil, failure: String? = nil, activity: PondDuckActivity = .idle) -> PondDuck {
         var d = PondDuck(id: "duck-\(id)", name: id.uppercased(), isOpen: !off, currentSessionId: id)
-        d.activity = activity
-        d.needsYou = reason != nil
+        // The host's Duck rollup: a reason is a failure or a wait; else only working shows.
+        if let reason { d.chatStatus = StatusRollup(state: reason == "failed" ? .failed : .waiting, needsYou: 1) }
+        else if activity == .working { d.chatStatus = StatusRollup(state: .working, working: 1) }
         d.needsYouReason = reason
         d.failure = failure
         return d
@@ -139,11 +140,12 @@ struct NeedsYouTests {
     }
 
     @Test func decodesTheHostsRosterFieldsAndAnOldHostWithout() throws {
-        let sent = #"{"id":"d","name":"","open":false,"activity":"error","needsYou":true,"needsYouReason":"failed","failure":"Boom"}"#
+        let sent = #"{"id":"d","name":"","open":false,"activity":"error","needsYou":true,"chatStatus":{"activity":"error","working":0,"needsYou":1},"needsYouReason":"failed","failure":"Boom"}"#
         let d = try JSONDecoder().decode(PondDuck.self, from: Data(sent.utf8))
         #expect(d.needsYou && d.needsYouReason == "failed" && d.failure == "Boom")
-        let old = try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"d","name":"x","activity":"needsYou"}"#.utf8))
-        #expect(old.needsYou && old.needsYouReason == nil)
+        let old = try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"d","name":"x","activity":"needsYou","needsYou":true}"#.utf8))
+        // An older host's words alone are not the daemon's status: the Duck draws as nothing.
+        #expect(!old.needsYou && old.needsYouReason == nil)
         let quiet = try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"d","name":"x","activity":"idle"}"#.utf8))
         #expect(!quiet.needsYou)
     }

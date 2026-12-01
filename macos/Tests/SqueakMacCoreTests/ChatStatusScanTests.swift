@@ -23,11 +23,59 @@ import Testing
 
     /// Today's view files that still compare a chat's state. Slices 01.7a to 01.7e empty it.
     static let allowlist: Set<String> = [
-        "AppModel+Setup.swift", "AppModel.swift", "ChatExtrasViews.swift", "CommandPaletteView.swift", "DashboardCapture.swift",
+        "ChatExtrasViews.swift", "CommandPaletteView.swift", "DashboardCapture.swift",
         "HistoryViews.swift", "HomePage.swift", "PopupHome.swift", "PopupSession.swift", "QuickComposer.swift",
         "SessionDetailView.swift", "SetupSteps.swift", "ThreadPanel.swift", "TipsModel.swift", "WorkbenchCentre.swift",
         "WorkbenchSidebar.swift",
     ]
+
+    /// Slice 01.7d: the Ponds, Room and WorkPane views read the daemon's status (a Duck's `chatStatus` rollup, a Pond's, a
+    /// chat's mark) and never map or compare a chat's state themselves. They hold no allowlist at all. A Task's or a Pond
+    /// thread's own `state` is not chat status and is not matched (the receivers here are chats, Ducks and `SessionState`).
+    static let paneDirectories = ["Ponds", "Room", "WorkPane"]
+    static let panePatterns: [String] = [
+        #"\bSessionState\b"#,
+        #"\.state\.session\b"#,
+        #"\bpresence\s*[!=]=\s*\."#,
+        #"\.activity\s*[!=]=\s*\."#,
+        #"\bswitch\s+\w+\??\.activity\b"#,
+    ]
+
+    static func matchesPane(_ line: String) -> Bool {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix("//") { return false }
+        return (patterns + panePatterns).contains { line.range(of: $0, options: .regularExpression) != nil }
+    }
+
+    static func paneFilesWithMatches() throws -> [String] {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/SqueakMac")
+        var found: [String] = []
+        for dir in paneDirectories {
+            let walker = try #require(FileManager.default.enumerator(at: root.appendingPathComponent(dir), includingPropertiesForKeys: nil))
+            for case let url as URL in walker where url.pathExtension == "swift" {
+                let text = try String(contentsOf: url, encoding: .utf8)
+                if text.split(separator: "\n", omittingEmptySubsequences: false).contains(where: { matchesPane(String($0)) }) {
+                    found.append(url.path.replacingOccurrences(of: root.path + "/", with: ""))
+                }
+            }
+        }
+        return found.sorted()
+    }
+
+    @Test func pondsRoomAndWorkPaneViewsReadTheDaemonsStatus() throws {
+        let found = try Self.paneFilesWithMatches()
+        #expect(found.isEmpty, "Read the daemon's status (a Duck's rollup, `ChatMark`, `PondThreadState`) instead of comparing state: \(found)")
+    }
+
+    @Test func thePanePatternsLeaveTasksAndPondThreadsAlone() {
+        for hit in ["$0.presence == .waiting", "d.activity != .idle", "var session: SessionState {", "PondSentence.stateWord(row.state.session)"] {
+            #expect(Self.matchesPane(hit), "\(hit)")
+        }
+        for miss in ["card.state == .blocked", "row.state == .blocked {", "switch duck.presence {", "case .working: WorkingGlyph()", "tab.presence"] {
+            #expect(!Self.matchesPane(miss), "\(miss)")
+        }
+    }
 
     static func matches(_ line: String) -> Bool {
         let t = line.trimmingCharacters(in: .whitespaces)
