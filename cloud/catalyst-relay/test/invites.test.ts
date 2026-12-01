@@ -91,7 +91,7 @@ const act = (deps: unknown, from: string, inviteId: string, action: string, body
   call(deps, "POST", `/ponds/${POND}/invites/${inviteId}/${action}`, as(from), body);
 const mine = (deps: unknown, who: string, email?: string) => call(deps, "GET", "/invites", as(who, email), undefined);
 const answer = (deps: unknown, who: string, id: string, what: "accept" | "decline", email?: string) =>
-  call(deps, "POST", `/invites/${id}/${what}`, as(who, email), {});
+  call(deps, "POST", `/account/invitations/${id}/${what === "accept" ? "join" : "decline"}`, as(who, email), {});
 
 describe("invitations by email (routes)", () => {
   it("the first invite makes the Pond exist in the cloud with the caller as Owner, and sends the email", async () => {
@@ -183,9 +183,9 @@ describe("invitations by email (routes)", () => {
       ids[who] = r.json.results[0].invite.inviteId;
     }
     clock.t += 1000;
-    expect((await answer(deps, "asha", ids.asha!, "accept")).json.invite.state).toBe("joined");
+    expect((await answer(deps, "asha", ids.asha!, "accept")).json.invitation.state).toBe("joined");
     clock.t += 1000;
-    expect((await answer(deps, "bea", ids.bea!, "decline")).json.invite).toMatchObject({ state: "declined" });
+    expect((await answer(deps, "bea", ids.bea!, "decline")).json.invitation).toMatchObject({ state: "declined" });
     expect((await act(deps, "sibhi", ids.cy!, "withdraw")).json.invite).toMatchObject({ state: "withdrawn" });
     const states = Object.fromEntries(
       (await listing(deps, "sibhi")).json.invites.map((i: any) => [i.email.split("@")[0], i.state]),
@@ -311,7 +311,7 @@ describe("invitations by email (routes)", () => {
     expect(viaNew.json.invitations).toEqual(waiting.json.invitations);
     expect((await mine(deps, "bea")).json.invites).toEqual([]);
     const joined = await answer(deps, "asha", made.inviteId, "accept");
-    expect(joined.json.invite).toMatchObject({ state: "joined" });
+    expect(joined.json.invitation).toMatchObject({ state: "joined" });
     expect(await people.membershipOf(POND, "asha")).toMatchObject({ role: "viewer" });
     // Joined, but the Owner's Mac has not opened the Pond to the account yet: still listed, as Connecting (state "joined").
     expect((await mine(deps, "asha")).json.invites).toEqual([
@@ -323,21 +323,20 @@ describe("invitations by email (routes)", () => {
     // Joining again (a retry, a second device) is the same success, not "already used".
     const again = await answer(deps, "asha", made.inviteId, "accept");
     expect([again.status, again.json.invitation.state, again.json.pondId]).toEqual([200, "joined", POND]);
-    expect(again.json.invite).toMatchObject({ inviteId: made.inviteId, state: "joined", email: "asha@example.com" });
   });
 
-  it("wrong address: joining or declining with another account says so with the masked address and changes nothing", async () => {
+  it("wrong address: joining or declining with another account says so and changes nothing", async () => {
     const { deps } = world();
     const made = (await invite(deps, "sibhi", ["pat.lee@example.com"])).json.results[0].invite;
     for (const what of ["accept", "decline"] as const) {
       const r = await answer(deps, "eve", made.inviteId, what);
       expect(r.status).toBe(403);
-      expect(r.json).toMatchObject({ error: "wrong-address", masked: "p***@e***.com" });
+      expect(r.json).toMatchObject({ error: "email", code: "wrong-address" });
       expect(r.text).not.toContain("pat.lee");
     }
     expect((await listing(deps, "sibhi")).json.invites[0].state).toBe("pending");
     // The right address, in another letter case, is fine.
-    expect((await answer(deps, "pat", made.inviteId, "decline", "Pat.Lee@Example.com")).json.invite.state).toBe(
+    expect((await answer(deps, "pat", made.inviteId, "decline", "Pat.Lee@Example.com")).json.invitation.state).toBe(
       "declined",
     );
   });
@@ -351,14 +350,15 @@ describe("invitations by email (routes)", () => {
     expect([w.status, w.json]).toMatchObject([
       409,
       {
-        error: "was-withdrawn",
+        error: "state",
+        code: "was-withdrawn",
         message: "This invitation was withdrawn.",
         invitation: { inviteId: a.inviteId, state: "withdrawn", youAreMember: false, pondName: "greenroom" },
       },
     ]);
     clock.t += 7 * DAY + 1;
     const e = await answer(deps, "bea", b.inviteId, "accept");
-    expect(e.json).toMatchObject({ error: "was-expired", message: "This invitation expired." });
+    expect(e.json).toMatchObject({ error: "state", code: "was-expired", message: "This invitation expired." });
     expect((await answer(deps, "bea", "nothing", "accept")).status).toBe(404);
     expect((await call(deps, "POST", `/invites/${b.inviteId}/explode`, as("bea"), {})).status).toBe(401);
     expect((await call(deps, "GET", "/invites", {}, undefined)).status).toBe(401);
@@ -499,22 +499,23 @@ describe("the web's Ponds-screen verbs use the same lifecycle", () => {
   });
 });
 
-describe("one Join route, old aliases, batch invite, instant send (issue #141)", () => {
-  it("Join through the new route and through the old alias answers the same Pond; the alias also carries the old record", async () => {
+describe("one Join route, no old aliases, batch invite, instant send (issue #141)", () => {
+  it("Join answers the Pond and is safe to repeat; the old POST /invites/<id>/accept and /decline are no longer routes", async () => {
     const { deps } = world();
     const [a, b] = (await invite(deps, "sibhi", ["asha@example.com", "bea@example.com"])).json.results;
-    const viaNew = await call(deps, "POST", `/account/invitations/${a.invite.inviteId}/join`, as("asha"), {});
-    const viaOld = await call(deps, "POST", `/invites/${b.invite.inviteId}/accept`, as("bea"), {});
-    for (const r of [viaNew, viaOld]) {
-      expect(r.status).toBe(200);
-      expect(r.json).toMatchObject({ pondId: POND, pond: { name: "greenroom" }, invitation: { state: "joined" } });
-    }
-    expect(viaOld.json.invite).toMatchObject({ inviteId: b.invite.inviteId, state: "joined", role: "member" });
-    // Both are safe to repeat, from either route.
-    const retry = await call(deps, "POST", `/account/invitations/${b.invite.inviteId}/join`, as("bea"), {});
+    const first = await call(deps, "POST", `/account/invitations/${a.invite.inviteId}/join`, as("asha"), {});
+    expect(first.status).toBe(200);
+    expect(first.json).toMatchObject({ pondId: POND, pond: { name: "greenroom" }, invitation: { state: "joined" } });
+    const retry = await call(deps, "POST", `/account/invitations/${a.invite.inviteId}/join`, as("asha"), {});
     expect([retry.status, retry.json.pondId]).toEqual([200, POND]);
-    const retryOld = await call(deps, "POST", `/invites/${a.invite.inviteId}/accept`, as("asha"), {});
-    expect([retryOld.status, retryOld.json.pondId]).toEqual([200, POND]);
+    for (const what of ["accept", "decline"]) {
+      const old = await call(deps, "POST", `/invites/${b.invite.inviteId}/${what}`, as("bea"), {});
+      expect(old.status).toBe(401); // an unrouted path, refused like any other (as /explode below)
+    }
+    expect(
+      (await listing(deps, "sibhi")).json.invites.find((i: { inviteId: string }) => i.inviteId === b.invite.inviteId)
+        .state,
+    ).toBe("pending");
   });
 
   it("a Mac's own key can Join and read the list through the one route", async () => {
