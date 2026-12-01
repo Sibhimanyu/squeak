@@ -407,6 +407,7 @@ export class Room extends EventEmitter {
     this.reader = new TurnReader(this.log, this.now);
     try {
       this.store.nameUnnamedDucks();
+      this.store.keepClosedDuckNames();
       this.migrateDucks();
     } catch (error) {
       logger.warn("duck migration failed", { error: String(error) });
