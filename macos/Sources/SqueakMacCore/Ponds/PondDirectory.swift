@@ -40,12 +40,12 @@ public struct PondDirectory: Sendable, Equatable, Decodable {
         public var streams: [Stream]
         public var archivedStreams: Int
         public var counts: Counts
-        /// The pond's duck numbers (open...) from the daemon, so a sidebar row needs no roster; nil from an older daemon.
+        /// The pond's duck numbers (open...) from the daemon, so a sidebar row needs no roster; nil when the directory was built without the roster.
         public var duckCounts: PondCounts?
         public var folder: String?
         /// The daemon's word for how this person belongs (`owner`, `remote`, `git`); nil from a daemon that does not say.
         public var access: PondMembership?
-        /// What a Duck can check its work with here; nil for a joined Pond and from an older daemon (draw nothing).
+        /// What a Duck can check its work with here; nil for a joined Pond (draw nothing).
         public var checkWork: PondCheckWork?
 
         public var isJoined: Bool { kind == "joined" }
@@ -105,7 +105,7 @@ public struct PondDirectory: Sendable, Equatable, Decodable {
     /// Native threads by session key: the pond's id, or nil for Other.
     public var threads: [String: String?]
     public var other: [String]
-    /// Whether a member may run their own agent on their own Mac (stashed: absent from an older host, false by default now).
+    /// Whether a member may run their own agent on their own Mac (stashed flag: the daemon omits it when off, and `PondOwnThreads.enabled` reads that).
     public var pondOwnThreads: Bool?
     /// Flag `ducksOwnBranch`: ducks, not streams, are the pond's units and each owns its branch. Absent = off (today's UI).
     public var ducksOwnBranch: Bool?

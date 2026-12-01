@@ -35,11 +35,11 @@ public struct ThreadAccess: Sendable, Equatable {
     public static let watchLine = "You can watch this pond"
 
     public var role: PondRole
-    /// What the daemon says this person may do (`me.can`); none (an older daemon) refuses everything.
+    /// What the daemon says this person may do (`me.can`); none (a Pond not read yet) refuses everything.
     public var can: PondCan
     public var isMine: Bool
     public var starterName: String
-    /// False when the chat runs without asking (`permissionMode`): other members cannot message it. Nil from an older host.
+    /// False when the chat runs without asking (`permissionMode`): other members cannot message it. Nil while the host has not read the chat's mode.
     public var asks: Bool?
 
     public init(role: PondRole, starter: String, me: String?, starterName: String, asks: Bool? = nil, can: PondCan? = nil) {

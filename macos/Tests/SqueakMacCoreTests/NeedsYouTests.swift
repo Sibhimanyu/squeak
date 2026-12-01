@@ -139,15 +139,14 @@ struct NeedsYouTests {
         #expect(PondThreadState(chat("x", .error)) == .failed)
     }
 
-    @Test func decodesTheHostsRosterFieldsAndAnOldHostWithout() throws {
+    @Test func decodesTheHostsRosterFieldsAndRequiresItsRollup() throws {
         let sent = #"{"id":"d","name":"","open":false,"activity":"error","needsYou":true,"chatStatus":{"activity":"error","working":0,"needsYou":1},"needsYouReason":"failed","failure":"Boom"}"#
         let d = try JSONDecoder().decode(PondDuck.self, from: Data(sent.utf8))
         #expect(d.needsYou && d.needsYouReason == "failed" && d.failure == "Boom")
-        let old = try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"d","name":"x","activity":"needsYou","needsYou":true}"#.utf8))
-        // An older host's words alone are not the daemon's status: the Duck draws as nothing.
-        #expect(!old.needsYou && old.needsYouReason == nil)
-        let quiet = try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"d","name":"x","activity":"idle"}"#.utf8))
-        #expect(!quiet.needsYou)
+        // The host's `needsYou` word alone is not its status: the Duck's own `chatStatus` is, and it is required.
+        let quiet = try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"d","name":"x","open":true,"activity":"idle","needsYou":true,"chatStatus":{"activity":"idle"}}"#.utf8))
+        #expect(!quiet.needsYou && quiet.needsYouReason == nil)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"d","name":"x","open":true,"activity":"needsYou","needsYou":true}"#.utf8)) }
     }
 
     // MARK: the Duck badge

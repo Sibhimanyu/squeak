@@ -76,7 +76,7 @@ struct ArtifactList: Decodable {
 }
 
 extension NativeHostClient {
-    /// A pond's artifacts, newest first. An older host without the route answers 404: the caller shows an empty list.
+    /// A pond's artifacts, newest first. A host with no Pond service answers 404: the caller shows an empty list.
     public func artifacts(projectId: String) async throws -> [ArtifactItem] {
         let data = try await call("GET", "/native/projects/\(Self.id(projectId))/artifacts", timeout: 15)
         return try JSONDecoder.native(ArtifactList.self, data).artifacts.compactMap(\.value)

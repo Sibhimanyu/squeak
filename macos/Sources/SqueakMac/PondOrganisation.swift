@@ -324,13 +324,7 @@ struct PondLookSection: View {
     private func setColour(_ name: String?) {
         guard !model.demoMode else { return }
         run(failure: "Couldn't save the colour. Try again in a moment.") {
-            do { try await model.nativeHost.setProjectPrefs(key: project.id, colour: .some(name)) }
-            catch NativeHostError.http(let code, let m) {
-                guard code == 400 || code == 422, let legacy = PondColours.legacyHueValue(for: name) else { throw NativeHostError.http(code, m) }
-                // An older daemon only knows named colours and `hue:N`: save the nearest hue so picking still works.
-                AppLog.error("pond colour \(name ?? "") refused (\(code)): \(m ?? ""); saving \(legacy)")
-                try await model.nativeHost.setProjectPrefs(key: project.id, colour: .some(legacy))
-            }
+            try await model.nativeHost.setProjectPrefs(key: project.id, colour: .some(name))
         }
     }
 

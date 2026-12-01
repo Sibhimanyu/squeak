@@ -66,7 +66,7 @@ public struct PondStartResult: Sendable, Equatable {
 }
 
 extension PondSummary {
-    /// The daemon's start answer for this Pond, or the one derived from `canStartHere` when the host sent none.
+    /// The daemon's start answer for this Pond, or the one derived from `canStartHere` for a row the list route did not decorate (the answer to create, a pending join).
     public var startAnswer: PondStartAnswer { start ?? .derived(canStartHere: canStartHere) }
 }
 

@@ -9,6 +9,16 @@
     "gitRemote": "git@github.com:acme/orchard.git",
     "projectId": "proj-1",
     "tint": "#D9588F",
-    "status": "active"
+    "status": "active",
+    "statusLine": "Shared with 2 people.",
+    "endOffer": {
+      "primary": "delete",
+      "words": {
+        "menu": "Delete Pond…",
+        "title": "Delete Orchard for everyone?",
+        "message": "0 other people will lose access to Orchard and everything shared in it. Your folder and files on this Mac stay. This can't be undone.",
+        "button": "Delete for everyone"
+      }
+    }
   }
 }

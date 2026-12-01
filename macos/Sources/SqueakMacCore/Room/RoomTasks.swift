@@ -46,9 +46,9 @@ public struct RoomTaskTarget: Sendable, Equatable, Decodable {
     public var reason: String
     /// "working" or "idle" (anything else reads as idle).
     public var state: String
-    /// First person, from the host: "worked on the control bar an hour ago" (the duck says "I <pitch>"). Nil from an older host.
+    /// First person, from the host: "worked on the control bar an hour ago" (the duck says "I <pitch>"). Nil when the host has none.
     public var pitch: String?
-    /// The Duck itself (a Duck outlives its chats); nil from an older host.
+    /// The Duck itself (a Duck outlives its chats); nil for a chat that is no Duck's.
     public var duckId: String?
     public init(sessionId: String, title: String, reason: String = "", state: String = "idle", pitch: String? = nil, duckId: String? = nil) {
         self.sessionId = sessionId; self.title = title; self.reason = reason; self.state = state; self.pitch = pitch; self.duckId = duckId
@@ -172,7 +172,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     public var suggestion: RoomTaskTarget?
     public var candidates: [RoomTaskTarget]
     public var routing: RoomTaskRouting?
-    /// Chosen by the host; absent in a plain-folder pond (no streams) and from an older host.
+    /// Chosen by the host; absent in a plain-folder pond (no streams).
     public var place: RoomTaskPlace?
     public var claim: RoomTaskClaim?
     public var handedTo: RoomTaskHandedTo?

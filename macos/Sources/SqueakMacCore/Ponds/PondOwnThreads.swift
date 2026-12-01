@@ -2,7 +2,7 @@ import Foundation
 
 /// Stashed mode (docs/ponds.md): a member runs their own agent on their own Mac. The daemon says whether it is on
 /// (`pondOwnThreads` in the pond directory, `SQUEAK_POND_OWN_THREADS`); every surface hides by that data, never by a
-/// constant. A host that does not say is an older one, which still has the mode.
+/// constant. A host that sends no flag (`nil`) reads as on.
 public enum PondOwnThreads {
     public static func enabled(_ hostSays: Bool?) -> Bool { hostSays ?? true }
 

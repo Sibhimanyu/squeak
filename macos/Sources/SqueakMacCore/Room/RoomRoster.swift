@@ -14,8 +14,8 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
     public var currentSessionId: String?
     /// The Streams it has joined, in join order; empty when none.
     public var streams: [RoomStream] = []
-    /// The Duck's chat by the daemon's one rule (`chatStatus` on the Duck route, a rollup of the chat and its Ducklings); nil from
-    /// an older daemon, which draws as nothing: idle, not needing you.
+    /// The Duck's chat by the daemon's one rule (`chatStatus` on the Duck route, a rollup of the chat and its Ducklings); always
+    /// sent (idle with no chat yet). Nil only on a hand-built idle Duck, which draws as nothing: idle, not needing you.
     public var chatStatus: StatusRollup?
     /// What the roster says it is doing, read from `chatStatus` (working includes Ducklings still working): the one rule for
     /// every surface. A failure is `.error`, which draws no mark of its own here (it is a Needs you entry).
@@ -63,7 +63,7 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
         self.currentSessionId = currentSessionId; self.state = state; self.lastActiveAt = lastActiveAt; self.createdAt = createdAt
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, role, colourSeed, open, olderDuty = "duty", currentSessionId, streams, state, ducklingsRunning, statusLine, heading, streamLabels, lastActiveAt, createdAt, title, chatTitle, lastSummary, chatStatus, needsYouReason, failure }
+    private enum CodingKeys: String, CodingKey { case id, name, role, colourSeed, open, currentSessionId, streams, state, ducklingsRunning, statusLine, heading, streamLabels, lastActiveAt, createdAt, title, chatTitle, lastSummary, chatStatus, needsYouReason, failure }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -73,10 +73,12 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
         name = sent ?? "Duck"
         role = (try? c.decode(String.self, forKey: .role)).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
         colourSeed = (try? c.decode(String.self, forKey: .colourSeed)).flatMap { $0.isEmpty ? nil : $0 } ?? id
-        isOpen = c.duckIsOpen(.open, olderKey: .olderDuty)
+        isOpen = try c.decode(Bool.self, forKey: .open)
         currentSessionId = (try? c.decode(String.self, forKey: .currentSessionId)).flatMap { $0.isEmpty ? nil : $0 }
         streams = c.streams(forKey: .streams)
         state = (try? c.decode(String.self, forKey: .state)).flatMap(RoomThreadState.init(rawValue:)) ?? .idle
+        // The key must be there (the daemon always sends it); a value this build cannot read (a newer word) reads as none.
+        guard c.contains(.chatStatus) else { throw DecodingError.keyNotFound(CodingKeys.chatStatus, .init(codingPath: c.codingPath, debugDescription: "chatStatus is always sent")) }
         chatStatus = c.lenient(StatusRollup.self, .chatStatus)
         ducklingsRunning = (try? c.decode(Int.self, forKey: .ducklingsRunning)) ?? 0
         needsYouReason = (try? c.decode(String.self, forKey: .needsYouReason)).flatMap { $0.isEmpty ? nil : $0 }
@@ -111,7 +113,7 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
 public enum PondDuckActivity: String, Sendable, Equatable {
     case working, needsYou, idle, error
 
-    /// The rollup's word; no rollup (an older daemon) is idle.
+    /// The rollup's word; no rollup (a hand-built idle Duck) is idle.
     init(_ rollup: StatusRollup?) {
         switch rollup?.state {
         case .working?: self = .working
@@ -355,9 +357,9 @@ public struct DuckClient: Sendable {
 
     public func list(project: String) async throws -> [PondDuck]? { try await roster(project: project)?.ducks }
 
-    /// The ducks and the daemon's dashboard `counts` (nil from an older daemon).
+    /// The ducks and the daemon's dashboard `counts` (always sent with the list).
     public func roster(project: String) async throws -> (ducks: [PondDuck], counts: PondCounts?)? {
-        struct R: Decodable { var ducks: [LossyDuck]; var counts: PondCounts? }
+        struct R: Decodable { var ducks: [LossyDuck]; var counts: PondCounts }
         let r = DuckAction.list(project: project)
         do {
             let data = try await host.call(r.method, r.path, timeout: 10)

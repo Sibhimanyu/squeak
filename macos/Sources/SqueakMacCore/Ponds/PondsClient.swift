@@ -1,8 +1,7 @@
 import Foundation
 
 // docs/ponds.md, "Host routes": every route the Mac calls, over the session host's token-gated HTTP (`x-squeak-token`,
-// no CORS, under /native). Built against the contract, so a host without the routes (404: the flag is off, or an
-// older host) answers nil from `ponds()` and the app behaves as it did before ponds.
+// no CORS, under /native). Built against the contract, so a host without the routes // older host) answers nil from `ponds()` and the app behaves as it did before ponds.
 
 public enum PondAnswerResult: Sendable, Equatable {
     case sent
@@ -25,7 +24,7 @@ public struct PondsClient: Sendable {
         do { return try JSONDecoder().decode(type, from: data) } catch { throw NativeHostError.badResponse }
     }
 
-    /// True for the answers that mean "this host has no ponds": the route is absent or the flag is off.
+    /// True for the answers that mean "this host has no ponds": the Pond service is off (its routes are not mounted).
     static func isAbsent(_ error: Error) -> Bool {
         if case NativeHostError.http(let code, _) = error { return code == 404 || code == 501 }
         return false
@@ -40,7 +39,7 @@ public struct PondsClient: Sendable {
         catch where Self.isAbsent(error) { return nil }
     }
 
-    /// The list with whether the host has a cloud store an invite could publish to (absent on an older host: assume yes).
+    /// The list with whether the host has a cloud store an invite could publish to (`cloud` is absent when the host does not say: assume yes).
     public func listing() async throws -> (ponds: [PondSummary], cloud: Bool)? {
         struct R: Decodable { var ponds: [Failable<PondSummary>]?; var cloud: Bool? }
         do {
@@ -106,7 +105,7 @@ public struct PondsClient: Sendable {
         _ = try await host.call("POST", "\(Self.p(pond))/devices/remove-mine", body: .object(["deviceKeyId": .string(deviceKeyId)]), timeout: 60)
     }
 
-    /// Asks the account's ponds (those joined in a browser appear). Answers how many were asked; nil from an older host.
+    /// Asks the account's ponds (those joined in a browser appear). Answers how many were asked; nil when the host has no Pond service.
     @discardableResult
     public func syncAccount() async throws -> Int? {
         struct R: Decodable { var asked: Int? }
@@ -114,7 +113,7 @@ public struct PondsClient: Sendable {
         catch where Self.isAbsent(error) { return nil }
     }
 
-    /// Settings › Your devices: the account's devices, this one marked. nil from an older host.
+    /// Settings › Your devices: the account's devices, this one marked. nil when the host has no Pond service.
     public func accountDevices() async throws -> [AccountDevice]? {
         struct R: Decodable { var devices: [Failable<AccountDevice>] }
         do { return try decode(R.self, try await host.call("GET", "/native/ponds/account-devices", timeout: 30)).devices.compactMap(\.value) }
@@ -176,8 +175,8 @@ public struct PondsClient: Sendable {
     }
 
     /// The invitations for this Mac's account: to answer, and joined ones whose Pond is still opening, with whether the daemon
-    /// could not read the cloud just now (`stale`, an older host never says). `fresh` makes it try the cloud before answering.
-    /// nil from an older host without the route.
+    /// could not read the cloud just now (`stale`). `fresh` makes it try the cloud before answering.
+    /// nil when the host has no Pond service.
     public func invitations(fresh: Bool = false) async throws -> PondInvitationList? {
         do { return try decode(PondInvitationList.self, try await host.call("GET", "/native/ponds/invitations" + (fresh ? "?fresh=1" : ""), timeout: Self.readTimeout)) }
         catch where Self.isAbsent(error) { return nil }

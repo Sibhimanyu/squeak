@@ -9,7 +9,17 @@
     "gitRemote": "git@github.com:acme/orchard.git",
     "projectId": "proj-1",
     "tint": "#D9588F",
-    "status": "active"
+    "status": "active",
+    "statusLine": "Shared with 2 people.",
+    "endOffer": {
+      "primary": "delete",
+      "words": {
+        "menu": "Delete Pond…",
+        "title": "Delete Orchard for everyone?",
+        "message": "0 other people will lose access to Orchard and everything shared in it. Your folder and files on this Mac stay. This can't be undone.",
+        "button": "Delete for everyone"
+      }
+    }
   },
   "cloud": false,
   "members": [
@@ -52,6 +62,23 @@
     "id": "jabIhdbQMhAtB1Dt",
     "name": "Sibhi",
     "role": "owner",
-    "nest": "Sibhi's Mac"
+    "nest": "Sibhi's Mac",
+    "can": {
+      "post-room": true,
+      "make-task": true,
+      "start-duck": true,
+      "message-duck": true,
+      "answer-question": true,
+      "request-diff": true,
+      "invite": true,
+      "remove-member": true,
+      "change-role": true,
+      "rename-pond": true,
+      "delete-pond": true,
+      "approve-start": true,
+      "set-policy": true,
+      "approve-edit": true,
+      "stop": true
+    }
   }
 }

@@ -48,9 +48,4 @@ struct PondCountsTests {
         #expect(try JSONDecoder().decode(R.self, from: Data("{}".utf8)).counts == nil)
     }
 
-    @Test func anOlderDaemonsCountKeysStillDecode() throws {
-        struct R: Decodable { var counts: PondCounts? }
-        let json = #"{"counts":{"onDuty":2,"working":1,"needsYou":0,"offDuty":1,"total":3}}"#
-        #expect(try JSONDecoder().decode(R.self, from: Data(json.utf8)).counts == PondCounts(open: 2, working: 1, needsYou: 0, closed: 1, total: 3))
-    }
 }

@@ -44,8 +44,8 @@ struct PondFixtureTests {
 
     @Test func theMemberViewHasMePresenceHoldsAndAMemberWithNoNest() async throws {
         let d = try #require(try await client(Replay().serve("detail-member")).detail(id: "p"))
-        #expect(d.myRole == .member && d.me?.name == "Aarav" && d.me?.nest == "Aarav's Mac")
-        #expect(d.meMember?.you == true && d.meMember?.id == d.me?.id)
+        #expect(d.myRole == .member && d.me.name == "Aarav" && d.me.nest == "Aarav's Mac")
+        #expect(d.meMember?.you == true && d.meMember?.id == d.me.id)
         #expect(d.members.map(\.name) == ["Sibhi", "Aarav", "Vera"])
         let vera = try #require(d.members.first { $0.name == "Vera" })
         #expect(vera.nest == nil && vera.role == .viewer)
@@ -55,7 +55,7 @@ struct PondFixtureTests {
         let thread = try #require(d.threads.first)
         #expect(d.presence.contains { $0.member == aarav.id && $0.viewing == thread.id && $0.isTyping(in: thread.id) })
         #expect(PondFlock.line(for: aarav, presence: d.presence, threads: d.threads).hasPrefix("Typing"))
-        #expect(PondFlock.typingLine(in: thread.id, members: d.members, presence: d.presence, excluding: d.me?.id) == nil)
+        #expect(PondFlock.typingLine(in: thread.id, members: d.members, presence: d.presence, excluding: d.me.id) == nil)
         #expect(PondFlock.typingLine(in: thread.id, members: d.members, presence: d.presence, excluding: "someone-else") == "Aarav is typing")
         #expect(d.holds.count == 1 && d.holds[0].byName == "Aarav" && d.holds[0].by == aarav.id && d.holds[0].until != nil)
         #expect(d.ripples.first?.text == "Sibhi shared Scratch" && d.ripples.first?.at != nil)
@@ -177,16 +177,15 @@ struct PondStartThreadTests {
 
     @Test func greyedRowsAreReadFromTheHostsList() throws {
         let waiting = PondSummary(id: "abc123", name: "Orchard", role: .viewer, status: "pending", requestedRole: .member)
-        let declined = PondSummary(id: "d", name: "Barn", status: "denied")
+        let declined = PondSummary(id: "d", name: "Barn", status: "declined")
         let active = PondSummary(id: "a", name: "Mine")
         #expect(PondStates.greyedRows([active, waiting, declined]).map(\.id) == ["abc123", "d"])
         #expect(PondStates.rowTitle(waiting) == "Orchard \u{00B7} Waiting for approval")
         #expect(PondStates.rowTitle(declined) == "Barn \u{00B7} Your request was declined")
-        // The host's list decodes the new fields; an older host's list reads as active.
+        // The host's list decodes the state fields.
         let json = #"{"id":"p","name":"N","role":"viewer","status":"pending","requestedRole":"member"}"#
-        let decoded = try JSONDecoder().decode(PondSummary.self, from: Data(json.utf8))
+        let decoded = try PondRowJSON.summary(json)
         #expect(decoded.isWaiting && decoded.requestedRole == .member)
-        #expect(try JSONDecoder().decode(PondSummary.self, from: Data(#"{"id":"p","name":"N","role":"owner"}"#.utf8)).status == "active")
     }
 }
 

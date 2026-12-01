@@ -66,14 +66,14 @@ public struct HostDuckChanges: Decodable, Sendable, Equatable, Identifiable {
     public var changes: HostChangeGroup
     public var id: String { duckId }
 
-    enum CodingKeys: String, CodingKey { case duckId, duckName, colourSeed, open, olderDuty = "duty", branch, workspaceId }
+    enum CodingKeys: String, CodingKey { case duckId, duckName, colourSeed, open, branch, workspaceId }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         guard let id = c.lenient(String.self, .duckId), !id.isEmpty else { throw NativeHostError.badResponse }
         duckId = id
         duckName = c.lenient(String.self, .duckName) ?? "Duck"
         colourSeed = c.lenient(String.self, .colourSeed) ?? id
-        isOpen = c.duckIsOpen(.open, olderKey: .olderDuty)
+        isOpen = c.duckIsOpen(.open)
         branch = c.lenient(String.self, .branch) ?? ""
         workspaceId = c.lenient(String.self, .workspaceId) ?? ""
         changes = try HostChangeGroup(from: decoder)

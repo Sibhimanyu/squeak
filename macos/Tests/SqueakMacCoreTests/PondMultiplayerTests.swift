@@ -6,10 +6,10 @@ import Testing
 @Suite struct PondMultiplayerTests {
     private func member(_ json: String) throws -> FlockMember { try JSONDecoder().decode(FlockMember.self, from: Data(json.utf8)) }
 
-    @Test func thereIsNoPerMemberSwitchAnOlderHostsFieldIsIgnoredAndMemberStartIsAsking() throws {
-        // A host that still writes canStartTasks (or the old caps and `muted`) changes nothing: a Member is a Member.
-        let m = try member(#"{"id":"m","role":"member","canStartTasks":true,"muted":true,"caps":{"message":true,"start":true}}"#)
-        #expect(m.role == .member && m.caps?.start == true)
+    @Test func thereIsNoPerMemberSwitchAndMemberStartIsAsking() throws {
+        // A field the Mac does not read (canStartTasks, muted) changes nothing: a Member is a Member.
+        let m = try member(#"{"id":"m","role":"member","canStartTasks":true,"muted":true}"#)
+        #expect(m.role == .member)
         // Start for a Member asks the Owner's Mac (the Duck then waits for approval); a Viewer has no button.
         #expect(PondChrome(access: .remote, ownerName: "Sibhi", canStart: true).start == .askOwner(label: "Ask Sibhi\u{2019}s Mac to start"))
         #expect(PondChrome(access: .remote, ownerName: "Sibhi", canStart: false).start == .hidden)
@@ -17,11 +17,11 @@ import Testing
 
     @Test func theWaitingDucksOnThePondViewDecodeForTheOwnerAndTheMember() throws {
         let json = #"{"pond":{"id":"p","name":"P"},"starts":[{"requestId":"r1","memberId":"a","name":"Asha","title":"Login bug","text":"Fix it","mine":false},{"requestId":"r2"}]}"#
-        let d = try JSONDecoder().decode(PondDetail.self, from: Data(json.utf8))
+        let d = try PondRowJSON.detail(json)
         #expect(d.starts.map(\.requestId) == ["r1", "r2"])
         #expect(d.starts[0] == PondPendingStart(requestId: "r1", memberId: "a", name: "Asha", title: "Login bug", text: "Fix it", mine: false))
         // An older host sends none.
-        let old = try JSONDecoder().decode(PondDetail.self, from: Data(#"{"pond":{"id":"p","name":"P"}}"#.utf8))
+        let old = try PondRowJSON.detail(#"{"pond":{"id":"p","name":"P"}}"#)
         #expect(old.starts.isEmpty)
     }
 

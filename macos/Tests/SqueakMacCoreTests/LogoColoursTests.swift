@@ -71,8 +71,6 @@ import Testing
         #expect(PondColours.seed(named: "green") == .hue(140))
         #expect(PondColours.seed(named: "hue:200") == .hue(200))
         #expect(PondColours.seed(named: nil) == nil)
-        #expect(PondColours.legacyHueValue(for: "#8dc63f") == "hue:85")
-        #expect(PondColours.legacyHueValue(for: "green") == nil)
     }
 
     @Test func softTintKeepsTheLogoColourHue() {

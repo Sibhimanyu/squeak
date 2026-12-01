@@ -132,31 +132,32 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
     public var title: String
     public var agent: String?
     public var state: RoomThreadState
-    /// The daemon's one-chat rollup (`chatStatus`); nil from an older daemon, which draws idle. Presence reads this, never `state`.
+    /// The daemon's one-chat rollup (`chatStatus`). Nil on a Member's Room page (only the Owner's Mac rolls a chat up), which draws idle.
+    /// Presence reads this, never `state`.
     public var chatStatus: StatusRollup?
     public var workingOn: String?
     public var workingOnAt: Int64?
-    /// How its last turn ended: finished, stopped, error or idle. Nil from an older host.
+    /// How its last turn ended: finished, stopped, error or idle. Nil before the chat's first turn ends.
     public var lastState: String?
     /// Milliseconds since 1970 of that end (else the chat's last activity).
     public var lastAt: Int64?
-    /// Room v2 (all optional: an older host sends none). `set_progress`, the open question with its lettered options,
+    /// Room v2 (all optional: set only while the chat has one). `set_progress`, the open question with its lettered options,
     /// the current turn's start (ms) and the stream's changed-file count.
     public var progress: RoomProgress?
     public var ask: RoomAsk?
     public var turnStartedAt: Int64?
     public var filesChanged: Int?
     /// Ducks (CONTRACT-ducks): the person's chosen name (else the title), a one-line role, open or closed and the last activity.
-    /// All optional: an older host sends none (name = title, open).
+    /// All optional: a chat that is no Duck's has none (name = title, open).
     public var name: String?
     public var role: String?
     public var isOpen: Bool
     public var lastActiveAt: Int64?
-    /// Pond-level ducks: the duck's own id, the seed its colour comes from, and where it works. All optional (older host).
+    /// Pond-level ducks: the duck's own id, the seed its colour comes from, and where it works. All optional: set only on a Duck row.
     public var duckId: String?
     public var colourSeed: String?
     public var place: RoomPlace?
-    /// The Streams the Duck has joined, in join order; empty when none (or an older host).
+    /// The Streams the Duck has joined, in join order; empty when none.
     public var streams: [RoomStream] = []
     /// A Closed Duck's last summary line, when the host has one.
     public var lastSummary: String?
@@ -187,7 +188,7 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case sessionId, title, agent, state, workingOn, workingOnAt, lastState, lastAt, progress, ask, turnStartedAt, filesChanged
-        case name, role, open, olderDuty = "duty", lastActiveAt, duckId, colourSeed, place, streams, lastSummary, chatStatus
+        case name, role, open, lastActiveAt, duckId, colourSeed, place, streams, lastSummary, chatStatus
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -206,7 +207,7 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
         filesChanged = try? c.decode(Int.self, forKey: .filesChanged)
         name = (try? c.decode(String.self, forKey: .name)).flatMap { $0.isEmpty ? nil : $0 }
         role = (try? c.decode(String.self, forKey: .role)).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
-        isOpen = c.duckIsOpen(.open, olderKey: .olderDuty)
+        isOpen = c.duckIsOpen(.open)
         lastActiveAt = try? c.decode(Int64.self, forKey: .lastActiveAt)
         duckId = (try? c.decode(String.self, forKey: .duckId)).flatMap { $0.isEmpty ? nil : $0 }
         colourSeed = (try? c.decode(String.self, forKey: .colourSeed)).flatMap { $0.isEmpty ? nil : $0 }
@@ -225,11 +226,8 @@ public struct RoomPlace: Sendable, Equatable, Decodable {
 }
 
 extension KeyedDecodingContainer {
-    /// Whether a Duck is open: the daemon's `open` flag; an older daemon sent `duty: "on" | "off"` instead. Absent = open.
-    func duckIsOpen(_ key: Key, olderKey: Key) -> Bool {
-        if let open = try? decode(Bool.self, forKey: key) { return open }
-        return (try? decode(String.self, forKey: olderKey)) != "off"
-    }
+    /// Whether a Duck is open: the daemon's `open` flag. Optional: a chat row that is no Duck's carries none, and reads open.
+    func duckIsOpen(_ key: Key) -> Bool { (try? decode(Bool.self, forKey: key)) ?? true }
 }
 
 public enum RoomDucklingState: String, Sendable, Equatable { case running, done, failed }
@@ -331,7 +329,7 @@ public struct RoomTurnAuthor: Sendable, Equatable, Decodable {
 public struct RoomTurnAnswer: Sendable, Equatable, Decodable {
     public var letter: String
     public var question: String
-    /// The chosen option's own text, when the host matched it ("A \u{2014} <option>"); nil from an older host.
+    /// The chosen option's own text, when the host matched it ("A \u{2014} <option>"); nil when the host matched no option.
     public var option: String?
     public init(letter: String, question: String, option: String? = nil) { self.letter = letter; self.question = question; self.option = option }
     private enum CodingKeys: String, CodingKey { case letter, question, option }

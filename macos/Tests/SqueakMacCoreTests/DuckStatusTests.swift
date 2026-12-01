@@ -26,10 +26,9 @@ import Testing
         #expect(RoomRoster.row(d).presenceLine.hasPrefix("Hit an error"))
     }
 
-    @Test func anOlderDaemonOrABadRollupDrawsAsNothing() throws {
-        // The old words alone (no `chatStatus`) no longer make a Duck work or wait.
-        let old = try decode(#"{"id":"d","open":true,"state":"working","activity":"working","needsYou":true}"#)
-        #expect(old.chatStatus == nil && old.activity == .idle && !old.needsYou && RoomRoster.row(old).presence == .idle)
+    @Test func aMissingRollupFailsTheDuckAndABadOneDrawsAsNothing() throws {
+        // The daemon always sends `chatStatus`: the old words alone do not make a Duck (it is not drawn at all).
+        #expect(throws: DecodingError.self) { try decode(#"{"id":"d","open":true,"state":"working","activity":"working","needsYou":true}"#) }
         let word = try decode(#"{"id":"d","open":true,"chatStatus":{"activity":"mystery","working":1,"needsYou":0}}"#)
         let shape = try decode(#"{"id":"d","open":true,"chatStatus":"working"}"#)
         #expect(word.chatStatus == nil && shape.chatStatus == nil && word.activity == .idle && shape.activity == .idle)

@@ -6,39 +6,34 @@ import Testing
 // view decides nothing about local versus shared, and Invite is on every Pond the person owns.
 @Suite("Ending and sharing a Pond") struct PondEndOfferTests {
     private func pond(_ extra: String = "", role: String = "owner", local: Bool = false) -> PondSummary {
+        // The daemon's offer for the person: an Owner deletes, anyone else leaves (the row carries it; the Mac makes none).
+        let offer = extra.contains("endOffer") ? "" : #","endOffer":{"primary":"\#(role == "owner" ? "delete" : "leave")","words":{"menu":"m","title":"t","message":"m","button":"b"}}"#
         let json = """
-        {"id":"p1","name":"Alpha","role":"\(role)","memberCount":3,"threadCount":0,"needsYou":0,"local":\(local),"status":"active"\(extra)}
+        {"id":"p1","name":"Alpha","role":"\(role)","memberCount":3,"threadCount":0,"needsYou":0,"local":\(local),"status":"active"\(offer)\(extra)}
         """
-        return try! JSONDecoder().decode(PondSummary.self, from: Data(json.utf8))
+        return try! PondRowJSON.summary(json)
     }
 
     @Test func drawsTheOfferTheDaemonSends() {
         let p = pond(#","sharing":"shared","endOffer":{"primary":"delete","words":{"menu":"Delete Pond…","title":"Delete Alpha for everyone?","message":"2 other people will lose access.","button":"Delete for everyone"}}"#)
-        #expect(p.endOffering.primary == .delete)
-        #expect(p.endOffering.words.menu == "Delete Pond\u{2026}")
-        #expect(p.endOffering.words.button == "Delete for everyone")
-        #expect(p.endOffering.blockedBy == nil)
+        #expect(p.endOffer.primary == .delete)
+        #expect(p.endOffer.words.menu == "Delete Pond\u{2026}")
+        #expect(p.endOffer.words.button == "Delete for everyone")
+        #expect(p.endOffer.blockedBy == nil)
         #expect(p.sharingState == .shared)
     }
 
     @Test func aLocalDeleteIsRemoveFromSqueakNotForEveryone() {
         let p = pond(#","sharing":"local","endOffer":{"primary":"delete","words":{"menu":"Remove from Squeak…","title":"Remove Alpha from Squeak?","message":"Squeak forgets this folder and its Pond. The folder and its files stay on your Mac.","button":"Remove from Squeak"}}"#, local: true)
         #expect(p.sharingState == .local)
-        #expect(p.endOffering.words.menu == "Remove from Squeak\u{2026}")
-        #expect(p.endOffering.words.title == "Remove Alpha from Squeak?")
-        // An older host sends no offer: the same local words are made here, never "for everyone".
-        let old = pond(local: true)
-        #expect(old.endOffering.words.button == "Remove from Squeak")
-        #expect(old.endOffering.words.message == "Squeak forgets this folder and its Pond. The folder and its files stay on your Mac.")
-        #expect(!old.endOffering.words.title.contains("everyone"))
-        #expect(old.sharingState == .local)
+        #expect(p.endOffer.words.menu == "Remove from Squeak\u{2026}")
+        #expect(p.endOffer.words.title == "Remove Alpha from Squeak?")
     }
 
     @Test func aMemberLeavesAndAnEndedJoinIsRemoved() {
-        #expect(pond(role: "member").endOffering.primary == .leave)
-        #expect(pond(role: "member").endOffering.words.menu == "Leave Pond\u{2026}")
-        let ended = try! JSONDecoder().decode(PondSummary.self, from: Data(#"{"id":"p2","name":"Beta","role":"member","status":"removed"}"#.utf8))
-        #expect(ended.endOffering.primary == .forget)
+        #expect(pond(role: "member").endOffer.primary == .leave)
+        let ended = try! PondRowJSON.summary(#"{"id":"p2","name":"Beta","role":"member","status":"removed","endOffer":{"primary":"forget","words":{"menu":"Remove Pond\u2026","title":"Remove Beta?","message":"It leaves your list.","button":"Remove"}}}"#)
+        #expect(ended.endOffer.primary == .forget && ended.endOffer.words.menu == "Remove Pond\u{2026}")
     }
 
     @Test func anUnfinishedEndKeepsItsSentenceForTryAgain() {

@@ -4,14 +4,14 @@ import Testing
 @testable import SqueakMacCore
 
 @Suite struct PondStatesTests {
-    private func pond(_ json: String) throws -> PondSummary { try JSONDecoder().decode(PondSummary.self, from: Data(json.utf8)) }
+    private func pond(_ json: String) throws -> PondSummary { try PondRowJSON.summary(json) }
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    @Test func decodesTheContractFieldsAndOldHostsToo() throws {
+    @Test func decodesTheContractFields() throws {
         let p = try pond(#"{"id":"a","name":"greenroom","status":"pending","requestedRole":"member","statusLine":"Waiting for Sibhi to approve you as a member.","ownerName":"Sibhi","offline":true,"asOf":1800000000000,"offlineLine":"Can't reach."}"#)
         #expect(p.state == .pending && p.ownerName == "Sibhi" && p.offline && p.asOf != nil && p.offlineLine == "Can't reach.")
-        let old = try pond(#"{"id":"a","name":"x","status":"denied"}"#)
-        #expect(old.state == .declined && old.isDeclined && old.isTerminal && !old.offline && old.statusLine == nil)
+        let declined = try pond(#"{"id":"a","name":"x","status":"declined"}"#)
+        #expect(declined.state == .declined && declined.isDeclined && declined.isTerminal && !declined.offline)
         #expect(try pond(#"{"id":"a","name":"x","status":"local"}"#).local)
         #expect(try pond(#"{"id":"a","name":"x"}"#).state == .active)
     }
@@ -21,7 +21,7 @@ import Testing
             let c = try #require(PondStates.card(for: try pond(#"{"id":"a","name":"g","status":"\#(s)"}"#)))
             #expect(c.button == "Remove" && c.forgets && c.tone == .problem && !c.line.isEmpty)
         }
-        let pending = try #require(PondStates.card(for: try pond(#"{"id":"a","name":"g","status":"pending","ownerName":"Sibhi","requestedRole":"viewer"}"#)))
+        let pending = try #require(PondStates.card(for: try pond(#"{"id":"a","name":"g","status":"pending","ownerName":"Sibhi","requestedRole":"viewer","statusLine":"Waiting for Sibhi to approve you as a viewer."}"#)))
         #expect(pending.line == "Waiting for Sibhi to approve you as a viewer." && pending.button == nil && !pending.forgets)
         #expect(PondStates.card(for: try pond(#"{"id":"a","name":"g","status":"active"}"#)) == nil)
         let hostLine = try #require(PondStates.card(for: try pond(#"{"id":"a","name":"g","status":"declined","statusLine":"Sibhi declined your request."}"#)))
@@ -47,8 +47,9 @@ import Testing
         var off = p; off.offline = true; off.offlineLine = "Can't reach Squeak's cloud. Showing what was here at 10:42."; off.asOf = now
         let f = PondFreshness.of(detail: PondDetail(pond: off), pond: off, reading: false, failed: false)
         #expect(f.line == off.offlineLine && !f.canWrite && f.writesDisabledReason != nil)
+        // An offline flag with no sentence is not drawn as offline: the daemon always words it.
         off.offlineLine = nil
-        #expect(PondFreshness.of(detail: nil, pond: off, reading: false, failed: false).line?.hasPrefix("Can\u{2019}t reach Squeak\u{2019}s cloud. Showing what was here at") == true)
+        #expect(PondFreshness.of(detail: nil, pond: off, reading: false, failed: false) == .live)
     }
 
     @Test func badgeIsTheThreadsWaiting() {
@@ -150,16 +151,15 @@ import Testing
     }
 
     @Test func newDecodesAreOptionalAndStableOnToday() throws {
-        let d = try JSONDecoder().decode(PondDetail.self, from: Data(#"{"pond":{"id":"a","name":"g"},"members":[{"id":"m","name":"A"}],"threads":[{"id":"t","title":"T"}],"holds":[{"requestId":"r","heldBy":"m","heldByName":"Aarav","until":1800000000000}]}"#.utf8))
+        let d = try PondRowJSON.detail(#"{"pond":{"id":"a","name":"g"},"members":[{"id":"m","name":"A"}],"threads":[{"id":"t","title":"T","state":"idle"}],"holds":[{"requestId":"r","heldBy":"m","heldByName":"Aarav","until":1800000000000}]}"#)
         #expect(d.threads[0].asks == nil && d.threads[0].stateLine == nil && d.members[0].lastSeenAt == nil)
         let w = try JSONDecoder().decode(PondThread.self, from: Data(#"{"id":"t","title":"T","waitingOn":"question"}"#.utf8))
         #expect(w.waitingOn == "question" && d.threads[0].waitingOn == nil)
         #expect(d.holds[0].byName == "Aarav" && d.holds[0].by == "m")
-        let full = try JSONDecoder().decode(PondDetail.self, from: Data(#"{"pond":{"id":"a","name":"g","offline":true}}"#.utf8))
+        let full = try PondRowJSON.detail(#"{"pond":{"id":"a","name":"g","offline":true}}"#)
         #expect(full.pond.offline)
         let r = try JSONDecoder().decode(PondSendResult.self, from: Data(#"{"state":"refused","line":"Viewers can read but not send."}"#.utf8))
         #expect(r.state == .refused && r.line == "Viewers can read but not send.")
-        #expect(try JSONDecoder().decode(PondSendResult.self, from: Data(#"{"queued":true}"#.utf8)).state == .queued)
     }
 
     @Test func aPrivateThreadSaysPrivateNotShared() {

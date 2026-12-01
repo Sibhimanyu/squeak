@@ -730,7 +730,7 @@ final class PondsModel {
     /// The one End for a Pond: whatever the daemon offers it (Delete, Leave or Remove). The view draws the offer's words and
     /// calls this; nothing here decides local versus shared.
     func endPond(pond: String) async -> Bool {
-        switch ponds.first(where: { $0.id == pond })?.endOffering.primary ?? .leave {
+        switch ponds.first(where: { $0.id == pond })?.endOffer.primary ?? .leave {
         case .delete: return await deletePond(pond: pond)
         case .leave: return await leave(pond: pond)
         case .forget: return await forget(pond: pond)
@@ -741,7 +741,7 @@ final class PondsModel {
     func endAndDrop(key: String) async -> Bool {
         let id = (directory?.pond(id: key) ?? directory?.pond(pondId: key))?.pondId ?? pond(key: key)?.id ?? key
         guard let p = ponds.first(where: { $0.id == id }) else { return false }
-        switch p.endOffering.primary {
+        switch p.endOffer.primary {
         case .leave: return await leaveAndDrop(key: key)
         case .delete: return await deletePond(pond: id)
         case .forget: return await forget(pond: id)

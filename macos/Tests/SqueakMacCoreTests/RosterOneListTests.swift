@@ -18,7 +18,7 @@ struct RosterOneListTests {
      {"id":"d-ruby","projectId":"p","name":"Zoom SDK","lastName":"Ruby 2","chatTitle":"Zoom SDK","colourSeed":"s-ruby","open":false,"currentSessionId":"s-ruby",
       "streamLabels":["Pond"],"state":"error","activity":"error","chatStatus":{"activity":"idle","working":0,"needsYou":0},"ducklingsRunning":0,"statusLine":"Closed 3d ago","heading":"Zoom SDK","lastActiveAt":1795595728351},
      {"id":"d-unreleased","projectId":"p","chatTitle":"Unreleased items","colourSeed":"s-un","open":false,"currentSessionId":"s-un",
-      "streamLabels":["Pond"],"state":"idle","activity":"idle","ducklingsRunning":0,"statusLine":"Closed 30d ago","heading":"Unreleased items","lastActiveAt":1793000000000}
+      "streamLabels":["Pond"],"state":"idle","activity":"idle","chatStatus":{"activity":"idle","working":0,"needsYou":0},"ducklingsRunning":0,"statusLine":"Closed 30d ago","heading":"Unreleased items","lastActiveAt":1793000000000}
     ],
     "counts":{"open":2,"working":1,"needsYou":0,"closed":2,"total":4}}
     """#
@@ -84,7 +84,7 @@ struct RosterOneListTests {
     @Test func aCloudThreadMatchesADuckOrWaitsUncountedInTheFlock() throws {
         let r = try reply()
         let json = #"{"pond":{"id":"a","name":"g"},"members":[{"id":"m","name":"Me"}],"threads":[{"id":"t1","title":"Mine","sessionId":"s-dhol"},{"id":"t2","title":"Elsewhere"}]}"#
-        let detail = try JSONDecoder().decode(PondDetail.self, from: Data(json.utf8))
+        let detail = try PondRowJSON.detail(json)
         let l = PondHomeLayout.buildRoster(ducks: r.ducks, sessions: [], detail: detail, me: "Me", hostIdFor: { $0.key.hostSessionId })
         #expect(l.duckCount == 4)
         #expect(l.fromFlock.map(\.title) == ["Elsewhere"] && l.fromFlock.allSatisfy(\.isFlock))

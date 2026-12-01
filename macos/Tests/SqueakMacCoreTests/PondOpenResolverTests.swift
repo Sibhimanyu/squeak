@@ -54,7 +54,7 @@ struct PondOpenResolverTests {
 @Suite("Duck roster click")
 struct DuckRosterClickTests {
     private func row(_ json: String) throws -> RosterDuck {
-        let d = try JSONDecoder().decode(PondDuck.self, from: Data(json.utf8))
+        let d = try PondRowJSON.duck(json)
         return RoomRoster.row(d)
     }
 

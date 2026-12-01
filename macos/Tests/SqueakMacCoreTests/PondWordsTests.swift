@@ -28,9 +28,7 @@ import Testing
     }
 
     @Test func aLocalPondDecodes() throws {
-        let json = #"{"id":"a","name":"n","role":"owner","local":true}"#.data(using: .utf8)!
-        #expect(try JSONDecoder().decode(PondSummary.self, from: json).local)
-        let old = #"{"id":"a","name":"n","role":"owner"}"#.data(using: .utf8)!
-        #expect(try JSONDecoder().decode(PondSummary.self, from: old).local == false)
+        #expect(try PondRowJSON.summary(#"{"id":"a","name":"n","role":"owner","local":true}"#).local)
+        #expect(try PondRowJSON.summary(#"{"id":"a","name":"n","role":"owner"}"#).local == false)
     }
 }

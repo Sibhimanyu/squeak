@@ -61,16 +61,13 @@ struct YourDevicesTests {
     }
 
     @Test func aNewDevicesPondReadsConnectingWithNothingToPress() throws {
-        let pond = try JSONDecoder().decode(PondSummary.self, from: Data(#"{"id":"p1","name":"Greenroom","status":"pending","connecting":true,"ownerName":"Sibhi","statusLine":"Connecting: waiting for Sibhi’s Mac"}"#.utf8))
+        let pond = try PondRowJSON.summary(#"{"id":"p1","name":"Greenroom","status":"pending","connecting":true,"ownerName":"Sibhi","statusLine":"Connecting: waiting for Sibhi’s Mac"}"#)
         #expect(pond.state == .pending && pond.connecting)
         let card = try #require(PondStates.card(for: pond))
         #expect(card.title == "Connecting" && card.line == "Connecting: waiting for Sibhi\u{2019}s Mac" && card.button == nil && card.tone == .waiting)
         #expect(PondStates.rowTitle(pond) == "Greenroom \u{00B7} Connecting")
-        // an older host sends no statusLine: the app still says the same sentence
-        let bare = try JSONDecoder().decode(PondSummary.self, from: Data(#"{"id":"p1","name":"G","status":"pending","connecting":true,"ownerName":"Sibhi"}"#.utf8))
-        #expect(PondStates.card(for: bare)?.line == "Connecting: waiting for Sibhi\u{2019}s Mac")
         // an ordinary request to join still waits for approval, with its button
-        let ordinary = try JSONDecoder().decode(PondSummary.self, from: Data(#"{"id":"p2","name":"H","status":"pending"}"#.utf8))
+        let ordinary = try PondRowJSON.summary(#"{"id":"p2","name":"H","status":"pending"}"#)
         #expect(!ordinary.connecting && PondStates.card(for: ordinary)?.title == "Waiting for approval" && PondStates.card(for: ordinary)?.button == nil)
     }
 }

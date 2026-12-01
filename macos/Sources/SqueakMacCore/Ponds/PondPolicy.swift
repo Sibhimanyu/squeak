@@ -43,7 +43,7 @@ public struct PondVerdicts: Sendable, Equatable, Decodable {
     }
 }
 
-/// What a person may do in a pond: only the daemon's verdicts (`me.can`). No verdicts (an older daemon, or a Pond not read
+/// What a person may do in a pond: only the daemon's verdicts (`me.can`). No verdicts (a Pond not read
 /// yet) refuses every action, which draws the person as a Viewer. Every view and plan asks this; none compares a role.
 public struct PondCan: Sendable, Equatable {
     public var verdicts: PondVerdicts?

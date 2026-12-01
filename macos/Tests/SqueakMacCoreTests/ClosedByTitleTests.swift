@@ -10,9 +10,9 @@ import Testing
 
     @Test func decodesTitleAndSummaryAndNullName() throws {
         let json = #"{"id":"d1","name":null,"open":false,"chatTitle":"Zoom Marketplace review fixes","lastSummary":"Fixed the three review comments.","lastActiveAt":1}"#
-        let d = try JSONDecoder().decode(PondDuck.self, from: Data(json.utf8))
+        let d = try PondRowJSON.duck(json)
         #expect(d.chatTitle == "Zoom Marketplace review fixes" && d.lastSummary == "Fixed the three review comments." && d.isOpen == false)
-        let bare = try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"d2","open":false}"#.utf8))
+        let bare = try PondRowJSON.duck(#"{"id":"d2","open":false}"#)
         #expect(bare.chatTitle == nil && bare.lastSummary == nil)
     }
 

@@ -7,7 +7,7 @@ import Testing
         let json = """
         {"id":"p1","name":"test","role":"\(role.rawValue)","memberCount":\(members),"threadCount":0,"needsYou":0,"local":\(local),"status":"\(status)"\(owner.map { ",\"ownerName\":\"\($0)\"" } ?? "")}
         """
-        return try! JSONDecoder().decode(PondSummary.self, from: Data(json.utf8))
+        return try! PondRowJSON.summary(json)
     }
 
     @Test func sharedMeansActiveAndNotOwner() {
@@ -84,10 +84,5 @@ import Testing
     @Test func orderStaysAsGiven() {
         let entries = [PondFilter.Entry(name: "new", shared: true), PondFilter.Entry(name: "mid"), PondFilter.Entry(name: "old", shared: true)]
         #expect(PondFilter.apply(entries, label: nil, showHidden: false, scope: .shared).names == ["new", "old"])
-    }
-
-    @Test func leaveConfirmNamesTheOwner() {
-        #expect(PondActionWords.leaveMessage("greenroom", owner: "Sibhi") == "Your messages stay in the Room under your name. To come back you need a new invite from Sibhi.")
-        #expect(PondActionWords.leaveMessage("greenroom").hasSuffix("from the owner."))
     }
 }

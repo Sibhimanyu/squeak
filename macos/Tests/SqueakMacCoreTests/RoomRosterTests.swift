@@ -100,18 +100,17 @@ import Testing
 
     @Test func decodesLeniently() throws {
         let json = #"{"id":"d1","name":"Ada","colourSeed":"seed","open":false,"state":"working","chatStatus":{"activity":"working","working":1,"needsYou":0},"extra":1}"#
-        let d = try JSONDecoder().decode(PondDuck.self, from: Data(json.utf8))
+        let d = try PondRowJSON.duck(json)
         #expect(d.colourSeed == "seed" && d.isOpen == false && d.state == .working && d.activity == .working && d.currentSessionId == nil)
-        let bare = try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"x"}"#.utf8))
+        let bare = try PondRowJSON.duck(#"{"id":"x"}"#)
         #expect(bare.name == "Duck" && bare.colourSeed == "x" && bare.isOpen)
     }
 
-    @Test func anOlderDaemonsDutyKeyStillDecodes() throws {
-        let off = try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"d1","duty":"off"}"#.utf8))
-        let on = try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"d2","duty":"on"}"#.utf8))
-        #expect(off.isOpen == false && on.isOpen)
-        let thread = try JSONDecoder().decode(RoomThread.self, from: Data(#"{"sessionId":"s","duty":"off"}"#.utf8))
-        #expect(thread.isOpen == false)
+    @Test func aDuckMustSayWhetherItIsOpenAndTheDutyKeyIsGone() throws {
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"d1","duty":"off","chatStatus":{"activity":"idle"}}"#.utf8)) }
+        // A chat row that is no Duck's carries no `open`, and reads open.
+        #expect(try JSONDecoder().decode(RoomThread.self, from: Data(#"{"sessionId":"s","duty":"off"}"#.utf8)).isOpen)
+        #expect(try JSONDecoder().decode(RoomThread.self, from: Data(#"{"sessionId":"s","open":false}"#.utf8)).isOpen == false)
     }
 
     @Test func upsertsByDuckId() throws {

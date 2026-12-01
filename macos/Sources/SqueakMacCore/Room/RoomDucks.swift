@@ -101,7 +101,7 @@ public enum RoomDucks {
     }
 
     /// The Room header's line with the Pond's one connection word at the end, the daemon's own sentence ("Live", "Reconnecting\u{2026}",
-    /// "Sibhi\u{2019}s Mac offline"); unchanged for a Pond with no connection (only on this Mac, or an older host).
+    /// "Sibhi\u{2019}s Mac offline"); unchanged for a Pond with no connection (only on this Mac).
     public static func subtitle(people: Int, ducks: Int, connection: PondConnectionInfo?) -> String {
         let base = subtitle(people: people, ducks: ducks)
         guard let line = connection?.line, !line.isEmpty else { return base }

@@ -11,15 +11,15 @@ import Testing
 
     @Test func aDuckAndAThreadDecodeTheirStreamsInJoinOrder() throws {
         let streams = #""streams":[{"workspaceId":"w1","branch":"feat/login","title":"Login"},{"workspaceId":"w2","branch":"fix/crash"}]"#
-        let duck = try decode(PondDuck.self, #"{"id":"d1","name":"Pip",\#(streams)}"#)
+        let duck = try PondRowJSON.duck(#"{"id":"d1","name":"Pip",\#(streams)}"#)
         #expect(duck.streams.map(\.branch) == ["feat/login", "fix/crash"] && duck.streams[0].title == "Login" && duck.streams[1].title == nil)
         let thread = try decode(RoomThread.self, #"{"sessionId":"s1","title":"t",\#(streams)}"#)
         #expect(thread.streams.map(\.workspaceId) == ["w1", "w2"])
     }
 
     @Test func noStreamsOrABadEntryDecodesAsFewerNeverAnError() throws {
-        #expect(try decode(PondDuck.self, #"{"id":"d1","name":"Pip"}"#).streams.isEmpty)
-        let d = try decode(PondDuck.self, #"{"id":"d1","name":"Pip","streams":[{"branch":"x"},{"workspaceId":"w2","branch":"ok"}]}"#)
+        #expect(try PondRowJSON.duck(#"{"id":"d1","name":"Pip"}"#).streams.isEmpty)
+        let d = try PondRowJSON.duck(#"{"id":"d1","name":"Pip","streams":[{"branch":"x"},{"workspaceId":"w2","branch":"ok"}]}"#)
         #expect(d.streams.map(\.workspaceId) == ["w2"])
         #expect(try decode(RoomThread.self, #"{"sessionId":"s1","streams":"nope"}"#).streams.isEmpty)
     }
