@@ -124,6 +124,15 @@ export const FLAGS = [
     stage: "off-switch",
     parse: "off-word-extended",
   },
+  {
+    name: "roomCards",
+    env: "SQUEAK_ROOM_CARDS",
+    default: false,
+    description:
+      "A Duck's Room message is a card (spec 17): post_to_room takes headline, status, points, forYou and details instead of prose, and refuses prose with a reason to rewrite. Off, post_to_room takes text as before.",
+    stage: "beta",
+    parse: "on-word",
+  },
 ] as const satisfies readonly FlagDefinition[];
 
 export type FlagName = (typeof FLAGS)[number]["name"];

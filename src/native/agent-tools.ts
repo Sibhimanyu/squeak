@@ -35,7 +35,17 @@ import { pondOf } from "./pond-of.js";
 import { HOUR_MS, LIMITS, messageTooLong, stopRetrying, waitUntil } from "./limits.js";
 import { Quota } from "../utils/quota.js";
 import { instructionFilesNote } from "./instruction-files.js";
-import { createdLine, joinedLine, leftLine, limitStopLine, RULE, startedLine } from "./room-voice.js";
+import {
+  check as checkVoice,
+  createdLine,
+  joinedLine,
+  leftLine,
+  limitStopLine,
+  RULE,
+  startedLine,
+} from "./room-voice.js";
+import { flag } from "../squeak/flags.js";
+import { readRoomCard, ROOM_CARD_LIMITS, ROOM_CARD_STATUSES, type RoomCard } from "../shared/pond-documents.js";
 import type { DiffCommentRow, NativeStore } from "./store.js";
 import { NO_CHANGES, NO_STREAMS } from "./version-history.js";
 import type { AgentKind, SessionRow } from "./types.js";
@@ -493,6 +503,84 @@ export const PLACEMENT_TOOLS: ToolDef[] = [
 
 const PLACEMENT_NAMES = new Set([...PLACEMENT_TOOLS.map((t) => t.name), "branch_off", "join_branch", "move_to_main"]);
 
+// MARK: Room cards (spec 17, slice 17.2, flag `roomCards`)
+
+const CARD_FIELDS = ["headline", "status", "points", "forYou", "details"] as const;
+
+/** `post_to_room` as the Duck sees it: with `roomCards` on, a message is a card (fields), not prose. */
+function roomCardsAdvertised(t: ToolDef): ToolDef {
+  if (t.name !== "post_to_room" || !flag("roomCards")) return t;
+  const props = {
+    ...((t.inputSchema as { properties: Record<string, unknown> }).properties ?? {}),
+    headline: {
+      type: "string",
+      description: `kind message: what happened, at most ${ROOM_CARD_LIMITS.headline} characters`,
+    },
+    status: { type: "string", enum: [...ROOM_CARD_STATUSES] },
+    points: {
+      type: "array",
+      items: { type: "string" },
+      maxItems: ROOM_CARD_LIMITS.points,
+      description: `up to ${ROOM_CARD_LIMITS.points} short points, each at most ${ROOM_CARD_LIMITS.point} characters`,
+    },
+    forYou: {
+      type: "string",
+      description: `what the reader needs to do, at most ${ROOM_CARD_LIMITS.forYou} characters`,
+    },
+    details: {
+      type: "string",
+      description: `the longer write-up, behind a Details button, at most ${ROOM_CARD_LIMITS.details} characters`,
+    },
+  };
+  return {
+    ...t,
+    description:
+      t.description +
+      ` With kind message, do not write prose in text: give headline (at most ${ROOM_CARD_LIMITS.headline} characters), status (${ROOM_CARD_STATUSES.join(", ")}), up to ${ROOM_CARD_LIMITS.points} short points, forYou (what the reader needs to do, if anything) and details (the longer write-up, opened from a Details button). A message with only text is refused.`,
+    inputSchema: { ...t.inputSchema, properties: props, required: ["kind"] } as ToolDef["inputSchema"],
+  };
+}
+
+/** The card a message post carries, or a ToolError saying which field to rewrite. */
+function cardOfArgs(args: Record<string, unknown>): RoomCard {
+  const L = ROOM_CARD_LIMITS;
+  if (!CARD_FIELDS.some((k) => args[k] !== undefined)) {
+    throw new ToolError(
+      `Rewrite as a card: a message is not prose here. Give headline (at most ${L.headline} characters), status (${ROOM_CARD_STATUSES.join(", ")}), up to ${L.points} short points, and forYou if the reader must do something; put the longer write-up in details.`,
+    );
+  }
+  const text = (name: string, v: unknown, max: number): string => {
+    if (typeof v !== "string" || !v.trim()) throw new ToolError(`${name} is required: a short line of text.`);
+    const n = [...v.trim()].length;
+    if (n > max) throw new ToolError(`${name} is ${n} characters; keep it under ${max}.`);
+    return v;
+  };
+  text("headline", args.headline, L.headline);
+  if (!(ROOM_CARD_STATUSES as readonly unknown[]).includes(args.status)) {
+    throw new ToolError(`status must be one of: ${ROOM_CARD_STATUSES.join(", ")}.`);
+  }
+  const points = args.points === undefined ? [] : args.points;
+  if (!Array.isArray(points)) throw new ToolError("points must be a list of short lines.");
+  if (points.length > L.points) throw new ToolError(`points has ${points.length} items; keep to ${L.points}.`);
+  points.forEach((p, i) => text(`point ${i + 1}`, p, L.point));
+  if (args.forYou !== undefined) text("forYou", args.forYou, L.forYou);
+  if (args.details !== undefined) text("details", args.details, L.details);
+  const card = readRoomCard({ ...args, points });
+  if (!card) throw new ToolError("The card is not valid: check headline, status, points, forYou and details.");
+  const verdict = checkVoice(card);
+  if (!verdict.ok) throw new ToolError(`Rewrite the card: ${verdict.rewrite}.`);
+  return card;
+}
+
+/** The plain rendering of a card, kept as the post's `text` for Telegram, Cliq and older readers. */
+export function renderCard(c: RoomCard): string {
+  return [
+    `${c.headline} · ${c.status}`,
+    ...c.points.map((p) => `• ${p}`),
+    ...(c.forYou ? [`For you: ${c.forYou}`] : []),
+  ].join("\n");
+}
+
 const READ_ONLY = new Set([...TOOLS, ...PLACEMENT_TOOLS].filter((t) => t.readOnly).map((t) => t.name));
 
 /** A Squeak tool that only reads or writes into Squeak itself: allowed in every chat, whatever its role says (22.8). */
@@ -944,6 +1032,7 @@ export class AgentTools {
       throw new ToolError("kind must be working, done, needs, handoff, plan or message.");
     }
     if (args.detail !== undefined && typeof args.detail !== "string") throw new ToolError("detail must be text.");
+    const card = kind === "message" && flag("roomCards") ? cardOfArgs(args) : null;
     const summary = typeof args.summary === "string" && args.summary.trim() ? args.summary : undefined;
     const level = args.level === undefined ? "room" : args.level;
     if (level !== "room" && level !== "agents") throw new ToolError("level must be room or agents.");
@@ -961,10 +1050,11 @@ export class AgentTools {
       row = room.agentPost(s, {
         kind,
         level,
-        text: args.text as string,
+        text: card ? renderCard(card) : (args.text as string),
         ...(typeof args.detail === "string" ? { detail: args.detail } : {}),
+        ...(card ? { summary: card.headline, ...(card.details ? { fullBody: card.details } : {}) } : {}),
         ...(toSessionId ? { toSessionId } : {}),
-        ...(summary && toSessionId ? { summary } : {}),
+        ...(summary && toSessionId && !card ? { summary } : {}),
         ...(ask ? { ask } : {}),
       });
     } catch (error) {
@@ -1607,7 +1697,7 @@ export async function handleMcpMessage(
       return ok({});
     case "tools/list":
       return ok({
-        tools: [...TOOLS, ...(ducksOwnBranch() ? PLACEMENT_TOOLS : [])].map((t) => ({
+        tools: [...TOOLS, ...(ducksOwnBranch() ? PLACEMENT_TOOLS : [])].map(roomCardsAdvertised).map((t) => ({
           name: t.name,
           description: t.description,
           inputSchema: t.inputSchema,

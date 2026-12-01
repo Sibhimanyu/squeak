@@ -686,3 +686,108 @@ describe("typed asks (13.7a)", () => {
     expect(room.accessAsks(p.id)[0]!.ask).toMatchObject({ format: "choices", urgency: "now" });
   });
 });
+
+describe("room cards (17.2, flag roomCards)", () => {
+  const before = process.env.SQUEAK_ROOM_CARDS;
+  afterEach(() => {
+    if (before === undefined) delete process.env.SQUEAK_ROOM_CARDS;
+    else process.env.SQUEAK_ROOM_CARDS = before;
+  });
+
+  function rig() {
+    const store = new NativeStore(":memory:");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "room-cards-"));
+    const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
+    const room = new Room({ store, ownerName: () => "Sam", members: () => 1, deliver: async () => {} });
+    const s = store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title: "Pip" });
+    const d = store.createDuck({ projectId: project.id, name: "Pip" });
+    store.attachSessionToDuck(d.id, s.id);
+    const tools = new AgentTools({
+      store,
+      room,
+      send: async () => ({ queued: false }),
+      create: async () => {
+        throw new Error("unused");
+      },
+      post: () => {},
+    } as never);
+    const call = (name: string, args: Record<string, unknown>) =>
+      handleMcpMessage(tools, s.id, {
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }) as Promise<any>;
+    const post = (args: Record<string, unknown>) => call("post_to_room", { kind: "message", ...args });
+    const list = () => handleMcpMessage(tools, s.id, { jsonrpc: "2.0", id: 1, method: "tools/list" }) as Promise<any>;
+    return { store, pid: project.id, call, post, list };
+  }
+
+  it("flag on: prose-only text is refused with a rewrite reason and nothing is posted", async () => {
+    process.env.SQUEAK_ROOM_CARDS = "on";
+    const r = rig();
+    const out = await r.post({ text: "Greenroom is out and it is great. ".repeat(9).slice(0, 300) });
+    expect(JSON.stringify(out)).toContain("Rewrite as a card");
+    expect(JSON.stringify(out)).toContain("headline");
+    expect(r.store.roomPosts(r.pid, { limit: 5 })).toHaveLength(0);
+  });
+
+  it("flag on: a valid card posts and the stored text is the plain rendering", async () => {
+    process.env.SQUEAK_ROOM_CARDS = "on";
+    const r = rig();
+    const out = await r.post({
+      headline: "Greenroom 1.11.0 is out",
+      status: "Ready to try",
+      points: ["Full-screen editor", "Recordings survive a crash"],
+      forYou: "Update from the app.",
+      details: "The longer write-up.",
+    });
+    expect(JSON.stringify(out)).toContain("Posted to the room");
+    const [row] = r.store.roomPosts(r.pid, { limit: 5 });
+    expect(row?.text).toBe(
+      "Greenroom 1.11.0 is out · Ready to try\n• Full-screen editor\n• Recordings survive a crash\nFor you: Update from the app.",
+    );
+  });
+
+  it("flag on: an over-long headline names the field and its limit", async () => {
+    process.env.SQUEAK_ROOM_CARDS = "on";
+    const r = rig();
+    const out = await r.post({ headline: "x".repeat(112), status: "Done", points: [] });
+    expect(JSON.stringify(out)).toContain("headline is 112 characters; keep it under 80");
+    expect(r.store.roomPosts(r.pid, { limit: 5 })).toHaveLength(0);
+  });
+
+  it("flag on: a long point, too many points and a bad status are named", async () => {
+    process.env.SQUEAK_ROOM_CARDS = "on";
+    const r = rig();
+    expect(JSON.stringify(await r.post({ headline: "Hi", status: "Done", points: ["y".repeat(100)] }))).toContain(
+      "point 1 is 100 characters; keep it under 90",
+    );
+    expect(
+      JSON.stringify(await r.post({ headline: "Hi", status: "Done", points: ["a", "b", "c", "d", "e"] })),
+    ).toContain("points has 5 items; keep to 4");
+    expect(JSON.stringify(await r.post({ headline: "Hi", status: "Shipped" }))).toContain("status must be one of");
+  });
+
+  it("flag on: the tool list advertises the card fields; other kinds still take text", async () => {
+    process.env.SQUEAK_ROOM_CARDS = "on";
+    const r = rig();
+    const tool = (await r.list()).result.tools.find((t: any) => t.name === "post_to_room");
+    expect(Object.keys(tool.inputSchema.properties)).toEqual(
+      expect.arrayContaining(["headline", "status", "points", "forYou", "details", "text"]),
+    );
+    expect(tool.description).toContain("A message with only text is refused");
+    const needs = await r.call("post_to_room", { kind: "needs", text: "Which database should I use?" });
+    expect(JSON.stringify(needs)).toContain("Posted to the room");
+  });
+
+  it("flag off: prose text posts as before and the schema has no card fields", async () => {
+    delete process.env.SQUEAK_ROOM_CARDS;
+    const r = rig();
+    const out = await r.post({ text: "Finished the checkout page." });
+    expect(JSON.stringify(out)).toContain("Posted to the room");
+    expect(r.store.roomPosts(r.pid, { limit: 5 })[0]?.text).toBe("Finished the checkout page.");
+    const tool = (await r.list()).result.tools.find((t: any) => t.name === "post_to_room");
+    expect(tool.inputSchema.properties.headline).toBeUndefined();
+  });
+});

@@ -43,6 +43,10 @@ a Member run a Duck on their own Mac in a joined Git Pond.
 `yes` to let Room posts carry `threadOf`, reactions, `editedAt` and `deletedAt` in the Room's documents. The columns,
 the reaction table and the readers are always there; the flag gates new behaviour only.
 
+`roomCards` / `SQUEAK_ROOM_CARDS` is off by default (spec 17, slice 17.2). Set it to `on`, `1`, `true` or `yes` and
+`post_to_room` with `kind: message` takes `headline`, `status`, `points[]`, `forYou` and `details` instead of prose;
+prose-only and over-long fields are refused with a rewrite reason. Other kinds are unchanged.
+
 Values are trimmed and case-insensitive.
 
 ## Environment switches outside the registry
