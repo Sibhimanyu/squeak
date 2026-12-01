@@ -1,6 +1,7 @@
 import type http from "node:http";
 
 import { checkWorkSplit, splitBrief } from "../fleet/work-split.js";
+import { ASKABLE_ACTIONS } from "../shared/pond-documents.js";
 import { FlotillaBridge } from "./bridge.js";
 import { FlotillaError } from "./types.js";
 import { PlacementError } from "../native/placement.js";
@@ -320,6 +321,38 @@ export class FlotillaRoutes {
       const reason = body.reason;
       if (reason !== undefined && typeof reason !== "string") throw new FlotillaError("the reason is text");
       ctx.json(200, await service.answerRequest(pondId, c, { choice: d, ...(reason ? { reason } : {}) }));
+      return true;
+    }
+    // A Member asks the Owner for an action their role is refused (spec 13); `key` makes a retry the same ask.
+    if (b === "ask" && parts.length === 3 && method === "POST") {
+      const body = await ctx.body();
+      exact(body, ["pondId", "action", "text", "agent", "model", "title", "threadId", "key"]);
+      if (body.pondId !== pondId) throw new FlotillaError("the body names the pond in the path");
+      const action = ASKABLE_ACTIONS.find((x) => x === body.action);
+      if (!action) throw new FlotillaError("action is start-duck or message-duck");
+      const text = str(body.text);
+      if (!text) throw new FlotillaError("text is required");
+      for (const k of ["agent", "model", "title", "threadId", "key"] as const)
+        if (body[k] !== undefined && typeof body[k] !== "string") throw new FlotillaError(`${k} is text`);
+      ctx.json(
+        200,
+        await service.askOwner(pondId, {
+          action,
+          text,
+          ...(typeof body.agent === "string" ? { agent: body.agent } : {}),
+          ...(typeof body.model === "string" ? { model: body.model } : {}),
+          ...(typeof body.title === "string" ? { title: body.title } : {}),
+          ...(typeof body.threadId === "string" ? { threadId: body.threadId } : {}),
+          ...(typeof body.key === "string" ? { key: body.key } : {}),
+        }),
+      );
+      return true;
+    }
+    // A Member takes back their own open request.
+    if (b === "requests" && c && d === "withdraw" && parts.length === 5 && method === "POST") {
+      this.pondBody(await ctx.body(), pondId);
+      await service.withdrawAsk(pondId, c);
+      ctx.json(200, { ok: true });
       return true;
     }
     if (b === "leave" && parts.length === 3 && method === "POST") {
