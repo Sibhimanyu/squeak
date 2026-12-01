@@ -2,6 +2,7 @@
 // src/flotilla/types.ts and service.ts, which import Node modules): who is in the Pond and with which keys, who is online, and the
 // grant the Owner's Mac seals to a device.
 
+import { readNeedsYouOrder } from "../../../src/shared/pond-documents.js";
 import type { PondRole } from "../../../src/shared/shapes.js";
 
 const rec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -17,6 +18,8 @@ export interface Member {
   /** The ids of the member's devices (the first key's id is the member id). */
   deviceIds: string[];
   accountId: string | null;
+  /** The Owner's own member document only (13.7c): the ids the Owner's Mac ranked Needs you in, the one order surfaces draw. */
+  needsYouOrder?: string[];
 }
 
 export function readMemberDoc(value: unknown): Member | null {
@@ -41,6 +44,9 @@ export function readMemberDoc(value: unknown): Member | null {
     keys,
     deviceIds,
     accountId: str(value["accountId"], 100) ? value["accountId"] : null,
+    ...(role === "owner" && readNeedsYouOrder(value["needsYouOrder"]).length > 0
+      ? { needsYouOrder: readNeedsYouOrder(value["needsYouOrder"]) }
+      : {}),
   };
 }
 

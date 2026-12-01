@@ -3,6 +3,7 @@
 
 import { canOf } from "./can.js";
 import type { PondSummary } from "../../../src/shared/shapes.js";
+import type { AskUrgency } from "../../../src/shared/pond-wire.js";
 import type { AskableAction } from "../../../src/shared/pond-documents.js";
 import { askLine } from "./asks.js";
 import type { Duck, DuckEvent, NeedsYouReason } from "./duck-format.js";
@@ -28,6 +29,12 @@ export interface NeedsYouItem {
   at: number;
   /** Why it waits: the Mac's sealed reason, or `question` from an older Mac's document; `access` is a Member's request. */
   reason: NeedsYouReason | "access";
+  /** How soon (13.7c): `whenever` is quiet, a tag, and never counted. Absent on the wire reads as `now`. */
+  urgency: AskUrgency;
+  /** The Duck document id, or `access:<key>`: how the Owner's Mac names it in `needsYouOrder`. */
+  orderKey: string;
+  /** The open question's words, for drawing its answer buttons; absent for an approval, a plan or a typed ask (urgency only). */
+  question?: { text: string; options: string[]; recommended?: number };
   /** An access request (the Owner's alone to answer): the request key and what was asked. Its `duckId` is empty. */
   access?: { key: string; memberName: string; action: AskableAction; text: string };
 }
@@ -72,6 +79,17 @@ export function needsYouOf(
       title: q ? oneLine(q.text, 160) : REASON_WORDS[reason],
       at: q?.at ?? duck.updatedAt,
       reason,
+      urgency: q?.urgency ?? duck.urgency ?? "now",
+      orderKey: duck.id,
+      ...(q && reason === "question"
+        ? {
+            question: {
+              text: q.text,
+              options: q.options,
+              ...(q.recommended !== undefined ? { recommended: q.recommended } : {}),
+            },
+          }
+        : {}),
     });
   };
   for (const duck of data.ducks) {
@@ -101,12 +119,61 @@ export function needsYouOf(
         title: askLine(firstName(a.name), a.action),
         at: a.at,
         reason: "access",
+        urgency: "now",
+        orderKey: `access:${a.key}`,
         access: { key: a.key, memberName: a.name, action: a.action, text: a.text },
       });
     }
   }
-  return out.sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1));
+  return orderNeedsYou(out, () => ownerOrder(data));
 }
+
+/** The Owner's Needs-you order, from the Owner's own signed member document; empty when none (an older Mac). */
+export function ownerOrder(data: Pick<PondData, "members">): string[] {
+  return data.members.find((m) => m.role === "owner")?.needsYouOrder ?? [];
+}
+
+const byRecency = (a: NeedsYouItem, b: NeedsYouItem): number => b.at - a.at || (a.id < b.id ? -1 : 1);
+
+/**
+ * Needs you in the daemon's order. Each Pond's items follow that Pond's `needsYouOrder` (the Owner's Mac ranks: `now` before
+ * `whenever`, then newest); items it does not list come after the listed ones, newest first. Across Ponds nothing ranks
+ * except that a `whenever` never sits above a `now`: each Pond's items are put back into the places that coarse order gave.
+ */
+export function orderNeedsYou(
+  items: readonly NeedsYouItem[],
+  orderOf: (pondId: string) => readonly string[],
+): NeedsYouItem[] {
+  const coarse = [...items].sort(
+    (a, b) => Number(a.urgency === "whenever") - Number(b.urgency === "whenever") || byRecency(a, b),
+  );
+  const perPond = new Map<string, NeedsYouItem[]>();
+  for (const i of items) perPond.set(i.pondId, [...(perPond.get(i.pondId) ?? []), i]);
+  for (const [pondId, list] of perPond) {
+    const order = orderOf(pondId);
+    const rank = (i: NeedsYouItem): number => {
+      const at = order.indexOf(i.orderKey);
+      return at < 0 ? order.length : at;
+    };
+    // Unlisted items (an older Mac sends no order): a `whenever` still never sits above a `now`, then newest first.
+    list.sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        (rank(a) === order.length ? Number(a.urgency === "whenever") - Number(b.urgency === "whenever") : 0) ||
+        byRecency(a, b),
+    );
+  }
+  const used = new Map<string, number>();
+  return coarse.map((slot) => {
+    const n = used.get(slot.pondId) ?? 0;
+    used.set(slot.pondId, n + 1);
+    return perPond.get(slot.pondId)![n]!;
+  });
+}
+
+/** What badges and the Needs-you count show: `whenever` asks are listed but never counted. */
+export const countedNeedsYou = (items: readonly NeedsYouItem[]): number =>
+  items.filter((i) => i.urgency !== "whenever").length;
 
 // ---- The Pond row ----
 
@@ -182,7 +249,7 @@ export type ConvItem =
 export interface Conversation {
   items: ConvItem[];
   /** The decision card, while a question is open. */
-  question: { requestId: string; text: string; options: string[] } | null;
+  question: { requestId: string; text: string; options: string[]; recommended?: number } | null;
   working: boolean;
 }
 
@@ -236,7 +303,14 @@ export function conversationOf(duck: Duck, events: readonly DuckEvent[], selfId:
   for (const item of items) if (item.kind === "tools") item.label = toolsLabel(item.labels);
   return {
     items,
-    question: open ? { requestId: open.requestId, text: open.text, options: open.options } : null,
+    question: open
+      ? {
+          requestId: open.requestId,
+          text: open.text,
+          options: open.options,
+          ...(open.recommended !== undefined ? { recommended: open.recommended } : {}),
+        }
+      : null,
     working: state === "working",
   };
 }

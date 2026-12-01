@@ -6,13 +6,14 @@ import { useState } from "preact/hooks";
 import type { PondSummary } from "../../../src/shared/shapes.js";
 import { age } from "../format.js";
 import { AskOwner } from "./ask.js";
+import { ChoiceButtons } from "./choices.js";
 import { canOf } from "../pond/can.js";
-import { conversationOf, firstName, letter } from "../pond/derive.js";
+import { conversationOf, firstName } from "../pond/derive.js";
 import type { PondSession, SendResult } from "../pond/session.js";
 import type { Route } from "../router.js";
 import { Avatar, tint } from "./marks.js";
 import { deletedText } from "./Pond.js";
-import { BackBar, Composer, FAILED_SEND, OpenOnMac, useSession, useStickToBottom } from "./parts.js";
+import { BackBar, Composer, OpenOnMac, useSession, useStickToBottom } from "./parts.js";
 
 type DuckRoute = Extract<Route, { name: "duck" }>;
 
@@ -204,45 +205,26 @@ export function DuckScreen(props: DuckScreenProps) {
   );
 }
 
-/** The decision card: the question, then lettered options (a real choice each) or, with none, a free answer. */
+/** The decision card: the question, then one button per option (a real choice each; the recommended one primary) or, with none, a free answer. */
 function Decision(props: {
-  question: { requestId: string; text: string; options: string[] };
+  question: { requestId: string; text: string; options: string[]; recommended?: number | undefined };
   canAnswer: boolean;
   answer: (answer: string) => Promise<SendResult>;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
   const { question } = props;
-  const choose = async (answer: string): Promise<void> => {
-    if (busy) return;
-    setBusy(true);
-    setFailed(false);
-    const result = await props.answer(answer);
-    setBusy(false);
-    if (result !== "sent") setFailed(true);
-  };
   return (
     <section class="decision" data-block="question" aria-label="Question">
       <p class="question">{question.text}</p>
       {props.canAnswer && question.options.length > 0 ? (
-        <ol class="options">
-          {question.options.map((option, i) => (
-            <li key={i}>
-              <button type="button" class="option" disabled={busy} onClick={() => void choose(option)}>
-                <span class="letter">{letter(i)}</span>
-                <span>{option}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
+        <ChoiceButtons
+          options={question.options}
+          recommended={question.recommended}
+          variant="list"
+          answer={props.answer}
+        />
       ) : null}
       {props.canAnswer && question.options.length === 0 ? (
         <Composer role="member" owner="" label="Your answer" placeholder="Your answer" send={props.answer} />
-      ) : null}
-      {failed ? (
-        <p class="failure-line" role="alert">
-          {FAILED_SEND}
-        </p>
       ) : null}
     </section>
   );

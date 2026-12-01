@@ -9,9 +9,10 @@ import {
   commandDoc as sharedCommandDoc,
   readThread,
   readThreadEvent,
+  readThreadStatus,
   type CommandDoc,
 } from "../../../src/shared/pond-documents.js";
-import { type ThreadState } from "../../../src/shared/pond-wire.js";
+import { type AskFormat, type AskUrgency, type ThreadState } from "../../../src/shared/pond-wire.js";
 
 /** A fresh idempotency key for a new document (`IDEMPOTENCY_KEY` in src/shared/pond-wire.ts: 8-80 of `[A-Za-z0-9_.:-]`). */
 export const newKey = (): string => crypto.randomUUID();
@@ -38,6 +39,8 @@ export interface Duck {
   sealed: boolean;
   /** `status.needsYou.reason`; an unknown reason (a newer Mac) reads as `question`, like the Mac's ChatStatus decoder. */
   needsYou: NeedsYouReason | null;
+  /** `status.needsYou.urgency` (13.7c): how soon the Owner is needed; absent reads as `now`. Typed asks reach the web only as this. */
+  urgency?: AskUrgency;
   /** The request id a Member's browser made this Duck under (a Duck the Owner's Mac started for them). */
   requestId: string | null;
   updatedAt: number;
@@ -66,6 +69,7 @@ export function readDuck(value: unknown): Duck | null {
   if (!t) return null;
   const status = value["status"];
   const reason = rec(status) && rec(status["needsYou"]) ? status["needsYou"]["reason"] : null;
+  const urgency = readThreadStatus(status)?.needsYou.urgency;
   return {
     id: t.id,
     title: t.title,
@@ -82,6 +86,7 @@ export function readDuck(value: unknown): Duck | null {
         : REASONS.includes(String(reason))
           ? (reason as NeedsYouReason)
           : "question",
+    ...(urgency ? { urgency } : {}),
     requestId: t.requester?.requestId ?? null,
     updatedAt: t.updatedAt,
   };
@@ -104,7 +109,16 @@ export function readDuckEvent(v: unknown): DuckEvent | null {
     case "tool":
       return { ...base, type: "tool", label: ev.label, id: ev.id ?? null, state: ev.state };
     case "question":
-      return { ...base, type: "question", requestId: ev.requestId, text: ev.text, options: ev.options };
+      return {
+        ...base,
+        type: "question",
+        requestId: ev.requestId,
+        text: ev.text,
+        options: ev.options,
+        ...(ev.format ? { format: ev.format } : {}),
+        ...(ev.urgency ? { urgency: ev.urgency } : {}),
+        ...(ev.recommended !== undefined ? { recommended: ev.recommended } : {}),
+      };
     case "approval":
       return { ...base, type: "approval", requestId: ev.requestId, label: ev.label };
     case "resolved":
@@ -123,7 +137,17 @@ export type DuckEvent =
   | { seq: number; at: number; type: "user"; by: string; byName: string | null; text: string }
   | { seq: number; at: number; type: "agent"; text: string }
   | { seq: number; at: number; type: "tool"; label: string; id: string | null; state: "running" | "done" | "error" }
-  | { seq: number; at: number; type: "question"; requestId: string; text: string; options: string[] }
+  | {
+      seq: number;
+      at: number;
+      type: "question";
+      requestId: string;
+      text: string;
+      options: string[];
+      format?: AskFormat;
+      urgency?: AskUrgency;
+      recommended?: number;
+    }
   | { seq: number; at: number; type: "approval"; requestId: string; label: string }
   | { seq: number; at: number; type: "resolved"; requestId: string }
   | { seq: number; at: number; type: "changed"; files: number; added: number; removed: number }

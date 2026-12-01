@@ -7,8 +7,9 @@ import { useEffect, useState } from "preact/hooks";
 import type { PondRole, PondSummary } from "../../../src/shared/shapes.js";
 import { age } from "../format.js";
 import { AccessPin, AskOwner } from "./ask.js";
+import { ChoiceButtons } from "./choices.js";
 import { canOf } from "../pond/can.js";
-import { duckGroups, firstName, roomItems, taskLine, type NeedsYouItem } from "../pond/derive.js";
+import { countedNeedsYou, duckGroups, firstName, roomItems, taskLine, type NeedsYouItem } from "../pond/derive.js";
 import { canMakeTask, EARLIER_LINE, roomPostIdOf } from "../pond/room-format.js";
 import type { Duck } from "../pond/duck-format.js";
 import type { PondSession, SendResult, SessionState } from "../pond/session.js";
@@ -148,7 +149,11 @@ export function PondScreen(props: PondScreenProps) {
   );
 }
 
-/** The question waiting on this person in this Pond, pinned over the Room with Answer; others wait in the rail. */
+/**
+ * The question waiting on this person in this Pond, pinned over the Room in the daemon's order: its options as buttons (the
+ * recommended one primary) or an Answer link; a `whenever` ask is quieter (a tag, no warning, not counted in "more").
+ * A `whenever` ask that is not first sits under the pin as its own quiet card. Others wait in the list.
+ */
 function NeedsPin({
   items,
   pond,
@@ -163,26 +168,73 @@ function NeedsPin({
   const first = items.find((i) => i.pondId === pond.pondId);
   if (!first) return null;
   const others = items.filter((i) => i.id !== first.id);
+  const countedOthers = countedNeedsYou(others);
   const elsewhere = [...new Set(others.filter((i) => i.pondId !== pond.pondId).map((i) => i.pondName))];
   const more =
-    others.length === 0
+    countedOthers === 0
       ? ""
-      : ` · and ${others.length} more waiting${elsewhere.length === 1 && others.every((i) => i.pondId !== pond.pondId) ? ` in ${elsewhere[0]}` : ""}`;
+      : ` · and ${countedOthers} more waiting${elsewhere.length === 1 && others.every((i) => i.pondId !== pond.pondId) ? ` in ${elsewhere[0]}` : ""}`;
+  const quiet = others.filter((i) => i.pondId === pond.pondId && i.urgency === "whenever" && !i.access);
   if (first.access && session) return <AccessPin item={first} session={session} more={more} />;
   return (
-    <aside class="pin" data-block="pin" aria-label="Needs you">
-      <span class="duck" style={tint(first.duckId)} aria-hidden="true" />
+    <>
+      <PinCard item={first} now={now} session={session} more={more} block="pin" />
+      {quiet.map((i) => (
+        <PinCard key={i.id} item={i} now={now} session={session} more="" block="pin-quiet" />
+      ))}
+    </>
+  );
+}
+
+function PinCard({
+  item,
+  now,
+  session,
+  more,
+  block,
+}: {
+  item: NeedsYouItem;
+  now: number;
+  session: PondSession | null;
+  more: string;
+  block: "pin" | "pin-quiet";
+}) {
+  const whenever = item.urgency === "whenever";
+  const q = item.question;
+  return (
+    <aside
+      class={`pin${whenever ? " quiet" : ""}`}
+      data-block={block}
+      data-urgency={item.urgency}
+      aria-label="Needs you"
+    >
+      <span class="duck" style={tint(item.duckId)} aria-hidden="true" />
       <div class="tx">
-        <strong>{first.title}</strong>
+        <strong>
+          {item.title}
+          {whenever ? <span class="tag">Whenever</span> : null}
+        </strong>
         <small>
-          {first.duckName} asks · {age(now, first.at)}
+          {item.duckName} asks · {age(now, item.at)}
           {more ? <span class="more">{more}</span> : null}
         </small>
+        {q && q.options.length > 0 && session ? (
+          <ChoiceButtons
+            options={q.options}
+            recommended={q.recommended}
+            variant="inline"
+            answer={(answer) =>
+              session.command({ kind: "answer", threadId: item.duckId, requestId: item.requestId, answer })
+            }
+          />
+        ) : null}
       </div>
-      <Warning />
-      <a class="primary answer" href={href({ name: "duck", pondId: first.pondId, duckId: first.duckId })}>
-        Answer
-      </a>
+      {whenever ? null : <Warning />}
+      {q && q.options.length > 0 && session ? null : (
+        <a class="primary answer" href={href({ name: "duck", pondId: item.pondId, duckId: item.duckId })}>
+          Answer
+        </a>
+      )}
     </aside>
   );
 }
