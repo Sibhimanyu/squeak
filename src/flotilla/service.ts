@@ -5466,6 +5466,29 @@ export class FlotillaService extends EventEmitter {
     }
   }
 
+  /**
+   * The open access requests the Room serves as Owner-only Needs-you items (13.2c): this Mac must be the Owner's, else none
+   * (a Member never sees another's ask, and their own `mine` rows are not asks to answer).
+   */
+  ownerRequests(pondId: string): AccessRequestView[] {
+    const pond = this.pondsFile.data.ponds[pondId];
+    if (!pond || pond.status !== "active" || !this.standing(pond).owner) return [];
+    return this.requestsOf(pond)
+      .filter((p) => p.state === "open")
+      .map((p) => ({
+        key: p.key,
+        requestId: p.requestId,
+        memberId: p.memberId,
+        name: p.name,
+        action: p.action,
+        title: (p.title ?? p.text).replace(/\s+/g, " ").slice(0, 80),
+        text: p.text.slice(0, 500),
+        at: p.at,
+        state: p.state,
+        mine: false,
+      }));
+  }
+
   /** What waits for the Owner, for the pond view: all of it for the Owner, a Member's own for that Member. */
   private requestsView(
     pond: LocalPond,

@@ -98,6 +98,7 @@ export async function runHost(supportDir: string): Promise<void> {
     attachmentsDir: path.join(supportDir, "room-attachments"),
     members: (id) => server?.pondMembers(id) ?? 0,
     helpers: (id) => host.helpersOf(id),
+    accessRequests: (projectId) => flotilla?.service?.ownerRequests(projectId) ?? [],
     deliver: (id, text, o) =>
       host.send(id, text, { room: true, mode: "steer", ...(o?.onSteered ? { onSteered: o.onSteered } : {}) }),
   });

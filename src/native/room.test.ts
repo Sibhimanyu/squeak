@@ -7,6 +7,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { handleMcpMessage } from "./agent-tools.js";
+import { classifyAccessRequest, transition } from "../shared/chat-status.js";
 import { SessionHost } from "./host.js";
 import { attachSqueakPosts, Room, ROOM_AGENT_POSTS_PER_HOUR, toRoomPost } from "./room.js";
 import { RoomSummariser, SUMMARY_QUIET_MS } from "./room-summary.js";
@@ -1047,5 +1048,59 @@ describe("Room reads chat status through classify (01.2c)", () => {
     expect(old.view.needsYouReason).toBeUndefined();
     expect(old.view).toMatchObject({ activity: "idle", state: "idle" });
     expect(old.thread().state).toBe("idle");
+  });
+});
+
+describe("an access request is an Owner-only Needs-you item (13.2c)", () => {
+  const request = (over: Record<string, unknown> = {}) => ({
+    key: "k1",
+    requestId: "k1",
+    memberId: "m1",
+    name: "Asha",
+    action: "start-duck",
+    title: "Fix the login bug",
+    at: 1_000,
+    mine: false,
+    ...over,
+  });
+
+  it("carries Allow once, Decline and Open in a Duck question's shape, counts, notices, and never reaches the feed", () => {
+    const store = new NativeStore(":memory:");
+    const p = pond(store);
+    let open = [request()];
+    const room = new Room({ store, accessRequests: () => open });
+    const [item] = room.accessAsks(p.project.id);
+    expect(item!.ownerOnly).toBe(true);
+    expect(item!.ask.options.map((o) => o.text)).toEqual(["Allow once", "Decline", "Open"]);
+    expect(item!.ask.requestId).toBe("k1");
+    expect(item!.chatStatus).toEqual({ activity: "needs_you", working: 0, needsYou: 1 });
+    // Counted in the Owner's Needs you, shown beside the Ducks, and never a Room post.
+    expect(room.duckCounts(p.project.id).needsYou).toBe(1);
+    const page = room.page(p.project.id, {});
+    expect(page.accessAsks).toHaveLength(1);
+    expect(page.posts).toEqual([]);
+    expect(room.page(p.project.id, { all: true }).posts).toEqual([]);
+    // 01.5a's rule: one notice when it arrives, none while it stays.
+    const c = classifyAccessRequest("2026-01-01T00:00:00.000Z");
+    expect(transition(null, c)?.kind).toBe("access");
+    expect(transition(c, c)).toBeNull();
+    // Answered: gone.
+    open = [];
+    expect(room.accessAsks(p.project.id)).toEqual([]);
+    expect(room.duckCounts(p.project.id).needsYou).toBe(0);
+  });
+
+  it("ignores a Member's own ask (mine) and lists the Owner's oldest first", () => {
+    const store = new NativeStore(":memory:");
+    const p = pond(store);
+    const room = new Room({
+      store,
+      accessRequests: () => [
+        request({ key: "b", at: 2 }),
+        request({ key: "a", at: 1 }),
+        request({ key: "c", mine: true }),
+      ],
+    });
+    expect(room.accessAsks(p.project.id).map((i) => i.ask.requestId)).toEqual(["a", "b"]);
   });
 });
