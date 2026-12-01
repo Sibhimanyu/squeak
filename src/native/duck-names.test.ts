@@ -65,7 +65,7 @@ describe("Duck names from the host", () => {
     r.store.db.prepare("UPDATE ducks SET name=NULL, state='closed' WHERE id=?").run(d.id);
     new Room({ store: r.store, ownerName: () => "Sam" });
     const after = r.store.duckRow(d.id)!;
-    expect(after.name).toBeNull(); // Closed wears no name
+    expect(after.name).toBeNull(); // an old nameless Closed row waits for the 08.1c copy
     expect(after.state).toBe("closed");
     r.store.db.prepare("UPDATE ducks SET name=NULL, state='open' WHERE id=?").run(d.id);
     new Room({ store: r.store, ownerName: () => "Sam" });
@@ -115,49 +115,43 @@ describe("Duck-to-Duck posts name the receiver", () => {
   });
 });
 
-describe("A name is a mask worn while open", () => {
-  it("Closed releases the name (kept as last name); reopened gets a fresh unused one", () => {
+describe("A Closed Duck keeps its name", () => {
+  it("Closed keeps the name, which stays taken; reopening keeps it too", () => {
     const r = rig();
     const s = r.chat("Fix the login");
     const duck = r.store.duckForSession(s.id, r.project.id)!;
     const worn = duck.name!;
     r.room.setOpen(s.id, false);
     const off = r.store.duckRow(duck.id)!;
-    expect(off.name).toBeNull();
-    expect(off.lastName).toBe(worn);
-    expect(r.room.duckView(off).name).toBe("Fix the login");
-    expect(r.room.duckView(off).lastName).toBe(worn);
-    // The released name is free for others while this Duck rests.
-    const taken = r.store.listDucks(r.project.id).map((d) => d.name);
-    expect(taken).not.toContain(worn);
+    expect(r.store.duckRow(duck.id)!.name).toBe(worn);
+    expect(r.room.duckView(off).name).toBe(worn);
+    expect(r.room.duckView(off).heading).toBe(worn);
+    // The name stays taken: a fresh Duck of the Pond never gets it.
+    for (let i = 0; i < 40; i++) expect(r.store.freshDuckName(r.project.id, `seed-${i}`)).not.toBe(worn);
     r.room.setOpen(s.id, true);
-    const back = r.store.duckRow(duck.id)!;
-    expect(back.name).toBeTruthy();
-    expect(back.name).not.toMatch(/\d/);
+    expect(r.store.duckRow(duck.id)!.name).toBe(worn);
   });
 
-  it("names are unique among open Ducks only", () => {
+  it("names are unique among every Duck of the Pond, Closed ones too", () => {
     const r = rig();
     const ids = Array.from({ length: DUCK_NAMES.length }, (_, i) => r.chat(`Chat ${i}`).id);
     const ducks = ids.map((id) => r.store.duckForSession(id, r.project.id)!);
     expect(new Set(ducks.map((d) => d.name!.toLowerCase())).size).toBe(ducks.length);
-    // Rest half of them: a newcomer can then take a released name, and no name ever has a digit.
+    // Rest half of them: they keep their names, so a newcomer cannot take one, and no name ever has a digit.
     for (const id of ids.slice(0, 60)) r.room.setOpen(id, false);
     const extra = r.chat("Newcomer");
     const nd = r.store.duckForSession(extra.id, r.project.id)!;
-    expect(DUCK_NAMES).toContain(nd.name);
-    const live = r.store.listDucks(r.project.id).filter((d) => d.state === "open");
-    expect(new Set(live.map((d) => d.name!.toLowerCase())).size).toBe(live.length);
-    // Everyone open at once: more Ducks than the pool, still no digits.
+    expect(ducks.map((d) => d.name)).not.toContain(nd.name);
+    // More Ducks than the pool, Open and Closed: still no digits, still unique.
     for (let i = 0; i < 20; i++) r.chat(`More ${i}`);
     for (const id of ids.slice(0, 60)) r.room.setOpen(id, true);
-    const all = r.store.listDucks(r.project.id).filter((d) => d.state === "open");
+    const all = r.store.listDucks(r.project.id);
     expect(all.length).toBeGreaterThan(DUCK_NAMES.length);
     expect(all.every((d) => d.name && !/\d/.test(d.name))).toBe(true);
     expect(new Set(all.map((d) => d.name!.toLowerCase())).size).toBe(all.length);
   });
 
-  it("a post keeps the name its Duck wore, even after the name is given back", () => {
+  it("a post keeps the name its Duck wore", () => {
     const r = rig();
     const s = r.chat("Fix the login");
     const duck = r.store.duckForSession(s.id, r.project.id)!;
@@ -169,18 +163,18 @@ describe("A name is a mask worn while open", () => {
     r.store.db.prepare("UPDATE room_posts SET author_name='' WHERE id=?").run(row.id);
     const bare = r.store.roomPostById(row.id)!;
     expect(r.room.senderName(bare)).toBe(worn);
-    r.store.db.prepare("UPDATE ducks SET last_name=NULL WHERE id=?").run(duck.id);
+    r.store.db.prepare("UPDATE ducks SET name=NULL, last_name=NULL WHERE id=?").run(duck.id);
     expect(r.room.senderName(bare)).toBe("Fix the login");
   });
 
-  it("new @mentions route by the current open name only", () => {
+  it("new @mentions route by a Closed Duck's kept name", () => {
     const r = rig();
     const s = r.chat("Fix the login");
     const duck = r.store.duckForSession(s.id, r.project.id)!;
     const worn = duck.name!;
     r.room.setOpen(s.id, false);
     const off = r.store.duckRow(duck.id)!;
-    expect(r.store.listDucks(r.project.id).some((d) => d.name === worn)).toBe(false);
-    expect(r.store.duckNames(off)).toContain(worn); // stored-text replay only
+    expect(r.store.listDucks(r.project.id).some((d) => d.name === worn)).toBe(true);
+    expect(r.store.duckNames(off)).toContain(worn);
   });
 });

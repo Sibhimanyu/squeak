@@ -140,15 +140,26 @@ describe("a Duck hands work on with hand_off", () => {
     expect(r.hatched).toEqual(["translate the onboarding strings to french"]);
   });
 
-  it("refuses a name that is no Duck's, itself, a closed Duck and an empty text", async () => {
+  it("hands work to a Closed Duck by its kept name: a Task is made and the Duck opens (ADR 0007)", async () => {
     const r = rig();
     const pip = r.duck("Pip");
     const sage = r.duck("Sage");
     r.store.setOpen(sage.s.id, false);
+    expect(r.store.duckRow(sage.d.id)!.state).toBe("closed");
+    const out = await r.tools.call(pip.s.id, "hand_off", { text: "write the settings tests", toDuck: "Sage" });
+    expect(out).toContain("Sage");
+    await r.jobs.idle();
+    const sub = r.jobs.list(r.pid).find((t) => t.routing?.kind === "duck")!;
+    expect(sub).toMatchObject({ routing: { kind: "duck", duckId: sage.d.id }, handedTo: { sessionId: sage.s.id } });
+    expect(r.store.duckRow(sage.d.id)!.state).toBe("open");
+  });
+
+  it("refuses a name that is no Duck's, itself and an empty text", async () => {
+    const r = rig();
+    const pip = r.duck("Pip");
     const bad = (a: Record<string, unknown>) => r.tools.call(pip.s.id, "hand_off", a).catch((e: Error) => e.message);
     expect(await bad({ text: "do it", toDuck: "Ghost" })).toMatch(/No duck named Ghost/);
     expect(await bad({ text: "do it", toDuck: "Pip" })).toMatch(/That is you/);
-    expect(await bad({ text: "do it", toDuck: "Sage" })).toMatch(/No duck named Sage/); // Closed: the name is released
     expect(await bad({ text: " " })).toMatch(/text is required/);
     expect(r.jobs.list(r.pid)).toEqual([]);
   });

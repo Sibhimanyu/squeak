@@ -156,9 +156,9 @@ export type DuckActivity = "working" | "needsYou" | "idle" | "error";
 export interface DuckView {
   id: string;
   projectId: string;
-  /** The mask it wears while open; closed, the chat title (the name went back to the pool). */
+  /** The name it wears, Open or Closed. */
   name: string;
-  /** The name it wore before closing; only present while Closed. */
+  /** The name an old Closed row wore before names were kept (08.1c copies it into `name`). */
   lastName?: string;
   /** The title of the chat it is on: what it is working on ("Pip · Zoom SDK video fix"). */
   chatTitle?: string;
@@ -185,7 +185,7 @@ export interface DuckView {
   ducklingsRunning: number;
   /** The one status line every surface shows: "Working · 1 duckling on <task>", "Needs you", "Idle · 4m", "Closed 3d ago". */
   statusLine: string;
-  /** What the Duck is called: its name while open, its chat title when closed. */
+  /** What the Duck is called: its name, Open or Closed. */
   heading: string;
   /** Members' own ducks (design only, `pondOwnThreads` stays off): which Mac runs this duck. Never set today. */
   nest?: string;
@@ -193,7 +193,7 @@ export interface DuckView {
   poweredBy?: string;
   state: "working" | "waiting" | "idle" | "error";
   lastActiveAt: number;
-  /** A Closed Duck only: the last thing it reported finishing (names are masks: it is known by its chat title). */
+  /** A Closed Duck only: the last thing it reported finishing (it keeps its name; the chat title is `chatTitle`). */
   lastSummary?: string;
   /** How many sessions it has had (the current one and its history). */
   sessions: number;
@@ -217,13 +217,13 @@ export interface RoomThread {
   /** The duck's current session; empty for a duck that has not worked yet. */
   sessionId: string;
   title: string;
-  /** The duck's name while open; closed, the chat title (the name went back to the pool). */
+  /** The duck's name, Open or Closed. */
   name: string;
-  /** The name it wore before closing; only present while Closed. */
+  /** The name an old Closed row wore before names were kept (08.1c copies it into `name`). */
   lastName?: string;
   /** One line the person set for what this duck is for. */
   role?: string;
-  /** false = the person closed the duck: never suggested for jobs, never woken (until reopened). */
+  /** false = the duck's tab is closed: it keeps its name and can still be given work, which opens it. */
   open: boolean;
   /** When the chat last did anything (ms epoch). */
   lastActiveAt: number;
@@ -586,7 +586,8 @@ export class Room extends EventEmitter {
           // A message that is already a Task routed to this Duck reaches it as the Task, not as a second nudge.
           if (this.routedTo(row.id, duck.id)) continue;
           if (duck.state === "closed") {
-            if (row.authorKind !== "person") continue;
+            // Anyone's mention gives a Closed Duck work (ADR 0007); only Squeak's own lines never do.
+            if (row.authorKind === "squeak") continue;
             this.setOpenById(duck.id, true);
             woke.add(sid);
           }
@@ -1118,16 +1119,13 @@ export class Room extends EventEmitter {
     return out.slice(0, 60);
   }
 
-  /** The pond's open, non-archived chats active within `windowMs`, newest activity first, with their state (job matching). */
+  /** The pond's non-archived chats (Closed Ducks' too: they can be given work) active within `windowMs`, newest activity first, with their state. */
   candidates(
     projectId: string,
     windowMs: number,
-    opts: { closed?: boolean } = {},
   ): Array<{ session: SessionRow; state: RoomThread["state"]; at: number }> {
     const cutoff = this.now() - windowMs;
-    const off = opts.closed ? new Set<string>() : this.store.closedIds();
     return this.sessionsOf(projectId)
-      .filter((s) => !off.has(s.id))
       .map((s) => ({ session: s, state: threadState(s, this.now()), at: Date.parse(s.updatedAt) }))
       .filter((x) => Number.isFinite(x.at) && x.at >= cutoff)
       .sort((a, b) => b.at - a.at || a.session.id.localeCompare(b.session.id));
@@ -1143,14 +1141,12 @@ export class Room extends EventEmitter {
   duckCandidates(
     projectId: string,
     windowMs: number,
-    opts: { closed?: boolean } = {},
   ): Array<{ duck: DuckRow; session: SessionRow | null; state: RoomThread["state"]; at: number }> {
     if (!this.store.getProject(projectId)) return [];
     this.sessionsOf(projectId); // makes ducks for chats that have none
     const cutoff = this.now() - windowMs;
     const out: Array<{ duck: DuckRow; session: SessionRow | null; state: RoomThread["state"]; at: number }> = [];
     for (const duck of this.store.listDucks(projectId)) {
-      if (!opts.closed && duck.state === "closed") continue;
       const session = duck.currentSessionId ? this.store.getSession(duck.currentSessionId) : null;
       if (session) {
         if (session.archivedAt) continue;
@@ -1168,7 +1164,7 @@ export class Room extends EventEmitter {
   threads(projectId: string): RoomThread[] {
     if (!this.store.getProject(projectId)) return [];
     const marks = this.store.latestRoomMarks(projectId);
-    return this.duckCandidates(projectId, ROOM_THREAD_WINDOW_MS, { closed: true }).map((c) =>
+    return this.duckCandidates(projectId, ROOM_THREAD_WINDOW_MS).map((c) =>
       c.session ? this.threadOf(c.session, marks) : this.threadOfDuck(c.duck),
     );
   }
@@ -1230,7 +1226,6 @@ export class Room extends EventEmitter {
     return {
       id: duck.id,
       projectId: duck.projectId,
-      // Closed the name is released: the Duck reads by its chat title (`lastName` is history only).
       name,
       ...(duck.lastName && !duck.name ? { lastName: duck.lastName } : {}),
       ...(chatTitle ? { chatTitle } : {}),
@@ -1247,7 +1242,7 @@ export class Room extends EventEmitter {
       ...(failure ? { failure } : {}),
       ducklingsRunning,
       statusLine: statusLine(activity, duck.state === "open", helpers?.task, lastActiveAt, this.now()),
-      heading: duck.state === "closed" ? (chatTitle ?? name) : name,
+      heading: name,
       state: activity === "needsYou" ? "waiting" : activity,
       lastActiveAt,
       ...(duck.state === "closed" && s ? this.lastSummaryOf(s.id) : {}),
@@ -1543,8 +1538,8 @@ export function cleanDuckPatch(patch: { name?: unknown; role?: unknown }): {
 
 /** `@Name` in text, as a whole word (case-insensitive); a name may hold spaces. */
 /**
- * What an @mention can name. An open Duck: its name. A Closed Duck wears no name (names are masks), so it is
- * named by its chat title or its session id; the Mac's @ list inserts the title.
+ * What an @mention can name: a Duck's name, Open or Closed. A Closed Duck is also named by its chat title or its
+ * session id (what the Mac's @ list inserted before names were kept).
  */
 export function duckMentionTokens(
   duck: { name: string | null; state: DuckState; currentSessionId: string | null },

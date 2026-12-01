@@ -325,9 +325,9 @@ export type DuckState = "open" | "closed";
 export interface DuckRow {
   id: string;
   projectId: string;
-  /** The mask it wears while open; null while Closed (the name goes back to the pool) or before it has one. */
+  /** What it is called, Open or Closed (a Closed Duck keeps it); null only on an old Closed row or before it has one. */
   name: string | null;
-  /** The name it wore when it last closed (history only; never routes new @mentions). */
+  /** The name an old Closed row wore when it closed (history; 08.1c copies it back into `name`). */
   lastName: string | null;
   role: string | null;
   /** Seeds the duck's colour: a migrated duck's first session id, else its own id. */
@@ -1988,10 +1988,9 @@ export class NativeStore {
     const id = randomUUID();
     const at = input.currentSessionId ? this.getSession(input.currentSessionId) : null;
     const seed = input.colourSeed ?? id;
-    const off = input.state === "closed";
     const given = input.name?.trim() ? input.name : null;
-    // A name is a mask worn while open: A Closed Duck holds none (a given one is kept as its last name).
-    const name = off ? null : (given ?? this.freshDuckName(input.projectId, seed));
+    // A Duck keeps its name when it closes (ADR 0007): a Closed Duck is born named like any other.
+    const name = given ?? this.freshDuckName(input.projectId, seed);
     this.db
       .prepare(
         `INSERT INTO ducks (id, project_id, name, last_name, role, colour_seed, notebook, current_session_id, created_at, state, workspace_id, branch)
@@ -2001,7 +2000,7 @@ export class NativeStore {
         id,
         input.projectId,
         name,
-        off ? given : null,
+        null,
         input.role ?? null,
         seed,
         input.currentSessionId ?? null,
@@ -2029,17 +2028,11 @@ export class NativeStore {
     if (!cur) return;
     const pond = patch.projectId !== undefined ? patch.projectId : cur.projectId;
     const state = patch.state !== undefined ? patch.state : cur.state;
-    let name: string | null;
-    let lastName = cur.lastName;
-    if (state === "closed") {
-      // Closed releases the name back to the pool; the chat title identifies the Duck until it is reopened.
-      name = null;
-      if (cur.name?.trim()) lastName = cur.name;
-    } else {
-      const wanted = patch.name !== undefined ? patch.name : cur.name;
-      // An open Duck always wears a name: a blank one (or being reopened) gets a fresh unused one.
-      name = wanted?.trim() ? wanted : this.freshDuckName(pond, cur.colourSeed, id);
-    }
+    const lastName = cur.lastName;
+    // Closing keeps the name (ADR 0007). An Open Duck always wears one: a blank one gets a fresh name no other Duck of
+    // the Pond wears, Open or Closed. A Closed row that is still nameless (before the 08.1c copy) stays as it is.
+    const wanted = patch.name !== undefined ? patch.name : cur.name;
+    const name = wanted?.trim() ? wanted : state === "closed" ? null : this.freshDuckName(pond, cur.colourSeed, id);
     this.db
       .prepare(
         "UPDATE ducks SET name=?, last_name=?, role=?, notebook=?, state=?, current_session_id=?, project_id=? WHERE id=?",
@@ -2057,10 +2050,10 @@ export class NativeStore {
     if (patch.currentSessionId) this.syncDuckLinks(id);
   }
 
-  /** A short name for a Duck opening: unused by the Pond's open Ducks, seeded by its colour seed. */
+  /** A short name for a Duck: unused by every Duck of the Pond, Closed ones too (they keep theirs), seeded by its colour seed. */
   freshDuckName(projectId: string, seed: string, exceptId?: string): string {
     const taken = this.listDucks(projectId)
-      .filter((d) => d.id !== exceptId && d.state === "open" && d.name)
+      .filter((d) => d.id !== exceptId && d.name)
       .map((d) => d.name as string);
     return pickDuckName(seed, taken);
   }

@@ -165,17 +165,16 @@ describe("duck migration", () => {
     const ducks = store.listDucks(project.id);
     expect(ducks).toHaveLength(2);
     const da = store.duckBySession(a.id)!;
-    // Closed the name went back to the pool; it is kept as the last name.
+    // Closed keeps its name (ADR 0007).
     expect(da).toMatchObject({
-      name: null,
-      lastName: "Pip",
+      name: "Pip",
       role: "layout",
       state: "closed",
       colourSeed: a.id,
       currentSessionId: a.id,
     });
     expect(store.duckBySession(b.id)).toMatchObject({ name: expect.any(String), colourSeed: b.id });
-    expect(store.duckOf(a.id)).toEqual({ name: null, role: "layout", state: "closed" });
+    expect(store.duckOf(a.id)).toEqual({ name: "Pip", role: "layout", state: "closed" });
     expect(store.closedIds().has(a.id)).toBe(true);
   });
 });
@@ -276,19 +275,19 @@ describe("identity-only ducks and routes", () => {
     await h.call("PATCH", `/native/sessions/${s.id}/duck`, { name: "Pip" });
     await h.call("POST", `/native/sessions/${s.id}/state`, { open: false });
     const duck = h.store.duckBySession(s.id)!;
-    expect(duck).toMatchObject({ name: null, lastName: "Pip", state: "closed" });
+    expect(duck).toMatchObject({ name: "Pip", state: "closed" });
     const list = (await (await h.call("GET", `/native/projects/${h.project.id}/ducks`)).json()) as any;
     expect(list.ducks[0]).toMatchObject({ id: duck.id, currentSessionId: s.id, sessions: 1, open: false });
   });
 
-  it("a closed duck is never a candidate, even with no session", async () => {
+  it("a closed duck stays a candidate, even with no session", async () => {
     const h = rig("folder");
     const { duck } = (await (
       await h.call("POST", `/native/projects/${h.project.id}/ducks`, { name: "Pip", role: "webcam layout builder" })
     ).json()) as any;
     expect(h.jobs.rank(h.project.id, "fix webcam layout builder")).toHaveLength(1);
     h.room.setOpenById(duck.id, false);
-    expect(h.jobs.rank(h.project.id, "fix webcam layout builder")).toEqual([]);
+    expect(h.jobs.rank(h.project.id, "fix webcam layout builder")).toHaveLength(1);
   });
 });
 

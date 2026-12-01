@@ -73,7 +73,7 @@ describe("the Pond roster", () => {
     });
   });
 
-  it("lists every Duck, nameless old closed imports included, Closed, and counts exactly the listed rows", () => {
+  it("lists every Duck, old closed imports included, Closed, and counts exactly the listed rows", () => {
     const r = rig();
     r.duck("Pip", "Task");
     const old = r.duck(null, "Unreleased items", { off: true });
@@ -84,7 +84,7 @@ describe("the Pond roster", () => {
     expect(list).toHaveLength(7);
     const un = list.find((d) => d.chatTitle === "Unreleased items")!;
     expect(un.open).toBe(false);
-    expect(un.heading).toBe("Unreleased items");
+    expect(un.heading).toBe(old.d.name); // a Closed Duck keeps its name (ADR 0007); the title is `chatTitle`
     expect(un.statusLine).toBe("Closed 40d ago");
     const counts = r.room.duckCounts(r.project.id);
     expect(counts).toEqual({ open: 1, working: 0, needsYou: 0, closed: 6, total: list.length });
