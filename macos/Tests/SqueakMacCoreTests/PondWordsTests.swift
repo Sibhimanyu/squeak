@@ -17,6 +17,11 @@ import Testing
         #expect(DashboardFilter.workspace(id: "w", name: "main").chipText == "Showing main")
     }
 
+    // Same sentence as the daemon's NO_CLOUD (src/flotilla/service.ts).
+    @Test func noCloudMatchesTheDaemonSentence() {
+        #expect(PondWords.noCloud == "Connect to the relay before inviting someone to a pond.")
+    }
+
     @Test func inviteRoutesByCloudAndSignIn() {
         #expect(PondInviteStart.decide(cloud: false, linked: true) == .say(PondWords.noCloud))
         #expect(PondInviteStart.decide(cloud: false, linked: false) == .say(PondWords.noCloud))
