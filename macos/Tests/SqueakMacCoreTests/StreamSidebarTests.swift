@@ -1,0 +1,85 @@
+import Foundation
+import Testing
+@testable import SqueakMacCore
+
+/// 11.4a view swap: the `sidebarStreams` flag (default off), what a Stream row's click does, pins and empty Streams.
+@Suite struct StreamSidebarTests {
+    private func row(_ id: String, main: Bool = false, hasRow: Bool = true, ducks: [String] = [], activity: String = "idle") throws -> StreamRow {
+        let names = ducks.map { "\"\($0)\"" }.joined(separator: ",")
+        let json = "[{\"id\":\"\(id)\",\"name\":\"\(id)\",\"main\":\(main),\"ducks\":[\(names)],\"hasRow\":\(hasRow),\"status\":{\"activity\":\"\(activity)\",\"working\":1,\"needsYou\":1}}]"
+        let s = try JSONDecoder().decode([PondStream].self, from: Data(json.utf8))
+        return SidebarStreams.rows(s)[0]
+    }
+
+    private func chat(_ id: String, ws: String?) -> HostSession {
+        HostSession(key: SessionKey(provider: "claude-squeak", hostSessionId: id), title: id, repoName: "p", cwd: "/p/\(ws ?? "root")", state: .idle,
+                    hostWorkspaceId: ws)
+    }
+
+    private func workspace(_ id: String, chats: [HostSession], main: Bool = false) -> SidebarWorkspace {
+        var w = SidebarWorkspace(id: "p/\(id)", name: id, title: nil, branch: nil, chats: chats, repo: "p", foldedMark: nil)
+        w.isMain = main
+        return w
+    }
+
+    private func defaults() -> UserDefaults {
+        let name = "sidebarStreams-\(UUID().uuidString)"
+        let d = UserDefaults(suiteName: name)!
+        d.removePersistentDomain(forName: name)
+        return d
+    }
+
+    @Test func theFlagIsOffByDefaultAndEachValuePicksItsPath() {
+        let d = defaults()
+        #expect(SidebarStreamsFlag.key == "sidebarStreams")
+        #expect(SidebarStreamsFlag.isOn(d) == false)
+        #expect(SidebarStreamsFlag.layout(d) == .classic)
+        d.set(true, forKey: "sidebarStreams")
+        #expect(SidebarStreamsFlag.layout(d) == .streams)
+        d.set(false, forKey: "sidebarStreams")
+        #expect(SidebarStreamsFlag.layout(d) == .classic)
+    }
+
+    @Test func mainOpensItsChatOrStartsADuckWhenItHasNone() throws {
+        let main = try row("main", main: true)
+        let w = [workspace("root", chats: [chat("m1", ws: nil)], main: true), workspace("w1", chats: [chat("a", ws: "w1")])]
+        #expect(StreamClick.target(main, in: w) == .open(workspaceId: "p/root"))
+        #expect(StreamClick.target(main, in: [workspace("w1", chats: [chat("a", ws: "w1")])]) == .startInMain)
+    }
+
+    @Test func aWorkspaceStreamOpensItsRowOrOffersANewDuckWhenEmpty() throws {
+        let w = [workspace("root", chats: [chat("m1", ws: nil)], main: true), workspace("w1", chats: [chat("a", ws: "w1")])]
+        #expect(StreamClick.target(try row("w1"), in: w) == .open(workspaceId: "p/w1"))
+        #expect(StreamClick.target(try row("w9"), in: w) == .newDuck(hostWorkspaceId: "w9"))
+    }
+
+    @Test func aGitStreamHasNothingToOpen() throws {
+        #expect(StreamClick.target(try row("git:feat/x", hasRow: false), in: []) == .none)
+        #expect(StreamClick.target(try row("git:feat/x"), in: []) == .none)
+        #expect(StreamClick.isClickable(try row("git:feat/x", hasRow: false)) == false)
+        #expect(StreamClick.isClickable(try row("w1")))
+    }
+
+    @Test func pinsFloatToTopAfterMainAndEmptyStreamsStayListed() throws {
+        let rows = [try row("main", main: true), try row("w1"), try row("w2"), try row("w3")]
+        let w = [workspace("w1", chats: [chat("a", ws: "w1")]), workspace("w3", chats: [chat("c", ws: "w3")])]
+        let ordered = StreamClick.pinnedFirst(rows, in: w, pins: ["p/w3"])
+        #expect(ordered.map(\.id) == ["main", "w3", "w1", "w2"])   // w2 has no chats and is still drawn
+        #expect(StreamClick.pinnedFirst(rows, in: w, pins: []).map(\.id) == rows.map(\.id))
+        #expect(StreamClick.pinnedIds(rows, in: w, pins: ["p/w3"]) == ["w3"])
+    }
+
+    @Test func theMarkSlotKeepsNeedsYouOverWorkingAndIdleDrawsNothing() throws {
+        #expect(try row("a", activity: "needs_you").mark == .waiting)
+        #expect(try row("a", activity: "working").mark == .working)
+        #expect(try row("a", activity: "idle").mark == .idle)
+    }
+
+    @Test func theStreamsLayoutDrawsNoGroupingOfItsOwn() throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SqueakMac/StreamSidebarRows.swift").standardized
+        let source = try String(contentsOf: url, encoding: .utf8)
+        for banned in ["DuckList.groups", "DuckGroupPrefs", "pondRollup", "duckRows", "SidebarTree"] {
+            #expect(!source.contains(banned), "\(banned) belongs to the classic path")
+        }
+    }
+}
