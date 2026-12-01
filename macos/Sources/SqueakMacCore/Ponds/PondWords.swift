@@ -25,7 +25,7 @@ public enum PondWords {
     /// The one quiet line on a pond only this Mac can see.
     public static let onlyThisMac = "Only this Mac can see this pond until you invite someone."
     /// An invite needs a cloud store; there is nothing to publish to without one.
-    public static let noCloud = "Set up a cloud store in Settings to invite people to a pond."
+    public static let noCloud = "Connect to the relay before inviting someone to a pond."
     public static let cantSignIn = "Squeak couldn\u{2019}t start sign-in. Check your cloud setup in Settings."
 
     public static func breadcrumb(_ pond: String) -> String { "Open \(pond)\u{2019}s dashboard" }
