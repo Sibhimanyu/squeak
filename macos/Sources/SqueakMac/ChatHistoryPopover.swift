@@ -25,7 +25,7 @@ struct ChatHistoryPopover: View {
                 (session: s, title: model.workbenchTitle(s), place: [ws.displayTitle, ws.branchLabel].compactMap { $0 }.joined(separator: " · "))
             }
         }
-        return ChatHistory.rows(chats: chats, query: query, hits: hits, fallbackSnippet: { Self.oneLine(model.lastAgentText($0.key)) })
+        return ChatHistory.rows(chats: chats, query: query, hits: hits, fallbackSnippet: { Self.oneLine(model.lastAgentText($0.key)) }, mark: { model.mark(for: $0) })
     }
 
     var body: some View {
@@ -111,14 +111,14 @@ private struct ChatHistoryRowView: View {
     /// State as a glyph, never a dot: working the tide, waiting the triangle, failed the circle-x; finished is the
     /// title's weight (see `titleWeight`).
     @ViewBuilder private var dotMark: some View {
-        switch row.state {
-        case .working: TideGlyph(color: Theme.working, grid: .mini)
-        case .blocked: StatusMark(kind: .waiting(count: nil), color: Theme.warning, size: 14)
-        case .error: StatusMark(kind: .failed, color: Theme.negative, size: 14)
+        switch row.mark?.kind {
+        case .working?: TideGlyph(color: Theme.working, grid: .mini)
+        case .waiting?: StatusMark(kind: .waiting(count: nil), color: Theme.warning, size: 14)
+        case .failed?: StatusMark(kind: .failed, color: Theme.negative, size: 14)
         default: Color.clear
         }
     }
-    private var titleWeight: Font.Weight { row.state == .finished ? .semibold : .medium }
+    private var titleWeight: Font.Weight { row.mark?.kind == .unread ? .semibold : .medium }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {

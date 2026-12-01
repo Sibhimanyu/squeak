@@ -55,7 +55,7 @@ extension AppModel {
     func forkChat(_ s: HostSession, atTurn: Int? = nil) {
         guard let id = hostId(s), !history.busy else { return }
         if demoMode { native.note = "Demo data: nothing is forked."; return }
-        if let why = NativeHistory.disabledReason(working: s.state == .working) { native.note = why; return }
+        if let why = NativeHistory.disabledReason(working: s.isWorkingNow) { native.note = why; return }
         history.busy = true
         native.note = nil
         Task { [weak self] in

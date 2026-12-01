@@ -38,7 +38,8 @@ public struct ChatHistoryRow: Sendable, Equatable, Identifiable {
     /// "workspace · branch" (the branch only when it says more than the name).
     public var place: String
     public var agent: String?
-    public var state: SessionState
+    /// What the row's mark shows (the daemon's status, `ChatMark.of`); nil draws nothing.
+    public var mark: ChatMark?
     public var lastActivityAt: Date?
     /// The excerpt with the matched words' range, or the chat's last words when nothing was typed.
     public var snippet: String?
@@ -52,7 +53,8 @@ public enum ChatHistory {
     /// host's session id); the host's excerpt wins over the fallback.
     public static func rows(
         chats: [(session: HostSession, title: String, place: String)], query: String, hits: [ChatSearchHit] = [],
-        fallbackSnippet: (HostSession) -> String? = { _ in nil }
+        fallbackSnippet: (HostSession) -> String? = { _ in nil },
+        mark: (HostSession) -> ChatMark? = { ChatMark.of($0, unread: false) }
     ) -> [ChatHistoryRow] {
         let words = Self.words(query)
         let byId = Dictionary(hits.map { ($0.sessionId, $0) }, uniquingKeysWith: { first, _ in first })
@@ -72,7 +74,7 @@ public enum ChatHistory {
             }
             out.append(
                 ChatHistoryRow(
-                    key: c.session.key, title: c.title, place: c.place, agent: c.session.agent, state: c.session.state,
+                    key: c.session.key, title: c.title, place: c.place, agent: c.session.agent, mark: mark(c.session),
                     lastActivityAt: c.session.lastActivityAt, snippet: snippet, highlight: range))
         }
         return out.sorted {
