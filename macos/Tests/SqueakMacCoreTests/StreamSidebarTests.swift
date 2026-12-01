@@ -75,6 +75,18 @@ import Testing
         #expect(try row("a", activity: "idle").mark == .idle)
     }
 
+    /// One `/state` where BOTH ids appear: the daemon keys `pondStreams` by the native project id ("proj-1"), the Mac's
+    /// Pond record (`PondSummary.id`) is the Flotilla channel id ("pond-channel-7") and carries the project id beside it.
+    @Test func pondStreamsAreFoundByTheNativeProjectIdNotTheFlotillaPondId() throws {
+        let state = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[],"others":[],"pondStreams":{"proj-1":[{"id":"main","main":true,"ducks":["d1"]},{"id":"w1","name":"fix","ducks":["d1"]}],"proj-2":[{"id":"main","main":true,"ducks":[]}]}}"#.utf8))
+        let pond = PondSummary(id: "pond-channel-7", name: "greenroom", projectId: "proj-1")
+        #expect(pond.id != pond.projectId)
+        #expect(StreamLookup.streams(in: state.pondStreams, projectId: pond.projectId).map(\.id) == ["main", "w1"])
+        // The old assumption (the Pond record's own id as the key) finds nothing for a shared Pond.
+        #expect(StreamLookup.streams(in: state.pondStreams, projectId: pond.id).isEmpty)
+        #expect(StreamLookup.streams(in: state.pondStreams, projectId: nil).isEmpty)
+    }
+
     @Test func theStreamsLayoutDrawsNoGroupingOfItsOwn() throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SqueakMac/StreamSidebarRows.swift").standardized
         let source = try String(contentsOf: url, encoding: .utf8)

@@ -11,6 +11,15 @@ public enum SidebarStreamsFlag {
     public static func layout(_ defaults: UserDefaults = .standard) -> Layout { isOn(defaults) ? .streams : .classic }
 }
 
+/// Which Streams belong to a sidebar section. The daemon keys `/state.pondStreams` by the NATIVE PROJECT id (the host's
+/// `project.id`, see `PondStreamsSnapshot`), NOT by the Flotilla pond id (`PondSummary.id`, a channel id), and the two
+/// differ for any shared Pond: so the lookup is by project id only.
+public enum StreamLookup {
+    public static func streams(in byPond: [String: [PondStream]], projectId: String?) -> [PondStream] {
+        projectId.flatMap { byPond[$0] } ?? []
+    }
+}
+
 public enum StreamClick: Equatable, Sendable {
     /// Open the sidebar workspace (its newest chat, as the classic row does).
     case open(workspaceId: String)

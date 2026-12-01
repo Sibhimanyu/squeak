@@ -7,7 +7,7 @@ import SwiftUI
 /// stay in WorkbenchSidebar).
 struct StreamSidebarRows: View {
     @Environment(PondsModel.self) private var pondsModel
-    let pondId: String?
+    /// The NATIVE project id: the key of `/state.pondStreams` (never the Flotilla pond id).
     let projectId: String?
     /// The classic tree's workspaces for this Pond: used only to find the chats a Stream row opens.
     let workspaces: [SidebarWorkspace]
@@ -18,7 +18,7 @@ struct StreamSidebarRows: View {
     @State private var streams: [String: [PondStream]] = [:]
 
     var body: some View {
-        let mine = pondId.flatMap { streams[$0] } ?? []
+        let mine = StreamLookup.streams(in: streams, projectId: projectId)
         let rows = StreamClick.pinnedFirst(SidebarStreams.rows(mine), in: workspaces, pins: pins)
         let pinned = StreamClick.pinnedIds(rows, in: workspaces, pins: pins)
         ForEach(rows) { row in
