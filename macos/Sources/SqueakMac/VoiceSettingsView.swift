@@ -60,7 +60,7 @@ struct VoiceSettingsPage: View {
                 if v.pauseKnown { pauseSection(v) }
                 if let hold = v.hold { holdSection(hold) }
                 if let models = v.chatModels, !models.isEmpty { newChatSection(v.newChatModel, models: models) }
-                if v.menusByVoice != nil || v.offerWaitingChat != nil { callFlowSection(v) }
+                if v.offerWaitingChat != nil { callFlowSection(v) }
                 if let persona = v.persona { personaSection(persona) }
                 if let natural = v.natural { naturalSection(natural) }
                 if let favorites = v.favorites { quickSection(favorites, candidates: v.workspaces ?? []) }
@@ -265,12 +265,6 @@ struct VoiceSettingsPage: View {
 
     private func callFlowSection(_ v: VoiceSettings) -> some View {
         Section {
-            if let on = v.menusByVoice {
-                Toggle(isOn: Binding(get: { on }, set: { n in Task { await m.setCallFlow(menusByVoice: n) } })) {
-                    Text("Answer menus by voice")
-                    Text("Say a workspace or chat instead of pressing a number. Keys still work.")
-                }
-            }
             if let on = v.offerWaitingChat {
                 Toggle(isOn: Binding(get: { on }, set: { n in Task { await m.setCallFlow(offerWaitingChat: n) } })) {
                     Text("Offer the chat that's waiting on you first")

@@ -43,7 +43,7 @@ import Testing
     }
 
     @Test func voiceAnswerWithoutAnAlwaysSentKeyIsNotRead() throws {
-        for key in ["pin", "pause", "enabled", "persona", "hold", "offerWaitingChat", "menusByVoice", "favorites", "workspaces", "natural", "chatModels"] {
+        for key in ["pin", "pause", "enabled", "persona", "hold", "offerWaitingChat", "favorites", "workspaces", "natural", "chatModels"] {
             #expect(throws: DecodingError.self, "\(key)") { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data("{}", drop: [key])) }
         }
         // Genuinely optional: the add-on's PIN policy, the newest test call, a chat model chosen for calls.

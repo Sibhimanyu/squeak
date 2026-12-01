@@ -123,3 +123,20 @@ describe("the call-in directory and the flags", () => {
     expect((await directory()).last).toBeUndefined();
   });
 });
+
+describe("GET /control/voice keeps its boolean menusByVoice (2.37.0 Macs and iPhones decode it)", () => {
+  it("is built from the store, which always answers a boolean, and still accepts the POST", () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "voice-settings-")), "voice-settings.json");
+    const store = new VoiceSettingsStore(file);
+    expect(typeof store.menusByVoice()).toBe("boolean");
+    const change = readCallFlagChange({ menusByVoice: false });
+    expect(change).toEqual({ key: "menusByVoice", value: false });
+    expect(store.apply({ menusByVoice: false }).ok).toBe(true);
+    expect(typeof store.menusByVoice()).toBe("boolean");
+  });
+
+  it("is in the view the daemon builds for the route (no app harness exists, so the source is pinned)", () => {
+    const source = fs.readFileSync(path.join(__dirname, "../squeak/app.ts"), "utf8");
+    expect(source).toMatch(/menusByVoice: this\.voiceSettings\.menusByVoice\(\),/);
+  });
+});
