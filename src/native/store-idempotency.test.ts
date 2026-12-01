@@ -19,7 +19,7 @@ function oldDatabase(file: string): void {
   s.db.exec("DROP TABLE idempotency_keys");
   s.db.exec(`DELETE FROM host_migrations WHERE name='${BACKUP}'`);
   const version = s.db.pragma("user_version", { simple: true }) as number;
-  s.db.pragma(`user_version = ${version - 2}`);
+  s.db.pragma(`user_version = ${version - 3}`);
   s.close();
   fs.rmSync(`${file}.${BACKUP}`, { force: true });
 }

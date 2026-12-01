@@ -106,6 +106,15 @@ export const FLAGS = [
     stage: "stable",
     parse: "off-word-extended",
   },
+  {
+    name: "roomPostThreads",
+    env: "SQUEAK_ROOM_POST_THREADS",
+    default: false,
+    description:
+      "Room posts carry threads, reactions, edit and delete (spec 19): a reply joins its parent's thread, reactions and edits are applied and written to the Room's documents. The columns and readers are always there; off, no post gets a thread, no reaction or edit is written and the documents are what they were.",
+    stage: "beta",
+    parse: "on-word",
+  },
 ] as const satisfies readonly FlagDefinition[];
 
 export type FlagName = (typeof FLAGS)[number]["name"];

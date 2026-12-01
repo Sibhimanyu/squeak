@@ -2,7 +2,7 @@
 // writers the Owner's Mac uses, Node-free so the daemon and the web read the same bytes. Must not import node:*,
 // src/flotilla, src/native or src/remote; only src/shared. `flotilla/room-sync.ts` re-exports these.
 
-import { readMemberAct, type MemberAct } from "./pond-documents.js";
+import { readEmoji, readMemberAct, type MemberAct } from "./pond-documents.js";
 import { DOC_ID, readKey, TASK_STATES, type TaskState } from "./pond-wire.js";
 
 export type RoomPostKind = "working" | "done" | "needs" | "message" | "handoff" | "plan";
@@ -16,6 +16,33 @@ export const ROOM_MAX_TEXT = 500;
 export const ROOM_DETAIL_MAX = 4000;
 /** Most canvas cards one done line carries. */
 export const ROOM_CANVAS_CARDS_MAX = 6;
+
+/** Most different emoji one post carries reactions in, and most people per emoji (a Pond is a small team). */
+export const ROOM_REACTION_EMOJI_MAX = 12;
+export const ROOM_REACTION_ACTORS_MAX = 50;
+
+/** A post's reactions, `{ emoji: [actor id] }`: strictly shaped; a wrong emoji or actor is dropped, the rest read, bounded. */
+export function readReactions(v: unknown): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  if (!rec(v)) return out;
+  let n = 0;
+  for (const [key, who] of Object.entries(v)) {
+    const emoji = readEmoji(key);
+    if (!emoji || !Array.isArray(who) || n >= ROOM_REACTION_EMOJI_MAX) continue;
+    const ids = new Set<string>();
+    for (const a of who) {
+      if (ids.size >= ROOM_REACTION_ACTORS_MAX) break;
+      if (typeof a === "string" && a.length > 0 && a.length <= 80) ids.add(a);
+    }
+    if (ids.size === 0) continue;
+    Object.defineProperty(out, emoji, { value: [...ids], enumerable: true, writable: true, configurable: true });
+    n++;
+  }
+  return out;
+}
+
+const stamp = (v: unknown): number | undefined =>
+  typeof v === "number" && Number.isInteger(v) && v > 0 && v < 1e15 ? v : undefined;
 
 /** What a post carries for each picture or file: enough to lay it out before it loads. The bytes are not in the post. */
 export interface BlobRef {
@@ -75,6 +102,14 @@ export interface RoomDoc {
   canvases?: RoomCanvasDoc[];
   /** The `plan` card a person's comment is on. */
   replyTo?: string;
+  /** 19.1: the post that starts the thread this post is in (a reply's is the root post's id; a Task's thread is its card post). */
+  threadOf?: string;
+  /** 19.1: who reacted with what, `{ emoji: [actor id] }`. The Owner's Mac merges every person's reaction and rewrites the document. */
+  reactions?: Record<string, string[]>;
+  /** 19.1: when the author last changed the text. */
+  editedAt?: number;
+  /** 19.1: when the author deleted it. The document stays as a tombstone with no text, detail, pictures or reactions. */
+  deletedAt?: number;
   /** Pictures and files of a person's message: sealed blobs in the cloud, named by id (docs/cloud-layer.md); never the bytes. */
   blobs?: BlobRef[];
   at: number;
@@ -135,6 +170,10 @@ export function readRoomDoc(v: unknown): RoomDoc | null {
   const replyTo = typeof v.replyTo === "string" && DOC_ID.test(v.replyTo) && v.replyTo.length <= 80 ? v.replyTo : "";
   const canvases = readCanvasDocs(v.canvases);
   const blobs = readBlobRefs(v.blobs);
+  const threadOf = typeof v.threadOf === "string" && DOC_ID.test(v.threadOf) ? v.threadOf : "";
+  const reactions = readReactions(v.reactions);
+  const editedAt = stamp(v.editedAt);
+  const deletedAt = stamp(v.deletedAt);
   return {
     v: 1,
     seq: v.seq,
@@ -151,6 +190,10 @@ export function readRoomDoc(v: unknown): RoomDoc | null {
     ...(detail ? { detail } : {}),
     ...(canvases.length > 0 ? { canvases } : {}),
     ...(replyTo ? { replyTo } : {}),
+    ...(threadOf ? { threadOf } : {}),
+    ...(Object.keys(reactions).length > 0 ? { reactions } : {}),
+    ...(editedAt ? { editedAt } : {}),
+    ...(deletedAt ? { deletedAt } : {}),
     ...(blobs.length > 0 ? { blobs } : {}),
     at: v.at,
   };
@@ -246,6 +289,9 @@ export function roomDocOf(
     replyTo?: string | null;
     /** JSON, `RoomCanvasCard[]`. */
     canvases?: string | null;
+    threadOf?: string | null;
+    editedAt?: number | null;
+    deletedAt?: number | null;
   },
   ownerId?: string,
   /** `attached`: the post has pictures or files (a post of only a picture has no text); `blobs`: their cloud references, once uploaded. */
@@ -253,14 +299,22 @@ export function roomDocOf(
     attached?: boolean;
     blobs?: BlobRef[];
     standing?: ((authorId: string) => Standing | undefined) | undefined;
+    /** 19.1 (flag `roomPostThreads`): carry threadOf, editedAt, deletedAt and `reactions`; off, the document is what it was before. */
+    threads?: boolean;
+    reactions?: Record<string, string[]>;
   } = {},
 ): RoomDoc | null {
   // A line Squeak says about the Pond (someone joined, left, was removed) travels as a message from Squeak.
   const line = row.authorKind === "squeak" && row.id.startsWith("ln-");
   if (row.level !== "room" || (row.authorKind !== "person" && row.authorKind !== "agent" && !line)) return null;
-  const blobs = opts.blobs ?? [];
-  if (!DOC_ID.test(row.id) || (!row.text && !opts.attached && blobs.length === 0)) return null;
-  const canvases = canvasDocsOf(row.canvases);
+  const tombstone = opts.threads === true && stamp(row.deletedAt) !== undefined;
+  const blobs = tombstone ? [] : (opts.blobs ?? []);
+  if (!DOC_ID.test(row.id) || (!tombstone && !row.text && !opts.attached && blobs.length === 0)) return null;
+  const gone = tombstone;
+  const canvases = gone ? [] : canvasDocsOf(row.canvases);
+  const reactions = opts.threads === true && !gone ? readReactions(opts.reactions) : {};
+  const threadOf = opts.threads === true && row.threadOf && DOC_ID.test(row.threadOf) ? row.threadOf : "";
+  const editedAt = opts.threads === true && !gone ? stamp(row.editedAt) : undefined;
   return {
     v: 1,
     seq: row.seq,
@@ -280,10 +334,14 @@ export function roomDocOf(
     },
     kind: row.kind,
     level: "room",
-    text: row.text.slice(0, ROOM_MAX_TEXT * 4),
-    ...(row.detail ? { detail: row.detail.slice(0, ROOM_DETAIL_MAX * 2) } : {}),
+    text: gone ? "" : row.text.slice(0, ROOM_MAX_TEXT * 4),
+    ...(row.detail && !gone ? { detail: row.detail.slice(0, ROOM_DETAIL_MAX * 2) } : {}),
     ...(canvases.length > 0 ? { canvases } : {}),
     ...(row.replyTo && DOC_ID.test(row.replyTo) ? { replyTo: row.replyTo } : {}),
+    ...(threadOf ? { threadOf } : {}),
+    ...(Object.keys(reactions).length > 0 ? { reactions } : {}),
+    ...(editedAt ? { editedAt } : {}),
+    ...(gone ? { deletedAt: stamp(row.deletedAt)! } : {}),
     ...(blobs.length > 0 ? { blobs } : {}),
     at: row.at,
   };

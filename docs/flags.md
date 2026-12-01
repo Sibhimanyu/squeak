@@ -37,6 +37,10 @@ These also default to on and accept `off`, `0`, `false` or `no`.
 `pondOwnThreads` / `SQUEAK_POND_OWN_THREADS` is off by default. Set it to `on`, `1`, `true` or `yes` to let
 a Member run a Duck on their own Mac in a joined Git Pond.
 
+`roomPostThreads` / `SQUEAK_ROOM_POST_THREADS` is off by default (spec 19, slice 19.1). Set it to `on`, `1`, `true` or
+`yes` to let Room posts carry `threadOf`, reactions, `editedAt` and `deletedAt` in the Room's documents. The columns,
+the reaction table and the readers are always there; the flag gates new behaviour only.
+
 Values are trimmed and case-insensitive.
 
 ## Environment switches outside the registry
