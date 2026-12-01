@@ -241,7 +241,7 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
             guard parts.count == 5, let detail = lock.withLock({ chats[id]!.ducklingDetails[parts[4]] }) else { return HTTPResponse(status: 404) }
             return ok(detail)
         case ("POST", "interrupt"):
-            modify(id) { $0.status = "cancelling" }
+            modify(id) { $0.status = "stopping" }
             return ok(["ok": true])
         default: return HTTPResponse(status: 404, body: Data(#"{"error":"not found"}"#.utf8))
         }
@@ -262,12 +262,12 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
     /// What the daemon would send beside a row in this status (the fake stands in for the daemon; the Mac only decodes it).
     private static func chatStatus(of c: Chat) -> [String: Any] {
         let helpers = (c.ducklings?["running"] as? Int ?? 0) > 0
-        var j: [String: Any] = ["working": ["working", "stopping", "cancelling"].contains(c.status) || helpers, "recent": true]
+        var j: [String: Any] = ["working": ["working", "stopping"].contains(c.status) || helpers, "recent": true]
         j["busy"] = j["working"]
         switch c.status {
-        case "needs_user_permission", "awaiting_approval": j["needsYou"] = ["reason": "approval"]; j["busy"] = true
-        case "needs_plan_response", "awaiting_plan": j["needsYou"] = ["reason": "plan"]; j["busy"] = true
-        case "needs_user_input", "awaiting_answer": j["needsYou"] = ["reason": "question"]; j["busy"] = true
+        case "awaiting_approval", "awaiting_approval": j["needsYou"] = ["reason": "approval"]; j["busy"] = true
+        case "awaiting_plan", "awaiting_plan": j["needsYou"] = ["reason": "plan"]; j["busy"] = true
+        case "awaiting_answer", "awaiting_answer": j["needsYou"] = ["reason": "question"]; j["busy"] = true
         case "error": j["needsYou"] = ["reason": "failed"]
         default: break
         }

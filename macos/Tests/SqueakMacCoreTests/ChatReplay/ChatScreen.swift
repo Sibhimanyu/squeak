@@ -351,10 +351,10 @@ final class ChatScreen: @unchecked Sendable {
 enum AppModelMirror {
     static func sessionState(_ s: String) -> SessionState {
         switch s {
-        case "working", "cancelling", "waiting": .working
+        case "working", "stopping", "waiting": .working
         case "idle": .idle
         case "error": .error
-        case "needs_user_permission", "needs_plan_response", "needs_user_input": .blocked
+        case "awaiting_approval", "awaiting_plan", "awaiting_answer": .blocked
         default: .unknown
         }
     }

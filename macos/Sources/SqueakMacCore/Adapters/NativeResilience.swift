@@ -15,7 +15,7 @@ public struct WarmGate: Sendable {
     }
 }
 
-/// Whether a native chat's `needs_*` notification is posted: never for the chat on screen in the front window, and
+/// Whether a native chat's `awaiting_*` notification is posted: never for the chat on screen in the front window, and
 /// never twice for one request.
 public struct NativeNotifyGate: Sendable {
     private var seen: Set<String> = []

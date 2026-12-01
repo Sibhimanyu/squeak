@@ -105,7 +105,7 @@ export class SqueakNativeObserver {
     const cwd = row.cwd as string;
     const agentSessionId = (row.agent_session_id as string | null) ?? null;
     const status = row.status as string;
-    const request = status.startsWith("needs_") ? readRequest(openRequest.get(id) as Row | undefined) : null;
+    const request = status.startsWith("awaiting_") ? readRequest(openRequest.get(id) as Row | undefined) : null;
     const state = toFleetState(status, row.last_turn_ended_at as string | null);
 
     const title =
@@ -158,18 +158,13 @@ export class SqueakNativeObserver {
 
 export function toFleetState(status: string, lastTurnEndedAt: string | null): FleetState {
   switch (status) {
-    // The old names (cancelling, needs_*) are read for older data and the released Mac app.
     case "working":
     case "stopping":
-    case "cancelling":
       return "working";
     case "awaiting_approval":
-    case "needs_user_permission":
       return "awaiting_approval";
     case "awaiting_plan":
     case "awaiting_answer":
-    case "needs_plan_response":
-    case "needs_user_input":
       return "awaiting_input";
     case "error":
       return "error";

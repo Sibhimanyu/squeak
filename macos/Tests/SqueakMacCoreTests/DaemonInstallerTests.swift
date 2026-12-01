@@ -187,10 +187,10 @@ private let hostCheckout = ["/usr/local/bin/node", "/Users/x/conductor/repos/squ
         #expect(plan(hostManaged, changed: true) == .restart)
         #expect(plan(hostManaged, changed: true, busy: true) == .deferRestart)
     }
-    @Test func busyMeansWorkingCancellingOrNeeds() {
+    @Test func busyMeansWorkingStoppingOrAwaiting() {
         #expect(!DaemonInstaller.hostIsBusy(.down))
         #expect(!DaemonInstaller.hostIsBusy(.sessions(statuses: ["idle", "error", "interrupted"])))
-        for s in ["working", "cancelling", "needs_user_permission", "needs_plan_response", "needs_user_input"] {
+        for s in ["working", "stopping", "awaiting_approval", "awaiting_plan", "awaiting_answer"] {
             #expect(DaemonInstaller.hostIsBusy(.sessions(statuses: ["idle", s])), "\(s)")
         }
         #expect(DaemonInstaller.hostIsBusy(.unreadable))
@@ -251,7 +251,7 @@ private final class HostFakeEffects: DaemonEffects, @unchecked Sendable {
         #expect(fx.calls == ["probe", "hostPlist", "hostKickstart"])
     }
     @Test func updateNeverRestartsABusyHost() async {
-        for status in ["working", "cancelling", "needs_user_input"] {
+        for status in ["working", "stopping", "awaiting_answer"] {
             let fx = HostFakeEffects(facts: facts(plist: managed, installed: "2.0.0+aaa"), hostArgs: hostManaged, loaded: true, probe: .sessions(statuses: [status]))
             _ = await DaemonInstallerRunner(effects: fx).reconcile()
             #expect(fx.calls == ["probe"], "\(status)")

@@ -95,7 +95,7 @@ struct StuckChatTests {
         func shows(_ status: String?, bg: Int? = nil, optimistic: Bool = false) -> Bool {
             ChatLiveness.showsWorkingLine(indicatorActive: false, isWorking: false, hostStatus: status, backgroundCount: bg, optimistic: optimistic)
         }
-        #expect(shows("working") && shows("busy") && shows("needs_user_permission") && shows("needs_user_input"))
+        #expect(shows("working") && shows("busy") && shows("awaiting_approval") && shows("awaiting_answer"))
         #expect(shows("idle", bg: 1) && shows("idle", optimistic: true))
         #expect(!shows("idle") && !shows(nil) && !shows("idle", bg: 0) && !shows("error"))
     }
