@@ -69,7 +69,7 @@ public struct NotebookDraft: Sendable, Equatable {
 
 extension NativeHostClient {
     public func notebook(projectId: String) async throws -> NativeNotebook {
-        try JSONDecoder.native(NativeNotebook.self, try await call("GET", "/native/projects/\(Self.id(projectId))/notebook"))
+        try JSONDecoder.native(NativeNotebook.self, try await call(NativeRoutes.notebookGet, projectId))
     }
 
     /// Replaces the Notebook with these lessons, in this order (the host refuses one past its caps, with a sentence).
@@ -77,6 +77,6 @@ extension NativeHostClient {
         let body: NativeJSON = .object(["entries": .array(lessons.map { .string($0) })])
         return try JSONDecoder.native(
             NativeNotebook.self,
-            try await call("PUT", "/native/projects/\(Self.id(projectId))/notebook", body: body, timeout: 15))
+            try await call(NativeRoutes.notebookSave, projectId, body: body, timeout: 15))
     }
 }

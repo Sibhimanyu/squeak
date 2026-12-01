@@ -78,7 +78,7 @@ struct ArtifactList: Decodable {
 extension NativeHostClient {
     /// A pond's artifacts, newest first. A host with no Pond service answers 404: the caller shows an empty list.
     public func artifacts(projectId: String) async throws -> [ArtifactItem] {
-        let data = try await call("GET", "/native/projects/\(Self.id(projectId))/artifacts", timeout: 15)
+        let data = try await call(NativeRoutes.artifactList, projectId, timeout: 15)
         return try JSONDecoder.native(ArtifactList.self, data).artifacts.compactMap(\.value)
     }
 }
@@ -104,7 +104,7 @@ extension NativeHostClient {
                 var backoff = minBackoff
                 while !Task.isCancelled {
                     guard let token = host.tokenProvider() else { try? await sleep(maxBackoff); continue }
-                    let request = HTTPRequest(url: host.url("/native/projects/\(Self.id(projectId))/artifacts/stream"), headers: ["x-squeak-token": token], timeout: 90)
+                    let request = HTTPRequest(url: host.url(NativeRoutes.artifactStream.path(projectId)), headers: ["x-squeak-token": token], timeout: 90)
                     var parser = SSEParser()
                     var absent = false
                     do {

@@ -166,7 +166,7 @@ public enum CanvasOp: Sendable, Equatable {
 extension NativeHostClient {
     /// `PUT /native/canvases/artboard`: a hand edit's whole artboard HTML. Returns the file's new modified stamp (ms).
     public func saveArtboard(path: String, id: String, html: String) async throws -> Int64 {
-        let data = try await call("PUT", "/native/canvases/artboard?path=\(Self.id(path))&id=\(Self.id(id))", body: .object(["html": .string(html)]), timeout: 20)
+        let data = try await call(NativeRoutes.canvasArtboard, query: "?path=\(Self.id(path))&id=\(Self.id(id))", body: .object(["html": .string(html)]), timeout: 20)
         struct Saved: Decodable { var modifiedAt: Int64? }
         return (try? JSONDecoder().decode(Saved.self, from: data))?.modifiedAt ?? 0
     }
@@ -174,7 +174,7 @@ extension NativeHostClient {
     /// `POST /native/canvases/manage`: add, rename, duplicate, delete, reorder or resize artboards; the canvas as it is now.
     @discardableResult
     public func manageCanvas(path: String, _ op: CanvasOp) async throws -> CanvasDetail {
-        let data = try await call("POST", "/native/canvases/manage?path=\(Self.id(path))", body: op.body, timeout: 15)
+        let data = try await call(NativeRoutes.canvasManage, query: "?path=\(Self.id(path))", body: op.body, timeout: 15)
         return try JSONDecoder.native(CanvasDetail.self, data)
     }
 }

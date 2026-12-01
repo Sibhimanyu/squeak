@@ -26,9 +26,9 @@ extension NativeHostClient {
 
     /// Chats of a project (nil: all) whose title or message text holds every word. Throws on a host without the route.
     public func search(query: String, projectId: String?, limit: Int = 50) async throws -> [ChatSearchHit] {
-        var path = "/native/search?q=\(Self.id(query))&limit=\(limit)"
-        if let projectId { path += "&project=\(Self.id(projectId))" }
-        return try JSONDecoder().decode(SearchAnswer.self, from: try await call("GET", path, timeout: 10)).results
+        var q = "?q=\(Self.id(query))&limit=\(limit)"
+        if let projectId { q += "&project=\(Self.id(projectId))" }
+        return try JSONDecoder().decode(SearchAnswer.self, from: try await call(NativeRoutes.chatSearch, query: q, timeout: 10)).results
     }
 }
 

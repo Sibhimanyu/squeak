@@ -2,12 +2,15 @@ import Foundation
 
 // The one list of the session host's routes the Mac calls from `NativeHostClient*.swift`: HTTP method, path pattern, family
 // and the client methods that use it, written by hand (spec 04, no code generation). It only names routes: timeouts,
-// bodies, queries and error mapping stay with the client method, and no request is made here.
+// bodies, queries and error mapping stay with the client method, and no request is made here. Families after `events` are
+// the extensions that sit beside their feature (NativeGit, NativeNotebook, Ponds/...), not in a `NativeHostClient+` file.
 
 /// One route of the session host (`src/native/server.ts`). `{name}` in the pattern is a path segment that `path` percent-encodes.
 struct NativeRoute: Sendable, Equatable {
     enum Family: String, CaseIterable, Sendable {
         case sessions, ducks, review, queue, projects, workspaces, backlog, memory, settings, events
+        // The families below live in the files of their feature, not in `NativeHostClient+<family>.swift`.
+        case git, notebook, history, search, ponds
     }
 
     let family: Family
@@ -150,6 +153,61 @@ enum NativeRoutes {
 
     static let sessionStream = NativeRoute(.events, "GET", "/native/sessions/{id}/stream", clients: ["stream"])
 
+    // MARK: Git, archive, project settings and disk cleanup (NativeGit.swift, NativeDiskCleanup.swift)
+
+    static let sessionGit = NativeRoute(.git, "GET", "/native/sessions/{id}/git", clients: ["gitStatus"])
+    static let sessionAction = NativeRoute(.git, "POST", "/native/sessions/{id}/actions/{action}", clients: ["gitAction"])
+    static let sessionMerge = NativeRoute(.git, "POST", "/native/sessions/{id}/actions/merge", clients: ["merge"])
+    static let workspaceChanges = NativeRoute(.git, "GET", "/native/workspaces/{id}/changes", clients: ["streamChanges"])
+    static let workspaceChangeFile = NativeRoute(.git, "GET", "/native/workspaces/{id}/changes/file", clients: ["streamChangePatch"])
+    static let workspaceGit = NativeRoute(.git, "GET", "/native/workspaces/{id}/git", clients: ["streamGitStatus"])
+    static let workspaceAction = NativeRoute(.git, "POST", "/native/workspaces/{id}/actions/{action}", clients: ["streamGitAction"])
+    static let workspaceMerge = NativeRoute(.git, "POST", "/native/workspaces/{id}/actions/merge", clients: ["streamMerge"])
+    static let workspaceLog = NativeRoute(.git, "GET", "/native/workspaces/{id}/log", clients: ["workspaceLog"])
+    static let workspaceRunGet = NativeRoute(.git, "GET", "/native/workspaces/{id}/run", clients: ["runStatus"])
+    static let workspaceRunSet = NativeRoute(.git, "POST", "/native/workspaces/{id}/run", clients: ["setRun"])
+    static let workspaceArchive = NativeRoute(.git, "POST", "/native/workspaces/{id}/archive", clients: ["archive", "archiveReportingBranch"])
+    static let workspaceDeleteBranch = NativeRoute(.git, "POST", "/native/workspaces/{id}/delete-branch", clients: ["deleteBranch"])
+    static let projectSettingsGet = NativeRoute(.git, "GET", "/native/projects/{id}/settings", clients: ["projectSettings"])
+    static let projectSettingsPatch = NativeRoute(.git, "PATCH", "/native/projects/{id}/settings", clients: ["patchProjectSettings"])
+    static let projectRemove = NativeRoute(.git, "DELETE", "/native/projects/{id}", clients: ["removeProject", "removeProject"])
+    static let projectHistoryGet = NativeRoute(.git, "GET", "/native/projects/{id}/history", clients: ["versionHistoryPreview"])
+    static let projectHistorySet = NativeRoute(.git, "POST", "/native/projects/{id}/history", clients: ["turnOnVersionHistory"])
+    static let projectGitPond = NativeRoute(.git, "POST", "/native/projects/{id}/git-pond", clients: ["makeGitPond"])
+    static let githubStatus = NativeRoute(.git, "GET", "/native/github/status", clients: ["githubSignIn"])
+    static let diskCleanupScan = NativeRoute(.git, "GET", "/native/disk-cleanup", clients: ["diskCleanupScan"])
+    static let diskCleanupRun = NativeRoute(.git, "POST", "/native/disk-cleanup", clients: ["diskCleanup"])
+
+    // MARK: Notebook (NativeNotebook.swift)
+
+    static let notebookGet = NativeRoute(.notebook, "GET", "/native/projects/{id}/notebook", clients: ["notebook"])
+    static let notebookSave = NativeRoute(.notebook, "PUT", "/native/projects/{id}/notebook", clients: ["saveNotebook"])
+
+    // MARK: Turns, revert, fork and edit (NativeHistory.swift)
+
+    static let sessionTurns = NativeRoute(.history, "GET", "/native/sessions/{id}/turns", clients: ["turns"])
+    static let sessionRevert = NativeRoute(.history, "POST", "/native/sessions/{id}/revert", clients: ["revertFiles"])
+    static let sessionFork = NativeRoute(.history, "POST", "/native/sessions/{id}/fork", clients: ["fork"])
+    static let sessionEdit = NativeRoute(.history, "POST", "/native/sessions/{id}/edit", clients: ["edit"])
+
+    // MARK: Search (ChatHistory.swift)
+
+    static let chatSearch = NativeRoute(.search, "GET", "/native/search", clients: ["search"])
+
+    // MARK: Canvases, artifacts, a pond's changes, show requests (Ponds/)
+
+    static let canvasList = NativeRoute(.ponds, "GET", "/native/projects/{id}/canvases", clients: ["canvases"])
+    static let canvasCreate = NativeRoute(.ponds, "POST", "/native/projects/{id}/canvases", clients: ["createCanvas"])
+    static let canvasDetail = NativeRoute(.ponds, "GET", "/native/canvases", clients: ["canvasDetail"])
+    static let canvasStream = NativeRoute(.ponds, "GET", "/native/canvases/stream", clients: ["canvasEvents"])
+    static let canvasArtboard = NativeRoute(.ponds, "PUT", "/native/canvases/artboard", clients: ["saveArtboard"])
+    static let canvasManage = NativeRoute(.ponds, "POST", "/native/canvases/manage", clients: ["manageCanvas"])
+    static let artifactList = NativeRoute(.ponds, "GET", "/native/projects/{id}/artifacts", clients: ["artifacts"])
+    static let artifactStream = NativeRoute(.ponds, "GET", "/native/projects/{id}/artifacts/stream", clients: ["artifactEvents"])
+    static let pondChanges = NativeRoute(.ponds, "GET", "/native/projects/{id}/changes", clients: ["pondChanges"])
+    static let showStream = NativeRoute(.ponds, "GET", "/native/show-requests/stream", clients: ["showRequests"])
+    static let showAck = NativeRoute(.ponds, "POST", "/native/show-requests/{id}/ack", clients: ["ackShow"])
+
     /// The whole table, in family order.
     static let all: [NativeRoute] = [
         sessionList, sessionOne, sessionCreate, sessionSend, sessionMessages, sessionTimeline, sessionCommands, folderCommands, sessionWarm, focus,
@@ -164,5 +222,12 @@ enum NativeRoutes {
         memoryList, memoryAdd, memoryEdit, memoryDelete, memorySeen,
         agentSettingsGet, agentSettingsSet,
         sessionStream,
+        sessionGit, sessionAction, sessionMerge, workspaceChanges, workspaceChangeFile, workspaceGit, workspaceAction, workspaceMerge, workspaceLog,
+        workspaceRunGet, workspaceRunSet, workspaceArchive, workspaceDeleteBranch, projectSettingsGet, projectSettingsPatch, projectRemove,
+        projectHistoryGet, projectHistorySet, projectGitPond, githubStatus, diskCleanupScan, diskCleanupRun,
+        notebookGet, notebookSave,
+        sessionTurns, sessionRevert, sessionFork, sessionEdit,
+        chatSearch,
+        canvasList, canvasCreate, canvasDetail, canvasStream, canvasArtboard, canvasManage, artifactList, artifactStream, pondChanges, showStream, showAck,
     ]
 }

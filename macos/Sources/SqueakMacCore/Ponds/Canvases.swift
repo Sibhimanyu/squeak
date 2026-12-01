@@ -120,19 +120,19 @@ public enum CanvasStreamEvent: Sendable, Equatable {
 extension NativeHostClient {
     /// A pond's canvases, newest first. A host without the route answers 404: the caller shows an empty list.
     public func canvases(projectId: String) async throws -> [CanvasSummary] {
-        let data = try await call("GET", "/native/projects/\(Self.id(projectId))/canvases", timeout: 15)
+        let data = try await call(NativeRoutes.canvasList, projectId, timeout: 15)
         return try JSONDecoder.native(CanvasList.self, data).canvases.compactMap(\.value)
     }
 
     /// Makes a canvas of `kind` in the pond's main folder; returns its row.
     public func createCanvas(projectId: String, title: String, kind: CanvasKind) async throws -> CanvasSummary {
         let body: NativeJSON = .object(["title": .string(title), "kind": .string(kind.rawValue)])
-        let data = try await call("POST", "/native/projects/\(Self.id(projectId))/canvases", body: body, timeout: 15)
+        let data = try await call(NativeRoutes.canvasCreate, projectId, body: body, timeout: 15)
         return try JSONDecoder.native(CanvasCreated.self, data).canvas
     }
 
     public func canvasDetail(path: String) async throws -> CanvasDetail {
-        let data = try await call("GET", "/native/canvases?path=\(Self.id(path))", timeout: 15)
+        let data = try await call(NativeRoutes.canvasDetail, query: "?path=\(Self.id(path))", timeout: 15)
         return try JSONDecoder.native(CanvasDetail.self, data)
     }
 
@@ -147,7 +147,7 @@ extension NativeHostClient {
                 var backoff = minBackoff
                 while !Task.isCancelled {
                     guard let token = host.tokenProvider() else { try? await sleep(maxBackoff); continue }
-                    let request = HTTPRequest(url: host.url("/native/canvases/stream?path=\(Self.id(path))"), headers: ["x-squeak-token": token], timeout: 90)
+                    let request = HTTPRequest(url: host.url(NativeRoutes.canvasStream.path() + "?path=\(Self.id(path))"), headers: ["x-squeak-token": token], timeout: 90)
                     var parser = SSEParser()
                     var absent = false
                     do {

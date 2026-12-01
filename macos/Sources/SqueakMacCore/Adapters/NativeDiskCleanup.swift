@@ -70,7 +70,7 @@ public struct ArchiveOutcome: Sendable, Equatable, Decodable {
 extension NativeHostClient {
     public func diskCleanupScan(pondId: String? = nil) async throws -> CleanupScan {
         let q = pondId.map { "?pond=\(Self.id($0))" } ?? ""
-        return try JSONDecoder.native(CleanupScan.self, try await call("GET", "/native/disk-cleanup\(q)", timeout: 600))
+        return try JSONDecoder.native(CleanupScan.self, try await call(NativeRoutes.diskCleanupScan, query: q, timeout: 600))
     }
 
     /// Exactly these items; `confirmUnsaved` ids are the ones with unsaved work the person ticked on purpose.
@@ -78,27 +78,27 @@ extension NativeHostClient {
         let items: [NativeJSON] = ids.map { .object(["id": .string($0), "confirmUnsaved": .bool(confirmUnsaved.contains($0))]) }
         let q = pondId.map { "?pond=\(Self.id($0))" } ?? ""
         let body: NativeJSON = .object(["items": .array(items), "alsoOnGitHub": .bool(alsoOnGitHub)])
-        return try JSONDecoder.native(CleanupResult.self, try await call("POST", "/native/disk-cleanup\(q)", body: body, timeout: 900, maybeSent: true))
+        return try JSONDecoder.native(CleanupResult.self, try await call(NativeRoutes.diskCleanupRun, query: q, body: body, timeout: 900, maybeSent: true))
     }
 
     /// An archived stream's merged branch. The host refuses (409) anything not merged.
     public func deleteBranch(workspaceId: String, alsoOnGitHub: Bool) async throws -> BranchDeleteResult {
         let body: NativeJSON = .object(["alsoOnGitHub": .bool(alsoOnGitHub)])
         return try JSONDecoder.native(
-            BranchDeleteResult.self, try await call("POST", "/native/workspaces/\(Self.id(workspaceId))/delete-branch", body: body, timeout: 60))
+            BranchDeleteResult.self, try await call(NativeRoutes.workspaceDeleteBranch, workspaceId, body: body, timeout: 60))
     }
 
     public func archiveReportingBranch(workspaceId: String, force: Bool = false) async throws -> ArchiveOutcome {
         let body: NativeJSON = .object(force ? ["force": .bool(true)] : [:])
         return try JSONDecoder.native(
-            ArchiveOutcome.self, try await call("POST", "/native/workspaces/\(Self.id(workspaceId))/archive", body: body, timeout: 60))
+            ArchiveOutcome.self, try await call(NativeRoutes.workspaceArchive, workspaceId, body: body, timeout: 60))
     }
 
     /// Remove from Squeak and also clean its streams' folders the same way as Clean up disk (safe ones only).
     /// `endPond`: the person has been told that removing the project deletes its shared Pond for everyone; the host ends the Pond first.
     public func removeProject(projectId: String, cleaningStreams: Bool, endPond: Bool = false) async throws -> CleanupResult? {
         let query = [cleaningStreams ? "cleanup=1" : nil, endPond ? "endPond=1" : nil].compactMap { $0 }.joined(separator: "&")
-        let data = try await call("DELETE", "/native/projects/\(Self.id(projectId))\(query.isEmpty ? "" : "?" + query)", timeout: cleaningStreams || endPond ? 900 : 15)
+        let data = try await call(NativeRoutes.projectRemove, projectId, query: query.isEmpty ? "" : "?" + query, timeout: cleaningStreams || endPond ? 900 : 15)
         struct Reply: Decodable { var cleanup: CleanupResult? }
         return (try? JSONDecoder().decode(Reply.self, from: data))?.cleanup
     }
