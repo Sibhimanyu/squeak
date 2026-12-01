@@ -564,8 +564,9 @@ export class Room extends EventEmitter {
   }
 
   /**
-   * The only things that wake a Duck from the Room: an @mention of it (by a person or another Duck), and a comment
-   * on its own spec+plan card. Chatting never does. `deliver` queues behind a running turn, so it lands between turns.
+   * The only things that wake a Duck from the Room: an @mention of it (by a person or another Duck, never Squeak's own
+   * lines), and a person's comment on its own spec+plan card. Chatting never does. (A Task reaches its Duck through
+   * the Tasks' send/start, the decider's pick or a hand-off, not through here.) `deliver` queues behind a running turn, so it lands between turns.
    */
   private wake(row: RoomPostRow): void {
     const deliver = this.options.deliver;
@@ -580,7 +581,8 @@ export class Room extends EventEmitter {
           `[Room] ${row.authorName} commented on your plan "${card.text}":\n${row.text.trim()}`,
         );
       }
-      if (row.text && row.kind === "message") {
+      // Squeak's own lines (a Stream line, a status) never wake anyone, open or Closed.
+      if (row.text && row.kind === "message" && row.authorKind !== "squeak") {
         for (const duck of this.store.listDucks(row.projectId)) {
           const sid = duck.currentSessionId;
           if (!sid || sid === row.sessionId || targets.has(sid)) continue;
@@ -588,8 +590,7 @@ export class Room extends EventEmitter {
           // A message that is already a Task routed to this Duck reaches it as the Task, not as a second nudge.
           if (this.routedTo(row.id, duck.id)) continue;
           if (duck.state === "closed") {
-            // Anyone's mention gives a Closed Duck work (ADR 0007); only Squeak's own lines never do.
-            if (row.authorKind === "squeak") continue;
+            // Anyone's mention gives a Closed Duck work (ADR 0007).
             this.setOpenById(duck.id, true);
             woke.add(sid);
           }
