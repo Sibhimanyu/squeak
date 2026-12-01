@@ -202,6 +202,19 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
   if (store instanceof CatalystStore) store.watchInvites(() => service.invitationsChanged());
   const artifactsOf = new Artifacts({ store: deps.store });
   const bridge = new FlotillaBridge(service, hostPortFor(deps), {
+    // A Duck closing, opening or renamed in the Room: its thread documents are rewritten.
+    ...(deps.room
+      ? {
+          ducks: (onChange: (sessionId: string) => void) => {
+            const room = deps.room!;
+            const onThread = (f: { thread: { sessionId?: string | null } }): void => {
+              if (f.thread.sessionId) onChange(f.thread.sessionId);
+            };
+            room.on("thread", onThread);
+            return () => void room.off("thread", onThread);
+          },
+        }
+      : {}),
     // A member's thread on this Mac: in the pond's folder (Main for a git pond), always asking first.
     startChat: (projectId, spec) => startInPond(deps.starter, projectId, spec),
     // What a member of a pond may be handed: outputs from non-private chats, never source code.

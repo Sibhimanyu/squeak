@@ -107,6 +107,11 @@ export interface BridgeOptions {
   artifacts?: (projectId: string, privateSessionIds: ReadonlySet<string>) => Array<ShareableArtifactRow>;
   /** The permission mode a member's thread starts in (the owner's default); `bypassPermissions` is never honoured. */
   permissionModeFor?: (pondId: string) => string | undefined;
+  /**
+   * Tells the bridge when a chat's Duck may have changed (renamed, closed or opened): subscribes the callback and
+   * returns the unsubscribe. Without it the thread document waits for the next title, mode or status event.
+   */
+  ducks?: (onChange: (sessionId: string) => void) => () => void;
 }
 
 // "cancelling" is the old name of "stopping", still read for older data.
@@ -192,6 +197,7 @@ export class FlotillaBridge {
       () => this.service.setOwnerStarter(null),
       () => this.service.setReplayer(null),
     );
+    if (this.options.ducks) this.detach.push(this.options.ducks((sessionId) => this.noteDuck(sessionId)));
     for (const { pondId, threadId } of this.service.ownThreads()) this.track(pondId, threadId);
   }
 
@@ -503,6 +509,28 @@ export class FlotillaBridge {
               ...this.statusPatch(t, t.state),
               ...this.duckFields(this.service.localThread(t.pondId, t.threadId)?.sessionId),
             })
+            .catch(() => undefined),
+        () => undefined,
+      );
+    }
+  }
+
+  /**
+   * A chat's Duck may have changed: each shared thread of it whose document differs from the Duck's name or Open flag now
+   * is rewritten in the bridge's write order. The thread's local record holds what was last published, so an event that
+   * changes nothing writes nothing, and the write itself emits nothing here.
+   */
+  noteDuck(sessionId: string): void {
+    for (const t of this.tracked.get(sessionId) ?? []) {
+      const local = this.service.localThread(t.pondId, t.threadId);
+      if (!local || local.private) continue;
+      const now = this.duckFields(sessionId);
+      if (now.open === undefined) continue;
+      if (now.open === local.open && (now.duckName === undefined || now.duckName === local.duckName)) continue;
+      this.chain = this.chain.then(
+        () =>
+          this.service
+            .updateThread(t.pondId, t.threadId, { ...this.statusPatch(t, t.state), ...this.duckFields(sessionId) })
             .catch(() => undefined),
         () => undefined,
       );
