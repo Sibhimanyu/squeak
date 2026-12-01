@@ -55,6 +55,15 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
   `room-sync.ts` through `RoomPort.can`. Deep: small interface (one function plus the map), lots of cases behind it.
   It is the best module in the area. Its weakness is who is allowed to skip it (5.1).
 
+### 2.3b `pond-registry.ts` (`PondRegistry`, 05.9, split 1 of `FlotillaService`)
+
+- Owns the local Ponds map and `ponds.json` (load with the `readPondLocation` repair, `get`/`all`/`set`/`remove`/`save`,
+  `ofProject`/`findOfProject`), the leave skips (`leftUntil`: `skipLeft`, `unskipLeft`, `clearLeft`, `pruneLeft`) and
+  `snapshot.json` (`snapshot`, `snapshotIds`, `remember`, `forgetSnapshot`). It decides nothing about a Pond.
+- `FlotillaService` keeps its public methods and delegates through `this.registry`; the private `pondsFile` getter stays only
+  for tests that write a stored record. Pinned by `pond-registry.test.ts`. Left in `service.ts` for 05.10/05.11: standing,
+  members, threads, views, invites, account sync, the `WRITES` prototype patch.
+
 ### 2.4 `pond-ending.ts` (324): `PondEnding`
 
 - One module for every way a relationship with a Pond ends, plus `share` (`pond-ending.ts:1-20`). Interface:
