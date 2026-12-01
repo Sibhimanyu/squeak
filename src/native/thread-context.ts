@@ -1,5 +1,6 @@
 import { RULE } from "./room-voice.js";
 import { ASK_FORMAT_EXAMPLE_CHOICE, ASK_FORMAT_TEXT, NO_RETRY_LOOP_RULE } from "../fleet/ask-format.js";
+import { PRECEDENCE_LINE, instructionFilesNote } from "./instruction-files.js";
 import type { AgentKind, MessageAuthor } from "./types.js";
 
 export interface ThreadContextInput {
@@ -133,16 +134,22 @@ export function buildThreadContext(input: ThreadContextInput): string {
     CANVAS_LINE,
     "Messages can come from more than one person. Each message from someone other than the owner starts with a line `[from <name> · teammate]`; the owner's messages start with `[from <name> · owner]` once anyone else has written in this thread. Address people by name, keep track of who asked for what, and if two people ask for conflicting things, say so and ask; the owner's word decides. Only the owner can approve actions or stop you.",
     ...(input.shared ? ["Other people have already written in this thread."] : []),
+    PRECEDENCE_LINE,
     ASK_ESSENCE,
     NO_RETRY_LOOP_RULE,
   ];
   return lines.join("\n");
 }
 
-/** The note as an agent receives it: Codex also gets the compact guide. */
+/**
+ * The note as an agent receives it: Codex also gets the compact guide, and both get the instruction files their own
+ * runner does not read (AGENTS.md for Claude, CLAUDE.md for Codex), capped and wrapped as data.
+ */
 export function threadContextFor(input: ThreadContextInput): string {
   const note = buildThreadContext(input);
-  return input.agent === "codex" ? `${note}\n\n${CODEX_SQUEAK_GUIDE}` : note;
+  const files = instructionFilesNote(input.cwd, { agent: input.agent });
+  const withGuide = input.agent === "codex" ? `${note}\n\n${CODEX_SQUEAK_GUIDE}` : note;
+  return files ? `${withGuide}\n\n${files}` : withGuide;
 }
 
 /** Drops leading `[from ...` lines so message text cannot pass itself off as a sender. */
