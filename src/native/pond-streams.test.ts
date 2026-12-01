@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PondStreams } from "./pond-streams.js";
 import { Placement } from "./placement.js";
+import { SetUpCopies } from "./set-up-copies.js";
 import { NativeStore } from "./store.js";
 import { WorkspaceManager } from "./workspaces.js";
 
@@ -199,6 +200,116 @@ describe("Streams Git knows about", () => {
     const views = r.streams.streamsOf(r.project.id);
     expect(views.map((v) => v.branch).sort()).toEqual(["main", "mine"]);
   });
+});
+
+describe("a working copy made outside Squeak sets itself up once (11.6b)", () => {
+  const sh = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } });
+
+  function outsideRig(supportDir?: string) {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pond-outside-")));
+    const root = path.join(base, "demo");
+    fs.mkdirSync(path.join(root, ".squeak"), { recursive: true });
+    sh(root, "init", "-q", "-b", "main");
+    sh(root, "config", "user.email", "t@example.com");
+    sh(root, "config", "user.name", "t");
+    fs.writeFileSync(path.join(root, "a.txt"), "one\n");
+    fs.writeFileSync(
+      path.join(root, ".squeak", "streams.json"),
+      JSON.stringify({ copy: [".env", "notes.txt"], setup: ["echo ran >> setup.log"] }),
+    );
+    fs.writeFileSync(path.join(root, ".gitignore"), ".env\nnotes.txt\nsetup.log\n");
+    fs.writeFileSync(path.join(root, ".env"), "SECRET=pond\n");
+    fs.writeFileSync(path.join(root, "notes.txt"), "from the pond\n");
+    sh(root, "add", ".");
+    sh(root, "commit", "-q", "-m", "init");
+    const store = new NativeStore(":memory:");
+    const support = supportDir ?? path.join(base, "support");
+    const workspaces = new WorkspaceManager({
+      store,
+      workspacesRoot: path.join(base, "ws"),
+      setUpCopies: new SetUpCopies(support),
+    });
+    const asked: string[][] = [];
+    workspaces.setSetupApprover(async (_ws, commands) => {
+      asked.push(commands);
+      return "allowed";
+    });
+    const project = store.createProject({ name: "demo", rootPath: root, defaultBranch: "main" });
+    const placement = new Placement({ store, workspaces });
+    const runGit = async (dir: string, args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+    const streams = new PondStreams({ store, placement, runGit, workspaces });
+    const outside = path.join(base, "x");
+    sh(root, "worktree", "add", outside, "-b", "x");
+    const join = async () => {
+      await streams.refresh(project.id);
+      const view = streams.streamsOf(project.id).find((v) => v.branch === "x")!;
+      const s = store.createSession({ cwd: outside, agent: "claude", model: "m", permissionMode: "default" });
+      const duck = store.duckForSession(s.id, project.id)!;
+      return streams.join(duck.id, view);
+    };
+    const settled = () =>
+      vi.waitFor(() => expect(store.listWorkspaces(project.id).map((w) => w.state)).toEqual(["ready"]), {
+        timeout: 20_000,
+      });
+    return { base, root, outside, store, project, streams, asked, join, settled, workspaces, support };
+  }
+
+  it(
+    "runs the copies and the setup on the first join, and joining again runs nothing",
+    { timeout: 60_000 },
+    async () => {
+      const r = outsideRig();
+      await r.join();
+      await r.settled();
+      expect(fs.readFileSync(path.join(r.outside, ".env"), "utf8")).toBe("SECRET=pond\n");
+      expect(fs.readFileSync(path.join(r.outside, "setup.log"), "utf8")).toBe("ran\n");
+      expect(r.asked).toEqual([["echo ran >> setup.log"]]);
+
+      // Leave and join the same folder again: no second copy, no second setup, no second question.
+      fs.rmSync(path.join(r.outside, ".env"));
+      const row = r.store.listWorkspaces(r.project.id)[0]!;
+      r.workspaces.setUpAdopted(row);
+      r.store.setWorkspaceState(row.id, "archived");
+      await r.join().catch(() => undefined);
+      await new Promise((res) => setTimeout(res, 300));
+      expect(r.store.getWorkspace(row.id)!.state).toBe("archived");
+      expect(fs.existsSync(path.join(r.outside, ".env"))).toBe(false);
+      expect(fs.readFileSync(path.join(r.outside, "setup.log"), "utf8")).toBe("ran\n");
+      expect(r.asked).toHaveLength(1);
+    },
+  );
+
+  it(
+    "never overwrites a file the working copy already has, and still asks for the repo-file commands",
+    { timeout: 60_000 },
+    async () => {
+      const r = outsideRig();
+      fs.writeFileSync(path.join(r.outside, "notes.txt"), "set up by hand\n");
+      await r.join();
+      await r.settled();
+      expect(fs.readFileSync(path.join(r.outside, "notes.txt"), "utf8")).toBe("set up by hand\n");
+      expect(fs.readFileSync(path.join(r.outside, ".env"), "utf8")).toBe("SECRET=pond\n");
+      expect(r.asked).toHaveLength(1);
+    },
+  );
+
+  it(
+    "a damaged record means not set up yet: it asks again and still never overwrites",
+    { timeout: 60_000 },
+    async () => {
+      const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pond-support-")));
+      fs.writeFileSync(path.join(base, "set-up-copies.json"), "{not json");
+      const r = outsideRig(base);
+      fs.writeFileSync(path.join(r.outside, ".env"), "MINE=1\n");
+      await r.join();
+      await r.settled();
+      expect(fs.readFileSync(path.join(r.outside, ".env"), "utf8")).toBe("MINE=1\n");
+      expect(r.asked).toHaveLength(1);
+      expect(JSON.parse(fs.readFileSync(path.join(base, "set-up-copies.json"), "utf8"))).toEqual([r.outside]);
+      expect((fs.statSync(path.join(base, "set-up-copies.json")).mode & 0o777).toString(8)).toBe("600");
+    },
+  );
 });
 
 describe("live Streams (11.3b)", () => {

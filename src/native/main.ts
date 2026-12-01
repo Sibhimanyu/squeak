@@ -15,6 +15,7 @@ import { DEFAULT_HOST_PORT, mcpEndpointAt, NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
 import { PondStreams } from "./pond-streams.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
+import { SetUpCopies } from "./set-up-copies.js";
 import { WorkspaceManager } from "./workspaces.js";
 import { createFlotilla, flotillaEnabled, type Flotilla } from "../flotilla/index.js";
 import { agentSdkPresent, prefetchAgentSdk } from "./agent-sdk.js";
@@ -111,7 +112,7 @@ export async function runHost(supportDir: string): Promise<void> {
     /* only tidying old noise */
   }
   new RoomSummariser({ host, store, room }).start();
-  const workspaces = new WorkspaceManager({ store });
+  const workspaces = new WorkspaceManager({ store, setUpCopies: new SetUpCopies(supportDir) });
   // One place starts every chat: the jobs, the agent tools, the Planner and the routes all go through the starter.
   const sources = new WorkspaceSources({ store, workspaces });
   const placement = new Placement({ store, workspaces, sources });
@@ -236,7 +237,10 @@ export async function runHost(supportDir: string): Promise<void> {
     placement,
     starter,
     // `/state.pondStreams` (11.3a): the daemon reads this cached snapshot, never git.
-    pondStreams: new PondStreamsSnapshot({ store, streams: new PondStreams({ store, placement, watch: true }) }),
+    pondStreams: new PondStreamsSnapshot({
+      store,
+      streams: new PondStreams({ store, placement, workspaces, watch: true }),
+    }),
     room,
     jobs,
     notebook,
