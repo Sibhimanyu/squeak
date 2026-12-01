@@ -214,6 +214,19 @@ describe("DucklingTracker", () => {
     expect(t.list(Date.parse(at(6))).running).toBe(0);
   });
 
+  it("Stop ends every Duckling of the turn: background helpers and ones a closed process left unknown", () => {
+    const t = new DucklingTracker();
+    t.feed(call("toolu_bg", { description: "scan", prompt: "p", run_in_background: true }, 0));
+    t.feed(call("toolu_sh", { command: "npm run dev", run_in_background: true }, 1, "Bash"));
+    t.feed(call("toolu_lost", { description: "lost", prompt: "p", run_in_background: true }, 1));
+    t.settle(false);
+    expect(t.list(Date.parse(at(2))).items.map((i) => i.status)).toContain("unknown");
+    t.feed(row("agent", "error", { type: "error", content: "aborted by user" }, 5));
+    const list = t.list(Date.parse(at(6)));
+    expect(list.running).toBe(0);
+    expect(list.items.map((i) => i.status)).toEqual(["stopped", "stopped", "stopped"]);
+  });
+
   it("steps come from the helper's own rows", () => {
     const t = new DucklingTracker();
     const launch = call("toolu_a", { description: "scan", prompt: "p", run_in_background: true }, 0);

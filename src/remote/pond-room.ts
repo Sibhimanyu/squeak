@@ -70,6 +70,8 @@ export type PondRoomItem =
       stateLabel: string;
       /** The one quiet line: "→ given to Pixel (related to the icon work)". */
       routing?: string;
+      /** A person stopped its Duck (08.5): the Task is held; `stateLabel` reads "Stopped by <by>". Additive. */
+      stopped?: { by: string };
       /** Done: the Duck's one sentence. */
       result?: string;
       /** The Owner may drop it. */
@@ -290,6 +292,8 @@ export function buildPondRoom(pondId: string, read: PhoneRoomRead): PondRoomDoc 
     const proposed = task.proposed === true && state === "waiting";
     const result = state === "done" ? clip(str(task.result), LINE_MAX) : "";
     const routing = routingLine(task);
+    const stop = rec(task.stopped);
+    const stoppedBy = state === "working" && stop ? clip(str(stop.by), 60) : "";
     entries.push({
       at,
       order: 2,
@@ -299,7 +303,8 @@ export function buildPondRoom(pondId: string, read: PhoneRoomRead): PondRoomDoc 
         taskId: id,
         title: clip(str(task.title) || str(task.text) || "New task", 120),
         state: state as "waiting" | "working" | "blocked" | "done",
-        stateLabel: proposed ? "Suggested" : (STATE_LABEL[state] ?? state),
+        stateLabel: proposed ? "Suggested" : stoppedBy ? `Stopped by ${stoppedBy}` : (STATE_LABEL[state] ?? state),
+        ...(stoppedBy ? { stopped: { by: stoppedBy } } : {}),
         ...(routing ? { routing } : {}),
         ...(result ? { result } : {}),
         ...(!member && state !== "done" ? { canDrop: true as const } : {}),

@@ -508,9 +508,13 @@ export class DucklingTracker {
     if (summary && !task.summary) task.summary = clip(summary, SUMMARY_CHARS);
   }
 
-  /** Stop ends every running helper: the process is closed and nothing will report. */
+  /**
+   * Stop ends every helper of the turn that is still going, background ones included, and those left "unknown" by a
+   * closed process: the process is closed and nothing will report.
+   */
   stopRunning(at: string): void {
-    for (const t of this.tasks.values()) if (t.status === "running") this.end(t, "stopped", at);
+    for (const t of this.tasks.values())
+      if (t.status === "running" || t.status === "unknown") this.end(t, "stopped", at);
   }
 
   /**

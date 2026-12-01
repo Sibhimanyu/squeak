@@ -48,7 +48,7 @@ export interface HostPort {
   ): Promise<{ queued: boolean }>;
   respond(requestId: string, resolution: Resolution): void;
   /** Ends the chat's running turn (the Stop button). Without it this Mac refuses a `stop` command. */
-  stop?(id: string): Promise<void>;
+  stop?(id: string, by?: string): Promise<void>;
   /** A Squeak note in the chat, so the starter's own transcript says who sent what. */
   note(id: string, text: string, by: string): void;
   /** While a member's work runs, nothing is auto-allowed by the chat's rules. */
@@ -603,7 +603,7 @@ export class FlotillaBridge {
     if (cmd.kind === "stop") {
       // Verified as the Owner's already (service.verifyCommand): any non-private Duck, never a Member's say-so.
       if (!this.host.stop) throw new FlotillaError("this Mac cannot stop a duck");
-      await this.host.stop(thread.sessionId);
+      await this.host.stop(thread.sessionId, from.name);
     }
   }
 

@@ -120,6 +120,13 @@ export interface RoomTask {
     status: "asking" | "allowed" | "denied";
   };
   handedTo?: { sessionId: string; duckId?: string; title: string; turnId?: string; newThread: boolean };
+  /**
+   * A person pressed Stop on the Duck holding this Task (08.5): it stays `working` and held (the Duck keeps it) until
+   * someone continues or drops it. `by` is that person's display name, `at` when. Additive; absent when not stopped.
+   */
+  stopped?: { by: string; at: number };
+  /** Set by Continue: the next turn the chat starts is this Task's, whatever its words. Never sent anywhere. */
+  resumedAt?: number;
   createdAt: number;
   updatedAt: number;
 }
@@ -1258,8 +1265,8 @@ export class RoomTasks extends EventEmitter {
       throw new TaskError("role is only for go, allow and new, and must be text", 400);
     }
     const action = body.action;
-    if (!["go", "new", "drop", "allow", "deny", "reroute", "approve"].includes(action as string)) {
-      throw new TaskError("action must be go, new, drop, allow, deny, reroute or approve", 400);
+    if (!["go", "new", "drop", "allow", "deny", "reroute", "approve", "continue"].includes(action as string)) {
+      throw new TaskError("action must be go, new, drop, allow, deny, reroute, approve or continue", 400);
     }
     if (body.messageIds !== undefined && !["go", "allow", "new"].includes(action as string)) {
       throw new TaskError("messageIds is only for go, allow and new", 400);
@@ -1288,6 +1295,8 @@ export class RoomTasks extends EventEmitter {
     if (action === "drop") {
       if (job.state === "dropped") throw new TaskError("That task was already dropped.", 409);
       if (job.state === "done") throw new TaskError("That task is done.", 409);
+    } else if (action === "continue") {
+      if (job.state !== "working" || !job.stopped) throw new TaskError("That task is not stopped.", 409);
     } else if (job.state !== "waiting") {
       throw new TaskError(
         job.state === "dropped" ? "That task was dropped." : "That task has already been taken up by a Duck.",
@@ -1322,10 +1331,13 @@ export class RoomTasks extends EventEmitter {
           if (approved.inLine) queueMicrotask(() => this.startSoon(projectId));
           return approved;
         }
+        case "continue":
+          return this.continueStopped(projectId, job);
         case "drop": {
           const was = job.state as TaskState;
           const sid = job.handedTo?.sessionId;
           job.state = "dropped";
+          delete job.stopped;
           delete job.inLine;
           delete job.approval;
           const dropped = this.save(projectId, job);
@@ -1486,6 +1498,40 @@ export class RoomTasks extends EventEmitter {
     return pick;
   }
 
+  /**
+   * Continue on a Task a person stopped: the Duck still holds it, so it is told once to carry on, and the next turn
+   * its chat starts is followed as the Task's. A send that fails leaves the Task stopped.
+   */
+  private async continueStopped(projectId: string, job: RoomTask): Promise<RoomTask> {
+    const to = job.handedTo;
+    if (!to) throw new TaskError("That task is not stopped.", 409);
+    const by = job.stopped?.by;
+    try {
+      await this.o.send(
+        to.sessionId,
+        `[Room] The task "${job.title}" was stopped${by ? ` by ${by}` : ""}. Continue it where you left off.`,
+      );
+    } catch (error) {
+      throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
+    }
+    delete job.stopped;
+    delete to.turnId;
+    job.resumedAt = this.now();
+    job.updatedAt = job.resumedAt;
+    return this.save(projectId, job);
+  }
+
+  /**
+   * A person pressed Stop on this chat (08.5): every working Task it holds is marked stopped by them, so the turn
+   * ending as a stop leaves it held instead of blocked. Other ways a turn is stopped (a steer, an archive) pass no name.
+   */
+  noteStopped(sessionId: string, by: string): void {
+    for (const [projectId, job] of this.activeFor(sessionId)) {
+      job.stopped = { by, at: this.now() };
+      this.save(projectId, job);
+    }
+  }
+
   /** Hands the job to `duck`: the next turn of its current chat when that is in the place, else a fresh session there. */
   private async handTo(
     projectId: string,
@@ -1625,7 +1671,7 @@ export class RoomTasks extends EventEmitter {
   /** No turn matched a working Task: once its chat has stopped for `TASK_UNBOUND_MS` it did not finish, so it is blocked. */
   private settleUnbound(projectId: string, job: RoomTask): RoomTask {
     const to = job.handedTo;
-    if (!to || job.state !== "working" || this.now() - job.updatedAt < TASK_UNBOUND_MS) return job;
+    if (!to || job.state !== "working" || job.stopped || this.now() - job.updatedAt < TASK_UNBOUND_MS) return job;
     const session = this.o.store.getSession(to.sessionId);
     if (session && !session.archivedAt && isBusyStatus(session.status)) return job;
     job.state = "blocked";
@@ -1649,15 +1695,18 @@ export class RoomTasks extends EventEmitter {
       : turns.find(
           (t) =>
             t.startedAt >= job.updatedAt - 10_000 &&
-            oneLine(stripAttachmentLines(t.prompt)) === want &&
+            (job.resumedAt !== undefined || oneLine(stripAttachmentLines(t.prompt)) === want) &&
             !taken.has(`${to.sessionId}:${t.turnId}`),
         );
     if (!turn) return this.settleUnbound(projectId, job);
     const before = JSON.stringify(job);
     to.turnId = `${to.sessionId}:${turn.turnId}`;
+    delete job.resumedAt;
     if (turn.endedAt !== undefined) {
       const was = job.state as TaskState;
-      job.state = turn.outcome === "finished" ? "done" : "blocked";
+      // A turn a person stopped leaves the Task held (still working, marked stopped), not blocked.
+      job.state = turn.outcome === "finished" ? "done" : job.stopped ? "working" : "blocked";
+      if (job.state === "done") delete job.stopped;
       if (job.state === "done" && was !== "done") {
         try {
           this.o.onTaskDone?.(to.sessionId);

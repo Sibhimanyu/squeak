@@ -43,6 +43,7 @@ squeak-e2e` first, or it tests yesterday's phone. A format an older phone
   only while presence names the pond's Room (`room`) and caps name `pondroom`, rows already decided on the Mac, actions are
   `pond` ops `room-post`/`room-task`/`room-drop` with strict keys. Never let the phone decide a Task state, a routing line or
   who may post.
+- **A stopped Task is still `working` on every wire** (08.5): `stopped {by, at}` is an optional field on the Task, the Members' `rtasks` document and the phone's Room row (`stopped {by}`, `stateLabel` "Stopped by …"). Never add a state for it; surfaces draw `stopped`, the daemon decides (`continue` and `drop` are `act` actions).
 - **The phone gets less of a working turn than the Mac window**: the newest
   six steps, each clipped to 200 characters, no timestamps, and only while
   the session works — what leaves the Mac is only what the phone renders.

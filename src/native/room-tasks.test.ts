@@ -601,6 +601,60 @@ describe("tasks", () => {
     await expect(r.jobs.act(r.pid, t.id, { action: "drop" })).rejects.toThrow(/already dropped/);
   });
 
+  it("Stop from a person leaves the Task held and names who stopped it; Continue and Drop act on it", async () => {
+    const r = rig();
+    r.jobs.attach(r.room as any);
+    const s = r.chat("Layout builder");
+    const t = r.jobs.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
+    await r.jobs.act(r.pid, t.id, { action: "go" });
+    r.sent.length = 0;
+    r.jobs.noteStopped(s.id, "Sibhi");
+    r.turn(s, "u1", "fix the layout builder spacing", 0, { minAgo: 0, outcome: "stopped" });
+    const held = r.jobs.reconcileJob(r.pid, r.jobs.get(t.id)!.job);
+    expect(held.state).not.toBe("blocked");
+    expect(held.handedTo?.sessionId).toBe(s.id);
+    expect(held.stopped?.by).toBe("Sibhi");
+    expect(typeof held.stopped?.at).toBe("number");
+    // reading it again does not turn it blocked
+    expect(r.jobs.list(r.pid)[0]!.stopped?.by).toBe("Sibhi");
+
+    const resumed = await r.jobs.act(r.pid, t.id, { action: "continue" });
+    expect(resumed.stopped).toBeUndefined();
+    expect(resumed.state).toBe("working");
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]!.id).toBe(s.id);
+    // continue is for a stopped Task only
+    await expect(r.jobs.act(r.pid, t.id, { action: "continue" })).rejects.toThrow(/not stopped/);
+
+    // Stop again, then Drop acts too
+    r.jobs.noteStopped(s.id, "Sibhi");
+    expect(r.jobs.get(t.id)!.job.stopped?.by).toBe("Sibhi");
+    const dropped = await r.jobs.act(r.pid, t.id, { action: "drop" });
+    expect(dropped.state).toBe("dropped");
+    expect(dropped.stopped).toBeUndefined();
+  });
+
+  it("a Stop that races a finishing turn leaves the Task done, and a stop nobody named stays blocked", async () => {
+    const r = rig();
+    r.jobs.attach(r.room as any);
+    const s = r.chat("Layout builder");
+    const t = r.jobs.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
+    await r.jobs.act(r.pid, t.id, { action: "go" });
+    r.jobs.noteStopped(s.id, "Sibhi");
+    r.turn(s, "u1", "fix the layout builder spacing", 0, { minAgo: 0, reply: "Fixed.", outcome: "done" });
+    const done = r.jobs.reconcileJob(r.pid, r.jobs.get(t.id)!.job);
+    expect(done.state).toBe("done");
+    expect(done.stopped).toBeUndefined();
+
+    const q = rig();
+    q.jobs.attach(q.room as any);
+    const s2 = q.chat("Other");
+    const t2 = q.jobs.fromMessage(q.pid, q.say("fix the other thing in the app").id);
+    await q.jobs.act(q.pid, t2.id, { action: "go" });
+    q.turn(s2, "u1", "fix the other thing in the app", 0, { minAgo: 0, outcome: "stopped" });
+    expect(q.jobs.reconcileJob(q.pid, q.jobs.get(t2.id)!.job).state).toBe("blocked");
+  });
+
   it("a working Task whose turn never shows up is blocked once its chat is idle, not working for good", async () => {
     let at = 1_000_000;
     const r = rig({ extra: { now: () => at } });
