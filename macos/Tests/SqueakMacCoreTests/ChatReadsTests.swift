@@ -64,4 +64,37 @@ import Testing
         let waiting = HostSession(key: key, state: .blocked).saying(.needs(.approval))
         #expect(!work.isWorking(waiting, now: now.addingTimeInterval(1)))
     }
+
+    // A stalled or looping turn is not "working" (the daemon draws it as needing you) but it still runs: Send must queue.
+    private var stalled: ChatStatus { ChatStatus(working: false, busy: true, needsYou: .init(reason: .stalled), recent: true) }
+    private var looping: ChatStatus { ChatStatus(working: false, busy: true, needsYou: .init(reason: .looping), recent: true) }
+
+    @Test func turnInFlightIsBusyEvenWhenNotWorking() {
+        let s = HostSession(key: key, state: .idle).saying(stalled)
+        #expect(!s.isWorkingNow && s.isTurnInFlight)
+        let l = HostSession(key: key, state: .idle).saying(looping)
+        #expect(!l.isWorkingNow && l.isTurnInFlight)
+        #expect(HostSession(key: key, state: .working).saying(.workingNow).isTurnInFlight)
+        #expect(!HostSession(key: key, state: .finished).saying(.quiet).isTurnInFlight)
+        #expect(!HostSession(key: key, state: .working).isTurnInFlight)
+    }
+
+    @Test func sendOverlayKeepsAStalledTurnInFlight() {
+        var work = OptimisticWork()
+        work.begin(at: now)
+        let t = now.addingTimeInterval(1)
+        #expect(work.isTurnInFlight(HostSession(key: key, state: .finished).saying(.quiet), now: t))
+        #expect(work.isTurnInFlight(HostSession(key: key, state: .idle).saying(stalled), now: t))
+        #expect(!OptimisticWork().isTurnInFlight(HostSession(key: key, state: .finished).saying(.quiet), now: now))
+        #expect(!OptimisticWork().isTurnInFlight(HostSession(key: key, state: .idle), now: now))
+    }
+
+    @Test func sendDecisionQueuesBehindAStalledTurn() {
+        #expect(SendDecision.midTurn(inFlight: true, turnOpen: nil))
+        #expect(SendDecision.midTurn(inFlight: false, turnOpen: true))
+        #expect(!SendDecision.midTurn(inFlight: false, turnOpen: false))
+        #expect(!SendDecision.midTurn(inFlight: false, turnOpen: nil))
+        let s = HostSession(key: key, state: .idle).saying(stalled)
+        #expect(SendDecision.midTurn(inFlight: s.isTurnInFlight, turnOpen: s.turnOpen))
+    }
 }

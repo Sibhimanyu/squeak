@@ -5,7 +5,12 @@ import Foundation
 /// has no recent reply: it draws as nothing.
 public extension HostSession {
     /// Something works on this chat: a turn, or a helper the daemon counts.
+    /// For drawing the glyph and the word; a gate must read `isTurnInFlight`.
     var isWorkingNow: Bool { chatStatus?.working == true }
+
+    /// A turn runs on this chat, even one the daemon calls stalled or looping (`working` false, `busy` true). Use it for
+    /// gates and the send-vs-queue choice; `isWorkingNow` stays for drawing.
+    var isTurnInFlight: Bool { chatStatus?.busy == true }
 
     /// The daemon says this chat needs the person for any reason, a failure not yet seen included: what the attention count,
     /// the duck and the menu-bar mark count.
@@ -40,4 +45,15 @@ public extension OptimisticWork {
     func isWorking(_ s: HostSession, now: Date) -> Bool {
         OptimisticWork.overlay([s], work: [s.key: self], now: now)[0].isWorkingNow
     }
+
+    /// Whether a turn runs on the chat once the Send overlay is applied (the overlay keeps `busy` true).
+    func isTurnInFlight(_ s: HostSession, now: Date) -> Bool {
+        OptimisticWork.overlay([s], work: [s.key: self], now: now)[0].isTurnInFlight
+    }
+}
+
+/// The send-vs-queue choice, pure so a test can hold it.
+public enum SendDecision {
+    /// A press of Send lands mid-turn (queue or steer) when a turn runs, stalled or looping included, or the host says one is open.
+    public static func midTurn(inFlight: Bool, turnOpen: Bool?) -> Bool { inFlight || turnOpen == true }
 }
