@@ -343,8 +343,9 @@ final class AppModel {
         get { chatStore.liveSteps }
         set { publishIfChanged(chatStore, \.liveSteps, newValue) }
     }
-    /// Every Pond's open tabs: app state owned by `TabStore` alone (nothing else computes a strip), so they survive Home, the
-    /// Dashboard, other ponds, Settings and a relaunch. A tab exists because the person opened it; Squeak adds none.
+    /// Every Pond's file, artifact and item tabs: app state owned by `TabStore` alone (nothing else computes a strip), so they
+    /// survive Home, the Dashboard, other ponds, Settings and a relaunch. A tab exists because the person opened it; Squeak adds
+    /// none. Duck tabs are not here: they are the daemon's Open Ducks of the Pond (`openDuckIds`).
     private(set) var tabStore = TabStore() { didSet { if tabStore != oldValue { settleSeen() } } }
 
     /// The key of a Pond's tab list: the Pond's id (its native project id, the directory key), read from the placement every
@@ -382,9 +383,24 @@ final class AppModel {
         SessionKey(stringValue: key).flatMap { session($0) }.map(TabItem.duckID(of:)) ?? TabItem.chatPrefix + key
     }
 
-    /// The tab row for a Pond: its saved Duck tabs as chats, in the saved order, nothing added, nothing hidden.
+    /// The Duck ids of a Pond's Duck tabs: the daemon's Open Ducks in the roster's order (newest activity first), less any whose
+    /// tab was closed this run. Nothing is saved; nothing is added by the Mac.
+    func openDuckIds(pond: String) -> [String] {
+        guard let project = PondsModel.shared.native(key: pond), !project.id.isEmpty else { return [] }
+        let open = RoomRoster.roster(RoomRosterStore.shared.model(for: project.id).list).open.map(\.id)
+        return tabStore.duckTabs(openIds: open)
+    }
+
+    /// Whether the chat's Duck has a tab: the roster lists it Open and its tab was not closed this run.
+    func hasDuckTab(_ s: HostSession) -> Bool {
+        guard let duck = s.duckId else { return false }
+        return openDuckIds(pond: tabPond(of: s)).contains(duck)
+    }
+
+    /// The tab row for a Pond: its Open Ducks as their newest chats, in the roster's order. A Duck whose chat the list does not
+    /// carry yet is not drawn (its tab shows again when it does).
     func streamThreads(_ workspace: SidebarWorkspace) -> [HostSession] {
-        tabStore.tabs(tabPond(workspace)).compactMap { chat(for: $0) }
+        openDuckIds(pond: tabPond(workspace)).compactMap { chat(for: .duck($0)) }
     }
 
     /// The one way into a thread from anywhere (Dashboard, sidebar, Needs you, pond page, search, notifications, the
@@ -395,13 +411,13 @@ final class AppModel {
         select(key)
     }
 
-    /// Opens the tab of the chat the person chose: switches to it when open, else inserts it after the current tab.
+    /// Opens the tab of the chat the person chose: a Duck closed this run shows again. Nothing is saved (the Open Ducks are the
+    /// tabs); the daemon's flag is not set here (08.3b).
     private func registerTab(_ key: SessionKey) {
         guard let s = session(key) else { return }
         let pond = tabPond(of: s)
         guard !pond.isEmpty else { if !pendingTabOpens.contains(key) { pendingTabOpens.append(key) }; return }
         tabStore.open(.of(s), in: pond)
-        saveTabs(pond)
     }
 
     /// A file tab opened in the Pond joins its list where it was opened (after the current tab), once; a tab restored from
@@ -453,12 +469,12 @@ final class AppModel {
         saveTabs(tabStore.prune(exists: { $0.kind != .file || !gone.contains($0.id) }))
     }
 
-    /// Closes a Duck's tab and only that (never whether it is open). Returns the chat of the tab that becomes current, if it is a chat.
+    /// Hides a Duck's tab for this run and only that (the daemon's flag is untouched until 08.3b, and nothing is saved: after a
+    /// relaunch, or when the Duck is chosen again, the tab is back). Returns the chat of the neighbouring Duck tab, if any.
     func closeDuckTab(_ s: HostSession, in workspace: SidebarWorkspace) -> SessionKey? {
-        let pond = tabPond(of: s)
-        let next = tabStore.close(.of(s), in: pond)
-        saveTabs(pond)
-        return next.flatMap { chat(for: $0)?.key }
+        let shown = openDuckIds(pond: tabPond(of: s))
+        let next = tabStore.closeDuck(TabItem.duckID(of: s), shown: shown)
+        return next.flatMap { chat(for: .duck($0))?.key }
     }
 
     /// Puts a chat, file or artifact tab where a drop (or the keyboard) landed it in the Pond's strip.
@@ -470,28 +486,23 @@ final class AppModel {
         return moved
     }
 
-    /// A tab whose thing no longer exists closes itself: a Duck with no live chat left (deleted, or every chat archived).
-    /// A chat the list merely does not carry yet (a partial snapshot) keeps its tab. Also turns `chat:<key>` tabs into
-    /// Duck ids as the chats are learned.
+    /// Forgets the Ducks hidden this run that the daemon no longer lists Open (closed or deleted there), so one that opens again
+    /// shows. A Duck's tab itself needs no pruning: the roster is the list.
     func pruneTabs() {
         flushPendingTabs()
-        let sessions = allSessions
-        var known = Set<String>(), alive = Set<String>()
-        for s in sessions {
-            let id = TabItem.duckID(of: s)
-            known.insert(id)
-            if s.archivedAt == nil { alive.insert(id) }
+        var open = Set<String>()
+        for pond in PondsModel.shared.liveKeys ?? [] {
+            guard let project = PondsModel.shared.native(key: pond), !project.id.isEmpty else { continue }
+            // A roster the daemon has not answered yet says nothing: nothing is forgotten until every one has.
+            guard let ducks = RoomRosterStore.shared.model(for: project.id).ducks else { return }
+            open.formUnion(ducks.lazy.filter(\.isOpen).map(\.id))
         }
-        // An old Ducks strip finds its Pond through its chats' placement (never by name).
-        var changed = Set(tabStore.adoptLegacy(in: defaults) { key in SessionKey(stringValue: key).flatMap { self.session($0) }.flatMap { PondsModel.shared.key(of: $0) } })
-        changed.formUnion(tabStore.adoptDucks { key in SessionKey(stringValue: key).flatMap { self.session($0)?.duckId } })
-        changed.formUnion(tabStore.prune(exists: { $0.kind != .duck || !known.contains($0.id) || alive.contains($0.id) }))
-        saveTabs(Array(changed))
+        tabStore.reconcileDucks(open: open)
     }
 
-    /// A Duck was deleted: its tab closes in every Pond.
+    /// A Duck was deleted: its tab goes at once, before the roster's next answer.
     func closeTabs(ofDuck id: String) {
-        saveTabs(tabStore.prune(exists: { $0 != .duck(id) }))
+        tabStore.hideDuck(id)
     }
 
     private func saveTabs(_ pond: String) { saveTabs([pond]) }
@@ -1456,7 +1467,7 @@ final class AppModel {
     /// opens a tab the person closed (or never opened); a pond with no such tab opens on its Dashboard.
     func resumableOpenChat(pond key: String) -> SessionKey? {
         guard let chat = resumableChat(pond: key), let s = session(chat), let place = stripPlace(of: chat),
-              tabStore.contains(.of(s), in: tabPond(of: s)) else { return nil }
+              hasDuckTab(s) else { return nil }
         return chat
     }
 

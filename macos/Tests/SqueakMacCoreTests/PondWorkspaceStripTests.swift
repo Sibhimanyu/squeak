@@ -144,8 +144,8 @@ import Testing
         let closedDiff = store.closePondItem(diff, in: pond)
         #expect(closedDiff)
         #expect(store.currentPondItem(pond) == nil)
-        #expect(store.tabs(pond) == [duck])
-        #expect(store.current(pond) == duck)
+        #expect(store.tabs(pond).isEmpty)   // the store never holds a Duck tab
+        #expect(store.current(pond) == nil)
     }
 
     @Test func closeCurrentDoesNothingWhenADuckOrPondPageIsShowing() {
@@ -160,20 +160,21 @@ import Testing
         #expect(store.pondItems(pond).isEmpty)
     }
 
-    @Test func pendingClassicMigrationPreservesItemsOpenedBeforePlacementWasKnown() throws {
+    @Test func aSavedDuckTabIsIgnoredAndItemsOpenedBeforeItStayKept() throws {
         let suite = "PondWorkspaceMigration-\(UUID())"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let old = #"{"strips":{"Same name/ducks":{"tabs":[{"kind":"thread","id":"chat"}]}}}"#
-        defaults.set(Data(old.utf8), forKey: TabStore.legacyKey)
-        var store = TabStore(restoring: defaults)
+        var store = TabStore()
         store.openPondItem(file, in: pond, focus: false)
         store.save(pond: pond, to: defaults)
+        // An older build also saved a Duck tab under the same Pond key.
+        let saved = try #require(defaults.data(forKey: TabStore.defaultsKey(pond)))
+        var json = try #require(JSONSerialization.jsonObject(with: saved) as? [String: Any])
+        json["tabs"] = [["kind": "duck", "id": "D"]]
+        defaults.set(try JSONSerialization.data(withJSONObject: json), forKey: TabStore.defaultsKey(pond))
 
         store = TabStore(restoring: defaults)
-        let adopted = store.adoptLegacy(in: defaults) { $0 == "chat" ? pond : nil }
-        #expect(adopted == [pond])
-        #expect(store.tabs(pond) == [.duck("chat:chat")])
+        #expect(store.tabs(pond).isEmpty)
         #expect(store.pondItems(pond) == [file])
     }
 

@@ -609,6 +609,12 @@ private struct WorkbenchTabs: View {
         .frame(height: Metrics.tabStrip)
         .dockDrop(.centre, wash: false)
         .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { stripWidth = $0 }
+        // The Duck tabs are the daemon's Open Ducks of the Pond: this strip keeps that roster fresh (one poll per Pond).
+        .task(id: PondsModel.shared.native(key: model.tabPond(workspace))?.id) {
+            if let id = PondsModel.shared.native(key: model.tabPond(workspace))?.id, !id.isEmpty {
+                RoomRosterStore.shared.model(for: id).keepFresh(host: model.nativeHost)
+            }
+        }
         // File tabs are saved with the strip: brought back once per run, if the file is still there.
         .task(id: files?.root) {
             guard let files, !files.restoredTabs else { return }

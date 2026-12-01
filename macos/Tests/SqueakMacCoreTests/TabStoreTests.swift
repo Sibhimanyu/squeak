@@ -3,7 +3,8 @@ import Testing
 @testable import SqueakMacCore
 
 @Suite struct TabStoreTests {
-    private let a = TabItem.duck("duck-a"), b = TabItem.duck("duck-b"), c = TabItem.duck("duck-c")
+    /// File tabs: the store owns no Duck tabs (the daemon's Open Ducks are the Duck tabs).
+    private let a = TabItem.file("/a"), b = TabItem.file("/b"), c = TabItem.file("/c")
     private func defaults() -> UserDefaults {
         let name = "TabStoreTests-\(UUID().uuidString)"
         let d = UserDefaults(suiteName: name)!
@@ -109,7 +110,6 @@ import Testing
         var store = TabStore()
         store.open(a, in: "p"); store.open(b, in: "p")
         store.close(a, in: "p")
-        store.adoptDucks { _ in nil }
         store.prune { _ in true }
         #expect(store.tabs("p") == [b])
     }
@@ -124,7 +124,7 @@ import Testing
         #expect(store.tabs("p") == [b, c, a])
         let again = store.move(a, to: .init(anchor: c, side: .after), in: "p")   // already there
         #expect(!again)
-        let r6 = store.move(a, to: .init(anchor: .duck("gone"), side: .before), in: "p")
+        let r6 = store.move(a, to: .init(anchor: .file("/gone"), side: .before), in: "p")
         #expect(!r6)
     }
 
@@ -145,52 +145,95 @@ import Testing
         #expect(store.tabs("p") == [a, .file("y"), .file("z")])
     }
 
-    @Test func aDuckIsNeverAPreview() {
-        var store = TabStore()
-        store.openPreview(a, in: "p")
-        #expect(store.tabs("p") == [a])
-        #expect(!store.isPreview(a, in: "p"))
-    }
-
-    // MARK: A Duck is one tab and follows the Duck
-
     private func chat(_ id: String, duck: String?) -> HostSession {
         var s = HostSession(key: SessionKey(provider: "claude-squeak", workspaceId: nil, hostSessionId: id))
         s.duckId = duck
         return s
     }
 
-    @Test func aDucksTabIsItsDuckIdSoANewChatOfTheDuckIsTheSameTab() {
-        let first = chat("s1", duck: "D"), second = chat("s2", duck: "D")
-        #expect(TabItem.of(first) == TabItem.of(second))
+    @Test func aDuckIsNeverAPreviewOrStored() {
         var store = TabStore()
-        store.open(.of(first), in: "p")
-        store.open(.of(second), in: "p")
-        #expect(store.tabs("p") == [.duck("D")])
+        store.openPreview(.duck("D"), in: "p")
+        store.open(.duck("D"), in: "p")
+        #expect(store.tabs("p").isEmpty)
+        #expect(store.current("p") == nil)
+        #expect(!store.isPreview(.duck("D"), in: "p"))
     }
 
-    @Test func aChatNoDuckOwnsIsItsOwnTabByKey() {
+    // MARK: Duck tabs come from the daemon's Open Ducks
+
+    private func duck(_ id: String, open: Bool, at: Int64) -> PondDuck { PondDuck(id: id, name: id, isOpen: open, lastActiveAt: at) }
+    private func openIds(_ ducks: [PondDuck]) -> [String] { RoomRoster.roster(ducks).open.map(\.id) }
+
+    /// The brief's first test: Open A and B, Closed C. The Duck tabs are the Open ones in the roster's order (newest first), and a
+    /// saved Duck tab for C (an old `tabs.pond.<id>` key) does not come back, while the saved file tab does.
+    @Test func duckTabsAreTheRostersOpenDucksAndASavedClosedDuckDoesNotComeBack() {
+        let d = defaults()
+        let old = #"{"tabs":[{"kind":"duck","id":"C"},{"kind":"file","id":"/f"},{"kind":"duck","id":"A"}],"current":{"kind":"duck","id":"C"},"preview":{"kind":"duck","id":"C"}}"#
+        d.set(Data(old.utf8), forKey: TabStore.defaultsKey("p"))
+        let store = TabStore(restoring: d)
+        let ids = openIds([duck("A", open: true, at: 20), duck("B", open: true, at: 30), duck("C", open: false, at: 40)])
+        #expect(store.duckTabs(openIds: ids) == ["B", "A"])
+        #expect(store.tabs("p") == [.file("/f")])
+        #expect(store.current("p") == nil)
+        #expect(store.previewTab("p") == nil)
+    }
+
+    @Test func savingNeverWritesADuckTab() throws {
+        let d = defaults()
+        var store = TabStore()
+        store.open(.duck("A"), in: "p")
+        store.open(.file("/f"), in: "p")
+        store.save(pond: "p", to: d)
+        let saved = try #require(d.data(forKey: TabStore.defaultsKey("p")))
+        #expect(!String(decoding: saved, as: UTF8.self).contains("duck"))
+        #expect(TabStore(restoring: d).tabs("p") == [.file("/f")])
+    }
+
+    @Test func closingADuckTabHidesItForThisRunAndReportsTheNeighbour() {
+        var store = TabStore()
+        let shown = ["A", "B", "C"]
+        #expect(store.closeDuck("B", shown: shown) == "C")
+        #expect(store.duckTabs(openIds: shown) == ["A", "C"])
+        #expect(store.closeDuck("C", shown: ["A", "C"]) == "A")
+        #expect(store.closeDuck("A", shown: ["A"]) == nil)
+        #expect(store.duckTabs(openIds: shown).isEmpty)
+        // Nothing of it is saved: a relaunch shows every Open Duck again.
+        let d = defaults()
+        store.save(pond: "p", to: d)
+        #expect(TabStore(restoring: d).duckTabs(openIds: shown) == shown)
+    }
+
+    @Test func aHiddenDuckShowsAgainWhenOpenedOrOnceTheRosterStopsListingItOpen() {
+        var store = TabStore()
+        store.closeDuck("A", shown: ["A"]); store.closeDuck("B", shown: ["B"])
+        store.open(.duck("A"), in: "p")
+        #expect(store.duckTabs(openIds: ["A", "B"]) == ["A"])
+        store.reconcileDucks(open: ["A"])          // the daemon closed B: it is forgotten here
+        #expect(store.duckTabs(openIds: ["A", "B"]) == ["A", "B"])
+    }
+
+    @Test func filesKeepTheirOwnOrderWhileDucksFollowTheRoster() {
+        var store = TabStore()
+        store.open(a, in: "p"); store.open(b, in: "p"); store.open(c, in: "p")
+        _ = store.move(c, to: .init(anchor: a, side: .before), in: "p")
+        #expect(store.tabs("p") == [c, a, b])
+        let ids = openIds([duck("X", open: true, at: 1), duck("Y", open: true, at: 2)])
+        #expect(ids == ["Y", "X"])
+        let moved = store.move(.duck("X"), to: .init(anchor: .duck("Y"), side: .before), in: "p")
+        #expect(!moved)
+    }
+
+    @Test func aChatNoDuckOwnsIsItsOwnIdentityByKey() {
         let s = chat("s9", duck: nil)
         #expect(TabItem.of(s).chatKey == s.key.stringValue)
         #expect(TabItem.duck("D").chatKey == nil)
-    }
-
-    @Test func chatIdentitiesBecomeDuckIdsWhenTheChatsAreLearnedAndDuplicatesMerge() {
-        var store = TabStore()
-        store.open(.duck("D"), in: "p")
-        store.open(.duck("chat:k1"), in: "p")
-        store.open(.duck("chat:k2"), in: "p")
-        let changed = store.adoptDucks { $0 == "k1" ? "D" : $0 == "k2" ? "E" : nil }
-        #expect(changed == ["p"])
-        #expect(store.tabs("p") == [.duck("D"), .duck("E")])
-        #expect(store.current("p") == .duck("E"))
-        let none = store.adoptDucks { _ in nil }
-        #expect(none.isEmpty)
+        #expect(TabItem.of(chat("s1", duck: "D")) == TabItem.of(chat("s2", duck: "D")))
     }
 
     // MARK: A tab whose thing is gone closes itself
 
-    @Test func aDeletedDuckAndARemovedFileCloseTheirTabs() {
+    @Test func aRemovedFileClosesItsTab() {
         var store = TabStore()
         store.open(a, in: "p"); store.open(.file("/x"), in: "p"); store.open(b, in: "q")
         let changed = store.prune { $0 != a && $0 != .file("/x") }
@@ -240,63 +283,13 @@ import Testing
         #expect(third.current("pond") == second.current("pond"))
     }
 
-    // MARK: Migration
+    // MARK: Old keys
 
-    private let legacy = """
-    {"strips":{
-      "greenroom/ducks":{"tabs":[{"kind":"thread","id":"claude-squeak:squeak-native:s1"},{"kind":"file","id":"/a.txt"},{"kind":"thread","id":"claude-squeak:squeak-native:s2"}],
-                        "selected":{"kind":"thread","id":"claude-squeak:squeak-native:s2"}},
-      "greenroom//Users/x/greenroom":{"tabs":[{"kind":"thread","id":"old"}]},
-      "empty/ducks":{"tabs":[]}
-    }}
-    """
-
-    /// The chats' placement (their Pond's id), as the app knows it from the host: never the name the old strip was saved under.
-    private func pondOf(_ key: String) -> String? { key.hasSuffix(":s1") || key.hasSuffix(":s2") ? "project-1" : nil }
-
-    @Test func theSavedDucksStripWaitsForItsPondIdThenBecomesThatPondsList() {
+    @Test func theOldPerNameKeysAreIgnored() {
         let d = defaults()
-        d.set(Data(legacy.utf8), forKey: TabStore.legacyKey)
-        var store = TabStore(restoring: d)
-        // Not placed yet: nothing is guessed by name.
+        d.set(Data(#"{"strips":{"greenroom/ducks":{"tabs":[{"kind":"thread","id":"x"},{"kind":"file","id":"/a.txt"}]}}}"#.utf8), forKey: "streamTabs")
+        d.set(Data(#"{"tabs":[{"kind":"file","id":"/b"}]}"#.utf8), forKey: "tabs.legacy.greenroom")
+        let store = TabStore(restoring: d)
         #expect(store.tabs("greenroom").isEmpty)
-        let early = store.adoptLegacy(in: d) { _ in nil }
-        #expect(early.isEmpty)
-        let adopted = store.adoptLegacy(in: d, pondOf: pondOf)
-        #expect(adopted == ["project-1"])
-        #expect(store.tabs("project-1") == [.duck("chat:claude-squeak:squeak-native:s1"), .file("/a.txt"), .duck("chat:claude-squeak:squeak-native:s2")])
-        #expect(store.current("project-1") == .duck("chat:claude-squeak:squeak-native:s2"))
-        #expect(store.tabs("greenroom").isEmpty)
-        #expect(d.data(forKey: TabStore.legacyKey) == nil)
-        #expect(d.data(forKey: TabStore.legacyPondKey("greenroom")) == nil)
-        // Once adopted, a second run neither migrates again nor finds it waiting.
-        d.set(Data(legacy.utf8), forKey: TabStore.legacyKey)
-        var again = TabStore(restoring: d)
-        let nothing = again.adoptLegacy(in: d, pondOf: pondOf)
-        #expect(nothing.isEmpty)
-        #expect(again.tabs("project-1") == store.tabs("project-1"))
-    }
-
-    @Test func aWaitingStripSurvivesARelaunchBeforeItsPondIsKnown() {
-        let d = defaults()
-        d.set(Data(legacy.utf8), forKey: TabStore.legacyKey)
-        _ = TabStore(restoring: d)
-        var relaunched = TabStore(restoring: d)
-        let adopted = relaunched.adoptLegacy(in: d, pondOf: pondOf)
-        #expect(adopted == ["project-1"])
-    }
-
-    @Test func migratedChatKeysMapToDuckIds() {
-        let d = defaults()
-        d.set(Data(legacy.utf8), forKey: TabStore.legacyKey)
-        var store = TabStore(restoring: d)
-        store.adoptLegacy(in: d, pondOf: pondOf)
-        store.adoptDucks { key in key.hasSuffix(":s1") ? "duck-1" : key.hasSuffix(":s2") ? "duck-2" : nil }
-        #expect(store.tabs("project-1") == [.duck("duck-1"), .file("/a.txt"), .duck("duck-2")])
-        #expect(store.current("project-1") == .duck("duck-2"))
-    }
-
-    @Test func unreadableLegacyDataMigratesToNothing() {
-        #expect(TabStore.migrate(legacy: Data("nope".utf8)).isEmpty)
     }
 }
