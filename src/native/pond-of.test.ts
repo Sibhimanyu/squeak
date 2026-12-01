@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { afterEach, describe, expect, it } from "vitest";
 
 import { pondOf } from "./pond-of.js";
 import { NativeStore } from "./store.js";
@@ -78,5 +82,45 @@ describe("pondOf", () => {
     db.prepare("UPDATE projects SET created_at='2026-01-01T00:00:00.000Z' WHERE id=?").run(first.id);
     db.prepare("UPDATE projects SET created_at='2026-02-01T00:00:00.000Z' WHERE id=?").run(second.id);
     expect(pondOf(store, { workspaceId: null, cwd: "/tmp/pond-of/d" }, { lenient: true })?.id).toBe(first.id);
+  });
+});
+
+describe("pondOf by realpath", () => {
+  const made: string[] = [];
+  afterEach(() => {
+    for (const d of made.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  function linked() {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pond-of-")));
+    made.push(base);
+    const real = path.join(base, "p");
+    fs.mkdirSync(real);
+    const link = path.join(base, "link");
+    fs.symlinkSync(real, link);
+    const store = new NativeStore(":memory:");
+    const project = store.createProject({ name: "p", rootPath: real, defaultBranch: "main", kind: "folder" });
+    return { base, real, link, store, project };
+  }
+
+  it("a chat behind a symlink with a trailing slash is in the project's Pond, whichever caller asks", () => {
+    const { link, store, project } = linked();
+    const s = { workspaceId: null, cwd: `${link}/` };
+    expect(pondOf(store, s)?.id).toBe(project.id);
+    expect(pondOf(store, s, { own: true })?.id).toBe(project.id);
+    expect(pondOf(store, s, { lenient: true })?.id).toBe(project.id);
+  });
+
+  it("a folder that is gone falls back to the plain string and matches nothing", () => {
+    const { base, store } = linked();
+    expect(pondOf(store, { workspaceId: null, cwd: path.join(base, "gone") })).toBeNull();
+  });
+
+  it("never matches by name", () => {
+    const { base, store } = linked();
+    const other = path.join(base, "p-copy");
+    fs.mkdirSync(other);
+    expect(pondOf(store, { workspaceId: null, cwd: other })).toBeNull();
+    expect(pondOf(store, { workspaceId: null, cwd: other }, { lenient: true })).toBeNull();
   });
 });
