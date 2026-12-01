@@ -1,5 +1,11 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { routeRoomPost, type RouteCtx, type RoutePost } from "./conversation.js";
+import { Conversation, routeRoomPost, routeWakes, type RouteCtx, type RoutePost } from "./conversation.js";
+import { Room } from "./room.js";
+import { RoomTasks } from "./room-tasks.js";
+import { NativeStore } from "./store.js";
 
 const post = (over: Partial<RoutePost>): RoutePost => ({
   authorKind: "person",
@@ -129,5 +135,113 @@ describe("routeRoomPost", () => {
     expect(await routeRoomPost(post({ authorKind: "agent", text }), yes)).toEqual(nobody);
     expect(await routeRoomPost(post({ level: "agents", text }), yes)).toEqual(nobody);
     expect(await routeRoomPost(post({ kind: "plan", text }), yes)).toEqual(nobody);
+  });
+
+  it("Squeak's own line wakes nobody, open Duck or closed", async () => {
+    expect(await routeRoomPost(post({ authorKind: "squeak", text: "@Pixel back?" }), ctx())).toEqual(nobody);
+  });
+});
+
+describe("routeWakes: everything a post delivers", () => {
+  it("wakes every mentioned Duck that has a chat, not only the longest name", () => {
+    const c = ctx({
+      ducks: [duck("pixel", "Pixel"), duck("pip", "Pip"), duck("idle", "Idle", { currentSessionId: null })],
+    });
+    expect(routeWakes(post({ text: "@Pixel and @Pip and @Idle look" }), c)).toEqual([
+      { to: "pixel", why: "mention" },
+      { to: "pip", why: "mention" },
+    ]);
+  });
+
+  it("a thread comment and a mention of another Duck both deliver; the holder is not nudged twice", () => {
+    const c = ctx({ threadHolder: "s-pixel" });
+    expect(routeWakes(post({ replyTo: "c", text: "@Pixel and @Pip see this" }), c)).toEqual([
+      { to: "s-pixel", why: "thread" },
+      { to: "pip", why: "mention" },
+    ]);
+  });
+});
+
+describe("Conversation wake cap (16.6)", () => {
+  it("allows 8 Duck-to-Duck wakes, says so once, and a person's post resets it", () => {
+    const said: string[] = [];
+    const conv = new Conversation((_p, text) => said.push(text));
+    const c = ctx();
+    const agent = post({ authorKind: "agent", sessionId: "s-other", text: "@Pixel hi" });
+    const woken = Array.from({ length: 10 }, () => conv.wakes("p", agent, c).length);
+    expect(woken).toEqual([1, 1, 1, 1, 1, 1, 1, 1, 0, 0]);
+    expect(said).toHaveLength(1);
+    conv.personPosted("p");
+    expect(conv.wakes("p", agent, c)).toHaveLength(1);
+    // a person's mention never counts
+    for (let i = 0; i < 20; i++) expect(conv.wakes("p", post({ text: "@Pixel hi" }), c)).toHaveLength(1);
+  });
+});
+
+type Link = { postId: string };
+
+describe("Room posts through the Conversation (21.1b)", () => {
+  function rig(call: () => Promise<string>) {
+    const store = new NativeStore(":memory:");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "conv-"));
+    const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
+    const delivered: Array<{ id: string; text: string; fromRoom?: Link }> = [];
+    const sent: Array<{ id: string; text: string; fromRoom?: Link }> = [];
+    const room = new Room({
+      store,
+      ownerName: () => "Sam",
+      members: () => 1,
+      deliver: async (id, text, o) =>
+        void delivered.push({ id, text, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) }),
+    });
+    const s = store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title: "Pixel" });
+    const d = store.createDuck({ projectId: project.id, name: "Pixel" });
+    store.attachSessionToDuck(d.id, s.id);
+    const jobs = new RoomTasks({
+      store,
+      room,
+      settings: () => ({ askBeforeStarting: false, maxWorkingDucks: 4 }),
+      send: async (id, text, o) => void sent.push({ id, text, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) }),
+      newThread: async () => {
+        throw new Error("unused");
+      },
+      call,
+    });
+    jobs.attach(room as never);
+    return { room, jobs, delivered, sent, pid: project.id, session: s };
+  }
+
+  it("a mention with a work-like phrase is exactly one delivery and no Task-suggest call", async () => {
+    let asked = 0;
+    const r = rig(async () => {
+      asked += 1;
+      return '{"job":true,"text":"fix the drift in the timer"}';
+    });
+    r.room.personPost(r.pid, "@Pixel the timer drifts a lot, could you look into it when free?");
+    await r.jobs.idle();
+    expect(asked).toBe(0);
+    expect(r.delivered.map((x) => x.id)).toEqual([r.session.id]);
+    expect(r.sent).toHaveLength(0);
+    expect(r.jobs.list(r.pid)).toHaveLength(0);
+  });
+
+  it("a verb-first mention is a Task hand-off whose first turn names the post", async () => {
+    const r = rig(async () => '{"job":false,"text":""}');
+    const row = r.room.personPost(r.pid, "@Pixel check the clock");
+    await r.jobs.idle();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(r.delivered).toHaveLength(0);
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0]!.id).toBe(r.session.id);
+    expect(r.sent[0]!.fromRoom).toEqual({ postId: row.id });
+  });
+
+  it("a Task that no mention made carries no link", async () => {
+    const r = rig(async () => '{"job":false,"text":""}');
+    r.room.personPost(r.pid, "@Pixel thanks");
+    r.room.personPost(r.pid, "make this a task: check the clock");
+    await r.jobs.idle();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(r.sent.every((x) => !x.fromRoom)).toBe(true);
   });
 });
