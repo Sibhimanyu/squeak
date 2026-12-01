@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { check as checkVoice } from "./room-voice.js";
 import { NativeStore } from "./store.js";
-import { refusedSetupLine, streamSetupApprover } from "./stream-setup-approval.js";
+import { skippedSetupLine, streamSetupApprover } from "./stream-setup-approval.js";
 import { WorkspaceError, WorkspaceManager } from "./workspaces.js";
 
 // Real git on this Mac stalls ~3 s per launch (endpoint security), so a test that spawns a dozen git processes
@@ -203,16 +203,16 @@ describe("WorkspaceManager", () => {
       expect(t.announced).toEqual([]);
     });
 
-    it("a refusal leaves the Stream made but not set up, with one plain Room line", async () => {
+    it("a decline is not a failure: the Stream is ready and made, nothing runs, one plain Room line", async () => {
       const t = duckSetup("default");
       await vi.waitFor(() => expect(t.asked).toHaveLength(1));
       t.answer("deny");
-      expect(await t.settled).toMatch(/not allowed/);
+      expect(await t.settled).toBeNull();
       expect(t.marker("from-conductor.marker")).toBe(false);
       expect(t.marker("from-streams-file.marker")).toBe(false);
       expect(fs.existsSync(t.ws.path)).toBe(true);
-      expect(t.store.getWorkspace(t.ws.id)?.state).toBe("setup_failed");
-      expect(t.announced).toEqual([refusedSetupLine("Upma")]);
+      expect(t.store.getWorkspace(t.ws.id)?.state).toBe("ready");
+      expect(t.announced).toEqual([skippedSetupLine("Upma")]);
       expect(checkVoice(t.announced[0]!)).toEqual({ ok: true });
     });
 
@@ -230,14 +230,14 @@ describe("WorkspaceManager", () => {
       expect(t.asked).toHaveLength(1);
     });
 
-    it("a refusal under skip-approvals behaves the same: Stream made, not set up, one Room line", async () => {
+    it("a decline under skip-approvals behaves the same: ready, nothing run, one Room line", async () => {
       const t = duckSetup("bypassPermissions");
       await vi.waitFor(() => expect(t.asked).toHaveLength(1));
       t.answer("deny");
-      expect(await t.settled).toMatch(/not allowed/);
+      expect(await t.settled).toBeNull();
       expect(t.marker("from-streams-file.marker")).toBe(false);
-      expect(t.store.getWorkspace(t.ws.id)?.state).toBe("setup_failed");
-      expect(t.announced).toEqual([refusedSetupLine("Upma")]);
+      expect(t.store.getWorkspace(t.ws.id)?.state).toBe("ready");
+      expect(t.announced).toEqual([skippedSetupLine("Upma")]);
     });
 
     it("a Duck that skips approvals runs a conductor.json script without a request", async () => {
@@ -280,6 +280,23 @@ describe("WorkspaceManager", () => {
       const ws = t.mgr.createWorkspace(t.mgr.addProject(t.repo).id);
       expect(await settled).toMatch(/exit 3/);
       expect(fs.existsSync(path.join(ws.path, "after.marker"))).toBe(false);
+      expect(t.store.getWorkspace(ws.id)?.state).toBe("setup_failed");
+    });
+
+    it("an approved command that runs too long is stopped and the Stream is setup_failed", async () => {
+      const t = tempRepo({ origin: true });
+      fs.mkdirSync(path.join(t.repo, ".squeak"));
+      fs.writeFileSync(path.join(t.repo, ".squeak", "streams.json"), JSON.stringify({ setup: ["sleep 30"] }));
+      const mgr = new WorkspaceManager({
+        store: t.store,
+        workspacesRoot: path.join(t.base, "ws"),
+        setupTimeoutMs: 400,
+      });
+      mgr.setSetupApprover(async () => "allowed");
+      const settled = new Promise<string | null>((resolve) => mgr.once("setup-settled", (_ws, f) => resolve(f)));
+      const ws = mgr.createWorkspace(mgr.addProject(t.repo).id);
+      expect(await settled).toMatch(/too long/);
+      expect(t.store.getWorkspace(ws.id)?.state).toBe("setup_failed");
     });
   });
 

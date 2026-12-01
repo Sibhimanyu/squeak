@@ -76,11 +76,11 @@ export interface WorkspaceManagerOptions {
  * this Stream (a person made it), so nobody can be asked.
  */
 export type SetupApproval = "allowed" | "refused" | "no-duck";
-/** `repoFile`: some of the commands come from the repository's shared `.squeak/streams.json` (untrusted: skip-approvals does not cover them). */
+/** `repoCommands`: the ones that come from the repository's shared `.squeak/streams.json` (untrusted: only a person's answer covers them). */
 export type SetupApprover = (
   ws: WorkspaceRow,
   commands: string[],
-  origin: { repoFile: boolean },
+  origin: { repoCommands: string[] },
 ) => Promise<SetupApproval>;
 
 export interface RunStatus {
@@ -484,9 +484,10 @@ export class WorkspaceManager extends EventEmitter {
         // The chat that asked for this Stream is created right after `createWorkspace` returns: let it exist first.
         await new Promise<void>((resolve) => setImmediate(resolve));
         if (this.approver) entry.log.append("Waiting for approval to run the setup commands.\n");
-        const verdict = this.approver ? await this.approver(ws, commands, { repoFile: shared.length > 0 }) : "no-duck";
+        const verdict = this.approver ? await this.approver(ws, commands, { repoCommands: shared }) : "no-duck";
         if (verdict === "refused") {
-          failure = "Setup was not allowed, so its commands did not run.";
+          // A decline is the person's choice, not a failure: the Stream is usable and its first message goes on.
+          entry.log.append("The setup commands were not approved, so they were skipped.\n");
           commands = [];
         } else if (verdict === "no-duck" && shared.length > 0) {
           entry.log.append("The setup commands in .squeak/streams.json need a Duck's approval and were not run.\n");
