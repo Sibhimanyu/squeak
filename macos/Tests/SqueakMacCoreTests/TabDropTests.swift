@@ -70,7 +70,7 @@ final class TabDropTests: XCTestCase {
     // MARK: Saved strip
 
     func testTabStoreMoveAfterAndBefore() {
-        let a = TabItem.duck("a"), f = TabItem.file("x"), v = TabItem.artifact(pond: "p", path: "/c.html")
+        let a = TabItem.file("a"), f = TabItem.file("x"), v = TabItem.artifact(pond: "p", path: "/c.html")
         var t = TabStore()
         t.open(a, in: "w"); t.open(f, in: "w"); t.open(v, in: "w")
         XCTAssertEqual(t.tabs("w"), [a, f, v])
@@ -81,7 +81,7 @@ final class TabDropTests: XCTestCase {
         // No change, a missing tab, itself: nothing moves.
         XCTAssertFalse(t.move(v, to: .init(anchor: f, side: .before), in: "w"))
         XCTAssertFalse(t.move(v, to: .init(anchor: v, side: .after), in: "w"))
-        XCTAssertFalse(t.move(.duck("gone"), to: .init(anchor: v, side: .after), in: "w"))
+        XCTAssertFalse(t.move(.file("gone"), to: .init(anchor: v, side: .after), in: "w"))
     }
 
     func testArtifactDragPayloadRoundTripsAndOnlyTheCentreTakesIt() {
