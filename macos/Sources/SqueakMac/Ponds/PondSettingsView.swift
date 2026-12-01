@@ -36,7 +36,7 @@ struct PondSettingsView: View {
     private var ponds: PondsModel { .shared }
     private var pond: PondSummary? { ponds.pond(key: key) }
     /// Removing the project deletes its shared Pond for everyone first (the daemon's PondEnding); a local Pond just goes with it.
-    private var removeEndsPond: Bool { pond.map { !$0.local && $0.endOffering.primary == .delete && $0.state == .active } ?? false }
+    private var removeEndsPond: Bool { pond.map { !$0.local && $0.endOffer.primary == .delete && $0.state == .active } ?? false }
     private var chrome: PondChrome { ponds.chrome(key: key) }
     private var native: NativeProject? { ponds.native(key: key) }
     private var detail: PondDetail? { pond.flatMap { ponds.details[$0.id] } }
@@ -147,7 +147,7 @@ struct PondSettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             if removeEndsPond, let pond {
-                Text(verbatim: pond.endOffering.words.message + " Its folder and files stay on this Mac.")
+                Text(verbatim: pond.endOffer.words.message + " Its folder and files stay on this Mac.")
             } else {
                 Text("Remove \(project) from Squeak? Its folder and files stay where they are; you can add it back with New pond.")
             }
@@ -423,7 +423,7 @@ struct PondSettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Remove this pond").font(Typo.label).foregroundStyle(Theme.ink)
                 if removeEndsPond, let pond {
-                    Text(verbatim: "Removing it deletes the Pond for everyone first. " + pond.endOffering.words.message)
+                    Text(verbatim: "Removing it deletes the Pond for everyone first. " + pond.endOffer.words.message)
                         .font(Typo.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text(verbatim: PondActionWords.removeLocal).font(Typo.footnote).foregroundStyle(Theme.muted)

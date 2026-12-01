@@ -8,7 +8,17 @@
     "needsYou": 0,
     "gitRemote": "git@github.com:acme/orchard.git",
     "tint": "#D9588F",
-    "status": "active"
+    "status": "active",
+    "statusLine": "You're a member of Orchard.",
+    "endOffer": {
+      "primary": "leave",
+      "words": {
+        "menu": "Leave Pond…",
+        "title": "Leave Orchard?",
+        "message": "Your messages stay in the Room under your name. To come back you need a new invite from the owner.",
+        "button": "Leave"
+      }
+    }
   },
   "cloud": false,
   "members": [
@@ -120,6 +130,23 @@
     "id": "6waJ2UN0mBfmMZZR",
     "name": "Aarav",
     "role": "member",
-    "nest": "Aarav's Mac"
+    "nest": "Aarav's Mac",
+    "can": {
+      "post-room": true,
+      "make-task": true,
+      "start-duck": true,
+      "message-duck": true,
+      "answer-question": true,
+      "request-diff": true,
+      "invite": "Only an owner can do that.",
+      "remove-member": "Only an owner can do that.",
+      "change-role": "Only the Owner can do that.",
+      "rename-pond": "Only the Owner can do that.",
+      "delete-pond": "Only the Owner can do that.",
+      "approve-start": "Only the Owner can do that.",
+      "set-policy": "Only the Owner can do that.",
+      "approve-edit": "Only the Owner can do that.",
+      "stop": "Only the Owner can do that."
+    }
   }
 }

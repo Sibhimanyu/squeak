@@ -52,7 +52,7 @@ import Testing
         let remote = c.pond.remote ? #","gitRemote":"git@github.com:a/b.git""# : ""
         let project = c.pond.heldHere ? #","projectId":"proj""# : ""
         let json = #"{"id":"p","name":"StuTalk","role":"\#(c.pond.role)","memberCount":\#(c.pond.shared ? 2 : 1),"local":\#(local),"ownerName":"Sibhi","canStartHere":\#(c.pond.role == "owner" && c.pond.heldHere),"start":\#(try answerJSON(c.name))\#(remote)\#(project)}"#
-        return try JSONDecoder().decode(PondSummary.self, from: Data(json.utf8))
+        return try PondRowJSON.summary(json)
     }
 
     static func subject(_ c: Fixture.Case, pond: PondSummary?) -> PondStartDoor.Subject {
@@ -105,7 +105,7 @@ import Testing
         #expect(owner.startAnswer.may && owner.startAnswer.runsOn == .owner)
         #expect(PondSummary(id: "p", name: "A").startAnswer.startsHere)
         // A garbled `start` reads as nothing, never a failed list.
-        let bad = try JSONDecoder().decode(PondSummary.self, from: Data(#"{"id":"p","name":"A","start":"yes"}"#.utf8))
+        let bad = try PondRowJSON.summary(#"{"id":"p","name":"A","start":"yes"}"#)
         #expect(bad.start == nil)
     }
 

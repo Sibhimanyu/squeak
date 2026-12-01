@@ -69,7 +69,7 @@ struct SharedThreadsTests {
 
     @Test func nothingListedWithoutKnowingWhoIAmOrForAPondThatIsNotActive() {
         var d = detail(threads: [thread("t", "x")])
-        d.me = nil
+        d.me = PondMe(id: "")
         d.members = d.members.map { var m = $0; m.you = false; return m }
         #expect(SharedThreadRows.rows(d, now: now).isEmpty)
         var p = detail(threads: [thread("t", "x")])

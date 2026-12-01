@@ -42,7 +42,7 @@ struct PondHeaderMenu: View {
                 case .rename: Button("Rename\u{2026}") { newName = name; renaming = true }.disabled(!ponds.freshness(pond).canWrite)
                 case .leave, .delete:
                     // One item for both: the daemon says which it is (Delete Pond… or Leave Pond…) and in what words.
-                    if let pond { Button(pond.endOffering.words.menu, role: .destructive) { ending = key }.disabled(!ponds.freshness(pond).canWrite && !pond.local) }
+                    if let pond { Button(pond.endOffer.words.menu, role: .destructive) { ending = key }.disabled(!ponds.freshness(pond).canWrite && !pond.local) }
                 }
             }
         } label: {
@@ -73,7 +73,7 @@ private struct EndPondDialog: ViewModifier {
     @Binding var key: String?
 
     func body(content: Content) -> some View {
-        let offer = key.flatMap { PondsModel.shared.pond(key: $0)?.endOffering }
+        let offer = key.flatMap { PondsModel.shared.pond(key: $0)?.endOffer }
         content.confirmationDialog(offer?.words.title ?? "", isPresented: Binding(get: { key != nil }, set: { if !$0 { key = nil } }), titleVisibility: .visible) {
             if let offer, offer.blockedBy == nil {
                 Button(offer.words.button, role: .destructive) {

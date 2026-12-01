@@ -31,7 +31,7 @@ public enum PondThreadState: Sendable, Equatable {
 
     /// A chat on this Mac, from the daemon's `chatStatus`: a failure the person has not seen is failed, any other reason
     /// (approval, answer, plan, a looping step, a stalled turn) needs you, working is working, the rest is finished. A failure the
-    /// person has seen carries no red mark (the daemon stops saying it); an older daemon's row draws as finished.
+    /// person has seen carries no red mark (the daemon stops saying it); a row with no rollup draws as finished.
     public init(_ s: HostSession) {
         switch s.chatStatus?.needsYou?.reason {
         case .failed?: self = .failed
@@ -187,7 +187,7 @@ public enum PondFlock {
 
 public enum PondRippleFeed {
     /// One sentence, never a member id: the host's text already names the actor; the actor's name is put in front only
-    /// when the text does not start with it (an older host sends no name, and its text is shown as it is).
+    /// when the text does not start with it (a Ripple with no `actorName` is shown as its text is).
     static func sentence(of e: RippleEntry, me: String? = nil) -> String { PondRipples2.sentence(e, me: me) }
 
     /// The pond's own Ripples as panel Ripples: newest first, capped; a line with no time is left out.

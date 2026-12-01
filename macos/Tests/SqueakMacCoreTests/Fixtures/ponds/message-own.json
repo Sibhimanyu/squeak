@@ -1,4 +1,6 @@
 {
   "ok": true,
-  "queued": false
+  "queued": false,
+  "state": "sent",
+  "line": "Sent."
 }

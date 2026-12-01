@@ -14,16 +14,13 @@ public struct PondCounts: Sendable, Equatable, Decodable {
     }
 
     private enum CodingKeys: String, CodingKey { case open, working, needsYou, closed, total }
-    /// What an older daemon called the open and closed numbers.
-    private enum OlderKeys: String, CodingKey { case onDuty, offDuty }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        let older = try decoder.container(keyedBy: OlderKeys.self)
-        open = try c.decodeIfPresent(Int.self, forKey: .open) ?? older.decode(Int.self, forKey: .onDuty)
+        open = try c.decode(Int.self, forKey: .open)
         working = try c.decode(Int.self, forKey: .working)
         needsYou = try c.decode(Int.self, forKey: .needsYou)
-        closed = try c.decodeIfPresent(Int.self, forKey: .closed) ?? older.decode(Int.self, forKey: .offDuty)
+        closed = try c.decode(Int.self, forKey: .closed)
         total = try c.decode(Int.self, forKey: .total)
     }
 

@@ -361,7 +361,7 @@ public struct PeopleSheetPlan: Sendable, Equatable {
         public var connecting: Bool
         /// The per-person menu (role and the two overrides): only the Owner, on someone else; nil draws none.
         public var menu: PondPermissions.PersonMenu?
-        /// This person's effective policy, with which of the two is their own override; nil from an older daemon.
+        /// This person's effective policy, with which of the two is their own override; nil on a row the daemon sent no policy for.
         public var policy: PondEffectivePolicy?
         /// "Can message Ducks directly" and the like, under the name when they have a custom setting.
         public var customLine: String?

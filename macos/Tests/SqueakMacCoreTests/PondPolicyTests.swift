@@ -5,15 +5,15 @@ import Testing
 // docs/adr/0006-pond-policy.md: the Mac reads the daemon's `me.can`, `policy` and per-member answers, leniently.
 struct PondPolicyTests {
     private func detail(role: String = "member") throws -> PondDetail {
-        let json = #"{"pond":{"id":"p","name":"P","role":"\#(role)"},"members":[{"id":"a","name":"A","role":"\#(role)","you":true}]}"#
+        let json = #"{"pond":{"id":"p","name":"P","role":"\#(role)","memberCount":1,"threadCount":0,"needsYou":0,"status":"active","statusLine":"x","endOffer":{"primary":"leave","words":{"menu":"m","title":"t","message":"m","button":"b"}}},"me":{"id":"a","name":"A","role":"\#(role)","can":{}},"members":[{"id":"a","name":"A","role":"\#(role)","you":true}]}"#
         return try JSONDecoder().decode(PondDetail.self, from: Data(json.utf8))
     }
 
     @Test func decodesCanPolicyAndMemberPolicy() throws {
         let json = #"""
-        {"pond":{"id":"p","name":"P","role":"member"},
+        {"pond":{"id":"p","name":"P","role":"member","memberCount":1,"threadCount":0,"needsYou":0,"status":"active","statusLine":"x","endOffer":{"primary":"leave","words":{"menu":"m","title":"t","message":"m","button":"b"}}},
          "policy":{"reachDucks":"room","startDucks":"members-approval","overrides":{"a":{"reachDucks":"direct"}}},
-         "me":{"id":"a","role":"member","can":{"post-room":true,"message-duck":"Ducks answer in the Room here.","start-duck":true},
+         "me":{"id":"a","name":"A","role":"member","can":{"post-room":true,"message-duck":"Ducks answer in the Room here.","start-duck":true},
                "policy":{"reachDucks":"direct","startDucks":"members-approval","custom":{"reachDucks":true,"startDucks":false}}},
          "members":[{"id":"a","name":"A","role":"member","you":true,"can":{"invite":"Only the Owner can do that."},
                      "policy":{"reachDucks":"direct","startDucks":"members-approval","custom":{"reachDucks":true,"startDucks":false}}}]}
@@ -28,10 +28,10 @@ struct PondPolicyTests {
         #expect(d.members[0].policy?.isCustom == true)
     }
 
-    @Test func absentCanRefusesEverythingLikeAViewer() throws {
+    @Test func noVerdictsRefuseEverythingLikeAViewer() throws {
         for role in ["owner", "member", "viewer"] {
             let d = try detail(role: role)
-            #expect(d.policy == nil && d.myPolicy == nil && d.me == nil)
+            #expect(d.policy == nil && d.myPolicy == nil && d.me.can.map.isEmpty)
             for action in PondAction.allCases { #expect(!d.can.allows(action)) }
             #expect(d.can.reason(.invite) == nil)
             #expect(d.can(member: "a") == PondCan())
@@ -40,8 +40,8 @@ struct PondPolicyTests {
 
     @Test func badShapesNeverBreakThePond() throws {
         let json = #"""
-        {"pond":{"id":"p","name":"P","role":"owner"},"policy":"nonsense",
-         "me":{"id":"a","role":"owner","can":["x"],"policy":7},
+        {"pond":{"id":"p","name":"P","role":"owner","memberCount":1,"threadCount":0,"needsYou":0,"status":"active","statusLine":"x","endOffer":{"primary":"leave","words":{"menu":"m","title":"t","message":"m","button":"b"}}},"policy":"nonsense",
+         "me":{"id":"a","name":"A","role":"owner","can":["x"],"policy":7},
          "members":[{"id":"a","can":{"invite":3,"stop":true},"policy":{"reachDucks":"weird","custom":5}}]}
         """#
         let d = try JSONDecoder().decode(PondDetail.self, from: Data(json.utf8))

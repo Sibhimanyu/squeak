@@ -441,13 +441,13 @@ struct WorkbenchSidebar: View {
                     Button(entry?.hidden == true ? "Unhide pond" : "Hide pond") { savePrefs(key, hidden: !(entry?.hidden == true)) }
                     Button("Pond settings…") { openSettings(key) }
                     Button("Clean up disk…") { DiskCleanupCenter.shared.open(pondId: native.id, pondName: name) }
-                    if let pond = PondsModel.shared.pond(key: key) { Button(pond.endOffering.words.menu) { endFor = key } }
+                    if let pond = PondsModel.shared.pond(key: key) { Button(pond.endOffer.words.menu) { endFor = key } }
                 } else if entry != nil {
                     // A joined pond has no folder here: it can be labelled, hidden and opened, with its own id as the key.
                     Button("Labels…") { labelsFor = key }
                     Button(entry?.hidden == true ? "Unhide pond" : "Hide pond") { savePrefs(key, hidden: !(entry?.hidden == true)) }
                     Button("Pond settings…") { openSettings(key) }
-                    if let pond = PondsModel.shared.pond(key: key) { Button(pond.endOffering.words.menu) { endFor = key } }
+                    if let pond = PondsModel.shared.pond(key: key) { Button(pond.endOffer.words.menu) { endFor = key } }
                 }
             }
             if !projectFolded && model.ducksMode {

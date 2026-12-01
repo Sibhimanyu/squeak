@@ -49,8 +49,7 @@ public struct PondChrome: Sendable, Equatable {
     public var startWaitsForOwner: Bool
     /// The person's role in this pond; an unknown or absent one is a Viewer (ADR 0006). For words, never for a decision.
     public var role: PondRole
-    /// What the daemon says this person may do (`me.can`): every view asks this. Nothing before the Pond page arrives (and from an
-    /// older daemon), so a control that needs a verdict draws disabled until then.
+    /// What the daemon says this person may do (`me.can`): every view asks this. Nothing before the Pond page arrives, so a control that needs a verdict draws disabled until then.
     public var can: PondCan
     /// The policy that applies to this person; nil until the Pond page arrives.
     public var policy: PondEffectivePolicy?

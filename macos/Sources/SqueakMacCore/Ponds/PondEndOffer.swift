@@ -26,6 +26,9 @@ public struct PondEndOffer: Sendable, Equatable, Decodable {
 
     enum CodingKeys: String, CodingKey { case primary, words, blockedBy }
 
+    /// The default of a hand-built `PondSummary` (tests); the daemon always sends a real offer.
+    public static let placeholder = PondEndOffer(primary: .leave, words: PondEndWords(menu: "", title: "", message: "", button: ""))
+
     public init(primary: PondEndKind, words: PondEndWords, blockedBy: String? = nil) {
         self.primary = primary; self.words = words; self.blockedBy = blockedBy
     }
@@ -52,34 +55,12 @@ public struct PondEndingProgress: Sendable, Equatable, Decodable {
 public enum PondSharingState: String, Sendable, Equatable { case local, sharing, shared }
 
 extension PondSummary {
-    /// `local` until a share starts, `sharing` while one is unfinished, `shared` after; an older host's rows read by `local`.
+    /// `local` until a share starts, `sharing` while one is unfinished, `shared` after; a row with no word reads by `local`.
     public var sharingState: PondSharingState {
         sharing.flatMap(PondSharingState.init(rawValue:)) ?? (local ? .local : .shared)
     }
 
-    /// What may be done to end this Pond, as the daemon words it. An older host sends none: the same words are made from
-    /// the role, so nothing is missing (the host in the app always sends it).
-    public var endOffering: PondEndOffer {
-        if let endOffer { return endOffer }
-        if state.isTerminal || state == .pending {
-            return PondEndOffer(primary: .forget, words: PondEndWords(menu: "Remove Pond\u{2026}", title: "Remove \(name)?", message: "It leaves your list.", button: "Remove"))
-        }
-        if role == .owner {
-            if local {
-                return PondEndOffer(primary: .delete, words: PondEndWords(
-                    menu: "Remove from Squeak\u{2026}", title: "Remove \(name) from Squeak?",
-                    message: "Squeak forgets this folder and its Pond. The folder and its files stay on your Mac.", button: "Remove from Squeak"))
-            }
-            return PondEndOffer(primary: .delete, words: PondEndWords(
-                menu: "Delete Pond\u{2026}", title: "Delete \(name) for everyone?",
-                message: PondActionWords.deleteMessage(name, others: max(0, memberCount - 1)), button: "Delete for everyone"))
-        }
-        return PondEndOffer(primary: .leave, words: PondEndWords(
-            menu: "Leave Pond\u{2026}", title: "Leave \(name)?",
-            message: PondActionWords.leaveMessage(name, owner: ownerName), button: "Leave"))
-    }
-
     /// Invite is on every Pond this person owns, a local one with no Ducks included (the invite shares it first). The Pond's page
     /// `can` answers once it is read; before that the row has no verdicts, so the daemon's end offer does (only an owner is offered Delete).
-    public func mayInvite(can: PondCan? = nil) -> Bool { can?.allows(.invite) ?? (endOffering.primary == .delete) }
+    public func mayInvite(can: PondCan? = nil) -> Bool { can?.allows(.invite) ?? (endOffer.primary == .delete) }
 }

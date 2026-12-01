@@ -25,23 +25,23 @@ struct PondsClientTests {
     }
 
     @Test func listDecodesTolerantlyAndSendsTheToken() async throws {
-        let t = PondStub(body: #"{"ponds":[{"id":"p1","name":"Orchard","role":"owner","memberCount":3,"threadCount":4,"needsYou":1,"gitRemote":"git@x:o.git","tint":210},{"name":"no id"},{"id":"p2"}]}"#)
+        let t = PondStub(body: #"{"ponds":[{"id":"p1","name":"Orchard","role":"owner","memberCount":3,"threadCount":4,"needsYou":1,"status":"active","statusLine":"s","endOffer":{"primary":"leave","words":{"menu":"m","title":"t","message":"m","button":"b"}},"gitRemote":"git@x:o.git","tint":210},{"name":"no id"},{"id":"p2"}]}"#)
         let list = try #require(try await client(t).ponds())
-        #expect(list.map(\.id) == ["p1", "p2"])
+        // A row missing what the daemon always sends is dropped; it never fails the list.
+        #expect(list.map(\.id) == ["p1"])
         #expect(list[0].role == .owner && list[0].memberCount == 3 && list[0].tint == "210" && list[0].gitRemote == "git@x:o.git")
-        // Everything but the id may be missing: an unknown role is the least a person can do.
-        #expect(list[1].name == "" && list[1].role == .viewer && list[1].needsYou == 0)
         #expect(t.requests[0].headers["x-squeak-token"] == "tok")
         #expect(t.requests[0].url.path == "/native/ponds")
     }
 
-    @Test func aDetailWithOnlyThePondStillDecodes() async throws {
-        let d = try #require(try await client(PondStub(body: #"{"pond":{"id":"p1","name":"O"}}"#)).detail(id: "p1"))
-        #expect(d.members.isEmpty && d.threads.isEmpty && d.me == nil && d.myRole == .viewer)
+    @Test func aDetailWithOnlyThePondAndMeStillDecodes() async throws {
+        let body = #"{"pond":{"id":"p1","name":"O","role":"viewer","memberCount":3,"threadCount":4,"needsYou":1,"status":"active","statusLine":"s","endOffer":{"primary":"leave","words":{"menu":"m","title":"t","message":"m","button":"b"}}},"me":{"id":"m","name":"M","role":"viewer","can":{}}}"#
+        let d = try #require(try await client(PondStub(body: body)).detail(id: "p1"))
+        #expect(d.members.isEmpty && d.threads.isEmpty && d.me.id == "m" && d.myRole == .viewer)
     }
 
     @Test func createAndRemoveSendTheContractsBodies() async throws {
-        let t = PondStub(body: #"{"pond":{"id":"p9","name":"New"}}"#)
+        let t = PondStub(body: #"{"pond":{"id":"p9","name":"New","role":"owner","memberCount":3,"threadCount":4,"needsYou":1,"status":"active","statusLine":"s","endOffer":{"primary":"leave","words":{"menu":"m","title":"t","message":"m","button":"b"}}}}"#)
         let c = client(t)
         let pond = try await c.create(name: "New", projectId: "pr1", rootPath: "/w/new")
         #expect(pond.id == "p9")
@@ -129,7 +129,7 @@ struct PondsClientTests {
     }
 
     @Test func threadRoutes() async throws {
-        let t = PondStub(body: #"{"ok":true,"queued":true,"events":[{"seq":3,"type":"agent","text":"hi"},{"seq":4,"type":"future-thing"}],"lastSeq":4}"#)
+        let t = PondStub(body: #"{"ok":true,"queued":true,"state":"queued","events":[{"seq":3,"type":"agent","text":"hi"},{"seq":4,"type":"future-thing"}],"lastSeq":4}"#)
         let c = client(t)
         let page = try await c.events(pond: "p", thread: "t", after: 2)
         #expect(page.events.map(\.seq) == [3, 4] && page.lastSeq == 4)

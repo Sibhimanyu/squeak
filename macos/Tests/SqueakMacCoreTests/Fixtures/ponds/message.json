@@ -1,4 +1,6 @@
 {
   "ok": true,
-  "queued": true
+  "queued": true,
+  "state": "queued",
+  "line": "Waiting for Squeak member's Mac to pick it up."
 }

@@ -5,7 +5,7 @@ import Testing
 // Issue #130: one honest connection state. The daemon computes it; the Mac draws it. Actions are done only on cloud confirm.
 @Suite struct PondConnectionTests {
     private func summary(_ json: String) throws -> PondSummary {
-        try JSONDecoder().decode(PondSummary.self, from: Data(json.utf8))
+        try PondRowJSON.summary(json)
     }
 
     @Test func theDaemonsWordIsDecodedAndAnUnknownOneIsDropped() throws {

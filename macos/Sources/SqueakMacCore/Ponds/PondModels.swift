@@ -53,10 +53,9 @@ public enum PondRole: String, Sendable, Equatable, Codable {
 public enum PondStatus: String, Sendable, Equatable {
     case local, pending, active, declined, expired, revoked, removed
 
-    /// An older host's `denied` is `declined`; an unknown word reads as `active`, so nothing is hidden.
+    /// An unknown word (a newer daemon's) reads as `active`, so nothing is hidden.
     public init(raw: String, local: Bool = false) {
         switch raw {
-        case "denied": self = .declined
         case "active" where local: self = .local
         default: self = PondStatus(rawValue: raw) ?? .active
         }
@@ -80,37 +79,37 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
     /// True until the first invite publishes it: the pond exists only on this Mac.
     public var local: Bool
     /// The host's word on whether this Mac can start a thread of its own in the pond (it holds the pond's project, or the
-    /// pond has a Git remote). Absent from an older host.
+    /// pond has a Git remote). Optional: the daemon omits it when it cannot say.
     public var canStartHere: Bool?
-    /// The daemon's one answer to "may this person start a Duck here, where does it run, and if not why" (spec 22). Nil from an
-    /// older host; read it through `startAnswer`, which is the only place that falls back.
+    /// The daemon's one answer to "may this person start a Duck here, where does it run, and if not why" (spec 22). Nil on a row
+    /// that is not a started Pond (a pending join); read it through `startAnswer`, which is the only place that falls back.
     public var start: PondStartAnswer?
     /// The host's word: `local`, `pending` (a join waiting on an owner), `active`, or a terminal `declined` / `expired` /
-    /// `revoked` / `removed` (an older host says `denied`). Kept as written; `state` reads it.
+    /// `revoked` / `removed`. Kept as written; `state` reads it.
     public var status: String
     /// For a pending join: what the invite offered, and when it was asked.
     public var requestedRole: PondRole?
     public var requestedAt: Date?
-    /// The host's one plain sentence for the current state ("Waiting for Sibhi to approve you as a member."); nil from an older host.
-    public var statusLine: String?
+    /// The host's one plain sentence for the current state ("Waiting for Sibhi to approve you as a member."). Always sent.
+    public var statusLine: String
     public var ownerName: String?
     /// The Owner deleted this Pond (state `removed`): the card says "was deleted", not "You were removed".
     public var deleted: Bool = false
-    /// For a pending join: the three words the owner's approval screen shows too; empty from an older host.
+    /// For a pending join: the three words the owner's approval screen shows too; empty on every other row.
     public var words: [String]
     /// The relay could not be reached and this is the last good read (`asOf`); `offlineLine` is the host's sentence for it.
     public var offline: Bool
     public var asOf: Date?
     public var offlineLine: String?
-    /// The daemon's one connection word for this Pond (Live, Reconnecting\u{2026}, the Owner's Mac offline); nil from an older host
-    /// and for a Pond that is only on this Mac. The app draws it and works out nothing.
+    /// The daemon's one connection word for this Pond (Live, Reconnecting\u{2026}, the Owner's Mac offline); nil for a Pond that
+    /// is only on this Mac. The app draws it and works out nothing.
     public var connection: PondConnectionInfo?
     /// A new device of an account already in the Pond, waiting for the Owner\u{2019}s Mac to seal the key: "Connecting", with nothing to press.
     public var connecting: Bool
-    /// The daemon's word on sharing (`local`, `sharing`, `shared`); nil from an older host (`sharingState` reads `local`).
+    /// The daemon's word on sharing (`local`, `sharing`, `shared`); nil on a row that never started sharing (`sharingState` reads `local`).
     public var sharing: String?
-    /// What the daemon offers to end this Pond, in the words to draw (`endOffering` falls back for an older host).
-    public var endOffer: PondEndOffer?
+    /// What the daemon offers to end this Pond, in the words to draw. Always sent.
+    public var endOffer: PondEndOffer
     /// Present while a delete, leave or remove has not finished.
     public var ending: PondEndingProgress?
     public var state: PondStatus { PondStatus(raw: status, local: local) }
@@ -127,22 +126,24 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        // The daemon sends these on every row (src/flotilla/always-sent.test.ts): a row without one is not a Pond row.
         id = try c.decode(String.self, forKey: .id)
-        name = c.lenient(String.self, .name) ?? ""
-        role = PondRole(raw: c.lenient(String.self, .role))
-        memberCount = c.lenient(Int.self, .memberCount) ?? 0
-        threadCount = c.lenient(Int.self, .threadCount) ?? 0
-        needsYou = c.lenient(Int.self, .needsYou) ?? 0
+        name = try c.decode(String.self, forKey: .name)
+        role = PondRole(raw: try c.decode(String.self, forKey: .role))
+        memberCount = try c.decode(Int.self, forKey: .memberCount)
+        threadCount = try c.decode(Int.self, forKey: .threadCount)
+        needsYou = try c.decode(Int.self, forKey: .needsYou)
+        status = try c.decode(String.self, forKey: .status)
+        statusLine = try c.decode(String.self, forKey: .statusLine)
+        endOffer = try c.decode(PondEndOffer.self, forKey: .endOffer)
         gitRemote = c.lenient(String.self, .gitRemote)
         tint = flexString(c, .tint)
         projectId = c.lenient(String.self, .projectId)
-        status = c.lenient(String.self, .status) ?? "active"
         local = c.lenient(Bool.self, .local) ?? (status == "local")
         canStartHere = c.lenient(Bool.self, .canStartHere)
         start = c.lenient(PondStartAnswer.self, .start)
         requestedRole = c.lenient(String.self, .requestedRole).flatMap(PondRole.init(rawValue:))
         requestedAt = PondTime.decode(c, CodingKeys.requestedAt)
-        statusLine = c.lenient(String.self, .statusLine).flatMap { $0.isEmpty ? nil : $0 }
         ownerName = c.lenient(String.self, .ownerName).flatMap { $0.isEmpty ? nil : $0 }
         words = c.lenient([String].self, .words) ?? []
         offline = c.lenient(Bool.self, .offline) ?? false
@@ -152,13 +153,12 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
         connecting = c.lenient(Bool.self, .connecting) ?? false
         deleted = c.lenient(Bool.self, .deleted) ?? false
         sharing = c.lenient(String.self, .sharing)
-        endOffer = c.lenient(PondEndOffer.self, .endOffer)
         ending = c.lenient(PondEndingProgress.self, .ending)
     }
 
     public init(id: String, name: String, role: PondRole = .owner, memberCount: Int = 1, threadCount: Int = 0, needsYou: Int = 0, gitRemote: String? = nil, tint: String? = nil, projectId: String? = nil, local: Bool = false, canStartHere: Bool? = nil, start: PondStartAnswer? = nil, status: String = "active", requestedRole: PondRole? = nil,
-                statusLine: String? = nil, ownerName: String? = nil, offline: Bool = false, asOf: Date? = nil, offlineLine: String? = nil, requestedAt: Date? = nil, connection: PondConnectionInfo? = nil, connecting: Bool = false, deleted: Bool = false,
-                sharing: String? = nil, endOffer: PondEndOffer? = nil, ending: PondEndingProgress? = nil) {
+                statusLine: String = "", ownerName: String? = nil, offline: Bool = false, asOf: Date? = nil, offlineLine: String? = nil, requestedAt: Date? = nil, connection: PondConnectionInfo? = nil, connecting: Bool = false, deleted: Bool = false,
+                sharing: String? = nil, endOffer: PondEndOffer = .placeholder, ending: PondEndingProgress? = nil) {
         self.sharing = sharing; self.endOffer = endOffer; self.ending = ending
         self.connection = connection; self.connecting = connecting; self.deleted = deleted
         self.statusLine = statusLine; self.ownerName = ownerName; self.offline = offline; self.asOf = asOf; self.offlineLine = offlineLine; self.requestedAt = requestedAt
@@ -192,35 +192,9 @@ public struct PondConnectionInfo: Sendable, Equatable, Decodable {
     }
 }
 
-/// What a person may do in a pond right now, as the host worked it out from their role (`start` means may start or ask
-/// for a Duck: a Member's waits for the Owner).
-/// The host enforces it on every command; this only decides what the screen offers and what it says.
-public struct PondCaps: Sendable, Equatable, Decodable {
-    public var see: Bool
-    public var diffs: Bool
-    public var message: Bool
-    public var answer: Bool
-    public var start: Bool
-
-    public init(see: Bool = true, diffs: Bool = true, message: Bool = true, answer: Bool = true, start: Bool = true) {
-        self.see = see; self.diffs = diffs; self.message = message; self.answer = answer; self.start = start
-    }
-
-    enum CodingKeys: String, CodingKey { case see, diffs, message, answer, start }
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        see = c.lenient(Bool.self, .see) ?? true
-        diffs = c.lenient(Bool.self, .diffs) ?? true
-        message = c.lenient(Bool.self, .message) ?? true
-        answer = c.lenient(Bool.self, .answer) ?? true
-        start = c.lenient(Bool.self, .start) ?? true
-    }
-}
-
 public struct FlockMember: Sendable, Equatable, Identifiable, Decodable {
-    /// What this person may do, derived by the host from the role; nil from an older host.
-    public var caps: PondCaps? = nil
-    /// What this person may do and the Pond policy that applies to them (the daemon's answer; nil from an older daemon).
+    /// What this person may do and the Pond policy that applies to them (the daemon's answer). Optional per member: the
+    /// People page reads them, and a viewer's own row carries no override.
     public var can: PondVerdicts? = nil
     public var policy: PondEffectivePolicy? = nil
     public var id: String
@@ -230,19 +204,18 @@ public struct FlockMember: Sendable, Equatable, Identifiable, Decodable {
     public var nest: String?
     public var online: Bool
     public var you: Bool
-    /// The machine's own name ("Aarav's MacBook"), and `mac` / `web`; the last time the person was seen. Absent from an older host.
+    /// The machine's own name ("Aarav's MacBook"), and `mac` / `web`; the last time the person was seen. Absent for a person not yet seen.
     public var nestName: String?
     public var client: String?
     public var lastSeenAt: Date?
-    /// The account's email, drawn under the name and on hover; nil from an older host or a member with none on file.
+    /// The account's email, drawn under the name and on hover; nil for a member with none on file.
     public var email: String? = nil
 
-    enum CodingKeys: String, CodingKey { case id, name, email, role, nest, online, you, nestName, client, lastSeenAt, caps, can, policy }
+    enum CodingKeys: String, CodingKey { case id, name, email, role, nest, online, you, nestName, client, lastSeenAt, can, policy }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        caps = c.lenient(PondCaps.self, .caps)
         can = c.lenient(PondVerdicts.self, .can)
         policy = c.lenient(PondEffectivePolicy.self, .policy)
         name = c.lenient(String.self, .name) ?? ""
@@ -311,21 +284,21 @@ public struct PondThread: Sendable, Equatable, Identifiable, Decodable {
     /// The chat's permission mode, written to the cloud so a guest can see why a message is refused ("bypassPermissions").
     public var permissionMode: String?
     public var updatedAt: Date?
-    /// The starter's workspace (worktree) name and branch, and who has taken part; absent from an older daemon.
+    /// The starter's workspace (worktree) name and branch, and who has taken part; absent for a chat with no workspace.
     public var workspace: String?
     public var branch: String?
     public var participants: [PondParticipant]
-    /// False when the chat runs without asking: members cannot message it. Nil from an older host.
+    /// False when the chat runs without asking: members cannot message it. Nil while the host has not read the chat's mode.
     public var asks: Bool?
     /// Whether the starter's Mac is up, the machine's name, and the host's sentence for where the thread is ("Working on
-    /// Aarav's Mac"). Nil from an older host.
+    /// Aarav's Mac"). Optional on the host's thread (`src/shared/pond-documents.ts`): nil when it has not read the starter.
     public var starterOnline: Bool?
     public var nestName: String?
     public var stateLine: String?
-    /// "approval" or "question" while the thread waits on a person; nil otherwise and from an older host.
+    /// "approval" or "question" while the thread waits on a person; nil otherwise.
     public var waitingOn: String?
     /// A thread a member asked the owner's Mac to start: the id their Mac made the request under (`PondStartRequest`).
-    /// Nil on every other thread and from an older host.
+    /// Nil on every other thread.
     public var requestId: String?
 
     enum CodingKeys: String, CodingKey {
@@ -462,25 +435,24 @@ public struct PondMe: Sendable, Equatable, Decodable {
     public var name: String
     public var role: PondRole
     public var nest: String?
-    public var caps: PondCaps? = nil
-    /// `me.can` and `me.policy`: nil from an older daemon (`PondDetail.can` then refuses everything).
-    public var can: PondVerdicts? = nil
+    /// What this person may do here: the daemon sends it on every view (`src/flotilla/always-sent.test.ts`).
+    public var can: PondVerdicts
+    /// This person's effective policy; absent on a Pond that never set one.
     public var policy: PondEffectivePolicy? = nil
 
-    enum CodingKeys: String, CodingKey { case id, name, role, nest, caps, can, policy }
+    enum CodingKeys: String, CodingKey { case id, name, role, nest, can, policy }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        caps = c.lenient(PondCaps.self, .caps)
-        can = c.lenient(PondVerdicts.self, .can)
+        can = try c.decode(PondVerdicts.self, forKey: .can)
         policy = c.lenient(PondEffectivePolicy.self, .policy)
-        name = c.lenient(String.self, .name) ?? ""
-        role = PondRole(raw: c.lenient(String.self, .role))
+        name = try c.decode(String.self, forKey: .name)
+        role = PondRole(raw: try c.decode(String.self, forKey: .role))
         nest = c.lenient(String.self, .nest)
     }
 
-    public init(id: String, name: String = "", role: PondRole = .member, nest: String? = nil, can: PondVerdicts? = nil) {
+    public init(id: String, name: String = "", role: PondRole = .member, nest: String? = nil, can: PondVerdicts = PondVerdicts(map: [:])) {
         self.id = id; self.name = name; self.role = role; self.nest = nest; self.can = can
     }
 }
@@ -493,10 +465,10 @@ public struct PondDetail: Sendable, Equatable, Decodable {
     public var ripples: [RippleEntry]
     public var presence: [PondPresenceEntry]
     public var holds: [PondHold]
-    public var me: PondMe?
-    /// Ducks Members asked for that wait for the Owner: every one on the Owner's Mac, a Member's own on theirs; empty from an older host.
+    public var me: PondMe
+    /// Ducks Members asked for that wait for the Owner: every one on the Owner's Mac, a Member's own on theirs; empty when none.
     public var starts: [PondPendingStart]
-    /// The Pond's policy as the Owner set it (nil from an older daemon: Room first, nothing custom).
+    /// The Pond's policy as the Owner set it (nil on a Pond that never set one: Room first, nothing custom).
     public var policy: PondPolicy?
 
     enum CodingKeys: String, CodingKey { case pond, members, threads, ripples, presence, holds, me, starts, offline, asOf, offlineLine, policy }
@@ -509,7 +481,7 @@ public struct PondDetail: Sendable, Equatable, Decodable {
         ripples = c.list(RippleEntry.self, .ripples)
         presence = c.list(PondPresenceEntry.self, .presence)
         holds = c.list(PondHold.self, .holds)
-        me = c.lenient(PondMe.self, .me)
+        me = try c.decode(PondMe.self, forKey: .me)
         starts = c.list(PondPendingStart.self, .starts)
         policy = c.lenient(PondPolicy.self, .policy)
         // The contract puts `offline` on the pond; a host may also write it beside it.
@@ -520,7 +492,7 @@ public struct PondDetail: Sendable, Equatable, Decodable {
 
     public init(
         pond: PondSummary, members: [FlockMember] = [], threads: [PondThread] = [], ripples: [RippleEntry] = [],
-        presence: [PondPresenceEntry] = [], holds: [PondHold] = [], me: PondMe? = nil,
+        presence: [PondPresenceEntry] = [], holds: [PondHold] = [], me: PondMe = PondMe(id: ""),
         starts: [PondPendingStart] = []
     ) {
         self.starts = starts
@@ -529,12 +501,12 @@ public struct PondDetail: Sendable, Equatable, Decodable {
     }
 
     /// This Mac's person: the member the host marks `you`, else the one `me` names.
-    public var meMember: FlockMember? { members.first { $0.you } ?? members.first { $0.id == me?.id } }
-    public var myRole: PondRole { me?.role ?? meMember?.role ?? pond.role }
-    /// What this person may do here: the daemon's `me.can`; none (an older daemon) refuses everything. Views ask this.
-    public var can: PondCan { PondCan(me?.can ?? meMember?.can) }
+    public var meMember: FlockMember? { members.first { $0.you } ?? members.first { $0.id == me.id } }
+    public var myRole: PondRole { me.role }
+    /// What this person may do here: the daemon's `me.can`. Views ask this.
+    public var can: PondCan { PondCan(me.can) }
     /// The policy that applies to this person.
-    public var myPolicy: PondEffectivePolicy? { me?.policy ?? meMember?.policy }
+    public var myPolicy: PondEffectivePolicy? { me.policy ?? meMember?.policy }
     /// One member's `can`, for the per-person menu.
     public func can(member id: String) -> PondCan {
         PondCan(members.first { $0.id == id }?.can)
@@ -654,22 +626,21 @@ public struct ThreadEventPage: Sendable, Equatable, Decodable {
 
 
 /// The answer to a member's message (`POST .../messages`): queued behind the starter's Mac, sent, or refused with the
-/// host's reason sentence. An older host answers `{ queued }` only.
+/// host's reason sentence.
 public struct PondSendResult: Sendable, Equatable, Decodable {
     public enum State: String, Sendable, Equatable { case queued, sent, refused }
 
     public var state: State
     public var line: String?
 
-    enum CodingKeys: String, CodingKey { case state, line, queued }
+    enum CodingKeys: String, CodingKey { case state, line }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        if let s = c.lenient(String.self, .state).flatMap(State.init(rawValue:)) {
-            state = s
-        } else {
-            state = c.lenient(Bool.self, .queued) == true ? .queued : .sent
+        guard let s = State(rawValue: try c.decode(String.self, forKey: .state)) else {
+            throw DecodingError.dataCorruptedError(forKey: .state, in: c, debugDescription: "unknown send state")
         }
+        state = s
         line = c.lenient(String.self, .line).flatMap { $0.isEmpty ? nil : $0 }
     }
 

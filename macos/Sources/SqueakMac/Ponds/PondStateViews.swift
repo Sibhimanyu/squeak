@@ -159,7 +159,7 @@ struct PondEndSection: View {
     private var ponds: PondsModel { .shared }
 
     var body: some View {
-        let offer = pond.endOffering
+        let offer = pond.endOffer
         let leaving = offer.primary == .leave
         let key = "\(leaving ? "leave" : "delete"):\(pond.id)"
         let busy = ponds.isBusy(key)

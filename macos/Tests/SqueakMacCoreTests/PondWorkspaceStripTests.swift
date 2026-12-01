@@ -81,8 +81,8 @@ import Testing
     }
 
     @Test func aMissingNameIsNotWornEvenOpen() throws {
-        let json = #"{"id":"d","name":null,"open":true,"currentSessionId":"s","title":"Fix login"}"#
-        let duck = try JSONDecoder().decode(PondDuck.self, from: Data(json.utf8))
+        let json = #"{"id":"d","name":null,"open":true,"chatStatus":{"activity":"idle"},"currentSessionId":"s","title":"Fix login"}"#
+        let duck = try PondRowJSON.duck(json)
         #expect(!duck.wearsName)
         let tab = PondWorkspaceStrip(roster: RoomRoster.roster([duck]), place: .dashboard, items: [], current: nil).tabs().first
         #expect(tab?.title == "Fix login")

@@ -38,7 +38,7 @@ struct PondThreadView: View {
     private var detail: PondDetail? { ponds.details[pondId] }
     private var thread: PondThread? { detail?.threads.first { $0.id == threadId } }
     private var members: [FlockMember] { detail?.members ?? [] }
-    private var me: String? { detail?.meMember?.id ?? detail?.me?.id }
+    private var me: String? { detail?.meMember?.id ?? detail?.me.id }
     private var role: PondRole { ponds.chrome(key: key).role }
     private var rows: [ThreadRow] {
         replica.hasTimeline ? ThreadTimeline.rows(events, replica: replica, starter: thread?.starter ?? "") : ThreadTimeline.rows(events)

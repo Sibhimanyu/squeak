@@ -69,7 +69,7 @@ final class PondChromeTests: XCTestCase {
 
     /// 02.6b: a chrome built from a Pond page whose role the app does not know draws as a Viewer: no verdicts, no owner controls.
     func testUnknownRoleDrawsAsViewer() throws {
-        let json = #"{"pond":{"id":"p","name":"P","role":"emperor"},"me":{"id":"m","role":"emperor"}}"#
+        let json = #"{"pond":{"id":"p","name":"P","role":"emperor","memberCount":1,"threadCount":0,"needsYou":0,"status":"active","statusLine":"x","endOffer":{"primary":"leave","words":{"menu":"m","title":"t","message":"m","button":"b"}}},"me":{"id":"m","name":"M","role":"emperor","can":{}}}"#
         let detail = try JSONDecoder().decode(PondDetail.self, from: Data(json.utf8))
         let c = PondChrome(access: .remote, ownerName: "Asha", pond: detail.pond, detail: detail)
         XCTAssertEqual(c.role, .viewer)

@@ -24,8 +24,8 @@ public enum PondConnection: Sendable, Equatable {
     }
 
     /// What the page draws. The daemon's connection is the word whenever it sent one (it alone knows the live stream and the
-    /// Owner's presence); only this app's own trouble reaching the daemon overrides it, and an older daemon falls back to the
-    /// freshness reading below.
+    /// Owner's presence); only this app's own trouble reaching the daemon overrides it, and a Pond with no connection (only on this Mac, or
+    /// not read yet) falls back to the freshness reading below.
     public static func resolve(_ daemon: PondConnectionInfo?, freshness: PondFreshness, role: PondRole) -> PondConnection {
         // Too old for shared Ponds beats every other word: the reads fail for that reason, and Reconnecting would be a lie.
         if daemon?.state == .updateRequired { return .updateRequired }
@@ -36,7 +36,7 @@ public enum PondConnection: Sendable, Equatable {
         return daemon?.state ?? of(freshness, role: role)
     }
 
-    /// From the one freshness value the page already holds (an older daemon sent no connection). The Owner's own Mac is never "offline" to the Owner.
+    /// From the one freshness value the page already holds (a Pond only on this Mac has no connection word). The Owner's own Mac is never "offline" to the Owner.
     public static func of(_ freshness: PondFreshness, role: PondRole) -> PondConnection {
         switch freshness {
         case .live, .reading, .refreshing: .live
@@ -50,7 +50,7 @@ public enum PondConnection: Sendable, Equatable {
 public struct PondDashboardHeader: Sendable, Equatable {
     public struct Facts: Sendable, Equatable {
         public var role: PondRole
-        /// What the daemon says this person may do; the role only stands in for an older daemon, inside `PondCan`.
+        /// What the daemon says this person may do; `PondCan` has no verdicts until the Pond page is read.
         public var can: PondCan
         /// The daemon's sentence for why a Duck cannot be started here.
         public var startReason: String?
@@ -201,7 +201,7 @@ public struct PondAvatarRow: Sendable, Equatable {
         return PondAvatarRow(items: Array(all.prefix(cap)), more: max(all.count - cap, 0))
     }
 
-    /// Before the People route has answered (or on an older host): the people the Pond detail already lists, no invites.
+    /// Before the People route has answered (or while it is not read yet): the people the Pond detail already lists, no invites.
     public static func build(members: [(id: String, name: String, you: Bool)], cap: Int = PondAvatarRow.cap) -> PondAvatarRow {
         let ordered = members.sorted { ($0.you ? 0 : 1) < ($1.you ? 0 : 1) }
         let all: [Item] = ordered.map { .person(id: $0.id, name: $0.name, you: $0.you) }

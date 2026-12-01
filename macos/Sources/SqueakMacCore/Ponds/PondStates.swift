@@ -1,8 +1,8 @@
 import Foundation
 
 // The owner's rule: every person always sees a clear state. The host makes each state's sentence (`statusLine`,
-// `offlineLine`, a thread's `stateLine`); this file only decides which card, which buttons and which fallback words
-// when an older host sent none, so CI can pin them and every surface (sidebar, home, panel, menu bar) says the same.
+// `offlineLine`, a thread's `stateLine`); this file only decides which card and which buttons, so CI can pin them and
+// every surface (sidebar, home, panel, menu bar) says the same.
 
 // MARK: A pond's own state
 
@@ -24,29 +24,24 @@ public enum PondStates {
 
     /// The card for a pond that is not an ordinary active one; nil for `active`.
     public static func card(for pond: PondSummary) -> PondStateCard? {
-        let owner = pond.ownerName.flatMap { $0.isEmpty ? nil : $0 }
-        let who = owner ?? "the owner"
-        let role = (pond.requestedRole ?? .member).word.lowercased()
+        let line = pond.statusLine
         switch pond.state {
         case .active: return nil
         case .local:
-            return PondStateCard(title: onlyThisMac, line: pond.statusLine ?? "Only on this Mac. Invite someone to share it.", tone: .calm, button: nil, forgets: false)
+            return PondStateCard(title: onlyThisMac, line: line, tone: .calm, button: nil, forgets: false)
         case .pending where pond.connecting:
-            return PondStateCard(title: "Connecting", line: pond.statusLine ?? "Connecting: waiting for \(owner ?? "the Owner")\u{2019}s Mac", tone: .waiting, button: nil, forgets: false)
+            return PondStateCard(title: "Connecting", line: line, tone: .waiting, button: nil, forgets: false)
         case .pending:
-            return PondStateCard(
-                title: "Waiting for approval", line: pond.statusLine ?? "Waiting for \(who) to approve you as a \(role).", tone: .waiting,
-                button: nil, forgets: false)
+            return PondStateCard(title: "Waiting for approval", line: line, tone: .waiting, button: nil, forgets: false)
         case .declined:
-            return PondStateCard(title: "Your request was declined", line: pond.statusLine ?? "\(owner ?? "The owner") declined your request.", tone: .problem, button: "Remove", forgets: true)
+            return PondStateCard(title: "Your request was declined", line: line, tone: .problem, button: "Remove", forgets: true)
         case .expired:
-            return PondStateCard(
-                title: "This invite expired", line: pond.statusLine ?? "This invite expired before \(who) answered. Ask for a new one.", tone: .problem, button: "Remove", forgets: true)
+            return PondStateCard(title: "This invite expired", line: line, tone: .problem, button: "Remove", forgets: true)
         case .revoked:
-            return PondStateCard(title: "This invite was withdrawn", line: pond.statusLine ?? "\(owner ?? "The owner") withdrew this invite.", tone: .problem, button: "Remove", forgets: true)
+            return PondStateCard(title: "This invite was withdrawn", line: line, tone: .problem, button: "Remove", forgets: true)
         case .removed:
-            if pond.deleted { return PondStateCard(title: "\(pond.name) was deleted", line: pond.statusLine ?? "\(pond.name) was deleted.", tone: .problem, button: "Remove", forgets: true) }
-            return PondStateCard(title: "You were removed", line: pond.statusLine ?? "You were removed from \(pond.name).", tone: .problem, button: "Remove", forgets: true)
+            if pond.deleted { return PondStateCard(title: "\(pond.name) was deleted", line: line, tone: .problem, button: "Remove", forgets: true) }
+            return PondStateCard(title: "You were removed", line: line, tone: .problem, button: "Remove", forgets: true)
         }
     }
 
@@ -65,8 +60,7 @@ public enum PondStates {
     /// The one line under a pond's header: what is true of it right now.
     public static func headerLine(_ pond: PondSummary?) -> String? {
         guard let pond else { return onlyThisMac + ". Invite someone to share it." }
-        if pond.state == .local { return pond.statusLine ?? "Only on this Mac. Invite someone to share it." }
-        return pond.statusLine.flatMap { pond.state == .active ? nil : $0 }
+        return pond.state == .active ? nil : pond.statusLine
     }
 
     /// The flock's gloss, said once where the word first appears.
@@ -121,21 +115,14 @@ public enum PondFreshness: Sendable, Equatable {
 
     /// `detail`: what is held for the pond (nil before the first read). `reading`: a read is in flight. `failed`: the last read failed.
     public static func of(detail: PondDetail?, pond: PondSummary?, reading: Bool, failed: Bool, now: Date = Date()) -> PondFreshness {
+        // The daemon words every offline read (`offlineLine`); an offline flag with no sentence is not drawn as one.
         let offline = detail?.pond.offline == true || pond?.offline == true
-        if offline {
-            let line = detail?.pond.offlineLine ?? pond?.offlineLine
-            let asOf = detail?.pond.asOf ?? pond?.asOf
-            return .offline(line: line ?? offlineSentence(asOf: asOf), asOf: asOf)
+        if offline, let line = detail?.pond.offlineLine ?? pond?.offlineLine {
+            return .offline(line: line, asOf: detail?.pond.asOf ?? pond?.asOf)
         }
         if detail == nil { return failed ? .couldntRead : (reading ? .reading : .live) }
         if failed { return .stale }
         return reading ? .refreshing : .live
-    }
-
-    /// The fallback for an older host that says `offline` with no sentence of its own.
-    public static func offlineSentence(asOf: Date?) -> String {
-        guard let asOf else { return "Can\u{2019}t reach Squeak\u{2019}s cloud. Showing what was here before." }
-        return "Can\u{2019}t reach Squeak\u{2019}s cloud. Showing what was here at \(asOf.formatted(date: .omitted, time: .shortened))."
     }
 }
 
@@ -195,15 +182,6 @@ public enum PondMembers {
 
 public enum PondActionWords {
     public static let rotateExplain = "Everyone in the pond keeps access. Anyone removed before this can\u{2019}t read new messages. Use it if a key or device may have leaked."
-    /// The one confirm for Leave (spec: People and remote). `owner` is the Owner's name; "the owner" when none is known.
-    public static func leaveMessage(_ pond: String, owner: String? = nil) -> String {
-        let n = owner?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return "Your messages stay in the Room under your name. To come back you need a new invite from \(n.isEmpty ? "the owner" : n)."
-    }
-    public static func deleteMessage(_ pond: String, others: Int) -> String {
-        let who = others <= 0 ? "No one else" : (others == 1 ? "1 other person" : "\(others) other people")
-        return "\(who) will lose access to \(pond) and everything shared in it. Your folder and files on this Mac stay. This can\u{2019}t be undone."
-    }
     public static func removeFromSqueakWarning(_ pond: String, others: Int) -> String {
         let n = others <= 0 ? "other people" : (others == 1 ? "1 other person" : "\(others) other people")
         return "\(pond) is shared with \(n). Delete the pond first (they lose access) or leave it, then remove it from Squeak. Its folder and files stay on this Mac."
@@ -214,8 +192,8 @@ public enum PondActionWords {
 // MARK: Ripples
 
 public enum PondRipples2 {
-    /// "<actorName or You> <text>": the host's text never repeats the actor, so the name is put in front; an older host's
-    /// text that already starts with the name is shown as it is.
+    /// "<actorName or You> <text>": the host's text never repeats the actor, so the name is put in front; a text that
+    /// already starts with the name (a Ripple the actor wrote about themselves) is shown as it is.
     public static func sentence(_ e: RippleEntry, me: String?) -> String {
         let isMe = me != nil && !e.actor.isEmpty && e.actor == me
         let name = isMe ? "You" : e.actorName
@@ -283,7 +261,7 @@ public enum PondOutbox {
 public enum PondThreadStatus {
     public static let viewerLine = "You\u{2019}re a viewer: you can read but not send."
 
-    /// The line under the header: the host's, else a fallback from what an older host does send.
+    /// The line under the header: the host's `stateLine`; an offline starter's Mac says so when the host has no sentence yet.
     public static func line(_ t: PondThread) -> String? {
         if let l = t.stateLine { return l }
         if t.starterOnline == false { return "\(machine(t))\u{2019}s Mac is offline" }
@@ -341,11 +319,11 @@ public enum PondNotes {
             switch (was, p.state) {
             case (.pending, .active), (.pending, .local): return note(.approved, "You\u{2019}re in \(p.name)", "\(owner ?? "The owner")\u{2019}s Mac let you in.")
             case (_, .declined) where was == .pending: return note(.declined, "\(owner ?? "The owner") declined your request", p.name)
-            case (_, .expired) where was == .pending: return note(.expired, "This invite expired", "\(p.name): \(p.statusLine ?? "Ask for a new one.")")
-            case (_, .revoked) where was == .pending: return note(.revoked, "This invite was withdrawn", "\(p.name): \(p.statusLine ?? "Ask for a new one.")")
+            case (_, .expired) where was == .pending: return note(.expired, "This invite expired", "\(p.name): \(p.statusLine)")
+            case (_, .revoked) where was == .pending: return note(.revoked, "This invite was withdrawn", "\(p.name): \(p.statusLine)")
             case (.active, .removed), (.pending, .removed):
-                if p.deleted { return note(.removed, "\(p.name) was deleted", p.statusLine ?? "The owner deleted the pond.") }
-                return note(.removed, "You were removed from \(p.name)", p.statusLine ?? "The owner took you out of the pond.")
+                if p.deleted { return note(.removed, "\(p.name) was deleted", p.statusLine) }
+                return note(.removed, "You were removed from \(p.name)", p.statusLine)
             default: return nil
             }
         }
@@ -367,7 +345,7 @@ public enum PondNotes {
     /// A member's: a teammate's thread that just started waiting on a question a member may answer. Approvals stay with the starter.
     public static func threads(pond: PondSummary, old: PondDetail?, new: PondDetail) -> [PondNote] {
         guard let old, new.can.allows(.answerQuestion) else { return [] }
-        let me = new.meMember?.id ?? new.me?.id
+        let me = new.meMember?.id ?? new.me.id
         let was = Dictionary(old.threads.map { ($0.id, PondThreadState(raw: $0.state)) }, uniquingKeysWith: { a, _ in a })
         return new.threads.compactMap { t -> PondNote? in
             guard t.starter != me, PondThreadState(raw: t.state) == .needsYou, let before = was[t.id], before != .needsYou else { return nil }
