@@ -21,7 +21,7 @@ import {
 } from "./pond-standing.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import { realtimeDatabaseOrigin, relayBaseUrl, type CloudLocation } from "../cloud/location.js";
-import { readKey } from "../shared/pond-wire.js";
+import { readKey, type AskUrgency } from "../shared/pond-wire.js";
 import { type AnswerChoice, type AskableAction, DECLINE_REASON_MAX, type MemberAsk } from "../shared/pond-documents.js";
 import {
   generateMemberKey,
@@ -192,6 +192,8 @@ export interface LocalThread {
   waitingFor?: "approval" | "question";
   /** Why a waiting chat needs the person (approval, question or plan), written to the Duck document's `status`. */
   needsYou?: ThreadNeedsYou;
+  /** How soon the person is needed (13.7c), for a question; written to the Duck document's `status.needsYou.urgency`. */
+  needsUrgency?: AskUrgency;
   /** A thread a member asked this Mac to start: who, and the id their Mac made the request under. */
   requester?: { memberId: string; requestId: string };
   /** The "shared <title>" Ripple, so making the thread private can take it away again (a title must not linger). */
@@ -1398,6 +1400,8 @@ export class FlotillaService extends EventEmitter {
   }
 
   private readonly publishing = new Map<string, Promise<void>>();
+  /** Per pond: the Needs-you order last written to the Owner's member document (13.7c); in memory, rebuilt by the Room. */
+  private readonly needsOrders = new Map<string, string[]>();
 
   /**
    * Publishes a local pond: its meta, its owner and a first Ripple go to the cloud. One run per pond (a double click
@@ -1481,7 +1485,12 @@ export class FlotillaService extends EventEmitter {
   }
 
   private async writeMember(pond: LocalPond, member: MemberDoc): Promise<void> {
-    await this.put(pond, "members", member.id, member);
+    // The Needs-you order rides on the Owner's own document only, always the current one (13.7c), whoever wrote it last.
+    const plain: MemberDoc = { ...member };
+    delete plain.needsYouOrder;
+    const order =
+      member.id === this.identity.id && this.standing(pond).owner ? this.needsOrders.get(pond.id) : undefined;
+    await this.put(pond, "members", member.id, order?.length ? { ...plain, needsYouOrder: order } : plain);
     // Someone who left and is written again is the same person back: their posts lose "(left)".
     if (pond.departed?.[member.id]) {
       delete pond.departed[member.id];
@@ -1489,6 +1498,30 @@ export class FlotillaService extends EventEmitter {
       this.save();
       this.emit("departed", pond.id);
     }
+  }
+
+  /**
+   * The Owner's Needs-you order (13.7c), from `Room.needsYouOrder`: session ids and `access:<key>` ids, in the one order.
+   * A session id becomes its Duck document's id (a chat that is private, or in no thread of this pond, is left out), and
+   * the Owner's member document is written again only when the list changed. A Member's Mac and a local pond write nothing.
+   */
+  async setNeedsYouOrder(pondId: string, ids: readonly string[]): Promise<void> {
+    const pond = this.pondsFile.data.ponds[pondId];
+    if (!pond || pond.local || pond.status !== "active" || !this.standing(pond).owner) return;
+    const bySession = new Map<string, string>();
+    for (const [threadId, local] of Object.entries(pond.threads)) {
+      if (!local.private && local.sessionId) bySession.set(local.sessionId, threadId);
+    }
+    const order: string[] = [];
+    for (const id of ids) {
+      const doc = id.startsWith("access:") ? id : bySession.get(id);
+      if (doc && !order.includes(doc)) order.push(doc);
+    }
+    const had = this.needsOrders.get(pondId) ?? [];
+    if (order.length === had.length && order.every((id, i) => id === had[i])) return;
+    this.needsOrders.set(pondId, order);
+    const mine = (await this.members(pond)).get(this.identity.id);
+    if (mine) await this.writeMember(pond, mine);
   }
 
   /**
@@ -4234,7 +4267,13 @@ export class FlotillaService extends EventEmitter {
       updatedAt: this.now(),
       ...(permissionMode ? { permissionMode } : {}),
       ...(state === "waiting" && local.waitingFor ? { waitingFor: local.waitingFor } : {}),
-      ...(state === "waiting" && local.needsYou ? { status: { needsYou: { reason: local.needsYou } } } : {}),
+      ...(state === "waiting" && local.needsYou
+        ? {
+            status: {
+              needsYou: { reason: local.needsYou, ...(local.needsUrgency ? { urgency: local.needsUrgency } : {}) },
+            },
+          }
+        : {}),
       ...this.shape(local),
     };
   }
@@ -4295,6 +4334,7 @@ export class FlotillaService extends EventEmitter {
       permissionMode?: string;
       waitingFor?: "approval" | "question" | null;
       needsYou?: ThreadNeedsYou | null;
+      urgency?: AskUrgency | null;
     },
   ): Promise<void> {
     const pond = this.activePond(pondId);
@@ -4306,6 +4346,8 @@ export class FlotillaService extends EventEmitter {
     else if (patch.waitingFor) local.waitingFor = patch.waitingFor;
     if (patch.needsYou === null || patch.state !== "waiting") delete local.needsYou;
     else if (patch.needsYou) local.needsYou = patch.needsYou;
+    if (patch.urgency === null || patch.state !== "waiting") delete local.needsUrgency;
+    else if (patch.urgency) local.needsUrgency = patch.urgency;
     if (patch.permissionMode) local.permissionMode = patch.permissionMode;
     this.save();
     if (!local.private)

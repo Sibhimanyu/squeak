@@ -99,7 +99,9 @@
       "options": [
         "3000",
         "4000"
-      ]
+      ],
+      "format": "choices",
+      "urgency": "now"
     }
   ],
   "lastSeq": 9,

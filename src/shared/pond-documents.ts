@@ -2,7 +2,15 @@
 // command writer, Node-free so the daemon and the web read the same bytes. Must not import node:*, src/flotilla,
 // src/native or src/remote; only src/shared. `flotilla/types.ts` re-exports these.
 
-import { THREAD_STATES, readKey, type ThreadState } from "./pond-wire.js";
+import {
+  ASK_FORMATS,
+  ASK_URGENCIES,
+  THREAD_STATES,
+  readKey,
+  type AskFormat,
+  type AskUrgency,
+  type ThreadState,
+} from "./pond-wire.js";
 import { readTimelineEvent, type TimelineEvent } from "./timeline-event.js";
 
 const rec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -37,9 +45,10 @@ export interface PondThread {
   waitingFor?: "approval" | "question";
   /**
    * Written by the Owner's Mac only, while the Duck waits on a person: the shared reason (`ChatNeedsYouReason`) it needs
-   * them. Additive and sealed like the rest; `readThread` does not read it (older readers and Members' Macs ignore it).
+   * them, and for a question how soon (`urgency`, 13.7c; absent reads as `now`). Additive and sealed like the rest;
+   * `readThread` does not read it (older readers and Members' Macs ignore it); `readThreadStatus` does.
    */
-  status?: { needsYou: { reason: ThreadNeedsYou } };
+  status?: ThreadStatus;
   /** A thread a member asked this (owner's) Mac to start: who, and the id their Mac made the request under. */
   requester?: { memberId: string; requestId: string };
   /** Made by the host when a thread is read, never stored in a document (docs/ponds.md, "Thread fields"). */
@@ -92,7 +101,19 @@ export type ThreadEventBody =
   | { type: "agent"; text: string }
   | { type: "thinking"; text: string }
   | { type: "tool"; label: string; state: "running" | "done" | "error"; id?: string }
-  | { type: "question"; requestId: string; text: string; options: string[] }
+  | {
+      type: "question";
+      requestId: string;
+      text: string;
+      /** The option labels exactly as the agent wrote them: an answer is one of these strings, so they are never edited. */
+      options: string[];
+      /** How it is answered (13.7a/13.7c): `choices` when it has options, else `text`. Absent on older events. */
+      format?: AskFormat;
+      /** How soon the person is needed; absent reads as `now`. */
+      urgency?: AskUrgency;
+      /** The index in `options` the agent recommended (its label ends "(recommended)"); absent when none. */
+      recommended?: number;
+    }
   | { type: "approval"; requestId: string; label: string }
   | { type: "resolved"; requestId: string }
   | { type: "state"; state: ThreadState }
@@ -135,6 +156,39 @@ export interface CommandDoc {
 
 /** The reasons a Duck document says it waits on a person: the waiting ones of `ChatNeedsYouReason`. */
 export type ThreadNeedsYou = "approval" | "question" | "plan";
+
+/** A Duck document's sealed `status` (13.7c: `urgency` added, optional). */
+export interface ThreadStatus {
+  needsYou: { reason: ThreadNeedsYou; urgency?: AskUrgency };
+}
+
+/**
+ * The `status` of a raw Duck document: null when there is none. An unknown reason (a newer Mac) reads as `question`, an
+ * unknown urgency is left out (`now` by default), the same as the Mac's own decoder.
+ */
+export function readThreadStatus(v: unknown): ThreadStatus | null {
+  const need = rec(v) ? v.needsYou : null;
+  if (!rec(need)) return null;
+  const r = need.reason;
+  const reason: ThreadNeedsYou = r === "approval" || r === "plan" ? r : "question";
+  const urgency = ASK_URGENCIES.find((u) => u === need.urgency);
+  return { needsYou: { reason, ...(urgency ? { urgency } : {}) } };
+}
+
+/** The most ids a `needsYouOrder` carries (a Pond's Needs-you list is never longer in practice). */
+export const MAX_NEEDS_YOU_ORDER = 200;
+
+/**
+ * The Owner's Needs-you order (13.7c): the ids of the Duck documents (and `access:<key>` asks) that wait on the Owner,
+ * in the one order the Owner's Mac computed (`needsYouOrder` in `chat-status.ts`). Not an array, or entries that are not
+ * ids, read as none; surfaces draw it as it is and never rank on their own.
+ */
+export function readNeedsYouOrder(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  const out: string[] = [];
+  for (const id of v.slice(0, MAX_NEEDS_YOU_ORDER)) if (s(id, 100) && id.length > 0 && !out.includes(id)) out.push(id);
+  return out;
+}
 
 export function readThread(v: unknown): PondThread | null {
   if (
@@ -212,9 +266,26 @@ export function readThreadEvent(v: unknown): ThreadEvent | null {
         ? { ...base, type: "tool", label: v.label, state: v.state, ...(s(v.id, 100) ? { id: v.id } : {}) }
         : null;
     case "question":
-      return s(v.requestId, 80) && s(v.text, MAX_TEXT) && Array.isArray(v.options) && v.options.every((o) => s(o, 300))
-        ? { ...base, type: "question", requestId: v.requestId, text: v.text, options: v.options as string[] }
-        : null;
+      if (!(s(v.requestId, 80) && s(v.text, MAX_TEXT) && Array.isArray(v.options) && v.options.every((o) => s(o, 300))))
+        return null;
+      {
+        // The typed-ask fields are optional and never refuse the event: a value this reader does not know is left out.
+        const format = ASK_FORMATS.find((f) => f === v.format);
+        const urgency = ASK_URGENCIES.find((u) => u === v.urgency);
+        const pick = v.recommended;
+        const recommended =
+          typeof pick === "number" && Number.isInteger(pick) && pick >= 0 && pick < v.options.length ? pick : undefined;
+        return {
+          ...base,
+          type: "question",
+          requestId: v.requestId,
+          text: v.text,
+          options: v.options as string[],
+          ...(format ? { format } : {}),
+          ...(urgency ? { urgency } : {}),
+          ...(recommended !== undefined ? { recommended } : {}),
+        };
+      }
     case "approval":
       return s(v.requestId, 80) && s(v.label, 300)
         ? { ...base, type: "approval", requestId: v.requestId, label: v.label }

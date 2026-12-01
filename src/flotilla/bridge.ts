@@ -10,6 +10,7 @@ import type {
   SessionStatus,
   LegacySessionStatus,
 } from "../native/types.js";
+import { ASK_DEFAULT_URGENCY, type AskUrgency } from "../shared/pond-wire.js";
 import { Normalizer } from "./normalize.js";
 import {
   FlotillaError,
@@ -126,6 +127,15 @@ interface Tracked {
   waitingFor?: "approval" | "question";
   /** The shared reason the chat needs the person (a plan is told apart from an approval), for the Duck document. */
   needsYou?: ThreadNeedsYou;
+  /** How soon the person is needed (13.7c) while a question waits: written to the Duck document's `status`. */
+  urgency?: AskUrgency;
+  /** The Room has a question for the person that no host request carries (a typed ask, or one in the reply's words). */
+  typed?: boolean;
+}
+
+/** What the bridge needs to know of the Room's ask for a chat (`RoomThread.ask`). */
+export interface RoomAskNote {
+  urgency: AskUrgency;
 }
 
 /**
@@ -377,14 +387,22 @@ export class FlotillaBridge {
       } else if (e.type === "request") {
         t.waitingFor = e.request.kind === "question" ? "question" : "approval";
         t.needsYou = e.request.kind === "question" ? "question" : e.request.kind === "plan" ? "plan" : "approval";
-        this.queue(t, t.normalizer.request(e.request.id, e.request.kind, e.request.payload));
+        const body = t.normalizer.request(e.request.id, e.request.kind, e.request.payload);
+        if (body.type === "question") t.urgency = body.urgency ?? ASK_DEFAULT_URGENCY;
+        this.queue(t, body);
       } else if (e.type === "request-resolved") {
         delete t.waitingFor;
         delete t.needsYou;
+        delete t.urgency;
         this.queue(t, { type: "resolved", requestId: e.requestId });
         void this.service.releaseHold(t.pondId, e.requestId).catch(() => undefined);
       } else if (e.type === "status") {
         const state = stateOf(e.status);
+        // A new turn ends the Room's ask for the person (the Room drops it the same moment).
+        if (state === "working" && t.typed) {
+          delete t.typed;
+          if (!t.waitingFor) delete t.urgency;
+        }
         if (state !== t.state) {
           t.state = state;
           this.queue(t, { type: "state", state });
@@ -423,6 +441,54 @@ export class FlotillaBridge {
     }
   }
 
+  /**
+   * The thread document's state and why the person is needed. A question the Room holds for the person with no host
+   * request behind it (`typed`) reads as waiting, the same as the Room's own thread does.
+   */
+  private statusPatch(
+    t: Tracked,
+    state: ThreadState,
+  ): {
+    state: ThreadState;
+    waitingFor: "approval" | "question" | null;
+    needsYou: ThreadNeedsYou | null;
+    urgency: AskUrgency | null;
+  } {
+    if (state !== "waiting" && !t.typed) return { state, waitingFor: null, needsYou: null, urgency: null };
+    const fallback = t.typed ? "question" : "approval";
+    return {
+      state: "waiting",
+      waitingFor: t.waitingFor ?? fallback,
+      needsYou: t.needsYou ?? t.waitingFor ?? fallback,
+      urgency: t.urgency ?? null,
+    };
+  }
+
+  /**
+   * The Room's ask for a chat changed (13.7c): `ask` is how soon the person is needed, null when nothing asks. The Duck
+   * document is rewritten in the one write order of the bridge, carrying the urgency in its `status`.
+   */
+  noteAsk(sessionId: string, ask: RoomAskNote | null): void {
+    for (const t of this.tracked.get(sessionId) ?? []) {
+      const local = this.service.localThread(t.pondId, t.threadId);
+      if (!local || local.private) continue;
+      if (ask) {
+        if (t.typed && t.urgency === ask.urgency) continue;
+        if (t.waitingFor === "approval" || t.needsYou === "plan") continue;
+        t.typed = true;
+        t.urgency = ask.urgency;
+      } else {
+        if (!t.typed) continue;
+        delete t.typed;
+        if (!t.waitingFor) delete t.urgency;
+      }
+      this.chain = this.chain.then(
+        () => this.service.updateThread(t.pondId, t.threadId, this.statusPatch(t, t.state)).catch(() => undefined),
+        () => undefined,
+      );
+    }
+  }
+
   /** Writes what is buffered: one batch per thread, in order. Serialized so batches never overtake each other. */
   flush(): Promise<void> {
     const run = async (): Promise<void> => {
@@ -440,11 +506,7 @@ export class FlotillaBridge {
         await this.service.publishEvents(t.pondId, t.threadId, events);
         const last = [...items].reverse().find((i) => i.body.type === "state");
         if (last && last.body.type === "state") {
-          await this.service.updateThread(t.pondId, t.threadId, {
-            state: last.body.state,
-            waitingFor: last.body.state === "waiting" ? (t.waitingFor ?? "approval") : null,
-            needsYou: last.body.state === "waiting" ? (t.needsYou ?? t.waitingFor ?? "approval") : null,
-          });
+          await this.service.updateThread(t.pondId, t.threadId, this.statusPatch(t, last.body.state));
         }
       }
     };

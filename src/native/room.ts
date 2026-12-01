@@ -1315,15 +1315,22 @@ export class Room extends EventEmitter {
   /** The pond dashboard's numbers over the ducks `listDucks` lists (`fleet/pond-counts.ts`), and the Owner's open access requests. */
   duckCounts(projectId: string): PondCounts {
     const counts = this.duckCountsOfDucks(projectId);
-    return { ...counts, needsYou: counts.needsYou + this.accessAsks(projectId).length };
+    // Only asks that want the person `now` count (13.7c): a `whenever` ask is in the list but never in the badge.
+    const access = this.accessAsks(projectId).filter((a) => a.ask.urgency !== "whenever").length;
+    return { ...counts, needsYou: counts.needsYou + access };
   }
 
   private duckCountsOfDucks(projectId: string): PondCounts {
+    const quiet = new Set(
+      this.threads(projectId)
+        .filter((t) => t.ask?.urgency === "whenever")
+        .map((t) => t.sessionId),
+    );
     return pondCounts(
       this.listDucks(projectId).map((d) => ({
         open: d.open,
         working: d.activity === "working",
-        needsYou: d.needsYou,
+        needsYou: d.needsYou && !(d.currentSessionId && quiet.has(d.currentSessionId)),
       })),
     );
   }
