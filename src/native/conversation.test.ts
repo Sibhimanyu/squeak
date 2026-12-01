@@ -197,10 +197,15 @@ describe("Room posts through the Conversation (21.1b)", () => {
     const s = store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title: "Pixel" });
     const d = store.createDuck({ projectId: project.id, name: "Pixel" });
     store.attachSessionToDuck(d.id, s.id);
+    const started: Array<{ fromRoom?: Link }> = [];
     const jobs = new RoomTasks({
       store,
       room,
       settings: () => ({ askBeforeStarting: false, maxWorkingDucks: 4 }),
+      start: async (spec) => {
+        started.push({ ...(spec.fromRoom ? { fromRoom: spec.fromRoom } : {}) });
+        return store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title: "n" });
+      },
       send: async (id, text, o) => void sent.push({ id, text, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) }),
       newThread: async () => {
         throw new Error("unused");
@@ -208,7 +213,7 @@ describe("Room posts through the Conversation (21.1b)", () => {
       call,
     });
     jobs.attach(room as never);
-    return { room, jobs, delivered, sent, pid: project.id, session: s };
+    return { room, jobs, store, started, delivered, sent, pid: project.id, session: s };
   }
 
   it("a mention with a work-like phrase is exactly one delivery and no Task-suggest call", async () => {
@@ -234,6 +239,17 @@ describe("Room posts through the Conversation (21.1b)", () => {
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]!.id).toBe(r.session.id);
     expect(r.sent[0]!.fromRoom).toEqual({ postId: row.id });
+  });
+
+  it("a verb-first mention of a Duck with no live chat starts a fresh chat whose spec names the post", async () => {
+    const r = rig(async () => '{"job":false,"text":""}');
+    r.store.setArchivedAt(r.session.id, new Date().toISOString());
+    const row = r.room.personPost(r.pid, "@Pixel check the clock");
+    await r.jobs.idle();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(r.sent).toHaveLength(0);
+    expect(r.started).toHaveLength(1);
+    expect(r.started[0]!.fromRoom).toEqual({ postId: row.id });
   });
 
   it("a Task that no mention made carries no link", async () => {

@@ -413,6 +413,7 @@ export class ChatStarter {
       text: spec.text + (spec.attach?.(cwd) ?? ""),
       duckId: spec.duck.id,
       room: true,
+      ...(spec.fromRoom ? { fromRoom: spec.fromRoom } : {}),
       ...(spec.role ? { role: spec.role } : {}),
     });
   }
