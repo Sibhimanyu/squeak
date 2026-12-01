@@ -36,8 +36,11 @@ These also default to on and accept `off`, `0`, `false` or `no`.
   `streams`, `open_stream` and `leave_stream`; Main is read-only for them. The name is from the earlier "own branch"
   design and is kept so Macs and phones keep reading it.
 
-`pondOwnThreads` / `SQUEAK_POND_OWN_THREADS` is off by default. Set it to `on`, `1`, `true` or `yes` to let
-a Member run a Duck on their own Mac in a joined Git Pond.
+`ownDucks` / `SQUEAK_OWN_DUCKS` is **Beta** and off by default. Set it to `on`, `1`, `true` or `yes` to let a Member
+run a Duck on their own Mac in a joined Git Pond, but only when the Owner has also set the Pond's `runOwnDucks` policy to
+Members for them (docs/ponds.md, spec 26.1); the flag alone changes nothing for a Pond whose policy says off.
+`SQUEAK_POND_OWN_THREADS` and the flag name `pondOwnThreads` (also in `flags.json`) are deprecated aliases that still set
+it; `SQUEAK_OWN_DUCKS` wins when both are set. `GET /control/flags` lists `ownDucks` only.
 
 `roomPostThreads` / `SQUEAK_ROOM_POST_THREADS` is off by default (spec 19, slice 19.1). Set it to `on`, `1`, `true` or
 `yes` to let Room posts carry `threadOf`, reactions, `editedAt` and `deletedAt` in the Room's documents. The columns,
