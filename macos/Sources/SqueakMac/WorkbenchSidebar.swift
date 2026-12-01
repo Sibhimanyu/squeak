@@ -302,7 +302,7 @@ struct WorkbenchSidebar: View {
 
     private func toggleRead(_ workspace: SidebarWorkspace) {
         let unread = workspace.chats.contains { model.isUnread($0) }
-        for chat in workspace.chats where chat.state == .finished { model.setSeen(chat, seen: unread) }
+        for chat in workspace.chats where !chat.isWorkingNow && !chat.needsYouNow { model.setSeen(chat, seen: unread) }
     }
 
     private func rowKey(_ key: Character, _ workspace: SidebarWorkspace) {
@@ -460,7 +460,7 @@ struct WorkbenchSidebar: View {
                     FoldRow(title: mainRow.displayTitle, depth: 1,
                         help: "Main: the pond\u{2019}s own folder, \(model.mainPlace(key: key)?.rootPath ?? "")",
                         selected: model.focus.workspace == mainRow.id,
-                        running: mainRow.chats.contains { SessionGrouping.kind(of: model.withHostBackground($0), now: Date()) == .working || model.withHostBackground($0).isActive },
+                        running: mainRow.chats.contains { $0.isWorkingNow },
                         unread: mainRow.chats.contains { model.isUnread($0) },
                         streamState: StatusRollup.counting(mainRow.chats.map(\.chatStatus)).state,
                         conductor: false,
@@ -485,7 +485,7 @@ struct WorkbenchSidebar: View {
                     FoldRow(title: workspace.displayTitle, depth: 1,
                         help: [workspace.displayTitle, workspace.branchLabel].compactMap { $0 }.joined(separator: " · "),
                         selected: model.focus.workspace == workspace.id,
-                        running: workspace.chats.contains { SessionGrouping.kind(of: model.withHostBackground($0), now: Date()) == .working || model.withHostBackground($0).isActive },
+                        running: workspace.chats.contains { $0.isWorkingNow },
                         unread: workspace.chats.contains { model.isUnread($0) },
                         streamState: StatusRollup.counting(workspace.chats.map(\.chatStatus)).state,
                         lifecycle: nativeWorkspace.flatMap { WorkspaceLifecycle.mark($0.state) },
@@ -901,7 +901,6 @@ struct WorkbenchChatRow: View {
         .simultaneousGesture(TapGesture(count: 2).onEnded { model.renameThread(session) })
         .help(snippet ?? "")
         .squeakContextMenu {
-            Button(model.pinned.contains(session.key) ? "Unpin" : "Pin to top") { model.togglePin(session.key) }
             RenameThreadItem(session: session)
             DismissFailureItem(session: session)
             DuckMenuItems(session: session)

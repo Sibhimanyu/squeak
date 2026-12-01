@@ -343,7 +343,6 @@ final class AppModel {
         get { chatStore.liveSteps }
         set { publishIfChanged(chatStore, \.liveSteps, newValue) }
     }
-    private(set) var pinned: Set<SessionKey> { didSet { if pinned != oldValue { inputsChanged() } } }
     /// Every Pond's open tabs: app state owned by `TabStore` alone (nothing else computes a strip), so they survive Home, the
     /// Dashboard, other ponds, Settings and a relaunch. A tab exists because the person opened it; Squeak adds none.
     private(set) var tabStore = TabStore() { didSet { if tabStore != oldValue { settleSeen() } } }
@@ -559,7 +558,7 @@ final class AppModel {
         let on = AddonRegistry.shared.apps.filter { saved.contains($0.id) }
         broker = Broker(adapters: SessionSources.adapters(client: client, native: NativeHostClient.beside(client), addons: on), cache: cache, draftStore: draftStore)
         if !demoMode, !captureMode { tabStore = TabStore(restoring: d) }
-        pinned = Set((d.stringArray(forKey: "pinned") ?? []).compactMap(SessionKey.init(stringValue:)))
+        d.removeObject(forKey: "pinned")  // the chat Pin to top is gone (01.7b): drop its stored set, nothing reads it
         hotKeyID = HotKeyPreference.resolve(stored: d.string(forKey: "hotKey"), alreadyMigrated: d.bool(forKey: HotKeyPreference.migrationKey))
         notificationsEnabled = d.object(forKey: "notifications") as? Bool ?? true
         notificationsShowNames = d.bool(forKey: "notificationNames")
@@ -2303,11 +2302,6 @@ final class AppModel {
     }
 
     // MARK: Pins, windows
-
-    func togglePin(_ key: SessionKey) {
-        if pinned.contains(key) { pinned.remove(key) } else { pinned.insert(key) }
-        defaults.set(pinned.map(\.stringValue).sorted(), forKey: "pinned")
-    }
 
     func showConversationWindow() {
         dismissMenuBar?()

@@ -69,14 +69,14 @@ struct CommandPaletteHost: ViewModifier {
         return PaletteContext(
             chat: c, chatIsNative: chatIsNative,
             chatWaitsOnApproval: chatIsNative && model.native.card?.kind == .approval,
-            chatIsWorking: c.map { $0.state == .working && (chatIsNative || $0.conductorSessionId != nil) } ?? false,
+            chatIsWorking: c.map { $0.isWorkingNow && (chatIsNative || $0.conductorSessionId != nil) } ?? false,
             canOpenInHost: model.openHostName != nil && model.openURL != nil, hostName: model.openHostName,
             // Squeak's own chats: the host's git actions (enabled as the header's cluster is); a Conductor chat's PR
             // is a request typed into the chat.
             canCommitPush: nativeGitAllows(.commitPush),
             canCreatePR: chatIsNative
                 ? nativeGitAllows(.createPR)
-                : c.map { $0.source == .conductor && $0.conductorSessionId != nil && $0.state != .working } ?? false,
+                : c.map { $0.source == .conductor && $0.conductorSessionId != nil && !$0.isWorkingNow } ?? false,
             canMakeWorkspace: nativeProject != nil && model.native.makingWorkspaceIn == nil)
     }
 
