@@ -132,6 +132,8 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
     public var title: String
     public var agent: String?
     public var state: RoomThreadState
+    /// The daemon's one-chat rollup (`chatStatus`); nil from an older daemon, which draws idle. Presence reads this, never `state`.
+    public var chatStatus: StatusRollup?
     public var workingOn: String?
     public var workingOnAt: Int64?
     /// How its last turn ended: finished, stopped, error or idle. Nil from an older host.
@@ -172,8 +174,11 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
     public init(
         sessionId: String, title: String, agent: String? = nil, state: RoomThreadState, workingOn: String? = nil, workingOnAt: Int64? = nil,
         lastState: String? = nil, lastAt: Int64? = nil, progress: RoomProgress? = nil, ask: RoomAsk? = nil, turnStartedAt: Int64? = nil, filesChanged: Int? = nil,
-        name: String? = nil, role: String? = nil, isOpen: Bool = true, lastActiveAt: Int64? = nil
+        name: String? = nil, role: String? = nil, isOpen: Bool = true, lastActiveAt: Int64? = nil,
+        chatStatus: StatusRollup? = nil
     ) {
+        // A fixture built from the `state` word reads as that state's rollup unless the caller gives one (a host always sends its own).
+        self.chatStatus = chatStatus ?? PondDuck.rollup(of: state)
         self.name = name; self.role = role; self.isOpen = isOpen; self.lastActiveAt = lastActiveAt
         self.sessionId = sessionId; self.title = title; self.agent = agent; self.state = state
         self.workingOn = workingOn; self.workingOnAt = workingOnAt; self.lastState = lastState; self.lastAt = lastAt
@@ -182,7 +187,7 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case sessionId, title, agent, state, workingOn, workingOnAt, lastState, lastAt, progress, ask, turnStartedAt, filesChanged
-        case name, role, open, olderDuty = "duty", lastActiveAt, duckId, colourSeed, place, streams, lastSummary
+        case name, role, open, olderDuty = "duty", lastActiveAt, duckId, colourSeed, place, streams, lastSummary, chatStatus
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -190,6 +195,7 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
         title = (try? c.decode(String.self, forKey: .title)) ?? ""
         agent = try? c.decode(String.self, forKey: .agent)
         state = (try? c.decode(String.self, forKey: .state)).flatMap(RoomThreadState.init(rawValue:)) ?? .idle
+        chatStatus = c.lenient(StatusRollup.self, .chatStatus)
         workingOn = (try? c.decode(String.self, forKey: .workingOn)).flatMap { $0.isEmpty ? nil : $0 }
         workingOnAt = try? c.decode(Int64.self, forKey: .workingOnAt)
         lastState = try? c.decode(String.self, forKey: .lastState)

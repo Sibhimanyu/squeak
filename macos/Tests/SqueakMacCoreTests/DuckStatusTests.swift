@@ -40,6 +40,35 @@ import Testing
         #expect(RoomRoster.row(d).presence == .off && !RoomRoster.row(d).waitsOnPerson && RoomRoster.row(d).needsYou)
     }
 
+    // Slice 01.2c/01.7d follow-up: a Room thread carries the daemon's `chatStatus`, and its presence reads that, not `state`.
+    private func thread(_ json: String) throws -> RoomThread { try JSONDecoder().decode(RoomThread.self, from: Data(json.utf8)) }
+
+    @Test func aRoomThreadDrawsItsRollupWhateverItsStateWordSays() throws {
+        let wait = try thread(#"{"sessionId":"s","state":"idle","open":true,"chatStatus":{"activity":"needs_you","working":0,"needsYou":1}}"#)
+        #expect(wait.chatStatus == StatusRollup(state: .waiting, needsYou: 1) && RoomDucks.duck(wait).presence == .waiting)
+        let work = try thread(#"{"sessionId":"s","state":"idle","open":true,"chatStatus":{"activity":"working","working":1,"needsYou":0}}"#)
+        #expect(RoomDucks.duck(work).presence == .working)
+        let failed = try thread(#"{"sessionId":"s","state":"idle","open":true,"chatStatus":{"activity":"error","working":0,"needsYou":1}}"#)
+        #expect(RoomDucks.duck(failed).presence == .idle && RoomDucks.duck(failed).presenceLine.hasPrefix("Hit an error"))
+        let closed = try thread(#"{"sessionId":"s","state":"working","open":false,"chatStatus":{"activity":"working","working":1,"needsYou":0}}"#)
+        #expect(RoomDucks.duck(closed).presence == .off)
+    }
+
+    @Test func anOlderDaemonsRoomThreadDrawsIdle() throws {
+        let old = try thread(#"{"sessionId":"s","state":"working","open":true}"#)
+        #expect(old.chatStatus == nil && RoomDucks.duck(old).presence == .idle)
+        let bad = try thread(#"{"sessionId":"s","state":"waiting","open":true,"chatStatus":{"activity":"mystery","working":1,"needsYou":0}}"#)
+        #expect(bad.chatStatus == nil && RoomDucks.duck(bad).presence == .idle)
+    }
+
+    @Test func theCoreRoomDuckReadsNoStateWord() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/SqueakMacCore/Room")
+        let text = try String(contentsOf: root.appendingPathComponent("RoomDucks.swift"), encoding: .utf8)
+        let hits = text.split(separator: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") && $0.range(of: #"\bt\.state\b"#, options: .regularExpression) != nil }
+        #expect(hits.isEmpty, "RoomDucks reads `t.chatStatus`, never the `state` word: \(hits)")
+    }
+
     @Test func aPondThreadWordSaysItsStateInWords() {
         #expect([PondThreadState.needsYou, .working, .finished, .failed].map(\.word) == ["Needs you", "Working", "Finished", "Failed"])
     }
