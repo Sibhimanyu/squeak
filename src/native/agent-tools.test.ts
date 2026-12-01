@@ -623,6 +623,16 @@ describe("typed asks (13.7a)", () => {
     expect(r.room.page(r.pid, {}).needsYouOrder).toEqual([s2.id, r.s.id]);
   });
 
+  it("the pond's needs-you count holds only now asks, not whenever ones (13.7c)", async () => {
+    const r = rig();
+    await r.needs({ urgency: "whenever" });
+    r.store.setStatus(r.s.id, "awaiting_answer");
+    expect(r.room.duckCounts(r.pid).needsYou).toBe(0);
+    expect(r.room.needsYouOrder(r.pid)).toEqual([r.s.id]);
+    await r.needs({ urgency: "now" });
+    expect(r.room.duckCounts(r.pid).needsYou).toBe(1);
+  });
+
   it("maps an AskUserQuestion's options to choices with urgency now, and no options to text", () => {
     const q = { input: { questions: [{ question: "Which?", options: [{ label: "A one" }, { label: "B two" }] }] } };
     expect(askOfRequest("r1", q)).toMatchObject({ format: "choices", urgency: "now", requestId: "r1" });

@@ -1,4 +1,5 @@
 import { clip, describeClaudeTool } from "../fleet/activity.js";
+import { askOfRequest } from "../native/room-turns.js";
 import type { ThreadEventBody } from "./types.js";
 
 const rec = (v: unknown): Record<string, unknown> | null =>
@@ -91,11 +92,17 @@ export class Normalizer {
       const options = Array.isArray(first?.options)
         ? first.options.map((o) => str(rec(o)?.label) ?? str(o) ?? "").filter(Boolean)
         : [];
+      const kept = options.slice(0, 12);
+      // The typed-ask fields (13.7c) come from the Room's own reading of the request, so the web and the Room agree.
+      const asked = askOfRequest(id, payload);
+      const recommended = kept.findIndex((label) => /\(recommended\)$/i.test(label));
       return {
         type: "question",
         requestId: id,
         text: clip(str(first?.question) ?? "The agent has a question", 2000),
-        options: options.slice(0, 12),
+        options: kept,
+        ...(asked ? { format: asked.format, urgency: asked.urgency } : {}),
+        ...(recommended >= 0 ? { recommended } : {}),
       };
     }
     const tool = str(p?.toolName);

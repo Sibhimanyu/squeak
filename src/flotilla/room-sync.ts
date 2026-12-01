@@ -142,6 +142,7 @@ export class RoomSync extends EventEmitter {
   /** Per pond: Members' post ids (`m-<doc id>`) the cloud numbered. Those are already in the Room as the Member's own document. */
   private readonly inboxPosts = new Map<string, Set<string>>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
+  private readonly orderTimers = new Map<string, NodeJS.Timeout>();
   private readonly chains = new Map<string, Promise<void>>();
   private readonly slots = new Quota(ROOM_MEMBER_POSTS_PER_HOUR, 3_600_000);
   private detach: Array<() => void> = [];
@@ -159,7 +160,10 @@ export class RoomSync extends EventEmitter {
     const onPass = (pondId: string): Promise<void> => this.pass(pondId);
     // What happened in the Pond (someone joined, left, was removed): said in the Room, where every Member reads it.
     const onLine = (pondId: string, ripple: Ripple): void => this.line(pondId, ripple);
+    // The Needs-you order changes with a Duck's state, not only with a post: cheap, so apart from the full publish.
+    const onThread = (f: { projectId: string }): void => this.reorder(f.projectId);
     this.o.room.on("post", onPost);
+    this.o.room.on("thread", onThread);
     this.o.jobs.on("job", onTask);
     this.o.service.on("pass", onPass);
     this.o.service.on("line", onLine);
@@ -182,6 +186,7 @@ export class RoomSync extends EventEmitter {
       () => this.o.service.off("wiped", onWiped),
       () => this.o.service.off("line", onLine),
       () => this.o.room.off("post", onPost),
+      () => this.o.room.off("thread", onThread),
       () => this.o.jobs.off("job", onTask),
       () => this.o.service.off("pass", onPass),
     );
@@ -192,6 +197,8 @@ export class RoomSync extends EventEmitter {
     this.detach = [];
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
+    for (const t of this.orderTimers.values()) clearTimeout(t);
+    this.orderTimers.clear();
   }
 
   /** Resolves when everything queued so far has been applied and published (tests). */
@@ -200,6 +207,10 @@ export class RoomSync extends EventEmitter {
     const ponds = [...this.timers.keys()];
     this.timers.clear();
     for (const id of ponds) await this.enqueue(id, () => this.publish(id));
+    for (const t of this.orderTimers.values()) clearTimeout(t);
+    const reordered = [...this.orderTimers.keys()];
+    this.orderTimers.clear();
+    for (const id of reordered) await this.enqueue(id, () => this.writeOrder(id));
     await Promise.all([...this.chains.values()]);
   }
 
@@ -215,6 +226,25 @@ export class RoomSync extends EventEmitter {
     }, this.debounceMs);
     timer.unref?.();
     this.timers.set(pondId, timer);
+  }
+
+  /** A Duck's state changed: write the Needs-you order soon (a burst is one write). */
+  private reorder(projectId: string): void {
+    const pondId = this.o.service.sharedPondOfProject(projectId);
+    if (!pondId || this.orderTimers.has(pondId)) return;
+    const timer = setTimeout(() => {
+      this.orderTimers.delete(pondId);
+      void this.enqueue(pondId, () => this.writeOrder(pondId)).catch(() => undefined);
+    }, this.debounceMs);
+    timer.unref?.();
+    this.orderTimers.set(pondId, timer);
+  }
+
+  /** The Owner's Needs-you order, from the Room's one rule, onto the Owner's member document (13.7c). */
+  private async writeOrder(pondId: string): Promise<void> {
+    const port = this.o.service.roomPort(pondId);
+    if (port.role !== "owner" || !port.projectId || !this.o.store.getProject(port.projectId)) return;
+    await this.o.service.setNeedsYouOrder(pondId, this.o.room.needsYouOrder(port.projectId));
   }
 
   /** After a refresh: the Owner's Mac applies the inbox then publishes; a Member's Mac tells its open Room to look. */
@@ -495,6 +525,7 @@ export class RoomSync extends EventEmitter {
     }
     for (const id of current.keys()) if (!tasks.has(id)) await port.remove("rtasks", id).catch(() => undefined);
     this.published.set(pondId, known);
+    await this.writeOrder(pondId).catch(() => undefined);
   }
 
   // ---- a Member's Mac ----

@@ -4,7 +4,7 @@
  */
 
 import { memberIdOf as memberIdOfKey } from "./crypto.js";
-import { MAX_PATHS } from "../shared/pond-documents.js";
+import { MAX_PATHS, readNeedsYouOrder } from "../shared/pond-documents.js";
 import { readPolicy, type PondPolicy } from "./permissions.js";
 
 export {
@@ -16,8 +16,10 @@ export {
   readCommand,
   readHold,
   readMemberAct,
+  readNeedsYouOrder,
   readThread,
   readThreadEvent,
+  readThreadStatus,
   sortParticipants,
   type ChangedFiles,
   type CommandDoc,
@@ -29,6 +31,7 @@ export {
   type ThreadEventBody,
   type ThreadNeedsYou,
   type ThreadParticipant,
+  type ThreadStatus,
 } from "../shared/pond-documents.js";
 
 export type Role = "owner" | "member" | "viewer";
@@ -72,6 +75,12 @@ export interface MemberDoc {
   devices?: MemberDevice[];
   /** The primary key (`publicKey`) was removed on its own; the devices above carry on. Never set without `devices`. */
   primaryRetired?: true;
+  /**
+   * The Owner's document only (13.7c): the ids of the Duck documents and `access:<key>` asks that wait on the Owner, in the
+   * one order (`now` before `whenever`, then newest first), written by the Owner's Mac from `Room.needsYouOrder`. Absent
+   * when nothing waits and on every older document. A Member's document never carries it.
+   */
+  needsYouOrder?: string[];
 }
 
 /** One more device of a member: its own key, the same member (permissions, role and caps are the member's). */
@@ -365,6 +374,9 @@ export function readMember(v: unknown): MemberDoc | null {
     ...(Array.isArray(v.devices) && v.devices.length > 0 ? { devices: readDevices(v.devices) } : {}),
     ...(v.primaryRetired === true && Array.isArray(v.devices) && v.devices.length > 0
       ? { primaryRetired: true as const }
+      : {}),
+    ...(v.role === "owner" && readNeedsYouOrder(v.needsYouOrder).length > 0
+      ? { needsYouOrder: readNeedsYouOrder(v.needsYouOrder) }
       : {}),
   };
 }

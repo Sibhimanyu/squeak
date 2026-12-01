@@ -8,8 +8,10 @@ import {
   readHold,
   readMemberAct,
   readRoomCard,
+  readNeedsYouOrder,
   readThread,
   readThreadEvent,
+  readThreadStatus,
   type CommandDoc,
 } from "./pond-documents.js";
 
@@ -176,5 +178,48 @@ describe("RoomCard reader (17.1)", () => {
     ]) {
       expect(readRoomCard(wire(bad))).toBeNull();
     }
+  });
+});
+
+describe("typed asks on a mirrored document (13.7c)", () => {
+  const old = { seq: 3, at: 12, type: "question", requestId: "r", text: "ok?", options: ["a", "b (recommended)"] };
+
+  it("a question event carries format, urgency and a recommended index, in the daemon and the web reader alike", () => {
+    const ev = { ...old, format: "choices", urgency: "whenever", recommended: 1 };
+    expect(readThreadEvent(wire(ev))).toEqual(ev);
+    expect(daemonReadEvent(wire(ev))).toEqual(ev);
+  });
+
+  it("an older question event still reads, with none of the new fields", () => {
+    const read = readThreadEvent(wire(old))!;
+    expect(read).toEqual(old);
+    expect(read).not.toHaveProperty("format");
+    expect(read).not.toHaveProperty("recommended");
+  });
+
+  it("leaves out an unknown format, urgency or a recommended index outside the options, and still reads the event", () => {
+    const read = readThreadEvent(wire({ ...old, format: "poll", urgency: "soon", recommended: 5 }))!;
+    expect(read).toEqual(old);
+    expect(readThreadEvent(wire({ ...old, recommended: -1 }))).toEqual(old);
+    expect(readThreadEvent(wire({ ...old, recommended: 0.5 }))).toEqual(old);
+  });
+
+  it("the thread status reads its urgency; an unknown reason is a question and an unknown urgency is left out", () => {
+    expect(readThreadStatus({ needsYou: { reason: "question", urgency: "whenever" } })).toEqual({
+      needsYou: { reason: "question", urgency: "whenever" },
+    });
+    expect(readThreadStatus({ needsYou: { reason: "approval" } })).toEqual({ needsYou: { reason: "approval" } });
+    expect(readThreadStatus({ needsYou: { reason: "novel", urgency: "soon" } })).toEqual({
+      needsYou: { reason: "question" },
+    });
+    expect(readThreadStatus(undefined)).toBeNull();
+    expect(readThreadStatus({})).toBeNull();
+  });
+
+  it("the Needs-you order keeps ids in order, once each, and reads anything else as none", () => {
+    expect(readNeedsYouOrder(["b", "a", "b", "access:k1"])).toEqual(["b", "a", "access:k1"]);
+    expect(readNeedsYouOrder(["a", 3, "", null])).toEqual(["a"]);
+    expect(readNeedsYouOrder("a")).toEqual([]);
+    expect(readNeedsYouOrder(undefined)).toEqual([]);
   });
 });

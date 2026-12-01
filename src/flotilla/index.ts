@@ -17,6 +17,7 @@ import type { RoomTasks } from "../native/room-tasks.js";
 import type { WorkspaceSources } from "../native/workspace-sources.js";
 import type { WorkspaceManager } from "../native/workspaces.js";
 import { FlotillaBridge, type HostPort } from "./bridge.js";
+import { watchRoomAsks } from "./room-asks.js";
 import { FlotillaRoutes, startInPond, type RouteContext } from "./mount.js";
 import { computerName, oldDefaults } from "./person.js";
 import { HttpPondRelay } from "./relay.js";
@@ -267,6 +268,7 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
   void service.updateOwnProfile({ nest: computerName() }, oldDefaults()).catch(() => undefined);
   bridge.start();
   roomSync?.start();
+  const stopAsks = deps.room ? watchRoomAsks(deps.room, deps.store, bridge) : null;
   return {
     service,
     bridge,
@@ -277,6 +279,7 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
     projectRemoved: (projectId) => service.projectRemoved(projectId),
     records: () => service.directoryRecords(),
     stop: () => {
+      stopAsks?.();
       roomSync?.stop();
       bridge.stop();
       service.stop();
