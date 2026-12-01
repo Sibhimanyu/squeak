@@ -98,7 +98,7 @@ private enum Fixtures {
             tile: { tile(name, seed: seed) },
             tabs: {
                 PondTabsRow(
-                    tabs: tabs, selected: centre.selectedTab, label: { _ in PondItemLabel(title: "Notebook", symbol: "book.closed") },
+                    tabs: tabs, selected: centre.selectedTab, label: { _ in PondItemLabel(title: "Memory", symbol: "book.closed") },
                     overflow: .constant(PondStripOverflow(contentStart: 0, contentEnd: 0, viewport: 0)))
             },
             trailing: { if centre.showsPondMenu { Image(systemName: "ellipsis").foregroundStyle(Theme.muted).frame(width: 28, height: 28) } })

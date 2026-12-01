@@ -54,7 +54,7 @@ struct PondItemPage: View {
                     unavailable("This artifact is unavailable.")
                 }
             case .notebook:
-                // A Notebook tab saved before spec 09.2: the same host as the expanded tool.
+                // A Memory tab (once the Notebook) saved before spec 09.2: the same host as the expanded tool.
                 if let scope = WorkPaneActions.scope(model: model) { ToolHost(tool: .notebook, scope: scope, container: .tab) }
             case .tool:
                 if let tool = item.railTool, let scope = WorkPaneActions.scope(model: model) {

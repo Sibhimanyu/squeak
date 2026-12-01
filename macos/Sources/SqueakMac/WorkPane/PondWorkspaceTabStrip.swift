@@ -186,8 +186,8 @@ struct PondItemLabel {
             help = title
             symbol = tool?.symbol ?? "square.grid.2x2"
         case .notebook:
-            title = "Notebook"
-            help = "Pond Notebook"
+            title = "Memory"
+            help = "Pond Memory"
             symbol = "book.closed"
         case .task:
             title = "Task"

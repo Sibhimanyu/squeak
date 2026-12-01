@@ -32,15 +32,13 @@ struct ToolHost: View {
         .background(Theme.bg)
     }
 
-    /// The Pond Notebook, unchanged (spec 10 redesigns it): the popout fills with it, the tab gives it a reading column.
+    /// The Pond's Memory (spec 10): a list that scrolls itself; the tab gives it a reading column. Whether this person may
+    /// edit is the daemon's `edit-memory` verdict for the Pond.
     @ViewBuilder private var notebook: some View {
         if let workspace = model.pondWorkspace {
-            ScrollView {
-                PondNotebookSection(project: workspace.project)
-                    .frame(maxWidth: container == .tab ? 640 : .infinity, alignment: .leading)
-                    .padding(container == .tab ? Space.l : Space.m)
-                    .frame(maxWidth: .infinity, alignment: .top)
-            }
+            PondMemoryView(project: workspace.project, canEdit: PondsModel.shared.chrome(key: workspace.pond).can.allows(.editMemory))
+                .frame(maxWidth: container == .tab ? 640 : .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .top)
         }
     }
 

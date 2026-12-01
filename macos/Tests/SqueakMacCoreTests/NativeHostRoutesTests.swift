@@ -35,7 +35,7 @@ private func publicMethods(_ text: String) -> [String] {
 
     @Test func aMethodLivesInTheFileOfItsFamily() throws {
         let fileFor = ["sessions": "Sessions", "ducks": "Ducks", "review": "Review", "queue": "Queue", "projects": "Projects",
-                       "workspaces": "Workspaces", "backlog": "Backlog", "settings": "Settings", "events": "Events"]
+                       "workspaces": "Workspaces", "backlog": "Backlog", "memory": "Memory", "settings": "Settings", "events": "Events"]
         let files = try familyFiles()
         for route in NativeRoutes.all {
             let suffix = try #require(fileFor[route.family.rawValue])

@@ -3,7 +3,7 @@ import SqueakMacCore
 import SwiftUI
 
 // The Pond's ⋯ menu: on the Dashboard it sits in the page header and holds what the three buttons do not (Pond settings,
-// Notebook, Rename, Delete Pond or Leave Pond, in the words the daemon's PondEnding offers); in the Room's bar the same menu also keeps Invite and Put on GitHub. What it holds
+// Memory, Rename, Delete Pond or Leave Pond, in the words the daemon's PondEnding offers); in the Room's bar the same menu also keeps Invite and Put on GitHub. What it holds
 // for a role is decided in `PondDashboardHeader.menu` (SqueakMacCore).
 
 struct PondHeaderMenu: View {
@@ -38,7 +38,7 @@ struct PondHeaderMenu: View {
             ForEach(plan.menu, id: \.self) { item in
                 switch item {
                 case .settings: Button("Pond settings\u{2026}") { model.openSettings(.pond(key)) }
-                case .notebook: Button("Notebook") { model.openPondItem(.tool(.notebook)) }
+                case .notebook: Button("Memory") { model.openPondItem(.tool(.notebook)) }
                 case .rename: Button("Rename\u{2026}") { newName = name; renaming = true }.disabled(!ponds.freshness(pond).canWrite)
                 case .leave, .delete:
                     // One item for both: the daemon says which it is (Delete Pond… or Leave Pond…) and in what words.

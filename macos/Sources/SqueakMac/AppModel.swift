@@ -1689,6 +1689,14 @@ final class AppModel {
         get { awakeStore.awakeSleepProblem }
         set { publishIfChanged(awakeStore, \.awakeSleepProblem, newValue) }
     }
+    /// Entries Ducks added to each Pond's Memory since this person last opened it, by project id (`/state.pondMemory`).
+    private(set) var pondMemoryUnseen: [String: Int] = [:]
+
+    /// The person opened a Pond's Memory: its dot clears now, ahead of the next read of `/state`.
+    func memorySeenHere(projectId: String) {
+        if (pondMemoryUnseen[projectId] ?? 0) != 0 { pondMemoryUnseen[projectId] = 0 }
+    }
+
     /// The daemon's effective safety floors; nil until the daemon's state has been read (the views then say 40 and 10).
     private(set) var awakeRules: DaemonAwakeRules? {
         get { awakeStore.awakeRules }
@@ -1741,6 +1749,7 @@ final class AppModel {
         if state.awakeLastEnd != awakeLastEnd { awakeLastEnd = state.awakeLastEnd }
         if state.awakeSleepProblem != awakeSleepProblem { awakeSleepProblem = state.awakeSleepProblem }
         if state.awakeRules != awakeRules { awakeRules = state.awakeRules }
+        if state.pondMemory != pondMemoryUnseen { pondMemoryUnseen = state.pondMemory }
     }
 
     /// Saves the iPhone hotspot's name and password (the daemon keeps the password in the Keychain).
