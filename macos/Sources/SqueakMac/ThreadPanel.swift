@@ -81,7 +81,7 @@ struct ThreadPanel: View {
 
     /// What waits on the person here (it moved from the old Pond panel): the card that answers it.
     @ViewBuilder private func needsYou(_ s: HostSession) -> some View {
-        if s.state == .blocked || s.isLoopingNow {
+        if s.isBlockedOnAsk || s.isLoopingNow {
             section("Needs you") {
                 if native(s), let card = model.native.card {
                     NativeNeedsYouCard(session: s, card: card, focusComposer: {}, compact: true)

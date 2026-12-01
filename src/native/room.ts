@@ -227,6 +227,8 @@ export interface RoomThread {
   lastSummary?: string;
   agent: string;
   state: "working" | "waiting" | "idle" | "error";
+  /** The duck's chat by the one rule (`shared/chat-status.ts`), same shape as `DuckView.chatStatus`; idle with no chat yet. */
+  chatStatus: ChatRollup;
   workingOn?: string;
   workingOnAt?: number;
   /** How its last turn ended; "idle" when it has none. Set for every thread, working ones included. */
@@ -1168,6 +1170,7 @@ export class Room extends EventEmitter {
       lastActiveAt: at,
       agent: "claude",
       state: "idle",
+      chatStatus: rollup([]),
       lastState: "idle",
       lastAt: at,
     };
@@ -1293,7 +1296,8 @@ export class Room extends EventEmitter {
     const ended = this.log.lastEnded(s.id);
     const endedAt = ended ? Date.parse(ended.at) : NaN;
     const on = m?.working && !(m.done && m.done.seq > m.working.seq) ? m.working : undefined;
-    const state = threadState(s, this.now(), this.options.helpers?.(s.id) ?? null);
+    const c = this.classifyChat(s, this.options.helpers?.(s.id) ?? null);
+    const state = c.activity === "needs_you" ? "waiting" : c.activity;
     const turns = this.reader.turns(s.id);
     const last = turns[turns.length - 1];
     const open = last && last.endedAt === undefined ? last : undefined;
@@ -1316,6 +1320,7 @@ export class Room extends EventEmitter {
       lastActiveAt: Date.parse(s.updatedAt),
       agent: s.agent,
       state,
+      chatStatus: rollup([c]),
       ...(on ? { workingOn: on.text, workingOnAt: on.at } : {}),
       lastState: !ended
         ? "idle"

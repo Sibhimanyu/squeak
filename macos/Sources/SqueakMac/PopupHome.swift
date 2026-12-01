@@ -286,11 +286,11 @@ struct PopupHomeBand: View {
         .onHover { frozenOrder = $0 ? rows.map(\.key) : nil }
     }
 
-    /// Active chats (not idle for over a day), pinned first, then newest first by last activity.
+    /// Active chats (not idle for over a day), newest first by last activity.
     private var rows: [HostSession] {
         let now = Date()
         let live = model.visibleSessions.filter { !SessionGrouping.isEarlier($0, now: now) }.sorted(by: HomeProjects.before)
-        let ordered = live.filter { model.pinned.contains($0.key) } + live.filter { !model.pinned.contains($0.key) }
+        let ordered = live
         guard let frozen = frozenOrder else { return ordered }
         let byKey = Dictionary(uniqueKeysWithValues: ordered.map { ($0.key, $0) })
         let kept = frozen.compactMap { byKey[$0] }
@@ -308,9 +308,7 @@ struct PopupHomeBand: View {
                 if rows.isEmpty { nothingHappening }
                 VStack(spacing: 2) {
                     ForEach(rows) { s in
-                        row(s).squeakContextMenu {
-                            Button(model.pinned.contains(s.key) ? "Unpin" : "Pin to top") { model.togglePin(s.key) }
-                        }
+                        row(s)
                     }
                 }
                 .padding(.vertical, 6)
@@ -328,7 +326,7 @@ struct PopupHomeBand: View {
         } else if mark?.kind == .waiting {
             PopupAskCard(session: s)
         } else {
-            PopupSessionCard(session: s, detail: s.state == .working ? nil : model.menuReplyPreviews[s.key])
+            PopupSessionCard(session: s, detail: s.isWorkingNow ? nil : model.menuReplyPreviews[s.key])
         }
     }
 
@@ -411,7 +409,7 @@ struct PopupSessionCard: View {
     @State private var hovered = false
 
     var body: some View {
-        let preview = detail ?? (session.state == .working ? model.liveStep(session.key) : nil)
+        let preview = detail ?? (session.isWorkingNow ? model.liveStep(session.key) : nil)
         Button { PopupNav.shared.openSession(session.key) } label: {
             PopupChatLabel(session: session, detail: preview)
                 .background(hovered ? Theme.selected.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: 6))

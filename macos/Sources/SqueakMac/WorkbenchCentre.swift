@@ -384,7 +384,7 @@ struct OpenInItems: View {
 
     private var canOpen: Bool { session.capabilities.openInHost.isSupported }
     private var hasActions: Bool { session.conductorSessionId != nil && model.workspaceRepos != nil }
-    private var resting: Bool { session.state != .working && !(session.state == .blocked && session.pendingQuestion == nil) }
+    private var resting: Bool { !session.isTurnInFlight && !session.isBlockedOnAsk }
 
     var body: some View {
         if canOpen {
@@ -730,7 +730,7 @@ private struct WorkbenchTabs: View {
     /// The Conductor source marker remains, but status dots and spinners do not accompany titles.
     private func tab(_ s: HostSession) -> some View {
         let selected = !composing && artifact == nil && model.focus.chat == s.key && files?.activePath == nil && files?.review.isOpen != true && dock.layout.centre.selected == nil && dock.ducklings.selected[.centre] == nil
-        let running = s.state == .working
+        let running = s.isWorkingNow
         let mark = selected || running ? nil : model.mark(for: s)
         let open = { files?.showChat(); dock.deselectTerminals(.centre); dock.deselectDucklings(.centre); dock.update { $0.selectChats() }; model.select(s.key) }
         return Group {

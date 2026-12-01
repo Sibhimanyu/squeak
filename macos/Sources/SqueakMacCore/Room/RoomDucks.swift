@@ -57,7 +57,8 @@ public enum RoomDucks {
     }
 
     public static func duck(_ t: RoomThread, now: Date = Date()) -> RoomDuck {
-        let presence: RoomDuckPresence = !t.isOpen ? .off : (t.state == .working ? .working : (t.state == .waiting ? .waiting : .idle))
+        let activity = PondDuckActivity(t.chatStatus)
+        let presence: RoomDuckPresence = !t.isOpen ? .off : (activity == .working ? .working : (activity == .needsYou ? .waiting : .idle))
         let title = t.title.trimmingCharacters(in: .whitespaces)
         return RoomDuck(
             sessionId: t.sessionId, name: t.duckName, agent: t.agent, agentLabel: agentLabel(t.agent),
@@ -73,7 +74,7 @@ public enum RoomDucks {
             if let p = t.progress { return "Working \u{00B7} \(p.current) of \(p.total)" }
             return "Working"
         case .idle:
-            let lead = t.state == .error ? "Hit an error" : "Idle"
+            let lead = PondDuckActivity(t.chatStatus) == .error ? "Hit an error" : "Idle"
             guard let at = t.lastActiveAt ?? t.lastAt, at > 0 else { return lead }
             return "\(lead) \u{00B7} \(ago(at, now: now))"
         }

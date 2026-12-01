@@ -166,7 +166,7 @@ struct PondChatRowView: View {
                     }
                     HStack(spacing: 6) {
                         if let m = row.mark { ChatMarkGlyph(mark: m, leading: true) } else { PondStateMark(state: row.state, leading: true) }
-                        Text(verbatim: row.statusLine ?? row.closedNote?.line ?? row.mark?.words ?? PondSentence.stateWord(row.state.session))
+                        Text(verbatim: row.statusLine ?? row.closedNote?.line ?? row.mark?.words ?? row.state.word)
                             .font(Typo.meta).foregroundStyle(Theme.muted)
                         if row.ducklingsRunning > 0, row.statusLine == nil {
                             HStack(spacing: 2) {
@@ -216,7 +216,7 @@ struct PondChatRowView: View {
             }
         }
         .help(row.title)
-        .accessibilityLabel("\(row.title), \(row.mark?.words ?? PondSentence.stateWord(row.state.session)), \(row.visibility ?? row.hostingLabel), \(row.people.map { $0.you ? "you" : $0.name }.joined(separator: ", "))")
+        .accessibilityLabel("\(row.title), \(row.mark?.words ?? row.state.word), \(row.visibility ?? row.hostingLabel), \(row.people.map { $0.you ? "you" : $0.name }.joined(separator: ", "))")
     }
 }
 

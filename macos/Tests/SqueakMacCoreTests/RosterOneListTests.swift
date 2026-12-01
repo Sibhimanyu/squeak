@@ -11,12 +11,12 @@ struct RosterOneListTests {
     {"ducks":[
      {"id":"d-pickle","projectId":"p","name":"Pickle","chatTitle":"Fix Bugs Using Ducklings","colourSeed":"s-pickle","open":true,"currentSessionId":"s-pickle",
       "streams":[{"workspaceId":"w1","branch":"sibhimanyu/i-have-a-list-of-bugs","title":"Silver Turtle"}],"streamLabels":["sibhimanyu/i-have-a-list-of-bugs"],
-      "state":"working","activity":"working","ducklingsRunning":1,"statusLine":"Working · 1 duckling on audit","heading":"Pickle","lastActiveAt":1795611167070},
+      "state":"working","activity":"working","chatStatus":{"activity":"working","working":1,"needsYou":0},"ducklingsRunning":1,"statusLine":"Working · 1 duckling on audit","heading":"Pickle","lastActiveAt":1795611167070},
      {"id":"d-dhol","projectId":"p","name":"Dhol","chatTitle":"Branch Setup","colourSeed":"s-dhol","open":true,"currentSessionId":"s-dhol",
       "streams":[{"workspaceId":"w2","branch":"sibhimanyu/hi","title":"Lily Salamander"}],"streamLabels":["sibhimanyu/hi"],
-      "state":"idle","activity":"idle","ducklingsRunning":0,"statusLine":"Idle · 4m","heading":"Dhol","lastActiveAt":1795610823857},
+      "state":"idle","activity":"idle","chatStatus":{"activity":"idle","working":0,"needsYou":0},"ducklingsRunning":0,"statusLine":"Idle · 4m","heading":"Dhol","lastActiveAt":1795610823857},
      {"id":"d-ruby","projectId":"p","name":"Zoom SDK","lastName":"Ruby 2","chatTitle":"Zoom SDK","colourSeed":"s-ruby","open":false,"currentSessionId":"s-ruby",
-      "streamLabels":["Pond"],"state":"error","activity":"error","ducklingsRunning":0,"statusLine":"Closed 3d ago","heading":"Zoom SDK","lastActiveAt":1795595728351},
+      "streamLabels":["Pond"],"state":"error","activity":"error","chatStatus":{"activity":"idle","working":0,"needsYou":0},"ducklingsRunning":0,"statusLine":"Closed 3d ago","heading":"Zoom SDK","lastActiveAt":1795595728351},
      {"id":"d-unreleased","projectId":"p","chatTitle":"Unreleased items","colourSeed":"s-un","open":false,"currentSessionId":"s-un",
       "streamLabels":["Pond"],"state":"idle","activity":"idle","ducklingsRunning":0,"statusLine":"Closed 30d ago","heading":"Unreleased items","lastActiveAt":1793000000000}
     ],

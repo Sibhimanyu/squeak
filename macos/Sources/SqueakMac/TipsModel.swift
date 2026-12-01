@@ -87,7 +87,7 @@ final class TipsModel {
         // Not read yet (a daemon that is off): leave what was known, so a restart is not a new pairing.
         if c.channels != nil { history.observeChannels(ids, now: now) }
 
-        let asking = Set(model.sessions.filter { $0.pendingQuestion != nil || ($0.state == .blocked && $0.awaitingApproval != true) }
+        let asking = Set(model.sessions.filter { $0.pendingQuestion != nil || ($0.isBlockedOnAsk && $0.awaitingApproval != true) }
             .map(\.key.stringValue))
         waits.observe(waiting: asking, now: now)
 
