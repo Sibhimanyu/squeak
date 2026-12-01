@@ -16,7 +16,8 @@ import { PondStreamsFeed } from "./pond-streams-feed.js";
 
 import { DEFAULT_LID_ACTIONS } from "./lid-actions.js";
 import { awakeRules } from "./power-monitor.js";
-import { serializeState, type AwakeView } from "./runtime.js";
+import type { AwakeView } from "./runtime.js";
+import { buildState } from "./state-test-util.js";
 import type { FleetMonitor } from "./fleet-monitor.js";
 
 const monitor = {
@@ -36,7 +37,7 @@ const view: AwakeView = {
 
 describe("/state awake fields", () => {
   it("carries the effective safety rules and the hotspot's name and status", () => {
-    const state = serializeState(monitor, null, null, view) as Record<string, unknown>;
+    const state = buildState(monitor, { awake: () => view }) as Record<string, unknown>;
     expect(state.awakeRules).toEqual({ lowPowerPercent: 35, endPercent: 8, heat: true });
     expect(state.hotspot).toEqual({ configured: true, ssid: "Phone", enabled: true, onHotspot: false, last: null });
     expect(state.awakeLastEnd).toMatchObject({ reason: "battery" });
@@ -47,7 +48,7 @@ describe("/state awake fields", () => {
     const older: AwakeView = { ...view };
     delete older.rules;
     delete older.hotspot;
-    const state = serializeState(monitor, null, null, older) as Record<string, unknown>;
+    const state = buildState(monitor, { awake: () => older }) as Record<string, unknown>;
     expect(state).not.toHaveProperty("awakeRules");
     expect(state).not.toHaveProperty("hotspot");
   });
@@ -72,20 +73,15 @@ describe("/state hostWaiting and its conductorWaiting alias", () => {
     ...extra,
   });
   const stateOf = (sessions: unknown[]) =>
-    serializeState(
-      {
-        snapshot: {
-          generatedAt: "2026-10-23T00:00:00.000Z",
-          sessions,
-          active: sessions,
-          attention: [],
-          codexUsage: null,
-        },
-      } as unknown as FleetMonitor,
-      null,
-      null,
-      null,
-    ) as { active: Record<string, unknown>[] };
+    buildState({
+      snapshot: {
+        generatedAt: "2026-10-23T00:00:00.000Z",
+        sessions,
+        active: sessions,
+        attention: [],
+        codexUsage: null,
+      },
+    } as unknown as FleetMonitor) as { active: Record<string, unknown>[] };
 
   it("is sent only for a working chat its host calls waiting, under both names", () => {
     const out = stateOf([
@@ -146,20 +142,15 @@ describe("/state duck fields", () => {
         lastActivityAt: "2026-10-23T00:00:00.000Z",
       },
     ];
-    const out = serializeState(
-      {
-        snapshot: {
-          generatedAt: "2026-10-23T00:00:00.000Z",
-          sessions,
-          active: sessions,
-          attention: [],
-          codexUsage: null,
-        },
-      } as unknown as FleetMonitor,
-      null,
-      null,
-      null,
-    ) as { active: Record<string, unknown>[] };
+    const out = buildState({
+      snapshot: {
+        generatedAt: "2026-10-23T00:00:00.000Z",
+        sessions,
+        active: sessions,
+        attention: [],
+        codexUsage: null,
+      },
+    } as unknown as FleetMonitor) as { active: Record<string, unknown>[] };
     expect(out.active[0]).toMatchObject({
       duckId: "b661a98c-97be-4b39-8a02-4287efbf2c10",
       duckName: "Rebuild and Improve Website Content",
@@ -187,7 +178,7 @@ describe("/state chatStatus (01.4)", () => {
     const m = {
       snapshot: { generatedAt: "t", sessions: active, active, attention: [], codexUsage: null },
     } as unknown as FleetMonitor;
-    return serializeState(m, null, null, null, undefined, undefined, null, pondIdOf as never) as {
+    return buildState(m, { pondIdOf: pondIdOf as never }) as {
       active: Array<{ key: string; chatStatus: Record<string, unknown>; state: string }>;
       pondStatus?: Record<string, unknown>;
     };
@@ -294,7 +285,9 @@ describe("/state pondStreams (11.3a)", () => {
   }
 
   const stateWith = (pondStreams: unknown) =>
-    serializeState(monitor, null, null, null, { pondStreams }) as { pondStreams: Record<string, PondStreamWire[]> };
+    buildState(monitor, { pondStreams: () => pondStreams as never }) as {
+      pondStreams: Record<string, PondStreamWire[]>;
+    };
 
   it("lists a Duck under the Stream it joined, and the ETag changes with the membership write", async () => {
     const r = rig();
@@ -331,7 +324,7 @@ describe("/state pondStreams (11.3a)", () => {
     expect(Object.keys(views[1]!).sort()).toEqual(
       ["added", "branch", "ducks", "hasRow", "id", "lastActiveAt", "main", "name", "path", "removed", "status"].sort(),
     );
-    expect(serializeState(monitor)).not.toHaveProperty("pondStreams");
+    expect(buildState(monitor)).not.toHaveProperty("pondStreams");
   });
 
   it("reads a cached snapshot: no store work inside the TTL", () => {
@@ -359,11 +352,11 @@ describe("/state pondStreams (11.3a)", () => {
 
 describe("/state pondMemory (10.3)", () => {
   it("carries each Pond's unseen count as an additive key, and omits it when nothing provides it", () => {
-    const state = serializeState(monitor, null, null, null, { pondMemory: { p1: { unseen: 2 } } }) as {
+    const state = buildState(monitor, { pondMemory: () => ({ p1: { unseen: 2 } }) }) as {
       pondMemory: Record<string, { unseen: number }>;
     };
     expect(state.pondMemory).toEqual({ p1: { unseen: 2 } });
-    expect(serializeState(monitor)).not.toHaveProperty("pondMemory");
+    expect(buildState(monitor)).not.toHaveProperty("pondMemory");
   });
 });
 

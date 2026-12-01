@@ -7,7 +7,7 @@ import { buildDirectory, withFleetSessions, type DirSession } from "../flotilla/
 import { MainRepoFinder, matchPond } from "../remote/pond-match.js";
 import { phonePondsOf } from "./native-phone.js";
 import type { FleetMonitor } from "./fleet-monitor.js";
-import { serializeState } from "./runtime.js";
+import { buildState } from "./state-test-util.js";
 import type { FleetSession } from "./types.js";
 
 const dirs: string[] = [];
@@ -73,7 +73,7 @@ describe("pondId on /state", () => {
         codexUsage: null,
       },
     } as unknown as FleetMonitor;
-    const state = serializeState(monitor, null, null, null, undefined, undefined, null, pondIdOf) as {
+    const state = buildState(monitor, { pondIdOf }) as {
       active: Array<{ key: string; pondId?: string }>;
       others: Array<{ key: string; pondId?: string }>;
     };

@@ -101,7 +101,13 @@ interface Rig {
 const dirs: string[] = [];
 const runtimes: FleetRuntime[] = [];
 
-async function rig(extra: Partial<FleetRuntimeOptions>, shape: "empty" | "full"): Promise<Rig> {
+type RigOptions = {
+  [K in "stateFields" | "pondStreams" | "pondMemory" | "cloudHosted" | "projects" | "pondIdOf"]?:
+    | FleetRuntimeOptions[K]
+    | undefined;
+};
+
+async function rig(extra: RigOptions, shape: "empty" | "full"): Promise<Rig> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "state-characterisation-"));
   dirs.push(dir);
   const port = await freePort();
@@ -121,7 +127,7 @@ async function rig(extra: Partial<FleetRuntimeOptions>, shape: "empty" | "full")
       return fields.value;
     },
     ...extra,
-  });
+  } as FleetRuntimeOptions);
   runtimes.push(runtime);
   const snapshot =
     shape === "empty"

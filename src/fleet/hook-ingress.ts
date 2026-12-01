@@ -9,6 +9,7 @@ import type { AddonRoute } from "../addons.js";
 import { matchRoute } from "../addon-host.js";
 import { buildControlTables, type ControlDeps, type ControlTables } from "./control/tables.js";
 import { normalizeHookPayload } from "./hook-protocol.js";
+import { StateAssembler } from "./state-assembler.js";
 import type { AgentKind, HookEvent } from "./types.js";
 
 const MAX_BODY_BYTES = 256 * 1024;
@@ -22,14 +23,14 @@ export interface HookIngressOptions {
   tokenPath: string;
   onEvent: (event: HookEvent) => void;
   /**
-   * Current fleet state, served to local UIs. The daemon already computes
-   * this for Telegram; anything else that wants to draw it should read the
-   * same answer rather than reimplementing the observers.
+   * Current fleet state, served to local UIs: the assembler builds it from named providers and owns the ETag cache
+   * (`state-assembler.ts`). The daemon already computes this for Telegram; anything else that wants to draw it
+   * should read the same answer rather than reimplementing the observers.
    */
+  state?: StateAssembler;
+  /** A bare reader (an early daemon answer, a test double), wrapped in an assembler; `state` wins when both are set. */
   readState?: () => unknown;
-  /** Called after each `/state` read, to warm what the next one needs without making this one wait. */
-  onStateRead?: () => void;
-  /** How long a built `/state` body is reused (ms). Default 750: every reader in that window shares one build. */
+  /** With `readState`: how long a built `/state` body is reused (ms). Default 750. */
   stateTtlMs?: number;
   /** Longest a `/state?wait=<etag>` is held before answering 304 (ms). Default 25000. */
   stateWaitMs?: number;
@@ -71,9 +72,18 @@ export class HookIngressServer {
   private control: IngressDeps | null = null;
   // The control routes are route tables (spec 04, `control/*.ts`); only the add-on routes stay in the ladder below.
   private readonly tables: ControlTables;
+  private readonly state: StateAssembler | null;
 
   constructor(options: HookIngressOptions) {
     this.options = options;
+    this.state =
+      options.state ??
+      (options.readState
+        ? StateAssembler.fromReader(
+            options.readState,
+            options.stateTtlMs === undefined ? {} : { ttlMs: options.stateTtlMs },
+          )
+        : null);
     this.token = "";
     this.tables = buildControlTables({ token: () => this.token, control: () => this.control });
   }
@@ -308,27 +318,7 @@ export class HookIngressServer {
     request.resume();
   }
 
-  private stateCache: { at: number; body: string; etag: string } | null = null;
   private readonly stateWaiters = new Set<() => void>();
-
-  /** The serialized `/state` and its ETag, built at most once per TTL however many readers ask. */
-  private stateEntry(): { body: string; etag: string } {
-    const ttl = this.options.stateTtlMs ?? 750;
-    const now = Date.now();
-    const cached = this.stateCache;
-    if (cached && now - cached.at < ttl) return cached;
-    const body = JSON.stringify(this.options.readState!());
-    try {
-      this.options.onStateRead?.();
-    } catch {
-      // warming is best effort
-    }
-    // An identical body keeps its tag, so a reader's "unchanged" is exact.
-    const etag =
-      cached?.body === body ? cached.etag : crypto.createHash("sha1").update(body).digest("hex").slice(0, 16);
-    this.stateCache = { at: now, body, etag };
-    return this.stateCache;
-  }
 
   /**
    * `/state`, with a cheap "has anything changed": the body carries an `ETag`; `If-None-Match` gets a 304 when it
@@ -336,7 +326,8 @@ export class HookIngressServer {
    * else 304. Older clients that send neither get the plain 200.
    */
   private serveState(request: http.IncomingMessage, response: http.ServerResponse): void {
-    if (!this.options.readState) {
+    const state = this.state;
+    if (!state) {
       respond(response, 503, "no state available");
       return;
     }
@@ -350,7 +341,7 @@ export class HookIngressServer {
       const waitFor = url.searchParams.get("wait");
       const inm = headerValue(request, "if-none-match")?.replace(/^W\//, "").replace(/"/g, "");
       const known = waitFor || inm || null;
-      const entry = this.stateEntry();
+      const entry = state.entry();
       if (!known || known !== entry.etag) {
         response.writeHead(200, headers(entry.etag));
         response.end(entry.body);
@@ -375,7 +366,7 @@ export class HookIngressServer {
           return;
         }
         try {
-          const now = this.stateEntry();
+          const now = state.entry();
           const changed = now.etag !== known;
           if (changed || Date.now() >= deadline) {
             release();
