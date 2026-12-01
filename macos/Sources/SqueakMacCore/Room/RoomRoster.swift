@@ -141,6 +141,8 @@ public struct RosterDuck: Sendable, Equatable, Identifiable {
     /// The chat's title, and whether the Duck's name is worn (open with a name from the host).
     public var title: String?
     public var wearsName = true
+    /// Whether the host sent a name for the Duck (a Closed Duck keeps it; a nameless import has none).
+    public var hasName = true
     /// The chat's title and a Closed Duck's last summary line (see `PondDuck`).
     public var chatTitle: String?
     public var lastSummary: String?
@@ -159,8 +161,12 @@ public struct RosterDuck: Sendable, Equatable, Identifiable {
     public var isOpen: Bool { presence != .off }
     /// An open Duck that waits on the person (an approval, an answer, a plan, a stalled or looping chat): the For You list.
     public var waitsOnPerson: Bool { presence == .waiting }
-    /// The row's heading: the host's; else an open Duck's name or a Closed Duck's chat title (it wears no name).
-    public var heading: String { hostHeading ?? (isOpen ? name : RoomRoster.closedHeading(title: chatTitle)) }
+    /// The row's heading: a Closed Duck's name (it keeps it); else the host's; else an open Duck's name. A Closed Duck the host
+    /// sent no name for (a nameless import) falls back to its chat title, else "Untitled chat".
+    public var heading: String {
+        if !isOpen && hasName { return name }
+        return hostHeading ?? (isOpen ? name : RoomRoster.untitledFallback(chatTitle))
+    }
     public var hasJob: Bool { sessionId != nil }
 }
 
@@ -193,14 +199,14 @@ public enum RoomRoster {
             id: d.id, name: d.name, colourSeed: d.colourSeed, agent: thread?.agent, agentLabel: RoomDucks.agentLabel(thread?.agent), role: d.role,
             presence: presence, presenceLine: presenceLine(d, thread: thread, presence: presence, now: now),
             sessionId: d.currentSessionId, streams: d.streams,
-            title: thread?.title ?? d.title, wearsName: d.wearsName && presence != .off,
+            title: thread?.title ?? d.title, wearsName: d.wearsName && presence != .off, hasName: d.wearsName,
             chatTitle: d.chatTitle ?? thread?.title, lastSummary: d.lastSummary, ducklingsRunning: d.ducklingsRunning,
             statusLine: d.statusLine, hostHeading: d.hostHeading, streamLabels: d.streamLabels, lastActiveAt: d.lastActiveAt, activity: d.activity,
             needsYou: d.needsYou, needsYouReason: d.needsYouReason, failure: d.failure)
     }
 
-    /// A Closed Duck's heading: its chat title, else "Untitled chat".
-    public static func closedHeading(title: String?) -> String {
+    /// What a Closed Duck with no name is called: its chat title, else "Untitled chat".
+    static func untitledFallback(_ title: String?) -> String {
         let t = title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return t.isEmpty ? "Untitled chat" : t
     }
@@ -236,8 +242,8 @@ public enum RoomRoster {
         let words = query.split(whereSeparator: \.isWhitespace).map(String.init)
         if words.isEmpty { return r.available }
         func hit(_ d: RosterDuck) -> Bool {
-            // A Closed Duck is found by its chat title and last summary; an open one by its name.
-            let hay = (d.isOpen ? d.name : d.heading + " " + (d.lastSummary ?? "")) + " " + (d.role ?? "")
+            // A Closed Duck is found by its name, chat title and last summary; an open one by its name.
+            let hay = (d.isOpen ? d.name : d.heading + " " + (d.chatTitle ?? "") + " " + (d.lastSummary ?? "")) + " " + (d.role ?? "")
             return words.allSatisfy { hay.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
         }
         return (r.open + r.closed).filter(hit)
