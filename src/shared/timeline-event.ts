@@ -6,6 +6,8 @@ export interface TimelineAuthor {
   name: string;
   /** One letter for the avatar. */
   initial: string;
+  /** 21.8: who this is. Absent on an item written before: a person. */
+  kind?: "person" | "duck" | "room";
 }
 
 /** The link from a chat message to the Room post that sent it. */
@@ -92,7 +94,9 @@ function readAuthor(v: unknown): TimelineAuthor | undefined | null {
   if (v === undefined) return undefined;
   const a = rec(v);
   if (!a || !okStr(a.id, 100) || !okStr(a.name, 200) || !okStr(a.initial, 8)) return null;
-  return { id: a.id, name: a.name, initial: a.initial };
+  const kind =
+    a.kind === "person" || a.kind === "duck" || a.kind === "room" ? (a.kind as "person" | "duck" | "room") : null;
+  return { id: a.id, name: a.name, initial: a.initial, ...(kind ? { kind } : {}) };
 }
 
 /**

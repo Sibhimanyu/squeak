@@ -510,7 +510,7 @@ export class SessionHost extends EventEmitter {
 
   /** The text the agent gets for a message: with a sender line once anyone else has written in the thread. */
   private agentText(id: string, text: string, author?: MessageAuthor): string {
-    if (author) this.guestChats.add(id);
+    if (author && (author.kind === undefined || author.kind === "person")) this.guestChats.add(id);
     return withSender(text, author, {
       shared: this.isShared(id),
       ownerName: resolveOwnerName(this.ownerNameOf()),
@@ -1245,6 +1245,10 @@ export class SessionHost extends EventEmitter {
       throw new HostError(STALE_REQUEST, 409);
     }
     let saved: RuleRow | null = null;
+    // Who answered (21.8): the one who sent it, else the owner of this Mac.
+    const owner = this.ownerNameOf();
+    const approver: MessageAuthor | undefined =
+      resolution.approver ?? (owner ? { kind: "owner", id: "owner", name: owner } : undefined);
     let { rule, ...rest } = resolution;
     if (resolution.scope === "session") {
       if (resolution.decision !== "allow") throw new HostError("only an allow can be kept for the session", 400);
@@ -1264,6 +1268,7 @@ export class SessionHost extends EventEmitter {
         ...(resolution.answers !== undefined ? { answers: resolution.answers } : {}),
       };
     }
+    if (approver) rest = { ...rest, approver };
     this.settle(requestId, rule ? { ...rest, rule } : rest);
     return saved;
   }

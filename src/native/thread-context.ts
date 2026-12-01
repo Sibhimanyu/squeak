@@ -173,6 +173,8 @@ export function withSender(
   options: { shared: boolean; ownerName: string },
 ): string {
   if (!options.shared) return text;
+  // A Duck's or the Room's own line, or the owner's, is no teammate: the text already says who it is from (21.8).
+  if (author && author.kind && author.kind !== "person") return text;
   const clean = (n: string): string => n.replace(/[\][\r\n·]+/g, " ").trim() || "someone";
   const label = author ? `${clean(author.name)} · teammate` : `${clean(options.ownerName)} · owner`;
   const bare = stripSenderPrefix(text);

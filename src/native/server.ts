@@ -215,6 +215,7 @@ export class NativeServer {
             room: true,
             mode: "steer",
             ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
+            ...(o?.author ? { author: o.author } : {}),
             ...(o?.onSteered ? { onSteered: o.onSteered } : {}),
           });
         },

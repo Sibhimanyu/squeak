@@ -42,7 +42,8 @@ import {
 } from "./room-voice.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { TimelineEvent } from "./timeline.js";
-import type { SessionRow } from "./types.js";
+import type { MessageAuthor, SessionRow } from "./types.js";
+import { authorOfPost } from "./chat-author.js";
 
 /**
  * A pond's room: a time-ordered stream of short posts saying what each agent is working on (intent, not every edit),
@@ -379,6 +380,8 @@ export interface RoomOptions {
     opts?: {
       woke: boolean;
       fromRoom?: { postId: string };
+      /** Who wrote the post (21.8): the chat stores the message as theirs. Absent: the owner's own. */
+      author?: MessageAuthor;
       onSteered?: (steer: { seq: number; waiting: boolean }) => void;
     },
   ) => Promise<unknown> | void;
@@ -423,6 +426,7 @@ export class Room extends EventEmitter {
       this.store.keepClosedDuckNames();
       this.store.recordImpliedDuckStreams();
       this.store.backfillPostThreads();
+      this.store.backfillAuthorKinds();
       this.migrateDucks();
     } catch (error) {
       logger.warn("duck migration failed", { error: String(error) });
@@ -632,6 +636,7 @@ export class Room extends EventEmitter {
           deliver(sid, text, {
             woke: woke.has(sid),
             fromRoom: { postId: row.id },
+            ...authorOfPost(row),
             onSteered: (st) => this.followSteer(sid, st.seq, !st.waiting),
           }),
         ).catch((error) => logger.warn("room wake failed", { error: String(error) }));

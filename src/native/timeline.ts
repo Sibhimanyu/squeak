@@ -46,8 +46,10 @@ export interface ReplyDelta {
 
 export function authorOf(a: MessageAuthor | undefined | null): TimelineAuthor | undefined {
   if (!a) return undefined;
+  // The owner's own item carries no author: a surface says "you".
+  if (a.kind === "owner") return undefined;
   const name = a.name.trim() || "Someone";
-  return { id: a.id, name, initial: [...name][0]?.toUpperCase() ?? "?" };
+  return { id: a.id, name, initial: [...name][0]?.toUpperCase() ?? "?", ...(a.kind ? { kind: a.kind } : {}) };
 }
 
 const rec = (v: unknown): Record<string, unknown> | null =>
