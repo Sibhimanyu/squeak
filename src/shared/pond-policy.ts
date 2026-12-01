@@ -10,8 +10,8 @@ import type { PondRole as Role } from "./shapes.js";
  *     deletes, sets the policy and approves what a Member asked for.
  *  2. Pond policy, set by the Owner (two settings, each with a per-person override): `reachDucks` (`room`: Members talk in
  *     the Room and its decider picks or starts the Duck, no direct messages; `direct`: a Member may also message a Duck)
- *     and `startDucks` (`room`: the Room's decider starts Ducks for Members' posts; `members-approval`: a Member may ask
- *     for a Duck, the Owner approves; `members`: a Member may start one). Room first by default.
+ *     and `startDucks` (`room`: the Room's decider starts Ducks for Members' posts; `members`: a Member may start one; a
+ *     refused Member asks the Owner per request). Room first by default.
  *  3. Agent authority: approving edits, shell and destructive actions, pushing and Stop stay with the Owner alone, on
  *     every Duck in the Pond. A Member and a Viewer never, and an agent never approves its own work.
  *
@@ -61,7 +61,7 @@ export type Action = PondAction | ThreadAction;
 
 /** The Pond policy: two settings the Owner sets, and per-person overrides of both (docs/adr/0006-pond-policy.md). */
 export const REACH_DUCKS = ["room", "direct"] as const;
-export const START_DUCKS = ["room", "members-approval", "members"] as const;
+export const START_DUCKS = ["room", "members"] as const;
 export type ReachDucks = (typeof REACH_DUCKS)[number];
 export type StartDucks = (typeof START_DUCKS)[number];
 
@@ -81,12 +81,16 @@ export const DEFAULT_POLICY: PondPolicy = { reachDucks: "room", startDucks: "roo
 export const isReachDucks = (v: unknown): v is ReachDucks => (REACH_DUCKS as readonly unknown[]).includes(v);
 export const isStartDucks = (v: unknown): v is StartDucks => (START_DUCKS as readonly unknown[]).includes(v);
 
+/** A stored `members-approval` (retired, spec 13.1b) reads as `room`: the Owner's signed policy is never rewritten. */
+const readStartDucks = (v: unknown): StartDucks | undefined =>
+  v === "members-approval" ? "room" : isStartDucks(v) ? v : undefined;
+
 /** Reads a stored policy leniently: anything unreadable falls back to the default for that field, nothing throws. */
 export function readPolicy(v: unknown): PondPolicy {
   const o = typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
   const out: PondPolicy = {
     reachDucks: isReachDucks(o.reachDucks) ? o.reachDucks : DEFAULT_POLICY.reachDucks,
-    startDucks: isStartDucks(o.startDucks) ? o.startDucks : DEFAULT_POLICY.startDucks,
+    startDucks: readStartDucks(o.startDucks) ?? DEFAULT_POLICY.startDucks,
   };
   const raw = o.overrides;
   if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
@@ -96,7 +100,7 @@ export function readPolicy(v: unknown): PondPolicy {
       const w = value as Record<string, unknown>;
       const one: Partial<PolicySettings> = {
         ...(isReachDucks(w.reachDucks) ? { reachDucks: w.reachDucks } : {}),
-        ...(isStartDucks(w.startDucks) ? { startDucks: w.startDucks } : {}),
+        ...(readStartDucks(w.startDucks) ? { startDucks: readStartDucks(w.startDucks)! } : {}),
       };
       if (Object.keys(one).length > 0) overrides[id] = one;
     }
@@ -137,9 +141,8 @@ export interface Context {
   granted?: true;
 }
 
-/** `approval`: allowed, but the Owner approves first (a Member's Duck or Task under `members-approval`). */
 export type Decision =
-  | { ok: true; approval?: true }
+  | { ok: true }
   /** `askable`: a per-request Owner grant could lift this refusal (a Member held back by the policy, never a Viewer or an Owner-only action). */
   | { ok: false; reason: string; askable?: true };
 const yes: Decision = { ok: true };
@@ -175,14 +178,12 @@ function pondLevel(actor: Actor, action: PondAction, ctx: Context, policy: Polic
       return actor.role === "viewer" ? no(WATCH) : yes;
     case "make-task":
       if (actor.role === "viewer") return no(WATCH);
-      // The Owner's own Task is approval by itself; a Member's waits only under `members-approval`.
-      return owner || policy.startDucks !== "members-approval" ? yes : { ok: true, approval: true };
+      return yes;
     case "start-duck": {
       if (actor.role === "viewer") return no(WATCH);
       if (owner) return yes;
       const direct = (ctx.via ?? "direct") === "direct";
-      if (policy.startDucks === "room") return direct && !ctx.granted ? askable(START_FROM_ROOM) : yes;
-      return policy.startDucks === "members-approval" ? { ok: true, approval: true } : yes;
+      return policy.startDucks === "room" && direct && !ctx.granted ? askable(START_FROM_ROOM) : yes;
     }
   }
 }

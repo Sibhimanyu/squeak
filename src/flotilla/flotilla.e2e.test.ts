@@ -538,7 +538,7 @@ describe("the Pond policy on the wire (docs/adr/0006-pond-policy.md)", () => {
     expect(await C.bridge.message(pondId, threadId, "again")).toMatchObject({ ok: false });
   });
 
-  it("asking for a Duck: refused under startDucks room, held under members-approval, started under members", async () => {
+  it("asking for a Duck: refused under startDucks room, started under members", async () => {
     const asked = { text: "Fix the footer", agent: "claude", model: "m" };
     await expect(B.service.requestStart(pondId, asked)).rejects.toThrow(/Room/);
     // A forged start command is refused by the Owner's Mac too.
@@ -546,12 +546,6 @@ describe("the Pond policy on the wire (docs/adr/0006-pond-policy.md)", () => {
     expect(await A.bridge.runCommands(pondId)).toEqual([
       expect.objectContaining({ ok: false, reason: expect.stringMatching(/Room/) }),
     ]);
-
-    await A.service.setPolicy(pondId, { startDucks: "members-approval" });
-    await B.service.refresh(pondId);
-    await B.service.requestStart(pondId, asked);
-    await A.service.applyQueuedActsOf(pondId);
-    expect((await A.service.view(pondId)).starts).toEqual([expect.objectContaining({ text: "Fix the footer" })]);
 
     const started: string[] = [];
     A.service.setOwnerStarter(async (_pond, request) => void started.push(request.text));

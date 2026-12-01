@@ -27,7 +27,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
   3263, `schedule` 3345, `backOff` 3372, `onNotice` 3331); thread read model (`view` 3507, `liveView` 3598, `threadsOf`
   3423); `roomPort` (3860, a 230-line closure adapter for `RoomSync`); thread publish and command intake (`publishEvents`
   4205, `processCommands` 4984, `commandRefusal` 5037); diffs and artifacts (`requestDiff` 4330, `requestArtifacts` 4412,
-  `artifactsResult` 4521); the Owner's approval queue for Member-asked Ducks (`receiveStart` 4802, `holdStart`, `takeStart`
+  `artifactsResult` 4521); the Owner's approval queue for Member-asked Ducks (`receiveStart` 4802, `takeStart`
   4864, `declineStart` 4892, `applyMemberAct` 4735); the start-clean migration (`startClean` 5113).
 - Interface: the class is the public surface. Callers use `index.ts`'s `Flotilla` wrapper, `mount.ts` routes, the
   bridge and `RoomSync`; none of them can use less than the whole class. It also emits events (`pass`, `line`, `departed`,
@@ -201,7 +201,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
 
 - `mount.ts:334-395` chooses own versus shared, applies `NEW_THREAD_MODE = "bypassPermissions"` (6) and the work-split
   brief, and resolves a project fallback. The same decision exists inside the service as `startsOnThisMac` (1041),
-  `assertCanStart` (2599), `receiveStart` / `holdStart` / `takeStart` (4802-4883) and `processCommands`' `commandRefusal`
+  `assertCanStart` (2599), `receiveStart` / `takeStart` (4802-4883) and `processCommands`' `commandRefusal`
   (5037). Four places answer "may this person start a Duck here, and where does it run".
 - `bypassPermissions` as the default for a pond thread is a constant in `mount.ts`; native's default is a second constant
   (the comment at `mount.ts:5` names `NEW_THREAD_PERMISSION_MODE` in native/server.ts). Two sources of one rule.

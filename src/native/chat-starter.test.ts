@@ -196,7 +196,7 @@ describe("ChatStarter.plan: the shared start-answers fixture", () => {
       shared: boolean;
       role: "owner" | "member" | "viewer";
       heldHere: boolean;
-      startDucks?: "room" | "members-approval" | "members";
+      startDucks?: "room" | "members";
     };
     answer: Omit<StartAnswer, "defaults">;
   }

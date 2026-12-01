@@ -39,8 +39,8 @@ Other readers see who is answering.
   they may do with Ducks is the **Pond policy**, two settings the Owner sets, each overridable per person:
   `reachDucks` (`room`, the default: Members talk in the Room and its decider picks or starts the Duck, no direct
   messages; `direct`: they may also message a Duck) and `startDucks` (`room`, the default: the decider starts Ducks for
-  their Room posts and Tasks, no direct start; `members-approval`: they may ask for a Duck and Tasks wait for the
-  Owner's approval; `members`: they start Ducks without asking). The policy is `policy` in the signed `pond/meta`
+  their Room posts and Tasks, no direct start; `members`: they start Ducks without asking; a refused Member asks the Owner per request, and a stored
+  `members-approval`, retired in 13.1b, reads as `room` in `readPolicy`, also in an override). The policy is `policy` in the signed `pond/meta`
   document (with `overrides` by member id) and `LocalPond.policy` on each Mac. One pure function decides:
   `decide(actor, action, ctx, policy)` in `src/shared/pond-policy.ts` (re-exported by `src/flotilla/permissions.ts`; `standingOf` in `src/flotilla/pond-standing.ts` is the per-Pond answer built on it: role, `hostMac`, `can(action)`, unknown role is a Viewer), asked only where requests arrive on the Owner's
   Mac (`verifyCommand`, `receiveStart`, the Room inbox `drain`) and before a Member's Mac sends. The pond view carries
@@ -51,7 +51,7 @@ Other readers see who is answering.
   `POST /ponds/<id>/members/<memberId>/role { role }`. Both take effect on the next read and the policy change is a Ripple.
   Migration: old documents' `caps`, presets, `muted`, `canStartTasks`, per-Duck `locked`/`allow`/`deny` and machine grants
   are ignored (an old Viewer is a Viewer, every other role a Member). The pond view sends no `caps`: surfaces read `me.can`.
-- **A Member's Duck waits for the Owner** (under `startDucks: members-approval`; by default the Room's decider starts it, and under `members` it starts at once). The Member's `start` command is verified on the Owner's Mac like any command,
+- **A Member's Duck waits for the Owner** (only a request saved before 13.1b: nothing new is held by the policy; by default the Room's decider starts a Member's Duck, and under `members` it starts at once as the Member's). The Member's `start` command is verified on the Owner's Mac like any command,
   then recorded, not run: `LocalPond.requests` (an `AccessRequest`) (never in the cloud) holds who asked, the first message, agent, model
   and title; a Ripple says "asked for a duck". The pond view carries `starts` (all of them on the Owner's Mac with the
   first message; the Member's own on theirs, `mine: true`, title only, kept in `LocalPond.asked`). The Owner's Dashboard
@@ -458,8 +458,8 @@ accepts an older Member's `start`.
   cloud). A start held for approval is one with `action: "start-duck"`. The Pond view lists the open ones in `requests`
   (`starts` is its start-duck part, for older clients); a Member's own view shows theirs, with the state.
 - The same `key` again is a no-op (the idempotency ledger). One open request per person per action: a second ask under
-  another key is refused (not merged: a merge would swap what the Owner is about to answer). Held starts under
-  `members-approval` keep today's rule (up to 10 waiting).
+  another key is refused (not merged: a merge would swap what the Owner is about to answer). A Member keeps up to 10
+  requests waiting.
 - Decline keeps the request as `declined` in `requests` for 24 h and blocks the same person asking the same action
   again; the rule reads only that record, never the capped `asked`/`answered` caches. After 24 h it is purged.
   Withdraw (by the person who asked) and Allow remove the request.

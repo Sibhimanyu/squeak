@@ -74,18 +74,15 @@ public enum ReachDucks: String, Sendable, Equatable, CaseIterable {
     public var title: String { self == .room ? "In the Room" : "Directly" }
 }
 
-/// How Members start Ducks: from the Room (default), asking the Owner first, or freely.
+/// How Members start Ducks: from the Room (default), or freely.
 public enum StartDucks: String, Sendable, Equatable, CaseIterable {
-    case room, membersApproval = "members-approval", members
+    case room, members
     public var title: String {
         switch self {
         case .room: "From the Room"
-        case .membersApproval: "Ask the Owner first"
         case .members: "Freely"
         }
     }
-    /// A Duck a Member asks for waits for the Owner.
-    public var waitsForOwner: Bool { self == .membersApproval }
 }
 
 /// One person's own settings, either of which may be absent (the Pond's applies).
@@ -161,10 +158,10 @@ public enum PondPermissions {
     public static let reachLabel = "Members reach Ducks"
     public static let reachCaption = "In the Room (default): Members talk in the Room and the right Duck picks it up. Directly: they can also message a Duck."
     public static let startLabel = "Members start Ducks"
-    public static let startCaption = "From the Room (default): a Member says what they need in the Room and a Duck is started. Ask the Owner first: they ask and you approve. Freely: they start one themselves."
+    public static let startCaption = "From the Room (default): a Member says what they need in the Room and a Duck is started. Freely: they start one themselves. A Member the Room holds back can ask you for a Duck."
 
     public static let reachChoices: [ReachDucks] = [.room, .direct]
-    public static let startChoices: [StartDucks] = [.room, .membersApproval, .members]
+    public static let startChoices: [StartDucks] = [.room, .members]
 
     /// A picker row: the default is named in its title.
     public static func title(_ v: ReachDucks) -> String { v == .room ? "In the Room (default)" : v.title }
@@ -175,7 +172,7 @@ public enum PondPermissions {
     public static let reachMenuTitle = "Reach Ducks"
     public static let startMenuTitle = "Start Ducks"
     public static func personTitle(_ v: ReachDucks) -> String { v.title }
-    public static func personTitle(_ v: StartDucks) -> String { v == .membersApproval ? "Ask first" : v.title }
+    public static func personTitle(_ v: StartDucks) -> String { v.title }
 
     /// The line under a person's name when they have a custom setting; nil for the Pond's own.
     public static func customLine(_ p: PondEffectivePolicy?) -> String? {
@@ -185,7 +182,6 @@ public enum PondPermissions {
         if p.customStart {
             switch p.startDucks {
             case .room: parts.append("Starts Ducks from the Room")
-            case .membersApproval: parts.append("Starts Ducks after you approve")
             case .members: parts.append("Starts Ducks freely")
             }
         }

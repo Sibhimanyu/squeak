@@ -12,16 +12,16 @@ struct PondPolicyTests {
     @Test func decodesCanPolicyAndMemberPolicy() throws {
         let json = #"""
         {"pond":{"id":"p","name":"P","role":"member","memberCount":1,"threadCount":0,"needsYou":0,"status":"active","statusLine":"x","endOffer":{"primary":"leave","words":{"menu":"m","title":"t","message":"m","button":"b"}}},
-         "policy":{"reachDucks":"room","startDucks":"members-approval","overrides":{"a":{"reachDucks":"direct"}}},
+         "policy":{"reachDucks":"room","startDucks":"members","overrides":{"a":{"reachDucks":"direct"}}},
          "me":{"id":"a","name":"A","role":"member","can":{"post-room":true,"message-duck":"Ducks answer in the Room here.","start-duck":true},
-               "policy":{"reachDucks":"direct","startDucks":"members-approval","custom":{"reachDucks":true,"startDucks":false}}},
+               "policy":{"reachDucks":"direct","startDucks":"members","custom":{"reachDucks":true,"startDucks":false}}},
          "members":[{"id":"a","name":"A","role":"member","you":true,"can":{"invite":"Only the Owner can do that."},
-                     "policy":{"reachDucks":"direct","startDucks":"members-approval","custom":{"reachDucks":true,"startDucks":false}}}]}
+                     "policy":{"reachDucks":"direct","startDucks":"members","custom":{"reachDucks":true,"startDucks":false}}}]}
         """#
         let d = try JSONDecoder().decode(PondDetail.self, from: Data(json.utf8))
-        #expect(d.policy?.startDucks == .membersApproval)
+        #expect(d.policy?.startDucks == .members)
         #expect(d.policy?.overrides["a"]?.reachDucks == .direct)
-        #expect(d.myPolicy == PondEffectivePolicy(reachDucks: .direct, startDucks: .membersApproval, customReach: true, customStart: false))
+        #expect(d.myPolicy == PondEffectivePolicy(reachDucks: .direct, startDucks: .members, customReach: true, customStart: false))
         #expect(d.can.allows(.postRoom) && d.can.allows(.startDuck))
         #expect(!d.can.allows(.messageDuck))
         #expect(d.can.reason(.messageDuck) == "Ducks answer in the Room here.")
@@ -76,12 +76,18 @@ struct PondPolicyTests {
         #expect(!a.gate(.stop).enabled)
     }
 
-    @Test func dashboardStartReadsTheDaemonAndWaitsOnlyWhenTheDaemonSays() {
+    @Test func aRetiredStartPolicyReadsAsRoom() throws {
+        let json = #"{"reachDucks":"direct","startDucks":"members-approval"}"#
+        let p = try JSONDecoder().decode(PondPolicy.self, from: Data(json.utf8))
+        #expect(p.startDucks == .room)
+        #expect(StartDucks.allCases == [.room, .members])
+    }
+
+    @Test func dashboardStartReadsTheDaemon() {
         let can = PondCan(PondVerdicts(map: ["start-duck": .refused("Ducks start from the Room here.")]))
         let h = PondDashboardHeader.make(.init(role: .member, isRemote: true, ownerName: "Sibhi", start: .own, can: can))
         #expect(h.start == .closed(reason: "Ducks start from the Room here."))
-        #expect(PondDashboardBlocks.emptySentence(can: .daemon(.member), policy: PondEffectivePolicy(startDucks: .membersApproval)).contains("Owner to approve"))
-        #expect(!PondDashboardBlocks.emptySentence(can: .daemon(.member), policy: PondEffectivePolicy(startDucks: .members)).contains("Owner to approve"))
+        #expect(PondDashboardBlocks.emptySentence(can: PondCan(PondVerdicts(map: ["post-room": .allowed, "start-duck": .refused("Ducks start from the Room here.")]))).contains("Room"))
     }
 
     @Test func ownerOnlyMenuItemsReadCan() {
@@ -92,9 +98,9 @@ struct PondPolicyTests {
 
     @Test func permissionsPickersAndBodies() {
         #expect(PondPermissions.reachChoices.map { PondPermissions.title($0) } == ["In the Room (default)", "Directly"])
-        #expect(PondPermissions.startChoices.map { PondPermissions.title($0) } == ["From the Room (default)", "Ask the Owner first", "Freely"])
+        #expect(PondPermissions.startChoices.map { PondPermissions.title($0) } == ["From the Room (default)", "Freely"])
         #expect(PondPermissions.body(reach: .direct) == .object(["reachDucks": .string("direct")]))
-        #expect(PondPermissions.body(start: .membersApproval) == .object(["startDucks": .string("members-approval")]))
+        #expect(PondPermissions.body(start: .members) == .object(["startDucks": .string("members")]))
         #expect(PondPermissions.overrideBody(member: "m", reach: .set(nil), start: .set(.members))
                 == .object(["overrides": .object(["m": .object(["reachDucks": .null, "startDucks": .string("members")])])]))
         #expect(PondPermissions.overrideBody(member: "m", start: .set(.room)) == .object(["overrides": .object(["m": .object(["startDucks": .string("room")])])]))

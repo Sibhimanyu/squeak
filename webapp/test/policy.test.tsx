@@ -3,7 +3,13 @@
 // the daemon's `decide`, and the screens draw a disabled control with the daemon's refusal sentence as the reason.
 import { act } from "preact/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULT_POLICY, START_FROM_ROOM, TALK_IN_ROOM, type PondPolicy } from "../../src/shared/pond-policy.js";
+import {
+  DEFAULT_POLICY,
+  readPolicy,
+  START_FROM_ROOM,
+  TALK_IN_ROOM,
+  type PondPolicy,
+} from "../../src/shared/pond-policy.js";
 import { canOf } from "../src/pond/can.js";
 import { needsYouOf } from "../src/pond/derive.js";
 import { readDuck } from "../src/pond/duck-format.js";
@@ -93,7 +99,7 @@ describe("the feed reads the policy", () => {
     // A newer copy replaces it.
     meta(setup.mac, { reachDucks: "room", startDucks: "members-approval" });
     await feed.sync();
-    expect((await feed.data(keys)).policy).toEqual({ reachDucks: "room", startDucks: "members-approval" });
+    expect((await feed.data(keys)).policy).toEqual({ reachDucks: "room", startDucks: "room" });
   });
 
   it("ignores a meta signed by anyone else, or naming another owner", async () => {
@@ -120,13 +126,12 @@ describe("the feed reads the policy", () => {
 
 describe("canOf", () => {
   const room = DEFAULT_POLICY;
-  const direct = { reachDucks: "direct", startDucks: "members-approval" } as const;
+  const direct = { reachDucks: "direct", startDucks: "members" } as const;
 
   it("a Member under the default talks in the Room, not to a Duck, and cannot start one", () => {
     const can = canOf("member", "m1", room);
     expect(can.postRoom).toBe(true);
     expect(can.makeTask).toBe(true);
-    expect(can.waitsForOwner).toEqual({ makeTask: false, startDuck: false });
     expect(can.messageDuck).toBe(TALK_IN_ROOM);
     expect(can.startDuck).toBe(START_FROM_ROOM);
     expect(can.answerQuestion).toBe(true);
@@ -142,12 +147,15 @@ describe("canOf", () => {
     expect(canOf("member", "m1", { reachDucks: "direct", startDucks: "members" }).askable.size).toBe(0);
   });
 
-  it("a Member under direct and members-approval messages Ducks, and their Task or Duck waits", () => {
+  it("a Member under direct and members messages Ducks and starts them", () => {
     const can = canOf("member", "m1", direct);
     expect(can.messageDuck).toBe(true);
     expect(can.startDuck).toBe(true);
-    expect(can.waitsForOwner).toEqual({ makeTask: true, startDuck: true });
-    expect(canOf("member", "m1", { ...direct, startDucks: "members" }).waitsForOwner.startDuck).toBe(false);
+  });
+
+  it("a stored members-approval reads as room: the Member is sent to the Room", () => {
+    const can = canOf("member", "m1", readPolicy({ reachDucks: "room", startDucks: "members-approval" }));
+    expect(can.startDuck).toBe(START_FROM_ROOM);
   });
 
   it("a per-member override applies to that member only", () => {
@@ -180,7 +188,6 @@ describe("canOf", () => {
       "stop",
     ] as const)
       expect(o[k]).toBe(true);
-    expect(o.waitsForOwner).toEqual({ makeTask: false, startDuck: false });
   });
 });
 
@@ -211,7 +218,7 @@ describe("the Duck composer follows the policy", () => {
     expect(composer()!.disabled).toBe(false);
   });
 
-  it("the Ducks tab disables Start a Duck with the sentence under Room-first, and says the Owner approves under members-approval", async () => {
+  it("the Ducks tab disables Start a Duck with the sentence under Room-first and enables it under members", async () => {
     await open("member", "#/ponds/p-green/ducks", (s) => duck(s.mac));
     const start = () => qa("button").find((b) => b.textContent === "Start a Duck")!;
     expect((start() as HTMLButtonElement).disabled).toBe(true);
@@ -221,10 +228,10 @@ describe("the Duck composer follows the policy", () => {
     world = newWorld();
     await open("member", "#/ponds/p-green/ducks", (s) => {
       duck(s.mac);
-      meta(s.mac, { reachDucks: "room", startDucks: "members-approval" });
+      meta(s.mac, { reachDucks: "room", startDucks: "members" });
     });
     expect((start() as HTMLButtonElement).disabled).toBe(false);
-    expect(app!.text(".start .note")).toBe("Sibhi approves new Ducks");
+    expect(q(".start .note")).toBeNull();
     act(() => start().click());
     expect(q(".composer [data-blocked]")).toBeNull();
   });

@@ -635,7 +635,7 @@ describe("a Member's Room documents", () => {
   });
 });
 
-describe("a Member's Tasks need the Owner's approval", () => {
+describe("a Member's Tasks are never held for the Owner's approval", () => {
   let A: Mac;
   let B: Mac;
   let pondId = "";
@@ -666,7 +666,7 @@ describe("a Member's Tasks need the Owner's approval", () => {
     expect(view.can).toMatchObject({ "answer-question": true });
   });
 
-  it("Make task from a Member's Mac waits for the Owner, who approves it from the Room; the Member sees it wait", async () => {
+  it("Make task from a Member's Mac is made by the Owner's Mac and is not held for approval (13.1b)", async () => {
     const said = await bSync.post(pondId, "The footer links point nowhere");
     await apply();
     const postId = `m-${said.id}`;
@@ -677,28 +677,17 @@ describe("a Member's Tasks need the Owner's approval", () => {
     await apply();
     expect(await new RtdbRest(url).list(`channels/${pondId}/rposts`)).toEqual([]);
     const made = host.jobs.list(host.project.id).find((t) => t.messageId === postId)!;
-    expect(made).toMatchObject({ state: "waiting", approval: { name: "Aarav" } });
-    expect(made.inLine).toBeUndefined();
-    // The Member sees that their Task waits for the Owner.
-    let mine = (await bSync.page(pondId)).tasks.find((t) => t.id === made.id)!;
-    expect(mine).toMatchObject({ state: "waiting", needsApproval: { name: "Aarav" } });
-    // The Owner approves: the waiting reason is gone for everyone.
-    await host.jobs.act(host.project.id, made.id, { action: "approve" });
-    await host.sync.idle();
-    mine = (await bSync.page(pondId)).tasks.find((t) => t.id === made.id)!;
-    expect(mine.state).toBe("waiting");
+    expect(made.approval).toBeUndefined();
+    const mine = (await bSync.page(pondId)).tasks.find((t) => t.id === made.id)!;
     expect(mine.needsApproval).toBeUndefined();
   });
 
-  it("a Member's 'make it a task' words wait the same way, and the Owner can drop it", async () => {
+  it("a Member's 'make it a task' words make a Task the same way, not held", async () => {
     const said = await bSync.post(pondId, "make it a task: fix the footer links");
     await apply();
     const made = host.jobs.list(host.project.id).find((t) => t.messageId === `m-${said.id}`)!;
-    expect(made.approval).toMatchObject({ name: "Aarav" });
-    expect((await bSync.page(pondId)).tasks.find((t) => t.id === made.id)?.needsApproval).toBeTruthy();
-    await host.jobs.act(host.project.id, made.id, { action: "drop" });
-    await host.sync.idle();
-    expect((await bSync.page(pondId)).tasks.find((t) => t.id === made.id)).toMatchObject({ state: "dropped" });
+    expect(made.approval).toBeUndefined();
+    expect((await bSync.page(pondId)).tasks.find((t) => t.id === made.id)?.needsApproval).toBeUndefined();
   });
 
   it("under startDucks room (the default) a Member's Make task is not held: the Room's decider starts the Duck", async () => {
@@ -713,7 +702,7 @@ describe("a Member's Tasks need the Owner's approval", () => {
       // The Member's page says what the policy lets them do in the Room.
       expect((await bSync.page(pondId)).can).toEqual({ "post-room": true, "make-task": true });
     } finally {
-      await A.service.setPolicy(pondId, { startDucks: "members-approval" });
+      await A.service.setPolicy(pondId, { startDucks: "members" });
     }
   });
 

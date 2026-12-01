@@ -55,19 +55,11 @@ const cmd = (n: number): CommandDoc => ({
   requestId: `r${n}`,
 });
 
-const POLICIES = ["room", "members-approval", "members"] as const;
+const POLICIES = ["room", "members"] as const;
 const ROLES: Role[] = ["owner", "member", "viewer"];
 
 const expectedWhere = (role: Role, startDucks: (typeof POLICIES)[number]) =>
-  role === "viewer"
-    ? "refuse"
-    : role === "owner"
-      ? "owner"
-      : startDucks === "room"
-        ? "refuse"
-        : startDucks === "members-approval"
-          ? "ask"
-          : "owner";
+  role === "viewer" ? "refuse" : role === "owner" ? "owner" : startDucks === "room" ? "refuse" : "owner";
 
 describe("one start answer", () => {
   for (const startDucks of POLICIES) {
@@ -89,12 +81,12 @@ describe("one start answer", () => {
           );
         } else {
           await attempt;
-          // `ask` is held for approval; `owner` is not held (it starts at once).
+          // `owner` is never held: it starts at once.
           expect(
             inside(A)
               .pond(created.id)
               .requests?.filter((r) => r.state === "open").length ?? 0,
-          ).toBe(answer.where === "ask" ? 1 : 0);
+          ).toBe(0);
         }
       });
     }

@@ -39,7 +39,7 @@
       "client": "mac",
       "policy": {
         "reachDucks": "direct",
-        "startDucks": "members-approval",
+        "startDucks": "members",
         "custom": {
           "reachDucks": false,
           "startDucks": false
@@ -75,7 +75,7 @@
       "client": "mac",
       "policy": {
         "reachDucks": "direct",
-        "startDucks": "members-approval",
+        "startDucks": "members",
         "custom": {
           "reachDucks": false,
           "startDucks": false
@@ -112,7 +112,7 @@
       "client": "web",
       "policy": {
         "reachDucks": "direct",
-        "startDucks": "members-approval",
+        "startDucks": "members",
         "custom": {
           "reachDucks": false,
           "startDucks": false
@@ -204,7 +204,7 @@
     "askable": [],
     "policy": {
       "reachDucks": "direct",
-      "startDucks": "members-approval",
+      "startDucks": "members",
       "custom": {
         "reachDucks": false,
         "startDucks": false
@@ -213,7 +213,7 @@
   },
   "policy": {
     "reachDucks": "direct",
-    "startDucks": "members-approval"
+    "startDucks": "members"
   },
   "connection": {
     "state": "live",

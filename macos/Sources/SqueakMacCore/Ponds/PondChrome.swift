@@ -38,15 +38,13 @@ public struct PondChrome: Sendable, Equatable {
 
     public var access: PondMembership
     public var ownerName: String?
-    /// May they ask the owner's Mac to start a duck (any Member; a Viewer may not). The Duck waits for the Owner's approval.
+    /// May they ask the owner's Mac to start a duck (any Member; a Viewer may not).
     public var canStart: Bool
     /// May they message at all, and why not (the pond view's `access { canMessage, reason }`).
     public var canMessage: Bool
     public var reason: String?
     /// The daemon's sentence for why a Duck cannot be started here ("Ducks start from the Room here..."); nil when allowed or unsaid.
     public var startReason: String?
-    /// The Duck a Member asks for waits for the Owner (`startDucks: members-approval`): the daemon says so, never the role.
-    public var startWaitsForOwner: Bool
     /// The person's role in this pond; an unknown or absent one is a Viewer (ADR 0006). For words, never for a decision.
     public var role: PondRole
     /// What the daemon says this person may do (`me.can`): every view asks this. Nothing before the Pond page arrives, so a control that needs a verdict draws disabled until then.
@@ -59,17 +57,17 @@ public struct PondChrome: Sendable, Equatable {
     public var canStartHere: Bool?
 
     public init(access: PondMembership, ownerName: String? = nil, canStart: Bool = true, canMessage: Bool = true, reason: String? = nil,
-                startReason: String? = nil, startWaitsForOwner: Bool = false, role: PondRole = .viewer, can: PondCan = PondCan(),
+                startReason: String? = nil, role: PondRole = .viewer, can: PondCan = PondCan(),
                 policy: PondEffectivePolicy? = nil, statusLine: String? = nil, endOffer: PondEndOffer? = nil, canStartHere: Bool? = nil) {
         self.role = role; self.can = can; self.policy = policy; self.statusLine = statusLine; self.endOffer = endOffer; self.canStartHere = canStartHere
         self.access = access; self.ownerName = ownerName; self.canStart = canStart; self.canMessage = canMessage; self.reason = reason
-        self.startReason = startReason; self.startWaitsForOwner = startWaitsForOwner
+        self.startReason = startReason
     }
 
     /// From what the daemon says this person may do (`PondDetail.can`) and the policy that applies to them.
     public init(access: PondMembership, ownerName: String?, can: PondCan, policy: PondEffectivePolicy?) {
         self.init(access: access, ownerName: ownerName, canStart: can.allows(.startDuck), canMessage: can.allows(.postRoom),
-                  reason: can.reason(.postRoom), startReason: can.reason(.startDuck), startWaitsForOwner: policy?.startDucks.waitsForOwner ?? false,
+                  reason: can.reason(.postRoom), startReason: can.reason(.startDuck),
                   can: can, policy: policy)
     }
 

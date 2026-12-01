@@ -45,14 +45,14 @@
       "answer": { "may": true, "runsOn": "owner", "where": "pond", "refusal": null }
     },
     {
-      "name": "git with remote, shared, member, the Owner approves Members' Ducks",
+      "name": "git with remote, shared, member, Members start Ducks, project not held here",
       "pond": {
         "kind": "git",
         "remote": true,
         "shared": true,
         "role": "member",
         "heldHere": false,
-        "startDucks": "members-approval"
+        "startDucks": "members"
       },
       "answer": { "may": true, "runsOn": "owner", "where": "pond", "refusal": null }
     },

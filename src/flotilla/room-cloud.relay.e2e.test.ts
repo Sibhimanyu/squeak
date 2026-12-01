@@ -405,7 +405,7 @@ describe("the Room in the cloud, over the real relay", () => {
     expect((await cloudList(A, pondId, "threads")).map((d) => d.id)).not.toContain(secret.id);
   });
 
-  it("a Member's Duck request waits in the cloud for a Mac that is away for hours, then applies in order", async () => {
+  it("a Member's Duck request waits in the cloud for a Mac that is away for hours, then starts once, in order", async () => {
     ownerAway.v = true;
     const { requestId } = await B.service.requestStart(pondId, { text: "Fix the footer", agent: "claude", model: "m" });
     // Not a 5-minute command: a numbered document in the Pond's queue.
@@ -414,12 +414,16 @@ describe("the Room in the cloud, over the real relay", () => {
     expect(queued.length).toBeGreaterThan(0);
     clock.t += 3 * 3_600_000;
     ownerAway.v = false;
-    await A.bridge.runCommands(pondId);
-    const waiting = (await A.service.view(pondId)).starts ?? [];
-    expect(waiting.map((s) => s.requestId)).toEqual([requestId]);
-    expect(waiting[0]).toMatchObject({ name: "Aarav", text: "Fix the footer" });
-    // Applied once: another pass changes nothing.
-    await A.bridge.runCommands(pondId);
-    expect((await A.service.view(pondId)).starts).toHaveLength(1);
+    const started: string[] = [];
+    A.service.setOwnerStarter(async (_pond, request) => void started.push(request.requestId));
+    try {
+      await A.bridge.runCommands(pondId);
+      expect(started).toEqual([requestId]);
+      // Applied once: another pass starts nothing more.
+      await A.bridge.runCommands(pondId);
+      expect(started).toEqual([requestId]);
+    } finally {
+      A.service.setOwnerStarter(null);
+    }
   });
 });

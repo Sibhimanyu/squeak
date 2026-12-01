@@ -292,7 +292,7 @@ struct PondHomeView: View {
     private var emptyGuide: some View {
         VStack(spacing: 14) {
             ThreadDuckView(id: key, size: 56).accessibilityHidden(true)
-            Text(verbatim: PondDashboardBlocks.emptySentence(can: chrome.can, policy: chrome.policy)).font(Typo.body).foregroundStyle(Theme.muted)
+            Text(verbatim: PondDashboardBlocks.emptySentence(can: chrome.can)).font(Typo.body).foregroundStyle(Theme.muted)
                 .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
         }
         .padding(32).frame(maxWidth: .infinity)
