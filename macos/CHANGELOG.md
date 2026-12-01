@@ -5,8 +5,8 @@
 **Ask the Owner, a calmer Needs you, and no more pairing codes.**
 
 - Members who hit a limit they can ask about now get an Ask the Owner button. The Owner sees it in Needs you and answers Allow once, Always allow or Decline; if the Owner is offline, the request waits for them. Always allow leaves one quiet line in the Room.
-- Choices a Duck asks about are one-tap buttons, and Needs you lists the most urgent first. Only urgent asks send a notification.
-- When a turn stops moving, a strip says so and offers Keep waiting. A message you send meanwhile waits its turn instead of being lost, and Send and Stop follow what the chat is really doing.
+- Choices a Duck asks about are one-tap buttons, and Needs you lists the most urgent first. Low-urgency asks no longer send a notification.
+- When a turn stops moving, a strip says so and offers Keep waiting. A message you send to a stalled or looping chat now waits in its queue, and Send and Stop follow what the chat is really doing.
 - Limit messages say what was reached and when you can try again, with clock times. If a Duck keeps hitting the same limit, it is told to stop and you see one line, not a stream of them.
 - Ducks no longer close on a timer: an idle Duck stays open until you close it.
 - A Duckling can no longer ask you questions, start chats or start Ducklings of its own; it goes through its Duck.
