@@ -2173,3 +2173,1469 @@ describe("NativeServer projects, streams, Room and Tasks routes, bodies and head
     expect([plain.status, JSON.parse(plain.text)]).toEqual([415, { error: "JSON only" }]);
   });
 });
+
+// Slice 04.4: the canvases, artifacts, settings, notebook, roles, backlog, routines, preferences, directory and Stream
+// (`/native/workspaces/:id/*`) routes, every method on every path, against an id nothing has and, where one is safe to
+// use, a real thing. "Real" says what to seed: a pond, a backlog item or a routine.
+type RealKind = "pond" | "backlog" | "routine" | null;
+const PATHS_REST: Array<[string, RealKind]> = [
+  ["/native/search", null],
+  ["/native/search/", null],
+  ["/native/search/x", null],
+  ["/native/commands", null],
+  ["/native/commands/x", null],
+  ["/native/disk-cleanup", null],
+  ["/native/disk-cleanup/x", null],
+  ["/native/focus", null],
+  ["/native/focus/x", null],
+  ["/native/requests/{p}", null],
+  ["/native/requests/{p}/extra", null],
+  ["/native/sessions/{p}/ducklings/d1/stop", null],
+  ["/native/sessions/{p}/ducklings/d1/stop/extra", null],
+  ["/native/directory", null],
+  ["/native/directory/x", null],
+  ["/native/agent-settings", null],
+  ["/native/agent-settings/x", null],
+  ["/native/pond-order", null],
+  ["/native/pond-order/x", null],
+  ["/native/labels", null],
+  ["/native/labels/x", null],
+  ["/native/projects/{p}/prefs", "pond"],
+  ["/native/projects/{p}/prefs/extra", "pond"],
+  ["/native/projects/{p}/icon", "pond"],
+  ["/native/projects/{p}/icon/extra", "pond"],
+  ["/native/projects/clone/prefs", null],
+  ["/native/projects/clone/icon", null],
+  ["/native/projects/clone", null],
+  ["/native/projects/{p}", "pond"],
+  ["/native/github/status", null],
+  ["/native/github/status/extra", null],
+  ["/native/show-requests/{p}/ack", null],
+  ["/native/show-requests/{p}/ack/extra", null],
+  ["/native/projects/{p}/artifacts", "pond"],
+  ["/native/projects/{p}/artifacts/extra", "pond"],
+  ["/native/projects/{p}/artifacts/stream/extra", "pond"],
+  ["/native/projects/{p}/roles", "pond"],
+  ["/native/projects/{p}/roles/extra", "pond"],
+  ["/native/projects/{p}/notebook", "pond"],
+  ["/native/projects/{p}/notebook/extra", "pond"],
+  ["/native/projects/{p}/canvases", "pond"],
+  ["/native/projects/{p}/canvases/extra", "pond"],
+  ["/native/canvases", null],
+  ["/native/canvases/stream", null],
+  ["/native/canvases/artboard", null],
+  ["/native/canvases/manage", null],
+  ["/native/canvases/other", null],
+  ["/native/canvases/artboard/extra", null],
+  ["/native/projects/{p}/backlog", "pond"],
+  ["/native/projects/{p}/backlog/extra", "pond"],
+  ["/native/projects/{p}/routines", "pond"],
+  ["/native/projects/{p}/routines/extra", "pond"],
+  ["/native/backlog/{p}", "backlog"],
+  ["/native/backlog/{p}/start", null],
+  ["/native/backlog/{p}/extra", null],
+  ["/native/backlog/{p}/start/extra", null],
+  ["/native/routines/{p}", "routine"],
+  ["/native/routines/{p}/run", null],
+  ["/native/routines/{p}/extra", null],
+  ["/native/routines/{p}/run/extra", null],
+  ["/native/projects/{p}/settings", "pond"],
+  ["/native/projects/{p}/settings/extra", "pond"],
+  ["/native/workspaces/{p}", null],
+  ["/native/workspaces/{p}/log", null],
+  ["/native/workspaces/{p}/log/extra", null],
+  ["/native/workspaces/{p}/changes", null],
+  ["/native/workspaces/{p}/changes/file", null],
+  ["/native/workspaces/{p}/changes/other", null],
+  ["/native/workspaces/{p}/changes/file/extra", null],
+  ["/native/workspaces/{p}/git", null],
+  ["/native/workspaces/{p}/actions", null],
+  ["/native/workspaces/{p}/actions/commit", null],
+  ["/native/workspaces/{p}/actions/merge", null],
+  ["/native/workspaces/{p}/actions/commit/extra", null],
+  ["/native/workspaces/{p}/run", null],
+  ["/native/workspaces/{p}/archive", null],
+  ["/native/workspaces/{p}/delete-branch", null],
+  ["/native/workspaces/{p}/other", null],
+];
+// "status body" per method (GET POST PUT PATCH DELETE HEAD), first for an id nothing has, then for the real one.
+const EXPECTED_REST: Record<string, string[][]> = {
+  "/native/search": [
+    [
+      "200 keys:results",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/search/": [
+    [
+      "200 keys:results",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/search/x": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/commands": [
+    [
+      "200 keys:commands",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/commands/x": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/disk-cleanup": [
+    [
+      "200 keys:items,reclaimableBytes,scannedAt",
+      '400 {"error":"items must be a list"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/disk-cleanup/x": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/focus": [
+    [
+      "200 keys:sessionId",
+      '400 {"error":"sessionId must be a string or null"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/focus/x": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/requests/{p}": [
+    [
+      '404 {"error":"not found"}',
+      '400 {"error":"decision must be allow, deny or allowEditsForChat"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/requests/{p}/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/sessions/{p}/ducklings/d1/stop": [
+    [
+      '405 {"error":"POST only"}',
+      '404 {"error":"no such session"}',
+      '405 {"error":"POST only"}',
+      '405 {"error":"POST only"}',
+      '405 {"error":"POST only"}',
+      "405",
+    ],
+  ],
+  "/native/sessions/{p}/ducklings/d1/stop/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/directory": [
+    [
+      "200 keys:schema,ponds,order,threads,other,pondOwnThreads,ducksOwnBranch",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/directory/x": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/agent-settings": [
+    [
+      "200 keys:claudeAiConnectors,deciderModel",
+      '404 {"error":"not found"}',
+      "200 keys:claudeAiConnectors,deciderModel",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/agent-settings/x": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/pond-order": [
+    [
+      "200 keys:mode,order",
+      '404 {"error":"not found"}',
+      '400 {"error":"nothing to change"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/pond-order/x": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/labels": [
+    [
+      "200 keys:labels",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/labels/x": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/prefs": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '400 {"error":"nothing to change"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '400 {"error":"nothing to change"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/prefs/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/icon": [
+    [
+      '404 {"error":"no icon"}',
+      '404 {"error":"not found"}',
+      '400 {"error":"icon must be a data URI"}',
+      '404 {"error":"not found"}',
+      "200 keys:hidden,labels",
+      "404",
+    ],
+    [
+      '404 {"error":"no icon"}',
+      '404 {"error":"not found"}',
+      '400 {"error":"icon must be a data URI"}',
+      '404 {"error":"not found"}',
+      "200 keys:hidden,labels",
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/icon/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/clone/prefs": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/clone/icon": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/clone": [
+    [
+      '404 {"error":"not found"}',
+      '400 {"error":"url is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"no such project"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "200 keys:ok",
+      "404",
+    ],
+  ],
+  "/native/github/status": [
+    [
+      "200 keys:ok,reason",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/github/status/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/show-requests/{p}/ack": [
+    [
+      '404 {"error":"not found"}',
+      "200 keys:ok",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/show-requests/{p}/ack/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/artifacts": [
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:artifacts",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/artifacts/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/artifacts/stream/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/roles": [
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:roles,invalid",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/roles/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/notebook": [
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      "404",
+    ],
+    [
+      "200 keys:entries,maxEntries,maxChars",
+      '404 {"error":"not found"}',
+      '400 {"error":"entries must be a list of text"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/notebook/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/canvases": [
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      "404",
+    ],
+    [
+      "200 keys:canvases",
+      '400 {"error":"title is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/canvases/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/canvases": [
+    [
+      '400 {"error":"path is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/canvases/stream": [
+    [
+      '400 {"error":"path is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/canvases/artboard": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '400 {"error":"path is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/canvases/manage": [
+    [
+      '404 {"error":"not found"}',
+      '400 {"error":"path is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/canvases/other": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/canvases/artboard/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/backlog": [
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:backlog",
+      '400 {"error":"prompt is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/backlog/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/routines": [
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:routines",
+      '400 {"error":"prompt is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/routines/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/backlog/{p}": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"no such backlog item"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "200 keys:ok",
+      "404",
+    ],
+  ],
+  "/native/backlog/{p}/start": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"no such backlog item"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/backlog/{p}/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/backlog/{p}/start/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/routines/{p}": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"no such routine"}',
+      '404 {"error":"no such routine"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "200 keys:routine",
+      "200 keys:ok",
+      "404",
+    ],
+  ],
+  "/native/routines/{p}/run": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"no such routine"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/routines/{p}/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/routines/{p}/run/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/settings": [
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      "404",
+    ],
+    [
+      "200 keys:settings,effective,sources,defaultPrompts",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "200 keys:settings,effective,sources,defaultPrompts",
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/projects/{p}/settings/extra": [
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/log": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/log/extra": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/changes": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/changes/file": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/changes/other": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/changes/file/extra": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/git": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/actions": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/actions/commit": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/actions/merge": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/actions/commit/extra": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/run": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/archive": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/delete-branch": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+  "/native/workspaces/{p}/other": [
+    [
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      '404 {"error":"no such stream"}',
+      "404",
+    ],
+  ],
+};
+
+describe("NativeServer canvases, settings, notebook, planner and Stream routes, every method on every path", () => {
+  it.each(PATHS_REST.map((m) => [m[0], m[1]] as const))("%s", async (pattern, real) => {
+    const answers: string[][] = [];
+    for (const who of real === null ? ["nope"] : ["nope", "real"]) {
+      let id = who;
+      if (who === "real") {
+        const pond = store.createProject({
+          name: "matrix",
+          rootPath: fs.mkdtempSync(path.join(dir, "matrix-")),
+          defaultBranch: "main",
+          kind: "folder",
+        });
+        id = pond.id;
+        if (real === "backlog") {
+          const made = await send("POST", `/native/projects/${pond.id}/backlog`, { body: '{"prompt":"p"}' });
+          id = JSON.parse(made.text).item.id;
+        }
+        if (real === "routine") {
+          const made = await send("POST", `/native/projects/${pond.id}/routines`, {
+            body: '{"prompt":"p","schedule":{"kind":"daily","at":"09:00"},"agent":"claude","model":"m"}',
+          });
+          id = JSON.parse(made.text).routine.id;
+        }
+      }
+      const url = pattern.replaceAll("{p}", id);
+      const got: string[] = [];
+      for (const method of METHODS) {
+        const body = method === "POST" || method === "PUT" || method === "PATCH" ? { body: "{}" } : {};
+        got.push(shapeOf(await send(method, url, body)).replaceAll(id, "{p}"));
+      }
+      answers.push(got);
+    }
+    expect(answers).toEqual(EXPECTED_REST[pattern]);
+  });
+});
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON replies are read loosely in tests */
+describe("NativeServer canvases, settings, notebook, planner and Stream routes, bodies and headers", () => {
+  const json = async (
+    method: string,
+    url: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: any; r: Reply }> => {
+    const r = await send(method, url, body === undefined ? {} : { body: JSON.stringify(body) });
+    return { status: r.status, body: r.text ? JSON.parse(r.text) : null, r };
+  };
+  const pondOf = () =>
+    store.createProject({
+      name: "pond",
+      rootPath: fs.mkdtempSync(path.join(dir, "pond-")),
+      defaultBranch: "main",
+      kind: "folder",
+    });
+  /** Every JSON answer is `application/json` with no cache-control and no CORS header. */
+  const plainJson = (r: Reply): void => {
+    expect(r.headers["content-type"]).toBe("application/json");
+    expect(r.headers["cache-control"]).toBeUndefined();
+    expect(Object.keys(r.headers).filter((h) => h.startsWith("access-control-"))).toEqual([]);
+  };
+
+  it("answers search, the slash list, disk clean-up and focus", async () => {
+    const found = await json("GET", "/native/search?q=zzz&limit=5");
+    expect(found).toMatchObject({ status: 200, body: { results: [] } });
+    plainJson(found.r);
+    const commands = await json("GET", "/native/commands");
+    expect(commands.status).toBe(200);
+    expect(Object.keys(commands.body)).toEqual(["commands"]);
+    plainJson(commands.r);
+    const scan = await json("GET", "/native/disk-cleanup");
+    expect(scan.status).toBe(200);
+    plainJson(scan.r);
+    expect(await json("POST", "/native/disk-cleanup", {})).toMatchObject({
+      status: 400,
+      body: { error: "items must be a list" },
+    });
+    expect(await json("POST", "/native/disk-cleanup", { items: [{}] })).toMatchObject({
+      status: 400,
+      body: { error: "each item needs an id" },
+    });
+    expect(await json("POST", "/native/disk-cleanup", { items: new Array(501).fill({ id: "a" }) })).toMatchObject({
+      status: 400,
+      body: { error: "items must be a list" },
+    });
+    expect(await json("GET", "/native/focus")).toMatchObject({ status: 200, body: { sessionId: null } });
+    expect(await json("POST", "/native/focus", {})).toMatchObject({
+      status: 400,
+      body: { error: "sessionId must be a string or null" },
+    });
+    expect(await json("POST", "/native/focus", { sessionId: "s1", extra: 1 })).toMatchObject({ status: 400 });
+    expect(await json("POST", "/native/focus", { sessionId: "" })).toMatchObject({ status: 400 });
+    expect(await json("POST", "/native/focus", { sessionId: "s1" })).toMatchObject({ status: 200, body: { ok: true } });
+    expect((await json("GET", "/native/focus")).body).toEqual({ sessionId: "s1" });
+    expect(await json("POST", "/native/focus", { sessionId: null })).toMatchObject({ status: 200, body: { ok: true } });
+    expect((await json("GET", "/native/focus")).body).toEqual({ sessionId: null });
+  });
+
+  it("answers a permission request and a Duckling stop with the ladder's sentences", async () => {
+    expect(await json("POST", "/native/requests/r1", { decision: "maybe" })).toMatchObject({
+      status: 400,
+      body: { error: "decision must be allow, deny or allowEditsForChat" },
+    });
+    expect(await json("POST", "/native/requests/r1", { decision: "allow", scope: "forever" })).toMatchObject({
+      status: 400,
+      body: { error: "scope must be session" },
+    });
+    expect(await json("POST", "/native/requests/r1", { decision: "allow", rule: {} })).toMatchObject({
+      status: 400,
+      body: { error: "rule needs scope session" },
+    });
+    const plain = await send("POST", "/native/requests/r1", { body: "{}", type: "text/plain" });
+    expect([plain.status, JSON.parse(plain.text)]).toEqual([415, { error: "JSON only" }]);
+    const unknown = await json("POST", "/native/requests/r1", { decision: "deny" });
+    expect(unknown.body).toHaveProperty("error");
+    expect(await json("POST", "/native/sessions/nope/ducklings/d1/stop", {})).toMatchObject({ status: 404 });
+    const wrong = await send("GET", "/native/sessions/nope/ducklings/d1/stop");
+    expect([wrong.status, JSON.parse(wrong.text)]).toEqual([405, { error: "POST only" }]);
+  });
+
+  it("reads the directory, the agent's settings, the pond order and the labels", async () => {
+    const dirReply = await json("GET", "/native/directory");
+    expect(dirReply.status).toBe(200);
+    expect(Object.keys(dirReply.body).sort()).toContain("ponds");
+    plainJson(dirReply.r);
+    const settings = await json("GET", "/native/agent-settings");
+    expect(settings.status).toBe(200);
+    plainJson(settings.r);
+    const saved = await json("PUT", "/native/agent-settings", {});
+    expect(saved.status).toBe(200);
+    expect(saved.body).toEqual(settings.body);
+    const bad = await json("PUT", "/native/agent-settings", { instructions: 5 });
+    expect(bad.status).toBe(400);
+    expect(typeof bad.body.error).toBe("string");
+    const order = await json("GET", "/native/pond-order");
+    expect(order.status).toBe(200);
+    expect(Object.keys(order.body).sort()).toEqual(["mode", "order"]);
+    expect(await json("PUT", "/native/pond-order", {})).toMatchObject({ status: 400 });
+    const set = await json("PUT", "/native/pond-order", { mode: "manual", order: ["a", "b"] });
+    expect(set.status).toBe(200);
+    expect(set.body).toMatchObject({ mode: "manual", order: ["a", "b"] });
+    expect((await json("GET", "/native/pond-order")).body.mode).toBe("manual");
+    await json("PUT", "/native/pond-order", { mode: "recent", order: [] });
+    expect(await json("GET", "/native/labels")).toMatchObject({ status: 200, body: { labels: [] } });
+  });
+
+  it("keeps a pond's preferences and icon, and removes a pond", async () => {
+    const pond = pondOf();
+    const base = `/native/projects/${pond.id}`;
+    const patched = await json("PATCH", `${base}/prefs`, { hidden: true, labels: ["work"] });
+    expect(patched).toMatchObject({ status: 200, body: { hidden: true, labels: ["work"] } });
+    plainJson(patched.r);
+    expect(await json("GET", "/native/labels")).toMatchObject({ body: { labels: [{ label: "work", count: 1 }] } });
+    expect((await json("PATCH", `${base}/prefs`, { hidden: "no" })).status).toBe(400);
+    expect(await json("GET", `${base}/icon`)).toMatchObject({ status: 404, body: { error: "no icon" } });
+    expect(await json("PUT", `${base}/icon`, {})).toMatchObject({
+      status: 400,
+      body: { error: "icon must be a data URI" },
+    });
+    const wrongType = await send("PUT", `${base}/icon`, { body: "x", type: "text/plain" });
+    expect([wrongType.status, JSON.parse(wrongType.text)]).toEqual([
+      415,
+      { error: "JSON { icon } or image/png or image/jpeg" },
+    ]);
+    const cleared = await json("DELETE", `${base}/icon`);
+    expect(cleared).toMatchObject({ status: 200, body: { hidden: true } });
+    plainJson(cleared.r);
+    const long = "k".repeat(301);
+    expect(await json("PATCH", `/native/projects/${long}/prefs`, {})).toMatchObject({
+      status: 400,
+      body: { error: "bad project key" },
+    });
+    expect(await json("DELETE", `/native/projects/${long}/icon`)).toMatchObject({
+      status: 400,
+      body: { error: "bad project key" },
+    });
+    expect(await json("PATCH", "/native/projects/%zz/prefs", {})).toMatchObject({
+      status: 400,
+      body: { error: "bad project key" },
+    });
+    expect(await json("DELETE", "/native/projects/nope")).toMatchObject({
+      status: 404,
+      body: { error: "no such project" },
+    });
+    expect(await json("DELETE", "/native/projects/clone")).toMatchObject({ status: 404, body: { error: "not found" } });
+    const busy = store.createWorkspace({ projectId: pond.id, name: "w", path: pond.rootPath, branch: "w" });
+    const chat = store.createSession({
+      cwd: pond.rootPath,
+      agent: "claude",
+      model: "m",
+      permissionMode: "default",
+      workspaceId: busy.id,
+    });
+    store.setStatus(chat.id, "working");
+    expect(await json("DELETE", base)).toMatchObject({
+      status: 409,
+      body: { error: "A chat is still working or waiting on you here. Finish or stop it first." },
+    });
+    store.setStatus(chat.id, "idle");
+    const removed = await json("DELETE", base);
+    expect(removed).toMatchObject({ status: 200, body: { ok: true } });
+    plainJson(removed.r);
+    expect(store.getProject(pond.id)).toBeFalsy();
+    const other = pondOf();
+    expect(await json("DELETE", `/native/projects/${other.id}?cleanup=1`)).toMatchObject({
+      status: 200,
+      body: { ok: true, cleanup: expect.anything() },
+    });
+  });
+
+  it("answers GitHub status and the open-in-app acknowledgement", async () => {
+    const status = await json("GET", "/native/github/status");
+    expect(status).toMatchObject({ status: 200, body: { ok: false, reason: "not signed in" } });
+    plainJson(status.r);
+    expect((await json("GET", "/native/github/status?repo=a/b")).body).toMatchObject({ ok: false });
+    expect(await json("POST", "/native/github/status", {})).toMatchObject({
+      status: 404,
+      body: { error: "not found" },
+    });
+    expect(await json("POST", "/native/show-requests/r1/ack", {})).toMatchObject({ status: 200, body: { ok: false } });
+    expect(await json("POST", "/native/show-requests/r1/ack", { ok: true, message: "done" })).toMatchObject({
+      status: 200,
+    });
+  });
+
+  it("lists artifacts and roles, and reads and edits the Notebook", async () => {
+    const pond = pondOf();
+    const base = `/native/projects/${pond.id}`;
+    const artifacts = await json("GET", `${base}/artifacts`);
+    expect(artifacts.status).toBe(200);
+    expect(Object.keys(artifacts.body).sort()).toMatchInlineSnapshot(`
+      [
+        "artifacts",
+      ]
+    `);
+    plainJson(artifacts.r);
+    const roles = await json("GET", `${base}/roles`);
+    expect(roles.status).toBe(200);
+    expect(Object.keys(roles.body).sort()).toMatchInlineSnapshot(`
+      [
+        "invalid",
+        "roles",
+      ]
+    `);
+    expect(await json("GET", "/native/projects/nope/artifacts")).toMatchObject({
+      status: 404,
+      body: { error: "no such project" },
+    });
+    expect(await json("GET", "/native/projects/nope/roles")).toMatchObject({ status: 404 });
+    const book = await json("GET", `${base}/notebook`);
+    expect(book.status).toBe(200);
+    expect(book.body.entries).toEqual([]);
+    expect(await json("PUT", `${base}/notebook`, {})).toMatchObject({
+      status: 400,
+      body: { error: "entries must be a list of text" },
+    });
+    const put = await json("PUT", `${base}/notebook`, { entries: ["run the tests first"] });
+    expect(put.status).toBe(200);
+    expect(put.body.entries.map((e: any) => [e.text, e.by])).toEqual([["run the tests first", "owner"]]);
+    expect((await json("GET", `${base}/notebook`)).body.entries.map((e: any) => e.text)).toEqual([
+      "run the tests first",
+    ]);
+    expect(await json("PUT", "/native/projects/nope/notebook", { entries: [] })).toMatchObject({
+      status: 404,
+      body: { error: "no such project" },
+    });
+  });
+
+  it("makes, reads and edits a canvas", async () => {
+    const pond = pondOf();
+    const base = `/native/projects/${pond.id}/canvases`;
+    expect(await json("GET", base)).toMatchObject({ status: 200, body: { canvases: [] } });
+    expect(await json("POST", base, {})).toMatchObject({ status: 400, body: { error: "title is required" } });
+    expect(await json("POST", base, { title: "Deck", kind: "nope" })).toMatchObject({
+      status: 400,
+      body: { error: "unknown canvas kind" },
+    });
+    const made = await json("POST", base, { title: "Deck", kind: "deck" });
+    expect(made.status).toBe(201);
+    plainJson(made.r);
+    expect(Object.keys(made.body).sort()).toEqual(["canvas", "detail"]);
+    const canvas = made.body.canvas.path as string;
+    expect((await json("GET", base)).body.canvases.map((c: any) => c.path)).toEqual([canvas]);
+    const q = `path=${encodeURIComponent(canvas)}`;
+    const read = await json("GET", `/native/canvases?${q}`);
+    expect(read.status).toBe(200);
+    const first = read.body.canvas.artboards[0].id as string;
+    expect(await json("GET", "/native/canvases")).toMatchObject({ status: 400, body: { error: "path is required" } });
+    expect(await json("GET", `/native/canvases?path=${encodeURIComponent(dir)}`)).toMatchObject({ status: 404 });
+    const added = await json("POST", `/native/canvases/manage?${q}`, { op: "add", name: "Two" });
+    expect(added.status).toBe(200);
+    expect(added.body.canvas.artboards).toHaveLength(2);
+    expect(await json("POST", `/native/canvases/manage?${q}`, { op: "bogus" })).toMatchObject({ status: 400 });
+    expect(await json("POST", "/native/canvases/manage", { op: "add" })).toMatchObject({
+      status: 400,
+      body: { error: "path is required" },
+    });
+    const saved = await json("PUT", `/native/canvases/artboard?${q}&id=${first}`, { html: "<p>hi</p>" });
+    expect(saved).toMatchObject({ status: 200, body: { ok: true } });
+    expect(typeof saved.body.modifiedAt).toBe("number");
+    expect(await json("PUT", `/native/canvases/artboard?${q}&id=${first}`, { html: 5 })).toMatchObject({ status: 400 });
+    expect(await json("PUT", `/native/canvases/artboard?${q}&id=..%2Fx`, { html: "x" })).toMatchObject({ status: 400 });
+    const plain = await send("PUT", `/native/canvases/artboard?${q}&id=${first}`, { body: "{}", type: "text/plain" });
+    expect([plain.status, JSON.parse(plain.text)]).toEqual([415, { error: "JSON only" }]);
+    expect((await json("GET", base)).body.canvases[0].artboards).toBe(2);
+  });
+
+  it("keeps a pond's backlog and routines", async () => {
+    const pond = pondOf();
+    const base = `/native/projects/${pond.id}`;
+    expect(await json("GET", `${base}/backlog`)).toMatchObject({ status: 200, body: { backlog: [] } });
+    expect(await json("POST", `${base}/backlog`, {})).toMatchObject({ status: 400 });
+    const item = await json("POST", `${base}/backlog`, { prompt: "write docs" });
+    expect(item.status).toBe(201);
+    plainJson(item.r);
+    expect(item.body.item).toMatchObject({ title: "write docs", prompt: "write docs", projectId: pond.id });
+    expect((await json("GET", `${base}/backlog`)).body.backlog.map((b: any) => b.id)).toEqual([item.body.item.id]);
+    expect(await json("POST", `/native/backlog/${item.body.item.id}/start`, {})).toMatchObject({ status: 400 });
+    expect(await json("DELETE", `/native/backlog/${item.body.item.id}`)).toMatchObject({
+      status: 200,
+      body: { ok: true },
+    });
+    expect(await json("GET", `${base}/routines`)).toMatchObject({ status: 200, body: { routines: [] } });
+    expect(await json("POST", `${base}/routines`, {})).toMatchObject({ status: 400 });
+    const routine = await json("POST", `${base}/routines`, {
+      prompt: "check",
+      schedule: { kind: "daily", at: "09:00" },
+      agent: "claude",
+      model: "m",
+    });
+    expect(routine.status).toBe(201);
+    const id = routine.body.routine.id as string;
+    expect(routine.body.routine).toMatchObject({ prompt: "check", agent: "claude", enabled: true });
+    expect(await json("PATCH", `/native/routines/${id}`, { enabled: false })).toMatchObject({
+      status: 200,
+      body: { routine: { id, enabled: false } },
+    });
+    expect(await json("PATCH", `/native/routines/${id}`, { agent: "gpt" })).toMatchObject({
+      status: 400,
+      body: { error: "agent must be claude or codex" },
+    });
+    expect(await json("DELETE", `/native/routines/${id}`)).toMatchObject({ status: 200, body: { ok: true } });
+    expect(await json("PATCH", `/native/routines/${id}`, {})).toMatchObject({ status: 404 });
+    expect(await json("POST", `/native/routines/${id}/run`, {})).toMatchObject({ status: 404 });
+    expect(await json("POST", "/native/projects/nope/backlog", { prompt: "x" })).toMatchObject({ status: 404 });
+  });
+
+  it("reads and changes a pond's settings", async () => {
+    const pond = pondOf();
+    const base = `/native/projects/${pond.id}/settings`;
+    const read = await json("GET", base);
+    expect(read.status).toBe(200);
+    plainJson(read.r);
+    expect(Object.keys(read.body)).toEqual(["settings", "effective", "sources", "defaultPrompts"]);
+    const patched = await json("PATCH", base, { runScript: "npm start" });
+    expect(patched.status).toBe(200);
+    expect(patched.body.settings.runScript).toBe("npm start");
+    expect((await json("GET", base)).body.settings.runScript).toBe("npm start");
+    const bad = await json("PATCH", base, { maxWorkingDucks: -1 });
+    expect(bad.status).toBe(400);
+    expect(typeof bad.body.error).toBe("string");
+    const plain = await send("PATCH", base, { body: "{}", type: "text/plain" });
+    expect([plain.status, JSON.parse(plain.text)]).toEqual([415, { error: "JSON only" }]);
+    expect(await json("GET", "/native/projects/nope/settings")).toMatchObject({
+      status: 404,
+      body: { error: "no such project" },
+    });
+  });
+
+  it("reads and acts on a Stream", async () => {
+    const pond = pondOf();
+    const stream = store.createWorkspace({ projectId: pond.id, name: "s1", path: pond.rootPath, branch: "s1" });
+    const base = `/native/workspaces/${stream.id}`;
+    const log = await json("GET", `${base}/log`);
+    expect(log.status).toBe(200);
+    plainJson(log.r);
+    expect(Object.keys(log.body)).toMatchInlineSnapshot(`
+      [
+        "state",
+        "log",
+      ]
+    `);
+    expect(await json("GET", `${base}/changes/file`)).toMatchObject({
+      status: 400,
+      body: { error: "path is required" },
+    });
+    expect(await json("GET", `${base}/changes/file?path=${"a".repeat(1025)}`)).toMatchObject({
+      status: 400,
+      body: { error: "path is required" },
+    });
+    expect(await json("GET", `${base}/run`)).toMatchObject({ status: 200 });
+    expect(await json("POST", `${base}/run`, {})).toMatchObject({
+      status: 400,
+      body: { error: "action must be start or stop" },
+    });
+    expect(await json("POST", `${base}/actions/merge`, {})).toMatchObject({
+      status: 400,
+      body: { error: "Merging needs confirm: true." },
+    });
+    expect(await json("POST", `${base}/actions/bogus`, {})).toMatchObject({
+      status: 404,
+      body: { error: "no such action" },
+    });
+    expect(await json("POST", `${base}/actions/commit-push`, {})).toMatchObject({
+      status: 400,
+      body: { error: "sessionId (the Duck's chat to send to) is required" },
+    });
+    expect(await json("POST", `${base}/archive`, { force: "yes" })).toMatchObject({
+      status: 400,
+      body: { error: "force must be true or false" },
+    });
+    expect(await json("POST", `${base}/delete-branch`, { alsoOnGitHub: "yes" })).toMatchObject({
+      status: 400,
+      body: { error: "alsoOnGitHub must be true or false" },
+    });
+    const plain = await send("POST", `${base}/run`, { body: "{}", type: "text/plain" });
+    expect([plain.status, JSON.parse(plain.text)]).toEqual([415, { error: "JSON only" }]);
+    expect(await json("GET", "/native/workspaces/nope/log")).toMatchObject({
+      status: 404,
+      body: { error: "no such stream" },
+    });
+  });
+});
