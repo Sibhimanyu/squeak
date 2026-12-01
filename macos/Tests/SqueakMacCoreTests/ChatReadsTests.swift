@@ -18,6 +18,17 @@ import Testing
         #expect(!HostSession(key: key, state: .working).saying(.quiet).isWorkingNow)
     }
 
+    @Test func drawnStateIsBuiltFromTheStatusAndTheWorkingRead() {
+        let s = HostSession(key: key, state: .working)
+        #expect(s.drawnState(working: true) == .working)
+        #expect(s.drawnState(working: false) == .idle)
+        #expect(HostSession(key: key, state: .idle).saying(.needs(.approval)).drawnState(working: false) == .blocked)
+        #expect(HostSession(key: key, state: .idle).saying(.needs(.stalled)).drawnState(working: false) == .blocked)
+        #expect(HostSession(key: key, state: .idle).saying(.needs(.failed)).drawnState(working: false) == .error)
+        #expect(HostSession(key: key, state: .idle).saying(.needs(.approval)).drawnState(working: true) == .working)
+        #expect(HostSession(key: key, state: .blocked).drawnState(working: false) == .idle)
+    }
+
     @Test func waitingCoversEveryReasonButFailed() {
         for r in [ChatStatus.Reason.approval, .question, .plan, .looping, .stalled] {
             #expect(HostSession(key: key, state: .idle).saying(.needs(r)).waitsOnPerson, "\(r)")

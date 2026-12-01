@@ -2168,12 +2168,6 @@ final class AppModel {
         return work.isTurnInFlight(s, now: Date())
     }
 
-    /// The state the chat shows: the host's, but working from the moment of a send newer than what the host last said.
-    func effectiveState(_ s: HostSession) -> SessionState {
-        guard let work = optimistic[s.key] else { return s.state }
-        return work.resolve(host: s.state, now: Date())
-    }
-
     /// A host event about a chat we sent to (message rows and statuses by seq, catalog states for the rest).
     func noteOptimistic(_ key: SessionKey, _ change: (inout OptimisticWork) -> Void) {
         guard var work = optimistic[key] else { return }
