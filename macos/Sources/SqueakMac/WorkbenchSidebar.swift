@@ -12,6 +12,7 @@ import SwiftUI
 private struct ProjectListID: Equatable { var sessions: Int; var projects: Int; var addons: Set<String> }
 
 struct WorkbenchSidebar: View {
+    @Environment(PondsModel.self) private var pondsModel
     /// The pane's drawn width (the window owns it: remembered, clamped, dragged).
     var width: CGFloat = Metrics.workbenchSidebar
     @Environment(AppModel.self) private var model
@@ -73,11 +74,11 @@ struct WorkbenchSidebar: View {
             .padding(.horizontal, Space.s).padding(.top, 4).padding(.bottom, 10)
             Rectangle().fill(Theme.line).frame(height: 1)
             PondsHeader(labels: PondFilter.counts(pondEntries), label: $pondLabel, showHidden: $showHiddenPonds, scope: $pondScope, order: orderMode) { mode in
-                saveOrder(mode: mode, order: mode == .manual && (PondsModel.shared.directory?.order.ids.isEmpty ?? true) ? pondEntries.map(\.id) : nil)
+                saveOrder(mode: mode, order: mode == .manual && (pondsModel.directory?.order.ids.isEmpty ?? true) ? pondEntries.map(\.id) : nil)
             }
             Color.clear.frame(height: 0)
                 .onReceive(NotificationCenter.default.publisher(for: .squeakMovePond)) { note in
-                    if let name = PondsModel.shared.homeProject, let delta = note.object as? Int { stepPond(name, by: delta) }
+                    if let name = pondsModel.homeProject, let delta = note.object as? Int { stepPond(name, by: delta) }
                 }
             if !pondLabel.isEmpty { PondFilterChip(label: pondLabel) { pondLabel = "" } }
             ScrollView {
@@ -115,12 +116,12 @@ struct WorkbenchSidebar: View {
             if !model.demoMode { await PondIcons.shared.sync(model.native.projects, host: model.nativeHost) }
         }
         .onChange(of: model.native.projects, initial: true) { _, projects in
-            PondsModel.shared.projects = projects
-            if model.demoMode { PondsModel.shared.useDemoDirectory(projects) }
+            pondsModel.projects = projects
+            if model.demoMode { pondsModel.useDemoDirectory(projects) }
         }
         // The directory is read again whenever a project or a native chat appears or goes: it says where each one sits.
         .task(id: model.directoryRevision) {
-            if !model.demoMode { await PondsModel.shared.refreshDirectory() }
+            if !model.demoMode { await pondsModel.refreshDirectory() }
         }
         .pondSheets()
         .endPondDialog($endFor)
@@ -142,19 +143,19 @@ struct WorkbenchSidebar: View {
     /// matched here.
     private var pondEntries: [PondFilter.Entry] {
         // Your order shows at once from the saved state; the directory's own order follows when it is read again.
-        let ponds = PondsModel.shared.directory?.ponds ?? []
+        let ponds = pondsModel.directory?.ponds ?? []
         let keys = PondOrder.apply(keys: ponds.map(\.id), state: order.state)
         let byId = Dictionary(ponds.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         return keys.compactMap { byId[$0] }.map { d in
-            PondFilter.Entry(id: d.id, name: d.name, hidden: d.hidden, labels: d.labels, shared: PondSharing.isShared(PondsModel.shared.pond(key: d.id)))
+            PondFilter.Entry(id: d.id, name: d.name, hidden: d.hidden, labels: d.labels, shared: PondSharing.isShared(pondsModel.pond(key: d.id)))
         }
     }
 
-    private var orderMode: PondOrderMode { PondsModel.shared.directory?.order.mode ?? order.state.mode }
+    private var orderMode: PondOrderMode { pondsModel.directory?.order.mode ?? order.state.mode }
 
     /// Saves the mode and/or the id order (directory ids), then reads the directory again for the host's order.
     private func saveOrder(mode: PondOrderMode? = nil, order next: [String]? = nil) {
-        order.set(mode: mode, order: next, host: model.demoMode ? nil : model.nativeHost) { await PondsModel.shared.refreshDirectory() }
+        order.set(mode: mode, order: next, host: model.demoMode ? nil : model.nativeHost) { await pondsModel.refreshDirectory() }
     }
 
     private func endPondDrag() {
@@ -205,7 +206,7 @@ struct WorkbenchSidebar: View {
         Task {
             try? await model.nativeHost.setProjectPrefs(key: key, hidden: hidden, labels: labels)
             await model.refreshNativeProjects()
-            await PondsModel.shared.refreshDirectory()
+            await pondsModel.refreshDirectory()
         }
     }
 
@@ -227,7 +228,7 @@ struct WorkbenchSidebar: View {
         } label: {
             HStack(spacing: 10) {
                 DuckMark(width: 24)
-                Text(verbatim: Self.macName).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                Text(verbatim: macName).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                 Lucide(.chevronDown, size: 12, color: Theme.muted)
                 Spacer(minLength: 0)
             }
@@ -240,7 +241,7 @@ struct WorkbenchSidebar: View {
         .popover(isPresented: $showConnection, arrowEdge: .trailing) { ConnectionPopover(dismiss: { showConnection = false }) }
         .onChange(of: daemonHealthy) { _, healthy in if healthy { showConnection = false } }
         .task { await model.account.refresh() }
-        .accessibilityLabel("\(Self.macName): account, usage and settings")
+        .accessibilityLabel("\(macName): account, usage and settings")
     }
 
     /// Not loaded yet counts as healthy, so the warning never flashes at launch.
@@ -261,7 +262,7 @@ struct WorkbenchSidebar: View {
                 }
             }
         case .signIn:
-            Button("Sign in to Squeak…") { model.account.openSignIn(from: PondsModel.shared.homeProject.map(SignInOrigin.pond) ?? .dashboard) }
+            Button("Sign in to Squeak…") { model.account.openSignIn(from: pondsModel.homeProject.map(SignInOrigin.pond) ?? .dashboard) }
         case .signInInSettings:
             Button("Sign in…") { model.openSettings(.account) }
         case .serviceDown:
@@ -275,8 +276,8 @@ struct WorkbenchSidebar: View {
         }
     }
 
-    private static var macName: String {
-        let first = PondsModel.shared.myName.split(separator: " ").first.map(String.init) ?? ""
+    private var macName: String {
+        let first = pondsModel.myName.split(separator: " ").first.map(String.init) ?? ""
         return first.isEmpty || first.contains("@") ? "This Mac" : "\(first)'s Mac"
     }
 
@@ -328,8 +329,8 @@ struct WorkbenchSidebar: View {
 
     /// Ponds still Connecting (joined, the Owner's Mac has not let this device in) and ended ones; opening one shows its state.
     @ViewBuilder private var waitingPonds: some View {
-        ForEach(PondStates.greyedRows(PondsModel.shared.ponds).filter { PondsModel.shared.directory?.pond(pondId: $0.id) == nil }) { pond in
-            Button { model.openPondHome(PondsModel.shared.key(forPond: pond)) } label: {
+        ForEach(PondStates.greyedRows(pondsModel.ponds).filter { pondsModel.directory?.pond(pondId: $0.id) == nil }) { pond in
+            Button { model.openPondHome(pondsModel.key(forPond: pond)) } label: {
                 HStack(spacing: Space.s) {
                     PondTile(name: pond.name, pondId: pond.id, size: 20)
                     Text(verbatim: PondStates.rowTitle(pond)).font(Typo.label).foregroundStyle(Theme.muted)
@@ -352,7 +353,7 @@ struct WorkbenchSidebar: View {
         }
         c += empty.map { PondAddTarget.Candidate(isMain: false, workspaceId: $0.id, lastActivityAt: nil) }
         switch PondAddTarget.choose(c) {
-        case .main: model.openStart(pondKey: PondsModel.shared.key(forProject: p.id))
+        case .main: model.openStart(pondKey: pondsModel.key(forProject: p.id))
         case .stream(let id): model.openNewThread(projectId: p.id, workspaceId: id)
         }
     }
@@ -362,11 +363,11 @@ struct WorkbenchSidebar: View {
         let names = filtered.ids
         let gapSlot = draggingPond.flatMap { m in dropSlot.flatMap { PondDragTarget.gap(slot: $0, moving: m, shown: names) } }
         ForEach(Array(names.enumerated()), id: \.element) { index, key in
-            let entry = PondsModel.shared.entry(key)
+            let entry = pondsModel.entry(key)
             let name = entry?.name ?? ""
-            let native = PondsModel.shared.native(key: key)
+            let native = pondsModel.native(key: key)
             let workspaces = sections.workspaces(of: key)
-            let pondRecord = PondsModel.shared.pond(key: key)
+            let pondRecord = pondsModel.pond(key: key)
             let emptyWorkspaces = model.git.workspaces.filter { w in
                 w.projectId == native?.id && w.state != "archived" && !workspaces.contains { ws in ws.chats.contains { $0.cwd == w.path } }
             }
@@ -379,18 +380,18 @@ struct WorkbenchSidebar: View {
                 unreadCount: model.forYou(pond: key).count,
                 adding: native.map { model.native.makingWorkspaceIn == $0.id } ?? false,
                 // The count shows only when the rows are folded away or there are none to show.
-                count: (projectFolded || listed == 0) ? PondRowCount.of(ducksMode: model.ducksMode, counts: model.ducksMode ? PondsModel.shared.directory?.pond(id: key)?.duckCounts : nil, treeChats: sections.chatCount(of: key), listed: listed) : nil,
+                count: (projectFolded || listed == 0) ? PondRowCount.of(ducksMode: model.ducksMode, counts: model.ducksMode ? pondsModel.directory?.pond(id: key)?.duckCounts : nil, treeChats: sections.chatCount(of: key), listed: listed) : nil,
                 // The row opens the pond's home and the chevron folds its threads.
-                onAdd: model.ducksMode ? native.map { p in { model.openStart(pondKey: PondsModel.shared.key(forProject: p.id)) } } : native.flatMap { p in p.isPlainFolder ? nil : { addToPond(p, workspaces: workspaces, empty: emptyWorkspaces) } },
+                onAdd: model.ducksMode ? native.map { p in { model.openStart(pondKey: pondsModel.key(forProject: p.id)) } } : native.flatMap { p in p.isPlainFolder ? nil : { addToPond(p, workspaces: workspaces, empty: emptyWorkspaces) } },
                 addHelp: model.ducksMode ? "New duck in \(name)" : "New duck in \(name)\u{2019}s latest stream", dimmed: entry?.hidden == true,
                 inFocus: model.focus.pond == key,
-                needs: PondsModel.shared.badge(pondRecord),
+                needs: pondsModel.badge(pondRecord),
                 rollup: pondRollup(workspaces),
                 needsItems: model.needsYouItems(workspaces.flatMap(\.chats)),
                 onNeeds: { model.openNeedsYou(pond: key, items: model.needsYouItems(workspaces.flatMap(\.chats))) },
                 onDisclose: { toggleFold(key) },
                 folded: projectFolded,
-                badge: PondsModel.shared.chrome(key: key).badge,
+                badge: pondsModel.chrome(key: key).badge,
                 pondId: pondRecord?.id, projectId: entry?.projectId
             ) { openHome(key) }
             // Ducks mode: the row's number is the host's open count (the directory's `duckCounts`, from the same roster function).
@@ -423,15 +424,15 @@ struct WorkbenchSidebar: View {
                 Divider()
                 if let native {
                     if model.ducksMode {
-                        Button("New duck") { model.openStart(pondKey: PondsModel.shared.key(forProject: native.id)) }.keyboardShortcut("n", modifiers: [.command, .shift])
-                        if PondsModel.shared.chrome(key: key).showsBranchAndPR {
+                        Button("New duck") { model.openStart(pondKey: pondsModel.key(forProject: native.id)) }.keyboardShortcut("n", modifiers: [.command, .shift])
+                        if pondsModel.chrome(key: key).showsBranchAndPR {
                             Button(DuckGroupPrefs.contains(groupedPonds, pond: key) ? "Ungroup ducks" : "Group by branch") {
                                 groupedPonds = DuckGroupPrefs.toggled(groupedPonds, pond: key)
                             }
                         }
                         Divider()
                     } else if FolderPond.showsGitControls(native) {
-                        Button("New duck in Main") { model.openStart(pondKey: PondsModel.shared.key(forProject: native.id)) }
+                        Button("New duck in Main") { model.openStart(pondKey: pondsModel.key(forProject: native.id)) }
                         Button("New stream…") { model.openNewBranch(projectId: native.id, source: .newFromDefault) }.keyboardShortcut("n", modifiers: [.command, .shift])
                         Button("Open stream from branch…") { model.openNewBranch(projectId: native.id, source: .openBranch) }
                         Button("Open pull request…") { model.openNewBranch(projectId: native.id, source: .openPullRequest) }
@@ -443,13 +444,13 @@ struct WorkbenchSidebar: View {
                     Button(entry?.hidden == true ? "Unhide pond" : "Hide pond") { savePrefs(key, hidden: !(entry?.hidden == true)) }
                     Button("Pond settings…") { openSettings(key) }
                     Button("Clean up disk…") { DiskCleanupCenter.shared.open(pondId: native.id, pondName: name) }
-                    if let pond = PondsModel.shared.pond(key: key) { Button(pond.endOffer.words.menu) { endFor = key } }
+                    if let pond = pondsModel.pond(key: key) { Button(pond.endOffer.words.menu) { endFor = key } }
                 } else if entry != nil {
                     // A joined pond has no folder here: it can be labelled, hidden and opened, with its own id as the key.
                     Button("Labels…") { labelsFor = key }
                     Button(entry?.hidden == true ? "Unhide pond" : "Hide pond") { savePrefs(key, hidden: !(entry?.hidden == true)) }
                     Button("Pond settings…") { openSettings(key) }
-                    if let pond = PondsModel.shared.pond(key: key) { Button(pond.endOffer.words.menu) { endFor = key } }
+                    if let pond = pondsModel.pond(key: key) { Button(pond.endOffer.words.menu) { endFor = key } }
                 }
             }
             if !projectFolded && sidebarStreams {
@@ -471,14 +472,14 @@ struct WorkbenchSidebar: View {
                         streamState: StatusRollup.counting(mainRow.chats.map(\.chatStatus)).state,
                         hostBadge: false,
                         diff: diffStat(mainRow),
-                        onAdd: { model.openStart(pondKey: PondsModel.shared.key(forProject: native.id)) },
+                        onAdd: { model.openStart(pondKey: pondsModel.key(forProject: native.id)) },
                         addHelp: "New duck in Main",
                         onKey: { key in rowKey(key, mainRow) }) {
-                        if mainRow.chats.isEmpty { model.openStart(pondKey: PondsModel.shared.key(forProject: native.id)) } else { openWorkspace(mainRow) }
+                        if mainRow.chats.isEmpty { model.openStart(pondKey: pondsModel.key(forProject: native.id)) } else { openWorkspace(mainRow) }
                     }
                     .transition(Motion.fold)
                     .squeakContextMenu {
-                        Button("New duck in Main") { model.openStart(pondKey: PondsModel.shared.key(forProject: native.id)) }
+                        Button("New duck in Main") { model.openStart(pondKey: pondsModel.key(forProject: native.id)) }
                         if !mainRow.chats.isEmpty {
                             Button(mainRow.chats.contains { model.isUnread($0) } ? "Mark as read" : "Mark as unread") { toggleRead(mainRow) }
                         }
@@ -556,7 +557,7 @@ struct WorkbenchSidebar: View {
     /// Ducks mode: a pond's ducks, newest first (one row each, its branch as a small mono label), or grouped by branch.
     @ViewBuilder private func duckRows(of key: String) -> some View {
         let rows = model.duckRows(pond: key)
-        let showsBranch = PondsModel.shared.chrome(key: key).showsBranchAndPR
+        let showsBranch = pondsModel.chrome(key: key).showsBranchAndPR
         if showsBranch, DuckGroupPrefs.contains(groupedPonds, pond: key) {
             ForEach(DuckList.groups(rows)) { g in
                 Text(verbatim: g.isMain ? DuckRow.mainLabel : (g.label.isEmpty ? "no branch" : g.label)).font(Typo.code).foregroundStyle(Theme.subtle)
@@ -571,9 +572,9 @@ struct WorkbenchSidebar: View {
     /// Threads other people started in this pond (shared with me, or a member's in my own pond): rows like my chats' with the
     /// starter's small avatar, newest first. A row opens the thread in the workbench (`PondThreadView`).
     @ViewBuilder private func sharedThreads(of pond: String) -> some View {
-        if let detail = PondsModel.shared.detail(key: pond) {
+        if let detail = pondsModel.detail(key: pond) {
             let openId: String? = { if case .pondThread(_, let id, let thread) = model.location, id == detail.pond.id { return thread } else { return nil } }()
-            ForEach(SharedThreadRows.rows(detail, keeping: openId, hidden: PondsModel.shared.hides.hiddenIds)) { row in
+            ForEach(SharedThreadRows.rows(detail, keeping: openId, hidden: pondsModel.hides.hiddenIds)) { row in
                 SharedThreadRowView(row: row, project: pond, selected: openId == row.threadId).transition(Motion.fold)
             }
         }
@@ -616,6 +617,7 @@ struct WorkbenchSidebar: View {
 /// workspace row under it (branch icon, or the matrix glyph while it works; the chat's title; the diff stat in small
 /// mono at the right). The selected row is a filled rounded pill. Running uses the glyph; unread uses weight.
 private struct FoldRow: View {
+    @Environment(PondsModel.self) private var pondsModel
     let title: String
     let depth: Int
     /// A project's letter, drawn as a plain monochrome glyph when it has no icon of its own.
@@ -765,7 +767,7 @@ private struct FoldRow: View {
                     } else if newLayout, pondId != nil {
                         // New layout (DESIGN.md 8.12): the pond's own colour as a 26 pt tile carrying its initial (an image icon
                         // above still fills the same tile). The initial reads against the accent (`bg`), or `ink` on the soft tint.
-                        let accented = pondId.map { PondsModel.shared.accentSeed(forPondId: $0) != nil } ?? false
+                        let accented = pondId.map { pondsModel.accentSeed(forPondId: $0) != nil } ?? false
                         Text(glyph ?? "").font(.system(size: 14, weight: .bold)).foregroundStyle(accented ? Theme.bg : Theme.ink)
                             .frame(width: 26, height: 26)
                             .background(PondColour.pondAccent(pondId), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -780,7 +782,7 @@ private struct FoldRow: View {
                     }
                     .overlay(alignment: .bottomTrailing) {
                         // A pond someone shared with this person wears the sharer on its icon's corner.
-                        if let badge = PondSharing.badge(for: PondsModel.shared.ponds.first { $0.id == pondId }) {
+                        if let badge = PondSharing.badge(for: pondsModel.ponds.first { $0.id == pondId }) {
                             SharedPondBadge(badge: badge, size: 14).offset(x: 6, y: 6)
                         }
                     }
@@ -858,6 +860,7 @@ private struct FoldRow: View {
 /// and the trailing slot, the age or in its place the one mark. A waiting or unread chat has its title in `ink`
 /// semibold; every other is regular `muted`; the selected row is `ink`. The tooltip and VoiceOver carry the words.
 struct WorkbenchChatRow: View {
+    @Environment(PondsModel.self) private var pondsModel
     let session: HostSession
     var indent = 0
     /// A search hit's matched text, shown as the tooltip so the row stays one line.
@@ -899,7 +902,7 @@ struct WorkbenchChatRow: View {
             .padding(.leading, Space.s + CGFloat(indent) * 16).padding(.trailing, Space.s)
             .frame(height: Metrics.chatRow)
             .background(selected ? Theme.selected.opacity(0.75) : (hovering ? Theme.selected.opacity(0.4) : .clear), in: RoundedRectangle(cornerRadius: Radius.control))
-            .background(selected ? PondColour.wash(PondsModel.shared.key(of: session), .selectedRow) : .clear, in: RoundedRectangle(cornerRadius: Radius.control)).animation(Motion.quick, value: hovering)
+            .background(selected ? PondColour.wash(pondsModel.key(of: session), .selectedRow) : .clear, in: RoundedRectangle(cornerRadius: Radius.control)).animation(Motion.quick, value: hovering)
             .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain)
@@ -920,6 +923,7 @@ struct WorkbenchChatRow: View {
 /// A thread someone else started, in the sidebar: a chat row (the duck, the title, the state mark or age) with the
 /// starter's small avatar before the mark. Opens in the workbench like any chat.
 struct SharedThreadRowView: View {
+    @Environment(PondsModel.self) private var pondsModel
     let row: SharedThreadRow
     let project: String
     let selected: Bool
@@ -947,7 +951,7 @@ struct SharedThreadRowView: View {
         .help(row.help)
         .squeakContextMenu {
             // Someone else's thread: this hides it from your view only, never from the person who started it.
-            Button("Archive") { PondsModel.shared.hideShared(threadId: row.threadId, pondId: row.pondId, pondName: project, title: row.title, agent: row.agent) }
+            Button("Archive") { pondsModel.hideShared(threadId: row.threadId, pondId: row.pondId, pondName: project, title: row.title, agent: row.agent) }
         }
         .heresayPrivate()
         .accessibilityElement(children: .combine)

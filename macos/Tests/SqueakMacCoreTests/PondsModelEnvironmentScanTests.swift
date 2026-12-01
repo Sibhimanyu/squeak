@@ -5,10 +5,8 @@ import Testing
 /// `PondsModel.shared` is the one instance for NON-VIEW callers (AppModel, the daemon wiring, window controllers) and the
 /// composition root that injects it. This scans every top-level `struct ...: View` in Sources/SqueakMac.
 @Suite struct PondsModelEnvironmentScanTests {
-    /// Files still reading `PondsModel.shared` inside views: another lane edits them.
-    static let allowlist: [String: String] = [
-        "WorkbenchSidebar.swift": "CD lane, swap later",
-    ]
+    /// Files allowed to read `PondsModel.shared` inside a view: none.
+    static let allowlist: [String: String] = [:]
 
     static let header = try! NSRegularExpression(
         pattern: #"^(?:@\w+(?:\([^)]*\))?\s+)*(?:private |fileprivate |public |internal |final )*(struct|class|enum|extension|actor)\s+(\w+)([^{]*)\{\s*$"#)

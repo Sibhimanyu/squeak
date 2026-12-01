@@ -6,6 +6,7 @@ import SwiftUI
 // the rail's edge; Changes carries the changed-file count.
 
 struct WorkPaneRail: View {
+    @Environment(PondsModel.self) private var pondsModel
     let scope: WorkPaneScope
     @Environment(AppModel.self) private var model
 
@@ -44,7 +45,7 @@ struct WorkPaneRail: View {
     private var unseenMemory: Int? {
         let projectId: String? = switch scope {
         case .pond(let p): p.projectId
-        case .duck(let s): PondsModel.shared.key(of: s).flatMap { PondsModel.shared.native(key: $0)?.id }
+        case .duck(let s): pondsModel.key(of: s).flatMap { pondsModel.native(key: $0)?.id }
         }
         return projectId.flatMap { model.pondMemoryUnseen[$0] }
     }
