@@ -3,7 +3,10 @@ import { describe, expect, it } from "vitest";
 import { expectRouteTable, expectTokenGated } from "../../shared/route-coverage.test-fixture.js";
 import { registerDuckRoutes } from "./ducks.js";
 import { NativeRoutes } from "./http-adapter.js";
+import { registerProjectRoutes } from "./projects.js";
+import { registerRoomRoutes } from "./room.js";
 import { registerSessionRoutes } from "./sessions.js";
+import { registerTaskRoutes } from "./tasks.js";
 
 // Handlers only touch their deps when a request reaches them, so the table can be built without a host.
 function build(): NativeRoutes {
@@ -13,10 +16,13 @@ function build(): NativeRoutes {
   });
   registerSessionRoutes(routes, {} as never);
   registerDuckRoutes(routes, {} as never);
+  registerProjectRoutes(routes, {} as never);
+  registerRoomRoutes(routes, {} as never);
+  registerTaskRoutes(routes, {} as never);
   return routes;
 }
 
-describe("NativeServer sessions and ducks route table", () => {
+describe("NativeServer route table", () => {
   it("pins every route, method and access level", () => {
     expectRouteTable(
       build().router,
@@ -71,6 +77,24 @@ describe("NativeServer sessions and ducks route table", () => {
         "POST /native/sessions/:id/edit",
         "GET /native/sessions/:id/git",
         "POST /native/sessions/:id/actions/:action",
+        "GET /native/projects",
+        "POST /native/projects",
+        "POST /native/projects/clone",
+        "GET /native/pond-streams",
+        "GET /native/projects/:id/changes",
+        "GET /native/projects/:id/threads",
+        "GET /native/projects/:id/history",
+        "POST /native/projects/:id/history",
+        "POST /native/projects/:id/git-pond",
+        "GET /native/projects/:id/branches",
+        "GET /native/projects/:id/pulls",
+        "GET /native/projects/:id/issues",
+        "GET /native/projects/:id/suggest-stream",
+        "GET /native/projects/:id/room/moments",
+        "GET /native/projects/:id/room",
+        "POST /native/projects/:id/room",
+        "POST /native/projects/:id/room/tasks",
+        "POST /native/projects/:id/room/tasks/:taskId",
       ].map((line) => {
         const [method, ...rest] = line.split(" ");
         return `${method} ${rest.join(" ")} token`;
