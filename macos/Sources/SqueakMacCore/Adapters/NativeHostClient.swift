@@ -988,6 +988,11 @@ public struct NativeHostClient: Sendable {
         _ = try? await call("POST", "/native/focus", body: body, timeout: 4)
     }
 
+    /// "Keep waiting" on a stalled chat (01.10b): the host restarts its stall clock. 404 for an unknown chat.
+    public func keepWaiting(id: String) async throws {
+        _ = try await call("POST", "/native/sessions/\(Self.id(id))/keep-waiting", body: .object([:]))
+    }
+
     public func interrupt(id: String) async throws {
         _ = try await call("POST", "/native/sessions/\(Self.id(id))/interrupt", body: .object([:]))
     }
