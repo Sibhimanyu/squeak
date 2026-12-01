@@ -120,6 +120,32 @@ describe("Members' posts are visible at once", () => {
     expect((await call(deps, "DELETE", path("rposts", "p1"), op)).status).toBe(204);
   });
 
+  it("an ask waits for an offline Owner: still listed after 25 h, and a Viewer's put is refused", async () => {
+    const { deps, rows } = world();
+    const people = (deps as any).people;
+    await people.createPond({ pondId: POND, ownerUserId: "u-owner", name: "P" });
+    await people.addMember({ pondId: POND, userId: "u-viewer", role: "viewer" });
+    await people.addDevice({ deviceId: "dev-viewer", userId: "u-viewer", name: "Web", kind: "web", publicKey: "pk" });
+    // The Owner's Mac never calls. A Member asks; 25 hours pass (the doc is aged in the store).
+    expect((await post(deps, "rposts", "ask1", "may I start a duck?", token("ann"))).status).toBe(204);
+    const hour = 3600_000;
+    for (const [key, json] of rows) {
+      if (!key.includes("/rposts\u0000")) continue;
+      const row = JSON.parse(json);
+      if (typeof row.at === "number") rows.set(key, JSON.stringify({ ...row, at: row.at - 25 * hour }));
+    }
+    const listed = await call(
+      deps,
+      "GET",
+      `/list?prefix=${encodeURIComponent(`channels/${POND}/rposts`)}`,
+      token("bob"),
+    );
+    expect(listed.json.items.map((i: any) => [i.id, i.doc.box])).toEqual([["ask1", "may I start a duck?"]]);
+    expect((await call(deps, "GET", path("rposts", "ask1"), token("bob"))).json.doc.box).toBe("may I start a duck?");
+    // A Viewer may read it but not put one of their own.
+    expect((await post(deps, "rposts", "ask2", "me too", token("dev-viewer"))).status).toBe(403);
+  });
+
   it("keeps the whole Room: a joiner reads far more than the old 200 posts, in order", async () => {
     const { deps } = world();
     for (let i = 0; i < 260; i++) await post(deps, "room", `r${String(i).padStart(4, "0")}`, `box-${i}`, op);

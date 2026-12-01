@@ -246,7 +246,7 @@ Code: `cloud/catalyst-relay/live/` (own folder, shares only the relay's modules)
   watchers of that Pond, which list through the mirror as before. With it set, the store's own Data Streams socket stays
   closed; unset, the old notice path runs unchanged. The daemon computes one connection state per Pond and overall
   (`src/flotilla/connection.ts`): `live`, `reconnecting` (stream down or cloud unreadable) or `owner-offline` (Owner's presence,
-  never shown to the Owner), on `PondSummary.connection` and `PondView.connection`, and `connection` beside `ponds` in
+  never shown to the Owner; it also carries `waiting`, "<Owner> will see this when their Mac is back", for a Member's ask, which waits durably in the relay's `rposts` with no expiry, tested at 25 h in `room-cloud.test.ts`), on `PondSummary.connection` and `PondView.connection`, and `connection` beside `ponds` in
   `GET /ponds`. The Mac draws it (Dashboard state line, Room header) and works out nothing. Leave is done only when the cloud
   confirms the account-level leave (503 with a sentence otherwise); remove and delete already answer after their cloud writes.
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { connectionOf, overallConnection, ownerOfflineWord } from "./connection.js";
+import { connectionOf, overallConnection, ownerOfflineWord, ownerWaitingLine } from "./connection.js";
 
 describe("the one connection state", () => {
   const base = { stream: "live" as const, reachable: true, owner: false, ownerOnline: true, ownerName: "Sibhi Raj" };
@@ -24,7 +24,10 @@ describe("the one connection state", () => {
     expect(connectionOf({ ...base, ownerOnline: false })).toEqual({
       state: "owner-offline",
       line: "Sibhi’s Mac offline",
+      waiting: "Sibhi will see this when their Mac is back",
     });
+    expect(connectionOf(base).waiting).toBeUndefined();
+    expect(ownerWaitingLine(undefined)).toBe("The owner will see this when their Mac is back");
     expect(ownerOfflineWord(undefined)).toBe("The owner’s Mac offline");
   });
 
