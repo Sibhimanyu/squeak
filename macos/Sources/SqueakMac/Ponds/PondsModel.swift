@@ -88,6 +88,8 @@ final class PondsModel {
     @ObservationIgnored private var changeDebounce: [String: Task<Void, Never>] = [:]
     private(set) var readTick = 0
     private(set) var failed: Set<String> = []
+    /// Of those failed reads, the ponds whose answer was unreadable while the engine is finishing an update (a calm line, not an error).
+    private(set) var engineUpdating: Set<String> = []
     /// The list itself could not be read (nothing is known yet, or the last read failed).
     private(set) var listFailed = false
     /// A removal, rename, leave, delete or key change that is running, by key, so none can be pressed twice.
@@ -138,7 +140,7 @@ final class PondsModel {
     /// How a pond's data stands right now (the strip above it).
     func freshness(_ pond: PondSummary?) -> PondFreshness {
         guard let pond else { return .live }
-        return PondFreshness.of(detail: details[pond.id], pond: pond, reading: reading.contains(pond.id), failed: failed.contains(pond.id))
+        return PondFreshness.of(detail: details[pond.id], pond: pond, reading: reading.contains(pond.id), failed: failed.contains(pond.id), engineUpdating: engineUpdating.contains(pond.id))
     }
 
     /// The dashboard header's state for a pond: a fixed line, an info mark and the small indicator (never a row).
@@ -420,6 +422,7 @@ final class PondsModel {
                 if let d = try await client.detail(id: id) {
                     if details[id] != d { details[id] = d }
                     if failed.contains(id) { failed.remove(id) }
+                    engineUpdating.remove(id)
                     openRequested(in: d)
                     // People follow the Pond whenever its page is open (the Dashboard's avatars and the People sheet draw them).
                     if openPondIds.contains(id) { await loadPeople(id) }
@@ -427,6 +430,7 @@ final class PondsModel {
             } catch {
                 // The last data stays on screen, marked; never an empty pond.
                 if !failed.contains(id) { failed.insert(id) }
+                if await EngineUpdateState.calmLine(after: error) != nil { engineUpdating.insert(id) } else { engineUpdating.remove(id) }
             }
             let wasShown = reading.contains(id)
             readTracker.end(id)

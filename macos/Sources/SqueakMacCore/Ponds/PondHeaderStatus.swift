@@ -92,7 +92,7 @@ public struct PondHeaderStatus: Sendable, Equatable {
         let line = access
         let indicator: PondHeaderIndicator
         switch freshness {
-        case .live: indicator = .none
+        case .live, .engineUpdating: indicator = .none
         case .reading, .refreshing: indicator = readShown ? .refreshing : .none
         case .couldntRead: indicator = .retry(help: freshness.line ?? "")
         case .offline, .stale: indicator = .problem(help: [freshness.line, freshness.writesDisabledReason].compactMap { $0 }.joined(separator: " "))

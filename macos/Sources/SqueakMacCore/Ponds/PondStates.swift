@@ -82,6 +82,8 @@ public enum PondFreshness: Sendable, Equatable {
     case offline(line: String, asOf: Date?)
     /// The app could not reach the host this time; the last read stays on screen.
     case stale
+    /// The read came back in a shape only an older engine sends, while an update to the engine is on its way.
+    case engineUpdating
 
     /// The words for the strip above the pond; nil when there is nothing to say.
     public var line: String? {
@@ -93,6 +95,7 @@ public enum PondFreshness: Sendable, Equatable {
         case .refreshing: nil
         case .offline(let line, _): line
         case .stale: "Can\u{2019}t reach the pond right now. Showing what Squeak read last."
+        case .engineUpdating: EngineUpdateState.line
         }
     }
 
@@ -114,12 +117,13 @@ public enum PondFreshness: Sendable, Equatable {
     public var canWrite: Bool { writesDisabledReason == nil }
 
     /// `detail`: what is held for the pond (nil before the first read). `reading`: a read is in flight. `failed`: the last read failed.
-    public static func of(detail: PondDetail?, pond: PondSummary?, reading: Bool, failed: Bool, now: Date = Date()) -> PondFreshness {
+    public static func of(detail: PondDetail?, pond: PondSummary?, reading: Bool, failed: Bool, engineUpdating: Bool = false, now: Date = Date()) -> PondFreshness {
         // The daemon words every offline read (`offlineLine`); an offline flag with no sentence is not drawn as one.
         let offline = detail?.pond.offline == true || pond?.offline == true
         if offline, let line = detail?.pond.offlineLine ?? pond?.offlineLine {
             return .offline(line: line, asOf: detail?.pond.asOf ?? pond?.asOf)
         }
+        if failed && engineUpdating { return .engineUpdating }
         if detail == nil { return failed ? .couldntRead : (reading ? .reading : .live) }
         if failed { return .stale }
         return reading ? .refreshing : .live
