@@ -553,6 +553,13 @@ extension AppModel {
         if case .failed(let why) = r { native.note = why }
     }
 
+    /// "Keep waiting" on the stall strip: the host restarts the stall clock; the next row drops the strip.
+    func nativeKeepWaiting(_ s: HostSession) async {
+        if demoMode { native.note = "Demo data: nothing changes."; return }
+        guard s.source == .squeak else { return }
+        do { try await nativeHost.keepWaiting(id: s.key.hostSessionId) } catch { native.note = "Couldn't tell Squeak to keep waiting." }
+    }
+
     /// "Try again" on the failure notice: the host resends the last message unless the agent already answered it.
     func nativeRetry(_ s: HostSession) async {
         if demoMode { native.note = "Demo data: nothing is sent."; return }

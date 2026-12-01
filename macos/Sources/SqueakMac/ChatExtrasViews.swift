@@ -84,23 +84,24 @@ struct ChatActionsMenu: View {
     }
 }
 
-/// A working chat with no word from the model for minutes: what it waits on, for how long, and Conductor's Stop.
+/// The stall strip (01.11): "No progress for 3 min" with Stop and, on a Squeak chat, Keep waiting. Shows for a Duckling-only
+/// stall too; the Duckling row keeps its own amber "last update".
 struct StuckCard: View {
-    let stall: DaemonStall
+    let strip: StallStrip
     let stop: () -> Void
+    let keepWaiting: () -> Void
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
+        TimelineView(.periodic(from: .now, by: 60)) { _ in
             HStack(spacing: Space.m) {
                 Lucide(.triangleAlert, size: 14, color: Theme.warning).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Seems stuck").font(Typo.label).foregroundStyle(Theme.ink)
-                    Text(verbatim: "\(stall.line(now: context.date)). Stop it, then send a message to run the turn again.")
-                        .font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(2)
-                }
+                Text(verbatim: strip.text).font(Typo.label).foregroundStyle(Theme.ink).lineLimit(1)
                 Spacer(minLength: Space.s)
-                Button("Stop", action: stop).buttonStyle(SecondaryButtonStyle()).disabled(model.chatBusy)
+                ForEach(strip.actions, id: \.self) { action in
+                    Button(action.title) { action == .stop ? stop() : keepWaiting() }
+                        .buttonStyle(SecondaryButtonStyle()).disabled(model.chatBusy)
+                }
             }
             .padding(.horizontal, Space.m).padding(.vertical, 10)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))
@@ -108,7 +109,7 @@ struct StuckCard: View {
                 Capsule().fill(Theme.negative).frame(width: 3).padding(.vertical, 10).padding(.leading, 4).accessibilityHidden(true)
             }
             .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Theme.line))
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .contain)
         }
     }
 }

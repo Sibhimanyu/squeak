@@ -686,10 +686,10 @@ struct SessionDetail: View {
             if isNative, working, let loop = session.looping {
                 LoopCard(loop: loop) { Task { await model.stopRetrying(sessionKey: session.key.hostSessionId) } }
             }
+            if let strip = StallStrip.of(chatStatus: session.chatStatus, stall: model.chatExtras?.stalled, canKeepWaiting: isNative) {
+                StuckCard(strip: strip, stop: { stop() }, keepWaiting: { Task { await model.nativeKeepWaiting(session) } })
+            }
             if ducklings == nil, let extras = model.chatExtras, working {
-                if let stall = extras.stalled {
-                    StuckCard(stall: stall) { Task { await model.stopChat(session) } }
-                }
                 if let loop = extras.looping, let key = extras.sessionKey {
                     LoopCard(loop: loop) { Task { await model.stopRetrying(sessionKey: key) } }
                 }
