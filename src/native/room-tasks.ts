@@ -6,15 +6,7 @@ import { isBusyStatus } from "../shared/chat-status.js";
 import { logger } from "../utils/logger.js";
 import { defaultTitleCall, TITLE_TIMEOUT_MS, type TitleModelCall } from "./auto-title.js";
 import { Decider, haikuDecider, type DeciderDuck, type DeciderModelPort, type ScoredDuck } from "./decider.js";
-import {
-  duckMentionTokens,
-  mentionedToken,
-  mentions,
-  projectOfSession,
-  type HostEvents,
-  type Room,
-  type RoomThread,
-} from "./room.js";
+import { duckMentionTokens, mentionedToken, mentions, type HostEvents, type Room, type RoomThread } from "./room.js";
 import { DEFAULT_MAX_WORKING_DUCKS } from "./project-settings.js";
 import { AttachmentError, stripAttachmentLines } from "./room-attachments.js";
 import { FINISH_ID_PREFIX, writeFinish, type FinishWriterPort } from "./room-finish.js";
@@ -24,6 +16,7 @@ import { RULE } from "./room-voice.js";
 import type { DuckRow, NativeStore, RoomPostRow } from "./store.js";
 import type { SessionRow } from "./types.js";
 import { tokenize } from "./words.js";
+import { pondOf } from "./pond-of.js";
 import type { TaskState } from "../shared/room-documents.js";
 
 /**
@@ -1729,7 +1722,7 @@ export class RoomTasks extends EventEmitter {
     const reply = turn.reply?.trim();
     if (!reply) return;
     const s = this.o.store.getSession(sessionId);
-    const project = s ? projectOfSession(this.o.store, s) : null;
+    const project = s ? pondOf(this.o.store, s, { lenient: true }) : null;
     if (!s || !project) return;
     const key = `${sessionId}:${turnId}`;
     // A Task's turn is settled with its Task.

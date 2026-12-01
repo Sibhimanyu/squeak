@@ -9,6 +9,7 @@ import type { NativeStore } from "./store.js";
 import type { AgentKind, GitAction, MergeMethod, ProjectRow, SessionRow, WorkspaceRow } from "./types.js";
 import { NO_CHANGES, NO_PULL_REQUESTS } from "./version-history.js";
 import type { WorkspaceManager } from "./workspaces.js";
+import { pondOf } from "./pond-of.js";
 
 export class GitActionError extends Error {
   constructor(
@@ -200,13 +201,13 @@ export class GitActions {
   /** The git pond whose own folder this chat runs in (Main), or null: a stream chat, a folder pond, anything else. */
   private mainProject(session: SessionRow): ProjectRow | null {
     if (session.workspaceId) return null;
-    const project = this.options.store.getProjectByRoot(session.cwd);
+    const project = pondOf(this.options.store, session, { own: true });
     return project?.kind === "git" ? project : null;
   }
 
   /** A chat running in a plain-folder pond's folder: no workspace, no repository. */
   private inFolderPond(session: SessionRow): boolean {
-    return !session.workspaceId && this.options.store.getProjectByRoot(session.cwd)?.kind === "folder";
+    return !session.workspaceId && pondOf(this.options.store, session, { own: true })?.kind === "folder";
   }
 
   private async git(cwd: string, args: string[]): Promise<string | null> {

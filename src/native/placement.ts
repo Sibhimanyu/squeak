@@ -9,6 +9,7 @@ import type { AgentKind, ProjectRow, SessionRow, WorkspaceRow } from "./types.js
 import { NO_STREAMS } from "./version-history.js";
 import type { WorkspaceSources } from "./workspace-sources.js";
 import { WorkspaceError, type WorkspaceManager, type WorktreePlan } from "./workspaces.js";
+import { pondOf } from "./pond-of.js";
 
 /**
  * Ducks start Pond-wide (flag `ducksOwnBranch`, docs/adr/0003): a Duck's chat runs in the Pond's main folder (read-only
@@ -142,11 +143,6 @@ export interface ActiveBranch {
   remote?: true;
 }
 
-export function projectOfSession(store: NativeStore, s: SessionRow): ProjectRow | null {
-  const ws = s.workspaceId ? store.getWorkspace(s.workspaceId) : null;
-  return ws ? store.getProject(ws.projectId) : store.getProjectByRoot(s.cwd);
-}
-
 const DUCK_NAME_FALLBACK = "Duck";
 
 function duckNameOf(store: NativeStore, d: DuckRow): string {
@@ -193,7 +189,7 @@ export function activeBranches(store: NativeStore, projectId: string, limit = 12
  */
 export function mainReadOnlyRoot(store: NativeStore, s: Pick<SessionRow, "workspaceId" | "cwd">): string | null {
   if (!ducksOwnBranch() || s.workspaceId) return null;
-  const project = store.getProjectByRoot(s.cwd);
+  const project = pondOf(store, s, { own: true });
   return project && project.kind === "git" && project.rootPath === s.cwd ? project.rootPath : null;
 }
 
@@ -241,7 +237,7 @@ export class Placement {
     const { store } = this.o;
     const s = store.getSession(sessionId);
     if (!s) throw new PlacementError("this chat no longer exists", 404);
-    const project = projectOfSession(store, s);
+    const project = pondOf(store, s);
     if (!project) throw new PlacementError("this chat is not in a pond", 409);
     const duck = store.duckBySession(sessionId);
     return {
@@ -261,7 +257,7 @@ export class Placement {
     const { store } = this.o;
     const s = store.getSession(sessionId);
     if (!s) throw new PlacementError("this chat no longer exists", 404);
-    const project = projectOfSession(store, s);
+    const project = pondOf(store, s);
     if (!project) throw new PlacementError("this chat is not in a pond", 409);
     if (project.kind === "folder") throw new PlacementError(NO_STREAMS, 400);
     const duck = store.duckBySession(sessionId) ?? store.duckForSession(sessionId, project.id);
@@ -355,7 +351,7 @@ export class Placement {
       );
     }
     store.leaveDuckStream(duck.id, stream.id);
-    const project = projectOfSession(store, s);
+    const project = pondOf(store, s);
     if (project) void this.cleanup(project.id).catch(() => undefined);
     return { stream, streams: store.duckStreams(duck.id) };
   }
@@ -548,7 +544,7 @@ export class Placement {
     const { store } = this.o;
     const s = store.getSession(sessionId);
     if (!s) throw new PlacementError("this chat no longer exists", 404);
-    const project = projectOfSession(store, s);
+    const project = pondOf(store, s);
     if (!project) throw new PlacementError("this chat is not in a pond", 409);
     if (project.kind === "folder") throw new PlacementError(NO_STREAMS, 409);
     if (this.moving.has(sessionId)) throw new PlacementError("this chat is already moving", 409);

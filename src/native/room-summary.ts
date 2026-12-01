@@ -3,8 +3,9 @@ import { logger } from "../utils/logger.js";
 import { defaultTitleCall, TITLE_TIMEOUT_MS, type TitleModelCall } from "./auto-title.js";
 import type { HostEvent } from "./host.js";
 import { check, RULE } from "./room-voice.js";
-import { agentName, projectOfSession, type HostEvents, type Room } from "./room.js";
+import { agentName, type HostEvents, type Room } from "./room.js";
 import type { NativeStore } from "./store.js";
+import { pondOf } from "./pond-of.js";
 
 /**
  * Fallback for agents that do not post: while a chat works and someone is looking at its pond's room, one small
@@ -137,7 +138,7 @@ export class RoomSummariser {
       if (now - t.lastSummaryAt < SUMMARY_EVERY_MS) return;
       const s = this.o.store.getSession(sessionId);
       if (!s || s.status !== "working") return;
-      const pond = projectOfSession(this.o.store, s);
+      const pond = pondOf(this.o.store, s, { lenient: true });
       if (!pond || !this.o.room.recentlyViewed(pond.id) || this.running.has(pond.id)) return;
       if (this.o.room.quietFor(pond.id)) return;
       const last = this.o.store.latestRoomMarks(pond.id).get(sessionId)?.working;

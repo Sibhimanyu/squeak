@@ -76,6 +76,7 @@ import { chatStatusWire, classify, isBusyStatus, isWaitingStatus, stallOf } from
 import type { NativeStore } from "./store.js";
 import { PendingInput } from "./pending-input.js";
 import { FileLocks, lockedMessage, type FileClash } from "./file-locks.js";
+import { pondOf } from "./pond-of.js";
 import {
   ResumeFailedError,
   type AgentKind,
@@ -433,8 +434,7 @@ export class SessionHost extends EventEmitter {
   /** The context size at which this chat compacts itself (its project's setting; 90% of the model's window by default; null = off). */
   compactThreshold(s: SessionRow): number | null {
     if (s.agent !== "claude") return null;
-    const ws = s.workspaceId ? this.store.getWorkspace(s.workspaceId) : null;
-    const project = ws ? this.store.getProject(ws.projectId) : this.store.getProjectByRoot(s.cwd);
+    const project = pondOf(this.store, s);
     return autoCompactThreshold(project ? this.store.getProjectSettings(project.id).autoCompactTokens : null, s.model);
   }
 
@@ -456,7 +456,7 @@ export class SessionHost extends EventEmitter {
   private contextNote(s: SessionRow): string {
     const ws = s.workspaceId ? this.store.getWorkspace(s.workspaceId) : null;
     // A chat in a plain-folder pond runs in the folder itself, with no stream.
-    const folderPond = ws ? null : this.store.getProjectByRoot(s.cwd);
+    const folderPond = ws ? null : pondOf(this.store, s);
     // Ducks own their branch: Main of a git pond is a place too, and the duck is told where it is and what is active.
     const own = ducksOwnBranch();
     const gitMain = own && !ws && folderPond?.kind === "git" && folderPond.rootPath === s.cwd ? folderPond : null;
@@ -1543,7 +1543,7 @@ export class SessionHost extends EventEmitter {
   private guardEdit(sessionId: string, files: string[]): string | null {
     const s = this.store.getSession(sessionId);
     if (!s || s.workspaceId) return null;
-    const pond = this.store.getProjectByRoot(s.cwd);
+    const pond = pondOf(this.store, s, { own: true });
     if (!pond) return null;
     // A Duck in a Git Pond runs in Main (read-only) and edits the Streams it joined by path: those are what it locks.
     if (pond.kind === "git") {
