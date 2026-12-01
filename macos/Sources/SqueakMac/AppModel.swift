@@ -1566,7 +1566,7 @@ final class AppModel {
     /// The open chat's step feed: one append-only merge of the transcript read and the stream's live step, so a read that
     /// is empty, failed or older than the screen never removes a row (`ActivityFeedMerge`). `incoming` nil = no new read.
     private func mergedActivity(incoming: [ActivityStep]?) -> [ActivityStep] {
-        let working = selectedSession.map { effectiveWorking($0) } ?? false
+        let working = selectedSession.map { effectiveTurnInFlight($0) } ?? false
         let live = native.key == lastChat ? native.liveStep : nil
         let r = activityFeed.apply(incoming: incoming, live: live, working: working, turn: openTurnId)
         return r.steps
@@ -2071,7 +2071,7 @@ final class AppModel {
         let turn = answering ? await broker.currentTurnId(for: key) : nil
         // The chat reads working the instant Send is pressed, before any word from the host.
         let target = session(key)
-        let midTurn = target.map { effectiveWorking($0) || $0.turnOpen == true } ?? false
+        let midTurn = target.map { SendDecision.midTurn(inFlight: effectiveTurnInFlight($0), turnOpen: $0.turnOpen) } ?? false
         if !midTurn { beginOptimistic(key, native: target?.source == .squeak, answeringBlocked: target?.isBlockedOnAsk == true) }
         // The watchdog and the timings start at the press, not once the POST has come back.
         let sentAtPress = ContinuousClock.now
@@ -2084,7 +2084,7 @@ final class AppModel {
         // What this press draws is decided in the core (PressLedger): a timeline row, a local card or an add-on's queue
         // card, each only "just pressed, not confirmed" until the host answers.
         let onTimeline = usesTimeline(key) && native.key == key
-        let addonWorking = session(key).map { hostProviders.contains($0.key.provider) && $0.isWorkingNow } ?? false
+        let addonWorking = session(key).map { hostProviders.contains($0.key.provider) && $0.isTurnInFlight } ?? false
         let plan = pressLedger.press(
             PressLedger.Context(
                 mode: mode, midTurn: midTurn, isOpenSqueakChat: target?.source == .squeak && native.key == key,
@@ -2161,6 +2161,12 @@ final class AppModel {
     func effectiveWorking(_ s: HostSession) -> Bool {
         guard let work = optimistic[s.key] else { return s.isWorkingNow }
         return work.isWorking(s, now: Date())
+    }
+
+    /// Whether a turn runs on the chat, stalled or looping included: what gates read (send-vs-queue, the step feed).
+    func effectiveTurnInFlight(_ s: HostSession) -> Bool {
+        guard let work = optimistic[s.key] else { return s.isTurnInFlight }
+        return work.isTurnInFlight(s, now: Date())
     }
 
     /// The state the chat shows: the host's, but working from the moment of a send newer than what the host last said.
