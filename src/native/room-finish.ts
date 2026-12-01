@@ -61,6 +61,11 @@ export function cleanFinish(raw: string): string | null {
   return text || null;
 }
 
+/** A writer that answers with a line already worded (a trace line): `writeFinish` still checks it against RoomVoice. */
+export function fixedFinishWriter(line: string): FinishWriterPort {
+  return { write: async () => line };
+}
+
 /** The Haiku port: the same small-model call the titles and the job check use. */
 export function haikuFinishWriter(call: () => TitleModelCall): FinishWriterPort {
   return {

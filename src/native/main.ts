@@ -25,6 +25,7 @@ import { attachSqueakPosts, Room } from "./room.js";
 import { PondNotebook } from "./pond-notebook.js";
 import { ShowRelay } from "./show-relay.js";
 import { RoomTasks } from "./room-tasks.js";
+import { RoomTrace } from "./room-trace.js";
 import { defaultTitleCall, type TitleModelCall } from "./auto-title.js";
 import { haikuDecider } from "./decider.js";
 import {
@@ -155,6 +156,7 @@ export async function runHost(supportDir: string): Promise<void> {
     contextPercent: (s) => host.contextOf(s)?.percent ?? null,
   });
   jobs.attach(host);
+  new RoomTrace({ store, room }).attach(host);
   workspaces.recover();
   for (const project of store.listProjects()) workspaces.reconcileGone(project.id);
   host.start();
