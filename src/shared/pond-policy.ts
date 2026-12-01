@@ -41,6 +41,7 @@ export const POND_ACTIONS = [
   "delete-pond",
   "approve-start",
   "set-policy",
+  "edit-memory",
 ] as const;
 export const THREAD_ACTIONS = [
   "view-thread",
@@ -172,6 +173,7 @@ function pondLevel(actor: Actor, action: PondAction, ctx: Context, policy: Polic
     case "delete-pond":
     case "approve-start":
     case "set-policy":
+    case "edit-memory":
       return owner && actor.kind === "human" ? yes : no(OWNER_ONLY);
     case "start-thread":
     case "post-room":
@@ -247,6 +249,7 @@ export const CAN_ACTIONS: readonly Action[] = [
   "delete-pond",
   "approve-start",
   "set-policy",
+  "edit-memory",
   "approve-edit",
   "stop",
 ];

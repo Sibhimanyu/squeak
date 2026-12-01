@@ -156,6 +156,11 @@ export function parsePondsOverview(value: unknown): PondsOverview | null {
   };
 }
 
+/** A Pond's Memory as `/state.pondMemory[pondId]` carries it (spec 10): Duck-added entries since this person last opened it. */
+export interface PondMemoryWire {
+  unseen: number;
+}
+
 /**
  * One Stream of a Pond as `/state.pondStreams[pondId]` carries it (spec 11): Main first (id "main"), then Streams by
  * activity. `ducks` are Duck ids (a Duck in several Streams is in each); the surface draws, it groups nothing itself.

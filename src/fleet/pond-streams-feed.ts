@@ -5,20 +5,20 @@
  */
 import type { PondStreamWire } from "../shared/shapes.js";
 
-export class PondStreamsFeed {
-  private value: Record<string, PondStreamWire[]> = {};
+export class PondStreamsFeed<T extends object = Record<string, PondStreamWire[]>> {
+  private value = {} as T;
   private at = Number.NEGATIVE_INFINITY;
   private inflight = false;
 
   constructor(
     private readonly o: {
-      fetch: () => Promise<Record<string, PondStreamWire[]>>;
+      fetch: () => Promise<T>;
       ttlMs?: number;
       now?: () => number;
     },
   ) {}
 
-  read(): Record<string, PondStreamWire[]> {
+  read(): T {
     const now = (this.o.now ?? Date.now)();
     if (!this.inflight && now - this.at >= (this.o.ttlMs ?? 750)) {
       this.inflight = true;
