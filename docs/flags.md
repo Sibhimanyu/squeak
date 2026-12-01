@@ -41,7 +41,9 @@ a Member run a Duck on their own Mac in a joined Git Pond.
 
 `roomPostThreads` / `SQUEAK_ROOM_POST_THREADS` is off by default (spec 19, slice 19.1). Set it to `on`, `1`, `true` or
 `yes` to let Room posts carry `threadOf`, reactions, `editedAt` and `deletedAt` in the Room's documents. The columns,
-the reaction table and the readers are always there; the flag gates new behaviour only.
+the reaction table and the readers are always there; the flag gates new behaviour only. Slice 19.2 adds: a Duck's Task
+updates, questions and hand-offs post as replies on the Task's card (not main-Room lines), the card carries
+`replyCount` and `lastReply`, and 👀 and ✅ reactions replace the "took it" and "finished" lines.
 
 `roomCards` / `SQUEAK_ROOM_CARDS` is off by default (spec 17, slice 17.2). Set it to `on`, `1`, `true` or `yes` and
 `post_to_room` with `kind: message` takes `headline`, `status`, `points[]`, `forYou` and `details` instead of prose;

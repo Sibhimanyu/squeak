@@ -1,5 +1,6 @@
 import { ASK_DEFAULT_URGENCY, type AskFormat, type AskUrgency } from "../shared/pond-wire.js";
 import { EventEmitter } from "node:events";
+import { flag } from "../squeak/flags.js";
 import { pondCounts, type PondCounts } from "../fleet/pond-counts.js";
 import {
   classify,
@@ -370,6 +371,8 @@ export interface NewRoomPost {
   at?: number;
   /** Skip the @mention wake (the post is a hand-off the Task carries to that Duck). */
   noWake?: boolean;
+  /** Host-set (19.2, flag `roomPostThreads`): post as a reply in the thread of this Task card post; never read from a request. */
+  threadOf?: string;
 }
 
 export interface RoomOptions {
@@ -516,8 +519,12 @@ export class Room extends EventEmitter {
     const replyTo = input.replyTo ? this.cardOf(input.projectId, input.replyTo) : null;
     if (input.replyTo && !replyTo) throw new RoomError("That card isn't in this room.");
     if (replyTo && input.author.kind !== "person") throw new RoomError("Only a person comments on a card.");
+    // 19.2: a Task's updates are replies on its card post (flag off: a main-Room line, as before).
+    const card = input.threadOf && flag("roomPostThreads") ? this.store.roomPostById(input.threadOf) : null;
+    const inThread = card && card.projectId === input.projectId ? card : null;
     const row = this.store.addRoomPost({
       ...(input.id ? { id: input.id } : {}),
+      ...(inThread ? { threadOf: this.store.threadRootOf(inThread.id) } : {}),
       projectId: input.projectId,
       authorKind: input.author.kind,
       authorId: input.author.id ?? null,
@@ -530,7 +537,7 @@ export class Room extends EventEmitter {
       detail,
       summary,
       fullBody,
-      replyTo: replyTo?.id ?? null,
+      replyTo: replyTo?.id ?? inThread?.id ?? null,
       canvases: input.canvases?.length ? JSON.stringify(input.canvases.slice(0, ROOM_CANVAS_CARDS_MAX)) : null,
       at: input.at ?? this.now(),
     });
@@ -549,6 +556,15 @@ export class Room extends EventEmitter {
     if (row.authorKind === "person") this.conversation.personPosted(row.projectId);
     if (!input.noWake) this.wake(row);
     return row;
+  }
+
+  /** 19.2 (flag `roomPostThreads`): a Duck's reaction replaces its "took it" or "finished" line. True when it was added. */
+  react(postId: string, actorId: string, emoji: string): boolean {
+    if (!flag("roomPostThreads")) return false;
+    if (!this.store.setPostReaction(postId, actorId, emoji, true, this.now())) return false;
+    const fresh = this.store.roomPostById(postId);
+    if (fresh) this.emit("post-updated", fresh);
+    return true;
   }
 
   /**
@@ -712,6 +728,7 @@ export class Room extends EventEmitter {
             woke.add(sid);
           }
           targets.set(sid, `[Room] ${row.authorName} mentioned you:\n${row.text.trim()}`);
+          this.react(row.id, duck.id, "👀");
         }
       }
       for (const [sid, text] of targets) {
@@ -794,6 +811,8 @@ export class Room extends EventEmitter {
       ask?: { format: AskFormat; urgency: AskUrgency; choices: string[] };
       /** The post is a hand-off the Task carries to the Duck: do not also wake it with an @mention. */
       noWake?: boolean;
+      /** 19.2: the Task card post whose thread this update joins (flag `roomPostThreads`). */
+      threadOf?: string;
     },
   ): RoomPostRow | null {
     const pond = pondOf(this.store, s, { lenient: true });
@@ -927,6 +946,8 @@ export class Room extends EventEmitter {
     return rows.filter((r) => {
       if (isSqueakLine(r) || (r.authorKind === "squeak" && !isPondLine(r))) return false;
       if (r.kind === "working") return false;
+      // 19.2: a Duck's update in a Task's thread is not a main-Room line (the card shows its latest state).
+      if (r.threadOf && r.authorKind === "agent" && flag("roomPostThreads")) return false;
       if (r.kind !== "done") return true;
       if (r.authorKind !== "agent" || !r.sessionId) return false;
       const turn = this.turnAt(r.sessionId, r.at);
