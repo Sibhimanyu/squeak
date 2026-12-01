@@ -97,9 +97,13 @@ describe("path and kind rules mirror firebase/database.rules.json", () => {
   it("shares one kinds list with the RTDB rules", () => {
     const rules = readFileSync(new URL("../../../firebase/database.rules.json", import.meta.url), "utf8");
     const read = rules.match(/"\.read": "([^"]+)"/)![1]!;
-    const fromRules = [...read.matchAll(/\$kind === '(\w+)'/g)].map((m) => m[1]).sort();
+    // The Firebase rules still list `pairing` (old iPhones, deployed separately); the relay dropped it in 06.7b.
+    const fromRules = [...read.matchAll(/\$kind === '(\w+)'/g)]
+      .map((m) => m[1])
+      .filter((k) => k !== "pairing")
+      .sort();
     expect([...KINDS].sort()).toEqual([...fromRules, "devreqs", "devresults", "cliq", "hist", "roomnote"].sort());
-    expect(fromRules.length).toBe(23);
+    expect(fromRules.length).toBe(22);
     for (const kind of [
       "pond",
       "members",

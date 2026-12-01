@@ -101,7 +101,6 @@ describe("old Mac apps on Pond routes", () => {
       `/doc?path=channels/${POND}/live/l1`,
       `/doc?path=channels/${POND}/media/m1`,
       `/doc?path=channels/${POND}/voice/v1`,
-      `/doc?path=channels/${POND}/pairing/p1`,
       `/doc?path=channels/${POND}/devreqs/d1`,
       `/doc?path=channels/${POND}/hist/h1`,
       `/list?prefix=channels/${POND}/results`,
