@@ -1,8 +1,8 @@
 {
   "thread": {
-    "id": "7NOSZ47PEkiG-Q",
+    "id": "ATSH6G8i2JSsRg",
     "title": "Fix irrigation",
-    "starter": "jabIhdbQMhAtB1Dt",
+    "starter": "jYdrt7sl4K2lVNOa",
     "starterName": "Sibhi",
     "nest": "Sibhi's Mac",
     "agent": "claude",
@@ -10,15 +10,15 @@
     "state": "working",
     "private": false,
     "mode": "shared",
-    "updatedAt": 1794371473308,
+    "updatedAt": 1796101508529,
     "permissionMode": "default",
     "participants": [
       {
-        "memberId": "jabIhdbQMhAtB1Dt",
+        "memberId": "jYdrt7sl4K2lVNOa",
         "name": "Sibhi",
-        "lastAt": "2026-11-11T04:31:13.307Z"
+        "lastAt": "2026-12-01T05:05:08.528Z"
       }
     ],
-    "sessionId": "ccd7380f-a0cb-4854-8cf0-3603e886a276"
+    "sessionId": "420e0784-0917-4445-9f1a-9f2820e56773"
   }
 }

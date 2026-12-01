@@ -52,18 +52,16 @@ struct PondFixtureTests {
         // A member with no Nest reads as a web guest, not a blank.
         #expect(PondFlock.line(for: vera, presence: d.presence, threads: d.threads) == "Viewer \u{00B7} Web")
         let aarav = try #require(d.members.first { $0.you })
-        let thread = try #require(d.threads.first)
-        #expect(d.presence.contains { $0.member == aarav.id && $0.viewing == thread.id && $0.isTyping(in: thread.id) })
-        #expect(PondFlock.line(for: aarav, presence: d.presence, threads: d.threads).hasPrefix("Typing"))
-        #expect(PondFlock.typingLine(in: thread.id, members: d.members, presence: d.presence, excluding: d.me.id) == nil)
-        #expect(PondFlock.typingLine(in: thread.id, members: d.members, presence: d.presence, excluding: "someone-else") == "Aarav is typing")
+        // Who is online and typing comes from live connections, not the view: it carries no presence list.
+        #expect(d.presence.isEmpty)
         #expect(d.holds.count == 1 && d.holds[0].byName == "Aarav" && d.holds[0].by == aarav.id && d.holds[0].until != nil)
-        #expect(d.ripples.first?.text == "Sibhi shared Scratch" && d.ripples.first?.at != nil)
     }
 
     @Test func threadsCarryWhatTheViewsRead() async throws {
         let d = try #require(try await client(Replay().serve("detail-owner")).detail(id: "p"))
         let shared = try #require(d.threads.first { $0.title == "Fix irrigation" })
+        // The owner's Mac keeps the Ripples feed, newest first; a member's view has none.
+        #expect(d.ripples.first?.text == "shared Fix irrigation" && d.ripples.first?.actorName == "Sibhi" && d.ripples.first?.at != nil)
         #expect(shared.mode == .shared && shared.agent == "claude" && shared.model == "opus-5" && shared.starterName == "Sibhi")
         #expect(shared.nest == "Sibhi's Mac" && shared.updatedAt != nil && !shared.isPrivate)
         #expect(shared.permissionMode == "default")
@@ -78,19 +76,20 @@ struct PondFixtureTests {
 
     @Test func eventsDecodeInOrderAndResume() async throws {
         let page = try await client(Replay().serve("events")).events(pond: "p", thread: "t", after: 0)
-        #expect(page.events.map(\.seq) == [1, 2, 3, 4, 5] && page.lastSeq == 5)
+        // The thread's timeline events (the Room's feed) sit between the tool and the state, so the question is the last of 9.
+        #expect(page.events.map(\.seq) == Array(1...9) && page.lastSeq == 9)
         guard case .user(let by, let text) = page.events[0].kind else { Issue.record("user"); return }
         #expect(by?.isEmpty == false && text == "Fix the irrigation timer")
         guard case .agent(let said) = page.events[1].kind else { Issue.record("agent"); return }
         #expect(said == "Looking at the timer.")
         guard case .tool(let label, let state) = page.events[2].kind else { Issue.record("tool"); return }
         #expect(label == "Read timer.ts" && state == "running")
-        guard case .state(let s) = page.events[3].kind else { Issue.record("state"); return }
+        guard case .state(let s) = page.events[7].kind else { Issue.record("state"); return }
         #expect(s == "working")
-        guard case .question(let id, let q, let options) = page.events[4].kind else { Issue.record("question"); return }
+        guard case .question(let id, let q, let options) = page.events[8].kind else { Issue.record("question"); return }
         #expect(!id.isEmpty && q == "Which port?" && options == ["3000", "4000"])
         let rest = try await client(Replay().serve("events-resume")).events(pond: "p", thread: "t", after: 3)
-        #expect(rest.events.map(\.seq) == [4, 5])
+        #expect(rest.events.map(\.seq) == Array(4...9))
     }
 
     @Test func aMessageQueuesOnSomeoneElsesThreadButNotOnYourOwn() async throws {

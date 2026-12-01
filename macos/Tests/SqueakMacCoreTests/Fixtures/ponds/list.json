@@ -1,7 +1,7 @@
 {
   "ponds": [
     {
-      "id": "Vib_NnlcmSa591oJg-Vgtw",
+      "id": "rhD-QSAwwvS2WjCwi_3dWw",
       "name": "Orchard",
       "role": "owner",
       "memberCount": 3,
@@ -9,9 +9,10 @@
       "needsYou": 0,
       "gitRemote": "git@github.com:acme/orchard.git",
       "projectId": "proj-1",
-      "tint": "#D9588F",
+      "tint": "#3FB68B",
       "status": "active",
       "statusLine": "Shared with 2 people.",
+      "ownerName": "Sibhi",
       "endOffer": {
         "primary": "delete",
         "words": {
@@ -19,9 +20,30 @@
           "title": "Delete Orchard for everyone?",
           "message": "2 other people will lose access to Orchard and everything shared in it. Your folder and files on this Mac stay. This can't be undone.",
           "button": "Delete for everyone"
+        },
+        "blockedBy": "Squeak can't reach its cloud from here. Try again when you're back online."
+      },
+      "sharing": "shared",
+      "connection": {
+        "state": "live",
+        "line": "Live"
+      },
+      "start": {
+        "may": true,
+        "runsOn": "here",
+        "where": "pond",
+        "refusal": null,
+        "defaults": {
+          "agent": "claude",
+          "model": "opus-5-5-1m"
         }
-      }
+      },
+      "canStartHere": true
     }
   ],
-  "cloud": false
+  "cloud": false,
+  "connection": {
+    "state": "live",
+    "line": "Live"
+  }
 }

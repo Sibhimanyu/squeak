@@ -14,7 +14,7 @@ import { admitMember } from "../src/flotilla/admit-member.test-fixture.js";
 import { FlotillaBridge } from "../src/flotilla/bridge.js";
 import { hostPortFor } from "../src/flotilla/index.js";
 import { FlotillaRoutes } from "../src/flotilla/mount.js";
-import { FlotillaService } from "../src/flotilla/service.js";
+import { FlotillaService, type AccountPort } from "../src/flotilla/service.js";
 import { SessionHost } from "../src/native/host.js";
 import { NativeServer } from "../src/native/server.js";
 import { NativeStore } from "../src/native/store.js";
@@ -22,6 +22,13 @@ import type { Runner, RunnerHooks } from "../src/native/types.js";
 import { WorkspaceManager } from "../src/native/workspaces.js";
 import { FakeRtdb } from "../src/remote/fake-rtdb.js";
 import { RtdbRest } from "../src/remote/rtdb-rest.js";
+
+// A name is the signed-in account's (docs/ponds.md, "Names"), so each person here is signed in as themselves.
+const named = (name: string): AccountPort => ({
+  name: () => name,
+  email: () => `${name.toLowerCase()}@example.com`,
+  names: async () => ({}),
+});
 
 const out = path.resolve("macos/Tests/SqueakMacCoreTests/Fixtures/ponds");
 fs.mkdirSync(out, { recursive: true });
@@ -48,7 +55,7 @@ async function mac(name: string, nest: string) {
   const service = new FlotillaService({
     store: new RtdbRest(dbUrl),
     supportDir: dir,
-    displayName: name,
+    account: named(name),
     nest,
   });
   const bridge = new FlotillaBridge(service, hostPortFor({ host, store, tools: {} as never }), { flushMs: 60_000 });
@@ -111,7 +118,7 @@ const B = await mac("Aarav", "Aarav's Mac");
 const W = new FlotillaService({
   store: new RtdbRest(dbUrl),
   supportDir: path.join(tmp, "web"),
-  displayName: "Vera",
+  account: named("Vera"),
   nest: null,
 });
 
@@ -123,7 +130,6 @@ save("list-empty-flock", await A.call("GET", "/native/ponds"));
 // 2. the people: a member and a viewer in a browser (the way in is email through the relay; here they are written)
 await admitMember(A.service, B.service, id, "member");
 await admitMember(A.service, W, id, "viewer");
-save("detail-owner-people", await A.call("GET", `/native/ponds/${id}`));
 
 // 4. a shared thread with events, a question, and a private one
 const s = A.store.createSession({
