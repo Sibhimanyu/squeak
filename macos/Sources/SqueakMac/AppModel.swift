@@ -102,7 +102,8 @@ final class AppModel {
     /// The long-lived loops the app owns (`startLoops`), not any view: the live-steps one restarts when the first read lands.
     @ObservationIgnored var loopTasks: [Task<Void, Never>] = []
     @ObservationIgnored var liveStepsTask: Task<Void, Never>?
-    @ObservationIgnored private var indexCache: (source: [HostSession], index: [SessionKey: HostSession])?
+    /// 05.18: the chat lookup index lives in the Chats feature model.
+    @ObservationIgnored let chats = ChatsModel()
     /// Every surface (sidebar rows and groups, tabs, pond counts, menu-bar mark, Dock badge) reads this: the host's
     /// sessions with a chat read as working from the moment Send was pressed (`OptimisticWork.overlay`).
     /// Cached: recomputed only when `hostSessions` or `optimistic` changes (the reads below register both for observation).
@@ -1238,14 +1239,7 @@ final class AppModel {
 
     func session(_ key: SessionKey?) -> HostSession? {
         guard let key else { return nil }
-        let all = allSessions
-        let index: [SessionKey: HostSession]
-        if let c = indexCache, c.source == all { index = c.index }
-        else {
-            index = Dictionary(all.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
-            indexCache = (all, index)
-        }
-        if let s = index[key] { return s }
+        if let s = chats.session(key, in: allSessions) { return s }
         return startedChats.resolve(key, listed: [], now: Date())
     }
 
@@ -1254,15 +1248,12 @@ final class AppModel {
     func rememberStarted(_ s: HostSession) { startedChats.add(s, at: Date()) }
 
     var selectedSession: HostSession? { session(lastChat) }
-    var attentionCount: Int { _ = derivedRevision; return derived.attention.value { sessions.filter { $0.needsYouNow && $0.chatStatus.needsYou?.isQuiet != true }.count } }
+    var attentionCount: Int { _ = derivedRevision; return derived.attention.value { ChatsRules.attentionCount(sessions) } }
 
-    func canSend(_ s: HostSession) -> Bool {
-        guard s.capabilities.send.isOffered else { return false }
-        return s.replyTarget != nil
-    }
+    func canSend(_ s: HostSession) -> Bool { ChatsRules.canSend(s) }
 
     /// Sending is off only because the service isn't answering right now (the chat itself is fine).
-    func serviceDown(_ s: HostSession) -> Bool { s.capabilities.send.isServiceUnavailable }
+    func serviceDown(_ s: HostSession) -> Bool { ChatsRules.serviceDown(s) }
 
     /// Looks at the service again now (a composer that is open and not ready calls this every few seconds).
     func probeService() {

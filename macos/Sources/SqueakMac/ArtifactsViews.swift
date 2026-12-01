@@ -18,7 +18,7 @@ final class ArtifactsModel {
 
     /// Reads now, then again whenever the host pushes a change (a duck's `show`, or a folder scan that found one).
     func follow(_ id: String, host: NativeHostClient) {
-        if id != projectId { items = []; loaded = false; failed = false }
+        if ArtifactsFeed.resetsOnFollow(current: projectId, new: id) { items = []; loaded = false; failed = false }
         projectId = id
         task?.cancel()
         task = Task { [weak self] in
@@ -34,15 +34,15 @@ final class ArtifactsModel {
 
     /// Follows unless already following this Pond (a second ask neither restarts the stream nor re-reads the list).
     func ensureFollowing(_ id: String, host: NativeHostClient) {
-        if task != nil, projectId == id { return }
+        if ArtifactsFeed.skipsFollow(isFollowing: task != nil, current: projectId, new: id) { return }
         follow(id, host: host)
     }
 
     private func read(_ id: String, _ host: NativeHostClient) async {
         do {
             let rows = try await host.artifacts(projectId: id)
-            guard projectId == id else { return }
-            if rows != items { items = rows }
+            guard ArtifactsFeed.accepts(readFor: id, current: projectId) else { return }
+            if ArtifactsFeed.changes(rows, from: items) { items = rows }
             loaded = true; failed = false
         } catch {
             failed = true; loaded = true
@@ -53,7 +53,8 @@ final class ArtifactsModel {
     var isFollowing: Bool { task != nil }
 }
 
-/// One list per pond, shared by the tab and the viewer (which reads a file's duck and branch from it).
+/// One list per pond, shared by the tab and the viewer (which reads a file's duck and branch from it). 05.18: views read
+/// `@Environment(ArtifactsStore.self)`; `.shared` is the one instance for non-view callers and the window roots that inject it.
 @MainActor @Observable
 final class ArtifactsStore {
     static let shared = ArtifactsStore()
@@ -95,8 +96,9 @@ struct ArtifactsTab: View {
     @Environment(PondsModel.self) private var pondsModel
     let projectId: String
     @Environment(AppModel.self) private var model
+    @Environment(ArtifactsStore.self) private var artifacts
 
-    private var feed: ArtifactsModel { ArtifactsStore.shared.model(for: projectId) }
+    private var feed: ArtifactsModel { artifacts.model(for: projectId) }
     @State private var query = ""
     @FocusState private var searchFocused: Bool
 
