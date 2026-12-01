@@ -181,7 +181,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     /// Set while the Task waits for the Owner's approval: the name of the Member who made it (their start permission is off).
     /// The Owner's host says `approval { by, name }`; a Member's page says `needsApproval { name }`.
     public var approvalName: String?
-    /// Who pressed Stop on the Duck holding it (08.5): still working, held until continued or dropped. nil from an older daemon.
+    /// Who pressed Stop on the Duck holding it (08.5): still working, held until continued or dropped. nil when absent.
     public var stoppedBy: String?
     public var createdAt: Int64
     public var updatedAt: Int64

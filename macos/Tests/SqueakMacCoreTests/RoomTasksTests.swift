@@ -207,7 +207,7 @@ struct RoomTasksTests {
         #expect(card.status == "Stopped by Sibhi")
         #expect(card.actions == [.continue, .drop])
         #expect(RoomTaskAction.continueTask.body == .object(["action": .string("continue")]))
-        // An older daemon sends no `stopped`: a working Task reads as before; a garbled one is ignored.
+        // A Task with no `stopped`: a working Task reads as before; a garbled one is ignored.
         let plain = try JSONDecoder().decode(RoomTask.self, from: Data(#"{"id":"job:2","messageId":"p1","state":"working"}"#.utf8))
         let plainCard = try #require(RoomTasks.card(for: plain, among: [plain]))
         #expect(plainCard.status == "Working" && plainCard.actions == [.drop])
