@@ -4,7 +4,7 @@
 
 export type Route =
   | { name: "ponds" }
-  | { name: "pond"; pondId: string; tab: "room" | "ducks" }
+  | { name: "pond"; pondId: string; tab: "room" | "ducks" | "memory" }
   | { name: "duck"; pondId: string; duckId: string }
   | { name: "invite"; code: string }
   /** The People sheet: the Pond's Room with the sheet open over it. */
@@ -22,6 +22,7 @@ export function parsePath(path: string): Route {
   if (a === "ponds" && b && ID.test(b)) {
     if (parts.length === 3 && c === "people") return { name: "people", pondId: b };
     if (parts.length === 2 || (parts.length === 3 && c === "room")) return { name: "pond", pondId: b, tab: "room" };
+    if (parts.length === 3 && c === "memory") return { name: "pond", pondId: b, tab: "memory" };
     if (parts.length === 3 && c === "ducks") return { name: "pond", pondId: b, tab: "ducks" };
     if (parts.length === 4 && c === "ducks" && d && ID.test(d)) return { name: "duck", pondId: b, duckId: d };
   }

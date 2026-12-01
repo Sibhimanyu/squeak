@@ -10,6 +10,7 @@ import { AccessPin, AskOwner } from "./ask.js";
 import { ChoiceButtons } from "./choices.js";
 import { canOf } from "../pond/can.js";
 import { countedNeedsYou, duckGroups, firstName, roomItems, taskLine, type NeedsYouItem } from "../pond/derive.js";
+import { memoryEmptyLine, memoryEntries, memoryLine } from "../pond/memory-format.js";
 import { canMakeTask, EARLIER_LINE, roomPostIdOf } from "../pond/room-format.js";
 import type { Duck } from "../pond/duck-format.js";
 import type { PondSession, SendResult, SessionState } from "../pond/session.js";
@@ -110,6 +111,9 @@ export function PondScreen(props: PondScreenProps) {
           <a role="tab" aria-selected={route.tab === "ducks"} href={href({ ...route, tab: "ducks" })}>
             Ducks
           </a>
+          <a role="tab" aria-selected={route.tab === "memory"} href={href({ ...route, tab: "memory" })}>
+            Memory
+          </a>
         </nav>
       </header>
       {props.macCard ? (
@@ -136,6 +140,8 @@ export function PondScreen(props: PondScreenProps) {
             asked={asked}
             setAsked={setAsked}
           />
+        ) : route.tab === "memory" ? (
+          <MemoryTab state={state} now={now} />
         ) : (
           <DucksTab pond={pond} session={session} state={state} now={now} ducks={ducks} setDucks={setDucks} />
         )
@@ -441,6 +447,34 @@ function DuckRow({ duck, now, pond }: { duck: Duck; now: number; pond: string })
         )}
       </a>
     </li>
+  );
+}
+
+/** What the Ducks remember about this Pond, as the Owner's Mac published it. Read only here: the Owner edits on the Mac. */
+function MemoryTab({ state, now }: { state: SessionState; now: number }) {
+  const data = state.data!;
+  const self = data.members.find((m) => m.id === state.selfId);
+  const entries = memoryEntries(data.memory);
+  return (
+    <div class="ducks" data-tab="memory">
+      <p class="note memory-sub">What your Ducks remember about this Pond</p>
+      {entries.length === 0 ? (
+        <p class="empty">{memoryEmptyLine()}</p>
+      ) : (
+        <section data-block="memory">
+          <ul class="card list-card">
+            {entries.map((e) => (
+              <li key={e.id} class="item">
+                <span class="text">
+                  <strong>{e.text}</strong>
+                  <span class="sub">{memoryLine(e, now, self?.name ?? "")}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
   );
 }
 

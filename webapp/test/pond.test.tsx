@@ -556,6 +556,102 @@ describe("Ducks tab", () => {
   });
 });
 
+describe("Memory tab", () => {
+  const entry = (id: string, text: string, by: Record<string, unknown>, createdAt: number, lastUsedAt = createdAt) => ({
+    id,
+    text,
+    by,
+    createdAt,
+    lastUsedAt,
+    pinned: by["kind"] === "person",
+  });
+  const memory = (mac: OwnerMac, entries: unknown[]) =>
+    mac.put("memory", "memory", { v: 1, entries, maxEntries: 40, maxChars: 6000 });
+  const HOUR = 3_600_000;
+
+  it("lists the Memory newest first, says who added each and when, and draws no edit control", async () => {
+    await open("member", "#/ponds/p-green/memory", (s) => {
+      const t = Date.now();
+      memory(s.mac, [
+        entry(
+          "a",
+          "Run the app with npm run dev",
+          { kind: "duck", name: "Upma", taskTitle: "Zoom setup" },
+          t - 5 * HOUR,
+          t - HOUR,
+        ),
+        entry("b", "Prefers short commit messages", { kind: "person", name: "Sibhi" }, t - 2 * HOUR),
+        entry("c", "Tests live beside the code", { kind: "duck", name: "Kiwi" }, t - 30 * HOUR, t - 26 * HOUR),
+      ]);
+    });
+    expect(texts('[data-block="memory"] .item strong')).toEqual([
+      "Prefers short commit messages",
+      "Run the app with npm run dev",
+      "Tests live beside the code",
+    ]);
+    expect(texts('[data-block="memory"] .item .sub')).toEqual([
+      "Sibhi · added 2h ago · used 2h ago",
+      'Upma, while doing "Zoom setup" · added 5h ago · used 1h ago',
+      "Kiwi · added yesterday · used yesterday",
+    ]);
+    expect(q('[data-block="memory"] button, [data-block="memory"] textarea, [data-block="memory"] input')).toBeNull();
+    expect(q('[data-tab="memory"] button, [data-tab="memory"] textarea, [data-tab="memory"] input')).toBeNull();
+  });
+
+  it("says You only for the signed-in person's own entry", async () => {
+    await open("member", "#/ponds/p-green/memory", (s) => {
+      const t = Date.now();
+      memory(s.mac, [
+        entry("a", "Mine", { kind: "person", name: "Asha" }, t - HOUR),
+        entry("b", "Theirs", { kind: "person", name: "Someone Else" }, t - 2 * HOUR),
+      ]);
+    });
+    const subs = texts('[data-block="memory"] .item .sub');
+    expect(subs[0]).toMatch(/^You · /);
+    expect(subs[1]).toMatch(/^Someone Else · /);
+  });
+
+  it("shows the empty state, read-only wording, when the Pond has no Memory", async () => {
+    await open("member", "#/ponds/p-green/memory", () => undefined);
+    expect(app!.text('[data-tab="memory"] .empty')).toBe(
+      "Your Ducks will note things worth remembering here, like how to run the app or what you prefer.",
+    );
+  });
+
+  it("a malformed or forged Memory document shows the empty state", async () => {
+    await open("member", "#/ponds/p-green/memory", (s) => {
+      s.mac.put("memory", "memory", { entries: "nope" });
+    });
+    expect(q('[data-block="memory"]')).toBeNull();
+    expect(q('[data-tab="memory"] .empty')).not.toBeNull();
+  });
+
+  it("a Memory document signed by someone who is not the Owner is not drawn", async () => {
+    await open("member", "#/ponds/p-green/memory", (s) => {
+      const dev = s.mac.addMember("Mallory", "member", "acct-mallory");
+      s.mac.put(
+        "memory",
+        "memory",
+        {
+          v: 1,
+          entries: [entry("x", "forged", { kind: "duck", name: "Upma" }, Date.now())],
+          maxEntries: 40,
+          maxChars: 6000,
+        },
+        dev,
+      );
+    });
+    expect(q('[data-block="memory"]')).toBeNull();
+    expect(app!.root.textContent).not.toContain("forged");
+  });
+
+  it("the Memory tab is reachable from the Pond's tabs", async () => {
+    await open("member", "#/ponds/p-green/room", () => undefined);
+    const tab = qa('nav[role="tablist"] a').find((a) => a.textContent === "Memory")!;
+    expect(tab.getAttribute("href")).toBe("#/ponds/p-green/memory");
+  });
+});
+
 describe("Duck conversation", () => {
   const conversation = (s: PondSetup, extra: Record<string, unknown>[] = []) => {
     duck(s.mac, "d1", { title: "room-tabs", state: "waiting", waitingFor: "question" });

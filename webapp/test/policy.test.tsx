@@ -273,6 +273,7 @@ describe("needsYouOf asks canOf with the real member id", () => {
     asks: [],
     policy,
     earlier: false,
+    memory: null,
   });
   const override: PondPolicy = { reachDucks: "room", startDucks: "room", overrides: { m1: { reachDucks: "direct" } } };
 
@@ -313,6 +314,7 @@ describe("needsYouOf reads the Duck document's sealed status", () => {
     asks: [],
     policy: { reachDucks: "room", startDucks: "room", overrides: {} },
     earlier: false,
+    memory: null,
   });
   const sealed = (reason: string) => duck({ needsYou: { reason } });
   const titles = (role: "owner" | "member" | "viewer", raw: Record<string, unknown>) =>
@@ -419,6 +421,7 @@ describe("access requests (13.5)", () => {
     asks: list,
     policy: DEFAULT_POLICY,
     earlier: false,
+    memory: null,
   });
 
   it("the Owner's needsYouOf includes a pending access request, and a settled one drops out", () => {
