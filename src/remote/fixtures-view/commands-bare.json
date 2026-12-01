@@ -1,0 +1,845 @@
+{
+  "accountLink-bare": {
+    "write": true,
+    "result": {
+      "id": "accountLink-bare",
+      "status": "refused",
+      "reason": "This Mac can't link an account here."
+    }
+  },
+  "accountLink-chat": {
+    "write": true,
+    "result": {
+      "id": "accountLink-chat",
+      "status": "refused",
+      "reason": "This Mac can't link an account here."
+    }
+  },
+  "accountLink-shaped": {
+    "write": true,
+    "result": {
+      "id": "accountLink-shaped",
+      "status": "refused",
+      "reason": "This Mac can't link an account here."
+    }
+  },
+  "accountUnlink-bare": {
+    "write": true,
+    "result": {
+      "id": "accountUnlink-bare",
+      "status": "refused",
+      "reason": "No account is linked."
+    }
+  },
+  "accountUnlink-chat": {
+    "write": true,
+    "result": {
+      "id": "accountUnlink-chat",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "accountUnlink-shaped": {
+    "write": true,
+    "result": {
+      "id": "accountUnlink-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "answer-bare": {
+    "write": true,
+    "result": {
+      "id": "answer-bare",
+      "status": "refused",
+      "reason": "This Mac can't answer questions from a phone."
+    }
+  },
+  "answer-chat": {
+    "write": true,
+    "result": {
+      "id": "answer-chat",
+      "status": "refused",
+      "reason": "This Mac can't answer questions from a phone."
+    }
+  },
+  "answer-shaped": {
+    "write": true,
+    "result": {
+      "id": "answer-shaped",
+      "status": "refused",
+      "reason": "This Mac can't answer questions from a phone."
+    }
+  },
+  "archive-bare": {
+    "write": true,
+    "result": {
+      "id": "archive-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "archive-chat": {
+    "write": true,
+    "result": {
+      "id": "archive-chat",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "archive-shaped": {
+    "write": true,
+    "result": {
+      "id": "archive-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "attach-bare": {
+    "write": true,
+    "result": {
+      "id": "attach-bare",
+      "status": "refused",
+      "reason": "Not a photo this Mac understands."
+    }
+  },
+  "attach-chat": {
+    "write": true,
+    "result": {
+      "id": "attach-chat",
+      "status": "refused",
+      "reason": "Not a photo this Mac understands."
+    }
+  },
+  "attach-shaped": {
+    "write": true,
+    "result": {
+      "id": "attach-shaped",
+      "status": "refused",
+      "reason": "Not a photo this Mac understands."
+    }
+  },
+  "awake-bare": {
+    "write": true,
+    "result": {
+      "id": "awake-bare",
+      "status": "refused",
+      "reason": "This Mac can't be kept awake from a phone."
+    }
+  },
+  "awake-chat": {
+    "write": true,
+    "result": {
+      "id": "awake-chat",
+      "status": "refused",
+      "reason": "This Mac can't be kept awake from a phone."
+    }
+  },
+  "awake-shaped": {
+    "write": true,
+    "result": {
+      "id": "awake-shaped",
+      "status": "refused",
+      "reason": "This Mac can't be kept awake from a phone."
+    }
+  },
+  "claudeAccount-bare": {
+    "write": true,
+    "result": {
+      "id": "claudeAccount-bare",
+      "status": "refused",
+      "reason": "This Mac can't switch Claude accounts from a phone."
+    }
+  },
+  "claudeAccount-chat": {
+    "write": true,
+    "result": {
+      "id": "claudeAccount-chat",
+      "status": "refused",
+      "reason": "This Mac can't switch Claude accounts from a phone."
+    }
+  },
+  "claudeAccount-shaped": {
+    "write": true,
+    "result": {
+      "id": "claudeAccount-shaped",
+      "status": "refused",
+      "reason": "This Mac can't switch Claude accounts from a phone."
+    }
+  },
+  "cliq-bare": {
+    "write": true,
+    "result": {
+      "id": "cliq-bare",
+      "status": "refused",
+      "reason": "This Mac can't set up Cliq from a phone."
+    }
+  },
+  "cliq-chat": {
+    "write": true,
+    "result": {
+      "id": "cliq-chat",
+      "status": "refused",
+      "reason": "This Mac can't set up Cliq from a phone."
+    }
+  },
+  "cliq-shaped": {
+    "write": true,
+    "result": {
+      "id": "cliq-shaped",
+      "status": "refused",
+      "reason": "This Mac can't set up Cliq from a phone."
+    }
+  },
+  "close-bare": {
+    "write": true,
+    "result": {
+      "id": "close-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "close-chat": {
+    "write": true,
+    "result": {
+      "id": "close-chat",
+      "status": "refused",
+      "reason": "This Mac can't close a chat from a phone."
+    }
+  },
+  "close-shaped": {
+    "write": true,
+    "result": {
+      "id": "close-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "controls-bare": {
+    "write": true,
+    "result": {
+      "id": "controls-bare",
+      "status": "refused",
+      "reason": "This Mac can't be controlled from a phone."
+    }
+  },
+  "controls-chat": {
+    "write": true,
+    "result": {
+      "id": "controls-chat",
+      "status": "refused",
+      "reason": "This Mac can't be controlled from a phone."
+    }
+  },
+  "controls-shaped": {
+    "write": true,
+    "result": {
+      "id": "controls-shaped",
+      "status": "refused",
+      "reason": "This Mac can't be controlled from a phone."
+    }
+  },
+  "diff-bare": {
+    "write": true,
+    "result": {
+      "id": "diff-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "diff-chat": {
+    "write": true,
+    "result": {
+      "id": "diff-chat",
+      "status": "refused",
+      "reason": "This Mac can't show changes on a phone."
+    }
+  },
+  "diff-shaped": {
+    "write": true,
+    "result": {
+      "id": "diff-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "history-bare": {
+    "write": true,
+    "result": {
+      "id": "history-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "history-chat": {
+    "write": true,
+    "result": {
+      "id": "history-chat",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "history-shaped": {
+    "write": true,
+    "result": {
+      "id": "history-shaped",
+      "status": "refused",
+      "reason": "This Mac can't send earlier messages to a phone."
+    }
+  },
+  "hotspot-bare": {
+    "write": true,
+    "result": {
+      "id": "hotspot-bare",
+      "status": "refused",
+      "reason": "This Mac can't use a hotspot from a phone."
+    }
+  },
+  "hotspot-chat": {
+    "write": true,
+    "result": {
+      "id": "hotspot-chat",
+      "status": "refused",
+      "reason": "This Mac can't use a hotspot from a phone."
+    }
+  },
+  "hotspot-shaped": {
+    "write": true,
+    "result": {
+      "id": "hotspot-shaped",
+      "status": "refused",
+      "reason": "This Mac can't use a hotspot from a phone."
+    }
+  },
+  "image-bare": {
+    "write": true,
+    "result": {
+      "id": "image-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "image-chat": {
+    "write": true,
+    "result": {
+      "id": "image-chat",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "image-shaped": {
+    "write": true,
+    "result": {
+      "id": "image-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "lidActions-bare": {
+    "write": true,
+    "result": {
+      "id": "lidActions-bare",
+      "status": "refused",
+      "reason": "This Mac can't change its lid settings from a phone."
+    }
+  },
+  "lidActions-chat": {
+    "write": true,
+    "result": {
+      "id": "lidActions-chat",
+      "status": "refused",
+      "reason": "This Mac can't change its lid settings from a phone."
+    }
+  },
+  "lidActions-shaped": {
+    "write": true,
+    "result": {
+      "id": "lidActions-shaped",
+      "status": "refused",
+      "reason": "This Mac can't change its lid settings from a phone."
+    }
+  },
+  "media-bare": {
+    "write": true,
+    "result": {
+      "id": "media-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "media-chat": {
+    "write": true,
+    "result": {
+      "id": "media-chat",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "media-shaped": {
+    "write": true,
+    "result": {
+      "id": "media-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "native-bare": {
+    "write": true,
+    "result": {
+      "id": "native-bare",
+      "status": "refused",
+      "reason": "This Mac can't take Squeak chat actions from a phone."
+    }
+  },
+  "native-chat": {
+    "write": true,
+    "result": {
+      "id": "native-chat",
+      "status": "refused",
+      "reason": "This Mac can't take Squeak chat actions from a phone."
+    }
+  },
+  "native-shaped": {
+    "write": true,
+    "result": {
+      "id": "native-shaped",
+      "status": "refused",
+      "reason": "This Mac can't take Squeak chat actions from a phone."
+    }
+  },
+  "notify-bare": {
+    "write": true,
+    "result": {
+      "id": "notify-bare",
+      "status": "refused",
+      "reason": "This Mac can't change notifications from a phone."
+    }
+  },
+  "notify-chat": {
+    "write": true,
+    "result": {
+      "id": "notify-chat",
+      "status": "refused",
+      "reason": "This Mac can't change notifications from a phone."
+    }
+  },
+  "notify-shaped": {
+    "write": true,
+    "result": {
+      "id": "notify-shaped",
+      "status": "refused",
+      "reason": "This Mac can't change notifications from a phone."
+    }
+  },
+  "pond-bare": {
+    "write": true,
+    "result": {
+      "id": "pond-bare",
+      "status": "refused",
+      "reason": "This Mac can't change ponds from a phone."
+    }
+  },
+  "pond-chat": {
+    "write": true,
+    "result": {
+      "id": "pond-chat",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "pond-shaped": {
+    "write": true,
+    "result": {
+      "id": "pond-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "presets-bare": {
+    "write": true,
+    "result": {
+      "id": "presets-bare",
+      "status": "refused",
+      "reason": "This Mac can't change presets from a phone."
+    }
+  },
+  "presets-chat": {
+    "write": true,
+    "result": {
+      "id": "presets-chat",
+      "status": "refused",
+      "reason": "This Mac can't change presets from a phone."
+    }
+  },
+  "presets-shaped": {
+    "write": true,
+    "result": {
+      "id": "presets-shaped",
+      "status": "refused",
+      "reason": "This Mac can't change presets from a phone."
+    }
+  },
+  "queue-bare": {
+    "write": true,
+    "result": {
+      "id": "queue-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "queue-chat": {
+    "write": true,
+    "result": {
+      "id": "queue-chat",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "queue-shaped": {
+    "write": true,
+    "result": {
+      "id": "queue-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "rename-bare": {
+    "write": true,
+    "result": {
+      "id": "rename-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "rename-chat": {
+    "write": true,
+    "result": {
+      "id": "rename-chat",
+      "status": "refused",
+      "reason": "This Mac can't rename a chat from a phone."
+    }
+  },
+  "rename-shaped": {
+    "write": true,
+    "result": {
+      "id": "rename-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "sendDefault-bare": {
+    "write": true,
+    "result": {
+      "id": "sendDefault-bare",
+      "status": "refused",
+      "reason": "This Mac can't change that from a phone."
+    }
+  },
+  "sendDefault-chat": {
+    "write": true,
+    "result": {
+      "id": "sendDefault-chat",
+      "status": "refused",
+      "reason": "This Mac can't change that from a phone."
+    }
+  },
+  "sendDefault-shaped": {
+    "write": true,
+    "result": {
+      "id": "sendDefault-shaped",
+      "status": "refused",
+      "reason": "This Mac can't change that from a phone."
+    }
+  },
+  "setup-bare": {
+    "write": true,
+    "result": {
+      "id": "setup-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "setup-chat": {
+    "write": true,
+    "result": {
+      "id": "setup-chat",
+      "status": "refused",
+      "reason": "This Mac can't change a chat's model from a phone."
+    }
+  },
+  "setup-shaped": {
+    "write": true,
+    "result": {
+      "id": "setup-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "start-bare": {
+    "write": true,
+    "result": {
+      "id": "start-bare",
+      "status": "refused",
+      "reason": "This Mac can't start chats from a phone."
+    }
+  },
+  "start-chat": {
+    "write": true,
+    "result": {
+      "id": "start-chat",
+      "status": "refused",
+      "reason": "This Mac can't start chats from a phone."
+    }
+  },
+  "start-shaped": {
+    "write": true,
+    "result": {
+      "id": "start-shaped",
+      "status": "refused",
+      "reason": "This Mac can't start chats from a phone."
+    }
+  },
+  "stats-bare": {
+    "write": true,
+    "result": {
+      "id": "stats-bare",
+      "status": "refused",
+      "reason": "Not a range this Mac understands."
+    }
+  },
+  "stats-chat": {
+    "write": true,
+    "result": {
+      "id": "stats-chat",
+      "status": "refused",
+      "reason": "Not a range this Mac understands."
+    }
+  },
+  "stats-shaped": {
+    "write": true,
+    "result": {
+      "id": "stats-shaped",
+      "status": "sent",
+      "stats": {}
+    }
+  },
+  "stop-bare": {
+    "write": true,
+    "result": {
+      "id": "stop-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "stop-chat": {
+    "write": true,
+    "result": {
+      "id": "stop-chat",
+      "status": "refused",
+      "reason": "That chat isn't on your phone any more."
+    }
+  },
+  "stop-shaped": {
+    "write": true,
+    "result": {
+      "id": "stop-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "subagent-bare": {
+    "write": true,
+    "result": {
+      "id": "subagent-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "subagent-chat": {
+    "write": true,
+    "result": {
+      "id": "subagent-chat",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "subagent-shaped": {
+    "write": true,
+    "result": {
+      "id": "subagent-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "telegram-bare": {
+    "write": true,
+    "result": {
+      "id": "telegram-bare",
+      "status": "refused",
+      "reason": "This Mac can't set up Telegram from a phone."
+    }
+  },
+  "telegram-chat": {
+    "write": true,
+    "result": {
+      "id": "telegram-chat",
+      "status": "refused",
+      "reason": "This Mac can't set up Telegram from a phone."
+    }
+  },
+  "telegram-shaped": {
+    "write": true,
+    "result": {
+      "id": "telegram-shaped",
+      "status": "refused",
+      "reason": "This Mac can't set up Telegram from a phone."
+    }
+  },
+  "telegramAvatar-bare": {
+    "write": true,
+    "result": {
+      "id": "telegramAvatar-bare",
+      "status": "refused",
+      "reason": "This Mac can't set the Telegram photo from a phone."
+    }
+  },
+  "telegramAvatar-chat": {
+    "write": true,
+    "result": {
+      "id": "telegramAvatar-chat",
+      "status": "refused",
+      "reason": "This Mac can't set the Telegram photo from a phone."
+    }
+  },
+  "telegramAvatar-shaped": {
+    "write": true,
+    "result": {
+      "id": "telegramAvatar-shaped",
+      "status": "refused",
+      "reason": "This Mac can't set the Telegram photo from a phone."
+    }
+  },
+  "usage-bare": {
+    "write": true,
+    "result": {
+      "id": "usage-bare",
+      "status": "sent",
+      "refreshed": true,
+      "throttled": false
+    }
+  },
+  "usage-chat": {
+    "write": true,
+    "result": {
+      "id": "usage-chat",
+      "status": "sent",
+      "refreshed": true,
+      "throttled": false
+    }
+  },
+  "usage-shaped": {
+    "write": true,
+    "result": {
+      "id": "usage-shaped",
+      "status": "sent",
+      "refreshed": true,
+      "throttled": false
+    }
+  },
+  "voice-bare": {
+    "write": true,
+    "result": {
+      "id": "voice-bare",
+      "status": "refused",
+      "reason": "This Mac can't change phone calls from a phone."
+    }
+  },
+  "voice-chat": {
+    "write": true,
+    "result": {
+      "id": "voice-chat",
+      "status": "refused",
+      "reason": "This Mac can't change phone calls from a phone."
+    }
+  },
+  "voice-shaped": {
+    "write": true,
+    "result": {
+      "id": "voice-shaped",
+      "status": "refused",
+      "reason": "This Mac can't change phone calls from a phone."
+    }
+  },
+  "voiceSample-bare": {
+    "write": true,
+    "result": {
+      "id": "voiceSample-bare",
+      "status": "refused",
+      "reason": "This Mac can't send a voice sample to a phone."
+    }
+  },
+  "voiceSample-chat": {
+    "write": true,
+    "result": {
+      "id": "voiceSample-chat",
+      "status": "refused",
+      "reason": "This Mac can't send a voice sample to a phone."
+    }
+  },
+  "voiceSample-shaped": {
+    "write": true,
+    "result": {
+      "id": "voiceSample-shaped",
+      "status": "refused",
+      "reason": "This Mac can't send a voice sample to a phone."
+    }
+  },
+  "work-bare": {
+    "write": true,
+    "result": {
+      "id": "work-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "work-chat": {
+    "write": true,
+    "result": {
+      "id": "work-chat",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "work-shaped": {
+    "write": true,
+    "result": {
+      "id": "work-shaped",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "workspace-bare": {
+    "write": true,
+    "result": {
+      "id": "workspace-bare",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "workspace-chat": {
+    "write": true,
+    "result": {
+      "id": "workspace-chat",
+      "status": "refused",
+      "reason": "Not a request this Mac understands."
+    }
+  },
+  "workspace-shaped": {
+    "write": true,
+    "result": {
+      "id": "workspace-shaped",
+      "status": "refused",
+      "reason": "This Mac can't do that from a phone."
+    }
+  }
+}
