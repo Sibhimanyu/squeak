@@ -61,7 +61,8 @@ async function rig(
     store,
     ownerName: () => "Sam",
     members: () => 1,
-    deliver: async (id, text) => void (await host.send(id, text, { room: true })),
+    deliver: async (id, text, o) =>
+      void (await host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) })),
   });
   const jobs = new RoomTasks({
     store,
@@ -218,5 +219,48 @@ describe("a message typed in the Duck's own chat", () => {
     await r.answer("On it.");
     expect(r.jobs.list(r.project.id)).toHaveLength(0);
     expect(r.roomPosts().filter((p) => p.kind === "message")).toHaveLength(0);
+  });
+});
+
+describe("a mention carries a fromRoom link into the Duck's chat (16.1b)", () => {
+  const started = (r: Awaited<ReturnType<typeof rig>>) =>
+    r.host.timelinePage(r.k.id, { since: 0 }).events.filter((e) => e.type === "turn.started");
+
+  it("delivers one message whose turn.started names the post, and the reply still goes to the Room", async () => {
+    const r = await rig();
+    const res = await r.call("POST", `/native/projects/${r.project.id}/room`, {
+      text: "@Pickle what does the clock say?",
+    });
+    expect(res.status).toBe(201);
+    await tick(10);
+    const post = r.roomPosts().find((p) => p.kind === "message")!;
+    expect(r.runners[0]!.sent.filter((t) => t.includes("what does the clock say?"))).toHaveLength(1);
+    const linked = started(r).filter((e) => (e as { fromRoom?: unknown }).fromRoom);
+    expect(linked).toHaveLength(1);
+    expect((linked[0] as { fromRoom?: { postId: string } }).fromRoom).toEqual({ postId: post.id });
+    // the same link is on the chat item the route serves
+    const served = (await (await r.call("GET", `/native/sessions/${r.k.id}/timeline?since=0`)).json()) as {
+      events: { type: string; fromRoom?: { postId: string } }[];
+    };
+    expect(served.events.find((e) => e.type === "turn.started" && e.fromRoom)?.fromRoom).toEqual({ postId: post.id });
+    await r.answer("It is noon.");
+    expect(r.roomPosts().some((p) => p.id.startsWith(FINISH_ID_PREFIX) && p.authorName === "Pickle")).toBe(true);
+  });
+
+  it("a mention that waits in the queue keeps its link when the turn starts", async () => {
+    const r = await rig();
+    r.runners[0]!.hooks.onStatus("working");
+    r.room.post({
+      projectId: r.project.id,
+      author: { kind: "person", name: "Sam" },
+      kind: "message",
+      text: "@Pickle what does the clock say?",
+    });
+    await tick(10);
+    r.runners[0]!.hooks.onTurnEnd("idle");
+    await tick(30);
+    const post = r.roomPosts().find((p) => p.kind === "message")!;
+    const linked = started(r).filter((e) => (e as { fromRoom?: unknown }).fromRoom);
+    expect(linked.map((e) => (e as { fromRoom: { postId: string } }).fromRoom.postId)).toEqual([post.id]);
   });
 });

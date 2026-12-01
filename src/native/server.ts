@@ -214,6 +214,7 @@ export class NativeServer {
           return host.send(id, text, {
             room: true,
             mode: "steer",
+            ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
             ...(o?.onSteered ? { onSteered: o.onSteered } : {}),
           });
         },

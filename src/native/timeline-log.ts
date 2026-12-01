@@ -9,6 +9,7 @@ import {
   type TimelineEvent,
   type TurnOutcome,
 } from "./timeline.js";
+import type { FromRoom } from "../shared/timeline-event.js";
 import type { MessageAuthor } from "./types.js";
 
 type Db = InstanceType<typeof Database>;
@@ -288,6 +289,7 @@ export class TimelineRecorder {
       clientNonce?: string | undefined;
       queuedId?: string | undefined;
       room?: boolean | undefined;
+      fromRoom?: FromRoom | undefined;
       at: string;
     },
   ): void {
@@ -302,6 +304,7 @@ export class TimelineRecorder {
       author?: MessageAuthor | undefined;
       clientNonce?: string | undefined;
       waiting?: boolean | undefined;
+      fromRoom?: FromRoom | undefined;
       at: string;
     },
   ): void {

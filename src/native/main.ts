@@ -102,7 +102,12 @@ export async function runHost(supportDir: string): Promise<void> {
     helpers: (id) => host.helpersOf(id),
     accessRequests: (projectId) => flotilla?.service?.ownerRequests(projectId) ?? [],
     deliver: (id, text, o) =>
-      host.send(id, text, { room: true, mode: "steer", ...(o?.onSteered ? { onSteered: o.onSteered } : {}) }),
+      host.send(id, text, {
+        room: true,
+        mode: "steer",
+        ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
+        ...(o?.onSteered ? { onSteered: o.onSteered } : {}),
+      }),
   });
   attachSqueakPosts(host, store, room);
   try {
