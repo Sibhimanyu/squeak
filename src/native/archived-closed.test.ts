@@ -88,3 +88,19 @@ describe("the archive routes are Closed", () => {
     expect(on.json).toMatchObject({ open: true });
   });
 });
+
+describe("closing a tab leaves a question open (08.2)", () => {
+  it("POST archive on a Duck waiting on a question keeps the question; only Stop stands it down", async () => {
+    const h = rig();
+    const s = h.chat("Asker");
+    const q = h.store.createRequest(s.id, "question", {
+      input: { questions: [{ question: "Which one?", options: [] }] },
+    });
+    h.store.setStatus(s.id, "awaiting_answer");
+    const off = await h.call("POST", `/native/sessions/${s.id}/archive`, {});
+    expect(off.json).toMatchObject({ ok: true, open: false });
+    expect(h.store.duckOf(s.id).state).toBe("closed");
+    expect(h.store.openRequests(s.id).map((r) => r.id)).toEqual([q.id]);
+    expect(h.store.getSession(s.id)?.status).toBe("awaiting_answer");
+  });
+});
