@@ -14,6 +14,7 @@ import { logger } from "../utils/logger.js";
 import type { HostEvent } from "./host.js";
 import type { FileClash } from "./file-locks.js";
 import type { DuckRow, DuckState, NativeStore, RoomAuthorKind, RoomLevel, RoomPostKind, RoomPostRow } from "./store.js";
+import { pondOf } from "./pond-of.js";
 import { resolveOwnerName } from "./thread-context.js";
 import {
   askOf,
@@ -280,16 +281,6 @@ export function toRoomPost(r: RoomPostRow): RoomPost {
   };
 }
 
-/** The pond a chat belongs to: its workspace's project, else the project whose folder it runs in. */
-export function projectOfSession(store: NativeStore, s: SessionRow): { id: string; name: string } | null {
-  const viaWorkspace = s.workspaceId ? (store.getWorkspace(s.workspaceId)?.projectId ?? null) : null;
-  const project =
-    (viaWorkspace ? store.getProject(viaWorkspace) : null) ??
-    store.listProjects().find((p) => path.resolve(p.rootPath) === path.resolve(s.cwd)) ??
-    null;
-  return project ? { id: project.id, name: project.name } : null;
-}
-
 export interface NewRoomPost {
   projectId: string;
   author: { kind: RoomAuthorKind; id?: string; name: string };
@@ -384,14 +375,14 @@ export class Room extends EventEmitter {
     for (const p of this.store.listProjects()) this.sessionsOf(p.id);
     for (const id of this.store.legacyDuckSessionIds()) {
       const s = this.store.getSession(id);
-      const pond = s ? projectOfSession(this.store, s) : null;
+      const pond = s ? pondOf(this.store, s, { lenient: true }) : null;
       if (s && pond) this.store.duckForSession(s.id, pond.id);
     }
   }
 
   /** The duck a chat belongs to, made when it has none. */
   duckOfSession(s: SessionRow): DuckRow | null {
-    const pond = projectOfSession(this.store, s);
+    const pond = pondOf(this.store, s, { lenient: true });
     return this.store.duckForSession(s.id, pond?.id ?? "");
   }
 
@@ -621,7 +612,7 @@ export class Room extends EventEmitter {
       noWake?: boolean;
     },
   ): RoomPostRow | null {
-    const pond = projectOfSession(this.store, s);
+    const pond = pondOf(this.store, s, { lenient: true });
     if (!pond) throw new RoomError("This chat isn't in a pond, so it has no room to post to.");
     if ((input.level ?? "room") === "room" && STATUS_KINDS.includes(input.kind)) {
       if (this.quietFor(pond.id)) return null;
@@ -1002,7 +993,7 @@ export class Room extends EventEmitter {
     if (f) f.last = this.now();
     try {
       const s = this.store.getSession(sessionId);
-      const pond = s ? projectOfSession(this.store, s) : null;
+      const pond = s ? pondOf(this.store, s, { lenient: true }) : null;
       const base = s ? this.reader.turns(sessionId).find((x) => x.turnId === turnId) : undefined;
       if (!s || !pond || !base?.room) return;
       this.emit("turn", { projectId: pond.id, turn: this.toTurn(s, base) });
@@ -1288,7 +1279,10 @@ export class Room extends EventEmitter {
   }
 
   /** One chat as a room thread (a `thread` frame carries it alone). */
-  threadOf(s: SessionRow, marks = this.store.latestRoomMarks(projectIdOf(this.store, s))): RoomThread {
+  threadOf(
+    s: SessionRow,
+    marks = this.store.latestRoomMarks(pondOf(this.store, s, { lenient: true })?.id ?? ""),
+  ): RoomThread {
     const m = marks.get(s.id);
     const ended = this.log.lastEnded(s.id);
     const endedAt = ended ? Date.parse(ended.at) : NaN;
@@ -1507,10 +1501,6 @@ export function mentions(text: string, name: string): boolean {
 function isDucklingStep(event: object): boolean {
   const e = event as { kind?: string; label?: string };
   return e.kind === "tool" && typeof e.label === "string" && e.label.startsWith("Start ");
-}
-
-function projectIdOf(store: NativeStore, s: SessionRow): string {
-  return projectOfSession(store, s)?.id ?? "";
 }
 
 /** What a chat's Duck is called when it has no name: a short label from the chat's title, never "Claude" or "Codex". */

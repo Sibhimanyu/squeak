@@ -33,6 +33,7 @@ import { ClaudeRunner } from "./claude-runner.js";
 import { CodexRunner } from "./codex-runner.js";
 import { logger } from "../utils/logger.js";
 import { activeBranches, ducksOwnBranch, joinedStreamDirs, mainReadOnlyRoot } from "./placement.js";
+import { pondOf } from "./pond-of.js";
 import { streamEdits } from "./stream-edits.js";
 import { resolveOwnerName, threadContextFor, withSender } from "./thread-context.js";
 import { needsYouReason } from "../fleet/needs-you.js";
@@ -433,8 +434,7 @@ export class SessionHost extends EventEmitter {
   /** The context size at which this chat compacts itself (its project's setting; 90% of the model's window by default; null = off). */
   compactThreshold(s: SessionRow): number | null {
     if (s.agent !== "claude") return null;
-    const ws = s.workspaceId ? this.store.getWorkspace(s.workspaceId) : null;
-    const project = ws ? this.store.getProject(ws.projectId) : this.store.getProjectByRoot(s.cwd);
+    const project = pondOf(this.store, s);
     return autoCompactThreshold(project ? this.store.getProjectSettings(project.id).autoCompactTokens : null, s.model);
   }
 
@@ -456,7 +456,7 @@ export class SessionHost extends EventEmitter {
   private contextNote(s: SessionRow): string {
     const ws = s.workspaceId ? this.store.getWorkspace(s.workspaceId) : null;
     // A chat in a plain-folder pond runs in the folder itself, with no stream.
-    const folderPond = ws ? null : this.store.getProjectByRoot(s.cwd);
+    const folderPond = ws ? null : pondOf(this.store, { workspaceId: null, cwd: s.cwd });
     // Ducks own their branch: Main of a git pond is a place too, and the duck is told where it is and what is active.
     const own = ducksOwnBranch();
     const gitMain = own && !ws && folderPond?.kind === "git" && folderPond.rootPath === s.cwd ? folderPond : null;
@@ -1543,7 +1543,7 @@ export class SessionHost extends EventEmitter {
   private guardEdit(sessionId: string, files: string[]): string | null {
     const s = this.store.getSession(sessionId);
     if (!s || s.workspaceId) return null;
-    const pond = this.store.getProjectByRoot(s.cwd);
+    const pond = pondOf(this.store, s, { own: true });
     if (!pond) return null;
     // A Duck in a Git Pond runs in Main (read-only) and edits the Streams it joined by path: those are what it locks.
     if (pond.kind === "git") {
@@ -2003,7 +2003,7 @@ export class SessionHost extends EventEmitter {
   // checkpoints, fork, edit
 
   private keepsNoCheckpoints(cwd: string): boolean {
-    return this.store.getProjectByRoot(cwd)?.kind === "folder";
+    return pondOf(this.store, { workspaceId: null, cwd })?.kind === "folder";
   }
 
   async turns(id: string): Promise<TurnInfo[]> {

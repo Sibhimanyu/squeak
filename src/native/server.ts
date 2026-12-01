@@ -51,6 +51,7 @@ import { HistoryError, VersionHistory } from "./version-history.js";
 import { mainBranchSoon } from "./main-place.js";
 import { PondChangesReader } from "./pond-changes.js";
 import { ducksOwnBranch, Placement, PlacementError, parsePlace } from "./placement.js";
+import { pondOf } from "./pond-of.js";
 import { logger } from "../utils/logger.js";
 
 export const DEFAULT_HOST_PORT = 8479;
@@ -579,7 +580,7 @@ export class NativeServer {
         native: true,
         workspaceId: s.workspaceId,
         // A Main chat has no workspace: its folder is its project's root, so the root names the project.
-        ...(s.workspaceId ? {} : { projectId: store.getProjectByRoot(s.cwd)?.id ?? null }),
+        ...(s.workspaceId ? {} : { projectId: pondOf(store, s, { own: true })?.id ?? null }),
         cwd: s.cwd,
         lastActivityAt: s.updatedAt,
         state: isWaitingStatus(s.status)

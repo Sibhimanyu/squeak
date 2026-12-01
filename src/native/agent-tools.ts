@@ -22,7 +22,8 @@ import { clipAtWord } from "./room-handoff-summary.js";
 import { newestClaude } from "./chat-starter.js";
 import { builtinChatModels } from "./model-catalog.js";
 import { ducksOwnBranch, Placement, PlacementError } from "./placement.js";
-import { agentName, projectOfSession, Room, RoomError, ROOM_MAX_TEXT } from "./room.js";
+import { agentName, Room, RoomError, ROOM_MAX_TEXT } from "./room.js";
+import { pondOf } from "./pond-of.js";
 import { createdLine, joinedLine, leftLine, RULE } from "./room-voice.js";
 import type { DiffCommentRow, NativeStore } from "./store.js";
 import { NO_CHANGES, NO_STREAMS } from "./version-history.js";
@@ -659,7 +660,7 @@ export class AgentTools {
         const { real, relative, size } = this.fileToShow(s, file);
         this.shown.push({ from: s.id, at: this.now() });
         const shownPath = path.join(s.cwd, relative);
-        const pond = this.pondOf(s);
+        const pond = pondOf(this.deps.store, s, { lenient: true });
         if (pond) {
           // The Artifacts tab lists what ducks showed; a failed note must never fail the show itself.
           try {
@@ -727,7 +728,7 @@ export class AgentTools {
         const detail = this.canvasOp(() => readCanvas(dir));
         const relative = path.relative(fs.realpathSync(s.cwd), dir);
         const shownPath = path.join(s.cwd, relative);
-        const pond = this.pondOf(s);
+        const pond = pondOf(this.deps.store, s, { lenient: true });
         if (pond) {
           try {
             const duck = this.deps.store.duckBySession(s.id);
@@ -816,12 +817,12 @@ export class AgentTools {
 
   /** A chat in a plain-folder pond's own folder: no workspace, no repository. */
   private inFolderPond(s: SessionRow): boolean {
-    return !s.workspaceId && this.deps.store.getProjectByRoot(s.cwd)?.kind === "folder";
+    return pondOf(this.deps.store, s, { own: true })?.kind === "folder";
   }
 
   /** A chat in a git pond's own folder: Main. */
   private inMain(s: SessionRow): boolean {
-    return !s.workspaceId && this.deps.store.getProjectByRoot(s.cwd)?.kind === "git";
+    return pondOf(this.deps.store, s, { own: true })?.kind === "git";
   }
 
   private async diff(s: SessionRow, file: string | undefined, stat: boolean): Promise<string> {
@@ -884,11 +885,6 @@ export class AgentTools {
     return s.workspaceId ? (this.deps.store.getWorkspace(s.workspaceId)?.projectId ?? null) : null;
   }
 
-  /** The pond (project) this chat belongs to: its workspace's project, else the project whose folder it runs in. */
-  private pondOf(s: SessionRow): { id: string; name: string } | null {
-    return projectOfSession(this.deps.store, s);
-  }
-
   private roomOf(): Room {
     if (!this.deps.room) throw new ToolError("The room isn't available here.");
     return this.deps.room;
@@ -896,7 +892,7 @@ export class AgentTools {
 
   private postToRoom(s: SessionRow, args: Record<string, unknown>): string {
     const room = this.roomOf();
-    const mine = this.pondOf(s);
+    const mine = pondOf(this.deps.store, s, { lenient: true });
     if (!mine) throw new ToolError("This chat isn't in a pond, so it has no room to post to.");
     const kind = args.kind;
     if (
@@ -917,7 +913,7 @@ export class AgentTools {
     if (args.toChatId !== undefined) {
       if (typeof args.toChatId !== "string") throw new ToolError("toChatId must be a chat id.");
       const target = this.deps.store.getSession(args.toChatId);
-      const there = target ? this.pondOf(target) : null;
+      const there = target ? pondOf(this.deps.store, target, { lenient: true }) : null;
       if (!target || there?.id !== mine.id) throw new ToolError("toChatId must be a chat in this pond.");
       toSessionId = target.id;
     }
@@ -989,7 +985,7 @@ export class AgentTools {
 
   private jobsOf(s: SessionRow): { jobs: RoomTasks; pond: { id: string; name: string } } {
     if (!this.deps.jobs) throw new ToolError("Jobs aren't available here.");
-    const pond = projectOfSession(this.deps.store, s);
+    const pond = pondOf(this.deps.store, s, { lenient: true });
     if (!pond) throw new ToolError("This chat isn't in a pond, so it has no jobs.");
     return { jobs: this.deps.jobs, pond };
   }
@@ -1047,7 +1043,7 @@ export class AgentTools {
 
   private readRoom(s: SessionRow, args: Record<string, unknown>): string {
     const room = this.roomOf();
-    const mine = this.pondOf(s);
+    const mine = pondOf(this.deps.store, s, { lenient: true });
     if (!mine) throw new ToolError("This chat isn't in a pond, so it has no room.");
     const last =
       typeof args.last === "number" && Number.isInteger(args.last) ? Math.min(50, Math.max(1, args.last)) : 20;
@@ -1082,7 +1078,7 @@ export class AgentTools {
   private async pondTool(s: SessionRow, name: string, args: Record<string, unknown>): Promise<string> {
     const pond = this.deps.pond;
     if (!pond) throw new ToolError("Pond upkeep isn't available here.");
-    const mine = this.pondOf(s);
+    const mine = pondOf(this.deps.store, s, { lenient: true });
     if (!mine) throw new ToolError("This chat isn't in a pond (a Squeak project), so there is nothing to change.");
     const { prefs } = pond;
     if (name === "pond_appearance") {
@@ -1264,7 +1260,7 @@ export class AgentTools {
   }
 
   private noteCanvasChanged(s: SessionRow, dir: string): void {
-    const pond = this.pondOf(s);
+    const pond = pondOf(this.deps.store, s, { lenient: true });
     // The Task's done line will carry a card for it (the host attaches it, the Duck says nothing).
     this.deps.room?.noteCanvasTouched(s.id, dir);
     if (pond) this.deps.artifactShown?.(pond.id);
@@ -1342,7 +1338,7 @@ export class AgentTools {
   /** A sent message also lands in the room's agents level, from the sender; never fails the send. */
   private mirrorToRoom(s: SessionRow, toChatId: string, message: string, summary?: string): void {
     try {
-      const pond = this.pondOf(s);
+      const pond = pondOf(this.deps.store, s, { lenient: true });
       if (!this.deps.room || !pond) return;
       this.deps.room.post({
         projectId: pond.id,
@@ -1374,7 +1370,7 @@ export class AgentTools {
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     if (sessions[0]) return sessions[0].model;
     // No chat of that kind yet (a brand-new Pond): the 22.2 defaults, else the catalog's favourite for the agent.
-    const project = projectOfSession(this.deps.store, s);
+    const project = pondOf(this.deps.store, s, { lenient: true });
     const defaults = this.deps.defaultsFor?.(project?.id ?? null) ?? newestClaude();
     if (defaults.agent === agent) return defaults.model;
     const models = builtinChatModels().filter((m) => m.agent === agent);
@@ -1388,7 +1384,7 @@ export class AgentTools {
     const wanted = typeof args.duck === "string" ? args.duck.trim() : "";
     let target = s;
     if (wanted) {
-      const project = projectOfSession(store, s);
+      const project = pondOf(store, s, { lenient: true });
       const duck =
         store.duckRow(wanted) ??
         (project ? store.listDucks(project.id) : []).find((d) => d.name?.toLowerCase() === wanted.toLowerCase());
@@ -1411,7 +1407,7 @@ export class AgentTools {
     if (!placement) throw new ToolError("Placement is unavailable here.");
     const text = (k: string): string | undefined =>
       typeof args[k] === "string" && (args[k] as string).trim() ? (args[k] as string).trim() : undefined;
-    const pondRef = projectOfSession(store, s);
+    const pondRef = pondOf(store, s, { lenient: true });
     const project = pondRef ? store.getProject(pondRef.id) : null;
     const noBranches =
       "This project is a plain folder with no git history, so it has no branches. Edit its files directly; a file is locked while another agent is editing it.";
@@ -1499,7 +1495,7 @@ export class AgentTools {
   /** One status line in the Room: a Duck joined, left or created a Stream. Never fails the tool. */
   private streamLine(s: SessionRow, text: string): void {
     const { room, store } = this.deps;
-    const project = projectOfSession(store, s);
+    const project = pondOf(store, s, { lenient: true });
     if (!room || !project) return;
     try {
       const duck = store.duckBySession(s.id);
@@ -1522,7 +1518,7 @@ export class AgentTools {
     if (!message) throw new ToolError("message is required.");
     if (message.length > LIMITS.maxMessage) throw new ToolError(`Keep it under ${LIMITS.maxMessage} characters.`);
     // The one start answer: a Duck acting in a shared Pond is held to the Pond policy, in the policy's own words.
-    const home = projectOfSession(this.deps.store, s);
+    const home = pondOf(this.deps.store, s, { lenient: true });
     const gate = home ? this.deps.startGate?.(home.id, s.id) : undefined;
     if (gate && !gate.ok) throw new ToolError(gate.sentence);
     this.prune();
