@@ -777,7 +777,7 @@ describe("host server errors", () => {
     expect(JSON.stringify(busy.json)).toContain("Stop the chat before closing it.");
     expect(h.store.duckOf(s.id).state).toBe("open");
   });
-  it("taking a chat waiting on the person closed is at once and denies what it waited on", async () => {
+  it("closing a chat waiting on the person leaves what it waits on open (08.2); Stop stands it down", async () => {
     const h = await start();
     const s = h.store.createSession({ cwd: "/tmp", agent: "claude", model: "m", permissionMode: "default" });
     h.store.createRequest(s.id, "tool", { toolName: "Bash" });
@@ -785,6 +785,10 @@ describe("host server errors", () => {
     const ok = await call(h, "POST", `/native/sessions/${s.id}/archive`, {});
     expect(ok.status).toBe(200);
     expect(h.store.duckOf(s.id).state).toBe("closed");
+    expect(h.store.getSession(s.id)?.status).toBe("awaiting_approval");
+    expect(h.store.openRequests(s.id)).toHaveLength(1);
+    const stopped = await call(h, "POST", `/native/sessions/${s.id}/archive`, { stop: true });
+    expect(stopped.status).toBe(200);
     expect(h.store.getSession(s.id)?.status).toBe("idle");
     expect(h.store.openRequests(s.id)).toEqual([]);
   });

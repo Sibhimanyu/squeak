@@ -860,7 +860,9 @@ Stream` Room lines as compact moment lines (`DuckStreams.swift`, `RailLists.swif
 - Closed (ADR 0007): keeps its name (counted as taken, so no other Duck of the Pond gets it) and can still be given work:
   a job candidate and suggestion, `open_jobs`, `claim_job`, and `hand_off toDuck` all reach it, and an
   @mention by anyone but Squeak's own lines. Any delivery that starts a turn (a person's message, a Go/Allow on a job, a
-  hand-off, an @mention) opens it. A Member's direct message from the web chat page does not (08.2).
+  hand-off, an @mention) opens it. A Member's direct message from the web chat page does not (08.2, `room-closed-ask.test.ts`). A Closed Duck that asks
+  something stays Closed: `needsYou` and the thread `ask` show in the Room and Needs you, and closing a tab
+  (`/state`, or the old `archive` route without `stop`) never denies the question (`standDown` runs only on Stop).
 - Matching ranks **ducks**: name, role and the current chat's title count 3 each, the `working` intent 2, notebook words (none now) and
   the duck's last four turns (across all its sessions) 1.5. `suggestion.sessionId` is its current session ("" for a duck
   with none), `suggestion.duckId` its id; a working duck is suggested with `state: "working"` (it can claim "after this").

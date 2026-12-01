@@ -3,6 +3,7 @@
 // ladder (the stream is SSE; interrupt and mode answer any number of extra segments), and so does the Duckling stop's
 // "POST only" answer to the other methods; Duck routes are in ducks.ts.
 import { checkWorkSplit, splitBrief } from "../../fleet/work-split.js";
+import { isWaitingStatus } from "../../shared/chat-status.js";
 import { HttpError, json } from "../../shared/router.js";
 import type { GitActions } from "../git-actions.js";
 import type { SessionHost } from "../host.js";
@@ -224,7 +225,10 @@ export function registerSessionRoutes(routes: NativeRoutes, d: SessionRouteDeps)
       if (b.stop !== undefined && typeof b.stop !== "boolean") throw new HttpError(400, "stop must be true or false");
       if (!store.getSession(id)) throw new HttpError(404, "no such session");
       // Ducks have no archive: the old routes map to Closed (and reopened).
-      if (sub === "archive") await host.standDown(id, { stop: b.stop === true });
+      // Closing a tab never answers for the Duck (ADR 0007): a Duck asking something keeps its question open, shown
+      // in the Room and in Needs you. Only an explicit Stop stands it down (denying what it waits on).
+      if (sub === "archive" && !(isWaitingStatus(store.getSession(id)!.status) && b.stop !== true))
+        await host.standDown(id, { stop: b.stop === true });
       const open = room.setOpen(id, sub === "unarchive");
       return json({ ok: true, archived: false, open });
     });
