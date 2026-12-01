@@ -18,6 +18,8 @@ module.exports = {
   INVITE_MAIL_STATE_PK: "invite-mail-state",
   COUNTER_PK: "roombytes",
   MACLINKS_PK: "maclinks",
+  /** `idem/<sha256(scope)>`: the first answer of an unsealed creating request, kept 24 h (21.6c). */
+  IDEMPOTENCY_PK: "idem",
   // Tenant tables (tenants.js).
   MAC_KEYS: "mac-keys",
   MAC_OWNERS: "mac-owners",

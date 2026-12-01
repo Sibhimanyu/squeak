@@ -177,6 +177,7 @@ const DAY_MS = 24 * HOUR_MS;
 /** The relay-owned partition keys (relay-keys.js), the invitation lifetime (people.js) and the one email normaliser and shape (ids.js). */
 const {
   DEVREQ_RATE_PK,
+  IDEMPOTENCY_PK,
   SEEN_PK,
   ASK_PK,
   ACCT_PONDS_PK,
@@ -680,30 +681,34 @@ function createRelay(deps) {
       }
       const link = parseOr(await deps.store.get("maclinks", body.macId));
       if (!link || link.userId !== user.userId) return out(403, { error: "mac" });
-      if (!(await spend(DEVREQ_RATE_PK, user.userId, 60 * 1000, DEVREQ_PER_MINUTE))) return out(429, { error: "rate" });
-      const pk = `channels/${body.macId}/devreqs`;
-      const now = Date.now();
-      let open = 0;
-      for (const r of await deps.store.list(pk)) {
-        const d = parseOr(r.json);
-        if (!d || typeof d.at !== "number" || d.at + REQUEST_TTL_MS <= now) await gone(pk, r.doc);
-        else if (d.userId === user.userId) open++;
-      }
-      if (open >= MAX_OPEN_REQUESTS) return out(429, { error: "busy" });
-      const reqId = crypto.randomBytes(18).toString("base64url");
-      const value = {
-        v: 1,
-        reqId,
-        userId: user.userId,
-        email: user.email,
-        name: body.name.trim().slice(0, 100),
-        publicKey: keys.publicKey,
-        boxKey: keys.boxKey,
-        at: now,
-      };
-      await deps.store.put(pk, reqId, JSON.stringify(value));
-      await publishNotice(pk, reqId);
-      return out(200, { reqId, expiresAt: now + REQUEST_TTL_MS });
+      const made = await once(`devreq|${user.userId}|${body.macId}`, idemKeyOf(req, body), async () => {
+        if (!(await spend(DEVREQ_RATE_PK, user.userId, 60 * 1000, DEVREQ_PER_MINUTE)))
+          return { status: 429, body: { error: "rate" } };
+        const pk = `channels/${body.macId}/devreqs`;
+        const now = Date.now();
+        let open = 0;
+        for (const r of await deps.store.list(pk)) {
+          const d = parseOr(r.json);
+          if (!d || typeof d.at !== "number" || d.at + REQUEST_TTL_MS <= now) await gone(pk, r.doc);
+          else if (d.userId === user.userId) open++;
+        }
+        if (open >= MAX_OPEN_REQUESTS) return { status: 429, body: { error: "busy" } };
+        const reqId = crypto.randomBytes(18).toString("base64url");
+        const value = {
+          v: 1,
+          reqId,
+          userId: user.userId,
+          email: user.email,
+          name: body.name.trim().slice(0, 100),
+          publicKey: keys.publicKey,
+          boxKey: keys.boxKey,
+          at: now,
+        };
+        await deps.store.put(pk, reqId, JSON.stringify(value));
+        await publishNotice(pk, reqId);
+        return { status: 200, body: { reqId, expiresAt: now + REQUEST_TTL_MS } };
+      });
+      return out(made.status, made.body);
     }
     if (method === "GET") {
       const macId = url.searchParams.get("macId");
@@ -1009,6 +1014,83 @@ function createRelay(deps) {
   }
 
   const clock = () => (deps.now ? deps.now() : Date.now());
+
+  /**
+   * Idempotent creating requests (21.6c). An unsealed creating route (an invite, a device request, a device's ask to join a Pond)
+   * may carry a key (`Idempotency-Key` header or body `key`, 8-80 of [A-Za-z0-9_.:-], the wire's IDEMPOTENCY_KEY). The first
+   * success is kept under `idem/<sha256(scope)>` for 24 h; the same key from the same account on the same route returns that
+   * answer with nothing created, queued or mailed again. A failure is never kept, so a retry after a refusal runs afresh.
+   * Sealed documents are untouched: the relay cannot read keys inside them and keeps its id and nonce defences.
+   */
+  const IDEM_KEY = /^[A-Za-z0-9_.:-]{8,80}$/;
+  const idemInFlight = new Map();
+  const idemKeyOf = (req, body) => {
+    const h = req.headers && req.headers["idempotency-key"];
+    const k = typeof h === "string" ? h : body && typeof body.key === "string" ? body.key : "";
+    return IDEM_KEY.test(k) ? k : null;
+  };
+  const idemDoc = (scope, key) => crypto.createHash("sha256").update(`${scope}|${key}`).digest("hex");
+  /**
+   * Runs `run()` (which returns {status, body, keep?}) once per (scope, key) in 24 h. Without a key it just runs. Two calls at
+   * once with one key wait on each other, so the second replays the first. No secret rests in the row: a run that answers one
+   * (a token) returns `keep`, the secret-free part stored instead of `body`, and `replay(keep)` rebuilds the answer on a repeat
+   * (a fresh token). A row past 24 h is deleted when read, and each write deletes a few more (sweepIdem).
+   */
+  async function once(scope, key, run, replay) {
+    if (!key) return run();
+    const doc = idemDoc(scope, key);
+    while (idemInFlight.has(doc)) await idemInFlight.get(doc).catch(() => undefined);
+    const raw = await deps.store.get(IDEMPOTENCY_PK, doc);
+    const kept = parseOr(raw);
+    if (kept && typeof kept.at === "number" && kept.at + DAY_MS > clock() && typeof kept.status === "number")
+      return replay ? replay(kept.body, kept.status) : { status: kept.status, body: kept.body };
+    if (raw !== null && raw !== undefined) await gone(IDEMPOTENCY_PK, doc);
+    const running = (async () => {
+      const done = await run();
+      if (done.status >= 200 && done.status < 300) {
+        await deps.store.put(
+          IDEMPOTENCY_PK,
+          doc,
+          JSON.stringify({ at: clock(), status: done.status, body: done.keep !== undefined ? done.keep : done.body }),
+        );
+        await sweepIdem(doc);
+      }
+      return done;
+    })();
+    idemInFlight.set(doc, running);
+    try {
+      return await running;
+    } finally {
+      idemInFlight.delete(doc);
+    }
+  }
+  const IDEM_SWEEP_SCAN = 20;
+  const IDEM_SWEEP_DELETE = 5;
+  /**
+   * On a write: looks at up to IDEM_SWEEP_SCAN rows of the partition (from the written doc on, wrapping to the start, so
+   * successive writes cover it) and deletes up to IDEM_SWEEP_DELETE that are past 24 h. Bounded, best effort; the store's
+   * `range` is the only bounded read, so a store without it sweeps nothing (a row is still deleted when read).
+   */
+  async function sweepIdem(written) {
+    if (typeof deps.store.range !== "function") return;
+    try {
+      let rows = await deps.store.range(IDEMPOTENCY_PK, written, IDEM_SWEEP_SCAN);
+      if (rows.length < IDEM_SWEEP_SCAN)
+        rows = rows.concat(await deps.store.range(IDEMPOTENCY_PK, null, IDEM_SWEEP_SCAN - rows.length));
+      const now = clock();
+      let dropped = 0;
+      for (const r of rows) {
+        if (dropped >= IDEM_SWEEP_DELETE) break;
+        if (r.doc === written) continue;
+        const k = parseOr(r.json);
+        if (k && typeof k.at === "number" && k.at + DAY_MS > now) continue;
+        await gone(IDEMPOTENCY_PK, r.doc);
+        dropped++;
+      }
+    } catch {
+      // Best effort: the next write sweeps again.
+    }
+  }
   /** Counts one more use in a window kept under (pk, id); false once `limit` uses are spent. */
   async function spend(pk, id, windowMs, limit, n = 1) {
     const now = clock();
@@ -1318,32 +1400,55 @@ function createRelay(deps) {
       return out(400, { error: "nest" });
     const member = parseOr(await deps.store.get(`${ACCT_PONDS_PK}/${user.userId}`, body.pondId));
     if (!member || member.left === true) return out(403, { error: "pond" });
-    if (!(await spend(PONDDEV_RATE_PK, user.userId, 60 * 1000, PONDDEV_PER_MINUTE))) return out(429, { error: "rate" });
-    const deviceId = deviceIdOf(keys.publicKey);
-    const revoked = await deps.store.get(`revoked/${body.pondId}`, deviceId);
-    if (revoked !== null && revoked !== undefined) return out(403, { error: "removed" });
-    const rec = await namesOf(user.userId).catch(() => null);
-    const now = Date.now();
-    const value = {
-      v: 1,
-      reqId: deviceId,
-      userId: user.userId,
-      email: user.email || (rec && rec.email) || "",
-      name: (user.name || (rec && rec.name) || "").slice(0, 100),
-      publicKey: keys.publicKey,
-      boxKey: keys.boxKey,
-      client: body.client,
-      nest: typeof body.nest === "string" ? body.nest : null,
-      at: now,
+    const run = async () => {
+      if (!(await spend(PONDDEV_RATE_PK, user.userId, 60 * 1000, PONDDEV_PER_MINUTE)))
+        return { status: 429, body: { error: "rate" } };
+      const deviceId = deviceIdOf(keys.publicKey);
+      const revoked = await deps.store.get(`revoked/${body.pondId}`, deviceId);
+      if (revoked !== null && revoked !== undefined) return { status: 403, body: { error: "removed" } };
+      const rec = await namesOf(user.userId).catch(() => null);
+      const now = Date.now();
+      const value = {
+        v: 1,
+        reqId: deviceId,
+        userId: user.userId,
+        email: user.email || (rec && rec.email) || "",
+        name: (user.name || (rec && rec.name) || "").slice(0, 100),
+        publicKey: keys.publicKey,
+        boxKey: keys.boxKey,
+        client: body.client,
+        nest: typeof body.nest === "string" ? body.nest : null,
+        at: now,
+      };
+      await pondAccess.requestDevice(body.pondId, deviceId, value);
+      // The device is the account's, not the Pond's: it is listed in Settings > Your devices (best effort).
+      await registerDevice(user, keys.publicKey, value.nest || value.name || "Device", body.client).catch(
+        () => undefined,
+      );
+      const issued = scoped.issue(deps.key, body.pondId, deviceId, now, PONDDEV_TOKEN_TTL_SEC, "join");
+      if (!issued) return { status: 400, body: { error: "ids" } };
+      // The kept row holds the device id only: a repeat issues its own fresh token (below), none rests in the store.
+      return {
+        status: 200,
+        body: { reqId: deviceId, token: issued.token, expiresAt: issued.expiresAt },
+        keep: { reqId: deviceId },
+      };
     };
-    await pondAccess.requestDevice(body.pondId, deviceId, value);
-    // The device is the account's, not the Pond's: it is listed in Settings > Your devices (best effort).
-    await registerDevice(user, keys.publicKey, value.nest || value.name || "Device", body.client).catch(
-      () => undefined,
+    const made = await once(
+      `ponddev|${user.userId}|${body.pondId}`,
+      idemKeyOf(req, body),
+      run,
+      async (kept, status) => {
+        const deviceId = kept && kept.reqId;
+        if (typeof deviceId !== "string") return { status: 400, body: { error: "ids" } };
+        const revoked = await deps.store.get(`revoked/${body.pondId}`, deviceId);
+        if (revoked !== null && revoked !== undefined) return { status: 403, body: { error: "removed" } };
+        const issued = scoped.issue(deps.key, body.pondId, deviceId, clock(), PONDDEV_TOKEN_TTL_SEC, "join");
+        if (!issued) return { status: 400, body: { error: "ids" } };
+        return { status, body: { reqId: deviceId, token: issued.token, expiresAt: issued.expiresAt } };
+      },
     );
-    const issued = scoped.issue(deps.key, body.pondId, deviceId, now, PONDDEV_TOKEN_TTL_SEC, "join");
-    if (!issued) return out(400, { error: "ids" });
-    return out(200, { reqId: deviceId, token: issued.token, expiresAt: issued.expiresAt });
+    return out(made.status, made.body);
   }
 
   /** A device's id: what its key hashes to, the same id the Pond's member document and its tokens use. */
@@ -1605,41 +1710,44 @@ function createRelay(deps) {
             message: "This Pond isn't shared yet. Share it first, then invite.",
           });
         if (!pond && !user.email) return out(401, { error: "signin" });
-        const count = new Set(emails.map((e) => (typeof e === "string" ? normEmail(e) : ""))).size;
-        if (!(await spend(INVITE_MAIL_PK, `d-${user.userId}`, DAY_MS, INVITE_MAIL_PER_MAC_DAY, count)))
-          return out(429, { error: "busy" });
-        const done = await deps.people.invite(user, pondId, {
-          emails,
-          role,
-          pondName: name,
-          newInviteId,
-          expiresAt: clock() + INVITE_TTL_MS,
-        });
-        const results = [];
-        for (const r of done.results) {
-          if (r.status === "invited") {
-            later.push({ user, pond: done.pond, invite: r.invitation });
-            results.push({
-              email: r.email,
-              ok: true,
-              status: r.status,
-              mailed: true,
-              queued: true,
-              invitation: r.invitation,
-              invite: r.invitation,
-            });
-          } else {
-            results.push({
-              email: r.email,
-              ok: false,
-              status: r.status,
-              error: r.code,
-              message: r.message,
-              ...(r.invitation ? { invitation: r.invitation, invite: r.invitation } : {}),
-            });
+        const made = await once(`invites|${user.userId}|${pondId}`, idemKeyOf(req, body), async () => {
+          const count = new Set(emails.map((e) => (typeof e === "string" ? normEmail(e) : ""))).size;
+          if (!(await spend(INVITE_MAIL_PK, `d-${user.userId}`, DAY_MS, INVITE_MAIL_PER_MAC_DAY, count)))
+            return { status: 429, body: { error: "busy" } };
+          const done = await deps.people.invite(user, pondId, {
+            emails,
+            role,
+            pondName: name,
+            newInviteId,
+            expiresAt: clock() + INVITE_TTL_MS,
+          });
+          const results = [];
+          for (const r of done.results) {
+            if (r.status === "invited") {
+              later.push({ user, pond: done.pond, invite: r.invitation });
+              results.push({
+                email: r.email,
+                ok: true,
+                status: r.status,
+                mailed: true,
+                queued: true,
+                invitation: r.invitation,
+                invite: r.invitation,
+              });
+            } else {
+              results.push({
+                email: r.email,
+                ok: false,
+                status: r.status,
+                error: r.code,
+                message: r.message,
+                ...(r.invitation ? { invitation: r.invitation, invite: r.invitation } : {}),
+              });
+            }
           }
-        }
-        return out(200, { results });
+          return { status: 200, body: { results } };
+        });
+        return out(made.status, made.body);
       }
       // One invite of this Pond, by the Owner.
       if (method !== "POST") return out(405, {});
