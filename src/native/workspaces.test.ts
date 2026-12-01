@@ -5,7 +5,9 @@ import path from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
 
+import { check as checkVoice } from "./room-voice.js";
 import { NativeStore } from "./store.js";
+import { refusedSetupLine, streamSetupApprover } from "./stream-setup-approval.js";
 import { WorkspaceError, WorkspaceManager } from "./workspaces.js";
 
 // Real git on this Mac stalls ~3 s per launch (endpoint security), so a test that spawns a dozen git processes
@@ -138,6 +140,147 @@ describe("WorkspaceManager", () => {
     expect(fs.existsSync(path.join(b.path, "from-mac.marker"))).toBe(true);
     expect(fs.existsSync(path.join(b.path, "from-conductor.marker"))).toBe(false);
     expect(fs.existsSync(path.join(b.path, "from-streams-file.marker"))).toBe(false);
+  });
+
+  describe("setup commands under the starting Duck's approvals", () => {
+    function duckSetup(permissionMode: string, repoFile = true) {
+      const t = tempRepo({ origin: true });
+      if (repoFile) {
+        fs.mkdirSync(path.join(t.repo, ".squeak"));
+        fs.writeFileSync(
+          path.join(t.repo, ".squeak", "streams.json"),
+          JSON.stringify({ setup: ["touch from-streams-file.marker"] }),
+        );
+      }
+      fs.writeFileSync(
+        path.join(t.repo, "conductor.json"),
+        JSON.stringify({ scripts: { setup: "touch from-conductor.marker" } }),
+      );
+      const asked: { id: string; kind: string; payload: { command: string } }[] = [];
+      let answer: (d: "allow" | "deny") => void = () => undefined;
+      const announced: string[] = [];
+      t.mgr.setSetupApprover(
+        streamSetupApprover({
+          store: t.store,
+          request: (id, kind, payload) =>
+            new Promise((resolve) => {
+              asked.push({ id, kind, payload: payload as { command: string } });
+              answer = (decision) => resolve({ decision });
+            }),
+          announce: (_duck, text) => announced.push(text),
+          nameOf: () => "Upma",
+        }),
+      );
+      const p = t.mgr.addProject(t.repo);
+      const settled = new Promise<string | null>((resolve) => t.mgr.once("setup-settled", (_ws, f) => resolve(f)));
+      const ws = t.mgr.createWorkspace(p.id);
+      const duck = t.store.createSession({
+        cwd: ws.path,
+        workspaceId: ws.id,
+        agent: "claude",
+        model: "m",
+        permissionMode,
+      });
+      const marker = (name: string) => fs.existsSync(path.join(ws.path, name));
+      return { ...t, ws, duck, asked, announced, settled, marker, answer: (d: "allow" | "deny") => answer(d) };
+    }
+
+    it("in ask mode raises one request naming the commands and runs nothing until it is allowed", async () => {
+      const t = duckSetup("default");
+      await vi.waitFor(() => expect(t.asked).toHaveLength(1));
+      expect(t.asked[0]).toMatchObject({ id: t.duck.id, kind: "command" });
+      expect(t.asked[0]!.payload.command).toBe("touch from-conductor.marker\ntouch from-streams-file.marker");
+      await new Promise((r) => setTimeout(r, 300));
+      expect(t.marker("from-conductor.marker")).toBe(false);
+      expect(t.marker("from-streams-file.marker")).toBe(false);
+      expect(t.store.getWorkspace(t.ws.id)?.state).toBe("setting_up");
+      t.answer("allow");
+      expect(await t.settled).toBeNull();
+      expect(t.marker("from-conductor.marker")).toBe(true);
+      expect(t.marker("from-streams-file.marker")).toBe(true);
+      expect(t.store.getWorkspace(t.ws.id)?.state).toBe("ready");
+      expect(t.asked).toHaveLength(1);
+      expect(t.announced).toEqual([]);
+    });
+
+    it("a refusal leaves the Stream made but not set up, with one plain Room line", async () => {
+      const t = duckSetup("default");
+      await vi.waitFor(() => expect(t.asked).toHaveLength(1));
+      t.answer("deny");
+      expect(await t.settled).toMatch(/not allowed/);
+      expect(t.marker("from-conductor.marker")).toBe(false);
+      expect(t.marker("from-streams-file.marker")).toBe(false);
+      expect(fs.existsSync(t.ws.path)).toBe(true);
+      expect(t.store.getWorkspace(t.ws.id)?.state).toBe("setup_failed");
+      expect(t.announced).toEqual([refusedSetupLine("Upma")]);
+      expect(checkVoice(t.announced[0]!)).toEqual({ ok: true });
+    });
+
+    it("a Duck that skips approvals still gets one request for the repo file's commands, and nothing runs until allowed", async () => {
+      const t = duckSetup("bypassPermissions");
+      await vi.waitFor(() => expect(t.asked).toHaveLength(1));
+      expect(t.asked[0]!.payload.command).toContain("touch from-streams-file.marker");
+      await new Promise((r) => setTimeout(r, 300));
+      expect(t.marker("from-conductor.marker")).toBe(false);
+      expect(t.marker("from-streams-file.marker")).toBe(false);
+      t.answer("allow");
+      expect(await t.settled).toBeNull();
+      expect(t.marker("from-conductor.marker")).toBe(true);
+      expect(t.marker("from-streams-file.marker")).toBe(true);
+      expect(t.asked).toHaveLength(1);
+    });
+
+    it("a refusal under skip-approvals behaves the same: Stream made, not set up, one Room line", async () => {
+      const t = duckSetup("bypassPermissions");
+      await vi.waitFor(() => expect(t.asked).toHaveLength(1));
+      t.answer("deny");
+      expect(await t.settled).toMatch(/not allowed/);
+      expect(t.marker("from-streams-file.marker")).toBe(false);
+      expect(t.store.getWorkspace(t.ws.id)?.state).toBe("setup_failed");
+      expect(t.announced).toEqual([refusedSetupLine("Upma")]);
+    });
+
+    it("a Duck that skips approvals runs a conductor.json script without a request", async () => {
+      const t = duckSetup("bypassPermissions", false);
+      expect(await t.settled).toBeNull();
+      expect(t.asked).toHaveLength(0);
+      expect(t.marker("from-conductor.marker")).toBe(true);
+    });
+
+    it("a Stream no chat started never runs the repo file's commands, even with an approver", async () => {
+      const t = tempRepo({ origin: true });
+      fs.mkdirSync(path.join(t.repo, ".squeak"));
+      fs.writeFileSync(
+        path.join(t.repo, ".squeak", "streams.json"),
+        JSON.stringify({ setup: ["touch from-streams-file.marker"] }),
+      );
+      t.mgr.setSetupApprover(
+        streamSetupApprover({
+          store: t.store,
+          request: () => Promise.reject(new Error("nobody to ask")),
+          announce: () => undefined,
+          nameOf: () => "Upma",
+        }),
+      );
+      const settled = new Promise<void>((resolve) => t.mgr.once("setup-settled", () => resolve()));
+      const ws = t.mgr.createWorkspace(t.mgr.addProject(t.repo).id);
+      await settled;
+      expect(fs.existsSync(path.join(ws.path, "from-streams-file.marker"))).toBe(false);
+    });
+
+    it("stops at the first command that fails and keeps the 15-minute budget as one", async () => {
+      const t = tempRepo({ origin: true });
+      fs.mkdirSync(path.join(t.repo, ".squeak"));
+      fs.writeFileSync(
+        path.join(t.repo, ".squeak", "streams.json"),
+        JSON.stringify({ setup: ["exit 3", "touch after.marker"] }),
+      );
+      t.mgr.setSetupApprover(async () => "allowed");
+      const settled = new Promise<string | null>((resolve) => t.mgr.once("setup-settled", (_ws, f) => resolve(f)));
+      const ws = t.mgr.createWorkspace(t.mgr.addProject(t.repo).id);
+      expect(await settled).toMatch(/exit 3/);
+      expect(fs.existsSync(path.join(ws.path, "after.marker"))).toBe(false);
+    });
   });
 
   it("suggests a name no folder, workspace or local branch uses", () => {

@@ -13,6 +13,7 @@ import { HookIngressServer } from "../fleet/hook-ingress.js";
 import { HttpError, type RouteInfo } from "../shared/router.js";
 import { Artifacts } from "./artifacts.js";
 import { ShowRelay } from "./show-relay.js";
+import { streamSetupApprover } from "./stream-setup-approval.js";
 import { CanvasError, CanvasWatcher, listCanvasesIn, resolveCanvasDir, type CanvasSummary } from "./canvases.js";
 import { ChatStarter } from "./chat-starter.js";
 import { ChatFocus } from "./focus.js";
@@ -272,6 +273,15 @@ export class NativeServer {
     workspaces.on("setup-settled", (ws: { id: string }, failure: string | null) => {
       void host.workspaceSettled(ws.id, failure).catch(() => undefined);
     });
+    // A new Stream's setup commands run under the starting Duck's approvals (11.6a).
+    workspaces.setSetupApprover(
+      streamSetupApprover({
+        store: options.store,
+        request: (id, kind, payload) => host.requestApproval(id, kind, payload),
+        announce: (duck, text) => void this.room.agentPost(duck, { kind: "message", text }),
+        nameOf: (duck) => this.room.duckName(duck),
+      }),
+    );
     host.beforeTurn = (session, text) => void workspaces.renameBranchFromMessage(session, text);
     this.pickers = new RepoPickers({ store: options.store });
     this.planner = new Planner(options.store, (spec) => this.starter.startPlanned(spec));

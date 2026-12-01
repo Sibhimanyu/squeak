@@ -71,6 +71,18 @@ export interface WorkspaceManagerOptions {
   clone?: CloneOptions;
 }
 
+/**
+ * `allowed`: the starting Duck's approvals let the commands run. `refused`: it said no. `no-duck`: no chat started
+ * this Stream (a person made it), so nobody can be asked.
+ */
+export type SetupApproval = "allowed" | "refused" | "no-duck";
+/** `repoFile`: some of the commands come from the repository's shared `.squeak/streams.json` (untrusted: skip-approvals does not cover them). */
+export type SetupApprover = (
+  ws: WorkspaceRow,
+  commands: string[],
+  origin: { repoFile: boolean },
+) => Promise<SetupApproval>;
+
 export interface RunStatus {
   running: boolean;
   pid?: number;
@@ -93,6 +105,7 @@ export class WorkspaceManager extends EventEmitter {
   private readonly setups = new Map<string, { log: LogBuffer; proc: RunningScript | null }>();
   private readonly runs = new Map<string, { log: LogBuffer; proc: RunningScript }>();
   private shuttingDown = false;
+  private approver: SetupApprover | null = null;
 
   constructor(options: WorkspaceManagerOptions) {
     super();
@@ -102,6 +115,11 @@ export class WorkspaceManager extends EventEmitter {
     this.setupTimeoutMs = options.setupTimeoutMs ?? 15 * 60_000;
     this.killGraceMs = options.killGraceMs ?? 3000;
     this.cloneOptions = options.clone ?? {};
+  }
+
+  /** Who answers for a new Stream's setup commands (the starting Duck's approvals); none runs them as before. */
+  setSetupApprover(approver: SetupApprover | null): void {
+    this.approver = approver;
   }
 
   settingsFor(project: ProjectRow): ResolvedSettings {
@@ -408,15 +426,13 @@ export class WorkspaceManager extends EventEmitter {
     }
     // Ignored dependency folders are cloned (copy-on-write) before the setup script, off the event loop; small
     // ignored files (.env*) at once. What cannot be cloned falls back to the plain `.worktreeinclude` copy.
-    if (resolved.effective.streamSetupCommands.length > 0) {
-      logger.warn(`[squeak host] setup commands wait for approval (${project.rootPath}/.squeak/streams.json)`);
-    }
     const clonePlan = resolved.effective.cloneDependencies ? planClones(project.rootPath, workspacePath) : null;
     if (clonePlan) cloneFiles(project.rootPath, workspacePath, clonePlan.files);
     this.copyIncluded(project.rootPath, workspacePath, clonePlan?.all, resolved.effective.copy);
     fs.mkdirSync(path.join(workspacePath, ".context"), { recursive: true });
     const cloneDirs = clonePlan?.dirs ?? [];
-    const hasSetup = Boolean(resolved.effective.setupScript) || cloneDirs.length > 0;
+    const sharedSetup = resolved.effective.streamSetupCommands;
+    const hasSetup = Boolean(resolved.effective.setupScript) || sharedSetup.length > 0 || cloneDirs.length > 0;
     const ws = this.store.createWorkspace({
       projectId,
       name,
@@ -431,15 +447,21 @@ export class WorkspaceManager extends EventEmitter {
     if (hasSetup) {
       // Registered before returning, so the first message sees the gate and a log read finds the buffer.
       this.setups.set(ws.id, { log: new LogBuffer(), proc: null });
-      void this.runSetup(ws, project, resolved.effective.setupScript, cloneDirs);
+      void this.runSetup(ws, project, resolved.effective.setupScript, sharedSetup, cloneDirs);
     }
     return ws;
   }
 
+  /**
+   * Copies first, then the commands: the Mac's setup script (or conductor.json's), then the repository file's, in one
+   * 15-minute budget. They run once the starting Duck's approvals allow it; a Stream no Duck started runs only the
+   * script (the file's commands are untrusted and never run unasked).
+   */
   private async runSetup(
     ws: WorkspaceRow,
     project: ProjectRow,
     script: string | null,
+    shared: string[],
     cloneDirs: string[] = [],
   ): Promise<void> {
     const entry = this.setups.get(ws.id)!;
@@ -457,22 +479,41 @@ export class WorkspaceManager extends EventEmitter {
           entry.log.append("Hint: npm ci removes the cloned node_modules; `npm install` keeps it.\n");
         }
       }
-      if (script !== null) {
+      let commands = [...(script ? [script] : []), ...shared];
+      if (commands.length > 0) {
+        // The chat that asked for this Stream is created right after `createWorkspace` returns: let it exist first.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        if (this.approver) entry.log.append("Waiting for approval to run the setup commands.\n");
+        const verdict = this.approver ? await this.approver(ws, commands, { repoFile: shared.length > 0 }) : "no-duck";
+        if (verdict === "refused") {
+          failure = "Setup was not allowed, so its commands did not run.";
+          commands = [];
+        } else if (verdict === "no-duck" && shared.length > 0) {
+          entry.log.append("The setup commands in .squeak/streams.json need a Duck's approval and were not run.\n");
+          logger.warn(`[squeak host] setup commands not run: no Duck to approve (${project.rootPath})`);
+          commands = script ? [script] : [];
+        }
+      }
+      if (commands.length > 0) {
         const port = await freePortBlock(ws.port, new Set(this.store.usedPorts().filter((p) => p !== ws.port)));
         if (port !== ws.port) this.store.setWorkspacePort(ws.id, port);
-        if (this.shuttingDown) throw new Error("Squeak is shutting down.");
-        const proc = runScript({
-          script,
-          cwd: ws.path,
-          env: scriptEnv(project, ws, port),
-          log: entry.log,
-          timeoutMs: this.setupTimeoutMs,
-        });
-        entry.proc = proc;
-        const result = await proc.done;
-        if (result.timedOut) failure = "The setup script took too long and was stopped.";
-        else if (this.shuttingDown) failure = "Squeak stopped during setup.";
-        else if (result.code !== 0) failure = `The setup script failed (exit ${result.code ?? result.signal}).`;
+        const deadline = Date.now() + this.setupTimeoutMs;
+        for (const command of commands) {
+          if (this.shuttingDown) throw new Error("Squeak is shutting down.");
+          const proc = runScript({
+            script: command,
+            cwd: ws.path,
+            env: scriptEnv(project, ws, port),
+            log: entry.log,
+            timeoutMs: Math.max(1, deadline - Date.now()),
+          });
+          entry.proc = proc;
+          const result = await proc.done;
+          if (result.timedOut) failure = "The setup script took too long and was stopped.";
+          else if (this.shuttingDown) failure = "Squeak stopped during setup.";
+          else if (result.code !== 0) failure = `The setup script failed (exit ${result.code ?? result.signal}).`;
+          if (failure) break;
+        }
       }
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
