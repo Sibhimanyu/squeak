@@ -481,10 +481,10 @@ Order: 06.8 (#233) → 06.3a (#228) → 06.9a (#234) → 06.9b (#438) → 06.9c 
 
 ### 02.10 (#203), lane B, S, phase-2 release
 
-- Goal: Remove the daemon's old `/invites/<id>/accept|decline` aliases (`mount.ts`, flip `old-invites.test.ts`) and their Mac callers, and the git-ignored `cloud/catalyst-relay/client/` residue (local `rm`, listed in the PR).
-- Files: `src/flotilla/mount.ts`, `src/flotilla/old-invites.test.ts`, `PondsClient.swift`.
+- Goal: Remove the relay's old `/invites/<id>/accept|decline` aliases (`cloud/catalyst-relay/functions/squeak_relay/handler.js`, not the daemon) and their Mac callers, and the git-ignored `cloud/catalyst-relay/client/` residue (local `rm`, listed in the PR). Landed as #611.
+- Files: `cloud/catalyst-relay/functions/squeak_relay/handler.js` and its relay test, `PondsClient.swift`.
 - After: 02.3b (#420), 02.6b (#421). Gates: flag no, migration no, mock no.
-- First failing test: `src/flotilla/old-invites.test.ts` flipped: `POST /invites/<id>/accept` returns 404.
+- First failing test: the relay handler test flipped: `POST /invites/<id>/accept` returns 404.
 - Done when: No Mac caller of the aliases (`PondsClient.swift`); PR lists the local `rm -rf cloud/catalyst-relay/client` step. Tests green beside the code; matching `docs/agents/*.md` updated.
 - Risks: Git-ignored files are not in the diff.
 
