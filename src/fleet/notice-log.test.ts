@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { PUSH_KINDS } from "./attention.js";
 import type { FleetMonitor } from "./fleet-monitor.js";
 import { NOTICE_LIMIT, NOTICE_TTL_MS, NoticeLog } from "./notice-log.js";
-import { serializeState } from "./runtime.js";
+import { buildState } from "./state-test-util.js";
 import type { FleetSession } from "./types.js";
 
 const T0 = Date.parse("2026-12-01T10:00:00Z");
@@ -24,7 +24,7 @@ function stateNotices(log: NoticeLog, sessions: FleetSession[]) {
     notices: log,
     snapshot: { generatedAt: "x", sessions, active: sessions, attention: [], codexUsage: null },
   } as unknown as FleetMonitor;
-  return (serializeState(monitor, null, null, null) as { notices: Array<Record<string, unknown>> }).notices;
+  return (buildState(monitor) as { notices: Array<Record<string, unknown>> }).notices;
 }
 
 describe("NoticeLog on /state.notices", () => {
@@ -40,7 +40,7 @@ describe("NoticeLog on /state.notices", () => {
     expect(log.list(T0 + 7000).map((n) => n.id)).toEqual(first.map((n) => n.id));
   });
 
-  it("publishes them on serializeState, empty when nothing changed", () => {
+  it("publishes them on /state, empty when nothing changed", () => {
     const log = new NoticeLog();
     log.observe([row("a")], Date.now() - 5000);
     expect(stateNotices(log, [row("a")])).toEqual([]);

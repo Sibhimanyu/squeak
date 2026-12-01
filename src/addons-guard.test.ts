@@ -182,7 +182,7 @@ const CONDUCTOR_ALLOWLIST: Array<{ file: string; line: RegExp; reason: string }>
   { file: "fleet/fleet-store.ts", line: /conductor_session_id/, reason: "existing DB column, kept (no migration)" },
   { file: "fleet/reply-router.ts", line: /conductor_session_id/, reason: "comment naming the existing DB column" },
   {
-    file: "fleet/runtime.ts",
+    file: "fleet/state-providers.ts",
     line: /conductor(Waiting|SessionId|WorkspaceId|\*)/,
     reason: "/state wire keys kept as aliases until the iPhone's next release (06.1a)",
   },

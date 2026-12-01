@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ArchivedSessions } from "./archived-sessions.js";
 import { isActiveSession } from "./active.js";
-import { serializeState } from "./runtime.js";
+import { buildState } from "./state-test-util.js";
 import { readArchiveRequest, setThreadArchived } from "./thread-archive.js";
 import type { FleetMonitor } from "./fleet-monitor.js";
 import type { FleetSession } from "./types.js";
@@ -110,7 +110,7 @@ describe("/state archived list", () => {
         codexUsage: null,
       },
     } as unknown as FleetMonitor;
-    const state = serializeState(monitor) as {
+    const state = buildState(monitor) as {
       active: Array<{ key: string }>;
       others: Array<{ key: string }>;
       archived: Array<{ key: string; archived: boolean; archivedAt: string }>;

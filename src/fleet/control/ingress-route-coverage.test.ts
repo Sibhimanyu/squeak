@@ -163,7 +163,7 @@ const LADDER_BRANCHES: Array<{ condition: string; serves: string; why: string }>
 function ladderConditions(): string[] {
   const source = fs.readFileSync(new URL("../hook-ingress.ts", import.meta.url), "utf8");
   const start = source.indexOf("  private handle(");
-  const end = source.indexOf("  private stateCache");
+  const end = source.indexOf("  private readonly stateWaiters");
   expect(start).toBeGreaterThan(0);
   expect(end).toBeGreaterThan(start);
   const found: string[] = [];
