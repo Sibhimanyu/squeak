@@ -3,6 +3,8 @@
 
 import { canOf } from "./can.js";
 import type { PondSummary } from "../../../src/shared/shapes.js";
+import type { AskableAction } from "../../../src/shared/pond-documents.js";
+import { askLine } from "./asks.js";
 import type { Duck, DuckEvent, NeedsYouReason } from "./duck-format.js";
 import type { PondData } from "./feed.js";
 import type { RoomPost, RoomTask } from "./room-format.js";
@@ -24,8 +26,10 @@ export interface NeedsYouItem {
   requestId: string;
   title: string;
   at: number;
-  /** Why it waits: the Mac's sealed reason, or `question` from an older Mac's document. */
-  reason: NeedsYouReason;
+  /** Why it waits: the Mac's sealed reason, or `question` from an older Mac's document; `access` is a Member's request. */
+  reason: NeedsYouReason | "access";
+  /** An access request (the Owner's alone to answer): the request key and what was asked. Its `duckId` is empty. */
+  access?: { key: string; memberName: string; action: AskableAction; text: string };
 }
 
 /** The question a Duck is waiting on now: the newest `question` event no later `resolved` event closed. */
@@ -82,6 +86,24 @@ export function needsYouOf(
     if (can.answerQuestion !== true) continue;
     if (duck.state !== "waiting" || duck.waitingFor === "approval" || !q) continue;
     add(duck, "question", q);
+  }
+  // An access request waits on the Owner alone: the same item, shown with Allow once / Always allow / Decline.
+  if (can.approveStart === true) {
+    for (const a of data.asks) {
+      if (a.state !== "open") continue;
+      out.push({
+        id: `${pond.pondId}:ask:${a.key}`,
+        pondId: pond.pondId,
+        pondName: pond.name,
+        duckId: "",
+        duckName: a.name,
+        requestId: a.key,
+        title: askLine(firstName(a.name), a.action),
+        at: a.at,
+        reason: "access",
+        access: { key: a.key, memberName: a.name, action: a.action, text: a.text },
+      });
+    }
   }
   return out.sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1));
 }

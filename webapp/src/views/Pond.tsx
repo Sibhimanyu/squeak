@@ -6,6 +6,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { PondRole, PondSummary } from "../../../src/shared/shapes.js";
 import { age } from "../format.js";
+import { AccessPin, AskOwner } from "./ask.js";
 import { canOf } from "../pond/can.js";
 import { duckGroups, firstName, roomItems, taskLine, type NeedsYouItem } from "../pond/derive.js";
 import { canMakeTask, EARLIER_LINE, roomPostIdOf } from "../pond/room-format.js";
@@ -120,7 +121,7 @@ export function PondScreen(props: PondScreenProps) {
       ) : null}
       <Status state={state} owner={owner} onRetry={() => void session?.refresh()} />
       {state?.access === "ready" && data && session ? (
-        <NeedsPin items={props.needsYou ?? []} pond={pond} now={now} />
+        <NeedsPin items={props.needsYou ?? []} pond={pond} now={now} session={session} />
       ) : null}
       {state?.access === "ready" && data && session ? (
         route.tab === "room" ? (
@@ -148,7 +149,17 @@ export function PondScreen(props: PondScreenProps) {
 }
 
 /** The question waiting on this person in this Pond, pinned over the Room with Answer; others wait in the rail. */
-function NeedsPin({ items, pond, now }: { items: NeedsYouItem[]; pond: PondSummary; now: number }) {
+function NeedsPin({
+  items,
+  pond,
+  now,
+  session,
+}: {
+  items: NeedsYouItem[];
+  pond: PondSummary;
+  now: number;
+  session: PondSession | null;
+}) {
   const first = items.find((i) => i.pondId === pond.pondId);
   if (!first) return null;
   const others = items.filter((i) => i.id !== first.id);
@@ -157,6 +168,7 @@ function NeedsPin({ items, pond, now }: { items: NeedsYouItem[]; pond: PondSumma
     others.length === 0
       ? ""
       : ` · and ${others.length} more waiting${elsewhere.length === 1 && others.every((i) => i.pondId !== pond.pondId) ? ` in ${elsewhere[0]}` : ""}`;
+  if (first.access && session) return <AccessPin item={first} session={session} more={more} />;
   return (
     <aside class="pin" data-block="pin" aria-label="Needs you">
       <span class="duck" style={tint(first.duckId)} aria-hidden="true" />
@@ -420,9 +432,22 @@ function DucksTab(props: {
             Start a Duck
           </button>
           {can.startDuck !== true ? (
-            <span class="note" data-reason="">
-              {can.startDuck}
-            </span>
+            <>
+              <span class="note" data-reason="">
+                {can.startDuck}
+              </span>
+              {can.askable.has("start-duck") ? (
+                <AskOwner
+                  session={session}
+                  owner={owner}
+                  action="start-duck"
+                  asks={data.asks}
+                  memberId={state.selfId}
+                  now={now}
+                  fallback="Start a Duck"
+                />
+              ) : null}
+            </>
           ) : can.waitsForOwner.startDuck ? (
             <span class="note">{owner} approves new Ducks</span>
           ) : null}

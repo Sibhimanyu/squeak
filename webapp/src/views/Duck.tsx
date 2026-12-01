@@ -5,6 +5,7 @@
 import { useState } from "preact/hooks";
 import type { PondSummary } from "../../../src/shared/shapes.js";
 import { age } from "../format.js";
+import { AskOwner } from "./ask.js";
 import { canOf } from "../pond/can.js";
 import { conversationOf, firstName, letter } from "../pond/derive.js";
 import type { PondSession, SendResult } from "../pond/session.js";
@@ -187,6 +188,18 @@ export function DuckScreen(props: DuckScreenProps) {
         send={reply}
         blocked={can.messageDuck === true ? undefined : can.messageDuck}
       />
+      {can.messageDuck !== true && can.askable.has("message-duck") ? (
+        <AskOwner
+          session={session}
+          owner={owner}
+          action="message-duck"
+          asks={data.asks}
+          memberId={state.selfId}
+          now={now}
+          threadId={duck.id}
+          fallback="Please let me message this Duck"
+        />
+      ) : null}
     </section>
   );
 }

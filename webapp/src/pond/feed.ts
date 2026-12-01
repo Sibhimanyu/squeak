@@ -11,6 +11,8 @@ import { deviceIdOf, signedText, verifyText } from "../../../src/shared/member-b
 import type { FetchLike, Relay, SealedDoc } from "../relay/client.js";
 import { readDuck, readDuckEvents, threadOfEventDoc, type Duck, type DuckEvent } from "./duck-format.js";
 import { DEFAULT_POLICY, readPolicy, type PondPolicy } from "../../../src/shared/pond-policy.js";
+import { emptyAskDocs, readAsks, ALLOWED_LINE, DECLINED_LINE, type AccessAsk } from "./asks.js";
+import { readMemberAct } from "../../../src/shared/pond-documents.js";
 import { readMemberDoc, type Member } from "./people-format.js";
 import { readMemberPost, readRoomPost, readRoomTask, type RoomPost, type RoomTask } from "./room-format.js";
 
@@ -33,6 +35,8 @@ export interface PondData {
   /** The Room's posts in the order the Room reads: `seq`, then id. Oldest first. */
   posts: RoomPost[];
   tasks: RoomTask[];
+  /** Access requests (spec 13) the Pond's documents carry, newest first: read from signed documents, never decided here. */
+  asks: AccessAsk[];
   /** The Pond policy the Owner signed into `pond/meta`; the defaults (Room first) when none is there or none reads. */
   policy: PondPolicy;
   /** The cloud has paged the oldest Room messages out (25 MB cap): the Room says so above its first post. */
@@ -181,6 +185,7 @@ export function createPondFeed(o: PondFeedOptions): PondFeed {
       events: new Map(),
       posts: [],
       tasks: [],
+      asks: [],
       policy: DEFAULT_POLICY,
       earlier: false,
     };
@@ -243,6 +248,7 @@ export function createPondFeed(o: PondFeedOptions): PondFeed {
       const duck = readDuck(op.value);
       if (duck && duck.id === id && !duck.private && duck.starter === device) out.ducks.push(duck);
     }
+    const askDocs = emptyAskDocs();
     // Members' own Room messages (`rposts`), readable by every Member at once: signed by a key of the member the document names.
     for (const [name, h] of ofKind("rposts")) {
       const id = idOf(name);
@@ -252,7 +258,21 @@ export function createPondFeed(o: PondFeedOptions): PondFeed {
       if (!op || !from || !(await signedBy("rposts", id, h, op, from.keys, `${device}:${memberFp}`))) continue;
       const post = readMemberPost(op.value, h.seq, { id: from.id, name: from.name });
       if (post && post.id === id) out.posts.push(post);
+      // An access request, its withdrawal, or the Owner's own device's answer: acts, not posts.
+      const act = readMemberAct(op.value);
+      const at = (op.value as { at?: unknown }).at;
+      if (act?.key && typeof at === "number") {
+        if (act.ask) askDocs.asks.set(act.key, { from: { id: from.id, name: from.name }, ask: act.ask, at });
+        else if (act.withdraw) askDocs.withdrawn.set(act.withdraw.key, from.id);
+        else if (act.answer && from.role === "owner") askDocs.answered.set(act.answer.key, act.answer.choice);
+      }
     }
+    // The Owner's Mac settles a request with one line in the Room (`ln-ok-<key>`, `ln-dec-<key>`).
+    for (const p of out.posts) {
+      if (p.id.startsWith(ALLOWED_LINE)) askDocs.allowed.set(p.id.slice(ALLOWED_LINE.length), p.at);
+      else if (p.id.startsWith(DECLINED_LINE)) askDocs.declined.set(p.id.slice(DECLINED_LINE.length), p.at);
+    }
+    out.asks = readAsks(askDocs);
     out.earlier = held.has("roomnote/trim");
     // A Duck's events are the starter's: signed by a key of the Duck's starter.
     const starters = new Map(out.ducks.map((d) => [d.id, d.starter]));

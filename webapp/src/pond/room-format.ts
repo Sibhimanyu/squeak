@@ -13,6 +13,7 @@
 
 import { ROOM_POST_KINDS, type RoomPostKind } from "../../../src/shared/room-documents.js";
 import { TASK_STATES, type TaskState } from "../../../src/shared/pond-wire.js";
+import type { AnswerChoice, MemberAsk } from "../../../src/shared/pond-documents.js";
 import { newKey } from "./duck-format.js";
 
 export type PostKind = RoomPostKind;
@@ -89,7 +90,8 @@ export function readRoomPost(value: unknown, feedSeq: number): RoomPost | null {
 export function readMemberPost(value: unknown, feedSeq: number, from: { id: string; name: string }): RoomPost | null {
   if (!rec(value) || value["v"] !== 1 || !str(value["id"], 80) || !value["id"]) return null;
   if (!str(value["text"], 80_000) || !value["text"].trim() || !num(value["at"])) return null;
-  for (const ask of ["task", "start", "leave", "removeDevice"]) if (value[ask] !== undefined) return null;
+  for (const ask of ["task", "start", "leave", "removeDevice", "ask", "withdraw", "answer"])
+    if (value[ask] !== undefined) return null;
   return {
     id: value["id"],
     seq: feedSeq,
@@ -141,6 +143,30 @@ export function startDuckDoc(
   start: { requestId: string; text: string; agent: "claude" | "codex"; model: string },
 ): Record<string, unknown> {
   return { v: 1, id, text: "", at, key: newKey(), start };
+}
+
+/** A Member asks the Owner for what their role is refused (spec 13): one `rposts` ask, named by its `key` (`MemberAct.ask`). */
+export function askDoc(id: string, at: number, key: string, ask: MemberAsk): Record<string, unknown> {
+  return { v: 1, id, text: "", at, key, ask };
+}
+
+/** A Member withdraws their own open request, by the key it was asked under (`MemberAct.withdraw`). */
+export function withdrawDoc(id: string, at: number, target: string): Record<string, unknown> {
+  return { v: 1, id, text: "", at, key: newKey(), withdraw: { key: target } };
+}
+
+/**
+ * The Owner's browser answers a request (`MemberAct.answer`). The Owner's Mac applies it only from the Owner's own signed
+ * device, once; the browser never writes policy or a grant itself.
+ */
+export function answerDoc(
+  id: string,
+  at: number,
+  target: string,
+  choice: AnswerChoice,
+  reason?: string,
+): Record<string, unknown> {
+  return { v: 1, id, text: "", at, key: newKey(), answer: { key: target, choice, ...(reason ? { reason } : {}) } };
 }
 
 /** A Member's message is its own `rposts` document and is never published a second time: its Room post id is the document id. */
