@@ -380,3 +380,40 @@ export function commandDoc(cmd: CommandDoc): Record<string, unknown> {
   if (k) doc.key = k;
   return doc;
 }
+
+// MARK: Room card (17.1)
+
+/** The status words of a Room card, in the words a person reads. */
+export const ROOM_CARD_STATUSES = ["Ready to try", "Done", "In progress", "Blocked", "Needs you"] as const;
+export type RoomCardStatus = (typeof ROOM_CARD_STATUSES)[number];
+
+/** The most a card holds: a headline, up to four short points, one line for the reader, a write-up behind Details. */
+export const ROOM_CARD_LIMITS = { headline: 80, point: 90, points: 4, forYou: 120, details: 2000 } as const;
+
+/** A Duck's Room post as fields, not prose (spec 17). `details` is the longer write-up (`full_body`), shown behind Details. */
+export interface RoomCard {
+  headline: string;
+  status: RoomCardStatus;
+  points: string[];
+  forYou?: string;
+  details?: string;
+}
+
+/** Strict: an unknown status, an empty or over-long headline or point, or more than four points is not a card (null). */
+export function readRoomCard(v: unknown): RoomCard | null {
+  if (!rec(v)) return null;
+  const status = ROOM_CARD_STATUSES.find((x) => x === v.status);
+  if (!status || !s(v.headline, ROOM_CARD_LIMITS.headline) || !v.headline.trim()) return null;
+  if (!Array.isArray(v.points) || v.points.length > ROOM_CARD_LIMITS.points) return null;
+  const points: string[] = [];
+  for (const p of v.points) {
+    if (!s(p, ROOM_CARD_LIMITS.point) || !p.trim()) return null;
+    points.push(p.trim());
+  }
+  if (v.forYou !== undefined && !s(v.forYou, ROOM_CARD_LIMITS.forYou)) return null;
+  if (v.details !== undefined && !s(v.details, ROOM_CARD_LIMITS.details)) return null;
+  const card: RoomCard = { headline: v.headline.trim(), status, points };
+  if (typeof v.forYou === "string" && v.forYou.trim()) card.forYou = v.forYou.trim();
+  if (typeof v.details === "string" && v.details.trim()) card.details = v.details.trim();
+  return card;
+}
