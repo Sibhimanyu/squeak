@@ -441,6 +441,9 @@ A new stream gets a pond-themed name, not a bird: "Quiet Creek", "Staff Otter", 
   a stream made before this has none and shows its name made readable ("wood-duck" as "Wood Duck").
 - **One source:** `GET /native/projects/<id>/suggest-stream` (token-gated) answers `{ title, slug, branch }`. The host's own
   creation (an agent's `start_chat`, a New stream with no name, a routine) uses the same generator.
+- **`start_chat` (16.3):** a Duck acts as the person it works for: the Owner's own Duck as the Owner, a Duck a Member asked for
+  as that Member (`duckMayStart`). The policy's `startDucks` refusal reaches the Duck as `decide`'s sentence and starts nothing;
+  a start that goes ahead posts "Upma started Kiwi to check the tests" in the Room.
 - **A typed name:** `POST /native/projects/<id>/workspaces` takes `name`: it becomes the title and is slugged for the folder
   and the branch (made unique the same way). An explicit `branch` still wins for the git branch.
 - **Squeak for Mac:** the New stream page asks `suggest-stream` and fills the Name field; typing overrides it, and the

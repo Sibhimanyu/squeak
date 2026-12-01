@@ -268,6 +268,18 @@ export function statusLine(
 export function createdLine(label: string): string {
   return `set up a separate place to work: ${label}`;
 }
+/**
+ * The Room line when a Duck starts another ("Upma started Kiwi to check the tests"). `purpose` is the new chat's title:
+ * its first letter is lowered unless it opens with a name or an acronym. A new chat with no Duck name yet is "a new chat".
+ */
+export function startedLine(starter: string, started: string | undefined, purpose: string): string {
+  const words = purpose
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[.!?]+$/, "");
+  const lowered = /^[A-Z][a-z]/.test(words) ? words.charAt(0).toLowerCase() + words.slice(1) : words;
+  return `${starter} started ${started?.trim() || "a new chat"} to ${lowered}`;
+}
 export function joinedLine(label: string): string {
   return `joined the separate work on ${label}`;
 }
