@@ -9,16 +9,7 @@ import { newBlobId, openBlob, sealBlob } from "./blobs.js";
 import { logger } from "../utils/logger.js";
 import { Quota } from "../utils/quota.js";
 import { flag } from "../squeak/flags.js";
-import {
-  hasRole,
-  isGrantableRole,
-  isOwnerMember,
-  isOwnerRole,
-  isPlainMember,
-  isViewerMember,
-  type PondStanding,
-  standingOf,
-} from "./pond-standing.js";
+import { hasRole, isOwnerMember, isOwnerRole, isPlainMember, type PondStanding, standingOf } from "./pond-standing.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import { type CloudLocation } from "../cloud/location.js";
 import { readKey, type AskUrgency } from "../shared/pond-wire.js";
@@ -32,7 +23,6 @@ import {
   newKey,
   randomKey,
   sealAt,
-  sealToMember,
   SecretFile,
   signedText,
   signText,
@@ -58,6 +48,7 @@ import { PondRegistry, readPondLocation, type PondLocation, type PondSnapshot } 
 import { connectionOf, overallConnection, type Connection } from "./connection.js";
 import { type PeopleView } from "./pond-people.js";
 import { INVITATIONS_TTL_MS, Invites, type InvitesHost } from "./invites.js";
+import { LOCAL_ONLY, Membership, type MembershipHost } from "./membership.js";
 import {
   PondEnding,
   type EndKind,
@@ -102,16 +93,11 @@ import {
   POND_ID,
   readCommand,
   readHold,
-  readDeviceGone,
-  readPeopleNote,
-  type PeopleNote,
-  readDeviceRequest,
   readMember,
   readMeta,
   devicesOf,
   keysOfMember,
   memberOfDevice,
-  MAX_DEVICES_PER_MEMBER,
   type MemberDevice,
   readMemberAct,
   type MemberAct,
@@ -132,18 +118,6 @@ import {
   ALLOWED_REF,
   ALLOWED_ONCE_REF,
 } from "./types.js";
-
-/** A P-256 public point as standard base64 (x963, 65 bytes, starts 0x04), or null: what a device request's keys must be. */
-function canonicalPoint(key: string): string | null {
-  const raw = Buffer.from(key, "base64");
-  if (raw.length !== 65 || raw[0] !== 0x04) return null;
-  try {
-    sealToMember(raw.toString("base64"), {});
-  } catch {
-    return null;
-  }
-  return raw.toString("base64");
-}
 
 /** What each command a member can send is, for `can`. There is no approve to map; `stop` is the Owner's alone (`can` refuses everyone else). */
 const COMMAND_ACTION: Record<(typeof COMMAND_KINDS)[number], Action> = {
@@ -208,11 +182,10 @@ export interface LocalThread {
 export const VIEWERS_READ = "Viewers can read but not send.";
 export const noMessageWithoutAsking = (starter: string): string =>
   `Only ${starter} can message this thread while it runs without asking.`;
-const LOCAL_ONLY = "This pond is only on this Mac until you invite someone.";
 const NO_CLOUD = "Connect to the relay before inviting someone to a pond.";
 
 /** A pond-scoped relay token a member holds (docs/ponds.md, "Scoped tokens"). */
-interface HeldToken {
+export interface HeldToken {
   value: string;
   /** Unix milliseconds. */
   expiresAt: number;
@@ -400,7 +373,7 @@ export interface PendingStartView {
   mine: boolean;
 }
 
-interface Identity {
+export interface Identity {
   name: string;
   nest: string | null;
   client?: "mac" | "web";
@@ -573,8 +546,6 @@ const DEVICE_REMOVE_PREFIX = "removed my device ";
 /** Device Ripples (the request above, and older "added/removed a device" ones) are plumbing: no pond shows them. */
 const isDeviceRipple = (text: string): boolean =>
   text.startsWith(DEVICE_REMOVE_PREFIX) || /(^|\s)(added|removed) a device$/.test(text);
-/** A device request the relay wrote is honoured this long (the device's read token lives as long). */
-const DEVICE_REQUEST_MAX_MS = 24 * 60 * 60_000;
 /** An owner's Mac adds at most this many devices a minute to one pond: a stolen account token cannot spray keys. */
 const DEVICE_ADDS_PER_MINUTE = 5;
 /** A Mac asks the relay for its account's ponds at most this often (and at sign-in). */
@@ -650,9 +621,6 @@ export interface VerifiedCommand {
 
 const TINTS = ["#E8A33D", "#4C8DF6", "#3FB68B", "#E5604D", "#8E6CEF", "#D9588F", "#3AA7C9", "#7DA33B"];
 const RIPPLE_KEEP = 100;
-/** A scoped token lasts as long as the relay allows; the owner's Mac renews it when under 3 days remain. */
-const TOKEN_TTL_SEC = 30 * 24 * 3600;
-const TOKEN_RENEW_MS = 3 * 24 * 3600_000;
 /** The host's own heartbeat: a running Mac is online in every pond it is in. A write only when this old (or changed). */
 /** Our own write's notice comes back within seconds; one that long after is someone else's. */
 const ECHO_WINDOW_MS = 5_000;
@@ -732,6 +700,8 @@ export class FlotillaService extends EventEmitter {
   private readonly endings: PondEnding;
   /** The relay's invite record, both sides: the owner's invites and the invited person's invitations (invites.ts). */
   private readonly invites: Invites;
+  /** Removals, roles, key rotation, device requests and a member's leave (membership.ts). */
+  private readonly membership: Membership;
 
   constructor(private readonly options: FlotillaOptions) {
     super();
@@ -743,6 +713,7 @@ export class FlotillaService extends EventEmitter {
     this.identityFile = new SecretFile(path.join(dir, "identity.json"), () => ({ identity: null }));
     this.registry = new PondRegistry(dir, this.now);
     this.invites = new Invites(this.invitesHost());
+    this.membership = new Membership(this.membershipHost());
     this.on("changed", (pondId: string) => this.summaryCache.delete(pondId));
   }
 
@@ -1817,146 +1788,72 @@ export class FlotillaService extends EventEmitter {
     };
   }
 
-  /** A pond-scoped token for a member of a Catalyst pond, or undefined where there is no relay (Firebase). */
-  private async tokenFor(pond: LocalPond, member: MemberDoc, device?: MemberDevice): Promise<HeldToken | undefined> {
-    const relay = this.options.relay;
-    if (!relay || (pond.location as { provider?: string } | null)?.provider !== "catalyst") return undefined;
-    // A token belongs to one device (so one device can be ended); a member's other devices keep theirs.
-    const holder = device?.id ?? member.id;
-    const nest = device ? (device.nest ?? null) : member.nest;
-    const client = device ? device.client : member.client;
-    const scope: TokenScope = nest !== null && client !== "web" && client !== "ios" ? "member" : "guest";
-    let issued;
-    try {
-      issued = await relay.issue(pond.id, holder, scope, TOKEN_TTL_SEC);
-    } catch {
-      throw new FlotillaError("The relay would not give that member access; try again.", 503);
-    }
-    (pond.issued ??= {})[holder] = { expiresAt: issued.expiresAt, scope };
-    this.save();
-    return { value: issued.token, expiresAt: issued.expiresAt };
+  // members and keys: Membership (membership.ts) holds the removals, roles, key rotation and device requests; these keep
+  // the names every caller uses (and the names the WRITES patch at the end of this file wraps)
+
+  private tokenFor(pond: LocalPond, member: MemberDoc, device?: MemberDevice): Promise<HeldToken | undefined> {
+    return this.membership.tokenFor(pond, member, device);
+  }
+  private sendKeyTo(pond: LocalPond, member: MemberDoc): Promise<void> {
+    return this.membership.sendKeyTo(pond, member);
+  }
+  private adoptDeviceRequests(pond: LocalPond): Promise<void> {
+    return this.membership.adoptDeviceRequests(pond);
+  }
+  removeMember(pondId: string, memberId: string): Promise<void> {
+    return this.membership.removeMember(pondId, memberId);
+  }
+  removeDevice(pondId: string, memberId: string, deviceKeyId: string): Promise<void> {
+    return this.membership.removeDevice(pondId, memberId, deviceKeyId);
+  }
+  removeOwnDevice(pondId: string, deviceId: string): Promise<void> {
+    return this.membership.removeOwnDevice(pondId, deviceId);
+  }
+  applyAccountGone(pondId: string, accountId: string, reason: "left" | "removed" | "deleted"): Promise<void> {
+    return this.membership.applyAccountGone(pondId, accountId, reason);
+  }
+  /** Whether a removal of this member is running now (the pond view says "Removing..."). */
+  isRemoving(pondId: string, memberId: string): boolean {
+    return this.membership.isRemoving(pondId, memberId);
+  }
+  changeRole(pondId: string, memberId: string, role: Role): Promise<void> {
+    return this.membership.changeRole(pondId, memberId, role);
+  }
+  leave(pondId: string): Promise<void> {
+    return this.membership.leave(pondId);
+  }
+  rotateKey(pondId: string): Promise<void> {
+    return this.membership.rotateKey(pondId);
   }
 
-  /** The pond key, sealed to every device of a member (device one by its member id, the others by their own). */
-  private async sendKeyTo(pond: LocalPond, member: MemberDoc): Promise<void> {
-    for (const device of devicesOf(member)) await this.sendKeyToDevice(pond, member, device);
-  }
-
-  private async sendKeyToDevice(pond: LocalPond, member: MemberDoc, device: MemberDevice): Promise<void> {
-    const docPath = this.docPath(pond.id, "keys", device.id);
-    const primary = device.id === member.id;
-    const token = await this.tokenFor(pond, member, primary ? undefined : device);
-    // Every version the Pond has had, not only the newest: a new member or device reads the history that came before it.
-    const box = sealToMember(device.boxKey, {
-      version: pond.current,
-      key: pond.keys[String(pond.current)],
-      versions: pond.keys,
-      ...(token ? { token } : {}),
-    });
-    const id = this.identity;
-    await this.storeOf(pond).set(docPath, {
-      box,
-      sig: signText(id.privateKey, signedText(docPath, box)),
-      device: id.id,
-      at: this.now(),
-    });
-  }
-
-  private async sendRemoval(pond: LocalPond, member: MemberDoc, only?: MemberDevice, deleted = false): Promise<void> {
-    for (const device of only ? [only] : devicesOf(member)) {
-      const docPath = this.docPath(pond.id, "keys", device.id);
-      const box = sealToMember(device.boxKey, deleted ? { removed: true, deleted: true } : { removed: true });
-      const id = this.identity;
-      await this.storeOf(pond).set(docPath, {
-        box,
-        sig: signText(id.privateKey, signedText(docPath, box)),
-        device: id.id,
-        at: this.now(),
-      });
-    }
-  }
-
-  /** Before a member's token lapses, the owner's Mac issues a new one and writes it into their keys document. */
-  private async renewTokens(pond: LocalPond): Promise<void> {
-    const due = Object.entries(pond.issued ?? {}).filter(([, t]) => t.expiresAt - this.now() < TOKEN_RENEW_MS);
-    if (due.length === 0) return;
-    const members = await this.members(pond);
-    for (const [holder] of due) {
-      const member = memberOfDevice(members, holder);
-      const device = member ? devicesOf(member).find((d) => d.id === holder) : undefined;
-      if (member && device && holder !== this.identity.id) await this.sendKeyToDevice(pond, member, device);
-      else delete pond.issued![holder];
-    }
-    this.save();
-  }
-
-  /** Removes a member and rotates the pond key: a new key goes only to those who remain. */
-  async removeMember(pondId: string, memberId: string): Promise<void> {
-    await this.endings.removeMember(pondId, memberId);
-  }
-
-  /**
-   * One device of a member, by the owner (a lost phone or Mac). The device id must name one of the member's devices, so a
-   * stale or guessed id removes nobody. A member's last device is the member: that is `removeMember`. Otherwise the device's
-   * token ends, it gets a "removed" note, the member document drops it, and the pond key rotates so it opens nothing new.
-   */
-  async removeDevice(pondId: string, memberId: string, deviceKeyId: string): Promise<void> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "remove-member", {}, "Only an owner can remove a member.");
-    const member = (await this.members(pond)).get(memberId);
-    const device = member ? devicesOf(member).find((d) => d.id === deviceKeyId) : undefined;
-    if (!member || !device) throw new FlotillaError("No such device.", 404);
-    if (devicesOf(member).length === 1) {
-      await this.removeAndRotate(pondId, memberId, (gone) => `removed ${gone.name}'s Mac`);
-      return;
-    }
-    await this.removeOneDevice(pondId, memberId, deviceKeyId);
-  }
-
-  private async removeOneDevice(pondId: string, memberId: string, deviceId: string): Promise<void> {
-    const key = `${pondId}/${memberId}/${deviceId}`;
-    const running = this.removing.get(key);
-    if (running) return running;
-    const run = this.removeOneDeviceOnce(pondId, memberId, deviceId).finally(() => this.removing.delete(key));
-    this.removing.set(key, run);
-    return run;
-  }
-
-  private async removeOneDeviceOnce(pondId: string, memberId: string, deviceId: string): Promise<void> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "remove-member", {}, "Only an owner can remove a member.");
-    const members = await this.members(pond);
-    const member = members.get(memberId);
-    const device = member ? devicesOf(member).find((d) => d.id === deviceId) : undefined;
-    if (!member || !device) throw new FlotillaError("No such device.", 404);
-    await this.revokeToken(pond, device.id, "Squeak couldn't end that device's access. Try again.");
-    await this.sendRemoval(pond, member, device).catch(() => undefined);
-    await this.dropDeviceRequest(pond, device.id);
-    const left: MemberDoc =
-      device.id === member.id
-        ? { ...member, primaryRetired: true }
-        : { ...member, devices: (member.devices ?? []).filter((d) => d.id !== device.id) };
-    if (left.devices?.length === 0) delete left.devices;
-    await this.writeMember(pond, left);
-    members.set(left.id, left);
-    pond.rotationPending = true;
-    this.save();
-    await this.rotate(pond, members);
-    delete pond.rotationPending;
-    this.save();
-  }
-
-  /** A member removes one of their own devices (any of them, this one included): the owner's Mac does it when it reads this. */
-  async removeOwnDevice(pondId: string, deviceId: string): Promise<void> {
-    const pond = this.activePond(pondId);
-    if (this.standing(pond).owner) throw new FlotillaError("An owner has one Mac here: delete the pond instead.", 409);
-    const members = await this.members(pond);
-    const me = memberOfDevice(members, this.identity.id);
-    if (!me || !devicesOf(me).some((d) => d.id === deviceId)) throw new FlotillaError("No such device.", 404);
-    if (devicesOf(me).length === 1)
-      throw new FlotillaError("That is your only device here: leave the pond instead.", 409);
-    await this.queueForOwner(pondId, { removeDevice: deviceId });
-    if (deviceId === this.identity.id) this.forgetPond(pondId);
+  /** What Membership reaches back for: the parts of a Pond it does not own (membership.ts, `MembershipHost`). */
+  private membershipHost(): MembershipHost {
+    return {
+      relay: () => this.options.relay,
+      identity: () => this.identity,
+      now: () => this.now(),
+      emit: (event, pondId) => void this.emit(event, pondId),
+      endings: this.endings,
+      deviceAdds: this.deviceAdds,
+      joining: () => this.invites.joining,
+      told: () => this.invites.told(),
+      activePond: (id) => this.activePond(id),
+      allow: (pond, action, ctx, message) => this.allow(pond, action, ctx, message),
+      standing: (pond) => this.standing(pond),
+      members: (pond) => this.members(pond),
+      storeOf: (pond) => this.storeOf(pond),
+      docPath: (pondId, kind, doc) => this.docPath(pondId, kind, doc),
+      writeMember: (pond, member) => this.writeMember(pond, member),
+      put: (pond, kind, docId, value) => this.put(pond, kind, docId, value),
+      ripple: (id, text, who, kind) => this.ripple(id, text, who, kind),
+      save: () => this.save(),
+      settleIndex: (id) => this.settleIndex(id),
+      indexAccounts: (pond, add, remove) => this.indexAccounts(pond, add, remove),
+      ownAccountId: () => this.ownAccountId(),
+      deletePond: (id) => this.deletePond(id),
+      queueForOwner: (id, act) => this.queueForOwner(id, act),
+      forgetPond: (id) => this.forgetPond(id),
+    };
   }
 
   // Members are accounts (docs/ponds.md): the owner's side
@@ -2022,190 +1919,6 @@ export class FlotillaService extends EventEmitter {
     }
   }
   private ownAccountCache: { id: string | null; at: number } | null = null;
-
-  /**
-   * An owner's Mac adds a device the relay says belongs to a member's account. The relay wrote the request (no client
-   * token can write that kind), so its `userId` is the verified account; it is added only when a member document of this
-   * pond carries that same `accountId`, as the relay's own record is checked. The pond key reaches the
-   * device sealed to its own key before the member document lists it. A member with no `accountId` cannot attach devices.
-   */
-  private async adoptDeviceRequests(pond: LocalPond): Promise<void> {
-    const store = this.storeOf(pond) as CloudStore & {
-      listRaw?: (collection: string) => Promise<Array<{ id: string; doc: unknown }>>;
-    };
-    if ((pond.location as { provider?: string } | null)?.provider !== "catalyst" || typeof store.listRaw !== "function")
-      return;
-    const rows = await store.listRaw(`channels/${pond.id}/devreqs`);
-    if (rows.length === 0) return;
-    const members = await this.members(pond);
-    const byAccount = new Map<string, MemberDoc>();
-    for (const m of members.values()) if (m.accountId && !isOwnerMember(m)) byAccount.set(m.accountId, m);
-    // The Owner's own devices (their browser, another Mac) are adopted too, by the same rule: the relay says which account
-    // asked, and that account is this Mac's own (relay-attested). The signing key stays on this one Mac.
-    const ownerMember = this.standing(pond).owner ? members.get(this.identity.id) : undefined;
-    const ownAccount = ownerMember ? await this.ownAccountId() : null;
-    if (ownerMember && ownAccount) byAccount.set(ownAccount, ownerMember);
-    const now = this.now();
-    for (const row of rows) {
-      const note = readPeopleNote(row.doc);
-      if (note && note.reqId === row.id) {
-        await this.applyPeopleNote(pond, members, note);
-        for (const [id, m] of [...members])
-          if (m.accountId === note.userId && !isOwnerMember(m) && note.act !== "role") members.delete(id);
-        if (note.act !== "role") byAccount.delete(note.userId);
-        await this.dropDeviceRequest(pond, row.id);
-        continue;
-      }
-      const gone = readDeviceGone(row.doc);
-      if (gone && gone.deviceId === row.id) {
-        await this.dropAccountDevice(pond, members, gone.deviceId);
-        await this.dropDeviceRequest(pond, row.id);
-        continue;
-      }
-      const req = readDeviceRequest(row.doc);
-      if (!req || req.reqId !== row.id) {
-        await this.dropDeviceRequest(pond, row.id);
-        continue;
-      }
-      const publicKey = canonicalPoint(req.publicKey);
-      const boxKey = canonicalPoint(req.boxKey);
-      const member = byAccount.get(req.userId);
-      // A person who joined in the cloud (the relay's invite record says so) and is no Member here yet: this is their first device.
-      const invite = member
-        ? undefined
-        : [...(this.invites.joining.get(pond.id)?.values() ?? [])].find((i) => i.userId === req.userId);
-      if (
-        !publicKey ||
-        !boxKey ||
-        (!member && !invite) ||
-        memberIdOf(publicKey) !== req.reqId ||
-        now - req.at > DEVICE_REQUEST_MAX_MS
-      ) {
-        await this.dropDeviceRequest(pond, row.id);
-        continue;
-      }
-      if (!member && invite) {
-        if (boxKey !== publicKey) {
-          await this.dropDeviceRequest(pond, row.id);
-          continue;
-        }
-        if (this.deviceAdds.full(pond.id, now)) break;
-        const doc: MemberDoc = {
-          id: req.reqId,
-          name: personName(invite.name || req.name, invite.email),
-          email: invite.email,
-          accountId: invite.userId!,
-          publicKey,
-          role: invite.role,
-          nest: req.nest,
-          ...(req.client === "mac" ? {} : { client: "web" as const }),
-          addedAt: now,
-        };
-        try {
-          await this.sendKeyToDevice(pond, doc, devicesOf(doc)[0]!);
-          await this.writeMember(pond, doc);
-          this.invites.told().markAdmitted(pond.id, invite.id);
-        } catch (error) {
-          logger.warn("could not make a joined person a member", { pond: pond.id, error: String(error) });
-          continue;
-        }
-        this.deviceAdds.record(pond.id, now);
-        members.set(doc.id, doc);
-        byAccount.set(invite.userId!, doc);
-        this.invites.joining.get(pond.id)?.delete(invite.id);
-        await this.dropDeviceRequest(pond, row.id);
-        this.emit("changed", pond.id);
-        continue;
-      }
-      if (!member) continue;
-      const have = devicesOf(member).find((d) => d.id === req.reqId);
-      if (have) {
-        // Asked again (it lost its state): the key is sent again, nothing else changes.
-        await this.sendKeyToDevice(pond, member, have).catch(() => undefined);
-        await this.dropDeviceRequest(pond, row.id);
-        continue;
-      }
-      if (devicesOf(member).length >= MAX_DEVICES_PER_MEMBER) {
-        await this.dropDeviceRequest(pond, row.id);
-        continue;
-      }
-      if (this.deviceAdds.full(pond.id, now)) break;
-      const device: MemberDevice = {
-        id: req.reqId,
-        publicKey,
-        boxKey,
-        client: req.client,
-        nest: req.nest,
-        addedAt: now,
-      };
-      const next: MemberDoc = { ...member, devices: [...(member.devices ?? []), device] };
-      try {
-        await this.sendKeyToDevice(pond, next, device);
-        await this.writeMember(pond, next);
-      } catch (error) {
-        logger.warn("could not add a member's device", { pond: pond.id, error: String(error) });
-        continue;
-      }
-      this.deviceAdds.record(pond.id, now);
-      members.set(next.id, next);
-      byAccount.set(req.userId, next);
-      await this.dropDeviceRequest(pond, row.id);
-      this.emit("changed", pond.id);
-    }
-  }
-
-  /**
-   * A Pond's People were changed from the web (Owner: remove, role, delete; Member: leave). The relay already ended the cloud
-   * side (membership, index row, tokens); this Mac finishes what needs its keys: the member document, the key rotation, the
-   * Room line, and for a delete the sealed documents. The note's account says which member, by `accountId`.
-   */
-  private async applyPeopleNote(pond: LocalPond, members: Map<string, MemberDoc>, note: PeopleNote): Promise<void> {
-    if (note.act === "delete") {
-      await this.deletePond(pond.id).catch((error) =>
-        logger.warn("could not delete a pond the web ended", { pond: pond.id, error: String(error) }),
-      );
-      return;
-    }
-    const target = [...members.values()].find((m) => m.accountId === note.userId && !isOwnerMember(m));
-    if (!target) return;
-    if (note.act === "role") {
-      await this.changeRole(pond.id, target.id, note.role!).catch(() => undefined);
-      return;
-    }
-    // Final at once in the relay already; this Mac drops the Member, rotates the key, says it in the Room and remembers them.
-    await this.applyAccountGone(pond.id, note.userId, note.act === "leave" ? "left" : "removed").catch((error) =>
-      logger.warn("could not finish a removal the web ended", { pond: pond.id, error: String(error) }),
-    );
-  }
-
-  /**
-   * The account removed a device (Settings > Your devices): the relay already refuses its tokens and left a note here. The
-   * Owner's Mac drops the device from its member, seals it a removal and rotates the key, so it can read nothing new. A
-   * rotation that did not finish is finished by the next pass. Nothing is said in the Pond.
-   */
-  private async dropAccountDevice(pond: LocalPond, members: Map<string, MemberDoc>, deviceId: string): Promise<void> {
-    const member = memberOfDevice(members, deviceId);
-    const device = member ? devicesOf(member).find((d) => d.id === deviceId) : undefined;
-    // The Owner's own signing Mac is never dropped by a note about it: the Pond lives there. Only a device they added.
-    if (member && device && !(isOwnerMember(member) && device.id === member.id)) {
-      await this.revokeToken(pond, device.id, "Squeak couldn't end that device's access. Try again.");
-      await this.sendRemoval(pond, member, device).catch(() => undefined);
-      const left: MemberDoc =
-        device.id === member.id
-          ? { ...member, primaryRetired: true }
-          : { ...member, devices: (member.devices ?? []).filter((d) => d.id !== device.id) };
-      if (left.devices?.length === 0) delete left.devices;
-      await this.writeMember(pond, left);
-      members.set(left.id, left);
-      pond.rotationPending = true;
-      this.save();
-    }
-    if (!pond.rotationPending) return;
-    await this.rotate(pond, members);
-    delete pond.rotationPending;
-    this.save();
-    this.emit("changed", pond.id);
-  }
 
   // The account's devices (Settings > Your devices): one list for the whole account, never a Pond's
 
@@ -2357,131 +2070,6 @@ export class FlotillaService extends EventEmitter {
     return asked;
   }
 
-  private async dropDeviceRequest(pond: LocalPond, deviceId: string): Promise<void> {
-    if ((pond.location as { provider?: string } | null)?.provider !== "catalyst") return;
-    await this.storeOf(pond)
-      .delete(this.docPath(pond.id, "devreqs", deviceId))
-      .catch(() => undefined);
-  }
-
-  /**
-   * The cloud already cut an account off (it left, or the Owner removed it from the web: issue #128). The Owner's Mac drops
-   * that account's Member document, ends its tokens, says it in the Room and rotates the key. Nothing is rewritten: every
-   * remaining Member holds every key version. A person already dropped, or never listed here, is a no-op.
-   */
-  async applyAccountGone(pondId: string, accountId: string, reason: "left" | "removed" | "deleted"): Promise<void> {
-    const pond = this.activePond(pondId);
-    if (!this.standing(pond).owner || pond.local) return;
-    const member = [...(await this.members(pond)).values()].find((m) => m.accountId === accountId && !isOwnerMember(m));
-    if (!member) return;
-    await this.removeAndRotate(
-      pondId,
-      member.id,
-      reason === "removed" ? (gone) => `removed ${gone.name}` : () => "left",
-      reason !== "removed",
-      reason === "deleted",
-    ).catch((error) => {
-      if (!(error instanceof FlotillaError && error.status === 404)) throw error;
-    });
-  }
-
-  /** One removal per member at a time: a second press while the first runs joins it instead of rotating the key twice. */
-  private readonly removing = new Map<string, Promise<void>>();
-
-  private removeAndRotate(
-    pondId: string,
-    memberId: string,
-    say: (gone: MemberDoc) => string,
-    leaver = false,
-    former = false,
-  ): Promise<void> {
-    const key = `${pondId}/${memberId}`;
-    const running = this.removing.get(key);
-    if (running) return running;
-    const run = this.removeAndRotateOnce(pondId, memberId, say, leaver, former).finally(() =>
-      this.removing.delete(key),
-    );
-    this.removing.set(key, run);
-    return run;
-  }
-
-  /** Whether a removal of this member is running now (the pond view says "Removing..."). */
-  isRemoving(pondId: string, memberId: string): boolean {
-    return this.removing.has(`${pondId}/${memberId}`);
-  }
-
-  private async removeAndRotateOnce(
-    pondId: string,
-    memberId: string,
-    say: (gone: MemberDoc) => string,
-    leaver: boolean,
-    former: boolean,
-  ): Promise<void> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "remove-member", {}, "Only an owner can remove a member.");
-    if (memberId === this.identity.id) throw new FlotillaError("An owner cannot remove themselves.");
-    const members = await this.members(pond);
-    const gone = members.get(memberId);
-    if (!gone) {
-      // Removed already, but its rotation never finished: a retry finishes it instead of answering 404.
-      if (pond.rotationPending) {
-        await this.rotate(pond, members);
-        delete pond.rotationPending;
-        this.save();
-        return;
-      }
-      throw new FlotillaError("No such member.", 404);
-    }
-    const store = this.storeOf(pond);
-    // Their token ends first: if the relay will not revoke it, the removal stops here and can be retried.
-    await this.revokeMemberTokens(pond, gone, "Squeak couldn't end that member's access. Try again.");
-    // Their keys document becomes a note sealed to their key, signed by this owner: "removed". A member whose token still
-    // reads (Firebase has none) learns it from that; on Catalyst the revoked token says the same by refusing them.
-    await this.sendRemoval(pond, gone).catch(() => undefined);
-    await store.delete(this.docPath(pond.id, "members", memberId));
-    // Their account no longer lists this pond, and no waiting device request of theirs may bring a device back. A failed
-    // index call is recorded, not dropped: PondEnding.removeMember settles it (and says so when it cannot), and so does the start.
-    if (gone.accountId) {
-      pond.unindexed = [...new Set([...(pond.unindexed ?? []), gone.accountId])];
-      this.save();
-      await this.settleIndex(pond.id).catch((error) =>
-        logger.warn("the account index still lists a removed member", { pond: pond.id, error: String(error) }),
-      );
-    }
-    for (const d of devicesOf(gone)) await this.dropDeviceRequest(pond, d.id);
-    // Whatever they still held (a question being answered) goes with them: a hold by a key that is no member reads as nothing.
-    await this.dropHoldsOf(pond, memberId).catch(() => undefined);
-    members.delete(memberId);
-    // Their posts stay, marked "(left)" (or "Former member"): remembered here, and the Room is written again with the mark.
-    (pond.departed ??= {})[gone.id] = {
-      name: gone.name,
-      at: this.now(),
-      ids: [gone.id, ...devicesOf(gone).map((d) => d.id)],
-      ...(former ? { former: true } : {}),
-    };
-    pond.rotationPending = true;
-    this.save();
-    this.emit("departed", pond.id);
-    // Said as soon as they are out: the rotation below is many relay calls, and a failure there must not leave the
-    // removal unrecorded.
-    const sentence = say(gone);
-    // A person who left is the one saying it ("Asha left"); a removal is the Owner's ("Sibhi removed Asha").
-    if (sentence)
-      await this.ripple(pondId, sentence, leaver ? { id: gone.id, name: gone.name } : undefined, "left").catch(
-        () => undefined,
-      );
-    await this.rotate(pond, members);
-    delete pond.rotationPending;
-    this.save();
-  }
-
-  private async dropHoldsOf(pond: LocalPond, memberId: string): Promise<void> {
-    const store = this.storeOf(pond);
-    for (const { id, doc } of await store.list(`channels/${pond.id}/holds`)) {
-      if (doc.device === memberId) await store.delete(this.docPath(pond.id, "holds", id)).catch(() => undefined);
-    }
-  }
-
   /** Throws the calm refusal when this Mac may not start its own Ducks in the pond (before anything is started). */
   async assertCanStart(pondId: string): Promise<void> {
     this.activePond(pondId);
@@ -2577,26 +2165,6 @@ export class FlotillaService extends EventEmitter {
     return next;
   }
 
-  /** Owner: a member becomes a viewer or a member. Their member document is signed again; the key does not change. */
-  async changeRole(pondId: string, memberId: string, role: Role): Promise<void> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "change-role", {}, "Only an owner can change a role.");
-    if (!isGrantableRole(role)) throw new FlotillaError("A role is member or viewer.");
-    if (memberId === this.identity.id) throw new FlotillaError("An owner's role can't be changed.");
-    if (pond.local) throw new FlotillaError(LOCAL_ONLY, 409);
-    const found = (await this.members(pond)).get(memberId);
-    if (!found) throw new FlotillaError("No such member.", 404);
-    if (hasRole(found, role)) return;
-    const changed: MemberDoc = { ...found, role };
-    await this.writeMember(pond, changed);
-    // The account index carries each account's role (the web's overview draws it): say the new one.
-    if (found.accountId) await this.indexAccounts(pond, [found.accountId], []).catch(() => undefined);
-    await this.ripple(pondId, `made ${found.name} ${isViewerMember({ role }) ? "a viewer" : "a member"}`).catch(
-      () => undefined,
-    );
-    this.emit("changed", pondId);
-  }
-
   /** Owner: renames the pond for everyone (the meta document), and here. */
   async renamePond(pondId: string, name: string): Promise<void> {
     const pond = this.activePond(pondId);
@@ -2632,11 +2200,6 @@ export class FlotillaService extends EventEmitter {
     if (pond.status === "active" && !pond.ending)
       this.allow(pond, "delete-pond", {}, "Only an owner can delete the pond.");
     await this.endings.end(pondId, "delete");
-  }
-
-  /** A Member leaves; safe from any surface (a Pond already gone is a plain 404, an Owner is refused with a sentence). */
-  async leave(pondId: string): Promise<void> {
-    await this.endings.end(pondId, "leave");
   }
 
   /** Remove: forgets a pond whose join or membership ended, or a request not yet decided. An active pond is never forgotten here. */
@@ -2703,7 +2266,7 @@ export class FlotillaService extends EventEmitter {
         this.summaryCache.delete(id);
         this.emit("changed", id);
       },
-      removeMember: (id, memberId) => this.removeAndRotate(id, memberId, (gone) => `removed ${gone.name}`),
+      removeMember: (id, memberId) => this.membership.removeAndRotate(id, memberId, (gone) => `removed ${gone.name}`),
       unindexed: (id) => record(id)?.unindexed ?? [],
       settleIndex: (id) => this.settleIndex(id),
       publish: (id) => this.publish(id),
@@ -2757,7 +2320,8 @@ export class FlotillaService extends EventEmitter {
         let told = 0;
         for (const member of members.values()) {
           if (member.id === this.identity.id) continue;
-          await this.sendRemoval(pond, member, undefined, true)
+          await this.membership
+            .sendRemoval(pond, member, undefined, true)
             .then(() => told++)
             .catch((error) => logger.warn("could not tell a member the pond was deleted", { error: String(error) }));
         }
@@ -2768,7 +2332,7 @@ export class FlotillaService extends EventEmitter {
       case "revoke": {
         for (const member of (await this.members(pond)).values()) {
           if (member.id !== this.identity.id) {
-            await this.revokeToken(pond, member.id, "Squeak couldn't end a member's access. Try again.");
+            await this.membership.revokeToken(pond, member.id, "Squeak couldn't end a member's access. Try again.");
           }
         }
         return;
@@ -2848,65 +2412,6 @@ export class FlotillaService extends EventEmitter {
     const port = this.options.invites;
     if (!port?.ensurePond) return;
     await this.invites.viaRelay(() => port.ensurePond!(pond.id, pond.name));
-  }
-
-  /** Owner only: a new pond key sealed to every current member, whose old tokens are ended and issued again. */
-  async rotateKey(pondId: string): Promise<void> {
-    const pond = this.activePond(pondId);
-    if (!this.standing(pond).owner) throw new FlotillaError("Only an owner can change the pond key.", 403);
-    if (pond.local) throw new FlotillaError(LOCAL_ONLY, 409);
-    const members = await this.members(pond);
-    // Every other member's old token ends first; if the relay refuses, nothing has changed and it can be retried.
-    for (const member of members.values()) {
-      if (member.id !== this.identity.id) {
-        await this.revokeMemberTokens(pond, member, "Squeak couldn't end a member's old access. Try again.");
-      }
-    }
-    await this.rotate(pond, members);
-    await this.ripple(pondId, "changed the pond key");
-  }
-
-  /** Every device's token of a member ends (a removal, or a changed key). */
-  private async revokeMemberTokens(pond: LocalPond, member: MemberDoc, failure: string): Promise<void> {
-    for (const d of devicesOf(member)) await this.revokeToken(pond, d.id, failure);
-  }
-
-  private async revokeToken(pond: LocalPond, memberId: string, failure: string): Promise<void> {
-    if (!this.options.relay || (pond.location as { provider?: string } | null)?.provider !== "catalyst") return;
-    try {
-      await this.options.relay.revoke(pond.id, memberId);
-    } catch {
-      throw new FlotillaError(failure, 503);
-    }
-    delete pond.issued?.[memberId];
-    this.save();
-  }
-
-  /** A new key, sealed to each remaining member (a fresh token with it on Catalyst), then the meta and threads on it. */
-  private async rotate(pond: LocalPond, remaining: Map<string, MemberDoc>): Promise<void> {
-    pond.current += 1;
-    pond.keys[String(pond.current)] = randomKey();
-    this.save();
-    for (const member of remaining.values()) {
-      // The Owner's other devices (their browser, another Mac) get the new key too; this Mac already holds it.
-      for (const device of devicesOf(member)) {
-        if (device.id !== this.identity.id) await this.sendKeyToDevice(pond, member, device);
-      }
-      await this.writeMember(pond, member);
-    }
-    const me = this.identity;
-    await this.put(pond, "pond", "meta", {
-      id: pond.id,
-      name: pond.name,
-      owner: me.id,
-      ownerKey: me.publicKey,
-      created: this.now(),
-      ...(pond.gitRemote ? { gitRemote: pond.gitRemote } : {}),
-      ...(pond.policy ? { policy: pond.policy } : {}),
-    } satisfies PondMeta);
-    // Nothing already in the cloud is rewritten: each document keeps the key version in its box tag, every member holds
-    // every version (`sendKeyToDevice`), and only new writes use the new key.
-    this.emit("rotated", pond.id);
   }
 
   // refresh: what a wake-up does
@@ -3028,7 +2533,7 @@ export class FlotillaService extends EventEmitter {
       await this.invites.syncInvites(pond).catch(() => undefined);
       await this.adoptDeviceRequests(pond).catch(() => undefined);
       await this.reconcileAccountIndex(pond).catch(() => undefined);
-      await this.renewTokens(pond).catch(() => undefined);
+      await this.membership.renewTokens(pond).catch(() => undefined);
       await this.refreshMemberNames(pond).catch(() => undefined);
     }
   }
@@ -3530,7 +3035,7 @@ export class FlotillaService extends EventEmitter {
     if (this.standing(pond).owner && pond.rotationPending) {
       // A removal whose new key did not finish going out: finished here, quietly, the next time anyone looks.
       try {
-        await this.rotate(pond, members);
+        await this.membership.rotate(pond, members);
         delete pond.rotationPending;
         this.save();
       } catch {
@@ -4742,7 +4247,7 @@ export class FlotillaService extends EventEmitter {
     if (!this.standing(pond).owner) return;
     if (act.leave) {
       if (from.id === this.identity.id) return;
-      await this.removeAndRotate(pondId, from.id, () => "left", true).catch(() => undefined);
+      await this.membership.removeAndRotate(pondId, from.id, () => "left", true).catch(() => undefined);
     } else if (act.removeDevice) {
       const member = (await this.members(pond)).get(from.id);
       if (member && devicesOf(member).some((d) => d.id === act.removeDevice))

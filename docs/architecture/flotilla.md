@@ -64,7 +64,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
   for tests that write a stored record. Pinned by `pond-registry.test.ts`. Left in `service.ts` for 05.10b/05.11: standing,
   members, threads, views, account sync, the `WRITES` prototype patch.
 
-### 2.3c `invites.ts` (`Invites`, 05.10, split 2 of `FlotillaService`; Membership stays for 05.10b)
+### 2.3c `invites.ts` (`Invites`, 05.10, split 2 of `FlotillaService`)
 
 - Owns both sides of the relay's invite record: the owner's `prepareFirstInvite`, `inviteEmails`, `people`, `resendInvite`,
   `withdrawInvite`, `inviteAgain`, the Room's join/decline lines (`tellInvites`, `syncInvites`, `AnnouncedInvites`), and the
@@ -74,6 +74,21 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
   relay port, clock, `changed`, the `PondRegistry`, `activePond`, the owner check, `view`/`members`, `share`, `ripple`,
   `indexAccounts`, `summary`, `forgetPond`, the account-sync nudge). `FlotillaService` keeps every public name and delegates.
 - Pinned by `invites.test.ts` (the facade), `people-invites.test.ts` (owner side) and `invitee.test.ts` (invited side).
+
+### 2.3d `membership.ts` (`Membership`, 05.10b, split 3 of `FlotillaService`)
+
+- Owns who is in a Pond and the keys that say so: `removeMember`, `removeDevice`, `removeOwnDevice`, `removeAndRotate` (one
+  removal per member at a time, `isRemoving`), `applyAccountGone`, `changeRole`, `leave`, `rotateKey`/`rotate` (the key
+  version bump and who gets it), `tokenFor`, `sendKeyTo`/`sendKeyToDevice`/`sendRemoval`, `renewTokens`, `revokeToken`, and the
+  Owner's pass over device requests and the web's people notes (`adoptDeviceRequests`, `applyPeopleNote`, `dropAccountDevice`).
+- It reaches nothing through `this`: `MembershipHost` (`membership.ts`) lists what it asks of the service (relay port, identity,
+  clock, `emit`, `PondEnding`, the device-add quota, `Invites.joining`/`told`, `activePond`/`allow`/`standing`/`members`,
+  the store, `writeMember`/`put`/`ripple`/`save`, `settleIndex`/`indexAccounts`/`ownAccountId`, `deletePond`, `queueForOwner`,
+  `forgetPond`). `FlotillaService` keeps every public name as a real prototype method (the `WRITES` patch wraps them
+  untouched) plus the private `tokenFor`/`sendKeyTo`/`adoptDeviceRequests` that tests reach.
+- Pinned by `membership.test.ts` (written before the move), `leave-remove.test.ts`, `roles.test.ts`, `offline-rotate.test.ts`,
+  `account-members.relay.test.ts` and `service.test.ts`. Left in `service.ts` for 05.11: the `WRITES` patch, the account
+  index (`indexAccounts`, `settleIndex`, `reconcileAccountIndex`, `ownAccountId`), Sync, ThreadHub, StartQueue.
 
 ### 2.4 `pond-ending.ts` (324): `PondEnding`
 
