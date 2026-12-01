@@ -239,10 +239,9 @@ describe("Room lines for a join and a decline", () => {
     });
     const lines: Ripple[] = [];
     again.on("line", (_p: string, r: Ripple) => lines.push(r));
-    await (again as unknown as { tellInvites(p: unknown, i: InviteRecord[]): Promise<void> }).tellInvites(
-      { id: pond.id },
-      [...first.relay.records.values()],
-    );
+    await (
+      again as unknown as { invites: { tellInvites(p: unknown, i: InviteRecord[]): Promise<void> } }
+    ).invites.tellInvites({ id: pond.id }, [...first.relay.records.values()]);
     expect(lines).toEqual([]);
   });
 });
