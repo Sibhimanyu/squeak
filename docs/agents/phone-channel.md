@@ -11,9 +11,21 @@ Threat model and design: `docs/remote-channel.md` — read it before touching `s
 - **One gate, then a registry.** `handleCommand` calls `gatePhoneCommand` (`src/remote/phone-gate.ts`): signature, decryption,
   expiry (≤10 min), nonce; the first failure wins, a bad signature or an unopenable box gets no result at all, and the nonce
   is spent before any kind runs. Never re-check those in a handler. Core kinds are the `handlers` map in `remote-bridge.ts`
-  (kind -> handler; `command-kinds.test.ts` reads it and `CORE_COMMAND_KINDS` must list each). A plain reply (no kind, or
-  `reply`) stays in `handleCommand` and add-on kinds fall through to `handleAddonCommand` (it owns the 64,000-character cap,
-  `withinAddonSize`): both are 04.11's, with the phone view builder. `phone-gate.test.ts` pins every refusal sentence.
+  (kind -> handler; `command-kinds.test.ts` reads it and `CORE_COMMAND_KINDS` must list each). Each handler is a function
+  in `src/remote/commands/` (`chat-start`, `chat-ops`, `pond`, `reading`, `media`, `settings`) whose `this` is the bridge
+  typed as `PhoneHost` (`commands/host.ts`, the whole surface a handler may use; a new need is a new line there). A plain
+  reply (no kind, or `reply`) stays in `handleCommand`, and add-on kinds fall through to `handleAddonCommand`
+  (`commands/media.ts`; it owns the 64,000-character cap, `withinAddonSize`). `phone-gate.test.ts` and
+  `phone-commands.test.ts` (one verdict per kind on a bare Mac, golden in `src/remote/fixtures-view/`) pin the sentences.
+- **The phone view is a pure function.** `RemoteBridge.phoneView()` only gathers a `PhoneViewInput` (settings and page
+  states as `Opt` boxes, the fleet snapshot, ponds, one `PhoneSessionFacts` per listed chat, the clock) and calls
+  `buildPhoneView` (`src/remote/phone-view.ts`, ponds in `phone-view-pond.ts`); the per-chat cached readers are
+  `PhoneSessionReader` (`phone-view-facts.ts`). The builder reads nothing and has no clock: add a read to the gatherer
+  and a field to the input, never a call inside the builder. Key order is part of the contract (the publish hash and the
+  Swift fixtures read it); `phone-view.test.ts` pins the whole view against golden files in `src/remote/fixtures-view/`
+  (`UPDATE_GOLDEN=1` only for a deliberate shape change, then regenerate the fixtures below). Note
+  `scripts/make-mac-fixture.ts` currently fails on master (`pairingURL` was removed with pairing): fix that before
+  relying on it to regenerate `mac-made.json`. `phone-gate.test.ts` pins every refusal sentence.
 - **Seen nonces survive a restart.** `NonceLedger` (`src/remote/nonce-ledger.ts`) keeps them in `phone-nonces.json` beside
   `remote.json` (0600, atomic, damaged file = empty, pruned past expiry, at most 2,000, written 100 ms after a change and on
   `stop()`, never inside a message). A replayed nonce is refused across a restart.

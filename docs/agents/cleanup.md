@@ -16,8 +16,10 @@ Agents pay for every line they read. Keep files small and obvious so a task need
 
 Split along the suggested seam, one file per PR, tests moved alongside.
 
-- `src/remote/remote-bridge.ts` (6,147) — one module per phone command kind (`handleCommand` dispatches), the phone view
-  builder, publishing/presence
+- `src/remote/remote-bridge.ts` — done (04.11): 2,676 lines left (the loop, presence, pairing, publishing, history in
+  the cloud, the account section); handlers in `src/remote/commands/`, the view in `phone-view*.ts`, shapes in
+  `remote-types.ts` and `remote-deps.ts`. Next cut (04.11b): publishing and the pond/room/flock watchers into their own
+  files
 - `src/flotilla/service.ts` (4,491) — publish/invite, members, threads, timeline sync as separate services
 - `ios/SqueakCore/Sources/SqueakUI/AppModel.swift` (3,497) — extensions per feature (sessions, channel, settings,
   ponds) in their own files
