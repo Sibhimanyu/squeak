@@ -87,7 +87,7 @@ struct PondPolicyTests {
         let can = PondCan(PondVerdicts(map: ["start-duck": .refused("Ducks start from the Room here.")]))
         let h = PondDashboardHeader.make(.init(role: .member, isRemote: true, ownerName: "Sibhi", start: .own, can: can))
         #expect(h.start == .closed(reason: "Ducks start from the Room here."))
-        #expect(PondDashboardBlocks.emptySentence(can: .daemon(.member)).contains("Room"))
+        #expect(PondDashboardBlocks.emptySentence(can: can).contains("Room"))
     }
 
     @Test func ownerOnlyMenuItemsReadCan() {
