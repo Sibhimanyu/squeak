@@ -491,7 +491,7 @@ struct WorkbenchSidebar: View {
                         lifecycle: nativeWorkspace.flatMap { WorkspaceLifecycle.mark($0.state) },
                         runPort: run?.running == true ? (run?.port ?? nativeWorkspace?.port) : nil,
                         pinned: prefs.pins.contains(workspace.id),
-                        conductor: workspace.chats.contains { $0.showsConductorBadge },
+                        conductor: workspace.chats.contains { $0.showsHostBadge },
                         diff: diffStat(workspace),
                         onAdd: nativeWorkspace.map { w in { model.openNewThread(projectId: w.projectId, workspaceId: w.id) } },
                         addHelp: "New duck in \(workspace.displayTitle)",
@@ -875,7 +875,7 @@ struct WorkbenchChatRow: View {
                     Text(verbatim: model.workbenchTitle(session)).font(loud ? Typo.label : Typo.body)
                         .foregroundStyle(selected || loud ? Theme.ink : Theme.muted).lineLimit(1)
                 }
-                if session.showsConductorBadge { ConductorMarker() }
+                if session.showsHostBadge { ConductorMarker() }
                 Spacer(minLength: 0)
                 if let branch {
                     Text(verbatim: branch).font(Typo.code).foregroundStyle(Theme.subtle).lineLimit(1).truncationMode(.middle)

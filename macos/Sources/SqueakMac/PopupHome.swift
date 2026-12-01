@@ -378,7 +378,7 @@ struct PopupChatLabel: View {
                     Text(verbatim: SessionText.headline(session))
                         .font(.popup(13, mark?.kind == .unread ? .semibold : .medium))
                         .foregroundStyle(Theme.ink).lineLimit(1)
-                    if session.showsConductorBadge { ConductorMarker(size: 11) }
+                    if session.showsHostBadge { ConductorMarker(size: 11) }
                     Spacer(minLength: 2)
                     MarkSlot(mark: mark, age: session.lastActivityAt)
                     if let disclosure {

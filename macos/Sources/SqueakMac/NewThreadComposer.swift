@@ -100,7 +100,7 @@ final class NewThreadState {
     }
 
     func prepare(model: AppModel, route: NewPage = .thread(projectId: nil, workspaceId: nil), projectId: String? = nil,
-                 workspaceId: String? = nil, text: String? = nil, error: String? = nil, conductorWorkspaceId: String? = nil,
+                 workspaceId: String? = nil, text: String? = nil, error: String? = nil, hostWorkspaceId: String? = nil,
                  pond: PondThreadContext? = nil, contextPond: Bool = false) {
         loadTask?.cancel()
         self.pond = pond
@@ -116,7 +116,7 @@ final class NewThreadState {
         images.clear()
         place = nil
         conductorWorkspace = nil
-        fixedPlace = conductorWorkspaceId != nil || (projectId != nil && workspaceId != nil)
+        fixedPlace = hostWorkspaceId != nil || (projectId != nil && workspaceId != nil)
         loading = true
         starting = false
         duck = DuckStart()
@@ -129,8 +129,8 @@ final class NewThreadState {
             form.loadPresets(ChatPresetPreferences())
             // A Pond with no chat to take a model from: the daemon names the agent and model, unless the person has chosen one.
             form.applyDaemonDefaults(pond?.defaults)
-            if let conductorWorkspaceId {
-                if case .success(let list) = await model.newChatWorkspaces(), let w = list.first(where: { $0.id == conductorWorkspaceId }) {
+            if let hostWorkspaceId {
+                if case .success(let list) = await model.newChatWorkspaces(), let w = list.first(where: { $0.id == hostWorkspaceId }) {
                     conductorWorkspace = w
                     form.choose(agent: w.defaultAgent)
                 } else if self.error == nil { self.error = "That workspace isn't listed in Conductor any more." }

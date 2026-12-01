@@ -48,8 +48,8 @@ public struct DaemonAdapter: HostAdapter {
         // was imported from: those ids would key it apart from `NativeAdapter`'s row (a duplicate under the same
         // project) and mark it with Conductor's badge while no Conductor workspace is picked.
         let isNative = d.origin == "squeak" || d.key.hasPrefix(NativeAdapter.keyPrefix)
-        let workspace = isNative ? nil : nonEmpty(d.conductorWorkspaceId)
-        let conductorSession = isNative ? nil : (nonEmpty(d.conductorSessionId) ?? (provider == "conductor" ? nonEmpty(d.replyTarget) : nil))
+        let workspace = isNative ? nil : nonEmpty(d.hostWorkspaceId)
+        let conductorSession = isNative ? nil : (nonEmpty(d.hostSessionId) ?? (provider == "conductor" ? nonEmpty(d.replyTarget) : nil))
         let replyTarget = nonEmpty(d.replyTarget)
         var caps = Capabilities(
             discover: .supported,
@@ -79,8 +79,8 @@ public struct DaemonAdapter: HostAdapter {
             lastActivityAt: d.lastActivityAt,
             alive: d.alive,
             replyTarget: replyTarget,
-            conductorWorkspaceId: workspace,
-            conductorSessionId: conductorSession,
+            hostWorkspaceId: workspace,
+            hostSessionId: conductorSession,
             capabilities: caps,
             // A native chat (origin "squeak") is Squeak's own: its provider is `<agent>-squeak`.
             origin: d.origin == "squeak" ? .squeakManaged : .hostOwned,
@@ -88,7 +88,7 @@ public struct DaemonAdapter: HostAdapter {
             pendingQuestion: ask,
             contextPercent: d.contextPercent,
             workspaceName: nil,
-            backgroundWaiting: d.conductorWaiting,
+            backgroundWaiting: d.hostWaiting,
             ducklings: d.ducklings,
             looping: d.state == "working" ? d.looping : nil,
             archivedAt: d.archivedAt,
@@ -168,7 +168,7 @@ public struct DaemonAdapter: HostAdapter {
     }
 
     public func openInHostURL(for session: HostSession) -> URL? {
-        opener?(session.key.provider, session.conductorWorkspaceId, session.conductorSessionId)
+        opener?(session.key.provider, session.hostWorkspaceId, session.hostSessionId)
     }
 
     public func health() async -> AdapterHealth {

@@ -142,7 +142,7 @@ enum DemoData {
     /// The Telegram chat runs Opus with two workers and a test run out (and seems stuck with
     /// `SQUEAK_MAC_DEMO_STUCK=1`); the others name their model only.
     static func chatExtras(for session: HostSession, now: Date = Date()) -> ChatExtras? {
-        guard let id = session.conductorSessionId else { return nil }
+        guard let id = session.hostSessionId else { return nil }
         let ago = { (minutes: Double) in now.addingTimeInterval(-minutes * 60) }
         switch id {
         case "demo-3":
@@ -212,8 +212,8 @@ enum DemoData {
             return HostSession(
                 key: SessionKey(provider: provider, hostSessionId: id), title: title, repoName: repo, branch: branch,
                 agent: agent, state: state, lastActivityAt: now.addingTimeInterval(-min * 60), alive: true, replyTarget: id,
-                conductorWorkspaceId: provider == "conductor" ? "w-\(id)" : nil,
-                conductorSessionId: provider == "conductor" ? id : nil,
+                hostWorkspaceId: provider == "conductor" ? "w-\(id)" : nil,
+                hostSessionId: provider == "conductor" ? id : nil,
                 capabilities: caps, awaitingApproval: approval ? true : nil
             )
         }

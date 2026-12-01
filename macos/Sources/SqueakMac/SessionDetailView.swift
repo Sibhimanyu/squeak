@@ -132,7 +132,7 @@ struct SessionDetail: View {
             awaitingApproval: session.awaitingApproval == true || nativeCard?.kind == .approval,
             backgroundCount: session.backgroundCount ?? 0, backgroundWaiting: session.backgroundWaiting == true,
             hostStatus: info?.status, hostBackgroundCount: info?.backgroundCount, optimistic: model.optimistic[session.key]?.isStarted == true,
-            hostOwnsState: isNative, hasStopRoute: session.conductorSessionId != nil || isNative,
+            hostOwnsState: isNative, hasStopRoute: session.hostSessionId != nil || isNative,
             activity: model.activity, model: chatModelName, ducklings: ducklings, turnOpen: session.turnOpen == true)
     }
     /// The chat's background helpers: what the session carries, else the host's record while the chat is open.
@@ -219,7 +219,7 @@ struct SessionDetail: View {
         .task(id: "extras-\(session.key.stringValue)-\(active)") {
             guard active else { return }
             // A Squeak chat has no daemon extras: its model and status ride the host's stream (no poll at all).
-            guard ChatPolling.pollsExtras(isNative: isNative, hasConductorId: session.conductorSessionId != nil) else { return }
+            guard ChatPolling.pollsExtras(isNative: isNative, hasHostId: session.hostSessionId != nil) else { return }
             while !Task.isCancelled {
                 await model.refreshChatExtras(session)
                 try? await Task.sleep(for: .seconds(3))
@@ -897,7 +897,7 @@ struct SessionDetail: View {
             status: ducklingStatus,
             folder: session.cwd
         ) {
-            if let extras = model.chatExtras, session.conductorSessionId != nil {
+            if let extras = model.chatExtras, session.hostSessionId != nil {
                 ChatSetupLine(session: session, extras: extras, inline: true)
             } else if model.focus.access == .remote {
                 // A remote pond has no agent or model to pick: the duck runs on the owner's Mac.

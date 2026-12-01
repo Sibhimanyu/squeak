@@ -17,14 +17,14 @@ struct AnswerTests {
     @Test func readsThePendingAsk() async throws {
         let t = FakeTransport()
         await t.json("GET", "/control/session/s1/question", askJSON)
-        let ask = try #require(try await client(t).pendingAsk(conductorSessionId: "s1"))
+        let ask = try #require(try await client(t).pendingAsk(hostSessionId: "s1"))
         #expect(ask.toolUseId == "toolu_1" && ask.kind == .question && ask.questions.count == 2)
         #expect(ask.questions[0].multiSelect && ask.questions[0].options[0].description == "Quick")
         #expect(ask.delivery == .stopAndSend)
         #expect(ask.routeNote == "Squeak will stop the question and send your answer as a message.")
-        #expect(try await client(t).pendingAsk(conductorSessionId: "none") == nil) // 404
+        #expect(try await client(t).pendingAsk(hostSessionId: "none") == nil) // 404
         await t.json("GET", "/control/session/s2/question", "null")
-        #expect(try await client(t).pendingAsk(conductorSessionId: "s2") == nil)
+        #expect(try await client(t).pendingAsk(hostSessionId: "s2") == nil)
     }
 
     @Test func formRules() throws {
@@ -64,7 +64,7 @@ struct AnswerTests {
         let t = FakeTransport()
         await t.json("POST", "/control/session/s1/answer", #"{"status":"answered","via":"stopped-and-sent","note":"Sent as a message after stopping the question."}"#)
         let r = await client(t).answer(
-            conductorSessionId: "s1", toolUseId: "toolu_1", answers: [AskAnswer(question: 0, picked: ["A"], other: nil)])
+            hostSessionId: "s1", toolUseId: "toolu_1", answers: [AskAnswer(question: 0, picked: ["A"], other: nil)])
         #expect(r == .answered(via: "stopped-and-sent", note: "Sent as a message after stopping the question."))
         let req = try #require(await t.requests.first)
         #expect(req.headers["x-squeak-token"] == "tok")
@@ -72,7 +72,7 @@ struct AnswerTests {
         #expect(Set(body.keys) == ["toolUseId", "answers"])
         #expect((body["answers"] as? [[String: Any]])?.first?["picked"] as? [String] == ["A"])
         await t.json("POST", "/control/session/s3/answer", #"{"status":"answered","via":"conductor"}"#)
-        let p = await client(t).answer(conductorSessionId: "s3", toolUseId: "p", plan: .revise(note: "n"))
+        let p = await client(t).answer(hostSessionId: "s3", toolUseId: "p", plan: .revise(note: "n"))
         #expect(p == .answered(via: "conductor", note: nil))
         let planReq = try #require(await t.requests.last)
         let planBody = try #require(try JSONSerialization.jsonObject(with: planReq.body ?? Data()) as? [String: Any])
@@ -82,11 +82,11 @@ struct AnswerTests {
     @Test func answerMapsFailuresHonestly() async {
         let t = FakeTransport()
         await t.json("POST", "/control/session/a/answer", #"{"status":"refused","reason":"That question has moved on."}"#)
-        #expect(await client(t).answer(conductorSessionId: "a", toolUseId: "x") == .refused(reason: "That question has moved on."))
+        #expect(await client(t).answer(hostSessionId: "a", toolUseId: "x") == .refused(reason: "That question has moved on."))
         await t.json("POST", "/control/session/b/answer", #"{"status":"refused","reason":"Not confirmed — check Conductor (timed out)"}"#)
-        if case .uncertain = await client(t).answer(conductorSessionId: "b", toolUseId: "x") {} else { Issue.record("expected uncertain") }
-        #expect(await client(t).answer(conductorSessionId: "none", toolUseId: "x") == .refused(reason: "This version of the Squeak service can't take answers yet. Update the service."))
-        #expect(await client(t, token: nil).answer(conductorSessionId: "a", toolUseId: "x") == .refused(reason: "Squeak's access token was not found"))
+        if case .uncertain = await client(t).answer(hostSessionId: "b", toolUseId: "x") {} else { Issue.record("expected uncertain") }
+        #expect(await client(t).answer(hostSessionId: "none", toolUseId: "x") == .refused(reason: "This version of the Squeak service can't take answers yet. Update the service."))
+        #expect(await client(t, token: nil).answer(hostSessionId: "a", toolUseId: "x") == .refused(reason: "Squeak's access token was not found"))
         #expect(AnswerOutcome.answered(via: "conductor", note: "Not confirmed — check Conductor").line == "Not confirmed — check Conductor")
         #expect(AnswerOutcome.answered(via: "conductor", note: nil).line == "Answered in Conductor.")
     }

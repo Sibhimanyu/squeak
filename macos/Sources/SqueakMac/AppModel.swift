@@ -1159,7 +1159,7 @@ final class AppModel {
         for s in blocked where askFetchedAt[s.key] != .some(s.lastActivityAt) {
             askFetchedAt[s.key] = .some(s.lastActivityAt)
             guard let target = s.replyTarget else { continue }
-            if let found = try? await client.pendingAsk(conductorSessionId: target) { asks[s.key] = found } else { asks[s.key] = nil }
+            if let found = try? await client.pendingAsk(hostSessionId: target) { asks[s.key] = found } else { asks[s.key] = nil }
         }
         // A question that stops being pending (answered in Conductor, on the phone, or by typing) leaves a disabled card.
         asks = asks.filter { k, _ in blocked.contains { $0.key == k } }
@@ -1175,7 +1175,7 @@ final class AppModel {
         if demoMode { return .refused(reason: "Demo data: nothing is sent.") }
         guard let target = session(key)?.replyTarget else { return .refused(reason: "Squeak has no way to answer this chat.") }
         let outcome = await client.answer(
-            conductorSessionId: target, toolUseId: form.ask.toolUseId,
+            hostSessionId: target, toolUseId: form.ask.toolUseId,
             answers: form.ask.kind == .question ? form.answers() : nil, plan: form.plan)
         switch outcome {
         case .answered(let via, _): AppLog.info("answer delivered via \(via)")

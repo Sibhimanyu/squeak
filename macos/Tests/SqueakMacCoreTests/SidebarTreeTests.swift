@@ -7,7 +7,7 @@ private func chat(_ id: String, _ title: String, provider: String = "conductor",
                   now: Date) -> HostSession {
     HostSession(key: SessionKey(provider: provider, workspaceId: workspace, hostSessionId: id), title: title, repoName: repo,
                 branch: branch, cwd: cwd, agent: provider.hasPrefix("codex") ? "codex" : "claude", state: state,
-                lastActivityAt: now.addingTimeInterval(-ago), alive: true, conductorWorkspaceId: workspace).asTheDaemonWouldSay()
+                lastActivityAt: now.addingTimeInterval(-ago), alive: true, hostWorkspaceId: workspace).asTheDaemonWouldSay()
 }
 
 @Suite("Sidebar tree")
@@ -64,14 +64,14 @@ struct SidebarTreeTests {
         #expect(native.key.provider == "claude-squeak")
         #expect(native.source == .squeak)
         #expect(native.origin == .squeakManaged)
-        #expect(!native.showsConductorBadge)
+        #expect(!native.showsHostBadge)
         let cond = chat("9", "c", cwd: "/w/squeak/mallard", workspace: "ws1", now: now)
         let t = SidebarTreeBuilder.build([native, cond], now: now)
         #expect(t.projects.map(\.name) == ["squeak"])
         // Native chat is grouped by its folder; Conductor's by its workspace id: two workspaces, one project.
         #expect(t.projects[0].workspaces.count == 2)
         #expect(t.place(of: native.key)?.workspace.branch == "sib/mallard")
-        #expect(cond.showsConductorBadge)
+        #expect(cond.showsHostBadge)
     }
 
     @Test func earlierChatsStayOffUnlessOpen() {

@@ -214,7 +214,7 @@ struct PopupSessionFooter: View {
                     .frame(height: 32)
                     .popupCard(radius: 10, fill: 0.03, stroke: 0.11)
                     .imageDrop(store.images)
-                if working, let session, session.conductorSessionId != nil {
+                if working, let session, session.hostSessionId != nil {
                     Button { stop(session) } label: {
                         HStack(spacing: 8) {
                             RoundedRectangle(cornerRadius: 2.5).fill(Theme.negative).frame(width: 8, height: 8)

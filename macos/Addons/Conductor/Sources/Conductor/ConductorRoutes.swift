@@ -19,7 +19,7 @@ extension DaemonClient {
     }
 
     /// Conductor's workspaces and which are picked. Nil on an older daemon.
-    public func conductorWorkspaces() async throws -> ConductorWorkspaceList? {
+    public func hostWorkspaces() async throws -> ConductorWorkspaceList? {
         let r = try await getControl("/control/conductor/workspaces")
         if r.status == 404 || r.status == 503 { return nil }
         try Self.check(r.status)

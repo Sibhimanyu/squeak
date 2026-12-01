@@ -5,7 +5,7 @@ import Foundation
 /// groups and no state words: a chat's state is a mark (`ChatMark`), and a folded project or workspace shows the
 /// highest-priority mark inside.
 public struct SidebarWorkspace: Equatable, Sendable, Identifiable {
-    /// Stable across refreshes: the project, then the Conductor workspace id, else the folder, else the branch.
+    /// Stable across refreshes: the project, then the host workspace id, else the folder, else the branch.
     public var id: String
     public var name: String
     /// The stream's readable title where the source has one (Squeak streams); `name` stays the folder slug.
@@ -59,7 +59,7 @@ public struct SidebarTree: Equatable, Sendable {
 
 public enum SidebarTreeBuilder {
     public static func workspaceKey(_ s: HostSession) -> String {
-        for v in [s.conductorWorkspaceId, s.cwd, s.branch] {
+        for v in [s.hostWorkspaceId, s.cwd, s.branch] {
             if let v, !v.isEmpty { return v }
         }
         return "none"
@@ -88,7 +88,7 @@ public enum SidebarTreeBuilder {
         return workspaceName(chats)
     }
 
-    /// The folder's own name (a Conductor workspace's city or bird, a worktree), else the branch.
+    /// The folder's own name (a host workspace's city or bird, a worktree), else the branch.
     static func workspaceName(_ chats: [HostSession]) -> String {
         for s in chats {
             if let n = s.workspaceName?.trimmingCharacters(in: .whitespaces), !n.isEmpty { return n }
@@ -122,7 +122,7 @@ public enum SidebarTreeBuilder {
                 let sorted = chats.sorted(by: HomeProjects.before)
                 let main = mains.first { $0.pondName.caseInsensitiveCompare(p.name) == .orderedSame }
                 // A Main chat has no stream: its folder is the pond's root.
-                let isMain = main.map { m in sorted.allSatisfy { $0.conductorWorkspaceId == nil || $0.conductorWorkspaceId == "" } && sorted.contains { m.contains($0) } } ?? false
+                let isMain = main.map { m in sorted.allSatisfy { $0.hostWorkspaceId == nil || $0.hostWorkspaceId == "" } && sorted.contains { m.contains($0) } } ?? false
                 let branch = isMain ? (main?.branch ?? sorted.compactMap { $0.branch }.first { !$0.isEmpty }) : sorted.compactMap { $0.branch }.first { !$0.isEmpty }
                 var w = SidebarWorkspace(
                     id: "\(p.name)/\(key)", name: workspaceName(sorted), title: chatsTitle(sorted), branch: branch, chats: sorted, repo: p.name,
@@ -175,7 +175,7 @@ public enum ChatTitle {
         guard let repo = s.repoName, !repo.isEmpty else { return false }
         var tails = [SidebarTreeBuilder.workspaceName([s])]
         if let b = s.branch, !b.isEmpty { tails.append(b); tails.append((b as NSString).lastPathComponent) }
-        if let w = s.conductorWorkspaceId, !w.isEmpty { tails.append(w) }
+        if let w = s.hostWorkspaceId, !w.isEmpty { tails.append(w) }
         return tails.contains { t.caseInsensitiveCompare("\(repo) · \($0)") == .orderedSame }
     }
 

@@ -379,11 +379,11 @@ struct OpenInItems: View {
     @Environment(AppModel.self) private var model
 
     static func isOffered(_ session: HostSession, model: AppModel) -> Bool {
-        session.capabilities.openInHost.isSupported || (session.conductorSessionId != nil && model.workspaceRepos != nil)
+        session.capabilities.openInHost.isSupported || (session.hostSessionId != nil && model.workspaceRepos != nil)
     }
 
     private var canOpen: Bool { session.capabilities.openInHost.isSupported }
-    private var hasActions: Bool { session.conductorSessionId != nil && model.workspaceRepos != nil }
+    private var hasActions: Bool { session.hostSessionId != nil && model.workspaceRepos != nil }
     private var resting: Bool { !session.isTurnInFlight && !session.isBlockedOnAsk }
 
     var body: some View {
@@ -582,8 +582,8 @@ private struct WorkbenchTabs: View {
                             model.openStart(pondKey: PondsModel.shared.key(forProject: pid))
                         } else if let native = model.nativeWorkspace(of: workspace) {
                             model.openNewThread(projectId: native.projectId, workspaceId: native.id)
-                        } else if let conductorWorkspace = workspace.chats.first?.conductorWorkspaceId {
-                            model.openNewThread(conductorWorkspaceId: conductorWorkspace)
+                        } else if let conductorWorkspace = workspace.chats.first?.hostWorkspaceId {
+                            model.openNewThread(hostWorkspaceId: conductorWorkspace)
                         } else {
                             model.openNewThread()
                         }
@@ -737,7 +737,7 @@ private struct WorkbenchTabs: View {
             StripTab(selected: selected, height: Metrics.tabStrip, indicator: tabIndicator, closeLabel: closeLabel(s),
                      showsClose: !chats.isEmpty,
                      titleWidth: model.isRenaming(s) ? 160 : TabTitleMeasure.width(model.workbenchTitle(s), semibold: model.isUnread(s)),
-                     titleExtra: s.showsConductorBadge ? 18 : 0, activity: TabSlotContent.activity(of: model.mark(for: s)?.kind),
+                     titleExtra: s.showsHostBadge ? 18 : 0, activity: TabSlotContent.activity(of: model.mark(for: s)?.kind),
                      onHover: { inside in
                          hoveredTab = inside ? s.key : (hoveredTab == s.key ? nil : hoveredTab)
                          if inside { dock.hoveredTab = .thread(s.key.stringValue) } else if dock.hoveredTab == .thread(s.key.stringValue) { dock.hoveredTab = nil }
@@ -752,7 +752,7 @@ private struct WorkbenchTabs: View {
                                  Text(verbatim: model.workbenchTitle(s)).font(Typo.body.weight(model.isUnread(s) ? .semibold : .regular))
                                      .foregroundStyle(selected || model.isUnread(s) ? Theme.ink : Theme.muted).lineLimit(1).truncationMode(.tail)
                              }
-                             if s.showsConductorBadge { ConductorMarker().fixedSize() }
+                             if s.showsHostBadge { ConductorMarker().fixedSize() }
                          }
                      })
         }

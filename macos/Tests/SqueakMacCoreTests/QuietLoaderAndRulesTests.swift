@@ -7,11 +7,11 @@ import Testing
         try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k","state":"working","origin":"conductor"\#(extra)}"#.utf8))
     }
 
-    @Test func conductorWaitingIsOptionalAndReachesTheMark() throws {
+    @Test func hostWaitingIsOptionalAndReachesTheMark() throws {
         let plain = try session(#","chatStatus":{"working":true,"busy":true,"recent":true}"#)
-        #expect(plain.conductorWaiting == nil)
+        #expect(plain.hostWaiting == nil)
         let waiting = try session(#","conductorWaiting":true,"chatStatus":{"working":true,"busy":true,"recent":true}"#)
-        #expect(waiting.conductorWaiting == true)
+        #expect(waiting.hostWaiting == true)
         let mapped = DaemonAdapter.map(waiting)
         #expect(mapped.backgroundWaiting == true)
         #expect(ChatMark.of(mapped, unread: false)?.quiet == true)

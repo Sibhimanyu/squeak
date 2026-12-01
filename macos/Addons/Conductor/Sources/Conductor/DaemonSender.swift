@@ -2,7 +2,7 @@ import Foundation
 import SqueakMacCore
 
 /// Sends into a Conductor chat through the Squeak daemon's existing
-/// `POST /control/session/<conductorSessionId>/reply`, the same route the
+/// `POST /control/session/<hostSessionId>/reply`, the same route the
 /// window and Telegram use. The daemon types into Conductor's own window (or
 /// refuses, with a reason Squeak shows as is). Outcome mapping is `DaemonClient.reply`'s.
 ///

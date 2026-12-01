@@ -39,8 +39,8 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
     public var lastActivityAt: Date?
     public var contextPercent: Double?
     public var alive: Bool?
-    public var conductorSessionId: String?
-    public var conductorWorkspaceId: String?
+    public var hostSessionId: String?
+    public var hostWorkspaceId: String?
     public var replyTarget: String?
     public var distinctTitle: String?
     /// The estimated cost of the whole session so far, when the model is priced.
@@ -61,8 +61,8 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
     public var looping: DaemonLoop?
     /// The daemon's one rule for this chat's status (`chatStatus`); nil from an older daemon.
     public var chatStatus: ChatStatus?
-    /// A Conductor chat whose own turn ended while background work runs (the quiet loader). Nil from an older daemon.
-    public var conductorWaiting: Bool?
+    /// A host chat whose own turn ended while background work runs (the quiet loader). Nil from an older daemon.
+    public var hostWaiting: Bool?
     /// Background helpers; nil from an older daemon.
     public var ducklings: DucklingSet?
     /// When the person archived this thread in Squeak (the daemon's `archived-sessions.json`); nil for a thread in the
@@ -72,9 +72,11 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
     enum CodingKeys: String, CodingKey {
         case archivedAt, archived
         case key, agent, origin, originLabel, source, state, title, repoName, branch, cwd, pondId, duckId
-        case lastActivityAt, contextPercent, alive, conductorSessionId, conductorWorkspaceId
+        case lastActivityAt, contextPercent, alive, hostSessionId, hostWorkspaceId
+        // The pre-rename wire keys, still decoded for one release (06.2): the daemon says these today.
+        case oldSessionId = "conductorSessionId", oldWorkspaceId = "conductorWorkspaceId", oldWaiting = "conductorWaiting"
         case replyTarget, distinctTitle, costUsd, asks
-        case model, effort, fast, modelId, effortId, stalled, looping, conductorWaiting, ducklings, chatStatus
+        case model, effort, fast, modelId, effortId, stalled, looping, hostWaiting, ducklings, chatStatus
     }
 
     public init(from decoder: Decoder) throws {
@@ -98,8 +100,8 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
         }
         contextPercent = c.lenient(Double.self, .contextPercent)
         alive = c.lenient(Bool.self, .alive)
-        conductorSessionId = c.lenient(String.self, .conductorSessionId)
-        conductorWorkspaceId = c.lenient(String.self, .conductorWorkspaceId)
+        hostSessionId = c.lenient(String.self, .hostSessionId) ?? c.lenient(String.self, .oldSessionId)
+        hostWorkspaceId = c.lenient(String.self, .hostWorkspaceId) ?? c.lenient(String.self, .oldWorkspaceId)
         replyTarget = c.lenient(String.self, .replyTarget)
         distinctTitle = c.lenient(String.self, .distinctTitle)
         costUsd = c.lenient(Double.self, .costUsd)
@@ -113,7 +115,7 @@ public struct DaemonSession: Decodable, Sendable, Equatable {
         if c.lenient(Bool.self, .archived) == true { archivedAt = c.lenient(String.self, .archivedAt).flatMap(DaemonDate.parse) ?? Date(timeIntervalSince1970: 0) }
         looping = c.lenient(DaemonLoop.self, .looping)
         chatStatus = c.lenient(ChatStatus.self, .chatStatus)
-        conductorWaiting = c.lenient(Bool.self, .conductorWaiting)
+        hostWaiting = c.lenient(Bool.self, .hostWaiting) ?? c.lenient(Bool.self, .oldWaiting)
         ducklings = c.lenient(DucklingSet.self, .ducklings)
     }
 
@@ -528,14 +530,15 @@ public struct DaemonState: Decodable, Sendable, Equatable {
     public var awakeSleepProblem: String?
     /// The effective safety floors; nil from an older daemon, and surfaces then say 40 and 10.
     public var awakeRules: DaemonAwakeRules?
-    /// Picked Conductor workspace ids; nil from a daemon that predates opt-in Conductor.
-    public var conductorWorkspaces: [String]?
+    /// Picked host workspace ids; nil from a daemon that predates the opt-in host.
+    public var hostWorkspaces: [String]?
     /// Helpers running across every session; nil from an older daemon.
     public var ducklingsRunning: Int?
 
     enum CodingKeys: String, CodingKey {
         case generatedAt, notices, active, others, archived, claudeLimits, codexUsage, awake, keepAwake, awakeLidReady, hotspot, heat, power
-        case awakeLidActions, awakeOpenActions, awakeLidClosedNow, awakeLastEnd, awakeSleepProblem, awakeRules, conductorWorkspaces, ducklingsRunning
+        case awakeLidActions, awakeOpenActions, awakeLidClosedNow, awakeLastEnd, awakeSleepProblem, awakeRules, hostWorkspaces, ducklingsRunning
+        case oldWorkspaces = "conductorWorkspaces"
     }
 
     /// Both readings and today's estimated cost, for the usage screens.
@@ -571,7 +574,7 @@ public struct DaemonState: Decodable, Sendable, Equatable {
         awakeLastEnd = c.lenient(DaemonAwakeEnd.self, .awakeLastEnd)
         awakeSleepProblem = c.lenient(String.self, .awakeSleepProblem)
         awakeRules = c.lenient(DaemonAwakeRules.self, .awakeRules)
-        conductorWorkspaces = c.lenient([String].self, .conductorWorkspaces)
+        hostWorkspaces = c.lenient([String].self, .hostWorkspaces) ?? c.lenient([String].self, .oldWorkspaces)
         ducklingsRunning = c.lenient(Int.self, .ducklingsRunning)
     }
 

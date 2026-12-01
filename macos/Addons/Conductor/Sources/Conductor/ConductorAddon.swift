@@ -69,7 +69,7 @@ public final class ConductorAddon: AppAddon {
         guard let state = try? await client.state() else { return nil }
         var out: [String: DaemonAskView] = [:]
         for d in state.sessions {
-            guard let id = d.conductorSessionId, !id.isEmpty else { continue }
+            guard let id = d.hostSessionId, !id.isEmpty else { continue }
             out[id] = DaemonAskView(state: d.state, lastActivityAt: d.lastActivityAt, asks: d.asks)
         }
         return out
@@ -134,7 +134,7 @@ public final class ConductorAddon: AppAddon {
     public func refreshPage() async {
         await link?.refresh()
         do {
-            guard let list = try await client.conductorWorkspaces() else {
+            guard let list = try await client.hostWorkspaces() else {
                 problem = "The Squeak service needs updating to list Conductor's workspaces."
                 return
             }

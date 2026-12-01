@@ -55,14 +55,33 @@ struct DaemonDecodingTests {
         #expect(SessionGrouping.kind(of: mapped[0], now: Date()) == .needsYou)
     }
 
-    @Test func importedNativeChatKeepsNoConductorIdsAndMergesWithTheNativeRow() throws {
+    @Test func theHostIdsDecodeFromTheNewKeysAndFromTheOldOnesAlike() throws {
+        func session(_ ids: String) throws -> HostSession {
+            let json = #"{"active":[{"key":"conductor:c1","origin":"conductor","agent":"claude","state":"finished","title":"PR","replyTarget":"c1",\#(ids)}]}"#
+            return DaemonAdapter.map(try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8)).sessions[0])
+        }
+        let new = try session(#""hostSessionId":"c1","hostWorkspaceId":"w1""#)
+        #expect(new.hostSessionId == "c1" && new.hostWorkspaceId == "w1")
+        let old = try session(#""conductorSessionId":"c1","conductorWorkspaceId":"w1""#)
+        #expect(old.hostSessionId == "c1" && old.hostWorkspaceId == "w1")
+        let both = try session(#""hostSessionId":"c1","conductorSessionId":"stale","hostWorkspaceId":"w1""#)
+        #expect(both.hostSessionId == "c1")
+        let waiting = try JSONDecoder().decode(DaemonSession.self, from: Data(#"{"key":"k","hostWaiting":true}"#.utf8))
+        #expect(waiting.hostWaiting == true)
+        let picked = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"hostWorkspaces":["a"]}"#.utf8))
+        #expect(picked.hostWorkspaces == ["a"])
+        let oldPicked = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"conductorWorkspaces":["a"]}"#.utf8))
+        #expect(oldPicked.hostWorkspaces == ["a"])
+    }
+
+    @Test func importedNativeChatKeepsNoHostIdsAndMergesWithTheNativeRow() throws {
         let json = #"""
         {"active":[{"key":"squeak-native:n1","origin":"squeak","agent":"claude","state":"finished","title":"Imported","replyTarget":"squeak-native:n1","conductorSessionId":"agent-1","conductorWorkspaceId":"w1"}]}
         """#
         let d = try JSONDecoder().decode(DaemonState.self, from: Data(json.utf8)).sessions[0]
         let mapped = DaemonAdapter.map(d)
-        #expect(mapped.conductorSessionId == nil && mapped.conductorWorkspaceId == nil)
-        #expect(!mapped.showsConductorBadge)
+        #expect(mapped.hostSessionId == nil && mapped.hostWorkspaceId == nil)
+        #expect(!mapped.showsHostBadge)
         let nativeJSON = #"{"id":"n1","cwd":"/x","agent":"claude","model":"m","permissionMode":"default","status":"idle","prunedThrough":0}"#
         let ns = try JSONDecoder().decode(NativeSession.self, from: Data(nativeJSON.utf8))
         #expect(NativeAdapter.map(ns, overlay: d).key == mapped.key)
