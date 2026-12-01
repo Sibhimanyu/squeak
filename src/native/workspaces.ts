@@ -6,6 +6,7 @@ import path from "node:path";
 import { cloneFiles, cloneFolders, planClones, startsWithNpmCi, type CloneOptions } from "./clone-deps.js";
 import { resolveSettings, type ResolvedSettings } from "./project-settings.js";
 import { freePortBlock, LogBuffer, nextPortBlock, runScript, scriptEnv, type RunningScript } from "./scripts.js";
+import type { SetUpCopies } from "./set-up-copies.js";
 import type { NativeStore } from "./store.js";
 import { NO_STREAMS } from "./version-history.js";
 import { generateStreamName, slugify, uniqueSlug } from "./stream-names.js";
@@ -69,6 +70,8 @@ export interface WorkspaceManagerOptions {
   killGraceMs?: number;
   /** Test seam for the copy-on-write clone of dependency folders (runner, volume probe). */
   clone?: CloneOptions;
+  /** Working copies made outside Squeak that were already set up here (11.6b); absent sets none up. */
+  setUpCopies?: Pick<SetUpCopies, "has" | "add">;
 }
 
 /**
@@ -106,6 +109,7 @@ export class WorkspaceManager extends EventEmitter {
   private readonly runs = new Map<string, { log: LogBuffer; proc: RunningScript }>();
   private shuttingDown = false;
   private approver: SetupApprover | null = null;
+  private readonly setUpCopies: Pick<SetUpCopies, "has" | "add"> | null;
 
   constructor(options: WorkspaceManagerOptions) {
     super();
@@ -115,6 +119,30 @@ export class WorkspaceManager extends EventEmitter {
     this.setupTimeoutMs = options.setupTimeoutMs ?? 15 * 60_000;
     this.killGraceMs = options.killGraceMs ?? 3000;
     this.cloneOptions = options.clone ?? {};
+    this.setUpCopies = options.setUpCopies ?? null;
+  }
+
+  /**
+   * A working copy made outside Squeak got its row when a Duck first joined it (11.6b): once per path, copy what the
+   * Pond's lists name (never over a file that is there) and run the setup through the same approval path as a new
+   * Stream. A copy already recorded runs nothing. Recorded first, so a crash mid-setup never repeats it.
+   */
+  setUpAdopted(ws: WorkspaceRow): void {
+    const project = this.store.getProject(ws.projectId);
+    if (!project || project.kind === "folder" || !this.setUpCopies || this.setUpCopies.has(ws.path)) return;
+    try {
+      this.setUpCopies.add(ws.path);
+    } catch (error) {
+      logger.warn("[squeak host] could not record a set-up working copy; skipping its setup", { error: String(error) });
+      return;
+    }
+    const effective = this.settingsFor(project).effective;
+    this.copyIncluded(project.rootPath, ws.path, undefined, effective.copy, true);
+    const shared = effective.streamSetupCommands;
+    if (!effective.setupScript && shared.length === 0) return;
+    this.store.setWorkspaceState(ws.id, "setting_up");
+    this.setups.set(ws.id, { log: new LogBuffer(), proc: null });
+    void this.runSetup({ ...ws, state: "setting_up" }, project, effective.setupScript, shared);
   }
 
   /** Who answers for a new Stream's setup commands (the starting Duck's approvals); none runs them as before. */
@@ -701,7 +729,13 @@ export class WorkspaceManager extends EventEmitter {
    * `.worktreeinclude` (one path per line, comments with #) plus the stream setup file's copy list, each path once;
    * copies those that exist and stay inside the repo. The file's paths never overwrite what the new worktree has.
    */
-  private copyIncluded(root: string, dest: string, skip?: Set<string>, shared: string[] = []): void {
+  private copyIncluded(
+    root: string,
+    dest: string,
+    skip?: Set<string>,
+    shared: string[] = [],
+    keepExisting = false,
+  ): void {
     const file = path.join(root, ".worktreeinclude");
     const lines = fs.existsSync(file) ? fs.readFileSync(file, "utf8").split("\n") : [];
     const own = new Set(lines.map((l) => path.normalize(l.trim()).replace(/\/+$/, "")));
@@ -712,7 +746,7 @@ export class WorkspaceManager extends EventEmitter {
       const from = path.resolve(root, rel);
       const to = path.resolve(dest, rel);
       if (!from.startsWith(root + path.sep) || !to.startsWith(dest + path.sep) || !fs.existsSync(from)) continue;
-      if (shared.includes(rel) && !own.has(rel) && fs.existsSync(to)) continue;
+      if ((keepExisting || (shared.includes(rel) && !own.has(rel))) && fs.existsSync(to)) continue;
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.cpSync(from, to, { recursive: true });
     }

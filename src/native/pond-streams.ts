@@ -17,6 +17,7 @@ import type { OpenedStream, OpenStreamRequest, Placement } from "./placement.js"
 import { PlacementError } from "./placement.js";
 import type { DuckRow, NativeStore } from "./store.js";
 import type { ProjectRow, WorkspaceRow } from "./types.js";
+import type { WorkspaceManager } from "./workspaces.js";
 
 /** The id of the Pond's Main in a `StreamView` (a Stream's id is its workspace id). */
 export const MAIN_STREAM_ID = "main";
@@ -43,6 +44,8 @@ export interface StreamView {
 export interface PondStreamsOptions {
   store: NativeStore;
   placement: Placement;
+  /** Sets a working copy made outside Squeak up the first time a Duck joins it (11.6b); absent sets none up. */
+  workspaces?: Pick<WorkspaceManager, "setUpAdopted">;
   now?: () => number;
   /** Runs git in a folder and returns stdout (throws on failure). Default: the shared git helper. */
   runGit?: (dir: string, args: string[]) => Promise<string>;
@@ -432,13 +435,14 @@ export class PondStreams {
     await this.refresh(pondId);
     const known = this.cache.get(pondId)?.known.find((k) => k.branch === stream.branch);
     if (!known) return; // gone since the list was drawn: Placement refuses it in its own words
-    store.createWorkspace({
+    const row = store.createWorkspace({
       projectId: pondId,
       name: path.basename(known.path),
       path: known.path,
       branch: known.branch,
     });
     store.adoptWorkspaces();
+    this.o.workspaces?.setUpAdopted(row);
   }
 
   /** The Duck leaves a Stream (`ref`: its branch or title; omitted when it is in just one). */
