@@ -39,11 +39,12 @@
     },
     {
       "name": "people_ponds",
-      "about": "A shared Pond: id, owner, name, created.",
+      "about": "A shared Pond: id, owner, name, the Owner's Mac display name (ownerName, 02.9c), created.",
       "columns": [
         { "name": "pondId", "type": "varchar", "unique": true },
         { "name": "ownerUserId", "type": "varchar" },
         { "name": "name", "type": "varchar" },
+        { "name": "ownerName", "type": "varchar" },
         { "name": "createdAt", "type": "bigint" }
       ]
     },

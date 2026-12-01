@@ -318,16 +318,23 @@ kind }` registers or refreshes one (20 per account; `pond-devices` registers too
   404 when not the caller's) removes it everywhere: deleted from the people tables, `revoked/<pond>/<deviceId>` for every Pond
   of the account (the `acctponds` index and `people.pondsOf`, not owned ones), and a relay-owned removal note in each Pond's
   `devreqs` for the Owner's Mac (docs/ponds.md, "Surfaces"). Devices are never written anywhere a Member can read. A new device's "waiting for <Owner>’s Mac" takes the owner's name from the people tables.
-- The `acctponds` pointer (02.9b): `acctponds/<userId>/<pondId>` is `{ v:1, ownerKey, left?, leftAt?, deleted?, deletedAt? }`
-  (`pond-access.js` `pointerOf` and `describe`). Rows written before are fat (also name, ownerName, ownerUserId, role, at) and
-  read the same way, reconciled on read: no bulk rewrite. `GET /account/ponds` and `/overview` answer byte for byte as before
-  (`test/acct-pointer.test.ts`, `webapp/test/relay-contract.test.ts`). Precedence per field, today's: `name`, `ownerName`,
-  `ownerUserId` come from the row first and from the people tables only when the row lacks them (the tables hold the sign-in
-  name, the row the Mac's display name, and they differ); `role` comes from the tables first and the row only when the tables
-  say nothing; `at` is `lastActivityAt` only when the feed has no row. Rollback note: a relay rollback does not undo rewritten
-  rows, so for one release `addToIndex` still writes the fat fields beside the pointer fields (a superset an older relay reads
-  unchanged; `v` stays 1). TODO(02.9c, the release after this is live): give the tables the Mac's display name (owner and
-  Pond) before the row fields can go, then stop writing them.
+- The `acctponds` pointer (02.9b, written alone since 02.9c): `acctponds/<userId>/<pondId>` is `{ v:1, ownerKey, at, left?, leftAt?,
+deleted?, deletedAt? }` and nothing else (`pond-access.js` `pointerOf`, `describe`). The Owner's Mac's display names live in the
+  people tables: `addToIndex` first calls `people.setPondNames`, which writes `people_ponds.name` (the Pond) and the new
+  `people_ponds.ownerName` (the Owner's name as the Mac sends it; the account's sign-in name in `people_accounts` is a different
+  thing and stays), creating the Pond row when the Mac names its Owner and the tables do not have it yet. Only if the Pond cannot
+  be recorded (no `ownerUserId` sent and no row) does that one row keep `name`/`ownerName`/`ownerUserId` so they are not lost.
+  Rows written before 02.9c are fat (also name, ownerName, ownerUserId, role) and read the same way, reconciled on read, no bulk
+  rewrite; one shrinks to a pointer the next time the Mac adds the account. The role-sync writer is gone: `role` is read from
+  the tables, so changing a role writes the tables and the note only. Precedence per field: `name` the row's legacy name, then
+  the table's (a fat row not yet rewritten may differ from the table's Pond name); `ownerName` the table's display name, then
+  the row's legacy value, then the owner's sign-in name; `ownerUserId` the tables, then the row; `role` the tables, then the
+  row's legacy role only where the tables are silent; `at` is `lastActivityAt` only when the feed has no row (so `at` stays on
+  the pointer). `GET /account/ponds` and `/overview` answer byte for byte the same for an old fat row and a new pointer row with
+  the same data (`test/acct-pointer.test.ts`, `webapp/test/relay-contract.test.ts`). **Deploy order:** `people_ponds.ownerName`
+  is a new column (people-schema.json): run `create-people-tables.mjs --apply` (or add the column by hand) in each Catalyst
+  environment BEFORE deploying this relay. Rollback: an older relay reads the pointer rows fine but draws the owner's sign-in
+  name and the table's Pond name until the Mac next adds the account on it; nothing is lost.
 - `POST /account/pond-devices` `{ pondId, publicKey, boxKey?, client: "mac"|"web"|"ios", nest? }` (same callers): 403 `pond` unless
   the caller's account is in the pond's index, 403 `removed` for a device whose id has a revocation record, 429 `rate` past 10 a
   minute per account (`ponddev-rate`). Writes `channels/<pondId>/devreqs/<deviceId>` (`deviceId` = base64url of the first 12 bytes

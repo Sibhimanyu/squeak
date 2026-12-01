@@ -117,7 +117,13 @@ const device = (r) =>
     lastSeenAt: num(r.lastSeenAt),
   };
 const pond = (r) =>
-  r && { pondId: r.pondId, ownerUserId: r.ownerUserId, name: decodeText(r.name), createdAt: num(r.createdAt) };
+  r && {
+    pondId: r.pondId,
+    ownerUserId: r.ownerUserId,
+    name: decodeText(r.name),
+    ownerName: decodeText(r.ownerName),
+    createdAt: num(r.createdAt),
+  };
 const membership = (r) =>
   r && {
     pondId: r.pondId,
@@ -302,13 +308,52 @@ function createPeople(deps) {
     const name = nameColumn(input.name);
     need(name.length > 0, "name");
     try {
-      await tables.insert(T.ponds, { pondId: input.pondId, ownerUserId: input.ownerUserId, name, createdAt: now() });
+      const ownerName = nameColumn(input.ownerName);
+      await tables.insert(T.ponds, {
+        pondId: input.pondId,
+        ownerUserId: input.ownerUserId,
+        name,
+        // Written only when given: the column is additive (02.9c), so a table without it still takes every older insert.
+        ...(ownerName ? { ownerName } : {}),
+        createdAt: now(),
+      });
     } catch (e) {
       if (isUnique(e)) throw new PeopleError("pond-exists", "That Pond already exists.");
       throw e;
     }
     await enter(input.pondId, input.ownerUserId, "owner");
     return getPond(input.pondId);
+  }
+
+  /**
+   * The Owner's Mac's own display names for a Pond (02.9c): the Pond's `name` and the Owner's `ownerName` as the Mac sends them
+   * (the account's sign-in name, in people_accounts, can differ). Each is written only when given and changed. Answers whether
+   * the Pond is in the tables with a name afterwards (false: nothing was recorded, the caller must keep the names elsewhere).
+   */
+  async function setPondNames(input) {
+    need(isPond(input.pondId), "pondId");
+    let p = await getPond(input.pondId);
+    if (!p && isId(input.ownerUserId) && nameColumn(input.name)) {
+      try {
+        p = await createPond({
+          pondId: input.pondId,
+          ownerUserId: input.ownerUserId,
+          name: input.name,
+          ownerName: input.ownerName,
+        });
+      } catch (e) {
+        if (!(e instanceof PeopleError && e.code === "pond-exists")) throw e;
+        p = await getPond(input.pondId);
+      }
+    }
+    if (!p) return false;
+    const patch = {};
+    const name = nameColumn(input.name);
+    const ownerName = nameColumn(input.ownerName);
+    if (name && decodeText(name) !== p.name) patch.name = name;
+    if (ownerName && decodeText(ownerName) !== p.ownerName) patch.ownerName = ownerName;
+    if (Object.keys(patch).length) await tables.update(T.ponds, "pondId", input.pondId, patch);
+    return !!(patch.name || p.name);
   }
 
   async function addMember(input) {
@@ -808,6 +853,7 @@ function createPeople(deps) {
     setPushToken,
     pushTokensOf,
     createPond,
+    setPondNames,
     getPond,
     addMember,
     removeMember,
