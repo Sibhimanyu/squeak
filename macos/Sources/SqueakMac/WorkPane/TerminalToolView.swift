@@ -2,28 +2,14 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-// DESIGN.md 8.12: the side pane beside the centre. It holds one thing, the Terminal: no title row, no pin, no back row.
-// Changes, Files and Artifacts are the rail's one-shot lists and open as tabs. Esc, the Terminal icon and a page change
-// close it.
+// Spec 09.3 / DESIGN.md 8.12: the Terminal's content, drawn by `ToolHost` in either container (the popout from the rail, or
+// the expanded Pond tab). It owns no shell: the sessions belong to `TerminalHost`, one set per folder, so closing the popout,
+// reopening it or expanding it shows the same processes.
 
-struct WorkPanePane: View {
-    let scope: WorkPaneScope
-    let width: CGFloat
-
-    var body: some View {
-        WorkPaneTerminal(scope: scope)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-            .frame(width: width)
-            .frame(maxHeight: .infinity)
-            .pondWashGround()
-            .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea() }
-    }
-}
-
-/// The Duck's (or the Pond's folder's) terminal, in the pane (there is no bottom dock in the new layout). Shell chips appear with a second shell.
-/// Flows: "+" opens another shell in the folder; a chip switches between shells; the Terminal icon or Esc closes the pane.
-private struct WorkPaneTerminal: View {
+/// The Duck's (or the Pond's folder's) terminal. Shell chips appear with a second shell.
+/// Flows: "+" opens another shell in the folder; a chip switches between shells; the Terminal icon, ⌘J, Esc or a click outside
+/// closes the popout (the shells keep running); closing a shell itself ends its process.
+struct TerminalToolView: View {
     let scope: WorkPaneScope
     private let host = TerminalHost.shared
 

@@ -164,7 +164,7 @@ About has **Check for Updates…** and **Automatically check for updates**.
 
 ### Terminal
 
-In the default layout, open **Terminal** in a Duck's Work Pane or press ⌘J. In Classic layout, ⌘J opens or folds
+In the default layout, open **Terminal** from the rail (a popout, with Expand to a tab) or press ⌘J. In Classic layout, ⌘J opens or folds
 the zone holding the terminal.
 
 `TerminalHost` (app target) keeps one SwiftTerm `LocalProcessTerminalView` per tab alive for the

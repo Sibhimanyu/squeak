@@ -4,84 +4,6 @@ import Testing
 @testable import SqueakMacCore
 
 @Suite struct WorkPaneTests {
-    @Test func startsClosedAndDoesNotOpenBySwitchingOrResizing() {
-        var p = WorkPane()
-        p.switched(to: "a")
-        p.setWidth(500, duck: "a")
-        #expect(p.shown == nil)
-        #expect(!p.isOpen)
-    }
-
-    @Test func theTerminalIconOpensThenClosesThePane() {
-        var p = WorkPane()
-        p.toggle(.terminal, duck: "a")
-        #expect(p.shown == .terminal)
-        p.toggle(.terminal, duck: "a")
-        #expect(p.shown == nil)
-        p.toggle(.terminal, duck: "a")
-        #expect(p.shown == .terminal)
-    }
-
-    @Test func thePaneClosesOnSwitchingPageWithNoPin() {
-        var p = WorkPane()
-        p.open(.terminal, duck: "a")
-        p.switched(to: "b")
-        #expect(p.shown == nil)
-        p.open(.terminal, duck: "b")
-        p.switched(to: "a")
-        #expect(p.shown == nil)
-    }
-
-    @Test func aPageOpeningTheTerminalSelectsItSoTheNextSwitchEventIsANoOp() {
-        var p = WorkPane()
-        p.switched(to: "a")
-        p.open(.terminal, duck: "b")
-        p.switched(to: "b")
-        #expect(p.shown == .terminal)
-    }
-
-    @Test func widthIsRememberedPerPageAndClamped() {
-        var p = WorkPane()
-        p.setWidth(500, duck: "a")
-        p.setWidth(10_000, duck: "b")
-        p.setWidth(.nan, duck: "c")
-        #expect(p.storedWidth(duck: "a") == 500)
-        #expect(p.storedWidth(duck: "b") == WorkPaneMetrics.range.upperBound)
-        #expect(p.storedWidth(duck: "c") == nil)
-        p.resetWidth(duck: "a")
-        #expect(p.storedWidth(duck: "a") == nil)
-    }
-
-    @Test func drawnWidthKeepsTheChatItsMinimum() {
-        let roomy = WorkPaneMetrics.drawn(stored: 600, window: 1800, sidebar: 256)
-        #expect(roomy == 600)
-        let tight = WorkPaneMetrics.drawn(stored: 600, window: 1000, sidebar: 256)
-        #expect(tight == max(WorkPaneMetrics.range.lowerBound, 1000 - 256 - WorkPaneMetrics.railWidth - PaneWidths.centreMin))
-        #expect(WorkPaneMetrics.drawn(stored: nil, window: 2000, sidebar: 256) == WorkPaneMetrics.defaultWidth)
-    }
-
-    @Test func savedStateKeepsWidthsButNotOpenness() throws {
-        var p = WorkPane()
-        p.open(.terminal, duck: "a")
-        p.setWidth(480, duck: "a")
-        let back = try JSONDecoder().decode(WorkPane.self, from: JSONEncoder().encode(p))
-        #expect(back.memory["a"] == WorkPane.Memory(view: .terminal, width: 480))
-        #expect(!back.isOpen)
-    }
-
-    @Test func garbageSavedStateIsAnEmptyPane() throws {
-        let back = try JSONDecoder().decode(WorkPane.self, from: Data(#"{"pinned":"x","memory":"nope"}"#.utf8))
-        #expect(back.memory.isEmpty)
-    }
-
-    @Test func forgetDropsPagesThatAreGone() {
-        var p = WorkPane()
-        p.open(.terminal, duck: "a")
-        p.open(.terminal, duck: "b")
-        p.forget(keeping: ["b"])
-        #expect(p.memory.keys.sorted() == ["b"])
-    }
-
     @Test func badgesAndKeys() {
         #expect(WorkPaneMetrics.badge(count: nil) == nil)
         #expect(WorkPaneMetrics.badge(count: 0) == nil)
@@ -91,12 +13,76 @@ import Testing
         #expect(WorkPaneMetrics.duckKey(duckId: nil, sessionKey: "s") == "chat:s")
     }
 
-    @Test func oldSavedViewsAndThePinReadBackAsTheTerminalPane() throws {
-        let json = #"{"pinned":true,"memory":{"a":{"view":"canvas","width":480},"b":{"view":"files"}}}"#
-        let p = try JSONDecoder().decode(WorkPane.self, from: Data(json.utf8))
-        #expect(p.memory["a"] == WorkPane.Memory(view: .terminal, width: 480))
-        #expect(p.memory["b"]?.view == .terminal)
-        #expect(WorkPaneView.allCases == [.terminal])
+    // MARK: The Terminal is a rail tool (spec 09.3)
+
+    @Test func theTerminalOpensAsAPopoutThatExpandsWithNoPreview() {
+        #expect(RailTool.terminal.opens == .popout)
+        #expect(RailTool.terminal.canExpand && !RailTool.terminal.hasPreview)
+        var state = ToolPopoutState()
+        state.toggle(.terminal)
+        #expect(state.isOpen(.terminal) && !state.isGrown)
+        #expect(ToolPopoutMetrics.terminalWidth > ToolPopoutMetrics.listWidth && ToolPopoutMetrics.terminalHeight < ToolPopoutMetrics.height)
+        // A click outside closes it; the rail icon reopens it.
+        state.outsideClick()
+        #expect(state.open == nil)
+        state.toggle(.terminal)
+        #expect(state.expand() == ToolPopoutState.Expansion(tab: .tool(.terminal), selection: nil))
+        #expect(state.open == nil)
+    }
+
+    @Test func noToolStillOpensASidePane() throws {
+        for tool in RailTool.allCases { #expect(tool.opens == .popout) }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("SqueakMac/WorkPane/WorkPanePane.swift").path))
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("SqueakMac/WorkPane/WorkPaneStore.swift").path))
+        let walker = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+        var hits: [String] = []
+        for case let url as URL in walker where url.pathExtension == "swift" {
+            let text = try String(contentsOf: url, encoding: .utf8)
+            for needle in ["WorkPanePane", "WorkPaneStore", "WorkPaneView", "struct WorkPane:", "case .pane:"] where text.contains(needle) {
+                hits.append("\(url.lastPathComponent): \(needle)")
+            }
+        }
+        #expect(hits.isEmpty, "\(hits)")
+    }
+
+    /// The shell belongs to the store (`TerminalHost`), never to a view: the popout's and the tab's content only attach the
+    /// host's view, and nothing in them ends a shell when they go away.
+    @Test func theTerminalViewsNeverOwnOrEndAShell() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/SqueakMac")
+        for name in ["WorkPane/TerminalToolView.swift", "TerminalPanel.swift"] {
+            let text = try String(contentsOf: root.appendingPathComponent(name), encoding: .utf8)
+            for needle in ["hangUp", "requestClose", ".remove(workspace", "LocalProcessTerminalView(", "startProcess"] {
+                #expect(!text.contains(needle), "\(name) must not own a shell: \(needle)")
+            }
+        }
+    }
+
+    /// Close, reopen and Expand are popout state only; the registry (what `TerminalHost` mirrors with live processes) keeps the
+    /// same shell, so reopening or expanding shows the same session.
+    @Test func closeReopenAndExpandKeepTheSameShell() {
+        var registry = TerminalRegistry()
+        var state = ToolPopoutState()
+        let folder = "/p/repo"
+        state.toggle(.terminal)
+        let first = registry.show(folder)
+        #expect(first.spawn)
+        state.outsideClick()
+        state.toggle(.terminal)
+        let reopened = registry.show(folder)
+        #expect(!reopened.spawn && reopened.tab.id == first.tab.id)
+        let made = state.expand()
+        #expect(made?.tab.railTool == .terminal)
+        let inTab = registry.show(folder)
+        #expect(!inTab.spawn && inTab.tab.id == first.tab.id)
+        // Closing the tab drops the tab's selection only; the shell is still there.
+        state.tabClosed(.terminal)
+        #expect(registry.tabs(folder).map(\.id) == [first.tab.id])
+        // Only closing the shell itself ends it.
+        registry.close(folder, first.tab.id)
+        #expect(registry.tabs(folder).isEmpty)
     }
 
     // MARK: Popout and Expand (spec 09.1)
@@ -162,7 +148,6 @@ import Testing
         state.pick(.file("x"))
         #expect(state.pick == nil)
         #expect(state.expand() == ToolPopoutState.Expansion(tab: .tool(.notebook), selection: nil))
-        #expect(!RailTool.terminal.canExpand)
     }
 
     @Test func expandMakesATabWithTheSameSelectionAndClosesThePopout() {

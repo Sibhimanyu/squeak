@@ -1,8 +1,8 @@
 import Foundation
 
 // DESIGN.md 8.12: the one rail on the right of the Dashboard, the Room and every Duck. Each icon is a tool: Changes, Files,
-// Artifacts, Tasks and the Notebook open the one popout (spec 09: Expand makes it a tab); the Terminal opens the side
-// pane, whose only use it is. Pure, so the order, what each icon opens and the room for all six are tested rather than drawn.
+// Artifacts, Tasks, the Notebook and the Terminal open the one popout (spec 09: Expand makes it a tab; the Terminal's
+// shells belong to the app, so they survive close and Expand). There is no side pane. Pure, so the order, what each icon opens and the room for all six are tested rather than drawn.
 
 public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     case changes, files, artifacts, tasks, notebook, terminal
@@ -12,16 +12,9 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     public enum Opens: Equatable, Sendable {
         /// The one popout anchored to the icon (spec 09): the tool's list, an item previewed beside it, Expand to a tab.
         case popout
-        /// The side pane beside the centre (the Terminal).
-        case pane
     }
 
-    public var opens: Opens {
-        switch self {
-        case .changes, .files, .artifacts, .tasks, .notebook: .popout
-        case .terminal: .pane
-        }
-    }
+    public var opens: Opens { .popout }
 
     /// Picking an item in the list previews it inside the popout, which grows (a Task previews too; its Duck opens from there).
     /// The Notebook has no list to pick from: its content fills the popout as it is.
@@ -32,7 +25,7 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The popout shows Expand: every tool that opens as a popout can become a Pond tab.
+    /// The popout shows Expand: every tool that opens as a popout can become a Pond tab (the Terminal included).
     public var canExpand: Bool { opens == .popout }
 
     public var title: String {

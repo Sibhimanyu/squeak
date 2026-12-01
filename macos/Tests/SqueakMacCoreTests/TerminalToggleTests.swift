@@ -67,21 +67,20 @@ import Testing
         #expect(TerminalToggle.decide(page: .none, shownFor: "pond:a", isDirectory: disk) == .classic)
     }
 
-    // Open then close is a round trip on the real pane state.
+    // Open then close is a round trip on the real popout state (⌘J and the rail icon).
     @Test func toggleTwiceOpensThenCloses() {
-        var pane = WorkPane()
+        var popouts = ToolPopoutState()
         let page = TerminalToggle.Page.pond(paneKey: "pond:a", folder: "/p/repo")
-        pane.switched(to: "pond:a")
         func press() {
-            switch TerminalToggle.decide(page: page, shownFor: pane.shown == nil ? nil : pane.current, isDirectory: disk) {
-            case .close: pane.close()
-            case .open(let key, _): pane.open(.terminal, duck: key)
+            switch TerminalToggle.decide(page: page, shownFor: popouts.isOpen(.terminal) ? "pond:a" : nil, isDirectory: disk) {
+            case .close: popouts.close()
+            case .open: popouts.set(.terminal, open: true)
             case .classic: break
             }
         }
         press()
-        #expect(pane.shown == .terminal)
+        #expect(popouts.isOpen(.terminal))
         press()
-        #expect(pane.shown == nil)
+        #expect(popouts.open == nil)
     }
 }

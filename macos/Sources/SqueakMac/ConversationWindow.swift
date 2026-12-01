@@ -80,10 +80,9 @@ struct ConversationView: View {
         let right = InspectorStash.rightVisible(dock.layout, files: dock.files, terminals: dock.activeTerminals, threads: dock.threads, ducklings: dock.ducklings) && !dock.layout.right.collapsed
             && !model.focus.isSettings && model.selectedSession != nil
         let base = CGFloat(PaneLayoutSolver.minimumWindowWidth(sidebarShown: model.focus.isSettings || !sidebarHidden, rightShown: right))
-        // New layout Duck view: the rail always, and the work pane's own minimum while it is open.
+        // New layout Duck view: the rail always (its popouts float over the page and take no width).
         guard !model.focus.isSettings, isNewDuckView || pondScopeNow != nil else { return base }
-        let pane = WorkPaneStore.shared.pane.shown != nil ? CGFloat(WorkPaneMetrics.range.lowerBound) : 0
-        return base + CGFloat(WorkPaneMetrics.railWidth) + pane
+        return base + CGFloat(WorkPaneMetrics.railWidth)
     }
 
     /// The new layout's Duck view: a chat in a Pond this Mac hosts, with the rail and work pane (DESIGN.md 8.12).
@@ -150,11 +149,9 @@ struct ConversationView: View {
         // New layout (DESIGN.md 8.12): a Duck's view has no right inspector (stage 2 adds the icon rail and work pane); the
         // Room's right side is the Pond panel. A Pond with no host project here keeps today's zone.
         let newDuckView = chatOpen && roomCtx == nil && WorkPaneActions.isDuckView(model.selectedSession)
-        let workPane = WorkPaneStore.shared.pane
         let duckSession = newDuckView ? model.selectedSession : nil
         let pondScope = pondScopeNow
         let paneScope: WorkPaneScope? = duckSession.map { .duck($0) } ?? pondScope.map { .pond($0) }
-        let paneView = paneScope.flatMap { workPane.current == $0.key ? workPane.shown : nil }
         let showsInspectorWanted = roomCtx != nil ? (roomInspectorOpen && roomPanel) : homeCtx ? !layout.right.collapsed : (rightWanted && chatOpen && !newDuckView)
         // One solver decides every width, so the panes can never add up to more than the window.
         let solved = PaneLayoutSolver.solve(
@@ -168,12 +165,8 @@ struct ConversationView: View {
         let sidebarW = solved.sidebar
         let inspectorW = solved.right
         let toggleRightPane: () -> Void = {
-            if let paneScope {
-                let duck = paneScope.key
-                let now = WorkPaneStore.shared.pane
-                if now.current == duck, now.shown != nil { WorkPaneStore.shared.close() } else { WorkPaneStore.shared.open(.terminal, duck: duck) }
-                return
-            }
+            // The new layout's pages have no inspector: the toggle opens or closes the Terminal popout.
+            if paneScope != nil { TerminalActions.toggle(model); return }
             guard roomCtx != nil ? roomPanel : (rightAvailable || homeCtx) else { return }; if roomCtx != nil { roomInspectorOpen.toggle() } else if homeCtx { dock.update { $0.setCollapsed(!$0.right.collapsed, for: .right) } } else { dock.update { $0.toggleRight() } } }
         let paneOpen = chatOpen || roomCtx != nil || homeCtx
         HStack(spacing: 0) {
@@ -217,21 +210,7 @@ struct ConversationView: View {
                     // measured window, which could come up short and leave gaps); its minimum keeps overflow impossible.
                     .frame(minWidth: PaneWidths.centreMin, maxWidth: .infinity)
                     .clipped()
-                    // The chat takes its final width at once and reflows once; only the pane itself slides.
-                    .transaction(value: paneView) { $0.animation = nil }
                     if let paneScope {
-                        if let paneView {
-                            let paneW = CGFloat(WorkPaneMetrics.drawn(stored: workPane.storedWidth(duck: paneScope.key), window: windowWidth, sidebar: sidebarHidden ? 0 : sidebarW))
-                            WorkPanePane(scope: paneScope, width: paneW)
-                                .id(paneScope.key)
-                                .overlay(alignment: .leading) {
-                                    PaneResizeHandle(
-                                        edge: .leading, width: Binding(get: { paneW }, set: { WorkPaneStore.shared.setWidth($0, duck: paneScope.key) }),
-                                        range: WorkPaneMetrics.range, fallback: WorkPaneMetrics.defaultWidth,
-                                        window: windowWidth, otherPane: (sidebarHidden ? 0 : sidebarW) + WorkPaneMetrics.railWidth)
-                                }
-                                .transition(paneTransition(.trailing)).zIndex(1)
-                        }
                         WorkPaneRail(scope: paneScope)
                     }
                     if showsInspector, paneOpen {
@@ -274,10 +253,6 @@ struct ConversationView: View {
         .animation(Motion.standard, value: sidebarHidden)
         .animation(Motion.standard, value: showingSettings)
         .animation(Motion.standard, value: showsInspector && paneOpen)
-        .animation(Motion.standard, value: paneView)
-        .onChange(of: paneScope?.key, initial: true) { _, key in
-            if let key { WorkPaneStore.shared.switched(to: key) }
-        }
         .onChange(of: dock.isTerminalShowing, initial: true) { _, showing in
             if showing { TerminalHost.shared.focusPending = true }
             KeyFocus.shared.setTerminalOpen(showing)

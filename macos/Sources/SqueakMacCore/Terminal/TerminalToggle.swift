@@ -1,28 +1,28 @@
 import Foundation
 
-/// ⌘J, the Terminal icon on the work pane's rail and the command palette's "Toggle terminal" are one decision: which page
+/// ⌘J, the Terminal icon on the rail and the command palette's "Toggle terminal" are one decision: which page
 /// is on screen, whether its terminal is showing, and which folder it runs in. Pure, so the three entrances cannot drift.
 public enum TerminalToggle {
-    /// The page that holds the work pane (the new layout), with what the folder is made of.
+    /// The page that has the rail (the new layout), with what the folder is made of.
     public enum Page: Equatable, Sendable {
         /// An open Duck's chat: its own folder, else the Pond's.
         case duck(paneKey: String, cwd: String?, pondFolder: String?)
         /// The Pond's Dashboard, Room or New duck page: the Pond's own folder.
         case pond(paneKey: String, folder: String?)
-        /// Not a page with a work pane (the classic layout, Settings, the global Dashboard): the old dock decides.
+        /// Not a page with a rail (the classic layout, Settings, the global Dashboard): the old dock decides.
         case none
     }
 
     public enum Decision: Equatable, Sendable {
-        /// The pane is showing for this page: close it.
+        /// The Terminal popout is showing for this page: close it.
         case close
-        /// Open the pane for this page; `folder` is nil when no folder exists on this Mac (the pane says so, never nothing).
+        /// Open the Terminal popout for this page; `folder` is nil when no folder exists on this Mac (the popout says so, never nothing).
         case open(paneKey: String, folder: String?)
         /// Not a work-pane page.
         case classic
     }
 
-    /// `shownFor` is the page key the pane is open for now (nil while it is closed).
+    /// `shownFor` is the page key the Terminal popout is open for now (nil while it is closed).
     public static func decide(page: Page, shownFor: String?, isDirectory: (String) -> Bool = TerminalWorkspace.isDirectoryOnDisk) -> Decision {
         switch page {
         case .none:

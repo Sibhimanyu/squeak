@@ -39,15 +39,6 @@ import Testing
         #expect(!WorkPaneScopeRule.pondScope(isNewLayout: true, onPondPage: false, hasLocalFolder: true))
         #expect(!WorkPaneScopeRule.pondScope(isNewLayout: true, onPondPage: true, hasLocalFolder: false))
     }
-
-    @Test func pondPaneRemembersItsStateByProjectNotByName() {
-        var p = WorkPane()
-        p.open(.terminal, duck: scope.paneKey)
-        p.switched(to: "duck:a")
-        p.open(.terminal, duck: "duck:a")
-        p.switched(to: scope.paneKey)
-        #expect(p.memory[scope.paneKey]?.view == .terminal)
-    }
 }
 
 @Suite struct PondPageChromeTests {

@@ -99,8 +99,8 @@ public enum ShortcutRegistry {
         e(.minimize, "Panes", "Minimize the window", KeyChord("M", c)),
         // ⌘W closes the tab first, so the window itself has its own chord.
         e(.closeWindow, "Panes", "Close the window", KeyChord("W", [c, s])),
-        // Esc steps back one level (EscapeRule): close the work pane, then Duck to Room, then Room to Dashboard. Never leaves full screen.
-        e(.stepBack, "Panes", "Step back: close the work pane, Duck to Room, Room to Dashboard", KeyChord("Esc")),
+        // Esc steps back one level (EscapeRule): Duck to Room, then Room to Dashboard. Never leaves full screen.
+        e(.stepBack, "Panes", "Step back: Duck to Room, Room to Dashboard", KeyChord("Esc")),
         e(.zenMode, "Panes", "Zen mode (hide both side panes)", KeyChord(".", [c, s])),
         e(.newChat, "Stream", "New pond", KeyChord("N", c)),
         e(.newWorkspace, "Stream", "New stream", KeyChord("N", [c, s])),

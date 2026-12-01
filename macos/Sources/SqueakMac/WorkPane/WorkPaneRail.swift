@@ -10,26 +10,19 @@ struct WorkPaneRail: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let store = WorkPaneStore.shared
         let popovers = RailPopoverState.shared
-        let shown = store.pane.current == scope.key ? store.pane.shown : nil
         VStack(spacing: CGFloat(RailMetrics.spacing)) {
             // Flow per icon: Changes, Files and Artifacts open the one popout under the icon (pick an item: it previews beside the
             // list; Expand makes the tool a tab); Tasks previews the picked Task there (its Open Duck opens the Duck); Notebook opens
-            // the Pond Notebook in the same popout; Terminal opens or closes the side pane.
+            // the Pond Notebook in the same popout; Terminal opens its popout (Expand makes it a tab; the shell keeps running).
             ForEach(RailTool.shown) { tool in
                 switch tool.opens {
                 case .popout:
                     RailButton(title: tool.title, symbol: tool.symbol, selected: popovers.isOpen(tool), badge: badge(tool)) {
-                        popovers.toggle(tool)
+                        if tool == .terminal { TerminalActions.toggle(AppModel.shared) } else { popovers.toggle(tool) }
                     }
                     .help(tool.title)
                     .toolPopout(tool, scope: scope)
-                case .pane:
-                    RailButton(title: tool.title, symbol: tool.symbol, selected: shown == .terminal, badge: nil) {
-                        TerminalActions.toggle(AppModel.shared)
-                    }
-                    .help(shown == .terminal ? "Close Terminal" : "Terminal")
                 }
             }
             Spacer(minLength: 0)
