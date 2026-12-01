@@ -47,6 +47,16 @@ describe("WorkspaceManager", () => {
     expect(store.listProjects()).toHaveLength(1);
   });
 
+  it("registers a project under its realpath, so a symlinked folder is the same Pond", () => {
+    const { base, repo, mgr, store } = tempRepo();
+    const link = path.join(base, "link-to-demo");
+    fs.symlinkSync(repo, link);
+    const p = mgr.addProject(`${link}/`);
+    expect(p.rootPath).toBe(repo);
+    expect(mgr.addProject(repo).id).toBe(p.id);
+    expect(store.listProjects()).toHaveLength(1);
+  });
+
   it("reads the default branch from origin/HEAD", () => {
     const { repo, mgr } = tempRepo({ origin: true });
     expect(mgr.addProject(repo).defaultBranch).toBe("trunk");

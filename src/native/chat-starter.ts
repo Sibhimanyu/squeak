@@ -2,7 +2,8 @@ import { decide, VIEWERS_CANT_START, type StartDucks } from "../shared/pond-poli
 import type { SessionHost, CreateSpec } from "./host.js";
 import { findRole, listRoles, roleStart, type DuckRole, type RoleList } from "./duck-roles.js";
 import { builtinChatModels, resolveRequestedModel } from "./model-catalog.js";
-import { ducksOwnBranch, parsePlace, placeFromAliases, PlacementError, projectOfSession } from "./placement.js";
+import { ducksOwnBranch, parsePlace, placeFromAliases, PlacementError } from "./placement.js";
+import { pondOf } from "./pond-of.js";
 import type { Placement } from "./placement.js";
 import { PlannerError } from "./planner.js";
 import { TaskError, taskTitle, type StartSpec } from "./room-tasks.js";
@@ -217,7 +218,7 @@ export class ChatStarter {
 
   private withDuck(session: SessionRow): SessionRow {
     if (!ducksOwnBranch()) return session;
-    const project = projectOfSession(this.o.store, session);
+    const project = pondOf(this.o.store, session);
     if (project) this.o.store.duckForSession(session.id, project.id);
     return this.o.store.getSession(session.id) ?? session;
   }
