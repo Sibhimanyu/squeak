@@ -11,7 +11,7 @@ struct AskOwnerTests {
         {"pond":{"id":"p","name":"P","role":"member","ownerName":"Sibhi Kumar"\#(connection)},
          "me":{"id":"a","role":"member","can":{\#(can)},"askable":\#(askable)}\#(extra)}
         """#
-        return try JSONDecoder().decode(PondDetail.self, from: Data(json.utf8))
+        return try PondRowJSON.detail(json)
     }
 
     @Test func aMemberWithAnAskableStartDuckGetsAskOwner() throws {
@@ -28,11 +28,11 @@ struct AskOwnerTests {
         #expect(AskOwner.offer(.invite, can: d.can, ownerName: "Sibhi") == nil)
     }
 
-    @Test func anAllowedActionOrAnOlderDaemonOffersNothing() throws {
+    @Test func anAllowedActionOrNoAskableListOffersNothing() throws {
         let allowed = try detail(can: #""start-duck":true"#)
         #expect(AskOwner.offer(.startDuck, can: allowed.can, ownerName: "Sibhi") == nil)
-        let older = try detail(askable: "null")
-        #expect(AskOwner.offer(.startDuck, can: older.can, ownerName: "Sibhi") == nil)
+        let none = try detail(askable: "null")
+        #expect(AskOwner.offer(.startDuck, can: none.can, ownerName: "Sibhi") == nil)
     }
 
     @Test func noOwnerNameSaysTheOwner() {
