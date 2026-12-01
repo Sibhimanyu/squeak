@@ -13,14 +13,91 @@ import { verifyDeviceSignature } from "../remote/remote-crypto.js";
  * sealed document to another path and have it open.
  */
 
-export const randomKey = (): string => crypto.randomBytes(32).toString("base64");
+/**
+ * Where this module's randomness comes from. Production never changes it (the OS source); the fixture script
+ * (`scripts/make-pond-fixtures.ts`) swaps in a seeded one with `useEntropy` so a regenerated file is byte-stable.
+ */
+export interface Entropy {
+  bytes(n: number): Buffer;
+  /** A P-256 key pair: PKCS#8 DER private key and the x963 public key. */
+  keyPair(): { privateDer: Buffer; x963: Buffer };
+}
+
+function x963Of(publicKey: crypto.KeyObject): Buffer {
+  const jwk = publicKey.export({ format: "jwk" });
+  return Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x!, "base64url"), Buffer.from(jwk.y!, "base64url")]);
+}
+
+const osEntropy: Entropy = {
+  bytes: (n) => crypto.randomBytes(n),
+  keyPair() {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+    return { privateDer: privateKey.export({ format: "der", type: "pkcs8" }), x963: x963Of(publicKey) };
+  },
+};
+let entropy: Entropy = osEntropy;
+
+/** Swap the randomness (tests and the fixture script only); `null` restores the OS source. */
+export function useEntropy(next: Entropy | null): void {
+  entropy = next ?? osEntropy;
+}
+
+/** Bytes from the current source: the one door every sealed box's nonce and every id comes through. */
+export const entropyBytes = (n: number): Buffer => entropy.bytes(n);
+
+/** A seeded source: SHA-256 in counter mode over `seed`, and P-256 keys whose scalar comes from the same stream. */
+export function seededEntropy(seed: string): Entropy {
+  let counter = 0;
+  const bytes = (n: number): Buffer => {
+    const out: Buffer[] = [];
+    for (let have = 0; have < n; have += 32) {
+      out.push(crypto.createHash("sha256").update(`${seed}:${counter++}`).digest());
+    }
+    return Buffer.concat(out).subarray(0, n);
+  };
+  return {
+    bytes,
+    keyPair() {
+      const ecdh = crypto.createECDH("prime256v1");
+      for (;;) {
+        try {
+          ecdh.setPrivateKey(bytes(32));
+          break;
+        } catch {
+          // A scalar outside 1..n-1 (about 2^-32): draw again.
+        }
+      }
+      const x963 = ecdh.getPublicKey();
+      const privateKey = crypto.createPrivateKey({
+        key: {
+          kty: "EC",
+          crv: "P-256",
+          d: ecdh.getPrivateKey().toString("base64url"),
+          x: x963.subarray(1, 33).toString("base64url"),
+          y: x963.subarray(33, 65).toString("base64url"),
+        },
+        format: "jwk",
+      });
+      return { privateDer: privateKey.export({ format: "der", type: "pkcs8" }), x963 };
+    },
+  };
+}
+
+export const randomKey = (): string => entropyBytes(32).toString("base64");
 /** A fresh idempotency key (36 chars, inside `IDEMPOTENCY_KEY`). */
-export const newKey = (): string => crypto.randomUUID();
-export const randomId = (bytes = 16): string => crypto.randomBytes(bytes).toString("base64url");
+export const newKey = (): string => {
+  if (entropy === osEntropy) return crypto.randomUUID();
+  const b = entropyBytes(16);
+  b[6] = (b[6]! & 0x0f) | 0x40;
+  b[8] = (b[8]! & 0x3f) | 0x80;
+  const h = b.toString("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
+export const randomId = (bytes = 16): string => entropyBytes(bytes).toString("base64url");
 
 /** Seal `value` under a pond key; `aad` is the document's path. */
 export function sealAt(keyBase64: string, aad: string, value: unknown): string {
-  const nonce = crypto.randomBytes(NONCE_BYTES);
+  const nonce = entropyBytes(NONCE_BYTES);
   const cipher = crypto.createCipheriv("aes-256-gcm", Buffer.from(keyBase64, "base64"), nonce);
   cipher.setAAD(Buffer.from(aad, "utf8"));
   const body = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(value), "utf8")), cipher.final()]);
@@ -50,13 +127,8 @@ export interface MemberKeyPair {
 }
 
 export function generateMemberKey(): MemberKeyPair {
-  const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const jwk = publicKey.export({ format: "jwk" });
-  const x963 = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x!, "base64url"), Buffer.from(jwk.y!, "base64url")]);
-  return {
-    privateKey: privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"),
-    publicKey: x963.toString("base64"),
-  };
+  const { privateDer, x963 } = entropy.keyPair();
+  return { privateKey: privateDer.toString("base64"), publicKey: x963.toString("base64") };
 }
 
 /** A member's id is derived from the key, so a name or a document cannot claim someone else's. */
@@ -96,12 +168,14 @@ function wrapKey(shared: Buffer, ephemeral: Buffer): Buffer {
 
 /** Seals `value` to one member's public key (ephemeral ECDH, HKDF, AES-256-GCM): the rotated pond key's envelope. */
 export function sealToMember(publicKey: string, value: unknown): string {
-  const eph = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
-  const jwk = eph.publicKey.export({ format: "jwk" });
-  const ephPub = Buffer.concat([Buffer.from([4]), Buffer.from(jwk.x!, "base64url"), Buffer.from(jwk.y!, "base64url")]);
-  const shared = crypto.diffieHellman({ privateKey: eph.privateKey, publicKey: x963Public(publicKey) });
+  const eph = entropy.keyPair();
+  const ephPub = eph.x963;
+  const shared = crypto.diffieHellman({
+    privateKey: privateObject(eph.privateDer.toString("base64")),
+    publicKey: x963Public(publicKey),
+  });
   const key = wrapKey(shared, ephPub);
-  const nonce = crypto.randomBytes(NONCE_BYTES);
+  const nonce = entropyBytes(NONCE_BYTES);
   const cipher = crypto.createCipheriv("aes-256-gcm", key, nonce);
   const body = Buffer.concat([cipher.update(Buffer.from(JSON.stringify(value), "utf8")), cipher.final()]);
   return Buffer.concat([ephPub, nonce, body, cipher.getAuthTag()]).toString("base64");

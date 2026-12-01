@@ -1,6 +1,6 @@
 {
   "pond": {
-    "id": "rhD-QSAwwvS2WjCwi_3dWw",
+    "id": "oK5C7Ur8vznMdO_SonsMwA",
     "name": "Orchard",
     "role": "owner",
     "memberCount": 3,
@@ -31,7 +31,7 @@
   "cloud": false,
   "members": [
     {
-      "id": "jYdrt7sl4K2lVNOa",
+      "id": "hD4zrBj3IwK1fzhQ",
       "name": "Sibhi",
       "email": "sibhi@example.com",
       "role": "owner",
@@ -64,11 +64,11 @@
         "stop": true
       },
       "online": true,
-      "lastSeenAt": 1796101508580,
+      "lastSeenAt": 1767268812000,
       "you": true
     },
     {
-      "id": "wf_Wek1kWnV274Bd",
+      "id": "tBO30xE-rvIGCTfK",
       "name": "Aarav",
       "email": "aarav@example.com",
       "role": "member",
@@ -104,7 +104,7 @@
       "you": false
     },
     {
-      "id": "yPzVL6CrXwi5bO-h",
+      "id": "V0lnRYNjAvnHdQ6N",
       "name": "Vera",
       "email": "vera@example.com",
       "role": "viewer",
@@ -142,9 +142,9 @@
   ],
   "threads": [
     {
-      "id": "1pmJrOQiGvS7FA",
+      "id": "k0q8RzrSccTM4A",
       "title": "Scratch",
-      "starter": "jYdrt7sl4K2lVNOa",
+      "starter": "hD4zrBj3IwK1fzhQ",
       "starterName": "Sibhi",
       "nest": "Sibhi's Mac",
       "agent": "codex",
@@ -152,14 +152,14 @@
       "state": "idle",
       "private": true,
       "mode": "shared",
-      "sessionId": "335c4771-47a4-4f10-8d50-376bd7df0fdc",
-      "updatedAt": 1796101508580,
+      "sessionId": "97da639b-7911-4f1f-a897-5d7b26ef792e",
+      "updatedAt": 1767268812000,
       "permissionMode": "default",
       "participants": [
         {
-          "memberId": "jYdrt7sl4K2lVNOa",
+          "memberId": "hD4zrBj3IwK1fzhQ",
           "name": "Sibhi",
-          "lastAt": "2026-12-01T05:05:08.573Z"
+          "lastAt": "2026-01-01T12:00:11.000Z"
         }
       ],
       "asks": true,
@@ -169,9 +169,9 @@
       "stateLine": "Ready for the next message"
     },
     {
-      "id": "ATSH6G8i2JSsRg",
+      "id": "G4q1T3OYGr_u8Q",
       "title": "Fix irrigation",
-      "starter": "jYdrt7sl4K2lVNOa",
+      "starter": "hD4zrBj3IwK1fzhQ",
       "starterName": "Sibhi",
       "nest": "Sibhi's Mac",
       "agent": "claude",
@@ -179,16 +179,16 @@
       "state": "working",
       "private": false,
       "mode": "shared",
-      "updatedAt": 1796101508536,
+      "updatedAt": 1767268802000,
       "permissionMode": "default",
       "participants": [
         {
-          "memberId": "jYdrt7sl4K2lVNOa",
+          "memberId": "hD4zrBj3IwK1fzhQ",
           "name": "Sibhi",
-          "lastAt": "2026-12-01T05:05:08.528Z"
+          "lastAt": "2026-01-01T12:00:02.000Z"
         }
       ],
-      "sessionId": "420e0784-0917-4445-9f1a-9f2820e56773",
+      "sessionId": "ab272b06-d6a4-48a9-ac7c-b974c9b100fc",
       "asks": true,
       "waitingOn": null,
       "starterOnline": true,
@@ -198,47 +198,47 @@
   ],
   "ripples": [
     {
-      "id": "0mx48gpma-TapB",
-      "at": 1796101508530,
-      "actor": "jYdrt7sl4K2lVNOa",
+      "id": "0mjve7qvk-PCeJ",
+      "at": 1767268802000,
+      "actor": "hD4zrBj3IwK1fzhQ",
       "text": "shared Fix irrigation",
       "actorName": "Sibhi"
     },
     {
-      "id": "0mx48gply-TY7G",
-      "at": 1796101508518,
-      "actor": "jYdrt7sl4K2lVNOa",
+      "id": "0mjve7qvk-kR6o",
+      "at": 1767268802000,
+      "actor": "hD4zrBj3IwK1fzhQ",
       "text": "joined",
       "onBehalf": {
-        "id": "yPzVL6CrXwi5bO-h",
+        "id": "V0lnRYNjAvnHdQ6N",
         "name": "Vera"
       },
       "kind": "joined",
       "actorName": "Vera"
     },
     {
-      "id": "0mx48gplk-1rFx",
-      "at": 1796101508504,
-      "actor": "jYdrt7sl4K2lVNOa",
+      "id": "0mjve7qvk-Ni4u",
+      "at": 1767268802000,
+      "actor": "hD4zrBj3IwK1fzhQ",
       "text": "joined",
       "onBehalf": {
-        "id": "wf_Wek1kWnV274Bd",
+        "id": "tBO30xE-rvIGCTfK",
         "name": "Aarav"
       },
       "kind": "joined",
       "actorName": "Aarav"
     },
     {
-      "id": "0mx48gpl8-RIF8",
-      "at": 1796101508492,
-      "actor": "jYdrt7sl4K2lVNOa",
+      "id": "0mjve7qvk-GruM",
+      "at": 1767268802000,
+      "actor": "hD4zrBj3IwK1fzhQ",
       "text": "changed what members may do",
       "actorName": "Sibhi"
     },
     {
-      "id": "0mx48gpkn-35_F",
-      "at": 1796101508471,
-      "actor": "jYdrt7sl4K2lVNOa",
+      "id": "0mjve7pc0-48-z",
+      "at": 1767268800000,
+      "actor": "hD4zrBj3IwK1fzhQ",
       "text": "made the pond",
       "kind": "created",
       "actorName": "Sibhi"
@@ -247,16 +247,16 @@
   "presence": [],
   "holds": [
     {
-      "requestId": "100f3b9d-47ff-47a1-aeaa-2ed6eeb13f00",
-      "by": "wf_Wek1kWnV274Bd",
+      "requestId": "7afbed35-9791-4beb-a6c8-4ee008951f14",
+      "by": "tBO30xE-rvIGCTfK",
       "byName": "Aarav",
-      "until": 1796101628559,
-      "heldBy": "wf_Wek1kWnV274Bd",
+      "until": 1767268927000,
+      "heldBy": "tBO30xE-rvIGCTfK",
       "heldByName": "Aarav"
     }
   ],
   "me": {
-    "id": "jYdrt7sl4K2lVNOa",
+    "id": "hD4zrBj3IwK1fzhQ",
     "name": "Sibhi",
     "role": "owner",
     "nest": "Sibhi's Mac",

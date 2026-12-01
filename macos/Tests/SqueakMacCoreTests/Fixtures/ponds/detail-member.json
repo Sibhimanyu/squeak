@@ -1,6 +1,6 @@
 {
   "pond": {
-    "id": "rhD-QSAwwvS2WjCwi_3dWw",
+    "id": "oK5C7Ur8vznMdO_SonsMwA",
     "name": "Orchard",
     "role": "member",
     "memberCount": 3,
@@ -30,7 +30,7 @@
   "cloud": false,
   "members": [
     {
-      "id": "jYdrt7sl4K2lVNOa",
+      "id": "hD4zrBj3IwK1fzhQ",
       "name": "Sibhi",
       "email": "sibhi@example.com",
       "role": "owner",
@@ -66,7 +66,7 @@
       "you": false
     },
     {
-      "id": "wf_Wek1kWnV274Bd",
+      "id": "tBO30xE-rvIGCTfK",
       "name": "Aarav",
       "email": "aarav@example.com",
       "role": "member",
@@ -99,11 +99,11 @@
         "stop": "Only the Owner can do that."
       },
       "online": true,
-      "lastSeenAt": 1796101508584,
+      "lastSeenAt": 1767268813000,
       "you": true
     },
     {
-      "id": "yPzVL6CrXwi5bO-h",
+      "id": "V0lnRYNjAvnHdQ6N",
       "name": "Vera",
       "email": "vera@example.com",
       "role": "viewer",
@@ -141,9 +141,9 @@
   ],
   "threads": [
     {
-      "id": "ATSH6G8i2JSsRg",
+      "id": "G4q1T3OYGr_u8Q",
       "title": "Fix irrigation",
-      "starter": "jYdrt7sl4K2lVNOa",
+      "starter": "hD4zrBj3IwK1fzhQ",
       "starterName": "Sibhi",
       "nest": "Sibhi's Mac",
       "agent": "claude",
@@ -151,13 +151,13 @@
       "state": "working",
       "private": false,
       "mode": "shared",
-      "updatedAt": 1796101508536,
+      "updatedAt": 1767268802000,
       "permissionMode": "default",
       "participants": [
         {
-          "memberId": "jYdrt7sl4K2lVNOa",
+          "memberId": "hD4zrBj3IwK1fzhQ",
           "name": "Sibhi",
-          "lastAt": "2026-12-01T05:05:08.528Z"
+          "lastAt": "2026-01-01T12:00:02.000Z"
         }
       ],
       "asks": true,
@@ -171,16 +171,16 @@
   "presence": [],
   "holds": [
     {
-      "requestId": "100f3b9d-47ff-47a1-aeaa-2ed6eeb13f00",
-      "by": "wf_Wek1kWnV274Bd",
+      "requestId": "7afbed35-9791-4beb-a6c8-4ee008951f14",
+      "by": "tBO30xE-rvIGCTfK",
       "byName": "Aarav",
-      "until": 1796101628559,
-      "heldBy": "wf_Wek1kWnV274Bd",
+      "until": 1767268927000,
+      "heldBy": "tBO30xE-rvIGCTfK",
       "heldByName": "Aarav"
     }
   ],
   "me": {
-    "id": "wf_Wek1kWnV274Bd",
+    "id": "tBO30xE-rvIGCTfK",
     "name": "Aarav",
     "role": "member",
     "nest": "Aarav's Mac",

@@ -34,6 +34,7 @@ export async function admitMember(
   pondId: string,
   role: Role = "member",
   account?: { id: string },
+  now: () => number = Date.now,
 ): Promise<MemberDoc> {
   const o = inside(owner);
   const m = inside(member);
@@ -54,7 +55,7 @@ export async function admitMember(
     role,
     nest: who.nest,
     ...(who.nest === null ? { client: "web" as const } : {}),
-    addedAt: Date.now(),
+    addedAt: now(),
   };
   const token = await o.tokenFor(pond, doc);
   await o.sendKeyTo(pond, doc);
