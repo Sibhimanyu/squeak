@@ -1003,7 +1003,7 @@ export class RoomTasks extends EventEmitter {
           RULE +
           ' Skip "took it" and "finished" lines. If you get blocked, post kind needs saying what you need; to pass work on, handoff.',
         "- To give work to another duck, call hand_off: with toDuck it goes straight to that duck (shown as an @mention), without it Squeak decides who takes it and may hatch a new duck. A plain @mention only nudges.",
-        "- The shared notebook is for lessons that will last past this task (a command that must run, a trap, a convention), never a log of what you did. Only when you are finishing this task, add at most a few with note_to_notebook (taskDone true); the host refuses it before then.",
+        "- The shared Memory is for things that will last past this task (a command that must run, a trap, a convention), never a log of what you did. Only when you are finishing this task, save at most a few with remember (taskDone true); the host refuses it before then.",
         "- Judge the size first. A small task: just do it. More than small (several steps, files or decisions): post a spec and plan card first (post_to_room kind plan, the title as text and the spec and plan as detail) and keep going; comments on it reach you at your next turn.",
       ].join("\n"),
     );

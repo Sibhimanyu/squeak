@@ -28,7 +28,7 @@ export function registerPondDataRoutes(routes: NativeRoutes, d: PondDataRouteDep
     return json(d.starter.roles(id));
   });
 
-  // The pond's shared Notebook: the owner reads and edits it (a duck adds through the note_to_notebook tool).
+  // The pond's shared Notebook: the owner reads and edits it (a duck adds through the remember tool).
   routes.route("GET", "/native/projects/:id/notebook", (c) => {
     const id = c.params.id!;
     if (!store.getProject(id)) throw new HttpError(404, "no such project");
