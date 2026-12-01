@@ -21,14 +21,17 @@ export function refusedSetupLine(name: string): string {
 }
 
 export function streamSetupApprover(deps: SetupApproverDeps): SetupApprover {
-  return async (ws, commands) => {
+  return async (ws, commands, origin) => {
     // The Duck that started the Stream is the first chat in it. A Stream a person made has none: nobody to ask.
     const duck = deps.store
       .listSessions()
       .filter((s) => s.workspaceId === ws.id && !s.archivedAt)
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
     if (!duck) return "no-duck";
-    if (duck.permissionMode === "bypassPermissions") return "allowed";
+    // Skip-approvals covers the person's own script, never commands that came from a shared repository file. Chat
+    // allow-rules are not consulted either. An "allow for session" answer is keyed to this exact command text
+    // (`bash-exact` on `command`), so it never carries over to other commands.
+    if (duck.permissionMode === "bypassPermissions" && !origin.repoFile) return "allowed";
     const answer = await deps.request(duck.id, "command", {
       command: commands.join("\n"),
       commands,

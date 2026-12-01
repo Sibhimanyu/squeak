@@ -76,7 +76,12 @@ export interface WorkspaceManagerOptions {
  * this Stream (a person made it), so nobody can be asked.
  */
 export type SetupApproval = "allowed" | "refused" | "no-duck";
-export type SetupApprover = (ws: WorkspaceRow, commands: string[]) => Promise<SetupApproval>;
+/** `repoFile`: some of the commands come from the repository's shared `.squeak/streams.json` (untrusted: skip-approvals does not cover them). */
+export type SetupApprover = (
+  ws: WorkspaceRow,
+  commands: string[],
+  origin: { repoFile: boolean },
+) => Promise<SetupApproval>;
 
 export interface RunStatus {
   running: boolean;
@@ -479,7 +484,7 @@ export class WorkspaceManager extends EventEmitter {
         // The chat that asked for this Stream is created right after `createWorkspace` returns: let it exist first.
         await new Promise<void>((resolve) => setImmediate(resolve));
         if (this.approver) entry.log.append("Waiting for approval to run the setup commands.\n");
-        const verdict = this.approver ? await this.approver(ws, commands) : "no-duck";
+        const verdict = this.approver ? await this.approver(ws, commands, { repoFile: shared.length > 0 }) : "no-duck";
         if (verdict === "refused") {
           failure = "Setup was not allowed, so its commands did not run.";
           commands = [];
