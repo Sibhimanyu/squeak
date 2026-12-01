@@ -1,6 +1,7 @@
 // The NativeServer's chat routes (`/native/sessions/...`), moved out of its ladder unchanged. It owns parsing and error
-// sentences only; behaviour lives in the host, store and git actions. The live stream, interrupt, mode and the duckling
-// stop stay in the ladder (they answer any method or extra segments); Duck routes are in ducks.ts.
+// sentences only; behaviour lives in the host, store and git actions. The live stream, interrupt and mode stay in the
+// ladder (the stream is SSE; interrupt and mode answer any number of extra segments), and so does the Duckling stop's
+// "POST only" answer to the other methods; Duck routes are in ducks.ts.
 import { checkWorkSplit, splitBrief } from "../../fleet/work-split.js";
 import { HttpError, json } from "../../shared/router.js";
 import type { GitActions } from "../git-actions.js";
@@ -44,6 +45,26 @@ export function registerSessionRoutes(routes: NativeRoutes, d: SessionRouteDeps)
     const s = store.getSession(c.params.id!);
     if (!s) throw new HttpError(404, "no such session");
     return json({ commands: slashListFor(s.agent, () => d.diskSlashEntries(s.cwd)) });
+  });
+  routes.route("POST", "/native/sessions/:id/ducklings/:duckling/stop", async (c) => {
+    await host.stopDuckling(c.params.id!, c.params.duckling!);
+    return json({ ok: true });
+  });
+  // A chat's permission request: allow, deny or allow edits for the chat (the id is the request's, not a chat's).
+  routes.route("POST", "/native/requests/:id", async (c) => {
+    const b = await c.body();
+    if (b.decision !== "allow" && b.decision !== "deny" && b.decision !== "allowEditsForChat")
+      throw new HttpError(400, "decision must be allow, deny or allowEditsForChat");
+    if (b.scope !== undefined && b.scope !== "session") throw new HttpError(400, "scope must be session");
+    if (b.rule !== undefined && b.scope !== "session") throw new HttpError(400, "rule needs scope session");
+    const rule = host.respond(c.params.id!, {
+      decision: b.decision,
+      ...(b.scope === "session" ? { scope: "session" as const } : {}),
+      ...(b.rule !== undefined ? { rule: b.rule as never } : {}),
+      ...(typeof b.message === "string" ? { message: b.message } : {}),
+      ...(b.answers !== undefined ? { answers: b.answers } : {}),
+    });
+    return json(rule ? { ok: true, rule } : { ok: true });
   });
   routes.route("GET", "/native/sessions/:id/ducklings/:duckling", (c) => {
     const id = c.params.id!;

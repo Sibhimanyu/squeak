@@ -5,7 +5,14 @@
 import crypto from "node:crypto";
 import type http from "node:http";
 
-import { Router, json, type HandlerResult, type RouteMethod, type RouteRequest } from "../../shared/router.js";
+import {
+  HttpError,
+  Router,
+  json,
+  type HandlerResult,
+  type RouteMethod,
+  type RouteRequest,
+} from "../../shared/router.js";
 
 export const TOKEN_HEADER = "x-squeak-token";
 
@@ -17,6 +24,15 @@ export function safeEquals(left: string, right: string): boolean {
 
 /** A non-empty string, else null (the ladder's `str`). */
 export const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+
+/** A project key from a path segment, percent-decoded; a bad escape is the ladder's 400. */
+export function decodeKey(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw new HttpError(400, "bad project key");
+  }
+}
 
 /** What a native route handler sees: the request, its path params (raw, as the ladder read them), query and body. */
 export interface NativeCall {
