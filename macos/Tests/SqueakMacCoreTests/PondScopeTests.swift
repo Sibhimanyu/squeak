@@ -93,14 +93,15 @@ import Testing
         #expect(PondScope.sections(tree, directory: nil, mains: [main]).workspaces(of: "P").isEmpty)
     }
 
-    @Test func aPondProjectListsEveryNonArchivedChatNewestFirstInsideEachStream() {
+    @Test func aPondProjectListsEveryChatItIsGivenNewestFirstInsideEachStream() {
         let d = directory()
         let tree = SidebarTreeBuilder.build(sessions, now: now, mains: [main], includeEarlier: true)
         let p = PondScope.project(tree, directory: d, mains: [main], pond: "P", name: "squeak", ducksMode: false)
         #expect(p.name == "squeak")
         #expect(p.workspaces.first?.isMain == true)
         #expect(p.workspaces.first?.chats.map(\.title) == ["main"])
-        #expect(p.workspaces.last?.chats.map(\.title) == ["d2", "d1"])
+        // The tree lists whatever it is given, newest activity first inside a stream (archived chats are filtered upstream, not here).
+        #expect(p.workspaces.last?.chats.map(\.title) == ["gone", "d2", "old", "d1"])
         #expect(p.workspaces == SidebarSections.split(tree, directory: d, mains: [main]).workspaces(of: "P"))
     }
 
