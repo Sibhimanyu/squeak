@@ -504,6 +504,19 @@ describe("Ducks tab", () => {
     expect(texts('[data-block="working"] .item strong')).toContain("tidy the footer");
   });
 
+  it("names a Duck by its duckName and dims a Closed one; a thread with neither reads as before (08.4b)", async () => {
+    await open("member", "#/ponds/p-green/ducks", (s) => {
+      policy(s.mac, OLDER);
+      duck(s.mac, "closed", { title: "old chat title", duckName: "Kiwi", open: false, updatedAt: 5000 });
+      duck(s.mac, "live", { title: "live chat", duckName: "Mango", open: true, updatedAt: 4000 });
+      duck(s.mac, "plain", { title: "plain chat", updatedAt: 3000 });
+    });
+    expect(texts('[data-block="earlier"] .item strong')).toEqual(["Kiwi", "Mango", "plain chat"]);
+    expect(q('[data-duck="closed"]')!.classList.contains("closed")).toBe(true);
+    expect(q('[data-duck="live"]')!.classList.contains("closed")).toBe(false);
+    expect(q('[data-duck="plain"]')!.classList.contains("closed")).toBe(false);
+  });
+
   it("an Owner starts a Duck with a first message", async () => {
     const setup = await open("owner", "#/ponds/p-green/ducks", () => undefined);
     expect(q(".start .note")).toBeNull();

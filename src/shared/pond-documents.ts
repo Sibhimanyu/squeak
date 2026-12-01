@@ -35,6 +35,10 @@ export interface PondThread {
   updatedAt: number;
   /** The session's permission mode, so a guest can see why a message is refused. */
   permissionMode?: string;
+  /** The Duck's own name (08.4b); absent on older threads, which the web draws by `title`. */
+  duckName?: string;
+  /** False while the Duck is Closed (resting, history kept); absent on older threads, which read as Open. */
+  open?: boolean;
   /** The starter's workspace (worktree) name for this chat; absent on older threads and chats with no workspace. */
   workspace?: string;
   /** That workspace's branch. */
@@ -220,6 +224,8 @@ export function readThread(v: unknown): PondThread | null {
     mode: v.mode,
     updatedAt: v.updatedAt,
     ...(typeof v.permissionMode === "string" ? { permissionMode: v.permissionMode } : {}),
+    ...(s(v.duckName, 100) && v.duckName.length > 0 ? { duckName: v.duckName } : {}),
+    ...(typeof v.open === "boolean" ? { open: v.open } : {}),
     ...(s(v.workspace, 200) ? { workspace: v.workspace } : {}),
     ...(s(v.branch, 250) ? { branch: v.branch } : {}),
     ...(Array.isArray(v.participants) ? { participants: readParticipants(v.participants) } : {}),

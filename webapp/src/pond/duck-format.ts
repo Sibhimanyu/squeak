@@ -32,6 +32,10 @@ export interface Duck {
   starter: string;
   starterName: string;
   agent: string;
+  /** The Duck's own name (08.4b); absent on an older Mac's document, which the web draws by `title`. */
+  duckName?: string;
+  /** False when the Owner's Mac says the Duck is Closed; absent (an older Mac) reads as Open. */
+  open?: boolean;
   state: DuckState;
   private: boolean;
   waitingFor: "approval" | "question" | null;
@@ -76,6 +80,8 @@ export function readDuck(value: unknown): Duck | null {
     starter: t.starter,
     starterName: t.starterName,
     agent: t.agent,
+    ...(t.duckName ? { duckName: t.duckName } : {}),
+    ...(t.open !== undefined ? { open: t.open } : {}),
     state: t.state,
     private: t.private,
     waitingFor: t.waitingFor ?? null,

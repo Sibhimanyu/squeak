@@ -60,6 +60,8 @@ export interface HostPort {
   workspace?(id: string): { name: string; branch: string } | null;
   /** The newest turns of the chat's timeline log (an older host has none). */
   timelineTail?(id: string): TimelineEvent[];
+  /** The chat's Duck: its name (null before it has one) and whether it is Open (an older host says nothing). */
+  duck?(id: string): { name: string | null; open: boolean };
 }
 
 /** One artifact the owner's Mac may hand over: `path` is absolute and stays here, `id` is the wire id. */
@@ -233,6 +235,7 @@ export class FlotillaBridge {
       private: options.private === true,
       permissionMode: session.permissionMode,
       state: stateOf(session.status),
+      ...this.duckFields(sessionId),
       ...(workspace?.name ? { workspace: workspace.name } : {}),
       ...(workspace?.branch ? { branch: workspace.branch } : {}),
       ...(options.requester ? { requester: options.requester } : {}),
@@ -281,7 +284,16 @@ export class FlotillaBridge {
     await this.service.updateThread(pondId, threadId, {
       state: t?.state ?? "idle",
       ...(session ? { permissionMode: session.permissionMode } : {}),
+      ...this.duckFields(session?.id),
     });
+  }
+
+  /** The Duck's name and Open flag for the thread document (08.4b); nothing when the host cannot say. */
+  private duckFields(sessionId: string | undefined): { duckName?: string; open?: boolean } {
+    const d = sessionId ? this.host.duck?.(sessionId) : undefined;
+    if (!d) return {};
+    const name = d.name?.trim();
+    return { ...(name ? { duckName: name } : {}), open: d.open };
   }
 
   // out: host to pond
@@ -371,7 +383,9 @@ export class FlotillaBridge {
       if (who && e.type === "message") this.noteWho(t, who, Date.parse(e.createdAt) || this.now());
       if (e.type === "title") {
         // A rename republishes the thread document under the new name (a private thread only keeps it locally).
-        void this.service.updateThread(t.pondId, t.threadId, { state: t.state, title: e.title }).catch(() => undefined);
+        void this.service
+          .updateThread(t.pondId, t.threadId, { state: t.state, title: e.title, ...this.duckFields(local.sessionId) })
+          .catch(() => undefined);
         continue;
       }
       if (local.private) continue;
@@ -483,7 +497,13 @@ export class FlotillaBridge {
         if (!t.waitingFor) delete t.urgency;
       }
       this.chain = this.chain.then(
-        () => this.service.updateThread(t.pondId, t.threadId, this.statusPatch(t, t.state)).catch(() => undefined),
+        () =>
+          this.service
+            .updateThread(t.pondId, t.threadId, {
+              ...this.statusPatch(t, t.state),
+              ...this.duckFields(this.service.localThread(t.pondId, t.threadId)?.sessionId),
+            })
+            .catch(() => undefined),
         () => undefined,
       );
     }
@@ -506,7 +526,10 @@ export class FlotillaBridge {
         await this.service.publishEvents(t.pondId, t.threadId, events);
         const last = [...items].reverse().find((i) => i.body.type === "state");
         if (last && last.body.type === "state") {
-          await this.service.updateThread(t.pondId, t.threadId, this.statusPatch(t, last.body.state));
+          await this.service.updateThread(t.pondId, t.threadId, {
+            ...this.statusPatch(t, last.body.state),
+            ...this.duckFields(this.service.localThread(t.pondId, t.threadId)?.sessionId),
+          });
         }
       }
     };

@@ -181,6 +181,9 @@ export interface LocalThread {
   model: string;
   /** The chat's permission mode as last seen, so a state-only update keeps it on the thread document. */
   permissionMode?: string;
+  /** The Duck's name and whether it is Open (08.4b), kept so every republish carries them; absent until the host says. */
+  duckName?: string;
+  open?: boolean;
   /** The chat's workspace name and branch when it was shared; kept so every republish carries them. */
   workspace?: string;
   branch?: string;
@@ -4196,6 +4199,8 @@ export class FlotillaService extends EventEmitter {
       private?: boolean;
       permissionMode?: string;
       state?: PondThread["state"];
+      duckName?: string;
+      open?: boolean;
       workspace?: string;
       branch?: string;
       /** A member asked for this thread: it is theirs to see first, and the Ripple says they started it. */
@@ -4217,6 +4222,8 @@ export class FlotillaService extends EventEmitter {
       title: input.title,
       agent: input.agent,
       model: input.model,
+      ...(input.duckName ? { duckName: input.duckName } : {}),
+      ...(input.open !== undefined ? { open: input.open } : {}),
       ...(input.workspace ? { workspace: input.workspace } : {}),
       ...(input.branch ? { branch: input.branch } : {}),
       ...(input.requester
@@ -4265,6 +4272,8 @@ export class FlotillaService extends EventEmitter {
       private: false,
       mode: local.mode,
       updatedAt: this.now(),
+      ...(local.duckName ? { duckName: local.duckName } : {}),
+      ...(local.open !== undefined ? { open: local.open } : {}),
       ...(permissionMode ? { permissionMode } : {}),
       ...(state === "waiting" && local.waitingFor ? { waitingFor: local.waitingFor } : {}),
       ...(state === "waiting" && local.needsYou
@@ -4335,12 +4344,16 @@ export class FlotillaService extends EventEmitter {
       waitingFor?: "approval" | "question" | null;
       needsYou?: ThreadNeedsYou | null;
       urgency?: AskUrgency | null;
+      duckName?: string;
+      open?: boolean;
     },
   ): Promise<void> {
     const pond = this.activePond(pondId);
     const local = pond.threads[threadId];
     if (!local) throw new FlotillaError("no such thread", 404);
     if (patch.title) local.title = patch.title;
+    if (patch.duckName) local.duckName = patch.duckName;
+    if (patch.open !== undefined) local.open = patch.open;
     local.state = patch.state;
     if (patch.waitingFor === null || patch.state !== "waiting") delete local.waitingFor;
     else if (patch.waitingFor) local.waitingFor = patch.waitingFor;
