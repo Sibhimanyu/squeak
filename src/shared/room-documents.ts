@@ -3,7 +3,7 @@
 // src/flotilla, src/native or src/remote; only src/shared. `flotilla/room-sync.ts` re-exports these.
 
 import { readMemberAct, type MemberAct } from "./pond-documents.js";
-import { DOC_ID, readKey, type TaskState } from "./pond-wire.js";
+import { DOC_ID, readKey, TASK_STATES, type TaskState } from "./pond-wire.js";
 
 export type RoomPostKind = "working" | "done" | "needs" | "message" | "handoff" | "plan";
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
@@ -117,13 +117,13 @@ export interface RoomTaskDoc {
 const rec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
-const POST_KINDS: readonly string[] = ["working", "done", "needs", "message", "handoff", "plan"];
-const TASK_STATES: readonly string[] = ["waiting", "working", "blocked", "done", "dropped"];
+/** The post kinds a Room document may carry (the web reads the same list). */
+export const ROOM_POST_KINDS: readonly string[] = ["working", "done", "needs", "message", "handoff", "plan"];
 
 export function readRoomDoc(v: unknown): RoomDoc | null {
   if (!rec(v) || v.v !== 1 || !num(v.seq) || !Number.isInteger(v.seq) || v.seq < 1) return null;
   if (!str(v.id, 80) || !DOC_ID.test(v.id) || !str(v.text, ROOM_MAX_TEXT * 4) || !num(v.at)) return null;
-  if (typeof v.kind !== "string" || !POST_KINDS.includes(v.kind) || v.level !== "room") return null;
+  if (typeof v.kind !== "string" || !ROOM_POST_KINDS.includes(v.kind) || v.level !== "room") return null;
   const a = v.author;
   if (!rec(a) || (a.kind !== "person" && a.kind !== "agent") || !str(a.name, 100) || !a.name) return null;
   if (a.id !== undefined && !str(a.id, 80)) return null;
@@ -196,7 +196,12 @@ export const taskDocId = (id: string): string => id.replace(/[^A-Za-z0-9_-]/g, "
 
 export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
   if (!rec(v) || v.v !== 1 || !str(v.id, 80) || !v.id || !str(v.messageId, 80)) return null;
-  if (!str(v.title, 300) || !str(v.text, 4000) || typeof v.state !== "string" || !TASK_STATES.includes(v.state)) {
+  if (
+    !str(v.title, 300) ||
+    !str(v.text, 4000) ||
+    typeof v.state !== "string" ||
+    !(TASK_STATES as readonly string[]).includes(v.state)
+  ) {
     return null;
   }
   if (!num(v.createdAt) || !num(v.updatedAt)) return null;

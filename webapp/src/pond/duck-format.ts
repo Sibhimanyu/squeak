@@ -1,17 +1,25 @@
-// A Duck's cloud documents as the browser reads them (twins of `readThread`, `readThreadEvent` and `CommandDoc` in
-// src/flotilla/types.ts): the thread (`threads`), its batches of events (`tevents`, `{events: [...]}` under the id
-// `<thread>-<first seq>`) and the signed commands a person sends the Owner's Mac (`tcmds`). The web draws the plain events
-// (user, agent, tool, question, resolved, changed, approval, state); the host's richer `timeline` events are the Mac's.
+// A Duck's cloud documents as the browser draws them: view mappers over the shared readers and writer in
+// src/shared/pond-documents.ts (the thread `threads`, its batches of events `tevents`, `{events: [...]}` under the id
+// `<thread>-<first seq>`, and the signed commands `tcmds` a person sends the Owner's Mac). This file owns the web's own
+// output types (`Duck`, `DuckEvent`) and how they are derived; it must not re-implement a document reader. The web draws the
+// plain events (user, agent, tool, question, resolved, changed, approval, state); `thinking` and the host's richer
+// `timeline` events are read by the shared reader and dropped here on purpose (the Mac draws those).
+
+import {
+  commandDoc as sharedCommandDoc,
+  readThread,
+  readThreadEvent,
+  type CommandDoc,
+} from "../../../src/shared/pond-documents.js";
+import { type ThreadState } from "../../../src/shared/pond-wire.js";
 
 /** A fresh idempotency key for a new document (`IDEMPOTENCY_KEY` in src/shared/pond-wire.ts: 8-80 of `[A-Za-z0-9_.:-]`). */
 export const newKey = (): string => crypto.randomUUID();
 
 const rec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
-const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-export type DuckState = "idle" | "working" | "waiting" | "error";
-const STATES: readonly string[] = ["idle", "working", "waiting", "error"];
+export type DuckState = ThreadState;
 
 export type NeedsYouReason = "approval" | "question" | "plan";
 const REASONS: readonly string[] = ["approval", "question", "plan"];
@@ -35,22 +43,38 @@ export interface Duck {
   updatedAt: number;
 }
 
+/**
+ * A `threads` document as a Duck. The web accepts a thread the shared `readThread` would refuse (no `nest`, `model`, `mode`
+ * or a boolean `private`; a `requester` with no member id, an empty id refused), so those fields are filled with neutral
+ * values before the shared reader runs and the web keeps reading exactly what it did. `status` is not a `PondThread` field
+ * (the shared reader skips it), so the sealed `needsYou` is read from the document here.
+ */
 export function readDuck(value: unknown): Duck | null {
-  if (!rec(value) || !str(value["id"], 80) || !value["id"] || !str(value["title"], 300)) return null;
-  if (!str(value["starter"], 64) || !str(value["starterName"], 100) || !str(value["agent"], 40)) return null;
-  if (typeof value["state"] !== "string" || !STATES.includes(value["state"]) || !num(value["updatedAt"])) return null;
-  const waiting = value["waitingFor"];
+  if (!rec(value) || !value["id"]) return null;
+  const requester = value["requester"];
+  const t = readThread({
+    ...value,
+    nest: "",
+    model: "",
+    mode: "shared",
+    private: value["private"] === true,
+    requester:
+      rec(requester) && str(requester["requestId"], 80)
+        ? { memberId: "", requestId: requester["requestId"] }
+        : undefined,
+  });
+  if (!t) return null;
   const status = value["status"];
   const reason = rec(status) && rec(status["needsYou"]) ? status["needsYou"]["reason"] : null;
   return {
-    id: value["id"],
-    title: value["title"],
-    starter: value["starter"],
-    starterName: value["starterName"],
-    agent: value["agent"],
-    state: value["state"] as DuckState,
-    private: value["private"] === true,
-    waitingFor: waiting === "approval" || waiting === "question" ? waiting : null,
+    id: t.id,
+    title: t.title,
+    starter: t.starter,
+    starterName: t.starterName,
+    agent: t.agent,
+    state: t.state,
+    private: t.private,
+    waitingFor: t.waitingFor ?? null,
     sealed: rec(status),
     needsYou:
       !rec(status) || !rec(status["needsYou"])
@@ -58,10 +82,41 @@ export function readDuck(value: unknown): Duck | null {
         : REASONS.includes(String(reason))
           ? (reason as NeedsYouReason)
           : "question",
-    requestId:
-      rec(value["requester"]) && str(value["requester"]["requestId"], 80) ? value["requester"]["requestId"] : null,
-    updatedAt: value["updatedAt"],
+    requestId: t.requester?.requestId ?? null,
+    updatedAt: t.updatedAt,
   };
+}
+
+/**
+ * One event as a `DuckEvent`: the shared `readThreadEvent` reads it, then the mapping keeps the plain kinds (`byName` null
+ * for none, `id` null for none) and drops `thinking` and `timeline`. The web accepts a `changed` event with no `paths`, so
+ * `paths` and `diff` (never drawn) are replaced before the shared reader runs.
+ */
+export function readDuckEvent(v: unknown): DuckEvent | null {
+  const ev = readThreadEvent(rec(v) && v["type"] === "changed" ? { ...v, paths: [], diff: undefined } : v);
+  if (!ev) return null;
+  const base = { seq: ev.seq, at: ev.at };
+  switch (ev.type) {
+    case "user":
+      return { ...base, type: "user", by: ev.by, byName: ev.byName ?? null, text: ev.text };
+    case "agent":
+      return { ...base, type: "agent", text: ev.text };
+    case "tool":
+      return { ...base, type: "tool", label: ev.label, id: ev.id ?? null, state: ev.state };
+    case "question":
+      return { ...base, type: "question", requestId: ev.requestId, text: ev.text, options: ev.options };
+    case "approval":
+      return { ...base, type: "approval", requestId: ev.requestId, label: ev.label };
+    case "resolved":
+      return { ...base, type: "resolved", requestId: ev.requestId };
+    case "changed":
+      return { ...base, type: "changed", files: ev.files, added: ev.added, removed: ev.removed };
+    case "state":
+      return { ...base, type: "state", state: ev.state };
+    case "thinking":
+    case "timeline":
+      return null;
+  }
 }
 
 export type DuckEvent =
@@ -73,46 +128,6 @@ export type DuckEvent =
   | { seq: number; at: number; type: "resolved"; requestId: string }
   | { seq: number; at: number; type: "changed"; files: number; added: number; removed: number }
   | { seq: number; at: number; type: "state"; state: DuckState };
-
-export function readDuckEvent(v: unknown): DuckEvent | null {
-  if (!rec(v) || !num(v["seq"]) || !num(v["at"]) || typeof v["type"] !== "string") return null;
-  const base = { seq: v["seq"], at: v["at"] };
-  switch (v["type"]) {
-    case "user":
-      return str(v["by"], 64) && str(v["text"], 20_000)
-        ? { ...base, type: "user", by: v["by"], byName: str(v["byName"], 100) ? v["byName"] : null, text: v["text"] }
-        : null;
-    case "agent":
-      return str(v["text"], 20_000) ? { ...base, type: "agent", text: v["text"] } : null;
-    case "tool":
-      return str(v["label"], 300) && (v["state"] === "running" || v["state"] === "done" || v["state"] === "error")
-        ? { ...base, type: "tool", label: v["label"], id: str(v["id"], 100) ? v["id"] : null, state: v["state"] }
-        : null;
-    case "question":
-      return str(v["requestId"], 80) &&
-        str(v["text"], 20_000) &&
-        Array.isArray(v["options"]) &&
-        v["options"].every((o) => str(o, 300))
-        ? { ...base, type: "question", requestId: v["requestId"], text: v["text"], options: v["options"] as string[] }
-        : null;
-    case "approval":
-      return str(v["requestId"], 80) && str(v["label"], 300)
-        ? { ...base, type: "approval", requestId: v["requestId"], label: v["label"] }
-        : null;
-    case "resolved":
-      return str(v["requestId"], 80) ? { ...base, type: "resolved", requestId: v["requestId"] } : null;
-    case "changed":
-      return num(v["files"]) && num(v["added"]) && num(v["removed"])
-        ? { ...base, type: "changed", files: v["files"], added: v["added"], removed: v["removed"] }
-        : null;
-    case "state":
-      return typeof v["state"] === "string" && STATES.includes(v["state"])
-        ? { ...base, type: "state", state: v["state"] as DuckState }
-        : null;
-    default:
-      return null;
-  }
-}
 
 /** A `tevents` document: `{events: [...]}`. Answers to commands (`{result}`, `{artifacts}`, `{chunk}`) have no `events` and read as none. */
 export function readDuckEvents(value: unknown): DuckEvent[] {
@@ -126,7 +141,7 @@ export function threadOfEventDoc(docId: string): string | null {
   return m ? m[1]! : null;
 }
 
-// ---- Commands a person may send (`COMMAND_KINDS` in types.ts, plus `stop`, which only the Owner sends) ----
+// ---- Commands a person may send (the shared `COMMAND_KINDS`, of which the web sends these three) ----
 
 export type CommandInput =
   | { kind: "message"; threadId: string; text: string }
@@ -135,15 +150,26 @@ export type CommandInput =
 
 export const COMMAND_LIFE_MS = 5 * 60_000;
 
-/** The `CommandDoc` the receiving Mac reads: it checks the signature, the role, the expiry and a fresh nonce. */
+/**
+ * The `CommandDoc` the receiving Mac reads: it checks the signature, the role, the expiry and a fresh nonce. The shared
+ * `commandDoc` writes it; its fields are put back in the order the web always wrote them (`key` before the body), so the
+ * sealed bytes do not change.
+ */
 export function commandDoc(input: CommandInput, id: string, nonce: string, now: number): Record<string, unknown> {
-  const base = { id, kind: input.kind, issuedAt: now, expiresAt: now + COMMAND_LIFE_MS, nonce, key: newKey() };
-  switch (input.kind) {
-    case "message":
-      return { ...base, threadId: input.threadId, text: input.text };
-    case "answer":
-      return { ...base, threadId: input.threadId, requestId: input.requestId, answer: input.answer };
-    case "stop":
-      return { ...base, threadId: input.threadId };
+  const cmd: CommandDoc = {
+    id,
+    kind: input.kind,
+    threadId: input.threadId,
+    issuedAt: now,
+    expiresAt: now + COMMAND_LIFE_MS,
+    nonce,
+    key: newKey(),
+  };
+  if (input.kind === "message") cmd.text = input.text;
+  if (input.kind === "answer") {
+    cmd.requestId = input.requestId;
+    cmd.answer = input.answer;
   }
+  const { key, id: docId, kind, issuedAt, expiresAt, nonce: docNonce, ...body } = sharedCommandDoc(cmd);
+  return { id: docId, kind, issuedAt, expiresAt, nonce: docNonce, key, ...body };
 }

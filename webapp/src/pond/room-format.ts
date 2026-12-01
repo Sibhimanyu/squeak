@@ -1,7 +1,9 @@
-// The Room's cloud format, in one module (docs/ponds.md, "The Room reaches Members"; the daemon's twin is
-// src/flotilla/room-sync.ts, which imports Node modules and so cannot be shared). When the format changes this is the only file
-// that has to follow: the rest of the web app reads `RoomPost`, `RoomTask` and writes through `inboxDoc`, `taskRequestDoc` and
-// `startDuckDoc`.
+// The Room's cloud format as the browser draws it (docs/ponds.md, "The Room reaches Members"). The document shapes, kinds,
+// states and limits come from src/shared (`room-documents.ts`, `pond-wire.ts`); this file owns the web's own view types
+// (`RoomPost`, `RoomTask`), the readers that make them, and the three documents a Member's browser writes (`inboxDoc`,
+// `taskRequestDoc`, `startDuckDoc`; the daemon never writes those, it only reads them with `readInboxDoc`). The web's
+// readers are deliberately more lenient than the shared strict ones (no `v`, `level`, `seq`, id shape or `artboards`
+// checks, longer text), so they stay readers here and `webapp/test/room-documents.test.ts` pins each difference.
 //
 // As of #122: the Room is kept whole in the cloud and ordered by the cloud's own `seq` (the feed row's, which replaces any `seq`
 // inside a document). Kind `room`: the Owner's posts, Duck lines and Pond lines (a message from "Squeak"), signed by the Owner's
@@ -9,12 +11,12 @@
 // or an ask for the Owner's Mac (`task:{messageId}`, `start:{...}`, `leave`, `removeDevice`), which is not a post. Kind `rtasks`:
 // Tasks. Kind `roomnote` (`trim`): the relay's plain note that it paged the oldest out (25 MB cap per Pond).
 
+import { ROOM_POST_KINDS, type RoomPostKind } from "../../../src/shared/room-documents.js";
+import { TASK_STATES, type TaskState } from "../../../src/shared/pond-wire.js";
 import { newKey } from "./duck-format.js";
 
-export type PostKind = "working" | "done" | "needs" | "message" | "handoff" | "plan";
-const POST_KINDS: readonly string[] = ["working", "done", "needs", "message", "handoff", "plan"];
-export type TaskState = "waiting" | "working" | "blocked" | "done" | "dropped";
-const TASK_STATES: readonly string[] = ["waiting", "working", "blocked", "done", "dropped"];
+export type PostKind = RoomPostKind;
+export type { TaskState };
 
 /** The kinds this module reads and the one it writes. */
 export const ROOM_READ_KINDS: readonly string[] = ["room", "rtasks", "rposts", "roomnote"];
@@ -57,7 +59,7 @@ export function readRoomPost(value: unknown, feedSeq: number): RoomPost | null {
     return null;
   const kind = value["kind"];
   const author = value["author"];
-  if (typeof kind !== "string" || !POST_KINDS.includes(kind)) return null;
+  if (typeof kind !== "string" || !ROOM_POST_KINDS.includes(kind)) return null;
   if (!rec(author) || (author["kind"] !== "person" && author["kind"] !== "agent")) return null;
   if (!str(author["name"], 100) || !author["name"]) return null;
   const canvases = Array.isArray(value["canvases"])
@@ -104,7 +106,11 @@ export function readMemberPost(value: unknown, feedSeq: number, from: { id: stri
 
 export function readRoomTask(value: unknown): RoomTask | null {
   if (!rec(value) || !str(value["id"], 80) || !value["id"] || !str(value["messageId"], 80)) return null;
-  if (!str(value["title"], 300) || typeof value["state"] !== "string" || !TASK_STATES.includes(value["state"]))
+  if (
+    !str(value["title"], 300) ||
+    typeof value["state"] !== "string" ||
+    !(TASK_STATES as readonly string[]).includes(value["state"])
+  )
     return null;
   if (!num(value["updatedAt"])) return null;
   const approval = value["needsApproval"];
