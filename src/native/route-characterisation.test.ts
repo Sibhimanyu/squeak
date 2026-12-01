@@ -1268,3 +1268,908 @@ describe("NativeServer sessions and ducks routes, bodies and headers", () => {
     });
   });
 });
+
+// Slice 04.3: the projects and streams routes and the Room and Tasks routes. Every path (and its odd forms) with each
+// method, once against a pond nothing has and once against a real one: "status body" per method in the order GET POST PUT
+// PATCH DELETE HEAD, a 2xx body shown as its top-level keys (its bytes carry ids, paths and times; the bodies are pinned
+// below with fixtures). The path's `{p}` is the pond id.
+const MATRIX_PONDS: Array<[string, string[], string[]]> = [
+  [
+    "/native/projects",
+    [
+      "200 keys:projects",
+      '400 {"error":"rootPath is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:projects",
+      '400 {"error":"rootPath is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/",
+    [
+      "200 keys:projects",
+      '400 {"error":"rootPath is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:projects",
+      '400 {"error":"rootPath is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native//projects",
+    [
+      "200 keys:projects",
+      '400 {"error":"rootPath is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:projects",
+      '400 {"error":"rootPath is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/clone",
+    [
+      '404 {"error":"not found"}',
+      '400 {"error":"url is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '400 {"error":"url is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/clone/",
+    [
+      '404 {"error":"not found"}',
+      '400 {"error":"url is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '400 {"error":"url is required"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/clone/branches",
+    [
+      '400 {"error":"No such project."}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '400 {"error":"No such project."}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/pond-streams",
+    [
+      "200 keys:pondStreams",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:pondStreams",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/pond-streams/",
+    [
+      "200 keys:pondStreams",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:pondStreams",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/pond-streams/extra",
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/changes",
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:projectId,ducks,ducksTruncated",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/changes/",
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:projectId,ducks,ducksTruncated",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/changes/extra",
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/threads",
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:total,threads",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/threads/extra",
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/history",
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"No such pond."}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:kind,preview",
+      "200 keys:project",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/history/extra",
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/git-pond",
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"No such pond."}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '409 {"error":"You\'re not signed in to GitHub on this Mac. Run gh auth login in Terminal, then try again."}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/git-pond/extra",
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/branches",
+    [
+      '400 {"error":"No such project."}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:branches",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/pulls",
+    [
+      '400 {"error":"No such project."}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:items,available,reason",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/issues",
+    [
+      '400 {"error":"No such project."}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:items,available,reason",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/other",
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/suggest-stream",
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      "200 keys:title,slug,branch",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/suggest-stream/extra",
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/room",
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      "404",
+    ],
+    [
+      "200 keys:posts,latestSeq,threads,turns,counts,tasks",
+      '400 {"error":"text must be text"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/room/",
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      "404",
+    ],
+    [
+      "200 keys:posts,latestSeq,threads,turns,counts,tasks",
+      '400 {"error":"text must be text"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/room/moments",
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      "404",
+    ],
+    [
+      "200 keys:pond,latestSeq,asks,blocked,approvals",
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/room/moments/extra",
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/room/tasks",
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '400 {"error":"messageId is required."}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/room/tasks/t1",
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '400 {"error":"action must be go, new, drop, allow, deny, reroute or approve"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/room/tasks/t1/extra",
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/room/tasks/%zz",
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '500 {"error":"Something went wrong in Squeak\'s session host. Send a message to carry on."}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/room/other",
+    [
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      '404 {"error":"no such project"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+  [
+    "/native/projects/{p}/room/stream/extra",
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+    [
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      '404 {"error":"not found"}',
+      "404",
+    ],
+  ],
+];
+
+/** A reply as the matrix pins it: a 2xx JSON body is its top-level keys, anything else its exact text. */
+function shapeOf(r: Reply): string {
+  if (r.status >= 200 && r.status < 300 && r.text) {
+    try {
+      return `${r.status} keys:${Object.keys(JSON.parse(r.text)).join(",")}`;
+    } catch {
+      /* not JSON: pinned as text */
+    }
+  }
+  return `${r.status} ${r.text}`.trim();
+}
+
+describe("NativeServer projects, streams, Room and Tasks routes, every method on every path", () => {
+  it.each(MATRIX_PONDS.map((m) => [m[0], m[1], m[2]] as const))("%s", async (pattern, missing, real) => {
+    const pond = store.createProject({
+      name: "matrix",
+      rootPath: fs.mkdtempSync(path.join(dir, "matrix-")),
+      defaultBranch: "main",
+      kind: "folder",
+    });
+    for (const [who, expected] of [
+      ["nope", missing],
+      [pond.id, real],
+    ] as const) {
+      const url = pattern.replaceAll("{p}", who);
+      const got: string[] = [];
+      for (const method of METHODS) {
+        const body = method === "POST" || method === "PUT" || method === "PATCH" ? { body: "{}" } : {};
+        got.push(shapeOf(await send(method, url, body)).replaceAll(who, "{p}"));
+      }
+      expect(got, who).toEqual(expected);
+    }
+  });
+});
+
+/* eslint-disable @typescript-eslint/no-explicit-any -- JSON replies are read loosely in tests */
+describe("NativeServer projects, streams, Room and Tasks routes, bodies and headers", () => {
+  const json = async (
+    method: string,
+    url: string,
+    body?: unknown,
+  ): Promise<{ status: number; body: any; r: Reply }> => {
+    const r = await send(method, url, body === undefined ? {} : { body: JSON.stringify(body) });
+    return { status: r.status, body: r.text ? JSON.parse(r.text) : null, r };
+  };
+  const pondOf = () =>
+    store.createProject({
+      name: "pond",
+      rootPath: fs.mkdtempSync(path.join(dir, "pond-")),
+      defaultBranch: "main",
+      kind: "folder",
+    });
+
+  it("lists ponds with a mainBranch only for a git pond, and adds one by folder", async () => {
+    const pond = pondOf();
+    const list = await json("GET", "/native/projects");
+    expect(list.status).toBe(200);
+    expect(list.r.headers["content-type"]).toBe("application/json");
+    expect(list.r.headers["cache-control"]).toBeUndefined();
+    expect(Object.keys(list.r.headers).filter((h) => h.startsWith("access-control-"))).toEqual([]);
+    const row = list.body.projects.find((p: any) => p.id === pond.id);
+    expect(row).toMatchObject({ id: pond.id, name: "pond", rootPath: pond.rootPath, kind: "folder" });
+    expect(row.mainBranch).toBeUndefined();
+    expect(await json("POST", "/native/projects", {})).toMatchObject({
+      status: 400,
+      body: { error: "rootPath is required" },
+    });
+    const added = await json("POST", "/native/projects", {
+      rootPath: fs.mkdtempSync(path.join(dir, "added-")),
+      name: "Added",
+    });
+    expect(added.status).toBe(201);
+    expect(added.body.project).toMatchObject({ name: "Added" });
+    expect(await json("POST", "/native/projects/clone", {})).toMatchObject({
+      status: 400,
+      body: { error: "url is required" },
+    });
+    const plain = await send("POST", "/native/projects", { body: "{}", type: "text/plain" });
+    expect([plain.status, JSON.parse(plain.text)]).toEqual([415, { error: "JSON only" }]);
+    const bad = await send("POST", "/native/projects", { body: "{nope" });
+    expect([bad.status, JSON.parse(bad.text)]).toEqual([400, { error: "bad JSON" }]);
+  });
+
+  it("reads every pond's streams, a pond's changes, threads and pickers", async () => {
+    const pond = pondOf();
+    const streams = await json("GET", "/native/pond-streams");
+    expect(streams.status).toBe(200);
+    expect(Object.keys(streams.body)).toEqual(["pondStreams"]);
+    expect(streams.body.pondStreams[pond.id][0]).toMatchObject({ id: "main", name: "Main", branch: "main" });
+    expect(await json("GET", `/native/projects/${pond.id}/changes?cached=1`)).toMatchObject({
+      status: 200,
+      body: { projectId: pond.id, ducks: [], ducksTruncated: false },
+    });
+    expect(await json("GET", `/native/projects/${pond.id}/changes`)).toMatchObject({
+      status: 200,
+      body: { projectId: pond.id, ducks: [] },
+    });
+    expect(await json("GET", `/native/projects/${pond.id}/threads`)).toMatchObject({
+      status: 200,
+      body: { total: 0, threads: [] },
+    });
+    for (const n of [1, 2]) {
+      store.createSession({
+        cwd: pond.rootPath,
+        agent: "claude",
+        model: "m",
+        permissionMode: "default",
+        title: `t${n}`,
+      });
+    }
+    const threads = await json("GET", `/native/projects/${pond.id}/threads?limit=1`);
+    expect(threads.body.total).toBe(2);
+    expect(threads.body.threads).toHaveLength(1);
+    expect(Object.keys(threads.body.threads[0]).sort()).toMatchInlineSnapshot(`
+      [
+        "cwd",
+        "key",
+        "state",
+        "title",
+        "updatedAt",
+      ]
+    `);
+    expect(threads.body.threads[0].key).toMatch(/^squeak-native:/);
+    expect((await json("GET", `/native/projects/${pond.id}/threads?limit=abc`)).body.threads).toHaveLength(2);
+    expect(await json("GET", `/native/projects/${pond.id}/pulls`)).toMatchObject({
+      status: 200,
+      body: { items: [], available: false, reason: "This pond has no version history" },
+    });
+    expect(await json("GET", `/native/projects/${pond.id}/issues`)).toMatchObject({
+      status: 200,
+      body: { items: [], available: false },
+    });
+    const branches = await json("GET", `/native/projects/${pond.id}/branches`);
+    expect(branches.status).toBe(200);
+    expect(Object.keys(branches.body)).toEqual(["branches"]);
+    const suggest = await json("GET", `/native/projects/${pond.id}/suggest-stream`);
+    expect(Object.keys(suggest.body).sort()).toEqual(["branch", "slug", "title"]);
+    expect(await json("GET", "/native/projects/nope/branches")).toMatchObject({
+      status: 400,
+      body: { error: "No such project." },
+    });
+  });
+
+  it("turns on version history and a Git Pond with the ladder's sentences", async () => {
+    const pond = pondOf();
+    const base = `/native/projects/${pond.id}`;
+    expect(await json("GET", `${base}/history`)).toMatchObject({
+      status: 200,
+      body: { kind: "folder", preview: { files: 0, bytes: 0, tooBig: false, hasGitignore: false } },
+    });
+    expect(await json("POST", `${base}/history`, { commit: "yes" })).toMatchObject({
+      status: 400,
+      body: { error: "commit must be true or false" },
+    });
+    expect(await json("POST", "/native/projects/nope/history", {})).toMatchObject({
+      status: 404,
+      body: { error: "No such pond." },
+    });
+    expect(await json("POST", `${base}/git-pond`, { visibility: "secret" })).toMatchObject({
+      status: 400,
+      body: { error: "visibility must be private or public" },
+    });
+    expect(await json("POST", "/native/projects/nope/git-pond", {})).toMatchObject({
+      status: 404,
+      body: { error: "No such pond." },
+    });
+    const made = await json("POST", `${base}/history`, {});
+    expect(made.status).toBe(200);
+    expect(made.body.project.id).toBe(pond.id);
+    expect(await json("POST", `${base}/git-pond`, {})).toMatchObject({
+      status: 409,
+      body: { error: "You're not signed in to GitHub on this Mac. Run gh auth login in Terminal, then try again." },
+    });
+  });
+
+  it("reads and posts to the Room, and reads its moments", async () => {
+    const pond = pondOf();
+    const base = `/native/projects/${pond.id}/room`;
+    const page = await json("GET", base);
+    expect(page.status).toBe(200);
+    expect(Object.keys(page.body).sort()).toMatchInlineSnapshot(`
+      [
+        "counts",
+        "latestSeq",
+        "posts",
+        "tasks",
+        "threads",
+        "turns",
+      ]
+    `);
+    for (const q of ["since=x", "before=-1", "limit=1.5"]) {
+      expect(await json("GET", `${base}?${q}`), q).toMatchObject({
+        status: 400,
+        body: { error: `${q.split("=")[0]} must be a whole number` },
+      });
+    }
+    expect((await json("GET", `${base}?limit=0`)).status).toBe(200);
+    expect(await json("POST", base, { text: "hello", colour: "red" })).toMatchObject({
+      status: 400,
+      body: { error: "unknown key: colour" },
+    });
+    expect(await json("POST", base, { text: "hello", level: "everyone" })).toMatchObject({
+      status: 400,
+      body: { error: "level must be room or agents" },
+    });
+    expect(await json("POST", base, { text: "hello", replyTo: 3 })).toMatchObject({
+      status: 400,
+      body: { error: "replyTo must be text" },
+    });
+    expect(await json("POST", base, {})).toMatchObject({ status: 400, body: { error: "text must be text" } });
+    const posted = await json("POST", base, { text: "hello there" });
+    expect(posted.status).toBe(201);
+    expect(posted.body.post).toMatchObject({ kind: "message", text: "hello there" });
+    expect(posted.r.headers["content-type"]).toBe("application/json");
+    const after = await json("GET", base);
+    expect(after.body.posts.map((p: any) => p.text)).toEqual(["hello there"]);
+    const since = await json("GET", `${base}?since=${after.body.latestSeq}`);
+    expect(since.body.posts).toEqual([]);
+    expect(await json("GET", `${base}/moments`)).toMatchObject({
+      status: 200,
+      body: { pond: "pond", asks: [], blocked: [], approvals: [] },
+    });
+    expect(await json("GET", `${base}/moments?since=1x`)).toMatchObject({
+      status: 400,
+      body: { error: "since must be a whole number" },
+    });
+    expect(await json("GET", `${base}/moments?since=0`)).toMatchObject({ status: 200 });
+  });
+
+  it("answers the Task routes with the ladder's sentences", async () => {
+    const pond = pondOf();
+    const base = `/native/projects/${pond.id}/room/tasks`;
+    expect(await json("POST", base, {})).toMatchObject({ status: 400, body: { error: "messageId is required." } });
+    expect(await json("POST", base, { messageId: "m1", extra: 1 })).toMatchObject({
+      status: 400,
+      body: { error: "unknown key: extra" },
+    });
+    expect(await json("POST", base, { messageId: "m1" })).toMatchObject({
+      status: 404,
+      body: { error: "That isn't a message in this pond's room." },
+    });
+    expect(await json("POST", `${base}/t1`, {})).toMatchObject({
+      status: 400,
+      body: { error: "action must be go, new, drop, allow, deny, reroute or approve" },
+    });
+    expect(await json("POST", `${base}/t1`, { action: "go" })).toMatchObject({ status: 404 });
+    expect(await json("POST", `${base}/%zz`, {})).toMatchObject({ status: 500 });
+    const plain = await send("POST", base, { body: "{}", type: "text/plain" });
+    expect([plain.status, JSON.parse(plain.text)]).toEqual([415, { error: "JSON only" }]);
+  });
+});
