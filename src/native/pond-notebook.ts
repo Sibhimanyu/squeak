@@ -80,6 +80,27 @@ export class PondNotebook {
     private readonly now: () => number = Date.now,
   ) {}
 
+  private readonly listeners = new Set<(projectId: string) => void>();
+
+  /**
+   * Tells `listener` the project whose Memory changed (an entry added, edited, removed or replaced; not a repeat, a refused
+   * write or a briefing's "used" touch). Returns the way to stop. A listener that throws never breaks the write.
+   */
+  onChange(listener: (projectId: string) => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
+  private changed(projectId: string): void {
+    for (const l of this.listeners) {
+      try {
+        l(projectId);
+      } catch {
+        // a listener's trouble is its own
+      }
+    }
+  }
+
   /** The old whole-text view (`GET .../notebook`), unchanged on the wire. */
   view(projectId: string): NotebookView {
     return {
@@ -129,6 +150,7 @@ export class PondNotebook {
     );
     const drop = overCap(this.store.notebookEntries(projectId));
     this.store.removeNotebookEntries(drop);
+    this.changed(projectId);
     return { added: true, trimmed: drop.length };
   }
 
@@ -144,6 +166,7 @@ export class PondNotebook {
       this.settle(projectId);
       return added;
     })();
+    this.changed(projectId);
     return this.memory(projectId).entries.find((e) => e.id === row.id)!;
   }
 
@@ -160,6 +183,7 @@ export class PondNotebook {
         this.store.rewriteNotebookEntry(id, t, { kind: "person", name: "" });
         this.settle(projectId);
       })();
+      this.changed(projectId);
     }
     return this.memory(projectId).entries.find((e) => e.id === id)!;
   }
@@ -169,6 +193,7 @@ export class PondNotebook {
     this.ownerOnly(actor);
     if (!this.store.notebookEntries(projectId).some((e) => e.id === id)) throw new NotebookError("no such entry", 404);
     this.store.removeNotebookEntries([id]);
+    this.changed(projectId);
   }
 
   /**
@@ -198,6 +223,7 @@ export class PondNotebook {
         else this.store.addNotebookEntry(projectId, t, { kind: "person", name: "" }, this.now());
       }
     })();
+    this.changed(projectId);
     return this.view(projectId);
   }
 

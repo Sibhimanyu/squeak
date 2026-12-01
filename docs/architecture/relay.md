@@ -94,7 +94,7 @@ All data is in three Catalyst services plus Data Streams. Nothing is on disk.
   `people_slots`, `people_invites`, `people_invite_locks`. Written only through `createPeople`. Read by handler.js, `live/hub.js`.
   Always present (02.9a dropped the `SQUEAK_PEOPLE_TABLES` switch); `createRelay` throws without it.
 - **Sealed store (NoSQL table `squeak_docs`, keyed `pk` + `doc`, JSON in `data`).** Two families.
-  - Pond content under `channels/<pond>/<kind>`: `members`, `keys`, `threads`, `tevents`, `room`, `rposts`, `rtasks`, `pond`,
+  - Pond content under `channels/<pond>/<kind>`: `members`, `keys`, `threads`, `tevents`, `room`, `rposts`, `rtasks`, `memory`, `pond`,
     `joins`, `holds`, `tcmds`, plus relay-written `devreqs` (account-device requests and removal notes) and `roomnote`.
     Written by Macs and devices with their tokens; content sealed by devices, the relay stores and orders only. Feed rows
     under `feed/<pond>/<seq>` with a hint at `feedhead/<pond>`.

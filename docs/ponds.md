@@ -127,6 +127,7 @@ Each Pond has one channel at `channels/<pondChannelId>/<kind>/<doc>`. The relay'
 - `rposts`/time-ordered id — a Member's Room message waiting for the Owner's Mac.
 - Commands, Member asks, inbox documents and Room posts carry an optional idempotency `key` (`IDEMPOTENCY_KEY` in `src/shared/pond-wire.ts`), fresh per document; a reader drops an invalid key and still reads the document. The Owner's Mac dedupes keys for 7 days by sender (pond and member id): a repeated command is acknowledged without running, a repeated start returns the first Duck, a repeated inbox document is not posted twice; a failed attempt leaves its key free for a retry (`src/flotilla/idempotency.ts`).
 - `rtasks`/task id (`:` as `-`) — a Task as Members see it, written only by the Owner's Mac.
+- `memory`/`memory` — the Pond's Memory entries as Members see them, written only by the Owner's Mac (10.1c, below).
 
 Live output is batched at 250 ms, never token by token. Each event has a per-thread `seq`; a client resumes from its last `seq`.
 `tevents` keeps the newest 500 per thread; the starter's Mac remains the source of history.
@@ -205,7 +206,7 @@ assumes a Mac.
    sealed to their member key. `cloud/catalyst-relay/functions/squeak_relay/scoped.js` + `handler.js` implement it:
    - `pt.<pondId>.<memberId>.<expiry>.<mac>`, HMAC under the relay key; sent as `x-squeak-pond-token` instead of `x-squeak-relay`.
    - Valid only for `/doc` and `/list` inside that pond's channel; writes only to `presence`, `tcmds`, `joins`, `holds`, `ripples`,
-     `rposts` (never `room`, `rtasks`, `members`, `keys`, `threads`, `tevents`, `pond`). Reads are of sealed documents only.
+     `rposts` (never `room`, `rtasks`, `memory`, `members`, `keys`, `threads`, `tevents`, `pond`). Reads are of sealed documents only.
    - Revoked on removal (`POST /pond-revoke`, a record in the store the relay checks on every request); a new token lifts it.
    - Data Streams: a guest may subscribe only to its pond's own channel (`POST /pond-stream { name }`, channel name derived from a hash
      of the pond id), which the relay also notifies on every write in that pond; it never gets the store-wide `/token`.
@@ -919,6 +920,17 @@ Stream` Room lines as compact moment lines (`DuckStreams.swift`, `RailLists.swif
   the last copy for `/state` (`pondMemory` option of `createFleetRuntime`). `me.can["edit-memory"]` (`pond-policy.ts`) is
   `true` for the Owner and the sentence "Only the Owner can do that." for a Member, a Viewer or an agent; surfaces gate
   the Memory controls from it.
+- **Memory reaches Members** (spec 10, slice 10.1c): a shared Pond's Memory is one cloud document, kind `memory`, id
+  `memory`, written only by the Owner's Mac (in the relay's feed and Pond kinds, not in a guest's write scope, so a
+  Member's token gets 403 like `room` and `rtasks`). Shape `{v:1, entries:[{id, text, by:{kind:"person"|"duck", name,
+taskTitle?}, createdAt, lastUsedAt, pinned}], maxEntries, maxChars}` (`src/shared/memory-document.ts`; the strict reader
+  drops a malformed entry and holds to 40 entries / 6000 characters / 300 per entry). `RoomSync` republishes it after a
+  Memory change (`PondNotebook.onChange`: a Duck's lesson, an Owner add/edit/delete, the whole-text save; not a repeat
+  lesson or a briefing's "used" touch) and on each refresh, writing only when it differs from the cloud
+  (`flotilla/memory-sync.ts`; an empty Memory removes the document). `readSharedMemory(port)` is the Member-side reader and
+  counts only a document the Owner signed. The entry TEXT leaves the Owner's Mac for the Members: switch it off with
+  `shareMemory` / `SQUEAK_SHARE_MEMORY=off` (`docs/flags.md`); a copy already in the cloud is then removed. A local Pond
+  publishes nothing. The Mac and iPhone do not read it yet; the web's Memory (slice 10.5) is to.
 - The agent note adds "You are <name>, a duck in <pond>; your role: <role>", the current stream (from the note's own
   "This thread" line).
 

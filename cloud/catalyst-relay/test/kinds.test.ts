@@ -23,7 +23,7 @@ describe("kinds.js", () => {
     expect(sorted(kinds.FEED_KINDS)).toEqual(sorted(kinds.POND_KINDS));
     expect(feed.FEED_KINDS).toBe(kinds.FEED_KINDS);
     expect(gate.POND_KINDS).toBe(kinds.POND_KINDS);
-    expect(kinds.FEED_KINDS.size).toBe(12);
+    expect(kinds.FEED_KINDS.size).toBe(13);
   });
   it("the guest write scope is the derived write-scope set", () => {
     expect(sorted(scoped.GUEST_WRITE)).toEqual(sorted(kinds.WRITE_SCOPE_KINDS));
@@ -38,7 +38,7 @@ describe("kinds.js", () => {
     expect(sorted(kinds.ROOM_KINDS)).toEqual(["room", "rposts"]);
     expect(sorted(blobs.REF_KINDS)).toEqual(["room", "rposts"]);
     expect(sorted(rules.KINDS)).toEqual(sorted(kinds.ALL_KINDS));
-    expect(kinds.ALL_KINDS.size).toBe(27);
+    expect(kinds.ALL_KINDS.size).toBe(28);
   });
   it("every tagged kind is a real kind", () => {
     for (const set of [kinds.FEED_KINDS, kinds.WRITE_SCOPE_KINDS, kinds.RELAY_OWNED_KINDS, kinds.ROOM_KINDS]) {
@@ -51,7 +51,7 @@ describe("Room post reactions need no new kind (19.1)", () => {
   it("reactions, edits and deletes travel as `rposts` acts, which every relay already takes", () => {
     expect(kinds.ALL_KINDS.has("rposts")).toBe(true);
     expect(kinds.WRITE_SCOPE_KINDS.has("rposts")).toBe(true);
-    expect(kinds.ALL_KINDS.size).toBe(27);
+    expect(kinds.ALL_KINDS.size).toBe(28);
   });
   it("a kind a relay does not know is refused, so a new kind would need the relay first", () => {
     expect(rules.parseDocPath("channels/" + "a".repeat(22) + "/rreacts/doc1")).toBeNull();

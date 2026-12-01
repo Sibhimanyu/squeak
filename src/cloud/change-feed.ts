@@ -22,6 +22,7 @@ export const FEED_KINDS: ReadonlySet<string> = new Set([
   "room",
   "rposts",
   "rtasks",
+  "memory",
   "roomnote",
 ]);
 
