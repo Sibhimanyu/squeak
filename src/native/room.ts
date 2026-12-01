@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { logger } from "../utils/logger.js";
+import { flag } from "../squeak/flags.js";
 import type { HostEvent } from "./host.js";
 import type { FileClash } from "./file-locks.js";
 import type { DuckRow, DuckState, NativeStore, RoomAuthorKind, RoomLevel, RoomPostKind, RoomPostRow } from "./store.js";
@@ -79,6 +80,12 @@ export const ROOM_LEVELS: readonly RoomLevel[] = ["room", "agents"];
 
 export class RoomError extends Error {}
 
+/** Who changes a post (19.4): a person by member id ("owner" is this Mac's Owner) or a Duck by its chat's id. */
+export interface RoomActor {
+  kind: "person" | "agent";
+  id: string;
+}
+
 export interface RoomPost {
   seq: number;
   id: string;
@@ -109,6 +116,10 @@ export interface RoomPost {
   turnId?: string;
   /** Written by Squeak on the Duck's behalf (the Duck finished its Task without posting): the Mac may show it subtly. */
   onBehalf?: true;
+  /** 19.4 (flag `roomPostThreads`): when the author last edited the text ("(edited)"). */
+  editedAt?: number;
+  /** 19.4 (flag `roomPostThreads`): when the post was deleted; `text` is then empty ("Message deleted" is the client's wording). */
+  deletedAt?: number;
   at: number;
 }
 
@@ -309,6 +320,7 @@ export const ROOM_TURNS_MAX = 100;
 export const ROOM_TURN_FRAME_MS = 500;
 
 export function toRoomPost(r: RoomPostRow): RoomPost {
+  const gone = flag("roomPostThreads") && r.deletedAt !== null;
   return {
     seq: r.seq,
     id: r.id,
@@ -321,14 +333,16 @@ export function toRoomPost(r: RoomPostRow): RoomPost {
     ...(r.sessionId ? { sessionId: r.sessionId } : {}),
     kind: r.kind,
     level: r.level,
-    text: r.text,
+    text: gone ? "" : r.text,
     ...(r.toSessionId ? { toSessionId: r.toSessionId } : {}),
-    ...(r.detail ? { detail: r.detail } : {}),
-    ...(r.summary ? { summary: r.summary } : {}),
-    ...(r.fullBody ? { fullBody: r.fullBody } : {}),
+    ...(r.detail && !gone ? { detail: r.detail } : {}),
+    ...(r.summary && !gone ? { summary: r.summary } : {}),
+    ...(r.fullBody && !gone ? { fullBody: r.fullBody } : {}),
     ...(r.replyTo ? { replyTo: r.replyTo } : {}),
-    ...(parseCanvases(r.canvases).length > 0 ? { canvases: parseCanvases(r.canvases) } : {}),
+    ...(parseCanvases(r.canvases).length > 0 && !gone ? { canvases: parseCanvases(r.canvases) } : {}),
     ...(r.id.startsWith(FINISH_ID_PREFIX) ? { onBehalf: true as const } : {}),
+    ...(flag("roomPostThreads") && r.editedAt && !gone ? { editedAt: r.editedAt } : {}),
+    ...(gone ? { deletedAt: r.deletedAt! } : {}),
     at: r.at,
   };
 }
@@ -535,6 +549,75 @@ export class Room extends EventEmitter {
     if (row.authorKind === "person") this.conversation.personPosted(row.projectId);
     if (!input.noWake) this.wake(row);
     return row;
+  }
+
+  /**
+   * 19.4 (flag `roomPostThreads`): the author edits their own post (a person or a Duck; Squeak's lines are nobody's to edit).
+   * A Duck's new text goes through the same voice check as its posts. A Duck that read the post hears of the edit only when
+   * the new text @mentions it (an open Duck with a chat; an edit never reopens a Closed one). An unchanged text is a no-op.
+   */
+  editPost(postId: string, actor: RoomActor, newText: unknown): RoomPostRow {
+    const row = this.editable(postId, actor, false);
+    if (row.authorKind === "agent" && row.level === "room" && !row.toSessionId && row.kind !== "handoff") {
+      const text = Room.cleanText(newText, row.kind);
+      const verdict = checkVoice(text);
+      if (!verdict.ok) throw new RoomError(refusal(verdict.rewrite));
+    }
+    const text = Room.cleanText(newText, row.kind);
+    if (!this.store.editRoomPost(row.id, text, this.now())) return row;
+    const fresh = this.store.roomPostById(row.id)!;
+    this.emit("post-updated", fresh);
+    this.deliverEdit(fresh);
+    return fresh;
+  }
+
+  /**
+   * 19.4: the author deletes their post; the Owner may delete any post in their own Pond. The row stays as a tombstone
+   * (text cleared, `deletedAt` set) so replies keep their parent. Deleting twice is a no-op.
+   */
+  deletePost(postId: string, actor: RoomActor): RoomPostRow {
+    const row = this.editable(postId, actor, true);
+    if (!this.store.tombstoneRoomPost(row.id, this.now())) return row;
+    const fresh = this.store.roomPostById(row.id)!;
+    this.emit("post-updated", fresh);
+    return fresh;
+  }
+
+  private editable(postId: string, actor: RoomActor, owner: boolean): RoomPostRow {
+    if (!flag("roomPostThreads")) throw new RoomError("Editing and deleting posts is not on.");
+    const row = this.store.roomPostById(postId);
+    if (!row) throw new RoomError("No such post.");
+    if (!owner && row.deletedAt !== null) throw new RoomError("That post was deleted.");
+    const mine =
+      actor.kind === "person"
+        ? row.authorKind === "person" && (row.authorId ?? "owner") === actor.id
+        : row.authorKind === "agent" && (row.sessionId === actor.id || row.authorId === actor.id);
+    const ownerDelete = owner && actor.kind === "person" && actor.id === "owner";
+    if (!mine && !ownerDelete) throw new RoomError("You can only change your own posts.");
+    if (!owner && row.authorKind === "squeak") throw new RoomError("You can only change your own posts.");
+    return row;
+  }
+
+  /** An edit reaches a Duck only when the new text @mentions it. */
+  private deliverEdit(row: RoomPostRow): void {
+    const deliver = this.options.deliver;
+    if (!deliver) return;
+    try {
+      for (const d of this.store.listDucks(row.projectId)) {
+        if (d.state !== "open" || !d.currentSessionId || d.currentSessionId === row.sessionId) continue;
+        if (!duckMentionTokens(d, null).some((t) => mentions(row.text, t))) continue;
+        const sid = d.currentSessionId;
+        void Promise.resolve(
+          deliver(sid, `[Room] ${row.authorName} edited a message, now mentioning you:\n${row.text.trim()}`, {
+            woke: false,
+            fromRoom: { postId: row.id },
+            ...authorOfPost(row),
+          }),
+        ).catch((error) => logger.warn("room edit delivery failed", { error: String(error) }));
+      }
+    } catch (error) {
+      logger.warn("room edit delivery failed", { error: String(error) });
+    }
   }
 
   /**
@@ -878,7 +961,7 @@ export class Room extends EventEmitter {
       rows.filter((r) => r.authorKind === "person").map((r) => r.id),
     );
     return rows.map((r) => {
-      const a = atts.get(r.id);
+      const a = flag("roomPostThreads") && r.deletedAt !== null ? undefined : atts.get(r.id);
       const toName = r.toSessionId ? this.receiverName(r.toSessionId) : null;
       const post = toRoomPost(r);
       return {

@@ -58,3 +58,8 @@ Telegram, the single fleet process, lint, ask-format, call voices.
   is the `question` switch and blocked is the `stalled` switch, both held in quiet hours; approval is the `approval`
   switch and quiet hours do not hold it. Everything else in the Room (status posts, messages, other Task states) sends
   nothing; keep it that way. A Pond's first look only sets its cursor, so history is never announced.
+- **Edit and delete Room posts** (19.4, flag `roomPostThreads`; `Room.editPost`/`deletePost`, routes `PATCH`/`DELETE
+/native/projects/<id>/room/posts/<postId>`, `src/native/room-edit.test.ts`): only the author edits (a Duck's new text is
+  voice-checked); the Owner may also delete any post in their Pond. A delete keeps the row as a tombstone (served with
+  empty text and `deletedAt`; "Message deleted" is the client's wording). An edit reaches a Duck only if the new text
+  @mentions it (open Ducks only, never reopens). `room-sync` rewrites a post whose editedAt/deletedAt changed.

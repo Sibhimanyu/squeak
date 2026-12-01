@@ -6,7 +6,7 @@ import { RoomError, type Room } from "../room.js";
 import { ROOM_ATTACH_BODY_BYTES } from "../room-attachments.js";
 import { roomMoments } from "../room-moments.js";
 import type { RoomTasks } from "../room-tasks.js";
-import type { NativeStore } from "../store.js";
+import type { NativeStore, RoomPostRow } from "../store.js";
 import type { NativeRoutes } from "./http-adapter.js";
 
 export interface RoomRouteDeps {
@@ -90,4 +90,25 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
       throw error;
     }
   });
+  // 19.4 (flag `roomPostThreads`): the Owner on this Mac edits or deletes a post. Their own; deleting any post is theirs too.
+  routes.route("PATCH", "/native/projects/:id/room/posts/:postId", async (c) => {
+    const id = c.params.id!;
+    const b = await c.body();
+    if (typeof b.text !== "string") throw new HttpError(400, "text must be text");
+    if (Object.keys(b).some((k) => k !== "text")) throw new HttpError(400, "unknown key");
+    return changePost(id, c.params.postId!, (post) => room.editPost(post, { kind: "person", id: "owner" }, b.text));
+  });
+  routes.route("DELETE", "/native/projects/:id/room/posts/:postId", (c) =>
+    changePost(c.params.id!, c.params.postId!, (post) => room.deletePost(post, { kind: "person", id: "owner" })),
+  );
+  function changePost(projectId: string, postId: string, run: (postId: string) => RoomPostRow) {
+    if (!store.getProject(projectId)) throw new HttpError(404, "no such project");
+    if (store.roomPostById(postId)?.projectId !== projectId) throw new HttpError(404, "no such post");
+    try {
+      return json({ post: room.toPosts(projectId, [run(postId)])[0] });
+    } catch (error) {
+      if (error instanceof RoomError) throw new HttpError(400, error.message);
+      throw error;
+    }
+  }
 }
