@@ -5,6 +5,7 @@
 import {
   ASK_FORMATS,
   ASK_URGENCIES,
+  DOC_ID,
   THREAD_STATES,
   readKey,
   type AskFormat,
@@ -369,7 +370,19 @@ export interface MemberAct {
   withdraw?: { key: string };
   /** The Owner's own device (their browser) answers an access request, by the key it was asked under (13.2b). */
   answer?: { key: string; choice: AnswerChoice; reason?: string };
+  /** 19.1: a person adds (`on`) or takes back their reaction to a Room post. The Owner's Mac applies it and rewrites the post's document. */
+  react?: { postId: string; emoji: string; on: boolean };
+  /** 19.1: the author rewrites their own post's text. */
+  editPost?: { postId: string; text: string };
+  /** 19.1: the author deletes their own post (it stays as a tombstone). */
+  deletePost?: { postId: string };
 }
+
+/** One reaction is a short emoji sequence (at most 16 UTF-16 units: skin tones and joined emoji fit) and holds a pictograph or keycap. */
+export const REACTION_EMOJI_MAX = 16;
+const EMOJI_SHAPE = /^(?=.*[\p{Extended_Pictographic}\u20e3])[\p{Extended_Pictographic}\p{Emoji_Component}]+$/u;
+export const readEmoji = (v: unknown): string | null =>
+  typeof v === "string" && v.length <= REACTION_EMOJI_MAX && EMOJI_SHAPE.test(v) ? v : null;
 
 /** How the Owner answers an access request (spec 13): a one-time grant, a lasting one, or a no with a reason. */
 export const ANSWER_CHOICES = ["allow-once", "always-allow", "decline"] as const;
@@ -409,6 +422,23 @@ export function readMemberAct(v: unknown): MemberAct | null {
     if (!target || !choice || (reason !== undefined && typeof reason !== "string")) return null;
     const text = typeof reason === "string" ? reason.trim().slice(0, DECLINE_REASON_MAX) : "";
     return { answer: { key: target, choice, ...(text ? { reason: text } : {}) }, ...k };
+  }
+  if (rec(v.react)) {
+    const emoji = readEmoji(v.react.emoji);
+    const postId = typeof v.react.postId === "string" && DOC_ID.test(v.react.postId) ? v.react.postId : null;
+    return emoji && postId && typeof v.react.on === "boolean"
+      ? { react: { postId, emoji, on: v.react.on }, ...k }
+      : null;
+  }
+  if (rec(v.editPost)) {
+    const e = v.editPost;
+    const postId = typeof e.postId === "string" && DOC_ID.test(e.postId) ? e.postId : null;
+    return postId && s(e.text, 2000) && e.text.trim() ? { editPost: { postId, text: e.text }, ...k } : null;
+  }
+  if (rec(v.deletePost)) {
+    const postId =
+      typeof v.deletePost.postId === "string" && DOC_ID.test(v.deletePost.postId) ? v.deletePost.postId : null;
+    return postId ? { deletePost: { postId }, ...k } : null;
   }
   if (rec(v.ask)) {
     // An ask is nothing without its key: the key is its identity (one open request per person per action, the ledger).

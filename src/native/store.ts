@@ -8,6 +8,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 
 import { compactPayload } from "./compact.js";
+import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
 import type { RoomPostKind } from "../shared/room-documents.js";
 
@@ -300,6 +301,24 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
       db.exec("UPDATE pond_notebook SET by_kind='person', pinned=1 WHERE by='owner'");
     }
   },
+  // Room post threads, reactions, edit and delete (19.1): the thread a post is in, when it was edited or deleted, and one
+  // row per person+emoji+post for reactions (the Owner's Mac merges them into the post's document). Additive only; the
+  // backfill of `thread_of` is the separate guarded `backfillPostThreads`. Guarded so a rerun skips what is there.
+  (db) => {
+    const have = new Set(
+      (db.prepare("PRAGMA table_info(room_posts)").all() as Array<{ name: string }>).map((c) => c.name),
+    );
+    if (!have.has("thread_of")) db.exec("ALTER TABLE room_posts ADD COLUMN thread_of TEXT");
+    if (!have.has("edited_at")) db.exec("ALTER TABLE room_posts ADD COLUMN edited_at INTEGER");
+    if (!have.has("deleted_at")) db.exec("ALTER TABLE room_posts ADD COLUMN deleted_at INTEGER");
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS room_post_reactions (
+        post_id TEXT NOT NULL, actor_id TEXT NOT NULL, emoji TEXT NOT NULL, at INTEGER NOT NULL,
+        PRIMARY KEY (post_id, actor_id, emoji)
+      );
+      CREATE INDEX IF NOT EXISTS room_posts_thread ON room_posts(thread_of);
+    `);
+  },
 ];
 
 /**
@@ -307,8 +326,8 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
  * once). Never two untested migrations in one release.
  */
 const BACKUP_BEFORE: ReadonlyMap<number, string> = new Map([
-  [MIGRATIONS.length - 2, "backup-before-idempotency-keys"],
-  [MIGRATIONS.length - 1, "backup-before-memory-entries"],
+  [MIGRATIONS.length - 3, "backup-before-idempotency-keys"],
+  [MIGRATIONS.length - 2, "backup-before-memory-entries"],
 ]);
 
 /** Posts a pond's room keeps; the oldest go when a new one lands past this. */
@@ -401,6 +420,11 @@ export interface RoomPostRow {
   summary: string | null;
   /** The whole original message of a Duck-to-Duck post (`text` may be a clipped form of it); null on any other post. */
   fullBody: string | null;
+  /** 19.1: the post that starts this post's thread (a reply's is the root of its reply chain); null for a post in no thread. */
+  threadOf: string | null;
+  /** 19.1: when the author edited the text, or deleted the post (the row stays as a tombstone); null otherwise. */
+  editedAt: number | null;
+  deletedAt: number | null;
   at: number;
 }
 
@@ -1655,7 +1679,11 @@ export class NativeStore {
   }
 
   addRoomPost(
-    input: Omit<RoomPostRow, "seq" | "id" | "detail" | "replyTo" | "canvases" | "summary" | "fullBody"> & {
+    input: Omit<
+      RoomPostRow,
+      "seq" | "id" | "detail" | "replyTo" | "canvases" | "summary" | "fullBody" | "threadOf" | "editedAt" | "deletedAt"
+    > & {
+      threadOf?: string | null;
       id?: string;
       detail?: string | null;
       replyTo?: string | null;
@@ -1665,10 +1693,13 @@ export class NativeStore {
     },
   ): RoomPostRow {
     const id = input.id ?? randomUUID();
+    // 19.1 (flag `roomPostThreads`): a reply joins its parent's thread; off, no post gets a thread.
+    const threadOf =
+      input.threadOf ?? (flag("roomPostThreads") && input.replyTo ? this.threadRootOf(input.replyTo) : null);
     const info = this.db
       .prepare(
-        `INSERT INTO room_posts (id, project_id, author_kind, author_id, author_name, session_id, kind, level, text, to_session_id, detail, reply_to, canvases, summary, full_body, at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO room_posts (id, project_id, author_kind, author_id, author_name, session_id, kind, level, text, to_session_id, detail, reply_to, canvases, summary, full_body, thread_of, at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         id,
@@ -1686,6 +1717,7 @@ export class NativeStore {
         input.canvases ?? null,
         input.summary ?? null,
         input.fullBody ?? null,
+        threadOf,
         input.at,
       );
     const seq = Number(info.lastInsertRowid);
@@ -1695,10 +1727,14 @@ export class NativeStore {
            (SELECT seq FROM room_posts WHERE project_id=? ORDER BY seq DESC LIMIT 1 OFFSET ?), 0)`,
       )
       .run(input.projectId, input.projectId, ROOM_KEEP_POSTS);
+    this.dropOrphanReactions();
     return {
       ...input,
       id,
       seq,
+      threadOf,
+      editedAt: null,
+      deletedAt: null,
       detail: input.detail ?? null,
       replyTo: input.replyTo ?? null,
       canvases: input.canvases ?? null,
@@ -1724,6 +1760,117 @@ export class NativeStore {
 
   deleteRoomPost(id: string): void {
     this.db.prepare("DELETE FROM room_posts WHERE id=?").run(id);
+    this.db.prepare("DELETE FROM room_post_reactions WHERE post_id=?").run(id);
+  }
+
+  /** Reactions of posts the room no longer keeps go with them. */
+  private dropOrphanReactions(): void {
+    this.db.prepare("DELETE FROM room_post_reactions WHERE post_id NOT IN (SELECT id FROM room_posts)").run();
+  }
+
+  /**
+   * The id of the post that starts the thread a reply to `replyTo` joins: that post's own thread, else the post itself
+   * (a reply to a reply stays in the root's thread). Follows `reply_to` up at most 50 steps (a cycle cannot loop); when the
+   * post is gone it is `replyTo` itself.
+   */
+  threadRootOf(replyTo: string): string {
+    let id = replyTo;
+    for (let i = 0; i < 50; i++) {
+      const r = this.db.prepare("SELECT thread_of, reply_to FROM room_posts WHERE id=?").get(id) as Row | undefined;
+      if (!r) return id;
+      if (r.thread_of) return r.thread_of as string;
+      if (!r.reply_to || r.reply_to === id) return id;
+      id = r.reply_to as string;
+    }
+    return id;
+  }
+
+  /** 19.1: one person's reaction to a post, on or off. True when it changed. A post that is not there takes none. */
+  setPostReaction(postId: string, actorId: string, emoji: string, on: boolean, at: number): boolean {
+    if (on) {
+      if (!this.db.prepare("SELECT 1 FROM room_posts WHERE id=?").get(postId)) return false;
+      return (
+        this.db
+          .prepare("INSERT OR IGNORE INTO room_post_reactions (post_id, actor_id, emoji, at) VALUES (?,?,?,?)")
+          .run(postId, actorId, emoji, at).changes === 1
+      );
+    }
+    return (
+      this.db
+        .prepare("DELETE FROM room_post_reactions WHERE post_id=? AND actor_id=? AND emoji=?")
+        .run(postId, actorId, emoji).changes === 1
+    );
+  }
+
+  /** The reactions of these posts, `{ postId: { emoji: [actor ids, earliest first] } }`; a post with none is absent. */
+  postReactions(postIds: readonly string[]): Map<string, Record<string, string[]>> {
+    const out = new Map<string, Record<string, string[]>>();
+    const sel = this.db.prepare(
+      "SELECT actor_id, emoji FROM room_post_reactions WHERE post_id=? ORDER BY at, actor_id",
+    );
+    for (const id of postIds) {
+      const rows = sel.all(id) as Array<{ actor_id: string; emoji: string }>;
+      if (rows.length === 0) continue;
+      const by: Record<string, string[]> = {};
+      for (const r of rows) {
+        Object.defineProperty(by, r.emoji, {
+          value: [...(by[r.emoji] ?? []), r.actor_id],
+          enumerable: true,
+          writable: true,
+          configurable: true,
+        });
+      }
+      out.set(id, by);
+    }
+    return out;
+  }
+
+  /** 19.1: the author's edit. True when the post is there, not deleted, and the text changed. */
+  editRoomPost(id: string, text: string, at: number): boolean {
+    return (
+      this.db
+        .prepare("UPDATE room_posts SET text=?, edited_at=? WHERE id=? AND deleted_at IS NULL AND text<>?")
+        .run(text, at, id, text).changes === 1
+    );
+  }
+
+  /** 19.1: the author's delete: the row stays as a tombstone (text and detail cleared, reactions gone). True when it changed. */
+  tombstoneRoomPost(id: string, at: number): boolean {
+    const changed =
+      this.db
+        .prepare(
+          "UPDATE room_posts SET text='', detail=NULL, canvases=NULL, deleted_at=? WHERE id=? AND deleted_at IS NULL",
+        )
+        .run(at, id).changes === 1;
+    if (changed) this.db.prepare("DELETE FROM room_post_reactions WHERE post_id=?").run(id);
+    return changed;
+  }
+
+  /**
+   * 19.1, once (`room-post-threads-backfill`, after a copy of `native.db`): every existing reply gets the root of its reply
+   * chain as `thread_of`. A Task's card post is not derivable from a stored row (17.1b's card column is on hold), so those
+   * stay empty until the Task writes its card. Idempotent; returns how many rows changed, or null when the backup failed
+   * (nothing touched, the next start tries again).
+   */
+  backfillPostThreads(): number | null {
+    const key = "room-post-threads-backfill";
+    if (this.migrationDone(key)) return 0;
+    if (!this.backupBeforeMigration(`backup-before-${key}`)) return null;
+    let changed = 0;
+    this.db.transaction(() => {
+      const rows = this.db
+        .prepare(
+          "SELECT id, reply_to FROM room_posts WHERE reply_to IS NOT NULL AND reply_to<>'' AND thread_of IS NULL ORDER BY seq",
+        )
+        .all() as Array<{ id: string; reply_to: string }>;
+      const set = this.db.prepare("UPDATE room_posts SET thread_of=? WHERE id=?");
+      for (const r of rows) {
+        const root = this.threadRootOf(r.reply_to);
+        if (root !== r.id) changed += set.run(root, r.id).changes;
+      }
+      this.recordMigration(key);
+    })();
+    return changed;
   }
 
   roomPostById(id: string): RoomPostRow | null {
@@ -2480,6 +2627,9 @@ function roomPostRow(r: Row): RoomPostRow {
     canvases: (r.canvases as string | null) ?? null,
     summary: (r.summary as string | null) ?? null,
     fullBody: (r.full_body as string | null) ?? null,
+    threadOf: (r.thread_of as string | null) ?? null,
+    editedAt: (r.edited_at as number | null) ?? null,
+    deletedAt: (r.deleted_at as number | null) ?? null,
     at: r.at as number,
   };
 }

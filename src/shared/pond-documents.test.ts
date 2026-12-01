@@ -111,6 +111,23 @@ describe("pond documents: one definition the daemon and the web read", () => {
     expect(readMemberAct({ leave: false })).toBeNull();
   });
 
+  it("reads a reaction, an edit and a delete strictly (19.1); a wrong one is null, so an older Mac drops it", () => {
+    const acts = [
+      { react: { postId: "p1", emoji: "👀", on: true } },
+      { key: "key-12345", react: { postId: "p1", emoji: "✅", on: false } },
+      { editPost: { postId: "p1", text: "fixed" } },
+      { deletePost: { postId: "p1" } },
+    ];
+    for (const act of acts) expect(readMemberAct(wire(act))).toEqual(act);
+    expect(readMemberAct({ react: { postId: "p1", emoji: "hi", on: true } })).toBeNull();
+    expect(readMemberAct({ react: { postId: "p1", emoji: "👀" } })).toBeNull();
+    expect(readMemberAct({ react: { postId: "a b", emoji: "👀", on: true } })).toBeNull();
+    expect(readMemberAct({ react: { postId: "p1", emoji: "👀".repeat(9), on: true } })).toBeNull();
+    expect(readMemberAct({ editPost: { postId: "p1", text: "  " } })).toBeNull();
+    expect(readMemberAct({ editPost: { postId: "p1", text: "x".repeat(2001) } })).toBeNull();
+    expect(readMemberAct({ deletePost: {} })).toBeNull();
+  });
+
   it("reads an ask and a withdraw strictly; an ask without a key, or an unknown act, is null (an older Mac drops it)", () => {
     const ask = { action: "start-duck" as const, text: "go", agent: "claude" as const, model: "m", title: "T" };
     const acts = [

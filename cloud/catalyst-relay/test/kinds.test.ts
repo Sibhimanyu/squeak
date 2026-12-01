@@ -47,6 +47,18 @@ describe("kinds.js", () => {
   });
 });
 
+describe("Room post reactions need no new kind (19.1)", () => {
+  it("reactions, edits and deletes travel as `rposts` acts, which every relay already takes", () => {
+    expect(kinds.ALL_KINDS.has("rposts")).toBe(true);
+    expect(kinds.WRITE_SCOPE_KINDS.has("rposts")).toBe(true);
+    expect(kinds.ALL_KINDS.size).toBe(27);
+  });
+  it("a kind a relay does not know is refused, so a new kind would need the relay first", () => {
+    expect(rules.parseDocPath("channels/" + "a".repeat(22) + "/rreacts/doc1")).toBeNull();
+    expect(rules.parseDocPath("channels/" + "a".repeat(22) + "/rposts/doc1")).not.toBeNull();
+  });
+});
+
 describe("one Pond id regex", () => {
   const cases: Array<[string, boolean]> = [
     ["a".repeat(21), false],

@@ -149,6 +149,7 @@ Code: `functions/squeak_relay/room-cloud.js`, `src/flotilla/room-sync.ts`; the d
   written (plain JSON, relay only, stamped into the feed, readable by every Member, refused to every writer). `deps.roomCapBytes`
   overrides the cap in tests. Unmeasured live: the NoSQL cost of the measuring read.
 - **Key versions.** Boxes are tagged `<version>.<sealed>`; the relay never reads them. A rotation leaves old documents alone.
+- **No kind for reactions (19.1).** A reaction, an edit and a delete are `rposts` acts (`react`, `editPost`, `deletePost`) the Owner's Mac applies, then it rewrites the `room` document; `kinds.json` is unchanged and every deployed relay already carries them. A relay refuses a kind it does not know, so a future new kind must reach the relay before any Mac writes it.
 - **Kinds removed.** `ripples`, `presence`, `grants`, `claims`, `tasks`, `locks` are no longer kinds (`kinds.json`, `FEED_KINDS`, the RTDB
   rules, the guest token's write set), and `/ponds/short` and `/ponds/short/redeem` are gone. A write to a removed kind is a 400 (403 for a
   token). `guest` remains the name of the token a web or iPhone member device holds (writes: `tcmds`, `joins`, `holds`, `rposts`).

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import * as roomSync from "../flotilla/room-sync.js";
 import {
+  ROOM_REACTION_ACTORS_MAX,
+  ROOM_REACTION_EMOJI_MAX,
+  readReactions,
   readInboxDoc,
   readRoomDoc,
   readRoomTaskDoc,
@@ -75,5 +78,93 @@ describe("room documents: one definition the daemon and the web read", () => {
     expect(roomSync.readRoomTaskDoc).toBe(readRoomTaskDoc);
     expect(roomSync.roomDocOf).toBe(roomDocOf);
     expect(roomSync.taskDocOf).toBe(taskDocOf);
+  });
+});
+
+describe("post threads, reactions, edit and delete (19.1)", () => {
+  const base = {
+    v: 1,
+    seq: 3,
+    id: "p3",
+    author: { kind: "person", id: "m1", name: "Asha" },
+    kind: "message",
+    level: "room",
+    text: "hello",
+    at: 5,
+  };
+  const row = {
+    seq: 3,
+    id: "p3",
+    authorKind: "person",
+    authorId: "m1",
+    authorName: "Asha",
+    kind: "message",
+    level: "room",
+    text: "hello",
+    at: 5,
+  } as const;
+
+  it("a post with threadOf, reactions, editedAt and deletedAt round-trips", () => {
+    const doc = {
+      ...base,
+      replyTo: "p1",
+      threadOf: "p0",
+      reactions: { "👀": ["m1", "m2"], "✅": ["m2"] },
+      editedAt: 9,
+      deletedAt: 12,
+    };
+    expect(readRoomDoc(wire(doc))).toEqual(doc);
+  });
+
+  it("an old post reads unchanged, with none of the new fields", () => {
+    expect(readRoomDoc(wire(base))).toEqual(base);
+  });
+
+  it("a wrong value drops only itself", () => {
+    expect(readRoomDoc({ ...base, threadOf: "no good!", reactions: "x", editedAt: -1, deletedAt: "now" })).toEqual(
+      base,
+    );
+    expect(readRoomDoc({ ...base, threadOf: 4, editedAt: 1.5 })).toEqual(base);
+  });
+
+  it("reactions are bounded and strict", () => {
+    const r = readReactions({
+      "👍": ["a", "a", "", 3, "b"],
+      x: ["a"],
+      "🙂🙂🙂🙂🙂🙂🙂🙂🙂": ["a"],
+      "❤️": [],
+      "🎉": "a",
+    });
+    expect(r).toEqual({ "👍": ["a", "b"] });
+    const many: Record<string, string[]> = {};
+    for (const e of ["😀", "😃", "😄", "😁", "😆", "😅", "🤣", "😂", "🙂", "😉", "😊", "😇", "🥰", "😍"])
+      many[e] = ["a"];
+    expect(Object.keys(readReactions(many))).toHaveLength(ROOM_REACTION_EMOJI_MAX);
+    const crowd = readReactions({ "👍": Array.from({ length: 80 }, (_, i) => `m${i}`) });
+    expect(crowd["👍"]).toHaveLength(ROOM_REACTION_ACTORS_MAX);
+    expect(readReactions(JSON.parse('{"__proto__":["a"]}'))).toEqual({});
+    expect(readReactions(null)).toEqual({});
+  });
+
+  it("roomDocOf writes the new fields only with the flag's option", () => {
+    const full = { ...row, threadOf: "p0", editedAt: 9, deletedAt: null };
+    expect(roomDocOf(full, undefined, { reactions: { "👀": ["m2"] } })).toEqual(roomDocOf(row));
+    const on = roomDocOf(full, undefined, { threads: true, reactions: { "👀": ["m2"] } });
+    expect(on).toMatchObject({ threadOf: "p0", editedAt: 9, reactions: { "👀": ["m2"] } });
+    expect(on).not.toHaveProperty("deletedAt");
+  });
+
+  it("a deleted post is a tombstone: no text, detail or reactions, and it still writes with no text", () => {
+    const gone = roomDocOf({ ...row, detail: "more", deletedAt: 20, editedAt: 9, threadOf: "p0" }, undefined, {
+      threads: true,
+      reactions: { "👀": ["m2"] },
+    });
+    expect(gone).toMatchObject({ text: "", deletedAt: 20, threadOf: "p0" });
+    expect(gone).not.toHaveProperty("detail");
+    expect(gone).not.toHaveProperty("reactions");
+    expect(gone).not.toHaveProperty("editedAt");
+    expect(readRoomDoc(wire(gone))).toEqual(gone);
+    // flag off: a tombstoned row is not special, and an empty post still is not written
+    expect(roomDocOf({ ...row, text: "", deletedAt: 20 })).toBeNull();
   });
 });
