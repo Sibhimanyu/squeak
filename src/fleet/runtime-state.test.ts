@@ -357,6 +357,16 @@ describe("/state pondStreams (11.3a)", () => {
   });
 });
 
+describe("/state pondMemory (10.3)", () => {
+  it("carries each Pond's unseen count as an additive key, and omits it when nothing provides it", () => {
+    const state = serializeState(monitor, null, null, null, { pondMemory: { p1: { unseen: 2 } } }) as {
+      pondMemory: Record<string, { unseen: number }>;
+    };
+    expect(state.pondMemory).toEqual({ p1: { unseen: 2 } });
+    expect(serializeState(monitor)).not.toHaveProperty("pondMemory");
+  });
+});
+
 describe("PondStreamsFeed", () => {
   const wire = (id: string): PondStreamWire => ({
     id,

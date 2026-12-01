@@ -60,6 +60,7 @@
         "delete-pond": true,
         "approve-start": true,
         "set-policy": true,
+        "edit-memory": true,
         "approve-edit": true,
         "stop": true
       },
@@ -97,6 +98,7 @@
         "delete-pond": "Only the Owner can do that.",
         "approve-start": "Only the Owner can do that.",
         "set-policy": "Only the Owner can do that.",
+        "edit-memory": "Only the Owner can do that.",
         "approve-edit": "Only the Owner can do that.",
         "stop": "Only the Owner can do that."
       },
@@ -133,6 +135,7 @@
         "delete-pond": "Only the Owner can do that.",
         "approve-start": "Only the Owner can do that.",
         "set-policy": "Only the Owner can do that.",
+        "edit-memory": "Only the Owner can do that.",
         "approve-edit": "Only the Owner can do that.",
         "stop": "Only the Owner can do that."
       },
@@ -181,6 +184,7 @@
       "mode": "shared",
       "updatedAt": 1767268802000,
       "permissionMode": "default",
+      "open": true,
       "participants": [
         {
           "memberId": "JBiYXBwQ5IYkcpa8",
@@ -274,6 +278,7 @@
       "delete-pond": true,
       "approve-start": true,
       "set-policy": true,
+      "edit-memory": true,
       "approve-edit": true,
       "stop": true
     },

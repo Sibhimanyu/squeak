@@ -23,6 +23,7 @@ import { readConductorJson, SettingsError } from "./project-settings.js";
 import { HostError, logHostError, type HostEvent, type SessionHost } from "./host.js";
 import type { NativeStore, RoomPostRow } from "./store.js";
 import { Room } from "./room.js";
+import { MemorySeen } from "./memory-seen.js";
 import { PondNotebook } from "./pond-notebook.js";
 import { RoomTasks, type RoomTask } from "./room-tasks.js";
 import { WorkspaceError, WorkspaceManager } from "./workspaces.js";
@@ -184,6 +185,8 @@ export class NativeServer {
   private readonly showRelay: ShowRelay;
   private readonly canvasWatcher = new CanvasWatcher();
   private readonly notebook: PondNotebook;
+  /** When the person last opened each Pond's Memory (10.3); absent without a support dir. */
+  private readonly memorySeen: MemorySeen | null;
   /** The routes moved out of the ladder (`routes/*`), tried before it. */
   private readonly native: NativeRoutes;
 
@@ -195,6 +198,7 @@ export class NativeServer {
     this.gitPond = new GitPond(options.store, this.history, this.github);
     this.artifacts = options.artifacts ?? new Artifacts({ store: options.store });
     this.notebook = options.notebook ?? new PondNotebook(options.store);
+    this.memorySeen = options.supportDir ? new MemorySeen(options.supportDir, options.store) : null;
     this.showRelay = options.showRelay ?? new ShowRelay();
     this.room =
       options.room ??
@@ -339,6 +343,7 @@ export class NativeServer {
     registerPondDataRoutes(this.native, {
       store: options.store,
       notebook: this.notebook,
+      memorySeen: this.memorySeen,
       starter: this.starter,
       planner: this.planner,
     });

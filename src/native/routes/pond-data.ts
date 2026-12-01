@@ -4,6 +4,7 @@
 import { HttpError, json } from "../../shared/router.js";
 import type { ChatStarter } from "../chat-starter.js";
 import type { Planner } from "../planner.js";
+import type { MemorySeen } from "../memory-seen.js";
 import { NotebookError, type PondNotebook } from "../pond-notebook.js";
 import type { NativeStore } from "../store.js";
 import type { NativeRoutes } from "./http-adapter.js";
@@ -11,6 +12,8 @@ import type { NativeRoutes } from "./http-adapter.js";
 export interface PondDataRouteDeps {
   store: NativeStore;
   notebook: PondNotebook;
+  /** Absent without a support dir: the unseen count is then 0 everywhere and opening does nothing. */
+  memorySeen: MemorySeen | null;
   starter: ChatStarter;
   planner: Planner;
 }
@@ -72,6 +75,19 @@ export function registerPondDataRoutes(routes: NativeRoutes, d: PondDataRouteDep
   routes.route("DELETE", "/native/projects/:id/memory/:entryId", (c) => {
     const id = pondOf(c.params.id!);
     memoryRoute(() => notebook.deleteEntry(id, c.params.entryId!, asOwner));
+    return json({ ok: true });
+  });
+
+  // memory.unseen (10.3): the count of Duck entries since this person last opened Memory. Reading the list is not
+  // opening it (state polls and previews read it); the surface calls `seen` when the person actually opens Memory.
+  routes.route("GET", "/native/memory-unseen", () => {
+    const memoryUnseen = d.memorySeen
+      ? d.memorySeen.all()
+      : Object.fromEntries(store.listProjects().map((p) => [p.id, 0]));
+    return json({ memoryUnseen });
+  });
+  routes.route("POST", "/native/projects/:id/memory/seen", (c) => {
+    d.memorySeen?.markSeen(pondOf(c.params.id!));
     return json({ ok: true });
   });
 

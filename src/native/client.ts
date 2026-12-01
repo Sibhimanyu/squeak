@@ -1,6 +1,6 @@
 import fs from "node:fs";
 
-import type { PondStreamWire } from "../shared/shapes.js";
+import type { PondMemoryWire, PondStreamWire } from "../shared/shapes.js";
 import type { RoomMoments } from "./room-moments.js";
 import type { Resolution, SessionRow } from "./types.js";
 
@@ -58,6 +58,19 @@ export class NativeHostClient {
     return typeof value === "object" && value !== null && !Array.isArray(value)
       ? (value as Record<string, PondStreamWire[]>)
       : {};
+  }
+
+  /** Duck entries each Pond's Memory has gained since the person last opened it (`/state.pondMemory`, 10.3). */
+  async memoryUnseen(): Promise<Record<string, PondMemoryWire>> {
+    const body = await this.call("GET", "/native/memory-unseen");
+    const value = body.memoryUnseen;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([id, n]) => [
+        id,
+        { unseen: typeof n === "number" && n > 0 ? Math.floor(n) : 0 },
+      ]),
+    );
   }
 
   async send(id: string, text: string, mode: "queue" | "steer" = "queue"): Promise<{ queued: boolean }> {

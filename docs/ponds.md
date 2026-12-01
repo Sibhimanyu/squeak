@@ -887,8 +887,17 @@ Stream` Room lines as compact moment lines (`DuckStreams.swift`, `RailLists.swif
   (`by` is one string there: a Duck's name, "owner", null when unknown): a `PUT` keeps a line that matches an entry
   whole (a Duck's stays a Duck's), a changed or new line is the person's, a line left out is removed. Migration
   (`MIGRATIONS`, last step, `native.db` copied first as `backup-before-memory-entries`): existing lessons become Duck
-  entries with an empty name; one whose old `by` was "owner" becomes a pinned person's entry. Later slices: `/state`
-  `memory.unseen` and `me.can` `edit-memory`.
+  entries with an empty name; one whose old `by` was "owner" becomes a pinned person's entry.
+- **Memory unseen and edit-memory** (slice 10.3): `/state.pondMemory` is `{[pondId]: {unseen}}` (`PondMemoryWire`,
+  `shared/shapes.ts`; additive, only the Mac and web read it, not the phone channel): the Duck-added entries written
+  since this person last opened Memory. A person's own entry never counts; deleting or editing an entry (an edit makes
+  it the person's) lowers it. The seen time is kept per Pond per person in `<support dir>/memory-seen.json`
+  (`native/memory-seen.ts`; no `native.db` column; this Mac's person is `owner`). A Pond never opened counts all its Duck
+  entries. Reading the list does not clear it: the surface calls `POST /native/projects/<id>/memory/seen` when the person
+  opens Memory. The host serves the counts at `GET /native/memory-unseen`; the daemon's `PondStreamsFeed` (generic) keeps
+  the last copy for `/state` (`pondMemory` option of `createFleetRuntime`). `me.can["edit-memory"]` (`pond-policy.ts`) is
+  `true` for the Owner and the sentence "Only the Owner can do that." for a Member, a Viewer or an agent; surfaces gate
+  the Memory controls from it.
 - The agent note adds "You are <name>, a duck in <pond>; your role: <role>", the current stream (from the note's own
   "This thread" line).
 

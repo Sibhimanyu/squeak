@@ -50,6 +50,15 @@ describe("pond role", () => {
       expect(ok(viewer, a)).toBe(false);
     }
   });
+  it("only the Owner edits Memory: a Member, a Viewer and an agent are refused with the Owner-only sentence", () => {
+    expect(ok(owner, "edit-memory")).toBe(true);
+    for (const a of [member, viewer, { ...owner, kind: "agent" } as Actor]) {
+      expect(can(a, "edit-memory")).toEqual({ ok: false, reason: "Only the Owner can do that." });
+    }
+    expect(canMap(owner, DIRECT)["edit-memory"]).toBe(true);
+    expect(canMap(member, DIRECT)["edit-memory"]).toBe("Only the Owner can do that.");
+    expect(canMap(viewer, DIRECT)["edit-memory"]).toBe("Only the Owner can do that.");
+  });
   it("viewers watch; members and owners start threads on their own machine", () => {
     expect(ok(viewer, "view-pond")).toBe(true);
     expect(ok(viewer, "start-thread")).toBe(false);
