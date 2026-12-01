@@ -111,6 +111,16 @@ describe("pondOf by realpath", () => {
     expect(pondOf(store, s, { lenient: true })?.id).toBe(project.id);
   });
 
+  it("a project stored under a pre-07.5 symlink path still owns a chat in the real folder", () => {
+    const { link, real } = linked();
+    const stored = new NativeStore(":memory:");
+    const project = stored.createProject({ name: "p", rootPath: link, defaultBranch: "main", kind: "folder" });
+    for (const opts of [{}, { own: true }, { lenient: true }]) {
+      expect(pondOf(stored, { workspaceId: null, cwd: real }, opts)?.id).toBe(project.id);
+      expect(pondOf(stored, { workspaceId: null, cwd: `${link}/` }, opts)?.id).toBe(project.id);
+    }
+  });
+
   it("a folder that is gone falls back to the plain string and matches nothing", () => {
     const { base, store } = linked();
     expect(pondOf(store, { workspaceId: null, cwd: path.join(base, "gone") })).toBeNull();
