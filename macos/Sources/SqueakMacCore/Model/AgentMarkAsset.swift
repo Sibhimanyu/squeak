@@ -41,8 +41,8 @@ public extension HostSession {
         AgentMarkAsset(agent: agent) ?? AgentMarkAsset(provider: key.provider)
     }
 
-    /// Conductor holds this chat, so it gets the Conductor chat symbol (the iPhone's `conductorSessionId != nil`).
-    var showsConductorBadge: Bool { conductorSessionId != nil || source == .conductor }
+    /// A host holds this chat, so it gets the host chat symbol (the iPhone's `hostSessionId != nil`).
+    var showsHostBadge: Bool { hostSessionId != nil || source == .conductor }
 }
 
 public extension NewChatAgent {

@@ -2,7 +2,7 @@ import Foundation
 import SqueakMacCore
 
 /// Conductor is opt-in per workspace: a Conductor chat reaches the Mac app only when its workspace is picked
-/// (the daemon's `conductorWorkspaces`). The one place that decides is `ConductorLocalAdapter.discover`, which
+/// (the daemon's `hostWorkspaces`). The one place that decides is `ConductorLocalAdapter.discover`, which
 /// filters with `ConductorPicks.keeps`, so the sidebar, Home, the menu-bar panel, search, the palette and
 /// notifications all see the same set.
 public enum ConductorPicks {
@@ -16,7 +16,7 @@ public enum ConductorPicks {
     /// nothing. An unreachable one falls back to the last list it sent (`cached`), and to nothing if never known.
     public static func resolve(state: DaemonState?, cached: Set<String>?) -> (picked: Set<String>, toCache: Set<String>?) {
         guard let state else { return (cached ?? [], nil) }
-        guard let list = state.conductorWorkspaces else { return ([], nil) }
+        guard let list = state.hostWorkspaces else { return ([], nil) }
         return (Set(list), Set(list))
     }
 }

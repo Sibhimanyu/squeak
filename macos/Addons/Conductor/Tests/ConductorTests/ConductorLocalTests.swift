@@ -585,7 +585,7 @@ struct ClosingQuestionTests {
     private func chat(_ id: String, _ state: SessionState, ago: TimeInterval = 5) -> HostSession {
         HostSession(
             key: SessionKey(provider: "conductor", workspaceId: "w", hostSessionId: id), state: state,
-            lastActivityAt: now.addingTimeInterval(-ago), conductorSessionId: id)
+            lastActivityAt: now.addingTimeInterval(-ago), hostSessionId: id)
     }
 
     @Test func aFinishedChatTheDaemonSaysAsksBecomesBlockedWithTheQuestion() {

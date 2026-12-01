@@ -126,8 +126,8 @@ public struct ConductorLocalAdapter: HostAdapter {
             lastActivityAt: ConductorStatus.activityTime(of: row, state: state),
             alive: nil,
             replyTarget: row.id,
-            conductorWorkspaceId: row.workspaceId,
-            conductorSessionId: row.id,
+            hostWorkspaceId: row.workspaceId,
+            hostSessionId: row.id,
             capabilities: Capabilities(
                 discover: .supported, readTranscript: .supported, send: sendCapability, activity: .supported,
                 approve: .unsupported("Approve in Conductor"), openInHost: .supported,
@@ -181,7 +181,7 @@ public struct ConductorLocalAdapter: HostAdapter {
 
     static func awaitsDaemon(_ s: HostSession, daemon: [String: DaemonAskView], at current: Date) -> Bool {
         guard s.state == .finished, let at = s.lastActivityAt, current.timeIntervalSince(at) < askCatchUp else { return false }
-        return !caughtUp(daemon[s.conductorSessionId ?? ""], with: s)
+        return !caughtUp(daemon[s.hostSessionId ?? ""], with: s)
     }
 
     /// The daemon has seen this finish: it says finished, and its activity is not older than ours.
@@ -193,7 +193,7 @@ public struct ConductorLocalAdapter: HostAdapter {
 
     static func layAsks(_ daemon: [String: DaemonAskView], over sessions: [HostSession]) -> [HostSession] {
         sessions.map { s in
-            guard s.state == .finished, let id = s.conductorSessionId, let d = daemon[id],
+            guard s.state == .finished, let id = s.hostSessionId, let d = daemon[id],
                   caughtUp(d, with: s), let ask = d.asks, !ask.isEmpty else { return s }
             var s = s
             s.state = .blocked
@@ -227,7 +227,7 @@ public struct ConductorLocalAdapter: HostAdapter {
 
     public func send(_ text: String, to session: HostSession, clientId: UUID, mode: SendMode) async -> SendResult {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .notSent(reason: "Nothing to send") }
-        guard let workspace = session.conductorWorkspaceId else { return .notSent(reason: "This chat has no Conductor workspace") }
+        guard let workspace = session.hostWorkspaceId else { return .notSent(reason: "This chat has no Conductor workspace") }
         if !sender.isReady {
             // A blip (the service restarting) must not strand the message: look again right now, once.
             await sender.recheck()
@@ -239,7 +239,7 @@ public struct ConductorLocalAdapter: HostAdapter {
     }
 
     public func openInHostURL(for session: HostSession) -> URL? {
-        guard session.key.provider == "conductor", let ws = session.conductorWorkspaceId else { return nil }
+        guard session.key.provider == "conductor", let ws = session.hostWorkspaceId else { return nil }
         var c = URLComponents()
         c.scheme = "conductor"
         c.host = "workspace"
@@ -261,6 +261,6 @@ public struct ConductorLocalAdapter: HostAdapter {
     }
 
     private func sessionId(of session: HostSession) -> String {
-        session.conductorSessionId ?? session.key.hostSessionId
+        session.hostSessionId ?? session.key.hostSessionId
     }
 }

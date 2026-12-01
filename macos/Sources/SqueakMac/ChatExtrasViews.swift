@@ -17,7 +17,7 @@ struct ChatSetupLine: View {
     var body: some View {
         if let line = extras.setupLine {
             let choices = extras.choices(from: model.chatModels)
-            if choices.isEmpty || session.conductorSessionId == nil {
+            if choices.isEmpty || session.hostSessionId == nil {
                 Text(verbatim: line).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1)
             } else {
                 SqueakMenu {

@@ -8,7 +8,7 @@ extension AppModel {
     /// The view asks every 3 s; this skips what comes too soon, backs off to 12 s while nothing changes, and reads
     /// nothing while no window shows. A different chat, or `force` (after an action), always reads.
     func refreshChatExtras(_ session: HostSession, force: Bool = false) async {
-        guard let id = session.conductorSessionId else { chatExtras = nil; return }
+        guard let id = session.hostSessionId else { chatExtras = nil; return }
         if extrasKey != session.key || force { extrasThrottle.reset(); extrasKey = session.key }
         guard demoMode || extrasThrottle.shouldRead(base: 3, max: 12, presence: pollGate.presence) else { return }
         if demoMode {
@@ -17,8 +17,8 @@ extension AppModel {
             if workspaceRepos == nil { workspaceRepos = DemoData.repos }
             return
         }
-        let next = await client.chatExtras(conductorSessionId: id)
-        guard selectedSession?.conductorSessionId == id else { return }
+        let next = await client.chatExtras(hostSessionId: id)
+        guard selectedSession?.hostSessionId == id else { return }
         extrasThrottle.record(changed: publishIfChanged(self, \.chatExtras, next))
         if chatModels.isEmpty, next?.modelId != nil { chatModels = await client.chatModels() }
         if workspaceRepos == nil { workspaceRepos = await client.workspaceRepos() }
@@ -39,7 +39,7 @@ extension AppModel {
 
     /// A new model, thinking level or fast mode for the chat, as Conductor's own picker sets it.
     func changeSetup(_ session: HostSession, model: String, thinking: String? = nil, fast: Bool? = nil) async {
-        guard let id = session.conductorSessionId else { return }
+        guard let id = session.hostSessionId else { return }
         var body: [String: any Sendable] = ["model": model]
         if let thinking { body["thinking"] = thinking }
         if let fast { body["fast"] = fast }
@@ -49,7 +49,7 @@ extension AppModel {
 
     /// Conductor's Stop for the chat's turn.
     func stopChat(_ session: HostSession) async {
-        guard let id = session.conductorSessionId else { return }
+        guard let id = session.hostSessionId else { return }
         await runChatAction { await client.chatAction(sessionId: id, action: "stop") }
     }
 
@@ -60,13 +60,13 @@ extension AppModel {
 
     /// Asks a resting chat to open a pull request.
     func askForPullRequest(_ session: HostSession) async {
-        guard let id = session.conductorSessionId else { return }
+        guard let id = session.hostSessionId else { return }
         await runChatAction { await client.chatAction(sessionId: id, action: "pr") }
     }
 
     /// Archives the chat's workspace in Conductor, after asking.
     func archiveWorkspace(_ session: HostSession) async {
-        guard let workspaceId = chatExtras?.workspaceId ?? session.conductorWorkspaceId else { return }
+        guard let workspaceId = chatExtras?.workspaceId ?? session.hostWorkspaceId else { return }
         let alert = NSAlert()
         alert.messageText = "Archive this workspace?"
         alert.informativeText = "Conductor stops its chats and removes the worktree; the branch and its commits stay, and you can restore it in Conductor. Squeak refuses while anything in it is uncommitted."

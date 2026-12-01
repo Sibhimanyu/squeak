@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the conversation window shows about a Conductor chat beyond its messages, all from the daemon: what it
+/// What the conversation window shows about a host chat beyond its messages, all from the daemon: what it
 /// runs (and the ids its model picker needs), whether it seems stuck, its workspace, and its subagents and
 /// background shells. The daemon decides every one of these; the window only draws them.
 public struct ChatExtras: Sendable, Equatable {
@@ -29,7 +29,7 @@ public struct ChatExtras: Sendable, Equatable {
     public init(_ d: DaemonSession, background: [DaemonBackgroundTask] = []) {
         self.init(agent: d.agent, model: d.model, effort: d.effort, fast: d.fast == true, modelId: d.modelId,
                   effortId: d.effortId, stalled: d.state == "working" ? d.stalled : nil, looping: d.state == "working" ? d.looping : nil,
-                  workspaceId: d.conductorWorkspaceId, background: d.state == "working" ? background : [], sessionKey: d.key)
+                  workspaceId: d.hostWorkspaceId, background: d.state == "working" ? background : [], sessionKey: d.key)
     }
 
     /// "Opus 5.5 · 1M · Extra high · Fast"; nil when the daemon named nothing.
@@ -78,10 +78,10 @@ extension ChatExtras {
 }
 
 extension DaemonClient {
-    /// The extras for one Conductor chat: `/state`, plus its activity's background work while it works.
-    public func chatExtras(conductorSessionId: String) async -> ChatExtras? {
+    /// The extras for one host chat: `/state`, plus its activity's background work while it works.
+    public func chatExtras(hostSessionId: String) async -> ChatExtras? {
         guard let state = try? await state(),
-              let d = state.sessions.first(where: { $0.conductorSessionId == conductorSessionId }) else { return nil }
+              let d = state.sessions.first(where: { $0.hostSessionId == hostSessionId }) else { return nil }
         var background: [DaemonBackgroundTask] = []
         if d.state == "working", d.agent == "claude" {
             background = (try? await activity(sessionKey: d.key))?.background ?? []

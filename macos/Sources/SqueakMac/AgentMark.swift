@@ -121,7 +121,7 @@ struct AgentAvatar: View {
     var size: CGFloat = 20
 
     var body: some View {
-        ThreadDuckView(id: session.key.stringValue, agent: session.agent, size: size, conductor: session.showsConductorBadge)
+        ThreadDuckView(id: session.key.stringValue, agent: session.agent, size: size, conductor: session.showsHostBadge)
     }
 }
 

@@ -37,8 +37,8 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
     public var lastActivityAt: Date?
     public var alive: Bool?
     public var replyTarget: String?
-    public var conductorWorkspaceId: String?
-    public var conductorSessionId: String?
+    public var hostWorkspaceId: String?
+    public var hostSessionId: String?
     public var capabilities: Capabilities
     public var origin: SessionOwnership
     /// The daemon said `awaiting_approval` (not just input). Nil when the source cannot tell.
@@ -55,7 +55,7 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
     public var workspaceName: String?
     /// The workspace's readable title (a Squeak stream's "Wood Duck"); nil where the source has none. `workspaceName` stays the slug.
     public var workspaceTitle: String?
-    /// A working Conductor chat whose own turn ended and only background tasks run (the quiet loader, §8.1).
+    /// A working host chat whose own turn ended and only background tasks run (the quiet loader, §8.1).
     /// Nil when the source cannot tell; the daemon does not send it yet.
     public var backgroundWaiting: Bool?
     /// How many background tasks (subagents, shells) the chat has running; nil when the source cannot tell.
@@ -130,7 +130,7 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
         key: SessionKey, title: String = "", distinctTitle: String? = nil, repoName: String? = nil,
         branch: String? = nil, cwd: String? = nil, agent: String? = nil, state: SessionState = .unknown,
         lastActivityAt: Date? = nil, alive: Bool? = nil, replyTarget: String? = nil,
-        conductorWorkspaceId: String? = nil, conductorSessionId: String? = nil,
+        hostWorkspaceId: String? = nil, hostSessionId: String? = nil,
         capabilities: Capabilities = Capabilities(), origin: SessionOwnership = .hostOwned,
         awaitingApproval: Bool? = nil, pendingQuestion: String? = nil, contextPercent: Double? = nil,
         workspaceName: String? = nil, backgroundWaiting: Bool? = nil, workspaceTitle: String? = nil,
@@ -154,8 +154,8 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
         self.lastActivityAt = lastActivityAt
         self.alive = alive
         self.replyTarget = replyTarget
-        self.conductorWorkspaceId = conductorWorkspaceId
-        self.conductorSessionId = conductorSessionId
+        self.hostWorkspaceId = hostWorkspaceId
+        self.hostSessionId = hostSessionId
         self.capabilities = capabilities
         self.origin = origin
         self.awaitingApproval = awaitingApproval

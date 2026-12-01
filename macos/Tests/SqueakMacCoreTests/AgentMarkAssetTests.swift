@@ -20,12 +20,12 @@ struct AgentMarkAssetTests {
 
     @Test func sessionUsesItsAgentThenProviderAndBadgesConductor() {
         let key = SessionKey(provider: "conductor", hostSessionId: "s1")
-        let s = HostSession(key: key, agent: "codex", conductorSessionId: "s1")
+        let s = HostSession(key: key, agent: "codex", hostSessionId: "s1")
         #expect(s.agentMark == .codex)
-        #expect(s.showsConductorBadge)
+        #expect(s.showsHostBadge)
         let t = HostSession(key: SessionKey(provider: "claude-terminal", hostSessionId: "t"))
         #expect(t.agentMark == .claude)
-        #expect(!t.showsConductorBadge)
+        #expect(!t.showsHostBadge)
         #expect(HostSession(key: key).agentMark == nil)  // Conductor, agent unknown: no agent mark
     }
 

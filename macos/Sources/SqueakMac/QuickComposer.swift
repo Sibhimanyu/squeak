@@ -558,7 +558,7 @@ struct QuickComposerView: View {
             Divider()
             Button("New duck…") {
                 if embedded {
-                    let workspace = target?.conductorWorkspaceId
+                    let workspace = target?.hostWorkspaceId
                     close()
                     NewChatController.shared.show(preselect: workspace)
                 } else {

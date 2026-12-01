@@ -50,7 +50,7 @@ final class NewChatController {
             thread.refused = refused
             enter(.newThread, projectId: projectId, workspaceId: workspaceId)
         case .conductorThread(let workspaceId):
-            thread.prepare(model: model, route: route, conductorWorkspaceId: workspaceId)
+            thread.prepare(model: model, route: route, hostWorkspaceId: workspaceId)
             enter(.newThread, workspaceId: workspaceId)
         }
         model.showConversationWindow()
@@ -85,8 +85,8 @@ final class NewChatController {
     }
 
     /// ⌘N and the palette: New thread on the most recently active branch.
-    func show(preselect conductorWorkspaceId: String? = nil) {
-        if let id = conductorWorkspaceId { open(.conductorThread(workspaceId: id)) }
+    func show(preselect hostWorkspaceId: String? = nil) {
+        if let id = hostWorkspaceId { open(.conductorThread(workspaceId: id)) }
         else { open(NewPages.page(for: .newThreadShortcut)) }
     }
 
@@ -218,8 +218,8 @@ extension AppModel {
     }
 
     /// The "+" on a Conductor workspace: a chat there, through the daemon.
-    func openNewThread(conductorWorkspaceId: String) {
-        NewChatController.shared.open(NewPages.page(for: .conductorWorkspacePlus(workspaceId: conductorWorkspaceId)))
+    func openNewThread(hostWorkspaceId: String) {
+        NewChatController.shared.open(NewPages.page(for: .conductorWorkspacePlus(workspaceId: hostWorkspaceId)))
     }
 }
 

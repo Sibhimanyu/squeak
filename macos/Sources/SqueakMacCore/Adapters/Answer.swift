@@ -111,8 +111,8 @@ private struct AnswerRequest: Encodable {
 
 extension DaemonClient {
     /// The chat's pending question or plan; nil when none, or when the daemon predates the route.
-    public func pendingAsk(conductorSessionId: String) async throws -> PendingAsk? {
-        let r = try await getControl("/control/session/\(Self.encode(conductorSessionId))/question")
+    public func pendingAsk(hostSessionId: String) async throws -> PendingAsk? {
+        let r = try await getControl("/control/session/\(Self.encode(hostSessionId))/question")
         if r.status == 404 || r.status == 503 { return nil }
         if r.status == 401 || r.status == 403 { throw AdapterError.tokenRejected }
         guard (200..<300).contains(r.status) else { throw AdapterError.http(r.status) }
@@ -125,7 +125,7 @@ extension DaemonClient {
 
     /// Never throws and never retries: an answer could otherwise be delivered twice.
     public func answer(
-        conductorSessionId: String, toolUseId: String, answers: [AskAnswer]? = nil, plan: PlanAnswer? = nil
+        hostSessionId: String, toolUseId: String, answers: [AskAnswer]? = nil, plan: PlanAnswer? = nil
     ) async -> AnswerOutcome {
         guard let token = tokenProvider() else { return .refused(reason: "Squeak's access token was not found") }
         let planBody: AnswerRequest.Plan? = switch plan {
@@ -137,7 +137,7 @@ extension DaemonClient {
             return .refused(reason: "Could not encode the answer")
         }
         let request = HTTPRequest(
-            method: "POST", url: controlURL("/control/session/\(Self.encode(conductorSessionId))/answer"),
+            method: "POST", url: controlURL("/control/session/\(Self.encode(hostSessionId))/answer"),
             headers: ["x-squeak-token": token, "content-type": "application/json"], body: body, timeout: 40)
         let response: HTTPResponse
         do {
