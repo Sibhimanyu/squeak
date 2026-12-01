@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SessionHost } from "./host.js";
 import { Room } from "./room.js";
@@ -180,29 +180,33 @@ describe("duck migration", () => {
   });
 });
 
-describe("one-time stale duck cleanup", () => {
-  it("puts ducks quiet for over a day closed once, keeps recent and working ones on", () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ducks-stale-"));
-    const store = new NativeStore(":memory:");
-    store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
-    const mk = (title: string) =>
-      store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title });
-    const old = mk("Old");
-    const recent = mk("Recent");
-    const busy = mk("Busy");
-    const ago = (h: number) => new Date(Date.now() - h * 3600_000).toISOString();
-    store.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(ago(30), old.id);
-    store.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(ago(2), recent.id);
-    store.db.prepare("UPDATE sessions SET updated_at=?, status='working' WHERE id=?").run(ago(48), busy.id);
-    const room = new Room({ store });
-    expect(room.retireStaleDucksOnce()).toBe(1);
-    expect(store.duckBySession(old.id)!.state).toBe("closed");
-    expect(store.duckBySession(recent.id)!.state).toBe("open");
-    expect(store.duckBySession(busy.id)!.state).toBe("open");
-    // Once only: a duck brought back stays on.
-    store.updateDuck(store.duckBySession(old.id)!.id, { state: "open" });
-    expect(new Room({ store }).retireStaleDucksOnce()).toBe(0);
-    expect(store.duckBySession(old.id)!.state).toBe("open");
+describe("nothing closes on a timer", () => {
+  it("an Open Duck idle for 2 hours is still open after the host's timers run", () => {
+    vi.useFakeTimers();
+    try {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ducks-idle-"));
+      const store = new NativeStore(":memory:");
+      store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
+      const s = store.createSession({
+        cwd: dir,
+        agent: "claude",
+        model: "m",
+        permissionMode: "default",
+        title: "Idle",
+      });
+      const old = new Date(Date.now() - 48 * 3600_000).toISOString();
+      store.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(old, s.id);
+      const room = new Room({ store });
+      store.duckForSession(s.id, store.listProjects()[0]!.id);
+      expect(store.duckBySession(s.id)!.state).toBe("open");
+      vi.advanceTimersByTime(2 * 3600_000);
+      expect(store.duckBySession(s.id)!.state).toBe("open");
+      // Closing is explicit only.
+      room.setOpenById(store.duckBySession(s.id)!.id, false);
+      expect(store.duckBySession(s.id)!.state).toBe("closed");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

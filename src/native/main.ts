@@ -7,7 +7,6 @@ import { defaultHookInstallPaths } from "../fleet/hook-install.js";
 import { AgentSettings } from "./agent-settings.js";
 import { Artifacts } from "./artifacts.js";
 import { ProjectPrefs } from "./project-prefs.js";
-import { IdleCloser } from "./idle-closer.js";
 import { logger } from "../utils/logger.js";
 import { SessionHost } from "./host.js";
 import { startSystemProxy } from "../squeak/system-proxy.js";
@@ -108,12 +107,6 @@ export async function runHost(supportDir: string): Promise<void> {
   } catch {
     /* only tidying old noise */
   }
-  try {
-    const off = room.retireStaleDucksOnce();
-    if (off) logger.info("ducks quiet for over a day closed (once)", { off });
-  } catch (error) {
-    logger.warn("stale duck cleanup skipped", { error: String(error) });
-  }
   new RoomSummariser({ host, store, room }).start();
   const workspaces = new WorkspaceManager({ store });
   // One place starts every chat: the jobs, the agent tools, the Planner and the routes all go through the starter.
@@ -153,7 +146,6 @@ export async function runHost(supportDir: string): Promise<void> {
     contextPercent: (s) => host.contextOf(s)?.percent ?? null,
   });
   jobs.attach(host);
-  new IdleCloser({ room, busy: () => jobs.busyDuckIds() }).start();
   workspaces.recover();
   for (const project of store.listProjects()) workspaces.reconcileGone(project.id);
   host.start();

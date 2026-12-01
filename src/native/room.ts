@@ -399,7 +399,6 @@ export class Room extends EventEmitter {
     this.store = options.store;
     this.now = options.now ?? Date.now;
     this.summaryWriters = options.summaryWriters ?? [];
-    this.startedAt = this.now();
     this.attachments = new RoomAttachments(
       options.store,
       options.attachmentsDir ?? path.join(os.tmpdir(), `squeak-room-attachments-${process.pid}`),
@@ -1092,62 +1091,6 @@ export class Room extends EventEmitter {
     }
   }
 
-  /**
-   * Once per install: every duck quiet for more than a day starts closed. Before closing a duck existed every old chat
-   * stayed open, so a pond listed all of them; a duck working or waiting on the person is never closed.
-   */
-  retireStaleDucksOnce(): number {
-    if (!this.store.markOnce("ducks-duty-cleanup-v1", this.now())) return 0;
-    const cutoff = this.now() - 24 * 60 * 60_000;
-    let off = 0;
-    for (const p of this.store.listProjects()) {
-      this.sessionsOf(p.id); // makes a duck of any chat that has none yet
-      for (const d of this.store.listDucks(p.id)) {
-        if (d.state !== "open") continue;
-        const s = d.currentSessionId ? this.store.getSession(d.currentSessionId) : null;
-        if (s && (s.status === "working" || /^(awaiting_|needs_)/.test(s.status))) continue;
-        const last = Date.parse(s?.updatedAt ?? d.createdAt);
-        if (Number.isFinite(last) && last > cutoff) continue;
-        this.store.updateDuck(d.id, { state: "closed" });
-        off += 1;
-      }
-    }
-    return off;
-  }
-
-  /** When a duck was last reopened in this run (a duck reopened gets a fresh hour). */
-  private readonly openedAt = new Map<string, number>();
-
-  /** When this host run began: the idle hour is watched while the host runs, so a restart never retires anyone. */
-  private readonly startedAt: number;
-
-  /**
-   * Puts every open duck with no new work for `idleMs` closed (history stays). Busy means a running or waiting turn,
-   * or a Task it holds (`busyDuckIds`, from the Tasks); a new message in any of its chats counts as work.
-   */
-  retireIdleDucks(busyDuckIds: ReadonlySet<string> = new Set(), idleMs = 3_600_000): number {
-    const cutoff = this.now() - idleMs;
-    let off = 0;
-    for (const p of this.store.listProjects()) {
-      this.sessionsOf(p.id);
-      for (const d of this.store.listDucks(p.id)) {
-        if (d.state !== "open" || busyDuckIds.has(d.id)) continue;
-        let last = Math.max(Date.parse(d.createdAt) || 0, this.openedAt.get(d.id) ?? 0, this.startedAt);
-        let busy = false;
-        for (const sid of this.store.duckSessionIds(d.id)) {
-          const s = this.store.getSession(sid);
-          if (!s) continue;
-          if (s.status === "working" || /^(awaiting_|needs_)/.test(s.status)) busy = true;
-          last = Math.max(last, Date.parse(s.updatedAt) || 0);
-        }
-        if (busy || last > cutoff) continue;
-        this.setOpenById(d.id, false);
-        off += 1;
-      }
-    }
-    return off;
-  }
-
   private sessionsOf(projectId: string): SessionRow[] {
     const project = this.store.getProject(projectId);
     if (!project) return [];
@@ -1528,7 +1471,6 @@ export class Room extends EventEmitter {
     if (!duck) throw new RoomError("No such duck.");
     if ((duck.state === "open") !== open) {
       this.store.updateDuck(duckId, { state: open ? "open" : "closed" });
-      if (open) this.openedAt.set(duckId, this.now());
       this.emitDuck(duckId);
     }
     return open;
