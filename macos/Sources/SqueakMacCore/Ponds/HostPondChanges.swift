@@ -116,7 +116,7 @@ extension NativeHostClient {
     /// `cached` asks for the host's held list at once (it reads anew behind it): for a first paint, before the current list.
     public func pondChanges(projectId: String, cached: Bool = false) async throws -> HostPondChanges? {
         do {
-            let data = try await call("GET", "/native/projects/\(Self.id(projectId))/changes\(cached ? "?cached=1" : "")", timeout: 20)
+            let data = try await call(NativeRoutes.pondChanges, projectId, query: cached ? "?cached=1" : "", timeout: 20)
             return try JSONDecoder.native(HostPondChanges.self, data)
         } catch NativeHostError.http(404, _) { return nil }
     }

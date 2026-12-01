@@ -44,7 +44,7 @@ extension NativeHostClient {
                         do { try await sleep(maxBackoff) } catch { break }  // a failed sleep (cancelled) stops, never spins
                         continue
                     }
-                    let request = HTTPRequest(url: host.url("/native/show-requests/stream"), headers: ["x-squeak-token": token], timeout: 90)
+                    let request = HTTPRequest(url: host.url(NativeRoutes.showStream.path()), headers: ["x-squeak-token": token], timeout: 90)
                     var parser = SSEParser()
                     var absent = false
                     do {
@@ -73,7 +73,7 @@ extension NativeHostClient {
         case .opened: body["ok"] = .bool(true)
         case .refused(let why): body["ok"] = .bool(false); body["message"] = .string(why)
         }
-        _ = try? await call("POST", "/native/show-requests/\(Self.id(id))/ack", body: .object(body), timeout: 8)
+        _ = try? await call(NativeRoutes.showAck, id, body: .object(body), timeout: 8)
     }
 }
 

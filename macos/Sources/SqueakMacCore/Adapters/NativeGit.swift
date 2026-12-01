@@ -253,7 +253,7 @@ extension NativeHostClient {
     private struct Archived: Decodable { var workspace: NativeWorkspace }
 
     public func gitStatus(sessionId: String) async throws -> NativeGitStatus {
-        try JSONDecoder.native(NativeGitStatus.self, try await call("GET", "/native/sessions/\(Self.id(sessionId))/git", timeout: 15))
+        try JSONDecoder.native(NativeGitStatus.self, try await call(NativeRoutes.sessionGit, sessionId, timeout: 15))
     }
 
     /// Sends the action's prompt to the chat as an ordinary message (the host fills in the project's wording).
@@ -261,16 +261,14 @@ extension NativeHostClient {
     /// `sessionId` is set when the action started a new chat (Review on a project with a review model).
     public func gitAction(sessionId: String, action: GitActionKind) async throws -> (queued: Bool, prompt: String, sessionId: String?) {
         precondition(action != .merge, "merge has its own call")
-        let r = try await call(
-            "POST", "/native/sessions/\(Self.id(sessionId))/actions/\(action.rawValue)", body: .object([:]), timeout: 20, maybeSent: true)
+        let r = try await call(NativeRoutes.sessionAction, sessionId, action.rawValue, body: .object([:]), timeout: 20, maybeSent: true)
         let j = try? JSONDecoder().decode(NativeJSON.self, from: r)
         return (j?["queued"]?.bool ?? false, j?["prompt"]?.string ?? "", j?["sessionId"]?.string)
     }
 
     /// `gh pr merge` with the project's method; the host refuses (409) a draft, a conflict, failing or unfinished checks.
     public func merge(sessionId: String) async throws -> String {
-        let r = try await call(
-            "POST", "/native/sessions/\(Self.id(sessionId))/actions/merge", body: .object(["confirm": .bool(true)]), timeout: 90, maybeSent: true)
+        let r = try await call(NativeRoutes.sessionMerge, sessionId, body: .object(["confirm": .bool(true)]), timeout: 90, maybeSent: true)
         return (try? JSONDecoder().decode(NativeJSON.self, from: r))?["method"]?.string ?? "squash"
     }
 
@@ -279,7 +277,7 @@ extension NativeHostClient {
     /// One Stream's changed files; nil when the Stream is gone, archived or not a repository (404).
     public func streamChanges(workspaceId: String) async throws -> DaemonChanges? {
         do {
-            return try JSONDecoder.native(DaemonChanges.self, try await call("GET", "/native/workspaces/\(Self.id(workspaceId))/changes", timeout: 15))
+            return try JSONDecoder.native(DaemonChanges.self, try await call(NativeRoutes.workspaceChanges, workspaceId, timeout: 15))
         } catch NativeHostError.http(404, _) { return nil }
     }
 
@@ -288,71 +286,69 @@ extension NativeHostClient {
         do {
             return try JSONDecoder.native(
                 DaemonChangePatch.self,
-                try await call("GET", "/native/workspaces/\(Self.id(workspaceId))/changes/file?path=\(Self.id(path))", timeout: 15))
+                try await call(NativeRoutes.workspaceChangeFile, workspaceId, query: "?path=\(Self.id(path))", timeout: 15))
         } catch NativeHostError.http(404, _) { return nil }
     }
 
     public func streamGitStatus(workspaceId: String) async throws -> NativeGitStatus {
-        try JSONDecoder.native(NativeGitStatus.self, try await call("GET", "/native/workspaces/\(Self.id(workspaceId))/git", timeout: 15))
+        try JSONDecoder.native(NativeGitStatus.self, try await call(NativeRoutes.workspaceGit, workspaceId, timeout: 15))
     }
 
     /// The action's prompt, filled from the Stream's branch and base, goes to `sessionId` (the Duck that works there).
     public func streamGitAction(workspaceId: String, sessionId: String, action: GitActionKind) async throws -> (queued: Bool, prompt: String, sessionId: String?) {
         precondition(action != .merge, "merge has its own call")
         let r = try await call(
-            "POST", "/native/workspaces/\(Self.id(workspaceId))/actions/\(action.rawValue)",
-            body: .object(["sessionId": .string(sessionId)]), timeout: 20, maybeSent: true)
+            NativeRoutes.workspaceAction, workspaceId, action.rawValue, body: .object(["sessionId": .string(sessionId)]), timeout: 20, maybeSent: true)
         let j = try? JSONDecoder().decode(NativeJSON.self, from: r)
         return (j?["queued"]?.bool ?? false, j?["prompt"]?.string ?? "", j?["sessionId"]?.string)
     }
 
     /// `gh pr merge` on the Stream's branch (never the Pond's folder).
     public func streamMerge(workspaceId: String) async throws -> String {
-        let r = try await call(
-            "POST", "/native/workspaces/\(Self.id(workspaceId))/actions/merge", body: .object(["confirm": .bool(true)]), timeout: 90, maybeSent: true)
+        let r = try await call(NativeRoutes.workspaceMerge, workspaceId, body: .object(["confirm": .bool(true)]), timeout: 90, maybeSent: true)
         return (try? JSONDecoder().decode(NativeJSON.self, from: r))?["method"]?.string ?? "squash"
     }
 
     public func workspaceLog(workspaceId: String) async throws -> NativeWorkspaceLog {
-        try JSONDecoder.native(NativeWorkspaceLog.self, try await call("GET", "/native/workspaces/\(Self.id(workspaceId))/log"))
+        try JSONDecoder.native(NativeWorkspaceLog.self, try await call(NativeRoutes.workspaceLog, workspaceId))
     }
 
     public func runStatus(workspaceId: String) async throws -> NativeRunStatus {
-        try JSONDecoder.native(NativeRunStatus.self, try await call("GET", "/native/workspaces/\(Self.id(workspaceId))/run"))
+        try JSONDecoder.native(NativeRunStatus.self, try await call(NativeRoutes.workspaceRunGet, workspaceId))
     }
 
     public func setRun(workspaceId: String, start: Bool) async throws -> NativeRunStatus {
         let body: NativeJSON = .object(["action": .string(start ? "start" : "stop")])
         return try JSONDecoder.native(
-            NativeRunStatus.self, try await call("POST", "/native/workspaces/\(Self.id(workspaceId))/run", body: body, timeout: 30))
+            NativeRunStatus.self, try await call(NativeRoutes.workspaceRunSet, workspaceId, body: body, timeout: 30))
     }
 
     /// Refused (409) while a chat works, setup runs, or (without `force`) the tree is dirty; the host says which.
     public func archive(workspaceId: String, force: Bool = false) async throws -> NativeWorkspace {
         let body: NativeJSON = .object(force ? ["force": .bool(true)] : [:])
         return try JSONDecoder.native(
-            Archived.self, try await call("POST", "/native/workspaces/\(Self.id(workspaceId))/archive", body: body, timeout: 60)).workspace
+            Archived.self, try await call(NativeRoutes.workspaceArchive, workspaceId, body: body, timeout: 60)).workspace
     }
 
     public func projectSettings(projectId: String) async throws -> NativeProjectSettings {
-        try JSONDecoder.native(NativeProjectSettings.self, try await call("GET", "/native/projects/\(Self.id(projectId))/settings"))
+        try JSONDecoder.native(NativeProjectSettings.self, try await call(NativeRoutes.projectSettingsGet, projectId))
     }
 
     public func patchProjectSettings(projectId: String, body: [String: NativeJSON]) async throws -> NativeProjectSettings {
         try JSONDecoder.native(
             NativeProjectSettings.self,
-            try await call("PATCH", "/native/projects/\(Self.id(projectId))/settings", body: .object(body), timeout: 15))
+            try await call(NativeRoutes.projectSettingsPatch, projectId, body: .object(body), timeout: 15))
     }
 
     /// `DELETE /native/projects/<id>`: Remove from Squeak. The host refuses (409, a plain sentence) while a chat works
     /// or waits; its folder and files are never touched, and its chats keep their history.
     public func removeProject(projectId: String) async throws {
-        _ = try await call("DELETE", "/native/projects/\(Self.id(projectId))", timeout: 15)
+        _ = try await call(NativeRoutes.projectRemove, projectId, timeout: 15)
     }
 
     /// `GET /native/projects/<id>/history`: what a first commit would take (files and bytes), without touching the folder.
     public func versionHistoryPreview(projectId: String) async throws -> NativeHistoryPreview {
-        let r = try JSONDecoder.native(NativeHistoryReply.self, try await call("GET", "/native/projects/\(Self.id(projectId))/history", timeout: 90))
+        let r = try JSONDecoder.native(NativeHistoryReply.self, try await call(NativeRoutes.projectHistoryGet, projectId, timeout: 90))
         guard let preview = r.preview else { throw NativeHostError.badResponse }
         return preview
     }
@@ -360,7 +356,7 @@ extension NativeHostClient {
     /// `POST /native/projects/<id>/history`: `git init` on main; `commit: true` (the person confirmed) also saves what
     /// is in the folder as the first commit. The pond is a git pond afterwards.
     public func turnOnVersionHistory(projectId: String, commit: Bool) async throws {
-        _ = try await call("POST", "/native/projects/\(Self.id(projectId))/history", body: .object(["commit": .bool(commit)]), timeout: 180)
+        _ = try await call(NativeRoutes.projectHistorySet, projectId, body: .object(["commit": .bool(commit)]), timeout: 180)
     }
 
     /// `POST /native/projects/<id>/git-pond`: version history with a first commit, a GitHub repo under the Owner's
@@ -368,16 +364,16 @@ extension NativeHostClient {
     /// `gh` is missing or not signed in.
     public func makeGitPond(projectId: String, isPublic: Bool) async throws -> (url: String?, note: String?) {
         let body: NativeJSON = .object(["visibility": .string(isPublic ? "public" : "private")])
-        let data = try await call("POST", "/native/projects/\(Self.id(projectId))/git-pond", body: body, timeout: 300)
+        let data = try await call(NativeRoutes.projectGitPond, projectId, body: body, timeout: 300)
         let r = try? JSONDecoder.native(NativeGitPondReply.self, data)
         return (r?.url, r?.note)
     }
 
     /// `GET /native/github/status[?repo=]`: read only; the `gh` sign-in this Mac uses and, for a repo to clone, whether it is private.
     public func githubSignIn(repo: String? = nil) async throws -> GitHubSignIn {
-        var path = "/native/github/status"
-        if let repo, !repo.isEmpty, let q = repo.addingPercentEncoding(withAllowedCharacters: .alphanumerics) { path += "?repo=\(q)" }
-        return try JSONDecoder.native(GitHubSignIn.self, try await call("GET", path, timeout: 20))
+        var query = ""
+        if let repo, !repo.isEmpty, let q = repo.addingPercentEncoding(withAllowedCharacters: .alphanumerics) { query = "?repo=\(q)" }
+        return try JSONDecoder.native(GitHubSignIn.self, try await call(NativeRoutes.githubStatus, query: query, timeout: 20))
     }
 }
 
