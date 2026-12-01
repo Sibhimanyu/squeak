@@ -26,6 +26,7 @@ import { FakeRtdb } from "../src/remote/fake-rtdb.js";
 import { LocalChannelServer } from "../src/remote/local-channel.js";
 import { MirrorStore } from "../src/remote/mirror-store.js";
 import { RemoteBridge } from "../src/remote/remote-bridge.js";
+import { openTestChannel } from "../src/remote/test-pairing.js";
 import { RtdbRest } from "../src/remote/rtdb-rest.js";
 
 const project = process.argv[2] ?? "squeak-5c9gvo";
@@ -151,13 +152,15 @@ if (mirror) {
   await localServer.start();
   console.log(`mac:   direct path listening on 127.0.0.1:${localServer.port}`);
 }
-const { url } = bridge.startPairing();
+// The retired QR flow's payload, built from the bridge's own channel (the daemon no longer offers pairing).
+const channel = openTestChannel(bridge);
+const url = `squeak://pair?d=${Buffer.from(JSON.stringify(channel)).toString("base64url")}`;
 if (databaseUrl) {
   bridge.start(); // streamed: the bridge reacts to the phone by itself
 } else {
   bridge.stop(); // this script drives the ticks itself
 }
-const channelId = JSON.parse(Buffer.from(new URL(url).searchParams.get("d")!, "base64url").toString()).c as string;
+const channelId = channel.c;
 console.log(
   `mac:   channel ${channelId.slice(0, 6)}… on ${databaseUrl ? `the Realtime Database at ${databaseUrl}` : project}`,
 );

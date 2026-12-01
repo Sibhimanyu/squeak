@@ -547,6 +547,15 @@ function fixture(
   };
 }
 
+describe("RemoteBridge has no QR or code pairing", () => {
+  it("offers no startPairing and no pairingOpen in status()", () => {
+    const t = fixture();
+    expect((t.bridge as unknown as Record<string, unknown>).startPairing).toBeUndefined();
+    expect(t.bridge.status()).not.toHaveProperty("pairingOpen");
+    t.bridge.stop();
+  });
+});
+
 describe("RemoteBridge channel", () => {
   it("makes a channel with a key and project, and keeps the secret on disk 0600", () => {
     const { payload, configPath } = fixture();
@@ -2467,15 +2476,11 @@ describe("RemoteBridge on a streaming store (Realtime Database)", () => {
     expect(fixture().payload.r).toBeUndefined();
   });
 
-  it("watches only what phones write: presence, pairing and commands", async () => {
+  it("watches only what phones write: presence and commands", async () => {
     vi.useFakeTimers();
     const { bridge, store, channel } = streaming();
     bridge.start();
-    expect([...store.watchers.keys()].sort()).toEqual([
-      `${channel}/commands`,
-      `${channel}/pairing`,
-      `${channel}/state/presence`,
-    ]);
+    expect([...store.watchers.keys()].sort()).toEqual([`${channel}/commands`, `${channel}/state/presence`]);
     bridge.stop();
     expect(store.watchers.size).toBe(0);
   });
@@ -2519,11 +2524,13 @@ describe("RemoteBridge on a streaming store (Realtime Database)", () => {
 
   it("a change during a pass runs another pass right after it", async () => {
     vi.useFakeTimers();
-    const { bridge, store, channel } = streaming();
+    const { bridge, store, channel, phone } = streaming();
+    requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
+    await bridge.approve("iphone-1");
     let release!: () => void;
     const gate = new Promise<void>((resolve) => (release = resolve));
     const list = vi.spyOn(store, "list");
-    // Hold the first pass inside its pairing read.
+    // Hold the first pass inside its commands read.
     list.mockImplementationOnce(async () => {
       await gate;
       return [];
@@ -2533,7 +2540,7 @@ describe("RemoteBridge on a streaming store (Realtime Database)", () => {
     release();
     await first;
     await vi.advanceTimersByTimeAsync(5);
-    expect(list.mock.calls.filter(([p]) => p === `${channel}/pairing`).length).toBeGreaterThanOrEqual(2);
+    expect(list.mock.calls.filter(([p]) => p === `${channel}/commands`).length).toBeGreaterThanOrEqual(2);
     bridge.stop();
   });
 });
@@ -2861,7 +2868,6 @@ describe("RemoteBridge awake session from the phone", () => {
       now: () => NOW,
     });
     const payload = openTestChannel(bridge);
-    const channel = `channels/${payload.c}`;
     const phone = device();
     requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();
@@ -3325,7 +3331,6 @@ describe("RemoteBridge usage refresh from the phone", () => {
       now: () => NOW,
     });
     const payload = openTestChannel(bridge);
-    const channel = `channels/${payload.c}`;
     const phone = device();
     requestTestPairing(bridge, "iphone-1", "iPhone", phone.x963);
     await bridge.tick();

@@ -165,7 +165,7 @@ struct ChannelRouteTests {
          "pending":[{"id":"d3","name":"New phone","code":"4821","requestedAt":"2026-10-19T08:00:00.000Z"}],"activity":[]}
         """)
         let s = try #require(try await client(t).remoteStatus())
-        #expect(s.available && s.configured && s.pairingOpen)
+        #expect(s.available && s.configured)
         #expect(s.activeDevices.map(\.id) == ["d1"])
         #expect(s.pending.first?.code == "4821")
     }

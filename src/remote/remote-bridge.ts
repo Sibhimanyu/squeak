@@ -1158,8 +1158,6 @@ const WATCH_DEBOUNCE_MS = 50;
  */
 export const RESULT_RETENTION_MS = 15 * 60_000;
 const RESULT_SWEEP_EVERY_MS = 5 * 60_000;
-/** Pairing is only listened for while the Mac app's pairing sheet is open. */
-const PAIRING_WINDOW_MS = 10 * 60_000;
 const MESSAGE_MAX_CHARS = 8_000;
 /** An errored row's reason: one or two lines on the phone. */
 const FAILURE_MAX_CHARS = 200;
@@ -1245,7 +1243,6 @@ export class RemoteBridge {
   private readonly sampleAt = new Map<string, number>();
   /** The first pass deletes every chunk an earlier run left; later ones only expired ones. */
   private mediaSwept = false;
-  private pairingOpenUntil = 0;
   private phoneSeenAt = 0;
   /** The phone's own stamp on the last presence read, so a new ping is told apart from a re-read. */
   private lastPresenceStamp: number | null = null;
@@ -1547,7 +1544,6 @@ export class RemoteBridge {
       configured: Boolean(config),
       projectId: this.deps.projectId,
       phoneOpen: this.phoneOpen(),
-      pairingOpen: this.pairingOpenUntil > this.now(),
       devices: (config?.devices ?? []).map(({ id, name, pairedAt, revokedAt, via, addedAutomatically }) => ({
         id,
         name,
@@ -1566,18 +1562,6 @@ export class RemoteBridge {
       ...(config?.account ? { account: { email: config.account.email } } : {}),
       activity: this.activity.slice(-20).reverse(),
     };
-  }
-
-  /**
-   * Open the pairing window and return the QR payload. Makes the channel on
-   * first use. The payload is the one secret that lets a phone read.
-   */
-  startPairing(): { url: string } {
-    const config = this.config ?? this.createChannel();
-    this.pairingOpenUntil = this.now() + PAIRING_WINDOW_MS;
-    this.schedule(0);
-    const payload = Buffer.from(JSON.stringify(this.pairingPayload(config))).toString("base64url");
-    return { url: `squeak://pair?d=${payload}` };
   }
 
   /** What a QR code carries, and what a web account's approved device gets sealed to its own key. */
@@ -1633,8 +1617,6 @@ export class RemoteBridge {
     this.deps.onDevicesChanged?.();
     if (request.via === "account") {
       await this.answerDeviceRequest(config, request, true);
-    } else {
-      await this.answerPairing(deviceId, true);
     }
     this.log(request.name, "sent", "paired");
     return true;
@@ -1673,8 +1655,6 @@ export class RemoteBridge {
     }
     if (request.via === "account" && this.config) {
       await this.answerDeviceRequest(this.config, request, false);
-    } else {
-      await this.answerPairing(deviceId, false);
     }
     return true;
   }
@@ -1757,14 +1737,6 @@ export class RemoteBridge {
         );
         // Its own task: a first upload takes seconds and must never hold up a pass (it never throws).
         void this.syncHistoryCloud(config);
-        if (this.pairingOpenUntil > this.now()) {
-          // The cloud being out of reach must not stop commands arriving on the direct path.
-          await this.readPairing(config).catch((error: unknown) =>
-            logger.debug("remote pairing read failed", {
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          );
-        }
         await this.readDeviceRequests(config).catch((error: unknown) =>
           logger.debug("remote device requests read failed", {
             error: error instanceof Error ? error.message : String(error),
@@ -1791,7 +1763,7 @@ export class RemoteBridge {
       } else if (this.watching) {
         this.schedule(this.deps.store.streamHealthy?.() ? HEALTHY_STREAM_FALLBACK_MS : STREAM_FALLBACK_MS);
       } else {
-        const active = this.phoneOpen() || this.pairingOpenUntil > this.now();
+        const active = this.phoneOpen();
         this.schedule(active ? ACTIVE_POLL_MS : IDLE_POLL_MS);
       }
     }
@@ -2118,7 +2090,7 @@ export class RemoteBridge {
 
   /* ---------- streaming (Realtime Database) ---------- */
 
-  /** Watch what phones write: presence, pairing requests and commands. One stream each. */
+  /** Watch what phones write: presence and commands (and device requests on Catalyst). One stream each. */
   private ensureWatches(): void {
     const watch = this.deps.store.watch?.bind(this.deps.store);
     const config = this.config;
@@ -2139,7 +2111,6 @@ export class RemoteBridge {
       channelId: config.channelId,
       stops: [
         this.channel(config, "state", "presence"),
-        this.channel(config, "pairing"),
         this.channel(config, "commands"),
         ...(this.deps.location?.()?.provider === "catalyst" ? [this.channel(config, "devreqs")] : []),
       ].map((path) => watch(path, () => this.wake(), { onError })),
@@ -2481,41 +2452,6 @@ export class RemoteBridge {
       // Best effort: the phone only says the Mac is not answering; retried on the next ping.
       logger.warn("remote alive answer failed", { error: error instanceof Error ? error.message : String(error) });
     }
-  }
-
-  private async readPairing(config: RemoteConfig): Promise<void> {
-    for (const { id, doc } of await this.deps.store.list(this.channel(config, "pairing"))) {
-      if (this.pending.has(id) || config.devices.some((device) => device.id === id && !device.revokedAt)) {
-        continue;
-      }
-      try {
-        const request = open<{ name: string; publicKey: string }>(config.key, doc.box);
-        if (typeof request.publicKey !== "string" || typeof request.name !== "string") {
-          continue;
-        }
-        this.pending.set(id, {
-          id,
-          name: request.name.slice(0, 60),
-          publicKey: request.publicKey,
-          code: pairingCode(request.publicKey),
-          requestedAt: new Date(this.now()).toISOString(),
-        });
-      } catch {
-        // Undecryptable: not from a phone that scanned this Mac's code.
-      }
-    }
-  }
-
-  private async answerPairing(deviceId: string, approved: boolean): Promise<void> {
-    const config = this.config;
-    if (!config) {
-      return;
-    }
-    await this.deps.store.set(this.channel(config, "results", `pair-${deviceId}`), {
-      box: seal(config.key, { approved, mac: this.macName() }),
-      at: this.now(),
-    });
-    await this.deps.store.delete(this.channel(config, "pairing", deviceId)).catch(() => undefined);
   }
 
   private async readCommands(config: RemoteConfig): Promise<void> {

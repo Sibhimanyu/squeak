@@ -397,7 +397,7 @@ the same `handleCommand`.
   the database's own REST dialect with the channel id left out of the path:
   `GET /state/snapshot.json`, `PUT /state/presence.json`, `PUT|DELETE /commands/<id>.json`, `DELETE /results/<id>.json`,
   and an event stream (`GET /state.json` with `accept: text/event-stream`, also `results`, `live`). Nothing else is
-  served: no pairing (a phone is only ever paired through the cloud, behind the human's approval), no media, no other
+  served: no pairing (a phone is only ever added through the cloud, behind the human's approval), no media, no other
   collection, and a phone cannot write what the Mac writes.
 - **A store mirror, not a second path.** `MirrorStore` (`mirror-store.ts`) wraps the store the bridge already uses.
   Every write the bridge makes (view, recent, live turn, `alive`, results) also lands in the in-memory `DocTree` the
@@ -743,8 +743,7 @@ other account are still dropped, and pond guests always need the Mac's approval.
 
 **Your own devices have no pairing UI (2026-11-14).** Signing in with the account is the only visible step on the web, the Mac
 app and (separately) the iPhone: no code, no QR. "Ask before adding my own devices" now means one click to approve (a Mac
-notification with an Approve action, or Settings > Devices), never a code. The six-digit code and the QR window remain
-server-side only for an old phone or Mac that predates account sign-in, and nothing new offers them. Two limits bound a stolen
+notification with an Approve action, or Settings > Devices), never a code. The QR window and its `pair` control route were removed (06.7a); only the six-digit code a pending account request shows remains. Two limits bound a stolen
 account token: the relay allows an account 5 device requests a minute across its Macs (429 `rate`), and the Mac itself adds at
 most 5 own-account devices a minute (a request over the cap stays on the relay, never answered, and is taken on a later pass).
 `GET /account/macs` gains an optional `seenAt` per Mac (epoch ms of the last call made with that Mac's own key, stamped at most
@@ -765,10 +764,10 @@ name }` (relay key; `macId` = the channel id; `name` = the Mac's name), gets `{ 
 publicKey, boxKey, at }` and announces it. On each pass (and on a `devreqs` notice) the Mac lists them and deletes
   any whose `userId` is not the linked account's, older than 10 minutes, or malformed (`publicKey` and `boxKey` must
   be on-curve uncompressed P-256 points, x963, base64). The rest are the linked account's own devices and are added without a code
-  unless `askOwnDevices`; then they join the same pending list as a QR pairing request
+  unless `askOwnDevices`; then they join the same pending list as any other request
   (with `via: "account"`, `email`), with the same six-digit code (`pairingCode(publicKey)`: first four bytes of
-  SHA-256 of the key, mod 10^6), whether or not the pairing window is open.
-- **Answer.** Approve adds the device (`via: "account"`), seals the QR payload (`{ v, c, k, n, cu, ck }`, no `p`) to
+  SHA-256 of the key, mod 10^6).
+- **Answer.** Approve adds the device (`via: "account"`), seals the channel payload (`{ v, c, k, n, cu, ck }`, no `p`) to
   `boxKey` with the ponds' ECDH seal (`sealToMember`: ephemeral key, HKDF `squeak-pond-key-v1`, AES-GCM), writes
   `devresults/<reqId>` = `{ box }` and deletes the request. Reject writes `{ denied: true }` and deletes it.
   Requests and answers are the relay's plain documents (`listDocs`/`putDoc`/`deleteDoc` in `src/cloud/account.ts`),

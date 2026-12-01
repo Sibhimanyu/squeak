@@ -170,7 +170,6 @@ public struct RemoteStatus: Decodable, Sendable, Equatable {
     public var available: Bool
     public var configured: Bool
     public var phoneOpen: Bool
-    public var pairingOpen: Bool
     public var devices: [Device]
     public var pending: [Pending]
     /// Only a daemon on Squeak's shared server says these.
@@ -182,15 +181,15 @@ public struct RemoteStatus: Decodable, Sendable, Equatable {
 
     public var activeDevices: [Device] { devices.filter { $0.revokedAt == nil } }
 
-    public init(available: Bool = true, configured: Bool = false, phoneOpen: Bool = false, pairingOpen: Bool = false, devices: [Device] = [], pending: [Pending] = [],
+    public init(available: Bool = true, configured: Bool = false, phoneOpen: Bool = false, devices: [Device] = [], pending: [Pending] = [],
                 shared: Bool? = nil, usedBytes: Int? = nil, budgetBytes: Int? = nil, pausedUntil: Date? = nil, account: Account? = nil) {
         self.account = account
         self.shared = shared; self.usedBytes = usedBytes; self.budgetBytes = budgetBytes; self.pausedUntil = pausedUntil
         self.available = available; self.configured = configured; self.phoneOpen = phoneOpen
-        self.pairingOpen = pairingOpen; self.devices = devices; self.pending = pending
+        self.devices = devices; self.pending = pending
     }
 
-    enum CodingKeys: String, CodingKey { case available, configured, phoneOpen, pairingOpen, devices, pending, shared, usedBytes, budgetBytes, pausedUntil, account }
+    enum CodingKeys: String, CodingKey { case available, configured, phoneOpen, devices, pending, shared, usedBytes, budgetBytes, pausedUntil, account }
     public init(from decoder: Decoder) throws {
         struct Failable<T: Decodable>: Decodable {
             let value: T?
@@ -200,7 +199,6 @@ public struct RemoteStatus: Decodable, Sendable, Equatable {
         available = c.lenient(Bool.self, .available) ?? true
         configured = c.lenient(Bool.self, .configured) ?? false
         phoneOpen = c.lenient(Bool.self, .phoneOpen) ?? false
-        pairingOpen = c.lenient(Bool.self, .pairingOpen) ?? false
         devices = (c.lenient([Failable<Device>].self, .devices) ?? []).compactMap(\.value)
         pending = (c.lenient([Failable<Pending>].self, .pending) ?? []).compactMap(\.value)
         shared = c.lenient(Bool.self, .shared)
