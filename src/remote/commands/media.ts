@@ -16,7 +16,7 @@ import {
   MEDIA_CHUNK_TIMEOUT_MS,
   MEDIA_TTL_MS,
   VOICE_SAMPLE_GAP_MS,
-} from "../remote-bridge.js";
+} from "../remote-types.js";
 import type { PhoneHost } from "./host.js";
 
 /**

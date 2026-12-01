@@ -7,7 +7,7 @@ import { NativeHostError } from "../../native/client.js";
 import { FLOCK_MESSAGE_MAX } from "../flock-thread.js";
 import { flag } from "../../squeak/flags.js";
 import { ROOM_MESSAGE_MAX } from "../pond-room.js";
-import { type PairedDevice } from "../remote-bridge.js";
+import { type PairedDevice } from "../remote-types.js";
 import type { PhoneHost } from "./host.js";
 
 /** The most pond ids an `order` command may carry. */

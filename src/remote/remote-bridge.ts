@@ -1,37 +1,17 @@
 import { isUnclaimedHeadless } from "../fleet/active.js";
 import { PHONE_CALLS_CAP } from "../voice/phone-voice.js";
-import { type PinAction } from "../voice/relay-protocol.js";
-import type { AwakeEnd, AwakeState } from "../fleet/awake-session.js";
-import {
-  LID_ACTION_KEYS,
-  OPEN_ACTION_KEYS,
-  type AwakeMode,
-  type LidActionSettings,
-  type OpenActionSettings,
-} from "../fleet/lid-actions.js";
-import type { AwakeRules } from "../fleet/power-monitor.js";
-import type { HotspotState } from "../fleet/hotspot.js";
-import { type ControlChange, type MacApp, type MacControlsState } from "../fleet/mac-controls.js";
-import type { WorkSteps } from "../fleet/work-steps.js";
 import type { FrontTabs } from "../fleet/window-tabs.js";
-import type { StatsAgent, StatsRange, UsageStatsView } from "../fleet/usage-stats.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { logger } from "../utils/logger.js";
 import type { FleetSnapshot } from "../fleet/fleet-monitor.js";
-import { type NewChatWorkspace } from "../fleet/new-chat.js";
-import { type NewChatAgent, type StartChatOutcome } from "../fleet/chat-starter.js";
 import { chatTitle, sessionLabel } from "../fleet/radar.js";
-import { resolveSendMode, type SendDefault } from "../fleet/send-default.js";
-import type { QueueAction, QueueItem, ReplyMode, ReplyOptions, ReplyOutcome } from "../fleet/reply-types.js";
+import { resolveSendMode } from "../fleet/send-default.js";
+import type { QueueItem } from "../fleet/reply-types.js";
 import type { TranscriptResult } from "../fleet/transcript.js";
 import { replyTargetFor } from "../fleet/reply-router.js";
 import { workFolder as sessionWorkFolder } from "../fleet/session-folder.js";
-import type { ClaudeLimits } from "../fleet/claude-limits.js";
-import type { Activity } from "../fleet/activity.js";
-import type { DiffFile, WorkspaceDiff } from "../fleet/diff-view.js";
-import type { PhoneImageResult } from "./phone-image.js";
 import { HISTORY_DELTA_ACTION, HISTORY_DELTA_CAP } from "./history-delta.js";
 import {
   HistoryCloudSync,
@@ -40,11 +20,7 @@ import {
   HIST_RETENTION_MS,
   type HistCandidate,
 } from "./history-cloud.js";
-import { type TranscriptMessage } from "../fleet/transcript.js";
 import type { FleetSession } from "../fleet/types.js";
-import type { BackgroundTask } from "../fleet/background-work.js";
-import type { QuestionPrompt } from "../fleet/pending-question.js";
-import type { AddonCommandHandler, AddonPhoneCall, PhoneMediaResult } from "../addons.js";
 import { NonceLedger, NONCE_WINDOW_MS } from "./nonce-ledger.js";
 import {
   PHONE_GENERIC_CAP,
@@ -95,23 +71,21 @@ import {
 } from "./commands/settings.js";
 import { gatePhoneCommand, type PhoneVerdict } from "./phone-gate.js";
 import { AnswerRateLimit } from "../fleet/answer-command.js";
-import type { AnswerCommand, Answerer } from "../fleet/answer-command.js";
+import type { AnswerCommand } from "../fleet/answer-command.js";
 import type { CloudLocation } from "../cloud/location.js";
 import { movePath, sealPhoneMove } from "../cloud/move.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import type { ChatModel } from "../fleet/chat-models.js";
-import { SPLIT_WORKERS, type SplitWorker, type WorkSplit } from "../fleet/work-split.js";
+import { SPLIT_WORKERS, type SplitWorker } from "../fleet/work-split.js";
 import { PhoneAttachments } from "../fleet/phone-attachments.js";
 import {
   NATIVE_PERMISSION_MODES,
   PHONE_NATIVE_CAP,
   type NativeProjectChoice,
-  type PhoneDuckPlace,
   type PhoneHostThread,
   type PhonePond,
   type PhonePondDetail,
   type PhonePondOrder,
-  type RemoteNative,
 } from "../fleet/native-phone.js";
 import { isNativeKey, nativeSessionId } from "../fleet/native-reply.js";
 import { MainRepoFinder, matchPond } from "./pond-match.js";
@@ -127,7 +101,6 @@ import { flag } from "../squeak/flags.js";
 import { buildPondRoom, PHONE_POND_ROOM_CAP, pondRoomDoc } from "./pond-room.js";
 import { buildPondThreads, PHONE_POND_THREADS_CAP, pondThreadsDoc } from "./pond-threads.js";
 import { SubagentFeedPublisher } from "./subagent-feed.js";
-import { type SubagentActivity } from "../fleet/subagent-activity.js";
 import {
   AccountTicketError,
   DEVREQ_MAX_AGE_MS,
@@ -138,6 +111,86 @@ import {
 import { sealToMember } from "../flotilla/crypto.js";
 import { generateChannel, open, pairingCode, seal } from "./remote-crypto.js";
 import { writeJsonAtomic } from "../utils/json-file.js";
+import {
+  type RemoteConfig,
+  type PairedDevice,
+  type PendingPairing,
+  type StopCommand,
+  type AttachCommand,
+  type WorkspaceCommand,
+  type SetupCommand,
+  type RenameCommand,
+  type CloseCommand,
+  type ArchiveCommand,
+  type DiffCommand,
+  type WorkCommand,
+  type ImageCommand,
+  type MediaCommand,
+  type HistoryCommand,
+  type SubagentCommand,
+  type QueueCommand,
+  type StartCommand,
+  type UsageCommand,
+  type AwakeCommand,
+  type LidActionsCommand,
+  type ControlsCommand,
+  type StatsCommand,
+  MESSAGE_ID,
+} from "./remote-types.js";
+import { type RemoteActivity, type RemoteBridgeDependencies } from "./remote-deps.js";
+
+export {
+  RENAME_MAX_CHARS,
+  MEDIA_CHUNK_BYTES,
+  MEDIA_CHUNK_TIMEOUT_MS,
+  MEDIA_TTL_MS,
+  VOICE_SAMPLE_GAP_MS,
+  HISTORY_PAGE_MAX,
+  readLidActionsChange,
+  type PhoneHeat,
+  type RemoteConfig,
+  type PairedDevice,
+  type PendingPairing,
+  type RemoteCommand,
+  type StopCommand,
+  type AttachCommand,
+  type RemoteWorkspaceActions,
+  type WorkspaceCommand,
+  type PhoneBackgroundTask,
+  type SetupCommand,
+  type RenameCommand,
+  type CloseCommand,
+  type ArchiveCommand,
+  type RemoteArchiver,
+  type RemoteCloser,
+  type RemoteRenamer,
+  type DiffCommand,
+  type WorkCommand,
+  type ImageCommand,
+  type MediaCommand,
+  type PondCommand,
+  type RemoteAddonPhone,
+  type RemoteDiffReader,
+  type HistoryCommand,
+  type SubagentCommand,
+  type QueueCommand,
+  type StartCommand,
+  type NativeCommand,
+  type UsageCommand,
+  type AwakeCommand,
+  type LidActionsCommand,
+  type ControlsCommand,
+  type StatsCommand,
+  MESSAGE_ID,
+  START_MIN_GAP_MS,
+} from "./remote-types.js";
+export {
+  type RemoteActivity,
+  type ChannelStore,
+  type RemoteReplier,
+  type RemoteChatStarter,
+  type RemoteBridgeDependencies,
+} from "./remote-deps.js";
 
 // The view's names live in phone-view*.ts; these re-exports keep every importer of this module where it was.
 export {
@@ -164,301 +217,6 @@ export { PHONE_PONDS2_CAP, type PhoneViewPond } from "./phone-view-pond.js";
 
 /** What is kept on the Mac, never in the cloud. Mode 0600. */
 /** Heat as the phone shows it (fleet/heat.ts): whole °C, fan speeds rounded to 100 rpm. */
-export interface PhoneHeat {
-  level: "ok" | "warm" | "hot";
-  chip: number | null;
-  battery: number | null;
-  fansRpm: number[];
-  fansMax: boolean;
-  fanControl: boolean;
-}
-
-export interface RemoteConfig {
-  projectId: string;
-  channelId: string;
-  key: string;
-  devices: PairedDevice[];
-  /** The Catalyst owner account this Mac is linked to (web accounts); absent when unlinked. */
-  account?: {
-    userId: string;
-    email: string;
-    linkedAt: string;
-    askOwnDevices?: boolean;
-    /** "Keep recent chats in Squeak's cloud (encrypted)": absent = on for a hosted Mac, false = off (the copy is deleted). */
-    keepHistoryInCloud?: boolean;
-  };
-  /** The write token of this channel's history in the cloud (relay `hist` kind): only this Mac holds it. */
-  historyCloudToken?: string;
-}
-
-export interface PairedDevice {
-  id: string;
-  name: string;
-  publicKey: string;
-  pairedAt: string;
-  revokedAt?: string | null;
-  /** `"account"`: a web browser the Mac approved after its owner signed in; absent for a QR-paired phone. */
-  via?: "account";
-  /** True for a device of the linked account added without a code (the owner's choice; revocable). */
-  addedAutomatically?: boolean;
-}
-
-export interface PendingPairing {
-  id: string;
-  name: string;
-  publicKey: string;
-  code: string;
-  requestedAt: string;
-  /** Web account requests only: who asked, and the key the pairing payload is sealed to when approved. */
-  via?: "account";
-  email?: string;
-  boxKey?: string;
-}
-
-/** What a phone sends. Signed as the exact box string it arrives in. */
-export interface RemoteCommand {
-  v: 1;
-  sessionId: string;
-  /** The turn the phone was looking at; refused if the chat has moved on. */
-  answersTurn: string | null;
-  text: string;
-  /**
-   * Optional, signed with the rest. Absent means queue. Steer is still a plain
-   * reply: it only changes where Conductor puts it when the agent is mid-turn.
-   */
-  mode?: ReplyMode;
-  /**
-   * Optional, signed with the rest: the phone's id for the message (a
-   * lowercase UUID), passed to Conductor so the phone can find it in the
-   * chat's queue (the live doc's `queue`) and steer or delete it later.
-   */
-  messageId?: string;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed change to a message waiting in a Conductor chat's queue: steer it
- * into the running turn now (`promote`) or delete it (`cancel`). Same envelope
- * as a reply. There is no turn to match: the queued message's id is the
- * anchor, and it must still be in the queue when the Mac reads it.
- */
-/**
- * A signed Stop for a working Conductor chat: the same as Conductor's own Stop
- * button. Same envelope as a reply; it names the turn the phone saw working,
- * so a Stop sent while one turn ran cannot stop the next.
- */
-export interface StopCommand {
-  v: 1;
-  kind: "stop";
-  sessionId: string;
-  /** The chat's last finished turn as the phone saw it; absent when it had none. */
-  answersTurn?: string | null;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * One piece of a photo for a chat (`sessionId`) or for a new chat's workspace (`workspaceId`): the phone
- * sends an image in signed chunks, the Mac saves it under that folder's `.context/attachments/` and answers
- * with the path when the last chunk lands (fleet/phone-attachments.ts).
- */
-export interface AttachCommand {
-  v: 1;
-  kind: "attach";
-  sessionId?: string;
-  workspaceId?: string;
-  uploadId: string;
-  index: number;
-  total: number;
-  /** One slice of the image, base64. */
-  data: string;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed new name for a Conductor chat: the same as renaming it in Conductor. Same envelope as a reply;
- * only a chat the phone is shown, and only a plain one-line name.
- */
-/**
- * A signed request to change what a chat runs: a model Conductor offers for the chat's own agent (so the
- * same provider), its thinking level, and fast mode. Absent level or fast: the chat keeps what it has,
- * or the model's default level when its current one does not apply.
- */
-export interface RemoteWorkspaceActions {
-  repos(): Array<{ id: string; name: string }>;
-  archive(workspaceId: string): Promise<{ ok: true } | { ok: false; reason: string }>;
-  create(repoId: string): Promise<{ ok: true; workspaceId?: string } | { ok: false; reason: string }>;
-  /** The text that asks a chat in this workspace to open a pull request; null when there is no such workspace. */
-  prPrompt(workspaceId: string): string | null;
-}
-
-/** Archive a workspace, make one in a repository, or ask a chat to open a pull request. */
-export interface WorkspaceCommand {
-  v: 1;
-  kind: "workspace";
-  action: "archive" | "create" | "createPr";
-  workspaceId?: string;
-  repoId?: string;
-  /** For createPr: the chat to ask, and the turn the phone saw. */
-  sessionId?: string;
-  answersTurn?: string | null;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/** One subagent or background shell, as the phone draws it. */
-export interface PhoneBackgroundTask {
-  id: string;
-  kind: "agent" | "shell";
-  label: string;
-  status: "running" | "done" | "failed" | "stopped";
-  background?: true;
-  startedAt?: string;
-  endedAt?: string;
-  summary?: string;
-  /** A subagent's own id, and whether its transcript can be read: the phone may then ask for its steps (`subagent` command). */
-  agentId?: string;
-  hasSteps?: true;
-}
-
-export interface SetupCommand {
-  v: 1;
-  kind: "setup";
-  sessionId: string;
-  model: string;
-  thinking?: string;
-  fast?: boolean;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-export interface RenameCommand {
-  v: 1;
-  kind: "rename";
-  sessionId: string;
-  title: string;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed request to close a Conductor chat's tab: the same as closing it in Conductor. Same envelope as a
- * rename; only a chat the phone is shown, and never one that is running or waiting on an answer.
- */
-export interface CloseCommand {
-  v: 1;
-  kind: "close";
-  sessionId: string;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed request to archive (or unarchive) a chat in Squeak: hidden in Squeak only, never touching the host app's
- * database or the agent's files. `sessionId` is the handle the phone's view gives the chat; `archived` is strict.
- */
-export interface ArchiveCommand {
-  v: 1;
-  kind: "archive";
-  sessionId: string;
-  archived: boolean;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/** What a phone may archive: a thread, by fleet key, through the same path as the Mac's menu. */
-export interface RemoteArchiver {
-  archive(key: string, archived: boolean): Promise<{ ok: true } | { ok: false; reason: string }>;
-}
-
-/** What a phone may close: a Conductor chat's tab, nothing else. */
-export interface RemoteCloser {
-  close(sessionId: string): Promise<"closed" | "busy" | "missing"> | "closed" | "busy" | "missing";
-}
-
-/** A chat's name is one short line. */
-export const RENAME_MAX_CHARS = 120;
-
-/** What a phone may rename: Conductor's chat title, nothing else. */
-export interface RemoteRenamer {
-  rename(sessionId: string, title: string): boolean;
-}
-
-/**
- * A signed request to see what a chat changed: its file list against the
- * base branch, and one file's patch when `file` names its index in that list.
- * Read-only, but it reveals code, so it is signed like everything else and
- * answered only for a chat the phone is shown.
- */
-export interface DiffCommand {
-  v: 1;
-  kind: "diff";
-  sessionId: string;
-  file?: number;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed request for the work between two messages of a chat: the steps behind a "Worked · N steps" row.
- * `messageId` is the rowid, as a string, of the message the row sits before (the history entry's `id`). Read-only; answered
- * only for a chat the phone is shown, and only while verbose is allowed on this Mac.
- */
-export interface WorkCommand {
-  v: 1;
-  kind: "work";
-  sessionId: string;
-  messageId: string;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed request for an image the chat's agent put in its answer
- * (`![alt](source)`), which the phone cannot open itself. Read-only; answered
- * only for a source the chat's own messages name, inside its workspace
- * (phone-image.ts).
- */
-export interface ImageCommand {
-  v: 1;
-  kind: "image";
-  sessionId: string;
-  /**
-   * Other keys (a film's id, a workflow session's key) make the command an add-on's: it names the picture's owner
-   * and `sessionId` is ignored (`AddonPhoneImages.fields`).
-   */
-  [addonField: string]: unknown;
-  source: string;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * Fetch media an add-on's card plays (a film, a soundtrack): the Mac makes a phone copy and leaves it in the channel
- * as sealed chunks (`media/<id>-<i>`), named in the result. Other keys name its owner (`AddonPhoneMedia.fields`).
- */
-export interface MediaCommand {
-  v: 1;
-  kind: "media";
-  [addonField: string]: unknown;
-  source: string;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
 
 /** Raw bytes per sealed chunk: base64 twice over stays under the rules' 900,000-character box. */
 /** Own-account devices added without a code per minute; the relay holds the same limit per account. */
@@ -498,590 +256,6 @@ function hostThreadSession(thread: PhoneHostThread, pond: PhonePond): FleetSessi
 
 /** The pond a phone has open is read at most this often, and never for longer than 3 s. */
 const POND_DETAIL_REFRESH_MS = 10_000;
-/**
- * A signed change to the pond list: hide or show one (`hide`, the Mac's Hide/Unhide), or set the order (`order`: the
- * keys of ponds this Mac shows, in the person's order, or `mode: "newest"` to go back to newest first). A pond's key
- * is its `projectId`, else its `id` (what the Mac's pond order keeps). Strict shape; ids come from the phone's view
- * and are checked against the Mac's own ponds.
- */
-export interface PondCommand {
-  v: 1;
-  kind: "pond";
-  op: "hide" | "order" | "leave" | "duck-place" | "message" | "room-post" | "room-task" | "room-drop";
-  pondId?: string;
-  /** `duck-place`: the duck (a `duckId` of a chat in the phone's view), where it goes, and an optional first message. */
-  duckId?: string;
-  place?: PhoneDuckPlace;
-  message?: string;
-  /** `room-task`: the Room message to make a Task of. `room-drop`: the Task to drop. `room-post` carries `text`. */
-  messageId?: string;
-  taskId?: string;
-  text?: string;
-  threadId?: string;
-  hidden?: boolean;
-  ids?: string[];
-  mode?: "newest";
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-export const MEDIA_CHUNK_BYTES = 384 * 1024;
-/** One chunk's write: ~700 KB, which a slow uplink (measured 28 KB/s behind a proxy) needs ~25 s for. */
-export const MEDIA_CHUNK_TIMEOUT_MS = 90_000;
-/** How long chunks stay in the channel before the Mac deletes them. */
-/** The newest user message a phone session row carries. */
-export const MEDIA_TTL_MS = 30 * 60_000;
-/** One voice sample per device in this long. */
-export const VOICE_SAMPLE_GAP_MS = 5_000;
-
-/** What the bridge asks the add-on host for; every answer comes only from enabled add-ons (src/addon-host.ts). */
-export interface RemoteAddonPhone {
-  viewFields(snapshot: FleetSnapshot, caps: readonly string[]): Record<string, unknown>;
-  sessionFields(session: FleetSession): Record<string, unknown>;
-  /** The handler for a command kind; `disabled` when its add-on is loaded but off; null when no add-on has it. */
-  command(kind: string): { handler: AddonCommandHandler } | { disabled: true } | null;
-  image(command: Record<string, unknown>, call: AddonPhoneCall): { projectDir: string } | { refuse: string } | null;
-  media(
-    command: Record<string, unknown>,
-    call: AddonPhoneCall,
-  ):
-    | { source: string; projectDir: string; prepare: (source: string, projectDir: string) => Promise<PhoneMediaResult> }
-    | { refuse: string }
-    | null;
-}
-
-/** What reads a workspace's diff (fleet/diff-view.ts). */
-export interface RemoteDiffReader {
-  readSummary(dir: string, baseRef: string | null): Promise<WorkspaceDiff | null>;
-  readFilePatch(dir: string, baseRef: string | null, file: DiffFile): Promise<string | null>;
-}
-
-/**
- * A signed, read-only request for one page of a chat's earlier messages. Same envelope as every command
- * (device signature, expiry, nonce), but no turn to match: it changes nothing. The Mac answers in a `live`
- * document (`historyPageDoc`) the phone reads, and the result names it.
- */
-export interface HistoryCommand {
-  v: 1;
-  kind: "history";
-  /** A session key the phone is shown. */
-  key: string;
-  /** A cursor from an earlier page (`nextBefore`, or an entry's `id`): digits only. Absent: the newest page. */
-  before?: string;
-  /**
-   * History cache: instead of `before`, the cursor of the newest message the phone holds; the Mac answers with what
-   * came after it (history-delta.ts). Only for a phone whose caps name `histdelta`. Digits only.
-   */
-  after?: string;
-  /** Entries wanted, 1 to HISTORY_PAGE_MAX; more is clamped. */
-  n?: number;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed request for the steps of one Claude subagent of the chat the phone has open (docs/remote-channel.md,
- * "Subagent feed"). Exactly these keys. `taskId` is the tool-use id of the subagent's Agent call, as the view's
- * `background` lists it; `null` stops the feed. Changes nothing; the Mac answers in `live/<handle>-s`.
- */
-export interface SubagentCommand {
-  v: 1;
-  kind: "subagent";
-  /** The session the phone has open (its presence names the same one). */
-  key: string;
-  taskId: string | null;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/** The most entries one history page holds. */
-export const HISTORY_PAGE_MAX = 12;
-
-export interface QueueCommand {
-  v: 1;
-  kind: "queue";
-  sessionId: string;
-  messageId: string;
-  action: QueueAction;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed request to start a new chat in an existing workspace. Same
- * envelope as a reply (nonce, expiry, device signature over the sealed box);
- * the `kind` is what tells them apart. A reply carries no `kind` at all, so
- * replies stay byte-identical to before.
- */
-export interface StartCommand {
-  v: 1;
-  kind: "start";
-  workspaceId: string;
-  agent: NewChatAgent;
-  text: string;
-  /** A model alias the Mac offered (`chatModels`), and a thinking level it takes. Absent: the workspace's usual. */
-  model?: string;
-  thinking?: string;
-  /** Which models code and run, and whether to plan first (fleet/work-split.ts). Absent: one model does it all. */
-  split?: WorkSplit;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed answer to a Squeak (native) chat's open request, or a new native chat (docs/remote-channel.md,
- * "Squeak's own chats from the phone"). `respond` names the chat by its fleet key, the request by id, and is
- * matched on the Mac against the session host's current open request; `start` names a project the Mac lists.
- */
-export type NativeCommand = {
-  v: 1;
-  kind: "native";
-  nonce: string;
-  expiresAt: number;
-} & (
-  | {
-      action: "respond";
-      sessionKey: string;
-      requestId: string;
-      decision: "allow" | "deny";
-      message?: string;
-      scope?: "session";
-      /** A question's picks: `[{question: index, picked: option label}]`. */
-      answers?: Array<{ question: number; picked: string }>;
-    }
-  | {
-      action: "start";
-      projectId: string;
-      where: "newWorkspace" | "workspace" | "folder";
-      workspaceId?: string;
-      agent: NewChatAgent;
-      model: string;
-      effort?: string;
-      permissionMode: string;
-      text: string;
-    }
-);
-
-/**
- * A signed request to take a fresh Claude usage reading (the Mac's Refresh,
- * from the phone). It carries nothing but the envelope: no text, no target.
- * The reading is one usage fetch that spends no tokens; the Mac's refresher
- * still runs it at most once a minute whoever asks, and the phone gets the
- * cached one inside that minute.
- */
-export interface UsageCommand {
-  v: 1;
-  kind: "usage";
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed change to the Mac's awake session (fleet/awake-session.ts): `on`
- * false ends it; true starts one for `minutes` (absent: until ended), or with
- * `extend` adds that many minutes to the running one. It reaches no agent and
- * carries no text. The first phones sent only `on`.
- */
-export interface AwakeCommand {
-  v: 1;
-  kind: "awake";
-  on: boolean;
-  minutes?: number;
-  extend?: number;
-  /** Stay awake with the lid closed too; needs `minutes` and the Mac's sudoers rule. */
-  lid?: boolean;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed change to what the Mac does during an awake session (fleet/lid-actions.ts): with `mode`
- * "closed" (or absent, as the first phones sent it) when its lid closes during a lid-closed session,
- * with "open" while a session runs with the lid open. `settings` holds one to four of that mode's four
- * switches, booleans only. It reaches no agent and carries no text.
- */
-export interface LidActionsCommand {
-  v: 1;
-  kind: "lidActions";
-  mode?: AwakeMode;
-  settings: Partial<LidActionSettings> | Partial<OpenActionSettings>;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed live control of the Mac from the phone's Mac controls page
- * (fleet/mac-controls.ts): volume, mute, brightness, fans, screen off.
- * `change` holds exactly one of them, checked by `readControlChange`. It
- * reaches no agent and carries no text.
- */
-export interface ControlsCommand {
-  v: 1;
-  kind: "controls";
-  change: Record<string, unknown>;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/**
- * A signed ask for detailed usage (fleet/usage-stats.ts) over one range. It
- * reads only the Mac's own totals and reaches no agent; the answer travels in
- * the command's result, never in the published view.
- */
-export interface StatsCommand {
-  v: 1;
-  kind: "stats";
-  range: unknown;
-  /** "claude" or "codex"; absent (an older phone): both together. */
-  agent?: unknown;
-  nonce: string;
-  /** Epoch ms. */
-  expiresAt: number;
-}
-
-/** The settings of a lidActions command if every key is known and every value a boolean; else null. */
-export function readLidActionsChange(
-  value: unknown,
-  mode: AwakeMode = "closed",
-): Partial<LidActionSettings> | Partial<OpenActionSettings> | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return null;
-  }
-  const allowed: readonly string[] = mode === "open" ? OPEN_ACTION_KEYS : LID_ACTION_KEYS;
-  const record = value as Record<string, unknown>;
-  const keys = Object.keys(record);
-  if (keys.length === 0 || keys.some((key) => !allowed.includes(key))) {
-    return null;
-  }
-  const change: Record<string, boolean> = {};
-  for (const key of allowed) {
-    if (record[key] === undefined) continue;
-    if (typeof record[key] !== "boolean") {
-      return null;
-    }
-    change[key] = record[key] as boolean;
-  }
-  return change;
-}
-
-export interface RemoteActivity {
-  at: string;
-  device: string;
-  outcome: "sent" | "refused" | "rejected";
-  detail: string;
-}
-
-export interface ChannelStore {
-  get(path: string): Promise<ChannelDoc | null>;
-  /** `timeoutMs`: a big write's own limit (a film's chunk); stores without one ignore it. */
-  set(path: string, doc: ChannelDoc, options?: { timeoutMs?: number }): Promise<void>;
-  list(collection: string): Promise<Array<{ id: string; doc: ChannelDoc }>>;
-  delete(path: string): Promise<void>;
-  /**
-   * Present when the store can stream changes (the Realtime Database). The
-   * bridge then runs a pass as soon as a phone writes, and polls only as a
-   * fallback. A change only wakes the pass; every check still runs on what
-   * the pass reads.
-   */
-  watch?(
-    path: string,
-    onChange: () => void,
-    options?: { onOpen?: () => void; onError?: (error: Error) => void },
-  ): () => void;
-  /** Whether the stream is up and subscribed; then the bridge's safety pass stretches to 5 min. */
-  streamHealthy?(): boolean;
-}
-
-export interface RemoteReplier {
-  lastTurnText(sessionId: string): string | null;
-  lastTurnId(sessionId: string): string | null;
-  /** Whether a session no host app owns can be answered at all; absent: only host chats can. */
-  canReply?(session: FleetSession): boolean;
-  /** Claude is compacting the chat's context now; absent on a replier that cannot tell. */
-  isCompacting?(sessionId: string): boolean;
-  /** Why the newest turn failed, in the agent's words; absent or null when unknown. */
-  lastTurnError?(sessionId: string): string | null;
-  send(
-    sessionId: string,
-    text: string,
-    onFailed: (message: string) => void,
-    options?: ReplyOptions,
-  ): Promise<ReplyOutcome>;
-  /** Told when a chat's queue may have changed, so the phone sees it at once. Absent: the tick catches up. */
-  setOnQueueChange?(listener: ((sessionId: string) => void) | null): void;
-  /** The chat's Conductor queue; null when it can't be read (relay down, not a Conductor chat). */
-  queue?(sessionId: string): Promise<QueueItem[] | null>;
-  queueAction?(
-    sessionId: string,
-    messageId: string,
-    action: QueueAction,
-  ): Promise<{ ok: true } | { ok: false; reason: string }>;
-  /** The chat's readable messages, oldest first, for the phone's history above the turn. */
-  transcript?(
-    sessionId: string,
-    limit: number,
-    before?: number | null,
-  ): { messages: TranscriptMessage[]; nextBefore?: string | null };
-  /** The tool calls between a message and the one before it, for the phone's "Worked" row; null when not found. */
-  workBetween?(sessionId: string, messageId: string): WorkSteps | null;
-  /** Conductor's Stop for a working chat. Absent: a phone's Stop is refused. */
-  stopTurn?(sessionId: string): Promise<{ ok: true } | { ok: false; reason: string }>;
-  /** A chat's model, thinking level and fast mode. Absent: a phone's change is refused. */
-  setSetup?(
-    sessionId: string,
-    setup: { model: string; thinkingLevel?: string; fastMode: boolean },
-  ): Promise<{ ok: true } | { ok: false; reason: string }>;
-}
-
-/** Starting chats from a phone. Absent means this Mac does not offer it. */
-export interface RemoteChatStarter {
-  /** Re-read from the registry on every call: the phone's copy is never trusted. */
-  workspaces(): NewChatWorkspace[];
-  /** The models Conductor offers for a new chat; absent on a Mac that cannot choose one. */
-  models?(): ChatModel[];
-  start(args: {
-    workspaceId: string;
-    agent: NewChatAgent;
-    text: string;
-    model?: string;
-    thinking?: string;
-    split?: WorkSplit;
-  }): Promise<StartChatOutcome>;
-}
-
-export interface RemoteBridgeDependencies {
-  configPath: string;
-  projectId: string;
-  /** Built per config, since a reset changes nothing but the channel path. */
-  store: ChannelStore;
-  replier: RemoteReplier;
-  snapshot: () => FleetSnapshot;
-  /**
-   * A working session's current turn (fleet/activity.ts). Without it the
-   * phone shows only the last message, as before.
-   */
-  activity?: ((session: FleetSession) => Activity | null) | null;
-  /**
-   * Workspace actions (fleet/workspace-actions.ts): archive one, make one in a repository, and the prompt that
-   * asks a chat to open a pull request. Absent: the phone offers none of them.
-   */
-  workspaceActions?: RemoteWorkspaceActions | null;
-  /** A working Claude chat's subagents and background shells (fleet/background-work.ts). Absent: none shown. */
-  background?: ((session: FleetSession) => BackgroundTask[]) | null;
-  /** Workspaces a phone may start a chat in, and the way to start one. */
-  newChat?: RemoteChatStarter | null;
-  /** Squeak's own chats: the open request's fields, answering it, and starting a chat. Absent: refused, and not shown. */
-  native?: RemoteNative | null;
-  /** Renames a Conductor chat (its title in Conductor's own database). Absent: renames are refused. */
-  renamer?: RemoteRenamer | null;
-  /** Closes a Conductor chat's tab. Absent: closing is refused. */
-  closer?: RemoteCloser | null;
-  /** Archives a thread in Squeak (fleet/thread-archive.ts). Absent: archive commands are refused. */
-  archiver?: RemoteArchiver | null;
-  /** The add-ons enabled now (`/state.addons`), so a phone draws a host's own screens only when it is on. */
-  addons?: (() => string[]) | null;
-  /** Conductor's icon for each repository, shrunk, by repository name (fleet/project-icons.ts). */
-  projectIcons?: (() => Record<string, string>) | null;
-  /** Answers a chat's pending question or plan (src/fleet/answer.ts). */
-  answerer?: Answerer | null;
-  /**
-   * Take a fresh Claude usage reading (`ClaudeLimitsRefresher.refresh`,
-   * a usage fetch, no tokens spent, throttled to once a minute). Absent: a phone's Refresh is refused.
-   */
-  refreshUsage?: (() => Promise<{ refreshed: boolean; throttled: boolean; error?: string }>) | null;
-  /**
-   * Hotspot failover (fleet/hotspot.ts): its state for the phone, and the
-   * way to set it up, switch now, or switch back. Absent: phones hide it.
-   */
-  /** Detailed usage over a range (fleet/usage-stats.ts). Absent: phones hide Usage › Details. */
-  stats?: (range: StatsRange, agent?: StatsAgent) => Promise<UsageStatsView>;
-  /** Live controls (fleet/mac-controls.ts): their state for the phone, and one change at a time. Absent: phones hide the page. */
-  controls?: {
-    state(): MacControlsState;
-    apply(
-      change: ControlChange,
-    ): Promise<
-      | { ok: true; state: MacControlsState; apps?: MacApp[]; tabs?: FrontTabs; icons?: Record<string, string> }
-      | { ok: false; reason: string }
-    >;
-  };
-  /** Set the Telegram bot's photo to Squeak's logo (telegram/avatar.ts). Present: phones show the button (`telegramAvatar: true`). */
-  telegramAvatar?: {
-    apply(request: unknown): Promise<{ ok: true; message: string } | { ok: false; reason: string; retry?: boolean }>;
-  };
-  /**
-   * Telegram and Cliq setup (squeak/channels-setup.ts). Absent: phones hide the setup, and a change is refused.
-   * `state()` is non-secret by construction; a bot token and a webhook URL travel only inside a signed command and
-   * end in `.env`, never in a log, a result or the view. The phone asks Face ID before it sends any change but a test.
-   */
-  channelsSetup?: {
-    state(): unknown;
-    telegram(change: unknown): Promise<{ ok: true; message: string } | { ok: false; reason: string }>;
-    cliq(change: unknown): { ok: true; message: string } | { ok: false; reason: string };
-  } | null;
-  /**
-   * What a reply to a working chat does when the phone names no mode (fleet/send-default.ts). Absent: steer, and a
-   * phone's change is refused.
-   */
-  sendDefault?: {
-    state(): SendDefault;
-    apply(request: unknown): { ok: true; state: SendDefault } | { ok: false; reason: string };
-  } | null;
-  /** Notification settings (fleet/notify-settings.ts). Absent: phones hide the page, and a change is refused. */
-  notify?: {
-    state(): unknown;
-    apply(request: unknown): { ok: true; state: unknown } | { ok: false; reason: string };
-  } | null;
-  /**
-   * The saved Claude accounts (fleet/claude-accounts.ts). `state()` is null unless this Mac can switch; it never
-   * carries a token. Absent or null: phones hide the section, and a switch is refused.
-   */
-  claudeAccounts?: {
-    state(): unknown;
-    apply(request: unknown): Promise<{ ok: true; current: string | null } | { ok: false; reason: string }>;
-  } | null;
-  /** New chat presets (fleet/chat-presets.ts). Absent: phones use their built-in defaults and cannot edit. */
-  presets?: {
-    state(): unknown;
-    apply(request: unknown): { ok: true; state: unknown } | { ok: false; reason: string };
-  } | null;
-  /**
-   * Phone calls (voice/): who they ring, and a test call. Absent: phones hide the page, and a change is refused.
-   * `test` starts a call with a made-up question and answers at once; how it went is in `state()`'s `lastTest`.
-   */
-  voice?: {
-    state(): unknown;
-    /** The recent calls with their steps (voice/phone-voice.ts); sent only to a phone whose `caps` name `calls`. */
-    calls?(): unknown;
-    apply(request: unknown): { ok: true; state: unknown } | { ok: false; reason: string };
-    test(): { ok: true } | { ok: false; reason: string };
-    /** Change the pin the gateway asks for: it needs the current one. Answers when the gateway has. */
-    changePin(current: string, next: string): Promise<{ ok: true } | { ok: false; reason: string }>;
-    /** Change, turn off, turn on or reset the pin (voice/pin-keeper.ts); a reset needs no current pin. */
-    pinAction(action: PinAction): Promise<{ ok: true } | { ok: false; reason: string }>;
-    /** Update the Home Assistant add-on (voice/gateway-update.ts): `{ gatewayUpdate: true }`. Absent: refused. */
-    gatewayUpdate?(): Promise<{ ok: true } | { ok: false; reason: string }>;
-    /**
-     * The sample the Mac app's "Play sample" plays (an 8 kHz mono WAV made with the call voice); null when it could
-     * not be made or one is being made. Absent: the phone is not offered a sample.
-     */
-    preview?(voice: string, engine?: string, speed?: number): Promise<Buffer | null>;
-  } | null;
-  hotspot?: {
-    state(): HotspotState;
-    apply(request: unknown): Promise<{ ok: true; state: HotspotState } | { ok: false; reason: string }>;
-  } | null;
-  /** The awake session. Absent: phones hide it, and a change is refused. */
-  awake?: {
-    state(): AwakeState | null;
-    /** Whether a lid-closed session can start (the sudoers rule is installed). */
-    lidReady?(): boolean;
-    /** What a closed lid does (lid-actions.ts); a phone may change it with a `lidActions` command. */
-    lidActions?(): LidActionSettings;
-    /** What a session does while the lid is open; its presence tells a phone this Mac has the two modes. */
-    openActions?(): OpenActionSettings;
-    /** The effective safety floors, for the phone to draw. */
-    rules?(): AwakeRules;
-    /** How the last session ended, so the phone can say a safety rule did. */
-    lastEnd?(): AwakeEnd | null;
-    /** Sleep left disabled outside any session; null when none. */
-    sleepProblem?(): string | null;
-    /** The Mac's battery, power draw and lid, as last read. */
-    power?(): {
-      percent: number | null;
-      onBattery: boolean | null;
-      watts: number | null;
-      lidClosed: boolean | null;
-    } | null;
-    /** Temperatures and fans while a session runs (fleet/heat.ts); null otherwise. */
-    heat?(): PhoneHeat | null;
-    apply(
-      request: unknown,
-    ):
-      | Promise<{ ok: true; state: AwakeState | null } | { ok: false; reason: string }>
-      | { ok: true; state: AwakeState | null }
-      | { ok: false; reason: string };
-  } | null;
-  /** Claude's last plan-limit reading, for the read-only usage view on the phone. */
-  claudeLimits?: (() => ClaudeLimits | null) | null;
-  /**
-   * The question a session waiting on you asked, whole (fleet/question.ts),
-   * so the phone can show every option instead of a one-line summary.
-   */
-  question?:
-    | ((session: FleetSession) => { toolUseId: string; questions: QuestionPrompt[]; plan?: string | null } | null)
-    | null;
-  /**
-   * Subscribe to fresh snapshots. When one differs in what the phone shows
-   * (state, title, detail — not just a newer timestamp) the bridge publishes
-   * at once instead of waiting for its next pass. Optional; without it the
-   * cadence alone applies.
-   */
-  onSnapshot?: ((listener: (snapshot: FleetSnapshot) => void) => () => void) | null;
-  /**
-   * The Realtime Database URL when `store` is one. It goes into the pairing code.
-   */
-  databaseUrl?: string | null;
-  /**
-   * Where the channel lives now (docs/cloud-layer.md); decides the pairing code's `r` (Firebase) or `cu` + `ck`
-   * (Catalyst). Absent: `databaseUrl` as before.
-   */
-  location?: (() => CloudLocation | null) | null;
-  /**
-   * The channel id a new channel should take (the hosted relay's Mac id, which the account provisioned before the
-   * bridge existed). Used only when this Mac has no channel yet and the id is 22+ url-safe characters.
-   */
-  preferredChannelId?: (() => string | null) | null;
-  /** The relay's account routes (cloud/account.ts); null/absent or a non-Catalyst location: accounts are off. */
-  accountRelay?: (() => AccountRelay | null) | null;
-  /** Told once for every device of the linked account added without a code (Telegram/Cliq card; a security event). */
-  onOwnDeviceAdded?: ((info: { name: string; email: string; text: string }) => void) | null;
-  /**
-   * A session's current turn with whole steps (`readActivity` with
-   * `stepChars`), for the phone's verbose view (live-turn.ts). Used only
-   * with a streaming store (the Realtime Database). Without it, on
-   * Firestore, or with `verbose: false` (SQUEAK_REMOTE_VERBOSE=off), a phone
-   * asking for verbose gets nothing beyond the snapshot.
-   */
-  liveActivity?: ((session: FleetSession, limit: number, stepChars: number) => Activity | null) | null;
-  verbose?: boolean;
-  /**
-   * One subagent's steps (fleet/subagent-activity.ts) for the phone's subagent feed; null when the session has
-   * no such task. Same gates as `liveActivity`. Absent: the `subagent` command is refused.
-   */
-  subagentActivity?:
-    | ((session: FleetSession, taskId: string, limit: number, stepChars: number) => SubagentActivity | null)
-    | null;
-  /** Reads a chat's diff for the phone's "what changed". Absent: refused. */
-  diff?: RemoteDiffReader | null;
-  /** Reads an image a chat's agent named, for the phone (phone-image.ts). Absent: refused. */
-  /** `root`, when given, is the folder the image must be inside; `cwd` only resolves a relative path. */
-  image?: ((source: string, cwd: string, root?: string) => Promise<PhoneImageResult>) | null;
-  /**
-   * What enabled add-ons add to the phone: view and session fields, command kinds core does not know, pictures and
-   * media (a workflow's card, a film). Absent: phones see core's view only, and such commands are refused.
-   */
-  addonPhone?: RemoteAddonPhone | null;
-  /**
-   * Where the direct same-Wi-Fi path listens (local-channel.ts), for the sealed
-   * view: a phone that cannot find the Mac by Bonjour tries these addresses.
-   * Absent or null: the view carries no `local`.
-   */
-  localEndpoint?: (() => { port: number; hosts: string[]; tag: string } | null) | null;
-  /** Called after a phone is approved or revoked, or the channel is reset: the direct path opens or closes its port. */
-  onDevicesChanged?: (() => void) | null;
-  now?: () => number;
-  macName?: string;
-}
 
 /** A command older than this is refused even if nothing else is wrong. */
 const RESULT_WRITE_ATTEMPTS = 3;
@@ -1127,11 +301,7 @@ const WATCH_DEBOUNCE_MS = 50;
 export const RESULT_RETENTION_MS = 15 * 60_000;
 const RESULT_SWEEP_EVERY_MS = 5 * 60_000;
 
-/** One start per device in this window: a stolen phone cannot fan out agents. */
-export const START_MIN_GAP_MS = 15_000;
 const ACTIVITY_LIMIT = 50;
-/** A phone-chosen message id: what Conductor accepts, in the one spelling the phone sends. */
-export const MESSAGE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** How often the linked owner's photo is looked up again. */
 const AVATAR_REFRESH_MS = 10 * 60_000;

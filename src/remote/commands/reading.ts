@@ -21,7 +21,7 @@ import {
   type HistoryCommand,
   type SubagentCommand,
   HISTORY_PAGE_MAX,
-} from "../remote-bridge.js";
+} from "../remote-types.js";
 import { addonCall } from "./media.js";
 import type { PhoneHost } from "./host.js";
 

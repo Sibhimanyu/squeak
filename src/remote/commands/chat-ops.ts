@@ -17,8 +17,8 @@ import {
   type ArchiveCommand,
   RENAME_MAX_CHARS,
   type QueueCommand,
-} from "../remote-bridge.js";
-import { MESSAGE_ID } from "../remote-bridge.js";
+} from "../remote-types.js";
+import { MESSAGE_ID } from "../remote-types.js";
 import type { PhoneHost } from "./host.js";
 
 /** A photo is a few chunks, and a message a few photos: this many chunks a minute, per phone. */

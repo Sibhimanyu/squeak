@@ -14,7 +14,7 @@ import {
   type ControlsCommand,
   type StatsCommand,
   readLidActionsChange,
-} from "../remote-bridge.js";
+} from "../remote-types.js";
 import type { PhoneHost } from "./host.js";
 
 /**

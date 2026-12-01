@@ -8,7 +8,7 @@ import type { ChatModel } from "../../fleet/chat-models.js";
 import { checkWorkSplit, describeSplit } from "../../fleet/work-split.js";
 import { checkAnswers, NATIVE_PERMISSION_MODES, type RemoteNative } from "../../fleet/native-phone.js";
 import { NativeHostError } from "../../native/client.js";
-import { type PairedDevice, type StartCommand, START_MIN_GAP_MS } from "../remote-bridge.js";
+import { type PairedDevice, type StartCommand, START_MIN_GAP_MS } from "../remote-types.js";
 import type { PhoneHost } from "./host.js";
 
 /** The longest note a phone may send with a No to a Squeak chat's request. */

@@ -11,7 +11,8 @@ import type { PhonePond } from "../../fleet/native-phone.js";
 import type { FlockReduction } from "../flock-thread.js";
 import type { PhoneWorkspace } from "../phone-view.js";
 import type { SubagentFeedPublisher } from "../subagent-feed.js";
-import type { RemoteActivity, RemoteBridgeDependencies, RemoteConfig } from "../remote-bridge.js";
+import type { RemoteConfig } from "../remote-types.js";
+import type { RemoteActivity, RemoteBridgeDependencies } from "../remote-deps.js";
 
 export interface PhoneHost {
   readonly deps: RemoteBridgeDependencies;
