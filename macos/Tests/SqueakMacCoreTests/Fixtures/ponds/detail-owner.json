@@ -1,6 +1,6 @@
 {
   "pond": {
-    "id": "oK5C7Ur8vznMdO_SonsMwA",
+    "id": "05G38Cyu2rmaxGl5d-CZrg",
     "name": "Orchard",
     "role": "owner",
     "memberCount": 3,
@@ -8,7 +8,7 @@
     "needsYou": 0,
     "gitRemote": "git@github.com:acme/orchard.git",
     "projectId": "proj-1",
-    "tint": "#3FB68B",
+    "tint": "#E8A33D",
     "status": "active",
     "statusLine": "Shared with 2 people.",
     "ownerName": "Sibhi",
@@ -31,7 +31,7 @@
   "cloud": false,
   "members": [
     {
-      "id": "hD4zrBj3IwK1fzhQ",
+      "id": "JBiYXBwQ5IYkcpa8",
       "name": "Sibhi",
       "email": "sibhi@example.com",
       "role": "owner",
@@ -68,7 +68,7 @@
       "you": true
     },
     {
-      "id": "tBO30xE-rvIGCTfK",
+      "id": "91WJ5ZKSWYiO1ea6",
       "name": "Aarav",
       "email": "aarav@example.com",
       "role": "member",
@@ -104,7 +104,7 @@
       "you": false
     },
     {
-      "id": "V0lnRYNjAvnHdQ6N",
+      "id": "LRccVcJOQNpqH7q5",
       "name": "Vera",
       "email": "vera@example.com",
       "role": "viewer",
@@ -142,9 +142,9 @@
   ],
   "threads": [
     {
-      "id": "k0q8RzrSccTM4A",
+      "id": "DVEKUMVaMHKrOw",
       "title": "Scratch",
-      "starter": "hD4zrBj3IwK1fzhQ",
+      "starter": "JBiYXBwQ5IYkcpa8",
       "starterName": "Sibhi",
       "nest": "Sibhi's Mac",
       "agent": "codex",
@@ -152,12 +152,12 @@
       "state": "idle",
       "private": true,
       "mode": "shared",
-      "sessionId": "97da639b-7911-4f1f-a897-5d7b26ef792e",
+      "sessionId": "2e7d4f1b-3007-408c-8e68-ac8f775332ce",
       "updatedAt": 1767268812000,
       "permissionMode": "default",
       "participants": [
         {
-          "memberId": "hD4zrBj3IwK1fzhQ",
+          "memberId": "JBiYXBwQ5IYkcpa8",
           "name": "Sibhi",
           "lastAt": "2026-01-01T12:00:11.000Z"
         }
@@ -169,9 +169,9 @@
       "stateLine": "Ready for the next message"
     },
     {
-      "id": "G4q1T3OYGr_u8Q",
+      "id": "PCeJ5XRkSugwTg",
       "title": "Fix irrigation",
-      "starter": "hD4zrBj3IwK1fzhQ",
+      "starter": "JBiYXBwQ5IYkcpa8",
       "starterName": "Sibhi",
       "nest": "Sibhi's Mac",
       "agent": "claude",
@@ -183,12 +183,12 @@
       "permissionMode": "default",
       "participants": [
         {
-          "memberId": "hD4zrBj3IwK1fzhQ",
+          "memberId": "JBiYXBwQ5IYkcpa8",
           "name": "Sibhi",
           "lastAt": "2026-01-01T12:00:02.000Z"
         }
       ],
-      "sessionId": "ab272b06-d6a4-48a9-ac7c-b974c9b100fc",
+      "sessionId": "a183f75d-529b-40a4-ba2a-aa81ba5c6049",
       "asks": true,
       "waitingOn": null,
       "starterOnline": true,
@@ -198,47 +198,47 @@
   ],
   "ripples": [
     {
-      "id": "0mjve7qvk-PCeJ",
+      "id": "0mjve7qvk-emac",
       "at": 1767268802000,
-      "actor": "hD4zrBj3IwK1fzhQ",
+      "actor": "JBiYXBwQ5IYkcpa8",
       "text": "shared Fix irrigation",
       "actorName": "Sibhi"
     },
     {
-      "id": "0mjve7qvk-kR6o",
+      "id": "0mjve7qvk-G4q1",
       "at": 1767268802000,
-      "actor": "hD4zrBj3IwK1fzhQ",
+      "actor": "JBiYXBwQ5IYkcpa8",
       "text": "joined",
       "onBehalf": {
-        "id": "V0lnRYNjAvnHdQ6N",
+        "id": "LRccVcJOQNpqH7q5",
         "name": "Vera"
       },
       "kind": "joined",
       "actorName": "Vera"
     },
     {
-      "id": "0mjve7qvk-Ni4u",
+      "id": "0mjve7qvk-vzEe",
       "at": 1767268802000,
-      "actor": "hD4zrBj3IwK1fzhQ",
+      "actor": "JBiYXBwQ5IYkcpa8",
       "text": "joined",
       "onBehalf": {
-        "id": "tBO30xE-rvIGCTfK",
+        "id": "91WJ5ZKSWYiO1ea6",
         "name": "Aarav"
       },
       "kind": "joined",
       "actorName": "Aarav"
     },
     {
-      "id": "0mjve7qvk-GruM",
+      "id": "0mjve7qvk-TC2q",
       "at": 1767268802000,
-      "actor": "hD4zrBj3IwK1fzhQ",
+      "actor": "JBiYXBwQ5IYkcpa8",
       "text": "changed what members may do",
       "actorName": "Sibhi"
     },
     {
-      "id": "0mjve7pc0-48-z",
+      "id": "0mjve7pc0-GruM",
       "at": 1767268800000,
-      "actor": "hD4zrBj3IwK1fzhQ",
+      "actor": "JBiYXBwQ5IYkcpa8",
       "text": "made the pond",
       "kind": "created",
       "actorName": "Sibhi"
@@ -247,16 +247,16 @@
   "presence": [],
   "holds": [
     {
-      "requestId": "7afbed35-9791-4beb-a6c8-4ee008951f14",
-      "by": "tBO30xE-rvIGCTfK",
+      "requestId": "494aa3cc-2e61-4929-9cfe-acbf98c1e51b",
+      "by": "91WJ5ZKSWYiO1ea6",
       "byName": "Aarav",
       "until": 1767268927000,
-      "heldBy": "tBO30xE-rvIGCTfK",
+      "heldBy": "91WJ5ZKSWYiO1ea6",
       "heldByName": "Aarav"
     }
   ],
   "me": {
-    "id": "hD4zrBj3IwK1fzhQ",
+    "id": "JBiYXBwQ5IYkcpa8",
     "name": "Sibhi",
     "role": "owner",
     "nest": "Sibhi's Mac",

@@ -2,7 +2,6 @@ import crypto from "node:crypto";
 
 import { NONCE_BYTES, TAG_BYTES } from "../shared/box-layout.js";
 import { readBlobRefs, type BlobRef } from "../shared/room-documents.js";
-import { entropyBytes } from "./crypto.js";
 
 export { readBlobRefs, type BlobRef };
 
@@ -17,7 +16,7 @@ export { readBlobRefs, type BlobRef };
 /** The blob's path, bound into its seal. */
 export const blobAad = (pondId: string, blobId: string): string => `blobs/${pondId}/${blobId}`;
 
-export const newBlobId = (): string => entropyBytes(16).toString("base64url");
+export const newBlobId = (): string => crypto.randomBytes(16).toString("base64url");
 
 export function sealBlob(
   keyBase64: string,
@@ -26,7 +25,7 @@ export function sealBlob(
   blobId: string,
   bytes: Buffer,
 ): Buffer {
-  const nonce = entropyBytes(NONCE_BYTES);
+  const nonce = crypto.randomBytes(NONCE_BYTES);
   const cipher = crypto.createCipheriv("aes-256-gcm", Buffer.from(keyBase64, "base64"), nonce);
   cipher.setAAD(Buffer.from(blobAad(pondId, blobId), "utf8"));
   const body = Buffer.concat([cipher.update(bytes), cipher.final()]);

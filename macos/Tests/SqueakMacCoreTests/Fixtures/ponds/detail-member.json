@@ -1,13 +1,13 @@
 {
   "pond": {
-    "id": "oK5C7Ur8vznMdO_SonsMwA",
+    "id": "05G38Cyu2rmaxGl5d-CZrg",
     "name": "Orchard",
     "role": "member",
     "memberCount": 3,
     "threadCount": 1,
     "needsYou": 0,
     "gitRemote": "git@github.com:acme/orchard.git",
-    "tint": "#3FB68B",
+    "tint": "#E8A33D",
     "status": "active",
     "statusLine": "You're a member of Orchard.",
     "ownerName": "Sibhi",
@@ -30,7 +30,7 @@
   "cloud": false,
   "members": [
     {
-      "id": "hD4zrBj3IwK1fzhQ",
+      "id": "JBiYXBwQ5IYkcpa8",
       "name": "Sibhi",
       "email": "sibhi@example.com",
       "role": "owner",
@@ -66,7 +66,7 @@
       "you": false
     },
     {
-      "id": "tBO30xE-rvIGCTfK",
+      "id": "91WJ5ZKSWYiO1ea6",
       "name": "Aarav",
       "email": "aarav@example.com",
       "role": "member",
@@ -103,7 +103,7 @@
       "you": true
     },
     {
-      "id": "V0lnRYNjAvnHdQ6N",
+      "id": "LRccVcJOQNpqH7q5",
       "name": "Vera",
       "email": "vera@example.com",
       "role": "viewer",
@@ -141,9 +141,9 @@
   ],
   "threads": [
     {
-      "id": "G4q1T3OYGr_u8Q",
+      "id": "PCeJ5XRkSugwTg",
       "title": "Fix irrigation",
-      "starter": "hD4zrBj3IwK1fzhQ",
+      "starter": "JBiYXBwQ5IYkcpa8",
       "starterName": "Sibhi",
       "nest": "Sibhi's Mac",
       "agent": "claude",
@@ -155,7 +155,7 @@
       "permissionMode": "default",
       "participants": [
         {
-          "memberId": "hD4zrBj3IwK1fzhQ",
+          "memberId": "JBiYXBwQ5IYkcpa8",
           "name": "Sibhi",
           "lastAt": "2026-01-01T12:00:02.000Z"
         }
@@ -171,16 +171,16 @@
   "presence": [],
   "holds": [
     {
-      "requestId": "7afbed35-9791-4beb-a6c8-4ee008951f14",
-      "by": "tBO30xE-rvIGCTfK",
+      "requestId": "494aa3cc-2e61-4929-9cfe-acbf98c1e51b",
+      "by": "91WJ5ZKSWYiO1ea6",
       "byName": "Aarav",
       "until": 1767268927000,
-      "heldBy": "tBO30xE-rvIGCTfK",
+      "heldBy": "91WJ5ZKSWYiO1ea6",
       "heldByName": "Aarav"
     }
   ],
   "me": {
-    "id": "tBO30xE-rvIGCTfK",
+    "id": "91WJ5ZKSWYiO1ea6",
     "name": "Aarav",
     "role": "member",
     "nest": "Aarav's Mac",

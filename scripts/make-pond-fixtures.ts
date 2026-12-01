@@ -7,9 +7,10 @@
  *   npx tsx scripts/make-pond-fixtures.ts           write the fixtures
  *   npx tsx scripts/make-pond-fixtures.ts --check   regenerate in memory; exit 1 if a checked-in file differs
  *
- * The run is deterministic: keys, ids and nonces come from a seeded source (`seededEntropy`) and the Flotilla clock is a
- * fixed one the script moves itself, so the same code writes the same bytes (scripts/make-pond-fixtures.test.ts runs
- * the check).
+ * The run is deterministic, and only here (no production file has a randomness hook): for the length of a run this
+ * script swaps `node:crypto`'s randomBytes, randomUUID and generateKeyPairSync, and `Date`, for a seeded source and a clock
+ * it moves itself, then restores them. The same code writes the same bytes (scripts/make-pond-fixtures.test.ts runs the
+ * check).
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -20,7 +21,6 @@ import { pathToFileURL } from "node:url";
 
 import { admitMember } from "../src/flotilla/admit-member.test-fixture.js";
 import { FlotillaBridge } from "../src/flotilla/bridge.js";
-import { newKey, seededEntropy, useEntropy } from "../src/flotilla/crypto.js";
 import { hostPortFor } from "../src/flotilla/index.js";
 import { FlotillaRoutes } from "../src/flotilla/mount.js";
 import { FlotillaService, type AccountPort } from "../src/flotilla/service.js";
@@ -41,15 +41,56 @@ const named = (name: string): AccountPort => ({
 
 export const PONDS_DIR = path.resolve("macos/Tests/SqueakMacCoreTests/Fixtures/ponds");
 
+/** SHA-256 in counter mode over a seed: the same bytes in the same order, every run. */
+function seededBytes(seed: string): (n: number) => Buffer {
+  let counter = 0;
+  return (n) => {
+    const out: Buffer[] = [];
+    for (let have = 0; have < n; have += 32) {
+      out.push(crypto.createHash("sha256").update(`${seed}:${counter++}`).digest());
+    }
+    return Buffer.concat(out).subarray(0, n);
+  };
+}
+
+/** A real P-256 key pair whose scalar comes from the seeded stream. */
+function seededKeyPair(bytes: (n: number) => Buffer): { publicKey: crypto.KeyObject; privateKey: crypto.KeyObject } {
+  const ecdh = crypto.createECDH("prime256v1");
+  for (;;) {
+    try {
+      ecdh.setPrivateKey(bytes(32));
+      break;
+    } catch {
+      // A scalar outside 1..n-1 (about 2^-32): draw again.
+    }
+  }
+  const pub = ecdh.getPublicKey();
+  const jwk = {
+    kty: "EC",
+    crv: "P-256",
+    x: pub.subarray(1, 33).toString("base64url"),
+    y: pub.subarray(33, 65).toString("base64url"),
+  };
+  return {
+    publicKey: crypto.createPublicKey({ key: jwk, format: "jwk" }),
+    privateKey: crypto.createPrivateKey({
+      key: { ...jwk, d: ecdh.getPrivateKey().toString("base64url") },
+      format: "jwk",
+    }),
+  };
+}
+
 /**
- * Every fixture this script owns, as `name.json` to its bytes. The Flotilla code takes an injected clock and entropy; the
- * native store and host (chat ids, request ids, message times) still read the wall clock and `randomUUID`, so those two
- * are pinned here for the length of the run, and always restored.
+ * Every fixture this script owns, as `name.json` to its bytes. The wall clock, `randomBytes`, `randomUUID` and EC key
+ * generation are pinned for the length of the run (the Flotilla and native code read them directly), and always restored.
  */
 export async function buildPondFixtures(): Promise<Map<string, string>> {
   const RealDate = Date;
-  const realUuid = crypto.randomUUID;
-  useEntropy(seededEntropy("squeak pond fixtures v1"));
+  const c = crypto as unknown as Record<string, unknown>;
+  const real = { randomBytes: c.randomBytes, randomUUID: c.randomUUID, generateKeyPairSync: c.generateKeyPairSync };
+  const realBytes = crypto.randomBytes;
+  const realKeys = crypto.generateKeyPairSync;
+  const bytes = seededBytes("squeak pond fixtures v1");
   // Time stands still at the script's clock; `build` moves it between steps.
   class FixedDate extends RealDate {
     constructor(...args: unknown[]) {
@@ -60,15 +101,25 @@ export async function buildPondFixtures(): Promise<Map<string, string>> {
     }
   }
   globalThis.Date = FixedDate as DateConstructor;
-  (crypto as { randomUUID: () => string }).randomUUID = newKey;
+  // Synchronous draws are seeded; the callback form (not used by this code) keeps the real source.
+  c.randomBytes = (n: number, cb?: unknown) =>
+    cb ? (realBytes as unknown as (n: number, cb: unknown) => unknown)(n, cb) : bytes(n);
+  c.randomUUID = () => {
+    const b = bytes(16);
+    b[6] = (b[6]! & 0x0f) | 0x40;
+    b[8] = (b[8]! & 0x3f) | 0x80;
+    const h = b.toString("hex");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  };
+  c.generateKeyPairSync = (type: string, options: unknown) =>
+    type === "ec" ? seededKeyPair(bytes) : (realKeys as unknown as (t: string, o: unknown) => unknown)(type, options);
   syncBuiltinESMExports();
   try {
     return await build();
   } finally {
     globalThis.Date = RealDate;
-    (crypto as { randomUUID: () => string }).randomUUID = realUuid;
+    Object.assign(c, real);
     syncBuiltinESMExports();
-    useEntropy(null);
   }
 }
 
@@ -183,8 +234,8 @@ async function build(): Promise<Map<string, string>> {
   const id = made.json.pond.id as string;
   save("list-empty-flock", await A.call("GET", "/native/ponds"));
   // 2. the people: a member and a viewer in a browser (the way in is email through the relay; here they are written)
-  await admitMember(A.service, B.service, id, "member", undefined, now);
-  await admitMember(A.service, W, id, "viewer", undefined, now);
+  await admitMember(A.service, B.service, id, "member");
+  await admitMember(A.service, W, id, "viewer");
 
   // 4. a shared thread with events, a question, and a private one
   const s = A.store.createSession({

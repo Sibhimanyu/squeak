@@ -1,8 +1,8 @@
 {
   "thread": {
-    "id": "G4q1T3OYGr_u8Q",
+    "id": "PCeJ5XRkSugwTg",
     "title": "Fix irrigation",
-    "starter": "hD4zrBj3IwK1fzhQ",
+    "starter": "JBiYXBwQ5IYkcpa8",
     "starterName": "Sibhi",
     "nest": "Sibhi's Mac",
     "agent": "claude",
@@ -14,11 +14,11 @@
     "permissionMode": "default",
     "participants": [
       {
-        "memberId": "hD4zrBj3IwK1fzhQ",
+        "memberId": "JBiYXBwQ5IYkcpa8",
         "name": "Sibhi",
         "lastAt": "2026-01-01T12:00:02.000Z"
       }
     ],
-    "sessionId": "ab272b06-d6a4-48a9-ac7c-b974c9b100fc"
+    "sessionId": "a183f75d-529b-40a4-ba2a-aa81ba5c6049"
   }
 }
