@@ -36,7 +36,7 @@ final class OnboardingController {
         window?.title = stage == nil ? "Welcome to Squeak" : "Set up Squeak"
         window?.contentView = NSHostingView(
             rootView: OnboardingView(stage: stage, finish: { [weak self] in self?.window?.close() })
-                .environment(AppModel.shared).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared))
+                .environment(AppModel.shared).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
         ActivationPolicyController.shared.willShowWindow()
         window?.makeKeyAndOrderFront(nil)
     }

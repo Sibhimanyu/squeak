@@ -24,6 +24,7 @@ extension PondsModel {
 
 struct PondHomeView: View {
     @Environment(PondsModel.self) private var pondsModel
+    @Environment(PondRoomStore.self) private var roomStore
     /// The pond's directory key; `project` reads its name.
     let key: String
     private var project: String { ponds.name(key: key) }
@@ -43,7 +44,7 @@ struct PondHomeView: View {
     private var person: String { pondsModel.myName.isEmpty ? "You" : pondsModel.myName }
     private var role: PondRole { chrome.role }
     private var chrome: PondChrome { ponds.chrome(key: key) }
-    private var room: PondRoomModel? { PondRouteView.roomProject(key, in: ponds).map { PondRoomStore.shared.model(for: $0.id, member: $0.member) } }
+    private var room: PondRoomModel? { PondRouteView.roomProject(key, in: ponds).map { roomStore.model(for: $0.id, member: $0.member) } }
 
     private var layout: PondHomeLayout {
         // Ducks mode: the host's roster is the one list of the Pond's Ducks; this Mac's chats only say what a click opens.

@@ -45,7 +45,7 @@ final class PondRoomModel {
     /// When the Room was last read up to (ms), as it was when this visit began: the "3 new" divider sits before the first thing
     /// after it and stays put for the whole visit. Remembered per Pond on this Mac; nil when the Room was never opened here.
     private(set) var visitSeenAt: Int64?
-    private var seenKey: String { "squeak.room.seenAt.\(projectId)" }
+    private var seenKey: String { RoomVisit.seenKey(projectId: projectId) }
 
     /// The newest thing in the Room when this visit's rows first drew: later arrivals were read as they came.
     private(set) var visitThrough: Int64?
@@ -62,7 +62,7 @@ final class PondRoomModel {
 
     /// The Room has been read up to its newest thing (written while it is on screen at its newest end, and as it is left).
     func markSeen(_ items: [RoomItem]) {
-        guard let t = RoomUnread.seenUpTo(items), t > (UserDefaults.standard.object(forKey: seenKey) as? Int64 ?? 0) else { return }
+        guard let t = RoomVisit.markToWrite(newest: RoomUnread.seenUpTo(items), stored: UserDefaults.standard.object(forKey: seenKey) as? Int64) else { return }
         UserDefaults.standard.set(t, forKey: seenKey)
     }
 
@@ -75,7 +75,7 @@ final class PondRoomModel {
     private func client(_ host: NativeHostClient) -> RoomClient { RoomClient(host: host, member: member) }
 
     /// What a Member sees when the Owner's Mac does not name itself (a stream frame without a sentence).
-    static let ownerAwayLine = "The Owner\u{2019}s Mac is offline; Ducks will pick this up when it\u{2019}s back"
+    static let ownerAwayLine = RoomOwnerLine.away
 
     /// Reads the room, then follows its stream until the task is cancelled.
     func run(host: NativeHostClient) async {
@@ -96,7 +96,7 @@ final class PondRoomModel {
             case .turn(let t): feed.upsert(turn: t)
             case .task(let j): feed.upsert(job: j)
             case .thread(let t): feed.upsert(thread: t)
-            case .owner(let line): ownerOffline = line.map { $0.isEmpty ? Self.ownerAwayLine : $0 }
+            case .owner(let line): ownerOffline = RoomOwnerLine.streamed(line)
             case .reconnected: await catchUp(client)
             }
         }
@@ -159,10 +159,9 @@ final class PondRoomModel {
 
     /// A message to the whole room (or to a person, whose name leads it).
     func send(_ text: String, attachments: [OutgoingAttachment] = [], host: NativeHostClient) async {
-        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty || !attachments.isEmpty else { return }
+        let clean = RoomPostRules.clean(text)
+        guard RoomPostRules.accepts(text: text, attachmentCount: attachments.count, member: member) else { return }
         let level: RoomLevel = .room
-        guard !member || attachments.isEmpty else { return }
         let id = feed.addPending(
             text: clean, level: level, author: RoomAuthor(kind: .person, name: "You"), at: Int64(Date().timeIntervalSince1970 * 1000),
             attachments: attachments.map(\.placeholder))
@@ -185,7 +184,7 @@ final class PondRoomModel {
             do {
                 let queued = try await client(host).queueTask(pond: projectId, messageId: messageId)
                 feed.queueJob(key)
-                if queued.offline { ownerOffline = queued.line ?? Self.ownerAwayLine }
+                if queued.offline { ownerOffline = RoomOwnerLine.queued(queued.line) }
             } catch { feed.failJob(key, message: RoomTasks.refusal(error)) }
             return
         }
@@ -198,7 +197,7 @@ final class PondRoomModel {
         if member {
             // Queued for the Owner's Mac like any Member message; the reply shows when it has applied it.
             if let queued = try? await client(host).queue(pond: projectId, text: text, replyTo: cardId), queued.offline {
-                ownerOffline = queued.line ?? Self.ownerAwayLine
+                ownerOffline = RoomOwnerLine.queued(queued.line)
             }
             return
         }
@@ -256,7 +255,7 @@ final class PondRoomModel {
             // by text), so a message sent while that Mac is away keeps reading as waiting.
             do {
                 let queued = try await client(host).queue(pond: projectId, text: text)
-                if queued.offline { ownerOffline = queued.line ?? Self.ownerAwayLine }
+                if queued.offline { ownerOffline = RoomOwnerLine.queued(queued.line) }
             } catch { feed.markFailed(pendingId: pendingId) }
             return
         }
@@ -270,16 +269,15 @@ final class PondRoomModel {
     }
 }
 
-/// One model per project, so leaving the room and coming back keeps what was read.
-@MainActor
+/// One model per project, so leaving the room and coming back keeps what was read. A feature model injected by environment
+/// at every window root (05.18); `.shared` is for the roots that inject it and for non-view callers (the rail warmer, the
+/// pond workspace, snapshots).
+@MainActor @Observable
 final class PondRoomStore {
     static let shared = PondRoomStore()
-    private var models: [String: PondRoomModel] = [:]
+    @ObservationIgnored private var registry = KeyedRegistry<PondRoomModel>()
     func model(for projectId: String, member: Bool = false) -> PondRoomModel {
-        if let m = models[projectId] { return m }
-        let m = PondRoomModel(projectId: projectId, member: member)
-        models[projectId] = m
-        return m
+        registry.value(for: projectId) { PondRoomModel(projectId: projectId, member: member) }
     }
 }
 
@@ -289,6 +287,7 @@ final class PondRoomStore {
 /// (`RoomRightColumn`).
 struct PondRoomView: View {
     @Environment(PondsModel.self) private var pondsModel
+    @Environment(PondRoomStore.self) private var roomStore
     let projectId: String
     /// A Member's view of the Owner's Room (the id is the pond's): read and post, nothing else.
     var member = false
@@ -306,7 +305,7 @@ struct PondRoomView: View {
     @State private var ledger = RoomFadeLedger()
     @State private var openNote: String?
 
-    private var room: PondRoomModel { PondRoomStore.shared.model(for: projectId, member: member) }
+    private var room: PondRoomModel { roomStore.model(for: projectId, member: member) }
 
     /// Why a Member cannot post (the Owner turned messaging off, or the role only watches); nil when they can.
     private var postBlock: String? {

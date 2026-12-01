@@ -318,6 +318,7 @@ struct RailArtifactsPopover: View {
 struct RailTasksPopover: View {
     let pick: (TabItem) -> Void
     @Environment(AppModel.self) private var model
+    @Environment(PondRoomStore.self) private var roomStore
 
     var body: some View {
         RailListFrame {
@@ -338,13 +339,13 @@ struct RailTasksPopover: View {
         }
     }
 
-    private func rows() -> [RailTaskRow] { RailTaskRows.current(model: model) }
+    private func rows() -> [RailTaskRow] { RailTaskRows.current(model: model, rooms: roomStore) }
 }
 
 @MainActor enum RailTaskRows {
-    static func current(model: AppModel) -> [RailTaskRow] {
+    static func current(model: AppModel, rooms: PondRoomStore) -> [RailTaskRow] {
         guard let workspace = model.pondWorkspace else { return [] }
-        let feed = PondRoomStore.shared.model(for: workspace.project.id).feed
+        let feed = rooms.model(for: workspace.project.id).feed
         return RailTasks.rows(feed.jobs, threads: feed.threads)
     }
 }
@@ -356,10 +357,11 @@ struct RailTaskPreview: View {
     let taskId: String
     let workspace: PondWorkspace
     @Environment(AppModel.self) private var model
+    @Environment(PondRoomStore.self) private var roomStore
 
     var body: some View {
-        let feed = PondRoomStore.shared.model(for: workspace.project.id).feed
-        let row = RailTaskRows.current(model: model).first { $0.id == taskId }
+        let feed = roomStore.model(for: workspace.project.id).feed
+        let row = RailTaskRows.current(model: model, rooms: roomStore).first { $0.id == taskId }
         let task = feed.jobs.first { $0.id == taskId }
         ScrollView {
             VStack(alignment: .leading, spacing: Space.m) {
@@ -386,7 +388,7 @@ struct RailTaskPreview: View {
     }
 
     private func openDuck(_ row: RailTaskRow) {
-        guard let sessionId = RailTasks.duckSessionId(forTask: row.id, in: RailTaskRows.current(model: model)) else { return }
+        guard let sessionId = RailTasks.duckSessionId(forTask: row.id, in: RailTaskRows.current(model: model, rooms: roomStore)) else { return }
         _ = model.openFromPond(.duck(sessionId), pond: workspace.pond, page: RoomViewPref.shared.mode(for: workspace.pond))
         RailPopoverState.shared.close()
     }

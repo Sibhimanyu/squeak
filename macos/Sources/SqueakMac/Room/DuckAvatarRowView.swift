@@ -18,9 +18,9 @@ struct DuckAvatarRowView: View {
     static func isAvailable(pond key: String, in pondsModel: PondsModel) -> Bool { pondsModel.native(key: key) != nil }
 
     /// Whether the row draws anything now: false while nobody is open (the page's header then carries the sidebar clearance).
-    static func isShown(pond key: String, place: DuckRowPlace, in pondsModel: PondsModel) -> Bool {
+    static func isShown(pond key: String, place: DuckRowPlace, in pondsModel: PondsModel, rooms: PondRoomStore) -> Bool {
         guard let project = pondsModel.native(key: key) else { return false }
-        let threads = PondRoomStore.shared.model(for: project.id).feed.threads
+        let threads = rooms.model(for: project.id).feed.threads
         let ducks = RoomRosterStore.shared.model(for: project.id).list
         return !DuckAvatarRow.build(roster: RoomRoster.roster(ducks, threads: threads), place: place).isEmpty
     }
@@ -43,9 +43,10 @@ private struct DuckAvatarRowContent: View {
     let place: DuckRowPlace
     let leadingInset: CGFloat
     @Environment(AppModel.self) private var model
+    @Environment(PondRoomStore.self) private var roomStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var room: PondRoomModel { PondRoomStore.shared.model(for: projectId) }
+    private var room: PondRoomModel { roomStore.model(for: projectId) }
     private var roster: RoomRosterModel { RoomRosterStore.shared.model(for: projectId) }
 
     var body: some View {

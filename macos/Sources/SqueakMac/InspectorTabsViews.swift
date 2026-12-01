@@ -68,6 +68,7 @@ struct InspectorPlusMenu<Glyph: View>: View {
 /// The right zone beside a pond page: the always-there strip (Pond pinned first), then the selected tab.
 struct PondInspectorZone: View {
     @Environment(PondsModel.self) private var pondsModel
+    @Environment(PondRoomStore.self) private var roomStore
     let projectId: String
     let key: String
     let width: CGFloat
@@ -172,7 +173,7 @@ struct PondInspectorZone: View {
     @ViewBuilder private func content(_ tab: RightTab) -> some View {
         switch tab {
         case .pond, .panel:
-            RoomInspector(key: key, room: PondRoomStore.shared.model(for: projectId))
+            RoomInspector(key: key, room: roomStore.model(for: projectId))
         case .code:
             CodePanelView(session: model.selectedSession, fixedTab: .changes)
         case .files:
