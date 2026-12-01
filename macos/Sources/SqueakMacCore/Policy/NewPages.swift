@@ -6,8 +6,8 @@ public enum NewPage: Equatable, Sendable {
     case branch(projectId: String, source: NewBranchPreset = .newFromDefault)
     /// A thread in a branch; both nil means "the most recently active branch".
     case thread(projectId: String?, workspaceId: String?)
-    /// A chat in a Conductor workspace (its ticked workspace), started through the daemon.
-    case conductorThread(workspaceId: String)
+    /// A chat in a host app's workspace (its ticked workspace), started through the daemon.
+    case hostThread(workspaceId: String)
 }
 
 /// Which choice the New branch page opens with (the pond menu's items).
@@ -65,7 +65,14 @@ public enum NewEntry: Equatable, Sendable {
     case branchPlus(projectId: String, workspaceId: String)
     /// ⌘N and the command palette: no place is named.
     case newThreadShortcut
-    case conductorWorkspacePlus(workspaceId: String)
+    /// The "+" on a place of a kind the host owns.
+    case placeKind(PlaceKind)
+}
+
+/// A kind of place a creation can be asked for, named for what it is, not for the add-on that supplies it.
+public enum PlaceKind: Equatable, Sendable {
+    /// A workspace a host app owns (an add-on lists it), by its workspace id.
+    case hostWorkspace(String)
 }
 
 public enum NewPages {
@@ -83,7 +90,7 @@ public enum NewPages {
         guard !hasPond else { return (page, false) }
         switch page {
         case .thread, .branch: return (.pond, true)
-        case .pond, .conductorThread: return (page, false)
+        case .pond, .hostThread: return (page, false)
         }
     }
 
@@ -93,7 +100,7 @@ public enum NewPages {
         case .pondPlus(let p, let src): .branch(projectId: p, source: src)
         case .branchPlus(let p, let w): .thread(projectId: p, workspaceId: w)
         case .newThreadShortcut: .thread(projectId: nil, workspaceId: nil)
-        case .conductorWorkspacePlus(let w): .conductorThread(workspaceId: w)
+        case .placeKind(.hostWorkspace(let w)): .hostThread(workspaceId: w)
         }
     }
 }
@@ -420,7 +427,7 @@ public enum NewThreadRules {
     public static func offersSplit(agent: NewChatAgent) -> Bool { agent == .claude }
 
     /// The `split` sent with the first message: nil unless it is on, the agent is Claude, and a worker is named.
-    /// `planFirst` is for a Conductor workspace, which has no plan mode of its own to hold the changes; a native thread
+    /// `planFirst` is for a host-app workspace, which has no plan mode of its own to hold the changes; a native thread
     /// holds them through its permission mode.
     public static func split(agent: NewChatAgent, on: Bool, code: String?, run: String?, planFirst: Bool = false) -> WorkSplit? {
         guard on, offersSplit(agent: agent), code != nil || run != nil else { return nil }

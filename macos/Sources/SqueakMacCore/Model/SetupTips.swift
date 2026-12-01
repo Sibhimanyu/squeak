@@ -9,12 +9,13 @@ public enum TipDestination: Sendable, Equatable {
 /// One suggestion shown in the menu-bar panel after setup. Each says what it gives, in one calm sentence.
 public enum Tip: String, CaseIterable, Sendable, Codable {
     // Declaration order is the order they are offered in when several are due.
-    case replyIntoConductor, answerTerminalAgents, keepAwake, phoneCalls, notificationRules, quickShortcut
+    case replyIntoHost = "replyIntoConductor"
+    case answerTerminalAgents, keepAwake, phoneCalls, notificationRules, quickShortcut
 
     public var title: String {
         switch self {
         case .keepAwake: "Keep this Mac awake"
-        case .replyIntoConductor: "Reply into Conductor's window"
+        case .replyIntoHost: "Reply into Conductor's window"
         case .answerTerminalAgents: "Answer Terminal agents"
         case .quickShortcut: "Quick-message shortcut"
         case .phoneCalls: "Phone calls and PIN"
@@ -25,7 +26,7 @@ public enum Tip: String, CaseIterable, Sendable, Codable {
     public var detail: String {
         switch self {
         case .keepAwake: "Your phone can only reach this Mac while it is awake. Choose how long to keep it up."
-        case .replyIntoConductor: "Allow Squeak Hands, so your replies are typed into Conductor's own window and stream live."
+        case .replyIntoHost: "Allow Squeak Hands, so your replies are typed into Conductor's own window and stream live."
         case .answerTerminalAgents: "Allow Squeak Hands to control Terminal, so you can answer a claude or codex there."
         case .quickShortcut: "Double-tap Control to message an agent from anywhere. It needs Input Monitoring, then a relaunch."
         case .phoneCalls: "An agent has waited a while. Squeak can ring you, and a PIN keeps the call yours."
@@ -36,7 +37,7 @@ public enum Tip: String, CaseIterable, Sendable, Codable {
     public var actionTitle: String {
         switch self {
         case .keepAwake: "Set up"
-        case .replyIntoConductor, .answerTerminalAgents, .quickShortcut: "Allow"
+        case .replyIntoHost, .answerTerminalAgents, .quickShortcut: "Allow"
         case .phoneCalls: "Open phone calls"
         case .notificationRules: "Fewer?"
         }
@@ -45,7 +46,7 @@ public enum Tip: String, CaseIterable, Sendable, Codable {
     public var destination: TipDestination {
         switch self {
         case .keepAwake: .settings(.awake)
-        case .replyIntoConductor: .permission(.accessibility)
+        case .replyIntoHost: .permission(.accessibility)
         case .answerTerminalAgents: .permission(.automation)
         case .quickShortcut: .permission(.inputMonitoring)
         case .phoneCalls: .settings(.voice)
@@ -183,7 +184,7 @@ public struct TipHistory: Sendable, Equatable, Codable {
             guard let pairedAt, !facts.awakeSetUp else { return false }
             let limit = calendar.date(byAdding: .day, value: Self.keepAwakeWindowDays, to: pairedAt) ?? pairedAt
             return now < limit
-        case .replyIntoConductor:
+        case .replyIntoHost:
             return accessibilityFallbackAt != nil && facts.accessibilityGranted != true
         case .answerTerminalAgents:
             return terminalAutomationFailedAt != nil && facts.automationGranted != true

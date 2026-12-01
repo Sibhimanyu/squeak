@@ -6,7 +6,7 @@ import Foundation
 // unless an add-on replaces it), and the app draws what it describes. Nothing in core or the app names an add-on.
 
 /// What a Conductor link, whoever provides it, tells the setup checklist.
-public struct ConductorLinkReading: Sendable, Equatable {
+public struct HostLinkReading: Sendable, Equatable {
     public enum State: Sendable, Equatable {
         case connected
         case notInstalled
@@ -18,10 +18,10 @@ public struct ConductorLinkReading: Sendable, Equatable {
 
     public var state: State
     public var message: String
-    public var conductorInstalled: Bool
+    public var hostInstalled: Bool
 
-    public init(state: State, message: String = "", conductorInstalled: Bool = true) {
-        self.state = state; self.message = message; self.conductorInstalled = conductorInstalled
+    public init(state: State, message: String = "", hostInstalled: Bool = true) {
+        self.state = state; self.message = message; self.hostInstalled = hostInstalled
     }
 }
 
@@ -122,9 +122,9 @@ public struct AddonPage: Sendable {
 
 /// A way to link Squeak to Conductor beyond typing into its window: the Settings › Conductor page and the setup step.
 @MainActor
-public protocol ConductorLinkAddon: AnyObject {
+public protocol HostLinkAddon: AnyObject {
     /// What the setup checklist reads; nil until the first reading.
-    var reading: ConductorLinkReading? { get }
+    var reading: HostLinkReading? { get }
     /// The daemon predates the add-on's routes.
     var needsServiceUpdate: Bool { get }
     /// A setup or reset is in flight.
@@ -139,15 +139,15 @@ public protocol ConductorLinkAddon: AnyObject {
     func isLinkProblem(_ text: String?) -> Bool
 }
 
-/// Where add-ons register. Reading `hasConductorLink` is allowed from anywhere; registering is the app's, once.
+/// Where add-ons register. Reading `hasHostLink` is allowed from anywhere; registering is the app's, once.
 @MainActor
 public final class AddonRegistry {
     public static let shared = AddonRegistry()
 
     /// Whether a Conductor link add-on is registered: the Conductor settings page and setup step exist only then.
-    public nonisolated static var hasConductorLink: Bool { conductorLinkFlag.value }
+    public nonisolated static var hasHostLink: Bool { hostLinkFlag.value }
 
-    public private(set) var conductorLink: (any ConductorLinkAddon)?
+    public private(set) var hostLink: (any HostLinkAddon)?
     /// The add-ons this build carries (all inert until the daemon says they are enabled).
     public private(set) var apps: [any AppAddon] = []
 
@@ -158,20 +158,20 @@ public final class AddonRegistry {
 
     public func app(id: String) -> (any AppAddon)? { apps.first { $0.id == id } }
 
-    public func register(conductorLink link: any ConductorLinkAddon) {
-        conductorLink = link
-        conductorLinkFlag.value = true
+    public func register(hostLink link: any HostLinkAddon) {
+        hostLink = link
+        hostLinkFlag.value = true
     }
 
     /// For tests.
     public func removeAll() {
-        conductorLink = nil
+        hostLink = nil
         apps = []
-        conductorLinkFlag.value = false
+        hostLinkFlag.value = false
     }
 }
 
-private let conductorLinkFlag = LockedFlag()
+private let hostLinkFlag = LockedFlag()
 
 private final class LockedFlag: @unchecked Sendable {
     private let lock = NSLock()

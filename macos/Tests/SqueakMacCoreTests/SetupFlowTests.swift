@@ -2,14 +2,14 @@ import XCTest
 @testable import SqueakMacCore
 
 final class SetupFlowTests: XCTestCase {
-    private let both = AgentDetection(claudeCode: true, codex: true, conductor: false)
+    private let both = AgentDetection(claudeCode: true, codex: true, hostApp: false)
 
     private func facts(
         service: SetupServiceFact = .running, hooks: HooksStatus? = nil, detection: AgentDetection? = nil,
         signedIn: Bool = false, phone: Bool = false, busy: Bool = false
     ) -> SetupFlowFacts {
         SetupFlowFacts(
-            setup: SetupFacts(service: service, hooks: hooks, conductorInstalled: false),
+            setup: SetupFacts(service: service, hooks: hooks, hostInstalled: false),
             detection: detection ?? both, hasActiveSession: false, signedIn: signedIn, phonePaired: phone, connectBusy: busy)
     }
 
@@ -19,7 +19,7 @@ final class SetupFlowTests: XCTestCase {
     func testDetection() {
         let present: Set<String> = ["/h/.claude", "/opt/bin/codex", "/Applications/Conductor.app"]
         let d = AgentDetection.detect(home: "/h", pathDirs: ["/usr/bin", "/opt/bin"], exists: present.contains)
-        XCTAssertEqual(d, AgentDetection(claudeCode: true, codex: true, conductor: true))
+        XCTAssertEqual(d, AgentDetection(claudeCode: true, codex: true, hostApp: true))
         let none = AgentDetection.detect(home: "/h", pathDirs: ["/usr/bin"], exists: { _ in false })
         XCTAssertFalse(none.anyAgent)
         let onPath = AgentDetection.detect(home: "/h", pathDirs: ["/usr/local/bin"], exists: { $0 == "/usr/local/bin/claude" })
@@ -126,7 +126,7 @@ final class SetupFlowTests: XCTestCase {
     }
 
     func testConductorIsNotPartOfSetup() {
-        let withConductor = AgentDetection(claudeCode: true, conductor: true)
+        let withConductor = AgentDetection(claudeCode: true, hostApp: true)
         let f = SetupFlow(facts(hooks: installed, detection: withConductor))
         XCTAssertEqual(f.connectRows.map(\.id), ["service", "hooks"])
         XCTAssertTrue(f.connectReady)

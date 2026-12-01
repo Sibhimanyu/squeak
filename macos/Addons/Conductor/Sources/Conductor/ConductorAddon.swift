@@ -20,7 +20,7 @@ public final class ConductorAddon: AppAddon {
     public private(set) var workspaces: [ConductorWorkspaceItem]?
     public private(set) var problem: String?
     /// A development add-on's own link to Conductor (the relay); its page shows under this one.
-    @ObservationIgnored public var link: (any ConductorLinkAddon)?
+    @ObservationIgnored public var link: (any HostLinkAddon)?
 
     public init(client: DaemonClient, database: ConductorDatabase = ConductorDatabase(), picks: ConductorPicksCache = ConductorPicksCache()) {
         self.client = client

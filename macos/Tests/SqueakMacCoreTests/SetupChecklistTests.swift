@@ -5,7 +5,7 @@ import Testing
 @Suite("Setup checklist")
 struct SetupChecklistTests {
     private let installed = HooksStatus(state: .installed, message: "Hooks are installed.")
-    private let connected = ConductorLinkReading(state: .connected)
+    private let connected = HostLinkReading(state: .connected)
 
     private func ready(_ tweak: (inout SetupFacts) -> Void = { _ in }) -> SetupFacts {
         var f = SetupFacts(service: .running, hooks: installed, linkAvailable: true, link: connected, notifications: .authorized, inputMonitoringOK: true, channelsConfigured: true)
@@ -20,13 +20,13 @@ struct SetupChecklistTests {
     }
 
     @Test func orderIsFixed() {
-        #expect(SetupChecklist(SetupFacts(linkAvailable: true)).steps.map(\.id) == [.service, .hooks, .conductor, .notifications, .hotkey, .hands, .channels])
+        #expect(SetupChecklist(SetupFacts(linkAvailable: true)).steps.map(\.id) == [.service, .hooks, .hostLink, .notifications, .hotkey, .hands, .channels])
     }
 
     @Test func freshMacHasTheServiceFirstAndOthersBlocked() {
-        let c = SetupChecklist(SetupFacts(service: .notInstalled, linkAvailable: true, conductorInstalled: true))
+        let c = SetupChecklist(SetupFacts(service: .notInstalled, linkAvailable: true, hostInstalled: true))
         #expect(c.step(.service).state == .todo && c.step(.service).action == .installService)
-        #expect(c.step(.hooks).state == .blocked && c.step(.conductor).state == .blocked)
+        #expect(c.step(.hooks).state == .blocked && c.step(.hostLink).state == .blocked)
         #expect(c.primary == .service && !c.isComplete)
     }
 
@@ -64,18 +64,18 @@ struct SetupChecklistTests {
     }
 
     @Test func conductorStates() {
-        func c(_ tweak: (inout SetupFacts) -> Void) -> SetupStep { SetupChecklist(ready(tweak)).step(.conductor) }
+        func c(_ tweak: (inout SetupFacts) -> Void) -> SetupStep { SetupChecklist(ready(tweak)).step(.hostLink) }
         #expect(c { _ in }.state == .done)
-        #expect(c { $0.link = ConductorLinkReading(state: .pending, message: "Not set up") }.state == .todo)
-        #expect(c { $0.link = ConductorLinkReading(state: .pending, message: "Not set up") }.why == "Not set up")
-        #expect(c { $0.link = ConductorLinkReading(state: .pending) }.secondaryAction == .skipConductor)
-        #expect(c { $0.link = ConductorLinkReading(state: .failed) }.state == .error)
+        #expect(c { $0.link = HostLinkReading(state: .pending, message: "Not set up") }.state == .todo)
+        #expect(c { $0.link = HostLinkReading(state: .pending, message: "Not set up") }.why == "Not set up")
+        #expect(c { $0.link = HostLinkReading(state: .pending) }.secondaryAction == .skipHost)
+        #expect(c { $0.link = HostLinkReading(state: .failed) }.state == .error)
         #expect(c { $0.link = nil; $0.service = .notInstalled }.state == .blocked)
         #expect(c { $0.link = nil; $0.linkNeedUpdate = true }.state == .error)
-        #expect(c { $0.conductorInstalled = false; $0.link = nil }.state == .optional)
-        #expect(c { $0.link = ConductorLinkReading(state: .notInstalled) }.required == false)
-        #expect(c { $0.link = ConductorLinkReading(state: .pending); $0.conductorSkipped = true }.state == .optional)
-        #expect(c { $0.link = ConductorLinkReading(state: .pending); $0.conductorSkipped = true }.required == false)
+        #expect(c { $0.hostInstalled = false; $0.link = nil }.state == .optional)
+        #expect(c { $0.link = HostLinkReading(state: .notInstalled) }.required == false)
+        #expect(c { $0.link = HostLinkReading(state: .pending); $0.hostSkipped = true }.state == .optional)
+        #expect(c { $0.link = HostLinkReading(state: .pending); $0.hostSkipped = true }.required == false)
     }
 
     @Test func notificationAndHotkeyStates() {
@@ -90,7 +90,7 @@ struct SetupChecklistTests {
 
     @Test func handsIsNeverClaimedGranted() {
         #expect(SetupChecklist(ready()).step(.hands).state == .optional)
-        let down = SetupChecklist(ready { $0.link = ConductorLinkReading(state: .pending) }).step(.hands)
+        let down = SetupChecklist(ready { $0.link = HostLinkReading(state: .pending) }).step(.hands)
         #expect(down.state == .optional && down.action == .openAccessibility)
         for f in [SetupFacts(), ready(), ready { $0.link = nil }] { #expect(SetupChecklist(f).step(.hands).state != .done) }
     }
@@ -102,16 +102,16 @@ struct SetupChecklistTests {
 
     @Test func primaryIsTheFirstUnfinishedRequiredStep() {
         #expect(SetupChecklist(ready { $0.hooks = nil }).primary == nil)
-        #expect(SetupChecklist(ready { $0.hooks = nil; $0.link = ConductorLinkReading(state: .pending) }).primary == .conductor)
-        #expect(SetupChecklist(ready { $0.link = ConductorLinkReading(state: .pending) }).primary == .conductor)
+        #expect(SetupChecklist(ready { $0.hooks = nil; $0.link = HostLinkReading(state: .pending) }).primary == .hostLink)
+        #expect(SetupChecklist(ready { $0.link = HostLinkReading(state: .pending) }).primary == .hostLink)
         #expect(SetupChecklist(ready { $0.service = .failed("x") }).primary == .service)
     }
 
     @Test func optionalStepsNeverBlockComplete() {
         let c = SetupChecklist(ready { $0.notifications = .denied; $0.inputMonitoringOK = false; $0.channelsConfigured = false })
         #expect(c.isComplete && c.primary == nil && c.requiredRemaining == 0)
-        #expect(SetupChecklist(ready { $0.link = ConductorLinkReading(state: .pending); $0.conductorSkipped = true }).isComplete)
-        #expect(SetupChecklist(ready { $0.conductorInstalled = false; $0.link = nil }).isComplete)
+        #expect(SetupChecklist(ready { $0.link = HostLinkReading(state: .pending); $0.hostSkipped = true }).isComplete)
+        #expect(SetupChecklist(ready { $0.hostInstalled = false; $0.link = nil }).isComplete)
         #expect(SetupChecklist(ready { $0.hooks = nil }).isComplete)
     }
 

@@ -9,7 +9,7 @@ import Testing
         #expect(NewPages.page(for: .pondPlus(projectId: "p", source: .forIssue)) == .branch(projectId: "p", source: .forIssue))
         #expect(NewPages.page(for: .branchPlus(projectId: "p", workspaceId: "w")) == .thread(projectId: "p", workspaceId: "w"))
         #expect(NewPages.page(for: .newThreadShortcut) == .thread(projectId: nil, workspaceId: nil))
-        #expect(NewPages.page(for: .conductorWorkspacePlus(workspaceId: "c")) == .conductorThread(workspaceId: "c"))
+        #expect(NewPages.page(for: .placeKind(.hostWorkspace("c"))) == .hostThread(workspaceId: "c"))
     }
 
     @Test func noPondSendsThreadsAndStreamsToNewPond() {

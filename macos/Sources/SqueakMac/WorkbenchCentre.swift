@@ -582,8 +582,8 @@ private struct WorkbenchTabs: View {
                             model.openStart(pondKey: PondsModel.shared.key(forProject: pid))
                         } else if let native = model.nativeWorkspace(of: workspace) {
                             model.openNewThread(projectId: native.projectId, workspaceId: native.id)
-                        } else if let conductorWorkspace = workspace.chats.first?.hostWorkspaceId {
-                            model.openNewThread(hostWorkspaceId: conductorWorkspace)
+                        } else if let hostWorkspace = workspace.chats.first?.hostWorkspaceId {
+                            model.openNewThread(hostWorkspaceId: hostWorkspace)
                         } else {
                             model.openNewThread()
                         }

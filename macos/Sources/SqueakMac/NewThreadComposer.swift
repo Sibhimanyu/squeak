@@ -11,7 +11,7 @@ final class NewThreadState {
     var branches: [NativeWorkspace] = []
     var place: NativeWorkspace?
     /// Set when the thread starts in a Conductor workspace (its ticked workspace) rather than a Squeak branch.
-    var conductorWorkspace: NewChatWorkspace?
+    var hostWorkspace: NewChatWorkspace?
     /// A named place shows as plain text; none named gets the compact picker.
     var fixedPlace = false
     var loading = true
@@ -42,7 +42,7 @@ final class NewThreadState {
     var people: Int? { pond.flatMap { PondsModel.shared.detail(key: PondsModel.shared.key(forProject: $0.projectId))?.members.count } }
     /// Which line the page shows above the message box when ducks do not own their branch.
     var placeKind: NewChatIn.PlaceLine {
-        NewChatIn.placeLine(conductorWorkspace: conductorWorkspace != nil, fixedPlace: fixedPlace, hasPond: pond != nil, hasMain: main != nil)
+        NewChatIn.placeLine(hostWorkspace: hostWorkspace != nil, fixedPlace: fixedPlace, hasPond: pond != nil, hasMain: main != nil)
     }
     /// Ducks own their branch and no Stream was named (`PondStartDoor`): the Duck starts in the Pond's folder, with no place line.
     var startsPondWide: Bool { pond?.pondWide == true }
@@ -78,18 +78,18 @@ final class NewThreadState {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
 
     var pondName: String? {
-        if let c = conductorWorkspace { return c.repoName }
+        if let c = hostWorkspace { return c.repoName }
         return place.flatMap { p in projects.first { $0.id == p.projectId }?.name }
     }
     var branchName: String? {
-        if let c = conductorWorkspace { return c.branch }
+        if let c = hostWorkspace { return c.branch }
         return place?.displayTitle
     }
-    var folder: String? { conductorWorkspace?.path ?? ((startsInMain || startsPondWide) ? main?.rootPath : nil) ?? place?.path }
+    var folder: String? { hostWorkspace?.path ?? ((startsInMain || startsPondWide) ? main?.rootPath : nil) ?? place?.path }
     /// Why a picture cannot be added yet: it is saved in the Duck's folder, which a Duck that has not started may not have.
     /// Saying so on paste is the fix for the silent nothing; nil once the folder is known.
     var imagesUnavailable: String? { folder == nil ? "This Duck has no folder yet, so it can't hold an image. Start it, then paste the image into the chat." : nil }
-    var hasPlace: Bool { place != nil || conductorWorkspace != nil || startsInMain || startsPondWide }
+    var hasPlace: Bool { place != nil || hostWorkspace != nil || startsInMain || startsPondWide }
 
     /// The thread runs on the pond owner's Mac (a signed request): there is no place on this Mac to name.
     var runsOnOwner: Bool { pond?.runsOnOwner == true }
@@ -115,7 +115,7 @@ final class NewThreadState {
         noTarget = false
         images.clear()
         place = nil
-        conductorWorkspace = nil
+        hostWorkspace = nil
         fixedPlace = hostWorkspaceId != nil || (projectId != nil && workspaceId != nil)
         loading = true
         starting = false
@@ -131,7 +131,7 @@ final class NewThreadState {
             form.applyDaemonDefaults(pond?.defaults)
             if let hostWorkspaceId {
                 if case .success(let list) = await model.newChatWorkspaces(), let w = list.first(where: { $0.id == hostWorkspaceId }) {
-                    conductorWorkspace = w
+                    hostWorkspace = w
                     form.choose(agent: w.defaultAgent)
                 } else if self.error == nil { self.error = "That workspace isn't listed in Conductor any more." }
             } else {
@@ -213,7 +213,7 @@ final class NewThreadState {
         // The page stays and the box stays open: it empties for what is typed next, which is held until the host confirms.
         // The first message comes back into the box if the start fails.
         let original = form.text
-        let holdable = conductorWorkspace == nil && pond?.runsOnOwner != true && !model.demoMode
+        let holdable = hostWorkspace == nil && pond?.runsOnOwner != true && !model.demoMode
         duck.begin(holds: holdable)
         if holdable { form.text = "" }
         let role = form.roleRequest
@@ -225,7 +225,7 @@ final class NewThreadState {
             guard let self else { return }
             var problem: String?
             var started = false
-            if let c = conductorWorkspace {
+            if let c = hostWorkspace {
                 let r = await model.startChat(workspaceId: c.id, agent: form.agent, text: text, model: modelId, thinking: form.effort,
                                               split: NewThreadRules.split(agent: form.agent, on: splitOn, code: splitCode, run: splitRun,
                                                                           planFirst: form.planFirst),
@@ -373,7 +373,7 @@ struct NewThreadComposer: View {
                 }
                 if state.duck.canRetry { Button(DuckStart.retryLabel) { start() }.buttonStyle(SecondaryButtonStyle()).disabled(!state.canStart) }
                 ReportProblemButton(problem: e, place: "New duck")
-                if model.addons.conductorLink?.isLinkProblem(e) == true {
+                if model.addons.hostLink?.isLinkProblem(e) == true {
                     Button("Open Extensions settings") { model.openSettings(.addons) }.buttonStyle(SecondaryButtonStyle())
                 }
             }
@@ -400,7 +400,7 @@ struct NewThreadComposer: View {
             }
         } else if let pond = state.pond {
             pondPlaceLine(pond)
-        } else if state.fixedPlace || state.conductorWorkspace != nil {
+        } else if state.fixedPlace || state.hostWorkspace != nil {
             crumb(pond: state.pondName, branch: state.branchName)
         } else {
             SqueakMenu {

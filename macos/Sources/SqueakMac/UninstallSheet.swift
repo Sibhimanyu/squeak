@@ -172,7 +172,7 @@ struct UninstallSheet: View {
         let r = model.result
         if r?.ok == true, let done = r?.done {
             Text("Squeak is removed from this Mac").font(Typo.heading).foregroundStyle(Theme.ink)
-            if done.restartConductor {
+            if done.restartHost {
                 Footnote("Restart the app that was handed back (Conductor) once so it stops using Squeak.")
             }
             if !done.offMac.isEmpty {

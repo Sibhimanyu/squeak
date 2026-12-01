@@ -1,7 +1,7 @@
 import Foundation
 
 public enum SetupStepID: String, CaseIterable, Sendable, Identifiable {
-    case service, hooks, conductor, notifications, hotkey, hands, channels
+    case service, hooks, hostLink = "conductor", notifications, hotkey, hands, channels
     public var id: String { rawValue }
 }
 
@@ -20,7 +20,7 @@ public enum SetupStepState: Sendable, Equatable {
 
 /// What a button on a step does. The view maps each to a real call or a System Settings link.
 public enum SetupAction: Sendable, Equatable {
-    case installService, repairService, installHooks, setUpConductor, skipConductor
+    case installService, repairService, installHooks, setUpHost, skipHost
     case requestNotifications, openNotificationSettings
     case grantInputMonitoring, openAccessibility, openChannels
     case openLoginItems
@@ -78,10 +78,10 @@ public struct SetupFacts: Sendable, Equatable {
     public var hooksProblem: String?
     /// Whether an add-on provides a Conductor link; without one there is no Conductor step.
     public var linkAvailable: Bool
-    public var link: ConductorLinkReading?
+    public var link: HostLinkReading?
     public var linkNeedUpdate: Bool
-    public var conductorInstalled: Bool
-    public var conductorSkipped: Bool
+    public var hostInstalled: Bool
+    public var hostSkipped: Bool
     public var notifications: NotificationAccess
     /// Whether Input Monitoring is granted; true when the chosen shortcut needs none.
     public var inputMonitoringOK: Bool
@@ -89,12 +89,12 @@ public struct SetupFacts: Sendable, Equatable {
 
     public init(
         service: SetupServiceFact = .checking, hooks: HooksStatus? = nil, hooksNeedUpdate: Bool = false, hooksProblem: String? = nil,
-        linkAvailable: Bool = false, link: ConductorLinkReading? = nil, linkNeedUpdate: Bool = false, conductorInstalled: Bool = true, conductorSkipped: Bool = false,
+        linkAvailable: Bool = false, link: HostLinkReading? = nil, linkNeedUpdate: Bool = false, hostInstalled: Bool = true, hostSkipped: Bool = false,
         notifications: NotificationAccess = .unknown, inputMonitoringOK: Bool = false, channelsConfigured: Bool = false
     ) {
         self.service = service; self.hooks = hooks; self.hooksNeedUpdate = hooksNeedUpdate; self.hooksProblem = hooksProblem
-        self.linkAvailable = linkAvailable; self.link = link; self.linkNeedUpdate = linkNeedUpdate; self.conductorInstalled = conductorInstalled
-        self.conductorSkipped = conductorSkipped; self.notifications = notifications
+        self.linkAvailable = linkAvailable; self.link = link; self.linkNeedUpdate = linkNeedUpdate; self.hostInstalled = hostInstalled
+        self.hostSkipped = hostSkipped; self.notifications = notifications
         self.inputMonitoringOK = inputMonitoringOK; self.channelsConfigured = channelsConfigured
     }
 }
@@ -118,10 +118,10 @@ public struct SetupChecklist: Sendable, Equatable {
 
     public init(_ f: SetupFacts) {
         let all = [
-            Self.service(f), Self.hooks(f), Self.conductor(f), Self.notifications(f),
+            Self.service(f), Self.hooks(f), Self.hostLink(f), Self.notifications(f),
             Self.hotkey(f), Self.hands(f), Self.channels(f),
         ]
-        steps = f.linkAvailable ? all : all.filter { $0.id != .conductor }
+        steps = f.linkAvailable ? all : all.filter { $0.id != .hostLink }
     }
 
     public func step(_ id: SetupStepID) -> SetupStep { steps.first { $0.id == id }! }
@@ -195,31 +195,31 @@ public struct SetupChecklist: Sendable, Equatable {
         }
     }
 
-    private static func conductor(_ f: SetupFacts) -> SetupStep {
+    private static func hostLink(_ f: SetupFacts) -> SetupStep {
         let title = "Conductor"
         let why = "Lets Squeak start chats and answer them live."
-        if !f.conductorInstalled || f.link?.state == .notInstalled {
-            return .init(id: .conductor, title: title, why: "Conductor isn't installed. Skip this if you don't use it.", state: .optional, required: false)
+        if !f.hostInstalled || f.link?.state == .notInstalled {
+            return .init(id: .hostLink, title: title, why: "Conductor isn't installed. Skip this if you don't use it.", state: .optional, required: false)
         }
         if f.link?.state == .connected {
-            return .init(id: .conductor, title: title, why: "Connected.", state: .done, required: true)
+            return .init(id: .hostLink, title: title, why: "Connected.", state: .done, required: true)
         }
-        if f.conductorSkipped {
-            return .init(id: .conductor, title: title, why: "Skipped. Settings › Conductor has it later.", state: .optional, required: false,
-                         action: .setUpConductor, actionTitle: "Set up")
+        if f.hostSkipped {
+            return .init(id: .hostLink, title: title, why: "Skipped. Settings › Conductor has it later.", state: .optional, required: false,
+                         action: .setUpHost, actionTitle: "Set up")
         }
         guard serviceReady(f) else {
-            return .init(id: .conductor, title: title, why: "Needs the background service first.", state: .blocked, required: true)
+            return .init(id: .hostLink, title: title, why: "Needs the background service first.", state: .blocked, required: true)
         }
         if f.linkNeedUpdate {
-            return .init(id: .conductor, title: title, why: ServiceSentence.updateService, state: .error, required: true,
+            return .init(id: .hostLink, title: title, why: ServiceSentence.updateService, state: .error, required: true,
                          action: .repairService, actionTitle: "Update service")
         }
         let isError = f.link?.state == .failed
-        return .init(id: .conductor, title: title, why: f.link.flatMap { $0.message.isEmpty ? nil : $0.message } ?? why,
+        return .init(id: .hostLink, title: title, why: f.link.flatMap { $0.message.isEmpty ? nil : $0.message } ?? why,
                      state: isError ? .error : .todo, required: true,
-                     action: .setUpConductor, actionTitle: "Set up Conductor",
-                     secondaryAction: .skipConductor, secondaryTitle: "Skip if you don't use Conductor")
+                     action: .setUpHost, actionTitle: "Set up Conductor",
+                     secondaryAction: .skipHost, secondaryTitle: "Skip if you don't use Conductor")
     }
 
     private static func notifications(_ f: SetupFacts) -> SetupStep {

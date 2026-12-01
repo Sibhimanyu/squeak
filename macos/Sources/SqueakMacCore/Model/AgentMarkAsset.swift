@@ -42,7 +42,7 @@ public extension HostSession {
     }
 
     /// A host holds this chat, so it gets the host chat symbol (the iPhone's `hostSessionId != nil`).
-    var showsHostBadge: Bool { hostSessionId != nil || source == .conductor }
+    var showsHostBadge: Bool { hostSessionId != nil || source == .host }
 }
 
 public extension NewChatAgent {

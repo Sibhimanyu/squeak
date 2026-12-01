@@ -2,7 +2,7 @@ import Foundation
 
 /// The pages of Settings, which lives inside the main window. `WorkbenchLocation.settings` carries the page on screen.
 public enum SettingsSection: String, CaseIterable, Hashable, Sendable, Identifiable, Codable {
-    case account, ponds, notifications, privacy, models, messages, general, awake, service, iphone, connections, addons, telegram, cliq, voice, conductor, rasanai, about
+    case account, ponds, notifications, privacy, models, messages, general, awake, service, iphone, connections, addons, telegram, cliq, voice, hostLink = "conductor", rasanai, about
 
     public var id: String { rawValue }
 
@@ -17,7 +17,7 @@ public enum SettingsSection: String, CaseIterable, Hashable, Sendable, Identifia
         case .notifications: "Notifications"
         case .awake: "Keep awake"
         case .addons: "Extensions"
-        case .conductor: "Conductor"
+        case .hostLink: "Conductor"
         case .rasanai: "RasanAI"
         case .connections: "Connections"
         case .telegram: "Telegram"
@@ -50,7 +50,7 @@ public enum SettingsSection: String, CaseIterable, Hashable, Sendable, Identifia
             case .mac: [.general, .awake, .service]
             case .devices: [.iphone, .connections]
             // The overview, then each extension's own page; the sidebar lists a page only while its extension is added.
-            case .extensions: [.addons, .telegram, .cliq, .voice, .conductor, .rasanai]
+            case .extensions: [.addons, .telegram, .cliq, .voice, .hostLink, .rasanai]
             case .about: [.about]
             }
         }

@@ -42,7 +42,7 @@ public enum ExtensionList {
     /// The page each daemon add-on opens.
     public static func section(forAddon id: String) -> SettingsSection? {
         switch id {
-        case "conductor": .conductor
+        case "conductor": .hostLink
         case "rasanai": .rasanai
         default: nil
         }

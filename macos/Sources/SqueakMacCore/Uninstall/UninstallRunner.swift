@@ -33,21 +33,22 @@ public struct UninstallOffMacItem: Codable, Equatable, Sendable {
 
 public struct UninstallDone: Codable, Equatable, Sendable {
     public let ok: Bool
-    public let restartConductor: Bool
+    public let restartHost: Bool
     public let appToTrash: String?
     public let offMac: [UninstallOffMacItem]
 
-    public init(ok: Bool, restartConductor: Bool = false, appToTrash: String? = nil, offMac: [UninstallOffMacItem] = []) {
-        self.ok = ok; self.restartConductor = restartConductor; self.appToTrash = appToTrash; self.offMac = offMac
+    public init(ok: Bool, restartHost: Bool = false, appToTrash: String? = nil, offMac: [UninstallOffMacItem] = []) {
+        self.ok = ok; self.restartHost = restartHost; self.appToTrash = appToTrash; self.offMac = offMac
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
         ok = try c.decode(Bool.self, forKey: .ok)
-        restartConductor = try c.decodeIfPresent(Bool.self, forKey: .restartConductor) ?? false
+        restartHost = try c.decodeIfPresent(Bool.self, forKey: .restartHost) ?? false
         appToTrash = try c.decodeIfPresent(String.self, forKey: .appToTrash)
         offMac = try c.decodeIfPresent([UninstallOffMacItem].self, forKey: .offMac) ?? []
     }
-    private enum Keys: String, CodingKey { case ok, restartConductor, appToTrash, offMac }
+    private enum Keys: String, CodingKey { case ok, appToTrash, offMac
+        case restartHost = "restartConductor" }
 }
 
 public enum UninstallEvent: Equatable, Sendable {

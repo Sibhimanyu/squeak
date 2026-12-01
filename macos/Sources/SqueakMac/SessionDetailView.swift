@@ -724,7 +724,7 @@ struct SessionDetail: View {
                 }
                 .padding(.leading, 4)
             }
-            if session.source == .conductor {
+            if session.source == .host {
                 QueueStack(model: model, sessionId: session.key.hostSessionId, isWorking: working,
                            onEdit: { model.setDraft($0) })
             } else if isNative {
