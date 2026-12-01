@@ -12,7 +12,7 @@ public enum PondThreadState: Sendable, Equatable {
     /// The host's word for the state (a Squeak chat's `awaiting_answer`, or `working`, `error`...). Unknown reads as
     /// finished: nothing is invented as waiting on a person.
     public init(raw: String) {
-        switch NativeStatus.normalized(raw.lowercased()) {
+        switch raw.lowercased() {
         case "working", "running", "stopping": self = .working
         case "needs_you", "needsyou", "blocked", "waiting", "awaiting_answer", "awaiting_approval", "awaiting_plan": self = .needsYou
         case "error", "failed": self = .failed

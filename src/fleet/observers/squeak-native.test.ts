@@ -52,10 +52,8 @@ describe("SqueakNativeObserver", () => {
     };
     const byId = new Map(observer.observe().map((s) => [s.sourceId, s.state]));
     expect(byId.get(ids.working)).toBe("working");
-    expect(byId.get(ids.cancelling)).toBe("working");
-    expect(byId.get(ids.permission)).toBe("awaiting_approval");
-    expect(byId.get(ids.plan)).toBe("awaiting_input");
-    expect(byId.get(ids.input)).toBe("awaiting_input");
+    // The old status words are no longer translated: the host migrated them once, so they read as unknown.
+    for (const old of [ids.cancelling, ids.permission, ids.plan, ids.input]) expect(byId.get(old)).toBe("idle");
     expect(byId.get(ids.stopping)).toBe("working");
     expect(byId.get(ids.approval)).toBe("awaiting_approval");
     expect(byId.get(ids.newPlan)).toBe("awaiting_input");
@@ -71,7 +69,7 @@ describe("SqueakNativeObserver", () => {
     store.setAgentSessionId(s.id, "agent-123");
     store.appendMessage(s.id, "user", "user/text", { text: `${"word ".repeat(30)}` });
     store.createRequest(s.id, "tool", { toolName: "Bash", input: { command: "rm -rf build" } });
-    store.db.prepare("UPDATE sessions SET status='needs_user_permission' WHERE id=?").run(s.id);
+    store.db.prepare("UPDATE sessions SET status='awaiting_approval' WHERE id=?").run(s.id);
 
     const [observed] = observer.observe();
     expect(observed).toMatchObject({

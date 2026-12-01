@@ -411,7 +411,7 @@ public enum NativeTranscript {
 
     static func mcpLabel(server: String, tool: String, input: NativeJSON = .null) -> String {
         if server == "squeak" {
-            switch NativeStatus.normalizedTool(tool) {
+            switch tool {
             case "stream_changes": return "Read the workspace diff"
             case "list_review_notes": return "Read review comments"
             case "list_chats": return "Find other chats"

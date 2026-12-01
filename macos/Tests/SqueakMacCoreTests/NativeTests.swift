@@ -370,7 +370,7 @@ struct NativeStreamTests {
 
 private let nativeSessionsJSON = #"""
 {"sessions":[
- {"id":"n1","cwd":"/Users/me/code/squeak","agent":"claude","title":"Fix build","model":"opus","permissionMode":"default","status":"needs_user_permission","updatedAt":"2026-11-08T10:00:00.000Z","lastTurnEndedAt":null,"prunedThrough":0},
+ {"id":"n1","cwd":"/Users/me/code/squeak","agent":"claude","title":"Fix build","model":"opus","permissionMode":"default","status":"awaiting_approval","updatedAt":"2026-11-08T10:00:00.000Z","lastTurnEndedAt":null,"prunedThrough":0},
  {"id":"n2","cwd":"/Users/me/code/other","agent":"codex","title":null,"model":"gpt","permissionMode":"plan","status":"idle","updatedAt":"2026-11-08T09:00:00.000Z","lastTurnEndedAt":"2026-11-08T09:00:00.000Z","prunedThrough":0}
 ]}
 """#

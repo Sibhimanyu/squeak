@@ -165,7 +165,7 @@ struct StopReplay {
         await s.stop()
         // The host says so itself: cancelling is still working.
         #expect(s.workingLine != nil)
-        await s.deliver(h.setStatus("c1", "cancelling"))
+        await s.deliver(h.setStatus("c1", "stopping"))
         await s.deliver(h.interrupted("c1"), h.aborted("c1"), h.setStatus("c1", "idle", turnEnded: true))
         #expect(s.workingLine == nil && !s.stopShown)
         #expect(s.roundButton == .send)
@@ -243,7 +243,7 @@ struct DraftReplay {
         await s.broker.setDraft(s.draft, for: s.key)  // the 600 ms debounce fired
 
         await s.deliver(
-            h.askQuestion("c1", rid: "r1", question: "Which colour?", options: ["Red", "Blue"]), h.setStatus("c1", "needs_user_input"))
+            h.askQuestion("c1", rid: "r1", question: "Which colour?", options: ["Red", "Blue"]), h.setStatus("c1", "awaiting_answer"))
         #expect(s.card?.kind == .question)
         #expect(s.draft == "half a thought" && s.tray == ["shot.png"])
         #expect(await s.broker.draft(for: s.key) == "half a thought")
@@ -266,7 +266,7 @@ struct DraftReplay {
         let s = w.screen, h = w.host
         s.draft = "typing while it asks"
         await s.broker.setDraft(s.draft, for: s.key)
-        await s.deliver(h.askQuestion("c1", rid: "r1", question: "Which?", options: ["Red", "Blue"]), h.setStatus("c1", "needs_user_input"))
+        await s.deliver(h.askQuestion("c1", rid: "r1", question: "Which?", options: ["Red", "Blue"]), h.setStatus("c1", "awaiting_answer"))
         await s.answerCard(option: "Red")
         #expect(s.card == nil && s.draft == "typing while it asks")
         #expect(await s.broker.draft(for: s.key) == "typing while it asks")
@@ -344,7 +344,7 @@ struct AnswerReplay {
         let s = w.screen, h = w.host
         await s.send("set it up")
         await s.deliver(h.tool("c1", toolId: "t1", name: "Read", input: ["file_path": "/tmp/work/a.swift"]))
-        await s.deliver(h.askQuestion("c1", rid: "r1", question: "Which?", options: ["Red", "Blue"]), h.setStatus("c1", "needs_user_input"))
+        await s.deliver(h.askQuestion("c1", rid: "r1", question: "Which?", options: ["Red", "Blue"]), h.setStatus("c1", "awaiting_answer"))
         #expect(s.card?.kind == .question)
         #expect(s.workingLine == "")
 
@@ -466,7 +466,7 @@ struct MarksReplay {
         let working = await s.broker.sessions()
         #expect(working.first.flatMap { ChatMark.of($0, unread: false) } == ChatMark(.working))
 
-        h.setStatus("c1", "needs_user_permission")
+        h.setStatus("c1", "awaiting_approval")
         await s.broker.refresh()
         let blocked = await s.broker.sessions()
         #expect(blocked.first.flatMap { ChatMark.of($0, unread: false) } == ChatMark(.waiting, waiting: .approval))

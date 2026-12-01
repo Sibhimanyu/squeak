@@ -327,7 +327,7 @@ public struct NativeLiveState: Equatable, Sendable {
     /// Status says the agent waits on the person but no card is showing: ask the host for its open requests.
     public static func needsRequestRefetch(status: String?, hasCard: Bool) -> Bool {
         guard !hasCard, let status else { return false }
-        return NativeStatus.isAwaitingPerson(status)
+        return ["awaiting_approval", "awaiting_plan", "awaiting_answer"].contains(status)
     }
 
     /// Replaces what is held with the host's own list (a read of `/requests`).

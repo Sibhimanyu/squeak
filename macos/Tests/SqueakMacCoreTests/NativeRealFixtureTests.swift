@@ -67,7 +67,7 @@ struct NativeRealFixtureTests {
 
         // The one-session route carries extra `requests` and `queue` keys the client ignores.
         let one = try #require(try await h.session(id: "x"))
-        #expect(one.status == "needs_user_permission")
+        #expect(one.status == "awaiting_approval")
 
         let projects = try await h.projects()
         #expect(projects.map(\.name) == ["sandbox5"] && projects[0].defaultBranch == "main")
@@ -190,7 +190,7 @@ struct NativeRealFixtureTests {
         guard case .reset(let last, let pruned) = evs[0] else { Issue.record("first is not a reset"); return }
         #expect(last == 16 && pruned == 0)
         #expect(evs.contains { if case .request(let r) = $0 { r.kind == "command" } else { false } })
-        #expect(evs.contains(.status("needs_user_permission")) && evs.contains(.status("working")))
+        #expect(evs.contains(.status("awaiting_approval")) && evs.contains(.status("working")))
         #expect(evs.contains { if case .requestResolved = $0 { true } else { false } })
         #expect(evs.contains { if case .delta(let d) = $0 { NativeLiveState.deltaText(d) == "done" } else { false } })
 
@@ -207,7 +207,7 @@ struct NativeRealFixtureTests {
         #expect(frames == blocked.count)
         var live = NativeLiveState()
         for e in blocked { _ = live.apply(e) }
-        #expect(live.status == "needs_user_permission")
+        #expect(live.status == "awaiting_approval")
         #expect(live.requests.count == 1 && live.requests[0].kind == "tool")
         #expect(NativeCards.card(for: live.requests, agent: "Claude")?.approval?.tool == "Write")
         let seqs = blocked.compactMap { e -> Int? in if case .message(let m) = e { m.seq } else { nil } }
@@ -225,6 +225,6 @@ struct NativeRealFixtureTests {
         #expect(state.requests.isEmpty)
 
         let (_, question) = try events("stream-claude-question-done")
-        #expect(question.contains(.status("needs_user_input")) || question.contains(.status("idle")))
+        #expect(question.contains(.status("awaiting_answer")) || question.contains(.status("idle")))
     }
 }

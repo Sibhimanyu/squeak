@@ -403,7 +403,7 @@ extension AppModel {
 
     /// The host's status word as the state the chat shows.
     static func sessionState(hostStatus: String) -> SessionState {
-        switch NativeStatus.normalized(hostStatus) {
+        switch hostStatus {
         case "working", "stopping", "waiting": .working
         case "idle": .idle
         case "error": .error

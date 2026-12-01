@@ -14,7 +14,7 @@ struct PondLogicTests {
         let detail = PondDetail(
             pond: PondSummary(id: "p", name: "O"),
             members: [FlockMember(id: "m1", name: "Aarav", you: true)],
-            threads: [thread("a", "idle", 10), thread("b", "working", 5), thread("c", "needs_user_input", 50), thread("d", "error", 1), thread("e", "working", 60), thread("f", "blocked", 2)])
+            threads: [thread("a", "idle", 10), thread("b", "working", 5), thread("c", "awaiting_answer", 50), thread("d", "error", 1), thread("e", "working", 60), thread("f", "blocked", 2)])
         let s = PondHomeThreads.sections(PondHomeThreads.fromPond(detail, localKey: { _ in nil }))
         #expect(s.map(\.group) == [.needsYou, .working, .done])
         #expect(s[0].threads.map(\.id) == ["f", "c"])
@@ -164,7 +164,7 @@ struct ThreadEventTests {
         let e = try events(#"""
         {"events":[{"seq":1,"type":"user","by":"m1","text":"fix"},{"seq":2,"type":"thinking","text":"hm"},{"seq":3,"type":"tool","label":"Read a.ts"},
         {"seq":4,"type":"agent","text":"Which way?"},{"seq":5,"type":"question","requestId":"q","text":"Which?","options":["A"]},
-        {"seq":6,"type":"approval","requestId":"a","label":"Run x"},{"seq":7,"type":"resolved","requestId":"q"},{"seq":8,"type":"state","state":"needs_user_permission"}]}
+        {"seq":6,"type":"approval","requestId":"a","label":"Run x"},{"seq":7,"type":"resolved","requestId":"q"},{"seq":8,"type":"state","state":"awaiting_approval"}]}
         """#)
         let rows = ThreadTimeline.rows(e)
         #expect(rows.map(\.id) == [1, 2, 4, 5, 6])

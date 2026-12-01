@@ -119,7 +119,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     }
 
     static func state(for status: String, lastTurnEndedAt: Date?) -> SessionState {
-        switch NativeStatus.normalized(status) {
+        switch status {
         case "working", "stopping", "waiting": .working
         case "awaiting_approval", "awaiting_plan", "awaiting_answer": .blocked
         case "error": .error
@@ -157,7 +157,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
             hostSessionId: nil,
             capabilities: caps,
             origin: .squeakManaged,
-            awaitingApproval: NativeStatus.isAwaitingApproval(s.status) ? true : nil,
+            awaitingApproval: s.status == "awaiting_approval" ? true : nil,
             pendingQuestion: ask,
             contextPercent: ContextFormat.percent(tokens: s.contextTokens, limit: s.contextLimit) ?? d?.contextPercent,
             workspaceName: DaemonAdapter.nonEmpty(workspaceName) ?? folder,
