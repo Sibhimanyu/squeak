@@ -33,7 +33,7 @@ struct PondSettingsView: View {
     @State private var gitPondProblem: String?
     @State private var gitPondResult: String?
 
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
     private var pond: PondSummary? { ponds.pond(key: key) }
     /// Removing the project deletes its shared Pond for everyone first (the daemon's PondEnding); a local Pond just goes with it.
     private var removeEndsPond: Bool { pond.map { !$0.local && $0.endOffer.primary == .delete && $0.state == .active } ?? false }

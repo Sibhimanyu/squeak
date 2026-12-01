@@ -254,6 +254,7 @@ private struct ChipFlowLayout: Layout {
 
 /// Pond settings: the icon (change, drop an image, remove) and the colour, applied at once.
 struct PondLookSection: View {
+    @Environment(PondsModel.self) private var pondsModel
     let project: NativeProject
     @Environment(AppModel.self) private var model
     @State private var problem: String?
@@ -304,7 +305,7 @@ struct PondLookSection: View {
     }
 
     @ViewBuilder private var icon: some View {
-        PondTile(name: project.name, pondId: PondsModel.shared.directory?.pond(projectId: project.id)?.pondId, projectId: project.id, size: 48)
+        PondTile(name: project.name, pondId: pondsModel.directory?.pond(projectId: project.id)?.pondId, projectId: project.id, size: 48)
     }
 
     private func swatch(name: String?, fill: Color, label: String, on: Bool? = nil) -> some View {

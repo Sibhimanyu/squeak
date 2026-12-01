@@ -10,6 +10,7 @@ import SwiftUI
 // the Send button and ⌘↩ are deliberate taps.
 
 struct ConversationView: View {
+    @Environment(PondsModel.self) private var pondsModel
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The person's own choices, kept across launches. The inspector starts closed (§8.10).
@@ -118,8 +119,8 @@ struct ConversationView: View {
     private var roomContext: (projectId: String, key: String)? {
         guard InspectorStash.roomEnabled else { return nil }
         guard case .pondHome(let key) = model.baseLocation else { return nil }
-        if let waiting = PondsModel.shared.pond(key: key), PondStates.isGreyedRow(waiting) { return nil }
-        return PondsModel.shared.native(key: key).map { ($0.id, key) }
+        if let waiting = pondsModel.pond(key: key), PondStates.isGreyedRow(waiting) { return nil }
+        return pondsModel.native(key: key).map { ($0.id, key) }
     }
 
     @ViewBuilder private var windowContent: some View {
@@ -261,7 +262,7 @@ struct ConversationView: View {
             DockDragMonitor.install()
             // The Pond panel never docks in the centre: dropping it there opens the pond dashboard.
             dock.openPondDashboard = { [model] in
-                let key = model.focus.pond ?? model.selectedSession.flatMap { PondsModel.shared.key(of: $0) }
+                let key = model.focus.pond ?? model.selectedSession.flatMap { pondsModel.key(of: $0) }
                 if let key { model.openPondHome(key) }
             }
         }

@@ -10,7 +10,7 @@ struct ArchivedPageView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
 
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     var body: some View {
         let sessions = model.allSessions
@@ -55,6 +55,7 @@ struct ArchivedPageView: View {
 }
 
 private struct ArchivedRow: View {
+    @Environment(PondsModel.self) private var pondsModel
     let entry: ArchivedEntry
     @Environment(AppModel.self) private var model
     @State private var hovering = false
@@ -87,7 +88,7 @@ private struct ArchivedRow: View {
     private func unarchive() {
         switch entry.target {
         case .session(let key): if let s = model.session(key) { model.archiveThread(s, archived: false) }
-        case .shared(_, let threadId): PondsModel.shared.unhideShared(threadId: threadId)
+        case .shared(_, let threadId): pondsModel.unhideShared(threadId: threadId)
         }
     }
 }

@@ -9,23 +9,24 @@ import SwiftUI
 /// The row for one Pond. Draws nothing for a Pond this Mac has no host project for (a Member's remote Pond keeps the old
 /// strip): ask `isAvailable` before replacing the strip.
 struct DuckAvatarRowView: View {
+    @Environment(PondsModel.self) private var pondsModel
     let key: String
     let place: DuckRowPlace
     /// Room for the sidebar toggle while the sidebar is closed.
     var leadingInset: CGFloat = 0
 
-    static func isAvailable(pond key: String) -> Bool { PondsModel.shared.native(key: key) != nil }
+    static func isAvailable(pond key: String, in pondsModel: PondsModel) -> Bool { pondsModel.native(key: key) != nil }
 
     /// Whether the row draws anything now: false while nobody is open (the page's header then carries the sidebar clearance).
-    static func isShown(pond key: String, place: DuckRowPlace) -> Bool {
-        guard let project = PondsModel.shared.native(key: key) else { return false }
+    static func isShown(pond key: String, place: DuckRowPlace, in pondsModel: PondsModel) -> Bool {
+        guard let project = pondsModel.native(key: key) else { return false }
         let threads = PondRoomStore.shared.model(for: project.id).feed.threads
         let ducks = RoomRosterStore.shared.model(for: project.id).list
         return !DuckAvatarRow.build(roster: RoomRoster.roster(ducks, threads: threads), place: place).isEmpty
     }
 
     var body: some View {
-        if let project = PondsModel.shared.native(key: key) {
+        if let project = pondsModel.native(key: key) {
             DuckAvatarRowContent(key: key, projectId: project.id, place: place, leadingInset: leadingInset)
         }
     }

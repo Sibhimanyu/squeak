@@ -45,7 +45,7 @@ extension CaptureRunner {
             }
             let backdrop: Color = light ? Color(red: 0.86, green: 0.87, blue: 0.90) : Color(red: 0.05, green: 0.06, blue: 0.09)
             let host = NSHostingView(rootView: PopoverView(drawsOwnSurface: true, screenHeightOverride: screenHeight)
-                .environment(model).padding(16).background(backdrop))
+                .environment(model).environment(PondsModel.shared).padding(16).background(backdrop))
             host.appearance = appearance
             let width = PopoverView.width + 32
             let win = MenuPanel(contentRect: NSRect(x: 200, y: 200, width: width, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)

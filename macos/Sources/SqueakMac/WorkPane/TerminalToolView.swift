@@ -10,13 +10,14 @@ import SwiftUI
 /// Flows: "+" opens another shell in the folder; a chip switches between shells; the Terminal icon, ⌘J, Esc or a click outside
 /// closes the popout (the shells keep running); closing a shell itself ends its process.
 struct TerminalToolView: View {
+    @Environment(PondsModel.self) private var pondsModel
     let scope: WorkPaneScope
     private let host = TerminalHost.shared
 
     private var cwd: String? {
         switch scope {
         case .duck(let s):
-            TerminalToggle.folder(page: .duck(paneKey: scope.key, cwd: s.cwd, pondFolder: PondsModel.shared.key(of: s).flatMap { PondsModel.pondTerminalFolder($0) })) ?? s.cwd
+            TerminalToggle.folder(page: .duck(paneKey: scope.key, cwd: s.cwd, pondFolder: pondsModel.key(of: s).flatMap { pondsModel.terminalFolder($0) })) ?? s.cwd
         case .pond(let p): p.root
         }
     }
@@ -50,7 +51,7 @@ struct TerminalToolView: View {
             switch scope {
             case .duck(let session):
                 // The Duck's folder, else its Pond's (a Pond-wide Duck has none): the same answer ⌘J decided on.
-                let pondFolder = PondsModel.shared.key(of: session).flatMap { PondsModel.pondTerminalFolder($0) }
+                let pondFolder = pondsModel.key(of: session).flatMap { pondsModel.terminalFolder($0) }
                 if let f = TerminalToggle.folder(page: .duck(paneKey: scope.key, cwd: session.cwd, pondFolder: pondFolder)) {
                     TerminalPanelView(session: nil, cwd: f)
                 } else {

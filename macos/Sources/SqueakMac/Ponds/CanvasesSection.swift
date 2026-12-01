@@ -117,6 +117,7 @@ private struct CanvasRow: View {
 /// A remote pond's canvases: the owner's, listed from the same remote artifacts the Artifacts tab asks for (a canvas folder
 /// is an output there), opened view-only. Nothing shows until the owner's Mac has listed one.
 struct RemoteCanvasesSection: View {
+    @Environment(PondsModel.self) private var pondsModel
     let pondKey: String
     @Environment(AppModel.self) private var model
 
@@ -141,7 +142,7 @@ struct RemoteCanvasesSection: View {
             }
         }
         .task(id: pondKey) {
-            guard let id = PondsModel.shared.pond(key: pondKey)?.id else { return }
+            guard let id = pondsModel.pond(key: pondKey)?.id else { return }
             feed.load(pondId: id, host: model.nativeHost)
         }
     }

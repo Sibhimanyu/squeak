@@ -6,6 +6,7 @@ import SwiftUI
 /// rows as sent. It owns drawing and the click; it must not group, count or roll anything up (the classic path's helpers
 /// stay in WorkbenchSidebar).
 struct StreamSidebarRows: View {
+    @Environment(PondsModel.self) private var pondsModel
     let pondId: String?
     let projectId: String?
     /// The classic tree's workspaces for this Pond: used only to find the chats a Stream row opens.
@@ -37,7 +38,7 @@ struct StreamSidebarRows: View {
     private func click(_ row: StreamRow) {
         switch StreamClick.target(row, in: workspaces) {
         case .open(let id): if let w = workspaces.first(where: { $0.id == id }) { onOpen(w) }
-        case .startInMain: if let projectId { model.openStart(pondKey: PondsModel.shared.key(forProject: projectId)) }
+        case .startInMain: if let projectId { model.openStart(pondKey: pondsModel.key(forProject: projectId)) }
         case .newDuck(let id): if let projectId { model.openNewThread(projectId: projectId, workspaceId: id) }
         case .none: break
         }

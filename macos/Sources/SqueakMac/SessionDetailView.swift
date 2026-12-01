@@ -76,6 +76,7 @@ struct ConnectionNotice: View {
 }
 
 struct SessionDetail: View {
+    @Environment(PondsModel.self) private var pondsModel
     let session: HostSession
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -893,7 +894,7 @@ struct SessionDetail: View {
                 autoCompactAt: session.autoCompactAt),
             onCompact: isNative ? { Task { await model.nativeCompact(session) } } : nil,
             picker: pickerSource,
-            pondId: PondsModel.shared.key(of: session),
+            pondId: pondsModel.key(of: session),
             status: ducklingStatus,
             folder: session.cwd
         ) {
@@ -901,7 +902,7 @@ struct SessionDetail: View {
                 ChatSetupLine(session: session, extras: extras, inline: true)
             } else if model.focus.access == .remote {
                 // A remote pond has no agent or model to pick: the duck runs on the owner's Mac.
-                Text(verbatim: PondsModel.shared.chrome(key: model.focus.pond ?? "").runsOnLine).font(Typo.meta).foregroundStyle(Theme.subtle)
+                Text(verbatim: pondsModel.chrome(key: model.focus.pond ?? "").runsOnLine).font(Typo.meta).foregroundStyle(Theme.subtle)
             } else if isNative {
                 NativeModelMenu(session: session)
             }

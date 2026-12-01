@@ -14,7 +14,7 @@ private struct GitPondFlow: ViewModifier {
     @Environment(AppModel.self) private var model
     @State private var outcome: (title: String, message: String)?
 
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     func body(content: Content) -> some View {
         content

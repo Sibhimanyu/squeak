@@ -7,52 +7,6 @@ import SqueakMacCore
 // stay empty and a project's home still works from its local chats.
 // A singleton so the sidebar, the centre and the panel share it without widening AppModel.
 
-enum PondSheet: Identifiable, Equatable {
-    case invite(pondId: String)
-    case people(pondId: String)
-    /// 13.4a: the small sheet a Member asks the Owner with (message optional).
-    case askOwner(pondId: String)
-
-    var id: String {
-        switch self {
-        case .invite(let id): "invite:\(id)"
-        case .people(let id): "people:\(id)"
-        case .askOwner(let id): "ask:\(id)"
-        }
-    }
-}
-
-enum PondRoute: Equatable {
-    /// A pond's home, by the project's name (a project need not be in a pond yet).
-    case home(project: String)
-    /// Another member's thread, or one of the pond's own, opened from home.
-    case thread(project: String, pondId: String, threadId: String)
-    /// A pond's settings page (DESIGN.md §8.10): saved as you change, back to the pond's home.
-    case settings(project: String)
-    /// Every archived thread across all ponds (the sidebar's Archived entry).
-    case archived
-
-    /// The route a location shows, if it is a pond page.
-    init?(_ location: WorkbenchLocation) {
-        switch location {
-        case .pondHome(let p): self = .home(project: p)
-        case .pondThread(let p, let id, let t): self = .thread(project: p, pondId: id, threadId: t)
-        case .pondSettings(let p): self = .settings(project: p)
-        case .archived: self = .archived
-        case .home, .chat, .compose, .settings, .usage, .artifact: return nil
-        }
-    }
-
-    var location: WorkbenchLocation {
-        switch self {
-        case .home(let p): .pondHome(pond: p)
-        case .thread(let p, let id, let t): .pondThread(pond: p, pondId: id, threadId: t)
-        case .settings(let p): .pondSettings(pond: p)
-        case .archived: .archived
-        }
-    }
-}
-
 @MainActor @Observable
 final class PondsModel {
     static let shared = PondsModel()
@@ -252,9 +206,10 @@ final class PondsModel {
 
     /// The native project behind a key, by the directory's project id.
     /// The folder a terminal from this pond's page opens in (project root = Main, or the plain folder); nil = none here.
-    static func pondTerminalFolder(_ key: String) -> String? {
-        let m = shared
-        return PondTerminal.availability(nativeRoot: m.native(key: key)?.rootPath, directoryFolder: m.entry(key)?.folder).folder
+    static func pondTerminalFolder(_ key: String) -> String? { shared.terminalFolder(key) }
+
+    func terminalFolder(_ key: String) -> String? {
+        PondTerminal.availability(nativeRoot: native(key: key)?.rootPath, directoryFolder: entry(key)?.folder).folder
     }
 
     func native(key: String) -> NativeProject? {

@@ -288,6 +288,7 @@ final class PondRoomStore {
 /// The pond's room (draft A): header, one conversation, the ducks working, composer. The right zone holds the roster
 /// (`RoomRightColumn`).
 struct PondRoomView: View {
+    @Environment(PondsModel.self) private var pondsModel
     let projectId: String
     /// A Member's view of the Owner's Room (the id is the pond's): read and post, nothing else.
     var member = false
@@ -310,7 +311,7 @@ struct PondRoomView: View {
     /// Why a Member cannot post (the Owner turned messaging off, or the role only watches); nil when they can.
     private var postBlock: String? {
         guard member else { return nil }
-        if case .disabled(let reason) = key.map({ PondsModel.shared.chrome(key: $0).composer }) ?? .full { return reason }
+        if case .disabled(let reason) = key.map({ pondsModel.chrome(key: $0).composer }) ?? .full { return reason }
         return room.canPost ? nil : "The owner has turned off messaging for you in this pond."
     }
 
@@ -350,8 +351,8 @@ struct PondRoomView: View {
         case .loading, .failed:
             Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
         case .ready:
-            let selfId = member ? key.flatMap { PondsModel.shared.detail(key: $0)?.me.id } : nil
-            let built = RoomFold.fold(RoomMessages.build(feed: room.feed, owner: PondsModel.shared.myName, filesFor: { model.changesStore(for: $0).changes?.files.count }, memberView: member, selfId: selfId, canMakeMemberTask: room.canPost))
+            let selfId = member ? key.flatMap { pondsModel.detail(key: $0)?.me.id } : nil
+            let built = RoomFold.fold(RoomMessages.build(feed: room.feed, owner: pondsModel.myName, filesFor: { model.changesStore(for: $0).changes?.files.count }, memberView: member, selfId: selfId, canMakeMemberTask: room.canPost))
             let items = RoomUnread.insert(into: built, seenAt: room.visitSeenAt, through: room.visitThrough)
             let working = RoomMessages.working(feed: room.feed)
             VStack(spacing: 0) {
@@ -367,7 +368,7 @@ struct PondRoomView: View {
                         Text(verbatim: block).font(.system(size: 13)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading)
                             .padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     } else {
-                        RoomComposer(room: room, pondName: key.map { PondsModel.shared.name(key: $0) } ?? "the pond", send: sendTo)
+                        RoomComposer(room: room, pondName: key.map { pondsModel.name(key: $0) } ?? "the pond", send: sendTo)
                     }
                 }
                 .padding(.bottom, Space.l).padding(.top, Space.s)
@@ -417,7 +418,7 @@ struct PondRoomView: View {
                         .onDisappear { atBottom = false }
                 }
                 .environment(\.roomMemberView, member)
-                .environment(\.roomPondId, key.flatMap { PondsModel.shared.pond(key: $0)?.id })
+                .environment(\.roomPondId, key.flatMap { pondsModel.pond(key: $0)?.id })
                 .environment(\.roomOpenCanvas, { card in
                     if let key { model.openCanvas(pond: key, path: card.openPath(memberView: member)) }
                 })

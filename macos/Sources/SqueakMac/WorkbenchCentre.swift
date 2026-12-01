@@ -8,6 +8,7 @@ import SwiftUI
 // of the workspace's chats as tabs, then the chat itself (`SessionDetail`, restyled in a later step).
 
 struct WorkbenchCentre: View {
+    @Environment(PondsModel.self) private var pondsModel
     static func centre(_ files: FilesModel?) -> KeyFocus.Centre {
         if files?.review.isOpen == true { return .review }
         return files?.activePath != nil ? .file : .chat
@@ -72,12 +73,12 @@ struct WorkbenchCentre: View {
     /// What the one top bar needs: a Pond's Dashboard or Room, or the Pond of the Duck whose chat is showing; nil elsewhere.
     private func barContext(pondPage: PondRoute?, newDuck: Bool, composing: Bool) -> BarContext? {
         if let pondPage {
-            guard case .home(let key) = pondPage, let room = PondRouteView.roomProject(key),
+            guard case .home(let key) = pondPage, let room = PondRouteView.roomProject(key, in: pondsModel),
                   let workspace = PondWorkspace(pond: key) else { return nil }
             let strip = workspace.strip(place: PondPageChrome.rowPlace(page: RoomViewPref.shared.mode(for: key)), store: model.tabStore)
             return BarContext(workspace: workspace, strip: strip, member: room.member, itemShowing: strip.currentItem != nil)
         }
-        guard newDuck, let shell = model.selectedSession, let key = PondsModel.shared.key(of: shell),
+        guard newDuck, let shell = model.selectedSession, let key = pondsModel.key(of: shell),
               let workspace = PondWorkspace(pond: key) else { return nil }
         // The New duck page is not the Duck that was open before it: no Duck is selected and no subheader follows.
         let strip = workspace.strip(place: AppModel.duckRowPlace(shell), store: model.tabStore, newDuck: composing)
@@ -106,7 +107,7 @@ struct WorkbenchCentre: View {
         let files = shell?.cwd.flatMap { $0.isEmpty ? nil : model.filesModel(root: $0) }
         // The chat layer's own files: the chat's workspace, also while a creation page covers it.
         let bodyFiles = showingCompose ? bodyChat?.cwd.flatMap { $0.isEmpty ? nil : model.filesModel(root: $0) } : files
-        let workspace = shell.flatMap { PondsModel.shared.key(of: $0) }.flatMap { PondWorkspace(pond: $0) }
+        let workspace = shell.flatMap { pondsModel.key(of: $0) }.flatMap { PondWorkspace(pond: $0) }
         let item = model.location.chatKey == nil ? nil : workspace.flatMap { model.tabStore.currentPondItem($0.project.id) }
         VStack(spacing: 0) {
             if let shell, newDuck, let workspace {
@@ -273,6 +274,7 @@ private struct CrumbButton: View {
 }
 
 private struct WorkbenchHeader: View {
+    @Environment(PondsModel.self) private var pondsModel
     let session: HostSession
     let project: String
     let workspace: String?
@@ -285,14 +287,14 @@ private struct WorkbenchHeader: View {
     private var streamTitle: String? { session.workspaceTitle.flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : workspace } }
     private var branch: String? { session.branch.flatMap { $0.isEmpty ? nil : $0 } }
     /// The directory's pond for this chat (its name is the crumb); Other chats keep the fleet's folder name and no page.
-    private var pondKey: String? { model.focus.pond ?? PondsModel.shared.key(of: session) }
+    private var pondKey: String? { model.focus.pond ?? pondsModel.key(of: session) }
     /// Ducks mode (the daemon's flag): the header is the duck's, not the stream's.
     private var ducks: Bool { model.ducksMode && session.source == .squeak && session.duckId != nil }
     private var duckChrome: DuckHeaderChrome {
         let row = model.duckRow(session)
         return DuckHeaderChrome.of(branch: model.gitStatus(session)?.branch ?? row.branch, isMain: row.isMain, membership: model.focus.access)
     }
-    private var pondTitle: String { pondKey.map { PondsModel.shared.name(key: $0) } ?? project }
+    private var pondTitle: String { pondKey.map { pondsModel.name(key: $0) } ?? project }
 
     var body: some View {
         HStack(spacing: Space.s) {
@@ -338,7 +340,7 @@ private struct WorkbenchHeader: View {
     }
 
     @ViewBuilder private var repoIcon: some View {
-        if let icon = PondIcons.shared.icon(projectId: pondKey.flatMap { PondsModel.shared.entry($0)?.projectId }, name: pondTitle) {
+        if let icon = PondIcons.shared.icon(projectId: pondKey.flatMap { pondsModel.entry($0)?.projectId }, name: pondTitle) {
             Image(nsImage: icon).resizable().scaledToFill().frame(width: 20, height: 20).clipShape(RoundedRectangle(cornerRadius: 20 * 0.28, style: .continuous))
         } else {
             Text(String(pondTitle.prefix(1)).uppercased()).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.ink).frame(width: 20, height: 20)
@@ -426,6 +428,7 @@ private struct OpenInMenu: View {
 
 /// Workspace tabs hold their order across activity updates, workspace switches and relaunches.
 private struct WorkbenchTabs: View {
+    @Environment(PondsModel.self) private var pondsModel
     let workspace: SidebarWorkspace
     let files: FilesModel?
     /// The artifact tab on screen, when the centre shows one of this strip's.
@@ -524,7 +527,7 @@ private struct WorkbenchTabs: View {
         var titles = chats.map { model.workbenchTitle($0) }
         titles += (files?.open ?? []).filter { dock.files.zone(of: $0.path) == .centre }.map(\.name)
         titles += dock.ducklings.ducklings(in: .centre).map { r in model.session(r.session).flatMap { model.ducklings(for: $0)?.items.first { $0.id == r.taskId }?.title } ?? "Duckling" }
-        titles += artifactTabs.map { ArtifactViewerPage.item(pond: $0.pond, path: $0.path, remote: ArtifactViewerPage.isRemote(pond: $0.pond)).name }
+        titles += artifactTabs.map { ArtifactViewerPage.item(pond: $0.pond, path: $0.path, remote: ArtifactViewerPage.isRemote(pond: $0.pond, in: pondsModel), in: pondsModel).name }
         titles += dock.layout.centre.panels.filter { $0 != .terminal }.map(\.title)
         titles += dockTerminalTabs(in: .centre, session: chats.first)?.tabs.map { TerminalHost.shared.tabTitle(of: $0) } ?? []
         // Measuring is the cost: once per (titles, width bucket), not once per body.
@@ -577,9 +580,9 @@ private struct WorkbenchTabs: View {
                     Button {
                         if case .newTerminal = DockPlusAction.of(zone: .centre, layout: dock.layout, terminals: dock.activeTerminals) {
                             NewTerminalAction.perform(model, in: .centre)
-                        } else if workspace.isDucks, let pid = model.focus.pond.flatMap({ PondsModel.shared.entry($0)?.projectId }) ?? chats.first.flatMap({ model.duckPondKey($0) }).flatMap({ PondsModel.shared.entry($0)?.projectId }) {
+                        } else if workspace.isDucks, let pid = model.focus.pond.flatMap({ pondsModel.entry($0)?.projectId }) ?? chats.first.flatMap({ model.duckPondKey($0) }).flatMap({ pondsModel.entry($0)?.projectId }) {
                             // Ducks mode: a new duck in the pond, started Pond-wide (ADR 0003); it picks its own Streams.
-                            model.openStart(pondKey: PondsModel.shared.key(forProject: pid))
+                            model.openStart(pondKey: pondsModel.key(forProject: pid))
                         } else if let native = model.nativeWorkspace(of: workspace) {
                             model.openNewThread(projectId: native.projectId, workspaceId: native.id)
                         } else if let hostWorkspace = workspace.chats.first?.hostWorkspaceId {
@@ -610,8 +613,8 @@ private struct WorkbenchTabs: View {
         .dockDrop(.centre, wash: false)
         .onGeometryChange(for: Double.self) { Double($0.size.width) } action: { stripWidth = $0 }
         // The Duck tabs are the daemon's Open Ducks of the Pond: this strip keeps that roster fresh (one poll per Pond).
-        .task(id: PondsModel.shared.native(key: model.tabPond(workspace))?.id) {
-            if let id = PondsModel.shared.native(key: model.tabPond(workspace))?.id, !id.isEmpty {
+        .task(id: pondsModel.native(key: model.tabPond(workspace))?.id) {
+            if let id = pondsModel.native(key: model.tabPond(workspace))?.id, !id.isEmpty {
                 RoomRosterStore.shared.model(for: id).keepFresh(host: model.nativeHost)
             }
         }
@@ -702,7 +705,7 @@ private struct WorkbenchTabs: View {
         let next = model.closeDuckTab(s, in: workspace)
         if let back, wasOpen { PondOrigin.shared.goBack(to: back); return }
         if shown.count == 1 {
-            if ChatTabs.afterClosingLast(fileTabOpen: fileShowing) == .pondPage, let pond = PondsModel.shared.key(of: s) {
+            if ChatTabs.afterClosingLast(fileTabOpen: fileShowing) == .pondPage, let pond = pondsModel.key(of: s) {
                 WorkbenchNav.openProject(model, key: pond, resuming: false)
             }
             return
@@ -825,6 +828,7 @@ private struct TerminalDockSync: ViewModifier {
 
 /// An artifact open as a tab of the chat strip: its file-type icon and name, closable.
 private struct ArtifactStripTab: View {
+    @Environment(PondsModel.self) private var pondsModel
     let pond: String
     let path: String
     let selected: Bool
@@ -836,7 +840,7 @@ private struct ArtifactStripTab: View {
     let close: () -> Void
 
     var body: some View {
-        let item = ArtifactViewerPage.item(pond: pond, path: path, remote: ArtifactViewerPage.isRemote(pond: pond))
+        let item = ArtifactViewerPage.item(pond: pond, path: path, remote: ArtifactViewerPage.isRemote(pond: pond, in: pondsModel), in: pondsModel)
         let tab = TabItem.artifact(pond: pond, path: path)
         StripTab(selected: selected, height: height, indicator: indicator, closeLabel: "Close \(item.name)",
                  titleWidth: TabTitleMeasure.width(item.name, semibold: false), close: close,

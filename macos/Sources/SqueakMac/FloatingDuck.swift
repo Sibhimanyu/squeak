@@ -54,7 +54,7 @@ final class FloatingDuckController: NSObject {
         p.isMovableByWindowBackground = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.setAccessibilityLabel("Squeak floating duck")
-        let content = FloatingDuckHostingView(rootView: FloatingDuckView(controller: self).environment(model))
+        let content = FloatingDuckHostingView(rootView: FloatingDuckView(controller: self).environment(model).environment(PondsModel.shared))
         content.onClick = { MenuBarController.shared.toggle() }
         content.onDragEnded = { [weak self, weak p] in
             if let p { self?.savePosition(p.frame.origin) }

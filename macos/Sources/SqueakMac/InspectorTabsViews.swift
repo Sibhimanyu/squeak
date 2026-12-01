@@ -67,6 +67,7 @@ struct InspectorPlusMenu<Glyph: View>: View {
 
 /// The right zone beside a pond page: the always-there strip (Pond pinned first), then the selected tab.
 struct PondInspectorZone: View {
+    @Environment(PondsModel.self) private var pondsModel
     let projectId: String
     let key: String
     let width: CGFloat
@@ -75,7 +76,7 @@ struct PondInspectorZone: View {
 
     @State private var notice: String?
 
-    private var folder: String? { PondsModel.pondTerminalFolder(key) }
+    private var folder: String? { pondsModel.terminalFolder(key) }
 
     var body: some View {
         let dock = DockStore.shared
@@ -85,7 +86,7 @@ struct PondInspectorZone: View {
                 ? dock.activeTerminals.terminals(in: .right).compactMap { id in TerminalHost.shared.registry.tabs(f).first { $0.id == id } } : [])
         }
         // A remote pond has no code on this Mac: People and Recent only, no terminals, Files, Code or "+".
-        let peopleOnly = PondsModel.shared.chrome(key: key).inspectorPeopleRecentOnly
+        let peopleOnly = pondsModel.chrome(key: key).inspectorPeopleRecentOnly
         let design = CanvasDesignTab.shared
         let strip = InspectorStrip.make(
             context: .pond, record: record, terminals: shells?.tabs.map(\.id) ?? [],
@@ -177,7 +178,7 @@ struct PondInspectorZone: View {
         case .files:
             CodePanelView(session: model.selectedSession, fixedTab: .files)
         case .artifacts:
-            if PondsModel.shared.chrome(key: key).inspectorPeopleRecentOnly { RemoteArtifactsTab(key: key) } else { ArtifactsTab(projectId: projectId) }
+            if pondsModel.chrome(key: key).inspectorPeopleRecentOnly { RemoteArtifactsTab(key: key) } else { ArtifactsTab(projectId: projectId) }
         case .design:
             if let editor = CanvasDesignTab.shared.editor { CanvasDesignView(editor: editor) } else { Color.clear }
         case .terminal(let id):

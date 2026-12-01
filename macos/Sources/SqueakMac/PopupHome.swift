@@ -569,8 +569,9 @@ struct PopupHomeFooter: View {
 /// What the person's ponds need, in the menu-bar panel: a pond that is waiting,
 /// ended or can't be reached. Each says the host's own sentence; opening one goes to the pond in the window.
 struct PopupPondStates: View {
+    @Environment(PondsModel.self) private var pondsModel
     @Environment(AppModel.self) private var model
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     var body: some View {
         let others = ponds.ponds.filter { PondStates.isGreyedRow($0) }
@@ -593,6 +594,6 @@ struct PopupPondStates: View {
 
     private func open(_ pond: PondSummary) {
         model.showConversationWindow()
-        AppModel.shared.openPondHome(PondsModel.shared.key(forPond: pond))
+        AppModel.shared.openPondHome(pondsModel.key(forPond: pond))
     }
 }

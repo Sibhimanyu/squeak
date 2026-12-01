@@ -6,6 +6,7 @@ import SwiftUI
 // is in it, what is running, and its controls. What it says is decided in `ThreadGlance`.
 
 struct ThreadPanel: View {
+    @Environment(PondsModel.self) private var pondsModel
     let session: HostSession?
     @Environment(AppModel.self) private var model
 
@@ -31,12 +32,12 @@ struct ThreadPanel: View {
     }
 
     @ViewBuilder private func content(_ s: HostSession) -> some View {
-        let key = PondsModel.shared.key(of: s)
-        let detail = key.flatMap { PondsModel.shared.detail(key: $0) }
+        let key = pondsModel.key(of: s)
+        let detail = key.flatMap { pondsModel.detail(key: $0) }
         let thread = pondThread(s, detail)
         let changes = model.changesStore(for: s.key.hostSessionId).changes
         let glance = ThreadGlance.build(
-            agentName: SessionText.agentName(s.agent), model: modelName(s), state: s.state, you: PondsModel.shared.myName,
+            agentName: SessionText.agentName(s.agent), model: modelName(s), state: s.state, you: pondsModel.myName,
             thread: thread, members: detail?.members ?? [], presence: detail?.presence ?? [], meId: detail?.meMember?.id,
             helpers: model.ducklings(for: s)?.items ?? [],
             queued: native(s) && model.native.key == s.key ? model.native.pending.stackCards.map(\.text) : [],
@@ -163,14 +164,14 @@ struct ThreadPanel: View {
                     }
                 }
                 if let t = thread, let d = detail, PondThreadRules.canTogglePrivate(starter: t.starter, me: d.meMember?.id) {
-                    Toggle(isOn: Binding(get: { t.isPrivate }, set: { v in Task { await PondsModel.shared.setPrivate(pond: d.pond.id, thread: t.id, isPrivate: v) } })) {
+                    Toggle(isOn: Binding(get: { t.isPrivate }, set: { v in Task { await pondsModel.setPrivate(pond: d.pond.id, thread: t.id, isPrivate: v) } })) {
                         Text(verbatim: PondThreadStatus.visibility(isPrivate: t.isPrivate)).font(Typo.body).foregroundStyle(Theme.muted)
                     }
                     .toggleStyle(.switch).controlSize(.small).help("Private: only you see this duck. Off: the pond sees it.")
-                } else if thread == nil, native(s), let key, let pond = PondsModel.shared.pond(key: key), let id = model.hostId(s) {
+                } else if thread == nil, native(s), let key, let pond = pondsModel.pond(key: key), let id = model.hostId(s) {
                     SqueakMenu("Share with \(pond.name)") {
-                        Button("Share with the pond") { Task { await PondsModel.shared.share(pond: pond.id, sessionId: id) } }
-                        Button("Share (private)") { Task { await PondsModel.shared.share(pond: pond.id, sessionId: id, isPrivate: true) } }
+                        Button("Share with the pond") { Task { await pondsModel.share(pond: pond.id, sessionId: id) } }
+                        Button("Share (private)") { Task { await pondsModel.share(pond: pond.id, sessionId: id, isPrivate: true) } }
                     }
                     .menuStyle(.button).buttonStyle(SecondaryButtonStyle()).fixedSize()
                 }

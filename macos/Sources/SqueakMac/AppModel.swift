@@ -352,10 +352,10 @@ final class AppModel {
     /// chat carries. Never a name. Empty while no chat of the workspace is placed yet: the strip then draws nothing and
     /// `TabStore` ignores the key, so nothing is saved under a guess.
     func tabPond(_ workspace: SidebarWorkspace) -> String {
-        workspace.chats.lazy.compactMap { PondsModel.shared.key(of: $0) }.first ?? ""
+        PondsModel.shared.tabPond(workspace)
     }
 
-    func tabPond(of session: HostSession) -> String { PondsModel.shared.key(of: session) ?? "" }
+    func tabPond(of session: HostSession) -> String { PondsModel.shared.tabPond(of: session) }
 
     /// Chats opened before their Pond's id was known: opened as soon as it is (never under a name).
     @ObservationIgnored private var pendingTabOpens: [SessionKey] = []

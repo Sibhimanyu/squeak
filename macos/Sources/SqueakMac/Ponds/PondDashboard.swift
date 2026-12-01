@@ -23,6 +23,7 @@ extension PondsModel {
 }
 
 struct PondHomeView: View {
+    @Environment(PondsModel.self) private var pondsModel
     /// The pond's directory key; `project` reads its name.
     let key: String
     private var project: String { ponds.name(key: key) }
@@ -33,16 +34,16 @@ struct PondHomeView: View {
     @State private var gitPondBusy = false
     @State private var gitFailure: String?
 
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
     private var pond: PondSummary? { ponds.pond(key: key) }
     private var detail: PondDetail? { pond.flatMap { ponds.details[$0.id] } }
     private var native: NativeProject? { ponds.native(key: key) }
     private var roster: RoomRosterModel? { native.map { RoomRosterStore.shared.model(for: $0.id) } }
     private var localSessions: [HostSession] { model.pondProject(key).workspaces.flatMap(\.chats) }
-    private var person: String { PondsModel.shared.myName.isEmpty ? "You" : PondsModel.shared.myName }
+    private var person: String { pondsModel.myName.isEmpty ? "You" : pondsModel.myName }
     private var role: PondRole { chrome.role }
     private var chrome: PondChrome { ponds.chrome(key: key) }
-    private var room: PondRoomModel? { PondRouteView.roomProject(key).map { PondRoomStore.shared.model(for: $0.id, member: $0.member) } }
+    private var room: PondRoomModel? { PondRouteView.roomProject(key, in: ponds).map { PondRoomStore.shared.model(for: $0.id, member: $0.member) } }
 
     private var layout: PondHomeLayout {
         // Ducks mode: the host's roster is the one list of the Pond's Ducks; this Mac's chats only say what a click opens.

@@ -5,7 +5,7 @@ import SwiftUI
 /// invitation with Join and Decline; the host's record is the only truth, so a row leaves only when the host says it is settled.
 struct InvitationsBlock: View {
     var needsYou = false
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     var body: some View {
         let list = ponds.invitationsToAnswer
@@ -36,7 +36,7 @@ struct InvitationsBlock: View {
 
 private struct InvitationRow: View {
     let invitation: PondInvitation
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     var body: some View {
         let busy = ponds.answering.contains(invitation.id)

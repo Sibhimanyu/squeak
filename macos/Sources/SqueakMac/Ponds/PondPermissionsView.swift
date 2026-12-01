@@ -9,7 +9,7 @@ import SwiftUI
 /// Pond settings, Permissions: who reaches and starts Ducks. Saved as you change, through `POST /native/ponds/<id>/policy`.
 struct PondPermissionsSection: View {
     let pondId: String
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
     private var policy: PondPolicy { ponds.details[pondId]?.policy ?? .standard }
     private var busy: Bool { ponds.isBusy("policy:\(pondId)") }
 
@@ -50,7 +50,7 @@ struct PondPersonPolicyItems: View {
     let pondId: String
     let member: String
     let policy: PondEffectivePolicy?
-    private var ponds: PondsModel { .shared }
+    @Environment(PondsModel.self) private var ponds
 
     var body: some View {
         let p = policy ?? PondEffectivePolicy()

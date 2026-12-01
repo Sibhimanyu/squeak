@@ -44,6 +44,7 @@ struct PondWorkspacesView: View {
 }
 
 private struct PondWorkspaceCardView: View {
+    @Environment(PondsModel.self) private var pondsModel
     let card: PondWorkspaceCard
     let members: [FlockMember]
     let open: (PondChatRow) -> Void
@@ -91,7 +92,7 @@ private struct PondWorkspaceCardView: View {
                 HStack(spacing: Space.s) {
                     Text("The pond\u{2019}s own folder").font(Typo.footnote).foregroundStyle(Theme.muted)
                     Spacer(minLength: Space.s)
-                    Button("New duck") { model.openStart(pondKey: PondsModel.shared.key(forProject: m.projectId)) }
+                    Button("New duck") { model.openStart(pondKey: pondsModel.key(forProject: m.projectId)) }
                         .buttonStyle(.borderless).font(Typo.footnote).foregroundStyle(Theme.ink)
                 }
                 .padding(.horizontal, 16).padding(.bottom, 12)
@@ -112,6 +113,7 @@ private struct PondWorkspaceCardView: View {
 }
 
 struct PondChatRowView: View {
+    @Environment(PondsModel.self) private var pondsModel
     let row: PondChatRow
     let members: [FlockMember]
     let open: (PondChatRow) -> Void
@@ -205,13 +207,13 @@ struct PondChatRowView: View {
         .squeakContextMenu {
             if let key = row.local, let s = model.session(key) { RenameThreadItem(session: s); DismissFailureItem(session: s); DuckMenuItems(session: s) }
             // Someone else's thread: archiving hides it from your view only, never from the person who started it.
-            if row.local == nil, let thread = row.pondThread, let pond = PondsModel.shared.ponds.first(where: { PondsModel.shared.details[$0.id]?.threads.contains { $0.id == thread } == true }) {
-                Button("Archive") { PondsModel.shared.hideShared(threadId: thread, pondId: pond.id, pondName: pond.name, title: row.title, agent: row.agent) }
+            if row.local == nil, let thread = row.pondThread, let pond = pondsModel.ponds.first(where: { pondsModel.details[$0.id]?.threads.contains { $0.id == thread } == true }) {
+                Button("Archive") { pondsModel.hideShared(threadId: thread, pondId: pond.id, pondName: pond.name, title: row.title, agent: row.agent) }
             }
             // The starter's switch for a thread in the pond: private (only you) or shared with the pond.
-            if row.local != nil, let thread = row.pondThread, let pond = PondsModel.shared.ponds.first(where: { PondsModel.shared.details[$0.id]?.threads.contains { $0.id == thread } == true }) {
+            if row.local != nil, let thread = row.pondThread, let pond = pondsModel.ponds.first(where: { pondsModel.details[$0.id]?.threads.contains { $0.id == thread } == true }) {
                 Button(row.isPrivate ? "Share with the pond" : "Make private") {
-                    Task { await PondsModel.shared.setPrivate(pond: pond.id, thread: thread, isPrivate: !row.isPrivate) }
+                    Task { await pondsModel.setPrivate(pond: pond.id, thread: thread, isPrivate: !row.isPrivate) }
                 }
             }
         }
