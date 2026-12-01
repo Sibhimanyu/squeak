@@ -15,7 +15,6 @@ const eight: DirectoryDoc = {
   caller: "100",
   items: [],
   ask: true,
-  talk: true,
   upParts: true,
   fillers: FRIENDLY_FILLERS,
   workspaces: [
@@ -34,30 +33,32 @@ const eight: DirectoryDoc = {
   ],
 };
 
+/** The same two workspaces with two chats each: small enough to say everything, keypad follow-ups too. */
+const small: DirectoryDoc = {
+  ...eight,
+  workspaces: eight.workspaces!.map((workspace) => ({ ...workspace, chats: workspace.chats.slice(0, 2) })),
+};
+
 describe("the prompts the Mac uploads fit the audio documents", () => {
   it("holds what 8 documents of 330 KB of 8 kHz mu-law can", () => {
     expect(PROMPT_AUDIO_SECONDS).toBe((MAX_AUDIO_DOCS * MAX_AUDIO_DOC_BYTES) / 8000);
     expect(PROMPT_AUDIO_SECONDS).toBeGreaterThan(300);
   });
 
-  it("keeps the whole set for 8 chats in 2 workspaces under the cap, with margin", () => {
+  it("keeps the PIN, menus and each chat's opening line for 8 chats in 2 workspaces, under the cap", () => {
     const set = uploadPrompts(eight);
-    const seconds = estimateSpeechSeconds(set);
-    // Everything said on a normal call (the menus, each chat's opening, every fixed line) is in; only the keypad's
-    // fallback wording, rarest of all, may be cut.
-    const [opening, common] = inboundPromptTiers(eight, true);
-    for (const text of [...opening!, ...common!]) expect(set, text).toContain(text);
-    expect(seconds).toBeLessThan(PROMPT_AUDIO_SECONDS * 0.9);
+    // Without talk mode (cut in 05.21) each chat's opening is the keypad's two lines, so 8 chats no longer fit with every
+    // fixed line too: the fixed tail and the keypad's follow-ups may be cut (the add-on then makes them itself).
+    const [opening] = inboundPromptTiers(eight, true);
+    for (const text of opening!) expect(set, text).toContain(text);
     expect(estimateSpeechSeconds(set, true)).toBeLessThanOrEqual(PROMPT_AUDIO_SECONDS);
   });
 
-  it("keeps the same promise with menus answered by voice and a friendly persona's waiting lines", () => {
-    const voiced: DirectoryDoc = { ...eight, pickByVoice: true };
-    const set = uploadPrompts(voiced);
-    const [opening, common] = inboundPromptTiers(voiced, true);
+  it("keeps the whole set for 4 chats in 2 workspaces, with margin", () => {
+    const set = uploadPrompts(small);
+    const [opening, common] = inboundPromptTiers(small, true);
     for (const text of [...opening!, ...common!]) expect(set, text).toContain(text);
-    expect(estimateSpeechSeconds(set, true)).toBeLessThanOrEqual(PROMPT_AUDIO_SECONDS);
-    expect(set).toContain("Which workspace? squeak or motion graphics skill? You can also press a number.");
+    expect(estimateSpeechSeconds(set)).toBeLessThan(PROMPT_AUDIO_SECONDS * 0.9);
   });
 
   it("never lets a menu be the part that is cut, however long the list", () => {
@@ -84,13 +85,11 @@ describe("the prompts the Mac uploads fit the audio documents", () => {
   });
 
   it("puts menus, then the chat's opening line, before any fixed line, and the keypad's wording last", () => {
-    const list = uploadPrompts(eight);
+    const list = uploadPrompts(small);
     const menu = list.findIndex((text) => text.includes("Which workspace?"));
-    const opening = list.findIndex((text) => text.includes("Go ahead: ask me about it"));
+    const opening = list.findIndex((text) => text.includes("Press 9 to say a message"));
     const wait = list.indexOf(FRIENDLY_FILLERS.wait[0]!);
-    const keypad = list.findIndex(
-      (text) => text.startsWith("UI planning.") && text.includes("Press 9 to say a message"),
-    );
+    const keypad = list.findIndex((text) => text.startsWith("I didn't hear anything. Press 3 to record again"));
     expect(menu).toBeGreaterThanOrEqual(0);
     expect(menu).toBeLessThan(opening);
     expect(opening).toBeLessThan(wait);

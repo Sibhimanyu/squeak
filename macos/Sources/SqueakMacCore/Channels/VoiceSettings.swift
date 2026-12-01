@@ -41,8 +41,6 @@ public struct VoiceSettings: Sendable, Equatable, Decodable {
     public var chatModels: [DaemonChatModel]?
     /// Start a call with the chat that is waiting on you. Always sent (same note as `enabled`).
     public var offerWaitingChat: Bool?
-    /// Answer a call's menus by saying a workspace or chat. Always sent (same note as `enabled`).
-    public var menusByVoice: Bool?
 
     public struct LastTest: Sendable, Equatable, Decodable {
         public var at: Double
@@ -84,7 +82,7 @@ public struct VoiceSettings: Sendable, Equatable, Decodable {
         self.pause = pause; self.pauseKnown = pauseKnown ?? (pause != nil)
     }
 
-    private enum Keys: String, CodingKey { case mode, callee, defaultCallee, pin, policy, pause, enabled, natural, favorites, workspaces, lastTest, persona, hold, newChatModel, chatModels, offerWaitingChat, menusByVoice }
+    private enum Keys: String, CodingKey { case mode, callee, defaultCallee, pin, policy, pause, enabled, natural, favorites, workspaces, lastTest, persona, hold, newChatModel, chatModels, offerWaitingChat }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -107,7 +105,6 @@ public struct VoiceSettings: Sendable, Equatable, Decodable {
         newChatModel = try? c.decode(CallNewChatModel.self, forKey: .newChatModel)
         chatModels = try c.decode([Failable<DaemonChatModel>].self, forKey: .chatModels).compactMap(\.value)
         offerWaitingChat = try c.decode(Bool.self, forKey: .offerWaitingChat)
-        menusByVoice = try c.decode(Bool.self, forKey: .menusByVoice)
     }
 
     public var isOn: Bool { mode != "off" }
@@ -163,11 +160,6 @@ public struct VoiceSettings: Sendable, Equatable, Decodable {
     /// `{ "offerWaitingChat": Bool }`: exactly one key.
     public static func offerWaitingChatBody(_ on: Bool) -> Data {
         (try? JSONSerialization.data(withJSONObject: ["offerWaitingChat": on], options: [.sortedKeys])) ?? Data("{}".utf8)
-    }
-
-    /// `{ "menusByVoice": Bool }`: exactly one key.
-    public static func menusByVoiceBody(_ on: Bool) -> Data {
-        (try? JSONSerialization.data(withJSONObject: ["menusByVoice": on], options: [.sortedKeys])) ?? Data("{}".utf8)
     }
 
     public static func requestBody(callee: String?) -> Data {

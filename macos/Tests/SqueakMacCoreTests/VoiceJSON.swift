@@ -8,7 +8,7 @@ enum VoiceJSON {
     static var defaults: [String: Any] {
         [
             "mode": "off", "callee": NSNull(), "defaultCallee": NSNull(), "pin": "unknown", "pause": NSNull(), "enabled": true,
-            "persona": ["style": "terse"], "offerWaitingChat": false, "menusByVoice": true,
+            "persona": ["style": "terse"], "offerWaitingChat": false,
             "hold": ["holdAtMac": true, "graceSeconds": 45, "awayAfterSeconds": 90, "sawItAwayAfterSeconds": 180, "maxHoldMinutes": 15],
             "newChatModel": NSNull(), "chatModels": [Any](), "favorites": [Any](), "workspaces": [Any](),
             "natural": ["installed": false, "enabled": false, "voice": "af_heart", "engine": "kokoro", "emotion": "off", "speed": 1.0,

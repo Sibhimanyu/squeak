@@ -26,8 +26,11 @@ Telegram, the single fleet process, lint, ask-format, call voices.
 
 - **The voice JSON stores (`src/voice/` call-state, settings, favorites, callbacks, clip-store, ...) write through
   `src/utils/json-file.ts`**; only `natural-setup`/`natural-cache` rename files themselves (`atomic-write.test.ts`).
-- **Voice constants (PIN format and tries, call and memo hold maxima, audio rates) live in `src/voice/voice-constants.ts`**;
+- **Voice constants (PIN format and tries, the memo activity window, audio rates) live in `src/voice/voice-constants.ts`**;
   it imports nothing, so the Home Assistant gateway bundle stays free of fleet and Cliq code.
+- **Talk mode and pick by voice are gone (05.21).** No `talk-flow.ts`, `voice-pick.ts`, `talk`/`pick` wire messages or
+  `pickByVoice`/`talk` directory flags; menus are the keypad's and a call is read, not talked through. Do not add a voice
+  loop back without a new spec. What stayed and why: `docs/voice.md` "Cut: talk mode and pick by voice".
 
 - **Call voices were chosen by a measured bake-off; read it before changing one.** `docs/voice-tts-bakeoff.md`
   (2026-10-31, 22 variants of 11 local TTS models on the M5 Pro: Whisper WER on the 8 kHz phone copy, seconds per

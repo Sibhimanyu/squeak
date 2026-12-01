@@ -14,7 +14,6 @@ import {
   upAudioId,
   upPath,
   type DownMessage,
-  type TalkPhase,
   type UpMessage,
 } from "./memo-protocol.js";
 
@@ -36,29 +35,13 @@ export interface Uplink {
   newChat?(memoId: string, workspace: number, dirVersion: string, audio: UpAudio): Promise<DownMessage | null>;
   /**
    * Starts the new chat read back as `memoId`. Without `audio`: the keypad's explicit 1. With `audio`: the spoken answer,
-   * which only a plain yes accepts. `callId` lets the Mac offer to hold the line for the chat it started.
+   * which only a plain yes accepts. `callId` is still sent; the Mac ignores it.
    */
   start?(memoId: string, options: { callId?: string; audio?: UpAudio; id?: string }): Promise<DownMessage | null>;
-  /**
-   * A menu answered by voice (add-on 0.20.0): the recording of what the person said, and which menu of the published list
-   * it answers (`menu`: "workspaces", "chats" or "workspace:<n>"). The Mac matches it against exactly what the menu offered
-   * and answers with a `pick`: a digit, one of the menu's spoken extras, or neither. It selects; it never sends or starts.
-   */
-  pick?(pickId: string, dirVersion: string, menu: string, audio: UpAudio): Promise<DownMessage | null>;
   /** Treat the recording as a question about its chat: the answer to read aloud. Sends nothing to the chat. */
   ask(memoId: string): Promise<DownMessage | null>;
   /** Where a chat stands, to read aloud. */
   status(choice: number, dirVersion: string): Promise<DownMessage | null>;
-  /** One turn of a voice-first call: what the person said (or their yes or no), and what to say and do next. */
-  talk(
-    callId: string,
-    phase: TalkPhase,
-    audio: UpAudio,
-    /** A call in: the chat of the published list this call talks about. Absent: a call out, whose id names its chat. */
-    from?: { dirVersion: string; choice: number },
-    /** The id of the message, when pieces of the recording already went up under it (`openStream`). */
-    messageId?: string,
-  ): Promise<DownMessage | null>;
   /**
    * Starts sending a recording in pieces while it is made, named by the id of the message that will carry it. Null when
    * the Mac's list does not say it takes pieces (or in a test double): the recording then goes up whole.
@@ -83,8 +66,6 @@ export interface RelayUplinkOptions {
   sendWaitMs?: number;
   /** A model answers a question: longer than a transcript, and the Mac gives up on its own sooner. */
   askWaitMs?: number;
-  /** A menu answer by voice: a few words to transcribe. */
-  pickWaitMs?: number;
   /** Whether the Mac's latest list says it takes a recording in pieces (`upParts`); absent: never. */
   partsEnabled?: () => boolean;
   /** 8 kHz PCM to a standalone Opus clip, for the pieces; absent: never. */
@@ -170,24 +151,6 @@ export class RelayUplink implements Uplink {
     );
   }
 
-  pick(pickId: string, dirVersion: string, menu: string, audio: UpAudio): Promise<DownMessage | null> {
-    const at = this.now();
-    return this.exchange(
-      {
-        v: 1,
-        id: pickId,
-        at,
-        expiresAt: at + UP_TTL_MS,
-        kind: "pick",
-        dirVersion,
-        menu,
-        ...audioFields(audio),
-      },
-      // Transcribing a few words: a short wait, and the add-on goes to the keypad if the Mac is slower than this.
-      this.options.pickWaitMs ?? 20_000,
-    );
-  }
-
   ask(memoId: string): Promise<DownMessage | null> {
     const at = this.now();
     return this.exchange(
@@ -202,32 +165,6 @@ export class RelayUplink implements Uplink {
       { v: 1, id: newMessageId(), at, expiresAt: at + UP_TTL_MS, kind: "status", dirVersion, choice },
       // The Mac reads the status out in its own voice before it answers (up to 20 s), so it gets longer than a send.
       this.options.sendWaitMs ?? 45_000,
-    );
-  }
-
-  talk(
-    callId: string,
-    phase: TalkPhase,
-    audio: UpAudio,
-    from?: { dirVersion: string; choice: number },
-    messageId?: string,
-  ): Promise<DownMessage | null> {
-    const at = this.now();
-    return this.exchange(
-      {
-        v: 1,
-        id: messageId ?? newMessageId(),
-        at,
-        expiresAt: at + UP_TTL_MS,
-        kind: "talk",
-        dirVersion: from ? from.dirVersion : callId,
-        choice: from ? from.choice : 1,
-        ...(from ? { callId } : {}),
-        phase,
-        ...audioFields(audio),
-      },
-      // Transcribing, a model working out the answer and the Mac's voice: as long as an ask, and a little more.
-      90_000,
     );
   }
 

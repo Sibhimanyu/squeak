@@ -79,14 +79,12 @@ describe("the call-in directory and the flags", () => {
   let store: RtdbRest;
   let inbox: MemoInbox;
   let offer = false;
-  let voiceMenus = false;
   let targets: MemoTarget[];
 
   beforeEach(async () => {
     db = new FakeRtdb();
     store = new RtdbRest(await db.start());
     offer = false;
-    voiceMenus = false;
     targets = [
       { target: "c1", label: "squeak · voice", workspace: null },
       { target: "c2", label: "blume · hub", workspace: null },
@@ -102,7 +100,6 @@ describe("the call-in directory and the flags", () => {
       caller: () => "35210",
       lastChat: { get: () => "c1", set: () => undefined },
       offerWaitingChat: () => offer,
-      pickByVoice: () => voiceMenus,
       note: () => undefined,
       now: () => clock,
     });
@@ -125,15 +122,21 @@ describe("the call-in directory and the flags", () => {
     await inbox.publish();
     expect((await directory()).last).toBeUndefined();
   });
+});
 
-  it("sets pickByVoice only while menus are by voice", async () => {
-    await inbox.publish();
-    expect((await directory()).pickByVoice).toBeUndefined();
-    voiceMenus = true;
-    await inbox.publish();
-    expect((await directory()).pickByVoice).toBe(true);
-    voiceMenus = false;
-    await inbox.publish();
-    expect((await directory()).pickByVoice).toBeUndefined();
+describe("GET /control/voice keeps its boolean menusByVoice (2.37.0 Macs and iPhones decode it)", () => {
+  it("is built from the store, which always answers a boolean, and still accepts the POST", () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "voice-settings-")), "voice-settings.json");
+    const store = new VoiceSettingsStore(file);
+    expect(typeof store.menusByVoice()).toBe("boolean");
+    const change = readCallFlagChange({ menusByVoice: false });
+    expect(change).toEqual({ key: "menusByVoice", value: false });
+    expect(store.apply({ menusByVoice: false }).ok).toBe(true);
+    expect(typeof store.menusByVoice()).toBe("boolean");
+  });
+
+  it("is in the view the daemon builds for the route (no app harness exists, so the source is pinned)", () => {
+    const source = fs.readFileSync(path.join(__dirname, "../squeak/app.ts"), "utf8");
+    expect(source).toMatch(/menusByVoice: this\.voiceSettings\.menusByVoice\(\),/);
   });
 });

@@ -86,12 +86,12 @@ describe("recording ends on end-of-speech", () => {
     expect(traces).toContain("step: Recording ended because: cap");
   });
 
-  it("names the key that ended a voice-pick listen", async () => {
-    const pick = call.record({ maxMs: 60_000, beep: false, endOnAnyKey: true });
+  it("names the key that ended a listen that any key can end", async () => {
+    const listen = call.record({ maxMs: 60_000, beep: false, endOnAnyKey: true });
     await vi.advanceTimersByTimeAsync(10);
     call.pushKey("1");
     await vi.advanceTimersByTimeAsync(600);
-    expect((await pick)?.ended).toBe("key");
+    expect((await listen)?.ended).toBe("key");
     expect(traces).toContain("step: Recording ended because: key 1");
   });
 

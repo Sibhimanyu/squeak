@@ -58,18 +58,21 @@ import Testing
         #expect(CallNewChatModel.summary(.init(id: "haiku"), in: models) == "Haiku")
     }
 
-    @Test func callFlowTogglesAreAlwaysSent() throws {
-        for key in ["offerWaitingChat", "menusByVoice"] {
-            #expect(throws: DecodingError.self) { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data("{}", drop: [key])) }
-        }
-        let v = try view(#"{"offerWaitingChat":false,"menusByVoice":true}"#)
-        #expect(v.offerWaitingChat == false && v.menusByVoice == true)
+    @Test func callFlowToggleIsAlwaysSent() throws {
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data("{}", drop: ["offerWaitingChat"])) }
+        let v = try view(#"{"offerWaitingChat":false}"#)
+        #expect(v.offerWaitingChat == false)
     }
 
-    @Test func callFlowRequestBodiesCarryExactlyOneKey() throws {
+    /// The daemon still sends `menusByVoice` for 2.37.0 Macs and iPhones; this Mac neither needs nor reads it.
+    @Test func voiceBodyDecodesWithAndWithoutMenusByVoice() throws {
+        let with = try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data(#"{"menusByVoice":true}"#))
+        let without = try JSONDecoder().decode(VoiceSettings.self, from: try VoiceJSON.data("{}", drop: ["menusByVoice"]))
+        #expect(with.offerWaitingChat == false && without.offerWaitingChat == false)
+    }
+
+    @Test func callFlowRequestBodyCarriesExactlyOneKey() throws {
         let a = try #require(try JSONSerialization.jsonObject(with: VoiceSettings.offerWaitingChatBody(true)) as? [String: Bool])
         #expect(a == ["offerWaitingChat": true])
-        let b = try #require(try JSONSerialization.jsonObject(with: VoiceSettings.menusByVoiceBody(false)) as? [String: Bool])
-        #expect(b == ["menusByVoice": false])
     }
 }

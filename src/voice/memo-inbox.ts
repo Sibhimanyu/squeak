@@ -10,19 +10,14 @@ import {
   NEW_CHAT_SAYS,
   PARTS_SAYS,
   REFUSED_SAYS,
-  TALK_REPLY_SAYS,
-  callBackLine,
   chatBusy,
   couldNotFind,
   macFixedSays,
   macLabelSays,
 } from "./mac-says.js";
-import { spokenAnswer } from "./chat-brief.js";
 import { ASK_FAILED, newChatReadBack, uploadPrompts } from "./inbound-flow.js";
 import type { StartChatOutcome } from "../fleet/chat-starter.js";
 import type { Fillers } from "./fillers.js";
-import { matchPick, pickMenuSpec, type PickDirectory } from "./voice-pick.js";
-import { clipOption } from "./script.js";
 import { numberRepeats } from "./spoken-labels.js";
 import { canStartAnswer, laterPartMinChars, speechParts } from "./natural-cache.js";
 import { loadCallState, saveCallState } from "./call-state.js";
@@ -32,8 +27,6 @@ import {
   memoReadBackSpeech,
   newChatReadBackSpeech,
 } from "./read-back-parts.js";
-import { judgeTranscript } from "./transcript-quality.js";
-import type { ChoiceOption } from "../fleet/choices.js";
 import {
   audioDocId,
   audioPath,
@@ -157,53 +150,12 @@ export interface MemoInboxDependencies {
    */
   refusalAudio?: () => boolean;
   /**
-   * Makes the lines the Mac itself says (refusals, talk replies, a new chat's outcomes, the ones naming a chat) ahead of
+   * Makes the lines the Mac itself says (refusals, a new chat's outcomes, the ones naming a chat) ahead of
    * any call, local only and at background priority, so attaching a clip to a message at call time is a cache hit.
    */
   prepareMacSays?: (texts: string[]) => Promise<void>;
   /** Makes these fixed read-back words ahead of any call, so the head and tail are in the cache when a call needs them. */
   prepareSpeech?: (texts: string[]) => Promise<void>;
-  /**
-   * Voice-first calls out: works out what a spoken reply was (a question to answer, an instruction to propose, the
-   * end of the call). Read-only like `answer`; its output only ever chooses the words of a proposal the person must
-   * confirm by voice, never sends anything. Throws when it cannot. Absent: the Mac takes no `talk`.
-   */
-  converse?: (
-    target: string,
-    label: string,
-    input: { utterance: string; question: string; options: ChoiceOption[]; callId: string },
-  ) => Promise<{
-    intent: "answer" | "send" | "end" | "callback" | "unclear";
-    spoken: string;
-    message?: string;
-    callback?: boolean;
-    hold?: boolean;
-  }>;
-  /**
-   * "Call me back when you're done": remembers the request and has Squeak ring once the chat's work has ended. It
-   * checks the chat itself and says no in a sentence fit to be heard. `afterSend` is a request made together with a
-   * message just sent, so the work has not started yet. Absent: a call cannot ask for one.
-   */
-  requestCallback?: (
-    target: string,
-    label: string,
-    note: string,
-    afterSend: boolean,
-  ) => { ok: true } | { ok: false; reason: string };
-  /**
-   * Staying on the line while a chat works. After a message the person approved, the call offers to hold; on hold it
-   * checks in and a key asks what the agent is thinking. Read-only. Absent (or `supported()` false, an add-on that does
-   * not run the hold loop): no hold is offered.
-   */
-  hold?: {
-    supported: () => boolean;
-    /** "working", "stopped" (finished, asking, blocked, error, idle), or null when the chat is gone. */
-    state: (target: string, label: string) => "working" | "stopped" | null;
-    /** Said when it has stopped: how it ended, and an invitation to talk about it. */
-    ended: (target: string, label: string) => string;
-    /** The agent's thinking so far, spoken; null when it cannot be read. */
-    peek: (target: string, label: string) => string | null;
-  };
   /**
    * Starting a NEW chat from a call in (add-on 0.18.0 and newer). `supported` is that gate (an older add-on never sees
    * `newChat` in the directory). `workspaceId` says whether Squeak may start a chat in a directory workspace (its key
@@ -226,11 +178,6 @@ export interface MemoInboxDependencies {
    * sent and the add-on says its two fixed lines. Read at each publish, and part of the list's version.
    */
   fillers?: () => Fillers | null;
-  /**
-   * Whether the add-on takes a menu answer by voice (0.20.0 and newer) and this Mac can transcribe one: the directory then
-   * says `pickByVoice` and answers `pick` messages. Absent or false: the keypad menus, as before.
-   */
-  pickByVoice?: () => boolean;
   /** Read at each publish: true offers the newest chat waiting on the person first (`DirectoryDoc.last`). Absent: no. */
   offerWaitingChat?: () => boolean;
   /** The owner's persona is terse (voice/settings.ts): calls in drop the pleasantries. Read at each publish. */
@@ -245,8 +192,6 @@ export interface MemoInboxDependencies {
    * the list was made for, so a caller can ignore a pass for a voice it has since changed.
    */
   audioPublished?: (version: string, voiceKey: string | null) => void;
-  /** A voice-first call is over (said goodbye, sent, gave up, or aged out): whatever it kept for the model can go. */
-  endCall?: (callId: string) => void;
   /** A line for the call trace. */
   trace?: (kind: TraceKind, text: string, extra?: { ms?: number; label?: string }) => void;
   now?: () => number;
@@ -277,8 +222,6 @@ interface PendingNewChat {
 }
 
 const PENDING_TTL_MS = 10 * 60_000;
-/** Menu answers by voice a Mac transcribes in an hour: a person talking, not a loop. */
-const MAX_PICKS_PER_HOUR = 120;
 /** A chat started by phone is a deliberate act: a few an hour is a person, more is a stuck loop. */
 const MAX_NEW_CHATS_PER_HOUR = 6;
 const MAX_PENDING_NEW_CHATS = 10;
@@ -302,7 +245,7 @@ const REMEMBER = 200;
 const CALL_TARGET_TTL_MS = 30 * 60_000;
 /** A list version is kept this long after a message last named it. */
 const VERSION_TTL_MS = 30 * 60_000;
-/** A call counts as up while the gateway sent something in the last 3 minutes (10 while on hold). */
+/** A call counts as up while the gateway sent something in the last 3 minutes. */
 const CALL_BUSY_MS = 3 * 60_000;
 const READ_BACK_BUDGET_MS = 8_000;
 /** The longest transcript a `transcript` carries (`readDown`'s cap); a longer one is never streamed. */
@@ -347,32 +290,10 @@ const MAX_SPOKEN_LABEL = 60;
 const ANSWER_BUDGET_MS = 45_000;
 /** Questions and status read-outs an hour: a model call each, so a stuck loop is stopped here too. */
 const MAX_ANSWERS_PER_HOUR = 40;
-/** Turns a person gets on one voice-first call (each is a model call), and how long a read-back waits for a yes. */
-const MAX_TALK_TURNS = 30;
-const PROPOSAL_TTL_MS = 5 * 60_000;
-/** On hold: how long a chat that never starts is waited for, how long in all, and how often a silence is broken. */
-const HOLD_START_MS = 60_000;
-const HOLD_REASSURE_MS = 45_000;
-/** A message by phone is a sentence or two, not a document. */
-const MAX_TALK_MESSAGE_CHARS = 600;
 /** A yes or no is a few words; anything longer than this is never taken as one. */
 const MAX_CONFIRM_WORDS = 8;
 const YES = /\b(?:yes|yeah|yep|yup|sure|send(?: it)?|do it|go ahead|correct|confirm|okay|ok|please do)\b/i;
 const NO = /\b(?:no|nope|cancel|don'?t|do not|wait|stop|never ?mind|not yet)\b/i;
-const GOODBYE = /^\W*(?:good ?bye|bye(?: bye)?|that'?s all|that is all|hang up)\W*$/i;
-
-/** A model's proposed message: control characters out, whitespace collapsed, at most 600 characters. */
-export function cleanMessage(raw: unknown): string {
-  if (typeof raw !== "string") return "";
-  return (
-    raw
-      // eslint-disable-next-line no-control-regex
-      .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, MAX_TALK_MESSAGE_CHARS)
-  );
-}
 
 /** What was said for a new chat: control characters out, whitespace collapsed. The sender caps its length again. */
 export function cleanNewChatText(raw: unknown): string {
@@ -433,25 +354,11 @@ export class MemoInbox {
       target: string;
       label: string;
       at: number;
-      /** What the call asked, for the model's context (voice first only). */
-      script?: { question: string; options: ChoiceOption[] };
-      /** The one message read back and awaiting the person's yes; never set by anything but their own `say` turn. */
-      proposal?: { message: string; at: number; tries: number; callback?: boolean; hold?: boolean } | undefined;
-      /** A sent message was followed by "stay on the line?": waiting for the person's yes or no. */
-      offer?: { at: number; tries: number } | undefined;
-      /** The person is on hold while the chat works. */
-      hold?: { since: number; seenWorking: boolean; lastSaid: number } | undefined;
-      /** A chat started on this call: it may not be on the radar yet, so a missing one is not "lost" for a minute. */
-      fresh?: true;
-      turns: number;
     }
   >();
   private published: { version: string; at: number } | null = null;
   /** Audio document ids written for each directory version, so they go when the version does. */
   private readonly audioDocs = new Map<string, string[]>();
-  /** The menus of each kept version as they were spoken, so a `pick` is matched against exactly what was offered. */
-  private readonly pickMenus = new Map<string, PickDirectory>();
-  private readonly picks: number[] = [];
   /** What each audio document written holds (a digest of its clips), so an unchanged one is reused, not rewritten. */
   private readonly audioDigests = new Map<string, string>();
   private swept = false;
@@ -466,15 +373,12 @@ export class MemoInbox {
     this.restore();
   }
 
-  /** Whether a phone call looks to be up: the gateway sent something lately (a hold keeps it up longer). */
+  /** Whether a phone call looks to be up: the gateway sent something lately. */
   busy(): { busy: boolean; since?: number } {
     const now = this.now();
     const a = this.activity;
     if (!a) return { busy: false };
-    const onHold = [...this.calls.values()].some((c) => c.hold && now - c.hold.since < MEMO_HOLD_MAX_MS);
-    return now - a.last <= (onHold ? MEMO_HOLD_MAX_MS : CALL_BUSY_MS)
-      ? { busy: true, since: a.since }
-      : { busy: false };
+    return now - a.last <= CALL_BUSY_MS ? { busy: true, since: a.since } : { busy: false };
   }
 
   private touchActivity(): void {
@@ -518,7 +422,6 @@ export class MemoInbox {
 
   private dropVersion(version: string): void {
     this.versions.delete(version);
-    this.pickMenus.delete(version);
     this.newChatSpaces.delete(version);
     this.versionUsed.delete(version);
   }
@@ -659,10 +562,8 @@ export class MemoInbox {
           workspaces,
           caller,
           last,
-          talk: Boolean(this.canAsk && this.deps.converse),
           terse: Boolean(this.deps.terse?.()),
           fillers,
-          pickByVoice: Boolean(this.deps.pickByVoice?.()),
           newChat: newChatSpaces.map((space) => space.workspaceId),
           voice: this.deps.voiceKey?.() ?? null,
           targets: targets.map((t) => t.target),
@@ -677,10 +578,6 @@ export class MemoInbox {
       targets.map((t) => t.target),
     );
     this.newChatSpaces.set(version, newChatSpaces);
-    this.pickMenus.set(version, {
-      items: items.map((i) => ({ ...i })),
-      workspaces: (workspaces ?? []).map((w) => ({ ...w })),
-    });
     this.versionUsed.set(version, this.versionUsed.get(version) ?? at);
     // A version no message has named for a while goes too (the newest is kept whatever its age).
     for (const known of [...this.versions.keys()]) {
@@ -698,10 +595,8 @@ export class MemoInbox {
       ...(workspaces ? { workspaces } : {}),
       ...(last ? { last } : {}),
       ...(this.canAsk ? { ask: true as const } : {}),
-      ...(this.canAsk && this.deps.converse ? { talk: true as const } : {}),
       ...(this.deps.terse?.() ? { terse: true as const } : {}),
       ...(fillers ? { fillers } : {}),
-      ...(this.deps.pickByVoice?.() ? { pickByVoice: true as const } : {}),
       ...(this.canParts ? { upParts: true as const } : {}),
     };
     const audio = this.audioDocs.get(version);
@@ -1008,19 +903,13 @@ export class MemoInbox {
   }
 
   /** The call `callId` is about this chat: its id then names a one-chat list for memos and status (9 and 0 on the keypad). */
-  registerCall(
-    callId: string,
-    target: string,
-    label: string,
-    script?: { question: string; options: ChoiceOption[] },
-  ): void {
+  registerCall(callId: string, target: string, label: string): void {
     const now = this.now();
     for (const [id, call] of this.calls) {
       if (now - call.at <= CALL_TARGET_TTL_MS) continue;
       this.calls.delete(id);
-      this.deps.endCall?.(id);
     }
-    this.calls.set(callId, { target, label, at: now, turns: 0, ...(script ? { script } : {}) });
+    this.calls.set(callId, { target, label, at: now });
     this.touchActivity();
     this.persist();
   }
@@ -1075,7 +964,7 @@ export class MemoInbox {
   }
 
   /**
-   * The spoken part of an answer or talk reply. With an add-on that follows (`streamsAnswers`) and a text of two or
+   * The spoken part of an answer. With an add-on that follows (`streamsAnswers`) and a text of two or
    * more sentences: waits only for the first sentence's clip (within the same budget), returns it with `audioFollows`,
    * and writes each later sentence's clip, in order, as it is made. Otherwise the whole text as one clip, as before.
    */
@@ -1300,8 +1189,6 @@ export class MemoInbox {
     }
 
     if (message.kind === "status" || message.kind === "ask") return this.handleAnswer(message);
-    if (message.kind === "pick") return this.handlePick(message);
-    if (message.kind === "talk") return this.handleTalk(message);
     if (message.kind === "newchat") return this.handleNewChat(message);
     if (message.kind === "start") return this.handleStart(message);
 
@@ -1313,62 +1200,12 @@ export class MemoInbox {
     return { v: 1, id: message.id, at: this.now(), status: "sent" };
   }
 
-  /**
-   * A menu answered by voice. The words are transcribed and matched, deterministically and with no model, against exactly
-   * the options that menu offered; the answer is the digit the keypad would have pressed, or one of the menu's spoken
-   * extras. It only ever SELECTS: nothing here reaches `send`, `canSend`, `newChat` or any writer, so a pick can never send,
-   * start or confirm anything. Anything it cannot use (a list it no longer holds, a recording that did not arrive, a
-   * transcription that failed, a tie) is an answer with no choice, and the add-on asks again.
-   */
-  private async handlePick(message: Extract<UpMessage, { kind: "pick" }>): Promise<DownMessage> {
-    const { trace } = this.deps;
-    const none = (heard = ""): DownMessage => ({ v: 1, id: message.id, at: this.now(), status: "pick", heard });
-    const now = this.now();
-    while (this.picks.length > 0 && now - this.picks[0]! > 60 * 60_000) this.picks.shift();
-    if (this.picks.length >= MAX_PICKS_PER_HOUR) return none();
-    const known = this.pickMenus.get(message.dirVersion);
-    const menu = known ? pickMenuSpec(known, message.menu) : null;
-    if (!menu) {
-      trace?.("warn", "A menu answer named a list this Mac no longer holds");
-      return none();
-    }
-    this.picks.push(now);
-    const speech = await this.audioOf(message);
-    if (speech.kind === "refused") {
-      trace?.("warn", "The recording of a menu answer did not arrive whole");
-      return none();
-    }
-    const began = Date.now();
-    let text: string;
-    try {
-      text = (await this.transcribeUp(speech)).trim();
-    } catch (error) {
-      logger.warn("voice menu answer could not be transcribed", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      trace?.("warn", "Could not transcribe a menu answer");
-      return none();
-    }
-    trace?.("heard", text, { ms: Date.now() - began });
-    const result = matchPick(text, menu);
-    return {
-      v: 1,
-      id: message.id,
-      at: this.now(),
-      status: "pick",
-      heard: text.slice(0, 200),
-      ...(result.choice !== undefined ? { choice: result.choice } : {}),
-      ...(result.action !== undefined ? { action: result.action } : {}),
-    };
-  }
-
   /** One reply for a new chat's turn: the words, the Mac's voice for them, and what the call does with it. */
   private async newChatReply(
     id: string,
     outcome: "started" | "declined" | "again",
     text: string,
     label: string,
-    hold = false,
   ): Promise<DownMessage> {
     this.deps.trace?.("said", text, { label });
     const spoken = await this.spokenFields(id, text);
@@ -1380,7 +1217,6 @@ export class MemoInbox {
       outcome,
       text,
       ...spoken,
-      ...(hold ? { hold: true as const } : {}),
     };
   }
 
@@ -1534,29 +1370,6 @@ export class MemoInbox {
     const shown = pending.text.length > 200 ? `${pending.text.slice(0, 200)}…` : pending.text;
     this.deps.note(`Started by phone in ${label}: \u201c${shown}\u201d`);
     this.rememberLast(outcome.sessionId);
-    // Offered only when the call can carry it: an add-on that holds, a Mac that talks, and the call's own id.
-    if (message.callId && this.deps.hold?.supported() && this.deps.converse) {
-      for (const [id, old] of this.calls) {
-        if (now - old.at <= CALL_TARGET_TTL_MS) continue;
-        this.calls.delete(id);
-        this.deps.endCall?.(id);
-      }
-      this.calls.set(`in:${message.callId}`, {
-        target: outcome.sessionId,
-        label,
-        at: now,
-        turns: 0,
-        offer: { at: now, tries: 0 },
-        fresh: true,
-      });
-      return this.newChatReply(
-        message.id,
-        "started",
-        `${NEW_CHAT_SAYS.started} ${NEW_CHAT_SAYS.offerHold}`,
-        label,
-        true,
-      );
-    }
     return this.newChatReply(message.id, "started", `${NEW_CHAT_SAYS.started} ${NEW_CHAT_SAYS.bye}`, label);
   }
 
@@ -1589,253 +1402,5 @@ export class MemoInbox {
     const shown = text.length > 200 ? `${text.slice(0, 200)}…` : text;
     this.deps.note(`Sent by phone to ${label}: \u201c${shown}\u201d`);
     return { sent: true };
-  }
-
-  private async talkReply(
-    id: string,
-    text: string,
-    next: "listen" | "confirm" | "end" | "hold",
-    label: string,
-  ): Promise<DownMessage> {
-    // A hold check-in with nothing to say is a silent "keep waiting".
-    if (!text) return { v: 1, id, at: this.now(), status: "talk", text: "", next };
-    this.deps.trace?.("said", text, { label });
-    const spoken = await this.spokenFields(id, text);
-    return { v: 1, id, at: this.now(), status: "talk", text, next, ...spoken };
-  }
-
-  /** One check-in (`hold`) or key press (`peek`) of a call that is holding while a chat works. */
-  private async handleHold(
-    phase: "hold" | "peek",
-    call: NonNullable<ReturnType<MemoInbox["calls"]["get"]>>,
-    target: string,
-    label: string,
-    now: number,
-    reply: (text: string, next: "listen" | "confirm" | "end" | "hold") => Promise<DownMessage>,
-  ): Promise<DownMessage> {
-    const hold = this.deps.hold;
-    const state = call.hold;
-    if (!hold || !state) return reply(TALK_REPLY_SAYS.closed, "end");
-    if (phase === "peek") {
-      state.lastSaid = now;
-      return reply(hold.peek(target, label) || TALK_REPLY_SAYS.cannotSee, "hold");
-    }
-    const seen = hold.state(target, label);
-    // A chat started on this call can take a moment to show up: wait for it as long as one that never starts.
-    if (seen === null && call.fresh && now - state.since <= HOLD_START_MS) return reply("", "hold");
-    if (seen === null) {
-      call.hold = undefined;
-      return reply(TALK_REPLY_SAYS.lostChat, "end");
-    }
-    if (seen === "working") state.seenWorking = true;
-    if (seen === "stopped" && (state.seenWorking || now - state.since > HOLD_START_MS)) {
-      call.hold = undefined;
-      const ended = hold.ended(target, label);
-      return reply(state.seenWorking ? ended : `${TALK_REPLY_SAYS.noStart} ${ended}`, "listen");
-    }
-    if (now - state.since > MEMO_HOLD_MAX_MS) {
-      call.hold = undefined;
-      return reply(TALK_REPLY_SAYS.longHold, "end");
-    }
-    if (now - state.lastSaid > HOLD_REASSURE_MS) {
-      state.lastSaid = now;
-      return reply(TALK_REPLY_SAYS.stillWorking, "hold");
-    }
-    return reply("", "hold");
-  }
-
-  /**
-   * One turn of a voice-first call out. Only a call the Mac itself registered can talk (never a published list), and a
-   * message leaves only from a `confirm` turn whose own recorded words said yes to the one proposal the person's
-   * `say` turn made. The model chooses the proposal's words and nothing else: it cannot send, and a `say` turn never
-   * reaches `deliver`.
-   */
-  private async handleTalk(message: Extract<UpMessage, { kind: "talk" }>): Promise<DownMessage> {
-    const { converse, trace } = this.deps;
-    const now = this.now();
-    // A call in names its own conversation (`callId`) and a chat of the published list; the Mac makes the call's record
-    // the first time it hears it. A call out is the record `registerCall` made, always chat 1.
-    const callKey = message.callId ? `in:${message.callId}` : message.dirVersion;
-    let call = this.calls.get(callKey);
-    if (!call && message.callId) {
-      const found = this.versions.get(message.dirVersion)?.[message.choice - 1];
-      if (found) {
-        for (const [id, old] of this.calls) {
-          if (now - old.at <= CALL_TARGET_TTL_MS) continue;
-          this.calls.delete(id);
-          this.deps.endCall?.(id);
-        }
-        call = { target: found, label: this.labelOf(message.dirVersion, found, message.choice), at: now, turns: 0 };
-        this.calls.set(callKey, call);
-      }
-    }
-    if ((!message.callId && message.choice !== 1) || !call || now - call.at > CALL_TARGET_TTL_MS) {
-      return this.refuse(message.id, TALK_REPLY_SAYS.closed);
-    }
-    if (!converse) return this.refuse(message.id, REFUSED_SAYS.noTalking);
-    const { label, target } = call;
-    const reply = (text: string, next: "listen" | "confirm" | "end" | "hold"): Promise<DownMessage> => {
-      if (next === "end") this.deps.endCall?.(callKey);
-      return this.talkReply(message.id, text, next, label);
-    };
-
-    // A hold check-in or a peek is a key press: no recording, no model, nothing sent.
-    if (message.phase === "hold" || message.phase === "peek") {
-      return this.handleHold(message.phase, call, target, label, now, reply);
-    }
-
-    let heard: string;
-    const began = Date.now();
-    try {
-      const speech = await this.audioOf(message);
-      if (speech.kind === "refused") throw new Error(speech.reason);
-      heard = await this.transcribeUp(speech);
-    } catch (error) {
-      logger.warn("voice talk could not be transcribed", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      trace?.("warn", "Could not transcribe the recording", { label });
-      heard = "";
-    }
-    trace?.("heard", heard || "(nothing)", { ms: Date.now() - began, label });
-    const words = heard.trim().split(/\s+/).filter(Boolean);
-
-    if (message.phase === "confirm" && call.offer) {
-      const offer = call.offer;
-      if (now - offer.at > PROPOSAL_TTL_MS) {
-        call.offer = undefined;
-        return reply(TALK_REPLY_SAYS.bye, "end");
-      }
-      const yes = YES.test(heard);
-      const no = NO.test(heard);
-      if (words.length > MAX_CONFIRM_WORDS || yes === no) {
-        offer.tries += 1;
-        if (offer.tries >= 2) {
-          call.offer = undefined;
-          return reply(TALK_REPLY_SAYS.noHold, "end");
-        }
-        return reply(TALK_REPLY_SAYS.offerHold, "confirm");
-      }
-      call.offer = undefined;
-      if (no) return reply(TALK_REPLY_SAYS.noHold, "end");
-      call.hold = { since: now, seenWorking: false, lastSaid: now };
-      return reply(TALK_REPLY_SAYS.holding, "hold");
-    }
-
-    if (message.phase === "confirm") {
-      const proposal = call.proposal;
-      if (!proposal || now - proposal.at > PROPOSAL_TTL_MS) {
-        call.proposal = undefined;
-        return reply(TALK_REPLY_SAYS.gone, "listen");
-      }
-      const yes = YES.test(heard);
-      const no = NO.test(heard);
-      if (words.length > MAX_CONFIRM_WORDS || yes === no) {
-        proposal.tries += 1;
-        if (proposal.tries >= 2) {
-          call.proposal = undefined;
-          return reply(TALK_REPLY_SAYS.giveUp, "end");
-        }
-        return reply(TALK_REPLY_SAYS.again, "confirm");
-      }
-      // Taken first, so a repeated or replayed confirm can never send the same words twice.
-      call.proposal = undefined;
-      if (no) return reply(TALK_REPLY_SAYS.declined, "listen");
-      const delivered = await this.deliver(target, label, proposal.message);
-      if (!delivered.sent) return reply(delivered.reason, "end");
-      // The call back is asked for only after the send went, and only for what the person said yes to.
-      const calling = proposal.callback
-        ? this.deps.requestCallback?.(target, label, proposal.message.length > 1 ? proposal.message : "", true)
-        : undefined;
-      if (calling?.ok) trace?.("step", `Call back requested for ${label}`, { label });
-      if (calling?.ok) return reply(TALK_REPLY_SAYS.sentCallback, "end");
-      // They already said they would wait on the line: no second question.
-      if (proposal.hold && this.deps.hold?.supported()) {
-        call.hold = { since: now, seenWorking: false, lastSaid: now };
-        return reply(TALK_REPLY_SAYS.sentHolding, "hold");
-      }
-      // Asking the person, not assuming: a quick job may be worth waiting for, a long one is not.
-      if (this.deps.hold?.supported()) {
-        call.offer = { at: now, tries: 0 };
-        return reply(TALK_REPLY_SAYS.offerHold, "confirm");
-      }
-      return reply(TALK_REPLY_SAYS.sent, "end");
-    }
-
-    // A new thing said: whatever was read back before is no longer on offer.
-    call.proposal = undefined;
-    if (GOODBYE.test(heard)) return reply(TALK_REPLY_SAYS.bye, "end");
-    if (judgeTranscript(heard, 5_000) === "silence") return reply(TALK_REPLY_SAYS.sorry, "listen");
-    if (call.turns >= MAX_TALK_TURNS) return reply(TALK_REPLY_SAYS.turns, "end");
-    while (this.answers.length > 0 && now - this.answers[0]! > 60 * 60_000) this.answers.shift();
-    if (this.answers.length >= MAX_ANSWERS_PER_HOUR) return this.refuse(message.id, REFUSED_SAYS.tooManyQuestions);
-    call.turns += 1;
-    this.answers.push(now);
-    this.rememberLast(target);
-    let decided: Awaited<ReturnType<NonNullable<MemoInboxDependencies["converse"]>>>;
-    try {
-      decided = await Promise.race([
-        converse(target, label, {
-          utterance: heard.slice(0, 600),
-          question: call.script?.question ?? "",
-          options: call.script?.options ?? [],
-          callId: callKey,
-        }),
-        new Promise<never>((_, rejectTurn) =>
-          setTimeout(() => rejectTurn(new Error("took too long")), ANSWER_BUDGET_MS).unref(),
-        ),
-      ]);
-    } catch (error) {
-      logger.warn("voice talk failed", { error: error instanceof Error ? error.message : String(error) });
-      trace?.("warn", "Could not work out what was said", { label });
-      return reply(TALK_REPLY_SAYS.failed, "listen");
-    }
-    switch (decided.intent) {
-      case "answer": {
-        const text = spokenAnswer(String(decided.spoken ?? ""), MAX_ANSWER_CHARS);
-        return reply(text || TALK_REPLY_SAYS.unclear, "listen");
-      }
-      case "end":
-        return reply(TALK_REPLY_SAYS.bye, "end");
-      case "callback": {
-        const request = this.deps.requestCallback;
-        if (!request) return reply(TALK_REPLY_SAYS.noCallback, "listen");
-        const calling = request(target, label, cleanMessage(decided.message), false);
-        if (!calling.ok) return reply(calling.reason, "listen");
-        trace?.("step", `Call back requested for ${label}`, { label });
-        return reply(callBackLine(label), "end");
-      }
-      case "send": {
-        const proposed = cleanMessage(decided.message);
-        if (!proposed) return reply(TALK_REPLY_SAYS.unclear, "listen");
-        let phrase: string;
-        const letter = /^[A-Ha-h]$/.test(proposed) ? proposed.toUpperCase() : null;
-        if (letter) {
-          const option = call.script?.options.find((o) => o.letter === letter);
-          if (!option) return reply(TALK_REPLY_SAYS.unclear, "listen");
-          phrase = `option ${letter}: ${clipOption(option.title)}`;
-        } else {
-          phrase = spokenAnswer(proposed, 400) || spokenAnswer(String(decided.spoken ?? ""), 200);
-        }
-        if (!phrase) return reply(TALK_REPLY_SAYS.unclear, "listen");
-        const callBack = decided.callback === true && Boolean(this.deps.requestCallback);
-        // A call back wins over a hold; a hold is only taken when the add-on can carry it out.
-        const holdOn =
-          !callBack && decided.callback !== true && decided.hold === true && Boolean(this.deps.hold?.supported());
-        call.proposal = {
-          message: letter ?? proposed,
-          at: now,
-          tries: 0,
-          ...(callBack ? { callback: true } : {}),
-          ...(holdOn ? { hold: true } : {}),
-        };
-        return reply(
-          `I'll tell it${letter ? " " : ": "}${phrase.replace(/[.!?]+$/, "")}${callBack ? ", then call you back when it's done" : ""}${holdOn ? ", and stay on the line" : ""}. Say yes to send.`,
-          "confirm",
-        );
-      }
-      default:
-        return reply(TALK_REPLY_SAYS.unclear, "listen");
-    }
   }
 }

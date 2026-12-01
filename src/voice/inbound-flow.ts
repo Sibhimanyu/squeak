@@ -2,7 +2,6 @@ import { LINE_RATE, PIN_TRIES } from "./voice-constants.js";
 import { recordForUpload, type RecordedUpload } from "./recording-upload.js";
 import { MAX_AUDIO_DOC_BYTES } from "./clips.js";
 import { FillerPicker, fillerLines } from "./fillers.js";
-import { PICK_HINT, pickMenuSpec, pickMiss, pickQuestion, type PickAction } from "./voice-pick.js";
 import crypto from "node:crypto";
 
 import { logger } from "../utils/logger.js";
@@ -21,8 +20,6 @@ import {
 } from "./memo-protocol.js";
 import { judgeTranscript } from "./transcript-quality.js";
 import { readBackSpeech, refusalWords, speakReply } from "./answer-audio.js";
-import type { TalkPhase } from "./memo-protocol.js";
-import { TALK_SAYS } from "./talk-flow.js";
 import type { Uplink } from "./uplink.js";
 
 export interface InboundDependencies {
@@ -39,7 +36,7 @@ export interface InboundDependencies {
   allowed?: () => boolean;
   /** Who can take a message now, and the one extension allowed to call in (read from the Mac's sealed list). */
   directory: () => Promise<DirectoryDoc | null>;
-  uplink: Omit<Uplink, "talk">;
+  uplink: Uplink;
   /** Turns a recorded WAV into the small Opus memo that travels. */
   encode: (wavFile: string) => Promise<Buffer>;
   /**
@@ -49,20 +46,6 @@ export interface InboundDependencies {
   trace?: (line: string) => void;
   /** Gives the phone the Mac's recording of the read-back, so the add-on does not have to make it mid-call. */
   seed?: (clips: Clip[]) => void;
-  /**
-   * Talks the call through once a chat is chosen (`talkFlow`), with a Mac that offers it (`DirectoryDoc.talk`).
-   * "ended": it finished; "keys": the Mac could not be reached or refused, and the keypad goes on. Absent: the keypad.
-   */
-  talk?: (
-    call: PhoneCall,
-    info: {
-      callId: string;
-      label: string;
-      from: { dirVersion: string; choice: number };
-      /** The first turn's phase; absent: "say". "confirm" continues a hold offer the Mac has already made. */
-      phase?: TalkPhase;
-    },
-  ) => Promise<"ended" | "keys">;
 }
 
 /**
@@ -124,9 +107,6 @@ const recordPrompt = (label: string): string =>
 /** The first question once a chat is chosen, with a Mac that answers: say or ask something, or hear its status. */
 const actionPrompt = (label: string): string =>
   `${label}. Press 9 to say a message or ask a question, or 0 to hear where it stands. ${AGAIN}, or hash to hang up.`;
-/** Said once a chat is chosen, with a Mac that talks: the conversation starts at the beep. */
-const talkPrompt = (label: string, terse = false): string =>
-  terse ? `${label}.` : `${label}. Go ahead: ask me about it, or tell me what to do.`;
 /** Offered first when the Mac names the chat used last: 1 takes it, 2 goes to the menus. */
 export const lastChatPrompt = (
   label: string,
@@ -220,14 +200,13 @@ function allLabels(directory: DirectoryDoc): string[] {
 
 /**
  * What the add-on says on its own for this chat list, most used first, in tiers (the audio documents hold only so much,
- * so a list that is too long loses its tail, never its menus). Lines that come FROM the Mac (a refusal, a talk reply, a
+ * so a list that is too long loses its tail, never its menus). Lines that come FROM the Mac (a refusal, a
  * new chat's outcome: `mac-says.ts`) are not here: the Mac attaches its own clip to the message that carries them.
  * Also what the Mac records in its own voice and sends along (voice/natural-voice.ts).
  */
 export function inboundPromptTiers(directory: DirectoryDoc | null, askPin: boolean): string[][] {
   const terse = directory?.terse === true;
   const ask = directory?.ask === true;
-  const talks = directory?.talk === true && directory.ask === true;
   const fresh = (directory?.workspaces ?? []).filter((w) => w.newChat);
   const last = directory?.last ? [lastChatPrompt(directory.last.label, !askPin, terse, directory.last.why)] : [];
   // With a last chat the offer carries the greeting, so the menus behind "another chat" do not.
@@ -235,30 +214,14 @@ export function inboundPromptTiers(directory: DirectoryDoc | null, askPin: boole
   const labels = directory ? allLabels(directory) : [];
   const pin = askPin ? [`${hello(terse)}${SAYS.pin}`, SAYS.pin, SAYS.pinAgain, SAYS.pinFail] : [];
 
-  // The menus as the keypad says them. Answered by voice they are the rare path (two misses, or a Mac that cannot be
-  // reached), so they move to the last tier and the questions take their place.
   const keypadMenus = directory ? menuPrompts(directory, greetMenus) : [];
-  const voice = directory?.pickByVoice === true;
-  const empty = (directory?.workspaces ?? []).filter((w) => w.chats.length === 0).map(noneIn);
-  const names = directory && voice ? voiceMenuNames(directory) : [];
-  const [first] = names;
-  // Said on every call: the PIN, the menus, and the line that opens the chosen chat. The first menu of a call carries the
-  // hint ("You can also press a number.") and, when no PIN prompt came first, the greeting.
+  // Said on every call: the PIN, the menus, and the line that opens the chosen chat.
   const opening = [
     ...pin,
     ...last,
-    ...(voice
-      ? [
-          ...names.map((name) => voiceMenuPrompt(directory!, name, name === first && greetMenus, name === first)),
-          ...empty,
-        ]
-      : keypadMenus),
+    ...keypadMenus,
     ...labels.flatMap((label) =>
-      talks
-        ? [talkPrompt(label, terse)]
-        : ask
-          ? [actionPrompt(label), sentLine(label)]
-          : [recordPrompt(label), sentLine(label)],
+      ask ? [actionPrompt(label), sentLine(label)] : [recordPrompt(label), sentLine(label)],
     ),
   ];
   // What any call can hit, shortest and commonest first.
@@ -275,25 +238,12 @@ export function inboundPromptTiers(directory: DirectoryDoc | null, askPin: boole
     SAYS.noSpeech,
     SAYS.cap,
     ...(ask ? [SAYS.recordAsk, SAYS.askFail, SAYS.followUp, SAYS.limit] : []),
-    ...(talks ? Object.values(TALK_SAYS) : []),
     ...fresh.flatMap((workspace) => [newChatPrompt(workspace.label)]),
     ...(fresh.length > 0 ? [SAYS.newChatNoMac, SAYS.newChatNotSure, SAYS.newChatFailed] : []),
   ];
-  // The spoken menus again without the hint (a repeat, or a way back), and what is said after a miss.
-  const retry = directory
-    ? names.flatMap((name) => [
-        ...(name === first ? [voiceMenuPrompt(directory, name, false, false)] : []),
-        pickMiss(pickMenuSpec(directory, name)?.names ?? []),
-      ])
-    : [];
-  // The keypad's wording when the conversation falls back to keys, and its rarer follow-ups.
-  const keypad = [
-    ...(voice ? keypadMenus.filter((text) => !empty.includes(text)) : []),
-    ...(talks ? labels.flatMap((label) => [actionPrompt(label), sentLine(label)]) : []),
-    ...(fresh.length > 0 ? [newChatKeys] : []),
-    heardNothingPrompt(ask ? "3" : "2"),
-  ];
-  return [opening, [...common, ...retry], keypad];
+  // The keypad's rarer follow-ups.
+  const keypad = [...(fresh.length > 0 ? [newChatKeys] : []), heardNothingPrompt(ask ? "3" : "2")];
+  return [opening, common, keypad];
 }
 
 /** Every line of the tiers, in order, for one PIN setting. */
@@ -344,7 +294,7 @@ const MAX_REPEATS = 5;
 const STILL_WORKING_MS = 6_000;
 /**
  * The waiting lines of each call: with the Mac's `fillers` a random one, never the previous from the same set; without,
- * the two fixed lines. Kept per call so every flow (and the talk flow's `reassure`) draws from one place.
+ * the two fixed lines. Kept per call so every flow (and `reassure`) draws from one place.
  */
 const pickers = new WeakMap<PhoneCall, FillerPicker>();
 const waitLine = (call: PhoneCall): string => pickers.get(call)?.wait() ?? SAYS.wait;
@@ -494,19 +444,6 @@ async function conversation(call: PhoneCall, deps: InboundDependencies, terse: b
   // 0 in a workspace's chat menu: not a chat of the list but a new one in that workspace.
   if ("newChatIn" in picked) return newChatFlow(call, deps, directory, picked.newChatIn);
   target = picked;
-
-  // 3a. With a Mac that talks: the rest of the call is a conversation about this chat. Only if the Mac cannot be
-  // reached does it fall back to the keys below.
-  if (directory.talk === true && directory.ask === true && deps.talk && call.open) {
-    await speak(call, deps, talkPrompt(target.label, directory.terse === true));
-    const outcome = await deps.talk(call, {
-      callId: crypto.randomBytes(9).toString("base64url"),
-      label: target.label,
-      from: { dirVersion: directory.version, choice: chosen(target) },
-    });
-    if (outcome === "ended") return;
-    deps.trace?.("step: Talking did not work, back to the keys");
-  }
 
   // 3. With a Mac that answers questions: say or ask something, or hear the chat's status; each answer may be followed
   // by something else about the same chat (at most MAX_ANSWERS_PER_CALL in all). Without one: record, hear it, send.
@@ -817,24 +754,18 @@ async function newChatFlow(
     }
     if (heard.audio) deps.seed?.([heard.audio]);
     const readBack = newChatReadBack(heard.text, heard.label, heard.model);
-    return confirmNewChat(
-      call,
-      deps,
-      readBackSpeech(call, heard, readBack, deps),
-      { callId, label: heard.label, dirVersion: directory.version },
-      async (spoken, answer) => {
-        deps.trace?.(spoken ? "step: Spoken answer sent" : "key: 1 (start)");
-        return uplink.start!(memoId, {
-          callId,
-          ...(spoken
-            ? {
-                audio: answer ? await answer.upload.audio() : await deps.encode(spoken),
-                ...(answer ? { id: answer.id } : {}),
-              }
-            : {}),
-        });
-      },
-    );
+    return confirmNewChat(call, deps, readBackSpeech(call, heard, readBack, deps), async (spoken, answer) => {
+      deps.trace?.(spoken ? "step: Spoken answer sent" : "key: 1 (start)");
+      return uplink.start!(memoId, {
+        callId,
+        ...(spoken
+          ? {
+              audio: answer ? await answer.upload.audio() : await deps.encode(spoken),
+              ...(answer ? { id: answer.id } : {}),
+            }
+          : {}),
+      });
+    });
   }
   return bye(call, deps, SAYS.bye);
 }
@@ -848,7 +779,6 @@ async function confirmNewChat(
   call: PhoneCall,
   deps: InboundDependencies,
   sayReadBack: () => Promise<void>,
-  info: { callId: string; label: string; dirVersion: string },
   start: (spoken: string | null, answer?: { id: string; upload: RecordedUpload }) => Promise<DownMessage | null>,
 ): Promise<void> {
   const finish = async (reply: DownMessage | null): Promise<void> => {
@@ -860,18 +790,6 @@ async function confirmNewChat(
     if (reply.status !== "newchat") return bye(call, deps, SAYS.newChatFailed);
     deps.trace?.(`step: New chat ${reply.outcome}`);
     await speakReply(call, reply, deps);
-    // The Mac offered to stay on the line: the call goes on as a talk turn answering that offer.
-    if (reply.outcome === "started" && reply.hold && deps.talk && call.open) {
-      const outcome = await deps.talk(call, {
-        callId: info.callId,
-        label: info.label,
-        from: { dirVersion: info.dirVersion, choice: 1 },
-        phase: "confirm",
-      });
-      if (outcome === "keys") await speak(call, deps, SAYS.bye);
-    } else if (reply.outcome === "started" && reply.hold && call.open) {
-      await speak(call, deps, SAYS.bye);
-    }
   };
   let spokenTries = 0;
   let repeats = 0;
@@ -952,185 +870,6 @@ async function menuKey(call: PhoneCall, deps: InboundDependencies, prompt: strin
   return null;
 }
 
-/** What one asking of a menu came to: a key (null: silence or hang-up), a spoken pick of an option, or a spoken extra. */
-type MenuAnswer =
-  | { type: "key"; key: string | null }
-  | { type: "pick"; n: number }
-  | { type: "action"; action: PickAction };
-
-/** A menu answer is a few words: recorded for at most this long, and ended by this much quiet after speech (a message waits 1.6 s). */
-const PICK_MAX_MS = 6_000;
-const PICK_END_SILENCE_MS = 1_000;
-/** Nothing said at all for this long is a miss, not a wait. */
-const PICK_NO_SPEECH_MS = 5_000;
-/** Under this a recording is a click or a breath. */
-const MIN_PICK_MS = 400;
-/** Spoken tries at one menu before the keypad's wording is used. */
-const PICK_TRIES = 2;
-/** A Mac that has not answered a pick by this long is covered with a waiting line. */
-const PICK_LATE_MS = 3_000;
-
-/** Whether this call's first spoken menu has said its hint ("You can also press a number.") yet. */
-const hinted = new WeakSet<PhoneCall>();
-
-/** A menu of the published list as a question the person answers aloud (the keypad's version is `menuPrompt` and its kin). */
-export function voiceMenuPrompt(directory: DirectoryDoc, menu: string, greet: boolean, hint: boolean): string {
-  const spec = pickMenuSpec(directory, menu);
-  if (!spec) return "";
-  const question = pickQuestion(spec.question, spec.names);
-  const opening = greet ? hello(directory.terse === true) : "";
-  return `${opening}${question}${hint ? ` ${PICK_HINT}` : ""}`;
-}
-
-/** The menus the call can ask by voice, as `pickMenuSpec` names them, for the recorded prompts. */
-function voiceMenuNames(directory: DirectoryDoc): string[] {
-  const names: string[] = [];
-  if (directory.workspaces?.length) {
-    names.push("workspaces");
-    for (const workspace of directory.workspaces)
-      if (workspace.chats.length > 0) names.push(`workspace:${workspace.n}`);
-    if (directory.items.length > 0) names.push("chats");
-  } else if (directory.items.length > 0) {
-    names.push("chats");
-  }
-  return names;
-}
-
-/** Whether menus are answered by voice on this call: the Mac says so, and the uplink can carry a recording up. */
-const byVoice = (directory: DirectoryDoc, deps: InboundDependencies): boolean =>
-  directory.pickByVoice === true && typeof deps.uplink.pick === "function";
-
-/**
- * Asks one menu by voice: the question, then listens (no tone: the question is the cue) until a pause of a second, at most
- * six seconds. Any key pressed meanwhile ends the listening and is the answer at once. The recording goes to the Mac, which
- * matches it against exactly what the menu offered; a pick comes back as the digit the keypad would have pressed. Not
- * understood (or a tie) says "Sorry, which one?" with the options and listens again; after two misses, or when the Mac
- * cannot be reached, "keypad": the caller asks with the keys, as it always has. This only selects; nothing here sends.
- */
-async function voiceMenu(
-  call: PhoneCall,
-  deps: InboundDependencies,
-  directory: DirectoryDoc,
-  menu: string,
-  greet: boolean,
-): Promise<MenuAnswer | "keypad"> {
-  const spec = pickMenuSpec(directory, menu);
-  if (!spec || !deps.uplink.pick) return "keypad";
-  let prompt = voiceMenuPrompt(directory, menu, greet, !hinted.has(call));
-  hinted.add(call);
-  let misses = 0;
-  let repeats = 0;
-  while (call.open) {
-    await speak(call, deps, prompt);
-    // A key pressed while it was being said (it interrupts speech and stays queued) is the answer.
-    let key = await call.key(50);
-    if (key === null) {
-      const id = newMessageId();
-      const upload = await recordForUpload(
-        call,
-        deps,
-        {
-          maxMs: PICK_MAX_MS,
-          beep: false,
-          endOnSilence: true,
-          endSilenceMs: PICK_END_SILENCE_MS,
-          noSpeechMs: PICK_NO_SPEECH_MS,
-          endOnAnyKey: true,
-        },
-        id,
-      );
-      if (!upload) return { type: "key", key: null };
-      const { recording } = upload;
-      if (recording.ended === "key") {
-        upload.discard();
-        key = await call.key(250);
-      } else if (recording.ended === "no-speech" || recording.durationMs < MIN_PICK_MS) {
-        upload.discard();
-      } else {
-        let late: Promise<void> | null = null;
-        const timer = setTimeout(() => {
-          late = speak(call, deps, waitLine(call)).catch(() => undefined);
-        }, PICK_LATE_MS);
-        let heard: DownMessage | null;
-        try {
-          heard = await deps.uplink.pick(id, directory.version, menu, await upload.audio());
-        } finally {
-          clearTimeout(timer);
-        }
-        if (late) await late;
-        if (heard?.status !== "pick") {
-          deps.trace?.("step: Menu answers by voice are not available, using the keypad");
-          return "keypad";
-        }
-        if (heard.choice !== undefined) return { type: "pick", n: heard.choice };
-        if (heard.action === "repeat") {
-          deps.trace?.("step: Asked to hear the menu again");
-          if (repeats++ >= MAX_REPEATS) return "keypad";
-          prompt = voiceMenuPrompt(directory, menu, false, false);
-          continue;
-        }
-        if (heard.action) return { type: "action", action: heard.action };
-      }
-    }
-    if (key !== null) {
-      if (key === "*") {
-        deps.trace?.("key: * (hear it again)");
-        if (repeats++ >= MAX_REPEATS) return "keypad";
-        prompt = voiceMenuPrompt(directory, menu, false, false);
-        continue;
-      }
-      return { type: "key", key };
-    }
-    deps.trace?.("step: Pick not understood");
-    if (++misses >= PICK_TRIES) return "keypad";
-    prompt = pickMiss(spec.names);
-  }
-  return { type: "key", key: null };
-}
-
-/** One menu asked by voice while that works, then by the keys (and by the keys from the start for a Mac that cannot). */
-class MenuAsker {
-  private voice: boolean;
-
-  constructor(
-    private readonly call: PhoneCall,
-    private readonly deps: InboundDependencies,
-    private readonly directory: DirectoryDoc,
-    private readonly menu: string,
-    private readonly keypad: (greet: boolean) => string,
-  ) {
-    this.voice = byVoice(directory, deps);
-  }
-
-  async ask(greet: boolean): Promise<MenuAnswer> {
-    if (this.voice) {
-      const answer = await voiceMenu(this.call, this.deps, this.directory, this.menu, greet);
-      if (answer !== "keypad") return answer;
-      // Back to the keys for good on this menu; the greeting (if any) has been said.
-      this.voice = false;
-      greet = false;
-    }
-    return { type: "key", key: await menuKey(this.call, this.deps, this.keypad(greet)) };
-  }
-}
-
-/** Writes down a choice: the key pressed, or that it was picked by voice. */
-function traceChoice(deps: InboundDependencies, answer: MenuAnswer, keyLine: string, label: string): void {
-  deps.trace?.(answer.type === "key" ? `key: ${keyLine}` : `step: Picked ${label} by voice`);
-}
-
-/** The digit a menu answer stands for (a spoken extra "other chats" is the 0 key), or null when it is not one. */
-function digitOfAnswer(answer: MenuAnswer): number | null {
-  if (answer.type === "pick") return answer.n;
-  if (answer.type === "key") return digitOf(answer.key);
-  return answer.action === "other" ? 0 : null;
-}
-
-/** Silence, hash and a spoken "hang up" all end the call from a menu. */
-const endsCall = (answer: MenuAnswer): boolean =>
-  (answer.type === "key" && (answer.key === null || answer.key === "#")) ||
-  (answer.type === "action" && answer.action === "hangup");
-
 /**
  * The chat to send to, or null. With favourite workspaces the first question is the
  * workspace; pressing a number before it has been read out is enough (a key interrupts speech).
@@ -1143,32 +882,21 @@ async function pickTarget(
 ): Promise<DirectoryItem | NewChatPick | null> {
   const workspaces = directory.workspaces ?? [];
   if (workspaces.length === 0) {
-    const picked = await pickChat(call, deps, directory.items, (g) => menuPrompt(directory, g), {
-      directory,
-      menu: "chats",
-      greet,
-    });
-    return picked === "hangup" ? null : picked;
+    return pickChat(call, deps, directory.items, (g) => menuPrompt(directory, g), { greet });
   }
-  const asker = new MenuAsker(call, deps, directory, "workspaces", (g) => workspaceMenuPrompt(directory, g));
   for (let attempt = 0; attempt < 3 && call.open; attempt++) {
-    const answer = await asker.ask(greet && attempt === 0);
-    if (endsCall(answer)) return null;
-    const digit = digitOfAnswer(answer);
+    const key = await menuKey(call, deps, workspaceMenuPrompt(directory, greet && attempt === 0));
+    if (key === null || key === "#") return null;
+    const digit = digitOf(key);
     if (digit === 0 && directory.items.length > 0) {
-      traceChoice(deps, answer, "0 (other chats)", "other chats");
-      const other = await pickChat(call, deps, directory.items, (g) => menuPrompt(directory, g), {
-        directory,
-        menu: "chats",
-        greet: false,
-      });
-      if (other === "hangup") return null;
+      deps.trace?.("key: 0 (other chats)");
+      const other = await pickChat(call, deps, directory.items, (g) => menuPrompt(directory, g), { greet: false });
       if (other !== null) return other;
       continue;
     }
     const workspace = workspaces.find((w) => w.n === digit);
     if (!workspace) continue;
-    traceChoice(deps, answer, `${digit} (workspace ${workspace.label})`, workspace.label);
+    deps.trace?.(`key: ${digit} (workspace ${workspace.label})`);
     if (workspace.chats.length === 0) {
       // Nothing to message, but a new chat can still be started there (the prompt then offers it).
       if (!workspace.newChat) {
@@ -1187,49 +915,38 @@ async function pickTarget(
     // the way to it, so it is read.
     if (workspace.chats.length === 1 && !workspace.newChat) return workspace.chats[0]!;
     const picked = await pickChat(call, deps, workspace.chats, () => chatMenuPrompt(workspace), {
-      directory,
-      menu: `workspace:${workspace.n}`,
       greet: false,
       fresh: workspace,
     });
-    if (picked === "hangup") return null;
     if (picked !== null) return picked;
   }
   return null;
 }
 
-/** A chat from a menu; null when it was left (`#`, or a spoken "go back"); "hangup" when the person said to end the call. */
+/** A chat from a menu; null when it was left (`#`, or silence). */
 async function pickChat(
   call: PhoneCall,
   deps: InboundDependencies,
   items: DirectoryItem[],
   keypad: (greet: boolean) => string,
   menu: {
-    directory: DirectoryDoc;
-    /** Which menu it is, as `pickMenuSpec` names it. */
-    menu: string;
     greet: boolean;
     /** The workspace whose menu this is, when it can start a new chat (key 0). */
     fresh?: DirectoryWorkspace;
   },
-): Promise<DirectoryItem | NewChatPick | "hangup" | null> {
+): Promise<DirectoryItem | NewChatPick | null> {
   const { fresh } = menu;
-  const asker = new MenuAsker(call, deps, menu.directory, menu.menu, keypad);
   for (let attempt = 0; attempt < 2 && call.open; attempt++) {
-    const answer = await asker.ask(menu.greet && attempt === 0);
-    if (answer.type === "action" && answer.action === "hangup") return "hangup";
-    if (answer.type === "action" && answer.action === "back") return null;
-    if (answer.type === "key" && (answer.key === null || answer.key === "#")) return null;
-    const isNew =
-      (answer.type === "key" && answer.key === NEW_CHAT_KEY) || (answer.type === "action" && answer.action === "new");
-    if (isNew && fresh?.newChat) {
-      traceChoice(deps, answer, `${NEW_CHAT_KEY} (a new chat in ${fresh.label})`, `a new chat in ${fresh.label}`);
+    const key = await menuKey(call, deps, keypad(menu.greet && attempt === 0));
+    if (key === null || key === "#") return null;
+    if (key === NEW_CHAT_KEY && fresh?.newChat) {
+      deps.trace?.(`key: ${NEW_CHAT_KEY} (a new chat in ${fresh.label})`);
       return { newChatIn: fresh };
     }
-    const digit = digitOfAnswer(answer);
+    const digit = digitOf(key);
     const item = items.find((candidate) => candidate.n === digit);
     if (item) {
-      traceChoice(deps, answer, `${digit} (${item.label})`, item.label);
+      deps.trace?.(`key: ${digit} (${item.label})`);
       return item;
     }
   }

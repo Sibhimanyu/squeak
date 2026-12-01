@@ -58,15 +58,6 @@ export const LATE_CLIPS_GATEWAY = "0.11.0";
 /** The add-on that offers 9 (a message for the chat that asked) and 0 (its status) on a call out. */
 export const FOLLOW_UP_GATEWAY = "0.11.7";
 
-/** The add-on that talks a call out through by voice (`talk`): listens after the question, answers, reads back, sends. */
-export const VOICE_FIRST_GATEWAY = "0.12.0";
-
-/** The add-on whose dialog talks a call with no options through (a call back: "call me back when you're done"). */
-export const CALLBACK_GATEWAY = "0.14.0";
-
-/** The add-on that can stay on the line while a chat works (`hold`: check-ins, and a key for what it is thinking). */
-export const HOLD_GATEWAY = "0.15.0";
-
 /** The add-on that plays a spoken answer sentence by sentence as the Mac makes it (`audioFollows` on an answer). */
 export const ANSWER_STREAM_GATEWAY = "0.17.0";
 
@@ -78,8 +69,8 @@ export const READBACK_STREAM_GATEWAY = "0.19.0";
 
 /**
  * The add-on that plays the Mac's clip on a refusal (`audio` on `refused`), says varied waiting lines in the owner's
- * persona (`fillers` in the directory), and takes a menu answer by voice (`pickByVoice`, `pick` up and down). The Mac
- * sends each only to an add-on at least this new; an older one ignores the fields and works as before.
+ * persona (`fillers` in the directory). The Mac sends each only to an add-on at least this new; an older one ignores
+ * the fields and works as before. (It once also took a menu answer by voice: cut in 05.21.)
  */
 export const VOICE_MENU_GATEWAY = "0.20.0";
 

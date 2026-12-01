@@ -18,7 +18,7 @@ import { CliqChannel } from "../cliq/channel.js";
 import { CliqWebhook } from "../cliq/client.js";
 import { CliqHandlers } from "../cliq/handlers.js";
 import { CliqRelayInbox, type RelayStore } from "../cliq/inbox.js";
-import { claudeCliRunner, claudeConversationOpener, FleetAssistant } from "../fleet/assistant.js";
+import { claudeCliRunner, FleetAssistant } from "../fleet/assistant.js";
 import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { ClaudeLimitsRefresher } from "../fleet/claude-limits-refresh.js";
 import { ClaudeAccountSwitcher } from "../fleet/claude-accounts.js";
@@ -91,7 +91,6 @@ import { NativeHostClient, tokenFromFile } from "../native/client.js";
 import { DEFAULT_HOST_PORT } from "../native/server.js";
 import { TelegramAvatar } from "../telegram/avatar.js";
 import { BaresipLine } from "../voice/baresip-line.js";
-import { REFUSED_SAYS, nothingRunning } from "../voice/mac-says.js";
 import { VoiceFillers } from "../voice/fillers.js";
 import { DirectLine } from "../voice/direct-line.js";
 import { PinKeeper, type PinPolicy, type PinState } from "../voice/pin-keeper.js";
@@ -99,15 +98,12 @@ import { parsePinAction, type PinAction } from "../voice/relay-protocol.js";
 import { OLD_GATEWAY, relayLineFor, type RelayLine } from "../voice/relay-line.js";
 import {
   gatewaySupports,
-  CALLBACK_GATEWAY,
   FOLLOW_UP_GATEWAY,
-  HOLD_GATEWAY,
   ANSWER_STREAM_GATEWAY,
   VOICE_MENU_GATEWAY,
   READBACK_STREAM_GATEWAY,
   NEW_CHAT_GATEWAY,
   LATE_CLIPS_GATEWAY,
-  VOICE_FIRST_GATEWAY,
 } from "../voice/gateway-update.js";
 import { GatewayPairing } from "../voice/pairing-window.js";
 import { GatewayClaim } from "../voice/gateway-claim.js";
@@ -147,14 +143,7 @@ import { TEST_SCRIPT } from "../voice/test-script.js";
 import { readIdleSeconds } from "../fleet/user-idle.js";
 import { MemoInbox, type MemoTarget } from "../voice/memo-inbox.js";
 import { readinessVoiceLabel, VoiceReadinessTracker } from "../voice/voice-readiness.js";
-import {
-  ChatConverser,
-  ChatQuestioner,
-  endedReadout,
-  statusReadout,
-  thinkingReadout,
-  type ChatBriefInputs,
-} from "../voice/chat-brief.js";
+import { ChatQuestioner, statusReadout, type ChatBriefInputs } from "../voice/chat-brief.js";
 import { VoiceFavoritesStore, workspaceKeyOf } from "../voice/favorites.js";
 import { cutAtWord, speakable, spokenChat, spokenChats, spokenWorkspace } from "../voice/spoken-labels.js";
 import { applyPhoneVoiceChange, phoneCalls } from "../voice/phone-voice.js";
@@ -357,7 +346,6 @@ export class SqueakApp {
   private readonly backgroundWork = new BackgroundWorkReader();
   /** Answers a spoken question about one chat: `claude` with no tools, a short leash (voice/chat-brief.ts). */
   private readonly chatQuestioner: ChatQuestioner;
-  private readonly chatConverser: ChatConverser;
   /** The waiting lines of a call in, in the owner's character; a custom one is made once by the headless model. */
   private voiceFillers!: VoiceFillers;
   private readonly subagents = new SubagentActivityReader(this.backgroundWork);
@@ -1175,12 +1163,6 @@ export class SqueakApp {
       claudeCliRunner(config.claudeBin, path.join(config.supportDir, "assistant"), null, 40_000),
       persona,
     );
-    // One `claude` per call, kept up between turns; the one-shot runner is only the fallback.
-    this.chatConverser = new ChatConverser(
-      claudeCliRunner(config.claudeBin, path.join(config.supportDir, "assistant"), null, 40_000),
-      claudeConversationOpener(config.claudeBin, path.join(config.supportDir, "assistant")),
-      persona,
-    );
     // Only a Refresh press reaches this: no timer, no model call, and the
     // Keychain is read only then.
     this.claudeRefresher = new ClaudeLimitsRefresher(this.claudeLimits, () => fetchClaudeUsage());
@@ -1529,29 +1511,12 @@ export class SqueakApp {
         if (!input) throw new Error("chat not found");
         return this.chatQuestioner.ask(question, input);
       },
-      // Voice-first calls: what a spoken reply meant. It only proposes words; the person's yes sends them.
-      converse: async (target, label, say) => {
-        const input = this.chatBriefInputs(target, label);
-        if (!input) throw new Error("chat not found");
-        // A call in has no script: the options are whatever the agent's last message lettered, if it did.
-        const options =
-          say.options.length > 0
-            ? say.options
-            : (parseChoices(input.lastTurnText ?? input.session.detail ?? null)?.options ?? []);
-        return this.chatConverser.converse({ ...say, options }, input);
-      },
-      endCall: (callId) => this.chatConverser.end(callId),
       terse: () => isTerse(this.voiceSettings.settings.persona),
       // Waiting lines in the owner's character, for an add-on from 0.20.0 (it ignores them before).
       fillers: () =>
         gatewaySupports(this.gatewayStatusReader().peek().version, VOICE_MENU_GATEWAY)
           ? this.voiceFillers.current(this.voiceSettings.settings.persona)
           : null,
-      // Menus answered by voice: an add-on from 0.20.0 listens and sends the recording up; Whisper is this Mac's (calling in
-      // is off without it), and the match is deterministic.
-      pickByVoice: () =>
-        this.voiceSettings.menusByVoice() &&
-        gatewaySupports(this.gatewayStatusReader().peek().version, VOICE_MENU_GATEWAY),
       // The newest chat waiting on the person offered first on a call in (an owner's setting, off by default).
       offerWaitingChat: () => this.voiceSettings.offerWaitingChat(),
       // A new chat from a call in: the same `startChat` as the phone app, with the owner's model pick for calls.
@@ -1580,23 +1545,6 @@ export class SqueakApp {
                   : {}),
               }),
       },
-      // Offered after a message the person approved: stay on the line while it works, a key for its thinking.
-      hold: {
-        supported: () => gatewaySupports(this.gatewayStatusReader().peek().version, HOLD_GATEWAY),
-        state: (target, label) => {
-          const input = this.chatBriefInputs(target, label);
-          return input ? (input.session.state === "working" ? "working" : "stopped") : null;
-        },
-        ended: (target, label) => {
-          const input = this.chatBriefInputs(target, label);
-          return input ? endedReadout(input, isTerse(this.voiceSettings.settings.persona)) : "It has stopped.";
-        },
-        peek: (target, label) => {
-          const input = this.chatBriefInputs(target, label);
-          return input ? thinkingReadout(input) : null;
-        },
-      },
-      requestCallback: (target, label, note, afterSend) => this.requestCallback(target, label, note, afterSend),
       speech: async (text) => (await this.promptClips.clips([text]))[0],
       // An add-on from 0.17.0 plays an answer sentence by sentence as it is made; an older one gets one whole clip.
       speechStream: (text, onPart, laterMin) =>
@@ -1636,25 +1584,6 @@ export class SqueakApp {
     } catch {
       return [];
     }
-  }
-
-  /**
-   * A call back asked for on a call. Without a message just sent, the chat must be working: there is nothing to wait
-   * for otherwise, and saying so beats a promise that never rings.
-   */
-  private requestCallback(
-    target: string,
-    label: string,
-    note: string,
-    afterSend: boolean,
-  ): { ok: true } | { ok: false; reason: string } {
-    const session = this.runtime.monitor.snapshot.sessions.find((s) => replyTargetFor(s) === target);
-    if (!session) return { ok: false, reason: REFUSED_SAYS.noCallbackChat };
-    if (!afterSend && session.state !== "working") {
-      return { ok: false, reason: nothingRunning(label) };
-    }
-    const request = this.voiceCallbacks.add(target, label, note, session.state === "working");
-    return request ? { ok: true } : { ok: false, reason: REFUSED_SAYS.tooManyCallbacks };
   }
 
   /** What a call may read about one chat: its state, steps, last message, changes and background work. */
@@ -2824,8 +2753,7 @@ export class SqueakApp {
           lateClips,
           trace: (text) => this.traceMac("step", text),
           // A call out names the chat that asked, so 9 (a message) and 0 (its status) work on it.
-          registerFollowUp: (callId, follow) =>
-            this.memoInbox?.registerCall(callId, follow.target, follow.label, follow.script),
+          registerFollowUp: (callId, follow) => this.memoInbox?.registerCall(callId, follow.target, follow.label),
         },
       );
       this.voiceLine = line;
@@ -2839,16 +2767,10 @@ export class SqueakApp {
         idleSeconds: () => readIdleSeconds(),
         followUp: () =>
           this.memoInbox !== null && gatewaySupports(this.gatewayStatusReader().peek().version, FOLLOW_UP_GATEWAY),
-        // Talking a call through needs the inbox (and whisper), its model, and an add-on that runs the talk loop.
-        voiceFirst: () =>
-          this.memoInbox !== null && gatewaySupports(this.gatewayStatusReader().peek().version, VOICE_FIRST_GATEWAY),
         policy: new CallPolicy({ minGapMs: DEFAULT_MIN_GAP_MIN_MS, quiet: voiceRelay.quiet }),
-        // "Call me back when you're done" is taken on a call (needs the inbox); an older add-on is told by a call.
         terse: () => isTerse(this.voiceSettings.settings.persona),
         hold: () => this.voiceSettings.hold(),
         callbacks: this.voiceCallbacks,
-        callbackVoice: () =>
-          this.memoInbox !== null && gatewaySupports(this.gatewayStatusReader().peek().version, CALLBACK_GATEWAY),
       });
     }
     if (voiceRelay) {

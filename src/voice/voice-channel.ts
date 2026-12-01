@@ -50,7 +50,7 @@ export interface VoiceChannelDependencies {
   idleSeconds?: () => Promise<number | null>;
   /** The call may offer a message for the chat (9) and its status (0): the Mac's inbox and the add-on can take them. */
   followUp?: () => boolean;
-  /** The call may be voice first (`composeScript`'s `voice`): the Mac can converse and the add-on can talk it through. */
+  /** The call may be voice first (`composeScript`'s `voice`). The Mac no longer wires this: talk mode was cut, so no call is voice first. */
   voiceFirst?: () => boolean;
   /** The owner's persona is terse: openings drop the greeting and the invitation. Read at each call. */
   terse?: () => boolean;
@@ -60,7 +60,7 @@ export interface VoiceChannelDependencies {
    * rings once when its chat's work has ended. Absent: no call backs.
    */
   callbacks?: CallbackRequests;
-  /** A call back may be talked through (the add-on takes a voice call with no options, 0.14.0 and newer). */
+  /** A call back may be talked through. The Mac no longer wires this: talk mode was cut, so a call back only tells. */
   callbackVoice?: () => boolean;
   /** True while the person has paused calls (voice/settings.ts); cards still go everywhere else. */
   paused?: () => boolean;
