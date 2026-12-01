@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   GitStateReader,
+  checkedOutAt,
+  parseWorktrees,
   countUntracked,
   describeGitState,
   parseLeftRight,
@@ -244,5 +246,37 @@ describe("git state on a real repository", () => {
     expect(state).toBeDefined();
     expect(typeof state?.filesChanged).toBe("number");
     expect(describeGitState(state as GitState)).toBeTruthy();
+  });
+});
+
+describe("parseWorktrees and checkedOutAt", () => {
+  const listing = [
+    "worktree /r/repo",
+    "HEAD aaa",
+    "branch refs/heads/main",
+    "",
+    "worktree /r/x",
+    "HEAD bbb",
+    "branch refs/heads/feat/x",
+    "",
+    "worktree /r/d",
+    "HEAD ccc",
+    "detached",
+    "prunable gitdir file points to non-existent location",
+    "",
+  ].join("\n");
+
+  it("reads path, branch and the detached/prunable marks", () => {
+    expect(parseWorktrees(listing)).toEqual([
+      { path: "/r/repo", branch: "main", bare: false, prunable: false },
+      { path: "/r/x", branch: "feat/x", bare: false, prunable: false },
+      { path: "/r/d", branch: null, bare: false, prunable: true },
+    ]);
+  });
+
+  it("finds where a branch is checked out, or null", () => {
+    expect(checkedOutAt(listing, "feat/x")).toBe("/r/x");
+    expect(checkedOutAt(listing, "main")).toBe("/r/repo");
+    expect(checkedOutAt(listing, "nope")).toBeNull();
   });
 });

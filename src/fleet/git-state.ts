@@ -225,3 +225,51 @@ export function describeGitState(state: GitState, options: GitStateTextOptions =
 
   return parts.join(" · ");
 }
+
+export interface WorktreeEntry {
+  path: string;
+  /** The checked-out branch name (no `refs/heads/`); null when detached or bare. */
+  branch: string | null;
+  bare: boolean;
+  /** Git marks a working copy whose folder is gone as prunable. */
+  prunable: boolean;
+}
+
+/** Parses `git worktree list --porcelain`: one entry per blank-line separated block, the repository's own folder first. */
+export function parseWorktrees(porcelain: string): WorktreeEntry[] {
+  const entries: WorktreeEntry[] = [];
+  let at: WorktreeEntry | null = null;
+  for (const line of porcelain.split("\n")) {
+    if (line.startsWith("worktree ")) {
+      at = { path: line.slice("worktree ".length), branch: null, bare: false, prunable: false };
+      entries.push(at);
+    } else if (!at) {
+      continue;
+    } else if (line.startsWith("branch refs/heads/")) {
+      at.branch = line.slice("branch refs/heads/".length);
+    } else if (line === "bare") {
+      at.bare = true;
+    } else if (line === "prunable" || line.startsWith("prunable ")) {
+      at.prunable = true;
+    }
+  }
+  return entries;
+}
+
+/** Where `branch` is checked out in a `git worktree list --porcelain` listing (a branch can be in one worktree only). */
+export function checkedOutAt(porcelain: string, branch: string): string | null {
+  return parseWorktrees(porcelain).find((w) => w.branch === branch)?.path ?? null;
+}
+
+/** Changed lines in a working copy against HEAD (`diff --shortstat HEAD`); null when git could not read it. */
+export async function readDiffCounts(
+  dir: string,
+  runGit: (dir: string, args: string[]) => Promise<string> = defaultRunGit,
+): Promise<{ insertions: number; deletions: number } | null> {
+  try {
+    const { insertions, deletions } = parseShortstat(await runGit(dir, ["diff", "--shortstat", "HEAD"]));
+    return { insertions, deletions };
+  } catch {
+    return null;
+  }
+}

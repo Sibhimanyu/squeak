@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -104,5 +105,97 @@ describe("join and leave", () => {
     r.streams.leave(pip.d.id, "feature");
     expect(inFeature()).toEqual([]);
     expect(r.streams.streamsOf(r.project.id)[0]!.ducks.map((d) => d.id)).toEqual([pip.d.id]);
+  });
+});
+
+describe("Streams Git knows about", () => {
+  const sh = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, stdio: "pipe", env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null" } });
+
+  function gitRig() {
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pond-git-")));
+    const root = path.join(base, "demo");
+    fs.mkdirSync(root);
+    sh(root, "init", "-q", "-b", "main");
+    sh(root, "config", "user.email", "t@example.com");
+    sh(root, "config", "user.name", "t");
+    fs.writeFileSync(path.join(root, "a.txt"), "one\ntwo\n");
+    sh(root, "add", ".");
+    sh(root, "commit", "-q", "-m", "init");
+    const store = new NativeStore(":memory:");
+    const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(base, "ws") });
+    const project = store.createProject({ name: "demo", rootPath: root, defaultBranch: "main" });
+    const placement = new Placement({ store, workspaces });
+    const calls: string[][] = [];
+    const runGit = async (dir: string, args: string[]) => {
+      calls.push(args);
+      return execFileSync("git", args, { cwd: dir, encoding: "utf8" });
+    };
+    const streams = new PondStreams({ store, placement, runGit });
+    return { base, root, store, project, streams, calls };
+  }
+
+  it(
+    "lists a working copy made outside Squeak with no Ducks, and joining it creates a workspace row",
+    {
+      timeout: 60_000,
+    },
+    async () => {
+      const r = gitRig();
+      const outside = path.join(r.base, "x");
+      sh(r.root, "worktree", "add", outside, "-b", "x");
+      await r.streams.refresh(r.project.id);
+
+      const before = r.streams.streamsOf(r.project.id).find((v) => v.branch === "x")!;
+      expect(before.ducks).toEqual([]);
+      expect(before.hasRow).toBe(false);
+      expect(before.path).toBe(outside);
+      expect(r.store.listWorkspaces(r.project.id)).toEqual([]);
+
+      const s = r.store.createSession({
+        cwd: outside,
+        agent: "claude",
+        model: "m",
+        permissionMode: "default",
+        title: "Pip",
+      });
+      const duck = r.store.duckForSession(s.id, r.project.id)!;
+      const opened = await r.streams.join(duck.id, before);
+
+      const rows = r.store.listWorkspaces(r.project.id);
+      expect(rows.map((w) => [w.branch, w.path])).toEqual([["x", outside]]);
+      expect(opened.stream.id).toBe(rows[0]!.id);
+      expect(opened.created).toBe(false);
+      // The chat already running in that folder is placed there, and the copy is listed once, now with its Duck.
+      expect(r.store.getSession(s.id)!.workspaceId).toBe(rows[0]!.id);
+      const after = r.streams.streamsOf(r.project.id).filter((v) => v.branch === "x");
+      expect(after).toHaveLength(1);
+      expect(after[0]!.hasRow).toBe(true);
+      expect(after[0]!.ducks.map((d) => d.id)).toEqual([duck.id]);
+    },
+  );
+
+  it("shows +/- counts from the cache, and streamsOf itself never runs git", { timeout: 60_000 }, async () => {
+    const r = gitRig();
+    const outside = path.join(r.base, "y");
+    sh(r.root, "worktree", "add", outside, "-b", "y");
+    fs.writeFileSync(path.join(outside, "a.txt"), "one\nTWO\nthree\n");
+    expect(r.streams.streamsOf(r.project.id).map((v) => v.branch)).toEqual(["main"]); // nothing cached yet
+    await r.streams.refresh(r.project.id);
+    r.calls.length = 0;
+    const view = r.streams.streamsOf(r.project.id).find((v) => v.branch === "y")!;
+    expect([view.added, view.removed]).toEqual([2, 1]);
+    expect(r.calls).toEqual([]);
+  });
+
+  it("skips detached copies and ones a live row already covers", { timeout: 60_000 }, async () => {
+    const r = gitRig();
+    sh(r.root, "worktree", "add", "--detach", path.join(r.base, "d"));
+    const mine = path.join(r.base, "mine");
+    sh(r.root, "worktree", "add", mine, "-b", "mine");
+    r.store.createWorkspace({ projectId: r.project.id, name: "mine", path: mine, branch: "mine" });
+    await r.streams.refresh(r.project.id);
+    const views = r.streams.streamsOf(r.project.id);
+    expect(views.map((v) => v.branch).sort()).toEqual(["main", "mine"]);
   });
 });
