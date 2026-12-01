@@ -76,7 +76,7 @@ struct CommandPaletteHost: ViewModifier {
             canCommitPush: nativeGitAllows(.commitPush),
             canCreatePR: chatIsNative
                 ? nativeGitAllows(.createPR)
-                : c.map { $0.source == .conductor && $0.hostSessionId != nil && !$0.isTurnInFlight } ?? false,
+                : c.map { $0.source == .host && $0.hostSessionId != nil && !$0.isTurnInFlight } ?? false,
             canMakeWorkspace: nativeProject != nil && model.native.makingWorkspaceIn == nil)
     }
 

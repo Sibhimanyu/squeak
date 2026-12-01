@@ -35,7 +35,7 @@ import Testing
     @Test func doneWithRestartAndOffMacLinks() {
         let line = #"{"event":"done","ok":true,"restartConductor":true,"appToTrash":"/Applications/Squeak.app","offMac":[{"title":"Telegram bot","detail":"Delete via BotFather","url":"https://t.me/BotFather"},{"title":"iPhone app","detail":"Delete it"}]}"#
         let r = UninstallRunner.result(lines: [line], exitCode: 0)
-        #expect(r.ok && r.done?.restartConductor == true)
+        #expect(r.ok && r.done?.restartHost == true)
         #expect(r.done?.appToTrash == "/Applications/Squeak.app")
         #expect(r.done?.offMac[0].url == "https://t.me/BotFather" && r.done?.offMac[1].url == nil)
     }

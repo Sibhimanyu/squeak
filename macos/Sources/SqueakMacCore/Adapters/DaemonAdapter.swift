@@ -44,12 +44,12 @@ public struct DaemonAdapter: HostAdapter {
 
     static func map(_ d: DaemonSession, opensInHost: Bool = false) -> HostSession {
         let provider = provider(origin: d.origin, agent: d.agent)
-        // A chat Squeak runs itself is not a Conductor chat even when the daemon joined it to the Conductor row it
+        // A chat Squeak runs itself is not a host-app chat even when the daemon joined it to the host-app row it
         // was imported from: those ids would key it apart from `NativeAdapter`'s row (a duplicate under the same
-        // project) and mark it with Conductor's badge while no Conductor workspace is picked.
+        // project) and mark it with the host badge while no host workspace is picked.
         let isNative = d.origin == "squeak" || d.key.hasPrefix(NativeAdapter.keyPrefix)
         let workspace = isNative ? nil : nonEmpty(d.hostWorkspaceId)
-        let conductorSession = isNative ? nil : (nonEmpty(d.hostSessionId) ?? (provider == "conductor" ? nonEmpty(d.replyTarget) : nil))
+        let hostSession = isNative ? nil : (nonEmpty(d.hostSessionId) ?? (provider == "conductor" ? nonEmpty(d.replyTarget) : nil))
         let replyTarget = nonEmpty(d.replyTarget)
         var caps = Capabilities(
             discover: .supported,
@@ -61,7 +61,7 @@ public struct DaemonAdapter: HostAdapter {
             attachments: replyTarget != nil && nonEmpty(d.cwd) != nil
                 ? .supported : .unsupported("Squeak doesn't know this chat's folder, so it can't save an image there")
         )
-        if opensInHost, provider == "conductor", workspace != nil, conductorSession != nil { caps.openInHost = .supported }
+        if opensInHost, provider == "conductor", workspace != nil, hostSession != nil { caps.openInHost = .supported }
         // A finished chat that ends on a question is waiting on you: it reads as blocked, carrying the question,
         // so every surface (grouping, the menu bar count, the banner) treats it as needing you. It stays
         // replyable: a finished chat is idle.
@@ -80,7 +80,7 @@ public struct DaemonAdapter: HostAdapter {
             alive: d.alive,
             replyTarget: replyTarget,
             hostWorkspaceId: workspace,
-            hostSessionId: conductorSession,
+            hostSessionId: hostSession,
             capabilities: caps,
             // A native chat (origin "squeak") is Squeak's own: its provider is `<agent>-squeak`.
             origin: d.origin == "squeak" ? .squeakManaged : .hostOwned,

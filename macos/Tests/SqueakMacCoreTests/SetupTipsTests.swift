@@ -65,7 +65,7 @@ struct SetupTipsTests {
         var h = TipHistory()
         #expect(h.tipToShow(facts: TipFacts(accessibilityGranted: false), now: day0, calendar: calendar) == nil)
         h.noteBackgroundFallbackForAccessibility(at: day0)
-        #expect(h.tipToShow(facts: TipFacts(accessibilityGranted: nil), now: day0, calendar: calendar) == .replyIntoConductor)
+        #expect(h.tipToShow(facts: TipFacts(accessibilityGranted: nil), now: day0, calendar: calendar) == .replyIntoHost)
         #expect(h.tipToShow(facts: TipFacts(accessibilityGranted: true), now: later(hours: 1), calendar: calendar) == nil)
         #expect(h.current == nil)
     }
@@ -107,18 +107,18 @@ struct SetupTipsTests {
         h.noteTerminalAutomationFailure(at: day0)
         h.noteBackgroundFallbackForAccessibility(at: day0)
         let both = TipFacts()
-        #expect(h.tipToShow(facts: both, now: day0, calendar: calendar) == .replyIntoConductor)
-        #expect(h.tipToShow(facts: both, now: later(hours: 5), calendar: calendar) == .replyIntoConductor)
+        #expect(h.tipToShow(facts: both, now: day0, calendar: calendar) == .replyIntoHost)
+        #expect(h.tipToShow(facts: both, now: later(hours: 5), calendar: calendar) == .replyIntoHost)
         // Days later it is still the one on screen, not replaced by the other.
-        #expect(h.tipToShow(facts: both, now: later(3), calendar: calendar) == .replyIntoConductor)
+        #expect(h.tipToShow(facts: both, now: later(3), calendar: calendar) == .replyIntoHost)
     }
 
     @Test func atMostOneNewTipADay() {
         var h = TipHistory()
         h.noteTerminalAutomationFailure(at: day0)
         h.noteBackgroundFallbackForAccessibility(at: day0)
-        #expect(h.tipToShow(facts: TipFacts(), now: day0, calendar: calendar) == .replyIntoConductor)
-        h.dismiss(.replyIntoConductor, forever: false, now: day0, calendar: calendar)
+        #expect(h.tipToShow(facts: TipFacts(), now: day0, calendar: calendar) == .replyIntoHost)
+        h.dismiss(.replyIntoHost, forever: false, now: day0, calendar: calendar)
         // Same day: the next one waits.
         #expect(h.tipToShow(facts: TipFacts(), now: later(hours: 2), calendar: calendar) == nil)
         // Next day it starts.
@@ -153,7 +153,7 @@ struct SetupTipsTests {
 
     @Test func destinationsOpenTheExplainerOrTheRightPage() {
         #expect(Tip.keepAwake.destination == .settings(.awake))
-        #expect(Tip.replyIntoConductor.destination == .permission(.accessibility))
+        #expect(Tip.replyIntoHost.destination == .permission(.accessibility))
         #expect(Tip.answerTerminalAgents.destination == .permission(.automation))
         #expect(Tip.quickShortcut.destination == .permission(.inputMonitoring))
         #expect(Tip.phoneCalls.destination == .settings(.voice))

@@ -144,11 +144,11 @@ import Testing
     }
 
     @Test func flagOffPlaceLineIsUnchanged() {
-        #expect(NewChatIn.placeLine(conductorWorkspace: false, fixedPlace: false, hasPond: false, hasMain: true) == .inMain)
-        #expect(NewChatIn.placeLine(conductorWorkspace: false, fixedPlace: false, hasPond: true, hasMain: false) == .pond)
-        #expect(NewChatIn.placeLine(conductorWorkspace: false, fixedPlace: true, hasPond: false, hasMain: false) == .fixed)
-        #expect(NewChatIn.placeLine(conductorWorkspace: true, fixedPlace: true, hasPond: false, hasMain: true) == .fixed)
-        #expect(NewChatIn.placeLine(conductorWorkspace: false, fixedPlace: false, hasPond: false, hasMain: false) == .picker)
+        #expect(NewChatIn.placeLine(hostWorkspace: false, fixedPlace: false, hasPond: false, hasMain: true) == .inMain)
+        #expect(NewChatIn.placeLine(hostWorkspace: false, fixedPlace: false, hasPond: true, hasMain: false) == .pond)
+        #expect(NewChatIn.placeLine(hostWorkspace: false, fixedPlace: true, hasPond: false, hasMain: false) == .fixed)
+        #expect(NewChatIn.placeLine(hostWorkspace: true, fixedPlace: true, hasPond: false, hasMain: true) == .fixed)
+        #expect(NewChatIn.placeLine(hostWorkspace: false, fixedPlace: false, hasPond: false, hasMain: false) == .picker)
     }
 
     @Test func privateOnlyWhereThereIsSomeoneToHideFrom() {

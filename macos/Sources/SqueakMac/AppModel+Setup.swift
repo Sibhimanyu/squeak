@@ -16,7 +16,7 @@ final class SetupModel {
     private(set) var inputMonitoringOK = false
     /// True once a first reading finished, so the menu does not nag before it knows.
     private(set) var loaded = false
-    var conductorSkipped: Bool { didSet { defaults.set(conductorSkipped, forKey: "setupConductorSkipped") } }
+    var hostSkipped: Bool { didSet { defaults.set(hostSkipped, forKey: "setupConductorSkipped") } }
     /// What first run remembers across launches: stages passed on or finished, "Get started" and Done.
     var progress: SetupProgress { didSet { save(progress) } }
     /// What is installed on this Mac, read once when setup opens.
@@ -33,13 +33,13 @@ final class SetupModel {
     init(client: DaemonClient, demo: Bool) {
         self.client = client
         self.demo = demo
-        conductorSkipped = demo ? false : UserDefaults.standard.bool(forKey: "setupConductorSkipped")
+        hostSkipped = demo ? false : UserDefaults.standard.bool(forKey: "setupConductorSkipped")
         let d = UserDefaults.standard
         progress = demo ? SetupProgress() : SetupProgress(
             skipped: SetupProgress.clean(Set(d.stringArray(forKey: "setupWalkSkipped") ?? [])),
             completed: SetupProgress.clean(Set(d.stringArray(forKey: "setupCompleted") ?? [])),
             started: d.bool(forKey: "setupStarted"), finished: d.bool(forKey: "setupFinished"))
-        detection = demo ? AgentDetection(claudeCode: true, codex: true, conductor: true) : Self.detectAgents()
+        detection = demo ? AgentDetection(claudeCode: true, codex: true, hostApp: true) : Self.detectAgents()
         if demo {
             hooks = DemoData.setupHooks
             notifications = .notDetermined
@@ -76,7 +76,7 @@ final class SetupModel {
         }
         notifications = await Notifier.shared.access()
         inputMonitoringOK = CGPreflightListenEventAccess()
-        await model.addons.conductorLink?.refresh()
+        await model.addons.hostLink?.refresh()
         if model.isConnected {
             do {
                 if let s = try await client.hooksStatus() {
@@ -129,8 +129,8 @@ final class SetupModel {
 extension AppModel {
     var setupFacts: SetupFacts {
         // A development link to Conductor counts only while the Conductor add-on is on.
-        let link = isAddonOn("conductor") ? addons.conductorLink : nil
-        let conductorHere = link?.reading?.conductorInstalled
+        let link = isAddonOn("conductor") ? addons.hostLink : nil
+        let conductorHere = link?.reading?.hostInstalled
             ?? FileManager.default.fileExists(atPath: "/Applications/Conductor.app")
         let c = channels.channels
         let configured = (c?.telegram.configured ?? false) || (c?.cliq.oneWay ?? false) || (c?.cliq.twoWay ?? false)
@@ -138,8 +138,8 @@ extension AppModel {
         return SetupFacts(
             service: serviceFact,
             hooks: setup.hooks, hooksNeedUpdate: setup.hooksNeedUpdate, hooksProblem: setup.hooksProblem,
-            linkAvailable: link != nil, link: link?.reading, linkNeedUpdate: link?.needsServiceUpdate ?? false, conductorInstalled: conductorHere,
-            conductorSkipped: setup.conductorSkipped, notifications: setup.notifications,
+            linkAvailable: link != nil, link: link?.reading, linkNeedUpdate: link?.needsServiceUpdate ?? false, hostInstalled: conductorHere,
+            hostSkipped: setup.hostSkipped, notifications: setup.notifications,
             inputMonitoringOK: setup.inputMonitoringOK, channelsConfigured: configured)
     }
 
@@ -224,11 +224,11 @@ extension AppModel {
             BackgroundApproval.openLoginItemsSettings()
         case .installHooks:
             Task { await setup.installHooks() }
-        case .setUpConductor:
-            setup.conductorSkipped = false
-            Task { await addons.conductorLink?.setUp() }
-        case .skipConductor:
-            setup.conductorSkipped = true
+        case .setUpHost:
+            setup.hostSkipped = false
+            Task { await addons.hostLink?.setUp() }
+        case .skipHost:
+            setup.hostSkipped = true
         case .requestNotifications:
             Notifier.shared.requestAuthorization()
             Task { await setup.refresh(self) }

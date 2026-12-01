@@ -89,10 +89,10 @@ public enum NewChatIn {
         }
     }
 
-    public static func placeLine(conductorWorkspace: Bool, fixedPlace: Bool, hasPond: Bool, hasMain: Bool) -> PlaceLine {
-        if hasMain, !conductorWorkspace, !fixedPlace { return .inMain }
+    public static func placeLine(hostWorkspace: Bool, fixedPlace: Bool, hasPond: Bool, hasMain: Bool) -> PlaceLine {
+        if hasMain, !hostWorkspace, !fixedPlace { return .inMain }
         if hasPond { return .pond }
-        if fixedPlace || conductorWorkspace { return .fixed }
+        if fixedPlace || hostWorkspace { return .fixed }
         return .picker
     }
 

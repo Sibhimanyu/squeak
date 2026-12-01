@@ -133,7 +133,7 @@ struct AnswerCardTests {
     }
 
     @Test func sources() {
-        #expect(SessionSource(provider: "conductor") == .conductor)
+        #expect(SessionSource(provider: "conductor") == .host)
         #expect(SessionSource(provider: "codex-terminal") == .terminal)
         #expect(SessionSource(provider: "claude-desktop") == .claudeDesktop)
         #expect(SessionSource(provider: "codex-desktop") == .codexApp)

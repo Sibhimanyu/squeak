@@ -49,6 +49,6 @@ import Testing
     @Test func sidebarListsOnlyAddedExtensions() {
         let items = ExtensionList.items(
             addons: addons, telegram: ChannelsStatus.Telegram(configured: true, polling: .ok), cliq: nil, voice: nil)
-        #expect(ExtensionList.sidebarSections(items) == [.addons, .conductor, .telegram])
+        #expect(ExtensionList.sidebarSections(items) == [.addons, .hostLink, .telegram])
     }
 }

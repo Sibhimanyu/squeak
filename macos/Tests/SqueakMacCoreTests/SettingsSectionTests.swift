@@ -16,7 +16,7 @@ import Testing
         #expect(SettingsSection.Group.agents.sections == [.models, .messages])
         #expect(SettingsSection.Group.mac.sections == [.general, .awake, .service])
         #expect(SettingsSection.Group.devices.sections == [.iphone, .connections])
-        #expect(SettingsSection.Group.extensions.sections == [.addons, .telegram, .cliq, .voice, .conductor, .rasanai])
+        #expect(SettingsSection.Group.extensions.sections == [.addons, .telegram, .cliq, .voice, .hostLink, .rasanai])
         #expect(SettingsSection.Group.about.sections == [.about])
     }
 
@@ -28,7 +28,7 @@ import Testing
         #expect(SettingsSection(link: "telegram") == .telegram)
         #expect(SettingsSection(link: "cliq") == .cliq)
         #expect(SettingsSection(link: "calls") == .voice)
-        #expect(SettingsSection(link: "conductor") == .conductor)
+        #expect(SettingsSection(link: "conductor") == .hostLink)
         #expect(SettingsSection(link: "rasanai") == .rasanai)
     }
 

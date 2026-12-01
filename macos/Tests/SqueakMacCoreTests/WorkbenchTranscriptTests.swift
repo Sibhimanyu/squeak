@@ -146,7 +146,7 @@ import Testing
     }
 
     @Test func modeChipOnlyForNativeWithAMode() {
-        #expect(ComposerMode.chip(source: .conductor, mode: .plan) == nil)
+        #expect(ComposerMode.chip(source: .host, mode: .plan) == nil)
         #expect(ComposerMode.chip(source: .squeak, mode: nil) == nil)
         #expect(ComposerMode.chip(source: .squeak, mode: .plan) == .plan)
         #expect(ComposerMode.skipApprovals.tone == .needsYou)

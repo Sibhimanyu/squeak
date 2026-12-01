@@ -33,7 +33,7 @@ private extension SettingsSection {
         case .notifications: .bell
         case .awake: .moon
         case .addons: .layers
-        case .conductor, .rasanai: .layers
+        case .hostLink, .rasanai: .layers
         case .connections: .link
         case .telegram: .send
         case .cliq: .messageSquare
@@ -49,7 +49,7 @@ private extension SettingsSection {
         case .general, .models: Theme.info
         case .account, .ponds: Theme.success
         case .notifications, .awake: Theme.negative
-        case .addons, .conductor, .rasanai, .connections, .messages, .service: Theme.success
+        case .addons, .hostLink, .rasanai, .connections, .messages, .service: Theme.success
         case .telegram, .cliq, .iphone, .voice: Color(red: 0.45, green: 0.62, blue: 1.0)
         case .privacy: Theme.muted
         case .about: Color(red: 0.72, green: 0.55, blue: 0.95)
@@ -67,7 +67,7 @@ private extension SettingsSection {
         case .notifications: "Choose what reaches you here and on your channels."
         case .awake: "Keep this Mac reachable while you’re away."
         case .addons: "Everything Squeak can work with, each added or removed the same way."
-        case .conductor: "See and answer Conductor's chats from Squeak."
+        case .hostLink: "See and answer Conductor's chats from Squeak."
         case .rasanai: "Answer a RasanAI film's director from Squeak."
         case .connections: "See the services and channels Squeak can reach."
         case .telegram: "Send updates to a private Telegram chat."
@@ -90,7 +90,7 @@ private extension SettingsSection {
         case .notifications: ["alerts", "banners", "push"]
         case .awake: ["sleep", "power", "lid", "keep mac awake"]
         case .addons: ["extension", "add-on", "addon", "integration", "plugin", "conductor", "rasanai", "telegram", "cliq", "calls", "workspace", "project", "agent"]
-        case .conductor: ["workspace", "project", "agent", "extension"]
+        case .hostLink: ["workspace", "project", "agent", "extension"]
         case .rasanai: ["film", "director", "extension"]
         case .connections: ["status", "connection"]
         case .telegram: ["channel", "bot"]
@@ -356,7 +356,7 @@ private struct SettingsPage: View {
         case .notifications: NotificationsSettings()
         case .awake: AwakeSettings()
         case .addons: AddonsSettings()
-        case .conductor: ExtensionPageView(id: "conductor")
+        case .hostLink: ExtensionPageView(id: "conductor")
         case .rasanai: ExtensionPageView(id: "rasanai")
         case .connections: ConnectionsSettings()
         case .telegram: TelegramSettings()

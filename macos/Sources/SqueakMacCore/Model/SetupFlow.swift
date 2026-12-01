@@ -5,10 +5,10 @@ public struct AgentDetection: Sendable, Equatable {
     public var claudeCode: Bool
     public var codex: Bool
     /// Read for Settings › Conductor only; first run neither needs nor offers it.
-    public var conductor: Bool
+    public var hostApp: Bool
 
-    public init(claudeCode: Bool = false, codex: Bool = false, conductor: Bool = false) {
-        self.claudeCode = claudeCode; self.codex = codex; self.conductor = conductor
+    public init(claudeCode: Bool = false, codex: Bool = false, hostApp: Bool = false) {
+        self.claudeCode = claudeCode; self.codex = codex; self.hostApp = hostApp
     }
 
     public var anyAgent: Bool { claudeCode || codex }
@@ -18,7 +18,7 @@ public struct AgentDetection: Sendable, Equatable {
         return AgentDetection(
             claudeCode: exists(home + "/.claude") || onPath("claude") || exists(home + "/.local/bin/claude"),
             codex: exists(home + "/.codex") || onPath("codex"),
-            conductor: exists("/Applications/Conductor.app") || exists(home + "/Applications/Conductor.app"))
+            hostApp: exists("/Applications/Conductor.app") || exists(home + "/Applications/Conductor.app"))
     }
 }
 
