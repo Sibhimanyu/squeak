@@ -176,7 +176,7 @@ struct RoomTaskCardView: View {
                         .popover(isPresented: $trimming, arrowEdge: .bottom) { trimList }
                     }
                     if card.actions.contains(.continue) {
-                        Button("Continue") { act(card.taskId, .continueTask, nil) }.buttonStyle(SmallButtonStyle(role: .primary))
+                        Button("Continue") { act(card.taskId, .continueTask, nil) }.buttonStyle(SmallButtonStyle(role: .secondary))
                     }
                     if card.actions.contains(.drop) { Button("Drop") { act(card.taskId, .drop, nil) }.buttonStyle(SmallButtonStyle(role: .quiet)) }
                 }
