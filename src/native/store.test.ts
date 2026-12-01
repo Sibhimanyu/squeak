@@ -412,7 +412,7 @@ describe("NativeStore", () => {
       store.markBranchRenamed(ws.id, "feat/login");
       expect(store.getSession(s.id)!.branch).toBe("feat/login");
       expect(store.duckRow(duck.id)!.branch).toBe("feat/login");
-      expect(store.ducksInWorkspace(ws.id).map((d) => d.id)).toEqual([duck.id]);
+      expect(store.ducksInStream(ws.id).map((d) => d.id)).toEqual([duck.id]);
     });
   });
 });

@@ -600,3 +600,120 @@ describe("Streams and the Duck's record", () => {
     await vi.waitFor(() => expect(h.store.getWorkspace(stream.id)!.state).toBe("archived"));
   });
 });
+
+describe("11.2a: duck_streams is the only Duck membership", () => {
+  const KEY = "duck-streams-implied";
+  const BACKUP = `backup-before-${KEY}`;
+  const dirs: string[] = [];
+  afterEach(() => {
+    for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
+  });
+
+  /** A Duck as an older Squeak left it: `ducks.workspace_id` set, no `duck_streams` row. */
+  function legacy(file: string, store = new NativeStore(file)) {
+    const p = store.createProject({ name: "p", rootPath: "/p", defaultBranch: "main" });
+    const ws = store.createWorkspace({ projectId: p.id, name: "a", path: "/w/a", branch: "bird" });
+    const archived = store.createWorkspace({ projectId: p.id, name: "b", path: "/w/b", branch: "gone" });
+    const mk = (workspaceId: string | null, archivedAt?: string) => {
+      const s = store.createSession({ cwd: "/w", agent: "claude", model: "m", permissionMode: "default", workspaceId });
+      if (archivedAt) store.db.prepare("UPDATE sessions SET archived_at=? WHERE id=?").run(archivedAt, s.id);
+      return s;
+    };
+    const column = store.createDuck({ projectId: p.id, name: "Column" });
+    store.db.prepare("UPDATE ducks SET workspace_id=? WHERE id=?").run(ws.id, column.id);
+    const chat = store.createDuck({ projectId: p.id, name: "Chat", currentSessionId: mk(ws.id).id });
+    const gone = store.createDuck({
+      projectId: p.id,
+      name: "Gone",
+      currentSessionId: mk(archived.id, "2026-01-01").id,
+    });
+    const none = store.createDuck({ projectId: p.id, name: "None" });
+    for (const t of [column, chat, gone, none]) store.db.prepare("DELETE FROM duck_streams WHERE duck_id=?").run(t.id);
+    return { store, ws, archived, column, chat, gone, none };
+  }
+
+  for (const on of [false, true]) {
+    it(`records the implied memberships once, with the flag ${on ? "on" : "off"}`, () => {
+      flagOn(on);
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "duck-streams-"));
+      dirs.push(dir);
+      const file = path.join(dir, "native.db");
+      const { store, ws, archived, column, chat, gone, none } = legacy(file);
+      expect(store.ducksInStream(ws.id)).toEqual([]); // the column is not read any more
+
+      expect(store.recordImpliedDuckStreams()).toBe(2);
+      expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(true);
+      expect(
+        store
+          .ducksInStream(ws.id)
+          .map((d) => d.id)
+          .sort(),
+      ).toEqual([column.id, chat.id].sort());
+      expect(store.duckStreams(column.id).map((w) => w.id)).toEqual([ws.id]);
+      expect(store.ducksInStream(archived.id).map((d) => d.id)).toEqual([]); // an archived chat implies nothing
+      expect(store.duckStreams(gone.id)).toEqual([]);
+      expect(store.duckStreams(none.id)).toEqual([]);
+
+      const rows = () => store.db.prepare("SELECT * FROM duck_streams ORDER BY duck_id, workspace_id").all();
+      const first = rows();
+      expect(store.recordImpliedDuckStreams()).toBe(0);
+      expect(rows()).toEqual(first);
+      expect(store.migrationDone(KEY)).toBe(true);
+      store.close();
+    });
+  }
+
+  it("a failed backup changes and records nothing; the next start does it", () => {
+    class Failing extends NativeStore {
+      protected override copyDatabase(dest: string): void {
+        fs.writeFileSync(dest, "half a copy");
+        throw new Error("disk full");
+      }
+    }
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "duck-streams-"));
+    dirs.push(dir);
+    const file = path.join(dir, "native.db");
+    legacy(file).store.close();
+    const bad = new Failing(file);
+    expect(bad.recordImpliedDuckStreams()).toBeNull();
+    expect(bad.db.prepare("SELECT COUNT(*) AS n FROM duck_streams").get()).toEqual({ n: 0 });
+    expect(bad.migrationDone(KEY)).toBe(false);
+    bad.close();
+    expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(false);
+
+    const good = new NativeStore(file);
+    expect(good.recordImpliedDuckStreams()).toBe(2);
+    expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(true);
+    good.close();
+  });
+
+  it("the backup holds the data from before the change", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "duck-streams-"));
+    dirs.push(dir);
+    const file = path.join(dir, "native.db");
+    const { store } = legacy(file);
+    store.recordImpliedDuckStreams();
+    store.close();
+    const copy = new NativeStore(`${file}.${BACKUP}`);
+    expect(copy.db.prepare("SELECT COUNT(*) AS n FROM duck_streams").get()).toEqual({ n: 0 });
+    copy.close();
+  });
+
+  it("new placements join the Stream and never write ducks.workspace_id", () => {
+    const store = new NativeStore(":memory:");
+    const { ws, chat, column } = legacy(":memory:", store);
+    store.recordImpliedDuckStreams();
+    const d = store.createDuck({
+      projectId: store.listProjects()[0]!.id,
+      name: "New",
+      currentSessionId: chat.currentSessionId,
+    });
+    expect(store.ducksInStream(ws.id).map((x) => x.id)).toContain(d.id);
+    expect(store.db.prepare("SELECT workspace_id FROM ducks WHERE id=?").get(d.id)).toEqual({ workspace_id: null });
+    store.attachSessionToDuck(column.id, chat.currentSessionId!);
+    expect(store.db.prepare("SELECT workspace_id FROM ducks WHERE id=?").get(column.id)).toEqual({
+      workspace_id: ws.id,
+    });
+    store.close();
+  });
+});
