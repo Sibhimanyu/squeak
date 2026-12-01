@@ -44,7 +44,7 @@ command -v git >/dev/null || die "git not found"
 command -v node >/dev/null || die "node not found"
 
 WORKTREE="$(git rev-parse --show-toplevel 2>/dev/null)" || die "not inside a git repository"
-REPO_ROOT="$(git worktree list --porcelain | awk '/^worktree /{print $2; exit}')"
+REPO_ROOT="$(git worktree list --porcelain | awk '/^worktree /&&!f{print $2; f=1}')"  # no early exit: under pipefail it SIGPIPEs git when many worktrees exist
 BRANCH="$(git -C "$WORKTREE" rev-parse --abbrev-ref HEAD)"
 
 [ -n "$REPO_ROOT" ] || die "could not resolve the main checkout"
@@ -186,7 +186,7 @@ restart() {
 restart_gracefully() {
   local label="$1" target pid i
   target="gui/$(id -u)/$label"
-  pid="$(launchctl print "$target" 2>/dev/null | awk '/^[[:space:]]*pid = / {print $3; exit}')"
+  pid="$(launchctl print "$target" 2>/dev/null | awk '/^[[:space:]]*pid = / && !f {print $3; f=1}')"
   if [ -z "$pid" ]; then
     restart "$label"
     return
