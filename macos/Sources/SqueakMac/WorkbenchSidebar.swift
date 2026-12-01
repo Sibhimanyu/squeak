@@ -454,7 +454,7 @@ struct WorkbenchSidebar: View {
                 }
             }
             if !projectFolded && sidebarStreams {
-                StreamSidebarRows(pondId: pondRecord?.id, projectId: native?.id, workspaces: workspaces, pins: prefs.pins.ids,
+                StreamSidebarRows(projectId: native?.id, workspaces: workspaces, pins: prefs.pins.ids,
                                   onOpen: { openWorkspace($0) }, onTogglePin: { prefs.togglePin($0) })
                 sharedThreads(of: key)
             } else if !projectFolded && model.ducksMode {
