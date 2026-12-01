@@ -235,7 +235,9 @@ export function roomItems(data: PondData, selfId: string, selfName: string): Roo
 export const taskLine = (t: RoomTask): string =>
   t.approver && t.state === "waiting"
     ? `${t.title} · waiting for ${firstName(t.approver)} to approve`
-    : `${t.title} · ${t.state}`;
+    : t.stoppedBy && t.state === "working"
+      ? `${t.title} · Stopped by ${firstName(t.stoppedBy)}`
+      : `${t.title} · ${t.state}`;
 
 // ---- A Duck's conversation ----
 
