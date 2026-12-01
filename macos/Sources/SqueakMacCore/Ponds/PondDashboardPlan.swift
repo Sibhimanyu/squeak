@@ -30,7 +30,7 @@ public enum PondConnection: Sendable, Equatable {
         // Too old for shared Ponds beats every other word: the reads fail for that reason, and Reconnecting would be a lie.
         if daemon?.state == .updateRequired { return .updateRequired }
         switch freshness {
-        case .couldntRead, .stale: return .reconnecting
+        case .couldntRead, .stale, .engineUpdating: return .reconnecting
         default: break
         }
         return daemon?.state ?? of(freshness, role: role)
@@ -41,7 +41,7 @@ public enum PondConnection: Sendable, Equatable {
         switch freshness {
         case .live, .reading, .refreshing: .live
         case .offline: role == .owner ? .reconnecting : .ownerOffline
-        case .couldntRead, .stale: .reconnecting
+        case .couldntRead, .stale, .engineUpdating: .reconnecting
         }
     }
 }

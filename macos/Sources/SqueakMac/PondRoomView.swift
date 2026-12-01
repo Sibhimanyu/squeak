@@ -8,7 +8,7 @@ import SwiftUI
 
 @MainActor @Observable
 final class PondRoomModel {
-    enum Phase: Equatable { case loading, ready, unavailable, failed }
+    enum Phase: Equatable { case loading, ready, unavailable, failed, engineUpdating }
 
     let projectId: String
     /// A Member's view of someone else's pond: `projectId` is the pond's id and the host answers from what the Owner's Mac published.
@@ -84,7 +84,7 @@ final class PondRoomModel {
         defer { running = false }
         let client = client(host)
         await initialRead(client)
-        guard phase == .ready || phase == .failed else { return }
+        guard phase == .ready || phase == .failed || phase == .engineUpdating else { return }
         for await event in client.events(project: projectId) {
             switch event {
             case .hello(let latest): await react(feed.hello(latestSeq: latest), client)
@@ -111,7 +111,7 @@ final class PondRoomModel {
             if member { ownerOffline = page.ownerOffline; canPost = page.canPost }
             phase = .ready
         } catch {
-            phase = .failed
+            phase = await EngineUpdateState.calmLine(after: error) == nil ? .failed : .engineUpdating
             try? await Task.sleep(for: .seconds(3))
             if !Task.isCancelled { await initialRead(client) }
         }
@@ -343,6 +343,9 @@ struct PondRoomView: View {
         switch room.phase {
         case .unavailable:
             Text("Update Squeak's host to use the room.").font(.system(size: 14)).foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .engineUpdating:
+            Text(verbatim: EngineUpdateState.line).font(.system(size: 14)).foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loading, .failed:
             Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
