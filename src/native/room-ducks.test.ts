@@ -127,7 +127,7 @@ describe("ducks", () => {
     await reader.cancel();
   });
 
-  it("a closed duck stays a candidate, gets open jobs, can claim, and an agent's message opens it", async () => {
+  it("a closed duck stays a candidate, gets open jobs, can claim, and can be handed work", async () => {
     const h = await server();
     const a = h.chat("Layout builder");
     const b = h.chat("Other work");
@@ -142,9 +142,12 @@ describe("ducks", () => {
     expect((await h.tool(a, "open_jobs")).content[0]!.text).not.toBe("No open jobs fit this chat.");
     const claim = await h.tool(a, "claim_job", { jobId: job.id });
     expect(claim.isError).not.toBe(true);
-    const wake = await h.tool(b, "send_to_chat", { chatId: a.id, message: "hello there" });
+    const wake = await h.tool(b, "hand_off", {
+      text: "hello there",
+      toDuck: h.store.duckOf(a.id).name!,
+      summary: "Says hello.",
+    });
     expect(wake.isError).not.toBe(true);
-    expect(h.store.duckOf(a.id).state).toBe("open");
   });
 
   it("a person's message to a closed duck reopens it", async () => {

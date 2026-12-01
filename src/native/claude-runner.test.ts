@@ -186,10 +186,10 @@ describe("ClaudeRunner", () => {
       i: Record<string, unknown>,
       c: Record<string, unknown>,
     ) => Promise<{ behavior: string }>;
-    expect((await canUseTool("mcp__squeak__send_to_chat", {}, {})).behavior).toBe("allow");
+    expect((await canUseTool("mcp__squeak__read_chat", {}, {})).behavior).toBe("allow");
     expect((await canUseTool("mcp__squeak__not_a_tool", {}, {})).behavior).toBe("deny");
-    expect((await canUseTool("mcp__evil__send_to_chat", {}, {})).behavior).toBe("deny");
-    expect(asked).toEqual(["mcp__squeak__not_a_tool", "mcp__evil__send_to_chat"]);
+    expect((await canUseTool("mcp__evil__read_chat", {}, {})).behavior).toBe("deny");
+    expect(asked).toEqual(["mcp__squeak__not_a_tool", "mcp__evil__read_chat"]);
   });
 
   it("starts one process with the right options and feeds each message into it", async () => {

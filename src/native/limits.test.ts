@@ -14,8 +14,6 @@ import {
 describe("Duck limits", () => {
   it("keeps the numbers", () => {
     expect(LIMITS).toEqual({
-      perTargetPerHour: 6,
-      perSenderPerHour: 30,
       startsPerHour: 5,
       maxMessage: 20_000,
       pondChangesPerHour: 10,

@@ -111,7 +111,8 @@ describe("agent tools over MCP", () => {
     expect((await rpc(h, a.id, { jsonrpc: "2.0", method: "notifications/initialized" })).status).toBe(202);
     const list = await rpc(h, a.id, { jsonrpc: "2.0", id: 2, method: "tools/list" });
     const names = list.json.result.tools.map((t: { name: string }) => t.name);
-    expect(names).toEqual(expect.arrayContaining(["stream_changes", "page_person", "send_to_chat", "start_chat"]));
+    expect(names).toEqual(expect.arrayContaining(["stream_changes", "page_person", "start_chat"]));
+    expect(names).not.toContain("send_to_chat");
     for (const old of [
       "workspace_diff",
       "review_comments",
@@ -157,35 +158,23 @@ describe("agent tools over MCP", () => {
     expect(res.status).toBe(401);
   });
 
-  it("agents talk to each other: list, send (marked, limited), read", async () => {
+  it("agents look at each other's chats: list and read (there is no direct send; they talk in the room)", async () => {
     const h = await start();
     const a = chat(h, h.dir, "Planner");
     const b = chat(h, h.dir, "Builder");
     expect((await callTool(h, a.id, "list_chats")).content[0]!.text).toContain(b.id);
-    expect((await callTool(h, a.id, "send_to_chat", { chatId: a.id, message: "hi" })).isError).toBe(true);
-    const r = await callTool(h, a.id, "send_to_chat", { chatId: b.id, message: "Build the parser" });
-    expect(r.isError).toBeFalsy();
-    expect(h.sent.at(-1)!.session).toBe(b.id);
-    expect(h.sent.at(-1)!.text).toContain(`(${a.id})`);
-    expect(h.sent.at(-1)!.text).toContain("Build the parser");
-    const notes = h.store.messagesAfter(a.id).map((m) => m.kind);
-    expect(notes).toContain("squeak/agent-message");
     h.host["store"].appendMessage(b.id, "agent", "assistant", {
       message: { content: [{ type: "text", text: "Parser done" }] },
     });
     expect((await callTool(h, a.id, "read_chat", { chatId: b.id })).content[0]!.text).toContain("Parser done");
-    for (let i = 1; i < LIMITS.perTargetPerHour; i++)
-      await callTool(h, a.id, "send_to_chat", { chatId: b.id, message: `m${i}` });
-    const over = await callTool(h, a.id, "send_to_chat", { chatId: b.id, message: "one more" });
-    expect(over.isError).toBe(true);
-    expect(over.content[0]!.text).toMatch(/Too many/);
-    expect(over.content[0]!.text).toMatch(/wait until \d{1,2}:\d{2} (AM|PM)/i);
+    const gone = await callTool(h, a.id, "send_to_chat", { chatId: b.id, message: "hi" });
+    expect(gone.isError).toBe(true);
+    expect(h.sent).toHaveLength(0);
   });
 
   it("the same refusal twice in a row stops retries: a stop result and one person-facing line, none on a third try (07.9b)", async () => {
     const h = await start();
     const a = chat(h, h.dir, "A");
-    const b = chat(h, h.dir, "B");
     const posts: { kind: string; payload: any }[] = [];
     let clock = 1_000_000;
     const tools = new AgentTools({
@@ -195,8 +184,8 @@ describe("agent tools over MCP", () => {
       post: (_id, kind, payload) => void posts.push({ kind, payload }),
       now: () => clock,
     });
-    const send = () => tools.call(a.id, "send_to_chat", { chatId: b.id, message: "hi" });
-    for (let i = 0; i < LIMITS.perTargetPerHour; i++) await send();
+    const send = () => tools.call(a.id, "start_chat", { message: "hi" });
+    for (let i = 0; i < LIMITS.startsPerHour; i++) await send();
     posts.length = 0;
     // First refusal: the usual wait sentence, nothing said to the person.
     await expect(send()).rejects.toThrow(/Wait until/);
@@ -211,7 +200,7 @@ describe("agent tools over MCP", () => {
     expect(posts.filter((p) => p.kind === "squeak/notify")).toHaveLength(1);
     // Once the hour passes the ledger forgets and a send goes through again.
     clock += 3_700_000;
-    await expect(send()).resolves.toMatch(/Sent/);
+    await expect(send()).resolves.toMatch(/Started chat/);
   });
 
   it("start_chat opens a chat in the same folder that never has wider permissions", async () => {
@@ -511,7 +500,7 @@ describe("tool names", () => {
     expect(isSqueakTool("mcp__squeak__rm_rf")).toBe(false);
     expect(isSqueakTool("mcp__other__page_person")).toBe(false);
     expect(isReadOnlySqueakTool("mcp__squeak__stream_changes")).toBe(true);
-    expect(isReadOnlySqueakTool("mcp__squeak__send_to_chat")).toBe(false);
+    expect(isReadOnlySqueakTool("mcp__squeak__start_chat")).toBe(false);
   });
 
   it("Codex gets the server as dotted config overrides", () => {
