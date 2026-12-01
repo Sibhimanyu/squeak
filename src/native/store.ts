@@ -284,13 +284,32 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
   );
   CREATE INDEX IF NOT EXISTS idempotency_keys_age ON idempotency_keys(created_at);
   `,
+  // Memory (10.1): each entry says who wrote it (`by_kind` person or duck, `by_name`, the Task's title for a Duck's) and
+  // whether it is pinned (people's entries never drop past the caps). Every existing lesson becomes a Duck entry whose
+  // author is unknown (empty name); one the Owner wrote (`by` = "owner") is a person's, pinned, so it is never lost.
+  // Guarded so a rerun skips columns already there; native.db is copied first (`backupBeforeMigration`).
+  (db) => {
+    const have = new Set(
+      (db.prepare("PRAGMA table_info(pond_notebook)").all() as Array<{ name: string }>).map((c) => c.name),
+    );
+    if (!have.has("by_kind")) db.exec("ALTER TABLE pond_notebook ADD COLUMN by_kind TEXT NOT NULL DEFAULT 'duck'");
+    if (!have.has("by_name")) db.exec("ALTER TABLE pond_notebook ADD COLUMN by_name TEXT NOT NULL DEFAULT ''");
+    if (!have.has("task_title")) db.exec("ALTER TABLE pond_notebook ADD COLUMN task_title TEXT");
+    if (!have.has("pinned")) {
+      db.exec("ALTER TABLE pond_notebook ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
+      db.exec("UPDATE pond_notebook SET by_kind='person', pinned=1 WHERE by='owner'");
+    }
+  },
 ];
 
 /**
  * Migrations that copy `native.db` first: the index of the step, and its own `host_migrations` key (so the copy is made
  * once). Never two untested migrations in one release.
  */
-const BACKUP_BEFORE: ReadonlyMap<number, string> = new Map([[MIGRATIONS.length - 1, "backup-before-idempotency-keys"]]);
+const BACKUP_BEFORE: ReadonlyMap<number, string> = new Map([
+  [MIGRATIONS.length - 2, "backup-before-idempotency-keys"],
+  [MIGRATIONS.length - 1, "backup-before-memory-entries"],
+]);
 
 /** Posts a pond's room keeps; the oldest go when a new one lands past this. */
 export const ROOM_KEEP_POSTS = 2000;
@@ -309,12 +328,20 @@ export interface ShownArtifactRow {
   at: number;
 }
 
+/** Who wrote a Memory entry: a person, or a Duck (name empty when unknown; `taskTitle` the Task it was finishing). */
+export interface MemoryAuthor {
+  kind: "person" | "duck";
+  name: string;
+  taskTitle?: string;
+}
+
 export interface NotebookRow {
   id: string;
   projectId: string;
   text: string;
-  /** Who added it: a duck's name, "earlier ducks" (migrated) or "owner". */
-  by: string | null;
+  by: MemoryAuthor;
+  /** A person's entry: never dropped past the caps. */
+  pinned: boolean;
   createdAt: number;
   lastUsedAt: number;
 }
@@ -535,33 +562,68 @@ export class NativeStore {
     this.migrateDuckNotebooks();
   }
 
-  /** One lesson of a pond's Notebook. */
+  /** The entries of a pond's Memory, oldest first. */
   notebookEntries(projectId: string): NotebookRow[] {
     return (this.db.prepare("SELECT * FROM pond_notebook WHERE project_id=? ORDER BY seq").all(projectId) as Row[]).map(
       (r) => ({
         id: r.id as string,
         projectId: r.project_id as string,
         text: r.text as string,
-        by: (r.by as string | null) ?? null,
+        by: {
+          kind: r.by_kind === "person" ? "person" : "duck",
+          name: (r.by_name as string | null) ?? "",
+          ...(r.task_title ? { taskTitle: r.task_title as string } : {}),
+        },
+        pinned: r.pinned === 1,
         createdAt: r.created_at as number,
         lastUsedAt: r.last_used_at as number,
       }),
     );
   }
 
-  addNotebookEntry(projectId: string, text: string, by: string | null, at: number): NotebookRow {
+  /** Adds an entry; a person's is pinned. */
+  addNotebookEntry(projectId: string, text: string, by: MemoryAuthor, at: number): NotebookRow {
     const id = `nb_${randomUUID()}`;
-    this.db
-      .prepare("INSERT INTO pond_notebook (id, project_id, text, by, created_at, last_used_at) VALUES (?,?,?,?,?,?)")
-      .run(id, projectId, text, by, at, at);
-    return { id, projectId, text, by, createdAt: at, lastUsedAt: at };
+    const row: NotebookRow = { id, projectId, text, by, pinned: by.kind === "person", createdAt: at, lastUsedAt: at };
+    this.restoreNotebookEntry(row);
+    return row;
   }
 
   /** Puts back an entry with its history (an Owner's edit that kept it). */
   restoreNotebookEntry(e: NotebookRow): void {
+    // `by` (the old text column) is still written so a rollback to an older host reads the same author.
     this.db
-      .prepare("INSERT INTO pond_notebook (id, project_id, text, by, created_at, last_used_at) VALUES (?,?,?,?,?,?)")
-      .run(e.id, e.projectId, e.text, e.by, e.createdAt, e.lastUsedAt);
+      .prepare(
+        `INSERT INTO pond_notebook (id, project_id, text, by, by_kind, by_name, task_title, pinned, created_at, last_used_at)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        e.id,
+        e.projectId,
+        e.text,
+        e.by.kind === "person" ? "owner" : e.by.name || null,
+        e.by.kind,
+        e.by.name,
+        e.by.taskTitle ?? null,
+        e.pinned ? 1 : 0,
+        e.createdAt,
+        e.lastUsedAt,
+      );
+  }
+
+  /** An edit in place: new text and author (a person's edit makes it theirs, pinned); times kept. */
+  rewriteNotebookEntry(id: string, text: string, by: MemoryAuthor): void {
+    this.db
+      .prepare("UPDATE pond_notebook SET text=?, by=?, by_kind=?, by_name=?, task_title=?, pinned=? WHERE id=?")
+      .run(
+        text,
+        by.kind === "person" ? "owner" : by.name || null,
+        by.kind,
+        by.name,
+        by.taskTitle ?? null,
+        by.kind === "person" ? 1 : 0,
+        id,
+      );
   }
 
   removeNotebookEntries(ids: string[]): void {
@@ -601,7 +663,7 @@ export class NativeStore {
             .slice(0, NOTEBOOK_ENTRY_MAX);
           if (!text || have.has(text)) continue;
           have.add(text);
-          this.addNotebookEntry(projectId, text, "earlier ducks", now);
+          this.addNotebookEntry(projectId, text, { kind: "duck", name: "" }, now);
         }
         touched.add(projectId);
         this.db.prepare("UPDATE ducks SET notebook='' WHERE id=?").run(r.id);

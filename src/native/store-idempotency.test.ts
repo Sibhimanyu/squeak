@@ -12,14 +12,14 @@ function tmp(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "squeak-idem-"));
 }
 
-/** A database as the last release left it: every migration but the idempotency table. */
+/** A database as the last release left it: every migration but the idempotency table and the ones after it. */
 function oldDatabase(file: string): void {
   const s = new NativeStore(file);
   s.createProject({ name: "kept", rootPath: "/tmp/kept", defaultBranch: "main" });
   s.db.exec("DROP TABLE idempotency_keys");
   s.db.exec(`DELETE FROM host_migrations WHERE name='${BACKUP}'`);
   const version = s.db.pragma("user_version", { simple: true }) as number;
-  s.db.pragma(`user_version = ${version - 1}`);
+  s.db.pragma(`user_version = ${version - 2}`);
   s.close();
   fs.rmSync(`${file}.${BACKUP}`, { force: true });
 }

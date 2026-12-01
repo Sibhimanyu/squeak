@@ -43,6 +43,38 @@ export function registerPondDataRoutes(routes: NativeRoutes, d: PondDataRouteDep
     }
   });
 
+  // The pond's Memory, per entry (10.1). These routes are the Owner's own (token holders): a Member reads through the
+  // shared documents, never here, and the service refuses any role but the Owner for a write all the same.
+  const asOwner = { role: "owner" } as const;
+  const memoryRoute = <T>(fn: () => T): T => {
+    try {
+      return fn();
+    } catch (error) {
+      if (error instanceof NotebookError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
+  };
+  const pondOf = (id: string): string => {
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    return id;
+  };
+  routes.route("GET", "/native/projects/:id/memory", (c) => json(notebook.memory(pondOf(c.params.id!))));
+  routes.route("POST", "/native/projects/:id/memory", async (c) => {
+    const id = pondOf(c.params.id!);
+    const body = await c.body();
+    return json({ entry: memoryRoute(() => notebook.addEntry(id, body.text, asOwner)) }, 201);
+  });
+  routes.route("PATCH", "/native/projects/:id/memory/:entryId", async (c) => {
+    const id = pondOf(c.params.id!);
+    const body = await c.body();
+    return json({ entry: memoryRoute(() => notebook.editEntry(id, c.params.entryId!, body.text, asOwner)) });
+  });
+  routes.route("DELETE", "/native/projects/:id/memory/:entryId", (c) => {
+    const id = pondOf(c.params.id!);
+    memoryRoute(() => notebook.deleteEntry(id, c.params.entryId!, asOwner));
+    return json({ ok: true });
+  });
+
   routes.route("GET", "/native/projects/:id/backlog", (c) => json({ backlog: planner.backlog(c.params.id!) }));
   routes.route("POST", "/native/projects/:id/backlog", async (c) =>
     json({ item: planner.addBacklog(c.params.id!, await c.body()) }, 201),
