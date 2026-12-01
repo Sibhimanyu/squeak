@@ -151,7 +151,7 @@ export function importConductor(options: ImportOptions): ImportReport {
     const markers = readMarkers(options.nativeDbPath);
     if (!dryRun) {
       store = new NativeStore(options.nativeDbPath);
-      store.db.exec(MARKERS);
+      store.addonDb().exec(MARKERS);
     }
     const seenProjects = new Set<string>();
     const seenWorkspaces = new Set<string>();
@@ -180,17 +180,18 @@ export function importConductor(options: ImportOptions): ImportReport {
       }
       if (rootPath && workspacePath && !seenWorkspaces.has(workspacePath)) {
         seenWorkspaces.add(workspacePath);
-        const existing = store?.db.prepare("SELECT 1 FROM workspaces WHERE path=?").get(workspacePath);
+        const existing = store?.addonDb().prepare("SELECT 1 FROM workspaces WHERE path=?").get(workspacePath);
         if (!existing) report.workspaces++;
       }
       if (!store) continue;
 
       const native = store;
-      native.db.transaction(() => {
+      native.addonDb().transaction(() => {
         const nativeId = isNew
           ? randomUUID()
           : ((
-              native.db
+              native
+                .addonDb()
                 .prepare("SELECT native_id FROM imported_conductor_sessions WHERE conductor_id=?")
                 .get(conductorId) as Row
             ).native_id as string);
@@ -205,7 +206,7 @@ export function importConductor(options: ImportOptions): ImportReport {
                 defaultBranch: (s.default_branch as string | null) ?? "main",
               });
             if (workspacePath) {
-              const row = native.db.prepare("SELECT id FROM workspaces WHERE path=?").get(workspacePath) as
+              const row = native.addonDb().prepare("SELECT id FROM workspaces WHERE path=?").get(workspacePath) as
                 | Row
                 | undefined;
               if (row) workspaceId = row.id as string;
@@ -219,7 +220,8 @@ export function importConductor(options: ImportOptions): ImportReport {
                   state,
                 });
                 const wsCreated = iso(s.w_created);
-                if (wsCreated) native.db.prepare("UPDATE workspaces SET created_at=? WHERE id=?").run(wsCreated, ws.id);
+                if (wsCreated)
+                  native.addonDb().prepare("UPDATE workspaces SET created_at=? WHERE id=?").run(wsCreated, ws.id);
                 workspaceId = ws.id;
               }
             }
@@ -232,7 +234,8 @@ export function importConductor(options: ImportOptions): ImportReport {
           const lastEnd = [...messages]
             .reverse()
             .find((m) => m.role === "assistant" && /^\{"type":"(result|error)"/.test(m.content as string));
-          native.db
+          native
+            .addonDb()
             .prepare(
               `INSERT INTO sessions (id,workspace_id,cwd,agent,agent_session_id,title,model,effort,permission_mode,status,created_at,updated_at,last_turn_ended_at)
                VALUES (?,?,?,?,?,?,?,?,?, 'idle', ?,?,?)`,
@@ -251,23 +254,25 @@ export function importConductor(options: ImportOptions): ImportReport {
               updatedAt,
               lastEnd ? iso(lastEnd.at) : null,
             );
-          native.db
+          native
+            .addonDb()
             .prepare(
               "INSERT INTO imported_conductor_sessions (conductor_id,native_id,imported_at,origin,hidden) VALUES (?,?,?,?,?)",
             )
             .run(conductorId, nativeId, new Date().toISOString(), IMPORT_ORIGIN, Number(s.is_hidden) === 1 ? 1 : 0);
         } else {
           // Closed in Conductor since the last run: the marker follows (Squeak has no reopen, so nothing to undo).
-          native.db
+          native
+            .addonDb()
             .prepare("UPDATE imported_conductor_sessions SET hidden=? WHERE conductor_id=?")
             .run(Number(s.is_hidden) === 1 ? 1 : 0, conductorId);
         }
-        const insert = native.db.prepare(
-          "INSERT INTO messages (session_id,role,kind,payload,created_at) VALUES (?,?,?,?,?)",
-        );
-        const mark = native.db.prepare(
-          "INSERT INTO imported_conductor_messages (conductor_message_id,native_seq) VALUES (?,?)",
-        );
+        const insert = native
+          .addonDb()
+          .prepare("INSERT INTO messages (session_id,role,kind,payload,created_at) VALUES (?,?,?,?,?)");
+        const mark = native
+          .addonDb()
+          .prepare("INSERT INTO imported_conductor_messages (conductor_message_id,native_seq) VALUES (?,?)");
         for (const m of fresh) {
           const mapped = mapMessage(m.role as string, m.content as string);
           const info = insert.run(

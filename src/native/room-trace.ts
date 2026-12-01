@@ -5,7 +5,7 @@ import { FINISH_ID_PREFIX, fixedFinishWriter, writeFinish, type FinishWriterPort
 import type { HostEvents, Room } from "./room.js";
 import { personName, traceLine } from "./room-voice.js";
 import type { NativeStore } from "./store.js";
-import { TimelineLog } from "./timeline-log.js";
+import type { TimelineLog } from "./timeline-log.js";
 
 /**
  * RoomTrace (16.2a): a person talks to a Duck in its own chat (a direct turn, `TurnBase.room` not set) and the Duck
@@ -30,7 +30,7 @@ export class RoomTrace {
   private readonly inflight = new Set<Promise<void>>();
 
   constructor(private readonly o: RoomTraceOptions) {
-    this.log = new TimelineLog(o.store.db);
+    this.log = o.store.timelineLog();
   }
 
   /** Watches turn ends. Returns the detach. */

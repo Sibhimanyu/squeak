@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { initFlags } from "../squeak/flags.js";
 import { NativeStore } from "./store.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 const KEY = "room-post-threads-backfill";
 const BACKUP = `backup-before-${KEY}`;
@@ -42,8 +43,8 @@ function oldDatabase(file: string): string {
   post(s, p.id, "r2", "r1");
   post(s, p.id, "lone");
   post(s, p.id, "orphan", "missing");
-  s.db.exec("UPDATE room_posts SET thread_of=NULL");
-  s.db.exec(`DELETE FROM host_migrations WHERE name IN ('${KEY}','${BACKUP}')`);
+  rawDbForTests(s).exec("UPDATE room_posts SET thread_of=NULL");
+  rawDbForTests(s).exec(`DELETE FROM host_migrations WHERE name IN ('${KEY}','${BACKUP}')`);
   s.close();
   fs.rmSync(`${file}.${BACKUP}`, { force: true });
   return p.id;
@@ -53,14 +54,20 @@ describe("room post threads: columns and backfill (19.1)", () => {
   it("adds the columns and the reactions table, and a rerun is a no-op", () => {
     const file = path.join(tmp(), "native.db");
     const a = new NativeStore(file);
-    const cols = (a.db.prepare("PRAGMA table_info(room_posts)").all() as Array<{ name: string }>).map((c) => c.name);
+    const cols = (rawDbForTests(a).prepare("PRAGMA table_info(room_posts)").all() as Array<{ name: string }>).map(
+      (c) => c.name,
+    );
     expect(cols).toEqual(expect.arrayContaining(["thread_of", "edited_at", "deleted_at"]));
-    expect(a.db.prepare("SELECT name FROM sqlite_master WHERE name='room_post_reactions'").get()).toBeTruthy();
+    expect(
+      rawDbForTests(a).prepare("SELECT name FROM sqlite_master WHERE name='room_post_reactions'").get(),
+    ).toBeTruthy();
     // a database a dev build already gave a column to still opens
-    a.db.pragma(`user_version = ${(a.db.pragma("user_version", { simple: true }) as number) - 1}`);
+    rawDbForTests(a).pragma(
+      `user_version = ${(rawDbForTests(a).pragma("user_version", { simple: true }) as number) - 1}`,
+    );
     a.close();
     const b = new NativeStore(file);
-    expect(b.db.pragma("user_version", { simple: true })).toBeGreaterThan(0);
+    expect(rawDbForTests(b).pragma("user_version", { simple: true })).toBeGreaterThan(0);
     b.close();
   });
 

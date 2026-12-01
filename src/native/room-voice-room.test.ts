@@ -19,6 +19,7 @@ import { CODEX_SQUEAK_GUIDE, buildThreadContext } from "./thread-context.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { Resolution, Runner, RunnerHooks, SessionRow } from "./types.js";
 import { WorkspaceManager } from "./workspaces.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -63,7 +64,7 @@ function rig() {
     if (duckName) store.updateDuck(duck.id, { name: duckName });
     return s;
   };
-  return { dir, store, project, host, room, hooks, sent, chat, log: new TimelineLog(store.db) };
+  return { dir, store, project, host, room, hooks, sent, chat, log: new TimelineLog(rawDbForTests(store)) };
 }
 
 describe("RoomVoice at Room.post", () => {

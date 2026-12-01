@@ -11,6 +11,7 @@ import { humanFile } from "./room-voice.js";
 import { NativeStore } from "./store.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { HostEvent } from "./host.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 const iso = (minAgo: number): string => new Date(Date.now() - minAgo * 60_000).toISOString();
 
@@ -24,7 +25,7 @@ function rig(members: number) {
     room.setDuck(s.id, { name });
     return s;
   };
-  const log = new TimelineLog(store.db);
+  const log = new TimelineLog(rawDbForTests(store));
   const trace = new RoomTrace({ store, room });
   const listeners: Array<(e: HostEvent) => void> = [];
   trace.attach({ on: (_n: string, l: any) => void listeners.push(l), off: () => undefined } as any);

@@ -12,6 +12,7 @@ import { RoomTasks } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { SessionRow } from "./types.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 /** Ducks in the Room: briefing on take, state-change posts, plan cards, solo silence, waking. */
 
@@ -140,7 +141,7 @@ describe("state-change lines", () => {
   it("posts a second working or done line in one turn once only", () => {
     const r = rig({ members: 1 });
     const a = r.duck("Pip", true).s;
-    new TimelineLog(r.store.db).append(a.id, {
+    new TimelineLog(rawDbForTests(r.store)).append(a.id, {
       type: "turn.started",
       turnId: "t1",
       promptMessageId: "m",

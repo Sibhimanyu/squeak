@@ -17,6 +17,7 @@ import {
 import { RoomTasks } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 import type { SessionRow } from "./types.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 /** Duck-to-Duck messages in the Room: a summary line, the whole message kept, never a numbered name. */
 
@@ -179,8 +180,8 @@ describe("a Duck name never shows a digit", () => {
     const r = rig();
     const quill = r.duck("Quill");
     const dot = r.duck("Dot");
-    r.store.db.prepare("UPDATE ducks SET name='Dot 2' WHERE id=?").run(dot.d.id);
-    r.store.db.prepare("UPDATE room_posts SET author_name='x'").run();
+    rawDbForTests(r.store).prepare("UPDATE ducks SET name='Dot 2' WHERE id=?").run(dot.d.id);
+    rawDbForTests(r.store).prepare("UPDATE room_posts SET author_name='x'").run();
     const row = r.room.agentPost(quill.s, { kind: "message", level: "agents", text: "hi", toSessionId: dot.s.id })!;
     expect(r.room.toPosts(r.pid, [row])[0]!.toName).toBe("Dot");
   });

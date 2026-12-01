@@ -15,6 +15,7 @@ import { buildThreadContext } from "./thread-context.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { SessionRow } from "./types.js";
 import { WorkspaceManager } from "./workspaces.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 /** A Duck's briefing without its how-to-work tail, so these tests read the Task text itself. */
 const unbrief = (t: string): string => t.replace(/\n\nHow to work this task:(\n- [^\n]*)+/, "");
@@ -118,7 +119,7 @@ function rig(mode: "routing" | "folder" | "git" = "routing") {
       title,
       ...(ws ? { workspaceId: ws.id } : {}),
     });
-  const log = new TimelineLog(store.db);
+  const log = new TimelineLog(rawDbForTests(store));
   const turn = (s: SessionRow, id: string, text: string, minAgo: number, reply?: string) => {
     log.append(s.id, {
       type: "turn.started",
@@ -157,7 +158,7 @@ describe("duck migration", () => {
     const a = mk("Layout builder");
     const b = mk("Other");
     store.duckOf(a.id); // creates the tables
-    store.db
+    rawDbForTests(store)
       .prepare("INSERT INTO session_ducks (session_id, name, role, state) VALUES (?,?,?,?)")
       .run(a.id, "Pip", "layout", "closed");
     new Room({ store });
@@ -194,7 +195,7 @@ describe("nothing closes on a timer", () => {
         title: "Idle",
       });
       const old = new Date(Date.now() - 48 * 3600_000).toISOString();
-      store.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(old, s.id);
+      rawDbForTests(store).prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(old, s.id);
       const room = new Room({ store });
       store.duckForSession(s.id, store.listProjects()[0]!.id);
       expect(store.duckBySession(s.id)!.state).toBe("open");
@@ -405,7 +406,7 @@ describe("place and go", () => {
     expect(fresh.handedTo!.newThread).toBe(true);
     expect(h.store.getSession(fresh.handedTo!.sessionId)!.workspaceId).toBeTruthy();
     // A working duck can't be sent to a stream other than its own.
-    h.store.db.prepare("UPDATE sessions SET status='working' WHERE id=?").run(s.id);
+    rawDbForTests(h.store).prepare("UPDATE sessions SET status='working' WHERE id=?").run(s.id);
     const j2 = await h.job("rename the settings panel labels");
     expect(
       await h.code(h.act(j2.id, { action: "go", duckId: duck.id, place: { kind: "new", branch: "sq/labels" } })),

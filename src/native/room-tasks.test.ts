@@ -24,6 +24,7 @@ import { NativeStore, taskFromJobData } from "./store.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { SessionRow } from "./types.js";
 import { WorkspaceManager } from "./workspaces.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 /** A Duck's briefing without its how-to-work tail, so these tests read the Task text itself. */
 const unbrief = (t: string): string => t.replace(/\n\nHow to work this task:(\n- [^\n]*)+/, "");
@@ -77,7 +78,7 @@ function rig(
     ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}),
     ...opts.extra,
   });
-  const log = new TimelineLog(store.db);
+  const log = new TimelineLog(rawDbForTests(store));
   const turn = (
     s: SessionRow,
     turnId: string,
@@ -379,7 +380,7 @@ describe("tools and routes", () => {
       [a, "refactor the layout builder grid"],
       [b, "retry failed billing webhook events"],
     ] as const) {
-      const log = new TimelineLog(h.store.db);
+      const log = new TimelineLog(rawDbForTests(h.store));
       log.append(s.id, { type: "turn.started", turnId: "old", promptMessageId: "m", text: past, at: iso(30) } as any);
       log.append(s.id, { type: "reply.done", turnId: "old", messageId: "r", text: "Done.", at: iso(20) });
       log.append(s.id, { type: "turn.ended", turnId: "old", outcome: "done", at: iso(20) } as any);
@@ -462,7 +463,7 @@ describe("tools and routes", () => {
 
 describe("tasks", () => {
   const ago = (r: ReturnType<typeof rig>, id: string, ms: number) =>
-    r.store.db.prepare("UPDATE room_posts SET at=at-? WHERE id=?").run(ms, id);
+    rawDbForTests(r.store).prepare("UPDATE room_posts SET at=at-? WHERE id=?").run(ms, id);
 
   it("recognises 'make it a task' and its close variants, not a negation or a question about it", () => {
     for (const t of [

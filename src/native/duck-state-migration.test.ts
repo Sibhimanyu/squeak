@@ -6,6 +6,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { NativeStore } from "./store.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -21,7 +22,7 @@ function olderDb(): { dbPath: string; ids: { open: string; closed: string; legac
   const project = first.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
   const open = first.createDuck({ projectId: project.id, name: "Pip" });
   const closed = first.createDuck({ projectId: project.id, name: "Moss", state: "closed" });
-  first.db
+  rawDbForTests(first)
     .prepare("INSERT INTO session_ducks (session_id, name, role, state) VALUES ('legacy-chat', 'Old', 'r', 'closed')")
     .run();
   first.close();
@@ -36,7 +37,7 @@ function olderDb(): { dbPath: string; ids: { open: string; closed: string; legac
 }
 
 const columns = (store: NativeStore, table: string): string[] =>
-  (store.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+  (rawDbForTests(store).prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
 
 describe("the Duck state column (an older native.db has a column of 'on' / 'off')", () => {
   it("renames the column to `state` and its values to 'open' / 'closed', keeping every row", () => {
@@ -49,8 +50,10 @@ describe("the Duck state column (an older native.db has a column of 'on' / 'off'
       expect(columns(store, table)).toContain("state");
       expect(columns(store, table)).not.toContain("duty");
     }
-    expect(store.db.prepare("SELECT COUNT(*) AS n FROM ducks").get()).toEqual({ n: 2 });
-    expect(store.db.prepare("SELECT state FROM session_ducks WHERE session_id = ?").get(ids.legacy)).toEqual({
+    expect(rawDbForTests(store).prepare("SELECT COUNT(*) AS n FROM ducks").get()).toEqual({ n: 2 });
+    expect(
+      rawDbForTests(store).prepare("SELECT state FROM session_ducks WHERE session_id = ?").get(ids.legacy),
+    ).toEqual({
       state: "closed",
     });
     store.close();
@@ -62,7 +65,7 @@ describe("the Duck state column (an older native.db has a column of 'on' / 'off'
     const store = new NativeStore(dbPath);
     expect(store.duckRow(ids.open)?.state).toBe("open");
     expect(store.duckRow(ids.closed)?.state).toBe("closed");
-    expect(store.db.prepare("SELECT COUNT(*) AS n FROM ducks").get()).toEqual({ n: 2 });
+    expect(rawDbForTests(store).prepare("SELECT COUNT(*) AS n FROM ducks").get()).toEqual({ n: 2 });
     store.close();
   });
 

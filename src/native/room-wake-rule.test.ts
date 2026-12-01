@@ -9,6 +9,7 @@ import { RoomTasks } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { SessionRow } from "./types.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 /**
  * The wake rule, one test per path. A Duck wakes only on (1) an @mention, (2) the decider's pick, (3) a change to its own
@@ -79,7 +80,7 @@ describe("the wake rule", () => {
     });
     const layout = r.duck("Layout builder");
     r.duck("Other");
-    const log = new TimelineLog(r.store.db);
+    const log = new TimelineLog(rawDbForTests(r.store));
     const iso = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
     log.append(layout.s.id, {
       type: "turn.started",

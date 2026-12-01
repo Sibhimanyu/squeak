@@ -12,6 +12,7 @@ import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
 import { WorkspaceManager } from "./workspaces.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 // Every git launch can stall ~3 s on this Mac (endpoint security), so these get room.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -632,11 +633,12 @@ describe("11.2a: duck_streams is the only Duck membership", () => {
     const archived = store.createWorkspace({ projectId: p.id, name: "b", path: "/w/b", branch: "gone" });
     const mk = (workspaceId: string | null, archivedAt?: string) => {
       const s = store.createSession({ cwd: "/w", agent: "claude", model: "m", permissionMode: "default", workspaceId });
-      if (archivedAt) store.db.prepare("UPDATE sessions SET archived_at=? WHERE id=?").run(archivedAt, s.id);
+      if (archivedAt)
+        rawDbForTests(store).prepare("UPDATE sessions SET archived_at=? WHERE id=?").run(archivedAt, s.id);
       return s;
     };
     const column = store.createDuck({ projectId: p.id, name: "Column" });
-    store.db.prepare("UPDATE ducks SET workspace_id=? WHERE id=?").run(ws.id, column.id);
+    rawDbForTests(store).prepare("UPDATE ducks SET workspace_id=? WHERE id=?").run(ws.id, column.id);
     const chat = store.createDuck({ projectId: p.id, name: "Chat", currentSessionId: mk(ws.id).id });
     const gone = store.createDuck({
       projectId: p.id,
@@ -644,7 +646,8 @@ describe("11.2a: duck_streams is the only Duck membership", () => {
       currentSessionId: mk(archived.id, "2026-01-01").id,
     });
     const none = store.createDuck({ projectId: p.id, name: "None" });
-    for (const t of [column, chat, gone, none]) store.db.prepare("DELETE FROM duck_streams WHERE duck_id=?").run(t.id);
+    for (const t of [column, chat, gone, none])
+      rawDbForTests(store).prepare("DELETE FROM duck_streams WHERE duck_id=?").run(t.id);
     return { store, ws, archived, column, chat, gone, none };
   }
 
@@ -670,7 +673,8 @@ describe("11.2a: duck_streams is the only Duck membership", () => {
       expect(store.duckStreams(gone.id)).toEqual([]);
       expect(store.duckStreams(none.id)).toEqual([]);
 
-      const rows = () => store.db.prepare("SELECT * FROM duck_streams ORDER BY duck_id, workspace_id").all();
+      const rows = () =>
+        rawDbForTests(store).prepare("SELECT * FROM duck_streams ORDER BY duck_id, workspace_id").all();
       const first = rows();
       expect(store.recordImpliedDuckStreams()).toBe(0);
       expect(rows()).toEqual(first);
@@ -692,7 +696,7 @@ describe("11.2a: duck_streams is the only Duck membership", () => {
     legacy(file).store.close();
     const bad = new Failing(file);
     expect(bad.recordImpliedDuckStreams()).toBeNull();
-    expect(bad.db.prepare("SELECT COUNT(*) AS n FROM duck_streams").get()).toEqual({ n: 0 });
+    expect(rawDbForTests(bad).prepare("SELECT COUNT(*) AS n FROM duck_streams").get()).toEqual({ n: 0 });
     expect(bad.migrationDone(KEY)).toBe(false);
     bad.close();
     expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(false);
@@ -711,7 +715,7 @@ describe("11.2a: duck_streams is the only Duck membership", () => {
     store.recordImpliedDuckStreams();
     store.close();
     const copy = new NativeStore(`${file}.${BACKUP}`);
-    expect(copy.db.prepare("SELECT COUNT(*) AS n FROM duck_streams").get()).toEqual({ n: 0 });
+    expect(rawDbForTests(copy).prepare("SELECT COUNT(*) AS n FROM duck_streams").get()).toEqual({ n: 0 });
     copy.close();
   });
 
@@ -725,9 +729,11 @@ describe("11.2a: duck_streams is the only Duck membership", () => {
       currentSessionId: chat.currentSessionId,
     });
     expect(store.ducksInStream(ws.id).map((x) => x.id)).toContain(d.id);
-    expect(store.db.prepare("SELECT workspace_id FROM ducks WHERE id=?").get(d.id)).toEqual({ workspace_id: null });
+    expect(rawDbForTests(store).prepare("SELECT workspace_id FROM ducks WHERE id=?").get(d.id)).toEqual({
+      workspace_id: null,
+    });
     store.attachSessionToDuck(column.id, chat.currentSessionId!);
-    expect(store.db.prepare("SELECT workspace_id FROM ducks WHERE id=?").get(column.id)).toEqual({
+    expect(rawDbForTests(store).prepare("SELECT workspace_id FROM ducks WHERE id=?").get(column.id)).toEqual({
       workspace_id: ws.id,
     });
     store.close();

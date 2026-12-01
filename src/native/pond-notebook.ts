@@ -161,11 +161,11 @@ export class PondNotebook {
     if (this.store.notebookEntries(projectId).some((e) => e.text === t)) {
       throw new NotebookError("That is already in Memory.", 409);
     }
-    const row = this.store.db.transaction(() => {
+    const row = this.store.transaction(() => {
       const added = this.store.addNotebookEntry(projectId, t, { kind: "person", name: "" }, this.now());
       this.settle(projectId);
       return added;
-    })();
+    });
     this.changed(projectId);
     return this.memory(projectId).entries.find((e) => e.id === row.id)!;
   }
@@ -179,10 +179,10 @@ export class PondNotebook {
     if (!cur) throw new NotebookError("no such entry", 404);
     if (cur.text !== t) {
       if (have.some((e) => e.id !== id && e.text === t)) throw new NotebookError("That is already in Memory.", 409);
-      this.store.db.transaction(() => {
+      this.store.transaction(() => {
         this.store.rewriteNotebookEntry(id, t, { kind: "person", name: "" });
         this.settle(projectId);
-      })();
+      });
       this.changed(projectId);
     }
     return this.memory(projectId).entries.find((e) => e.id === id)!;
@@ -215,14 +215,14 @@ export class PondNotebook {
     const have = this.store.notebookEntries(projectId);
     const byText = new Map(have.map((e) => [e.text, e]));
     // One transaction: a failure part way leaves the list as it was.
-    this.store.db.transaction(() => {
+    this.store.transaction(() => {
       this.store.removeNotebookEntries(have.map((e) => e.id));
       for (const t of texts) {
         const old = byText.get(t);
         if (old) this.store.restoreNotebookEntry(old);
         else this.store.addNotebookEntry(projectId, t, { kind: "person", name: "" }, this.now());
       }
-    })();
+    });
     this.changed(projectId);
     return this.view(projectId);
   }

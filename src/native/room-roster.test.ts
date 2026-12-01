@@ -8,6 +8,7 @@ import { Room, type DuckHelpers } from "./room.js";
 import { statusLine } from "./room-voice.js";
 import { NativeStore } from "./store.js";
 import type { SessionRow } from "./types.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 /**
  * One Pond roster: the host's Duck list is the only list of a Pond's Ducks. The owner's greenroom contradictions
@@ -61,7 +62,7 @@ describe("the Pond roster", () => {
     const quiet = r.duck("Quiet", "Quiet");
     r.helpers.set(pickle.s.id, { running: 1, keepWorking: true, task: "audit" });
     const ancient = new Date(Date.now() - 25 * 3_600_000).toISOString();
-    r.store.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(ancient, quiet.s.id);
+    rawDbForTests(r.store).prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(ancient, quiet.s.id);
     const fresh = r.store.createDuck({ projectId: r.project.id, name: "Fresh" });
     const list = r.room.listDucks(r.project.id);
     expect(list.find((d) => d.name === "Pickle")!.chatStatus).toEqual({ activity: "working", working: 1, needsYou: 0 });
@@ -78,7 +79,7 @@ describe("the Pond roster", () => {
     r.duck("Pip", "Task");
     const old = r.duck(null, "Unreleased items", { off: true });
     const ancient = new Date(Date.now() - 40 * 24 * 3_600_000).toISOString();
-    r.store.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(ancient, old.s.id);
+    rawDbForTests(r.store).prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(ancient, old.s.id);
     for (let i = 0; i < 5; i++) r.duck(null, `Old ${i}`, { off: true });
     const list = r.room.listDucks(r.project.id);
     expect(list).toHaveLength(7);
@@ -123,7 +124,7 @@ describe("the Pond roster", () => {
     r.store.setStatus(failed.s.id, "error", true);
     const stale = r.duck("Dhol", "Broke last week");
     r.store.setStatus(stale.s.id, "error", true);
-    r.store.db
+    rawDbForTests(r.store)
       .prepare("UPDATE sessions SET updated_at=? WHERE id=?")
       .run(new Date(Date.now() - 30 * 3_600_000).toISOString(), stale.s.id);
     const list = r.room.listDucks(r.project.id);

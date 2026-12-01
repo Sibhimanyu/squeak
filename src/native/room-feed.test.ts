@@ -17,6 +17,7 @@ import { TimelineLog } from "./timeline-log.js";
 import { buildThreadContext } from "./thread-context.js";
 import type { SessionRow } from "./types.js";
 import { WorkspaceManager } from "./workspaces.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -46,7 +47,7 @@ function rig(writers?: FinishWriterPort[]) {
     call: async () => '{"job":false,"text":""}',
     ...(writers ? { finishWriters: writers } : {}),
   });
-  const log = new TimelineLog(store.db);
+  const log = new TimelineLog(rawDbForTests(store));
   const turn = (s: SessionRow, turnId: string, startMin: number, end?: { min: number; reply: string }) => {
     log.append(s.id, {
       type: "turn.started",
@@ -294,7 +295,7 @@ describe("open at turn", () => {
     const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
     const s = store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title: "Pip" });
     store.duckForSession(s.id, project.id);
-    const log = new TimelineLog(store.db);
+    const log = new TimelineLog(rawDbForTests(store));
     log.append(s.id, {
       type: "turn.started",
       turnId: "t9",

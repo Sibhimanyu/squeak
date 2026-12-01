@@ -71,7 +71,7 @@ import {
   type HandoffRow,
 } from "./api-wait.js";
 import { compactRequest } from "./slash-commands.js";
-import { DEFAULT_PAGE_TURNS, TimelineLog, TimelineRecorder } from "./timeline-log.js";
+import { DEFAULT_PAGE_TURNS, TimelineRecorder } from "./timeline-log.js";
 import type { ReplyDelta, TimelineEvent } from "./timeline.js";
 import { chatStatusWire, classify, isBusyStatus, isWaitingStatus, stallOf } from "../shared/chat-status.js";
 import type { NativeStore } from "./store.js";
@@ -373,7 +373,7 @@ export class SessionHost extends EventEmitter {
   constructor(options: HostOptions) {
     super();
     this.store = options.store;
-    this.timeline = new TimelineRecorder(new TimelineLog(this.store.db), (sessionId, event) => {
+    this.timeline = new TimelineRecorder(this.store.timelineLog(), (sessionId, event) => {
       this.emit("event", { type: "timeline", sessionId, event } satisfies HostEvent);
       if (event.type === "reply.delta") return;
       let tracker = this.onlyDucklings.get(sessionId);

@@ -2,11 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import { NativeStore } from "./store.js";
 import { TimelineLog, TimelineRecorder } from "./timeline-log.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 describe("TimelineRecorder.recover", () => {
   it("ends the specific open turn, not just the chat's newest one", () => {
     const store = new NativeStore(":memory:");
-    const log = new TimelineLog(store.db);
+    const log = new TimelineLog(rawDbForTests(store));
     const at = new Date().toISOString();
     log.append("s", { type: "turn.started", turnId: "t1", promptSeq: 1, text: "a", at } as never);
     log.append("s", { type: "turn.started", turnId: "t2", promptSeq: 2, text: "b", at } as never);

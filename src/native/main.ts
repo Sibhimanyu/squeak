@@ -20,7 +20,6 @@ import { WorkspaceManager } from "./workspaces.js";
 import { createFlotilla, flotillaEnabled, type Flotilla } from "../flotilla/index.js";
 import { agentSdkPresent, prefetchAgentSdk } from "./agent-sdk.js";
 import type { AgentTools } from "./agent-tools.js";
-import { runCompaction } from "./compact.js";
 import { attachSqueakPosts, Room } from "./room.js";
 import { PondNotebook } from "./pond-notebook.js";
 import { ShowRelay } from "./show-relay.js";
@@ -173,12 +172,12 @@ export async function runHost(supportDir: string): Promise<void> {
   // One-time, resumable: old screenshots and huge tool outputs leave the rows (a backup first, 40 ms slices).
   if (process.env.SQUEAK_NATIVE_COMPACT !== "off") {
     setTimeout(() => {
-      void runCompaction({
-        db: store.db,
-        dbPath: path.join(supportDir, "native.db"),
-        supportDir,
-        busy: () => store.listSessions().some((s) => s.status === "working"),
-      })
+      void store
+        .runCompaction({
+          dbPath: path.join(supportDir, "native.db"),
+          supportDir,
+          busy: () => store.listSessions().some((s) => s.status === "working"),
+        })
         .then((j) => j.skipped && logger.info("native.db compaction not run", { reason: j.skipped }))
         .catch((error) => logger.warn("native.db compaction failed", { error: String(error) }));
     }, 60_000).unref();

@@ -13,9 +13,11 @@ import { attachSqueakPosts, Room, ROOM_AGENT_POSTS_PER_HOUR, toRoomPost } from "
 import { RoomSummariser, SUMMARY_QUIET_MS } from "./room-summary.js";
 import { NativeServer } from "./server.js";
 import { TimelineLog } from "./timeline-log.js";
-import { MIGRATIONS, NativeStore, ROOM_KEEP_POSTS } from "./store.js";
+import { NativeStore, ROOM_KEEP_POSTS } from "./store.js";
+import { MIGRATIONS } from "./store-schema.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
 import { WorkspaceManager } from "./workspaces.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -33,7 +35,7 @@ function pond(store: NativeStore, name = "app") {
 describe("room store", () => {
   it("migrates in a room_posts table and trims to 2000 per project", () => {
     const store = new NativeStore(":memory:");
-    expect(store.db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
+    expect(rawDbForTests(store).pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
     const a = pond(store, "a");
     const b = pond(store, "b");
     const base = {
@@ -121,7 +123,7 @@ describe("Room", () => {
     const a = p.chat("A");
     const b = p.chat("B", "codex");
     const old = p.chat("Old");
-    store.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run("2020-01-01T00:00:00.000Z", old.id);
+    rawDbForTests(store).prepare("UPDATE sessions SET updated_at=? WHERE id=?").run("2020-01-01T00:00:00.000Z", old.id);
     const archived = p.chat("Gone");
     store.setArchivedAt(archived.id, new Date().toISOString());
     store.setStatus(a.id, "working");
@@ -149,7 +151,7 @@ describe("room turns", () => {
     const p = pond(store);
     const room = new Room({ store, ownerName: () => "Sam", now: () => NOW });
     const s = p.chat("Wire retry");
-    const log = new TimelineLog(store.db);
+    const log = new TimelineLog(rawDbForTests(store));
     const start = (turnId: string, text: string, minAgo: number, extra: Record<string, unknown> = {}) =>
       log.append(s.id, {
         type: "turn.started",
@@ -496,7 +498,7 @@ describe("turn frames", () => {
     const host = new EventEmitter();
     attachSqueakPosts(host as any, store, room);
     const s = p.chat("Wire retry");
-    const log = new TimelineLog(store.db);
+    const log = new TimelineLog(rawDbForTests(store));
     const frames: any[] = [];
     room.on("turn", (f) => frames.push(f));
     const send = (body: any) =>
@@ -575,7 +577,7 @@ describe("thread state", () => {
     const room = new Room({ store });
     const a = p.chat("A");
     const b = p.chat("B");
-    const log = new TimelineLog(store.db);
+    const log = new TimelineLog(rawDbForTests(store));
     const at = new Date().toISOString();
     log.append(a.id, { type: "turn.started", turnId: "t", promptMessageId: "m", text: "x", at });
     log.append(a.id, { type: "turn.ended", turnId: "t", outcome: "stopped", at });
@@ -900,7 +902,7 @@ describe("room routes", () => {
     expect(buf).toContain('"text":"live one"');
     attachSqueakPosts(h.host as any, h.store, h.room);
     const sess = p.chat("Live chat");
-    const log = new TimelineLog(h.store.db);
+    const log = new TimelineLog(rawDbForTests(h.store));
     const body = {
       type: "turn.started",
       turnId: "t1",
@@ -1011,7 +1013,7 @@ describe("11.2b: duckView membership is duck_streams, not where the chat runs", 
     });
     const room = new Room({ store });
     const d = store.createDuck({ projectId: p.project.id, name: "Pip", currentSessionId: s.id });
-    store.db.prepare("DELETE FROM duck_streams WHERE duck_id=?").run(d.id);
+    rawDbForTests(store).prepare("DELETE FROM duck_streams WHERE duck_id=?").run(d.id);
     expect(room.duckView(store.duckRow(d.id)!).streams).toBeUndefined();
     expect(room.duckView(store.duckRow(d.id)!).streamLabels).toEqual(["Pond"]);
     expect(room.placeOf(s)).toMatchObject({ workspaceId: ws.id }); // where it runs is still readable
@@ -1030,7 +1032,9 @@ describe("Room reads chat status through classify (01.2c)", () => {
     const d = store.createDuck({ projectId: p.project.id, name: "Pip" });
     store.attachSessionToDuck(d.id, s.id);
     store.setStatus(s.id, status, status === "error");
-    store.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(new Date(nowMs - ageMs).toISOString(), s.id);
+    rawDbForTests(store)
+      .prepare("UPDATE sessions SET updated_at=? WHERE id=?")
+      .run(new Date(nowMs - ageMs).toISOString(), s.id);
     return {
       view: room.duckView(store.duckRow(d.id)!),
       thread: () => room.threadOf(store.getSession(s.id)!),

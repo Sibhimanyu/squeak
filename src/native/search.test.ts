@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { NativeStore, searchableText, snippetAround } from "./store.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 function setup() {
   const store = new NativeStore(":memory:");
@@ -64,7 +65,7 @@ describe("native search", () => {
   it("backfills an existing database once", () => {
     const { store, pa, sa } = setup();
     store.appendMessage(sa.id, "user", "user/text", { text: "papaya" });
-    store.db.exec("DELETE FROM search_fts");
+    rawDbForTests(store).exec("DELETE FROM search_fts");
     (store as unknown as { setupSearch(): void }).setupSearch();
     expect(store.search("papaya", pa.id)).toHaveLength(1);
   });

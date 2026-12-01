@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { AutoTitler, cleanTitle, heuristicTitle, looksWeak, titleModel, titlePrompt } from "./auto-title.js";
 import { NativeStore } from "./store.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 function makeStore(): NativeStore {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "auto-title-"));
@@ -237,11 +238,11 @@ describe("AutoTitler retitling", () => {
     const weak: string[] = [];
     for (let i = 0; i < 14; i++) weak.push(chat(store, `Task ${i} please go through everything carefully`, "New chat"));
     // older chats never recorded who named them: put "New chat" back without title_auto
-    store.db.prepare("UPDATE sessions SET title_auto=NULL").run();
+    rawDbForTests(store).prepare("UPDATE sessions SET title_auto=NULL").run();
     const mine = chat(store, "x y", "New chat");
     store.setTitle(mine, "New chat");
     const good = chat(store, "Please fix the login redirect", "Login redirect bug");
-    store.db.prepare("UPDATE sessions SET title_auto=NULL WHERE id=?").run(good);
+    rawDbForTests(store).prepare("UPDATE sessions SET title_auto=NULL WHERE id=?").run(good);
     const call = model("Tidy Task Summary");
     const t = new AutoTitler({ store, onTitle: () => undefined, call, ...quick });
     const first = t.backfillWeak();
