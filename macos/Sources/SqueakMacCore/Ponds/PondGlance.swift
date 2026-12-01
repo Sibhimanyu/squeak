@@ -125,7 +125,7 @@ public struct PondGlance: Equatable, Sendable {
         if working.count > 1 { return "\(working.count) ducks working" }
         if needsYou > 0 { return needsYou == 1 ? "1 duck needs them" : "\(needsYou) ducks need them" }
         if online { return "Online" }
-        if let lastSeen { return "Last seen \(PondMembers.ago(lastSeen, now: now))" }
+        if let lastSeen { return "Last seen \(Words.agoLong(now.timeIntervalSince(lastSeen)))" }
         return "Away"
     }
 }

@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 import type { Invitation, PondSummary } from "../../../src/shared/shapes.js";
+import { agoLong } from "../../../src/shared/words.js";
 import { age, initial } from "../format.js";
 import { countedNeedsYou, type NeedsYouItem, type PondDerived } from "../pond/derive.js";
 import type { Connection } from "../relay/live.js";
@@ -34,7 +35,7 @@ function InvitationCard(props: {
         <div class="text">
           <strong>{i.pondName}</strong>
           <span class="sub">
-            {i.inviterName} invited you · {age(props.now, i.at, true)}
+            {i.inviterName} invited you · {agoLong((props.now - i.at) / 1000)}
           </span>
         </div>
       </div>

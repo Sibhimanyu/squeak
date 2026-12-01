@@ -6,7 +6,8 @@
 
 import { useEffect, useState } from "preact/hooks";
 import type { PondSummary } from "../../../src/shared/shapes.js";
-import { ago, initial } from "../format.js";
+import { agoLong } from "../../../src/shared/words.js";
+import { initial } from "../format.js";
 import { DEFAULT_POLICY, type PondPolicy } from "../../../src/shared/pond-policy.js";
 import { canOf } from "../pond/can.js";
 import { firstName } from "../pond/derive.js";
@@ -26,22 +27,22 @@ export const shownName = (p: { name: string; email: string }): string => p.name.
 
 export function lastSeen(now: number, p: PondPerson): string {
   if (p.lastSeenAt <= 0) return "not seen yet";
-  return now - p.lastSeenAt < ONLINE_MS ? "online" : `last seen ${ago(now, p.lastSeenAt)}`;
+  return now - p.lastSeenAt < ONLINE_MS ? "online" : `last seen ${agoLong((now - p.lastSeenAt) / 1000)}`;
 }
 
 /** "Invited · 3 days ago", "Declined · 2 h ago", "Expired", "Withdrawn · 1 h ago". Joined people are in Members, not here. */
 export function inviteLine(now: number, i: PondInvite): string {
   switch (i.state) {
     case "pending":
-      return `Invited · ${ago(now, i.createdAt)}`;
+      return `Invited · ${agoLong((now - i.createdAt) / 1000)}`;
     case "declined":
-      return `Declined · ${ago(now, i.settledAt)}`;
+      return `Declined · ${agoLong((now - i.settledAt) / 1000)}`;
     case "withdrawn":
-      return `Withdrawn · ${ago(now, i.settledAt)}`;
+      return `Withdrawn · ${agoLong((now - i.settledAt) / 1000)}`;
     case "expired":
       return "Expired";
     case "joined":
-      return `Joined · ${ago(now, i.settledAt)}`;
+      return `Joined · ${agoLong((now - i.settledAt) / 1000)}`;
   }
 }
 

@@ -214,7 +214,7 @@ public enum RoomRoster {
     /// "Closed 3d ago" (just "Closed" when the host gave no time).
     public static func closedAgo(_ at: Int64?, now: Date) -> String {
         guard let at, at > 0 else { return "Closed" }
-        return "Closed \(RoomDucks.ago(at, now: now))"
+        return "Closed \(Words.ago(RoomDucks.seconds(at, now: now)))"
     }
 
     /// "Working \u{00B7} 3 of 5", "Waiting on you", "Idle \u{00B7} 2h ago", "Closed", "Ready for a job" (no session yet).
@@ -230,7 +230,7 @@ public enum RoomRoster {
             if d.currentSessionId == nil { return "Ready for a job" }
             let lead = d.chatStatus?.state == .failed ? "Hit an error" : "Idle"
             guard let at = d.lastActiveAt, at > 0 else { return lead }
-            return "\(lead) \u{00B7} \(RoomDucks.ago(at, now: now))"
+            return "\(lead) \u{00B7} \(Words.ago(RoomDucks.seconds(at, now: now)))"
         }
     }
 

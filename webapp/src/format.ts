@@ -1,4 +1,5 @@
-// Small drawing helpers: a Pond's tint from its id (never in the duck's yellow band, DESIGN.md), and short ages.
+// Small drawing helpers: a Pond's tint from its id (never in the duck's yellow band, DESIGN.md), and short ages. Relative
+// time in words ("5 min ago") is src/shared/words.ts, never here.
 
 const fnv = (text: string): number => {
   let h = 0x811c9dc5;
@@ -22,25 +23,13 @@ const startOfDay = (t: number): number => {
   return d.getTime();
 };
 
-/** "just now", "5 min ago", "2 h ago", "yesterday", "3 days ago": how long ago, in words (People and devices). */
-export function ago(now: number, at: number): string {
+/** The short form for a row: "4 min", "1 h", "Yesterday", "Mon", "3 Dec". Calendar days and dates, so it stays here; "x ago" is Words. */
+export function age(now: number, at: number): string {
   const mins = Math.max(0, Math.floor((now - at) / 60_000));
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins} min ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours} h ago`;
-  const days = Math.floor(hours / 24);
-  return days === 1 ? "yesterday" : `${days} days ago`;
-}
-
-/** "2 min ago" for an invitation (`ago`); the short form for a row: "4 min", "1 h", "Yesterday", "Mon", "3 Dec". */
-export function age(now: number, at: number, ago = false): string {
-  const mins = Math.max(0, Math.floor((now - at) / 60_000));
-  const tail = ago ? " ago" : "";
-  if (mins < 1) return ago ? "just now" : "now";
-  if (mins < 60) return `${mins} min${tail}`;
+  if (mins < 1) return "now";
+  if (mins < 60) return `${mins} min`;
   const days = Math.round((startOfDay(now) - startOfDay(at)) / 86_400_000);
-  if (days < 1) return `${Math.floor(mins / 60)} h${tail}`;
+  if (days < 1) return `${Math.floor(mins / 60)} h`;
   if (days === 1) return "Yesterday";
   if (days < 7) return DAYS[new Date(at).getDay()]!;
   return new Date(at).toLocaleDateString("en-GB", { day: "numeric", month: "short" });

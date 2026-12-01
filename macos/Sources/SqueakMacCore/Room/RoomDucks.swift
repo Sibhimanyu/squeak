@@ -76,19 +76,12 @@ public enum RoomDucks {
         case .idle:
             let lead = PondDuckActivity(t.chatStatus) == .error ? "Hit an error" : "Idle"
             guard let at = t.lastActiveAt ?? t.lastAt, at > 0 else { return lead }
-            return "\(lead) \u{00B7} \(ago(at, now: now))"
+            return "\(lead) \u{00B7} \(Words.ago(Self.seconds(at, now: now)))"
         }
     }
 
-    /// "just now", "5m ago", "2h ago", "yesterday", "3d ago".
-    public static func ago(_ at: Int64, now: Date) -> String {
-        let s = max(0, Int(now.timeIntervalSince1970 - Double(at) / 1000))
-        if s < 45 { return "just now" }
-        if s < 3600 { return "\(max(1, s / 60))m ago" }
-        if s < 86_400 { return "\(s / 3600)h ago" }
-        if s < 2 * 86_400 { return "yesterday" }
-        return "\(s / 86_400)d ago"
-    }
+    /// Seconds from a host time in milliseconds to now, for `Words`.
+    static func seconds(_ at: Int64, now: Date) -> Double { now.timeIntervalSince1970 - Double(at) / 1000 }
 
     /// "2 people \u{00B7} 5 ducks open": the header counts only ducks with a live chat; closed Ducks are not counted.
     /// The same line from the host's counts (the Dashboard's Open tile and this subtitle are one number).

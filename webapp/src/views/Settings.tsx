@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from "preact/hooks";
 import type { AccountInfo } from "../../../src/shared/shapes.js";
-import { ago } from "../format.js";
+import { agoLong } from "../../../src/shared/words.js";
 import type { AccountDevice, Relay } from "../relay/client.js";
 import { Avatar } from "./marks.js";
 import { BackBar, OpenOnMac } from "./parts.js";
@@ -30,8 +30,10 @@ export interface SettingsProps {
 
 export function deviceLine(now: number, d: AccountDevice): string {
   if (d.thisDevice)
-    return d.lastSeenAt > 0 && now - d.lastSeenAt >= ACTIVE_MS ? `last seen ${ago(now, d.lastSeenAt)}` : "Active now";
-  return `${KIND_LABEL[d.kind]} · last seen ${d.lastSeenAt > 0 ? ago(now, d.lastSeenAt) : "never"}`;
+    return d.lastSeenAt > 0 && now - d.lastSeenAt >= ACTIVE_MS
+      ? `last seen ${agoLong((now - d.lastSeenAt) / 1000)}`
+      : "Active now";
+  return `${KIND_LABEL[d.kind]} · last seen ${d.lastSeenAt > 0 ? agoLong((now - d.lastSeenAt) / 1000) : "never"}`;
 }
 
 export function SettingsScreen(props: SettingsProps) {

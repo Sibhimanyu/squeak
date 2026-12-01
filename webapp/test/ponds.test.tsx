@@ -298,7 +298,6 @@ describe("helpers and shapes", () => {
 
   it("ages read like the mock", () => {
     const at = new Date(2026, 10, 26, 12, 0).getTime();
-    expect(age(at + 2 * min, at, true)).toBe("2 min ago");
     expect(age(at + 4 * min, at)).toBe("4 min");
     expect(age(at + 60 * min, at)).toBe("1 h");
     expect(age(at + 26 * 3_600_000, at)).toBe("Yesterday");

@@ -158,7 +158,7 @@ public enum PondFlock {
         } else if let id = p?.viewing, let title = threads.first(where: { $0.id == id })?.title, !title.isEmpty {
             parts.append("Viewing \(title)")
         } else {
-            parts.append(isOnline(m, presence: presence) ? "Online" : (m.lastSeenAt.map { "Last seen \(PondMembers.ago($0, now: Date()))" } ?? ""))
+            parts.append(isOnline(m, presence: presence) ? "Online" : (m.lastSeenAt.map { "Last seen \(Words.agoLong(Date().timeIntervalSince($0)))" } ?? ""))
         }
         parts = parts.filter { !$0.isEmpty }
         parts.append(m.role.word)

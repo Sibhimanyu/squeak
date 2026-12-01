@@ -437,12 +437,7 @@ public struct PeopleSheetPlan: Sendable, Equatable {
     static func seen(_ m: PondPerson, now: Date) -> String? {
         if m.online { return "online" }
         guard let at = m.lastSeenAt else { return nil }
-        return "last seen \(ago(Date(timeIntervalSince1970: Double(at) / 1000), now: now))"
-    }
-
-    static func ago(_ date: Date, now: Date) -> String {
-        let s = now.timeIntervalSince(date)
-        return s < 60 ? "just now" : "\(PondSentence.span(s)) ago"
+        return "last seen \(Words.agoLong(now.timeIntervalSince(Date(timeIntervalSince1970: Double(at) / 1000))))"
     }
 
     static func row(_ i: PondInviteRecord, now: Date) -> InviteRow {
@@ -453,12 +448,12 @@ public struct PeopleSheetPlan: Sendable, Equatable {
         case .pending:
             let s = now.timeIntervalSince(Date(timeIntervalSince1970: Double(i.createdAt) / 1000))
             let days = Int(s / 86400)
-            text = "Invited \u{00B7} " + (days >= 1 ? "\(days) day\(days == 1 ? "" : "s") ago" : ago(Date(timeIntervalSince1970: Double(i.createdAt) / 1000), now: now))
+            text = "Invited \u{00B7} " + (days >= 1 ? "\(days) day\(days == 1 ? "" : "s") ago" : Words.agoLong(now.timeIntervalSince(Date(timeIntervalSince1970: Double(i.createdAt) / 1000))))
             actions = [.resend, .withdraw]
             if i.emailFailed { text = Self.emailFailedText }
-        case .declined: text = "Declined \u{00B7} \(ago(settled, now: now))"; actions = [.inviteAgain]
+        case .declined: text = "Declined \u{00B7} \(Words.agoLong(now.timeIntervalSince(settled)))"; actions = [.inviteAgain]
         case .expired: text = "Expired"; actions = [.inviteAgain]
-        case .withdrawn: text = "Withdrawn \u{00B7} \(ago(settled, now: now))"; actions = [.inviteAgain]
+        case .withdrawn: text = "Withdrawn \u{00B7} \(Words.agoLong(now.timeIntervalSince(settled)))"; actions = [.inviteAgain]
         case .joined: text = "Joined"; actions = []
         }
         let named = i.name.flatMap { $0.isEmpty ? nil : $0 }
