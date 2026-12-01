@@ -774,7 +774,8 @@ export class NativeServer {
       throw new HttpError(404, "no such project");
     }
     if (area === "sessions" && id && sub === "interrupt" && method === "POST") {
-      await host.interrupt(id);
+      // The Stop button is the Owner's: the Task it leaves held says who stopped it.
+      await host.interrupt(id, { by: this.room.ownerName() });
       return this.json(res, 200, { ok: true });
     }
     if (area === "sessions" && id && sub === "mode" && method === "POST") {

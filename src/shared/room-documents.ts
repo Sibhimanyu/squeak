@@ -108,6 +108,8 @@ export interface RoomTaskDoc {
   state: TaskState;
   /** Set while the Task waits for the Owner's approval (a Member made it without the start permission). */
   needsApproval?: { name: string };
+  /** A person stopped the Duck holding it (08.5): still `working`, held until continued or dropped. */
+  stopped?: { by: string; at: number };
   parentTaskId?: string;
   result?: string;
   createdAt: number;
@@ -209,6 +211,9 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
   const na = v.needsApproval;
   if (na !== undefined && (!rec(na) || !str(na.name, 100))) return null;
   if (v.result !== undefined && !str(v.result, 1000)) return null;
+  // The newer field is optional, and a wrong one drops only itself: the Task still reads.
+  const st = v.stopped;
+  const stopped = rec(st) && str(st.by, 100) && st.by && num(st.at) ? { by: st.by, at: st.at } : null;
   return {
     v: 1,
     id: v.id,
@@ -217,6 +222,7 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
     text: v.text,
     state: v.state as TaskState,
     ...(rec(na) && typeof na.name === "string" ? { needsApproval: { name: na.name } } : {}),
+    ...(stopped ? { stopped } : {}),
     ...(typeof v.parentTaskId === "string" && v.parentTaskId ? { parentTaskId: v.parentTaskId } : {}),
     ...(typeof v.result === "string" && v.result ? { result: v.result } : {}),
     createdAt: v.createdAt,
@@ -304,6 +310,7 @@ export interface RoomTaskSource {
   parentTaskId?: string;
   result?: string;
   approval?: { name: string };
+  stopped?: { by: string; at: number };
   createdAt: number;
   updatedAt: number;
 }
@@ -318,6 +325,7 @@ export function taskDocOf(t: RoomTaskSource): RoomTaskDoc | null {
     text: t.text.slice(0, 4000),
     state: t.state,
     ...(t.approval && t.state === "waiting" ? { needsApproval: { name: t.approval.name } } : {}),
+    ...(t.stopped && t.state === "working" ? { stopped: { by: t.stopped.by.slice(0, 100), at: t.stopped.at } } : {}),
     ...(t.parentTaskId ? { parentTaskId: t.parentTaskId.slice(0, 80) } : {}),
     ...(t.result ? { result: t.result.slice(0, 1000) } : {}),
     createdAt: t.createdAt,

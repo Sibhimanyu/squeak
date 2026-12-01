@@ -242,6 +242,8 @@ export interface HostOptions {
   claudeAiConnectors?: () => boolean;
   /** The owner's pond member name, for the `[from <name> · owner]` line; the macOS full name otherwise. */
   ownerName?: () => string | null;
+  /** A person pressed Stop on this chat (before its turn ends): the Task it holds is marked stopped by them. */
+  onStopped?: (id: string, by: string) => void;
   /** How long a folder-Pond file lock may sit idle before it expires (default 10 min). */
   fileLockIdleMs?: number;
   /** How recent a chat must be to have its agent warmed when the host starts (default 30 min; 0 = never). */
@@ -352,6 +354,7 @@ export class SessionHost extends EventEmitter {
   /** Chats whose running work a pond member asked for: nothing is auto-allowed there. Empty unless Flotilla is on. */
   private readonly guestTurns = new Set<string>();
   private readonly ownerNameOf: () => string | null;
+  private readonly onStopped: ((id: string, by: string) => void) | undefined;
   /** Chats where someone other than the owner has written: every message the agent gets then names its sender. */
   private readonly guestChats = new Set<string>();
   /** The words of each steer waiting on an interrupt, kept apart so each keeps its own sender line. */
@@ -388,6 +391,7 @@ export class SessionHost extends EventEmitter {
         (this.foregroundHelpers.get(id) ?? 0) > 0 ? { label: this.helperLabels.get(id) ?? "helper" } : null,
     });
     this.ownerNameOf = options.ownerName ?? (() => null);
+    this.onStopped = options.onStopped;
     this.fileLocks = new FileLocks(options.fileLockIdleMs);
     this.factory =
       options.runnerFactory ??
@@ -1167,8 +1171,10 @@ export class SessionHost extends EventEmitter {
     return this.store.getSession(next.id)!;
   }
 
-  async interrupt(id: string): Promise<void> {
+  /** `by`: the person who pressed Stop; a Task the chat holds is left held and marked stopped by them (08.5). */
+  async interrupt(id: string, opts: { by?: string } = {}): Promise<void> {
     this.require(id);
+    if (opts.by) this.onStopped?.(id, opts.by);
     for (const r of this.store.openRequests(id)) this.settle(r.id, { decision: "deny", message: "Interrupted" });
     try {
       await this.runners.get(id)?.interrupt();

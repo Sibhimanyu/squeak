@@ -1837,7 +1837,7 @@ const MATRIX_PONDS: Array<[string, string[], string[]]> = [
     ],
     [
       '404 {"error":"not found"}',
-      '400 {"error":"action must be go, new, drop, allow, deny, reroute or approve"}',
+      '400 {"error":"action must be go, new, drop, allow, deny, reroute, approve or continue"}',
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
@@ -2165,7 +2165,7 @@ describe("NativeServer projects, streams, Room and Tasks routes, bodies and head
     });
     expect(await json("POST", `${base}/t1`, {})).toMatchObject({
       status: 400,
-      body: { error: "action must be go, new, drop, allow, deny, reroute or approve" },
+      body: { error: "action must be go, new, drop, allow, deny, reroute, approve or continue" },
     });
     expect(await json("POST", `${base}/t1`, { action: "go" })).toMatchObject({ status: 404 });
     expect(await json("POST", `${base}/%zz`, {})).toMatchObject({ status: 500 });

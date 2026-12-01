@@ -77,6 +77,7 @@ export async function runHost(supportDir: string): Promise<void> {
     mcpFor: (id) => server?.mcpEndpoint(id) ?? mcpEndpointAt(hostTokenPath, port, id),
     claudeAiConnectors: () => new AgentSettings(supportDir).get().claudeAiConnectors,
     ownerName: () => flotilla?.service?.identity.name ?? null,
+    onStopped: (id, by) => jobs.noteStopped(id, by),
     titleCall: onDeviceTitleCall({
       setting: () => new AgentSettings(supportDir).get().deciderModel,
       helper: () => resolveDeciderHelper({ dirs: deciderHelperDirs(supportDir) }),

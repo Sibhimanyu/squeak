@@ -687,6 +687,7 @@ RoomTask = { id: "task:<uuid>", messageId /* the message that made it */, text, 
             place?: { kind: "stream", workspaceId, branch } | { kind: "new", branch },   // see "Place"
             claim?: { sessionId, duckId?, title, eta?, at, status: "asking"|"allowed"|"denied" },
             handedTo?: { sessionId, duckId?, title, turnId? /* "<sessionId>:<turnId>", the RoomTurn id */, newThread },
+            stopped? /* 08.5: a person pressed Stop on the Duck holding it */: { by /* their display name */, at },
             result? /* the Duck's first sentence */, createdAt, updatedAt }
 ```
 
@@ -699,6 +700,16 @@ RoomTask = { id: "task:<uuid>", messageId /* the message that made it */, text, 
   `go`, `allow` and `new` take `messageIds`, the trimmed list; the Duck is sent the text and the kept messages after it
   (`promptOf`). Routing (`routeFor`) is the seam where a later decider plugs in. States: `go`/`new`/`allow` make it
   `working`; its turn ending makes it `done` (with `result`) or `blocked`; `drop` works on waiting, working and blocked.
+  **Stop (08.5)**: the Stop button (`POST /native/sessions/:id/interrupt`, or an Owner's `stop` command from the web) passes
+  the person's display name (`host.interrupt(id, { by })`, the Owner's name or the Member's via the flotilla bridge); the
+  host calls `RoomTasks.noteStopped`, which marks each working Task of that chat `stopped {by, at}` before the turn ends. A
+  turn that then ends without finishing leaves the Task `working` and held (`handedTo` kept, so Tasks waiting for that Duck
+  stay waiting) instead of `blocked`; a turn that finishes anyway is `done` and clears `stopped`. `continue` (only on a
+  stopped Task) clears `stopped`, tells the Duck once to carry on, and follows the chat's next turn as the Task's;
+  `drop` clears `stopped` too. A steer's or an archive's interrupt names no one and still ends `blocked`. Stop also ends every
+  Duckling of the turn, background ones and "unknown" ones included (`DucklingTracker.stopRunning`). The same `stopped`
+  rides on the Members' Task document (`rtasks`, optional) and on the phone's Room Task row (`stopped: {by}`, `stateLabel`
+  "Stopped by <by>"); readers that ignore it still see `working`.
 - **Check**: after a person posts to the `room` level, one Haiku call (the auto-title helper, 20 s timeout) answers strict
   JSON `{job, text}`; a failure or timeout is no job. Messages under 3 words are skipped unless they start with an
   imperative verb; 30 checks an hour per pond; `SQUEAK_ROOM_JOBS=off` stops the automatic check (a manual job still works).

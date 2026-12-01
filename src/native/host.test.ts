@@ -421,6 +421,26 @@ describe("SessionHost", () => {
     expect(JSON.stringify(store.messagesAfter(s.id, 0).map((m) => m.payload))).toContain("aborted by user");
   });
 
+  it("Stop from a person names them to the Task hook; a steer's interrupt names no one", async () => {
+    const stopped: Array<[string, string]> = [];
+    const store = new NativeStore(":memory:");
+    const runners: FakeRunner[] = [];
+    const host = new SessionHost({
+      store,
+      onStopped: (id, by) => stopped.push([id, by]),
+      runnerFactory: (session, hooks) => {
+        const r = new FakeRunner(session, hooks, false);
+        runners.push(r);
+        return r;
+      },
+    });
+    const s = await host.create({ ...spec, text: "go" });
+    await host.interrupt(s.id);
+    expect(stopped).toEqual([]);
+    await host.interrupt(s.id, { by: "Sibhi" });
+    expect(stopped).toEqual([[s.id, "Sibhi"]]);
+  });
+
   it("closes an idle runner after the idle window and resumes with the agent's id on the next send", async () => {
     const { host, runners, store } = setup({ idleMs: 20 });
     const s = await host.create({ ...spec, text: "go" });
