@@ -93,6 +93,10 @@ export function hostPortFor(deps: Pick<FlotillaDeps, "host" | "store" | "tools">
       return () => host.off("event", listener as (e: HostEvent) => void);
     },
     getSession: (id) => store.getSession(id),
+    duck: (id) => {
+      const d = store.duckOf(id);
+      return { name: d.name, open: d.state === "open" };
+    },
     workspace: (id) => {
       const w = store.getWorkspace(id);
       return w ? { name: w.name, branch: w.branch } : null;

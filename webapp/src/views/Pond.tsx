@@ -295,7 +295,8 @@ function RoomTab(props: {
   // The Duck's newest line shows its mark (waiting on you, or working) at the right.
   const latestOf = new Map<string, string>();
   for (const item of items) if (item.kind === "state") latestOf.set(item.duck, item.id);
-  const duckState = new Map(data.ducks.map((d) => [d.title, d] as const));
+  const duckState = new Map(data.ducks.flatMap((d) => (d.duckName ? [[d.duckName, d] as const] : [])));
+  for (const d of data.ducks) if (!duckState.has(d.title)) duckState.set(d.title, d);
   const duckMark = (d: Duck | undefined) =>
     d?.state === "waiting" && d.waitingFor !== "approval" ? <Warning /> : d?.state === "working" ? <Working /> : null;
   const meta = (item: Extract<ReturnType<typeof roomItems>[number], { kind: "message" }>) => (
@@ -421,10 +422,14 @@ function RoomTab(props: {
 function DuckRow({ duck, now, pond }: { duck: Duck; now: number; pond: string }) {
   return (
     <li>
-      <a class="item" href={href({ name: "duck", pondId: pond, duckId: duck.id })} data-duck={duck.id}>
+      <a
+        class={duck.open === false ? "item closed" : "item"}
+        href={href({ name: "duck", pondId: pond, duckId: duck.id })}
+        data-duck={duck.id}
+      >
         <span class="duck" style={tint(duck.id)} aria-hidden="true" />
         <span class="text">
-          <strong>{duck.title}</strong>
+          <strong>{duck.duckName ?? duck.title}</strong>
           <span class="sub">{duck.starterName}</span>
         </span>
         {duck.state === "waiting" && duck.waitingFor !== "approval" ? (

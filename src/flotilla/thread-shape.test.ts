@@ -47,6 +47,21 @@ describe("a thread document's workspace, branch and participants", () => {
   });
 });
 
+describe("a thread document's duckName and open (08.4b)", () => {
+  it("reads a thread written before they existed as before", () => {
+    const t = readThread(base)!;
+    expect(t.duckName).toBeUndefined();
+    expect(t.open).toBeUndefined();
+  });
+
+  it("reads them when present, and ignores wrongly typed values", () => {
+    expect(readThread({ ...base, duckName: "Kiwi", open: false })).toMatchObject({ duckName: "Kiwi", open: false });
+    const t = readThread({ ...base, duckName: 3, open: "no" })!;
+    expect(t.duckName).toBeUndefined();
+    expect(t.open).toBeUndefined();
+  });
+});
+
 describe("an optional idempotency key on a command and on a Member's ask (21.6a)", () => {
   const valid = {
     id: "c1",
