@@ -27,6 +27,8 @@ export interface FlagDefinition {
   description: string;
   stage: FlagStage;
   parse: FlagParse;
+  /** Older environment variables that still set this flag (deprecated; the primary `env` wins when both are set). */
+  envAliases?: readonly string[];
 }
 
 export const FLAGS = [
@@ -89,11 +91,12 @@ export const FLAGS = [
     parse: "off-word",
   },
   {
-    name: "pondOwnThreads",
-    env: "SQUEAK_POND_OWN_THREADS",
+    name: "ownDucks",
+    env: "SQUEAK_OWN_DUCKS",
+    envAliases: ["SQUEAK_POND_OWN_THREADS"],
     default: false,
     description:
-      "Stashed: let a pond member run their own agent on their own Mac (git-backed own threads). Off: members start threads on the owner's Mac.",
+      "Beta (spec 26): a Member may run a Duck on their own Mac in a joined Git Pond, when the Owner has set the Pond's runOwnDucks to Members (or allowed one request). Off, Members' Ducks run on the Owner's Mac. SQUEAK_POND_OWN_THREADS and the name pondOwnThreads are deprecated aliases.",
     stage: "beta",
     parse: "on-word",
   },
@@ -145,6 +148,12 @@ export const FLAGS = [
 ] as const satisfies readonly FlagDefinition[];
 
 export type FlagName = (typeof FLAGS)[number]["name"];
+/** Deprecated names that read and write the flag they point to (`flags.json`, `flag("pondOwnThreads")`). */
+const LEGACY_NAMES = { pondOwnThreads: "ownDucks" } as const satisfies Record<string, FlagName>;
+/** A name `flag()` accepts: a registered flag or a deprecated alias of one. */
+export type FlagKey = FlagName | keyof typeof LEGACY_NAMES;
+const canonical = (name: FlagKey): FlagName =>
+  Object.hasOwn(LEGACY_NAMES, name) ? LEGACY_NAMES[name as keyof typeof LEGACY_NAMES] : (name as FlagName);
 export type FlagSource = "env" | "file" | "default";
 
 export interface FlagView {
@@ -168,6 +177,15 @@ export function parseFlagEnv(parse: FlagParse, raw: string | undefined): boolean
 
 function definitionOf(name: FlagName): FlagDefinition {
   return FLAGS.find((flag) => flag.name === name)!;
+}
+
+/** The raw environment value of a flag: its own variable, else the first deprecated alias that is set. */
+function rawEnv(definition: FlagDefinition, env: NodeJS.ProcessEnv): string | undefined {
+  for (const key of [definition.env, ...(definition.envAliases ?? [])]) {
+    const raw = env[key];
+    if (raw !== undefined && raw.trim() !== "") return raw;
+  }
+  return env[definition.env];
 }
 
 /**
@@ -195,9 +213,12 @@ export function readFlagFile(supportDir: string): Partial<Record<FlagName, boole
   }
   const result: Partial<Record<FlagName, boolean>> = {};
   for (const [key, value] of Object.entries(data)) {
-    const known = FLAGS.some((flag) => flag.name === key);
-    if (known && typeof value === "boolean") result[key as FlagName] = value;
-    else logger.warn(`flags: ignoring "${key}" in ${file} (${known ? "not true or false" : "unknown flag"})`);
+    const known = FLAGS.some((flag) => flag.name === key) || Object.hasOwn(LEGACY_NAMES, key);
+    if (known && typeof value === "boolean") {
+      const name = canonical(key as FlagKey);
+      // The current name wins over a deprecated one when a file carries both.
+      if (!(key !== name && Object.hasOwn(result, name))) result[name] = value;
+    } else logger.warn(`flags: ignoring "${key}" in ${file} (${known ? "not true or false" : "unknown flag"})`);
   }
   return result;
 }
@@ -206,16 +227,17 @@ export class FlagRegistry {
   constructor(private readonly overrides: Partial<Record<FlagName, boolean>> = {}) {}
 
   /** The value and where it came from. The environment is read on every call, so it always wins. */
-  resolve(name: FlagName, env: NodeJS.ProcessEnv = process.env): { value: boolean; source: FlagSource } {
+  resolve(key: FlagKey, env: NodeJS.ProcessEnv = process.env): { value: boolean; source: FlagSource } {
+    const name = canonical(key);
     const definition = definitionOf(name);
-    const raw = env[definition.env];
+    const raw = rawEnv(definition, env);
     if (raw !== undefined && raw.trim() !== "") return { value: parseFlagEnv(definition.parse, raw), source: "env" };
     const override = this.overrides[name];
     if (override !== undefined) return { value: override, source: "file" };
     return { value: parseFlagEnv(definition.parse, raw), source: "default" };
   }
 
-  flag(name: FlagName, env: NodeJS.ProcessEnv = process.env): boolean {
+  flag(name: FlagKey, env: NodeJS.ProcessEnv = process.env): boolean {
     return this.resolve(name, env).value;
   }
 
@@ -244,6 +266,6 @@ export function flags(): FlagRegistry {
 }
 
 /** The flag's value now. Without `initFlags` it is the environment and the default, as before the registry. */
-export function flag(name: FlagName, env: NodeJS.ProcessEnv = process.env): boolean {
+export function flag(name: FlagKey, env: NodeJS.ProcessEnv = process.env): boolean {
   return current.flag(name, env);
 }

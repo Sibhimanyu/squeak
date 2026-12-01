@@ -10,8 +10,10 @@ import {
   DEFAULT_POLICY,
   decide,
   effectivePolicy,
+  OWN_DUCKS_OFF,
   type PondPolicy,
   REACH_DUCKS,
+  RUN_OWN_DUCKS,
   START_DUCKS,
   START_FROM_ROOM,
 } from "./permissions.js";
@@ -22,6 +24,7 @@ import {
   isPlainMember,
   isViewerMember,
   roleOfMember,
+  runsOwnDucks,
   standingOf,
 } from "./pond-standing.js";
 
@@ -68,26 +71,33 @@ describe("standingOf: the per-Pond answer over decide", () => {
       for (const local of [false, true]) {
         for (const ownThreads of [false, true]) {
           for (const reach of REACH_DUCKS) {
-            for (const start of START_DUCKS) {
-              for (const own of overrides) {
-                const policy: PondPolicy = {
-                  reachDucks: reach,
-                  startDucks: start,
-                  ...(own ? { overrides: { ME: own } } : {}),
-                };
-                const label = `${role} local=${local} own=${ownThreads} ${reach}/${start} ${JSON.stringify(own)}`;
-                const s = standingOf({ role, local, ownThreads, memberId: "ME", policy });
-                const actor: Actor = { kind: "human", memberId: "ME", role };
-                // The rule `startsOnThisMac` applies today (service.ts).
-                const startsOnThisMac =
-                  decide(actor, "start-thread", {}, policy).ok && (role === "owner" || local || ownThreads);
-                expect(s.hostMac, label).toBe(startsOnThisMac);
-                expect(s.policy, label).toEqual(effectivePolicy(policy, "ME"));
-                for (const action of CAN_ACTIONS) {
-                  expect(s.can(action, CTX), `${label} ${action}`).toBe(verdict(actor, action, policy));
+            for (const start of START_DUCKS)
+              for (const runOwn of RUN_OWN_DUCKS)
+                for (const own of overrides) {
+                  const policy: PondPolicy = {
+                    reachDucks: reach,
+                    startDucks: start,
+                    runOwnDucks: runOwn,
+                    ...(own ? { overrides: { ME: own } } : {}),
+                  };
+                  const label = `${role} local=${local} own=${ownThreads} ${reach}/${start}/${runOwn} ${JSON.stringify(own)}`;
+                  const s = standingOf({ role, local, ownThreads, memberId: "ME", policy });
+                  const actor: Actor = { kind: "human", memberId: "ME", role };
+                  // The rule `startsOnThisMac` applies today (service.ts).
+                  const mayRunOwn = role === "owner" || local ? role !== "viewer" : ownThreads && runOwn === "members";
+                  const startsOnThisMac =
+                    decide(actor, "start-thread", {}, policy).ok && (role === "owner" || local || mayRunOwn);
+                  expect(s.hostMac, label).toBe(startsOnThisMac);
+                  expect(s.policy, label).toEqual(effectivePolicy(policy, "ME"));
+                  for (const action of CAN_ACTIONS) {
+                    // The flag is the daemon's side of `run-own-duck`: a Member needs it as well as the policy.
+                    const flagRefuses = action === "run-own-duck" && role === "member" && !local && !ownThreads;
+                    const localRuns = action === "run-own-duck" && role === "member" && local;
+                    expect(s.can(action, CTX), `${label} ${action}`).toBe(
+                      flagRefuses ? OWN_DUCKS_OFF : localRuns ? true : verdict(actor, action, policy),
+                    );
+                  }
                 }
-              }
-            }
           }
         }
       }
@@ -98,7 +108,16 @@ describe("standingOf: the per-Pond answer over decide", () => {
     expect(standingOf({ role: "owner", memberId: "O2", ownThreads: false }).hostMac).toBe(true);
     expect(standingOf({ role: "member", memberId: "M", local: true, ownThreads: false }).hostMac).toBe(true);
     expect(standingOf({ role: "member", memberId: "M", ownThreads: false }).hostMac).toBe(false);
-    expect(standingOf({ role: "member", memberId: "M", ownThreads: true }).hostMac).toBe(true);
+    // The flag alone is not enough: the Pond's runOwnDucks lets this Member run their own Ducks (Beta, spec 26).
+    expect(standingOf({ role: "member", memberId: "M", ownThreads: true }).hostMac).toBe(false);
+    expect(
+      standingOf({
+        role: "member",
+        memberId: "M",
+        ownThreads: true,
+        policy: { ...DEFAULT_POLICY, runOwnDucks: "members" },
+      }).hostMac,
+    ).toBe(true);
     expect(standingOf({ role: "viewer", memberId: "V", local: true, ownThreads: true }).hostMac).toBe(false);
   });
 
@@ -140,7 +159,12 @@ describe("Host Mac gates read standing.hostMac (02.2a)", () => {
       expect(s.owner, String(role)).toBe(false);
     }
     // With the flag on a Member's Mac hosts their own Ducks, but is still not the Owner.
-    const member = standingOf({ role: "member", memberId: "M", ownThreads: true });
+    const member = standingOf({
+      role: "member",
+      memberId: "M",
+      ownThreads: true,
+      policy: { ...DEFAULT_POLICY, runOwnDucks: "members" },
+    });
     expect([member.hostMac, member.owner]).toEqual([true, false]);
   });
 
@@ -167,5 +191,50 @@ describe("Host Mac gates read standing.hostMac (02.2a)", () => {
       false,
       false,
     ]);
+  });
+});
+
+describe("standingOf: run-own-duck needs the Beta flag and the Pond's runOwnDucks (spec 26)", () => {
+  const members: PondPolicy = { ...DEFAULT_POLICY, runOwnDucks: "members" };
+  const stand = (role: string, policy: PondPolicy, ownThreads: boolean, extra: { local?: boolean } = {}) =>
+    standingOf({ role, memberId: "M", policy, ownThreads, ...extra });
+
+  it("a Member runs their own Duck only with the flag on and the policy on Members", () => {
+    expect(stand("member", members, true).can("run-own-duck")).toBe(true);
+    expect(runsOwnDucks(stand("member", members, true))).toBe(true);
+    expect(runsOwnDucks(stand("member", DEFAULT_POLICY, true))).toBe(false);
+    expect(runsOwnDucks(stand("member", members, false))).toBe(false);
+  });
+
+  it("under off the refusal is the Beta sentence and askable; with the flag off it is the same sentence and not askable", () => {
+    const off = stand("member", DEFAULT_POLICY, true);
+    expect(off.can("run-own-duck")).toBe(OWN_DUCKS_OFF);
+    expect(off.askable("run-own-duck")).toBe(true);
+    expect(off.askableAll()).toContain("run-own-duck");
+    const noFlag = stand("member", DEFAULT_POLICY, false);
+    expect(noFlag.can("run-own-duck")).toBe(OWN_DUCKS_OFF);
+    expect(noFlag.askable("run-own-duck")).toBe(false);
+    expect(noFlag.askableAll()).not.toContain("run-own-duck");
+    expect(noFlag.canAll()["run-own-duck"]).toBe(OWN_DUCKS_OFF);
+  });
+
+  it("a one-time grant lifts the policy refusal but never the flag", () => {
+    expect(stand("member", DEFAULT_POLICY, true).can("run-own-duck", { granted: true })).toBe(true);
+    expect(stand("member", DEFAULT_POLICY, false).can("run-own-duck", { granted: true })).toBe(OWN_DUCKS_OFF);
+    expect(stand("member", DEFAULT_POLICY, true).canAll()["run-own-duck"]).toBe(OWN_DUCKS_OFF);
+  });
+
+  it("the Owner and a local Pond are unchanged by the flag; a Viewer never", () => {
+    for (const flagOn of [false, true]) {
+      expect(stand("owner", DEFAULT_POLICY, flagOn).can("run-own-duck")).toBe(true);
+      expect(stand("member", DEFAULT_POLICY, flagOn, { local: true }).can("run-own-duck")).toBe(true);
+      expect(stand("viewer", members, flagOn).can("run-own-duck")).toBe("viewers only watch");
+    }
+  });
+
+  it("an override lets one person run their own Ducks", () => {
+    const policy: PondPolicy = { ...DEFAULT_POLICY, overrides: { M: { runOwnDucks: "members" } } };
+    expect(runsOwnDucks(stand("member", policy, true))).toBe(true);
+    expect(runsOwnDucks(standingOf({ role: "member", memberId: "N", policy, ownThreads: true }))).toBe(false);
   });
 });

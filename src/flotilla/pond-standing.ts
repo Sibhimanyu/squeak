@@ -2,15 +2,16 @@ import { flag } from "../squeak/flags.js";
 import {
   type Action,
   type Actor,
-  askableOf,
   type CanMap,
   canMap,
+  CAN_ACTIONS,
   type Context,
   DEFAULT_POLICY,
   type Decision,
   decide,
   effectivePolicy,
-  type PolicySettings,
+  type EffectivePolicy,
+  OWN_DUCKS_OFF,
   type PondPolicy,
 } from "./permissions.js";
 import type { Role } from "./types.js";
@@ -29,24 +30,24 @@ export interface StandingInput {
   /** This person's member id in the Pond (`pond.memberId ?? identity.id`). */
   memberId: string;
   policy?: PondPolicy;
-  /** The `pondOwnThreads` flag; read now when left out. */
+  /** The Beta flag `ownDucks` (env `SQUEAK_OWN_DUCKS`, alias `SQUEAK_POND_OWN_THREADS`); read now when left out. */
   ownThreads?: boolean;
 }
 
 export interface PondStanding {
-  /** This Mac starts the person's own Ducks here (the Owner's Mac, a local Pond, or the stashed own-Mac mode). */
+  /** This Mac starts the person's own Ducks here (the Owner's Mac, a local Pond, or a Member's own Mac under `runOwnDucks`, Beta). */
   hostMac: boolean;
   /**
    * This person IS the Pond's Owner (they hold its keys: sign, rotate, drain queued acts, delete the cloud Pond, list
-   * invites, show presence). Role-derived, an unknown role is false. Not `hostMac`: with `pondOwnThreads` on, a Member's Mac
-   * is a Host Mac too, and it must still never sign or rotate.
+   * invites, show presence). Role-derived, an unknown role is false. Not `hostMac`: with `ownDucks` on and `runOwnDucks`
+   * allowed, a Member's Mac is a Host Mac too, and it must still never sign or rotate.
    */
   owner: boolean;
   /** The role is Viewer (an unknown or missing role counts as one). */
   viewer: boolean;
   role: Role;
   /** The Pond's policy with this person's override laid over it. */
-  policy: PolicySettings;
+  policy: EffectivePolicy;
   /** `true`, or the refusal sentence a surface shows (like `canMap`). */
   can(action: Action, ctx?: Context): true | string;
   /** The whole answer for `action`, when the caller needs more than the sentence (an `approval` hold, `askable`). */
@@ -80,22 +81,45 @@ export const hasRole = (x: { role?: unknown } | null | undefined, role: Role): b
 /** A role an invite or a change of role may name. */
 export const isGrantableRole = (role: unknown): role is "member" | "viewer" => role === "member" || role === "viewer";
 
+/**
+ * Beta (spec 26): may this person run a Duck on their own Mac? The `ownDucks` flag AND the Pond's `runOwnDucks` for them
+ * (`decide`'s `run-own-duck`). The Owner and a local Pond are never held back; a Viewer never runs one. With the flag off a
+ * Member's refusal is the same sentence but is not askable: an Owner's grant cannot turn a Beta flag on.
+ */
+const ownDuckVerdict = (flagOn: boolean, local: boolean, role: Role, d: Decision): Decision => {
+  if (role !== "member") return d;
+  if (local) return { ok: true };
+  return flagOn ? d : { ok: false, reason: OWN_DUCKS_OFF };
+};
+
+/** `standing.can("run-own-duck") === true`, the one question service code asks about a Member's own Ducks (spec 26). */
+export const runsOwnDucks = (standing: PondStanding, ctx: Context = {}): boolean =>
+  standing.can("run-own-duck", ctx) === true;
+
+/** The Beta flag on its own (Pond-wide reads that have no person: the Ponds list). */
+export const ownDucksFlag = (): boolean => flag("ownDucks");
+
 export function standingOf(input: StandingInput): PondStanding {
   const role: Role = isRole(input.role) ? input.role : "viewer";
   const actor: Actor = { kind: input.kind ?? "human", memberId: input.memberId, role };
   const policy = input.policy ?? DEFAULT_POLICY;
-  const can = (action: Action, ctx: Context = {}): true | string => {
+  const flagOn = input.ownThreads ?? flag("ownDucks");
+  const local = input.local === true;
+  const verdict = (action: Action, ctx: Context = {}): Decision => {
     const d = decide(actor, action, ctx, policy);
+    return action === "run-own-duck" ? ownDuckVerdict(flagOn, local, role, d) : d;
+  };
+  const can = (action: Action, ctx: Context = {}): true | string => {
+    const d = verdict(action, ctx);
     return d.ok ? true : d.reason;
   };
   const askable = (action: Action, ctx: Context = {}): boolean => {
-    const d = decide(actor, action, ctx, policy);
+    const d = verdict(action, ctx);
     return !d.ok && d.askable === true;
   };
   // Same rule as `FlotillaService.startsOnThisMac`.
   const hostMac =
-    decide(actor, "start-thread", {}, policy).ok &&
-    (role === "owner" || input.local === true || (input.ownThreads ?? flag("pondOwnThreads")));
+    decide(actor, "start-thread", {}, policy).ok && (role === "owner" || local || verdict("run-own-duck").ok);
   return {
     hostMac,
     owner: role === "owner",
@@ -103,9 +127,13 @@ export function standingOf(input: StandingInput): PondStanding {
     role,
     policy: effectivePolicy(policy, input.memberId),
     can,
-    verdict: (action, ctx = {}) => decide(actor, action, ctx, policy),
-    canAll: () => canMap(actor, policy),
-    askableAll: () => askableOf(actor, policy),
+    verdict,
+    canAll: () => {
+      const all = canMap(actor, policy);
+      all["run-own-duck"] = can("run-own-duck");
+      return all;
+    },
+    askableAll: () => CAN_ACTIONS.filter((a) => askable(a, { thread: { starter: "", private: false } })),
     askable,
   };
 }

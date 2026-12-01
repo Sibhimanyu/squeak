@@ -495,7 +495,8 @@ describe("the Pond policy on the wire (docs/adr/0006-pond-policy.md)", () => {
     expect(view.me.can).toMatchObject({ "post-room": true, "make-task": true });
     expect(view.me.can!["message-duck"]).toMatch(/Room/);
     expect(view.me.can!["start-duck"]).toMatch(/Room/);
-    expect(view.me.askable).toEqual(["start-duck", "message-duck"]);
+    // run-own-duck (Beta) is askable here because this suite turns the own-Ducks flag on.
+    expect(view.me.askable).toEqual(["start-duck", "run-own-duck", "message-duck"]);
     expect(view.me.can!["set-policy"]).toBe("Only the Owner can do that.");
     expect((await A.service.view(pondId)).me.can).toMatchObject({ "set-policy": true, "message-duck": true });
     expect(view.members.find((m) => m.you)?.policy).toMatchObject({ reachDucks: "room", startDucks: "room" });
