@@ -472,8 +472,39 @@ public struct DaemonPower: Decodable, Sendable, Equatable {
     }
 }
 
+/// One needs-you notice the daemon decided (`/state.notices`, src/fleet/notice-log.ts). The Mac only shows it.
+public struct DaemonNotice: Decodable, Sendable, Equatable {
+    /// `sessionKey|kind|since-or-time`: the same on every poll.
+    public var id: String
+    /// The daemon's fleet key for the chat (`HostSession.key.hostSessionId`).
+    public var sessionKey: String
+    /// approval, question, plan, looping, stalled, failed or finished; a newer daemon may send another.
+    public var kind: String
+    public var since: Date?
+    /// When the daemon saw the transition; nil when it did not say (such a notice is never shown).
+    public var at: Date?
+
+    enum CodingKeys: String, CodingKey { case id, sessionKey, kind, since, at }
+
+    public init(id: String, sessionKey: String, kind: String, since: Date? = nil, at: Date? = nil) {
+        self.id = id; self.sessionKey = sessionKey; self.kind = kind; self.since = since; self.at = at
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        sessionKey = try c.decode(String.self, forKey: .sessionKey)
+        kind = try c.decode(String.self, forKey: .kind)
+        since = c.lenient(String.self, .since).flatMap(DaemonDate.parse)
+        at = c.lenient(String.self, .at).flatMap(DaemonDate.parse)
+    }
+}
+
 public struct DaemonState: Decodable, Sendable, Equatable {
     public var generatedAt: Date?
+    /// The daemon's needs-you notices, newest first; nil from a daemon that sends none (older than 01.5a):
+    /// the Mac then stays quiet rather than detecting for itself.
+    public var notices: [DaemonNotice]?
     public var sessions: [DaemonSession]
     public var claudeUsage: ProviderUsage?
     public var codexUsage: ProviderUsage?
@@ -503,7 +534,7 @@ public struct DaemonState: Decodable, Sendable, Equatable {
     public var ducklingsRunning: Int?
 
     enum CodingKeys: String, CodingKey {
-        case generatedAt, active, others, archived, claudeLimits, codexUsage, awake, keepAwake, awakeLidReady, hotspot, heat, power
+        case generatedAt, notices, active, others, archived, claudeLimits, codexUsage, awake, keepAwake, awakeLidReady, hotspot, heat, power
         case awakeLidActions, awakeOpenActions, awakeLidClosedNow, awakeLastEnd, awakeSleepProblem, awakeRules, conductorWorkspaces, ducklingsRunning
     }
 
@@ -518,6 +549,7 @@ public struct DaemonState: Decodable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         if let s = c.lenient(String.self, .generatedAt) { generatedAt = DaemonDate.parse(s) }
+        notices = c.lenient([Failable<DaemonNotice>].self, .notices).map { $0.compactMap(\.value) }
         let active = (c.lenient([Failable<DaemonSession>].self, .active) ?? []).compactMap(\.value)
         let others = (c.lenient([Failable<DaemonSession>].self, .others) ?? []).compactMap(\.value)
         var seen = Set<String>()

@@ -114,6 +114,10 @@ public struct DaemonAdapter: HostAdapter {
         return excluded.isEmpty ? all : all.filter { !excluded.contains($0.key.provider) }
     }
 
+    public func notices() async -> [DaemonNotice]? {
+        try? await client.state().notices
+    }
+
     public func transcript(for session: HostSession, limit: Int) async throws -> [ChatMessage] {
         let target = Self.historyTarget(session)
         if let t = try await client.transcript(replyTarget: target, limit: limit, before: nil) {

@@ -78,6 +78,10 @@ actor FakeAdapter: HostAdapter {
     func setTranscript(_ t: [ChatMessage]) { transcriptList = t }
     func setSendResult(_ r: SendResult) { sendResult = r }
     func setFailure(_ e: AdapterError?) { failure = e }
+    /// What the daemon's `/state.notices` says; nil: no such field (an older daemon).
+    private var noticeList: [DaemonNotice]?
+    func setNotices(_ n: [DaemonNotice]?) { noticeList = n }
+    func notices() async -> [DaemonNotice]? { failure == nil ? noticeList : nil }
 
     func discover() async throws -> [HostSession] {
         discoverCount += 1

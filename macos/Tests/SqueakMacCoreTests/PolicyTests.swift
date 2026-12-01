@@ -58,43 +58,6 @@ struct SearchTests {
 
 @Suite("Notifications")
 struct NotificationTests {
-    @Test func firstLoadNeverNotifies() {
-        let cur = [makeSession("a", state: .blocked), makeSession("b", state: .finished)]
-        #expect(NotificationPolicy.detect(previous: nil, current: cur).isEmpty)
-    }
-
-    @Test func blockedNotifiesForAnyProvider() {
-        let prev = [makeSession("a", provider: "codex-terminal", state: .working)]
-        let cur = [makeSession("a", provider: "codex-terminal", state: .blocked)]
-        let n = NotificationPolicy.detect(previous: prev, current: cur)
-        #expect(n.map(\.kind) == [.blocked])
-    }
-
-    @Test func finishNotifiesOnlyForConductor() {
-        let prev = [makeSession("a", state: .working), makeSession("t", provider: "claude-terminal", state: .working)]
-        let cur = [makeSession("a", state: .finished), makeSession("t", provider: "claude-terminal", state: .finished)]
-        let n = NotificationPolicy.detect(previous: prev, current: cur)
-        #expect(n.map(\.kind) == [.finished])
-        #expect(n[0].key.provider == "conductor")
-    }
-
-    @Test func squeakChatFinishNotifies() {
-        let prev = [makeSession("a", provider: "claude-squeak", state: .working)]
-        let cur = [makeSession("a", provider: "claude-squeak", state: .finished)]
-        #expect(NotificationPolicy.detect(previous: prev, current: cur).map(\.kind) == [.finished])
-    }
-
-    @Test func squeakFinishWaitsForHelpersAndRowStaysWorking() {
-        var running = makeSession("a", provider: "claude-squeak", state: .finished)
-        running.backgroundCount = 1
-        let prev = [makeSession("a", provider: "claude-squeak", state: .working)]
-        #expect(NotificationPolicy.detect(previous: prev, current: [running]).isEmpty)
-        #expect(SessionGrouping.kind(of: running, now: Date()) == .working)
-        var done = running
-        done.backgroundCount = 0
-        #expect(NotificationPolicy.detect(previous: [running], current: [done]).map(\.kind) == [.finished])
-    }
-
     @Test func squeakCatalogEndsOptimisticWorkWithoutAStream() {
         let sent = Date(timeIntervalSince1970: 1_800_000_000)
         var w = OptimisticWork()
@@ -107,74 +70,10 @@ struct NotificationTests {
         #expect(w.resolve(host: .finished, now: sent.addingTimeInterval(21)) == .finished)
     }
 
-    @Test func errorNotifiesAndUnchangedStatesDoNot() {
-        let prev = [makeSession("a", state: .working), makeSession("b", state: .blocked)]
-        let cur = [makeSession("a", state: .error), makeSession("b", state: .blocked)]
-        #expect(NotificationPolicy.detect(previous: prev, current: cur).map(\.kind) == [.error])
-    }
-
-    @Test func newSessionsAndNonEventTransitionsDoNotNotify() {
-        let prev = [makeSession("a", state: .blocked)]
-        let cur = [makeSession("a", state: .working), makeSession("new", state: .blocked)]
-        #expect(NotificationPolicy.detect(previous: prev, current: cur).isEmpty)
-    }
-
-    @Test func bodyHasLabelAndEventOnly() {
-        var s = makeSession("a", state: .working)
-        s.title = "Fix login"
-        var done = s
-        done.state = .finished
-        let n = NotificationPolicy.detect(previous: [s], current: [done])
-        #expect(n.count == 1)
-        #expect(n[0].title == "Squeak")
-        #expect(n[0].body == "Fix login finished")
-    }
-
-    @Test func aQuestionSaysItIsAQuestionAndCarriesIt() {
-        let prev = [makeSession("a", state: .working)]
-        var asking = makeSession("a", state: .blocked)
-        asking.pendingQuestion = "Which database? (Postgres / SQLite)"
-        let n = NotificationPolicy.detect(previous: prev, current: [asking])
-        #expect(n.map(\.kind) == [.question])
-        #expect(n[0].body == "Session a is waiting for your answer")
-        #expect(n[0].detail == "Which database? (Postgres / SQLite)")
-    }
-
-    @Test func aPlanAndAnApprovalAreToldApart() {
-        let prev = [makeSession("p", state: .working), makeSession("x", provider: "claude-terminal", state: .working)]
-        var plan = makeSession("p", state: .blocked)
-        plan.pendingQuestion = "has a plan for you to review"
-        var approval = makeSession("x", provider: "claude-terminal", state: .blocked)
-        approval.awaitingApproval = true
-        let n = NotificationPolicy.detect(previous: prev, current: [plan, approval])
-        #expect(n.map(\.kind) == [.plan, .blocked])
-        #expect(n[1].body == "Session x is waiting for your approval")
-    }
-
-    @Test func aSecondQuestionWhileStillWaitingIsNews() {
-        var first = makeSession("a", state: .blocked)
-        first.pendingQuestion = "Ship it?"
-        var second = first
-        second.pendingQuestion = "Which branch?"
-        #expect(NotificationPolicy.detect(previous: [first], current: [first]).isEmpty)
-        #expect(NotificationPolicy.detect(previous: [first], current: [second]).map(\.kind) == [.question])
-    }
-
-    @Test func aFinishThatAsksIsOneQuestionBannerNotAFinishToo() {
-        let prev = [makeSession("a", state: .working)]
-        var asking = makeSession("a", state: .blocked)
-        asking.pendingQuestion = "Want me to open a PR?"
-        let n = NotificationPolicy.detect(previous: prev, current: [asking])
-        #expect(n.map(\.kind) == [.question])
-        #expect(n[0].detail == "Want me to open a PR?")
-        // Still asking on the next poll: nothing new to say.
-        #expect(NotificationPolicy.detect(previous: [asking], current: [asking]).isEmpty)
-    }
-
-    @Test func aFinishedChatSqueakCannotSendToStillNotifies() {
-        let prev = [makeSession("a", state: .working, canSend: false)]
-        let n = NotificationPolicy.detect(previous: prev, current: [makeSession("a", state: .finished, canSend: false)])
-        #expect(n.map(\.kind) == [.finished]) // the composer it opens says it cannot take a reply
+    @Test func aFinishedSqueakChatWithHelpersRunningRowsAsWorking() {
+        var running = makeSession("a", provider: "claude-squeak", state: .finished)
+        running.backgroundCount = 1
+        #expect(SessionGrouping.kind(of: running, now: Date()) == .working)
     }
 
     private func key(_ id: String) -> SessionKey { makeSession(id, state: .working).key }

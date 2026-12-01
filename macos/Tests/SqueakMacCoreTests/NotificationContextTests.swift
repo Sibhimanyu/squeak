@@ -274,15 +274,6 @@ private func anchor(_ s: TimeInterval?, message: String? = nil, turn: String? = 
         #expect(log.entries.first?.eventId == "e10")
     }
 
-    @Test func detectStampsEventsOnlyWhenToldTheTime() {
-        let before = [makeSession("a", state: .working)]
-        let after = [makeSession("a", state: .finished)]
-        #expect(NotificationPolicy.detect(previous: before, current: after).first?.id == nil)
-        let stamped = NotificationPolicy.detect(previous: before, current: after, at: at(7))
-        #expect(stamped.first?.at == at(7))
-        #expect(stamped.first?.id == NotificationEvent.eventId(key: after[0].key, kind: .finished, at: at(7)))
-    }
-
     @Test func aClickKeepsItsEventAndADismissalOpensNothing() {
         let a = anchor(5)
         let open = NotificationRouting.openRequest(dismissed: false, session: key().stringValue, anchor: a)

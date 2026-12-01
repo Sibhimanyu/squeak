@@ -469,8 +469,6 @@ struct MarksReplay {
         h.setStatus("c1", "needs_user_permission")
         await s.broker.refresh()
         let blocked = await s.broker.sessions()
-        let events = NotificationPolicy.detect(previous: working, current: blocked)
-        #expect(events.count == 1 && events[0].kind == .blocked && events[0].body.hasSuffix("is waiting for your approval"))
         #expect(blocked.first.flatMap { ChatMark.of($0, unread: false) } == ChatMark(.waiting, waiting: .approval))
 
         h.setStatus("c1", "working")
@@ -478,8 +476,6 @@ struct MarksReplay {
         h.setStatus("c1", "idle", turnEnded: true)
         await s.broker.refresh()
         let done = await s.broker.sessions()
-        // A Squeak chat finishing is a banner too (the owner is usually in another chat); the app suppresses it for the open one.
-        #expect(NotificationPolicy.detect(previous: blocked, current: done).map(\.kind) == [.finished])
         #expect(done.first.flatMap { ChatMark.of($0, unread: true) } == ChatMark(.unread))
         #expect(done.first.flatMap { ChatMark.of($0, unread: false) } == nil)
     }

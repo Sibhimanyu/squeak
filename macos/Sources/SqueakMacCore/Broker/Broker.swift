@@ -77,7 +77,10 @@ public actor Broker {
     private var perAdapter: [String: [HostSession]] = [:]
     private var owner: [SessionKey: String] = [:]
     private var catalog: [HostSession] = []
-    private var previousForNotifications: [HostSession]?
+    /// When this broker started: a notice from before it is old news (the daemon keeps ten minutes of them).
+    private let startedAt: Date
+    private var shownNotices: Set<String> = []
+    private var shownOrder: [String] = []
     private var hostMessages: [SessionKey: [ChatMessage]] = [:]
     private var locals: [SessionKey: [ChatMessage]] = [:]
     private var drafts: [SessionKey: String] = [:]
@@ -122,6 +125,7 @@ public actor Broker {
         self.nudgePacer = NudgePacer(debounce: nudgeDebounce.seconds, minGap: nudgeMinGap.seconds)
         self.adapters = adapters
         self.clock = clock
+        self.startedAt = clock.now()
         self.cache = cache
         self.draftStore = draftStore
         self.foregroundInterval = foregroundInterval
@@ -354,12 +358,63 @@ public actor Broker {
         }
         owner = newOwner
         let changed = merged != catalog
-        let notifications = NotificationPolicy.detect(previous: previousForNotifications, current: merged, at: clock.now())
-        previousForNotifications = merged
         catalog = merged
         if changed { continuation.yield(.catalogChanged) }
-        for n in notifications { continuation.yield(.notify(n)) }
+        for n in await newNotices(in: merged) { continuation.yield(.notify(n)) }
         await reconcileUnfocused()
+    }
+
+    /// The daemon decides when a chat needs you; the Mac only words it. A source that sends no `notices` (daemon down,
+    /// or one older than the field) leaves nothing to show: there is no fallback detector.
+    private func newNotices(in sessions: [HostSession]) async -> [NotificationEvent] {
+        var list: [DaemonNotice] = []
+        for adapter in adapters { list += await adapter.notices() ?? [] }
+        guard !list.isEmpty else { return [] }
+        var out: [NotificationEvent] = []
+        // The daemon lists newest first; a burst reads oldest first.
+        for notice in list.reversed() {
+            guard !shownNotices.contains(notice.id) else { continue }
+            // Nothing from before the app opened (the daemon keeps ten minutes), and none without a time to judge by.
+            guard let at = notice.at, at >= startedAt else { rememberShown(notice.id); continue }
+            guard let session = sessions.first(where: { $0.key.hostSessionId == notice.sessionKey }),
+                let event = Self.event(for: notice, session: session, at: at)
+            else { continue }
+            rememberShown(notice.id)
+            out.append(event)
+        }
+        return out
+    }
+
+    private func rememberShown(_ id: String) {
+        guard shownNotices.insert(id).inserted else { return }
+        shownOrder.append(id)
+        if shownOrder.count > Self.shownNoticeCapacity { shownNotices.remove(shownOrder.removeFirst()) }
+    }
+
+    var shownNoticeCount: Int { shownNotices.count }
+    static let shownNoticeCapacity = 200
+
+    /// The words for one notice: the same titles, bodies and kinds the Mac's own detector used. `looping` has
+    /// no wording of its own, so it reads as the generic "is waiting for you"; `stalled` reuses the Needs-you words.
+    static func event(for notice: DaemonNotice, session s: HostSession, at: Date) -> NotificationEvent? {
+        let kind: NotificationKind, phrase: String
+        var detail: String?
+        switch notice.kind {
+        case "approval": (kind, phrase) = (.blocked, "is waiting for your approval")
+        case "question":
+            (kind, phrase) = (.question, "is waiting for your answer")
+            if let ask = s.pendingQuestion, ask != PendingQuestion.planDetail { detail = ask }
+        case "plan": (kind, phrase) = (.plan, "has a plan ready")
+        case "looping": (kind, phrase) = (.blocked, "is waiting for you")
+        // The Needs-you words for a stalled chat (`WaitingKind.stalled`), in sentence case after the name.
+        case "stalled": (kind, phrase) = (.blocked, WaitingKind.stalled.words.prefix(1).lowercased() + WaitingKind.stalled.words.dropFirst())
+        case "failed": (kind, phrase) = (.error, "failed")
+        case "finished": (kind, phrase) = (.finished, "finished")
+        default: return nil
+        }
+        return NotificationEvent(
+            key: s.key, kind: kind, title: "Squeak", body: "\(s.label) \(phrase)", detail: detail,
+            id: notice.id, at: at, label: s.label)
     }
 
     /// A send to a chat that is not on screen is confirmed too, so it never lingers as "Sent" under a

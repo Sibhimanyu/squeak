@@ -89,23 +89,6 @@ struct BrokerTests {
         #expect(await broker.healths()[0].status == .connected)
     }
 
-    @Test func noNotificationOnFirstLoadThenOnTransition() async {
-        let a = FakeAdapter(sessions: [makeSession("c1", state: .working)])
-        let broker = make([a])
-        await broker.refresh()
-        await a.setSessions([makeSession("c1", state: .finished)])
-        await broker.refresh()
-        await a.setSessions([makeSession("c1", state: .finished)]) // unchanged: nothing
-        await broker.refresh()
-        await broker.finish()
-        var notified: [NotificationEvent] = []
-        for await e in broker.events {
-            if case .notify(let n) = e { notified.append(n) }
-        }
-        #expect(notified.count == 1)
-        #expect(notified.first?.kind == .finished)
-    }
-
     // MARK: sending
 
     @Test func sendRecordsPendingThenAcceptedAndClearsDraft() async {
