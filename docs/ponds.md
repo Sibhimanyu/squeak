@@ -802,7 +802,7 @@ applies.
   only). `duck_streams` is the only membership (11.2a): `recordImpliedDuckStreams` (`duck-streams-implied`) joined once
   every Duck the old `ducks.workspace_id` / current-chat reads implied, whatever `ducksOwnBranch` says; placing a chat
   (`createDuck`, `attachSessionToDuck`, `syncDuckLinks`, `moveSessionPlace`) now joins the Stream instead of writing
-  `ducks.workspace_id`, a column left in the table and unread (`DuckRow.workspaceId` is the current chat's workspace). A working copy is removed by the clean-up only when no Duck is in it.
+  `ducks.workspace_id`, a column left in the table and unread (`DuckRow.workspaceId` is the current chat's workspace: where it runs, never membership). Readers follow (11.2b): `Room.duckView`'s `streams` is `streamsOf` (`duck_streams`) only, with no fallback to where the chat runs; `Placement.resolve` of a Duck joins its first joined Stream. `Room.placeOf(session)` stays for where a chat runs (thread `place`, the task decider). A working copy is removed by the clean-up only when no Duck is in it.
 - **Tools** (plain wording, listed only with the flag on): `streams()` lists the Pond's branches with working copies, each
   folder and who is in it, and which are yours; `open_stream({name?, branch?, from?})` joins the Stream called `name`
   (title, name or branch) or creates it, or opens the exact `branch` (joins the Stream that has it, opens an existing git

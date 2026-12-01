@@ -1257,13 +1257,8 @@ export class Room extends EventEmitter {
     const s = duck.currentSessionId ? this.store.getSession(duck.currentSessionId) : null;
     const created = Date.parse(duck.createdAt) || 0;
     const at = s ? Date.parse(s.updatedAt) : created;
-    // A Duck not yet moved to joined Streams still reads as in the Stream its chat runs in (never a folder branch).
-    const own = this.streamsOf(duck.id);
-    const place = own.length === 0 ? this.placeOf(s) : undefined;
-    const placed = place ? this.store.getWorkspace(place.workspaceId) : null;
-    const streams: DuckStream[] = place
-      ? [{ workspaceId: place.workspaceId, branch: place.branch, ...(placed?.title ? { title: placed.title } : {}) }]
-      : own;
+    // Membership is `duck_streams` only (11.2b): where the chat runs is `placeOf`, not what the Duck has joined.
+    const streams = this.streamsOf(duck.id);
     const helpers = s ? (this.options.helpers?.(s.id) ?? null) : null;
     const ducklingsRunning = helpers?.running ?? 0;
     // The one rule (`shared/chat-status.ts`) decides the state, the reason and the rollup; a Duck is one chat plus its Ducklings.
