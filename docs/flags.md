@@ -26,6 +26,8 @@ On by default. Set the environment variable to `off` to disable it.
 - `autoTitle` / `SQUEAK_AUTO_TITLE` uses a model to name new chats. Off uses a local title from the first message.
 - `roomSummary` / `SQUEAK_ROOM_SUMMARY` enables model-written Room status lines.
 - `roomJobs` / `SQUEAK_ROOM_JOBS` checks Room messages for Tasks. Manual Tasks still work when it is off.
+- `shareMemory` / `SQUEAK_SHARE_MEMORY` publishes a shared Pond's Memory (entry text, author, times) to its Members and the web as the
+  `memory` document (spec 10.1c). Off writes nothing and removes a copy already in the cloud.
 
 These also default to on and accept `off`, `0`, `false` or `no`.
 

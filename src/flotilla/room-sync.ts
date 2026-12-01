@@ -14,6 +14,8 @@ import { Quota } from "../utils/quota.js";
 import type { FlotillaService } from "./service.js";
 import type { Ripple } from "./types.js";
 import { shownName, type Standing } from "./standing.js";
+import type { PondNotebook } from "../native/pond-notebook.js";
+import { MemoryPublisher } from "./memory-sync.js";
 import {
   readInboxDoc,
   readRoomDoc,
@@ -128,6 +130,10 @@ export interface RoomSyncOptions {
   room: Room;
   jobs: RoomTasks;
   store: NativeStore;
+  /** The Pond's Memory, published to Members as one document (10.1c); without it nothing of the Memory is published. */
+  notebook?: PondNotebook;
+  /** The `shareMemory` switch; default on. */
+  shareMemory?: () => boolean;
   now?: () => number;
   /** How long a burst of Room changes waits before it is published (default 400 ms). */
   debounceMs?: number;
@@ -143,15 +149,20 @@ export class RoomSync extends EventEmitter {
   private readonly inboxPosts = new Map<string, Set<string>>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
   private readonly orderTimers = new Map<string, NodeJS.Timeout>();
+  private readonly memoryTimers = new Map<string, NodeJS.Timeout>();
   private readonly chains = new Map<string, Promise<void>>();
   private readonly slots = new Quota(ROOM_MEMBER_POSTS_PER_HOUR, 3_600_000);
   private detach: Array<() => void> = [];
+  private readonly memory: MemoryPublisher | null;
 
   constructor(private readonly o: RoomSyncOptions) {
     super();
     this.setMaxListeners(0);
     this.now = o.now ?? Date.now;
     this.debounceMs = o.debounceMs ?? 400;
+    this.memory = o.notebook
+      ? new MemoryPublisher({ notebook: o.notebook, enabled: o.shareMemory ?? (() => true) })
+      : null;
   }
 
   start(): void {
@@ -167,15 +178,20 @@ export class RoomSync extends EventEmitter {
     this.o.jobs.on("job", onTask);
     this.o.service.on("pass", onPass);
     this.o.service.on("line", onLine);
+    // The Pond's Memory changed (a Duck remembered, the Owner edited): its one document is republished.
+    const offMemory = this.o.notebook?.onChange((projectId) => this.memoryChanged(projectId));
+    if (offMemory) this.detach.push(offMemory);
     // Someone left, was removed or came back: their posts are written again with (or without) the mark. A Pond this device is
     // out of keeps nothing in memory.
     const onDeparted = (pondId: string): void => {
+      this.memory?.forget(pondId);
       this.published.delete(pondId);
       this.inboxPosts.delete(pondId);
       const project = this.o.service.projectOfPond?.(pondId);
       if (project) this.changed(project);
     };
     const onWiped = (pondId: string): void => {
+      this.memory?.forget(pondId);
       this.published.delete(pondId);
       this.inboxPosts.delete(pondId);
     };
@@ -199,6 +215,8 @@ export class RoomSync extends EventEmitter {
     this.timers.clear();
     for (const t of this.orderTimers.values()) clearTimeout(t);
     this.orderTimers.clear();
+    for (const t of this.memoryTimers.values()) clearTimeout(t);
+    this.memoryTimers.clear();
   }
 
   /** Resolves when everything queued so far has been applied and published (tests). */
@@ -211,6 +229,10 @@ export class RoomSync extends EventEmitter {
     const reordered = [...this.orderTimers.keys()];
     this.orderTimers.clear();
     for (const id of reordered) await this.enqueue(id, () => this.writeOrder(id));
+    for (const t of this.memoryTimers.values()) clearTimeout(t);
+    const remembered = [...this.memoryTimers.keys()];
+    this.memoryTimers.clear();
+    for (const id of remembered) await this.enqueue(id, () => this.publishMemory(id));
     await Promise.all([...this.chains.values()]);
   }
 
@@ -226,6 +248,30 @@ export class RoomSync extends EventEmitter {
     }, this.debounceMs);
     timer.unref?.();
     this.timers.set(pondId, timer);
+  }
+
+  /** The Memory changed on this Mac: publish its document soon (a burst is one write). */
+  private memoryChanged(projectId: string): void {
+    const pondId = this.o.service.sharedPondOfProject(projectId);
+    if (!pondId || this.memoryTimers.has(pondId)) return;
+    const timer = setTimeout(() => {
+      this.memoryTimers.delete(pondId);
+      void this.enqueue(pondId, () => this.publishMemory(pondId)).catch(() => undefined);
+    }, this.debounceMs);
+    timer.unref?.();
+    this.memoryTimers.set(pondId, timer);
+  }
+
+  /** The Memory document of one pond (the Owner's Mac only); a failure is logged and tried again at the next change or pass. */
+  private async publishMemory(pondId: string): Promise<void> {
+    if (!this.memory) return;
+    try {
+      const port = this.o.service.roomPort(pondId);
+      if (port.role !== "owner" || !port.projectId || !this.o.store.getProject(port.projectId)) return;
+      await this.memory.publish(pondId, port, port.projectId);
+    } catch (error) {
+      logger.warn("memory sync failed", { pond: pondId, error: error instanceof Error ? error.message : "failed" });
+    }
   }
 
   /** A Duck's state changed: write the Needs-you order soon (a burst is one write). */
@@ -260,6 +306,9 @@ export class RoomSync extends EventEmitter {
         await this.enqueue(pondId, async () => {
           await this.drain(pondId);
           if (!this.published.has(pondId)) await this.publish(pondId);
+          // Compared with the cloud afresh on every refresh, so a copy that went missing or was overwritten is put right.
+          this.memory?.forget(pondId);
+          await this.publishMemory(pondId);
         });
       } else {
         this.emit("member", pondId);

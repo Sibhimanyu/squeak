@@ -88,6 +88,7 @@ export const RELAY_KINDS: ReadonlyArray<{ kind: string; tags: readonly KindTag[]
   { kind: "room", tags: ["feed", "pond", "room-content"] },
   { kind: "rposts", tags: ["feed", "pond", "write-scope", "room-content"] },
   { kind: "rtasks", tags: ["feed", "pond"] },
+  { kind: "memory", tags: ["feed", "pond"] },
   { kind: "roomnote", tags: ["feed", "pond", "no-key-put"] },
   { kind: "devreqs", tags: ["relay-owned", "no-key-put"] },
   { kind: "devresults", tags: ["relay-owned"] },

@@ -53,10 +53,13 @@ describe("pond-wire", () => {
   });
   it("tags match the sets the relay declares today", () => {
     expect(kindsWith("feed")).toEqual(kindsWith("pond"));
-    expect(kindsWith("feed")).toHaveLength(12);
+    expect(kindsWith("feed")).toHaveLength(13);
     expect(new Set(kindsWith("write-scope"))).toEqual(new Set(["tcmds", "joins", "holds", "rposts"]));
     expect(kindsWith("relay-owned")).toEqual(["devreqs", "devresults"]);
-    expect(RELAY_KINDS).toHaveLength(27);
+    expect(RELAY_KINDS).toHaveLength(28);
+    // `memory` is written by the Owner only: not in a guest's write scope (10.1c).
+    expect(kindsWith("write-scope")).not.toContain("memory");
+    expect(kindsWith("feed")).toContain("memory");
   });
   it("normEmail is null-safe", () => {
     expect(normEmail("  Pat@Example.COM ")).toBe("pat@example.com");

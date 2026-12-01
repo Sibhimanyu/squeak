@@ -103,7 +103,7 @@ describe("path and kind rules mirror firebase/database.rules.json", () => {
       .filter((k) => k !== "pairing")
       .sort();
     expect([...KINDS].sort()).toEqual([...fromRules, "devreqs", "devresults", "cliq", "hist", "roomnote"].sort());
-    expect(fromRules.length).toBe(22);
+    expect(fromRules.length).toBe(23);
     for (const kind of [
       "pond",
       "members",
@@ -116,6 +116,7 @@ describe("path and kind rules mirror firebase/database.rules.json", () => {
       "room",
       "rposts",
       "rtasks",
+      "memory",
     ]) {
       expect(parseDocPath(path(kind, "d1"))?.kind).toBe(kind);
     }
@@ -492,7 +493,7 @@ describe("pond-scoped access for web guests", () => {
     const token = await issued(f);
     expect((await guestReq(f.deps, "PUT", pdoc("rposts", "p1"), token, { doc: doc() })).status).toBe(204);
     expect((await guestReq(f.deps, "GET", pdoc("rposts", "p1"), token)).status).toBe(200);
-    for (const kind of ["room", "rtasks"]) {
+    for (const kind of ["room", "rtasks", "memory"]) {
       expect((await guestReq(f.deps, "PUT", pdoc(kind, "p1"), token, { doc: doc() })).status).toBe(403);
     }
     // The owner's relay key writes them, and a member reads them.

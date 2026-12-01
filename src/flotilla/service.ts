@@ -3095,7 +3095,7 @@ export class FlotillaService extends EventEmitter {
         for (const { id } of await store.list(`channels/${pond.id}/members`)) {
           if (id !== me) await store.delete(this.docPath(pond.id, "members", id));
         }
-        const kinds = ["keys", "holds", "threads", "tevents", "tcmds", "room", "rposts", "rtasks"];
+        const kinds = ["keys", "holds", "threads", "tevents", "tcmds", "room", "rposts", "rtasks", "memory"];
         for (const kind of kinds) {
           for (const { id } of await store.list(`channels/${pond.id}/${kind}`)) {
             await store.delete(this.docPath(pond.id, kind, id));

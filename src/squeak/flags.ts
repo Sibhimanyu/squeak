@@ -115,6 +115,15 @@ export const FLAGS = [
     stage: "beta",
     parse: "on-word",
   },
+  {
+    name: "shareMemory",
+    env: "SQUEAK_SHARE_MEMORY",
+    default: true,
+    description:
+      "Publish a shared Pond's Memory (the entries' text, who wrote them and when) as one document the Owner's Mac writes and Members and the web read (spec 10, slice 10.1c). Off, nothing is written and a copy already in the cloud is removed.",
+    stage: "off-switch",
+    parse: "off-word-extended",
+  },
 ] as const satisfies readonly FlagDefinition[];
 
 export type FlagName = (typeof FLAGS)[number]["name"];

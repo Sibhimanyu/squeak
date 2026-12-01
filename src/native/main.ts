@@ -230,6 +230,7 @@ export async function runHost(supportDir: string): Promise<void> {
       supportDir,
       room,
       jobs,
+      notebook,
       // A local Pond's Delete is Remove from Squeak: the server's own removal (busy chats refuse with its sentence).
       removeProject: async (projectId) => {
         server?.removeProject(projectId);

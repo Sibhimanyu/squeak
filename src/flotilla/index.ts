@@ -12,6 +12,8 @@ import type { SessionHost } from "../native/host.js";
 import type { ChatStarter } from "../native/chat-starter.js";
 import type { AgentTools } from "../native/agent-tools.js";
 import type { NativeStore } from "../native/store.js";
+import type { PondNotebook } from "../native/pond-notebook.js";
+import { flag } from "../squeak/flags.js";
 import type { Room } from "../native/room.js";
 import type { RoomTasks } from "../native/room-tasks.js";
 import type { WorkspaceSources } from "../native/workspace-sources.js";
@@ -66,6 +68,8 @@ export interface FlotillaDeps {
   /** The Room and its Tasks, carried to Members of a shared pond (`room-sync.ts`); without them nothing is published. */
   room?: Room;
   jobs?: RoomTasks;
+  /** The Pond's Memory: published to Members of a shared pond as one document (`memory-sync.ts`, the `shareMemory` flag). */
+  notebook?: PondNotebook;
   /** The host's "Remove from Squeak" for a project; a local Pond's Delete runs it (PondEnding). */
   removeProject?: (projectId: string) => Promise<void>;
 }
@@ -233,7 +237,15 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
       })),
   });
   const roomSync =
-    deps.room && deps.jobs ? new RoomSync({ service, room: deps.room, jobs: deps.jobs, store: deps.store }) : null;
+    deps.room && deps.jobs
+      ? new RoomSync({
+          service,
+          room: deps.room,
+          jobs: deps.jobs,
+          store: deps.store,
+          ...(deps.notebook ? { notebook: deps.notebook, shareMemory: () => flag("shareMemory") } : {}),
+        })
+      : null;
   const routes = new FlotillaRoutes({
     service,
     bridge,
