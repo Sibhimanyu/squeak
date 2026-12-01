@@ -106,18 +106,6 @@ struct PondRouteView: View {
 
 // MARK: Pieces
 
-extension PondThreadState {
-    /// The panel's own session word for the state (`PondSentence.stateWord`).
-    var session: SessionState {
-        switch self {
-        case .needsYou: .blocked
-        case .working: .working
-        case .finished: .finished
-        case .failed: .error
-        }
-    }
-}
-
 struct PondSection<Content: View>: View {
     let title: String
     let showsHeading: Bool

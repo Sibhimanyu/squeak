@@ -66,3 +66,18 @@ public enum PondRowMark: Equatable, Sendable {
         }
     }
 }
+
+/// The daemon's `ChatRollup` on the wire (`{ activity, working, needsYou }`: a Duck's, a Pond's, a Stream's). Decoded
+/// leniently by the caller (`lenient`): a word this app does not know, or a missing field, reads as no rollup (draws nothing).
+extension StatusRollup: Decodable {
+    private enum CodingKeys: String, CodingKey { case activity, working, needsYou }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let word = try c.decodeIfPresent(String.self, forKey: .activity)
+        guard let rollup = Self.of(
+            activity: word, working: try? c.decodeIfPresent(Int.self, forKey: .working), needsYou: try? c.decodeIfPresent(Int.self, forKey: .needsYou))
+        else { throw DecodingError.dataCorruptedError(forKey: .activity, in: c, debugDescription: "unknown activity") }
+        self = rollup
+    }
+}

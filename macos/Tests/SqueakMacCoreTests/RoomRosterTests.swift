@@ -99,7 +99,7 @@ import Testing
     }
 
     @Test func decodesLeniently() throws {
-        let json = #"{"id":"d1","name":"Ada","colourSeed":"seed","open":false,"state":"working","extra":1}"#
+        let json = #"{"id":"d1","name":"Ada","colourSeed":"seed","open":false,"state":"working","chatStatus":{"activity":"working","working":1,"needsYou":0},"extra":1}"#
         let d = try JSONDecoder().decode(PondDuck.self, from: Data(json.utf8))
         #expect(d.colourSeed == "seed" && d.isOpen == false && d.state == .working && d.activity == .working && d.currentSessionId == nil)
         let bare = try JSONDecoder().decode(PondDuck.self, from: Data(#"{"id":"x"}"#.utf8))
