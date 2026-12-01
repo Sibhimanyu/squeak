@@ -10,8 +10,7 @@ import Testing
     }
 
     @Test func listsOpenPopoversNotebookATabAndTerminalThePane() {
-        for tool in [RailTool.changes, .files, .artifacts, .tasks] { #expect(tool.opens == .popout) }
-        #expect(RailTool.notebook.opens == .tab)
+        for tool in [RailTool.changes, .files, .artifacts, .tasks, .notebook] { #expect(tool.opens == .popout) }
         #expect(RailTool.terminal.opens == .pane)
     }
 

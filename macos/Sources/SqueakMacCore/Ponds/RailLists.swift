@@ -239,5 +239,10 @@ public enum RailTasks {
         return nil
     }
 
+    /// What "Open Duck" opens for a picked Task: the chat of the Duck holding it; nil when no Duck has it yet.
+    public static func duckSessionId(forTask id: String, in rows: [RailTaskRow]) -> String? {
+        rows.first { $0.id == id }?.duckSessionId
+    }
+
     public static let emptyLine = "No Task is waiting, working or blocked."
 }

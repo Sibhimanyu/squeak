@@ -1,8 +1,8 @@
 import Foundation
 
 // DESIGN.md 8.12: the one rail on the right of the Dashboard, the Room and every Duck. Each icon is a tool: Changes, Files,
-// Artifacts and Tasks open a one-shot popover list; the Notebook opens as a tab; the Terminal opens the side pane, whose
-// only use it is. Pure, so the order, what each icon opens and the room for all six are tested rather than drawn.
+// Artifacts, Tasks and the Notebook open the one popout (spec 09: Expand makes it a tab); the Terminal opens the side
+// pane, whose only use it is. Pure, so the order, what each icon opens and the room for all six are tested rather than drawn.
 
 public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     case changes, files, artifacts, tasks, notebook, terminal
@@ -12,28 +12,28 @@ public enum RailTool: String, CaseIterable, Identifiable, Sendable {
     public enum Opens: Equatable, Sendable {
         /// The one popout anchored to the icon (spec 09): the tool's list, an item previewed beside it, Expand to a tab.
         case popout
-        /// A tab in the centre.
-        case tab
         /// The side pane beside the centre (the Terminal).
         case pane
     }
 
     public var opens: Opens {
         switch self {
-        case .changes, .files, .artifacts, .tasks: .popout
-        case .notebook: .tab
+        case .changes, .files, .artifacts, .tasks, .notebook: .popout
         case .terminal: .pane
         }
     }
 
-    /// Picking an item previews it inside the popout and Expand makes a tab (09.1: Changes, Files, Artifacts). Tasks is a list
-    /// only until its own slice, so it shows no Expand.
+    /// Picking an item in the list previews it inside the popout, which grows (a Task previews too; its Duck opens from there).
+    /// The Notebook has no list to pick from: its content fills the popout as it is.
     public var hasPreview: Bool {
         switch self {
-        case .changes, .files, .artifacts: true
-        case .tasks, .notebook, .terminal: false
+        case .changes, .files, .artifacts, .tasks: true
+        case .notebook, .terminal: false
         }
     }
+
+    /// The popout shows Expand: every tool that opens as a popout can become a Pond tab.
+    public var canExpand: Bool { opens == .popout }
 
     public var title: String {
         switch self {

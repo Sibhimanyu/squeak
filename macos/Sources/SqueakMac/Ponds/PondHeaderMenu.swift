@@ -38,7 +38,7 @@ struct PondHeaderMenu: View {
             ForEach(plan.menu, id: \.self) { item in
                 switch item {
                 case .settings: Button("Pond settings\u{2026}") { model.openSettings(.pond(key)) }
-                case .notebook: Button("Notebook") { model.openPondItem(.notebook) }
+                case .notebook: Button("Notebook") { model.openPondItem(.tool(.notebook)) }
                 case .rename: Button("Rename\u{2026}") { newName = name; renaming = true }.disabled(!ponds.freshness(pond).canWrite)
                 case .leave, .delete:
                     // One item for both: the daemon says which it is (Delete Pond… or Leave Pond…) and in what words.

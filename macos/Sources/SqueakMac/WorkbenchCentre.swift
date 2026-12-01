@@ -490,7 +490,7 @@ private struct WorkbenchTabs: View {
             case .duck: if let s = model.chat(for: t), !dock.threads.isDocked(s.key.stringValue) { out.append(.chat(s)) }
             case .file: if let f = byPath[t.id] { out.append(.file(f)) }
             case .artifact: if let a = ArtifactTabID.parse(t.id) { out.append(.artifact(pond: a.pond, path: a.path)) }
-            case .duckling, .diff, .reviewAll, .notebook, .tool: break
+            case .duckling, .diff, .reviewAll, .notebook, .tool, .task: break
             }
         }
         // A listing tab is not saved: it sits at the end.
