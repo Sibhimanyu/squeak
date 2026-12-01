@@ -41,7 +41,7 @@ import {
   statusLine,
   waitingLine,
 } from "./room-voice.js";
-import { TimelineLog } from "./timeline-log.js";
+import type { TimelineLog } from "./timeline-log.js";
 import type { TimelineEvent } from "./timeline.js";
 import type { MessageAuthor, SessionRow } from "./types.js";
 import { authorOfPost } from "./chat-author.js";
@@ -433,7 +433,7 @@ export class Room extends EventEmitter {
       options.store,
       options.attachmentsDir ?? path.join(os.tmpdir(), `squeak-room-attachments-${process.pid}`),
     );
-    this.log = new TimelineLog(options.store.db);
+    this.log = options.store.timelineLog();
     this.reader = new TurnReader(this.log, this.now);
     try {
       this.store.nameUnnamedDucks();

@@ -13,6 +13,7 @@ import { buildThreadContext } from "./thread-context.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { SessionRow } from "./types.js";
 import { WorkspaceManager } from "./workspaces.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -60,7 +61,7 @@ async function server() {
     });
     return (res as any).result as { content: { text: string }[]; isError?: boolean };
   };
-  return { store, srv, project, chat, call, tool, log: new TimelineLog(store.db) };
+  return { store, srv, project, chat, call, tool, log: new TimelineLog(rawDbForTests(store)) };
 }
 
 describe("ducks", () => {
@@ -186,7 +187,7 @@ describe("ducks", () => {
       at: iso(60),
     });
     h.log.append(t.id, { type: "turn.ended", turnId: "t1", outcome: "done", at: iso(60) } as any);
-    h.store.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(iso(60), t.id);
+    rawDbForTests(h.store).prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(iso(60), t.id);
     const ranked = pond && h.srv.jobs.rank(h.project.id, "tweak the control bar");
     const top = ranked![0]!;
     expect(top.session!.id).toBe(t.id);
@@ -203,7 +204,7 @@ describe("ducks", () => {
   it("a working duck pitches in the present tense", async () => {
     const h = await server();
     const s = h.chat("Control bar");
-    h.store.db.prepare("UPDATE sessions SET status='working' WHERE id=?").run(s.id);
+    rawDbForTests(h.store).prepare("UPDATE sessions SET status='working' WHERE id=?").run(s.id);
     const [hit] = h.srv.jobs.rank(h.project.id, "tweak the control bar");
     expect(hit!.pitch).toMatch(/^am working on .* now$/);
     expect(hit!.reason).toMatch(/^is working on/);

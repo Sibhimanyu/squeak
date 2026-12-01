@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 
 import type { MessageRow } from "./types.js";
 import { Room } from "./room.js";
-import { MIGRATIONS, NativeStore } from "./store.js";
+import { NativeStore } from "./store.js";
+import { MIGRATIONS } from "./store-schema.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 describe("NativeStore", () => {
   const REMOVED = [
@@ -17,7 +19,10 @@ describe("NativeStore", () => {
     "ducks-to-pond",
   ];
   const migrationRows = (store: NativeStore) =>
-    store.db.prepare("SELECT name, at FROM host_migrations ORDER BY name").all() as { name: string; at: string }[];
+    rawDbForTests(store).prepare("SELECT name, at FROM host_migrations ORDER BY name").all() as {
+      name: string;
+      at: string;
+    }[];
 
   it("a new store and the Room built on it write no host_migrations row for the five removed one-shots", () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db");
@@ -34,7 +39,9 @@ describe("NativeStore", () => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db");
     const first = new NativeStore(file);
     for (const name of REMOVED)
-      first.db.prepare("INSERT INTO host_migrations (name, at) VALUES (?,?)").run(name, "2026-01-01T00:00:00.000Z");
+      rawDbForTests(first)
+        .prepare("INSERT INTO host_migrations (name, at) VALUES (?,?)")
+        .run(name, "2026-01-01T00:00:00.000Z");
     const before = migrationRows(first).filter((r) => REMOVED.includes(r.name));
     first.close();
     const again = new NativeStore(file);
@@ -52,7 +59,7 @@ describe("NativeStore", () => {
     const day = new Date(Date.now() - 86_400_000).toISOString();
     expect(store.helperRows(s.id, day)).toHaveLength(1);
     expect(store.helperRows(s.id, new Date(Date.now() + 1000).toISOString())).toHaveLength(0);
-    const plan = store.db
+    const plan = rawDbForTests(store)
       .prepare(
         "EXPLAIN QUERY PLAN SELECT seq FROM messages INDEXED BY messages_session_created WHERE session_id=? AND created_at>=?",
       )
@@ -97,13 +104,13 @@ describe("NativeStore", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-store-"));
     const file = path.join(dir, "nested", "native.db");
     const a = new NativeStore(file);
-    expect(a.db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
-    expect(a.db.pragma("journal_mode", { simple: true })).toBe("wal");
+    expect(rawDbForTests(a).pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
+    expect(rawDbForTests(a).pragma("journal_mode", { simple: true })).toBe("wal");
     const s = a.createSession({ cwd: "/x", agent: "claude", model: "opus-5-1m", permissionMode: "default" });
     a.close();
     const b = new NativeStore(file);
     expect(b.getSession(s.id)?.cwd).toBe("/x");
-    expect(b.db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
+    expect(rawDbForTests(b).pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
     b.close();
   });
 
@@ -112,47 +119,51 @@ describe("NativeStore", () => {
     const file = path.join(dir, "native.db");
     const old = new NativeStore(file);
     // Roll back to the schema before authors: drop the columns and the version.
-    old.db.exec("ALTER TABLE messages DROP COLUMN author_id; ALTER TABLE messages DROP COLUMN author_name;");
-    old.db.exec("ALTER TABLE queue DROP COLUMN author_id; ALTER TABLE queue DROP COLUMN author_name;");
+    rawDbForTests(old).exec(
+      "ALTER TABLE messages DROP COLUMN author_id; ALTER TABLE messages DROP COLUMN author_name;",
+    );
+    rawDbForTests(old).exec("ALTER TABLE queue DROP COLUMN author_id; ALTER TABLE queue DROP COLUMN author_name;");
     // And the stream title column, which came after.
-    old.db.exec("ALTER TABLE workspaces DROP COLUMN title;");
+    rawDbForTests(old).exec("ALTER TABLE workspaces DROP COLUMN title;");
     // And the queue's hold flag.
-    old.db.exec("ALTER TABLE queue DROP COLUMN held;");
+    rawDbForTests(old).exec("ALTER TABLE queue DROP COLUMN held;");
     // And the session archive time.
-    old.db.exec("ALTER TABLE sessions DROP COLUMN archived_at;");
+    rawDbForTests(old).exec("ALTER TABLE sessions DROP COLUMN archived_at;");
     // And the automatic-title columns.
-    old.db.exec("ALTER TABLE sessions DROP COLUMN title_auto; ALTER TABLE sessions DROP COLUMN title_tried;");
+    rawDbForTests(old).exec(
+      "ALTER TABLE sessions DROP COLUMN title_auto; ALTER TABLE sessions DROP COLUMN title_tried;",
+    );
     // And the project kind.
-    old.db.exec("ALTER TABLE projects DROP COLUMN kind;");
-    old.db.exec(
+    rawDbForTests(old).exec("ALTER TABLE projects DROP COLUMN kind;");
+    rawDbForTests(old).exec(
       "ALTER TABLE project_settings DROP COLUMN clone_dependencies; ALTER TABLE project_settings DROP COLUMN auto_compact_tokens;",
     );
-    old.db.exec("DROP TABLE timeline_events;");
-    old.db.exec("ALTER TABLE queue DROP COLUMN client_nonce;");
+    rawDbForTests(old).exec("DROP TABLE timeline_events;");
+    rawDbForTests(old).exec("ALTER TABLE queue DROP COLUMN client_nonce;");
     // Ducks own their branch: its columns are the newest migration.
-    old.db.exec(
+    rawDbForTests(old).exec(
       "ALTER TABLE sessions DROP COLUMN branch; ALTER TABLE ducks DROP COLUMN workspace_id; ALTER TABLE ducks DROP COLUMN branch;",
     );
-    old.db.exec("DROP TABLE shown_artifacts;"); // the Artifacts migration is newest
-    old.db.exec("ALTER TABLE queue DROP COLUMN room;"); // the queue's room mark is the newest
-    old.db.exec(
+    rawDbForTests(old).exec("DROP TABLE shown_artifacts;"); // the Artifacts migration is newest
+    rawDbForTests(old).exec("ALTER TABLE queue DROP COLUMN room;"); // the queue's room mark is the newest
+    rawDbForTests(old).exec(
       "ALTER TABLE project_settings DROP COLUMN ask_before_starting; ALTER TABLE project_settings DROP COLUMN max_working_ducks;",
     ); // the Task start rules are the newest
-    old.db.exec("ALTER TABLE room_posts DROP COLUMN detail; ALTER TABLE room_posts DROP COLUMN reply_to;");
-    old.db.exec("DROP TABLE pond_notebook;");
-    old.db.exec("ALTER TABLE room_posts DROP COLUMN canvases;"); // the Room canvas cards are the newest
-    old.db.exec(
+    rawDbForTests(old).exec("ALTER TABLE room_posts DROP COLUMN detail; ALTER TABLE room_posts DROP COLUMN reply_to;");
+    rawDbForTests(old).exec("DROP TABLE pond_notebook;");
+    rawDbForTests(old).exec("ALTER TABLE room_posts DROP COLUMN canvases;"); // the Room canvas cards are the newest
+    rawDbForTests(old).exec(
       "ALTER TABLE sessions DROP COLUMN title_stage; ALTER TABLE messages DROP COLUMN hidden; ALTER TABLE room_posts DROP COLUMN summary; ALTER TABLE room_posts DROP COLUMN full_body; ALTER TABLE sessions DROP COLUMN error_seen_at;",
     ); // the newest columns
-    old.db.pragma(`user_version = ${MIGRATIONS.length - 30}`);
-    old.db
+    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 30}`);
+    rawDbForTests(old)
       .prepare(
         "INSERT INTO messages (session_id,role,kind,payload,created_at) VALUES ('s','user','user/text','{}','t')",
       )
       .run();
     old.close();
     const store = new NativeStore(file);
-    expect(store.db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
+    expect(rawDbForTests(store).pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
     expect(store.messagesAfter("s")[0]).not.toHaveProperty("author");
     const q = store.enqueue("s", "later");
     expect(store.holdQueued("s", q.id, true)).toBe(true);
@@ -169,34 +180,36 @@ describe("NativeStore", () => {
     const ids = ["needs_user_permission", "needs_plan_response", "needs_user_input", "cancelling", "working"].map(
       (status) => {
         const row = old.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default" });
-        old.db.prepare("UPDATE sessions SET status=? WHERE id=?").run(status, row.id);
+        rawDbForTests(old).prepare("UPDATE sessions SET status=? WHERE id=?").run(status, row.id);
         return row.id;
       },
     );
-    old.db.exec("ALTER TABLE sessions DROP COLUMN title_auto; ALTER TABLE sessions DROP COLUMN title_tried;");
+    rawDbForTests(old).exec(
+      "ALTER TABLE sessions DROP COLUMN title_auto; ALTER TABLE sessions DROP COLUMN title_tried;",
+    );
     // And the project kind.
-    old.db.exec("ALTER TABLE projects DROP COLUMN kind;");
-    old.db.exec(
+    rawDbForTests(old).exec("ALTER TABLE projects DROP COLUMN kind;");
+    rawDbForTests(old).exec(
       "ALTER TABLE project_settings DROP COLUMN clone_dependencies; ALTER TABLE project_settings DROP COLUMN auto_compact_tokens;",
     );
-    old.db.exec("DROP TABLE timeline_events;");
-    old.db.exec("ALTER TABLE queue DROP COLUMN client_nonce;");
+    rawDbForTests(old).exec("DROP TABLE timeline_events;");
+    rawDbForTests(old).exec("ALTER TABLE queue DROP COLUMN client_nonce;");
     // Ducks own their branch: its columns are the newest migration.
-    old.db.exec(
+    rawDbForTests(old).exec(
       "ALTER TABLE sessions DROP COLUMN branch; ALTER TABLE ducks DROP COLUMN workspace_id; ALTER TABLE ducks DROP COLUMN branch;",
     );
-    old.db.exec("DROP TABLE shown_artifacts;");
-    old.db.exec("ALTER TABLE queue DROP COLUMN room;"); // the queue's room mark is the newest
-    old.db.exec(
+    rawDbForTests(old).exec("DROP TABLE shown_artifacts;");
+    rawDbForTests(old).exec("ALTER TABLE queue DROP COLUMN room;"); // the queue's room mark is the newest
+    rawDbForTests(old).exec(
       "ALTER TABLE project_settings DROP COLUMN ask_before_starting; ALTER TABLE project_settings DROP COLUMN max_working_ducks;",
     ); // the Task start rules are the newest
-    old.db.exec("ALTER TABLE room_posts DROP COLUMN detail; ALTER TABLE room_posts DROP COLUMN reply_to;");
-    old.db.exec("DROP TABLE pond_notebook;");
-    old.db.exec("ALTER TABLE room_posts DROP COLUMN canvases;"); // the Room canvas cards are the newest
-    old.db.exec(
+    rawDbForTests(old).exec("ALTER TABLE room_posts DROP COLUMN detail; ALTER TABLE room_posts DROP COLUMN reply_to;");
+    rawDbForTests(old).exec("DROP TABLE pond_notebook;");
+    rawDbForTests(old).exec("ALTER TABLE room_posts DROP COLUMN canvases;"); // the Room canvas cards are the newest
+    rawDbForTests(old).exec(
       "ALTER TABLE sessions DROP COLUMN title_stage; ALTER TABLE messages DROP COLUMN hidden; ALTER TABLE room_posts DROP COLUMN summary; ALTER TABLE room_posts DROP COLUMN full_body; ALTER TABLE sessions DROP COLUMN error_seen_at;",
     ); // the newest columns
-    old.db.pragma(`user_version = ${MIGRATIONS.length - 26}`);
+    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 26}`);
     old.close();
     const store = new NativeStore(file);
     expect(ids.map((id) => store.getSession(id)!.status)).toEqual([
@@ -226,7 +239,9 @@ describe("NativeStore", () => {
 
   it("applies only the migrations above the stored version", () => {
     const store = new NativeStore(":memory:");
-    const tables = store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as { name: string }[];
+    const tables = rawDbForTests(store).prepare("SELECT name FROM sqlite_master WHERE type='table'").all() as {
+      name: string;
+    }[];
     for (const t of ["projects", "workspaces", "sessions", "messages", "requests", "queue"]) {
       expect(tables.map((x) => x.name)).toContain(t);
     }
@@ -237,12 +252,12 @@ describe("NativeStore", () => {
     const file = path.join(dir, "native.db");
     const old = new NativeStore(file);
     const s = old.createSession({ cwd: "/x", agent: "claude", model: "m", permissionMode: "default" });
-    old.db.exec("ALTER TABLE sessions DROP COLUMN role_name; ALTER TABLE sessions DROP COLUMN role_tools;");
-    old.db.pragma(`user_version = ${MIGRATIONS.length - 5}`);
+    rawDbForTests(old).exec("ALTER TABLE sessions DROP COLUMN role_name; ALTER TABLE sessions DROP COLUMN role_tools;");
+    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 5}`);
     old.close();
     for (let pass = 0; pass < 2; pass++) {
       const store = new NativeStore(file);
-      expect(store.db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
+      expect(rawDbForTests(store).pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
       expect(store.roleOf(s.id)).toBeNull();
       const r = store.createSession({
         cwd: "/x",
@@ -261,10 +276,10 @@ describe("NativeStore", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-store-role2-"));
     const file = path.join(dir, "native.db");
     const old = new NativeStore(file);
-    old.db.pragma(`user_version = ${MIGRATIONS.length - 5}`);
+    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 5}`);
     old.close();
     const store = new NativeStore(file);
-    expect(store.db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
+    expect(rawDbForTests(store).pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
     store.close();
   });
 
@@ -306,7 +321,7 @@ describe("NativeStore", () => {
     store.addRule(s.id, { kind: "tool", value: "Edit" });
     store.close();
     store = new NativeStore(file);
-    expect(store.db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
+    expect(rawDbForTests(store).pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
     expect(store.listRules(s.id).map((r) => `${r.kind}:${r.value}`)).toEqual(["bash-prefix:npm test", "tool:Edit"]);
     expect(store.removeRule(s.id, a.id)).toBe(true);
     expect(store.listRules(s.id)).toHaveLength(1);
@@ -321,8 +336,8 @@ describe("NativeStore", () => {
     expect(made.workspaceId).toBe(ws.id);
     const stranger = store.createSession({ cwd: "/elsewhere", agent: "claude", model: "m", permissionMode: "default" });
     expect(stranger.workspaceId).toBeNull();
-    store.db.prepare("UPDATE sessions SET workspace_id=NULL WHERE id=?").run(made.id);
-    store.db.prepare("UPDATE sessions SET workspace_id='' WHERE id=?").run(stranger.id);
+    rawDbForTests(store).prepare("UPDATE sessions SET workspace_id=NULL WHERE id=?").run(made.id);
+    rawDbForTests(store).prepare("UPDATE sessions SET workspace_id='' WHERE id=?").run(stranger.id);
     expect(store.adoptWorkspaces()).toBe(1);
     expect(store.getSession(made.id)?.workspaceId).toBe(ws.id);
     expect(store.getSession(stranger.id)?.workspaceId ?? "").toBe("");
@@ -344,23 +359,26 @@ describe("NativeStore", () => {
       const inMain = old.createSession({ cwd: "/p", agent: "claude", model: "m", permissionMode: "default" });
       const d1 = old.duckForSession(onBranch.id, project.id)!;
       const d2 = old.duckForSession(inMain.id, project.id)!;
-      old.db.exec(
+      rawDbForTests(old).exec(
         "ALTER TABLE sessions DROP COLUMN branch; ALTER TABLE ducks DROP COLUMN workspace_id; ALTER TABLE ducks DROP COLUMN branch;",
       );
-      if (withoutDuckTables) old.db.exec("DROP TABLE ducks; DROP TABLE duck_sessions; DROP TABLE session_ducks;");
-      old.db.exec("DROP TABLE shown_artifacts;");
-      old.db.exec("ALTER TABLE queue DROP COLUMN room;"); // the queue's room mark is the newest
-      old.db.exec(
+      if (withoutDuckTables)
+        rawDbForTests(old).exec("DROP TABLE ducks; DROP TABLE duck_sessions; DROP TABLE session_ducks;");
+      rawDbForTests(old).exec("DROP TABLE shown_artifacts;");
+      rawDbForTests(old).exec("ALTER TABLE queue DROP COLUMN room;"); // the queue's room mark is the newest
+      rawDbForTests(old).exec(
         "ALTER TABLE project_settings DROP COLUMN ask_before_starting; ALTER TABLE project_settings DROP COLUMN max_working_ducks;",
       ); // the Task start rules are the newest
-      old.db.exec("ALTER TABLE room_posts DROP COLUMN detail; ALTER TABLE room_posts DROP COLUMN reply_to;");
-      old.db.exec("DROP TABLE pond_notebook;");
-      old.db.exec("ALTER TABLE room_posts DROP COLUMN canvases;"); // the Room canvas cards are the newest
-      old.db.exec("DROP TABLE host_migrations; DROP TABLE deleted_duck_chats;"); // the No Archived migration is the newest
-      old.db.exec(
+      rawDbForTests(old).exec(
+        "ALTER TABLE room_posts DROP COLUMN detail; ALTER TABLE room_posts DROP COLUMN reply_to;",
+      );
+      rawDbForTests(old).exec("DROP TABLE pond_notebook;");
+      rawDbForTests(old).exec("ALTER TABLE room_posts DROP COLUMN canvases;"); // the Room canvas cards are the newest
+      rawDbForTests(old).exec("DROP TABLE host_migrations; DROP TABLE deleted_duck_chats;"); // the No Archived migration is the newest
+      rawDbForTests(old).exec(
         "ALTER TABLE sessions DROP COLUMN title_stage; ALTER TABLE messages DROP COLUMN hidden; ALTER TABLE room_posts DROP COLUMN summary; ALTER TABLE room_posts DROP COLUMN full_body; ALTER TABLE sessions DROP COLUMN error_seen_at;",
       ); // the newest columns
-      old.db.pragma(`user_version = ${MIGRATIONS.length - 18}`);
+      rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 18}`);
       old.close();
       return { ws, onBranch, inMain, d1, d2 };
     };
@@ -371,7 +389,7 @@ describe("NativeStore", () => {
       const { ws, onBranch, inMain, d1, d2 } = rewind(file);
       for (let pass = 0; pass < 2; pass++) {
         const store = new NativeStore(file);
-        expect(store.db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
+        expect(rawDbForTests(store).pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
         expect(store.getSession(onBranch.id)).toMatchObject({ branch: "feat/quiet", duckId: d1.id });
         expect(store.getSession(inMain.id)!.branch).toBeUndefined();
         expect(store.duckRow(d1.id)).toMatchObject({ workspaceId: ws.id, branch: "feat/quiet" });

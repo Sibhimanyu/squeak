@@ -7,8 +7,10 @@ import { describe, expect, it } from "vitest";
 import { SessionHost } from "./host.js";
 import { NOTEBOOK_MAX_CHARS, NOTEBOOK_MAX_ENTRIES, NotebookError, PondNotebook } from "./pond-notebook.js";
 import { NativeServer } from "./server.js";
-import { MIGRATIONS, NativeStore } from "./store.js";
+import { NativeStore } from "./store.js";
+import { MIGRATIONS } from "./store-schema.js";
 import { WorkspaceManager } from "./workspaces.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 /** Memory entries (10.1): who wrote what, the pinned rule at the caps, per-entry writes, the migration and the routes. */
 
@@ -130,22 +132,22 @@ describe("migration to Memory entries", () => {
     const file = path.join(dir, "native.db");
     const old = new NativeStore(file);
     const p = old.createProject({ name: "a", rootPath: "/a", defaultBranch: "main", kind: "folder" });
-    old.db.exec(
+    rawDbForTests(old).exec(
       "ALTER TABLE pond_notebook DROP COLUMN by_kind; ALTER TABLE pond_notebook DROP COLUMN by_name; ALTER TABLE pond_notebook DROP COLUMN task_title; ALTER TABLE pond_notebook DROP COLUMN pinned;",
     );
-    const ins = old.db.prepare(
+    const ins = rawDbForTests(old).prepare(
       "INSERT INTO pond_notebook (id, project_id, text, by, created_at, last_used_at) VALUES (?,?,?,?,?,?)",
     );
     ins.run("nb_1", p.id, "from Pip", "Pip", 1, 5);
     ins.run("nb_2", p.id, "from the Owner", "owner", 2, 6);
     ins.run("nb_3", p.id, "migrated", "earlier ducks", 3, 7);
     ins.run("nb_4", p.id, "no author", null, 4, 8);
-    old.db.exec("DELETE FROM host_migrations WHERE name='backup-before-memory-entries'");
-    old.db.pragma(`user_version = ${MIGRATIONS.length - 3}`);
+    rawDbForTests(old).exec("DELETE FROM host_migrations WHERE name='backup-before-memory-entries'");
+    rawDbForTests(old).pragma(`user_version = ${MIGRATIONS.length - 3}`);
     old.close();
     for (let pass = 0; pass < 2; pass++) {
       const store = new NativeStore(file);
-      expect(store.db.pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
+      expect(rawDbForTests(store).pragma("user_version", { simple: true })).toBe(MIGRATIONS.length);
       const rows = store.notebookEntries(p.id);
       expect(rows.map((e) => [e.text, e.by.kind, e.by.name, e.pinned])).toEqual([
         ["from Pip", "duck", "", false],

@@ -19,6 +19,7 @@ import { RoomTasks } from "./room-tasks.js";
 import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
 import { WorkspaceManager } from "./workspaces.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 /** A Duck's briefing without its how-to-work tail, so these tests read the Task text itself. */
 const unbrief = (t: string): string => t.replace(/\n\nHow to work this task:(\n- [^\n]*)+/, "");
@@ -191,7 +192,7 @@ describe("attachments travel into a duck's turn", () => {
     expect(fs.readFileSync(path.join(r.duckDir, file!.slice("Attached file: ".length)), "utf8")).toBe("hello");
     // the job binds to the turn whose prompt carries the lines
     const log = (await import("./timeline-log.js")).TimelineLog;
-    new log(r.store.db).append(s.id, {
+    new log(rawDbForTests(r.store)).append(s.id, {
       type: "turn.started",
       turnId: "u1",
       promptMessageId: "m",

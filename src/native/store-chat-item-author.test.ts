@@ -6,13 +6,14 @@ import { describe, expect, it } from "vitest";
 
 import { NativeStore } from "./store.js";
 import { authorKindOf } from "./types.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 const KEY = "chat-item-author-kinds";
 const BACKUP = `backup-before-${KEY}`;
 const COLUMN_BACKUP = "backup-before-chat-item-author";
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "squeak-author-"));
 const cols = (s: NativeStore, table: string) =>
-  (s.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
+  (rawDbForTests(s).prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
 
 /** A database as the last release left it: no `author_kind` column, a guest's message and the owner's. */
 function oldDatabase(file: string): string {
@@ -21,10 +22,12 @@ function oldDatabase(file: string): string {
   s.appendMessage(session.id, "user", "user/text", { text: "mine" });
   s.appendMessage(session.id, "user", "user/text", { text: "hers" }, { id: "m1", name: "Asha" });
   s.enqueue(session.id, "queued mine");
-  s.db.exec("UPDATE messages SET author_kind=NULL; UPDATE queue SET author_kind=NULL");
-  s.db.exec("ALTER TABLE messages DROP COLUMN author_kind; ALTER TABLE queue DROP COLUMN author_kind");
-  s.db.pragma(`user_version = ${(s.db.pragma("user_version", { simple: true }) as number) - 1}`);
-  s.db.exec(`DELETE FROM host_migrations WHERE name IN ('${KEY}','${BACKUP}','${COLUMN_BACKUP}')`);
+  rawDbForTests(s).exec("UPDATE messages SET author_kind=NULL; UPDATE queue SET author_kind=NULL");
+  rawDbForTests(s).exec("ALTER TABLE messages DROP COLUMN author_kind; ALTER TABLE queue DROP COLUMN author_kind");
+  rawDbForTests(s).pragma(
+    `user_version = ${(rawDbForTests(s).pragma("user_version", { simple: true }) as number) - 1}`,
+  );
+  rawDbForTests(s).exec(`DELETE FROM host_migrations WHERE name IN ('${KEY}','${BACKUP}','${COLUMN_BACKUP}')`);
   s.close();
   for (const b of [BACKUP, COLUMN_BACKUP]) fs.rmSync(`${file}.${b}`, { force: true });
   return session.id;
@@ -57,14 +60,16 @@ describe("chat item authors: column, old rows and backfill (21.8)", () => {
     const id = oldDatabase(file);
     const s = new NativeStore(file);
     expect(s.backfillAuthorKinds()).toBe(3);
-    const kinds = s.db.prepare("SELECT author_kind AS k FROM messages ORDER BY seq").all() as Array<{ k: string }>;
+    const kinds = rawDbForTests(s).prepare("SELECT author_kind AS k FROM messages ORDER BY seq").all() as Array<{
+      k: string;
+    }>;
     expect(kinds.map((r) => r.k)).toEqual(["owner", "person"]);
     const [mine, hers] = s.messagesAfter(id, 0);
     expect(authorKindOf(mine!)).toBe("owner");
     expect(authorKindOf(hers!)).toBe("person");
     expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(true);
     const copy = new NativeStore(`${file}.${BACKUP}`);
-    expect(copy.db.prepare("SELECT author_kind AS k FROM messages ORDER BY seq").all()).toEqual([
+    expect(rawDbForTests(copy).prepare("SELECT author_kind AS k FROM messages ORDER BY seq").all()).toEqual([
       { k: null },
       { k: null },
     ]);
@@ -95,7 +100,9 @@ describe("chat item authors: column, old rows and backfill (21.8)", () => {
     oldDatabase(file);
     const bad = new Failing(file);
     expect(bad.backfillAuthorKinds()).toBeNull();
-    expect(bad.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE author_kind IS NOT NULL").get()).toEqual({ n: 0 });
+    expect(
+      rawDbForTests(bad).prepare("SELECT COUNT(*) AS n FROM messages WHERE author_kind IS NOT NULL").get(),
+    ).toEqual({ n: 0 });
     expect(bad.migrationDone(KEY)).toBe(false);
     bad.close();
     expect(fs.existsSync(`${file}.${BACKUP}`)).toBe(false);

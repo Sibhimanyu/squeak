@@ -5,6 +5,7 @@ import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 
 import { NativeStore } from "./store.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 const BACKUP = "backup-before-idempotency-keys";
 
@@ -16,10 +17,10 @@ function tmp(): string {
 function oldDatabase(file: string): void {
   const s = new NativeStore(file);
   s.createProject({ name: "kept", rootPath: "/tmp/kept", defaultBranch: "main" });
-  s.db.exec("DROP TABLE idempotency_keys");
-  s.db.exec(`DELETE FROM host_migrations WHERE name='${BACKUP}'`);
-  const version = s.db.pragma("user_version", { simple: true }) as number;
-  s.db.pragma(`user_version = ${version - 4}`);
+  rawDbForTests(s).exec("DROP TABLE idempotency_keys");
+  rawDbForTests(s).exec(`DELETE FROM host_migrations WHERE name='${BACKUP}'`);
+  const version = rawDbForTests(s).pragma("user_version", { simple: true }) as number;
+  rawDbForTests(s).pragma(`user_version = ${version - 4}`);
   s.close();
   fs.rmSync(`${file}.${BACKUP}`, { force: true });
 }

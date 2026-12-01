@@ -11,6 +11,7 @@ import { authorKindOf, type Runner, type RunnerHooks, type SessionRow } from "./
 import { NEUTRAL_DUCK_NAME, Room } from "./room.js";
 import { roomMoments } from "./room-moments.js";
 import { NativeStore } from "./store.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 function rig() {
   const store = new NativeStore(":memory:");
@@ -58,7 +59,7 @@ describe("room sender names", () => {
   it("with no Duck identity the sender is a neutral 'A Duck', never the chat title", () => {
     const { store, room, project, chat } = rig();
     const s = chat("Pending Changes Request");
-    store.db.prepare("DELETE FROM duck_sessions WHERE session_id=?").run(s.id);
+    rawDbForTests(store).prepare("DELETE FROM duck_sessions WHERE session_id=?").run(s.id);
     const row = room.agentPost(s, { kind: "message", text: "hello" });
     const [post] = room.toPosts(project.id, [row!]);
     expect(post!.author.name).toBe(NEUTRAL_DUCK_NAME);
@@ -70,7 +71,7 @@ describe("room sender names", () => {
     const { store, room, project, chat } = rig();
     const from = chat("Sender chat");
     const to = chat("Pending Changes Request");
-    store.db.prepare("DELETE FROM duck_sessions WHERE session_id=?").run(to.id);
+    rawDbForTests(store).prepare("DELETE FROM duck_sessions WHERE session_id=?").run(to.id);
     const row = room.agentPost(from, { kind: "handoff", text: "take this", toSessionId: to.id } as never);
     const [post] = room.toPosts(project.id, [row!]);
     expect(post!.toName).toBe(NEUTRAL_DUCK_NAME);

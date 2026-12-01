@@ -157,11 +157,7 @@ export class Planner {
 
   backlog(projectId: string): BacklogItem[] {
     this.project(projectId);
-    return (
-      this.store.db
-        .prepare("SELECT * FROM backlog WHERE project_id=? ORDER BY created_at DESC, id")
-        .all(projectId) as Row[]
-    ).map((r) => ({
+    return this.store.backlogRows(projectId).map((r) => ({
       id: r.id as string,
       projectId: r.project_id as string,
       title: r.title as string,
@@ -178,21 +174,19 @@ export class Planner {
         ? body.title.trim().slice(0, MAX_TITLE)
         : prompt.split("\n")[0]!.slice(0, 80);
     const item: BacklogItem = { id: randomUUID(), projectId, title, prompt, createdAt: this.now().toISOString() };
-    this.store.db
-      .prepare("INSERT INTO backlog (id,project_id,title,prompt,created_at) VALUES (?,?,?,?,?)")
-      .run(item.id, projectId, title, prompt, item.createdAt);
+    this.store.insertBacklog(item.id, projectId, title, prompt, item.createdAt);
     return item;
   }
 
   removeBacklog(id: string): void {
-    if (this.store.db.prepare("DELETE FROM backlog WHERE id=?").run(id).changes === 0) {
+    if (this.store.deleteBacklog(id) === 0) {
       throw new PlannerError("no such backlog item", 404);
     }
   }
 
   /** Starts the item as a chat (a new workspace unless asked otherwise); it leaves the backlog once started. */
   async startBacklog(id: string, body: Record<string, unknown>): Promise<SessionRow> {
-    const r = this.store.db.prepare("SELECT * FROM backlog WHERE id=?").get(id) as Row | undefined;
+    const r = this.store.backlogRow(id);
     if (!r) throw new PlannerError("no such backlog item", 404);
     const agent = body.agent === "codex" ? "codex" : body.agent === "claude" ? "claude" : null;
     if (!agent) throw new PlannerError("agent must be claude or codex");
@@ -206,7 +200,7 @@ export class Planner {
       title: r.title as string,
       text: r.prompt as string,
     });
-    this.store.db.prepare("DELETE FROM backlog WHERE id=?").run(id);
+    this.store.deleteBacklog(id);
     return session;
   }
 
@@ -243,13 +237,11 @@ export class Planner {
 
   routines(projectId: string): Routine[] {
     this.project(projectId);
-    return (
-      this.store.db.prepare("SELECT * FROM routines WHERE project_id=? ORDER BY created_at, id").all(projectId) as Row[]
-    ).map((r) => this.routine(r));
+    return this.store.routineRowsOfProject(projectId).map((r) => this.routine(r));
   }
 
   private getRoutine(id: string): Routine {
-    const r = this.store.db.prepare("SELECT * FROM routines WHERE id=?").get(id) as Row | undefined;
+    const r = this.store.routineRow(id);
     if (!r) throw new PlannerError("no such routine", 404);
     return this.routine(r);
   }
@@ -278,48 +270,39 @@ export class Planner {
     this.project(projectId);
     const f = this.readFields(body);
     const id = randomUUID();
-    this.store.db
-      .prepare(
-        "INSERT INTO routines (id,project_id,title,prompt,schedule,agent,model,permission_mode,new_workspace,enabled,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-      )
-      .run(
-        id,
-        projectId,
-        f.title,
-        f.prompt,
-        JSON.stringify(f.schedule),
-        f.agent,
-        f.model,
-        f.permissionMode,
-        f.newWorkspace ? 1 : 0,
-        f.enabled ? 1 : 0,
-        this.now().toISOString(),
-      );
+    this.store.insertRoutine({
+      id,
+      projectId,
+      title: f.title,
+      prompt: f.prompt,
+      schedule: JSON.stringify(f.schedule),
+      agent: f.agent,
+      model: f.model,
+      permissionMode: f.permissionMode,
+      newWorkspace: f.newWorkspace,
+      enabled: f.enabled,
+      createdAt: this.now().toISOString(),
+    });
     return this.getRoutine(id);
   }
 
   updateRoutine(id: string, body: Record<string, unknown>): Routine {
     const f = this.readFields(body, this.getRoutine(id));
-    this.store.db
-      .prepare(
-        "UPDATE routines SET title=?,prompt=?,schedule=?,agent=?,model=?,permission_mode=?,new_workspace=?,enabled=? WHERE id=?",
-      )
-      .run(
-        f.title,
-        f.prompt,
-        JSON.stringify(f.schedule),
-        f.agent,
-        f.model,
-        f.permissionMode,
-        f.newWorkspace ? 1 : 0,
-        f.enabled ? 1 : 0,
-        id,
-      );
+    this.store.updateRoutine(id, {
+      title: f.title,
+      prompt: f.prompt,
+      schedule: JSON.stringify(f.schedule),
+      agent: f.agent,
+      model: f.model,
+      permissionMode: f.permissionMode,
+      newWorkspace: f.newWorkspace,
+      enabled: f.enabled,
+    });
     return this.getRoutine(id);
   }
 
   removeRoutine(id: string): void {
-    if (this.store.db.prepare("DELETE FROM routines WHERE id=?").run(id).changes === 0) {
+    if (this.store.deleteRoutine(id) === 0) {
       throw new PlannerError("no such routine", 404);
     }
   }
@@ -340,16 +323,12 @@ export class Planner {
         title: r.title,
         text: `[Routine "${r.title}", started by Squeak on its schedule.]\n\n${r.prompt}`,
       });
-      this.store.db
-        .prepare("UPDATE routines SET last_run_at=?, last_session_id=?, last_error=NULL WHERE id=?")
-        .run(at, session.id, id);
+      this.store.markRoutineRan(id, at, session.id);
       return session;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       // A failed run still counts as this occurrence: it is not retried every minute.
-      this.store.db
-        .prepare("UPDATE routines SET last_run_at=?, last_error=? WHERE id=?")
-        .run(at, message.slice(0, 500), id);
+      this.store.markRoutineFailed(id, at, message.slice(0, 500));
       throw error;
     } finally {
       this.running.delete(id);
@@ -359,7 +338,8 @@ export class Planner {
   /** Every enabled routine whose latest occurrence is after its last run (or its creation). */
   due(): string[] {
     const now = this.now();
-    return (this.store.db.prepare("SELECT * FROM routines WHERE enabled=1").all() as Row[])
+    return this.store
+      .enabledRoutineRows()
       .filter((r) => {
         const created = new Date(r.created_at as string);
         const last = r.last_run_at ? new Date(r.last_run_at as string) : created;

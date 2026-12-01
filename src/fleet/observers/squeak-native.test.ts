@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { NativeStore } from "../../native/store.js";
 import { SqueakNativeObserver, claudeProjectFolder, summarizeRequest } from "./squeak-native.js";
+import { rawDbForTests } from "../../native/store-test-support.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -31,7 +32,7 @@ describe("SqueakNativeObserver", () => {
     const { store, observer, dir } = setup();
     const make = (status: string, ended = false) => {
       const s = store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default" });
-      store.db
+      rawDbForTests(store)
         .prepare("UPDATE sessions SET status=?, last_turn_ended_at=? WHERE id=?")
         .run(status, ended ? "2026-11-08T10:00:00.000Z" : null, s.id);
       return s.id;
@@ -69,7 +70,7 @@ describe("SqueakNativeObserver", () => {
     store.setAgentSessionId(s.id, "agent-123");
     store.appendMessage(s.id, "user", "user/text", { text: `${"word ".repeat(30)}` });
     store.createRequest(s.id, "tool", { toolName: "Bash", input: { command: "rm -rf build" } });
-    store.db.prepare("UPDATE sessions SET status='awaiting_approval' WHERE id=?").run(s.id);
+    rawDbForTests(store).prepare("UPDATE sessions SET status='awaiting_approval' WHERE id=?").run(s.id);
 
     const [observed] = observer.observe();
     expect(observed).toMatchObject({

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { DUCK_NAMES, FUN_DUCK_NAMES, INDIAN_DUCK_NAMES, pickDuckName } from "./duck-names.js";
 import { Room } from "./room.js";
 import { NativeStore } from "./store.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 function rig() {
   const store = new NativeStore(":memory:");
@@ -62,12 +63,12 @@ describe("Duck names from the host", () => {
     const r = rig();
     const s = r.chat("Claude");
     const d = r.store.duckForSession(s.id, r.project.id)!;
-    r.store.db.prepare("UPDATE ducks SET name=NULL, state='closed' WHERE id=?").run(d.id);
+    rawDbForTests(r.store).prepare("UPDATE ducks SET name=NULL, state='closed' WHERE id=?").run(d.id);
     new Room({ store: r.store, ownerName: () => "Sam" });
     const after = r.store.duckRow(d.id)!;
     expect(after.name).toBeNull(); // an old nameless Closed row waits for the 08.1c copy
     expect(after.state).toBe("closed");
-    r.store.db.prepare("UPDATE ducks SET name=NULL, state='open' WHERE id=?").run(d.id);
+    rawDbForTests(r.store).prepare("UPDATE ducks SET name=NULL, state='open' WHERE id=?").run(d.id);
     new Room({ store: r.store, ownerName: () => "Sam" });
     expect(r.store.duckRow(d.id)!.name).toBeTruthy();
   });
@@ -109,7 +110,7 @@ describe("Duck-to-Duck posts name the receiver", () => {
     const row = r.room.post({ ...base, text: "hi", toSessionId: to.id });
     expect(r.room.toPosts(r.project.id, [row])[0]!.toName).toBe(toDuck.name);
     const loose = r.chat("Loose chat");
-    r.store.db.prepare("DELETE FROM duck_sessions WHERE session_id=?").run(loose.id);
+    rawDbForTests(r.store).prepare("DELETE FROM duck_sessions WHERE session_id=?").run(loose.id);
     const row2 = r.room.post({ ...base, text: "yo", toSessionId: loose.id });
     expect(r.room.toPosts(r.project.id, [row2])[0]!.toName).toBe("A Duck");
   });
@@ -160,10 +161,10 @@ describe("A Closed Duck keeps its name", () => {
     r.room.setOpen(s.id, false);
     expect(r.room.toPosts(r.project.id, [row])[0]!.author.name).toBe(worn);
     // A stored-name-less row falls back to the last name, then the title.
-    r.store.db.prepare("UPDATE room_posts SET author_name='' WHERE id=?").run(row.id);
+    rawDbForTests(r.store).prepare("UPDATE room_posts SET author_name='' WHERE id=?").run(row.id);
     const bare = r.store.roomPostById(row.id)!;
     expect(r.room.senderName(bare)).toBe(worn);
-    r.store.db.prepare("UPDATE ducks SET name=NULL, last_name=NULL WHERE id=?").run(duck.id);
+    rawDbForTests(r.store).prepare("UPDATE ducks SET name=NULL, last_name=NULL WHERE id=?").run(duck.id);
     expect(r.room.senderName(bare)).toBe("Fix the login");
   });
 
@@ -189,7 +190,7 @@ describe("Closed Ducks keep their names (08.1c)", () => {
     const p = store.createProject({ name: "app", rootPath: path.dirname(file), defaultBranch: "main", kind: "folder" });
     const open = store.createDuck({ projectId: p.id, name: "Pixel" });
     const closed = store.createDuck({ projectId: p.id, name: "Temp", state: "closed" });
-    store.db.prepare("UPDATE ducks SET name=NULL, last_name=? WHERE id=?").run(lastName, closed.id);
+    rawDbForTests(store).prepare("UPDATE ducks SET name=NULL, last_name=? WHERE id=?").run(lastName, closed.id);
     return { store, p, open, closed };
   }
   const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "names-08-1c-"));
@@ -224,7 +225,7 @@ describe("Closed Ducks keep their names (08.1c)", () => {
     const dir = tmp();
     const { store, p, closed } = seed(path.join(dir, "native.db"), "Kiwi");
     const other = store.createDuck({ projectId: p.id, name: "Temp2", state: "closed" });
-    store.db.prepare("UPDATE ducks SET name=NULL, last_name='Kiwi' WHERE id=?").run(other.id);
+    rawDbForTests(store).prepare("UPDATE ducks SET name=NULL, last_name='Kiwi' WHERE id=?").run(other.id);
     expect(store.keepClosedDuckNames()).toBe(2);
     const names = [closed.id, other.id].map((id) => store.duckRow(id)?.name?.toLowerCase());
     expect(new Set(names).size).toBe(2);

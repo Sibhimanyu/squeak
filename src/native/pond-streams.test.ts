@@ -10,6 +10,7 @@ import { Placement } from "./placement.js";
 import { SetUpCopies } from "./set-up-copies.js";
 import { NativeStore } from "./store.js";
 import { WorkspaceManager } from "./workspaces.js";
+import { rawDbForTests } from "./store-test-support.js";
 
 function rig() {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pond-streams-")));
@@ -77,7 +78,7 @@ describe("streamsOf", () => {
     r.store.setStatus(busy.s.id, "working");
     // Pin the clocks: both chats can change inside one millisecond.
     const setAt = (id: string, at: string) =>
-      r.store.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(at, id);
+      rawDbForTests(r.store).prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(at, id);
     setAt(quiet.s.id, "2026-12-01T00:00:00.000Z");
     setAt(busy.s.id, "2026-12-01T00:05:00.000Z");
     const views = r.streams.streamsOf(r.project.id);
