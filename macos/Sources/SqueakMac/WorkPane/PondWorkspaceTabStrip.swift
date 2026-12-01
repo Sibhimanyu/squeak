@@ -189,6 +189,10 @@ struct PondItemLabel {
             title = "Notebook"
             help = "Pond Notebook"
             symbol = "book.closed"
+        case .task:
+            title = "Task"
+            help = title
+            symbol = "checklist"
         case .duckling:
             title = "Duckling"
             help = title

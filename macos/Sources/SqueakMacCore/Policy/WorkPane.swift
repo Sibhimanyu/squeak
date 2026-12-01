@@ -162,7 +162,7 @@ public struct ToolPopoutState: Equatable, Sendable {
     /// (or a tool without a tab) is open.
     @discardableResult
     public mutating func expand() -> Expansion? {
-        guard let open, open.hasPreview else { return nil }
+        guard let open, open.canExpand else { return nil }
         let selection = pick
         if let selection { tabPicks[open] = selection } else { tabPicks[open] = nil }
         close()
@@ -179,8 +179,9 @@ public struct ToolPopoutState: Equatable, Sendable {
 }
 
 public enum ToolPopoutMetrics {
-    public static let listWidth: Double = 380
-    public static let previewWidth: Double = 380
+    /// The mock's numbers (docs/mocks/2026-11-30/popouts-and-memory): 340 for the list, 740 once a preview sits beside it.
+    public static let listWidth: Double = 340
+    public static let previewWidth: Double = 400
     public static let height: Double = 460
     /// The popout's width: the list alone, or list + preview once an item is picked.
     public static func width(grown: Bool) -> Double { grown ? listWidth + previewWidth : listWidth }

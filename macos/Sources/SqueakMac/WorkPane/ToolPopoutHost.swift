@@ -48,7 +48,7 @@ private struct ToolPopoutContent: View {
             Image(systemName: tool.symbol).font(.system(size: 14)).foregroundStyle(Theme.muted).accessibilityHidden(true)
             Text(verbatim: tool.title).font(Typo.label).foregroundStyle(Theme.ink)
             Spacer(minLength: Space.m)
-            if tool.hasPreview { ExpandButton { RailPopoverState.shared.expand(model: model) } }
+            if tool.canExpand { ExpandButton { RailPopoverState.shared.expand(model: model) } }
         }
         .padding(.horizontal, Space.m).frame(height: 40)
     }

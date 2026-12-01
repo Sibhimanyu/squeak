@@ -25,6 +25,26 @@ struct ToolHost: View {
     }
 
     var body: some View {
+        Group {
+            if tool == .notebook { notebook } else { listAndPreview }
+        }
+        .frame(maxHeight: .infinity)
+        .background(Theme.bg)
+    }
+
+    /// The Pond Notebook, unchanged (spec 10 redesigns it): the popout fills with it, the tab gives it a reading column.
+    @ViewBuilder private var notebook: some View {
+        if let workspace = model.pondWorkspace {
+            ScrollView {
+                PondNotebookSection(project: workspace.project)
+                    .frame(maxWidth: container == .tab ? 640 : .infinity, alignment: .leading)
+                    .padding(container == .tab ? Space.l : Space.m)
+                    .frame(maxWidth: .infinity, alignment: .top)
+            }
+        }
+    }
+
+    private var listAndPreview: some View {
         HStack(spacing: 0) {
             list
             if tool.hasPreview {
@@ -32,8 +52,6 @@ struct ToolHost: View {
                 preview
             }
         }
-        .frame(maxHeight: .infinity)
-        .background(Theme.bg)
     }
 
     @ViewBuilder private var list: some View {
@@ -42,7 +60,7 @@ struct ToolHost: View {
         case .changes: RailChangesPopover(scope: scope, pick: pick)
         case .files: RailFilesPopover(scope: scope, pick: pick)
         case .artifacts: RailArtifactsPopover(scope: scope, pick: pick)
-        case .tasks: RailTasksPopover(close: { popouts.close() })
+        case .tasks: RailTasksPopover(pick: pick)
         case .notebook, .terminal: EmptyView()
         }
     }

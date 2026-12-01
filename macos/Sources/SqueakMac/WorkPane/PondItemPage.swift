@@ -54,17 +54,16 @@ struct PondItemPage: View {
                     unavailable("This artifact is unavailable.")
                 }
             case .notebook:
-                ScrollView {
-                    PondNotebookSection(project: workspace.project)
-                        .frame(maxWidth: 640, alignment: .leading)
-                        .padding(Space.l).frame(maxWidth: .infinity, alignment: .top)
-                }
+                // A Notebook tab saved before spec 09.2: the same host as the expanded tool.
+                if let scope = WorkPaneActions.scope(model: model) { ToolHost(tool: .notebook, scope: scope, container: .tab) }
             case .tool:
                 if let tool = item.railTool, let scope = WorkPaneActions.scope(model: model) {
                     ToolHost(tool: tool, scope: scope, container: .tab)
                 } else {
                     unavailable("This tool is unavailable here.")
                 }
+            case .task:
+                RailTaskPreview(taskId: item.id, workspace: workspace)
             case .duckling:
                 if let source = item.ducklingSource, let key = SessionKey(stringValue: source.session), let parent = model.session(key) {
                     DucklingPanel(session: parent, chip: model.ducklings(for: parent)?.items.first { $0.id == source.task }, taskId: source.task, centred: true)

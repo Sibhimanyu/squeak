@@ -15,8 +15,8 @@ struct WorkPaneRail: View {
         let shown = store.pane.current == scope.key ? store.pane.shown : nil
         VStack(spacing: CGFloat(RailMetrics.spacing)) {
             // Flow per icon: Changes, Files and Artifacts open the one popout under the icon (pick an item: it previews beside the
-            // list; Expand makes the tool a tab); Tasks opens its list in the same popout (pick one: its Duck opens); Notebook
-            // opens the Pond Notebook as a tab; Terminal opens or closes the side pane.
+            // list; Expand makes the tool a tab); Tasks previews the picked Task there (its Open Duck opens the Duck); Notebook opens
+            // the Pond Notebook in the same popout; Terminal opens or closes the side pane.
             ForEach(RailTool.shown) { tool in
                 switch tool.opens {
                 case .popout:
@@ -25,10 +25,6 @@ struct WorkPaneRail: View {
                     }
                     .help(tool.title)
                     .toolPopout(tool, scope: scope)
-                case .tab:
-                    let selected = model.pondWorkspace.map { model.tabStore.currentPondItem($0.project.id) == .notebook } ?? false
-                    RailButton(title: tool.title, symbol: tool.symbol, selected: selected, badge: nil) { model.openPondItem(.notebook) }
-                        .help("Open the Pond Notebook")
                 case .pane:
                     RailButton(title: tool.title, symbol: tool.symbol, selected: shown == .terminal, badge: nil) {
                         TerminalActions.toggle(AppModel.shared)

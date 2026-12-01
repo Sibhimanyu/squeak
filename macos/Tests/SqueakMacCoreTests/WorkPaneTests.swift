@@ -103,7 +103,7 @@ import Testing
 
     @Test func everyListToolOpensAsAPopoutAndTheRailTogglesIt() {
         var state = ToolPopoutState()
-        for tool in [RailTool.changes, .files, .artifacts, .tasks] {
+        for tool in [RailTool.changes, .files, .artifacts, .tasks, .notebook] {
             #expect(tool.opens == .popout)
             state.toggle(tool)
             #expect(state.isOpen(tool))
@@ -126,13 +126,43 @@ import Testing
         #expect(state.pick == nil)
     }
 
-    @Test func tasksHasNoPreviewSoPickingDoesNothingAndThereIsNoExpand() {
+    @Test func popoutSizesFollowTheMock() {
+        #expect(ToolPopoutMetrics.width(grown: false) == 340)
+        #expect(ToolPopoutMetrics.width(grown: true) == 740)
+        #expect(ToolPopoutMetrics.height == 460)
+    }
+
+    @Test func pickingATaskPreviewsItInThePopoutAndExpandKeepsTheSelection() {
         var state = ToolPopoutState()
         state.toggle(.tasks)
+        state.pick(.task("t1"))
+        #expect(state.isGrown && state.pick == .task("t1"))
+        let made = state.expand()
+        #expect(made == ToolPopoutState.Expansion(tab: .tool(.tasks), selection: .task("t1")))
+        #expect(state.open == nil && state.tabPick(.tasks) == .task("t1"))
+        // A picked Task is a selection, never a tab of its own.
+        #expect(!TabItem.task("t1").isPondItem)
+    }
+
+    @Test func openDuckStillResolvesTheDuckOfAPickedTask() {
+        let rows = [
+            RailTaskRow(id: "t1", title: "A", state: .working, duckName: "Pip", duckSessionId: "s1"),
+            RailTaskRow(id: "t2", title: "B", state: .waiting, duckName: nil, duckSessionId: nil),
+        ]
+        #expect(RailTasks.duckSessionId(forTask: "t1", in: rows) == "s1")
+        #expect(RailTasks.duckSessionId(forTask: "t2", in: rows) == nil)
+        #expect(RailTasks.duckSessionId(forTask: "gone", in: rows) == nil)
+    }
+
+    @Test func theNotebookOpensAsAPopoutWithExpandButNoPreview() {
+        var state = ToolPopoutState()
+        state.toggle(.notebook)
+        #expect(state.isOpen(.notebook) && !state.isGrown)
+        #expect(RailTool.notebook.canExpand && !RailTool.notebook.hasPreview)
         state.pick(.file("x"))
-        #expect(!state.isGrown)
-        #expect(state.expand() == nil)
-        #expect(state.open == .tasks)
+        #expect(state.pick == nil)
+        #expect(state.expand() == ToolPopoutState.Expansion(tab: .tool(.notebook), selection: nil))
+        #expect(!RailTool.terminal.canExpand)
     }
 
     @Test func expandMakesATabWithTheSameSelectionAndClosesThePopout() {
@@ -179,7 +209,7 @@ import Testing
         let tab = TabItem.tool(.changes)
         #expect(tab != .tool(.files))
         #expect(tab.railTool == .changes)
-        #expect(TabItem.notebook.railTool == nil)
+        #expect(TabItem.notebook.railTool == nil)  // a Notebook tab saved before 09.2 still reads
         let back = try JSONDecoder().decode(TabItem.self, from: JSONEncoder().encode(tab))
         #expect(back == tab)
     }
@@ -187,8 +217,8 @@ import Testing
     /// Tools provide content, never containers: only the popout host (and the strip's own menus) may choose a popover.
     @Test func noToolViewChoosesItsOwnContainer() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/SqueakMac/WorkPane")
-        let walker = try #require(FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil))
+            .appendingPathComponent("Sources/SqueakMac")
+        let walker = try #require(FileManager.default.enumerator(at: root.appendingPathComponent("WorkPane"), includingPropertiesForKeys: nil))
         var hits: [String] = []
         var seen = 0
         for case let url as URL in walker where url.pathExtension == "swift" {
@@ -199,6 +229,9 @@ import Testing
             let text = try String(contentsOf: url, encoding: .utf8)
             for needle in [".popover(", ".sheet(", "NSPopover"] where text.contains(needle) { hits.append("\(name): \(needle)") }
         }
+        // The Notebook is hosted through ToolHost now: its own view must not pick a container either.
+        let notebook = try String(contentsOf: root.appendingPathComponent("Ponds/PondNotebookSection.swift"), encoding: .utf8)
+        for needle in [".popover(", ".sheet(", "NSPopover"] where notebook.contains(needle) { hits.append("PondNotebookSection.swift: \(needle)") }
         #expect(seen > 5)
         #expect(hits.isEmpty, "\(hits)")
     }
