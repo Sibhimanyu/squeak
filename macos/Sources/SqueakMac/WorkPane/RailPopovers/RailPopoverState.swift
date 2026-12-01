@@ -8,21 +8,43 @@ import SqueakMacCore
 @MainActor @Observable
 final class RailPopoverState {
     static let shared = RailPopoverState()
-    private(set) var open: RailTool?
+    /// The pure popout state (`ToolPopoutState`): which tool is open, what it previews, what each expanded tab shows.
+    private(set) var state = ToolPopoutState()
+    var open: RailTool? { state.open }
     /// Set by a Duck's Stream chip: the Changes list shows that Stream only. Cleared whenever the list closes, so the rail's own
     /// Changes button always opens the whole list.
     var changesFilter: RailChangeFilter?
 
-    func toggle(_ tool: RailTool) { changesFilter = nil; open = open == tool ? nil : tool }
-    func close() { changesFilter = nil; open = nil }
+    func toggle(_ tool: RailTool) { changesFilter = nil; state.toggle(tool) }
+    func close() { changesFilter = nil; state.close() }
 
-    func isOpen(_ tool: RailTool) -> Bool { open == tool }
+    func isOpen(_ tool: RailTool) -> Bool { state.isOpen(tool) }
     func set(_ tool: RailTool, open on: Bool) {
-        if on { open = tool } else if open == tool { open = nil; changesFilter = nil }
+        state.set(tool, open: on)
+        if !on && !state.isOpen(tool) { changesFilter = nil }
     }
 
     /// A chip was clicked: opens Changes narrowed to its Stream (or the Pond's own folder).
-    func showChanges(_ filter: RailChangeFilter) { changesFilter = filter; open = .changes }
+    func showChanges(_ filter: RailChangeFilter) { changesFilter = filter; state.set(.changes, open: true) }
+
+    /// A row was picked: previews in the popout (or in the expanded tab of `tool`).
+    func pick(_ item: TabItem, in container: ToolContainer, tool: RailTool) {
+        switch container {
+        case .popout: state.pick(item)
+        case .tab: state.pickInTab(tool, item)
+        }
+    }
+
+    /// Expand: the popout's tool, with its selected item, becomes a Pond tab.
+    func expand(model: AppModel) {
+        var next = state
+        guard let made = next.expand() else { return }
+        state = next
+        changesFilter = nil
+        model.openPondItem(made.tab)
+    }
+
+    func tabClosed(_ tool: RailTool) { state.tabClosed(tool) }
 }
 
 /// Every Duck's changed files in a Pond, from the host (`GET /native/projects/<id>/changes`). Kept warm by the rail from the

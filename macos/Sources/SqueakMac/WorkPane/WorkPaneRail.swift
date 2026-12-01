@@ -14,19 +14,17 @@ struct WorkPaneRail: View {
         let popovers = RailPopoverState.shared
         let shown = store.pane.current == scope.key ? store.pane.shown : nil
         VStack(spacing: CGFloat(RailMetrics.spacing)) {
-            // Flow per icon: Changes, Files and Artifacts open a one-shot list under the icon (pick an item: it opens as a tab);
-            // Tasks opens a one-shot list of open Tasks (pick one: its Duck opens); Notebook opens the Pond Notebook as a tab;
-            // Terminal opens or closes the side pane.
+            // Flow per icon: Changes, Files and Artifacts open the one popout under the icon (pick an item: it previews beside the
+            // list; Expand makes the tool a tab); Tasks opens its list in the same popout (pick one: its Duck opens); Notebook
+            // opens the Pond Notebook as a tab; Terminal opens or closes the side pane.
             ForEach(RailTool.shown) { tool in
                 switch tool.opens {
-                case .popover:
+                case .popout:
                     RailButton(title: tool.title, symbol: tool.symbol, selected: popovers.isOpen(tool), badge: badge(tool)) {
                         popovers.toggle(tool)
                     }
                     .help(tool.title)
-                    .popover(isPresented: Binding(get: { popovers.isOpen(tool) }, set: { popovers.set(tool, open: $0) }), arrowEdge: .leading) {
-                        popover(tool)
-                    }
+                    .toolPopout(tool, scope: scope)
                 case .tab:
                     let selected = model.pondWorkspace.map { model.tabStore.currentPondItem($0.project.id) == .notebook } ?? false
                     RailButton(title: tool.title, symbol: tool.symbol, selected: selected, badge: nil) { model.openPondItem(.notebook) }
@@ -56,17 +54,6 @@ struct WorkPaneRail: View {
     private func badge(_ tool: RailTool) -> String? {
         guard tool == .changes else { return nil }
         return WorkPaneMetrics.badge(count: RailChanges.total(RailChangesSource.sections(scope: scope, model: model)))
-    }
-
-    @ViewBuilder private func popover(_ tool: RailTool) -> some View {
-        let close = { RailPopoverState.shared.close() }
-        switch tool {
-        case .changes: RailChangesPopover(scope: scope, close: close)
-        case .files: RailFilesPopover(scope: scope, close: close)
-        case .artifacts: RailArtifactsPopover(scope: scope, close: close)
-        case .tasks: RailTasksPopover(close: close)
-        case .notebook, .terminal: EmptyView()
-        }
     }
 }
 

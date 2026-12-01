@@ -76,6 +76,15 @@ import SqueakMacCore
         return true
     }
 
+    /// The scope an expanded tool's tab draws its list for: the Duck on screen, else the Pond page, else the open Pond itself.
+    static func scope(model: AppModel) -> WorkPaneScope? {
+        if model.focus.page == .chat, let session = model.selectedSession, isDuckView(session) { return .duck(session) }
+        if let pond = pondScope(model: model) { return .pond(pond) }
+        guard let workspace = model.pondWorkspace else { return nil }
+        return .pond(PondWorkScope(
+            key: workspace.pond, projectId: workspace.project.id, name: PondsModel.shared.name(key: workspace.pond), root: workspace.project.rootPath))
+    }
+
     /// The key of the new-layout page on screen (a Pond page or a Duck view); nil in the classic layout and elsewhere.
     private static func pageKey(model: AppModel) -> String? {
         if let pond = pondScope(model: model) { return pond.paneKey }

@@ -180,6 +180,11 @@ struct PondItemLabel {
             title = artifact?.name ?? ChangesPresentation.fileName(path)
             help = path
             symbol = "photo.on.rectangle"
+        case .tool:
+            let tool = item.railTool
+            title = tool?.title ?? "Tool"
+            help = title
+            symbol = tool?.symbol ?? "square.grid.2x2"
         case .notebook:
             title = "Notebook"
             help = "Pond Notebook"

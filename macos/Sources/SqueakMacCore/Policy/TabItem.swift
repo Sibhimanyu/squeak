@@ -3,7 +3,7 @@ import Foundation
 /// One tab of a Pond's strip, by identity: a Duck (its Duck id, so the tab follows the Duck to its newest chat), a file,
 /// a canvas or artifact, or a duckling the person clicked. Never a chat key, except for a chat no Duck owns (`chat:<key>`).
 public struct TabItem: Codable, Hashable, Sendable {
-    public enum Kind: String, Codable, Sendable { case duck, file, artifact, duckling, diff, reviewAll, notebook }
+    public enum Kind: String, Codable, Sendable { case duck, file, artifact, duckling, diff, reviewAll, notebook, tool }
     public var kind: Kind
     public var id: String
     /// The Stream a diff or review tab reads (ADR 0003: a Duck runs in the Pond's folder and edits in joined Streams, so its
@@ -27,6 +27,10 @@ public struct TabItem: Codable, Hashable, Sendable {
     }
     public static func reviewAll(session: String, stream: TabStream? = nil) -> TabItem { TabItem(.reviewAll, session, stream: stream) }
     public static let notebook = TabItem(.notebook, "notebook")
+    /// A rail tool expanded from its popout (spec 09): one tab per tool; its selected item is `ToolPopoutState.tabPicks`, not identity.
+    public static func tool(_ tool: RailTool) -> TabItem { TabItem(.tool, tool.rawValue) }
+    /// The tool an expanded-tool tab shows.
+    public var railTool: RailTool? { kind == .tool ? RailTool(rawValue: id) : nil }
 
     public var fileSource: (root: String, path: String)? {
         guard kind == .file else { return nil }
@@ -44,7 +48,7 @@ public struct TabItem: Codable, Hashable, Sendable {
 
     var isPondItem: Bool {
         switch kind {
-        case .file, .artifact, .diff, .reviewAll, .notebook, .duckling: true
+        case .file, .artifact, .diff, .reviewAll, .notebook, .duckling, .tool: true
         case .duck: false
         }
     }
