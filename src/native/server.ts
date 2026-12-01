@@ -13,6 +13,7 @@ import { HookIngressServer } from "../fleet/hook-ingress.js";
 import { HttpError, type RouteInfo } from "../shared/router.js";
 import { Artifacts } from "./artifacts.js";
 import { ShowRelay } from "./show-relay.js";
+import { RememberedSetups } from "./remembered-setups.js";
 import { streamSetupApprover } from "./stream-setup-approval.js";
 import { CanvasError, CanvasWatcher, listCanvasesIn, resolveCanvasDir, type CanvasSummary } from "./canvases.js";
 import { ChatStarter } from "./chat-starter.js";
@@ -278,6 +279,7 @@ export class NativeServer {
       streamSetupApprover({
         store: options.store,
         request: (id, kind, payload) => host.requestApproval(id, kind, payload),
+        ...(options.supportDir ? { remembered: new RememberedSetups(options.supportDir) } : {}),
         announce: (duck, text) => void this.room.agentPost(duck, { kind: "message", text }),
         nameOf: (duck) => this.room.duckName(duck),
       }),
