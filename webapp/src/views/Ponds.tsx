@@ -58,8 +58,11 @@ function InvitationCard(props: {
 function NeedsYouRow({ item, now }: { item: NeedsYouItem; now: number }) {
   return (
     <li>
-      <a class="item" href={`#${routePath({ name: "duck", pondId: item.pondId, duckId: item.duckId })}`}>
-        <span class="duck" style={tint(item.duckId)} aria-hidden="true" />
+      <a
+        class="item"
+        href={`#${routePath(item.access ? { name: "pond", pondId: item.pondId, tab: "room" } : { name: "duck", pondId: item.pondId, duckId: item.duckId })}`}
+      >
+        <span class="duck" style={tint(item.duckId || item.pondId)} aria-hidden="true" />
         <span class="text">
           <strong>{item.title}</strong>
           <span class="sub">

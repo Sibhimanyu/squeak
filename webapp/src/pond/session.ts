@@ -12,10 +12,19 @@ import { deviceIdOf, openFromMember, signedText, signText, verifyText } from "..
 import type { PondSummary } from "../../../src/shared/shapes.js";
 import type { Relay, WriteResult } from "../relay/client.js";
 import type { DeviceIdentity } from "../device/vault.js";
-import { commandDoc, type CommandInput } from "./duck-format.js";
+import { commandDoc, newKey, type CommandInput } from "./duck-format.js";
 import { createPondFeed, type PondData, type PondFeed, type PondKeys } from "./feed.js";
 import { readGrant } from "./people-format.js";
-import { inboxDoc, ROOM_WRITE_KIND, startDuckDoc, taskRequestDoc } from "./room-format.js";
+import type { AnswerChoice, MemberAsk } from "../../../src/shared/pond-documents.js";
+import {
+  answerDoc,
+  askDoc,
+  inboxDoc,
+  ROOM_WRITE_KIND,
+  startDuckDoc,
+  taskRequestDoc,
+  withdrawDoc,
+} from "./room-format.js";
 
 export type Access = "connecting" | "ready" | "removed" | "failed";
 
@@ -46,6 +55,12 @@ export interface PondSession {
   command(input: CommandInput): Promise<SendResult>;
   /** Asks the Owner's Mac to start a Duck: a queued `rposts` ask (it waits for the Mac). */
   startDuck(request: { requestId: string; text: string }): Promise<SendResult>;
+  /** A Member asks the Owner for what their role is refused (spec 13): a queued `rposts` ask, one open request per action. */
+  askOwner(ask: MemberAsk): Promise<SendResult>;
+  /** A Member withdraws their own open request, by the key it was asked under. */
+  withdrawAsk(key: string): Promise<SendResult>;
+  /** The Owner's browser answers a request: an act the Owner's Mac applies (never a policy write from here). */
+  answerAsk(key: string, choice: AnswerChoice, reason?: string): Promise<SendResult>;
   stop(): void;
 }
 
@@ -226,6 +241,13 @@ export function createSession(deps: SessionDeps): PondSession {
   /** A time-ordered id: the Owner's Mac drains the inbox oldest first. */
   const orderedId = (): string => `${now().toString(36).padStart(9, "0")}-${randomId(6)}`;
 
+  /** A request's own act shows in the list at once: read the feed again once it is written. */
+  const written = async (sending: Promise<SendResult>): Promise<SendResult> => {
+    const result = await sending;
+    if (result === "sent") void refresh();
+    return result;
+  };
+
   return {
     state: () => state,
     subscribe(listener) {
@@ -246,6 +268,18 @@ export function createSession(deps: SessionDeps): PondSession {
         id,
         startDuckDoc(id, now(), { requestId, text, agent: "claude", model: "default" }),
       );
+    },
+    askOwner: (ask) => {
+      const id = orderedId();
+      return written(write(ROOM_WRITE_KIND, id, askDoc(id, now(), newKey(), ask)));
+    },
+    withdrawAsk: (key) => {
+      const id = orderedId();
+      return written(write(ROOM_WRITE_KIND, id, withdrawDoc(id, now(), key)));
+    },
+    answerAsk: (key, choice, reason) => {
+      const id = orderedId();
+      return written(write(ROOM_WRITE_KIND, id, answerDoc(id, now(), key, choice, reason)));
     },
     command: (input) => {
       const id = randomId(12);

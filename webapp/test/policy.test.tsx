@@ -11,6 +11,7 @@ import type { PondData } from "../src/pond/feed.js";
 import { createPondFeed } from "../src/pond/feed.js";
 import { createRelay } from "../src/relay/client.js";
 import { type Booted, bootApp, makePond, newWorld, poll, until, type PondSetup } from "./harness.js";
+import { openAt } from "../../src/flotilla/crypto.js";
 import { CONFIG, TOKEN } from "./helpers.js";
 import type { OwnerMac } from "./owner-mac.js";
 
@@ -262,6 +263,7 @@ describe("needsYouOf asks canOf with the real member id", () => {
     events: new Map([["d1", [{ seq: 1, at: 1, type: "question", requestId: "r1", text: "Which tab?", options: [] }]]]),
     posts: [],
     tasks: [],
+    asks: [],
     policy,
     earlier: false,
   });
@@ -301,6 +303,7 @@ describe("needsYouOf reads the Duck document's sealed status", () => {
     events,
     posts: [],
     tasks: [],
+    asks: [],
     policy: { reachDucks: "room", startDucks: "room", overrides: {} },
     earlier: false,
   });
@@ -347,5 +350,201 @@ describe("needsYouOf reads the Duck document's sealed status", () => {
     const old = { ...duck(), waitingFor: "question" };
     expect(needsYouOf(pond, data(old, question), "m1").map((i) => i.requestId)).toEqual(["r1"]);
     expect(needsYouOf({ ...pond, role: "viewer" }, data(old, question), "m1")).toEqual([]);
+  });
+});
+
+// 13.5: access requests on the web. The Owner's browser answers with an act the Owner's Mac applies; a Member's control follows
+// the request. Nothing here writes policy.
+describe("access requests (13.5)", () => {
+  const ask = (
+    mac: OwnerMac,
+    member: OwnerMac["members"][number],
+    key: string,
+    at = Date.now() - 60_000,
+    id = `a-${key}`,
+  ) =>
+    mac.put(
+      "rposts",
+      id,
+      {
+        v: 1,
+        id,
+        text: "",
+        at,
+        key,
+        ask: { action: "start-duck", text: "Fix the login page", agent: "claude", model: "default" },
+      },
+      member,
+    );
+  const KEY = "ask-key-0001";
+  const writtenValues = (setup: PondSetup) =>
+    setup.mac.pond.writes.map((w) =>
+      openAt<Record<string, unknown>>(
+        setup.mac.keys.get(Number(w.doc.box.split(".")[0]))!,
+        w.path,
+        w.doc.box.slice(w.doc.box.indexOf(".") + 1),
+      ),
+    );
+  const click = (el: HTMLElement | undefined) => act(() => el!.click());
+  const button = (label: string) => qa("button").find((b) => b.textContent === label);
+
+  const pond = { pondId: "p-green", name: "greenroom", role: "owner" as const };
+  const asks = (state: "open" | "answering" | "allowed" | "declined"): PondData["asks"] => [
+    {
+      key: KEY,
+      memberId: "m-ravi",
+      name: "Ravi",
+      action: "start-duck",
+      text: "Fix the login page",
+      threadId: null,
+      at: 5,
+      state,
+      settledAt: null,
+    },
+  ];
+  const dataWith = (list: PondData["asks"]): PondData => ({
+    head: 1,
+    members: [],
+    ducks: [],
+    events: new Map(),
+    posts: [],
+    tasks: [],
+    asks: list,
+    policy: DEFAULT_POLICY,
+    earlier: false,
+  });
+
+  it("the Owner's needsYouOf includes a pending access request, and a settled one drops out", () => {
+    const [item] = needsYouOf(pond, dataWith(asks("open")), "o1");
+    expect(item).toMatchObject({ reason: "access", title: "Ravi asks to start a Duck", requestId: KEY });
+    expect(item!.access).toMatchObject({ key: KEY, action: "start-duck" });
+    for (const state of ["answering", "allowed", "declined"] as const)
+      expect(needsYouOf(pond, dataWith(asks(state)), "o1")).toEqual([]);
+  });
+
+  it("a Member or a Viewer is never asked to answer a request", () => {
+    expect(needsYouOf({ ...pond, role: "member" }, dataWith(asks("open")), "m1")).toEqual([]);
+    expect(needsYouOf({ ...pond, role: "viewer" }, dataWith(asks("open")), "m1")).toEqual([]);
+  });
+
+  it("a Member's control reads Asked Sibhi - waiting after asking, and Withdraw writes a withdrawal", async () => {
+    const setup = await open("member", "#/ponds/p-green/ducks", (s) => duck(s.mac));
+    click(button("Ask Sibhi"));
+    click(qa("form[data-ask='sheet'] button").find((b) => b.textContent === "Ask Sibhi"));
+    await until(() => setup.mac.pond.writes.length === 1, "the ask");
+    const [sent] = writtenValues(setup) as [{ key: string; ask: { action: string; text: string } }];
+    expect(sent.ask).toMatchObject({ action: "start-duck", text: "Start a Duck" });
+    await until(() => q("[data-ask='waiting']") !== null, "the waiting pill");
+    expect(app!.text("[data-ask='waiting'] .pill")).toBe("Asked Sibhi · waiting");
+    click(button("Withdraw"));
+    await until(() => setup.mac.pond.writes.length === 2, "the withdrawal");
+    expect((writtenValues(setup)[1] as { withdraw: { key: string } }).withdraw.key).toBe(sent.key);
+    // The cloud's feed does not carry the browser's own writes in the fake, so the Mac side is shown by its documents.
+  });
+
+  it("a Member whose request is open sees the waiting pill with Withdraw, not the Ask button", async () => {
+    await open("member", "#/ponds/p-green/ducks", (s) => ask(s.mac, s.asha!, KEY));
+    expect(app!.text("[data-ask='waiting'] .pill")).toBe("Asked Sibhi · waiting");
+    expect(button("Withdraw")).toBeDefined();
+    expect(button("Ask Sibhi")).toBeUndefined();
+  });
+
+  it("a withdrawn request is gone, and a decline blocks asking again with the time left", async () => {
+    await open("member", "#/ponds/p-green/ducks", (s) => {
+      ask(s.mac, s.asha!, KEY);
+      s.mac.put(
+        "rposts",
+        "w1",
+        { v: 1, id: "w1", text: "", at: Date.now(), key: "withdraw-key-1", withdraw: { key: KEY } },
+        s.asha!,
+      );
+    });
+    expect(q("[data-ask='waiting']")).toBeNull();
+    expect(q("[data-ask='idle']")).not.toBeNull();
+
+    app!.unmount();
+    world = newWorld();
+    await open("member", "#/ponds/p-green/ducks", (s) => {
+      ask(s.mac, s.asha!, KEY);
+      s.mac.put("room", `ln-dec-${KEY}`, {
+        v: 1,
+        id: `ln-dec-${KEY}`,
+        seq: 1,
+        kind: "message",
+        author: { kind: "agent", name: "Squeak" },
+        text: "declined",
+        at: Date.now() - 3_600_000,
+      });
+    });
+    expect(app!.text("[data-ask='blocked'] .note")).toBe("Sibhi declined · ask again in 23 hours");
+    expect((button("Ask Sibhi") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("someone else's withdrawal does not settle a request", async () => {
+    await open("owner", "#/ponds/p-green/room", (s) => {
+      const ravi = s.mac.addMember("Ravi", "member", "u-ravi");
+      const rick = s.mac.addMember("Rick", "member", "u-rick");
+      ask(s.mac, ravi, KEY);
+      s.mac.put(
+        "rposts",
+        "w1",
+        { v: 1, id: "w1", text: "", at: Date.now(), key: "withdraw-key-1", withdraw: { key: KEY } },
+        rick,
+      );
+    });
+    expect(q("[data-reason='access']")).not.toBeNull();
+  });
+
+  it("the Owner sees the request pinned and answers with an act, never a policy write", async () => {
+    const setup = await open("owner", "#/ponds/p-green/room", (s) => {
+      ask(s.mac, s.mac.addMember("Ravi", "member", "u-ravi"), KEY);
+    });
+    expect(app!.text("[data-reason='access'] strong")).toBe("Ravi asks to start a Duck");
+    expect(qa("[data-reason='access'] button").map((b) => b.textContent)).toEqual([
+      "Allow once",
+      "Always allow",
+      "Decline",
+    ]);
+    click(button("Always allow"));
+    await until(() => setup.mac.pond.writes.length === 1, "the answer");
+    const [sent] = writtenValues(setup) as [{ answer: unknown; key: string }];
+    expect(sent.answer).toEqual({ key: KEY, choice: "always-allow" });
+    expect(setup.mac.pond.writes[0]!.path).toMatch(/\/rposts\//);
+    expect(setup.mac.pond.writes.some((w) => /\/pond\/meta$/.test(w.path))).toBe(false);
+  });
+
+  it("Decline carries the reason, and the Mac's allowed line settles the request", async () => {
+    const setup = await open("owner", "#/ponds/p-green/room", (s) => {
+      ask(s.mac, s.mac.addMember("Ravi", "member", "u-ravi"), KEY);
+    });
+    click(button("Decline"));
+    act(() => {
+      const box = q<HTMLInputElement>("[data-reason='access'] input")!;
+      box.value = "Not today";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    click(button("Send decline"));
+    await until(() => setup.mac.pond.writes.length === 1, "the decline");
+    expect((writtenValues(setup)[0] as { answer: unknown }).answer).toEqual({
+      key: KEY,
+      choice: "decline",
+      reason: "Not today",
+    });
+  });
+
+  it("a settling line from the Owner's Mac removes the pin", async () => {
+    await open("owner", "#/ponds/p-green/room", (s) => {
+      ask(s.mac, s.mac.addMember("Ravi", "member", "u-ravi"), KEY);
+      s.mac.put("room", `ln-ok-${KEY}`, {
+        v: 1,
+        id: `ln-ok-${KEY}`,
+        seq: 1,
+        kind: "message",
+        author: { kind: "agent", name: "Squeak" },
+        text: "allowed",
+        at: Date.now(),
+      });
+    });
+    expect(q("[data-reason='access']")).toBeNull();
   });
 });

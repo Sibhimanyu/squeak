@@ -492,6 +492,15 @@ The Owner's web device answers through the Owner's Mac with an `answer` act in t
 `{ key, answer: { key: <request key>, choice: "allow-once" | "always-allow" | "decline", reason? } }`. The Mac applies it only
 from the Owner's own signed device (a Member's is dropped), once per act `key` (the idempotency ledger).
 
+The web (13.5, `webapp/src/pond/asks.ts`, `webapp/src/views/ask.tsx`) reads requests from the Pond's signed `rposts` acts (`ask`,
+`withdraw`, the Owner device's `answer`) and the Mac's settling lines (`ln-ok-<key>` allowed, `ln-dec-<key>` declined), as
+`PondData.asks` (`open`, `answering`, `allowed`, `declined`). A withdrawal counts only from the person who asked; an answer only
+from a member whose role is owner. The Owner sees an open request as a Needs you item (`reason: "access"`, pinned over the Room
+with Allow once / Always allow / Decline and an optional reason); a Member whose role is refused an `askable` action sees "Ask
+<Owner>", then "Asked <Owner> · waiting" with Withdraw, then (after a decline) the button disabled with the hours left of the
+24 h block. The browser writes acts only, never policy or a grant. An ask sent with an empty box carries the words "Start a Duck"
+(a Duck needs a first message).
+
 ## Permissions
 
 `src/flotilla/permissions.ts` holds every rule, as one pure `can(actor, action, ctx)` answering `{ ok: true }` or
