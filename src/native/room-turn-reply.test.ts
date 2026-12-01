@@ -119,7 +119,7 @@ async function rig(
       .events.filter((e) => e.type === "turn.started")
       .map((e) => ({ text: (e as { text: string }).text, room: (e as { room?: true }).room }));
   const roomPosts = () => store.roomPosts(project.id, { limit: 50 });
-  return { store, host, runners, room, project, k, duck, call, answer, turns, roomPosts };
+  return { store, host, runners, room, jobs, project, k, duck, call, answer, turns, roomPosts };
 }
 
 describe("a message to a Duck from the Room", () => {
@@ -206,6 +206,17 @@ describe("a message typed in the Duck's own chat", () => {
     await tick(10);
     expect(r.turns().at(-1)).toEqual({ text: "are you finished?", room: undefined });
     await r.answer("Not yet.");
+    expect(r.roomPosts().filter((p) => p.kind === "message")).toHaveLength(0);
+  });
+
+  it("never makes a Task, even when it reads like a request for one", async () => {
+    const r = await rig(undefined, false);
+    await r.call("POST", `/native/sessions/${r.k.id}/messages`, {
+      text: "please make a task to fix the spacing in the bar",
+    });
+    await tick(10);
+    await r.answer("On it.");
+    expect(r.jobs.list(r.project.id)).toHaveLength(0);
     expect(r.roomPosts().filter((p) => p.kind === "message")).toHaveLength(0);
   });
 });
