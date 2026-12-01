@@ -268,10 +268,10 @@ public struct PondDashboardNeedsYouItem: Sendable, Equatable, Identifiable {
         case taskBlocked(taskId: String)
         /// A Member's own Task waiting for the Owner: words only, the Member has no control over it.
         case taskWaiting(taskId: String)
-        /// A Duck a Member asked for, waiting on the Owner: Approve starts it, Decline tells the Member.
-        case startApproval(requestId: String)
-        /// A Member's own Duck waiting for the Owner: words only.
-        case startWaiting(requestId: String)
+        /// An access request waiting on the Owner (13.4b): Allow once, Always allow <name>, Decline (with an optional reason).
+        case accessRequest(key: String)
+        /// A Member's own access request waiting for the Owner: words only.
+        case accessWaiting(key: String)
     }
 
     public var kind: Kind
@@ -279,11 +279,15 @@ public struct PondDashboardNeedsYouItem: Sendable, Equatable, Identifiable {
     public var line: String
     /// The amber triangle: it needs a decision from this person (a Member waiting on someone else does not).
     public var needsDecision: Bool
+    /// An access request's asker, for "Always allow Asha" and the sentence under the buttons; nil for everything else.
+    public var asker: String?
+    /// The sentence under an access request's buttons (what each one does); nil for everything else.
+    public var note: String?
     public var id: String {
         switch kind {
         case .duck(let id): "duck:" + id
         case .taskApproval(let id), .taskBlocked(let id), .taskWaiting(let id): "task:" + id
-        case .startApproval(let id), .startWaiting(let id): "start:" + id
+        case .accessRequest(let id), .accessWaiting(let id): "access:" + id
         }
     }
 }
@@ -294,7 +298,7 @@ public enum PondDashboardNeedsYou {
     /// "Waiting for Sibhi".
     public static func build(
         rows: [PondChatRow], tasks: [RoomTask], role: PondRole, ownerName: String?,
-        starts: [PondPendingStart] = [], can: PondCan? = nil
+        requests: [AccessRequestRow] = [], can: PondCan? = nil
     ) -> [PondDashboardNeedsYouItem] {
         let can = can ?? PondCan()
         var out: [PondDashboardNeedsYouItem] = []
@@ -303,14 +307,14 @@ public enum PondDashboardNeedsYou {
             let line = r.failed ? (r.failureText.map { "Failed: \($0)" } ?? "Failed") : (r.statusLine ?? "Needs you")
             out.append(PondDashboardNeedsYouItem(kind: .duck(rowId: r.id), title: name, line: line, needsDecision: true))
         }
-        for s in starts {
-            let title = s.title.isEmpty ? "A new duck" : s.title
-            if can.allows(.approveStart), !s.mine {
-                let who = s.name.isEmpty ? "A Member" : s.name
-                out.append(PondDashboardNeedsYouItem(kind: .startApproval(requestId: s.requestId), title: title, line: "\(who) asked for this Duck", needsDecision: true))
-            } else if s.mine {
+        for r in requests where r.state == "open" {
+            if can.allows(.approveStart), !r.mine, let n = AccessRequestNotice(request: r, pondId: "", pondName: "") {
                 out.append(PondDashboardNeedsYouItem(
-                    kind: .startWaiting(requestId: s.requestId), title: title, line: "Waiting for \(PondDashboardHeader.ownerWord(ownerName))", needsDecision: false))
+                    kind: .accessRequest(key: r.key), title: n.title, line: n.asked, needsDecision: true, asker: n.name, note: n.note))
+            } else if r.mine {
+                out.append(PondDashboardNeedsYouItem(
+                    kind: .accessWaiting(key: r.key), title: r.title.isEmpty ? "Your request" : r.title,
+                    line: "Waiting for \(PondDashboardHeader.ownerWord(ownerName))", needsDecision: false))
             }
         }
         for t in tasks where t.state == .waiting && !t.proposed {

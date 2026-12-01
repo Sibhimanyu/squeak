@@ -473,13 +473,12 @@ public struct PondDetail: Sendable, Equatable, Decodable {
     public var holds: [PondHold]
     public var me: PondMe
     /// Ducks Members asked for that wait for the Owner: every one on the Owner's Mac, a Member's own on theirs; empty when none.
-    public var starts: [PondPendingStart]
     /// The Pond's policy as the Owner set it (nil on a Pond that never set one: Room first, nothing custom).
     public var policy: PondPolicy?
     /// Every open request: all of them on the Owner's Mac, a Member's own (`mine`) on theirs; empty when the host lists none.
     public var requests: [AccessRequestRow]
 
-    enum CodingKeys: String, CodingKey { case pond, members, threads, ripples, presence, holds, me, starts, offline, asOf, offlineLine, policy, requests }
+    enum CodingKeys: String, CodingKey { case pond, members, threads, ripples, presence, holds, me, offline, asOf, offlineLine, policy, requests }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -490,7 +489,6 @@ public struct PondDetail: Sendable, Equatable, Decodable {
         presence = c.list(PondPresenceEntry.self, .presence)
         holds = c.list(PondHold.self, .holds)
         me = try c.decode(PondMe.self, forKey: .me)
-        starts = c.list(PondPendingStart.self, .starts)
         policy = c.lenient(PondPolicy.self, .policy)
         requests = c.list(AccessRequestRow.self, .requests)
         // The contract puts `offline` on the pond; a host may also write it beside it.
@@ -502,9 +500,9 @@ public struct PondDetail: Sendable, Equatable, Decodable {
     public init(
         pond: PondSummary, members: [FlockMember] = [], threads: [PondThread] = [], ripples: [RippleEntry] = [],
         presence: [PondPresenceEntry] = [], holds: [PondHold] = [], me: PondMe = PondMe(id: ""),
-        starts: [PondPendingStart] = []
+        requests: [AccessRequestRow] = []
     ) {
-        self.starts = starts; self.requests = []
+        self.requests = requests
         self.pond = pond; self.members = members; self.threads = threads; self.ripples = ripples
         self.presence = presence; self.holds = holds; self.me = me
     }
@@ -519,34 +517,6 @@ public struct PondDetail: Sendable, Equatable, Decodable {
     /// One member's `can`, for the per-person menu.
     public func can(member id: String) -> PondCan {
         PondCan(members.first { $0.id == id }?.can)
-    }
-}
-
-/// A Duck a Member asked for, waiting for the Owner's Approve or Decline (`starts` on the pond view). The Owner's Mac
-/// carries the first message in `text`; a Member's own Mac only the title, and `mine` is true.
-public struct PondPendingStart: Sendable, Equatable, Identifiable, Decodable {
-    public var requestId: String
-    public var memberId: String
-    public var name: String
-    public var title: String
-    public var text: String?
-    public var mine: Bool
-    public var id: String { requestId }
-
-    enum CodingKeys: String, CodingKey { case requestId, memberId, name, title, text, mine }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        requestId = try c.decode(String.self, forKey: .requestId)
-        memberId = c.lenient(String.self, .memberId) ?? ""
-        name = c.lenient(String.self, .name) ?? ""
-        title = c.lenient(String.self, .title) ?? ""
-        text = c.lenient(String.self, .text)
-        mine = c.lenient(Bool.self, .mine) ?? false
-    }
-
-    public init(requestId: String, memberId: String = "", name: String, title: String, text: String? = nil, mine: Bool = false) {
-        self.requestId = requestId; self.memberId = memberId; self.name = name; self.title = title; self.text = text; self.mine = mine
     }
 }
 

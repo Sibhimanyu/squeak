@@ -608,6 +608,14 @@ final class AppModel {
             self.showConversationWindow()
             openPondHome(PondsModel.shared.key(forPond: pond))
         }
+        Notifier.shared.onAnswerAccess = { [weak self] pond, key, action in
+            guard let self else { return }
+            switch action {
+            case .allowOnce: Task { await PondsModel.shared.answerRequest(pond: pond, key: key, choice: .allowOnce) }
+            case .decline: Task { await PondsModel.shared.answerRequest(pond: pond, key: key, choice: .decline) }
+            case .open: Notifier.shared.onOpenPond?(pond)
+            }
+        }
         channels.onDeviceAutoAdded = { d, email in Notifier.shared.postDeviceAdded(id: d.id, name: d.name, email: email) }
         Notifier.shared.onApproveDevice = { [weak self] id in Task { await self?.channels.approve(id) } }
         channels.onDeviceWaiting = { [weak self] p in Notifier.shared.postDeviceRequest(id: p.id, name: p.name, email: p.email ?? self?.channels.remote?.account?.email) }

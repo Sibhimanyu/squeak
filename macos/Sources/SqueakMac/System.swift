@@ -39,6 +39,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var onApproveDevice: ((String) -> Void)?
     /// A click on a pond notification, with the pond's id.
     var onOpenPond: ((String) -> Void)?
+    /// An action on an access-request notification: the pond, the request key and what was pressed (a click is `.open`).
+    var onAnswerAccess: ((String, String, AccessRequestNotice.Action) -> Void)?
     private var pendingUpdateClick = false
     private var pendingOpens = PendingNotificationOpens()
     private var configured = false
@@ -52,7 +54,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         // Older versions registered an inline Reply action; no category means no new one carries it.
         let revoke = UNNotificationAction(identifier: Self.revokeAction, title: "Revoke", options: [.destructive])
         let approve = UNNotificationAction(identifier: Self.approveAction, title: "Approve", options: [])
+        let access = AccessRequestNotice.Action.allCases.map { a in
+            UNNotificationAction(identifier: "squeak.access.\(a.rawValue)", title: Self.title(a), options: a == .open ? [.foreground] : [])
+        }
         center.setNotificationCategories([
+            UNNotificationCategory(identifier: Self.accessCategory, actions: access, intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.deviceCategory, actions: [revoke], intentIdentifiers: []),
             UNNotificationCategory(identifier: Self.requestCategory, actions: [approve], intentIdentifiers: []),
         ])
@@ -61,6 +67,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let deviceCategory = "squeak.device-added"
     static let revokeAction = "squeak.revoke-device"
     static let requestCategory = "squeak.device-request"
+    static let accessCategory = "squeak.access-request"
     static let approveAction = "squeak.approve-device"
 
     /// Told the moment a device joins through the account. Names no chat, so it never reaches the composer.
@@ -93,6 +100,21 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// A pond event the person should know (a request to join, "You\u{2019}re in", declined, expired, removed, a thread that needs
     /// them). Tapping it opens the pond; it names no chat, so the composer never hears of it.
+    /// 13.4b: an access request for the Owner. Allow once and Decline answer from the banner; Open goes to the Pond. Always allow
+    /// is never an action here: it needs a deliberate trip into the app.
+    func postAccess(_ n: AccessRequestNotice) {
+        guard let center else { return }
+        configure()
+        let content = UNMutableNotificationContent()
+        content.title = n.title
+        content.body = n.body
+        content.sound = .default
+        content.threadIdentifier = "squeak.ponds"
+        content.categoryIdentifier = Self.accessCategory
+        content.userInfo = n.userInfo
+        center.add(UNNotificationRequest(identifier: n.identifier, content: content, trigger: nil))
+    }
+
     func postPond(_ note: PondNote) {
         guard let center else { return }
         configure()
@@ -103,6 +125,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.threadIdentifier = "squeak.ponds"
         content.userInfo = ["squeakPond": note.pondId]
         center.add(UNNotificationRequest(identifier: note.id, content: content, trigger: nil))
+    }
+
+    private static func title(_ a: AccessRequestNotice.Action) -> String {
+        switch a {
+        case .allowOnce: "Allow once"
+        case .decline: "Decline"
+        case .open: "Open"
+        }
     }
 
     func requestAuthorization() {
@@ -206,6 +236,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                 if action == Self.revokeAction { self.onRevokeDevice?(device) }
                 else if action == Self.approveAction { self.onApproveDevice?(device) }
                 else if action == UNNotificationDefaultActionIdentifier { self.onOpenDevices?() }
+                completionHandler()
+            }
+            return
+        }
+        if let pond = info["squeakAccess"] as? String, let key = info["squeakAccessKey"] as? String {
+            let id = response.actionIdentifier
+            let dismissed = id == UNNotificationDismissActionIdentifier
+            let action = AccessRequestNotice.Action.allCases.first { id == "squeak.access.\($0.rawValue)" } ?? .open
+            Task { @MainActor in
+                if !dismissed { self.onAnswerAccess?(pond, key, action) }
                 completionHandler()
             }
             return

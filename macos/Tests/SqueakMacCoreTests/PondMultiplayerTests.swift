@@ -15,14 +15,13 @@ import Testing
         #expect(PondChrome(access: .remote, ownerName: "Sibhi", canStart: false).start == .hidden)
     }
 
-    @Test func theWaitingDucksOnThePondViewDecodeForTheOwnerAndTheMember() throws {
-        let json = #"{"pond":{"id":"p","name":"P"},"starts":[{"requestId":"r1","memberId":"a","name":"Asha","title":"Login bug","text":"Fix it","mine":false},{"requestId":"r2"}]}"#
+    @Test func theWaitingRequestsOnThePondViewDecodeWithWhoAskedAndWhat() throws {
+        let json = #"{"pond":{"id":"p","name":"P"},"requests":[{"key":"r1","action":"start-duck","state":"open","mine":false,"memberId":"a","name":"Asha","title":"Login bug","text":"Fix it","at":1790000000000},{"key":"r2"}]}"#
         let d = try PondRowJSON.detail(json)
-        #expect(d.starts.map(\.requestId) == ["r1", "r2"])
-        #expect(d.starts[0] == PondPendingStart(requestId: "r1", memberId: "a", name: "Asha", title: "Login bug", text: "Fix it", mine: false))
+        #expect(d.requests.map(\.key) == ["r1", "r2"])
+        #expect(d.requests[0].name == "Asha" && d.requests[0].text == "Fix it" && d.requests[0].at != nil && d.requests[0].isAskedOfMe)
         // An older host sends none.
-        let old = try PondRowJSON.detail(#"{"pond":{"id":"p","name":"P"}}"#)
-        #expect(old.starts.isEmpty)
+        #expect(try PondRowJSON.detail(#"{"pond":{"id":"p","name":"P"}}"#).requests.isEmpty)
     }
 
     @Test func aViewerCannotMessageAndTheOwnerChoosesOnlyBetweenViewerAndMember() throws {

@@ -133,6 +133,7 @@ final class PondsModel {
                 // A change needs a before: the first read of a pond announces nothing.
                 let notes = before == nil ? [] : notes0
                 for n in notes { Notifier.shared.postPond(n) }
+                if before != nil { for n in AccessRequestNotice.fresh(pond: d.pond, old: before, new: d) { Notifier.shared.postAccess(n) } }
             }
         }
     }
@@ -588,12 +589,16 @@ final class PondsModel {
         _ = await act("remove:\(pond):\(member)", pond: pond, success: "\(name) was removed.", kind: .remove, who: name) { try await self.client!.removeMember(pond: pond, member: member) }
     }
 
-    /// Owner: a Member's waiting Duck is approved (it starts) or declined (the Room says so).
-    func decideStart(pond: String, request: String, approve: Bool) async {
-        _ = await act("start:\(pond):\(request)", pond: pond, success: approve ? "Duck approved." : "Duck declined.") {
-            if approve { try await self.client!.approveStart(pond: pond, request: request) }
-            else { try await self.client!.declineStart(pond: pond, request: request) }
+    /// Owner: answers an access request (Needs you or a notification). Allow once and Always allow replay it on this Mac; the
+    /// daemon's answer (409 when already answered, 404 when gone) is what the toast shows.
+    func answerRequest(pond: String, key: String, choice: AccessAnswer, name: String = "", reason: String? = nil) async {
+        let who = name.isEmpty ? "They" : name
+        let success: String = switch choice {
+        case .allowOnce: "Allowed once."
+        case .alwaysAllow: "\(who) can start Ducks without asking."
+        case .decline: "Declined."
         }
+        _ = await act("request:\(pond):\(key)", pond: pond, success: success) { try await self.client!.answerRequest(pond: pond, key: key, choice: choice, reason: reason) }
     }
 
     /// Owner: the Pond's two settings (Pond settings, Permissions). The daemon's answer is what shows.
