@@ -632,6 +632,16 @@ page, `event: task` on the stream, same `id` for life): `state`, `title`, `owner
 `{ sessionId, turnId? }` and, on `done`, `summary` (the Duck's own message, else the one Squeak wrote, else its first
 sentence), filled in place.
 
+### Unread and mentions on the Owner's Mac (19.7, flag `roomPostThreads`)
+
+`src/native/room-unread.ts` counts, for the Owner's person, the messages from someone else after their `readUpTo` (replies in a
+thread are not counted: the main feed does not show them) and the posts after it that @mention them (`mentions`, replies
+included). `GET /native/room/unread` answers every Pond (`projectId`, `readUpTo`, `notifiedUpTo`, `latestSeq`, `unread`, `mentions`,
+`mention`: the newest mention not yet notified and not read); `GET/PUT /native/projects/:id/room/read {readUpTo}` and
+`PUT .../room/notified {notifiedUpTo}` read and move the markers (forward only, never past the newest post). The markers are kept
+in the daemon's store (`once_flags`) for this Mac; they are not mirrored to the relay's `readUpTo` yet, and a Member's Room has no
+route. A Pond with neither marker has nothing new, so the first use never floods. Flag off: 404.
+
 ### The Room reaches Members (`src/flotilla/room-sync.ts`)
 
 The cloud keeps the **whole Room**, sealed (docs/spec.md, "Cloud"; ADR 0005; docs/cloud-layer.md, "The Room in the cloud"). The Owner's
