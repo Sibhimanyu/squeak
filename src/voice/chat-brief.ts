@@ -18,6 +18,7 @@ import {
   readoutStuck,
 } from "./prompts.js";
 import { cutAtWord, speakable } from "./spoken-labels.js";
+import { redactSecrets } from "../utils/redact-secrets.js";
 
 /**
  * What a call-in can ask about a chat, read-only: where it stands (deterministic, no model) and an answer to a
@@ -110,15 +111,7 @@ export function statusReadout(input: ChatBriefInputs): string {
   return clipSpoken(out.slice(0, 5).join(" "));
 }
 
-/** Things that look like a secret, never to be read aloud. */
-export function redactSecrets(text: string): string {
-  return text
-    .replace(/\b(?:sk|pk|ghp|gho|ghs|xox[abp]|AKIA|AIza)[-_A-Za-z0-9]{12,}/g, "a secret")
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi, "a secret")
-    .replace(/\b(?:token|secret|password|passwd|api[_ -]?key)\s*[:=]\s*\S+/gi, "a secret")
-    .replace(/\b[A-Fa-f0-9]{32,}\b/g, "a long code")
-    .replace(/\b[A-Za-z0-9+/_-]{40,}={0,2}/g, "a long code");
-}
+export { redactSecrets };
 
 /**
  * Model output made fit to be heard: plain words (no markdown, links, paths, emoji or ellipses), nothing that looks

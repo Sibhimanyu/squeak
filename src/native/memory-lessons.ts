@@ -2,6 +2,7 @@
 // go into the pond's Memory, through the same service and caps as `remember`. No model call; if unsure, writes nothing.
 import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
+import { redactSecrets } from "../utils/redact-secrets.js";
 import { NOTEBOOK_ENTRY_MAX, NOTEBOOK_PER_TASK, NotebookError, type PondNotebook } from "./pond-notebook.js";
 import type { BeforeCompactEvents } from "./handover-note.js";
 import type { Room } from "./room.js";
@@ -36,6 +37,8 @@ export function lessonsOf(reply: string): string[] {
     if (out.length >= LESSONS_PER_EVENT) break;
     if (sentence.length < MIN_CHARS || sentence.length > NOTEBOOK_ENTRY_MAX) continue;
     if (sentence.endsWith("?") || !RULE_WORD.test(sentence) || ONE_OFF.test(sentence)) continue;
+    // Members read Memory: anything that looks like a secret or a long code is never saved.
+    if (redactSecrets(sentence) !== sentence) continue;
     if (!check(sentence).ok || out.includes(sentence)) continue;
     out.push(sentence);
   }

@@ -73,6 +73,24 @@ describe("lessonsOf (the heuristic)", () => {
   });
 });
 
+describe("lessonsOf never keeps a secret (Members read Memory)", () => {
+  const keep = "Always run the migration check before you change the schema.";
+  const secrets = [
+    "Always use the key sk-abcdefghijklmnop1234 when you call the service.",
+    "Always set the token ghp_abcdefghijklmnop1234 before you push.",
+    "Never forget to send the header Bearer abcdefghijklmnop1234 on every call.",
+    "Always pass api_key=abcdefghijklmnop1234 when you start the tool.",
+    "Always use this code abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOP when you sign in.",
+  ];
+  for (const secret of secrets) {
+    it(`drops: ${secret.slice(0, 40)}...`, () => {
+      expect(lessonsOf(secret)).toEqual([]);
+      // The rule next to it is still kept.
+      expect(lessonsOf(`${secret} ${keep}`)).toEqual([keep]);
+    });
+  }
+});
+
 describe("MemoryLessons (21.18)", () => {
   it("flag on: a compacting Duck writes its lasting rule to Memory as a Duck entry with the Task title", () => {
     const r = rig();
