@@ -23,7 +23,7 @@ Split along the suggested seam, one file per PR, tests moved alongside.
 - `src/flotilla/service.ts` (4,491) — publish/invite, members, threads, timeline sync as separate services
 - `ios/SqueakCore/Sources/SqueakUI/AppModel.swift` (3,497) — extensions per feature (sessions, channel, settings,
   ponds) in their own files
-- `src/squeak/app.ts` (2,940) — Telegram command and callback handlers out of the app wiring
+- `src/squeak/app.ts` — 05.12 done in part: 2,880 → 1,401 lines; voice (`src/voice/voice-host.ts`), Telegram (`src/telegram/telegram-host.ts`) and Cliq (`src/cliq/cliq-host.ts`) wiring and `addonConfigFor` (`src/squeak/addon-config.ts`) are out. Next cut (05.12c): the awake/heat/hotspot/lid/power group, then the `setControl` table and the phone bridge deps into their own files
 - `src/fleet/hook-ingress.ts` (about 500 after 04.6) — done: `/control/*` routes are tables in `src/fleet/control/`; `/hook` and `/state` stay
 - `ios/SqueakCore/Sources/SqueakCore/Models.swift` (2,552) — one file per model family (session, view, commands, ponds)
 - `ios/SqueakCore/Sources/SqueakUI/SessionView.swift` (2,461) — subviews (header, feed rows, composer) in own files

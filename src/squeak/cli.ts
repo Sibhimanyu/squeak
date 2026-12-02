@@ -8,6 +8,7 @@ import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 
 import type { AddonCommand } from "../addons.js";
+import { addonConfigFor } from "./addon-config.js";
 import { resolveSqueakEnvPath } from "./paths.js";
 import { beginStartup, startupPhase } from "./startup.js";
 
@@ -63,23 +64,6 @@ async function addonCommands(): Promise<AddonCommand[]> {
   } catch {
     return [];
   }
-}
-
-function addonConfigFor(config: import("./config.js").SqueakConfig): import("../addons.js").AddonConfig {
-  return {
-    dbPath: config.dbPath,
-    supportDir: config.supportDir,
-    workspacesRoot: config.workspacesRoot,
-    defaultFallbackModel: config.defaultFallbackModel,
-    defaultPermissionMode: config.defaultPermissionMode,
-    claudeBin: config.claudeBin,
-    codexBin: config.codexBin,
-    handsAppPath: config.handsAppPath,
-    activeWindowMs: config.activeWindowMs,
-    hookPort: config.hookPort,
-    idleAfterMs: config.idleAfterMs,
-    nativeDbPath: path.join(config.supportDir, "native.db"),
-  };
 }
 
 // The heavy modules load on demand, so `squeak start` can say it is starting before any of them is read.
