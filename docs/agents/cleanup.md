@@ -38,8 +38,11 @@ Split along the suggested seam, one file per PR, tests moved alongside.
   - 05.18 stage A (Artifacts, History, Chats start): `ArtifactsStore` and `HistoryModel` are environment-injected (Core
     rules `ArtifactsFeed`, `HistoryRules`, `ChatsRules`; `ChatsModel` holds the chat index, `AppModel.session` forwards).
     Still on AppModel: the chat list, selection and `lastChat` (entangled with drafts, docks and the loaded transcript);
-    the history actions (`forkChat`, `submitEdit`, `restoreFiles`) need `native`, `broker` and `git`. Stage B (Room:
-    `PondRoomStore`, `RemoteArtifactsStore`) is next.
+    the history actions (`forkChat`, `submitEdit`, `restoreFiles`) need `native`, `broker` and `git`.
+  - 05.18 stage B (Room store) done, so 05.18 is done (Ponds, Artifacts, History, Chats index, Room store):
+    `PondRoomStore` is an `@Observable` environment-injected model over a Core `KeyedRegistry`; the host-free Room rules
+    (`RoomVisit`, `RoomPostRules`, `RoomOwnerLine`) are in `SqueakMacCore/Room/RoomStoreRules.swift`. `PondRoomModel` stays
+    app-side (it drives `RoomClient` and the stream). `RemoteArtifactsStore` is a keyed cache, not yet injected.
 - `src/native/host.ts` (1,994), `store.ts` (1,577), `server.ts` (1,558) — routes, turn runner, persistence
 - `src/voice/memo-inbox.ts` (1,839) — transcription, storage, routing
 - `addons/conductor/registry.ts` (1,499) — reads vs writes vs migrations

@@ -14,7 +14,7 @@ extension CaptureRunner {
                            styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
-        win.contentView = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared))
+        win.contentView = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
         win.orderFront(nil)
         for (name, appearance) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
             NSApp.appearance = NSAppearance(named: appearance)
@@ -34,7 +34,7 @@ extension CaptureRunner {
                            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
-        win.contentView = NSHostingView(rootView: PondHomeView(key: Self.demoKey("squeak")).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared))
+        win.contentView = NSHostingView(rootView: PondHomeView(key: Self.demoKey("squeak")).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
         win.orderFront(nil)
         for (name, appearance) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
             NSApp.appearance = NSAppearance(named: appearance)
@@ -45,7 +45,7 @@ extension CaptureRunner {
             try? await Task.sleep(for: .milliseconds(500))
             snapshot(win.contentView?.superview ?? win.contentView, to: "\(prefix)-pond-home-narrow-\(name).png")
         }
-        win.contentView = NSHostingView(rootView: PondHomeView(key: Self.demoKey("New pond")).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared))
+        win.contentView = NSHostingView(rootView: PondHomeView(key: Self.demoKey("New pond")).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
         try? await Task.sleep(for: .milliseconds(500))
         snapshot(win.contentView?.superview ?? win.contentView, to: "\(prefix)-pond-home-empty.png")
         win.orderOut(nil)
@@ -64,7 +64,7 @@ extension CaptureRunner {
                            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
-        win.contentView = NSHostingView(rootView: PondSettingsView(key: Self.demoKey("squeak")).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).background(Theme.bg))
+        win.contentView = NSHostingView(rootView: PondSettingsView(key: Self.demoKey("squeak")).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).background(Theme.bg))
         win.orderFront(nil)
         for (name, appearance) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
             NSApp.appearance = NSAppearance(named: appearance)
@@ -85,7 +85,7 @@ extension CaptureRunner {
                            styleMask: [.titled, .closable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
-        win.contentView = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared))
+        win.contentView = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
         win.makeKeyAndOrderFront(nil)
         let compose = NewChatController.shared
         compose.thread.prepare(model: model)
@@ -115,7 +115,7 @@ extension CaptureRunner {
         win.titleVisibility = .hidden
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         win.contentView = NSHostingView(rootView: ConversationView(initiallySidebarCollapsed: true)
-            .environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared))
+            .environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
         NSApp.activate(ignoringOtherApps: true)
         win.makeKeyAndOrderFront(nil)
         model.select(SessionKey(provider: "conductor", hostSessionId: "demo-1"))
@@ -319,7 +319,7 @@ extension CaptureRunner {
         )
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
-        let host = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared))
+        let host = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
         win.contentView = host
         win.setContentSize(NSSize(width: 1200, height: 800))
         win.makeKeyAndOrderFront(nil)
