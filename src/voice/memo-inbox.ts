@@ -1,9 +1,6 @@
 import { logger } from "../utils/logger.js";
-import { type Clip } from "./clips.js";
-import { ASK_FAILED, NEW_CHAT_SAYS, REFUSED_SAYS, chatBusy, couldNotFind, newChatReadBack } from "./prompts.js";
-import type { StartChatOutcome } from "../fleet/chat-starter.js";
+import { ASK_FAILED, REFUSED_SAYS, chatBusy, couldNotFind } from "./prompts.js";
 import { loadCallState, saveCallState } from "./call-state.js";
-import { newChatReadBackSpeech } from "./read-back-parts.js";
 import {
   downPath,
   MAX_ANSWER_CHARS,
@@ -16,11 +13,11 @@ import {
   type UpMessage,
   UP_TTL_MS,
 } from "./memo-protocol.js";
+import { NewChat, cleanNewChatText, PENDING_TTL_MS, type PendingNewChat } from "./call-in-new-chat.js";
 import { MemoIntake } from "./call-in-intake.js";
-import { CallSpeech, READ_BACK_BUDGET_MS } from "./call-in-speech.js";
+import { CallSpeech } from "./call-in-speech.js";
 import { Directory, spokenModelLabel } from "./call-in-directory.js";
 import { busyAt, touchedActivity, type CallActivity } from "./call-in-hold.js";
-import { confirmStep } from "./call-in-confirm.js";
 import type { MemoInboxDependencies } from "./call-in-types.js";
 
 export type { MemoStore, MemoTarget, TraceKind, MemoInboxDependencies } from "./call-in-types.js";
@@ -32,22 +29,6 @@ interface Pending {
   at: number;
 }
 
-/** A new chat read back and awaiting the person's yes. */
-interface PendingNewChat {
-  workspaceId: string;
-  label: string;
-  text: string;
-  model: { id: string; level?: string; agent: "claude" | "codex"; label: string } | null;
-  at: number;
-  tries: number;
-  /** A spoken answer is being transcribed: a second `start` for the same memo must not run beside it. */
-  busy: boolean;
-}
-
-const PENDING_TTL_MS = 10 * 60_000;
-/** A chat started by phone is a deliberate act: a few an hour is a person, more is a stuck loop. */
-const MAX_NEW_CHATS_PER_HOUR = 6;
-const MAX_PENDING_NEW_CHATS = 10;
 const MAX_PENDING = 20;
 /** How long the chat used by phone stays "the last one you used". */
 export const LAST_CHAT_FRESH_MS = 2 * 60 * 60_000;
@@ -61,19 +42,7 @@ const ANSWER_BUDGET_MS = 45_000;
 /** Questions and status read-outs an hour: a model call each, so a stuck loop is stopped here too. */
 const MAX_ANSWERS_PER_HOUR = 40;
 
-/** What was said for a new chat: control characters out, whitespace collapsed. The sender caps its length again. */
-export function cleanNewChatText(raw: unknown): string {
-  if (typeof raw !== "string") return "";
-  return (
-    raw
-      // eslint-disable-next-line no-control-regex
-      .replace(/[\u0000-\u001f\u007f-\u009f]/g, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-  );
-}
-
-export { spokenModelLabel };
+export { cleanNewChatText, spokenModelLabel };
 
 /**
  * The Mac's half of calling in. The gateway on Home Assistant answers the call and checks the PIN; this
@@ -93,12 +62,10 @@ export class MemoInbox {
   private readonly handledAt = new Map<string, number>();
   private activity: CallActivity | null = null;
   private readonly pending = new Map<string, Pending>();
-  /** New chats read back and awaiting a yes, by the `newchat` message's id. */
-  private readonly pendingNew = new Map<string, PendingNewChat>();
-  private readonly newChatStarts: number[] = [];
   private readonly directory: Directory;
   private readonly intake: MemoIntake;
   private readonly speech: CallSpeech;
+  private readonly newChat: NewChat;
   /** Calls out that may take a message for, or read the status of, the chat that asked: the call's id is their "version". */
   private readonly calls = new Map<
     string,
@@ -121,6 +88,11 @@ export class MemoInbox {
       stopped: () => this.stopped,
       canParts: () => this.intake.canParts,
     });
+    this.newChat = new NewChat(
+      deps,
+      { intake: this.intake, speech: this.speech, directory: this.directory },
+      { now: this.now, refuse: (id, reason) => this.refuse(id, reason), rememberLast: (t) => this.rememberLast(t) },
+    );
     this.restore();
   }
 
@@ -151,7 +123,7 @@ export class MemoInbox {
     }
     for (const { id, ...p } of saved.pendingNew) {
       if (now - (p.at as number) > PENDING_TTL_MS) continue;
-      this.pendingNew.set(id, { ...(p as unknown as PendingNewChat), busy: false });
+      this.newChat.pendingNew.set(id, { ...(p as unknown as PendingNewChat), busy: false });
     }
     for (const h of saved.handled) {
       if (now - h.at > UP_TTL_MS * 2) continue;
@@ -170,7 +142,7 @@ export class MemoInbox {
       versions: this.directory.snapshot(now),
       calls: [...this.calls].map(([key, call]) => ({ key, ...call })),
       pending: [...this.pending].map(([id, p]) => ({ id, ...p })),
-      pendingNew: [...this.pendingNew].map(([id, p]) => ({ id, ...p, busy: false })),
+      pendingNew: [...this.newChat.pendingNew].map(([id, p]) => ({ id, ...p, busy: false })),
       handled: this.handled.map((id) => ({ id, at: this.handledAt.get(id) ?? now })),
     });
   }
@@ -426,8 +398,8 @@ export class MemoInbox {
     }
 
     if (message.kind === "status" || message.kind === "ask") return this.handleAnswer(message);
-    if (message.kind === "newchat") return this.handleNewChat(message);
-    if (message.kind === "start") return this.handleStart(message);
+    if (message.kind === "newchat") return this.newChat.handleNewChat(message);
+    if (message.kind === "start") return this.newChat.handleStart(message);
 
     const pending = this.pending.get(message.memoId);
     if (!pending) return this.refuse(message.id, REFUSED_SAYS.messageGone);
@@ -435,173 +407,6 @@ export class MemoInbox {
     const delivered = await this.deliver(pending.target, pending.label, pending.text);
     if (!delivered.sent) return this.refuse(message.id, delivered.reason);
     return { v: 1, id: message.id, at: this.now(), status: "sent" };
-  }
-
-  /** One reply for a new chat's turn: the words, the Mac's voice for them, and what the call does with it. */
-  private async newChatReply(
-    id: string,
-    outcome: "started" | "declined" | "again",
-    text: string,
-    label: string,
-  ): Promise<DownMessage> {
-    this.deps.trace?.("said", text, { label });
-    const spoken = await this.speech.spokenFields(id, text);
-    return {
-      v: 1,
-      id,
-      at: this.now(),
-      status: "newchat",
-      outcome,
-      text,
-      ...spoken,
-    };
-  }
-
-  /**
-   * What the person wants a new chat to do, recorded. Nothing starts here: the words are transcribed, kept, and read
-   * back with the workspace and the model; only a later `start` (the keypad's 1, or a spoken yes) runs them.
-   */
-  private async handleNewChat(message: Extract<UpMessage, { kind: "newchat" }>): Promise<DownMessage> {
-    const { newChat, trace } = this.deps;
-    if (!newChat) return this.refuse(message.id, NEW_CHAT_SAYS.unavailable);
-    const space = this.directory.newChatSpaces.get(message.dirVersion)?.[message.workspace - 1];
-    if (!space) return this.refuse(message.id, NEW_CHAT_SAYS.stale);
-    const { label } = space;
-    const speech = await this.intake.audioOf(message);
-    if (speech.kind === "refused") {
-      trace?.("warn", "The recording did not arrive whole", { label });
-      return this.refuse(message.id, speech.reason);
-    }
-    trace?.("step", `Recording received (${speech.note})`, { label });
-    let text: string;
-    const began = Date.now();
-    try {
-      text = cleanNewChatText(await this.intake.transcribeUp(speech));
-    } catch (error) {
-      logger.warn("voice new chat could not be transcribed", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      trace?.("warn", "Could not transcribe the recording", { label });
-      return this.refuse(message.id, REFUSED_SAYS.notMadeOut);
-    }
-    if (!text) {
-      trace?.("warn", "Nothing was heard in the recording", { label });
-      return this.refuse(message.id, REFUSED_SAYS.heardNothing);
-    }
-    const transcribedMs = Date.now() - began;
-    trace?.("heard", text, { ms: transcribedMs, label });
-    const model = newChat.model();
-    this.pendingNew.set(message.id, {
-      workspaceId: space.workspaceId,
-      label,
-      text,
-      model,
-      at: this.now(),
-      tries: 0,
-      busy: false,
-    });
-    while (this.pendingNew.size > MAX_PENDING_NEW_CHATS) {
-      this.pendingNew.delete(this.pendingNew.keys().next().value as string);
-    }
-    const modelLabel = model ? spokenModelLabel(model.label) : undefined;
-    // The read-back in the Mac's voice (the add-on says exactly these words), within a short budget.
-    const sentence = newChatReadBack(text, label, modelLabel);
-    let spoken: Clip | undefined;
-    const streamed = await this.speech.readBackParts(message.id, text, newChatReadBackSpeech(text, label, modelLabel));
-    if (!streamed && this.deps.speech) {
-      spoken = await Promise.race([
-        this.speech.answerAudio(sentence),
-        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), READ_BACK_BUDGET_MS).unref()),
-      ]);
-    }
-    trace?.("said", sentence, { label });
-    return {
-      v: 1,
-      id: message.id,
-      at: this.now(),
-      status: "transcript",
-      text,
-      label,
-      ...(modelLabel ? { model: modelLabel } : {}),
-      ...(streamed ? streamed : spoken ? { audio: spoken } : {}),
-    };
-  }
-
-  /**
-   * Starts the new chat read back as `memoId`, through the same `startChat` as the phone app. Only an explicit yes gets
-   * here: the keypad's 1 (a `start` with no recording) or a spoken answer this Mac transcribed itself that is a plain
-   * yes. The words are the ones kept at read-back; nothing the gateway sends can change them, or the workspace or model.
-   */
-  private async handleStart(message: Extract<UpMessage, { kind: "start" }>): Promise<DownMessage> {
-    const { newChat, trace } = this.deps;
-    if (!newChat) return this.refuse(message.id, NEW_CHAT_SAYS.unavailable);
-    const now = this.now();
-    for (const [id, waiting] of this.pendingNew) if (now - waiting.at > PENDING_TTL_MS) this.pendingNew.delete(id);
-    const pending = this.pendingNew.get(message.memoId);
-    if (!pending || pending.busy) return this.refuse(message.id, NEW_CHAT_SAYS.gone);
-    const { label } = pending;
-    if (message.audio !== undefined || message.audioParts !== undefined) {
-      pending.busy = true;
-      let heard = "";
-      try {
-        const speech = await this.intake.audioOf(message);
-        if (speech.kind === "refused") throw new Error(speech.reason);
-        heard = await this.intake.transcribeUp(speech);
-      } catch (error) {
-        logger.warn("voice new chat answer could not be transcribed", {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        trace?.("warn", "Could not transcribe the answer", { label });
-      } finally {
-        pending.busy = false;
-      }
-      trace?.("heard", heard || "(nothing)", { label });
-      const next = confirmStep(heard, pending.tries);
-      if (next.step === "declined") {
-        this.pendingNew.delete(message.memoId);
-        return this.newChatReply(message.id, "declined", NEW_CHAT_SAYS.declined, label);
-      }
-      if (next.step === "again") {
-        pending.tries = next.tries;
-        return this.newChatReply(message.id, "again", NEW_CHAT_SAYS.again, label);
-      }
-    }
-    // Taken first, so a repeated or replayed start can never start the same chat twice.
-    this.pendingNew.delete(message.memoId);
-    while (this.newChatStarts.length > 0 && now - this.newChatStarts[0]! > 60 * 60_000) this.newChatStarts.shift();
-    if (this.newChatStarts.length >= MAX_NEW_CHATS_PER_HOUR) {
-      trace?.("warn", "Too many new chats by phone this hour", { label });
-      return this.refuse(message.id, NEW_CHAT_SAYS.limit);
-    }
-    this.newChatStarts.push(now);
-    let outcome: StartChatOutcome;
-    try {
-      outcome = await newChat.start({
-        workspaceId: pending.workspaceId,
-        text: pending.text,
-        ...(pending.model
-          ? {
-              model: {
-                id: pending.model.id,
-                agent: pending.model.agent,
-                ...(pending.model.level ? { level: pending.model.level } : {}),
-              },
-            }
-          : {}),
-      });
-    } catch (error) {
-      logger.warn("voice new chat failed", { error: error instanceof Error ? error.message : String(error) });
-      outcome = { ok: false, reason: "threw" };
-    }
-    if (!outcome.ok) {
-      trace?.("warn", `Could not start a new chat: ${outcome.reason.slice(0, 160)}`, { label });
-      return this.refuse(message.id, NEW_CHAT_SAYS.failed);
-    }
-    trace?.("step", `Started a new chat in ${label}`, { label });
-    const shown = pending.text.length > 200 ? `${pending.text.slice(0, 200)}…` : pending.text;
-    this.deps.note(`Started by phone in ${label}: \u201c${shown}\u201d`);
-    this.rememberLast(outcome.sessionId);
-    return this.newChatReply(message.id, "started", `${NEW_CHAT_SAYS.started} ${NEW_CHAT_SAYS.bye}`, label);
   }
 
   /**
