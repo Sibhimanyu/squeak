@@ -73,6 +73,8 @@ public actor Broker {
     private let backgroundInterval: Duration
     private let transcriptLimit: Int
     private var nudgePacer: NudgePacer
+    /// How a nudge waits out its debounce. The real wait by default; a test hands one it releases itself.
+    private let nudgeSleep: @Sendable (Duration) async throws -> Void
 
     private var perAdapter: [String: [HostSession]] = [:]
     private var owner: [SessionKey: String] = [:]
@@ -120,8 +122,10 @@ public actor Broker {
         backgroundInterval: Duration = .seconds(5),
         transcriptLimit: Int = 200,
         nudgeDebounce: Duration = .milliseconds(200),
-        nudgeMinGap: Duration = .seconds(1)
+        nudgeMinGap: Duration = .seconds(1),
+        nudgeSleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
+        self.nudgeSleep = nudgeSleep
         self.nudgePacer = NudgePacer(debounce: nudgeDebounce.seconds, minGap: nudgeMinGap.seconds)
         self.adapters = adapters
         self.clock = clock
@@ -274,8 +278,9 @@ public actor Broker {
     public func nudge() {
         guard nudgeTask == nil else { return }
         let delay = Duration.seconds(nudgePacer.delay(now: clock.now()))
+        let sleep = nudgeSleep
         nudgeTask = Task { [weak self] in
-            try? await Task.sleep(for: delay)
+            try? await sleep(delay)
             guard !Task.isCancelled, let self else { return }
             await self.runNudge()
         }
