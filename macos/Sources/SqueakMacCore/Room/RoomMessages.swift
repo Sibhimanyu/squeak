@@ -518,7 +518,7 @@ public enum RoomMessages {
             if e.at > 0, day != lastDay {
                 close()
                 lastDay = day
-                out.append(.day(id: "day-\(day.year ?? 0)-\(day.month ?? 0)-\(day.day ?? 0)", label: RoomRipples.dayLabel(e.at, now: now, calendar: calendar)))
+                out.append(.day(id: "day-\(day.year ?? 0)-\(day.month ?? 0)-\(day.day ?? 0)", label: RoomDayLabel.divider(e.at, now: now, calendar: calendar)))
             }
             switch e.content {
             case .system(let s): close(); out.append(.system(s))
