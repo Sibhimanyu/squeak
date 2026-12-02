@@ -7,6 +7,8 @@ import Foundation
 
 public struct NativeHostClient: Sendable {
     public static let defaultPort = 8479
+    /// A fresh Room action key: a UUID without dashes (32 hex characters; the host takes 8 to 64 of A-Za-z0-9_-).
+    public static func randomActionKey() -> String { UUID().uuidString.replacingOccurrences(of: "-", with: "") }
     /// Two re-tries, 300 ms then 1 s, only for a connection that never opened (see `send`).
     public static let defaultSendRetryDelays: [Double] = [0.3, 1.0]
 
@@ -17,12 +19,16 @@ public struct NativeHostClient: Sendable {
     let lineSource: @Sendable (HTTPRequest) -> AsyncThrowingStream<String, Error>
     /// Pauses (seconds) before each re-try of a send the host never received; tests pass zeros.
     let sendRetryDelays: [Double]
+    /// The keys of Room actions still waiting for a sure answer (21.7b); shared by every copy of this client.
+    let actionKeys: ActionKeyStore
 
     public init(
         baseURL: URL, transport: any HTTPTransport = URLSessionTransport(), tokenProvider: @escaping @Sendable () -> String?,
         lineSource: @escaping @Sendable (HTTPRequest) -> AsyncThrowingStream<String, Error> = NativeHostClient.urlSessionLines,
-        sendRetryDelays: [Double] = NativeHostClient.defaultSendRetryDelays
+        sendRetryDelays: [Double] = NativeHostClient.defaultSendRetryDelays,
+        keyGenerator: @escaping @Sendable () -> String = NativeHostClient.randomActionKey
     ) {
+        self.actionKeys = ActionKeyStore(generate: keyGenerator)
         self.sendRetryDelays = sendRetryDelays
         self.baseURL = baseURL
         self.transport = transport

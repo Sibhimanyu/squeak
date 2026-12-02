@@ -13,7 +13,12 @@ extension NativeHostClient {
         var body: [String: NativeJSON] = ["decision": .string(allow ? "allow" : "deny")]
         if let message { body["message"] = .string(message) }
         if let answers { body["answers"] = answers }
-        _ = try await call(NativeRoutes.requestRespond, requestId, body: .object(body))
+        let scope = "answer|\(requestId)|\(ActionKeyStore.fingerprint(.object(body)))"
+        _ = try await keyed(scope) { key in
+            var keyed = body
+            keyed["key"] = .string(key)
+            return try await call(NativeRoutes.requestRespond, requestId, body: .object(keyed))
+        }
     }
 
     /// Allows the request and keeps an allow rule for the chat (`scope: "session"`). A host without it answers 400.
