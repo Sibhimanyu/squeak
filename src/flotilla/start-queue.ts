@@ -48,6 +48,17 @@ const DECLINE_BLOCK_MS = 24 * 60 * 60_000;
 const askContext = (action: AskableAction): Context =>
   action === "start-duck" ? { via: "direct" } : { thread: { starter: "", private: false } };
 
+/**
+ * What the Owner's Mac's Room offers for a person's reaction, edit and delete (wired by RoomSync). `authorOf` is the
+ * post's author id when it is a live person's post, "" for any other live post, and undefined when there is no such post.
+ */
+export interface RoomActs {
+  authorOf(pondId: string, postId: string): string | undefined;
+  react(pondId: string, actorId: string, postId: string, emoji: string, on: boolean): void;
+  edit(pondId: string, actorId: string, postId: string, text: string): void;
+  remove(pondId: string, actorId: string, postId: string): void;
+}
+
 /** What StartQueue asks of the service that owns the rest of the Pond. */
 export interface StartQueueHost {
   now(): number;
@@ -276,6 +287,8 @@ export class StartQueue {
         await this.answerRequest(pondId, a.key, { choice: a.choice, ...(a.reason ? { reason: a.reason } : {}) });
         return "answered";
       }).catch(() => undefined);
+    } else if (act.react || act.editPost || act.deletePost) {
+      await this.applyRoomAct(pondId, from, act);
     } else if (act.start) {
       const r = act.start;
       // The Owner's own device (their browser) asks for a Duck: no approval, it starts at once, as it would on this Mac.
@@ -316,6 +329,42 @@ export class StartQueue {
         requestId: r.requestId,
       }).catch(() => undefined);
     }
+  }
+
+  /**
+   * 19.5b: a person's reaction to, edit of or delete of a Room post, applied on the Owner's Mac through the Room port
+   * (`setRoomActs`). The same decision as a Member's message (`post-room`: a Viewer never); an edit or a delete only on the
+   * person's own post. A refusal is dropped quietly; the act's key makes a repeat a no-op (a reaction also names its state).
+   */
+  private async applyRoomAct(
+    pondId: string,
+    from: { id: string; name: string; role: Role },
+    act: MemberAct,
+  ): Promise<void> {
+    const port = this.roomActs;
+    if (!port) return;
+    const pond = this.host.activePond(pondId);
+    if (this.host.standingOfMember(pond, from).can("post-room", { via: "room" }) !== true) return;
+    // The Owner's own device is the Room's "owner" actor; a Member is their account id.
+    const actor = from.id === this.host.identity().id && isOwnerMember(from) ? "owner" : from.id;
+    await this.dedupe(pondId, from.id, act.key, async () => {
+      if (act.react) {
+        const r = act.react;
+        if (port.authorOf(pondId, r.postId) === undefined) return undefined;
+        port.react(pondId, actor, r.postId, r.emoji, r.on);
+        return "react";
+      }
+      const postId = (act.editPost ?? act.deletePost)!.postId;
+      if (port.authorOf(pondId, postId) !== actor) return undefined;
+      if (act.editPost) port.edit(pondId, actor, postId, act.editPost.text);
+      else port.remove(pondId, actor, postId);
+      return "post";
+    }).catch(() => undefined);
+  }
+
+  private roomActs: RoomActs | null = null;
+  setRoomActs(port: RoomActs | null): void {
+    this.roomActs = port;
   }
 
   /** Set by the bridge: starts the Owner's own Duck at once (no approval). Without it this Mac drops the Owner's own start. */

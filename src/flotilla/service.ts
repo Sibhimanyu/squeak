@@ -48,7 +48,7 @@ import { type PeopleView } from "./pond-people.js";
 import { INVITATIONS_TTL_MS, Invites, type InvitesHost } from "./invites.js";
 import { LOCAL_ONLY, Membership, type MembershipHost } from "./membership.js";
 import { NAME_REFRESH_MS, Sync, TERMINAL, type SyncHost } from "./sync.js";
-import { StartQueue, type StartQueueHost } from "./start-queue.js";
+import { StartQueue, type RoomActs, type StartQueueHost } from "./start-queue.js";
 import { offlineWrite } from "./writes.js";
 import { ACCESS_ENDED, CLOUD_DOWN, OFFLINE_WRITE, OWN_THREADS_OFF } from "./sentences.js";
 export { CLOUD_DOWN, OFFLINE_WRITE, OWN_THREADS_OFF } from "./sentences.js";
@@ -2915,6 +2915,10 @@ export class FlotillaService extends EventEmitter {
 
   setOwnerStarter(starter: ((pondId: string, request: StartRequest) => Promise<string | void>) | null): void {
     this.startQueue.setOwnerStarter(starter);
+  }
+
+  setRoomActs(port: RoomActs | null): void {
+    this.startQueue.setRoomActs(port);
   }
 
   noteAllowed(pondId: string, requestIds: string[]): void {

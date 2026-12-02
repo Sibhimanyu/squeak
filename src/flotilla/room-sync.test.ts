@@ -642,6 +642,149 @@ describe("Members see the whole Room: detail, plan cards, canvas cards, comments
   });
 });
 
+describe("a Member reacts, edits, deletes and replies in threads (19.5b)", () => {
+  let A: Mac;
+  let B: Mac;
+  let C: Mac;
+  let V: Mac;
+  let pondId = "";
+  let host: ReturnType<typeof ownerHost>;
+  let bSync: RoomSync;
+  let vSync: RoomSync;
+  const apply = async () => {
+    await A.service.pass(pondId);
+    await A.service.applyQueuedActsOf(pondId);
+    await host.sync.idle();
+  };
+  const posts = async (sync: RoomSync) => (await sync.page(pondId, { limit: 200 })).posts;
+
+  beforeAll(async () => {
+    process.env.SQUEAK_ROOM_POST_THREADS = "on";
+    A = mac("Sibhi");
+    B = mac("Aarav");
+    C = mac("Cara");
+    V = mac("Vera");
+    host = ownerHost(A.service);
+    pondId = (await A.service.createPond({ name: "Site", projectId: host.project.id })).id;
+    await admit(A, pondId, B);
+    await admit(A, pondId, C);
+    await admit(A, pondId, V, "viewer");
+    bSync = memberSync(B);
+    vSync = memberSync(V);
+    await A.service.setPresence(pondId, {});
+  });
+  afterAll(() => {
+    delete process.env.SQUEAK_ROOM_POST_THREADS;
+  });
+
+  it("a reaction adds and toggles off, shows for everyone, and a repeat of the same act changes nothing", async () => {
+    const note = host.room.personPost(host.project.id, "Footer first?");
+    await apply();
+    const on = { key: "react-key-0001", react: { postId: note.id, emoji: "👍", on: true } };
+    await B.service.queueForOwner(pondId, on);
+    await apply();
+    expect((await posts(vSync)).find((p) => p.id === note.id)?.reactions).toEqual({ "👍": [B.service.me.id] });
+    // The same act again, and the same state under a new key: still one reaction.
+    await B.service.queueForOwner(pondId, on);
+    await B.service.queueForOwner(pondId, { key: "react-key-0002", react: on.react });
+    await apply();
+    expect((await posts(bSync)).find((p) => p.id === note.id)?.reactions).toEqual({ "👍": [B.service.me.id] });
+    await B.service.queueForOwner(pondId, { key: "react-key-0003", react: { ...on.react, on: false } });
+    await apply();
+    expect((await posts(bSync)).find((p) => p.id === note.id)?.reactions).toBeUndefined();
+  });
+
+  it("a viewer's reaction is refused", async () => {
+    const note = host.room.personPost(host.project.id, "Viewer cannot react");
+    await apply();
+    await rawDoc(V, pondId, "rposts", "000000010-vreact", {
+      v: 1,
+      id: "000000010-vreact",
+      text: "",
+      at: clock.now,
+      key: "react-viewer-01",
+      react: { postId: note.id, emoji: "👍", on: true },
+    });
+    await apply();
+    expect(host.store.postReactions([note.id]).size).toBe(0);
+  });
+
+  it("a Member reacts to and edits their own post in the Member's document; delete leaves a tombstone", async () => {
+    const sent = await bSync.post(pondId, "my first words");
+    await apply();
+    const id = `m-${sent.id}`;
+    await B.service.queueForOwner(pondId, { key: "edit-key-00001", editPost: { postId: id, text: "my better words" } });
+    await B.service.queueForOwner(pondId, { key: "react-key-0010", react: { postId: id, emoji: "🎉", on: true } });
+    await apply();
+    const edited = (await posts(vSync)).find((p) => p.id === id)!;
+    expect(edited).toMatchObject({ text: "my better words", reactions: { "🎉": [B.service.me.id] } });
+    expect(edited.editedAt).toBeGreaterThan(0);
+    await B.service.queueForOwner(pondId, { key: "delete-key-0001", deletePost: { postId: id } });
+    await apply();
+    const gone = (await posts(vSync)).find((p) => p.id === id)!;
+    expect(gone.text).toBe("");
+    expect(gone.deletedAt).toBeGreaterThan(0);
+  });
+
+  it("a Member cannot edit or delete another person's post", async () => {
+    const note = host.room.personPost(host.project.id, "owner words");
+    const theirs = await bSync.post(pondId, "Aarav words");
+    await apply();
+    await B.service.queueForOwner(pondId, { key: "edit-key-00002", editPost: { postId: note.id, text: "hijack" } });
+    await B.service.queueForOwner(pondId, { key: "delete-key-0002", deletePost: { postId: note.id } });
+    await C.service.queueForOwner(pondId, {
+      key: "edit-key-00003",
+      editPost: { postId: `m-${theirs.id}`, text: "hijack" },
+    });
+    await C.service.queueForOwner(pondId, { key: "delete-key-0003", deletePost: { postId: `m-${theirs.id}` } });
+    await apply();
+    expect(host.store.roomPostById(note.id)).toMatchObject({ text: "owner words", deletedAt: null });
+    expect(host.store.roomPostById(`m-${theirs.id}`)).toMatchObject({ text: "Aarav words", deletedAt: null });
+  });
+
+  it("a Member's reply to a normal post is a thread reply, readable by every Member, and a repeat does not duplicate", async () => {
+    const root = host.room.personPost(host.project.id, "Thread root");
+    await apply();
+    const sent = await bSync.post(pondId, "In the thread", root.id);
+    await apply();
+    const row = host.store.roomPostById(`m-${sent.id}`);
+    expect(row).toMatchObject({ authorName: "Aarav", threadOf: root.id, replyTo: root.id });
+    // A Duck's update on the same thread reaches Members too.
+    host.room.post({
+      projectId: host.project.id,
+      author: { kind: "agent", id: "sess-9", name: "Maple" },
+      sessionId: "sess-9",
+      kind: "message",
+      text: "Update from a Duck",
+      threadOf: root.id,
+    });
+    await apply();
+    const seen = await posts(vSync);
+    expect(seen.find((p) => p.id === `m-${sent.id}`)).toMatchObject({ threadOf: root.id, text: "In the thread" });
+    expect(seen.find((p) => p.text === "Update from a Duck")?.threadOf).toBe(root.id);
+    await apply();
+    expect((await posts(vSync)).filter((p) => p.text === "In the thread")).toHaveLength(1);
+  });
+
+  it("with the flag off, a Member's react changes nothing and a reply to a normal post is dropped", async () => {
+    const note = host.room.personPost(host.project.id, "Flag off");
+    await apply();
+    delete process.env.SQUEAK_ROOM_POST_THREADS;
+    try {
+      await B.service.queueForOwner(pondId, {
+        key: "react-key-0020",
+        react: { postId: note.id, emoji: "👍", on: true },
+      });
+      const sent = await bSync.post(pondId, "no thread", note.id);
+      await apply();
+      expect(host.store.postReactions([note.id]).size).toBe(0);
+      expect(host.store.roomPostById(`m-${sent.id}`)).toBeNull();
+    } finally {
+      process.env.SQUEAK_ROOM_POST_THREADS = "on";
+    }
+  });
+});
+
 describe("a Member's Room documents", () => {
   it("reads the new fields, drops a wrong one without losing the post, and still reads an older document", () => {
     const post = {

@@ -13,6 +13,7 @@ import type { Action, Context, Decision } from "./permissions.js";
 import { DOC_ID, FlotillaError, type Role } from "./types.js";
 import { Quota } from "../utils/quota.js";
 import type { FlotillaService } from "./service.js";
+import type { RoomActs } from "./start-queue.js";
 import type { Ripple } from "./types.js";
 import { shownName, type Standing } from "./standing.js";
 import type { PondNotebook } from "../native/pond-notebook.js";
@@ -67,6 +68,11 @@ export interface RoomSignedDoc {
   seq?: number;
   /** When the writer sealed it. */
   at?: number;
+}
+
+/** A Member's numbered post document cannot carry these; when the post has any, the Owner's copy is written beside it. */
+function carriesMore(doc: RoomDoc | null): boolean {
+  return !!doc && (!!doc.reactions || !!doc.editedAt || !!doc.deletedAt || !!doc.threadOf);
 }
 
 /** What `FlotillaService.roomPort` hands over: the only door the Room's documents use. */
@@ -204,7 +210,9 @@ export class RoomSync extends EventEmitter {
     };
     this.o.service.on("departed", onDeparted);
     this.o.service.on("wiped", onWiped);
+    this.o.service.setRoomActs(this.roomActs());
     this.detach.push(
+      () => this.o.service.setRoomActs(null),
       () => this.o.service.off("departed", onDeparted),
       () => this.o.service.off("wiped", onWiped),
       () => this.o.service.off("line", onLine),
@@ -214,6 +222,26 @@ export class RoomSync extends EventEmitter {
       () => this.o.tasks.off("task", onTask),
       () => this.o.service.off("pass", onPass),
     );
+  }
+
+  /** 19.5b: what the Owner's Mac does with a person's queued reaction, edit and delete (applied by the service, rewritten by `publish`). */
+  private roomActs(): RoomActs {
+    const projectOf = (pondId: string): string | null => this.o.service.projectOfPond?.(pondId) ?? null;
+    return {
+      authorOf: (pondId, postId) => {
+        const project = projectOf(pondId);
+        const row = project ? this.o.store.roomPostById(postId) : undefined;
+        if (!row || row.projectId !== project || row.deletedAt !== null || row.level !== "room") return undefined;
+        return row.authorKind === "person" ? (row.authorId ?? "owner") : "";
+      },
+      react: (_pondId, actorId, postId, emoji, on) => {
+        const mine = this.o.store.postReactions([postId]).get(postId)?.[emoji]?.includes(actorId) === true;
+        if (mine !== on) this.o.room.toggleReaction(postId, actorId, emoji);
+      },
+      edit: (_pondId, actorId, postId, text) =>
+        void this.o.room.editPost(postId, { kind: "person", id: actorId }, text),
+      remove: (_pondId, actorId, postId) => void this.o.room.deletePost(postId, { kind: "person", id: actorId }),
+    };
   }
 
   stop(): void {
@@ -459,7 +487,7 @@ export class RoomSync extends EventEmitter {
                 level: "room",
                 text: doc.text,
                 ...(files.length > 0 ? { attachments: files } : {}),
-                ...(doc.replyTo ? { replyTo: doc.replyTo } : {}),
+                ...(doc.replyTo ? this.o.room.replyRef(port.projectId!, doc.replyTo) : {}),
                 // The Member's own time, never later than now.
                 at: Math.min(doc.at, now),
               }),
@@ -498,6 +526,8 @@ export class RoomSync extends EventEmitter {
       projectId,
       rows.map((r) => r.id),
     );
+    // 19.5b: who reacted with what travels in the post's document (the Owner's Mac merges every person's reaction).
+    const reactions = threads ? this.o.store.postReactions(rows.map((r) => r.id)) : null;
     // 16.5b: the receiving Duck's name and the Duck's turn, which the Room works out (never the chat ids themselves).
     const extras = new Map<string, { toName?: string; turnId?: string }>();
     for (const p of this.o.room.toPosts(
@@ -517,6 +547,7 @@ export class RoomSync extends EventEmitter {
           threads,
           cards,
           extra: extras.get(row.id),
+          ...(reactions?.has(row.id) ? { reactions: reactions.get(row.id)! } : {}),
         });
         if (doc) want.set(doc.id, JSON.stringify(doc));
       }
@@ -524,7 +555,10 @@ export class RoomSync extends EventEmitter {
       for (const d of held) {
         // A copy of a post the Member's own signed document already carries (written while they were out of the Pond, marked
         // "(left)") goes: the Member's document is the post, and it carries no mark once they are back.
-        if (this.inbox(pondId).has(d.id)) {
+        if (
+          this.inbox(pondId).has(d.id) &&
+          !carriesMore(want.get(d.id) ? readRoomDoc(JSON.parse(want.get(d.id)!)) : null)
+        ) {
           await port.remove("room", d.id).catch(() => undefined);
           continue;
         }
@@ -556,15 +590,19 @@ export class RoomSync extends EventEmitter {
         threads,
         cards,
         extra: extras.get(row.id),
+        ...(reactions?.has(row.id) ? { reactions: reactions.get(row.id)! } : {}),
       });
-      // A Member's post the cloud numbered is in the cloud already, as their own signed document: not written twice.
-      if (!doc || inboxIds.has(doc.id)) continue;
+      // A Member's post the cloud numbered is in the cloud already, as their own signed document: not written twice,
+      // unless it has gathered what that document cannot carry (a reaction, an edit, a delete, its thread): then the Owner's
+      // copy is the one Members read (`page` prefers it).
+      if (!doc || (inboxIds.has(doc.id) && !known.has(doc.id) && !carriesMore(doc))) continue;
       keep.add(doc.id);
       // An edit or a delete (19.4) writes the post again; a post the cloud already held as it is now has no mark yet.
       // A trace line (16.2b) grows in place with the Duck's next change, with no edit stamp: its text is its mark.
       const mark =
-        (threads ? `${row.editedAt ?? ""}:${row.deletedAt ?? ""}` : "") +
-        (row.id.startsWith(TRACE_POST_PREFIX) ? `:${row.text}` : "");
+        (threads
+          ? `${row.editedAt ?? ""}:${row.deletedAt ?? ""}:${JSON.stringify(reactions?.get(row.id) ?? "")}`
+          : "") + (row.id.startsWith(TRACE_POST_PREFIX) ? `:${row.text}` : "");
       const changed = known.has(doc.id) && (marks.get(doc.id) ?? mark) !== mark;
       marks.set(doc.id, mark);
       if ((known.has(doc.id) && !changed) || doc.at < floor) continue;
