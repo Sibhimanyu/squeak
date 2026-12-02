@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.38.0
+
+**Ducks that keep their names, tools that pop out, and a clearer Room.**
+
+- A Duck you close keeps its name and can still be given work: mention it and it comes back. Closing a Duck's tab closes the Duck, and a Closed Duck's question shows without opening it. Closed Ducks got their old names back.
+- Files, Changes, Tasks, Memory and Terminal open as popouts from the rail; Expand turns one into a tab. Terminal keeps the same shell after you close and reopen it.
+- PDFs and documents open in Squeak's own viewer as tabs (pages and zoom for PDFs, text for Word and RTF files).
+- Notebook is now Memory: a list you add to, edit in place and delete with Undo. Ducks remember into it, and members can read it.
+- The Room: a hover pill (Reply, Make task, Copy) that never moves rows; a steady colour per person and a You tag; mentions as chips; a loading state with Try again; "Sending…", "Waiting for <Owner>'s Mac" and "Not sent" with Retry under your own messages; a jump-to-latest button with a count and an unread divider.
+- Only a name, a Duck's avatar or Open does something in the Room; rows can be reached with the keyboard and read by VoiceOver. Light mode colours and card widths are fixed.
+- A stopped Task reads "Stopped by <name>" with Continue and Drop.
+- The Room no longer fills with Stream set-up, join and leave lines or Duck progress lines.
+- Ducks read the folder's instruction files, and a new Stream's set-up commands ask before they run.
+- A Duck that wakes eight times in a row pauses instead of looping.
+- Pick-by-voice and talk mode are removed from calls.
+
 ## 2.37.0
 
 **Ask the Owner, a calmer Needs you, and no more pairing codes.**
