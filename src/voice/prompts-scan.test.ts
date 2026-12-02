@@ -26,6 +26,8 @@ const NOT_SPOKEN: Record<string, string> = {
   "gateway-panel.ts": "the add-on's HTML panel",
   "gateway-pairing.ts": "pairing messages shown in the Settings sheet",
   "gateway-main.ts": "the add-on's log and panel messages",
+  "gateway-link.ts":
+    "refusals and pairing messages the Mac app and phone show in Settings (moved from SqueakApp, 05.12)",
   "gateway-update.ts": "update messages shown in the add-on panel",
   "gateway.ts": "refusals shown in the apps' Settings",
   "natural-setup.ts": "install progress shown in the Settings sheet",
@@ -33,6 +35,7 @@ const NOT_SPOKEN: Record<string, string> = {
   "pairing-window.ts": "pairing messages shown in the Settings sheet",
   "phone-voice.ts": "refusals shown in the Settings sheet",
   "phone.ts": "a failure reason shown in the app's call log",
+  "pin-control.ts": "a refusal the Mac app and phone show in Settings (moved from SqueakApp, 05.12)",
   "pin-keeper.ts": "validation messages shown in the Settings sheet",
   "qwen3-designed-voices.ts": "instructions that design a voice, never said to a caller",
   "relay-line.ts": "failure reasons shown in the app's call log",
@@ -42,6 +45,8 @@ const NOT_SPOKEN: Record<string, string> = {
   "sip-phone.ts": "failure reasons shown in the app's call log",
   "transcribe.ts": "the vocabulary hint given to speech recognition",
   "voice-engines.ts": "engine descriptions shown in the Settings sheet",
+  "voice-host.ts":
+    "refusals to a test call or a pin change that the Mac app and phone show (moved from SqueakApp, 05.12)",
   "voice-readiness.ts": "a status line shown in the Settings sheet",
   "voice-test.ts": "console output of `squeak voice-test`",
   "fixtures.ts": "test fixtures",

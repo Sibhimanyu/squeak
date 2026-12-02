@@ -5,9 +5,7 @@ import path from "node:path";
 import { claudeCliRunner } from "../fleet/assistant.js";
 import { NotifySettingsStore, type NotifyChannel } from "../fleet/notify-settings.js";
 import { canTakeMessageNow } from "../fleet/fleet-controller.js";
-import { readActivity } from "../fleet/activity.js";
 import { BackgroundWorkReader } from "../fleet/background-work.js";
-import { cardLabel } from "../fleet/radar.js";
 import { FleetReplyRouter, replyTargetFor } from "../fleet/reply-router.js";
 import { newChatControl } from "../fleet/new-chat.js";
 import { AddonHost } from "../addon-host.js";
@@ -15,8 +13,8 @@ import { SwitchableStore } from "../cloud/switchable-store.js";
 import { BaresipLine } from "./baresip-line.js";
 import { VoiceFillers } from "./fillers.js";
 import { DirectLine } from "./direct-line.js";
-import { PinKeeper, type PinPolicy, type PinState } from "./pin-keeper.js";
-import { parsePinAction, type PinAction } from "./relay-protocol.js";
+import { PinKeeper } from "./pin-keeper.js";
+import { parsePinAction } from "./relay-protocol.js";
 import { relayLineFor, type RelayLine } from "./relay-line.js";
 import {
   gatewaySupports,
@@ -45,14 +43,13 @@ import {
 } from "./natural-voice.js";
 import type { VoiceLine } from "./relay-line.js";
 import { ensureReferenceClips, NaturalInstaller } from "./natural-setup.js";
-import { engineHasVoice, ENGINE_IDS, isEngineId, VOICE_ENGINES, type EngineId } from "./voice-engines.js";
+import { engineHasVoice, ENGINE_IDS, isEngineId } from "./voice-engines.js";
 import { TEST_SCRIPT } from "./test-script.js";
 import { readIdleSeconds } from "../fleet/user-idle.js";
-import { MemoInbox, type MemoTarget } from "./memo-inbox.js";
-import { readinessVoiceLabel, VoiceReadinessTracker } from "./voice-readiness.js";
-import { ChatQuestioner, statusReadout, type ChatBriefInputs } from "./chat-brief.js";
-import { VoiceFavoritesStore, workspaceKeyOf } from "./favorites.js";
-import { cutAtWord, speakable, spokenChat, spokenChats, spokenWorkspace } from "./spoken-labels.js";
+import { MemoInbox } from "./memo-inbox.js";
+import { VoiceReadinessTracker } from "./voice-readiness.js";
+import { ChatQuestioner, statusReadout } from "./chat-brief.js";
+import { VoiceFavoritesStore } from "./favorites.js";
 import { applyPhoneVoiceChange, phoneCalls } from "./phone-voice.js";
 import { DEFAULT_PERSONA, isTerse, personaInstruction, VoiceSettingsStore } from "./settings.js";
 import { findWhisper, WhisperTranscriber } from "./transcribe.js";
@@ -61,6 +58,9 @@ import { VoiceChannel } from "./voice-channel.js";
 import { callNoteAllowed, callSentText, parseSentNote } from "./call-summary.js";
 import { NOTIFY_CHANNELS } from "../fleet/notify-settings.js";
 import { logger } from "../utils/logger.js";
+import { VoiceFleetViews } from "./voice-fleet-views.js";
+import { naturalVoiceKey, naturalVoiceLabel, naturalView } from "./natural-view.js";
+import { PinControl } from "./pin-control.js";
 import { GatewayLink } from "./gateway-link.js";
 import type { StopStep } from "../squeak/shutdown.js";
 import type { SqueakConfig } from "../squeak/config.js";
@@ -104,11 +104,6 @@ export class VoiceHost {
   private voiceRelayLine: RelayLine | null = null;
   /** Direct mode: the pin lives here, in the support directory (voice/pin-keeper.ts). */
   private voicePins: PinKeeper | null = null;
-  /** Gateway mode: the last state the add-on told us, and when; "unknown" until the first answer. */
-  private voicePinCache: { state: PinState | "unknown"; at: number } = { state: "unknown", at: 0 };
-  private voicePinAsking = false;
-  /** The add-on's last answer on when the pin is asked; null until it says (an older add-on never does). */
-  private voicePolicyCache: PinPolicy | null = null;
   /** How the last test call from an app went; shown in the phone view and the Mac app. */
   private voiceTest: {
     at: number;
@@ -136,20 +131,30 @@ export class VoiceHost {
   private chatQuestioner!: ChatQuestioner;
   /** The waiting lines of a call in, in the owner's character; a custom one is made once by the headless model. */
   private voiceFillers!: VoiceFillers;
-  private readonly backgroundWork: BackgroundWorkReader;
+  private readonly fleetViews: VoiceFleetViews;
+  private readonly pin: PinControl;
   /** The add-on's status, log and pairing, the call log and its trace (src/voice/gateway-link.ts). */
   private readonly gateway: GatewayLink;
 
   constructor(private readonly deps: VoiceHostDeps) {
     const config = deps.config;
     this.config = config;
-    this.backgroundWork = deps.backgroundWork;
+    this.pin = new PinControl({
+      relayLine: () => this.voiceRelayLine,
+      keeper: () => this.voicePins,
+      changed: () => deps.changed(),
+    });
+    this.fleetViews = new VoiceFleetViews({
+      monitor: () => this.monitor,
+      router: () => this.router,
+      backgroundWork: deps.backgroundWork,
+    });
     this.gateway = new GatewayLink({ config, cloud: () => this.cloud, relayLine: () => this.voiceRelayLine });
     this.voiceSettings = new VoiceSettingsStore(path.join(config.supportDir, "voice-settings.json"), Date.now, () =>
       this.deps.addons.chatModels(),
     );
     this.voiceFavorites = new VoiceFavoritesStore(path.join(config.supportDir, "voice-favorites.json"), (key) =>
-      this.workspaceLabel(key),
+      this.fleetViews.workspaceLabel(key),
     );
     this.voiceCallbacks = new CallbackRequests(path.join(config.supportDir, "voice-callbacks.json"));
     this.naturalSettings = new NaturalSettingsStore(
@@ -166,8 +171,8 @@ export class VoiceHost {
     this.naturalInstaller = new NaturalInstaller(config.supportDir, {
       log: (detail) => logger.warn("realistic voice setup failed", { detail }),
     });
-    this.promptClips = new PromptClipCache(this.naturalVoice, () => this.naturalVoiceKey());
-    this.readBackClips = new ReadBackClips(this.naturalVoice, () => this.naturalVoiceKey());
+    this.promptClips = new PromptClipCache(this.naturalVoice, () => naturalVoiceKey(this.naturalSettings));
+    this.readBackClips = new ReadBackClips(this.naturalVoice, () => naturalVoiceKey(this.naturalSettings));
   }
 
   /**
@@ -269,13 +274,13 @@ export class VoiceHost {
       test: () => this.testVoiceCall(),
       // The same function the Mac app's `POST /control/voice/preview` ends in.
       preview: (voice, engine, speed) => this.previewVoice(voice, engine, speed),
-      changePin: (current, next) => this.changeVoicePin(current, next),
+      changePin: (current, next) => this.pin.changeVoicePin(current, next),
       gatewayUpdate: async () => {
         const outcome = await this.gateway.updateGatewayAddon();
         return outcome.ok ? { ok: true as const } : { ok: false as const, reason: outcome.reason };
       },
       pinAction: async (action) => {
-        const outcome = await this.runPinAction(action);
+        const outcome = await this.pin.runPinAction(action);
         return outcome.ok ? { ok: true as const } : outcome;
       },
     };
@@ -322,7 +327,7 @@ export class VoiceHost {
       channel: voiceRelay.channel,
       key: voiceRelay.key,
       transcriber: new WhisperTranscriber(whisper),
-      targets: () => this.memoTargets(),
+      targets: () => this.fleetViews.memoTargets(),
       canSend: (target) => {
         const session = this.monitor.snapshot.sessions.find((s) => replyTargetFor(s) === target);
         return Boolean(session) && canTakeMessageNow(session!, this.router);
@@ -330,7 +335,8 @@ export class VoiceHost {
       send: (target, text, onFailed) => this.router.send(target, text, onFailed),
       caller: () => this.voiceSettings.settings.callee,
       enabled: () => this.voiceEnabled(),
-      favorites: () => this.voiceFavorites.list().map((fav) => ({ ...fav, label: this.spokenFavoriteLabel(fav) })),
+      favorites: () =>
+        this.voiceFavorites.list().map((fav) => ({ ...fav, label: this.fleetViews.spokenFavoriteLabel(fav) })),
       // No "the last one you used" offer: a call in goes straight to the workspaces (owner's call, 2026-11-01).
       stateFile: path.join(this.config.supportDir, "voice-call-state.json"),
       // The call-in dialog in the Mac's own voice: every prompt, and the read-back of each message.
@@ -364,11 +370,11 @@ export class VoiceHost {
       prepareMacSays: (texts) => this.naturalVoice.prewarm(texts).then(() => undefined),
       // Questions and status by phone: read-only, from the chat's own transcript; nothing reaches the replier.
       describe: (target, label) => {
-        const input = this.chatBriefInputs(target, label);
+        const input = this.fleetViews.chatBriefInputs(target, label);
         return input ? statusReadout(input) : null;
       },
       answer: async (target, label, question) => {
-        const input = this.chatBriefInputs(target, label);
+        const input = this.fleetViews.chatBriefInputs(target, label);
         if (!input) throw new Error("chat not found");
         return this.chatQuestioner.ask(question, input);
       },
@@ -448,95 +454,6 @@ export class VoiceHost {
     }
   }
 
-  /** What a call may read about one chat: its state, steps, last message, changes and background work. */
-  private chatBriefInputs(target: string, label: string): ChatBriefInputs | null {
-    const session = this.monitor.snapshot.sessions.find((s) => replyTargetFor(s) === target);
-    if (!session) return null;
-    const nowMs = Date.now();
-    const safely = <T>(read: () => T, fallback: T): T => {
-      try {
-        return read();
-      } catch {
-        return fallback;
-      }
-    };
-    return {
-      session,
-      label,
-      nowMs,
-      lastTurnText: safely(() => this.router.lastTurnText(target), null),
-      history: safely(() => this.router.transcript(target, 8).messages, []),
-      activity: session.transcriptPath
-        ? safely(() => readActivity(session.agent, session.transcriptPath!), null)
-        : null,
-      background: session.transcriptPath
-        ? safely(() => this.backgroundWork.read(session.transcriptPath!, nowMs), [])
-        : [],
-    };
-  }
-
-  /** The chats that can take a message right now, those waiting on you first, then the newest. */
-  private memoTargets(): MemoTarget[] {
-    const snapshot = this.monitor.snapshot;
-    const needing = new Set(snapshot.attention.map((item) => item.session.key));
-    const ordered = snapshot.active
-      .filter((session) => !session.retired && canTakeMessageNow(session, this.router))
-      .sort(
-        (a, b) =>
-          Number(needing.has(b.key)) - Number(needing.has(a.key)) ||
-          Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt),
-      );
-    const spoken = spokenChats(ordered, workspaceKeyOf);
-    // A workspace is said as its repo; the branch is added only where two workspaces in the list share that repo.
-    const keysByRepo = new Map<string, Set<string | null>>();
-    for (const session of ordered) {
-      const repo = spokenWorkspace(session, false).toLowerCase();
-      keysByRepo.set(repo, (keysByRepo.get(repo) ?? new Set<string | null>()).add(workspaceKeyOf(session)));
-    }
-    const sharesRepo = (session: (typeof ordered)[number]): boolean =>
-      (keysByRepo.get(spokenWorkspace(session, false).toLowerCase())?.size ?? 0) > 1;
-    return ordered.map((session) => ({
-      target: replyTargetFor(session),
-      label: spoken.get(session.key) ?? spokenChat(session),
-      workspace: workspaceKeyOf(session),
-      workspaceLabel: spokenWorkspace(session, sharesRepo(session)),
-      waiting: needing.has(session.key),
-    }));
-  }
-
-  /** A favourite's spoken name: its live workspace, else the stored label made speakable (no "…"). */
-  private spokenFavoriteLabel(fav: { workspace: string; label: string }): string {
-    const session = this.monitor.snapshot.sessions
-      .filter((s) => workspaceKeyOf(s) === fav.workspace)
-      .sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt))[0];
-    return session ? spokenWorkspace(session) : cutAtWord(speakable(fav.label), 50) || "a workspace";
-  }
-
-  /** A workspace's current spoken name, from its newest live session; null when none is known. */
-  private workspaceLabel(key: string): string | null {
-    const session = this.monitor.snapshot.sessions
-      .filter((s) => workspaceKeyOf(s) === key)
-      .sort((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt))[0];
-    return session ? cardLabel(session) : null;
-  }
-
-  /** Workspaces a favourite can be set on: distinct, live, newest first. */
-  private voiceWorkspaces(): Array<{ key: string; label: string }> {
-    const seen = new Set<string>();
-    const out: Array<{ key: string; label: string }> = [];
-    const sessions = [...this.monitor.snapshot.sessions].sort(
-      (a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt),
-    );
-    for (const session of sessions) {
-      const key = workspaceKeyOf(session);
-      if (!key || seen.has(key) || session.retired || session.workspaceRetired) continue;
-      seen.add(key);
-      out.push({ key, label: cardLabel(session) });
-      if (out.length >= 40) break;
-    }
-    return out;
-  }
-
   private startMemoInbox(): void {
     const inbox = this.memoInbox;
     if (!inbox) return;
@@ -572,51 +489,10 @@ export class VoiceHost {
     }
   }
 
-  /**
-   * The realistic voice in `voiceView`: `installed`, `enabled`, `voice` and `voices` are the current engine's (what a
-   * client that knows only Kokoro reads), `engines` lists every engine with its own voices and pick.
-   */
-  private naturalView() {
-    const { enabled, engine, emotion, speed, voice } = this.naturalSettings.settings;
-    const installed = (id: EngineId) => naturalInstalled(naturalPaths(this.config.supportDir, id));
-    // A cloning engine lists only the voices whose reference clip exists; its pick shows what it speaks now.
-    const offered = (id: EngineId) => availableVoices(naturalPaths(this.config.supportDir, id), id);
-    return {
-      installed: installed(engine),
-      enabled,
-      voice,
-      voices: offered(engine),
-      engine,
-      emotion,
-      speed,
-      engines: ENGINE_IDS.map((id) => {
-        const spec = VOICE_ENGINES[id];
-        return {
-          id,
-          label: spec.label,
-          summary: spec.summary,
-          size: spec.size,
-          installed: installed(id),
-          emotion: spec.emotion,
-          voices: offered(id),
-          voice: this.naturalSettings.spoken(id),
-          licence: spec.licence,
-        };
-      }),
-    };
-  }
-
   /** What the prompt and read-back caches key a voice by: another engine, voice, emotion level or speed never reuses a clip. */
   /** The voice call-in prompts are recorded in: the Mac's when it can speak, else the add-on's own. */
   private promptVoiceKey(): string {
-    return this.naturalVoice.usable ? this.naturalVoiceKey() : "add-on";
-  }
-
-  private naturalVoiceKey(): string {
-    const { engine, voice, emotion, speed } = this.naturalSettings.settings;
-    // Speed 1 keeps the key it always had, so nothing already recorded is thrown away.
-    const pace = speed === 1 ? "" : `:x${speed}`;
-    return `${engine}:${voice}:${VOICE_ENGINES[engine].emotion ? emotion : "none"}${pace}`;
+    return this.naturalVoice.usable ? naturalVoiceKey(this.naturalSettings) : "add-on";
   }
 
   /**
@@ -644,7 +520,7 @@ export class VoiceHost {
     const key = this.promptVoiceKey();
     const usable = this.naturalVoice.usable;
     const publishes = this.memoInbox !== null;
-    const label = usable ? this.naturalVoiceLabel() : "the add-on's voice";
+    const label = usable ? naturalVoiceLabel(this.naturalSettings) : "the add-on's voice";
     if (!usable) {
       if (publishes) this.voiceReadiness.begin(key, label, "sending");
       else this.voiceReadiness.beginReady(key, label);
@@ -684,13 +560,6 @@ export class VoiceHost {
   }
   private stopReferenceClips: () => void = () => undefined;
 
-  /** The current voice's name as a sentence says it ("Sohee"). */
-  private naturalVoiceLabel(): string {
-    const { engine, voice } = this.naturalSettings.settings;
-    const found = VOICE_ENGINES[engine].voices.find((item) => item.id === voice);
-    return readinessVoiceLabel(found?.label ?? voice);
-  }
-
   /** Phones and the cloud learn of a readiness change; progress alone at most every 2 s, the last one never lost. */
   private nudgeReadiness(progressOnly: boolean): void {
     const send = () => {
@@ -729,8 +598,8 @@ export class VoiceHost {
       mode,
       callee: this.voiceSettings.settings.callee,
       defaultCallee: voice?.callee ?? null,
-      pin: this.voicePinState(),
-      ...this.voicePolicyView(),
+      pin: this.pin.voicePinState(),
+      ...this.pin.voicePolicyView(),
       pause: this.voiceSettings.pause(),
       // The owner's on/off switch: on by default where calls are set up, off where they are not (setup is kept either way).
       enabled: this.voiceEnabled(),
@@ -747,9 +616,9 @@ export class VoiceHost {
       newChatModel: this.voiceSettings.settings.newChatModel ?? null,
       chatModels: this.callChatModels(),
       favorites: this.voiceFavorites.list(),
-      workspaces: this.voiceWorkspaces(),
+      workspaces: this.fleetViews.voiceWorkspaces(),
       // The realistic voice this Mac makes for calls (`squeak voice-tts-setup` installs it).
-      natural: { ...this.naturalView(), ...this.readinessView() },
+      natural: { ...naturalView(this.naturalSettings, this.config.supportDir), ...this.readinessView() },
       ...(mode === "gateway" ? { gateway: this.gateway.gatewayView() } : {}),
       // Absent until a test has been asked for.
       ...(this.voiceTest ? { lastTest: this.voiceTest } : {}),
@@ -759,80 +628,6 @@ export class VoiceHost {
   private readinessView(): { readiness?: NonNullable<VoiceReadinessTracker["state"]> } {
     const readiness = this.voiceReadiness.state;
     return readiness ? { readiness } : {};
-  }
-
-  /** Where the pin stands, never the pin. Gateway: the add-on's last answer, refreshed when older than a minute. */
-  private voicePinState(): PinState | "unknown" {
-    if (this.voicePins) return this.voicePins.status();
-    if (this.voiceRelayLine && Date.now() - this.voicePinCache.at > 60_000) void this.refreshVoicePin();
-    return this.voicePinCache.state;
-  }
-
-  /** `policy` when known; absent from an older add-on. */
-  private voicePolicyView(): { policy?: PinPolicy } {
-    const policy = this.voicePins ? this.voicePins.policy() : this.voicePolicyCache;
-    return policy ? { policy: { outgoing: policy.outgoing, incoming: policy.incoming } } : {};
-  }
-
-  /** Asks the add-on where the pin stands (fire and forget); a silent or old add-on leaves the last state. */
-  private async refreshVoicePin(): Promise<void> {
-    const line = this.voiceRelayLine;
-    if (!line || this.voicePinAsking) return;
-    this.voicePinAsking = true;
-    // Stamp first: a failure is retried in a minute, not on every read.
-    this.voicePinCache = { ...this.voicePinCache, at: Date.now() };
-    try {
-      const answer = await line.pinControl({ action: "status" });
-      if (answer.ok) {
-        const before = `${this.voicePinCache.state}|${JSON.stringify(this.voicePolicyCache)}`;
-        this.voicePinCache = { state: answer.state, at: Date.now() };
-        if (answer.policy) this.voicePolicyCache = answer.policy;
-        if (before !== `${answer.state}|${JSON.stringify(this.voicePolicyCache)}`) this.deps.changed();
-      }
-    } catch {
-      // Unknown stays unknown.
-    } finally {
-      this.voicePinAsking = false;
-    }
-  }
-
-  /**
-   * One place a pin action ends: the Mac app's `POST /control/voice` and the phone's signed command. Direct mode asks
-   * the local keeper, gateway mode the add-on through the relay. A pin is never logged.
-   */
-  private async runPinAction(action: PinAction): Promise<{ ok: true } | { ok: false; reason: string }> {
-    if (this.voicePins) {
-      const keeper = this.voicePins;
-      const outcome =
-        action.action === "change"
-          ? keeper.change(action.current, action.next)
-          : action.action === "policy"
-            ? keeper.setPolicy({ outgoing: action.outgoing, incoming: action.incoming })
-            : action.action === "disable"
-              ? keeper.disable(action.current)
-              : action.action === "enable"
-                ? keeper.enable(action.next)
-                : keeper.reset(action.next);
-      if (outcome.ok) this.deps.changed();
-      return outcome.ok ? { ok: true } : outcome;
-    }
-    const line = this.voiceRelayLine;
-    if (!line) return { ok: false, reason: "Phone calls are not set up on this Mac." };
-    const outcome = await line.pinControl(action);
-    if (outcome.ok) {
-      this.voicePinCache = { state: outcome.state, at: Date.now() };
-      if (outcome.policy) this.voicePolicyCache = outcome.policy;
-      else if (action.action === "policy")
-        this.voicePolicyCache = { outgoing: action.outgoing, incoming: action.incoming };
-      this.deps.changed();
-      return { ok: true };
-    }
-    return outcome;
-  }
-
-  /** A new pin for the gateway, from an app: only through the relay, and only with the current pin. */
-  private async changeVoicePin(current: string, next: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-    return this.runPinAction({ action: "change", current, next });
   }
 
   /**
@@ -889,7 +684,7 @@ export class VoiceHost {
         apply: (natural) => this.applyNatural(natural),
       },
       favorites: this.voiceFavorites,
-      knownWorkspaces: () => new Set(this.voiceWorkspaces().map((w) => w.key)),
+      knownWorkspaces: () => new Set(this.fleetViews.voiceWorkspaces().map((w) => w.key)),
       currentFavorites: () => this.voiceFavorites.list(),
     });
     if (phone) {
@@ -927,9 +722,9 @@ export class VoiceHost {
       const keys = Object.keys(request);
       const action = keys.length === 1 ? parsePinAction((request as { pin: unknown }).pin) : null;
       if (!action) return Promise.resolve({ ok: false as const, reason: "A pin is 4 to 12 digits." });
-      return this.runPinAction(action).then((outcome) =>
-        outcome.ok ? { ok: true as const, state: this.voiceView() } : outcome,
-      );
+      return this.pin
+        .runPinAction(action)
+        .then((outcome) => (outcome.ok ? { ok: true as const, state: this.voiceView() } : outcome));
     }
     if (typeof request === "object" && request !== null && !Array.isArray(request) && "natural" in request) {
       const keys = Object.keys(request);
@@ -984,7 +779,7 @@ export class VoiceHost {
         this.voiceSettings,
         async (script, _answerable, onClip) => {
           // Whether the add-on asks for a pin decides which of the dialog's words are worth recording.
-          const pin = this.voicePinState();
+          const pin = this.pin.voicePinState();
           const began = Date.now();
           const clips = await renderCallClips(
             this.naturalVoice,
@@ -1010,7 +805,7 @@ export class VoiceHost {
       this.voiceLine = line;
       this.voiceRelayLine = line;
       // Ask the add-on where the pin stands; the view says "unknown" until it answers.
-      void this.refreshVoicePin();
+      void this.pin.refreshVoicePin();
       return new VoiceChannel({
         ...base,
         line,
