@@ -1,3 +1,4 @@
+// The phone's view and commands for Squeak's own chats.
 import fs from "node:fs";
 
 import Database from "better-sqlite3";
@@ -5,12 +6,12 @@ import Database from "better-sqlite3";
 import { NATIVE_HOST_DOWN, NativeHostError, tokenFromFile } from "../native/client.js";
 import { flag } from "../squeak/flags.js";
 import type { PondDirectory } from "../flotilla/directory.js";
-import type { ChatModel } from "./chat-models.js";
-import { shrinkWithSips, type Shrink } from "./icon-shrink.js";
+import type { ChatModel } from "../fleet/chat-models.js";
+import { shrinkWithSips, type Shrink } from "../fleet/icon-shrink.js";
 import { searchableText } from "../native/store.js";
-import type { QueueItem } from "./reply-types.js";
-import type { TranscriptResult } from "./transcript.js";
-import type { NativeRequestSummary } from "./types.js";
+import type { QueueItem } from "../fleet/reply-types.js";
+import type { TranscriptResult } from "../fleet/transcript.js";
+import type { NativeRequestSummary } from "../fleet/types.js";
 
 /**
  * What the phone can do with Squeak's own (native) chats: see the open approval, plan or question in full, answer
