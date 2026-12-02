@@ -16,10 +16,11 @@ import { countedNeedsYou, duckGroups, firstName, roomItems, taskLine, type Needs
 import { mentionTargets } from "../pond/mentions.js";
 import { memoryEmptyLine, memoryEntries, memoryLine } from "../pond/memory-format.js";
 import { canMakeTask, EARLIER_LINE, roomPostIdOf } from "../pond/room-format.js";
-import { NOT_SENT, RETRY, SENDING, SENT, taskWords, waitingForMac } from "../pond/room-copy.js";
+import { DELETED_LINE, NOT_SENT, RETRY, SENDING, SENT, taskWords, waitingForMac } from "../pond/room-copy.js";
+import { reactionChips, replyIds, threadSummary } from "../pond/threads.js";
 import { browserStore, firstUnreadId, readSeen, writeSeen } from "../pond/unread.js";
 import type { Duck } from "../pond/duck-format.js";
-import type { RoomTask } from "../pond/room-format.js";
+import type { RoomPost, RoomTask } from "../pond/room-format.js";
 import type { PondSession, SendResult, SessionState } from "../pond/session.js";
 import type { Connection } from "../relay/live.js";
 import type { Route } from "../router.js";
@@ -27,7 +28,8 @@ import { connectionLine } from "./Ponds.js";
 import { Avatar, Tile, tint, Warning, Working } from "./marks.js";
 import { PoweredByFlotilla } from "./PoweredByFlotilla.js";
 import { BackBar, Composer, href, OpenOnMac, useSession, useStickToBottom } from "./parts.js";
-import { Attachments, JumpToLatest, MentionText, UnreadDivider } from "./room-parts.js";
+import { Attachments, JumpToLatest, UnreadDivider } from "./room-parts.js";
+import { PostWords, Reactions, ThreadLine, ThreadPanel } from "./room-thread.js";
 
 type PondRoute = Extract<Route, { name: "pond" }>;
 
@@ -45,6 +47,8 @@ interface PendingPost {
   text: string;
   at: number;
   status: "sending" | "sent" | "failed";
+  /** 19.9: a reply in this thread (the card or post id); absent for a message in the main Room. */
+  replyTo?: string;
 }
 interface PendingDuck {
   requestId: string;
@@ -304,9 +308,13 @@ function RoomTab(props: {
   const { pond, session, state, now } = props;
   const data = state.data!;
   const self = data.members.find((m) => m.id === state.selfId);
-  const items = roomItems(data, state.selfId, self?.name ?? "");
+  const [openThread, setOpenThread] = useState<string | null>(null);
+  const hidden = replyIds(data);
+  // A reply draws in its thread panel, not in the main Room.
+  const items = roomItems(data, state.selfId, self?.name ?? "").filter((i) => !hidden.has(i.id));
+  const selfIds = [state.selfId, ...(self?.deviceIds ?? [])];
   const landed = new Set(data.posts.map((p) => p.id));
-  const waiting = props.pending.filter((p) => !landed.has(p.postId));
+  const waiting = props.pending.filter((p) => !landed.has(p.postId) && !p.replyTo);
   const taskOf = new Map(data.tasks.map((t) => [t.messageId, t]));
   const owner = firstName(pond.ownerName);
   const can = canOf(pond.role, state.selfId, data.policy);
@@ -335,6 +343,18 @@ function RoomTab(props: {
       {taskOf.has(item.id) ? <span class="asked"> · {taskWordsOf(taskOf.get(item.id)!)}</span> : null}
     </span>
   );
+  // Reactions and the "n replies" line under a row (nothing when the document carries none).
+  const extras = (id: string, post: RoomPost) => {
+    const chips = reactionChips(data, post, selfIds);
+    const summary = threadSummary(data, id);
+    if (chips.length === 0 && !summary) return null;
+    return (
+      <div class="post-extras">
+        <Reactions chips={chips} />
+        {summary ? <ThreadLine count={summary.count} names={summary.names} onOpen={() => setOpenThread(id)} /> : null}
+      </div>
+    );
+  };
   const rowCount = items.length + waiting.length;
   const stick = useStickToBottom(`${items.length}:${waiting.length}:${waiting.map((w) => w.status).join()}`, rowCount);
   // Unread: rows others wrote after the last-seen marker. The divider sits where the marker was when this Room opened (or
@@ -373,6 +393,27 @@ function RoomTab(props: {
     // A failure stays in the list under its own words, with Try again; the box clears either way.
     return "sent";
   };
+  // A reply in a thread: the Owner's Mac takes `replyTo` on a Task's card and a plan card, so those threads (and no other) get a box.
+  const replyIn =
+    (rootId: string) =>
+    async (text: string): Promise<SendResult> => {
+      const inboxId = session.newPostId();
+      const item: PendingPost = {
+        postId: roomPostIdOf(inboxId),
+        inboxId,
+        text,
+        at: Date.now(),
+        status: "sending",
+        replyTo: rootId,
+      };
+      props.setPending((all) => [...all, item]);
+      const result = await session.post(inboxId, text, rootId);
+      props.setPending((all) =>
+        all.map((p) => (p.postId === item.postId ? { ...p, status: result === "sent" ? "sent" : "failed" } : p)),
+      );
+      return "sent";
+    };
+  const root = openThread ? (data.posts.find((p) => p.id === openThread) ?? null) : null;
   const makeTask = async (messageId: string): Promise<void> => {
     props.setAsked((a) => [...a, messageId]);
     const result = await session.makeTask(messageId);
@@ -380,7 +421,7 @@ function RoomTab(props: {
   };
 
   return (
-    <div class="room" data-tab="room">
+    <div class={`room${root ? " with-thread" : ""}`} data-tab="room">
       {data.tasks.length > 0 ? (
         <section class="tasks" aria-label="Tasks" data-block="tasks">
           <h2>Tasks</h2>
@@ -406,9 +447,10 @@ function RoomTab(props: {
                     <div class="bubble">
                       {item.mine ? null : <span class="who">{item.author}</span>}
                       <p>
-                        <MentionText text={item.text} names={mentionNames} />
+                        <PostWords post={item.post} names={mentionNames} />
                       </p>
-                      <Attachments blobs={item.post.blobs} />
+                      <Attachments blobs={item.post.deletedAt ? [] : item.post.blobs} />
+                      {extras(item.id, item.post)}
                       {item.mine ? null : meta(item)}
                     </div>
                     {item.mine ? meta(item) : null}
@@ -424,19 +466,21 @@ function RoomTab(props: {
                         {latestOf.get(item.duck) === item.id ? duckMark(duckState.get(item.duck)) : null}
                       </span>
                       <RoomCardView card={item.card} detail={item.detail} />
+                      {extras(item.id, item.post)}
                     </div>
                   </li>
                 ) : (
                   <li key={item.id} class="state-line" data-post={item.id}>
                     <span class="duck" style={tint(item.duck)} aria-hidden="true" />
                     <span class="line">
-                      <strong>{item.duck}</strong> {item.text}
+                      <strong>{item.duck}</strong> {item.post.deletedAt ? DELETED_LINE : item.text}
                       {item.canvases.map((c) => (
                         <OpenOnMac key={c.id} text={`Canvas “${c.title}”`} />
                       ))}
                     </span>
                     {latestOf.get(item.duck) === item.id ? duckMark(duckState.get(item.duck)) : null}
                     <span class="meta">{age(now, item.at)}</span>
+                    {extras(item.id, item.post)}
                   </li>
                 ),
               ]),
@@ -473,6 +517,24 @@ function RoomTab(props: {
         taskOption={can.makeTask === true}
         mentions={people}
       />
+      {root ? (
+        <ThreadPanel
+          root={root}
+          rootText={root.card?.headline ?? root.text}
+          data={data}
+          selfIds={selfIds}
+          now={now}
+          role={pond.role}
+          owner={owner}
+          mentionNames={mentionNames}
+          mentions={people}
+          reply={taskOf.has(root.id) || root.kind === "plan" ? replyIn(root.id) : null}
+          pending={props.pending
+            .filter((p) => p.replyTo === root.id && !landed.has(p.postId))
+            .map((p) => ({ id: p.postId, text: p.text, failed: p.status === "failed" }))}
+          onClose={() => setOpenThread(null)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -53,3 +53,16 @@ export function attachmentSize(bytes: number): string {
   if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} KB`;
   return `${(bytes / 1_000_000).toFixed(1)} MB`;
 }
+
+export const DELETED_LINE = "Message deleted";
+export const EDITED_MARK = "(edited)";
+export const THREAD_TITLE = "Thread";
+export const REPLY_IN_THREAD = "Reply in thread";
+export const CLOSE_THREAD = "Close thread";
+export const NO_REPLIES_YET = "No replies yet";
+
+/** "2 replies" and "1 reply", then the names of who replied: "2 replies · Upma, Asha". */
+export function threadLine(count: number, names: readonly string[]): string {
+  const base = count === 1 ? "1 reply" : `${count} replies`;
+  return names.length > 0 ? `${base} · ${names.join(", ")}` : base;
+}

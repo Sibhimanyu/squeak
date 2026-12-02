@@ -44,6 +44,13 @@ export interface RoomPost {
   /** Canvases a Duck made: the web names them and says "Open on your Mac". */
   canvases: { id: string; title: string; kind: string }[];
   replyTo: string | null;
+  /** 19.9 (daemon flag `roomPostThreads`): the card or post this one is a reply in; null on a document without it. */
+  threadOf: string | null;
+  /** 19.9: `{ emoji: [actor id] }` (a person's device id or a Duck's id); empty without any. */
+  reactions: Record<string, string[]>;
+  /** 19.9: when the author edited / deleted it (a deleted post is a tombstone with no text); null without. */
+  editedAt: number | null;
+  deletedAt: number | null;
   /** Pictures and files the post carries (sealed blobs in the cloud). The web names them; it does not open or send them yet. */
   blobs: BlobRef[];
   /** 16.5b: the Duck's turn the post came from; null on a post from an Owner Mac that does not send it. */
@@ -68,6 +75,9 @@ export interface RoomTask {
   stoppedBy: string | null;
   result: string | null;
   updatedAt: number;
+  /** 19.2 (flag `roomPostThreads`): how many replies the card's thread holds and the latest (`by` is an actor id); 0 / null without. */
+  replyCount: number;
+  lastReply: { at: number; by: string } | null;
 }
 
 /** One `room` document. `feedSeq` is the cloud's order, which replaces the document's own `seq`. */
@@ -85,6 +95,10 @@ export function readRoomPost(value: unknown, feedSeq: number): RoomPost | null {
     card: doc.card ?? null,
     canvases: (doc.canvases ?? []).map((c) => ({ id: c.id, title: c.title, kind: c.kind })),
     replyTo: doc.replyTo ?? null,
+    threadOf: doc.threadOf ?? null,
+    reactions: doc.reactions ?? {},
+    editedAt: doc.editedAt ?? null,
+    deletedAt: doc.deletedAt ?? null,
     blobs: doc.blobs ?? [],
     turnId: doc.turnId ?? null,
     onBehalf: doc.onBehalf === true,
@@ -116,6 +130,10 @@ export function readMemberPost(value: unknown, feedSeq: number, from: { id: stri
     card: null,
     canvases: [],
     replyTo: doc.replyTo ?? null,
+    threadOf: null,
+    reactions: {},
+    editedAt: null,
+    deletedAt: null,
     blobs: doc.blobs ?? [],
     turnId: null,
     onBehalf: false,
@@ -138,6 +156,8 @@ export function readRoomTask(value: unknown): RoomTask | null {
     stoppedBy: doc.state === "working" ? (doc.stopped?.by ?? null) : null,
     result: doc.result ?? null,
     updatedAt: doc.updatedAt,
+    replyCount: doc.replyCount ?? 0,
+    lastReply: doc.lastReply ?? null,
   };
 }
 
