@@ -289,3 +289,128 @@ enum LegacySettingsRules {
         #expect(LegacySettingsRules.selectedCallID(ids: [], selected: "y") == nil)
     }
 }
+
+@Suite struct SettingsModelsMovedRulesTests {
+    @Test func theDefaultsAndKeysMatchThePinnedOnes() {
+        let keys = [SettingsDefaults.hotKey, SettingsDefaults.notifications, SettingsDefaults.notificationNames,
+                    SettingsDefaults.updateAlerts, SettingsDefaults.onboardingDone, SettingsDefaults.updateNotifiedVersion]
+        #expect(keys == LegacySettingsRules.keys)
+        for stored in [nil, true, false] as [Bool?] {
+            #expect(SettingsDefaults.notificationsEnabled(stored: stored) == LegacySettingsRules.notificationsEnabled(stored: stored))
+            #expect(SettingsDefaults.updateAlertsEnabled(stored: stored) == LegacySettingsRules.updateAlertsEnabled(stored: stored))
+        }
+    }
+
+    @Test func theUpdateDecisionMatches() {
+        let versions: [String?] = [nil, "", "2.1", "2.2"]
+        for a in versions { for r in versions { for last in versions { for skipped in versions {
+            for on in [false, true] { for notes in [false, true] {
+                let old = LegacySettingsRules.updateToPost(available: a, ready: r, lastNotified: last, skipped: skipped, switchOn: on, notificationsOn: notes)
+                let new = UpdateAlert.toPost(available: a, ready: r, lastNotified: last, skipped: skipped, switchOn: on, notificationsOn: notes)
+                #expect(old?.version == new?.version && old?.downloaded == new?.downloaded && (old == nil) == (new == nil))
+            } }
+        } } } }
+    }
+
+    @Test func theHighlightWindowMatches() {
+        let now = Date()
+        for s in [-0.5, -1.99, -2.0, -2.01, -60, 5] as [TimeInterval] {
+            #expect(UpdateHighlight.isRecent(last: now.addingTimeInterval(s), now: now) == LegacySettingsRules.highlightIsRecent(last: now.addingTimeInterval(s), now: now))
+        }
+    }
+
+    @Test func theMovedTextsAndSearchMatch() {
+        for s in SettingsSection.allCases {
+            #expect(s.subtitle == LegacySettingsRules.legacySubtitle(s))
+            #expect(s.searchAliases == LegacySettingsRules.legacyAliases(s))
+        }
+        let shown: [[SettingsSection]] = [[], [.voice], [.telegram, .cliq], SettingsSection.allCases]
+        let queries = ["", "  ", "ring", "channel bot", "CHANNEL", "zzzz", "sign in", "general shortcut", "update", "pond"]
+        for s in shown { for q in queries {
+            let old = LegacySettingsRules.filteredGroups(shown: s, query: q), new = SettingsSearch.groups(shown: s, query: q)
+            #expect(old.map(\.group) == new.map(\.group) && old.map(\.sections) == new.map(\.sections))
+        } }
+    }
+
+    @Test func theHotKeyFootnoteMatches() {
+        let ids: [String?] = [nil, QuickShortcut.controlShiftSpace, QuickShortcut.optionSpace, QuickShortcut.doubleOption, "other"]
+        for id in ids { for needs in [false, true] { for error in [nil, "boom"] as [String?] {
+            let old = LegacySettingsRules.hotKeyFootnote(registrationError: error, needsInputMonitoring: needs, hotKeyID: id)
+            switch HotKeyFootnote.choose(registrationError: error, needsInputMonitoring: needs, hotKeyID: id) {
+            case .error(let e): #expect(old == "error:\(e)")
+            case .needsInputMonitoring: #expect(old == "inputMonitoring")
+            case .combination: #expect(old == "combo")
+            case .doubleTap(let key): #expect(old == "double:\(key)")
+            }
+        } } }
+        #expect(HotKeyFootnote.doubleTap(key: "Option").text == "Tap Option twice, quickly and on its own, from any app. Holding Option to use it with another key never counts.")
+    }
+
+    @Test func thePlanFirstAndConnectionsRulesMatch() {
+        for v in [false, true] { for code in [nil, "a"] as [String?] { for run in [nil, "b"] as [String?] {
+            #expect(ChatSetupEdit.planFirst(v, code: code, run: run) == LegacySettingsRules.planFirst(v, code: code, run: run))
+        } } }
+        for level in [ConnectionsReport.Level.ok, .warning, .problem, .neutral] { for detail in [nil, "why"] as [String?] {
+            let row = ConnectionsReport.Row(title: "t", value: "v", level: level, detail: detail)
+            #expect(row.shownValue(okWord: "ok") == LegacySettingsRules.shownValue(row, okWord: "ok"))
+            #expect(row.shownDetail == LegacySettingsRules.shownDetail(row))
+        } }
+    }
+
+    @Test func theVoiceRulesMatch() {
+        for callee in [nil, "102"] as [String?] { for def in [nil, "101"] as [String?] { for mode in ["gateway", "off", "local"] {
+            #expect(VoiceRules.footnote(callee: callee, defaultCallee: def, mode: mode) == LegacySettingsRules.footnote(callee: callee, defaultCallee: def, mode: mode))
+        } } }
+        let choices = PinPolicyChoice.allCases
+        let policies = choices.flatMap { o in choices.map { PinPolicy(outgoing: o, incoming: $0) } }
+        let states: [PinState?] = [nil, .set, .off, PinState.none, .unknown]
+        for a in policies { for b in policies {
+            #expect(VoiceRules.isLoosening(next: a, current: b) == LegacySettingsRules.isLoosening(next: a, current: b))
+            for s in states { for busy in [false, true] { for checking in [false, true] {
+                #expect(VoiceRules.mayChangePolicy(pinState: s, policy: a, current: b, pinBusy: busy, ownerChecking: checking)
+                    == LegacySettingsRules.mayChangePolicy(pinState: s, policy: a, current: b, pinBusy: busy, ownerChecking: checking))
+            } } }
+        }
+            for s in states { #expect(VoiceRules.showsLooseningNote(state: s, policy: a) == LegacySettingsRules.policyLooseningNote(state: s, policy: a)) }
+        }
+        for ok in [false, true] { for err in [nil, "Wrong", "The phone did not answer"] as [String?] {
+            let tag: String
+            switch VoiceRules.afterRun(ok: ok, pinError: err) { case .closeAndWipe: tag = "close"; case .clearCurrent: tag = "clearCurrent"; case .keep: tag = "keep" }
+            #expect(tag == LegacySettingsRules.afterRun(ok: ok, pinError: err))
+        } }
+        let forms: [VoicePinForm?] = [nil, .change, .turnOff, .turnOn, .forgot, .forgotNew]
+        func tag(_ f: VoicePinForm?) -> String? { f.map { "\($0)" } }
+        for f in forms {
+            #expect(VoiceRules.setButtonsShown(form: f) == LegacySettingsRules.setButtonsShown(form: tag(f)))
+            for s in [PinState.set, .off, .none, .unknown] {
+                let t: String
+                switch VoiceRules.forgotRow(state: s, form: f) { case .none: t = "none"; case .link: t = "link"; case .newPin: t = "forgotNew" }
+                #expect(t == LegacySettingsRules.forgotRow(state: s, form: tag(f)))
+            }
+        }
+    }
+
+    @Test func thePersonaEngineAndCallRulesMatch() {
+        let saved = [VoicePersona(style: .terse), VoicePersona(style: .custom, custom: "Dry")]
+        for style in VoicePersona.Style.allCases { for custom in ["", "  ", "Dry", " Dry ", "Blunt"] { for s in saved { for busy in [false, true] {
+            #expect(VoiceRules.personaSaveDisabled(style: style, custom: custom, saved: s, busy: busy) == LegacySettingsRules.personaSaveDisabled(style: style, custom: custom, saved: s, busy: busy))
+        } } } }
+        for text in ["", "short", String(repeating: "a", count: 300), String(repeating: "a", count: 301)] {
+            #expect(VoiceRules.cappedCustom(text) == LegacySettingsRules.capCustom(text))
+        }
+        let engines = [NaturalEngine(id: "a", installed: true), NaturalEngine(id: "b"), NaturalEngine(id: "c", installed: true)]
+        #expect(VoiceRules.engineGroups(engines).installed == LegacySettingsRules.engineGroups(engines).installed)
+        #expect(VoiceRules.engineGroups(engines).more == LegacySettingsRules.engineGroups(engines).more)
+        let setups: [NaturalSetupStatus?] = [nil, NaturalSetupStatus(state: .running, engine: "b"), NaturalSetupStatus(state: .failed, engine: "b"),
+                                              NaturalSetupStatus(state: .running), NaturalSetupStatus(state: .idle)]
+        for e in engines { for cur in ["a", "b"] { for s in setups {
+            let old = LegacySettingsRules.engineRow(engine: e, current: cur, setup: s), new = VoiceRules.engineRow(engine: e, current: cur, setup: s)
+            #expect(old.inUse == new.inUse && old.installing == new.installing && old.failed == new.failed)
+        } } }
+        for p in [true, false, nil] as [Bool?] { #expect(VoiceRules.pollsReadiness(isPreparing: p) == LegacySettingsRules.pollsReadiness(isPreparing: p)) }
+        for a in [false, true] { for b in [false, true] { #expect(VoiceRules.testBusy(placing: a, ringing: b) == LegacySettingsRules.testBusy(placing: a, ringing: b)) } }
+        for ids in [[], ["x"], ["x", "y"]] as [[String]] { for sel in [nil, "x", "y", "gone"] as [String?] {
+            #expect(VoiceRules.selectedCallID(ids: ids, selected: sel) == LegacySettingsRules.selectedCallID(ids: ids, selected: sel))
+        } }
+    }
+}

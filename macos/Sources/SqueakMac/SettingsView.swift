@@ -55,52 +55,6 @@ private extension SettingsSection {
         case .about: Color(red: 0.72, green: 0.55, blue: 0.95)
         }
     }
-
-    var subtitle: String {
-        switch self {
-        case .ponds: "Each pond\u{2019}s look, people, invites and how agents work in it."
-        case .account: "Sign in to see this Mac from your browser and iPhone, and whether it is connected."
-        case .models: "The starting points for new ducks, shared with your iPhone and the web."
-        case .messages: "What a message does when the agent is already working."
-        case .general: "Make Squeak feel right on this Mac."
-        case .service: "The local connection that follows your sessions, and details for when you need a hand."
-        case .notifications: "Choose what reaches you here and on your channels."
-        case .awake: "Keep this Mac reachable while you’re away."
-        case .addons: "Everything Squeak can work with, each added or removed the same way."
-        case .hostLink: "See and answer Conductor's chats from Squeak."
-        case .rasanai: "Answer a RasanAI film's director from Squeak."
-        case .connections: "See the services and channels Squeak can reach."
-        case .telegram: "Send updates to a private Telegram chat."
-        case .cliq: "Send updates and receive replies through Zoho Cliq."
-        case .iphone: "The iPhones and browsers signed in to your account, and what they can do."
-        case .voice: "Choose where Squeak rings when an agent is waiting for you."
-        case .privacy: "Control what Squeak keeps on this Mac."
-        case .about: "Version, credits, and project links."
-        }
-    }
-
-    var searchAliases: [String] {
-        switch self {
-        case .account: ["sign in", "login", "email", "google", "zoho", "web", "browser", "cloud", "relay", "firebase", "catalyst", "server", "connect", "reconnect", "squeak"]
-        case .ponds: ["pond", "project", "colour", "icon", "members", "invite", "people", "labels", "streams"]
-        case .models: ["model", "preset", "thinking", "effort", "plan first", "claude", "codex", "new duck"]
-        case .messages: ["send", "sending", "queue", "steer"]
-        case .general: ["general", "shortcut", "hotkey", "floating duck", "login", "launch", "quick message"]
-        case .service: ["daemon", "diagnostics", "status", "hooks", "ready", "log"]
-        case .notifications: ["alerts", "banners", "push"]
-        case .awake: ["sleep", "power", "lid", "keep mac awake"]
-        case .addons: ["extension", "add-on", "addon", "integration", "plugin", "conductor", "rasanai", "telegram", "cliq", "calls", "workspace", "project", "agent"]
-        case .hostLink: ["workspace", "project", "agent", "extension"]
-        case .rasanai: ["film", "director", "extension"]
-        case .connections: ["status", "connection"]
-        case .telegram: ["channel", "bot"]
-        case .cliq: ["zoho", "channel", "bot"]
-        case .iphone: ["phone", "iphone", "browser", "web", "mobile", "device", "remove", "approve"]
-        case .voice: ["call", "ring", "phone"]
-        case .privacy: ["cache", "messages", "data", "delete"]
-        case .about: ["version", "credits", "updates", "update", "feedback", "uninstall", "remove"]
-        }
-    }
 }
 
 extension View {
