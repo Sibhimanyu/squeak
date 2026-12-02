@@ -73,8 +73,8 @@ describe("threads and reactions on the wire (19.5)", () => {
     const r = rig();
     const p = r.room.personPost(r.pid, "hello");
     r.store.setPostReaction(p.id, "owner", "👍", true, 1);
-    expect(r.room.toPosts(r.pid, [p])[0]!.reactions).toBeUndefined();
     delete process.env.SQUEAK_ROOM_POST_THREADS;
+    expect(r.room.toPosts(r.pid, [p])[0]!.reactions).toBeUndefined();
     expect(() => r.room.toggleReaction(p.id, "owner", "👍")).toThrow(RoomError);
     expect(() => r.room.personPost(r.pid, "x", "room", undefined, undefined, undefined, p.id)).toThrow(RoomError);
   });
