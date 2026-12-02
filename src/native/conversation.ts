@@ -114,7 +114,12 @@ function mentionRoutes(post: RoutePost, ctx: RouteCtx, inOrder: boolean): Array<
   );
 }
 
-/** Owns delivery's one stateful rule: the Ducks-waking-Ducks cap (16.6). One per Room. */
+/** What a Duck reads for a person's reply in a Task's thread (21.2): the sender's name, then the text. */
+export function inThreadLine(name: string, text: string): string {
+  return `${name} (in the thread): ${text.trim()}`;
+}
+
+/** Owns delivery's stateful rules: the Ducks-waking-Ducks cap (16.6) and which thread a Duck's turn is in (21.2). One per Room. */
 export class Conversation {
   /**
    * Ducks waking each other (an @mention or a hand-off) in a row since a person last posted, per Pond, in memory (a
@@ -122,8 +127,29 @@ export class Conversation {
    */
   private readonly duckWakes = new Map<string, { n: number; said: boolean }>();
 
+  /**
+   * The Task card (the thread's id) each Duck chat's current turn belongs to: set when a thread reply is delivered, so
+   * what the Duck posts back (a card, a question, an answer) joins that thread. In memory; a restart forgets it.
+   */
+  private readonly threads = new Map<string, string>();
+
   /** `say` posts the one "Ducks paused" line into the Room. */
   constructor(private readonly say: (projectId: string, text: string) => void) {}
+
+  /** A thread reply was delivered to this chat: its turn is in `threadId`. */
+  enterThread(sessionId: string, threadId: string): void {
+    this.threads.set(sessionId, threadId);
+  }
+
+  /** The thread this chat's turn is in, if a thread reply started it. */
+  threadOfSession(sessionId: string): string | undefined {
+    return this.threads.get(sessionId);
+  }
+
+  /** The chat's turn ended: what it says next is no longer for that thread. */
+  leaveThread(sessionId: string): void {
+    this.threads.delete(sessionId);
+  }
 
   /** A person's post ends the run of Duck-to-Duck wakes. */
   personPosted(projectId: string): void {

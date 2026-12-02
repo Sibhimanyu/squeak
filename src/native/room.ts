@@ -62,7 +62,7 @@ import {
   type SummaryWriterPort,
 } from "./room-handoff-summary.js";
 import { stripNumberSuffix } from "./store.js";
-import { Conversation } from "./conversation.js";
+import { Conversation, inThreadLine } from "./conversation.js";
 import { AttachmentError, checkAttachments, RoomAttachments, type RoomAttachment } from "./room-attachments.js";
 import { ROOM_CANVAS_CARDS_MAX, ROOM_DETAIL_MAX, ROOM_MAX_TEXT } from "../shared/room-documents.js";
 
@@ -415,7 +415,7 @@ export interface RoomOptions {
     text: string,
     opts?: {
       woke: boolean;
-      fromRoom?: { postId: string };
+      fromRoom?: { postId: string; threadId?: string };
       /** Who wrote the post (21.8): the chat stores the message as theirs. Absent: the owner's own. */
       author?: MessageAuthor;
       onSteered?: (steer: { seq: number; waiting: boolean }) => void;
@@ -693,7 +693,43 @@ export class Room extends EventEmitter {
   /** A spec+plan card of this pond, by post id. */
   private cardOf(projectId: string, id: string): RoomPostRow | null {
     const r = this.store.roomPostById(id);
-    return r && r.projectId === projectId && r.kind === "plan" ? r : null;
+    if (!r || r.projectId !== projectId) return null;
+    // 21.2 (flag `roomPostThreads`): a Task's card, and any post already in a Task's thread, takes a person's reply too.
+    if (r.kind === "plan" || (flag("roomPostThreads") && (r.threadOf || this.store.roomJobRowByMessage(r.id))))
+      return r;
+    return null;
+  }
+
+  /**
+   * 21.2 (flag `roomPostThreads`): the Task whose thread a post is in, and the Duck chat holding it now (RoomTasks
+   * moves `handedTo` on a hand-off, so this is always the current holder; a dropped or unheld Task has none).
+   */
+  taskThreadOf(row: Pick<RoomPostRow, "replyTo" | "threadOf">): { cardId: string; holder: string | null } | null {
+    if (!flag("roomPostThreads")) return null;
+    const cardId = row.threadOf ?? row.replyTo;
+    const job = cardId ? this.store.roomJobRowByMessage(cardId) : null;
+    if (!cardId || !job) return null;
+    try {
+      const t = JSON.parse(job.data) as { state?: string; handedTo?: { sessionId?: string } };
+      return { cardId, holder: t.state === "dropped" ? null : (t.handedTo?.sessionId ?? null) };
+    } catch {
+      return null;
+    }
+  }
+
+  /** The Task thread this chat's current turn is in (a thread reply started it), if any. */
+  activeThreadOf(sessionId: string): string | undefined {
+    return flag("roomPostThreads") ? this.conversation.threadOfSession(sessionId) : undefined;
+  }
+
+  /** A turn that belongs to a thread began in this chat. */
+  enterThread(sessionId: string, threadId: string): void {
+    this.conversation.enterThread(sessionId, threadId);
+  }
+
+  /** The chat's turn ended. */
+  endThread(sessionId: string): void {
+    this.conversation.leaveThread(sessionId);
   }
 
   /**
@@ -722,6 +758,9 @@ export class Room extends EventEmitter {
       const targets = new Map<string, string>();
       const woke = new Set<string>();
       const card = row.replyTo ? this.store.roomPostById(row.replyTo) : null;
+      // 21.2: a reply in a Task's thread goes to whoever holds the Task now; none holding it wakes nobody.
+      const thread = this.taskThreadOf(row);
+      const threadIds = new Map<string, string>();
       const ducks = this.store.listDucks(row.projectId).map((d) => {
         const title = d.currentSessionId ? (this.store.getSession(d.currentSessionId)?.title ?? null) : null;
         return { id: d.id, name: d.name, state: d.state, currentSessionId: d.currentSessionId, title };
@@ -738,14 +777,18 @@ export class Room extends EventEmitter {
         },
         {
           ducks,
-          threadHolder: card?.sessionId ?? null,
+          threadHolder: thread ? thread.holder : (card?.sessionId ?? null),
           // A message that is already a Task routed to this Duck reaches it as the Task, not as a second nudge.
           routedTo: (duckId) => this.routedTo(row.id, duckId),
           isWorkLike: () => false,
         },
       );
       for (const route of routes) {
-        if (route.why === "thread") {
+        if (route.why === "thread" && thread) {
+          targets.set(route.to, inThreadLine(row.authorName, row.text));
+          threadIds.set(route.to, thread.cardId);
+          this.conversation.enterThread(route.to, thread.cardId);
+        } else if (route.why === "thread") {
           targets.set(route.to, `[Room] ${row.authorName} commented on your plan "${card?.text}":\n${row.text.trim()}`);
         } else if (route.why === "mention") {
           const duck = ducks.find((d) => d.id === route.to)!;
@@ -763,7 +806,7 @@ export class Room extends EventEmitter {
         void Promise.resolve(
           deliver(sid, text, {
             woke: woke.has(sid),
-            fromRoom: { postId: row.id },
+            fromRoom: { postId: row.id, ...(threadIds.has(sid) ? { threadId: threadIds.get(sid)! } : {}) },
             ...authorOfPost(row),
             onSteered: (st) => this.followSteer(sid, st.seq, !st.waiting),
           }),

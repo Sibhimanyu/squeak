@@ -254,7 +254,7 @@ export interface StartSpec {
   /** A Duck role by name (spec 22.7). */
   role?: string;
   /** The Room post whose @mention made this Task: the first turn links back to it (16.1b). */
-  fromRoom?: { postId: string };
+  fromRoom?: { postId: string; threadId?: string };
 }
 
 /** How a Pond starts routed Tasks (its settings). */
@@ -270,7 +270,11 @@ export interface RoomTasksOptions {
   store: NativeStore;
   room: Room;
   /** A new turn for an existing chat, from the person (queued if busy). */
-  send: (sessionId: string, text: string, opts?: { fromRoom?: { postId: string } }) => Promise<unknown>;
+  send: (
+    sessionId: string,
+    text: string,
+    opts?: { fromRoom?: { postId: string; threadId?: string } },
+  ) => Promise<unknown>;
   /** A new thread in the pond with `text`, run by the owner's defaults (used when `start` is absent). */
   newThread: (projectId: string, text: string, title: string, attach?: (cwd: string) => string) => Promise<SessionRow>;
   /** Starts a fresh session for `duck` in `place` (creating the stream when it is new) with its identity. */
@@ -440,8 +444,13 @@ export class RoomTasks extends EventEmitter {
       try {
         if (e.type === "timeline" && ["turn.started", "reply.done", "turn.ended"].includes(e.event.type)) {
           this.reconcileSession(e.sessionId);
+          if (e.event.type === "turn.started") {
+            const threadId = (e.event as { fromRoom?: { threadId?: string } }).fromRoom?.threadId;
+            if (threadId) this.o.room.enterThread(e.sessionId, threadId);
+          }
           if (e.event.type === "turn.ended") {
             this.settleRoomTurn(e.sessionId, e.event.turnId);
+            this.o.room.endThread(e.sessionId);
             this.startWaiting();
           }
         }
@@ -546,7 +555,9 @@ export class RoomTasks extends EventEmitter {
   /** What the Conversation's table says a person's post is for, by the rules alone (null: only the model can tell). */
   private routeOf(post: RoomPostRow): Route | null {
     const card = post.replyTo ? this.o.store.roomPostById(post.replyTo) : null;
-    return routeByRules(
+    // 21.2: in a Task's thread the holder is whoever holds the Task now; a thread comment is never a new Task.
+    const thread = this.o.room.taskThreadOf(post);
+    const route = routeByRules(
       {
         authorKind: post.authorKind,
         kind: post.kind,
@@ -563,11 +574,12 @@ export class RoomTasks extends EventEmitter {
           currentSessionId: d.currentSessionId,
           title: d.currentSessionId ? (this.o.store.getSession(d.currentSessionId)?.title ?? null) : null,
         })),
-        threadHolder: card?.sessionId ?? null,
+        threadHolder: thread ? thread.holder : (card?.sessionId ?? null),
         routedTo: () => false,
         isWorkLike: () => false,
       },
     );
+    return route ?? (thread ? { to: null, why: "none" } : null);
   }
 
   /** The Duck of the pond @mentioned in `text`; the longest matching name wins ("@Pip Squeak" is not "Pip"). */
@@ -1595,9 +1607,11 @@ export class RoomTasks extends EventEmitter {
    * goes to (a mention hand-off), like a plain mention's nudge does (16.1b). Read from the stored message, so it holds
    * after a restart or a wait.
    */
-  private fromRoomFor(job: RoomTask, duck: DuckRow): { postId: string } | undefined {
+  private fromRoomFor(job: RoomTask, duck: DuckRow): { postId: string; threadId?: string } | undefined {
     const post = this.o.store.roomPostById(job.messageId);
     if (!post || post.kind !== "message" || post.authorKind === "squeak") return undefined;
+    // 21.2 (flag `roomPostThreads`): the Duck's turn on a Task belongs to the Task's thread.
+    if (flag("roomPostThreads")) return { postId: post.id, threadId: post.id };
     const title = duck.currentSessionId ? this.o.store.getSession(duck.currentSessionId)?.title : null;
     return mentionedToken(post.text, duckMentionTokens(duck, title)) ? { postId: post.id } : undefined;
   }
@@ -1849,6 +1863,8 @@ export class RoomTasks extends EventEmitter {
       .roomPosts(project.id, { limit: 30 })
       .filter((p) => p.authorKind === "person" && p.kind === "message" && p.at <= turn.startedAt + 2_000)
       .at(-1);
+    // 21.2: the answer to a thread reply goes back into that thread.
+    const threadOf = this.o.room.activeThreadOf(sessionId);
     const run = this.writeFinishFor(
       project.id,
       `t:${key}`,
@@ -1856,6 +1872,7 @@ export class RoomTasks extends EventEmitter {
       asked?.text ?? turn.prompt,
       reply,
       writers,
+      threadOf,
     ).finally(() => this.inflight.delete(run));
     this.inflight.add(run);
   }
@@ -1867,6 +1884,7 @@ export class RoomTasks extends EventEmitter {
     task: string,
     reply: string,
     writers: FinishWriterPort[],
+    threadOf?: string,
   ): Promise<void> {
     try {
       const id = `${FINISH_ID_PREFIX}${taskId}`;
@@ -1884,6 +1902,7 @@ export class RoomTasks extends EventEmitter {
         sessionId: s.id,
         kind: "message",
         text,
+        ...(threadOf ? { threadOf } : {}),
         // Squeak wrote it for the Duck: it must not wake anyone it names.
         noWake: true,
       });
