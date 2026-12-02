@@ -4,11 +4,10 @@ import { EventEmitter } from "node:events";
 import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
 import { defaultTitleCall, TITLE_TIMEOUT_MS, type TitleModelCall } from "./auto-title.js";
-import { Decider, haikuDecider, type DeciderDuck, type ScoredDuck } from "./decider.js";
+import { Decider, haikuDecider } from "./decider.js";
 import { duckMentionTokens, mentionedToken, type HostEvents, type RoomThread } from "./room.js";
 import { routeByRules, type Route } from "./conversation.js";
 import { DEFAULT_MAX_WORKING_DUCKS } from "./project-settings.js";
-import { stripAttachmentLines } from "./room-attachments.js";
 import { TaskActions } from "./room-task-act.js";
 import { briefingOf, discussionFor, promptOf } from "./room-task-briefing.js";
 import {
@@ -16,8 +15,6 @@ import {
   asksForTask,
   looksImperative,
   parseJobCheck,
-  pitchOf,
-  ref,
   stripMention,
   stripTaskPhrase,
   taskTitle,
@@ -42,8 +39,9 @@ import {
   type TaskDiscussionMessage,
   type TaskOrigin,
   type TaskPlace,
-  type TaskThreadRef,
 } from "./room-task-types.js";
+import { TaskLine } from "./room-task-line.js";
+import { TaskRouter } from "./room-task-routing.js";
 import { TaskTurns } from "./room-task-turns.js";
 import { firstSentence } from "./room-turns.js";
 import type { HostEvent } from "./host.js";
@@ -77,7 +75,6 @@ export {
   type TaskOrigin,
   type TaskPlace,
   type TaskRouting,
-  type TaskThreadRef,
 } from "./room-task-types.js";
 export {
   ago,
@@ -92,12 +89,6 @@ export {
   wordCount,
 } from "./room-task-text.js";
 
-/** Why a start can work a moment later: the Task or its Duck was momentarily taken. */
-const isTransientStart = (error: unknown): boolean =>
-  error instanceof TaskError && /being handed over|busy in another stream/.test(error.message);
-
-const DEFAULT_RETRY_DELAYS_MS = [2_000, 5_000, 15_000];
-
 /** Emits `job` `{ projectId, job }` for every create or change. */
 export class RoomTasks extends EventEmitter {
   private readonly now: () => number;
@@ -105,17 +96,14 @@ export class RoomTasks extends EventEmitter {
   private readonly claims = new Map<string, number[]>();
   private readonly busy = new Set<string>();
   private readonly inflight = new Set<Promise<void>>();
-  private readonly lining = new Set<string>();
-  private readonly lineAgain = new Set<string>();
-  /** Start retries so far per Task, and the Tasks with a retry already scheduled. */
-  private readonly retries = new Map<string, number>();
-  private readonly retryPending = new Set<string>();
   /** Tasks whose routing is still being decided; an action on one waits for it. */
   private readonly routings = new Map<string, Promise<void>>();
   private readonly decider: Decider;
   private call: TitleModelCall | null;
   private readonly actions: TaskActions;
   private readonly turns: TaskTurns;
+  private readonly line: TaskLine;
+  private readonly router: TaskRouter;
   /** Members' posts being applied right now (post id to who): a Task made from one waits for approval unless they may start. */
   private readonly memberPosts = new Map<string, TaskOrigin>();
 
@@ -137,6 +125,25 @@ export class RoomTasks extends EventEmitter {
       now: () => this.now(),
       get: (id) => this.get(id),
       save: (projectId, job) => this.save(projectId, job),
+    });
+    this.line = new TaskLine({
+      o,
+      inflight: this.inflight,
+      rules: (projectId) => this.rules(projectId),
+      act: (projectId, taskId, body) => this.act(projectId, taskId, body),
+    });
+    this.router = new TaskRouter({
+      o,
+      decider: this.decider,
+      routings: this.routings,
+      inflight: this.inflight,
+      now: () => this.now(),
+      get: (id) => this.get(id),
+      save: (projectId, job) => this.save(projectId, job),
+      rules: (projectId) => this.rules(projectId),
+      hasDestination: (task) => this.hasDestination(task),
+      startSoon: (projectId) => this.startSoon(projectId),
+      choosePlace: (projectId, text, duck, session) => this.choosePlace(projectId, text, duck, session),
     });
     this.actions = new TaskActions({
       o,
@@ -587,238 +594,26 @@ export class RoomTasks extends EventEmitter {
     return !!task.suggestion?.duckId && !!this.o.store.duckRow(task.suggestion.duckId);
   }
 
-  /** The Ducks working in a pond: a running chat, or a Task handed to it that has not ended. */
-  private workingDucks(projectId: string): Set<string> {
-    const out = new Set<string>();
-    for (const d of this.o.store.listDucks(projectId)) {
-      if (this.o.room.duckView(d).state === "working") out.add(d.id);
-    }
-    for (const r of this.o.store.roomJobRows(projectId)) {
-      const t = JSON.parse(r.data) as RoomTask;
-      if (t.state === "working" && t.handedTo?.duckId) out.add(t.handedTo.duckId);
-    }
-    return out;
+  /** A Duck finished, a setting changed or a Task was dropped: whoever is waiting in line may start now. */
+  startWaiting(projectId?: string): void {
+    this.line.startWaiting(projectId);
   }
 
   /** Starts what can start (in the background, never throwing into the caller). */
   private startSoon(projectId: string): void {
-    const run = this.startLine(projectId)
-      .catch((error) => logger.warn("starting waiting tasks failed", { error: String(error) }))
-      .finally(() => this.inflight.delete(run));
-    this.inflight.add(run);
-  }
-
-  /** A Duck finished, a setting changed or a Task was dropped: whoever is waiting in line may start now. */
-  startWaiting(projectId?: string): void {
-    for (const p of projectId ? [projectId] : this.o.store.listProjects().map((x) => x.id)) {
-      if (this.o.store.roomJobRows(p).some((r) => (JSON.parse(r.data) as RoomTask).inLine)) this.startSoon(p);
-    }
-  }
-
-  /**
-   * Waiting Tasks that Squeak starts itself, oldest first. One that goes to a busy Duck queues behind that Duck's work
-   * and takes no slot; one that needs an idle Duck waits while the pond is at its limit, and nobody jumps the line.
-   */
-  private async startLine(projectId: string): Promise<void> {
-    if (this.lining.has(projectId)) {
-      this.lineAgain.add(projectId);
-      return;
-    }
-    this.lining.add(projectId);
-    try {
-      do {
-        this.lineAgain.delete(projectId);
-        await this.startLineOnce(projectId);
-      } while (this.lineAgain.has(projectId));
-    } finally {
-      this.lining.delete(projectId);
-    }
-  }
-
-  private async startLineOnce(projectId: string): Promise<void> {
-    const rules = this.rules(projectId);
-    if (rules.askBeforeStarting) return;
-    const line = this.o.store
-      .roomJobRows(projectId)
-      .map((r) => JSON.parse(r.data) as RoomTask)
-      .filter((t) => t.inLine && t.state === "waiting" && !t.proposed && t.claim?.status !== "asking")
-      .sort((a, b) => a.createdAt - b.createdAt);
-    // Once a Task that needs a slot is stuck, later slot-takers wait behind it; Tasks that only queue still pass.
-    let slotsFull = false;
-    for (const t of line) {
-      const duck = t.suggestion?.duckId ? this.o.store.duckRow(t.suggestion.duckId) : null;
-      if (!duck) {
-        // The decider chose a new Duck: it hatches (through ChatStarter) once the pond has a free slot.
-        if (t.routing?.kind !== "hatch") continue;
-        if (slotsFull || this.workingDucks(projectId).size >= rules.maxWorkingDucks) {
-          slotsFull = true;
-          continue;
-        }
-        await this.startFromLine(projectId, t.id, { action: "new" }, "could not hatch a duck for a waiting task");
-        continue;
-      }
-      const working = this.workingDucks(projectId);
-      const cur = duck.currentSessionId ? this.o.store.getSession(duck.currentSessionId) : null;
-      const queues = working.has(duck.id) && cur && !cur.archivedAt;
-      if (!queues && (slotsFull || working.size >= rules.maxWorkingDucks)) {
-        slotsFull = true;
-        continue;
-      }
-      await this.startFromLine(
-        projectId,
-        t.id,
-        queues ? { action: "go", sessionId: cur.id } : { action: "go" },
-        "could not start a waiting task",
-      );
-    }
-  }
-
-  /** One start from the line; a transient refusal is retried after a short backoff instead of waiting for a turn end. */
-  private async startFromLine(
-    projectId: string,
-    taskId: string,
-    body: Record<string, unknown>,
-    warning: string,
-  ): Promise<void> {
-    try {
-      await this.act(projectId, taskId, body);
-      this.retries.delete(taskId);
-    } catch (error) {
-      logger.warn(warning, { error: String(error) });
-      if (isTransientStart(error)) this.retryLater(projectId, taskId);
-    }
-  }
-
-  private retryLater(projectId: string, taskId: string): void {
-    const delays = this.o.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
-    const attempt = this.retries.get(taskId) ?? 0;
-    if (attempt >= delays.length || this.retryPending.has(taskId)) return;
-    this.retries.set(taskId, attempt + 1);
-    this.retryPending.add(taskId);
-    const run = () => {
-      this.retryPending.delete(taskId);
-      this.startWaiting(projectId);
-    };
-    const schedule =
-      this.o.schedule ??
-      ((fn: () => void, ms: number) => {
-        setTimeout(fn, ms).unref();
-      });
-    schedule(run, delays[attempt]!);
+    this.line.startSoon(projectId);
   }
 
   // ---- routing (the decider) ----
 
   /** Resolves when `taskId`'s routing is decided (immediately when none is running). */
   routed(taskId: string): Promise<void> {
-    return this.routings.get(taskId) ?? Promise.resolve();
+    return this.router.routed(taskId);
   }
 
-  /**
-   * THE ROUTING SEAM. Runs the decider once for a Task that was just made (never on ordinary chat) and records its
-   * choice: the suggestion Go sends to, the other Ducks to re-route to, the place, and the one routing line. A suggestion
-   * nobody took up routes without the model (`useModel` false) and routes again, with it, when it is taken up.
-   * `start`: the Task starts at once on that destination (the line, with its limits) unless the Pond asks first.
-   */
+  /** Runs the decider once for a Task that was just made and records its choice (room-task-routing.ts). */
   private route(projectId: string, taskId: string, useModel: boolean, start: boolean): void {
-    const run: Promise<void> = this.decideRoute(projectId, taskId, useModel, start)
-      .catch((error) => logger.warn("task routing failed", { error: String(error) }))
-      .finally(() => {
-        this.routings.delete(taskId);
-        this.inflight.delete(run);
-      });
-    this.routings.set(taskId, run);
-    this.inflight.add(run);
-  }
-
-  private async decideRoute(projectId: string, taskId: string, useModel: boolean, start: boolean): Promise<void> {
-    const found = this.get(taskId);
-    if (!found) return;
-    const pool = this.deciderPool(projectId);
-    const result = await this.decider.decide(
-      found.job.text,
-      pool.map((p) => p.duck),
-      { useModel },
-    );
-    // The person may have acted or re-routed while it ran: theirs stands.
-    const now = this.get(taskId);
-    if (!now || now.job.state !== "waiting" || now.job.routing?.by === "person") return;
-    const job = now.job;
-    const byId = new Map(pool.map((p) => [p.duck.id, p]));
-    const refOf = (r: ScoredDuck, reason = r.reason): TaskThreadRef | null => {
-      const p = byId.get(r.duckId);
-      return p
-        ? ref({ duck: p.row, session: p.session, state: p.state, score: r.score, reason, pitch: pitchOf(reason) })
-        : null;
-    };
-    delete job.suggestion;
-    delete job.candidates;
-    const chosen = result.kind === "duck" ? byId.get(result.duckId) : undefined;
-    const top = result.ranked.find((r) => r.duckId === chosen?.duck.id);
-    const pick = top ? refOf(top, result.reason) : null;
-    if (pick) job.suggestion = pick;
-    const rest = result.ranked
-      .filter((r) => r.duckId !== chosen?.duck.id && r.score >= 0.1)
-      .slice(0, 3)
-      .map((r) => refOf(r))
-      .filter((r): r is TaskThreadRef => r !== null);
-    if (rest.length) job.candidates = rest;
-    job.routing = {
-      kind: result.kind === "duck" && !pick ? "hatch" : result.kind,
-      ...(pick && chosen ? { duckId: chosen.duck.id, name: chosen.duck.name } : {}),
-      reason: result.reason,
-      by: "decider",
-      at: this.now(),
-    };
-    const place = this.choosePlace(projectId, job.text, pick ? chosen!.row : null, pick ? chosen!.session : null);
-    if (place) job.place = place;
-    else delete job.place;
-    // The destination is set: a Task that starts at once joins the line now.
-    if (start && this.hasDestination(job) && !this.rules(projectId).askBeforeStarting) job.inLine = true;
-    const saved = this.save(projectId, job);
-    if (saved.inLine) this.startSoon(projectId);
-  }
-
-  /** The pond's ducks as the decider reads them: Closed ones too (they can come back for related work). */
-  private deciderPool(projectId: string): Array<{
-    duck: DeciderDuck;
-    row: DuckRow;
-    session: SessionRow | null;
-    state: RoomThread["state"];
-  }> {
-    const tasks = this.o.store.roomJobRows(projectId).map((r) => JSON.parse(r.data) as RoomTask);
-    return this.o.room.duckCandidates(projectId, 30 * 24 * 3_600_000).map((c) => {
-      const texts: string[] = [];
-      const add = (t: string | null | undefined): void => {
-        const clean = (t ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
-        if (clean && !texts.includes(clean)) texts.push(clean);
-      };
-      for (const t of tasks.filter((t) => t.handedTo?.duckId === c.duck.id && t.state !== "dropped").reverse()) {
-        add(t.text);
-      }
-      for (const id of [...this.o.store.duckSessionIds(c.duck.id)].reverse()) {
-        add(this.o.store.getSession(id)?.title);
-        for (const turn of this.o.room.sessionTurns(id).slice(-4).reverse()) add(stripAttachmentLines(turn.prompt));
-      }
-      add(c.duck.role);
-      for (const line of c.duck.notebook.split("\n").reverse().slice(0, 4)) {
-        add(line.replace(/^- \d{4}-\d{2}-\d{2} /, ""));
-      }
-      return {
-        row: c.duck,
-        session: c.session,
-        state: c.state,
-        duck: {
-          id: c.duck.id,
-          name: c.duck.name ?? c.session?.title ?? "Duck",
-          open: c.duck.state === "open",
-          busy: c.state === "working",
-          contextPercent: c.session ? (this.o.contextPercent?.(c.session) ?? null) : null,
-          tasks: texts.slice(0, 10),
-          touched: this.o.room.touchedFiles(c.duck.id),
-        },
-      };
-    });
+    this.router.route(projectId, taskId, useModel, start);
   }
 
   // ---- the discussion a Task carries (room-task-briefing.ts) ----
