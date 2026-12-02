@@ -1,3 +1,4 @@
+// What the Mac does when the lid shuts during a lid session: display off, mute, and the like.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 

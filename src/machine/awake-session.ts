@@ -1,3 +1,4 @@
+// The Mac's awake session: on/off/extend, its end time, and what /state reports about it.
 import fs from "node:fs";
 
 import { logger } from "../utils/logger.js";

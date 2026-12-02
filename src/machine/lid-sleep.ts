@@ -1,3 +1,4 @@
+// Lid-closed awake sessions: pmset disablesleep through a sudoers rule.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 

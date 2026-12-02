@@ -1,3 +1,4 @@
+// Heat during an awake session: hottest die sensor and fans, and fan control through squeak-fans.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";

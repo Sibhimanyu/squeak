@@ -1,7 +1,8 @@
+// Keeps the Mac awake with caffeinate while an agent works (2 min grace, always while plugged in).
 import { spawn, type ChildProcess } from "node:child_process";
 
 import { logger } from "../utils/logger.js";
-import type { FleetSnapshot } from "./fleet-monitor.js";
+import type { FleetSnapshot } from "../fleet/fleet-monitor.js";
 
 /**
  * Keeps the Mac awake while an agent is working, so a long turn is not cut
