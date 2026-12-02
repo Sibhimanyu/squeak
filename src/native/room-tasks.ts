@@ -43,6 +43,7 @@ import {
 import { TaskLine } from "./room-task-line.js";
 import { TaskRouter } from "./room-task-routing.js";
 import { taskDocuments } from "./room-task-documents.js";
+import type { TaskFolders } from "./room-task-folder.js";
 import { TaskTurns } from "./room-task-turns.js";
 import { firstSentence } from "./room-turns.js";
 import type { HostEvent } from "./host.js";
@@ -100,6 +101,8 @@ export class RoomTasks extends EventEmitter {
   private readonly inflight = new Set<Promise<void>>();
   /** Tasks whose routing is still being decided; an action on one waits for it. */
   private readonly routings = new Map<string, Promise<void>>();
+  /** 19.16: the Task folders (flag `taskFolder`); the agent tools read it from here. */
+  readonly folders: TaskFolders | undefined;
   private readonly decider: Decider;
   private call: TitleModelCall | null;
   private readonly actions: TaskActions;
@@ -113,6 +116,7 @@ export class RoomTasks extends EventEmitter {
     super();
     this.setMaxListeners(0);
     this.now = o.now ?? Date.now;
+    this.folders = o.folders;
     this.call = o.call ?? null;
     const dm = o.deciderModel;
     this.decider =
@@ -187,6 +191,7 @@ export class RoomTasks extends EventEmitter {
     const thread = this.threadFields(task);
     if (!to) return { ...task, ...thread };
     const documents = this.documentsOf(task);
+    const files = flag("taskFolder") ? (this.folders?.list(task.id) ?? []) : [];
     const name = (
       to.duckId ? this.o.store.duckRow(to.duckId)?.name : this.o.store.duckBySession(to.sessionId)?.name
     )?.trim();
@@ -195,6 +200,7 @@ export class RoomTasks extends EventEmitter {
       ...task,
       ...thread,
       ...(documents.length > 0 ? { documents } : {}),
+      ...(files.length > 0 ? { files } : {}),
       ...(task.state === "done" && !task.summary && task.result ? { summary: task.result } : {}),
       owner: { ...(to.duckId ? { duckId: to.duckId } : {}), name: name || to.title, sessionId: to.sessionId },
       open: { sessionId: to.sessionId, ...(bare ? { turnId: bare } : {}) },

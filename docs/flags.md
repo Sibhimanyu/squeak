@@ -59,6 +59,14 @@ stored token usage (null when unknown). Spec 21.18 rides the same flag: at those
 lasting lessons from its last reply to the pond's Memory (the shared Memory Members may read), so nothing is written until
 the owner turns it on. Off, nothing is posted or saved and `contextPercent` stays null.
 
+`taskFolder` / `SQUEAK_TASK_FOLDER` is off by default (spec 19, slice 19.16). Set it to `on`, `1`, `true` or `yes` and each Task
+has a folder of small text files (plans, notes, findings, deliverables) any Duck working it reads and adds to with the
+agent tools `task_files`, `task_file_read` and `task_file_add` (listed only with the flag on; a Duck must hold a working
+Task). Files live under `<support dir>/task-folders/<task>/` (not the repo, not native.db), capped at 30 files, 32 KiB per
+file and 256 KiB per Task; text that `redactSecrets` would change is refused. The Task feed item lists them as
+`files: [{name, bytes, by}]` and the briefing says the folder exists. Off, no tool is listed or answered and nothing is
+written or listed.
+
 Values are trimmed and case-insensitive.
 
 ## Environment switches outside the registry

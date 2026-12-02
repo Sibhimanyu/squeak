@@ -44,6 +44,7 @@ import { RoomSummariser } from "./room-summary.js";
 import { Placement } from "./placement.js";
 import { ChatStarter } from "./chat-starter.js";
 import { createSharedTools } from "./shared-tools.js";
+import { TaskFolders } from "./room-task-folder.js";
 import { WorkspaceSources } from "./workspace-sources.js";
 
 /** `squeak host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */
@@ -148,6 +149,7 @@ export async function runHost(supportDir: string): Promise<void> {
     send: (id, text, o) => host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) }),
     newThread: (projectId, text, title, attach) => starter.taskThread(projectId, text, title, attach),
     notebook: (projectId) => notebook.forBriefing(projectId),
+    folders: new TaskFolders(supportDir),
     start: (spec) => starter.startDuck(spec),
     roles: (projectId) => starter.roles(projectId).roles,
     newBranch: (projectId, text) => starter.newBranch(projectId, text),
