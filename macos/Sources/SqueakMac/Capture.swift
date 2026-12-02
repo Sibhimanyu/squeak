@@ -50,13 +50,13 @@ enum CaptureRunner {
         )
         win.titlebarAppearsTransparent = true
         win.titleVisibility = .hidden
-        win.contentView = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
+        win.contentView = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
         win.makeKeyAndOrderFront(nil)
         try? await Task.sleep(for: .seconds(1))
         write(win.contentView?.superview ?? win.contentView, to: "\(prefix)-window.png")
 
         let pop = NSWindow(contentRect: NSRect(x: 200, y: 200, width: PopoverView.width, height: 520), styleMask: [.borderless], backing: .buffered, defer: false)
-        pop.contentView = NSHostingView(rootView: PopoverView(drawsOwnSurface: true).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
+        pop.contentView = NSHostingView(rootView: PopoverView(drawsOwnSurface: true).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
         pop.makeKeyAndOrderFront(nil)
         try? await Task.sleep(for: .milliseconds(700))
         write(pop.contentView, to: "\(prefix)-popover.png")
@@ -105,7 +105,7 @@ enum CaptureRunner {
         try? await Task.sleep(for: .milliseconds(600))
         for (name, appearance, screen) in [("dark", NSAppearance.Name.darkAqua, CGFloat?.none), ("light", .aqua, nil), ("short", .darkAqua, 440)] {
             let backdrop: Color = name != "light" ? Color(red: 0.10, green: 0.10, blue: 0.12) : Color(red: 0.86, green: 0.87, blue: 0.90)
-            let host = NSHostingView(rootView: PopoverView(drawsOwnSurface: true, screenHeightOverride: screen).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).padding(16).background(backdrop))
+            let host = NSHostingView(rootView: PopoverView(drawsOwnSurface: true, screenHeightOverride: screen).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice).padding(16).background(backdrop))
             host.appearance = NSAppearance(named: appearance)
             let win = NSWindow(contentRect: NSRect(x: 200, y: 200, width: PopoverView.width + 32, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
             win.contentView = host
@@ -127,7 +127,7 @@ enum CaptureRunner {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
 
         let pop = NSWindow(contentRect: NSRect(x: 200, y: 200, width: PopoverView.width, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
-        let popHost = NSHostingView(rootView: PopoverView(drawsOwnSurface: true).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
+        let popHost = NSHostingView(rootView: PopoverView(drawsOwnSurface: true).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
         pop.contentView = popHost
         pop.makeKeyAndOrderFront(nil)
         try? await Task.sleep(for: .milliseconds(700))
@@ -147,7 +147,7 @@ enum CaptureRunner {
             colors: dark ? [Color(red: 0.18, green: 0.16, blue: 0.62), Color(red: 0.05, green: 0.09, blue: 0.42)] : [Color(red: 0.74, green: 0.80, blue: 0.90), Color(red: 0.92, green: 0.92, blue: 0.94)],
             startPoint: .top, endPoint: .bottom)
         let cw = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 800, height: 330), styleMask: [.borderless], backing: .buffered, defer: false)
-        cw.contentView = NSHostingView(rootView: ZStack { backdrop; QuickComposerView(close: {}).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(qs) }.frame(width: 800, height: 330))
+        cw.contentView = NSHostingView(rootView: ZStack { backdrop; QuickComposerView(close: {}).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice).environment(qs) }.frame(width: 800, height: 330))
         cw.makeKeyAndOrderFront(nil)
         try? await Task.sleep(for: .milliseconds(900))
         write(cw.contentView, to: "\(prefix)-composer.png")
@@ -166,7 +166,7 @@ enum CaptureRunner {
         let nw = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 640, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
         nw.isOpaque = false
         nw.backgroundColor = .clear
-        let nHost = NSHostingView(rootView: NewThreadPage(state: ns).frame(width: 640, height: 420).panelSurface().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
+        let nHost = NSHostingView(rootView: NewThreadPage(state: ns).frame(width: 640, height: 420).panelSurface().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
         nw.contentView = nHost
         nw.makeKeyAndOrderFront(nil)
         try? await Task.sleep(for: .milliseconds(900))
@@ -182,7 +182,7 @@ enum CaptureRunner {
             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
         sw.titlebarAppearsTransparent = true
         sw.titleVisibility = .hidden
-        sw.contentView = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
+        sw.contentView = NSHostingView(rootView: ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
         // SQUEAK_MAC_SETTINGS_HEIGHT: a taller window, for the longer Settings pages.
         let settingsHeight = ProcessInfo.processInfo.environment["SQUEAK_MAC_SETTINGS_HEIGHT"].flatMap(Double.init) ?? 720
         sw.setContentSize(NSSize(width: 1100, height: settingsHeight))
@@ -197,7 +197,7 @@ enum CaptureRunner {
         sw.orderOut(nil)
         // The two sheets, from demo data (the model is in demo mode).
         for (name, view) in [("link-sheet", AnyView(LinkChatSheet()))] {
-            let host = NSHostingView(rootView: view.environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
+            let host = NSHostingView(rootView: view.environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
             let fw = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 500, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
             fw.contentView = host
             fw.makeKeyAndOrderFront(nil)
@@ -208,7 +208,7 @@ enum CaptureRunner {
         }
         for (n, stage) in SetupStage.allCases.enumerated() {
             let ow = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 850, height: 640), styleMask: [.titled], backing: .buffered, defer: false)
-            ow.contentView = NSHostingView(rootView: OnboardingView(stage: stage, finish: {}).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
+            ow.contentView = NSHostingView(rootView: OnboardingView(stage: stage, finish: {}).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
             ow.makeKeyAndOrderFront(nil)
             try? await Task.sleep(for: .milliseconds(700))
             write(ow.contentView, to: "\(prefix)-onboarding-\(n + 1).png")

@@ -77,6 +77,7 @@ struct PopupTabHeader<Leading: View, Trailing: View>: View {
 /// The overflow menu shared by every tab. Search always opens Home before revealing its field.
 struct PopupMoreMenu: View {
     @Environment(AppModel.self) private var model
+    @Environment(UpdatesModel.self) private var updates
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var searching: Bool
     let isHome: Bool
@@ -103,7 +104,7 @@ struct PopupMoreMenu: View {
             Button("Settings…", systemImage: "gearshape") { dismiss(); model.openSettings() }
                 .keyboardShortcut(",")
             // The result is the sidebar card; the conversation window opens if it is closed.
-            Button("Check for Updates…", systemImage: "arrow.down.circle") { model.updater.checkForUpdates(reveal: true) }
+            Button("Check for Updates…", systemImage: "arrow.down.circle") { updates.updater.checkForUpdates(reveal: true) }
             Divider()
             Button("Quit Squeak", systemImage: "power") { QuitIntent.shared.quitCompletely() }
                 .keyboardShortcut("q")
@@ -123,6 +124,8 @@ struct PopupMoreMenu: View {
 
 struct PopupHomeTop: View {
     @Environment(AppModel.self) private var model
+    @Environment(UpdatesModel.self) private var updates
+    @Environment(SettingsModel.self) private var settings
     @FocusState private var searchFocused: Bool
     @Binding var searching: Bool
     let dismiss: () -> Void
@@ -204,12 +207,12 @@ struct PopupHomeTop: View {
 
     @ViewBuilder private var banners: some View {
         let showHelp = model.health != nil && model.connectionHelp != nil
-        let updater = model.updater
+        let updater = updates.updater
         let channels = model.channels
-        let showUpdate = updater.flow.phase != .idle || model.updateNote != nil || addonUpdateShown
-        if showHelp || model.launchOfferPending || showUpdate || model.tips.tip != nil {
+        let showUpdate = updater.flow.phase != .idle || updates.note != nil || addonUpdateShown
+        if showHelp || settings.launchOfferPending || showUpdate || model.tips.tip != nil {
             VStack(alignment: .leading, spacing: 4) {
-                UpdateBanner(updater: updater, installedNotice: model.updateNote, dismissInstalledNotice: model.dismissUpdateNote)
+                UpdateBanner(updater: updater, installedNotice: updates.note, dismissInstalledNotice: updates.dismissNote)
                 addonUpdateRow(channels)
                 if showHelp, let help = model.connectionHelp {
                     HStack(alignment: .top, spacing: Space.s) {
@@ -526,6 +529,7 @@ struct PopupOptionRow: View {
 /// Always-visible handoff to the full app, plus the existing quick composer.
 struct PopupHomeFooter: View {
     @Environment(AppModel.self) private var model
+    @Environment(SettingsModel.self) private var settings
     let dismiss: () -> Void
 
     var body: some View {
@@ -559,7 +563,7 @@ struct PopupHomeFooter: View {
     }
 
     private var quickShortcut: HotKeyPreset? {
-        guard model.hotKeyID != nil, HotKeyCenter.shared.registrationError == nil else { return nil }
+        guard settings.hotKeyID != nil, HotKeyCenter.shared.registrationError == nil else { return nil }
         return HotKeyCenter.shared.activePreset
     }
 }

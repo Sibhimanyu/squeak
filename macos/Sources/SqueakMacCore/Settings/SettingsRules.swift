@@ -9,6 +9,8 @@ public enum SettingsDefaults {
     public static let notificationNames = "notificationNames"
     public static let updateAlerts = "updateAlerts"
     public static let onboardingDone = "onboardingDone"
+    /// Set once the launch-at-login offer was answered.
+    public static let launchOffered = "launchOffered"
     /// The version an update notification was last posted for, across launches (the Updates model owns it).
     public static let updateNotifiedVersion = "updateNotifiedVersion"
 

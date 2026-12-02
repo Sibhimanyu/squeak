@@ -176,7 +176,7 @@ extension AppModel {
     func skipSetupStage(_ s: SetupStage) { setup.progress.skipped = SetupFlow.skipping(s, in: setup.progress.skipped) }
     func unskipSetupStage(_ s: SetupStage) { setup.progress.skipped = SetupFlow.unskipping(s, in: setup.progress.skipped) }
     func startSetup() { setup.progress.started = true; setup.confirmInstallService() }
-    func finishSetup() { setup.progress.finished = true; onboardingDone = true }
+    func finishSetup() { setup.progress.finished = true; settings.onboardingDone = true }
 
     /// Start Squeak's button, and the screen's own first move: install or repair the background service once.
     func startService() {

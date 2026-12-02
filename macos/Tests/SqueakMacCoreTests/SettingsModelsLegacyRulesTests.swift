@@ -7,7 +7,7 @@ import Testing
 /// written there, before any of it moves. `SettingsModelsMovedRulesTests` holds the moved Core code to these.
 enum LegacySettingsRules {
     // MARK: Preferences (AppModel init, `MARK: Settings`)
-    static let keys = ["hotKey", "notifications", "notificationNames", "updateAlerts", "onboardingDone", "updateNotifiedVersion"]
+    static let keys = ["hotKey", "notifications", "notificationNames", "updateAlerts", "onboardingDone", "updateNotifiedVersion", "launchOffered"]
     static func notificationsEnabled(stored: Bool?) -> Bool { stored ?? true }
     static func updateAlertsEnabled(stored: Bool?) -> Bool { stored ?? true }
 
@@ -160,7 +160,7 @@ enum LegacySettingsRules {
         #expect(!LegacySettingsRules.notificationsEnabled(stored: false))
         #expect(LegacySettingsRules.updateAlertsEnabled(stored: nil))
         #expect(!LegacySettingsRules.updateAlertsEnabled(stored: false))
-        #expect(LegacySettingsRules.keys.count == 6)
+        #expect(LegacySettingsRules.keys.count == 7)
     }
 
     @Test func anUpdateIsToldOncePerVersion() {
@@ -293,7 +293,7 @@ enum LegacySettingsRules {
 @Suite struct SettingsModelsMovedRulesTests {
     @Test func theDefaultsAndKeysMatchThePinnedOnes() {
         let keys = [SettingsDefaults.hotKey, SettingsDefaults.notifications, SettingsDefaults.notificationNames,
-                    SettingsDefaults.updateAlerts, SettingsDefaults.onboardingDone, SettingsDefaults.updateNotifiedVersion]
+                    SettingsDefaults.updateAlerts, SettingsDefaults.onboardingDone, SettingsDefaults.updateNotifiedVersion, SettingsDefaults.launchOffered]
         #expect(keys == LegacySettingsRules.keys)
         for stored in [nil, true, false] as [Bool?] {
             #expect(SettingsDefaults.notificationsEnabled(stored: stored) == LegacySettingsRules.notificationsEnabled(stored: stored))

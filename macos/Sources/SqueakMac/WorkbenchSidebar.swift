@@ -16,6 +16,7 @@ struct WorkbenchSidebar: View {
     /// The pane's drawn width (the window owns it: remembered, clamped, dragged).
     var width: CGFloat = Metrics.workbenchSidebar
     @Environment(AppModel.self) private var model
+    @Environment(UpdatesModel.self) private var updates
     @State private var showConnection = false
     /// "Other sessions" (terminal and headless agents in folders that are not projects) starts folded.
     @AppStorage("sidebarOtherOpen") private var otherOpen = false
@@ -604,7 +605,7 @@ struct WorkbenchSidebar: View {
 
     /// A dashed badge (Squeak's version) at the left; help and Settings at the right.
     private var footer: some View {
-        SidebarAppFooter(updater: model.updater,
+        SidebarAppFooter(updater: updates.updater,
             openShortcuts: { NotificationCenter.default.post(name: .squeakOpenShortcuts, object: nil) },
             openSettings: { model.openSettings() })
     }

@@ -21,8 +21,8 @@ extension CaptureRunner {
         let light = env["SQUEAK_MAC_APPEARANCE"] == "light"
         let screenHeight = env["SQUEAK_MAC_POPUP_SCREEN_HEIGHT"].flatMap(Double.init).map { CGFloat($0) }
         if let state = env["SQUEAK_MAC_POPUP_UPDATE_STATE"] {
-            model.updater.demoSidebarState(state, version: "2.18.2")
-            model.installDemoUpdateNote("Updated to 2.18.1")
+            model.updates.updater.demoSidebarState(state, version: "2.18.2")
+            model.updates.installDemoNote("Updated to 2.18.1")
         }
         model.installDemoAwake(DaemonAwake(until: Date().addingTimeInterval(7200)), lidReady: true)
         nav.demoPower = DaemonPower(mode: "auto", choice: "auto", available: ["auto", "low", "high"], ready: true)
@@ -45,7 +45,7 @@ extension CaptureRunner {
             }
             let backdrop: Color = light ? Color(red: 0.86, green: 0.87, blue: 0.90) : Color(red: 0.05, green: 0.06, blue: 0.09)
             let host = NSHostingView(rootView: PopoverView(drawsOwnSurface: true, screenHeightOverride: screenHeight)
-                .environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).padding(16).background(backdrop))
+                .environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice).padding(16).background(backdrop))
             host.appearance = appearance
             let width = PopoverView.width + 32
             let win = MenuPanel(contentRect: NSRect(x: 200, y: 200, width: width, height: 800), styleMask: [.borderless], backing: .buffered, defer: false)

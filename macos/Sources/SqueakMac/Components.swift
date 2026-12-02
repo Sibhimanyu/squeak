@@ -3,17 +3,17 @@ import SqueakMacCore
 import SwiftUI
 
 struct LaunchOfferBanner: View {
-    @Environment(AppModel.self) private var model
+    @Environment(SettingsModel.self) private var settings
 
     var body: some View {
-        if model.launchOfferPending {
+        if settings.launchOfferPending {
             HStack(spacing: 8) {
                 Text("Open Squeak when you log in?")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.ink)
                 Spacer()
-                Button("Not now") { model.answerLaunchOffer(enable: false) }.buttonStyle(QuietButtonStyle())
-                Button("Turn on") { model.answerLaunchOffer(enable: true) }.buttonStyle(PrimaryButtonStyle())
+                Button("Not now") { settings.answerLaunchOffer(enable: false) }.buttonStyle(QuietButtonStyle())
+                Button("Turn on") { settings.answerLaunchOffer(enable: true) }.buttonStyle(PrimaryButtonStyle())
             }
             .padding(10)
             .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))

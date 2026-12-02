@@ -28,7 +28,7 @@ enum QuickContextCapture {
         s.text = fieldText
         s.context.expanded = expanded
         s.context.showEarlier = expanded
-        let host = NSHostingView(rootView: QuickComposerView(close: {}).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(s))
+        let host = NSHostingView(rootView: QuickComposerView(close: {}).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice).environment(s))
         host.frame = NSRect(x: 0, y: 0, width: QuickComposerView.windowWidth, height: screenHeight)
         for _ in 0..<5 {
             host.layoutSubtreeIfNeeded()

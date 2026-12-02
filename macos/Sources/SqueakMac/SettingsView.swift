@@ -100,19 +100,7 @@ struct SettingsSidebar: View {
     @State private var query = ""
 
     private var filteredGroups: [(group: SettingsSection.Group, sections: [SettingsSection])] {
-        let terms = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        let shown = model.extensionSections
-        let groups = SettingsSection.titledGroups.map { group in
-            (group, group == .extensions ? group.sections.filter { shown.contains($0) } : group.sections)
-        }
-        guard !terms.isEmpty else { return groups.filter { !$0.1.isEmpty } }
-        return groups.compactMap { group, sections in
-            let matches = sections.filter { section in
-                let haystack = ([section.title, section.subtitle] + section.searchAliases).joined(separator: " ").localizedLowercase
-                return terms.allSatisfy { haystack.contains($0.localizedLowercase) }
-            }
-            return matches.isEmpty ? nil : (group, matches)
-        }
+        SettingsSearch.groups(shown: model.extensionSections, query: query)
     }
 
     var body: some View {
@@ -365,19 +353,20 @@ private struct SectionFootnote: View {
 /// Settings › Notifications: this Mac's banners, then what each set-up channel may push.
 struct NotificationsSettings: View {
     @Environment(AppModel.self) private var model
+    @Environment(SettingsModel.self) private var settings
     @State private var bannersShown: Bool?
 
     var body: some View {
         Group {
             do {
-                @Bindable var model = model
+                @Bindable var settings = settings
                 VStack(alignment: .leading, spacing: 22) {
                     SettingsCard(title: "On this Mac", subtitle: "A timely nudge when your attention can move work forward.", symbol: "bell.badge") {
-                        Toggle(isOn: $model.notificationsEnabled) {
+                        Toggle(isOn: $settings.notificationsEnabled) {
                             Text("Session alerts").font(Typo.label).frame(maxWidth: .infinity, alignment: .leading)
                         }
                             .disabled(!Bundled.isApp)
-                        if model.notificationsEnabled, bannersShown == false {
+                        if settings.notificationsEnabled, bannersShown == false {
                             PermissionExplainer(kind: .notifications)
                         }
                         SectionFootnote("Approvals, questions, plans to review, errors, and finished chats you can reply to. Reply to a finished chat from the notification itself.")
@@ -406,6 +395,7 @@ struct NotificationsSettings: View {
 
 struct GeneralSettings: View {
     @Environment(AppModel.self) private var model
+    @Environment(SettingsModel.self) private var settings
     private let hotKeys = HotKeyCenter.shared
     private let floatingDuck = FloatingDuckController.shared
     private let layoutPreference = MacLayoutPreference.shared
@@ -455,7 +445,7 @@ struct GeneralSettings: View {
                 SectionFootnote("Folders go to the Trash, never straight to deletion. Anything with unsaved work is left unticked.")
             }
             SettingsCard(title: "Quick message", subtitle: "Reach a session from any app, without losing your place.", symbol: "keyboard") {
-                SqueakPicker("Keyboard shortcut", selection: Binding(get: { model.hotKeyID ?? "" }, set: { model.hotKeyID = $0.isEmpty ? nil : $0 })) {
+                SqueakPicker("Keyboard shortcut", selection: Binding(get: { settings.hotKeyID ?? "" }, set: { settings.hotKeyID = $0.isEmpty ? nil : $0 })) {
                     SqueakOptions(HotKeyPreset.all) { preset in
                         SqueakChoice(title: preset.title, value: preset.id).accessibilityLabel(preset.title)
                     }
@@ -464,16 +454,9 @@ struct GeneralSettings: View {
                 if hotKeys.needsInputMonitoring {
                     PermissionExplainer(kind: .inputMonitoring, onGranted: { hotKeys.recheck() })
                 }
-                if let error = hotKeys.registrationError {
-                    SectionFootnote(error)
-                } else if hotKeys.needsInputMonitoring {
-                    SectionFootnote("Until it's allowed, ⌃⇧ Space opens the quick message. If you just allowed it and nothing changed, relaunch Squeak.")
-                } else if model.hotKeyID == QuickShortcut.controlShiftSpace || model.hotKeyID == QuickShortcut.optionSpace {
-                    SectionFootnote("A key combination from any app, with no special permission. Pick a different one if an app already uses it.")
-                } else {
-                    let key = model.hotKeyID == QuickShortcut.doubleOption ? "Option" : "Control"
-                    SectionFootnote("Tap \(key) twice, quickly and on its own, from any app. Holding \(key) to use it with another key never counts.")
-                }
+                SectionFootnote(HotKeyFootnote.choose(
+                    registrationError: hotKeys.registrationError, needsInputMonitoring: hotKeys.needsInputMonitoring,
+                    hotKeyID: settings.hotKeyID).text)
             }
         }
         .toggleStyle(.switch)
@@ -584,7 +567,7 @@ private struct ModelsSettings: View {
                             }
                             Toggle(isOn: Binding(
                                 get: { presetPreferences.setup(for: preset, agent: presetAgent, models: chatModels)?.planFirst ?? initial.planFirst },
-                                set: { value in updateSetup(preset, initial: initial) { $0.planFirst = value && ($0.code != nil || $0.run != nil) } }
+                                set: { value in updateSetup(preset, initial: initial) { $0.planFirst = ChatSetupEdit.planFirst(value, code: $0.code, run: $0.run) } }
                             )) {
                                 SettingsControlLabel(title: "Plan first", detail: "Review the plan before delegated work begins.")
                             }
@@ -835,16 +818,16 @@ private struct ConnectionsSettings: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).font(Typo.label).foregroundStyle(Theme.ink)
-                Text(r.level == .ok ? okWord : r.value)
+                Text(r.shownValue(okWord: okWord))
                     .font(Typo.body).foregroundStyle(Theme.muted)
-                if let d = r.detail, r.level != .ok {
+                if let d = r.shownDetail {
                     Text(d).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name), \(r.level == .ok ? okWord : r.value)")
+        .accessibilityLabel("\(name), \(r.shownValue(okWord: okWord))")
     }
 
     private func color(_ l: ConnectionsReport.Level, ok: Color) -> Color {
@@ -859,13 +842,14 @@ private struct ConnectionsSettings: View {
 
 private struct PrivacySettings: View {
     @Environment(AppModel.self) private var model
+    @Environment(SettingsModel.self) private var settings
     @State private var confirm = false
 
     var body: some View {
-        @Bindable var model = model
+        @Bindable var settings = settings
         VStack(alignment: .leading, spacing: 22) {
             SettingsCard(title: "Notification privacy", subtitle: "Choose how much a glance at your screen reveals.", symbol: "eye.slash") {
-                Toggle(isOn: $model.notificationsShowNames) {
+                Toggle(isOn: $settings.notificationsShowNames) {
                     Text("Show session names in notifications").font(Typo.label).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 SectionFootnote("Off by default. With this off, notifications don't name the session. With it on, they also show what an agent is asking; never other message text.")
@@ -892,11 +876,13 @@ private struct PrivacySettings: View {
 
 private struct AboutSettings: View {
     @Environment(AppModel.self) private var model
+    @Environment(SettingsModel.self) private var settings
+    @Environment(UpdatesModel.self) private var updates
     @State private var uninstalling = false
     @State private var uninstallSize = CGSize(width: 500, height: 560)
 
     var body: some View {
-        @Bindable var model = model
+        @Bindable var settings = settings
         ScrollViewReader { proxy in
         VStack(alignment: .leading, spacing: 22) {
             SettingsCard(title: "Made for your agents", subtitle: "A little duck that keeps work moving.", symbol: "heart") {
@@ -910,20 +896,20 @@ private struct AboutSettings: View {
                 .frame(maxWidth: .infinity).padding(.vertical, 8)
             }
                 SettingsCard(title: "Keep Squeak up to date", subtitle: "Choose how new versions arrive on this Mac.", symbol: "arrow.triangle.2.circlepath") {
-                    Toggle(isOn: Binding(get: { model.updater.automaticallyChecks }, set: { model.updater.automaticallyChecks = $0 })) {
+                    Toggle(isOn: Binding(get: { updates.updater.automaticallyChecks }, set: { updates.updater.automaticallyChecks = $0 })) {
                         Text("Automatically check for updates").frame(maxWidth: .infinity, alignment: .leading)
                     }
-                        .disabled(!model.updater.isActive)
-                    Toggle(isOn: $model.updateAlertsEnabled) {
+                        .disabled(!updates.updater.isActive)
+                    Toggle(isOn: $settings.updateAlertsEnabled) {
                         Text("Tell me when an update is available").frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    Toggle(isOn: Binding(get: { model.updater.automaticallyInstalls }, set: { model.updater.automaticallyInstalls = $0 })) {
+                    Toggle(isOn: Binding(get: { updates.updater.automaticallyInstalls }, set: { updates.updater.automaticallyInstalls = $0 })) {
                         Text("Download updates automatically").frame(maxWidth: .infinity, alignment: .leading)
                     }
-                        .disabled(!model.updater.isActive)
-                    UpdateBanner(updater: model.updater, style: .settings).id("updateCard")
-                    if let note = model.updateNote { Text(note).foregroundStyle(.secondary) }
-                    Button("Check for updates…") { model.updater.checkForUpdates() }
+                        .disabled(!updates.updater.isActive)
+                    UpdateBanner(updater: updates.updater, style: .settings).id("updateCard")
+                    if let note = updates.note { Text(note).foregroundStyle(.secondary) }
+                    Button("Check for updates…") { updates.updater.checkForUpdates() }
                     SectionFootnote("Squeak checks once a day and asks before downloading. Turn on automatic downloads and it installs a new version when you quit or relaunch it, then reopens what you had open. Nothing about your chats is sent.")
                 }
                 if SqueakMacApp.reportsEnabled {
@@ -945,12 +931,12 @@ private struct AboutSettings: View {
                 .frame(width: 0, height: 0)
         }
         .sheet(isPresented: $uninstalling) { UninstallSheet(availableSize: uninstallSize) }
-        .onChange(of: model.updater.highlightTick) { _, _ in
+        .onChange(of: updates.updater.highlightTick) { _, _ in
             withAnimation { proxy.scrollTo("updateCard", anchor: .center) }
         }
         .onAppear {
             // Settings opened on this page by "Check for updates…": the card is what they came for.
-            if Date().timeIntervalSince(model.updater.lastHighlight) < 2 {
+            if UpdateHighlight.isRecent(last: updates.updater.lastHighlight, now: Date()) {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { withAnimation { proxy.scrollTo("updateCard", anchor: .center) } }
             }
         }

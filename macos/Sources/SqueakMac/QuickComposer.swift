@@ -97,7 +97,7 @@ final class QuickComposerController {
                 if state.newChat != nil { state.backFromNewChat() } else { hide() }
             }
             let host = NSHostingView(rootView: QuickComposerView(close: { [weak self] in self?.hide() }, resize: { [weak self] h in self?.resize(to: h) })
-                .environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(state))
+                .environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice).environment(state))
             host.sizingOptions = []
             p.contentView = host
             panel = p

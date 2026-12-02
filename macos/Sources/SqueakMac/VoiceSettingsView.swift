@@ -2,28 +2,16 @@ import LocalAuthentication
 import SqueakMacCore
 import SwiftUI
 
-enum VoiceSettingsTarget { case extensionToRing, pin }
-
 /// Settings › Phone calls: which extension Squeak rings when an agent is waiting on you. The PBX details live
 /// where the call is placed (the Home Assistant add-on, or this Mac's config); only this one changes day to day.
 struct VoiceSettingsPage: View {
     @Environment(AppModel.self) private var app
-    @State private var typed = ""
-    @State private var loaded = false
-    @State private var pinForm: PinForm?
-    @State private var current = ""
-    @State private var newPin = ""
-    @State private var repeatPin = ""
-    @State private var ownerChecking = false
-    @State private var pairingGateway = false
-    @State private var showingCalls = false
-    @State private var preview = VoicePreview()
-    @State private var personaStyle: VoicePersona.Style = .terse
-    @State private var personaCustom = ""
+    @Environment(VoiceModel.self) private var voice
     @FocusState private var extensionFocused: Bool
     @FocusState private var pinFocused: Bool
 
     private var m: ChannelsModel { app.channels }
+    private var b: Bindable<VoiceModel> { Bindable(voice) }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -32,11 +20,11 @@ struct VoiceSettingsPage: View {
                 Section {
                     LabeledContent {
                         HStack {
-                            TextField("", text: $typed, prompt: Text(v.defaultCallee ?? "101"))
+                            TextField("", text: b.typed, prompt: Text(v.defaultCallee ?? "101"))
                                 .textFieldStyle(.roundedBorder).frame(width: 110)
                                 .focused($extensionFocused)
-                                .onSubmit(save)
-                            Button("Save", action: save).disabled(!changed(v) || m.voiceSaving)
+                                .onSubmit(voice.save)
+                            Button("Save", action: voice.save).disabled(!voice.changed(v) || m.voiceSaving)
                         }
                     } label: {
                         Text("Extension to ring")
@@ -45,7 +33,7 @@ struct VoiceSettingsPage: View {
                     .id("extension")
                     if let e = m.voiceError { Footnote(e) }
                 } header: { Text("Phone calls") } footer: {
-                    Footnote(footnote(v))
+                    Footnote(voice.footnote(v))
                 }
                 if let on = v.enabled {
                     Section {
@@ -82,63 +70,47 @@ struct VoiceSettingsPage: View {
         .task {
             await m.refreshVoice()
             await m.refreshNaturalSetup()
-            if !loaded {
-                typed = m.voice?.callee ?? ""
-                if let p = m.voice?.persona { personaStyle = p.style; personaCustom = p.custom }
-                loaded = true
-            }
+            voice.loadFields()
             await openRequestedControl(proxy)
         }
         }
         .task(id: m.voice?.natural?.readiness?.isPreparing ?? false) {
             // While a voice is being made ready, read the state every 2 s; stop once it is.
-            guard m.voice?.natural?.readiness?.isPreparing == true else { return }
+            guard VoiceRules.pollsReadiness(isPreparing: m.voice?.natural?.readiness?.isPreparing) else { return }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 if Task.isCancelled { return }
                 await m.refreshVoice()
-                if m.voice?.natural?.readiness?.isPreparing != true { return }
+                if !VoiceRules.pollsReadiness(isPreparing: m.voice?.natural?.readiness?.isPreparing) { return }
             }
         }
-        .onDisappear { preview.stop(); m.stopWatchingNaturalSetup() }
-        .onChange(of: m.voice?.natural) { _, _ in preview.stop() }
-        .sheet(isPresented: $pairingGateway, onDismiss: { m.endGatewayPairing() }) { GatewayPairSheet().environment(app) }
-        .sheet(isPresented: $showingCalls) { CallsSheet().environment(app) }
+        .onDisappear { voice.preview.stop(); m.stopWatchingNaturalSetup(); voice.beginVisit() }
+        .onChange(of: m.voice?.natural) { _, _ in voice.preview.stop() }
+        .sheet(isPresented: b.pairingGateway, onDismiss: { m.endGatewayPairing() }) { GatewayPairSheet().environment(app) }
+        .sheet(isPresented: b.showingCalls) { CallsSheet().environment(app) }
     }
 
     private func openRequestedControl(_ proxy: ScrollViewProxy) async {
-        guard let target = app.voiceSettingsTarget else { return }
-        app.voiceSettingsTarget = nil
-        guard let voice = m.voice, voice.isOn else { return }
+        guard let target = voice.takeTarget() else { return }
+        guard let current = m.voice, current.isOn else { return }
         switch target {
         case .extensionToRing:
             await Task.yield()
             proxy.scrollTo("extension", anchor: .center)
             extensionFocused = true
         case .pin:
-            guard let state = voice.pinState else { return }
-            if state == .none || state == .off { open(.turnOn) }
+            guard let state = current.pinState else { return }
+            if state == .none || state == .off { voice.open(.turnOn) }
             await Task.yield()
             proxy.scrollTo("pin", anchor: .center)
             if state == .none || state == .off { pinFocused = true }
         }
     }
 
-    private func changed(_ v: VoiceSettings) -> Bool { VoiceSettings.normalized(typed) != v.callee }
-
-    private func save() { Task { await m.setVoiceCallee(typed); typed = m.voice?.callee ?? typed } }
-
-    private func footnote(_ v: VoiceSettings) -> String {
-        let how = v.mode == "gateway" ? "The Home Assistant add-on places the call." : "This Mac places the call."
-        let who = v.callee ?? v.defaultCallee
-        let ringing = who.map { "Squeak rings \($0)." } ?? "No extension is set yet, so no call can be placed."
-        return "\(ringing) \(how) Only an extension is accepted here, never an outside number."
-    }
-
     // MARK: Test call
 
     private func testSection(_ v: VoiceSettings) -> some View {
-        let busy = m.testPlacing || v.isRinging
+        let busy = VoiceRules.testBusy(placing: m.testPlacing, ringing: v.isRinging)
         let blocked = v.testBlockedReason
         return Section {
             LabeledContent {
@@ -301,31 +273,29 @@ struct VoiceSettingsPage: View {
     }
 
     private func personaSection(_ saved: VoicePersona) -> some View {
-        let draft = VoicePersona(style: personaStyle, custom: personaCustom)
         return Section {
-            Picker("Character", selection: $personaStyle) {
+            Picker("Character", selection: b.personaStyle) {
                 ForEach(VoicePersona.Style.allCases) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
-            .onChange(of: personaStyle) { _, style in
-                // Terse and Friendly take effect at once; Custom waits for its description and Save.
-                if style != .custom { Task { await m.setPersona(VoicePersona(style: style)) } }
+            .onChange(of: voice.personaStyle) { _, style in
+                voice.personaStyleChanged(to: style)
             }
-            Footnote(personaStyle.summary)
-            if personaStyle == .custom {
-                TextField("", text: $personaCustom,
+            Footnote(voice.personaStyle.summary)
+            if voice.personaStyle == .custom {
+                TextField("", text: b.personaCustom,
                           prompt: Text("e.g. Dry and blunt. Skip small talk. Say \"yep\" and \"nope\"."), axis: .vertical)
                     .lineLimit(2...5)
                     .textFieldStyle(.roundedBorder)
-                    .onChange(of: personaCustom) { _, text in
-                        if text.count > VoicePersona.maxCustomLength { personaCustom = String(text.prefix(VoicePersona.maxCustomLength)) }
+                    .onChange(of: voice.personaCustom) { _, text in
+                        voice.personaCustomChanged(to: text)
                     }
                 Footnote("Squeak asks Claude once, on your Mac, to write waiting lines in this character when you save it.")
                 HStack {
-                    Text("\(personaCustom.count)/\(VoicePersona.maxCustomLength)").font(.caption).foregroundStyle(.secondary)
+                    Text("\(voice.personaCustom.count)/\(VoicePersona.maxCustomLength)").font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Save") { Task { await m.setPersona(draft) } }
-                        .disabled(!draft.isSavable || m.pauseBusy || (saved.style == .custom && saved.custom == VoicePersona.cleaned(personaCustom)))
+                    Button("Save") { voice.savePersona() }
+                        .disabled(voice.personaSaveDisabled(saved: saved))
                 }
             }
         } header: { Text("How it talks") } footer: {
@@ -343,21 +313,22 @@ struct VoiceSettingsPage: View {
         let anyRunning = m.naturalSetup?.isRunning == true
         return Section {
             if n.installed {
-                Toggle(isOn: Binding(get: { n.enabled }, set: { on in preview.stop(); Task { await m.setNatural(enabled: on) } })) {
+                Toggle(isOn: Binding(get: { n.enabled }, set: { on in voice.preview.stop(); Task { await m.setNatural(enabled: on) } })) {
                     Text("Speak with this Mac's voice")
                     Text("A realistic voice made on this Mac, played in the call.")
                 }
                 .disabled(m.pauseBusy)
             }
-            if n.engines.contains(where: \.installed) {
+            let groups = VoiceRules.engineGroups(n.engines)
+            if !groups.installed.isEmpty {
                 Text("Installed models").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
-                ForEach(n.engines.filter(\.installed)) { engine in
+                ForEach(groups.installed) { engine in
                     engineRow(engine, n: n, anyRunning: anyRunning)
                 }
             }
-            if n.engines.contains(where: { !$0.installed }) {
+            if !groups.more.isEmpty {
                 Text("More models").font(.callout.weight(.semibold)).foregroundStyle(.secondary)
-                ForEach(n.engines.filter { !$0.installed }) { engine in
+                ForEach(groups.more) { engine in
                     engineRow(engine, n: n, anyRunning: anyRunning)
                 }
             }
@@ -366,7 +337,7 @@ struct VoiceSettingsPage: View {
                 let current = n.voice(for: selected) ?? ""
                 if !options.isEmpty {
                     SqueakPicker("Voice", selection: Binding(get: { current }, set: { id in
-                        preview.stop()
+                        voice.preview.stop()
                         Task { await m.setNatural(voice: id) }
                     })) {
                         SqueakOptions(options) { SqueakChoice(title: $0.label, value: $0.id) }
@@ -376,7 +347,7 @@ struct VoiceSettingsPage: View {
                 }
                 if engine.emotion {
                     Picker("Emotion", selection: Binding(get: { n.emotionLevel }, set: { level in
-                        preview.stop(); Task { await m.setNatural(emotion: level) }
+                        voice.preview.stop(); Task { await m.setNatural(emotion: level) }
                     })) {
                         ForEach(NaturalEmotion.allCases) { Text($0.title).tag($0) }
                     }
@@ -387,7 +358,7 @@ struct VoiceSettingsPage: View {
                 }
                 if let speed = n.speedStep {
                     Picker("Speed", selection: Binding(get: { speed }, set: { pick in
-                        preview.stop(); Task { await m.setNatural(speed: pick) }
+                        voice.preview.stop(); Task { await m.setNatural(speed: pick) }
                     })) {
                         ForEach(NaturalSpeed.steps, id: \.self) { Text(NaturalSpeed.title($0)).tag($0) }
                     }
@@ -397,22 +368,22 @@ struct VoiceSettingsPage: View {
                 }
                 HStack(spacing: 8) {
                     Button {
-                        if preview.active { preview.stop() }
-                        else { preview.play(voice: current, engine: selected, client: m.client) }
+                        if voice.preview.active { voice.preview.stop() }
+                        else { voice.preview.play(voice: current, engine: selected, client: m.client) }
                     } label: {
-                        Label(preview.active ? "Stop sample" : "Play sample", systemImage: preview.active ? "stop.fill" : "play.fill")
+                        Label(voice.preview.active ? "Stop sample" : "Play sample", systemImage: voice.preview.active ? "stop.fill" : "play.fill")
                     }
-                    .disabled(current.isEmpty || (m.pauseBusy && !preview.active))
-                    .accessibilityLabel(preview.active ? "Stop voice sample" : "Play sample of \(engine.label)")
+                    .disabled(current.isEmpty || (m.pauseBusy && !voice.preview.active))
+                    .accessibilityLabel(voice.preview.active ? "Stop voice sample" : "Play sample of \(engine.label)")
                     .help("Hear this voice on your Mac without placing a call.")
-                    if preview.loading {
+                    if voice.preview.loading {
                         ProgressView().controlSize(.small).accessibilityLabel("Making voice sample")
                         Text("Making sample…").foregroundStyle(.secondary)
-                    } else if preview.playing {
+                    } else if voice.preview.playing {
                         Text("Playing on this Mac").foregroundStyle(.secondary)
                     }
                 }
-                if let error = preview.error {
+                if let error = voice.preview.error {
                     Footnote(error)
                     ReportProblemButton(problem: error, place: "Settings › Voice › Sample")
                 }
@@ -432,16 +403,15 @@ struct VoiceSettingsPage: View {
     }
 
     private func engineRow(_ engine: NaturalEngine, n: NaturalVoice, anyRunning: Bool) -> some View {
-        let inUse = engine.id == n.currentEngineID
         let setup = m.naturalSetup
-        let installing = setup?.isRunning == true && setup?.concerns(engine.id) == true
-        let failed = setup?.state == .failed && setup?.concerns(engine.id) == true
+        let row = VoiceRules.engineRow(engine: engine, current: n.currentEngineID, setup: setup)
+        let (inUse, installing, failed) = (row.inUse, row.installing, row.failed)
         return VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 10) {
                 if engine.installed {
                     Button {
                         guard !inUse else { return }
-                        preview.stop()
+                        voice.preview.stop()
                         Task { await m.setNatural(engine: engine.id) }
                     } label: {
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -517,36 +487,36 @@ struct VoiceSettingsPage: View {
     private func kokoroOnlySection(_ n: NaturalVoice) -> some View {
         Section {
             if n.installed {
-                Toggle(isOn: Binding(get: { n.enabled }, set: { on in preview.stop(); Task { await m.setNatural(enabled: on) } })) {
+                Toggle(isOn: Binding(get: { n.enabled }, set: { on in voice.preview.stop(); Task { await m.setNatural(enabled: on) } })) {
                     Text("Speak with this Mac's voice")
                     Text("A realistic voice made on this Mac, played in the call.")
                 }
                 .disabled(m.pauseBusy)
                 if n.enabled {
-                    SqueakPicker("Voice", selection: Binding(get: { n.voice }, set: { id in preview.stop(); Task { await m.setNatural(voice: id) } })) {
+                    SqueakPicker("Voice", selection: Binding(get: { n.voice }, set: { id in voice.preview.stop(); Task { await m.setNatural(voice: id) } })) {
                         SqueakOptions(NaturalVoice.voices, id: \.id) { SqueakChoice(title: $0.title, value: $0.id) }
                         if !NaturalVoice.voices.contains(where: { $0.id == n.voice }) { SqueakChoice(title: n.voice, value: n.voice) }
                     }
                     .disabled(m.pauseBusy)
                     HStack(spacing: 8) {
                         Button {
-                            if preview.active { preview.stop() }
-                            else { preview.play(voice: n.voice, client: m.client) }
+                            if voice.preview.active { voice.preview.stop() }
+                            else { voice.preview.play(voice: n.voice, client: m.client) }
                         } label: {
-                            Label(preview.active ? "Stop sample" : "Play sample",
-                                  systemImage: preview.active ? "stop.fill" : "play.fill")
+                            Label(voice.preview.active ? "Stop sample" : "Play sample",
+                                  systemImage: voice.preview.active ? "stop.fill" : "play.fill")
                         }
-                        .disabled(m.pauseBusy && !preview.active)
-                        .accessibilityLabel(preview.active ? "Stop voice sample" : "Play sample of selected voice")
+                        .disabled(m.pauseBusy && !voice.preview.active)
+                        .accessibilityLabel(voice.preview.active ? "Stop voice sample" : "Play sample of selected voice")
                         .help("Hear this voice on your Mac without placing a call.")
-                        if preview.loading {
+                        if voice.preview.loading {
                             ProgressView().controlSize(.small).accessibilityLabel("Making voice sample")
                             Text("Making sample…").foregroundStyle(.secondary)
-                        } else if preview.playing {
+                        } else if voice.preview.playing {
                             Text("Playing on this Mac").foregroundStyle(.secondary)
                         }
                     }
-                    if let error = preview.error {
+                    if let error = voice.preview.error {
                     Footnote(error)
                     ReportProblemButton(problem: error, place: "Settings › Voice › Sample")
                 }
@@ -594,7 +564,7 @@ struct VoiceSettingsPage: View {
     private var callsSection: some View {
         Section {
             HStack {
-                Button("Call history & log") { showingCalls = true }
+                Button("Call history & log") { voice.showingCalls = true }
                 Spacer()
             }
         } header: { Text("History") } footer: {
@@ -634,9 +604,9 @@ struct VoiceSettingsPage: View {
             if m.gatewayCheckedNow, !m.gatewayUpdating {
                 Text(GatewayText.checkedJustNow).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let e = m.gatewayError, !pairingGateway { Footnote(e) }
+            if let e = m.gatewayError, !voice.pairingGateway { Footnote(e) }
             HStack {
-                Button(g.isPaired ? "Pair again" : "Add gateway") { pairingGateway = true }.disabled(m.gatewayConnecting || m.gatewayUpdating)
+                Button(g.isPaired ? "Pair again" : "Add gateway") { voice.pairingGateway = true }.disabled(m.gatewayConnecting || m.gatewayUpdating)
                 if g.updateAvailable {
                     Button("Update add-on") { Task { await m.updateGatewayAddon() } }
                         .disabled(m.gatewayBusy || m.gatewayUpdating || m.gatewayConnecting)
@@ -659,64 +629,63 @@ struct VoiceSettingsPage: View {
 
     // MARK: Pin
 
-    private enum PinForm { case change, turnOff, turnOn, forgot, forgotNew }
-
     @ViewBuilder private func pinSection(_ state: PinState) -> some View {
         Section {
             switch state {
             case .set:
-                if pinForm == nil || pinForm == .change || pinForm == .turnOff {
+                if VoiceRules.setButtonsShown(form: voice.pinForm) {
                     pinButtons(
-                        Button("Change PIN") { open(.change) }.disabled(pinForm == .change),
-                        Button("Turn PIN off") { open(.turnOff) }.disabled(pinForm == .turnOff))
+                        Button("Change PIN") { voice.open(.change) }.disabled(voice.pinForm == .change),
+                        Button("Turn PIN off") { voice.open(.turnOff) }.disabled(voice.pinForm == .turnOff))
                 }
-                if pinForm == .change {
-                    pinField("Current PIN", $current)
-                    pinField("New PIN", $newPin)
-                    pinField("Repeat new PIN", $repeatPin)
-                    pinActions("Change PIN", enabled: !current.isEmpty && !newPin.isEmpty) {
-                        await m.changePin(current: current, new: newPin, repeated: repeatPin)
+                if voice.pinForm == .change {
+                    pinField("Current PIN", b.current)
+                    pinField("New PIN", b.newPin)
+                    pinField("Repeat new PIN", b.repeatPin)
+                    pinActions("Change PIN", enabled: !voice.current.isEmpty && !voice.newPin.isEmpty) {
+                        await m.changePin(current: voice.current, new: voice.newPin, repeated: voice.repeatPin)
                     }
-                } else if pinForm == .turnOff {
+                } else if voice.pinForm == .turnOff {
                     Footnote("Anyone who answers the call will be able to reply by key without a PIN.")
-                    pinField("Current PIN", $current)
-                    pinActions("Turn PIN off", enabled: !current.isEmpty) { await m.turnPinOff(current: current) }
+                    pinField("Current PIN", b.current)
+                    pinActions("Turn PIN off", enabled: !voice.current.isEmpty) { await m.turnPinOff(current: voice.current) }
                 }
             case .off:
-                if pinForm == .turnOn {
-                    pinField("New PIN", $newPin)
-                    pinField("Repeat new PIN", $repeatPin)
-                    pinActions("Turn PIN on", enabled: !newPin.isEmpty) { await m.turnPinOn(new: newPin, repeated: repeatPin) }
+                if voice.pinForm == .turnOn {
+                    pinField("New PIN", b.newPin)
+                    pinField("Repeat new PIN", b.repeatPin)
+                    pinActions("Turn PIN on", enabled: !voice.newPin.isEmpty) { await m.turnPinOn(new: voice.newPin, repeated: voice.repeatPin) }
                 } else {
                     Footnote("The PIN is off: anyone who answers the call can reply by key.")
-                    pinButtons(Button("Turn PIN on") { open(.turnOn) })
+                    pinButtons(Button("Turn PIN on") { voice.open(.turnOn) })
                 }
             case .none:
-                if pinForm == .turnOn {
-                    pinField("New PIN", $newPin)
-                    pinField("Repeat new PIN", $repeatPin)
-                    pinActions("Set PIN", enabled: !newPin.isEmpty) { await m.turnPinOn(new: newPin, repeated: repeatPin) }
+                if voice.pinForm == .turnOn {
+                    pinField("New PIN", b.newPin)
+                    pinField("Repeat new PIN", b.repeatPin)
+                    pinActions("Set PIN", enabled: !voice.newPin.isEmpty) { await m.turnPinOn(new: voice.newPin, repeated: voice.repeatPin) }
                 } else {
                     Footnote("No PIN is set. Calls that require one cannot take replies.")
-                    pinButtons(Button("Set a PIN") { open(.turnOn) })
+                    pinButtons(Button("Set a PIN") { voice.open(.turnOn) })
                 }
             case .unknown:
                 Footnote("Checking…")
             }
-            if state == .set || state == .unknown {
-                if pinForm == .forgotNew {
+            do {
+                let forgot = VoiceRules.forgotRow(state: state, form: voice.pinForm)
+                if forgot == .newPin {
                     Footnote("It is you. Choose a new PIN, or turn the PIN off.")
-                    pinField("New PIN", $newPin)
-                    pinField("Repeat new PIN", $repeatPin)
+                    pinField("New PIN", b.newPin)
+                    pinField("Repeat new PIN", b.repeatPin)
                     HStack {
-                        Button("Set new PIN") { run { await m.resetPin(new: newPin, repeated: repeatPin) } }
-                            .disabled(newPin.isEmpty || m.pinBusy)
-                        Button("Turn PIN off") { run { await m.resetPin(new: nil, repeated: "") } }.disabled(m.pinBusy)
-                        Button("Cancel") { close() }
+                        Button("Set new PIN") { voice.run { await m.resetPin(new: voice.newPin, repeated: voice.repeatPin) } }
+                            .disabled(voice.newPin.isEmpty || m.pinBusy)
+                        Button("Turn PIN off") { voice.run { await m.resetPin(new: nil, repeated: "") } }.disabled(m.pinBusy)
+                        Button("Cancel") { voice.close() }
                     }
-                } else if pinForm != .change && pinForm != .turnOff {
-                    Button("Forgot your PIN?") { forgot() }
-                        .buttonStyle(.link).disabled(ownerChecking || m.pinBusy)
+                } else if forgot == .link {
+                    Button("Forgot your PIN?") { voice.forgot() }
+                        .buttonStyle(.link).disabled(voice.ownerChecking || m.pinBusy)
                 }
             }
             if let e = m.pinError { Footnote(e) }
@@ -730,13 +699,13 @@ struct VoiceSettingsPage: View {
 
     private func policySection(_ p: PinPolicy, state: PinState?) -> some View {
         Section {
-            policyRow("Calls Squeak makes to you", p.outgoing, state: state, incoming: false) { setPolicy(PinPolicy(outgoing: $0, incoming: p.incoming), current: p) }
-            if state == .off || ((state == .set || state == PinState.none) && p.outgoing == .skip) {
+            policyRow("Calls Squeak makes to you", p.outgoing, state: state, incoming: false) { voice.setPolicy(PinPolicy(outgoing: $0, incoming: p.incoming), current: p) }
+            if VoiceRules.showsLooseningNote(state: state, policy: p) {
                 Footnote("Anyone who answers your phone could then answer your agents.")
             }
-            policyRow("Calls you make to Squeak", p.incoming, state: state, incoming: true) { setPolicy(PinPolicy(outgoing: p.outgoing, incoming: $0), current: p) }
+            policyRow("Calls you make to Squeak", p.incoming, state: state, incoming: true) { voice.setPolicy(PinPolicy(outgoing: p.outgoing, incoming: $0), current: p) }
             if let e = m.pinError { Footnote(e) }
-            if let n = m.pinNotice, pinForm == nil { Footnote(n) }
+            if let n = m.pinNotice, voice.pinForm == nil { Footnote(n) }
         } header: { Text("Call PIN requirements") } footer: {
             Footnote(PinPolicyText.explanation(state: state))
         }
@@ -749,7 +718,7 @@ struct VoiceSettingsPage: View {
                 SqueakPicker(label, selection: Binding(get: { value }, set: { change($0) })) {
                     SqueakChoice(title: "Ask for the PIN", value: PinPolicyChoice.ask)
                     SqueakChoice(title: "Don't ask", value: PinPolicyChoice.skip)
-                }.labelsHidden().pickerStyle(.menu).fixedSize().disabled(m.pinBusy || ownerChecking)
+                }.labelsHidden().pickerStyle(.menu).fixedSize().disabled(m.pinBusy || voice.ownerChecking)
             } else {
                 Text(PinPolicyText.effective(state: state, choice: value, incoming: incoming))
                     .foregroundStyle(.secondary)
@@ -757,37 +726,6 @@ struct VoiceSettingsPage: View {
         } label: {
             Text(label)
             if state != .set { Text(PinPolicyText.saved(value)) }
-        }
-    }
-
-    private func setPolicy(_ next: PinPolicy, current: PinPolicy) {
-        guard m.voice?.pinState == .set, m.voice?.policy == current, !m.pinBusy, !ownerChecking else { return }
-        m.clearPinMessages()
-        guard next != current else { return }
-        let loosening = (next.outgoing == .skip && current.outgoing != .skip) || (next.incoming == .skip && current.incoming != .skip)
-        if !loosening {
-            Task {
-                guard m.voice?.pinState == .set, m.voice?.policy == current, !m.pinBusy else { return }
-                await m.setPinPolicy(outgoing: next.outgoing, incoming: next.incoming)
-            }
-            return
-        }
-        let context = LAContext()
-        var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            m.reportPinError("This Mac cannot check that it is you right now.")
-            return
-        }
-        ownerChecking = true
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Stop asking for the Squeak call PIN") { ok, _ in
-            Task { @MainActor in
-                ownerChecking = false
-                if ok {
-                    guard m.voice?.pinState == .set, m.voice?.policy == current, !m.pinBusy else { return }
-                    await m.setPinPolicy(outgoing: next.outgoing, incoming: next.incoming)
-                }
-                else { m.reportPinError("It was not confirmed that it is you, so nothing changed.") }
-            }
         }
     }
 
@@ -807,38 +745,8 @@ struct VoiceSettingsPage: View {
 
     private func pinActions(_ title: String, enabled: Bool, _ go: @escaping () async -> Bool) -> some View {
         HStack {
-            Button(title) { run(go) }.disabled(!enabled || m.pinBusy)
-            Button("Cancel") { close() }
-        }
-    }
-
-    private func open(_ f: PinForm) { wipe(); m.clearPinMessages(); pinForm = f }
-    private func close() { wipe(); m.clearPinMessages(); pinForm = nil }
-    private func wipe() { current = ""; newPin = ""; repeatPin = "" }
-
-    /// Runs the action; the typed PINs are cleared once it has been sent, kept only to fix a typo.
-    private func run(_ go: @escaping () async -> Bool) {
-        Task {
-            let ok = await go()
-            if ok { wipe(); pinForm = nil } else if m.pinError == nil || m.pinError?.contains("did not answer") == false { current = "" }
-        }
-    }
-
-    /// "Forgot your PIN?": the owner proves it is them (Touch ID or the Mac's login password), then chooses.
-    private func forgot() {
-        m.clearPinMessages(); wipe()
-        let context = LAContext()
-        var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            m.reportPinError("This Mac cannot check that it is you right now.")
-            return
-        }
-        ownerChecking = true
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Choose a new Squeak call PIN") { ok, _ in
-            Task { @MainActor in
-                ownerChecking = false
-                if ok { pinForm = .forgotNew } else { m.reportPinError("It was not confirmed that it is you, so the PIN is unchanged.") }
-            }
+            Button(title) { voice.run(go) }.disabled(!enabled || m.pinBusy)
+            Button("Cancel") { voice.close() }
         }
     }
 }
@@ -1010,7 +918,8 @@ struct CallsSheet: View {
     private enum Tab: String, CaseIterable { case calls = "Calls", log = "Gateway log" }
     private var selectedCall: CallEntry? {
         guard let calls = m.calls?.calls else { return nil }
-        return calls.first { $0.id == selectedID } ?? calls.first
+        let id = VoiceRules.selectedCallID(ids: calls.map(\.id), selected: selectedID)
+        return calls.first { $0.id == id }
     }
 
     var body: some View {

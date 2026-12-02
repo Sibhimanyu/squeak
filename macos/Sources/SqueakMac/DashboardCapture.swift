@@ -57,7 +57,7 @@ extension CaptureRunner {
         for _ in 0..<40 where !model.hasLoaded { try? await Task.sleep(for: .milliseconds(100)) }
         if let chat = model.sessions.first(where: { $0.isWorkingNow }) { model.select(chat.key) }
         WorkbenchNav.goHome(model)
-        if let state = env["SQUEAK_MAC_SIDEBAR_UPDATE_STATE"] { model.updater.demoSidebarState(state) }
+        if let state = env["SQUEAK_MAC_SIDEBAR_UPDATE_STATE"] { model.updates.updater.demoSidebarState(state) }
         if env["SQUEAK_MAC_DASHBOARD_COLD_START"] == "1" {
             var cancelledRequestRan = false
             ActivationPolicyController.shared.showWindowWhenReady { cancelledRequestRan = true }
@@ -90,7 +90,7 @@ extension CaptureRunner {
             win.collectionBehavior = [.fullScreenNone]
             win.titleVisibility = .hidden
             win.appearance = NSAppearance(named: appearance)
-            win.contentView = NSHostingView(rootView: ConversationView(initiallySidebarCollapsed: collapsed).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
+            win.contentView = NSHostingView(rootView: ConversationView(initiallySidebarCollapsed: collapsed).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
             win.orderFront(nil)
             // Exercise the same resume -> Dashboard path a person uses, giving the history pair a real entry.
             if let resume = model.dashboardResumeSession {
