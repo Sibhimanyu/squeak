@@ -1,8 +1,9 @@
+// Codex usage limits and rate-limit windows.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { asRecord, asString, parseJsonLines, readTailLines } from "./observers/tail.js";
+import { asRecord, asString, parseJsonLines, readTailLines } from "../fleet/observers/tail.js";
 
 export interface CodexUsageWindow {
   usedPercent: number;

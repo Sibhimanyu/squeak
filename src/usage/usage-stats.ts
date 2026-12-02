@@ -1,3 +1,4 @@
+// Detailed usage over a range (tokens, estimated cost, sessions, active days) for the phone's Usage > Details.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,7 +7,7 @@ import { z } from "zod";
 
 import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import { logger } from "../utils/logger.js";
-import { estimateMessageCostUsd, normalizeModelId } from "./claude-pricing.js";
+import { estimateMessageCostUsd, normalizeModelId } from "../fleet/claude-pricing.js";
 
 /**
  * Detailed usage, like Claude Code's `/stats`, for the phone's Usage › Details:
