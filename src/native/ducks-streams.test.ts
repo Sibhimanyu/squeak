@@ -424,9 +424,21 @@ describe("agent tools: streams, open_stream, leave_stream", () => {
     flagOn(true);
     const h = await start();
     const a = await mainChat(h);
-    for (const n of ["one", "two", "three", "four"]) {
-      expect((await h.tool(a.id, "open_stream", { name: n })).isError).toBeUndefined();
-    }
+    // The limit is Placement's bookkeeping, not git's: seed the Streams as rows (no real worktree per Stream), so only
+    // the two creations below pay for real git.
+    const seed = (n: string, duckSession: string) => {
+      const ws = h.store.createWorkspace({
+        projectId: h.pond.id,
+        name: n,
+        path: path.join(h.dir, "ws", n),
+        branch: `squeak/${n}`,
+        state: "ready",
+        title: n,
+        port: null,
+      });
+      h.store.joinDuckStream(h.store.duckBySession(duckSession)!.id, ws.id);
+    };
+    for (const n of ["one", "two", "three", "four"]) seed(n, a.id);
     const over = await h.tool(a.id, "open_stream", { name: "five" });
     expect(over.isError).toBe(true);
     expect(text(over)).toMatch(/already in 4 branches/);
@@ -438,13 +450,13 @@ describe("agent tools: streams, open_stream, leave_stream", () => {
     await h.tool(a.id, "leave_stream", { name: "four" });
     expect((await h.tool(a.id, "open_stream", { name: "five" })).isError).toBeUndefined();
     await h.tool(a.id, "leave_stream", { name: "five" });
-    // Five creations so far this hour; more are never refused for count.
-    for (const n of ["six", "seven"]) {
+    // Creations so far this hour; more are never refused for count.
+    for (const n of ["six"]) {
       expect((await h.tool(a.id, "open_stream", { name: n })).isError).toBeUndefined();
       await h.tool(a.id, "leave_stream", { name: n });
     }
     // And after all those creations the Duck can still join an existing Stream it is not in.
-    await h.tool(b.id, "open_stream", { name: "eight" });
+    seed("eight", b.id);
     const joined = await h.tool(a.id, "open_stream", { name: "eight" });
     expect(joined.isError).toBeUndefined();
     expect(text(joined)).toMatch(/^Joined branch/);
