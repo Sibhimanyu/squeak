@@ -110,6 +110,23 @@ struct SessionDetail: View {
     /// While a decision waits the composer is folded to one quiet button; this opens it.
     @State private var composerExpanded = false
 
+    /// 21.17: the Duck header's context meter, off until `defaults write com.squeak.mac contextMeter -bool true`.
+    @AppStorage(ContextMeter.key) private var contextMeterOn = false
+
+    /// "context 72%" under the Duck header, muted; the warning and danger tints are the composer ring's (`ContextFormat.level`).
+    private func contextMeter(_ words: String) -> some View {
+        let tint: Color = switch ContextFormat.level(session.contextPercent) {
+        case .danger: Theme.negative
+        case .warning: Theme.warning
+        case .normal: Theme.subtle
+        }
+        return Text(verbatim: words).font(Typo.meta).foregroundStyle(tint)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal, Space.xl).padding(.vertical, Space.xs)
+            .help("How much of this chat's context window is used")
+            .accessibilityLabel(words)
+    }
+
     private var agent: String { SessionText.agentName(session.agent) ?? "Agent" }
     /// Whether the chat reads working: the daemon's status, or the press of Send (`OptimisticWork`), so the live
     /// row, Stop and the composer's ↵ / ⌘↵ routing never wait for the host's first word.
@@ -207,6 +224,9 @@ struct SessionDetail: View {
         VStack(spacing: 0) {
             if model.isOffline(for: session) {
                 ConnectionNotice(compact: true).padding(.horizontal, 16).padding(.bottom, Space.s)
+            }
+            if contextMeterOn, WorkPaneActions.isDuckView(session), let words = ContextMeter.text(percent: session.contextPercent) {
+                contextMeter(words)
             }
             transcript
         }
