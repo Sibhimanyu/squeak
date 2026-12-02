@@ -114,7 +114,9 @@ public struct NativeHostClient: Sendable {
             case .other(let m): throw NativeHostError.uncertain(m)
             }
         }
-        if response.status == 401 || response.status == 403 { throw NativeHostError.tokenRejected }
+        // A 403 that says why is the host's own refusal (not the sender, not the Owner); a bare one is the token gate.
+        let hostSentence = response.status == 403 && (try? JSONDecoder().decode(NativeJSON.self, from: response.body))?["error"]?.string != nil
+        if response.status == 401 || (response.status == 403 && !hostSentence) { throw NativeHostError.tokenRejected }
         return response
     }
 }

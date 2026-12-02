@@ -73,37 +73,47 @@ struct NativeQueueStack: View {
 
     private func queued(_ card: NativePendingStack.Card) -> some View {
         HStack(spacing: 10) {
-            Text(verbatim: card.text).font(Typo.body).foregroundStyle(Theme.ink).lineLimit(2)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if busyId == card.id {
-                TideGlyph(color: Theme.muted, grid: .mini)
-            } else {
-                Button("Steer") { run(card) { await model.nativeSteerQueued(session, card.id) } }
-                    .buttonStyle(SecondaryButtonStyle())
-                    .help("Steer: send this into the turn now (↵ on the focused message)")
-                SqueakMenu {
-                    Button("Edit") { edit(card) }
-                    Button("Delete", role: .destructive) { run(card) { _ = await model.nativeDeleteQueued(session, card.id) } }
-                } label: {
-                    Lucide(.ellipsis, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 2) {
+                // Whose message waits here (21.12a); the Owner's own says nothing.
+                if let sender = card.senderName {
+                    Text(verbatim: sender).font(Typo.meta.weight(.medium)).foregroundStyle(Theme.muted).lineLimit(1)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("Edit (E) holds it while you change it; Delete (⌫) drops it")
-                .accessibilityLabel("More")
+                Text(verbatim: card.text).font(Typo.body).foregroundStyle(Theme.ink).lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Only the sender or the Owner is offered Withdraw, Edit, Send now; a card the host refused has none.
+            if card.showsControls {
+                if busyId == card.id {
+                    TideGlyph(color: Theme.muted, grid: .mini)
+                } else {
+                    Button("Send now") { run(card) { await model.nativeSteerQueued(session, card.id) } }
+                        .buttonStyle(SecondaryButtonStyle())
+                        .help("Send now: send this into the turn now (↵ on the focused message)")
+                    SqueakMenu {
+                        Button("Withdraw", role: .destructive) { run(card) { _ = await model.nativeDeleteQueued(session, card.id) } }
+                        Button("Edit") { edit(card) }
+                        Button("Send now") { run(card) { await model.nativeSteerQueued(session, card.id) } }
+                    } label: {
+                        Lucide(.ellipsis, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .help("Withdraw (⌫) takes it back; Edit (E) holds it while you change it; Send now (↵)")
+                    .accessibilityLabel("More")
+                }
             }
         }
         .disabled(busyId != nil && busyId != card.id)
-        .focusable()
-        .onKeyPress(.return) { run(card) { await model.nativeSteerQueued(session, card.id) }; return .handled }
-        .onKeyPress(.delete) { run(card) { _ = await model.nativeDeleteQueued(session, card.id) }; return .handled }
-        .onKeyPress("e") { edit(card); return .handled }
-        .padding(.leading, 12).padding(.trailing, 6).padding(.vertical, 6)
+        .focusable(card.showsControls)
+        .onKeyPress(.return) { guard card.showsControls else { return .ignored }; run(card) { await model.nativeSteerQueued(session, card.id) }; return .handled }
+        .onKeyPress(.delete) { guard card.showsControls else { return .ignored }; run(card) { _ = await model.nativeDeleteQueued(session, card.id) }; return .handled }
+        .onKeyPress("e") { guard card.showsControls else { return .ignored }; edit(card); return .handled }
+        .padding(.leading, 12).padding(.trailing, card.showsControls ? 6 : 12).padding(.vertical, 6)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))
         .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Theme.line))
         .accessibilityElement(children: .contain)
     }
 
-    /// The card, opened for editing: the words in a field, Save (↵), Save and steer (⌘↵), Cancel (Esc).
+    /// The card, opened for editing: the words in a field, Save (↵), Save and send now (⌘↵), Cancel (Esc).
     private func editor(_ card: NativePendingStack.Card) -> some View {
         let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         return VStack(alignment: .leading, spacing: 8) {
@@ -118,8 +128,8 @@ struct NativeQueueStack: View {
                 }
             HStack(spacing: 8) {
                 Button("Save") { save(card, steer: false) }.buttonStyle(SecondaryButtonStyle()).disabled(empty).help("Save (↵)")
-                Button("Save and steer") { save(card, steer: true) }.buttonStyle(SecondaryButtonStyle()).disabled(empty)
-                    .help("Save and steer now (⌘↵)")
+                Button("Save and send now") { save(card, steer: true) }.buttonStyle(SecondaryButtonStyle()).disabled(empty)
+                    .help("Save and send now (⌘↵)")
                 Button("Cancel") { cancel(card) }.buttonStyle(.squeakPlain).font(Typo.meta.weight(.medium)).foregroundStyle(Theme.muted)
                 Spacer(minLength: 0)
             }
@@ -165,7 +175,7 @@ struct NativeQueueStack: View {
 }
 
 /// A message waiting in the queue, in the transcript: one dimmed line (author, its first words, how many pictures). A
-/// click opens it in a sheet with the whole message and what can be done with it: Steer, Edit, Remove.
+/// click opens it in a sheet with the whole message and what can be done with it: Withdraw, Edit, Send now.
 struct NativeQueuedRow: View {
     let session: HostSession
     /// Nil while the press is still on its way to the host: the line shows, and opens once the host has queued it.
@@ -177,11 +187,14 @@ struct NativeQueuedRow: View {
     @State private var hovering = false
     @State private var steering = false
 
+    /// The host has not refused this person Withdraw, Edit and Send now on the message (403 hides them for good).
+    private var mayAct: Bool { queuedId.map { model.native.key != session.key || model.native.pending.mayAct(on: $0) } ?? true }
+
     var body: some View {
         let summary = QueuedSummary(text)
         HStack(spacing: 8) {
-            // The line itself opens the whole message (Edit, Remove, Steer now).
-            Button { if queuedId != nil { open = true } } label: {
+            // The line itself opens the whole message (Withdraw, Edit, Send now), unless the host refused it to this person.
+            Button { if queuedId != nil, mayAct { open = true } } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "clock").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted)
                     if let author { Text(verbatim: author).font(Typo.meta.weight(.medium)).foregroundStyle(Theme.muted).lineLimit(1) }
@@ -196,25 +209,27 @@ struct NativeQueuedRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.squeakPlain)
-            .help("Open this queued message to edit or remove it")
+            .help(mayAct ? "Open this queued message to withdraw or edit it" : "")
             .accessibilityLabel("Queued message: \(summary.line)")
-            // Steer straight from the line: no sheet in the way.
-            if let queuedId {
+            // Send now straight from the line: no sheet in the way.
+            if let queuedId, mayAct {
                 Button {
                     guard !steering else { return }
                     steering = true
                     Task { await model.nativeSteerQueued(session, queuedId); steering = false }
                 } label: {
-                    if steering { TideGlyph(color: Theme.muted, grid: .mini) } else { Text("Steer") }
+                    if steering { TideGlyph(color: Theme.muted, grid: .mini) } else { Text("Send now") }
                 }
                 .buttonStyle(SecondaryButtonStyle())
                 .controlSize(.small)
                 .disabled(steering)
-                .help("Steer: send this into the running turn now")
-                .accessibilityLabel("Steer this message into the running turn")
+                .help("Send now: send this into the running turn")
+                .accessibilityLabel("Send this message into the running turn now")
             }
-            Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
-                .clickable(queuedId != nil) { open = true }
+            if mayAct {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.muted)
+                    .clickable(queuedId != nil) { open = true }
+            }
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
         .background(hovering ? Theme.selected : Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))
@@ -250,7 +265,7 @@ struct NativeQueuedSheet: View {
                 Text(author.map { "Queued from \($0)" } ?? "Queued message").font(Typo.heading).foregroundStyle(Theme.ink)
                 Spacer(minLength: 0)
             }
-            Text("It goes to the agent when the turn ends. Steer sends it into the running turn now.")
+            Text("It goes to the agent when the turn ends. Send now sends it into the running turn.")
                 .font(Typo.meta).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             if editing {
                 TextEditor(text: $draft)
@@ -278,17 +293,17 @@ struct NativeQueuedSheet: View {
             HStack(spacing: Space.s) {
                 if busy { TideGlyph(color: Theme.muted, grid: .mini) }
                 if editing {
-                    Button("Remove") { remove() }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
+                    Button("Withdraw") { remove() }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
                     Spacer(minLength: 0)
                     Button("Cancel") { close() }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
-                    Button("Save and steer") { save(steer: true) }.buttonStyle(SecondaryButtonStyle()).disabled(busy || empty)
+                    Button("Save and send now") { save(steer: true) }.buttonStyle(SecondaryButtonStyle()).disabled(busy || empty)
                     Button("Save") { save(steer: false) }.buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction).disabled(busy || empty)
                 } else {
-                    Button("Remove") { remove() }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
+                    Button("Withdraw") { remove() }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
                     Button("Edit") { edit() }.buttonStyle(SecondaryButtonStyle()).disabled(busy)
                     Spacer(minLength: 0)
                     Button("Close") { close() }.buttonStyle(SecondaryButtonStyle()).keyboardShortcut(.cancelAction)
-                    Button("Steer now") { run { await model.nativeSteerQueued(session, queuedId) } }
+                    Button("Send now") { run { await model.nativeSteerQueued(session, queuedId) } }
                         .buttonStyle(PrimaryButtonStyle()).keyboardShortcut(.defaultAction).disabled(busy)
                 }
             }

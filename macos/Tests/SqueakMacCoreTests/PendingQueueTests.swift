@@ -63,3 +63,52 @@ struct PendingQueueTests {
         #expect(SendDefault(.queue).help(agent: "Claude").contains("⇧⌘↩"))
     }
 }
+
+@Suite("Queued cards: sender and who may act (21.12a)")
+struct QueuedCardSenderTests {
+    func decode(_ json: String) throws -> NativePendingItem {
+        try JSONDecoder().decode(NativePendingItem.self, from: Data(json.utf8))
+    }
+
+    @Test func aPendingRowDecodesItsSenderTolerantly() throws {
+        #expect(try decode(#"{"id":"q1","text":"hi","author":{"name":"Asha"}}"#).author?.name == "Asha")
+        #expect(try decode(#"{"id":"q1","text":"hi","author":{"id":"m1","name":"Asha","kind":"person"}}"#).author == NativeAuthor(id: "m1", name: "Asha", kind: .person))
+        #expect(try decode(#"{"id":"q1","text":"hi"}"#).author == nil)
+        #expect(try decode(#"{"id":"q1","text":"hi","author":"Asha"}"#).author == nil)
+        #expect(try decode(#"{"id":"q1","text":"hi","author":{}}"#).author == nil)
+    }
+
+    @Test func theCardNamesItsSenderAndTheOwnersOwnHasNone() throws {
+        var s = NativePendingStack()
+        s.apply(.snapshot([
+            try decode(#"{"id":"a","text":"from asha","author":{"id":"m1","name":"Asha"},"createdAt":"2026-12-01T10:00:00Z"}"#),
+            try decode(#"{"id":"o","text":"mine","createdAt":"2026-12-01T10:01:00Z"}"#),
+        ]))
+        #expect(s.stackCards.map(\.senderName) == ["Asha", nil])
+        #expect(s.stackCards.map(\.showsControls) == [true, true])
+    }
+
+    @Test func aRefusalHidesThatCardsControlsAndTheyStayHiddenThroughUpdates() throws {
+        var s = NativePendingStack()
+        let a = try decode(#"{"id":"a","text":"x","author":{"name":"Asha"}}"#), b = try decode(#"{"id":"b","text":"y","author":{"name":"Ravi"}}"#)
+        s.apply(.snapshot([a, b]))
+        s.hideControls(id: "a")
+        #expect(s.stackCards.map(\.showsControls) == [false, true])
+        s.apply(.update(a))
+        s.apply(.snapshot([a, b]))
+        #expect(s.stackCards.map(\.showsControls) == [false, true])
+        #expect(!s.mayAct(on: "a") && s.mayAct(on: "b"))
+        s.apply(.remove(id: "a", consumed: false, seq: nil))
+        s.apply(.add(a))
+        #expect(s.stackCards.first { $0.id == "a" }?.showsControls == true) // a new row under a reused id is a new card
+        s.hideControls(id: "b")
+        s.reset()
+        s.apply(.add(b))
+        #expect(s.stackCards.first?.showsControls == true)
+    }
+
+    @Test func only403ReadsAsNotYours() {
+        #expect(NativeQueueNote.isNotYours(NativeQueueNote.notYours))
+        #expect(!NativeQueueNote.isNotYours("can't steer"))
+    }
+}

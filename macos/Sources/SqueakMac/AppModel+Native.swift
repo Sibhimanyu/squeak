@@ -614,7 +614,7 @@ extension AppModel {
         let r = await c.removeQueued(s, queueId: id)
         await refreshNativePending(s)
         if case .done = r { return true }
-        if case .refused(let why) = r { native.queueNote = why }
+        if case .refused(let why) = r, !hideRefusedControls(why, id: id) { native.queueNote = why }
         if case .failed(let why) = r { native.queueNote = why }
         return false
     }
@@ -625,7 +625,7 @@ extension AppModel {
         native.queueNote = nil
         let r = await c.holdQueued(s, queueId: id, held: true, text: nil)
         if case .done = r { native.editingPendingId = id; await refreshNativePending(s); return true }
-        if case .refused(let why) = r { native.queueNote = why }
+        if case .refused(let why) = r, !hideRefusedControls(why, id: id) { native.queueNote = why }
         if case .failed(let why) = r { native.queueNote = why }
         return false
     }
@@ -637,16 +637,24 @@ extension AppModel {
         if native.editingPendingId == id { native.editingPendingId = nil }
         await refreshNativePending(s)
         if case .done = r { return true }
-        if case .refused(let why) = r { native.queueNote = why }
+        if case .refused(let why) = r, !hideRefusedControls(why, id: id) { native.queueNote = why }
         if case .failed(let why) = r { native.queueNote = why }
         return false
+    }
+
+    /// The host said the card is not this person's to change (403): its Withdraw, Edit and Send now go and stay gone,
+    /// with no note, so nothing repeats an error. True when that was the answer.
+    private func hideRefusedControls(_ why: String, id: String) -> Bool {
+        guard NativeQueueNote.isNotYours(why) else { return false }
+        native.pending.hideControls(id: id)
+        return true
     }
 
     func nativeSteerQueued(_ s: HostSession, _ id: String) async {
         guard let c = nativeControls(for: s) else { return }
         native.queueNote = nil
         let r = await c.steerQueued(s, queueId: id)
-        if case .refused(let why) = r { native.queueNote = NativeQueueNote.steerRefused(why, agent: agentName(s)) }
+        if case .refused(let why) = r, !hideRefusedControls(why, id: id) { native.queueNote = NativeQueueNote.steerRefused(why, agent: agentName(s)) }
         if case .failed(let why) = r { native.queueNote = why }
         await refreshNativePending(s)
     }
