@@ -289,6 +289,15 @@ export function createSession(deps: SessionDeps): PondSession {
         ),
       ),
     command: (input) => {
+      // A waiting message's Withdraw, Edit or Send now is one action: a tap that repeats an uncertain one keeps its key (21.7c).
+      if (input.kind === "withdraw" || input.kind === "edit-queued" || input.kind === "steer-queued") {
+        const action = `queued:${input.kind}:${input.threadId}:${input.queuedId}:${input.kind === "edit-queued" ? input.text : ""}`;
+        const a = actions.begin(action);
+        return write("tcmds", a.docId, commandDoc(input, a.docId, randomId(12), now(), a.key)).then((result) => {
+          if (result === "sent") actions.settle(action);
+          return result;
+        });
+      }
       const id = randomId(12);
       return write("tcmds", id, commandDoc(input, id, randomId(12), now()));
     },

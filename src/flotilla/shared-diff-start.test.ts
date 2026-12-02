@@ -49,6 +49,19 @@ class FakeHost extends EventEmitter implements HostPort {
   async stop(id: string) {
     this.stopped.push(id);
   }
+  /** 21.12b: the chat's waiting messages, and what was done to them (by whom). */
+  waiting: Array<{ id: string; author?: { id: string; name: string } }> = [];
+  queueLog: Array<{ call: string; queuedId: string; text?: string; by: unknown }> = [];
+  queue = () => this.waiting;
+  removeQueued(_id: string, queuedId: string, by?: unknown) {
+    this.queueLog.push({ call: "remove", queuedId, by });
+  }
+  editQueued(_id: string, queuedId: string, patch: { text: string }, by?: unknown) {
+    this.queueLog.push({ call: "edit", queuedId, text: patch.text, by });
+  }
+  async steerQueued(_id: string, queuedId: string, by?: unknown) {
+    this.queueLog.push({ call: "steer", queuedId, by });
+  }
   note(_id: string, text: string) {
     this.notes.push(text);
   }
@@ -497,4 +510,71 @@ describe("start answers: a Member's or Viewer's ask, as requestStart answers it 
       expect(await ask(c)).toEqual({ may: c.answer.may, runsOn: c.answer.runsOn, refusal: c.answer.refusal });
     });
   }
+});
+
+describe("a member changes a waiting message (21.12b)", () => {
+  let A: Mac;
+  let B: Mac;
+  let D: Mac;
+  let pondId = "";
+  let threadId = "";
+  beforeAll(async () => {
+    A = mac("Sibhi");
+    B = mac("Asha");
+    D = mac("Ravi");
+    pondId = (await A.service.createPond({ name: "Green", projectId: "proj-Green" })).id;
+    for (const m of [B, D]) {
+      await admitMember(A.service, m.service, pondId, "member");
+      await allowOwnDucks(A.service, pondId, m.service);
+    }
+    A.host.sessions.set("s1", session("s1"));
+    threadId = (await A.bridge.share(pondId, "s1")).id;
+    A.host.waiting = [
+      { id: "qa", author: { id: B.service.me.id, name: "Asha" } },
+      { id: "qr", author: { id: D.service.me.id, name: "Ravi" } },
+      { id: "qo" },
+    ];
+  });
+
+  it("a Member's withdraw reaches the host as that Member, and so do edit and send now", async () => {
+    await B.service.sendCommandTo(pondId, threadId, { kind: "withdraw", queuedId: "qa" });
+    expect(await A.bridge.runCommands(pondId)).toEqual([expect.objectContaining({ ok: true, kind: "withdraw" })]);
+    const me = { id: B.service.me.id, name: B.service.me.name, kind: "person" };
+    expect(A.host.queueLog).toEqual([{ call: "remove", queuedId: "qa", by: me }]);
+    await B.service.sendCommandTo(pondId, threadId, { kind: "edit-queued", queuedId: "qa", text: "new words" });
+    await B.service.sendCommandTo(pondId, threadId, { kind: "steer-queued", queuedId: "qa" });
+    await A.bridge.runCommands(pondId);
+    expect(A.host.queueLog.slice(1)).toEqual([
+      { call: "edit", queuedId: "qa", text: "new words", by: me },
+      { call: "steer", queuedId: "qa", by: me },
+    ]);
+    A.host.queueLog.length = 0;
+  });
+
+  it("a Member cannot change someone else's waiting message, nor the Owner's", async () => {
+    for (const queuedId of ["qr", "qo"]) {
+      await B.service.sendCommandTo(pondId, threadId, { kind: "withdraw", queuedId });
+      expect(await A.bridge.runCommands(pondId)).toEqual([
+        expect.objectContaining({ ok: false, reason: "Only the sender or the Owner can change a queued message." }),
+      ]);
+    }
+    expect(A.host.queueLog).toEqual([]);
+  });
+
+  it("an unknown id is refused", async () => {
+    await B.service.sendCommandTo(pondId, threadId, { kind: "withdraw", queuedId: "nope" });
+    expect(await A.bridge.runCommands(pondId)).toEqual([
+      expect.objectContaining({ ok: false, reason: "That message is no longer waiting." }),
+    ]);
+    expect(A.host.queueLog).toEqual([]);
+  });
+
+  it("the Owner changes any waiting message, as the owner", async () => {
+    // The Owner's browser is a device of the Owner: a hand-signed command stands in for it.
+    await rawCommand(A, pondId, { kind: "withdraw", threadId, queuedId: "qr" });
+    expect(await A.bridge.runCommands(pondId)).toEqual([expect.objectContaining({ ok: true, kind: "withdraw" })]);
+    expect(A.host.queueLog).toEqual([
+      { call: "remove", queuedId: "qr", by: expect.objectContaining({ kind: "owner" }) },
+    ]);
+  });
 });

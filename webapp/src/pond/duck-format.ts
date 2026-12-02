@@ -3,7 +3,8 @@
 // `<thread>-<first seq>`, and the signed commands `tcmds` a person sends the Owner's Mac). This file owns the web's own
 // output types (`Duck`, `DuckEvent`) and how they are derived; it must not re-implement a document reader. The web draws the
 // plain events (user, agent, tool, question, resolved, changed, approval, state); `thinking` and the host's richer
-// `timeline` events are read by the shared reader and dropped here on purpose (the Mac draws those).
+// `timeline` events are read by the shared reader and dropped here on purpose (the Mac draws those), but the waiting
+// messages (`prompt.queued`, `prompt.dequeued`, a turn's `queuedId`) are kept (21.12b).
 
 import {
   commandDoc as sharedCommandDoc,
@@ -141,8 +142,24 @@ export function readDuckEvent(v: unknown): DuckEvent | null {
       return { ...base, type: "changed", files: ev.files, added: ev.added, removed: ev.removed };
     case "state":
       return { ...base, type: "state", state: ev.state };
+    case "timeline": {
+      // 21.12b: of the host's richer events the web reads only the waiting messages (the Mac draws the rest).
+      const tl = ev.ev;
+      if (tl.type === "prompt.queued") {
+        return {
+          ...base,
+          type: "queued",
+          queuedId: tl.queuedId,
+          text: tl.text,
+          ...(tl.author ? { author: { id: tl.author.id, name: tl.author.name } } : {}),
+        };
+      }
+      if (tl.type === "prompt.dequeued") return { ...base, type: "dequeued", queuedId: tl.queuedId };
+      // A queued message that starts its turn leaves the queue the same way (a Send now on an idle chat has no `dequeued`).
+      if (tl.type === "turn.started" && tl.queuedId) return { ...base, type: "dequeued", queuedId: tl.queuedId };
+      return null;
+    }
     case "thinking":
-    case "timeline":
       return null;
   }
 }
@@ -174,7 +191,11 @@ export type DuckEvent =
   | { seq: number; at: number; type: "approval"; requestId: string; label: string }
   | { seq: number; at: number; type: "resolved"; requestId: string }
   | { seq: number; at: number; type: "changed"; files: number; added: number; removed: number }
-  | { seq: number; at: number; type: "state"; state: DuckState };
+  | { seq: number; at: number; type: "state"; state: DuckState }
+  /** 21.12b: a message waiting for the Duck (`prompt.queued`); `author` is who sent it (the Owner's own carry the Owner). */
+  | { seq: number; at: number; type: "queued"; queuedId: string; text: string; author?: { id: string; name: string } }
+  /** 21.12b: it left the queue (`prompt.dequeued`, or the turn made from it started). */
+  | { seq: number; at: number; type: "dequeued"; queuedId: string };
 
 /** A `tevents` document: `{events: [...]}`. Answers to commands (`{result}`, `{artifacts}`, `{chunk}`) have no `events` and read as none. */
 export function readDuckEvents(value: unknown): DuckEvent[] {
@@ -192,6 +213,9 @@ export function threadOfEventDoc(docId: string): string | null {
 
 export type CommandInput =
   | { kind: "message"; threadId: string; text: string }
+  | { kind: "withdraw"; threadId: string; queuedId: string }
+  | { kind: "edit-queued"; threadId: string; queuedId: string; text: string }
+  | { kind: "steer-queued"; threadId: string; queuedId: string }
   | { kind: "answer"; threadId: string; requestId: string; answer: string }
   | { kind: "stop"; threadId: string };
 
@@ -202,7 +226,13 @@ export const COMMAND_LIFE_MS = 5 * 60_000;
  * `commandDoc` writes it; its fields are put back in the order the web always wrote them (`key` before the body), so the
  * sealed bytes do not change.
  */
-export function commandDoc(input: CommandInput, id: string, nonce: string, now: number): Record<string, unknown> {
+export function commandDoc(
+  input: CommandInput,
+  id: string,
+  nonce: string,
+  now: number,
+  withKey: string = newKey(),
+): Record<string, unknown> {
   const cmd: CommandDoc = {
     id,
     kind: input.kind,
@@ -210,9 +240,12 @@ export function commandDoc(input: CommandInput, id: string, nonce: string, now: 
     issuedAt: now,
     expiresAt: now + COMMAND_LIFE_MS,
     nonce,
-    key: newKey(),
+    key: withKey,
   };
-  if (input.kind === "message") cmd.text = input.text;
+  if (input.kind === "message" || input.kind === "edit-queued") cmd.text = input.text;
+  if (input.kind === "withdraw" || input.kind === "edit-queued" || input.kind === "steer-queued") {
+    cmd.queuedId = input.queuedId;
+  }
   if (input.kind === "answer") {
     cmd.requestId = input.requestId;
     cmd.answer = input.answer;

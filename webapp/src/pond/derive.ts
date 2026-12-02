@@ -281,8 +281,19 @@ export type ConvItem =
   | { kind: "changed"; id: string; text: string }
   | { kind: "approval"; id: string; label: string };
 
+/** 21.12b: a message waiting for the Duck. `mine` is the sender's own (a Member changes only those; the Owner any). */
+export interface QueuedItem {
+  id: string;
+  who: string;
+  mine: boolean;
+  text: string;
+  at: number;
+}
+
 export interface Conversation {
   items: ConvItem[];
+  /** Waiting messages, oldest first: the `prompt.queued` ones no `prompt.dequeued` (or turn made from it) has taken. */
+  queue: QueuedItem[];
   /** The decision card, while a question is open. */
   question: { requestId: string; text: string; options: string[]; recommended?: number } | null;
   working: boolean;
@@ -309,7 +320,26 @@ export function conversationOf(duck: Duck, events: readonly DuckEvent[], selfId:
   const resolved = new Set(events.flatMap((e) => (e.type === "resolved" ? [e.requestId] : [])));
   const open = openQuestion(events);
   let state = duck.state;
+  const waiting = new Map<string, QueuedItem>();
+  const gone = new Set<string>();
   for (const e of events) {
+    if (e.type === "queued") {
+      if (!gone.has(e.queuedId) && !waiting.has(e.queuedId)) {
+        waiting.set(e.queuedId, {
+          id: e.queuedId,
+          who: e.author ? firstName(e.author.name) : duck.starterName,
+          mine: e.author?.id === selfId,
+          text: e.text,
+          at: e.at,
+        });
+      }
+      continue;
+    }
+    if (e.type === "dequeued") {
+      gone.add(e.queuedId);
+      waiting.delete(e.queuedId);
+      continue;
+    }
     if (e.type === "tool") {
       if (!group) {
         group = { id: `t${e.seq}`, ids: new Map(), labels: [] };
@@ -348,6 +378,7 @@ export function conversationOf(duck: Duck, events: readonly DuckEvent[], selfId:
   for (const item of items) if (item.kind === "tools") item.label = toolsLabel(item.labels);
   return {
     items,
+    queue: [...waiting.values()],
     question: open
       ? {
           requestId: open.requestId,

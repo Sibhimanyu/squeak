@@ -13,6 +13,7 @@ import type { PondSession, SendResult } from "../pond/session.js";
 import type { Route } from "../router.js";
 import { Avatar, tint } from "./marks.js";
 import { deletedText } from "./Pond.js";
+import { QueuedCards, type QueuedAct } from "./queued.js";
 import { BackBar, Composer, OpenOnMac, useSession, useStickToBottom } from "./parts.js";
 
 type DuckRoute = Extract<Route, { name: "duck" }>;
@@ -173,6 +174,17 @@ export function DuckScreen(props: DuckScreenProps) {
           ))}
         </ol>
       </div>
+      <QueuedCards
+        items={conv.queue}
+        canChange={(item) => pond.role === "owner" || item.mine}
+        act={(act: QueuedAct, item, text) =>
+          session.command(
+            act === "edit-queued"
+              ? { kind: act, threadId: duck.id, queuedId: item.id, text: text ?? "" }
+              : { kind: act, threadId: duck.id, queuedId: item.id },
+          )
+        }
+      />
       {conv.question && !answered.includes(conv.question.requestId) ? (
         <Decision
           key={conv.question.requestId}

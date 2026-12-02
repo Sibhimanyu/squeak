@@ -2437,7 +2437,14 @@ export class FlotillaService extends EventEmitter {
   sendCommand(
     pondId: string,
     threadId: string,
-    input: { kind: (typeof COMMAND_KINDS)[number]; text?: string; requestId?: string; answer?: string; path?: string },
+    input: {
+      kind: (typeof COMMAND_KINDS)[number];
+      text?: string;
+      requestId?: string;
+      answer?: string;
+      path?: string;
+      queuedId?: string;
+    },
     lifeMs = 5 * 60_000,
   ): Promise<string> {
     return this.threadHub.sendCommand(pondId, threadId, input, lifeMs);
@@ -2446,7 +2453,14 @@ export class FlotillaService extends EventEmitter {
   sendCommandTo(
     pondId: string,
     threadId: string,
-    input: { kind: (typeof COMMAND_KINDS)[number]; text?: string; requestId?: string; answer?: string; path?: string },
+    input: {
+      kind: (typeof COMMAND_KINDS)[number];
+      text?: string;
+      requestId?: string;
+      answer?: string;
+      path?: string;
+      queuedId?: string;
+    },
     lifeMs = 5 * 60_000,
   ): Promise<{ id: string; starterName: string }> {
     return offlineWrite(() => this.threadHub.sendCommandTo(pondId, threadId, input, lifeMs));
