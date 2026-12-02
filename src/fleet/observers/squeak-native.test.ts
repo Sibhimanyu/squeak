@@ -161,3 +161,44 @@ describe("summarizeRequest", () => {
     expect(summarizeRequest("tool", { toolName: "Edit", input: { file_path: "/a/b.ts" } })).toBe("Edit: /a/b.ts");
   });
 });
+
+describe("SqueakNativeObserver context percent (21.16)", () => {
+  const usage = (n: number) => ({ message: { usage: { input_tokens: n } } });
+  const saved = process.env.SQUEAK_HANDOVER_NOTE;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.SQUEAK_HANDOVER_NOTE;
+    else process.env.SQUEAK_HANDOVER_NOTE = saved;
+  });
+
+  it("a Claude chat with known usage carries the percent of its model's window", () => {
+    process.env.SQUEAK_HANDOVER_NOTE = "on";
+    const { store, observer, dir } = setup();
+    const s = store.createSession({ cwd: dir, agent: "claude", model: "opus", permissionMode: "default" });
+    store.appendMessage(s.id, "agent", "assistant", usage(50_000));
+    store.appendMessage(s.id, "agent", "assistant", usage(100_000));
+    expect(observer.observe()[0]!.contextPercent).toBe(50);
+  });
+
+  it("is null when there is no usage, after a compaction, or for Codex; never a made-up 0", () => {
+    process.env.SQUEAK_HANDOVER_NOTE = "on";
+    const { store, observer, dir } = setup();
+    const none = store.createSession({ cwd: dir, agent: "claude", model: "opus", permissionMode: "default" });
+    const compacted = store.createSession({ cwd: dir, agent: "claude", model: "opus", permissionMode: "default" });
+    store.appendMessage(compacted.id, "agent", "assistant", usage(100_000));
+    store.appendMessage(compacted.id, "system", "system/compact_boundary", {});
+    const codex = store.createSession({ cwd: dir, agent: "codex", model: "gpt", permissionMode: "default" });
+    store.appendMessage(codex.id, "agent", "assistant", usage(100_000));
+    const byId = new Map(observer.observe().map((o) => [o.sourceId, o.contextPercent]));
+    expect(byId.get(none.id)).toBeNull();
+    expect(byId.get(compacted.id)).toBeNull();
+    expect(byId.get(codex.id)).toBeNull();
+  });
+
+  it("flag off (default): the percent stays null so nothing else changes", () => {
+    delete process.env.SQUEAK_HANDOVER_NOTE;
+    const { store, observer, dir } = setup();
+    const s = store.createSession({ cwd: dir, agent: "claude", model: "opus", permissionMode: "default" });
+    store.appendMessage(s.id, "agent", "assistant", usage(100_000));
+    expect(observer.observe()[0]!.contextPercent).toBeNull();
+  });
+});

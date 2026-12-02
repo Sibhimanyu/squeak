@@ -49,6 +49,11 @@ updates, questions and hand-offs post as replies on the Task's card (not main-Ro
 `post_to_room` with `kind: message` takes `headline`, `status`, `points[]`, `forYou` and `details` instead of prose;
 prose-only and over-long fields are refused with a rewrite reason. Other kinds are unchanged.
 
+`handoverNote` / `SQUEAK_HANDOVER_NOTE` is off by default (spec 21, slice 21.16). Set it to `on`, `1`, `true` or `yes` and a
+Duck about to compact its chat or hand its Task on writes one short note (what is decided, what is still open) into the
+Task's thread; it needs `roomPostThreads` too. The same flag fills `contextPercent` in `/state` for Squeak chats from their
+stored token usage (null when unknown). Off, nothing is posted and `contextPercent` stays null.
+
 Values are trimmed and case-insensitive.
 
 ## Environment switches outside the registry

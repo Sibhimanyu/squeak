@@ -941,6 +941,21 @@ describe("pending items (the queue stack and steers in flight)", () => {
     expect(runners[0]!.sent.at(-1)).toMatch(/^\/compact /);
   });
 
+  it("announces before-compact once when a /compact turn starts, never for another message (21.16)", async () => {
+    const { host, runners } = setup();
+    const heard: string[] = [];
+    host.on("before-compact", (e: { sessionId: string }) => heard.push(e.sessionId));
+    const s = await host.create({ ...spec, text: "go" });
+    runners[0]!.hooks.onTurnEnd("idle");
+    await tick(20);
+    await host.send(s.id, "just a message");
+    expect(heard).toEqual([]);
+    runners[0]!.hooks.onTurnEnd("idle");
+    await tick(20);
+    await host.compact(s.id);
+    expect(heard).toEqual([s.id]);
+  });
+
   it("a Codex chat runs a typed /compact as compaction, not a turn; /compactfoo is a normal message", async () => {
     const { host, runners } = setup();
     const s = await host.create({ ...spec, agent: "codex", text: "go" });
