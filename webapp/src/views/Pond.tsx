@@ -3,25 +3,31 @@
 // Tasks, starts and stops Ducks; a Member posts and replies, and their Task or Duck waits for the Owner; a Viewer reads and is told
 // why they cannot write. Things the web does not do are one plain line ending "Open on your Mac", never a dead control.
 
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import type { PondRole, PondSummary } from "../../../src/shared/shapes.js";
 import { age } from "../format.js";
+import type { KeyValueStore } from "../auth/session.js";
 import { AccessPin, AskOwner } from "./ask.js";
 import { ChoiceButtons } from "./choices.js";
 import { canOf } from "../pond/can.js";
 import { RoomCardView } from "./room-card.js";
 import { FoldedLine } from "./room-folded.js";
 import { countedNeedsYou, duckGroups, firstName, roomItems, taskLine, type NeedsYouItem } from "../pond/derive.js";
+import { mentionTargets } from "../pond/mentions.js";
 import { memoryEmptyLine, memoryEntries, memoryLine } from "../pond/memory-format.js";
 import { canMakeTask, EARLIER_LINE, roomPostIdOf } from "../pond/room-format.js";
+import { NOT_SENT, RETRY, SENDING, SENT, taskWords, waitingForMac } from "../pond/room-copy.js";
+import { browserStore, firstUnreadId, readSeen, writeSeen } from "../pond/unread.js";
 import type { Duck } from "../pond/duck-format.js";
+import type { RoomTask } from "../pond/room-format.js";
 import type { PondSession, SendResult, SessionState } from "../pond/session.js";
 import type { Connection } from "../relay/live.js";
 import type { Route } from "../router.js";
 import { connectionLine } from "./Ponds.js";
 import { Avatar, Tile, tint, Warning, Working } from "./marks.js";
 import { PoweredByFlotilla } from "./PoweredByFlotilla.js";
-import { BackBar, Composer, FAILED_SEND, href, OpenOnMac, useSession, useStickToBottom } from "./parts.js";
+import { BackBar, Composer, href, OpenOnMac, useSession, useStickToBottom } from "./parts.js";
+import { Attachments, JumpToLatest, MentionText, UnreadDivider } from "./room-parts.js";
 
 type PondRoute = Extract<Route, { name: "pond" }>;
 
@@ -60,6 +66,8 @@ export interface PondScreenProps {
   now?: number;
   /** The one-time "Get Squeak for Mac" card after joining on the web; null when there is none to show. */
   macCard?: { href: string; onDismiss: () => void } | null;
+  /** Where this browser remembers how far each Room was read (localStorage); null keeps nothing. */
+  readStore?: KeyValueStore | null;
 }
 
 export function PondScreen(props: PondScreenProps) {
@@ -141,6 +149,7 @@ export function PondScreen(props: PondScreenProps) {
             setPending={setPending}
             asked={asked}
             setAsked={setAsked}
+            readStore={props.readStore === undefined ? browserStore() : props.readStore}
           />
         ) : route.tab === "memory" ? (
           <MemoryTab state={state} now={now} />
@@ -290,6 +299,7 @@ function RoomTab(props: {
   setPending: (update: (p: PendingPost[]) => PendingPost[]) => void;
   asked: string[];
   setAsked: (update: (a: string[]) => string[]) => void;
+  readStore: KeyValueStore | null;
 }) {
   const { pond, session, state, now } = props;
   const data = state.data!;
@@ -322,10 +332,27 @@ function RoomTab(props: {
           </span>
         )
       ) : null}
-      {taskOf.has(item.id) ? <span class="asked"> · Task: {taskOf.get(item.id)!.state}</span> : null}
+      {taskOf.has(item.id) ? <span class="asked"> · {taskWordsOf(taskOf.get(item.id)!)}</span> : null}
     </span>
   );
-  const stick = useStickToBottom(`${items.length}:${waiting.length}:${waiting.map((w) => w.status).join()}`);
+  const rowCount = items.length + waiting.length;
+  const stick = useStickToBottom(`${items.length}:${waiting.length}:${waiting.map((w) => w.status).join()}`, rowCount);
+  // Unread: rows others wrote after the last-seen marker. The divider sits where the marker was when this Room opened (or
+  // when the reader last had nothing unread), and the marker moves up only while the reader is at the bottom.
+  const seqOf = new Map(data.posts.map((p) => [p.id, p.seq]));
+  const newest = data.posts.reduce((m, p) => Math.max(m, p.seq), 0);
+  const anchor = useRef<number | null>(null);
+  if (anchor.current === null) anchor.current = readSeen(props.readStore, pond.pondId);
+  const unreadId = firstUnreadId(
+    items.map((i) => ({ id: i.id, seq: seqOf.get(i.id) ?? 0, mine: i.kind === "message" && i.mine })),
+    anchor.current,
+  );
+  if (!stick.away && unreadId === null) anchor.current = newest;
+  useEffect(() => {
+    if (!stick.away) writeSeen(props.readStore, pond.pondId, newest);
+  }, [stick.away, newest, pond.pondId]);
+  const mentionNames = [...data.members.map((m) => m.name), ...data.ducks.map((d) => d.duckName ?? d.title)];
+  const people = mentionTargets(data.ducks, data.members, state.selfId);
 
   const send = async (item: PendingPost): Promise<void> => {
     props.setPending((all) => all.map((p) => (p.postId === item.postId ? { ...p, status: "sending" } : p)));
@@ -364,69 +391,78 @@ function RoomTab(props: {
           </ul>
         </section>
       ) : null}
-      <div class="feed" ref={stick.ref} onScroll={stick.onScroll} data-feed="room">
-        {data.earlier ? <p class="earlier">{EARLIER_LINE}</p> : null}
-        {items.length === 0 && waiting.length === 0 ? <p class="empty">The Room is empty.</p> : null}
-        <ol>
-          {/* One list, keyed by Room post id: a waiting message and the post it becomes share a key, so it never remounts. */}
-          {[
-            ...items.map((item) =>
-              item.kind === "message" ? (
-                <li key={item.id} class={`msg${item.mine ? " mine" : ""}`} data-post={item.id}>
-                  {item.mine ? null : <Avatar name={item.author} small />}
-                  <div class="bubble">
-                    {item.mine ? null : <span class="who">{item.author}</span>}
-                    <p>{item.text}</p>
-                    {item.mine ? null : meta(item)}
-                  </div>
-                  {item.mine ? meta(item) : null}
-                </li>
-              ) : item.kind === "trace" || item.kind === "relay" ? (
-                <FoldedLine key={item.id} item={item} age={age(now, item.at)} />
-              ) : item.card ? (
-                <li key={item.id} class="card-post" data-post={item.id}>
-                  <span class="duck" style={tint(item.duck)} aria-hidden="true" />
-                  <div class="card-body">
-                    <span class="card-who">
-                      <strong>{item.duck}</strong> <span class="meta">{age(now, item.at)}</span>
-                      {latestOf.get(item.duck) === item.id ? duckMark(duckState.get(item.duck)) : null}
-                    </span>
-                    <RoomCardView card={item.card} detail={item.detail} />
-                  </div>
-                </li>
-              ) : (
-                <li key={item.id} class="state-line" data-post={item.id}>
-                  <span class="duck" style={tint(item.duck)} aria-hidden="true" />
-                  <span class="line">
-                    <strong>{item.duck}</strong> {item.text}
-                    {item.canvases.map((c) => (
-                      <OpenOnMac key={c.id} text={`Canvas “${c.title}”`} />
-                    ))}
-                  </span>
-                  {latestOf.get(item.duck) === item.id ? duckMark(duckState.get(item.duck)) : null}
-                  <span class="meta">{age(now, item.at)}</span>
-                </li>
-              ),
-            ),
-            ...waiting.map((p) => (
-              <li key={p.postId} class="msg mine pending" data-post={p.postId} data-status={p.status}>
-                <div class="bubble">
-                  <p>{p.text}</p>
-                </div>
-                {p.status === "failed" ? (
-                  <span class="failure-line" role="alert">
-                    {FAILED_SEND}{" "}
-                    <button type="button" class="link" onClick={() => void send(p)}>
-                      Try again
-                    </button>
-                  </span>
+      <div class="feed-wrap">
+        <div class="feed" ref={stick.ref} onScroll={stick.onScroll} data-feed="room">
+          {data.earlier ? <p class="earlier">{EARLIER_LINE}</p> : null}
+          {items.length === 0 && waiting.length === 0 ? <p class="empty">The Room is empty.</p> : null}
+          <ol>
+            {/* One list, keyed by Room post id: a waiting message and the post it becomes share a key, so it never remounts. */}
+            {[
+              ...items.flatMap((item) => [
+                ...(item.id === unreadId ? [<UnreadDivider key={`new:${item.id}`} />] : []),
+                item.kind === "message" ? (
+                  <li key={item.id} class={`msg${item.mine ? " mine" : ""}`} data-post={item.id}>
+                    {item.mine ? null : <Avatar name={item.author} small />}
+                    <div class="bubble">
+                      {item.mine ? null : <span class="who">{item.author}</span>}
+                      <p>
+                        <MentionText text={item.text} names={mentionNames} />
+                      </p>
+                      <Attachments blobs={item.post.blobs} />
+                      {item.mine ? null : meta(item)}
+                    </div>
+                    {item.mine ? meta(item) : null}
+                  </li>
+                ) : item.kind === "trace" || item.kind === "relay" ? (
+                  <FoldedLine key={item.id} item={item} age={age(now, item.at)} />
+                ) : item.card ? (
+                  <li key={item.id} class="card-post" data-post={item.id}>
+                    <span class="duck" style={tint(item.duck)} aria-hidden="true" />
+                    <div class="card-body">
+                      <span class="card-who">
+                        <strong>{item.duck}</strong> <span class="meta">{age(now, item.at)}</span>
+                        {latestOf.get(item.duck) === item.id ? duckMark(duckState.get(item.duck)) : null}
+                      </span>
+                      <RoomCardView card={item.card} detail={item.detail} />
+                    </div>
+                  </li>
                 ) : (
-                  <span class="meta">{p.status === "sending" ? "Sending…" : "Sent"}</span>
-                )}
-              </li>
-            )),
-          ]}
-        </ol>
+                  <li key={item.id} class="state-line" data-post={item.id}>
+                    <span class="duck" style={tint(item.duck)} aria-hidden="true" />
+                    <span class="line">
+                      <strong>{item.duck}</strong> {item.text}
+                      {item.canvases.map((c) => (
+                        <OpenOnMac key={c.id} text={`Canvas “${c.title}”`} />
+                      ))}
+                    </span>
+                    {latestOf.get(item.duck) === item.id ? duckMark(duckState.get(item.duck)) : null}
+                    <span class="meta">{age(now, item.at)}</span>
+                  </li>
+                ),
+              ]),
+              ...waiting.map((p) => (
+                <li key={p.postId} class="msg mine pending" data-post={p.postId} data-status={p.status}>
+                  <div class="bubble">
+                    <p>{p.text}</p>
+                  </div>
+                  {p.status === "failed" ? (
+                    <span class="failure-line" role="alert">
+                      {NOT_SENT}{" "}
+                      <button type="button" class="link" onClick={() => void send(p)}>
+                        {RETRY}
+                      </button>
+                    </span>
+                  ) : (
+                    <span class="meta" data-wait={state.ownerOffline && p.status === "sent" ? "mac" : undefined}>
+                      {p.status === "sending" ? SENDING : state.ownerOffline ? waitingForMac(owner) : SENT}
+                    </span>
+                  )}
+                </li>
+              )),
+            ]}
+          </ol>
+        </div>
+        {stick.away ? <JumpToLatest count={stick.newCount} onJump={stick.jump} /> : null}
       </div>
       <Composer
         role={pond.role}
@@ -435,10 +471,18 @@ function RoomTab(props: {
         placeholder="Message the Room"
         send={compose}
         taskOption={can.makeTask === true}
+        mentions={people}
       />
     </div>
   );
 }
+
+const taskWordsOf = (t: RoomTask): string =>
+  taskWords({
+    state: t.state,
+    approver: t.approver ? firstName(t.approver) : null,
+    stoppedBy: t.stoppedBy ? firstName(t.stoppedBy) : null,
+  });
 
 function DuckRow({ duck, now, pond }: { duck: Duck; now: number; pond: string }) {
   return (

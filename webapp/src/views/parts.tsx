@@ -3,6 +3,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { PondRole } from "../../../src/shared/shapes.js";
+import { insertMention, matchTargets, mentionQuery, type MentionTarget } from "../pond/mentions.js";
+import { noOneCalled } from "../pond/room-copy.js";
 import type { SendResult, PondSession, SessionState } from "../pond/session.js";
 import { parentRoute, routePath, type Route } from "../router.js";
 
@@ -57,19 +59,39 @@ export function OpenOnMac({ text }: { text: string }) {
   );
 }
 
-/** Keeps the newest in view: scrolls to the bottom when something is added, unless the person has scrolled up to read. */
-export function useStickToBottom(signal: unknown) {
+/**
+ * Keeps the newest in view: scrolls to the bottom when something is added, unless the person has scrolled up to read.
+ * `count` (how many rows there are) lets it say how many arrived while they were away: `away` is true off the bottom and
+ * `newCount` counts the rows added since they left it; `jump` goes back down.
+ */
+export function useStickToBottom(signal: unknown, count = 0) {
   const ref = useRef<HTMLDivElement>(null);
   const stuck = useRef(true);
+  const lastAtBottom = useRef(count);
+  const [away, setAway] = useState(false);
   useLayoutEffect(() => {
     const el = ref.current;
-    if (el && stuck.current) el.scrollTop = el.scrollHeight;
+    if (el && stuck.current) {
+      el.scrollTop = el.scrollHeight;
+      lastAtBottom.current = count;
+    }
   }, [signal]);
   const onScroll = (): void => {
     const el = ref.current;
-    if (el) stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    if (!el) return;
+    stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+    if (stuck.current) lastAtBottom.current = count;
+    setAway(!stuck.current);
   };
-  return { ref, onScroll };
+  const jump = (): void => {
+    const el = ref.current;
+    if (!el) return;
+    el.scrollTop = el.scrollHeight;
+    stuck.current = true;
+    lastAtBottom.current = count;
+    setAway(false);
+  };
+  return { ref, onScroll, away, newCount: away ? Math.max(0, count - lastAtBottom.current) : 0, jump };
 }
 
 export const VIEWER_LINE = (owner: string): string =>
@@ -88,6 +110,41 @@ export interface ComposerProps {
   note?: string | undefined;
   /** The Pond policy says this person may not use the box: the daemon's refusal sentence, shown as the reason. */
   blocked?: string | undefined;
+  /** The Pond's Ducks and people: typing @ offers them. Absent: no picker (a new Duck's first message). */
+  mentions?: MentionTarget[] | undefined;
+}
+
+/** The list under "@": who matches what was typed, or "No one called ..." when nobody does. */
+export function MentionPicker(props: {
+  typed: string;
+  matches: MentionTarget[];
+  active: number;
+  onPick: (t: MentionTarget) => void;
+}) {
+  if (props.matches.length === 0) {
+    return (
+      <p class="mention-pop empty" role="status" data-mention="none">
+        {noOneCalled(props.typed)}
+      </p>
+    );
+  }
+  return (
+    <ul class="mention-pop" role="listbox" aria-label="Mention" data-mention="list">
+      {props.matches.map((t, i) => (
+        <li key={`${t.kind}:${t.name}`} role="option" aria-selected={i === props.active}>
+          <button
+            type="button"
+            class={i === props.active ? "on" : ""}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => props.onPick(t)}
+          >
+            <span class="who">{t.name}</span>
+            <span class="kind">{t.kind === "duck" ? "Duck" : "Person"}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 /** The composer at the bottom. A Viewer gets the reason instead (never a dead box). A failure keeps the words and says so once. */
@@ -96,6 +153,10 @@ export function Composer(props: ComposerProps) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [task, setTask] = useState(false);
+  const [caret, setCaret] = useState(0);
+  const [active, setActive] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const box = useRef<HTMLTextAreaElement>(null);
   if (props.role === "viewer") {
     return (
       <p class="readonly" data-readonly="">
@@ -130,6 +191,32 @@ export function Composer(props: ComposerProps) {
       </form>
     );
   }
+  const query = props.mentions && !dismissed ? mentionQuery(text, caret) : null;
+  const matches = query ? matchTargets(props.mentions!, query.typed) : [];
+  const pick = (t: MentionTarget): void => {
+    if (!query) return;
+    const next = insertMention(text, query, caret, t.name);
+    setText(next.text);
+    setCaret(next.caret);
+    setActive(0);
+    requestAnimationFrame(() => box.current?.setSelectionRange(next.caret, next.caret));
+  };
+  const onKey = (e: KeyboardEvent): void => {
+    if (query && matches.length > 0 && !e.isComposing) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        setActive((a) => (a + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length);
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        pick(matches[Math.min(active, matches.length - 1)]!);
+        return;
+      }
+    }
+    if (query && e.key === "Escape") setDismissed(true);
+    else if (e.key === "Enter" && !e.shiftKey && !e.isComposing) void submit(e);
+  };
   const submit = async (e: Event): Promise<void> => {
     e.preventDefault();
     const body = text.trim();
@@ -145,6 +232,7 @@ export function Composer(props: ComposerProps) {
   };
   return (
     <form class="composer" onSubmit={(e) => void submit(e)}>
+      {query ? <MentionPicker typed={query.typed} matches={matches} active={active} onPick={pick} /> : null}
       <div class="field">
         {props.taskOption ? (
           <button type="button" class="task-chip" aria-pressed={task} onClick={() => setTask(!task)}>
@@ -164,14 +252,21 @@ export function Composer(props: ComposerProps) {
           </button>
         ) : null}
         <textarea
+          ref={box}
           aria-label={props.label}
           placeholder={props.placeholder}
           rows={1}
           value={text}
-          onInput={(e) => setText((e.target as HTMLTextAreaElement).value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.isComposing) void submit(e);
+          onInput={(e) => {
+            const el = e.target as HTMLTextAreaElement;
+            setText(el.value);
+            setCaret(el.selectionStart ?? el.value.length);
+            setActive(0);
+            setDismissed(false);
           }}
+          onKeyUp={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
+          onClick={(e) => setCaret((e.target as HTMLTextAreaElement).selectionStart ?? 0)}
+          onKeyDown={onKey}
         />
         <button type="submit" class="primary send" aria-label="Send" disabled={busy || !text.trim()}>
           <svg

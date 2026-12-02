@@ -196,6 +196,7 @@ describe("Room documents: shared writers in, web readers out", () => {
       card: null,
       canvases: [{ id: "cv1", title: "Board", kind: "design" }],
       replyTo: "post-0",
+      blobs: [],
       turnId: null,
       onBehalf: false,
       toName: null,
@@ -213,6 +214,7 @@ describe("Room documents: shared writers in, web readers out", () => {
       card: null,
       canvases: [],
       replyTo: null,
+      blobs: [],
     });
   });
 
@@ -235,6 +237,7 @@ describe("Room documents: shared writers in, web readers out", () => {
       card: null,
       canvases: [],
       replyTo: "post-1",
+      blobs: [],
       turnId: null,
       onBehalf: false,
       toName: null,

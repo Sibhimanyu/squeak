@@ -350,7 +350,7 @@ describe("Room tab", () => {
     setup.mac.pond.writeToken = "pm.rotated";
     say("second try");
     await until(() => q("[data-status=failed]"));
-    expect(app!.text("[data-status=failed] [role=alert]")).toContain("That didn't go through. Try again.");
+    expect(app!.text("[data-status=failed] [role=alert]")).toContain("Not sent");
   });
 
   it("works while the Owner's Mac is offline: the Room reads, and the banner says messages wait", async () => {
@@ -431,8 +431,8 @@ describe("Room tab", () => {
         updatedAt: 2,
       });
     });
-    expect(texts('[data-block="tasks"] li')).toEqual(["Write the changelog · working"]);
-    expect(app!.text(".asked")).toBe("· Task: working");
+    expect(texts('[data-block="tasks"] li')).toEqual(["Write the changelog · On it"]);
+    expect(app!.text(".asked")).toBe("· On it");
     expect(q(".make-task")).toBeNull();
     expect(q(".composer .note")).toBeNull();
   });
@@ -450,7 +450,7 @@ describe("Room tab", () => {
       s.mac.put("rtasks", "task-2", { ...task, id: "task-2", title: "Fix the build" });
     });
     expect(texts('[data-block="tasks"] li').sort()).toEqual([
-      "Fix the build · working",
+      "Fix the build · On it",
       "Write the changelog · Stopped by Sibhi",
     ]);
     expect(q('[data-block="tasks"] button, [data-block="tasks"] a')).toBeNull();
