@@ -184,7 +184,7 @@ export interface CreateSpec {
   /** The first message comes from the pond's room (a job): its turn is a room turn. */
   room?: boolean;
   /** The Room post that made this first message (a mention hand-off): its turn links back to it, like `send`'s `fromRoom`. */
-  fromRoom?: { postId: string };
+  fromRoom?: { postId: string; threadId?: string };
 }
 
 /** Where in an agent's own history a fork stops. */
@@ -943,18 +943,23 @@ export class SessionHost extends EventEmitter {
    * The Room post a queued message came from, until its turn starts. In memory on purpose (no column): a restart
    * between the mention and its turn loses the link, never the message.
    */
-  private readonly queuedFromRoom = new Map<string, { postId: string }>();
+  private readonly queuedFromRoom = new Map<string, { postId: string; threadId?: string }>();
 
   private enqueueFrom(
     id: string,
     text: string,
-    options: { author?: MessageAuthor; clientNonce?: string; room?: boolean; fromRoom?: { postId: string } },
+    options: {
+      author?: MessageAuthor;
+      clientNonce?: string;
+      room?: boolean;
+      fromRoom?: { postId: string; threadId?: string };
+    },
   ): void {
     const row = this.pendingInput.enqueue(id, text, options.author, options.clientNonce, options.room);
     if (options.fromRoom) this.queuedFromRoom.set(row.id, options.fromRoom);
   }
 
-  private takeQueuedFromRoom(queuedId: string | undefined): { postId: string } | undefined {
+  private takeQueuedFromRoom(queuedId: string | undefined): { postId: string; threadId?: string } | undefined {
     if (!queuedId) return undefined;
     const link = this.queuedFromRoom.get(queuedId);
     this.queuedFromRoom.delete(queuedId);
@@ -970,7 +975,7 @@ export class SessionHost extends EventEmitter {
       clientNonce?: string;
       room?: boolean;
       /** The Room post this message came from (an @mention): the chat's turn links back to it. */
-      fromRoom?: { postId: string };
+      fromRoom?: { postId: string; threadId?: string };
       /** Told when the message went into the running turn as a steer (its step's seq, and whether the agent has yet to read it). */
       onSteered?: (steer: { seq: number; waiting: boolean }) => void;
     } = {},
@@ -1658,7 +1663,7 @@ export class SessionHost extends EventEmitter {
       clientNonce?: string | undefined;
       queuedId?: string | undefined;
       room?: boolean | undefined;
-      fromRoom?: { postId: string } | undefined;
+      fromRoom?: { postId: string; threadId?: string } | undefined;
     } = {},
   ): Promise<void> {
     // The one point where a message's text reaches a Codex runner: `/compact [..]` is a turn like any other for the

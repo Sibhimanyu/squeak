@@ -13,6 +13,8 @@ export interface TimelineAuthor {
 /** The link from a chat message to the Room post that sent it. */
 export interface FromRoom {
   postId: string;
+  /** 21.2 (flag `roomPostThreads`): the Task card whose thread this message belongs to. Absent: not in a thread. */
+  threadId?: string;
 }
 
 export type StepKind = "thinking" | "tool" | "note" | "waiting" | "retrying" | "steer" | "error" | "progress";
@@ -124,7 +126,12 @@ export function readTimelineEvent(v: unknown): TimelineEvent | null {
         ...(okStr(e.queuedId, 100) ? { queuedId: e.queuedId } : {}),
         ...(e.auto === true ? { auto: true as const } : {}),
         ...(rec(e.fromRoom) && okStr(rec(e.fromRoom)!.postId, 100)
-          ? { fromRoom: { postId: rec(e.fromRoom)!.postId as string } }
+          ? {
+              fromRoom: {
+                postId: rec(e.fromRoom)!.postId as string,
+                ...(okStr(rec(e.fromRoom)!.threadId, 100) ? { threadId: rec(e.fromRoom)!.threadId as string } : {}),
+              },
+            }
           : {}),
       };
     case "prompt.queued":

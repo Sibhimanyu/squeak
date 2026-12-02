@@ -1054,7 +1054,10 @@ export class AgentTools {
       room.react(held.task.messageId, duck?.id ?? s.id, "👀");
       return "Noted on the task with a 👀; no line is needed.";
     }
-    const threadOf = held && kind !== "message" ? held.task.messageId : undefined;
+    // 21.2: so is everything said in answer to a thread reply (a Duck without a working Task too), plain messages and
+    // cards included; a held Task's cards join its thread, its plain messages stay main-Room lines.
+    const answering = level === "room" && !toSessionId && !held ? room.activeThreadOf(s.id) : undefined;
+    const threadOf = held && (kind !== "message" || card) ? held.task.messageId : answering;
     let row: ReturnType<Room["agentPost"]>;
     try {
       row = room.agentPost(s, {

@@ -2,7 +2,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { Conversation, routeRoomPost, routeWakes, type RouteCtx, type RoutePost } from "./conversation.js";
+import {
+  Conversation,
+  inThreadLine,
+  routeRoomPost,
+  routeWakes,
+  type RouteCtx,
+  type RoutePost,
+} from "./conversation.js";
 import { Room } from "./room.js";
 import { RoomTasks } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
@@ -259,5 +266,21 @@ describe("Room posts through the Conversation (21.1b)", () => {
     await r.jobs.idle();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(r.sent.every((x) => !x.fromRoom)).toBe(true);
+  });
+});
+
+describe("thread state (21.2)", () => {
+  it("a thread reply to a Task with no holder routes to nobody; the holder's line names the sender", async () => {
+    const r = await routeRoomPost(post({ replyTo: "task1", text: "can someone look" }), ctx({ threadHolder: null }));
+    expect(r).toEqual(nobody);
+    expect(inThreadLine("Asha", " use the shared clock ")).toBe("Asha (in the thread): use the shared clock");
+  });
+
+  it("remembers which thread a chat's turn is in until the turn ends", () => {
+    const c = new Conversation(() => undefined);
+    c.enterThread("s1", "card1");
+    expect(c.threadOfSession("s1")).toBe("card1");
+    c.leaveThread("s1");
+    expect(c.threadOfSession("s1")).toBeUndefined();
   });
 });
