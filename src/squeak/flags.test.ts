@@ -32,14 +32,14 @@ const legacy: Record<FlagName, (raw: string | undefined) => boolean> = {
   roomJobs: (raw) => raw?.trim().toLowerCase() !== "off",
   ownDucks: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
   ducksOwnBranch: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
-  roomPostThreads: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
+  roomPostThreads: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
   shareMemory: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
-  roomCards: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
-  handoverNote: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
-  taskPause: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
-  planFirst: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
-  notificationChoices: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
-  taskFolder: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
+  roomCards: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
+  handoverNote: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
+  taskPause: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
+  planFirst: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
+  notificationChoices: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
+  taskFolder: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
 };
 
 describe("flag registry matches the old parsing", () => {
@@ -118,5 +118,30 @@ describe("ownDucks (Beta, spec 26) and its deprecated aliases", () => {
     expect(readFlagFile(supportDir('{"ownDucks": false, "pondOwnThreads": true}'))).toEqual({ ownDucks: false });
     expect(new FlagRegistry(readFlagFile(supportDir('{"pondOwnThreads": true}'))).flag("ownDucks", {})).toBe(true);
     expect(new FlagRegistry().list({}).some((v) => (v.name as string) === "pondOwnThreads")).toBe(false);
+  });
+});
+
+describe("flags on by default", () => {
+  const onByDefault = [
+    ["roomPostThreads", "SQUEAK_ROOM_POST_THREADS"],
+    ["roomCards", "SQUEAK_ROOM_CARDS"],
+    ["handoverNote", "SQUEAK_HANDOVER_NOTE"],
+    ["planFirst", "SQUEAK_PLAN_FIRST"],
+    ["taskPause", "SQUEAK_TASK_PAUSE"],
+    ["taskFolder", "SQUEAK_TASK_FOLDER"],
+    ["notificationChoices", "SQUEAK_NOTIFICATION_CHOICES"],
+  ] as const;
+  for (const [name, env] of onByDefault) {
+    it(`${name} is on unless ${env} or flags.json turns it off`, () => {
+      expect(FLAGS.find((f) => f.name === name)).toMatchObject({ env, default: true, stage: "off-switch" });
+      const registry = new FlagRegistry();
+      expect(registry.resolve(name, {})).toEqual({ value: true, source: "default" });
+      for (const off of ["off", "0", "false", "no"]) expect(registry.flag(name, { [env]: off })).toBe(false);
+      expect(new FlagRegistry({ [name]: false }).resolve(name, {})).toEqual({ value: false, source: "file" });
+    });
+  }
+
+  it("ownDucks stays off by default", () => {
+    expect(new FlagRegistry().flag("ownDucks", {})).toBe(false);
   });
 });
