@@ -55,7 +55,9 @@ prose-only and over-long fields are refused with a rewrite reason. Other kinds a
 `handoverNote` / `SQUEAK_HANDOVER_NOTE` is off by default (spec 21, slice 21.16). Set it to `on`, `1`, `true` or `yes` and a
 Duck about to compact its chat or hand its Task on writes one short note (what is decided, what is still open) into the
 Task's thread; it needs `roomPostThreads` too. The same flag fills `contextPercent` in `/state` for Squeak chats from their
-stored token usage (null when unknown). Off, nothing is posted and `contextPercent` stays null.
+stored token usage (null when unknown). Spec 21.18 rides the same flag: at those same two points the Duck also saves up to two
+lasting lessons from its last reply to the pond's Memory (the shared Memory Members may read), so nothing is written until
+the owner turns it on. Off, nothing is posted or saved and `contextPercent` stays null.
 
 Values are trimmed and case-insensitive.
 
