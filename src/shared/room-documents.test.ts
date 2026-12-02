@@ -72,6 +72,84 @@ describe("room documents: one definition the daemon and the web read", () => {
     expect(taskDocOf({ ...task, proposed: true })).toBeNull();
   });
 
+  describe("19.18: the Task's pause, failures, needs-you, files and plan fields", () => {
+    const full: RoomTaskSource = {
+      ...task,
+      paused: { at: 3000 },
+      failures: 2,
+      needsYou: { reason: "Failed three times", at: 3500 },
+      files: [{ name: "notes.md", bytes: 120, by: "Mo" }],
+      plan: { state: "proposed" },
+      planMode: { first: true, by: "decider", reason: "Touches many files" },
+    };
+
+    it("every field round-trips, in the writer's key order", () => {
+      const doc = taskDocOf(full)!;
+      expect(doc).toMatchObject({
+        paused: { at: 3000 },
+        failures: 2,
+        needsYou: { reason: "Failed three times", at: 3500 },
+        files: [{ name: "notes.md", bytes: 120, by: "Mo" }],
+        plan: { state: "proposed" },
+        planMode: { first: true, by: "decider", reason: "Touches many files" },
+      });
+      expect(readRoomTaskDoc(wire(doc))).toEqual(doc);
+      // room-sync compares serialized docs, so a read-back must serialize identically (no republish loop).
+      expect(JSON.stringify(readRoomTaskDoc(wire(doc)))).toBe(JSON.stringify(doc));
+    });
+
+    it("the chat's internal priorMode is never published", () => {
+      const doc = taskDocOf({ ...full, plan: { state: "approved", priorMode: "acceptEdits" } })!;
+      expect(doc.plan).toEqual({ state: "approved" });
+      expect(JSON.stringify(doc)).not.toContain("priorMode");
+    });
+
+    it("a Task with none of them yields exactly today's document", () => {
+      const doc = taskDocOf(task)!;
+      for (const k of ["paused", "failures", "needsYou", "files", "plan", "planMode"])
+        expect(doc).not.toHaveProperty(k);
+      expect(taskDocOf({ ...task, failures: 0, files: [] })).toEqual(doc);
+    });
+
+    it("caps files at 30 entries and names at 60 characters", () => {
+      const files = Array.from({ length: 35 }, (_, i) => ({ name: `f${i}`.padEnd(70, "x"), bytes: i, by: "Mo" }));
+      const doc = taskDocOf({ ...task, files })!;
+      expect(doc.files).toHaveLength(30);
+      expect(doc.files![0]!.name).toHaveLength(60);
+      // A hand-written document with over-long names loses those entries on read.
+      expect(readRoomTaskDoc({ ...(wire(doc) as object), files: wire(files) })!.files).toBeUndefined();
+    });
+
+    it("each wrong field drops only itself", () => {
+      const good = wire(taskDocOf(full)) as Record<string, unknown>;
+      const bad: Record<string, unknown> = {
+        paused: { at: "x" },
+        failures: 1.5,
+        needsYou: { reason: 5, at: 1 },
+        files: "nope",
+        plan: { state: "weird" },
+        planMode: { first: "yes", by: "decider", reason: "r" },
+      };
+      for (const [k, v] of Object.entries(bad)) {
+        const read = readRoomTaskDoc({ ...good, [k]: v });
+        expect(read, k).not.toBeNull();
+        expect(read, k).not.toHaveProperty(k);
+        for (const other of Object.keys(bad)) if (other !== k) expect(read, other).toHaveProperty(other);
+      }
+      expect(readRoomTaskDoc({ ...good, planMode: { first: false, by: "robot", reason: "r" } })).not.toHaveProperty(
+        "planMode",
+      );
+      const mixed = [
+        { name: "ok", bytes: 1, by: "Mo" },
+        { name: "", bytes: 1, by: "Mo" },
+        { name: "x", bytes: -1, by: "Mo" },
+        7,
+      ];
+      expect(readRoomTaskDoc({ ...good, files: mixed })!.files).toEqual([{ name: "ok", bytes: 1, by: "Mo" }]);
+      expect(readRoomTaskDoc({ ...good, failures: 0 })).not.toHaveProperty("failures");
+    });
+  });
+
   it("room-sync re-exports the very same functions", () => {
     expect(roomSync.readRoomDoc).toBe(readRoomDoc);
     expect(roomSync.readInboxDoc).toBe(readInboxDoc);

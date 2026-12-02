@@ -347,6 +347,32 @@ describe("the Room reaches Members", () => {
     expect(tasks.find((t) => t.id === task.id)).toMatchObject({ state: "done", result: "Footer links fixed." });
   });
 
+  it("a Task's pause, failures and plan fields reach Members when they change (19.18)", async () => {
+    const msg = host.room.personPost(host.project.id, "Tidy the settings page");
+    const task = host.tasks.fromMessage(host.project.id, msg.id);
+    await host.sync.idle();
+    clock.now += 1_000;
+    const next = {
+      ...task,
+      paused: { at: clock.now },
+      failures: 2,
+      plan: { state: "proposed" as const, priorMode: "acceptEdits" },
+      updatedAt: clock.now,
+    };
+    host.store.saveRoomTask({
+      id: task.id,
+      projectId: host.project.id,
+      messageId: task.messageId,
+      data: JSON.stringify(next),
+      updatedAt: clock.now,
+    });
+    host.tasks.emit("task", { projectId: host.project.id, task: next });
+    await host.sync.idle();
+    const seen = (await bSync.page(pondId)).tasks.find((t) => t.id === task.id);
+    expect(seen).toMatchObject({ paused: { at: clock.now }, failures: 2, plan: { state: "proposed" } });
+    expect(JSON.stringify(seen)).not.toContain("priorMode");
+  });
+
   it("the cloud keeps the whole Room, not the newest 200: older pages walk back by seq", async () => {
     for (let i = 0; i < BULK_POSTS; i++) host.room.personPost(host.project.id, `bulk ${i}`);
     await host.sync.idle();
