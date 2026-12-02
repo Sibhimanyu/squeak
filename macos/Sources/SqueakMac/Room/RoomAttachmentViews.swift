@@ -198,137 +198,34 @@ final class RoomAttachmentStore {
     }
 }
 
-/// A message's pictures (one keeps its shape up to 240 pt, several make a small grid) and files (chips), under its words.
+/// A message's pictures and files, under its words: one chip each (`RoomAttachmentChip`), a thumbnail, the name and the size.
 struct RoomAttachmentsView: View {
     let attachments: [RoomAttachment]
     let pending: Bool
     var alignment: HorizontalAlignment = .leading
     @Environment(AppModel.self) private var model
-    @State private var preview: URL?
-
-    private var pictures: [RoomAttachment] { attachments.filter { $0.kind == .image } }
-    private var files: [RoomAttachment] { attachments.filter { $0.kind == .file } }
 
     var body: some View {
         VStack(alignment: alignment, spacing: 6) {
-            if !pictures.isEmpty { grid }
-            ForEach(files) { f in chip(f) }
+            ForEach(attachments) { a in RoomAttachmentChip(attachment: a, pending: pending, open: { open(a) }, reveal: { reveal(a) }) }
         }
         .opacity(pending ? 0.6 : 1)
-        .sheet(item: $preview) { url in RoomAttachmentPreview(url: url) { preview = nil } }
     }
 
-    private var grid: some View {
-        let sizes = RoomAttachmentGrid.sizes(naturals: pictures.map(\.pixelSize))
-        let columns = RoomAttachmentGrid.columns(count: pictures.count)
-        return LazyVGrid(
-            columns: Array(repeating: GridItem(.fixed(sizes[0].width), spacing: RoomAttachmentGrid.spacing), count: columns),
-            alignment: .leading, spacing: RoomAttachmentGrid.spacing
-        ) {
-            ForEach(Array(pictures.enumerated()), id: \.element.id) { i, a in
-                RoomPicture(attachment: a, size: sizes[i], pending: pending) { open(a) }
-            }
-        }
-        .frame(width: columns == 1 ? sizes[0].width : RoomAttachmentGrid.maxWidth, alignment: .leading)
-    }
-
-    private func chip(_ a: RoomAttachment) -> some View {
-        Button { open(a) } label: {
-            HStack(spacing: 8) {
-                Image(nsImage: NSWorkspace.shared.icon(for: UTType(filenameExtension: (a.name as NSString).pathExtension) ?? .data))
-                    .resizable().frame(width: 20, height: 20)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(verbatim: a.name).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
-                    Text(verbatim: RoomAttachmentText.size(a.size)).font(.system(size: 12)).foregroundStyle(Theme.subtle)
-                }
-            }
-            .padding(.horizontal, 10).padding(.vertical, 6).frame(maxWidth: 260, alignment: .leading)
-            .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.squeakPlain).disabled(a.isLocal)
-        .contextMenu { if !a.isLocal { Button("Show in Finder") { reveal(a) } } }
-        .help("Open \(a.name)")
-        .accessibilityLabel(RoomAttachmentText.label(a))
-    }
-
+    /// Images, PDFs and documents open as a Pond tab in Squeak's viewer (`ImageChipOpen`); other files in the system's app.
     private func open(_ a: RoomAttachment) {
-        guard !a.isLocal else { return }
-        Task { if let url = await RoomAttachmentStore.shared.file(for: a, host: model.nativeHost) { preview = url } }
+        guard RoomChipPlan.opens(a) else { return }
+        let route = RoomChipPlan.route(for: a)
+        Task {
+            guard let url = await RoomAttachmentStore.shared.file(for: a, host: model.nativeHost) else { return }
+            switch route {
+            case .pondTab: if !model.openImage(path: url.path) { NSWorkspace.shared.open(url) }
+            case .system: NSWorkspace.shared.open(url)
+            }
+        }
     }
 
     private func reveal(_ a: RoomAttachment) {
         Task { if let url = await RoomAttachmentStore.shared.file(for: a, host: model.nativeHost) { NSWorkspace.shared.activateFileViewerSelecting([url]) } }
-    }
-}
-
-extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
-
-/// One picture of a bubble: its frame is fixed by `RoomAttachmentGrid`, the image fills it once loaded.
-private struct RoomPicture: View {
-    let attachment: RoomAttachment
-    let size: CGSize
-    let pending: Bool
-    let open: () -> Void
-    @Environment(AppModel.self) private var model
-    @State private var image: NSImage?
-    /// The fetch came back empty: the tile offers Retry instead of staying grey.
-    @State private var failed = false
-    @State private var attempt = 0
-
-    init(attachment: RoomAttachment, size: CGSize, pending: Bool, open: @escaping () -> Void) {
-        self.attachment = attachment; self.size = size; self.pending = pending; self.open = open
-        _image = State(initialValue: RoomAttachmentStore.shared.cachedImage(attachment))
-    }
-
-    var body: some View {
-        Button(action: { if failed && image == nil { failed = false; attempt += 1 } else { open() } }) {
-            ZStack {
-                Theme.surface
-                if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
-                else if failed {
-                    VStack(spacing: 4) {
-                        Image(systemName: "arrow.clockwise").font(.system(size: 14, weight: .medium))
-                        Text(RoomPictureWords.retry).font(.system(size: 12, weight: .medium))
-                    }.foregroundStyle(Theme.muted)
-                }
-                else if pending || !attachment.isLocal { ProgressView().controlSize(.small) }
-            }
-            .frame(width: size.width, height: size.height)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.squeakPlain).disabled(attachment.isLocal)
-        .help("Open \(attachment.name)")
-        .accessibilityLabel(failed && image == nil ? RoomPictureWords.failedLabel(attachment) : RoomAttachmentText.label(attachment))
-        .accessibilityHint(failed && image == nil ? "Tries to load it again" : "Opens a preview")
-        .task(id: "\(attachment.id)#\(attempt)") {
-            guard image == nil, !attachment.isLocal else { return }
-            image = await RoomAttachmentStore.shared.image(for: attachment, host: model.nativeHost)
-            failed = image == nil
-        }
-    }
-}
-
-/// Squeak's document viewer in a sheet: the same one the file viewer uses for a file it cannot read as text.
-private struct RoomAttachmentPreview: View {
-    let url: URL
-    let close: () -> Void
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(verbatim: url.lastPathComponent).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1)
-                Spacer()
-                Button("Open") { NSWorkspace.shared.open(url) }.buttonStyle(.squeakPlain).font(.system(size: 13)).foregroundStyle(Theme.muted)
-                Button("Done", action: close).keyboardShortcut(.cancelAction)
-            }
-            .padding(12)
-            DocumentViewer(url: url)
-        }
-        .frame(minWidth: 560, idealWidth: 720, minHeight: 420, idealHeight: 560)
-        .background(Theme.bg)
     }
 }
