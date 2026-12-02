@@ -23,7 +23,7 @@ Split along the suggested seam, one file per PR, tests moved alongside.
 - `src/flotilla/service.ts` (4,491) — publish/invite, members, threads, timeline sync as separate services
 - `ios/SqueakCore/Sources/SqueakUI/AppModel.swift` (3,497) — extensions per feature (sessions, channel, settings,
   ponds) in their own files
-- `src/squeak/app.ts` — 05.12 done in part: 2,880 → 1,401 lines; voice (`src/voice/voice-host.ts`), Telegram (`src/telegram/telegram-host.ts`) and Cliq (`src/cliq/cliq-host.ts`) wiring and `addonConfigFor` (`src/squeak/addon-config.ts`) are out. Next cut (05.12c): the awake/heat/hotspot/lid/power group, then the `setControl` table and the phone bridge deps into their own files
+- `src/squeak/app.ts` — 05.12 done: 2,880 → 816 lines; voice (`src/voice/voice-host.ts`), Telegram (`src/telegram/telegram-host.ts`), Cliq (`src/cliq/cliq-host.ts`), `addonConfigFor` (`src/squeak/addon-config.ts`), the awake/heat/hotspot/lid/energy group (`src/squeak/machine-host.ts`; slice 05.13 moves it to `src/machine/`), the `setControl` table (`src/squeak/control-table.ts`) and the phone bridge deps (`src/squeak/remote-deps.ts`) are out. Each takes an explicit input object; `app.ts` keeps construction order, the shared settings helpers and `start`/`stop`
 - `src/fleet/hook-ingress.ts` (about 500 after 04.6) — done: `/control/*` routes are tables in `src/fleet/control/`; `/hook` and `/state` stay
 - `ios/SqueakCore/Sources/SqueakCore/Models.swift` (2,552) — one file per model family (session, view, commands, ponds)
 - `ios/SqueakCore/Sources/SqueakUI/SessionView.swift` (2,461) — subviews (header, feed rows, composer) in own files

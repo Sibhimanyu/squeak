@@ -1,16 +1,11 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { HttpAccountRelay } from "../cloud/account.js";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import type { ChangeSet } from "../fleet/diff-view.js";
-import type { FleetDucklings, FleetSession } from "../fleet/types.js";
+import type { FleetDucklings } from "../fleet/types.js";
 import { PondStreamsFeed } from "../fleet/pond-streams-feed.js";
 import type { PondMemoryWire } from "../shared/shapes.js";
-import { readArchiveRequest, setThreadArchived, type ThreadArchiveResult } from "../fleet/thread-archive.js";
-import { applyProjectCorrection, ProjectInference, readKnownPonds } from "../fleet/project-inference.js";
-import { workFolder } from "../fleet/session-folder.js";
+import { setThreadArchived, type ThreadArchiveResult } from "../fleet/thread-archive.js";
+import { ProjectInference, readKnownPonds } from "../fleet/project-inference.js";
 import { fileURLToPath } from "node:url";
 import { startupPhase } from "./startup.js";
 import { appOwnsSignals, shutdownOnSignals } from "./early-listen.js";
@@ -22,17 +17,8 @@ import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { ClaudeLimitsRefresher } from "../fleet/claude-limits-refresh.js";
 import { ClaudeAccountSwitcher } from "../fleet/claude-accounts.js";
 import { fetchClaudeUsage } from "../fleet/claude-usage-api.js";
-import { Caffeinator } from "../fleet/caffeinate.js";
-import { applyAwakeAction, type AwakeEnd, AwakeSession, readAwakeAction } from "../fleet/awake-session.js";
-import { LidSleepGuard, SUDOERS_PATH, sudoersRule } from "../fleet/lid-sleep.js";
-import type { SqueakMachine } from "./machine.js";
-import { ensureBackstop } from "../fleet/awake-backstop.js";
-import { awakeRules, readPower, type PowerReading } from "../fleet/power-monitor.js";
-import { LidActions, readOpenSettings, readSettings as readLidActionSettings } from "../fleet/lid-actions.js";
-import { readPendingAsk } from "../fleet/question.js";
-import { readPhoneImage } from "../remote/phone-image.js";
 import { ChatPresetsStore } from "../fleet/chat-presets.js";
-import { SendDefaultStore, resolveSendMode } from "../fleet/send-default.js";
+import { SendDefaultStore } from "../fleet/send-default.js";
 import {
   channelFilter,
   NotifySettingsStore,
@@ -42,32 +28,14 @@ import {
   type NotifyChannel,
 } from "../fleet/notify-settings.js";
 import { RoomMomentNotifier } from "../fleet/room-moments.js";
-import { HOTSPOT_PHONE_RECENT_MS, HotspotFailover, macHotspotSystem, readHotspotRequest } from "../fleet/hotspot.js";
-import {
-  FANS_HELPER_PRIVILEGED,
-  FANS_SUDOERS_PATH,
-  fansSudoersRule,
-  HEAT_CHECK_MS,
-  HeatGovernor,
-  macHeatSystem,
-} from "../fleet/heat.js";
-import { MacControls, macControlsSystem } from "../fleet/mac-controls.js";
-import { macTabsSystem, WindowTabs } from "../fleet/window-tabs.js";
 import { UsageStats } from "../fleet/usage-stats.js";
-import { POWER_SUDOERS_PATH, PowerMode, isPowerChoice, powerSudoersRule, powerSystem } from "../fleet/power-mode.js";
-import { answerControl } from "../fleet/answer.js";
 import { HooksSetup } from "../fleet/hooks-setup.js";
 import { externalHookAgents } from "../fleet/external-hooks.js";
 import { FleetController } from "../fleet/fleet-controller.js";
 import { HandsGrantsReader } from "../fleet/hands-grants.js";
-import { readActivity } from "../fleet/activity.js";
 import { BackgroundWorkReader } from "../fleet/background-work.js";
 import { SubagentActivityReader } from "../fleet/subagent-activity.js";
-import { parseChoices } from "../fleet/choices.js";
-import { isLooping } from "../fleet/attention.js";
-import { loopingSteer } from "../fleet/looping.js";
-import { FleetReplyRouter, replyTargetFor } from "../fleet/reply-router.js";
-import { newChatControl } from "../fleet/new-chat.js";
+import { FleetReplyRouter } from "../fleet/reply-router.js";
 import type { HooksDeps } from "../fleet/control/hooks.js";
 import { AddonHost } from "../addon-host.js";
 import { addonConfigFor, type AddonConfigSource } from "./addon-config.js";
@@ -84,20 +52,22 @@ import { MirrorStore } from "../remote/mirror-store.js";
 import { createFleetRuntime, type FleetRuntime } from "../fleet/runtime.js";
 import { defaultHookInstallPaths } from "../fleet/hook-install.js";
 import { NativeReplier } from "../fleet/native-reply.js";
-import { NativePhone } from "../fleet/native-phone.js";
 import { NativeHostClient, tokenFromFile } from "../native/client.js";
 import { DEFAULT_HOST_PORT } from "../native/server.js";
 import { NotificationChoicesStore, noticeWanted } from "../native/notification-choices.js";
 import { TelegramAvatar } from "../telegram/avatar.js";
-import { channelsControl, TelegramStatus } from "./telegram-status.js";
+import { TelegramStatus } from "./telegram-status.js";
 import { TelegramHost } from "../telegram/telegram-host.js";
 import { createCliqChannel } from "../cliq/cliq-host.js";
 import { hookStatus } from "./hook-status.js";
 import { VoiceHost } from "../voice/voice-host.js";
+import { MachineHost } from "./machine-host.js";
+import type { SqueakMachine } from "./machine.js";
+import { controlTable } from "./control-table.js";
+import { remoteBridgeDeps } from "./remote-deps.js";
 import { claimPath, OrphanWatch, realOrphanWatchDeps } from "./orphan-watch.js";
 import { loadMacVersion } from "../cloud/client-version.js";
 import { ChannelsSetup, RESTART_DELAY_MS } from "./channels-setup.js";
-import { flags } from "./flags.js";
 import { resolveSqueakEnvPath } from "./paths.js";
 import { TelegramClient } from "../telegram/client.js";
 import { logger } from "../utils/logger.js";
@@ -184,127 +154,32 @@ export class SqueakApp {
   private readonly claudeRefresher: ClaudeLimitsRefresher;
   /** What Squeak Hands holds, for the Mac app's permission explainer (GET /control/hands/grants). */
   private readonly handsGrants = new HandsGrantsReader();
-  /** Keeps the Mac awake while an agent works, and while plugged in (SQUEAK_CAFFEINATE). */
-  private readonly caffeinator: Caffeinator;
-  /** Joins the iPhone's hotspot when the Mac's internet drops while something needs it. */
-  private readonly hotspot: HotspotFailover;
+  /** The Mac's awake session, heat, hotspot, lid, energy mode and controls (machine-host.ts). */
+  private readonly machine: MachineHost;
   private projectIconsTimer: NodeJS.Timeout | null = null;
-  /** The user's awake session (menu bar, window, phone); held through the caffeinator. */
-  private readonly awake: AwakeSession;
-  /** What a closed lid does during a lid session: display off, mute, Low Power Mode, pause chat apps. */
-  private readonly lidActions: LidActions;
-  private lidRuleTimer: NodeJS.Timeout | null = null;
-  private safetyTimer: NodeJS.Timeout | null = null;
-  /** Temperatures and fans while an awake session runs (fleet/heat.ts). */
-  private readonly heat: HeatGovernor;
-  private heatTimer: NodeJS.Timeout | null = null;
-  /** Volume and brightness every 2 s while a phone is on the direct path, so a Mac-side change shows live. */
-  private liveControlsTimer: NodeJS.Timeout | null = null;
   /** Detailed usage for the phone's Usage › Details (fleet/usage-stats.ts). */
   private readonly usageStats: UsageStats;
-  /** Volume, brightness and fans from the phone's Mac controls page (fleet/mac-controls.ts). */
-  private readonly controls: MacControls;
-  /** Automatic, Low Power or High Power from the phone (fleet/power-mode.ts). */
-  private readonly energy: PowerMode;
-  /** The Mac's last battery/heat/lid reading, for the phone; refreshed once a minute. */
-  private power: PowerReading | null = null;
-  private unwatchCaffeinate: (() => void) | null = null;
   /** The Telegram poll loop and handlers (src/telegram/telegram-host.ts); null without a bot token. */
   private telegramHost: TelegramHost | null = null;
   private stopped = false;
   /** Cleans up if Squeak.app is dragged to the Trash; armed only for an app-managed daemon (app-install.json). */
   private orphanWatch: OrphanWatch | null = null;
 
-  /** The Mac-changing calls; production leaves every one at its real default (squeak/machine.ts). */
-  private readonly machine: SqueakMachine;
-
   constructor(config: SqueakConfig, machine: SqueakMachine = {}) {
     this.config = config;
-    this.machine = machine;
-    this.caffeinator = new Caffeinator(machine.caffeinateSpawn);
-    const lidGuard = new LidSleepGuard({
-      journalPath: path.join(config.supportDir, "lid-journal.json"),
-      ...(machine.lidSleepRun ? { run: machine.lidSleepRun } : {}),
-      // High Power picked on the phone: heat and safety rules go back to it, not to battery's switch.
-      powerPick: () => this.energy.pick,
-    });
-    this.energy = new PowerMode({
-      file: path.join(config.supportDir, "power-mode.json"),
-      system: machine.power ?? powerSystem(),
-      override: lidGuard,
-      onChange: () => this.remote?.changed(),
-    });
-    this.awake = new AwakeSession({
-      path: path.join(config.supportDir, "keep-awake.json"),
-      hold: (on) => this.caffeinator.setKeepAwake(on),
-      lid: lidGuard,
-      onChange: () => {
-        this.remote?.changed();
-        // A session starting or ending changes which mode's actions apply; no need to wait for the poll.
-        void this.lidActions?.check();
-      },
-      onEnd: (end) => this.announceAwakeEnd(end),
-      // Sleep left disabled (a failed restore, another tool's disable, a bit put back mid-session).
-      onWarning: (text) => this.announce(text),
-    });
     this.addons = addonHost ?? new AddonHost(config.supportDir);
-    this.hotspot = new HotspotFailover({
-      settingsPath: path.join(config.supportDir, "hotspot.json"),
-      system: machine.hotspot ?? macHotspotSystem(config.handsAppPath),
-      // An awake session, an agent at work, or a phone that looked at this Mac lately: the times a lost connection
-      // costs something. A phone that was just here is the one that will want to reach it again.
-      wanted: () =>
-        this.awake.active ||
-        this.runtime?.monitor.snapshot.active.some((s) => s.state === "working") === true ||
-        this.remote?.phoneSeenWithin(HOTSPOT_PHONE_RECENT_MS) === true,
-      onChange: () => this.remote?.changed(),
-      notify: (text) => this.announce(text),
+    this.machine = new MachineHost({
+      config,
+      effects: machine,
+      addons: this.addons,
+      changed: () => this.remote?.changed(),
+      announce: (text) => this.announce(text),
+      workingChat: () => this.runtime?.monitor.snapshot.active.some((s) => s.state === "working") === true,
+      phoneSeenWithin: (ms) => this.remote?.phoneSeenWithin(ms) === true,
+      phoneLive: () => this.localChannel?.hasPhone() === true && this.remote?.isPhoneOpen() === true,
+      phoneOpen: () => this.remote?.isPhoneOpen() === true,
     });
-    this.heat = new HeatGovernor({
-      // The Mac app bundles the reader; a hand-built one in the support folder works too.
-      system:
-        machine.heat ??
-        macHeatSystem([
-          "/Applications/Squeak.app/Contents/Helpers/squeak-fans",
-          path.join(config.supportDir, "squeak-fans"),
-        ]),
-      journalPath: path.join(config.supportDir, "heat-journal.json"),
-      setLowPower: (want, why) => void this.awake.setHeat(want, why),
-      end: (why) => this.awake.end("heat", why),
-      notify: (text) => this.announce(text),
-      onChange: () => this.remote?.changed(),
-    });
-    const readers = [
-      "/Applications/Squeak.app/Contents/Helpers/squeak-fans",
-      path.join(config.supportDir, "squeak-fans"),
-    ];
-    const appsHelpers = [
-      "/Applications/Squeak.app/Contents/Helpers/squeak-apps",
-      path.join(config.supportDir, "squeak-apps"),
-    ];
-    const controlsSystem = machine.controls ?? macControlsSystem(readers, appsHelpers, config.handsAppPath);
-    // The front app's tabs: a host app's workspaces and chats from its add-on, any other app's through Squeak Hands.
-    const tabs = new WindowTabs(
-      macTabsSystem({
-        handsAppPath: config.handsAppPath,
-        front: async () => {
-          const front = (await controlsSystem.running())?.find((app) => app.active);
-          return front ? { id: front.id, name: front.name } : null;
-        },
-        hosts: () => this.addons.frontApps(),
-      }),
-    );
-    this.controls = new MacControls(controlsSystem, this.heat, () => this.remote?.changed(), this.energy, tabs);
     this.usageStats = new UsageStats({ cachePath: path.join(config.supportDir, "usage-stats.json") });
-    this.lidActions = new LidActions({
-      settingsPath: path.join(config.supportDir, "awake-settings.json"),
-      journalPath: path.join(config.supportDir, "lid-actions.json"),
-      setLowPowerWanted: (wanted) => void this.awake.setLidLowPower(wanted),
-      lidSessionOn: () => this.awake.state?.lidStatus === "on",
-      sessionOn: () => this.awake.active,
-      holdScreen: (on) => this.holdScreen(on),
-      ...(machine.lidActionsRun ? { run: machine.lidActionsRun } : {}),
-    });
     this.telegram = config.botToken ? new TelegramClient(config.botToken) : null;
     const telegram = this.telegram;
     this.telegramAvatar = new TelegramAvatar({ telegram });
@@ -536,125 +411,51 @@ export class SqueakApp {
     const localMirror = cloudStore && config.remoteLocal ? new MirrorStore(cloudStore) : null;
     this.remote =
       bridgeProjectId && cloudStore
-        ? new RemoteBridge({
-            configPath: path.join(config.supportDir, "remote.json"),
-            projectId: bridgeProjectId,
-            // The Realtime Database when configured: streamed, billed by bytes not reads.
-            store: localMirror ?? cloudStore,
-            localEndpoint: () => this.localChannel?.endpoint() ?? null,
-            onDevicesChanged: () => void this.localChannel?.refresh(),
-            databaseUrl: cloudLocation?.provider === "catalyst" ? null : config.remoteDatabaseUrl,
-            location: () => this.cloud?.location ?? null,
-            preferredChannelId: () => readCloudConfig(config.supportDir)?.hosted?.macId ?? null,
-            accountRelay: () => {
-              const location = this.cloud?.location;
-              return location?.provider === "catalyst"
-                ? new HttpAccountRelay(location.relayUrl, location.relayKey, undefined, location.hosted === true)
-                : null;
-            },
-            // A device of the linked account added without a code: always told (a security event, not muted).
-            onOwnDeviceAdded: ({ text }) => this.announce(text),
-            replier: this.router,
-            // Squeak's own chats: the open request in full, answering it, starting a chat (src/fleet/native-phone.ts).
-            native: new NativePhone({
-              dbPath: path.join(config.supportDir, "native.db"),
-              baseUrl: `http://127.0.0.1:${Number.parseInt(process.env.SQUEAK_HOST_PORT ?? "", 10) || DEFAULT_HOST_PORT}`,
-              tokenPath: defaultHookInstallPaths(config.supportDir).tokenPath,
-              models: () => this.addons.chatModels(),
+        ? new RemoteBridge(
+            remoteBridgeDeps({
+              config,
+              projectId: bridgeProjectId,
+              // The Realtime Database when configured: streamed, billed by bytes not reads.
+              store: localMirror ?? cloudStore,
+              cloudLocation,
+              cloud: this.cloud,
+              localChannel: () => this.localChannel,
+              addons: this.addons,
+              router: this.router,
+              runtime: this.runtime,
+              subagents: this.subagents,
+              claudeLimits: () => this.claudeLimits?.latest() ?? null,
+              // The phone's Refresh on Usage: the same once-a-minute refresher as the Mac's button.
+              refreshUsage: () => this.claudeRefresher.refresh(),
+              usageStats: this.usageStats,
+              machine: this.machine,
+              telegramAvatar: this.telegramAvatar,
+              channelsSetup: this.channelsSetup,
+              voice: this.voiceHost.phone(),
+              notify: {
+                state: () => this.notifyView(),
+                apply: (request) => this.applyNotify(request),
+              },
+              sendDefault: {
+                state: () => this.sendDefault.mode,
+                apply: (request) => this.applySendDefault(request),
+              },
+              claudeAccounts: {
+                state: () => this.claudeAccountsView(),
+                apply: (request) => this.applyClaudeAccount(request),
+              },
+              presets: {
+                state: () => this.chatPresets.snapshot(),
+                apply: (request) => this.applyPresets(request),
+              },
+              // A signed phone may start a chat in a listed workspace; the bridge re-reads the list per command.
+              answers,
+              archiveThread: (key, archived) => this.setThreadArchived(key, archived),
+              newChatHost: () => this.newChatHost(),
+              announce: (text) => this.announce(text),
+              hostOff: HOST_OFF,
             }),
-            snapshot: () => this.runtime.monitor.snapshot,
-            onSnapshot: (listener) => this.runtime.monitor.onSnapshot(listener),
-            activity: (session) =>
-              session.transcriptPath ? readActivity(session.agent, session.transcriptPath) : null,
-            background: (session) =>
-              session.transcriptPath ? this.subagents.tasks(session.transcriptPath, Date.now(), session.agent) : [],
-            subagentActivity: (session, taskId, limit, stepChars) =>
-              session.transcriptPath
-                ? this.subagents.read(session.transcriptPath, taskId, Date.now(), { limit, stepChars }, session.agent)
-                : null,
-            // A question's prompts, or a plan waiting on approval with its text (the phone's plan card).
-            question: (session) =>
-              session.agent === "claude" && session.transcriptPath ? readPendingAsk(session.transcriptPath) : null,
-            liveActivity: (session, limit, stepChars) =>
-              session.transcriptPath ? readActivity(session.agent, session.transcriptPath, limit, { stepChars }) : null,
-            verbose: config.remoteVerbose,
-            // The phone's "what changed": the same reader Telegram's diff pages use.
-            diff: this.runtime.diff,
-            // An image a chat's agent showed, for the phone: only inside that chat's workspace.
-            image: (source, cwd, root) => readPhoneImage(source, cwd, {}, root),
-            // What enabled add-ons add to the phone: view fields, command kinds, pictures and media (RasanAI).
-            addonPhone: this.addons.remotePhone(),
-            claudeLimits: () => this.claudeLimits?.latest() ?? null,
-            // The phone's Refresh on Usage: the same once-a-minute refresher as the Mac's button.
-            refreshUsage: () => this.claudeRefresher.refresh(),
-            stats: (range, agent) => this.usageStats.view(range, agent),
-            controls: {
-              state: () => this.controls.state,
-              apply: (change) => this.controls.apply(change),
-            },
-            hotspot: {
-              state: () => this.hotspot.state,
-              apply: (request) => this.applyHotspot(request),
-            },
-            telegramAvatar: { apply: (request) => this.telegramAvatar.apply(request) },
-            channelsSetup: {
-              state: () => this.channelsSetup.state(),
-              telegram: (change) => this.channelsSetup.telegram(change),
-              cliq: (change) => this.channelsSetup.cliq(change),
-            },
-            voice: this.voiceHost.phone(),
-            notify: {
-              state: () => this.notifyView(),
-              apply: (request) => this.applyNotify(request),
-            },
-            sendDefault: {
-              state: () => this.sendDefault.mode,
-              apply: (request) => this.applySendDefault(request),
-            },
-            claudeAccounts: {
-              state: () => this.claudeAccountsView(),
-              apply: (request) => this.applyClaudeAccount(request),
-            },
-            presets: {
-              state: () => this.chatPresets.snapshot(),
-              apply: (request) => this.applyPresets(request),
-            },
-            awake: {
-              state: () => this.awake.state,
-              lidReady: () => this.awake.lidReady,
-              power: () => (this.power ? phonePower(this.power) : null),
-              heat: () => phoneHeat(this.heat, this.awake.active),
-              apply: (request) => this.applyAwake(request),
-              lidActions: () => this.lidActions.settings,
-              openActions: () => this.lidActions.openSettings,
-              rules: () => awakeRules(config.awakeSafety),
-              lastEnd: () => this.awake.lastEnd,
-              sleepProblem: () => this.awake.sleepProblem,
-            },
-            // A signed phone may start a chat in a listed workspace; the bridge re-reads the list per command.
-            answerer: answers,
-            projectIcons: () => this.addons.projectIcons()?.current() ?? {},
-            renamer: { rename: (sessionId, title) => this.router.rename(sessionId, title) },
-            archiver: { archive: (key, archived) => this.setThreadArchived(key, archived) },
-            closer: { close: (sessionId) => this.router.close(sessionId) },
-            addons: () => this.addons.enabledIds(),
-            workspaceActions: {
-              repos: () => this.addons.workspaceActions()?.repos() ?? [],
-              archive: async (workspaceId) =>
-                this.addons.workspaceActions()?.archive(workspaceId) ?? { ok: false, reason: HOST_OFF },
-              create: async (repoId) =>
-                this.addons.workspaceActions()?.create(repoId) ?? { ok: false, reason: HOST_OFF },
-              prPrompt: (workspaceId) => this.addons.workspaceActions()?.prPrompt(workspaceId) ?? null,
-            },
-            newChat: {
-              workspaces: () => this.newChatHost()?.workspaces(20) ?? [],
-              models: () => this.addons.chatModels(),
-              start: async (args) =>
-                this.newChatHost()
-                  ? newChatControl(this.newChatHost()!).startChat(args)
-                  : { ok: false, reason: HOST_OFF },
-            },
-          })
+          )
         : null;
     const bridge = this.remote;
     this.localChannel =
@@ -669,236 +470,46 @@ export class SqueakApp {
 
     // The Mac app answers chats through the same replier as Telegram, over
     // the loopback ingress, gated by the hook token.
-    this.runtime.ingress.setControl({
-      ...answerControl(answers),
-      cloud: { handle: (method, route, body) => this.cloudControl.handle(method, route, body) },
-      remote: async (action, deviceId, body) => {
-        // The Mac app's sign-in on Squeak's hosted cloud: `{ token }` (an account token) sets this Mac up, with or
-        // without a phone channel yet. A ticket (`{ ticket }`) links the account on a channel that already exists.
-        if (action === "account-link" && body && typeof body === "object" && "token" in body) {
-          const unreadable = { ok: false as const, reason: "That sign-in could not be read. Sign in again." };
-          const keys = Object.keys(body);
-          if (keys.length === 1) return this.hosted.signIn((body as { token: unknown }).token);
-          // One browser pass: the page's ticket and token together. Provision first, then link the ticket on the
-          // channel the hosted relay gives this Mac (held across the restart a brand-new Mac makes).
-          const both = body as { ticket?: unknown; token?: unknown };
-          if (
-            keys.length !== 2 ||
-            typeof both.ticket !== "string" ||
-            both.ticket.length === 0 ||
-            both.ticket.length > 512 ||
-            typeof both.token !== "string" ||
-            both.token.length > 1024
-          )
-            return unreadable;
-          const current = this.cloud?.location ?? null;
-          if (current && !(current.provider === "catalyst" && current.hosted)) {
-            return { ok: false as const, reason: "Update Squeak, then sign in again." };
-          }
-          this.hosted.holdTicket(both.ticket);
-          const signed = await this.hosted.signIn(both.token);
-          if (!signed.ok) {
-            this.hosted.dropTicket();
-            return signed;
-          }
-          const linked = await this.linkHeldTicket();
-          return linked ?? signed;
-        }
-        const remote = this.remote;
-        if (!remote && action === "account") {
-          // A brand-new Mac has no channel yet; the hosted cloud is what it signs in to.
-          return { linked: false, signInUrl: this.hosted.view().signInUrl };
-        }
-        if (!remote) {
-          return { configured: false, available: false };
-        }
-        switch (action) {
-          case "status":
-            return { available: true, ...(remote.status() as object) };
-          case "approve":
-            return { ok: deviceId ? await remote.approve(deviceId) : false };
-          case "reject":
-            return { ok: deviceId ? await remote.reject(deviceId) : false };
-          case "revoke":
-            return { ok: deviceId ? remote.revoke(deviceId) : false };
-          case "reset":
-            remote.reset();
-            return { ok: true };
-          case "account": {
-            const state = remote.accountState();
-            return state.signInUrl || this.cloud?.location
-              ? state
-              : { ...state, signInUrl: this.hosted.view().signInUrl };
-          }
-          case "account-avatar":
-            return { avatar: await remote.accountAvatar(deviceId === "refresh") };
-          case "account-settings":
-            return remote.setAccountSettings(body);
-          case "account-unlink":
-            return remote.unlinkAccount();
-          case "account-link":
-            return remote.linkAccountFromTicket((body as { ticket?: unknown } | null)?.ticket);
-          default:
-            return { ok: false };
-        }
-      },
-      // A host's new chats and workspace actions; with none enabled these answer as an empty list / a plain refusal.
-      workspaces: () => (this.newChatHost() ? newChatControl(this.newChatHost()!).workspaces() : { workspaces: [] }),
-      startChat: async (body) =>
-        this.newChatHost() ? newChatControl(this.newChatHost()!).startChat(body) : { ok: false, reason: HOST_OFF },
-      workspaceRepos: () => this.addons.workspaceActions()?.control.workspaceRepos() ?? { repos: [] },
-      workspaceAction: async (body) =>
-        this.addons.workspaceActions()?.control.workspaceAction(body) ?? { ok: false, reason: HOST_OFF },
-      ...channelsControl(this.telegramStatus, () => ({
-        cliqOneWay: Boolean(config.cliqWebhookUrl),
-        cliqTwoWay: Boolean(config.cliqTwoWay),
-        phone: this.remote !== null,
-      })),
-      sessionMessage: (target) => {
-        const text = this.router.lastTurnText(target);
-        return { text, choices: parseChoices(text) };
-      },
-      refreshClaudeUsage: () => this.claudeRefresher.refresh(),
-      handsGrants: () => this.handsGrants.read(),
-      awake: (request) => this.applyAwake(request),
-      power: (choice) =>
-        isPowerChoice(choice)
-          ? this.energy.apply(choice)
-          : Promise.resolve({ ok: false, reason: "That energy mode isn't available." }),
-      // The same function the phone's signed `hotspot` command ends in.
-      hotspot: (request) => this.applyHotspot(request),
-      notify: { read: () => this.notifyView(), apply: (request) => this.applyNotify(request) },
-      projectCorrection: (key, request) => applyProjectCorrection(this.projectInference, key, request),
-      archiveThread: async (key, request) => {
-        const parsed = readArchiveRequest(request);
-        if (!parsed) return { ok: false, reason: "Say archived or not." };
-        return this.setThreadArchived(key, parsed.archived);
-      },
-      sendDefault: {
-        read: () => ({ mode: this.sendDefault.mode }),
-        apply: (request) => {
-          const outcome = this.applySendDefault(request);
-          return outcome.ok ? { ok: true as const, state: { mode: outcome.state } } : outcome;
-        },
-      },
-      claudeAccounts: {
-        read: () => this.claudeAccounts.list(),
-        apply: (request) => this.applyClaudeAccount(request),
-      },
-      presets: { read: () => this.chatPresets.snapshot(), apply: (request) => this.applyPresets(request) },
-      telegramAvatar: (request) => this.telegramAvatar.apply(request),
-      cliqHandlers: async () => {
-        await this.cliqHandlers.ensure();
-        return this.cliqHandlers.view();
-      },
-      cliqRetry: async () => {
-        await this.cliqHandlers.ensure(true);
-        return this.cliqHandlers.view();
-      },
-      cliqRegenerate: () => this.cliqHandlers.regenerate(),
-      fanRule: () => {
-        const rule = fansSudoersRule(os.userInfo().username);
-        return rule ? { path: FANS_SUDOERS_PATH, rule, helperPath: FANS_HELPER_PRIVILEGED } : null;
-      },
-      powerRule: () => {
-        const rule = powerSudoersRule(os.userInfo().username);
-        return rule ? { path: POWER_SUDOERS_PATH, rule } : null;
-      },
-      lidRule: () => {
-        const rule = sudoersRule(os.userInfo().username);
-        return rule ? { path: SUDOERS_PATH, rule } : null;
-      },
-      ...this.voiceHost.control(),
-      transcript: (target, limit, before) => this.router.transcript(target, limit, before),
-      activity: (key) => {
-        const session = this.runtime.monitor.snapshot.sessions.find((candidate) => candidate.key === key);
-        if (!session?.transcriptPath) return { steps: [], total: 0 };
-        // Subagents and background shells ride along for a Claude chat (fleet/background-work.ts), and a Codex chat's
-        // subagents too (fleet/codex-subagents.ts).
-        const background = this.subagents.tasks(session.transcriptPath, Date.now(), session.agent);
-        return { ...readActivity(session.agent, session.transcriptPath), ...(background.length ? { background } : {}) };
-      },
-      changes: async (key) => (await this.readChanges(key))?.changes ?? null,
-      changeFile: async (key, filePath) => {
-        const read = await this.readChanges(key);
-        if (!read) return null;
-        const patch = await this.runtime.diff.readChangePatch(
-          read.folder,
-          read.session.baseRef,
-          read.changes,
-          filePath,
-        );
-        return patch ? { path: filePath, ...patch } : null;
-      },
-      subagentActivity: (key, taskId) => {
-        const session = this.runtime.monitor.snapshot.sessions.find((candidate) => candidate.key === key);
-        if (!session?.transcriptPath) return null;
-        return this.subagents.read(session.transcriptPath, taskId, Date.now(), {}, session.agent);
-      },
-      chatModels: () => this.addons.chatModels(),
-      flags: () => flags().list(),
-      sessionAction: (sessionId, action, body) => this.router.action(sessionId, action, body),
-      queue: (sessionId) => this.router.queue(sessionId),
-      addonRoutes: [...this.addons.coreRoutes(), ...this.addons.routes()],
-      hooks: this.hooksSetup(),
-      queueAction: (sessionId, messageId, action) => this.router.queueAction(sessionId, messageId, action),
-      stopRetrying: async (target) => {
-        const session = this.runtime.monitor.snapshot.sessions.find(
-          (candidate) => candidate.key === target || candidate.hostSessionId === target,
-        );
-        if (!session?.looping || !isLooping(session)) {
-          return { status: "refused", reason: "That chat is not repeating a failing step now." };
-        }
-        // The steer comes from what the daemon saw, never from the caller; Squeak says it is Squeak.
-        const outcome = await this.router.send(
-          replyTargetFor(session),
-          `Squeak: ${loopingSteer(session.looping)}`,
-          (message) => {
-            logger.warn("stop-retrying steer failed", { target, message });
-          },
-          { mode: "steer", urgent: true },
-        );
-        return outcome.status === "started"
-          ? { ok: true, status: outcome.status }
-          : {
-              ok: false,
-              status: outcome.status,
-              reason: "reason" in outcome ? outcome.reason : "Squeak couldn't send that.",
-            };
-      },
-      reply: async (target, text, mode, answersTurn) => {
-        // A client that names the turn it answered is refused once the chat has moved on (answered on the laptop).
-        if (typeof answersTurn === "string" && this.router.lastTurnId(target) !== answersTurn) {
-          return { status: "refused", reason: "That chat has moved on, so nothing was sent." };
-        }
-        return this.router.send(
-          target,
-          text,
-          (message) => {
-            logger.warn("reply from the Mac app failed", { target, message });
-          },
-          { mode: resolveSendMode(mode, this.sendDefault.mode) },
-        );
-      },
-    });
+    this.runtime.ingress.setControl(
+      controlTable({
+        config,
+        answers,
+        cloudControl: this.cloudControl,
+        hosted: this.hosted,
+        cloud: this.cloud,
+        remote: this.remote,
+        linkHeldTicket: () => this.linkHeldTicket(),
+        addons: this.addons,
+        newChatHost: () => this.newChatHost(),
+        hostOff: HOST_OFF,
+        telegramStatus: this.telegramStatus,
+        router: this.router,
+        runtime: this.runtime,
+        subagents: this.subagents,
+        refreshClaudeUsage: () => this.claudeRefresher.refresh(),
+        handsGrants: this.handsGrants,
+        machine: this.machine,
+        projectInference: this.projectInference,
+        setThreadArchived: (key, archived) => this.setThreadArchived(key, archived),
+        notifyView: () => this.notifyView(),
+        applyNotify: (request) => this.applyNotify(request),
+        sendDefault: this.sendDefault,
+        applySendDefault: (request) => this.applySendDefault(request),
+        claudeAccounts: this.claudeAccounts,
+        applyClaudeAccount: (request) => this.applyClaudeAccount(request),
+        chatPresets: this.chatPresets,
+        applyPresets: (request) => this.applyPresets(request),
+        telegramAvatar: this.telegramAvatar,
+        cliqHandlers: this.cliqHandlers,
+        voice: this.voiceHost.control(),
+        hooks: this.hooksSetup(),
+      }),
+    );
 
     this.runtime.monitor.setWidenFinishes(() => wantsAllFinishes(this.notifySettings.settings));
     this.claudeLimits = new ClaudeLimitsStore(path.join(config.supportDir, "claude-limits.json"));
     this.runtime.setClaudeLimits(() => this.claudeLimits.latest());
-    this.runtime.setAwake(() => ({
-      state: this.awake.state,
-      lidReady: this.awake.lidReady,
-      lastEnd: this.awake.lastEnd,
-      lidActions: this.lidActions.settings,
-      openActions: this.lidActions.openSettings,
-      lidClosedNow: this.lidActions.active,
-      sleepProblem: this.awake.sleepProblem,
-      rules: awakeRules(config.awakeSafety),
-      hotspot: this.hotspot.state,
-      heat: this.heat.state,
-      power: this.energy.state,
-      sendDefault: this.sendDefault.mode,
-    }));
+    this.runtime.setAwake(() => this.machine.view(this.sendDefault.mode));
     const claudeRunner = claudeCliRunner(config.claudeBin, path.join(config.supportDir, "assistant"), (limits) =>
       this.claudeLimits.record(limits),
     );
@@ -998,46 +609,15 @@ export class SqueakApp {
     this.cliq?.start();
     this.roomMoments.start();
     this.voiceHost.start();
-    if (this.config.caffeinate) {
-      this.unwatchCaffeinate = this.runtime.monitor.onSnapshot((snapshot) => this.caffeinator.update(snapshot));
-    }
-    // The user's own switch is honoured even with SQUEAK_CAFFEINATE=off: they asked.
-    // Undoes what a previous run left behind (sleep disabled, muted, apps paused) before anything else.
-    // The session first, so the lid actions can tell a resumed lid session
-    // with the lid still shut, and keep what they did rather than undo and redo it.
-    await this.awake.restore();
-    await this.lidActions.recover();
-    await this.heat.recover();
-    void this.controls.refresh();
+    if (this.config.caffeinate) this.machine.watchFleet(this.runtime.monitor);
+    await this.machine.start();
     // The first read of every transcript (seconds, once; then only changed files), off the start's path.
     setTimeout(() => void this.usageStats.scan(), 30_000).unref?.();
-    void this.energy.refresh(true);
-    await this.hotspot.start().catch((error: unknown) =>
-      logger.warn("hotspot failover failed to start", {
-        error: error instanceof Error ? error.message : String(error),
-      }),
-    );
-    this.lidActions.start();
-    void this.refreshLidRule();
-    this.lidRuleTimer = setInterval(() => void this.refreshLidRule(), 10 * 60_000);
-    this.lidRuleTimer.unref?.();
-    // The safety rules read the battery and heat once a minute while a session runs.
-    this.safetyTimer = setInterval(() => void this.checkAwakeSafety(), 60_000);
-    this.safetyTimer.unref?.();
-    // Heat is looked at every 15 s, but acted on only during an awake session.
-    this.heatTimer = setInterval(() => void this.checkHeat(), HEAT_CHECK_MS);
-    this.heatTimer.unref?.();
-    this.liveControlsTimer = setInterval(() => {
-      if (this.localChannel?.hasPhone() && this.remote?.isPhoneOpen()) void this.controls.refresh();
-    }, 2_000);
-    this.liveControlsTimer.unref?.();
+    await this.machine.startWatching();
     // The host's repository icons, read now and every few minutes (they change when someone sets one).
     void this.refreshProjectIcons();
     this.projectIconsTimer = setInterval(() => void this.refreshProjectIcons(), 5 * 60_000);
     this.projectIconsTimer.unref?.();
-    if (this.config.caffeinateOnPower) {
-      this.caffeinator.holdOnPower();
-    }
     startupPhase("fleet");
     await this.controller.start();
     startupPhase("listening");
@@ -1086,27 +666,18 @@ export class SqueakApp {
       return;
     }
     this.stopped = true;
-    this.unwatchCaffeinate?.();
+    this.machine.stopTimers();
     this.orphanWatch?.stop();
-    if (this.lidRuleTimer) clearInterval(this.lidRuleTimer);
-    if (this.safetyTimer) clearInterval(this.safetyTimer);
-    if (this.heatTimer) clearInterval(this.heatTimer);
-    if (this.liveControlsTimer) clearInterval(this.liveControlsTimer);
     // Each step is logged by name if it fails or hangs, and the rest still run (the undo steps matter most:
     // heat, lid actions and awake put the Mac's sleep, fans and frozen apps back). Bounded as a whole.
     const steps: StopStep[] = [
-      { name: "controls", run: () => this.controls.stop() },
-      { name: "heat", run: () => this.heat.stop() },
+      ...this.machine.stopSteps(),
       {
         name: "project-icons timer",
         run: () => {
           if (this.projectIconsTimer) clearInterval(this.projectIconsTimer);
         },
       },
-      { name: "lid-actions", run: () => this.lidActions.stop() },
-      { name: "awake", run: () => this.awake.stop() },
-      { name: "hotspot", run: () => this.hotspot.stop() },
-      { name: "caffeinate", run: () => this.caffeinator.stop() },
       { name: "remote", run: () => this.remote?.stop() },
       { name: "hosted", run: () => this.hosted.stop() },
       { name: "local channel", run: () => this.localChannel?.stop() },
@@ -1122,7 +693,6 @@ export class SqueakApp {
     logger.info("squeak stopped");
   }
 
-  /** Hotspot failover's one entry: the phone's signed command and the Mac app's control route both end here. */
   /** Agent hooks from the Mac app (fleet/hooks-setup.ts) for the ingress's `/control/hooks*` routes. */
   private hooksSetup(): NonNullable<HooksDeps["hooks"]> {
     const setup = new HooksSetup({
@@ -1146,19 +716,6 @@ export class SqueakApp {
   private externalOn(): boolean {
     const agents = this.externalAgents();
     return agents.claude || agents.codex;
-  }
-
-  /** A session's change list for the Mac inspector, by fleet key (or its host / agent id); null when unknowable. */
-  private async readChanges(
-    key: string,
-  ): Promise<{ session: FleetSession; folder: string; changes: ChangeSet } | null> {
-    const session = this.runtime.monitor.snapshot.sessions.find(
-      (candidate) => candidate.key === key || candidate.hostSessionId === key || candidate.sourceId === key,
-    );
-    const folder = session ? workFolder(session) : null;
-    if (!session || !folder) return null;
-    const changes = await this.runtime.diff.readChanges(folder, session.baseRef);
-    return changes ? { session, folder, changes } : null;
   }
 
   /** The enabled add-on's new-chat pieces, or null when none is on. */
@@ -1216,85 +773,6 @@ export class SqueakApp {
     return outcome.ok ? { ok: true as const, state: outcome.doc } : outcome;
   }
 
-  private async applyHotspot(request: unknown) {
-    const parsed = readHotspotRequest(request);
-    return parsed
-      ? this.hotspot.apply(parsed)
-      : { ok: false as const, reason: "Not a hotspot request this Mac understands." };
-  }
-
-  /** The lid-open mode's display hold: a `caffeinate -d` child that dies with the daemon, so it cannot outlive it. */
-  private screenHold: ChildProcess | null = null;
-  private holdScreen(on: boolean): void {
-    if (this.machine.holdScreen) {
-      this.machine.holdScreen(on);
-      return;
-    }
-    if (!on) {
-      this.screenHold?.kill();
-      this.screenHold = null;
-      return;
-    }
-    if (this.screenHold && this.screenHold.exitCode === null) return;
-    const child = spawn("/usr/bin/caffeinate", ["-d", "-w", String(process.pid)], { stdio: "ignore" });
-    child.on("error", () => {
-      if (this.screenHold === child) this.screenHold = null;
-    });
-    child.unref();
-    this.screenHold = child;
-  }
-
-  private async applyAwake(request: unknown) {
-    // What a closed lid does: { action: "lid-actions", settings: { mute: false, ... } }.
-    // Lid open's: { action: "lid-actions", mode: "open", settings: { screenOn: true } }.
-    if ((request as { action?: unknown } | null)?.action === "lid-actions") {
-      const { settings, mode } = request as { settings?: unknown; mode?: unknown };
-      if (typeof settings !== "object" || settings === null) {
-        return { ok: false as const, reason: "Expected settings." };
-      }
-      if (mode !== undefined && mode !== "open" && mode !== "closed") {
-        return { ok: false as const, reason: "Mode must be open or closed." };
-      }
-      if (mode === "open") {
-        this.lidActions.updateOpenSettings(readOpenSettings({ ...this.lidActions.openSettings, ...settings }));
-      } else {
-        this.lidActions.updateSettings(readLidActionSettings({ ...this.lidActions.settings, ...settings }));
-      }
-      return { ok: true as const, state: this.awake.state };
-    }
-    // The Mac app asks after installing fan control.
-    if ((request as { action?: unknown } | null)?.action === "recheck-fans") {
-      this.heat.recheckFanControl();
-      await this.checkHeat(true);
-      return { ok: true as const, state: this.awake.state };
-    }
-    // The Mac app asks after installing the energy mode rule.
-    if ((request as { action?: unknown } | null)?.action === "recheck-power") {
-      await this.energy.refresh(true);
-      return { ok: true as const, state: this.awake.state };
-    }
-    // The Mac app asks after installing or removing the lid rule.
-    if ((request as { action?: unknown } | null)?.action === "recheck-lid") {
-      await this.refreshLidRule();
-      return { ok: true as const, state: this.awake.state };
-    }
-    const action = readAwakeAction(request);
-    if (!action) {
-      return { ok: false as const, reason: "Not a request to change the awake session." };
-    }
-    if (action.kind === "start" && action.lid) {
-      await this.refreshLidRule();
-    }
-    const outcome = applyAwakeAction(this.awake, action);
-    // A session started on 8% battery should end now, not in a minute.
-    if (outcome.ok && action.kind === "start") {
-      await this.checkAwakeSafety();
-      return { ok: true as const, state: this.awake.state };
-    }
-    return outcome;
-  }
-
-  /** Re-checks the sudoers rule; with it in, makes sure the backstop agent is there too. */
   /** Hides a thread in Squeak only, or a Squeak chat through its host (fleet/thread-archive.ts); one path for the Mac and phones. */
   private setThreadArchived(key: string, archived: boolean): Promise<ThreadArchiveResult> {
     return setThreadArchived(
@@ -1315,46 +793,6 @@ export class SqueakApp {
     }
   }
 
-  private async refreshLidRule(): Promise<void> {
-    if (!(await this.awake.refreshLidRule())) {
-      return;
-    }
-    await ensureBackstop({
-      supportDir: this.config.supportDir,
-      journalPath: path.join(this.config.supportDir, "lid-journal.json"),
-      actionsPath: path.join(this.config.supportDir, "lid-actions.json"),
-      ...(this.machine.launchctl ? { launchctl: this.machine.launchctl } : {}),
-    }).catch((error: unknown) => {
-      logger.warn("awake backstop failed", { error: error instanceof Error ? error.message : String(error) });
-    });
-  }
-
-  /** A session's look at heat; outside one, a look a minute only so surfaces have a reading. */
-  private heatLooks = 0;
-  private async checkHeat(now = false): Promise<void> {
-    // The controls page shows volume and brightness live while a phone looks.
-    if (this.remote?.isPhoneOpen()) void this.controls.refresh();
-    const active = this.awake.active;
-    if (!active && !now && this.heatLooks++ % 4 !== 0) return;
-    const power = active ? await (this.machine.readPower ?? readPower)() : this.power;
-    await this.heat.check({ battery: power?.batteryTemp ?? null, lidClosed: power?.lidClosed ?? null }, active);
-  }
-
-  private async checkAwakeSafety(): Promise<void> {
-    // Home's Mac status strip shows the current energy mode from `/state`.
-    // Refresh it with the existing minute power check so a change made in
-    // macOS (outside Squeak) does not leave the strip showing an old mode.
-    void this.energy.refresh();
-    const before = JSON.stringify(this.power && phonePower(this.power));
-    this.power = await (this.machine.readPower ?? readPower)();
-    if (JSON.stringify(phonePower(this.power)) !== before) this.remote?.changed();
-    if (!this.awake.active) {
-      return;
-    }
-    await this.awake.checkSafety(this.power, this.config.awakeSafety);
-  }
-
-  /** A safety rule ended a session: say so wherever the owner hears from Squeak. */
   /** A one-off note to every allowed Telegram chat and to Cliq. */
   private announce(text: string): void {
     for (const chatId of this.config.allowedChatIds ?? []) {
@@ -1375,17 +813,6 @@ export class SqueakApp {
     }
   }
 
-  private announceAwakeEnd(end: AwakeEnd): void {
-    if (end.reason !== "battery" && end.reason !== "heat") {
-      return;
-    }
-    const text = `Squeak let your Mac sleep again: ${end.why ?? (end.reason === "heat" ? "it was too hot" : "the battery was low")}.`;
-    for (const chatId of this.config.allowedChatIds ?? []) {
-      void this.telegram?.sendMessage(chatId, text).catch(() => undefined);
-    }
-    void this.cliqWebhook?.post(text).catch(() => null);
-  }
-
   /** Links the one-step sign-in's held ticket once this Mac's channel lives on the hosted relay; null while it cannot yet. */
   private async linkHeldTicket(): Promise<{ ok: true; email: string } | { ok: false; reason: string } | null> {
     const location = this.cloud?.location;
@@ -1395,28 +822,4 @@ export class SqueakApp {
     this.hosted.dropTicket();
     return this.remote.linkAccountFromTicket(ticket);
   }
-}
-
-/** What the phone shows of the Mac's power: whole percent and watts, so a reading does not republish every minute. */
-function phonePower(reading: PowerReading) {
-  return {
-    percent: reading.percent,
-    onBattery: reading.onBattery,
-    watts: reading.watts == null ? null : Math.round(reading.watts),
-    lidClosed: reading.lidClosed ?? null,
-  };
-}
-
-/** Heat as the phone shows it, while a session runs: whole degrees, rounded fan speeds. */
-function phoneHeat(heat: HeatGovernor, active: boolean) {
-  const state = heat.state;
-  if (!active || (state.die === null && state.battery === null)) return null;
-  return {
-    level: state.level,
-    chip: state.die,
-    battery: state.battery,
-    fansRpm: state.fansRpm,
-    fansMax: state.fansMax,
-    fanControl: state.fanControl,
-  };
 }

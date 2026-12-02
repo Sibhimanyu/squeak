@@ -5,7 +5,7 @@ import type { HotspotState } from "./hotspot.js";
 import type { LidActionSettings, OpenActionSettings } from "./lid-actions.js";
 import type { AwakeRules } from "./power-monitor.js";
 
-/** The awake session as /state shows it (src/squeak/app.ts assembles it). */
+/** The awake session as /state shows it (src/squeak/machine-host.ts assembles it). */
 export interface AwakeView {
   state: AwakeState | null;
   lidReady: boolean;

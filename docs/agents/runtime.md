@@ -22,7 +22,7 @@ Proxy, native modules, launch agents, bot polling, sleep.
   asynchronous, so bootstrapping straight after it fails with "Input/output
   error" — leaving a service booted out and nothing bootstrapped in its place,
   which is worse than whatever the rerun was fixing.
-- **A Mac with `disablesleep 1` left on never sleeps, even in a bag.** That is
+- **A Mac with `disablesleep 1` left on never sleeps, even in a bag.** The awake session, heat governor, lid actions, hotspot failover and energy mode are one group, `MachineHost` in `src/squeak/machine-host.ts`; `SqueakApp` only starts and stops it. That is
   why a lid-closed awake session must have an end, the disable is journalled
   _before_ it is made, the daemon restores sleep when it stops (and disables it
   again when it resumes the session), and `restore()` undoes a journalled
