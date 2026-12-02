@@ -35,7 +35,7 @@ export type TimelineBody =
       queuedId?: string;
       /** The agent began this turn by itself (a background helper reported in): there is no prompt. */
       auto?: true;
-      /** Sent from the pond's room (an @duck send, a job): the only turns the room shows. A direct chat has none. */
+      /** Sent from the pond's room (an @duck send, a task): the only turns the room shows. A direct chat has none. */
       room?: true;
       /** The Room post that put this message here (an @mention): the chat links back to it. Absent: not from a post. */
       fromRoom?: FromRoom;

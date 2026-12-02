@@ -51,8 +51,8 @@ async function rig(flagOn: boolean) {
   const duck = store.duckForSession(s.id, project.id)!;
   store.updateDuck(duck.id, { name: "Upma" });
   const card = srv.room.personPost(project.id, "fix the layout builder spacing");
-  const job = srv.jobs.fromMessage(project.id, card.id);
-  await srv.jobs.routed(job.id);
+  const task = srv.tasks.fromMessage(project.id, card.id);
+  await srv.tasks.routed(task.id);
   const tool = async (name: string, args: Record<string, unknown>) => {
     const res = await handleMcpMessage((srv as any).tools, s.id, {
       jsonrpc: "2.0",
@@ -62,9 +62,9 @@ async function rig(flagOn: boolean) {
     });
     return (res as any).result as { content: { text: string }[]; isError?: boolean };
   };
-  const pickUp = () => srv.jobs.act(project.id, job.id, { action: "go" });
+  const pickUp = () => srv.tasks.act(project.id, task.id, { action: "go" });
   const mainLines = () => srv.room.page(project.id, {}).posts.filter((p) => p.author.kind === "agent");
-  return { store, srv, project, s, duck, card, job, tool, pickUp, mainLines };
+  return { store, srv, project, s, duck, card, task, tool, pickUp, mainLines };
 }
 
 const reactionsOf = (r: Awaited<ReturnType<typeof rig>>, id: string) => r.store.postReactions([id]).get(id) ?? {};
@@ -78,14 +78,14 @@ describe("Task threads (19.2, flag roomPostThreads)", () => {
     const reply = r.store.threadReplyStats(r.card.id).last!;
     expect(reply).toMatchObject({ threadOf: r.card.id, replyTo: r.card.id, kind: "needs", authorKind: "agent" });
     expect(r.mainLines()).toEqual([]);
-    expect(r.srv.jobs.item(r.srv.jobs.get(r.job.id)!.job)).toMatchObject({
+    expect(r.srv.tasks.item(r.srv.tasks.get(r.task.id)!.task)).toMatchObject({
       replyCount: 1,
       lastReply: { by: expect.any(String), text: "Should the gap be 8 or 12 pixels?" },
     });
     await r.tool("post_to_room", { kind: "needs", text: "And should the padding match it?" });
-    expect(r.srv.jobs.item(r.srv.jobs.get(r.job.id)!.job).replyCount).toBe(2);
+    expect(r.srv.tasks.item(r.srv.tasks.get(r.task.id)!.task).replyCount).toBe(2);
     // The Members' document carries the count too, and reads back equal.
-    const doc = taskDocOf(r.srv.jobs.item(r.srv.jobs.get(r.job.id)!.job))!;
+    const doc = taskDocOf(r.srv.tasks.item(r.srv.tasks.get(r.task.id)!.task))!;
     expect(doc.replyCount).toBe(2);
     expect(readRoomTaskDoc(JSON.parse(JSON.stringify(doc)))).toEqual(doc);
   });
@@ -117,10 +117,10 @@ describe("Task threads (19.2, flag roomPostThreads)", () => {
     await r.pickUp();
     const log = r.store.timelineLog();
     const at = new Date().toISOString();
-    log.append(r.s.id, { type: "turn.started", turnId: "t1", promptMessageId: "m", text: r.job.text, at } as any);
+    log.append(r.s.id, { type: "turn.started", turnId: "t1", promptMessageId: "m", text: r.task.text, at } as any);
     log.append(r.s.id, { type: "reply.done", turnId: "t1", messageId: "r1", text: "Spacing fixed.", at } as any);
     log.append(r.s.id, { type: "turn.ended", turnId: "t1", outcome: "done", at } as any);
-    expect(r.srv.jobs.reconcileJob(r.project.id, r.srv.jobs.get(r.job.id)!.job).state).toBe("done");
+    expect(r.srv.tasks.reconcileTask(r.project.id, r.srv.tasks.get(r.task.id)!.task).state).toBe("done");
     expect(reactionsOf(r, r.card.id)).toEqual({ "👀": [r.duck.id], "✅": [r.duck.id] });
     expect(r.mainLines()).toEqual([]);
   });
@@ -141,7 +141,7 @@ describe("Task threads (19.2, flag roomPostThreads)", () => {
     // (A solo pond drops status lines such as "working", threads or not.)
     expect(rows.map((p) => [p.kind, p.threadOf, p.replyTo])).toEqual([["needs", null, null]]);
     expect(r.mainLines().map((p) => p.kind)).toEqual(["needs"]);
-    const item = r.srv.jobs.item(r.srv.jobs.get(r.job.id)!.job);
+    const item = r.srv.tasks.item(r.srv.tasks.get(r.task.id)!.task);
     expect(item.replyCount).toBeUndefined();
     expect(item.lastReply).toBeUndefined();
   });

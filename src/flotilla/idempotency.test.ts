@@ -259,7 +259,7 @@ describe("room-sync ingest", () => {
     dirs.push(folder);
     const project = store.createProject({ name: "site", rootPath: folder, defaultBranch: "main", kind: "folder" });
     const room = new Room({ store, ownerName: () => "Sibhi" });
-    const jobs = new RoomTasks({
+    const tasks = new RoomTasks({
       store,
       room,
       settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
@@ -268,7 +268,7 @@ describe("room-sync ingest", () => {
       call: async () => '{"job":false,"text":""}',
       enabled: () => false,
     });
-    const sync = new RoomSync({ service: A.service, room, jobs, store, debounceMs: 1 });
+    const sync = new RoomSync({ service: A.service, room, tasks, store, debounceMs: 1 });
     sync.start();
     const pond = await A.service.createPond({ name: "Site", projectId: project.id });
     await admitMember(A.service, B.service, pond.id, "member");

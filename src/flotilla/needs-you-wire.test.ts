@@ -53,7 +53,7 @@ describe("a typed ask reaches the documents the web reads (13.7c)", () => {
     const store = new NativeStore(":memory:");
     const project = store.createProject({ name: "site", rootPath: folder, defaultBranch: "main", kind: "folder" });
     const room = new Room({ store, ownerName: () => "Sibhi", members: () => 1, deliver: async () => {} });
-    const jobs = new RoomTasks({
+    const tasks = new RoomTasks({
       store,
       room,
       settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
@@ -61,7 +61,7 @@ describe("a typed ask reaches the documents the web reads (13.7c)", () => {
       newThread: async () => ({}) as SessionRow,
       enabled: () => false,
     });
-    const sync = new RoomSync({ service, room, jobs, store, debounceMs: 1 });
+    const sync = new RoomSync({ service, room, tasks, store, debounceMs: 1 });
     sync.start();
     const host = new FakeHost();
     const bridge = new FlotillaBridge(service, host, { flushMs: 60_000 });

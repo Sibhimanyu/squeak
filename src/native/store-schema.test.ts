@@ -67,7 +67,7 @@ describe("native.db schema", () => {
     const store = new NativeStore(":memory:");
     store.markOnce("k", 1);
     store.markRoomBackfilled("p", 1);
-    store.roomJobRows("p");
+    store.roomTaskRows("p");
     store.roomAttachmentsOf([]);
     store.roomAttachmentsOf(["x"]);
     const db = rawDbForTests(store);

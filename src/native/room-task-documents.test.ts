@@ -47,10 +47,10 @@ async function rig(flagOn: boolean) {
   });
   store.duckForSession(s.id, project.id);
   const card = srv.room.personPost(project.id, "fix the layout builder spacing");
-  const job = srv.jobs.fromMessage(project.id, card.id);
-  await srv.jobs.routed(job.id);
-  await srv.jobs.act(project.id, job.id, { action: "go" });
-  const item = () => srv.jobs.item(srv.jobs.get(job.id)!.job);
+  const task = srv.tasks.fromMessage(project.id, card.id);
+  await srv.tasks.routed(task.id);
+  await srv.tasks.act(project.id, task.id, { action: "go" });
+  const item = () => srv.tasks.item(srv.tasks.get(task.id)!.task);
   const post = (kind: "plan" | "done", text: string, at: number, canvases?: unknown) =>
     store.addRoomPost({
       projectId: project.id,

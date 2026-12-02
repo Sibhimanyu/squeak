@@ -13,13 +13,13 @@ import type { NativeRoutes } from "./http-adapter.js";
 export interface RoomRouteDeps {
   store: NativeStore;
   room: Room;
-  jobs: RoomTasks;
+  tasks: RoomTasks;
   /** The names of the pond's members as the last directory read held them (none before the first read). */
   memberNames(projectId: string): string[];
 }
 
 export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void {
-  const { store, room, jobs } = d;
+  const { store, room, tasks } = d;
 
   routes.route("GET", "/native/projects/:id/room/moments", (c) => {
     // The Room moments that need a person (Telegram and Cliq read these; room-moments.ts). Read-only: it does not
@@ -36,7 +36,7 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
         projectId: id,
         pondName: project.name,
         since: raw === null ? 0 : Number(raw),
-        tasks: jobs.list(id),
+        tasks: tasks.list(id),
         people: d.memberNames(id),
       }),
     );
@@ -62,7 +62,7 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
         ...(before !== undefined ? { before } : {}),
         ...(limit !== undefined ? { limit: Math.min(200, Math.max(1, limit)) } : {}),
       }),
-      tasks: jobs.list(id),
+      tasks: tasks.list(id),
     });
   });
   routes.route("POST", "/native/projects/:id/room", async (c) => {

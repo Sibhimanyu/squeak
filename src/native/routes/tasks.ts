@@ -8,11 +8,11 @@ import type { NativeRoutes } from "./http-adapter.js";
 
 export interface TaskRouteDeps {
   store: NativeStore;
-  jobs: RoomTasks;
+  tasks: RoomTasks;
 }
 
 export function registerTaskRoutes(routes: NativeRoutes, d: TaskRouteDeps): void {
-  const { store, jobs } = d;
+  const { store, tasks } = d;
 
   routes.route("POST", "/native/projects/:id/room/tasks", async (c) => {
     const id = c.params.id!;
@@ -21,7 +21,7 @@ export function registerTaskRoutes(routes: NativeRoutes, d: TaskRouteDeps): void
     try {
       const unknown = Object.keys(b).filter((k) => k !== "messageId" && k !== "parentTaskId");
       if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
-      return json({ task: jobs.fromMessage(id, b.messageId, b.parentTaskId) }, 201);
+      return json({ task: tasks.fromMessage(id, b.messageId, b.parentTaskId) }, 201);
     } catch (error) {
       if (error instanceof TaskError) throw new HttpError(error.status, error.message);
       throw error;
@@ -37,16 +37,16 @@ export function registerTaskRoutes(routes: NativeRoutes, d: TaskRouteDeps): void
     const key = parseActionKey(rawKey);
     const taskId = decodeURIComponent(c.params.taskId!);
     try {
-      if (!key) return json({ task: await jobs.act(id, taskId, b) });
+      if (!key) return json({ task: await tasks.act(id, taskId, b) });
       const scope = `task:${taskId}`;
       const inflight = running.get(`${scope}\n${key}`);
       if (inflight) await inflight.catch(() => undefined);
       if (store.idempotencyGet(scope, key) !== undefined) {
-        const found = jobs.get(taskId);
+        const found = tasks.get(taskId);
         if (!found || found.projectId !== id) throw new TaskError("No such job.", 404);
-        return json({ task: found.job });
+        return json({ task: found.task });
       }
-      const run = jobs.act(id, taskId, b);
+      const run = tasks.act(id, taskId, b);
       running.set(`${scope}\n${key}`, run);
       try {
         const task = await run;

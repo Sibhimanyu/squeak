@@ -104,7 +104,7 @@ describe("one way to start a duck: the Duck link on every path", () => {
       "a room job's new thread",
       async (h) => {
         await sessionIn(h, h.folderPond.rootPath);
-        return (await h.server.starter.jobThread(h.folderPond.id, "Fix the bug", "Fix")).id;
+        return (await h.server.starter.taskThread(h.folderPond.id, "Fix the bug", "Fix")).id;
       },
     ],
     [
@@ -450,7 +450,7 @@ describe("22.4: every daemon start path asks the one answer", () => {
     flagOn(true);
     const h = await start();
     expect(h.store.listSessions()).toHaveLength(0);
-    const task = await h.server.starter.jobThread(h.pond.id, "Do the task", "Task");
+    const task = await h.server.starter.taskThread(h.pond.id, "Do the task", "Task");
     expect({ agent: task.agent, model: task.model }).toEqual(newestClaude());
   });
 

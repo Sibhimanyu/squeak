@@ -161,7 +161,7 @@ export function checkAttachments(raw: unknown): Checked[] {
 /** The lines a prompt carries for its attachments (image tokens and `Attached file:` lines). */
 const ATTACHMENT_LINE = /^(?:@⟦[^⟦⟧\n]*⟧\([^)\s]+\)|Attached file: \S.*)$/;
 
-/** A prompt without the lines `RoomAttachments.forTurn` added, so a job can still find its turn by its text. */
+/** A prompt without the lines `RoomAttachments.forTurn` added, so a task can still find its turn by its text. */
 export function stripAttachmentLines(prompt: string): string {
   return prompt
     .split("\n")
@@ -242,7 +242,7 @@ export class RoomAttachments {
     }
   }
 
-  /** How many of each a message has, for the job check's "(+N images)". */
+  /** How many of each a message has, for the task check's "(+N images)". */
   counts(postId: string): { images: number; files: number } {
     const list = this.store.roomAttachmentsOf([postId]).get(postId) ?? [];
     return {

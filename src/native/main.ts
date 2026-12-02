@@ -81,7 +81,7 @@ export async function runHost(supportDir: string): Promise<void> {
     mcpFor: (id) => server?.mcpEndpoint(id) ?? mcpEndpointAt(hostTokenPath, port, id),
     claudeAiConnectors: () => new AgentSettings(supportDir).get().claudeAiConnectors,
     ownerName: () => flotilla?.service?.identity.name ?? null,
-    onStopped: (id, by) => jobs.noteStopped(id, by),
+    onStopped: (id, by) => tasks.noteStopped(id, by),
     titleCall: onDeviceTitleCall({
       setting: () => new AgentSettings(supportDir).get().deciderModel,
       helper: () => resolveDeciderHelper({ dirs: deciderHelperDirs(supportDir) }),
@@ -126,7 +126,7 @@ export async function runHost(supportDir: string): Promise<void> {
   }
   new RoomSummariser({ host, store, room }).start();
   const workspaces = new WorkspaceManager({ store, setUpCopies: new SetUpCopies(supportDir) });
-  // One place starts every chat: the jobs, the agent tools, the Planner and the routes all go through the starter.
+  // One place starts every chat: the tasks, the agent tools, the Planner and the routes all go through the starter.
   const sources = new WorkspaceSources({ store, workspaces });
   const placement = new Placement({ store, workspaces, sources });
   const starter = new ChatStarter({ store, host, workspaces, placement, room, supportDir });
@@ -142,11 +142,11 @@ export async function runHost(supportDir: string): Promise<void> {
   // One artifact list and one open-in-app relay: the server routes and the agent tools (`show`) share them.
   const artifacts = new Artifacts({ store });
   const showRelay = new ShowRelay();
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     send: (id, text, o) => host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) }),
-    newThread: (projectId, text, title, attach) => starter.jobThread(projectId, text, title, attach),
+    newThread: (projectId, text, title, attach) => starter.taskThread(projectId, text, title, attach),
     notebook: (projectId) => notebook.forBriefing(projectId),
     start: (spec) => starter.startDuck(spec),
     roles: (projectId) => starter.roles(projectId).roles,
@@ -166,16 +166,16 @@ export async function runHost(supportDir: string): Promise<void> {
       lessons.write(sessionId);
     },
   });
-  jobs.attach(host);
+  tasks.attach(host);
   // 21.16 (flag `handoverNote`): before a chat compacts or a Duck hands its Task on, a short note goes into the Task's thread.
   const handover = new HandoverNote({
     store,
     room,
-    threadOf: (sessionId) => jobs.currentFor(sessionId)?.messageId ?? null,
+    threadOf: (sessionId) => tasks.currentFor(sessionId)?.messageId ?? null,
   });
   handover.attach(host);
   // 21.18 (same flag): at those two points a Duck also saves up to two lasting lessons to Memory, as `remember` would.
-  const lessons = new MemoryLessons({ store, room, notebook, workingTaskOf: (id) => jobs.workingTaskOf(id) });
+  const lessons = new MemoryLessons({ store, room, notebook, workingTaskOf: (id) => tasks.workingTaskOf(id) });
   lessons.attach(host);
   // A private Duck leaves no trace line: the Pond's private flag lives in Flotilla, reached through this one question.
   new RoomTrace({
@@ -227,7 +227,7 @@ export async function runHost(supportDir: string): Promise<void> {
       placement,
       post: (id, kind, payload) => host.post(id, kind, payload),
       room,
-      jobs,
+      tasks,
       notebook,
       artifactShown: (projectId) => artifacts.changed(projectId),
       openShown: (req) => showRelay.request(req),
@@ -254,7 +254,7 @@ export async function runHost(supportDir: string): Promise<void> {
       ...shared,
       supportDir,
       room,
-      jobs,
+      tasks,
       notebook,
       // A local Pond's Delete is Remove from Squeak: the server's own removal (busy chats refuse with its sentence).
       removeProject: async (projectId) => {
@@ -276,7 +276,7 @@ export async function runHost(supportDir: string): Promise<void> {
       streams: new PondStreams({ store, placement, workspaces, watch: true }),
     }),
     room,
-    jobs,
+    tasks,
     notebook,
     artifacts,
     showRelay,

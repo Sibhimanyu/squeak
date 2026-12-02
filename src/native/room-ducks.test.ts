@@ -133,15 +133,15 @@ describe("ducks", () => {
     const a = h.chat("Layout builder");
     const b = h.chat("Other work");
     const post = h.srv.room.personPost(h.project.id, "fix the layout builder spacing");
-    const made = h.srv.jobs.fromMessage(h.project.id, post.id);
-    await h.srv.jobs.routed(made.id);
-    const job = h.srv.jobs.get(made.id)!.job;
-    expect(job.suggestion?.sessionId).toBe(a.id);
+    const made = h.srv.tasks.fromMessage(h.project.id, post.id);
+    await h.srv.tasks.routed(made.id);
+    const task = h.srv.tasks.get(made.id)!.task;
+    expect(task.suggestion?.sessionId).toBe(a.id);
     h.srv.room.setOpen(a.id, false);
     expect(h.srv.room.candidates(h.project.id, Infinity).map((c) => c.session.id)).toContain(a.id);
-    expect(h.srv.jobs.rank(h.project.id, "fix the layout builder spacing").length).toBeGreaterThan(0);
+    expect(h.srv.tasks.rank(h.project.id, "fix the layout builder spacing").length).toBeGreaterThan(0);
     expect((await h.tool(a, "open_jobs")).content[0]!.text).not.toBe("No open jobs fit this chat.");
-    const claim = await h.tool(a, "claim_job", { jobId: job.id });
+    const claim = await h.tool(a, "claim_job", { jobId: task.id });
     expect(claim.isError).not.toBe(true);
     const wake = await h.tool(b, "hand_off", {
       text: "hello there",
@@ -162,10 +162,10 @@ describe("ducks", () => {
   it("role and name words count in matching like title words, and the pitch is first person", async () => {
     const h = await server();
     const s = h.chat("Chat 7");
-    const noRole = h.srv.jobs.rank(h.project.id, "fix webcam layout");
+    const noRole = h.srv.tasks.rank(h.project.id, "fix webcam layout");
     expect(noRole).toEqual([]);
     h.srv.room.setDuck(s.id, { role: "Webcam layout builder" });
-    const [hit] = h.srv.jobs.rank(h.project.id, "fix webcam layout");
+    const [hit] = h.srv.tasks.rank(h.project.id, "fix webcam layout");
     expect(hit!.session!.id).toBe(s.id);
     expect(hit!.score).toBeGreaterThanOrEqual(6);
 
@@ -188,24 +188,24 @@ describe("ducks", () => {
     });
     h.log.append(t.id, { type: "turn.ended", turnId: "t1", outcome: "done", at: iso(60) } as any);
     rawDbForTests(h.store).prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(iso(60), t.id);
-    const ranked = pond && h.srv.jobs.rank(h.project.id, "tweak the control bar");
+    const ranked = pond && h.srv.tasks.rank(h.project.id, "tweak the control bar");
     const top = ranked![0]!;
     expect(top.session!.id).toBe(t.id);
     expect(top.pitch).toMatch(/^worked on .*(control|bar).* (1 h|60 min) ago$/);
     const post = h.srv.room.personPost(h.project.id, "tweak the control bar");
-    const made = h.srv.jobs.fromMessage(h.project.id, post.id);
-    await h.srv.jobs.routed(made.id);
-    const job = h.srv.jobs.get(made.id)!.job;
-    expect(job.suggestion!.pitch).toMatch(/^have worked on /);
-    expect(job.suggestion!.reason).toMatch(/^related to .* work$/);
-    expect(job.routing).toMatchObject({ kind: "duck", duckId: top.duck.id, by: "decider" });
+    const made = h.srv.tasks.fromMessage(h.project.id, post.id);
+    await h.srv.tasks.routed(made.id);
+    const task = h.srv.tasks.get(made.id)!.task;
+    expect(task.suggestion!.pitch).toMatch(/^have worked on /);
+    expect(task.suggestion!.reason).toMatch(/^related to .* work$/);
+    expect(task.routing).toMatchObject({ kind: "duck", duckId: top.duck.id, by: "decider" });
   });
 
   it("a working duck pitches in the present tense", async () => {
     const h = await server();
     const s = h.chat("Control bar");
     rawDbForTests(h.store).prepare("UPDATE sessions SET status='working' WHERE id=?").run(s.id);
-    const [hit] = h.srv.jobs.rank(h.project.id, "tweak the control bar");
+    const [hit] = h.srv.tasks.rank(h.project.id, "tweak the control bar");
     expect(hit!.pitch).toMatch(/^am working on .* now$/);
     expect(hit!.reason).toMatch(/^is working on/);
   });

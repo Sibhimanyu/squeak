@@ -38,7 +38,7 @@ function rig(writers: SummaryWriterPort[] = []) {
     store.attachSessionToDuck(d.id, s.id);
     return { s, d: store.duckRow(d.id)! };
   };
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     settings: () => ({ askBeforeStarting: false, maxWorkingDucks: 4 }),
@@ -51,7 +51,7 @@ function rig(writers: SummaryWriterPort[] = []) {
   const tools = new AgentTools({
     store,
     room,
-    jobs,
+    tasks,
     send: async () => ({ queued: false }),
     create: async () => {
       throw new Error("unused");

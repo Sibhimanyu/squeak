@@ -1,4 +1,4 @@
-// Room Tasks' pure text rules: the job check's prompt and answer, word counts, titles, the "make it a task" phrase, and the
+// Room Tasks' pure text rules: the task check's prompt and answer, word counts, titles, the "make it a task" phrase, and the
 // thread reference a routing line shows. No store, no Room, no clock; they never touch the Task's state (05.5).
 
 import { tokenize } from "./words.js";
@@ -8,7 +8,7 @@ import type { TaskThreadRef } from "./room-task-types.js";
 import type { DuckRow } from "./store.js";
 import type { SessionRow } from "./types.js";
 
-export const JOB_CHECK_SYSTEM = [
+export const TASK_CHECK_SYSTEM = [
   "You read one message from a team room where people and coding agents work on an app's code.",
   'Reply with strict JSON only: {"job": boolean, "text": string}.',
   "job is true only when the message asks for work to be done on the code or the app (a change, a fix, a feature, a check to run).",
@@ -52,7 +52,7 @@ export function looksImperative(text: string): boolean {
 }
 
 /** The model's answer to the check, or null when it is not the strict shape. */
-export function parseJobCheck(raw: string): { job: boolean; text: string } | null {
+export function parseTaskCheck(raw: string): { task: boolean; text: string } | null {
   const m = /\{[\s\S]*\}/.exec(raw);
   if (!m) return null;
   try {
@@ -60,7 +60,7 @@ export function parseJobCheck(raw: string): { job: boolean; text: string } | nul
     if (typeof v !== "object" || v === null) return null;
     const o = v as { job?: unknown; text?: unknown };
     if (typeof o.job !== "boolean") return null;
-    return { job: o.job, text: typeof o.text === "string" ? o.text : "" };
+    return { task: o.job, text: typeof o.text === "string" ? o.text : "" };
   } catch {
     return null;
   }
@@ -106,7 +106,7 @@ export function ref(s: Scored): TaskThreadRef {
   };
 }
 
-/** A new thread's title from the job: its first clause, at most 60 characters. */
+/** A new thread's title from the task: its first clause, at most 60 characters. */
 export function taskTitle(text: string): string {
   const t = oneLine(text, 60).replace(/[.!?]+$/, "");
   return t || "New task";

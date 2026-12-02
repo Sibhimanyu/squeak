@@ -72,13 +72,13 @@ describe("Closed Ducks by title", () => {
   it("an @mention of the title that asks for work is a Task for that Duck", () => {
     const r = rig();
     const off = r.offDuck("Zoom Marketplace review fixes");
-    const jobs = new RoomTasks({
+    const tasks = new RoomTasks({
       store: r.store,
       room: r.room,
       send: async () => undefined,
       newThread: async () => r.store.getSession(off.s.id)!,
     });
-    expect(jobs.mentionedDuck(r.project.id, "@Zoom Marketplace review fixes add dark mode")?.id).toBe(off.d.id);
+    expect(tasks.mentionedDuck(r.project.id, "@Zoom Marketplace review fixes add dark mode")?.id).toBe(off.d.id);
   });
 
   it("the duck list carries the last summary of a Closed Duck", () => {

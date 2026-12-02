@@ -17,8 +17,8 @@ export interface TaskTurnsHost {
   /** Background work in flight (the finish writers); `idle()` waits on it. */
   inflight: Set<Promise<void>>;
   now(): number;
-  get(id: string): { job: RoomTask; projectId: string } | null;
-  save(projectId: string, job: RoomTask): RoomTask;
+  get(id: string): { task: RoomTask; projectId: string } | null;
+  save(projectId: string, task: RoomTask): RoomTask;
 }
 
 export class TaskTurns {
@@ -29,22 +29,22 @@ export class TaskTurns {
    * ending as a stop leaves it held instead of blocked. Other ways a turn is stopped (a steer, an archive) pass no name.
    */
   noteStopped(sessionId: string, by: string): void {
-    for (const [projectId, job] of this.activeFor(sessionId)) {
-      job.stopped = { by, at: this.host.now() };
-      this.host.save(projectId, job);
+    for (const [projectId, task] of this.activeFor(sessionId)) {
+      task.stopped = { by, at: this.host.now() };
+      this.host.save(projectId, task);
     }
   }
 
   reconcileSession(sessionId: string): void {
     const s = this.host.o.store.getSession(sessionId);
     if (!s) return;
-    for (const [projectId, job] of this.activeFor(sessionId)) this.reconcileJob(projectId, job);
+    for (const [projectId, task] of this.activeFor(sessionId)) this.reconcileTask(projectId, task);
   }
 
   activeFor(sessionId: string): Array<[string, RoomTask]> {
     const out: Array<[string, RoomTask]> = [];
     for (const p of this.host.o.store.listProjects()) {
-      for (const r of this.host.o.store.roomJobRows(p.id)) {
+      for (const r of this.host.o.store.roomTaskRows(p.id)) {
         const j = JSON.parse(r.data) as RoomTask;
         if (j.state === "working" && j.handedTo?.sessionId === sessionId) out.push([p.id, j]);
       }
@@ -53,24 +53,25 @@ export class TaskTurns {
   }
 
   /** No turn matched a working Task: once its chat has stopped for `TASK_UNBOUND_MS` it did not finish, so it is blocked. */
-  private settleUnbound(projectId: string, job: RoomTask): RoomTask {
-    const to = job.handedTo;
-    if (!to || job.state !== "working" || job.stopped || this.host.now() - job.updatedAt < TASK_UNBOUND_MS) return job;
+  private settleUnbound(projectId: string, task: RoomTask): RoomTask {
+    const to = task.handedTo;
+    if (!to || task.state !== "working" || task.stopped || this.host.now() - task.updatedAt < TASK_UNBOUND_MS)
+      return task;
     const session = this.host.o.store.getSession(to.sessionId);
-    if (session && !session.archivedAt && isBusyStatus(session.status)) return job;
-    job.state = "blocked";
-    return this.host.save(projectId, job);
+    if (session && !session.archivedAt && isBusyStatus(session.status)) return task;
+    task.state = "blocked";
+    return this.host.save(projectId, task);
   }
 
   /** Binds a working Task to the turn its text started, and follows that turn to its end. Saves only on change. */
-  reconcileJob(projectId: string, job: RoomTask): RoomTask {
-    const to = job.handedTo;
-    if (!to || job.state !== "working") return job;
+  reconcileTask(projectId: string, task: RoomTask): RoomTask {
+    const to = task.handedTo;
+    if (!to || task.state !== "working") return task;
     const turns = this.host.o.room.sessionTurns(to.sessionId);
-    const want = oneLine(job.text);
+    const want = oneLine(task.text);
     const taken = new Set(
       this.host.o.store
-        .roomJobRows(projectId)
+        .roomTaskRows(projectId)
         .map((r) => (JSON.parse(r.data) as RoomTask).handedTo?.turnId)
         .filter((x): x is string => !!x),
     );
@@ -78,51 +79,51 @@ export class TaskTurns {
       ? turns.find((t) => `${to.sessionId}:${t.turnId}` === to.turnId)
       : turns.find(
           (t) =>
-            t.startedAt >= job.updatedAt - 10_000 &&
-            (job.resumedAt !== undefined || oneLine(stripAttachmentLines(t.prompt)) === want) &&
+            t.startedAt >= task.updatedAt - 10_000 &&
+            (task.resumedAt !== undefined || oneLine(stripAttachmentLines(t.prompt)) === want) &&
             !taken.has(`${to.sessionId}:${t.turnId}`),
         );
-    if (!turn) return this.settleUnbound(projectId, job);
-    const before = JSON.stringify(job);
+    if (!turn) return this.settleUnbound(projectId, task);
+    const before = JSON.stringify(task);
     to.turnId = `${to.sessionId}:${turn.turnId}`;
-    delete job.resumedAt;
+    delete task.resumedAt;
     if (turn.endedAt !== undefined) {
-      const was = job.state as TaskState;
+      const was = task.state as TaskState;
       // A turn a person stopped leaves the Task held (still working, marked stopped), not blocked.
-      job.state = turn.outcome === "finished" ? "done" : job.stopped ? "working" : "blocked";
-      if (job.state === "done") delete job.stopped;
-      if (job.state === "done" && was !== "done") {
+      task.state = turn.outcome === "finished" ? "done" : task.stopped ? "working" : "blocked";
+      if (task.state === "done") delete task.stopped;
+      if (task.state === "done" && was !== "done") {
         try {
           // 19.2: ✅ on the card instead of a "finished" line.
-          this.host.o.room.react(job.messageId, to.duckId ?? to.sessionId, "✅");
+          this.host.o.room.react(task.messageId, to.duckId ?? to.sessionId, "✅");
           this.host.o.onTaskDone?.(to.sessionId);
         } catch {
           // a title is never worth a Task's bookkeeping
         }
       }
       const outcome = turn.reply ? firstSentence(turn.reply) : "";
-      if (outcome) job.result = outcome;
-      if (job.state === "done") this.settleFinish(projectId, job, turn);
+      if (outcome) task.result = outcome;
+      if (task.state === "done") this.settleFinish(projectId, task, turn);
     }
-    return JSON.stringify(job) === before ? job : this.host.save(projectId, job);
+    return JSON.stringify(task) === before ? task : this.host.save(projectId, task);
   }
 
   /**
    * A finished Task's one Room message. The Duck's own (posted during the turn) is the Task's summary; when it posted
    * none, the host writes one from the turn's result on the Duck's behalf, once, and the Task's summary fills in place.
    */
-  private settleFinish(projectId: string, job: RoomTask, turn: TurnBase): void {
-    const to = job.handedTo;
+  private settleFinish(projectId: string, task: RoomTask, turn: TurnBase): void {
+    const to = task.handedTo;
     if (!to || turn.endedAt === undefined) return;
     const own = this.host.o.store.duckRoomPosts(to.sessionId, turn.startedAt, turn.endedAt + 5_000).at(-1);
     if (own) {
-      job.summary = own.text;
+      task.summary = own.text;
       return;
     }
     const reply = turn.reply?.trim();
     const writers = this.host.o.finishWriters;
     if (!reply || !writers?.length) return;
-    const run = this.writeFinishFor(projectId, job.id, to.sessionId, job.text, reply, writers).finally(() =>
+    const run = this.writeFinishFor(projectId, task.id, to.sessionId, task.text, reply, writers).finally(() =>
       this.host.inflight.delete(run),
     );
     this.host.inflight.add(run);
@@ -145,7 +146,7 @@ export class TaskTurns {
     if (!s || !project) return;
     const key = `${sessionId}:${turnId}`;
     // A Task's turn is settled with its Task.
-    for (const r of this.host.o.store.roomJobRows(project.id)) {
+    for (const r of this.host.o.store.roomTaskRows(project.id)) {
       if ((JSON.parse(r.data) as RoomTask).handedTo?.turnId === key) return;
     }
     if (this.host.o.store.duckRoomPosts(sessionId, turn.startedAt, turn.endedAt + 5_000).length > 0) return;
@@ -200,9 +201,9 @@ export class TaskTurns {
         noWake: true,
       });
       const fresh = this.host.get(taskId);
-      if (fresh && !fresh.job.summary) {
-        fresh.job.summary = card?.headline ?? text;
-        this.host.save(projectId, fresh.job);
+      if (fresh && !fresh.task.summary) {
+        fresh.task.summary = card?.headline ?? text;
+        this.host.save(projectId, fresh.task);
       }
     } catch (error) {
       logger.warn("finish message skipped", { error: String(error) });

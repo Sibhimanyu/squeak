@@ -74,7 +74,7 @@ function ownerHost(service: FlotillaService, deliver?: (sessionId: string, text:
   dirs.push(folder);
   const project = store.createProject({ name: "site", rootPath: folder, defaultBranch: "main", kind: "folder" });
   const room = new Room({ store, ownerName: () => "Sibhi", now: () => clock.now, ...(deliver ? { deliver } : {}) });
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
@@ -84,9 +84,9 @@ function ownerHost(service: FlotillaService, deliver?: (sessionId: string, text:
     enabled: () => false,
     now: () => clock.now,
   });
-  const sync = new RoomSync({ service, room, jobs, store, now: () => clock.now, debounceMs: 1 });
+  const sync = new RoomSync({ service, room, tasks, store, now: () => clock.now, debounceMs: 1 });
   sync.start();
-  return { store, project, room, jobs, sync };
+  return { store, project, room, tasks, sync };
 }
 
 async function admit(owner: Mac, pondId: string, who: Mac, role: "member" | "viewer" = "member") {
@@ -98,7 +98,7 @@ function memberSync(who: Mac) {
   // A Member's Mac has a Room and Tasks too (its own, unused); the sync only reads and posts for a pond it is a member of.
   const store = new NativeStore(":memory:");
   const room = new Room({ store, now: () => who.at.now });
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
@@ -106,7 +106,7 @@ function memberSync(who: Mac) {
     newThread: async () => ({}) as SessionRow,
     enabled: () => false,
   });
-  return new RoomSync({ service: who.service, room, jobs, store, now: () => who.at.now, debounceMs: 1 });
+  return new RoomSync({ service: who.service, room, tasks, store, now: () => who.at.now, debounceMs: 1 });
 }
 
 describe("the Room reaches Members", () => {
@@ -320,7 +320,7 @@ describe("the Room reaches Members", () => {
 
   it("Tasks reach Members as they change; a suggestion nobody took up stays private", async () => {
     const msg = host.room.personPost(host.project.id, "Please fix the footer links");
-    const task = host.jobs.fromMessage(host.project.id, msg.id);
+    const task = host.tasks.fromMessage(host.project.id, msg.id);
     await host.sync.idle();
     let tasks = (await bSync.page(pondId)).tasks;
     expect(tasks.find((t) => t.id === task.id)).toMatchObject({
@@ -338,9 +338,9 @@ describe("the Room reaches Members", () => {
       data: JSON.stringify({ ...task, state: "done", result: "Footer links fixed.", updatedAt: clock.now }),
       updatedAt: clock.now,
     });
-    host.jobs.emit("job", {
+    host.tasks.emit("task", {
       projectId: host.project.id,
-      job: { ...task, state: "done", result: "Footer links fixed.", updatedAt: clock.now },
+      task: { ...task, state: "done", result: "Footer links fixed.", updatedAt: clock.now },
     });
     await host.sync.idle();
     tasks = (await bSync.page(pondId)).tasks;
@@ -607,7 +607,7 @@ describe("Members see the whole Room: detail, plan cards, canvas cards, comments
     const again = new RoomSync({
       service: A.service,
       room: host.room,
-      jobs: host.jobs,
+      tasks: host.tasks,
       store: host.store,
       now: () => clock.now,
     });
@@ -702,7 +702,7 @@ describe("a Member's Tasks are never held for the Owner's approval", () => {
     await admit(A, pondId, B);
     bSync = memberSync(B);
     // The Owner's Mac watches its Room for "make it a task", as the host does.
-    host.jobs.attach(host.room as never);
+    host.tasks.attach(host.room as never);
     await A.service.setPresence(pondId, {});
   });
 
@@ -723,7 +723,7 @@ describe("a Member's Tasks are never held for the Owner's approval", () => {
     expect((await bSync.page(pondId)).tasks).toEqual([]);
     await apply();
     expect(await new RtdbRest(url).list(`channels/${pondId}/rposts`)).toEqual([]);
-    const made = host.jobs.list(host.project.id).find((t) => t.messageId === postId)!;
+    const made = host.tasks.list(host.project.id).find((t) => t.messageId === postId)!;
     expect(made.approval).toBeUndefined();
     const mine = (await bSync.page(pondId)).tasks.find((t) => t.id === made.id)!;
     expect(mine.needsApproval).toBeUndefined();
@@ -732,7 +732,7 @@ describe("a Member's Tasks are never held for the Owner's approval", () => {
   it("a Member's 'make it a task' words make a Task the same way, not held", async () => {
     const said = await bSync.post(pondId, "make it a task: fix the footer links");
     await apply();
-    const made = host.jobs.list(host.project.id).find((t) => t.messageId === `m-${said.id}`)!;
+    const made = host.tasks.list(host.project.id).find((t) => t.messageId === `m-${said.id}`)!;
     expect(made.approval).toBeUndefined();
     expect((await bSync.page(pondId)).tasks.find((t) => t.id === made.id)?.needsApproval).toBeUndefined();
   });
@@ -744,7 +744,7 @@ describe("a Member's Tasks are never held for the Owner's approval", () => {
       await apply();
       await bSync.makeTask(pondId, `m-${said.id}`);
       await apply();
-      const made = host.jobs.list(host.project.id).find((t) => t.messageId === `m-${said.id}`)!;
+      const made = host.tasks.list(host.project.id).find((t) => t.messageId === `m-${said.id}`)!;
       expect(made.approval).toBeUndefined();
       // The Member's page says what the policy lets them do in the Room.
       expect((await bSync.page(pondId)).can).toEqual({ "post-room": true, "make-task": true });
@@ -762,7 +762,7 @@ describe("a Member's Tasks are never held for the Owner's approval", () => {
     const id = `${clock.now.toString(36).padStart(9, "0")}-${randomId(6)}`;
     await rawDoc(V, pondId, "rposts", id, { v: 1, id, text: "", at: clock.now, task: { messageId: target.id } });
     await apply();
-    expect(host.jobs.list(host.project.id).some((t) => t.messageId === target.id)).toBe(false);
+    expect(host.tasks.list(host.project.id).some((t) => t.messageId === target.id)).toBe(false);
     expect(await new RtdbRest(url).list(`channels/${pondId}/rposts`)).toEqual([]);
   });
 

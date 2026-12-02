@@ -82,7 +82,7 @@ export interface NativeServerOptions {
   placement?: Placement;
   /** The cached Streams of every Pond for `GET /native/pond-streams` (11.3a); default is built from the store. */
   pondStreams?: PondStreamsSnapshot;
-  /** The one way a chat starts (main.ts builds it for the jobs too); default is built from the host and store. */
+  /** The one way a chat starts (main.ts builds it for the tasks too); default is built from the host and store. */
   starter?: ChatStarter;
   /** Flotilla's routes (`src/flotilla`), only when it is on. */
   flotilla?: {
@@ -110,8 +110,8 @@ export interface NativeServerOptions {
   pondChanges?: (room: Room) => PondChangesReader;
   /** The pond rooms; one is made when absent (the same instance must reach `tools` for agents to share it). */
   room?: Room;
-  /** Room jobs; one is made when absent (it must be the one `tools` and main.ts's auto check share). */
-  jobs?: RoomTasks;
+  /** Room tasks; one is made when absent (it must be the one `tools` and main.ts's auto check share). */
+  tasks?: RoomTasks;
   /** The Notebook, artifact list and open-in-app relay the injected `tools` use (main.ts builds one each for both). */
   notebook?: PondNotebook;
   artifacts?: Artifacts;
@@ -182,7 +182,7 @@ export class NativeServer {
   private readonly gitPond: GitPond;
   readonly room: Room;
   private readonly focus: ChatFocus;
-  readonly jobs: RoomTasks;
+  readonly tasks: RoomTasks;
   private readonly github: GitHubAdapter;
   private readonly artifacts: Artifacts;
   private readonly showRelay: ShowRelay;
@@ -241,13 +241,13 @@ export class NativeServer {
         room: this.room,
         ...(options.supportDir ? { supportDir: options.supportDir } : {}),
       });
-    this.jobs =
-      options.jobs ??
+    this.tasks =
+      options.tasks ??
       new RoomTasks({
         store: options.store,
         room: this.room,
         send: (id, text, o) => host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) }),
-        newThread: (projectId, text, title, attach) => this.starter.jobThread(projectId, text, title, attach),
+        newThread: (projectId, text, title, attach) => this.starter.taskThread(projectId, text, title, attach),
         notebook: (projectId) => this.notebook.forBriefing(projectId),
         start: (spec) => this.starter.startDuck(spec),
         roles: (projectId) => this.starter.roles(projectId).roles,
@@ -300,7 +300,7 @@ export class NativeServer {
         defaultsFor: (projectId) => this.starter.defaultsFor(projectId),
         post: (id, kind, payload) => host.post(id, kind, payload),
         room: this.room,
-        jobs: this.jobs,
+        tasks: this.tasks,
         notebook: this.notebook,
         placement: this.placement,
         recoverStream: (sessionId) => this.recoverStream(sessionId),
@@ -345,10 +345,10 @@ export class NativeServer {
     registerRoomRoutes(this.native, {
       store: options.store,
       room: this.room,
-      jobs: this.jobs,
+      tasks: this.tasks,
       memberNames: (id) => this.directoryLast?.value.ponds.find((p) => p.id === id)?.members.map((m) => m.name) ?? [],
     });
-    registerTaskRoutes(this.native, { store: options.store, jobs: this.jobs });
+    registerTaskRoutes(this.native, { store: options.store, tasks: this.tasks });
     registerCanvasRoutes(this.native, {
       store: options.store,
       artifacts: this.artifacts,
@@ -365,7 +365,7 @@ export class NativeServer {
     registerSettingsRoutes(this.native, {
       store: options.store,
       workspaces,
-      jobs: this.jobs,
+      tasks: this.tasks,
       focus: this.focus,
       prefs: this.prefs,
       agentSettings: this.agentSettings,
@@ -1068,9 +1068,9 @@ export class NativeServer {
       if (f.projectId !== projectId) return;
       res.write(`event: thread\ndata: ${JSON.stringify(f.thread)}\n\n`);
     };
-    const onTask = (f: { projectId: string; job: RoomTask }): void => {
+    const onTask = (f: { projectId: string; task: RoomTask }): void => {
       if (f.projectId !== projectId) return;
-      res.write(`event: task\ndata: ${JSON.stringify(f.job)}\n\n`);
+      res.write(`event: task\ndata: ${JSON.stringify(f.task)}\n\n`);
     };
     // Subscribe first, then say hello: a post in between shows up after the hello's seq, never lost.
     room.on("post", onPost);
@@ -1078,7 +1078,7 @@ export class NativeServer {
     room.on("post-updated", onPost);
     room.on("turn", onTurn);
     room.on("thread", onThread);
-    this.jobs.on("job", onTask);
+    this.tasks.on("task", onTask);
     room.streamOpened(projectId);
     res.write(`event: hello\ndata: ${JSON.stringify({ latestSeq: this.options.store.latestRoomSeq(projectId) })}\n\n`);
     const beat = setInterval(() => {
@@ -1092,7 +1092,7 @@ export class NativeServer {
       room.off("post-updated", onPost);
       room.off("turn", onTurn);
       room.off("thread", onThread);
-      this.jobs.off("job", onTask);
+      this.tasks.off("task", onTask);
       room.streamClosed(projectId);
     });
   }

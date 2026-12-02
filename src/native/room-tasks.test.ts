@@ -12,7 +12,7 @@ import { Room } from "./room.js";
 import { Decider, type DeciderModelPort } from "./decider.js";
 import {
   asksForTask,
-  parseJobCheck,
+  parseTaskCheck,
   RoomTasks,
   stripTaskPhrase,
   TaskError,
@@ -35,9 +35,9 @@ afterEach(async () => {
 });
 
 /** The Task once its routing has landed (the decider runs after the Task is made). */
-async function settled(r: { jobs: RoomTasks }, t: RoomTask): Promise<RoomTask> {
-  await r.jobs.routed(t.id);
-  return r.jobs.get(t.id)!.job;
+async function settled(r: { tasks: RoomTasks }, t: RoomTask): Promise<RoomTask> {
+  await r.tasks.routed(t.id);
+  return r.tasks.get(t.id)!.task;
 }
 
 const iso = (minAgo: number): string => new Date(Date.now() - minAgo * 60_000).toISOString();
@@ -62,7 +62,7 @@ function rig(
   const sent: Array<{ id: string; text: string }> = [];
   const made: SessionRow[] = [];
   const calls: string[] = [];
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     send: async (id, text) => void sent.push({ id, text: unbrief(text) }),
@@ -100,25 +100,25 @@ function rig(
     }
   };
   const say = (text: string) => room.personPost(project.id, text);
-  return { store, project, chat, room, jobs, sent, made, calls, log, turn, say, rules, pid: project.id };
+  return { store, project, chat, room, tasks, sent, made, calls, log, turn, say, rules, pid: project.id };
 }
 
 describe("job check", () => {
   it("parses strict JSON only", () => {
-    expect(parseJobCheck('{"job":true,"text":"Fix the bar"}')).toEqual({ job: true, text: "Fix the bar" });
-    expect(parseJobCheck('Sure: {"job":false,"text":""}')).toEqual({ job: false, text: "" });
-    expect(parseJobCheck('{"job":"yes"}')).toBeNull();
-    expect(parseJobCheck("not json")).toBeNull();
+    expect(parseTaskCheck('{"job":true,"text":"Fix the bar"}')).toEqual({ task: true, text: "Fix the bar" });
+    expect(parseTaskCheck('Sure: {"job":false,"text":""}')).toEqual({ task: false, text: "" });
+    expect(parseTaskCheck('{"job":"yes"}')).toBeNull();
+    expect(parseTaskCheck("not json")).toBeNull();
   });
 
   it("makes a suggested job from a model yes, and none from a no, a failure or a timeout", async () => {
     const yes = rig({ call: async () => '{"job":true,"text":"Fix the spacing in the layout builder"}' });
-    yes.jobs.attach(yes.room as any);
+    yes.tasks.attach(yes.room as any);
     const seen: RoomTask[] = [];
-    yes.jobs.on("job", (f) => seen.push(f.job));
+    yes.tasks.on("task", (f) => seen.push(f.task));
     const post = yes.say("hey can someone fix the spacing in the layout builder");
-    await yes.jobs.idle();
-    expect(yes.jobs.list(yes.pid)).toMatchObject([
+    await yes.tasks.idle();
+    expect(yes.tasks.list(yes.pid)).toMatchObject([
       { messageId: post.id, text: "Fix the spacing in the layout builder", state: "waiting" },
     ]);
     // One event when the Task is made, one when the decider has routed it.
@@ -133,10 +133,10 @@ describe("job check", () => {
       () => new Promise<string>(() => {}),
     ]) {
       const r = rig({ call, timeoutMs: 20 });
-      r.jobs.attach(r.room as any);
+      r.tasks.attach(r.room as any);
       r.say("please fix the spacing in the layout builder");
-      await r.jobs.idle();
-      expect(r.jobs.list(r.pid)).toEqual([]);
+      await r.tasks.idle();
+      expect(r.tasks.list(r.pid)).toEqual([]);
     }
   });
 
@@ -148,25 +148,25 @@ describe("job check", () => {
         return '{"job":false,"text":""}';
       },
     });
-    r.jobs.attach(r.room as any);
+    r.tasks.attach(r.room as any);
     r.say("hello there");
     r.say("thanks");
     r.say("fix login");
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect(asked).toHaveLength(1);
     for (let i = 0; i < 40; i++) r.say(`please look at thing number ${i} now`);
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect(asked.length).toBeLessThanOrEqual(30);
 
     let on = false;
     const off = rig({ call: async () => '{"job":true,"text":"Fix it now"}', enabled: () => on });
-    off.jobs.attach(off.room as any);
+    off.tasks.attach(off.room as any);
     const post = off.say("please fix the login redirect bug");
-    await off.jobs.idle();
-    expect(off.jobs.list(off.pid)).toEqual([]);
-    const manual = off.jobs.fromMessage(off.pid, post.id);
+    await off.tasks.idle();
+    expect(off.tasks.list(off.pid)).toEqual([]);
+    const manual = off.tasks.fromMessage(off.pid, post.id);
     expect(manual).toMatchObject({ state: "waiting", text: "please fix the login redirect bug" });
-    expect(() => off.jobs.fromMessage(off.pid, post.id)).toThrow(/already a task/);
+    expect(() => off.tasks.fromMessage(off.pid, post.id)).toThrow(/already a task/);
     on = true;
   });
 });
@@ -179,12 +179,12 @@ describe("matching", () => {
     r.turn(layout, "t1", "refactor the layout builder grid", 30, { minAgo: 10, reply: "Grid refactored. Done." });
     r.turn(billing, "t2", "retry failed stripe events", 50, { minAgo: 40, reply: "Retries added." });
     const post = r.say("make the layout builder spacing consistent");
-    const job = await settled(r, r.jobs.fromMessage(r.pid, post.id));
-    expect(job.suggestion).toMatchObject({ sessionId: layout.id, title: "Layout builder", state: "idle" });
-    expect(job.suggestion!.reason).toMatch(/^related to .*layout.* work$/);
-    expect(job.candidates ?? []).not.toContainEqual(expect.objectContaining({ sessionId: layout.id }));
+    const task = await settled(r, r.tasks.fromMessage(r.pid, post.id));
+    expect(task.suggestion).toMatchObject({ sessionId: layout.id, title: "Layout builder", state: "idle" });
+    expect(task.suggestion!.reason).toMatch(/^related to .*layout.* work$/);
+    expect(task.candidates ?? []).not.toContainEqual(expect.objectContaining({ sessionId: layout.id }));
 
-    const weak = await settled(r, r.jobs.fromMessage(r.pid, r.say("rename the onboarding screen copy").id));
+    const weak = await settled(r, r.tasks.fromMessage(r.pid, r.say("rename the onboarding screen copy").id));
     expect(weak.suggestion).toBeUndefined();
   });
 
@@ -192,15 +192,15 @@ describe("matching", () => {
     const r = rig();
     const s = r.chat("Webcam view");
     r.store.setStatus(s.id, "working");
-    const job = await settled(r, r.jobs.fromMessage(r.pid, r.say("polish the webcam view framing").id));
-    expect(job.suggestion).toMatchObject({ sessionId: s.id, state: "working" });
-    expect(job.suggestion!.reason).toContain("webcam");
+    const task = await settled(r, r.tasks.fromMessage(r.pid, r.say("polish the webcam view framing").id));
+    expect(task.suggestion).toMatchObject({ sessionId: s.id, state: "working" });
+    expect(task.suggestion!.reason).toContain("webcam");
   });
 });
 
 describe("actions", () => {
   async function act(r: ReturnType<typeof rig>, id: string, body: Record<string, unknown>) {
-    return r.jobs.act(r.pid, id, body);
+    return r.tasks.act(r.pid, id, body);
   }
   const code = async (p: Promise<unknown>) =>
     p.then(
@@ -211,32 +211,32 @@ describe("actions", () => {
   it("go sends the text as a new turn to the suggestion and hands it over; a second action is a 409", async () => {
     const r = rig();
     const s = r.chat("Layout builder");
-    const job = r.jobs.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
-    const done = await act(r, job.id, { action: "go" }); // waits for the routing
+    const task = r.tasks.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
+    const done = await act(r, task.id, { action: "go" }); // waits for the routing
     expect(done).toMatchObject({ state: "working", handedTo: { sessionId: s.id, newThread: false } });
     expect(r.sent).toEqual([{ id: s.id, text: "fix the layout builder spacing" }]);
-    expect(await code(act(r, job.id, { action: "go" }))).toBe(409);
+    expect(await code(act(r, task.id, { action: "go" }))).toBe(409);
     expect(await code(act(r, "task:none", { action: "go" }))).toBe(404);
   });
 
   it("go needs a thread; a named one wins; a bad action or key is 400", async () => {
     const r = rig();
     const other = r.chat("Other");
-    const job = r.jobs.fromMessage(r.pid, r.say("rename the onboarding screen copy").id);
-    expect(await code(act(r, job.id, { action: "go" }))).toBe(409);
-    expect(await code(act(r, job.id, { action: "fly" }))).toBe(400);
-    expect(await code(act(r, job.id, { action: "go", extra: 1 }))).toBe(400);
-    expect(await code(act(r, job.id, { action: "drop", sessionId: "x" }))).toBe(400);
-    expect((await act(r, job.id, { action: "go", sessionId: other.id })).handedTo?.sessionId).toBe(other.id);
+    const task = r.tasks.fromMessage(r.pid, r.say("rename the onboarding screen copy").id);
+    expect(await code(act(r, task.id, { action: "go" }))).toBe(409);
+    expect(await code(act(r, task.id, { action: "fly" }))).toBe(400);
+    expect(await code(act(r, task.id, { action: "go", extra: 1 }))).toBe(400);
+    expect(await code(act(r, task.id, { action: "drop", sessionId: "x" }))).toBe(400);
+    expect((await act(r, task.id, { action: "go", sessionId: other.id })).handedTo?.sessionId).toBe(other.id);
   });
 
   it("new starts a thread with the job text; drop is final", async () => {
     const r = rig();
-    const job = r.jobs.fromMessage(r.pid, r.say("add a dark mode toggle to settings").id);
-    const handed = await act(r, job.id, { action: "new" });
+    const task = r.tasks.fromMessage(r.pid, r.say("add a dark mode toggle to settings").id);
+    const handed = await act(r, task.id, { action: "new" });
     expect(handed).toMatchObject({ state: "working", handedTo: { newThread: true, sessionId: r.made[0]!.id } });
     expect(r.calls).toEqual(["add a dark mode toggle to settings"]);
-    const other = r.jobs.fromMessage(r.pid, r.say("remove the old banner from home").id);
+    const other = r.tasks.fromMessage(r.pid, r.say("remove the old banner from home").id);
     expect((await act(r, other.id, { action: "drop" })).state).toBe("dropped");
     expect(await code(act(r, other.id, { action: "new" }))).toBe(409);
     expect(r.made).toHaveLength(1);
@@ -244,14 +244,14 @@ describe("actions", () => {
 
   it("follows the handed turn: working, then done with the outcome sentence", async () => {
     const r = rig();
-    r.jobs.attach(r.room as any);
+    r.tasks.attach(r.room as any);
     const s = r.chat("Layout builder");
-    const job = r.jobs.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
-    await act(r, job.id, { action: "go" });
-    const status = () => r.jobs.get(job.id)!.job;
+    const task = r.tasks.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
+    await act(r, task.id, { action: "go" });
+    const status = () => r.tasks.get(task.id)!.task;
     expect(status().state).toBe("working");
     r.turn(s, "u1", "fix the layout builder spacing", 0);
-    r.jobs.reconcileJob(r.pid, status());
+    r.tasks.reconcileTask(r.pid, status());
     expect(status()).toMatchObject({ state: "working", handedTo: { turnId: `${s.id}:u1` } });
     r.log.append(s.id, {
       type: "reply.done",
@@ -261,37 +261,37 @@ describe("actions", () => {
       at: iso(0),
     });
     r.log.append(s.id, { type: "turn.ended", turnId: "u1", outcome: "done", at: iso(0) } as any);
-    r.jobs.reconcileJob(r.pid, status());
+    r.tasks.reconcileTask(r.pid, status());
     expect(status()).toMatchObject({ state: "done", result: "Spacing is fixed." });
 
     const f = rig();
     const t = f.chat("Uploader");
-    const j = f.jobs.fromMessage(f.pid, f.say("fix the uploader retry").id);
-    await f.jobs.act(f.pid, j.id, { action: "go" });
+    const j = f.tasks.fromMessage(f.pid, f.say("fix the uploader retry").id);
+    await f.tasks.act(f.pid, j.id, { action: "go" });
     f.turn(t, "x", "fix the uploader retry", 0, { minAgo: 0, outcome: "failed" });
-    f.jobs.reconcileJob(f.pid, f.jobs.get(j.id)!.job);
-    expect(f.jobs.get(j.id)!.job.state).toBe("blocked");
+    f.tasks.reconcileTask(f.pid, f.tasks.get(j.id)!.task);
+    expect(f.tasks.get(j.id)!.task.state).toBe("blocked");
   });
 
   it("claims: ask, allow hands over, deny keeps the job; a claim never starts work", async () => {
     const r = rig();
     const a = r.chat("Layout builder");
     const b = r.chat("Other");
-    const job = r.jobs.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
-    const claimed = r.jobs.claim(a, r.pid, job.id, "10 min");
+    const task = r.tasks.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
+    const claimed = r.tasks.claim(a, r.pid, task.id, "10 min");
     expect(claimed.claim).toMatchObject({ sessionId: a.id, eta: "10 min", status: "asking" });
     expect(r.sent).toEqual([]);
-    expect(() => r.jobs.claim(b, r.pid, job.id)).toThrow(/already asked/);
-    expect(() => r.jobs.claim(a, r.pid, job.id)).toThrow(/already asked/);
-    expect(r.jobs.openFor(r.pid, b)).toEqual([]);
+    expect(() => r.tasks.claim(b, r.pid, task.id)).toThrow(/already asked/);
+    expect(() => r.tasks.claim(a, r.pid, task.id)).toThrow(/already asked/);
+    expect(r.tasks.openFor(r.pid, b)).toEqual([]);
 
-    const denied = await act(r, job.id, { action: "deny" });
+    const denied = await act(r, task.id, { action: "deny" });
     expect(denied).toMatchObject({ state: "waiting", claim: { status: "denied" } });
-    expect(await code(act(r, job.id, { action: "deny" }))).toBe(409);
-    expect(await code(act(r, job.id, { action: "allow" }))).toBe(409);
-    expect(() => r.jobs.claim(a, r.pid, job.id)).toThrow(/said no/);
-    expect(r.jobs.claim(b, r.pid, job.id).claim).toMatchObject({ sessionId: b.id, status: "asking" });
-    const allowed = await act(r, job.id, { action: "allow" });
+    expect(await code(act(r, task.id, { action: "deny" }))).toBe(409);
+    expect(await code(act(r, task.id, { action: "allow" }))).toBe(409);
+    expect(() => r.tasks.claim(a, r.pid, task.id)).toThrow(/said no/);
+    expect(r.tasks.claim(b, r.pid, task.id).claim).toMatchObject({ sessionId: b.id, status: "asking" });
+    const allowed = await act(r, task.id, { action: "allow" });
     expect(allowed).toMatchObject({ state: "working", handedTo: { sessionId: b.id }, claim: { status: "allowed" } });
     expect(r.sent).toEqual([{ id: b.id, text: "fix the layout builder spacing" }]);
   });
@@ -341,14 +341,14 @@ describe("tools and routes", () => {
     expect((await h.call("POST", `${base}/tasks`, { messageId: "nope" })).status).toBe(404);
     const made = await h.call("POST", `${base}/tasks`, { messageId: post.id });
     expect(made.status).toBe(201);
-    const job = ((await made.json()) as any).task;
-    await h.srv.jobs.routed(job.id);
-    const routed = h.srv.jobs.get(job.id)!.job;
+    const task = ((await made.json()) as any).task;
+    await h.srv.tasks.routed(task.id);
+    const routed = h.srv.tasks.get(task.id)!.task;
     expect(routed.suggestion!.sessionId).toBe(s.id);
     expect(((await (await h.call("GET", base)).json()) as any).tasks).toHaveLength(1);
-    const dis = await h.call("POST", `${base}/tasks/${encodeURIComponent(job.id)}`, { action: "drop" });
+    const dis = await h.call("POST", `${base}/tasks/${encodeURIComponent(task.id)}`, { action: "drop" });
     expect(((await dis.json()) as any).task.state).toBe("dropped");
-    expect((await h.call("POST", `${base}/tasks/${encodeURIComponent(job.id)}`, { action: "go" })).status).toBe(409);
+    expect((await h.call("POST", `${base}/tasks/${encodeURIComponent(task.id)}`, { action: "go" })).status).toBe(409);
   });
 
   it("Pond settings: Ask before starting is off and the limit is 4 until set; bad values are 400", async () => {
@@ -390,17 +390,17 @@ describe("tools and routes", () => {
     const make = async (text: string) => {
       const post = h.srv.room.personPost(h.project.id, text);
       const made = (await (await h.call("POST", `${base}/room/tasks`, { messageId: post.id })).json()) as any;
-      await h.srv.jobs.idle();
+      await h.srv.tasks.idle();
       return made.task.id as string;
     };
-    const state = (id: string) => h.srv.jobs.get(id)!.job.state;
+    const state = (id: string) => h.srv.tasks.get(id)!.task.state;
     const t1 = await make("fix the layout builder spacing");
     const t2 = await make("fix the billing webhook retry");
     expect([state(t1), state(t2)]).toEqual(["working", "waiting"]);
     expect(sent.map((x) => x.id)).toEqual([a.id]);
     // Raising the limit over HTTP lets the one in line start.
     await h.call("PATCH", `${base}/settings`, { maxWorkingDucks: 2 });
-    await h.srv.jobs.idle();
+    await h.srv.tasks.idle();
     expect(state(t2)).toBe("working");
     expect(sent.map((x) => x.id)).toEqual([a.id, b.id]);
 
@@ -428,7 +428,7 @@ describe("tools and routes", () => {
     };
     await until("event: hello");
     const post = h.srv.room.personPost(h.project.id, "add a dark mode toggle");
-    h.srv.jobs.fromMessage(h.project.id, post.id);
+    h.srv.tasks.fromMessage(h.project.id, post.id);
     await until("event: task");
     expect(buf).toContain('"state":"waiting"');
     await reader.cancel();
@@ -438,7 +438,7 @@ describe("tools and routes", () => {
     const h = await server();
     const s = h.chat("Layout builder");
     const post = h.srv.room.personPost(h.project.id, "fix the layout builder spacing");
-    const job = h.srv.jobs.fromMessage(h.project.id, post.id);
+    const task = h.srv.tasks.fromMessage(h.project.id, post.id);
     const tool = async (name: string, args: Record<string, unknown> = {}) => {
       const res = await handleMcpMessage((h.srv as any).tools, s.id, {
         jsonrpc: "2.0",
@@ -449,14 +449,14 @@ describe("tools and routes", () => {
       return (res as any).result as { content: { text: string }[]; isError?: boolean };
     };
     const listed = await tool("open_jobs");
-    expect(listed.content[0]!.text).toContain(job.id);
-    const claimed = await tool("claim_job", { jobId: job.id, eta: "5 min" });
+    expect(listed.content[0]!.text).toContain(task.id);
+    const claimed = await tool("claim_job", { jobId: task.id, eta: "5 min" });
     expect(claimed.isError).toBeFalsy();
-    expect(h.srv.jobs.get(job.id)!.job).toMatchObject({
+    expect(h.srv.tasks.get(task.id)!.task).toMatchObject({
       state: "waiting",
       claim: { status: "asking", eta: "5 min" },
     });
-    expect((await tool("claim_job", { jobId: job.id })).isError).toBe(true);
+    expect((await tool("claim_job", { jobId: task.id })).isError).toBe(true);
     expect((await tool("claim_job", {})).isError).toBe(true);
   });
 });
@@ -492,11 +492,11 @@ describe("tasks", () => {
 
   it("the phrase makes a Task from the discussion since the previous Task, even with the check switched off", () => {
     const r = rig({ enabled: () => false });
-    r.jobs.attach(r.room as any);
+    r.tasks.attach(r.room as any);
     r.say("the layout builder spacing is off on mobile");
     r.say("also the gap under the title is too big");
     const first = r.say("make it a task");
-    const [t1] = r.jobs.list(r.pid);
+    const [t1] = r.tasks.list(r.pid);
     expect(t1).toMatchObject({
       messageId: first.id,
       state: "waiting",
@@ -510,7 +510,7 @@ describe("tasks", () => {
     ]);
     r.say("now the settings page needs a dark mode toggle");
     r.say("add a dark mode toggle to settings, make this a task");
-    const tasks = r.jobs.list(r.pid);
+    const tasks = r.tasks.list(r.pid);
     expect(tasks).toHaveLength(2);
     // Made in the same millisecond, the list order is by id: pick the second by its text.
     const second = tasks.find((t) => t.id !== t1!.id)!;
@@ -529,41 +529,41 @@ describe("tasks", () => {
     const old = r.say("an old thought about the footer");
     ago(r, old.id, 3 * 3_600_000);
     r.say("fresh thought about the header");
-    const t = r.jobs.fromMessage(r.pid, r.say("fix the header").id);
+    const t = r.tasks.fromMessage(r.pid, r.say("fix the header").id);
     expect(t.discussion.map((m) => m.text)).toEqual(["fresh thought about the header", "fix the header"]);
   });
 
   it("a suggestion nobody took up does not cut the discussion; taking it up makes it a Task", async () => {
     const r = rig({ call: async () => '{"job":true,"text":"Fix the spacing in the layout builder"}' });
-    r.jobs.attach(r.room as any);
+    r.tasks.attach(r.room as any);
     r.say("context first about the layout builder");
     const sug = r.say("please fix the spacing in the layout builder");
-    await r.jobs.idle();
-    expect(r.jobs.list(r.pid).find((t) => t.messageId === sug.id)).toMatchObject({
+    await r.tasks.idle();
+    expect(r.tasks.list(r.pid).find((t) => t.messageId === sug.id)).toMatchObject({
       proposed: true,
       state: "waiting",
     });
     r.say("something else to do with the footer, make it a task");
-    const made = r.jobs.list(r.pid).find((t) => !t.proposed)!;
+    const made = r.tasks.list(r.pid).find((t) => !t.proposed)!;
     expect(made.discussion.map((m) => m.text)[0]).toBe("context first about the layout builder");
-    expect(r.jobs.fromMessage(r.pid, sug.id).proposed).toBeUndefined();
+    expect(r.tasks.fromMessage(r.pid, sug.id).proposed).toBeUndefined();
   });
 
   it("the Make task action is refused twice, and a dropped Task can be made again", async () => {
     const r = rig();
     const post = r.say("fix the layout builder spacing");
-    const t = r.jobs.fromMessage(r.pid, post.id);
-    expect(() => r.jobs.fromMessage(r.pid, post.id)).toThrow(/already a task/);
-    expect((await r.jobs.act(r.pid, t.id, { action: "drop" })).state).toBe("dropped");
-    expect(r.jobs.fromMessage(r.pid, post.id)).toMatchObject({ id: t.id, state: "waiting" });
+    const t = r.tasks.fromMessage(r.pid, post.id);
+    expect(() => r.tasks.fromMessage(r.pid, post.id)).toThrow(/already a task/);
+    expect((await r.tasks.act(r.pid, t.id, { action: "drop" })).state).toBe("dropped");
+    expect(r.tasks.fromMessage(r.pid, post.id)).toMatchObject({ id: t.id, state: "waiting" });
   });
 
   it("a Task can carry a parent Task", () => {
     const r = rig();
-    const parent = r.jobs.fromMessage(r.pid, r.say("build the settings page").id);
-    const child = r.jobs.fromMessage(r.pid, r.say("add a dark mode toggle to settings").id, parent.id);
+    const parent = r.tasks.fromMessage(r.pid, r.say("build the settings page").id);
+    const child = r.tasks.fromMessage(r.pid, r.say("add a dark mode toggle to settings").id, parent.id);
     expect(child.parentTaskId).toBe(parent.id);
-    expect(() => r.jobs.fromMessage(r.pid, r.say("another one").id, "task:nope")).toThrow(/parent/);
+    expect(() => r.tasks.fromMessage(r.pid, r.say("another one").id, "task:nope")).toThrow(/parent/);
   });
 
   it("the person's trim decides which messages the Duck is sent; Go and New both honour it", async () => {
@@ -571,12 +571,12 @@ describe("tasks", () => {
     const s = r.chat("Layout builder");
     const a = r.say("the layout builder spacing is off on mobile");
     r.say("lunch is at noon");
-    const t = r.jobs.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
+    const t = r.tasks.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
     expect(t.discussion).toHaveLength(3);
-    await expect(r.jobs.act(r.pid, t.id, { action: "go", messageIds: ["nope"] })).rejects.toThrow(/isn't part/);
-    await expect(r.jobs.act(r.pid, t.id, { action: "go", messageIds: "x" })).rejects.toThrow(/list of message ids/);
-    await expect(r.jobs.act(r.pid, t.id, { action: "drop", messageIds: [] })).rejects.toThrow(/only for go/);
-    const sentTask = await r.jobs.act(r.pid, t.id, { action: "go", messageIds: [a.id, t.messageId] });
+    await expect(r.tasks.act(r.pid, t.id, { action: "go", messageIds: ["nope"] })).rejects.toThrow(/isn't part/);
+    await expect(r.tasks.act(r.pid, t.id, { action: "go", messageIds: "x" })).rejects.toThrow(/list of message ids/);
+    await expect(r.tasks.act(r.pid, t.id, { action: "drop", messageIds: [] })).rejects.toThrow(/only for go/);
+    const sentTask = await r.tasks.act(r.pid, t.id, { action: "go", messageIds: [a.id, t.messageId] });
     expect(sentTask.discussion.map((m) => m.id)).toEqual([a.id, t.messageId]);
     expect(r.sent).toEqual([
       {
@@ -584,96 +584,96 @@ describe("tasks", () => {
         text: "fix the layout builder spacing\n\nRoom discussion before this, oldest first:\nSam: the layout builder spacing is off on mobile",
       },
     ]);
-    const u = r.jobs.fromMessage(r.pid, r.say("add a dark mode toggle to settings").id);
-    await r.jobs.act(r.pid, u.id, { action: "new", messageIds: [] });
+    const u = r.tasks.fromMessage(r.pid, r.say("add a dark mode toggle to settings").id);
+    await r.tasks.act(r.pid, u.id, { action: "new", messageIds: [] });
     expect(r.calls.at(-1)).toBe("add a dark mode toggle to settings");
   });
 
   it("a failed turn leaves the Task blocked, and a blocked Task can be dropped once", async () => {
     const r = rig();
-    r.jobs.attach(r.room as any);
+    r.tasks.attach(r.room as any);
     const s = r.chat("Layout builder");
-    const t = r.jobs.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
-    await r.jobs.act(r.pid, t.id, { action: "go" });
+    const t = r.tasks.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
+    await r.tasks.act(r.pid, t.id, { action: "go" });
     r.turn(s, "u1", "fix the layout builder spacing", 0, { minAgo: 0, outcome: "failed" });
-    r.jobs.reconcileJob(r.pid, r.jobs.get(t.id)!.job);
-    expect(r.jobs.get(t.id)!.job.state).toBe("blocked");
-    expect((await r.jobs.act(r.pid, t.id, { action: "drop" })).state).toBe("dropped");
-    await expect(r.jobs.act(r.pid, t.id, { action: "drop" })).rejects.toThrow(/already dropped/);
+    r.tasks.reconcileTask(r.pid, r.tasks.get(t.id)!.task);
+    expect(r.tasks.get(t.id)!.task.state).toBe("blocked");
+    expect((await r.tasks.act(r.pid, t.id, { action: "drop" })).state).toBe("dropped");
+    await expect(r.tasks.act(r.pid, t.id, { action: "drop" })).rejects.toThrow(/already dropped/);
   });
 
   it("Stop from a person leaves the Task held and names who stopped it; Continue and Drop act on it", async () => {
     const r = rig();
-    r.jobs.attach(r.room as any);
+    r.tasks.attach(r.room as any);
     const s = r.chat("Layout builder");
-    const t = r.jobs.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
-    await r.jobs.act(r.pid, t.id, { action: "go" });
+    const t = r.tasks.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
+    await r.tasks.act(r.pid, t.id, { action: "go" });
     r.sent.length = 0;
-    r.jobs.noteStopped(s.id, "Sibhi");
+    r.tasks.noteStopped(s.id, "Sibhi");
     r.turn(s, "u1", "fix the layout builder spacing", 0, { minAgo: 0, outcome: "stopped" });
-    const held = r.jobs.reconcileJob(r.pid, r.jobs.get(t.id)!.job);
+    const held = r.tasks.reconcileTask(r.pid, r.tasks.get(t.id)!.task);
     expect(held.state).not.toBe("blocked");
     expect(held.handedTo?.sessionId).toBe(s.id);
     expect(held.stopped?.by).toBe("Sibhi");
     expect(typeof held.stopped?.at).toBe("number");
     // reading it again does not turn it blocked
-    expect(r.jobs.list(r.pid)[0]!.stopped?.by).toBe("Sibhi");
+    expect(r.tasks.list(r.pid)[0]!.stopped?.by).toBe("Sibhi");
 
-    const resumed = await r.jobs.act(r.pid, t.id, { action: "continue" });
+    const resumed = await r.tasks.act(r.pid, t.id, { action: "continue" });
     expect(resumed.stopped).toBeUndefined();
     expect(resumed.state).toBe("working");
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]!.id).toBe(s.id);
     // continue is for a stopped Task only
-    await expect(r.jobs.act(r.pid, t.id, { action: "continue" })).rejects.toThrow(/not stopped/);
+    await expect(r.tasks.act(r.pid, t.id, { action: "continue" })).rejects.toThrow(/not stopped/);
 
     // Stop again, then Drop acts too
-    r.jobs.noteStopped(s.id, "Sibhi");
-    expect(r.jobs.get(t.id)!.job.stopped?.by).toBe("Sibhi");
-    const dropped = await r.jobs.act(r.pid, t.id, { action: "drop" });
+    r.tasks.noteStopped(s.id, "Sibhi");
+    expect(r.tasks.get(t.id)!.task.stopped?.by).toBe("Sibhi");
+    const dropped = await r.tasks.act(r.pid, t.id, { action: "drop" });
     expect(dropped.state).toBe("dropped");
     expect(dropped.stopped).toBeUndefined();
   });
 
   it("a Stop that races a finishing turn leaves the Task done, and a stop nobody named stays blocked", async () => {
     const r = rig();
-    r.jobs.attach(r.room as any);
+    r.tasks.attach(r.room as any);
     const s = r.chat("Layout builder");
-    const t = r.jobs.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
-    await r.jobs.act(r.pid, t.id, { action: "go" });
-    r.jobs.noteStopped(s.id, "Sibhi");
+    const t = r.tasks.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
+    await r.tasks.act(r.pid, t.id, { action: "go" });
+    r.tasks.noteStopped(s.id, "Sibhi");
     r.turn(s, "u1", "fix the layout builder spacing", 0, { minAgo: 0, reply: "Fixed.", outcome: "done" });
-    const done = r.jobs.reconcileJob(r.pid, r.jobs.get(t.id)!.job);
+    const done = r.tasks.reconcileTask(r.pid, r.tasks.get(t.id)!.task);
     expect(done.state).toBe("done");
     expect(done.stopped).toBeUndefined();
 
     const q = rig();
-    q.jobs.attach(q.room as any);
+    q.tasks.attach(q.room as any);
     const s2 = q.chat("Other");
-    const t2 = q.jobs.fromMessage(q.pid, q.say("fix the other thing in the app").id);
-    await q.jobs.act(q.pid, t2.id, { action: "go" });
+    const t2 = q.tasks.fromMessage(q.pid, q.say("fix the other thing in the app").id);
+    await q.tasks.act(q.pid, t2.id, { action: "go" });
     q.turn(s2, "u1", "fix the other thing in the app", 0, { minAgo: 0, outcome: "stopped" });
-    expect(q.jobs.reconcileJob(q.pid, q.jobs.get(t2.id)!.job).state).toBe("blocked");
+    expect(q.tasks.reconcileTask(q.pid, q.tasks.get(t2.id)!.task).state).toBe("blocked");
   });
 
   it("a working Task whose turn never shows up is blocked once its chat is idle, not working for good", async () => {
     let at = 1_000_000;
     const r = rig({ extra: { now: () => at } });
     const s = r.chat("Layout builder");
-    const t = r.jobs.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
-    await r.jobs.act(r.pid, t.id, { action: "go" });
-    expect(r.jobs.get(t.id)!.job.state).toBe("working");
+    const t = r.tasks.fromMessage(r.pid, r.say("fix the layout builder spacing").id);
+    await r.tasks.act(r.pid, t.id, { action: "go" });
+    expect(r.tasks.get(t.id)!.task.state).toBe("working");
     // too soon: the turn may still be on its way
     at += 60_000;
-    expect(r.jobs.list(r.pid)[0]!.state).toBe("working");
+    expect(r.tasks.list(r.pid)[0]!.state).toBe("working");
     // a chat still working keeps it, however long
     r.store.setStatus(s.id, "working");
     at += 600_000;
-    expect(r.jobs.list(r.pid)[0]!.state).toBe("working");
+    expect(r.tasks.list(r.pid)[0]!.state).toBe("working");
     // the chat stopped and no turn ever matched: not working any more
     r.store.setStatus(s.id, "idle", true);
-    expect(r.jobs.list(r.pid)[0]!.state).toBe("blocked");
-    expect(r.jobs.get(t.id)!.job.state).toBe("blocked");
+    expect(r.tasks.list(r.pid)[0]!.state).toBe("blocked");
+    expect(r.tasks.get(t.id)!.task.state).toBe("blocked");
   });
 
   it("maps pre-Task rows to Task states once, at open", () => {
@@ -713,7 +713,7 @@ describe("tasks", () => {
     raw.prepare("INSERT INTO room_jobs VALUES ('job:1','p','m',?,1)").run(old("done", { outcomeText: "Fixed." }));
     raw.close();
     const store = new NativeStore(file);
-    expect(JSON.parse(store.roomJobRows("p")[0]!.data)).toMatchObject({ state: "done", result: "Fixed." });
+    expect(JSON.parse(store.roomTaskRows("p")[0]!.data)).toMatchObject({ state: "done", result: "Fixed." });
     fs.rmSync(dir, { recursive: true, force: true });
   });
 });
@@ -733,18 +733,18 @@ describe("start at once, with limits", () => {
   }
   const finish = (r: ReturnType<typeof rig>, s: SessionRow, text: string, taskId: string) => {
     r.turn(s, `t-${s.id}`, text, 0, { minAgo: 0, reply: "Finished." });
-    r.jobs.reconcileJob(r.pid, r.jobs.get(taskId)!.job);
-    r.jobs.startWaiting();
+    r.tasks.reconcileTask(r.pid, r.tasks.get(taskId)!.task);
+    r.tasks.startWaiting();
   };
-  const state = (r: ReturnType<typeof rig>, id: string) => r.jobs.get(id)!.job.state;
+  const state = (r: ReturnType<typeof rig>, id: string) => r.tasks.get(id)!.task.state;
 
   it("a Task with a destination starts without Go by default", async () => {
     const r = rig({ rules: { askBeforeStarting: false, maxWorkingDucks: 4 } });
     const [a] = ducks(r);
-    const t = r.jobs.fromMessage(r.pid, r.say(topics[0][2]).id);
+    const t = r.tasks.fromMessage(r.pid, r.say(topics[0][2]).id);
     expect(t.state).toBe("waiting");
-    await r.jobs.idle();
-    expect(r.jobs.get(t.id)!.job).toMatchObject({
+    await r.tasks.idle();
+    expect(r.tasks.get(t.id)!.task).toMatchObject({
       state: "working",
       suggestion: { sessionId: a!.id },
       handedTo: { sessionId: a!.id },
@@ -758,43 +758,43 @@ describe("start at once, with limits", () => {
       call: async () => '{"job":true,"text":"Fix the layout builder spacing"}',
     });
     ducks(r);
-    r.jobs.attach(r.room as any);
-    const none = r.jobs.fromMessage(r.pid, r.say("rename the onboarding screen copy").id);
+    r.tasks.attach(r.room as any);
+    const none = r.tasks.fromMessage(r.pid, r.say("rename the onboarding screen copy").id);
     r.say("please fix the layout builder spacing");
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect(r.sent).toEqual([]);
     expect(none.state).toBe("waiting");
-    expect(r.jobs.list(r.pid).find((t) => t.proposed)).toMatchObject({ state: "waiting" });
+    expect(r.tasks.list(r.pid).find((t) => t.proposed)).toMatchObject({ state: "waiting" });
   });
 
   it("Ask before starting keeps the Go tap", async () => {
     const r = rig({ rules: { askBeforeStarting: true, maxWorkingDucks: 4 } });
     const [a] = ducks(r);
-    const t = r.jobs.fromMessage(r.pid, r.say(topics[0][2]).id);
-    await r.jobs.idle();
+    const t = r.tasks.fromMessage(r.pid, r.say(topics[0][2]).id);
+    await r.tasks.idle();
     expect(state(r, t.id)).toBe("waiting");
     expect(r.sent).toEqual([]);
-    await r.jobs.act(r.pid, t.id, { action: "go" });
+    await r.tasks.act(r.pid, t.id, { action: "go" });
     expect(r.sent).toEqual([{ id: a!.id, text: topics[0][2] }]);
   });
 
   it("over the working-Ducks limit a Task waits, and Tasks start in order as Ducks finish", async () => {
     const r = rig({ rules: { askBeforeStarting: false, maxWorkingDucks: 1 } });
     const [a, b, c] = ducks(r);
-    const ta = r.jobs.fromMessage(r.pid, r.say(topics[0][2]).id);
-    await r.jobs.idle();
-    const tb = r.jobs.fromMessage(r.pid, r.say(topics[1][2]).id);
-    const tc = r.jobs.fromMessage(r.pid, r.say(topics[2][2]).id);
-    await r.jobs.idle();
+    const ta = r.tasks.fromMessage(r.pid, r.say(topics[0][2]).id);
+    await r.tasks.idle();
+    const tb = r.tasks.fromMessage(r.pid, r.say(topics[1][2]).id);
+    const tc = r.tasks.fromMessage(r.pid, r.say(topics[2][2]).id);
+    await r.tasks.idle();
     expect([state(r, ta.id), state(r, tb.id), state(r, tc.id)]).toEqual(["working", "waiting", "waiting"]);
     expect(r.sent.map((x) => x.id)).toEqual([a!.id]);
 
     finish(r, a!, topics[0][2], ta.id);
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect([state(r, ta.id), state(r, tb.id), state(r, tc.id)]).toEqual(["done", "working", "waiting"]);
 
     finish(r, b!, topics[1][2], tb.id);
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect([state(r, tb.id), state(r, tc.id)]).toEqual(["done", "working"]);
     expect(r.sent.map((x) => x.id)).toEqual([a!.id, b!.id, c!.id]);
   });
@@ -802,13 +802,13 @@ describe("start at once, with limits", () => {
   it("a Task that only queues behind a busy Duck passes a hatch waiting for a free slot", async () => {
     const r = rig({ rules: { askBeforeStarting: false, maxWorkingDucks: 1 } });
     const [a] = ducks(r);
-    const first = r.jobs.fromMessage(r.pid, r.say(topics[0][2]).id);
-    await r.jobs.idle();
-    const hatch = r.jobs.fromMessage(r.pid, r.say("translate the onboarding strings to french").id);
-    await r.jobs.idle();
-    expect(r.jobs.get(hatch.id)!.job).toMatchObject({ state: "waiting", routing: { kind: "hatch" } });
-    const queued = r.jobs.fromMessage(r.pid, r.say("also fix the layout builder grid spacing on mobile").id);
-    await r.jobs.idle();
+    const first = r.tasks.fromMessage(r.pid, r.say(topics[0][2]).id);
+    await r.tasks.idle();
+    const hatch = r.tasks.fromMessage(r.pid, r.say("translate the onboarding strings to french").id);
+    await r.tasks.idle();
+    expect(r.tasks.get(hatch.id)!.task).toMatchObject({ state: "waiting", routing: { kind: "hatch" } });
+    const queued = r.tasks.fromMessage(r.pid, r.say("also fix the layout builder grid spacing on mobile").id);
+    await r.tasks.idle();
     expect(state(r, queued.id)).toBe("working");
     expect(state(r, hatch.id)).toBe("waiting");
     expect(r.sent.map((x) => x.id)).toEqual([a!.id, a!.id]);
@@ -829,26 +829,26 @@ describe("start at once, with limits", () => {
       },
     });
     ducks(r);
-    const t = r.jobs.fromMessage(r.pid, r.say(topics[0][2]).id);
-    await r.jobs.idle();
-    await r.jobs.idle();
+    const t = r.tasks.fromMessage(r.pid, r.say(topics[0][2]).id);
+    await r.tasks.idle();
+    await r.tasks.idle();
     expect(state(r, t.id)).toBe("waiting");
     expect(timers.map((x) => x.ms)).toEqual([10]);
     timers.shift()!.fn();
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect(state(r, t.id)).toBe("working");
     expect(timers).toEqual([]);
 
     // A start that never works gives up after the attempts.
     fails = Infinity;
-    const u = r.jobs.fromMessage(r.pid, r.say(topics[1][2]).id);
-    await r.jobs.idle();
-    await r.jobs.idle();
+    const u = r.tasks.fromMessage(r.pid, r.say(topics[1][2]).id);
+    await r.tasks.idle();
+    await r.tasks.idle();
     let runs = 0;
     while (timers.length && runs < 10) {
       timers.shift()!.fn();
       runs++;
-      await r.jobs.idle();
+      await r.tasks.idle();
     }
     expect(runs).toBe(3);
     expect(state(r, u.id)).toBe("waiting");
@@ -858,26 +858,26 @@ describe("start at once, with limits", () => {
   it("raising the limit starts the Tasks waiting in line", async () => {
     const r = rig({ rules: { askBeforeStarting: false, maxWorkingDucks: 1 } });
     ducks(r);
-    const t1 = r.jobs.fromMessage(r.pid, r.say(topics[0][2]).id);
-    await r.jobs.idle();
-    const t2 = r.jobs.fromMessage(r.pid, r.say(topics[1][2]).id);
-    await r.jobs.idle();
+    const t1 = r.tasks.fromMessage(r.pid, r.say(topics[0][2]).id);
+    await r.tasks.idle();
+    const t2 = r.tasks.fromMessage(r.pid, r.say(topics[1][2]).id);
+    await r.tasks.idle();
     expect(state(r, t2.id)).toBe("waiting");
     r.rules.maxWorkingDucks = 2;
-    r.jobs.startWaiting(r.pid);
-    await r.jobs.idle();
+    r.tasks.startWaiting(r.pid);
+    await r.tasks.idle();
     expect([state(r, t1.id), state(r, t2.id)]).toEqual(["working", "working"]);
   });
 
   it("a Task routed to a busy Duck queues behind its work and takes no slot", async () => {
     const r = rig({ rules: { askBeforeStarting: false, maxWorkingDucks: 1 } });
     const [a] = ducks(r);
-    const first = r.jobs.fromMessage(r.pid, r.say(topics[0][2]).id);
-    await r.jobs.idle();
+    const first = r.tasks.fromMessage(r.pid, r.say(topics[0][2]).id);
+    await r.tasks.idle();
     r.store.setStatus(a!.id, "working");
-    const second = r.jobs.fromMessage(r.pid, r.say("also fix the layout builder grid spacing on mobile").id);
-    await r.jobs.idle();
-    expect(r.jobs.get(second.id)!.job.suggestion?.sessionId).toBe(a!.id);
+    const second = r.tasks.fromMessage(r.pid, r.say("also fix the layout builder grid spacing on mobile").id);
+    await r.tasks.idle();
+    expect(r.tasks.get(second.id)!.task.suggestion?.sessionId).toBe(a!.id);
     expect(state(r, second.id)).toBe("working");
     expect(r.sent.map((x) => x.id)).toEqual([a!.id, a!.id]);
     expect(state(r, first.id)).toBe("working");
@@ -888,38 +888,38 @@ describe("start at once, with limits", () => {
     it("waits, is never started or offered to a Duck, and the Owner approves it to start at once", async () => {
       const r = rig({ rules: { askBeforeStarting: false, maxWorkingDucks: 4 } });
       const [a] = ducks(r);
-      const t = r.jobs.fromMessage(r.pid, r.say(topics[0][2]).id, undefined, { ...aarav, canStart: false });
+      const t = r.tasks.fromMessage(r.pid, r.say(topics[0][2]).id, undefined, { ...aarav, canStart: false });
       expect(t).toMatchObject({ state: "waiting", approval: { by: "m-aarav", name: "Aarav" } });
       expect(t.inLine).toBeUndefined();
-      await r.jobs.idle();
-      r.jobs.startWaiting(r.pid);
-      await r.jobs.idle();
+      await r.tasks.idle();
+      r.tasks.startWaiting(r.pid);
+      await r.tasks.idle();
       expect(r.sent).toEqual([]);
-      expect(r.jobs.openFor(r.pid, a!)).toEqual([]);
-      expect(() => r.jobs.claim(a!, r.pid, t.id)).toThrow(/approval/);
+      expect(r.tasks.openFor(r.pid, a!)).toEqual([]);
+      expect(() => r.tasks.claim(a!, r.pid, t.id)).toThrow(/approval/);
 
-      const approved = await r.jobs.act(r.pid, t.id, { action: "approve" });
+      const approved = await r.tasks.act(r.pid, t.id, { action: "approve" });
       expect(approved.approval).toBeUndefined();
-      await r.jobs.idle();
-      expect(r.jobs.get(t.id)!.job).toMatchObject({ state: "working", handedTo: { sessionId: a!.id } });
+      await r.tasks.idle();
+      expect(r.tasks.get(t.id)!.task).toMatchObject({ state: "working", handedTo: { sessionId: a!.id } });
       expect(r.sent).toEqual([{ id: a!.id, text: topics[0][2] }]);
-      await expect(r.jobs.act(r.pid, t.id, { action: "approve" })).rejects.toThrow(/409|already|taken/i);
+      await expect(r.tasks.act(r.pid, t.id, { action: "approve" })).rejects.toThrow(/409|already|taken/i);
     });
 
     it("proceeds like the Owner's own Task when the Member may start", async () => {
       const r = rig({ rules: { askBeforeStarting: false, maxWorkingDucks: 4 } });
       const [a] = ducks(r);
-      const t = r.jobs.fromMessage(r.pid, r.say(topics[0][2]).id, undefined, { ...aarav, canStart: true });
+      const t = r.tasks.fromMessage(r.pid, r.say(topics[0][2]).id, undefined, { ...aarav, canStart: true });
       expect(t.approval).toBeUndefined();
-      await r.jobs.idle();
-      expect(r.jobs.get(t.id)!.job).toMatchObject({ state: "working", handedTo: { sessionId: a!.id } });
+      await r.tasks.idle();
+      expect(r.tasks.get(t.id)!.task).toMatchObject({ state: "working", handedTo: { sessionId: a!.id } });
     });
 
     it("a Member's 'make it a task' words wait too; the Owner's own words do not", async () => {
       const r = rig({ rules: { askBeforeStarting: false, maxWorkingDucks: 4 } });
       ducks(r);
-      r.jobs.attach(r.room as any);
-      r.jobs.withMemberPost("m-1", { ...aarav, canStart: false }, () => {
+      r.tasks.attach(r.room as any);
+      r.tasks.withMemberPost("m-1", { ...aarav, canStart: false }, () => {
         r.room.post({
           projectId: r.pid,
           id: "m-1",
@@ -929,22 +929,22 @@ describe("start at once, with limits", () => {
           text: `make it a task: ${topics[1][2]}`,
         });
       });
-      await r.jobs.idle();
-      expect(r.jobs.list(r.pid)).toMatchObject([{ messageId: "m-1", state: "waiting", approval: { name: "Aarav" } }]);
+      await r.tasks.idle();
+      expect(r.tasks.list(r.pid)).toMatchObject([{ messageId: "m-1", state: "waiting", approval: { name: "Aarav" } }]);
       expect(r.sent).toEqual([]);
       r.say(`make it a task: ${topics[2][2]}`);
-      await r.jobs.idle();
+      await r.tasks.idle();
       expect(r.sent).toHaveLength(1);
     });
 
     it("the Owner can drop it, or hand it out with Go, which is approval too", async () => {
       const r = rig();
       const [a] = ducks(r);
-      const one = r.jobs.fromMessage(r.pid, r.say(topics[0][2]).id, undefined, { ...aarav, canStart: false });
-      const two = r.jobs.fromMessage(r.pid, r.say(topics[1][2]).id, undefined, { ...aarav, canStart: false });
-      expect((await r.jobs.act(r.pid, one.id, { action: "drop" })).state).toBe("dropped");
-      expect(r.jobs.get(one.id)!.job.approval).toBeUndefined();
-      const went = await r.jobs.act(r.pid, two.id, { action: "go", sessionId: a!.id });
+      const one = r.tasks.fromMessage(r.pid, r.say(topics[0][2]).id, undefined, { ...aarav, canStart: false });
+      const two = r.tasks.fromMessage(r.pid, r.say(topics[1][2]).id, undefined, { ...aarav, canStart: false });
+      expect((await r.tasks.act(r.pid, one.id, { action: "drop" })).state).toBe("dropped");
+      expect(r.tasks.get(one.id)!.task.approval).toBeUndefined();
+      const went = await r.tasks.act(r.pid, two.id, { action: "go", sessionId: a!.id });
       expect(went).toMatchObject({ state: "working" });
       expect(went.approval).toBeUndefined();
     });
@@ -972,14 +972,14 @@ describe("the decider routes a new Task", () => {
     const { r, layout } = layoutRig({ decider: counting });
     r.say("hello, how is everyone doing today");
     r.say("the layout builder spacing looks off, thoughts?");
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect(runs).toBe(0);
-    const t = await settled(r, r.jobs.fromMessage(r.pid, r.say(SPACING).id));
+    const t = await settled(r, r.tasks.fromMessage(r.pid, r.say(SPACING).id));
     expect(runs).toBe(1);
     expect(t.routing).toMatchObject({ kind: "duck", duckId: t.suggestion!.duckId, by: "decider" });
     expect(t.routing!.reason).toMatch(/^related to .*layout.* work$/);
     expect(t.suggestion!.sessionId).toBe(layout.id);
-    const none = await settled(r, r.jobs.fromMessage(r.pid, r.say("translate the onboarding strings to french").id));
+    const none = await settled(r, r.tasks.fromMessage(r.pid, r.say("translate the onboarding strings to french").id));
     expect(none.routing).toMatchObject({ kind: "hatch" });
     expect(none.suggestion).toBeUndefined();
     expect(runs).toBe(2);
@@ -987,22 +987,22 @@ describe("the decider routes a new Task", () => {
 
   it("keeps the decider's reasoning out of what the Duck is sent", async () => {
     const { r, layout } = layoutRig();
-    const t = await settled(r, r.jobs.fromMessage(r.pid, r.say(SPACING).id));
+    const t = await settled(r, r.tasks.fromMessage(r.pid, r.say(SPACING).id));
     expect(t.routing!.reason).not.toBe("");
-    await r.jobs.act(r.pid, t.id, { action: "go" });
+    await r.tasks.act(r.pid, t.id, { action: "go" });
     expect(r.sent).toEqual([{ id: layout.id, text: SPACING }]);
-    expect(r.jobs.promptOf(r.jobs.get(t.id)!.job)).not.toContain(t.routing!.reason);
+    expect(r.tasks.promptOf(r.tasks.get(t.id)!.task)).not.toContain(t.routing!.reason);
   });
 
   it("a Duck past half full loses a big Task to a fresh Duck; the host's context meter feeds it", async () => {
     const big = `${SPACING} ${Array.from({ length: 70 }, (_, i) => `x${i}`).join(" ")}`;
     const { r, layout } = layoutRig({ contextPercent: () => 92 });
-    const full = await settled(r, r.jobs.fromMessage(r.pid, r.say(big).id));
+    const full = await settled(r, r.tasks.fromMessage(r.pid, r.say(big).id));
     expect(full.routing).toMatchObject({ kind: "hatch" });
     expect(full.suggestion).toBeUndefined();
     expect(layout.id).toBeTruthy();
     const calm = layoutRig({ contextPercent: () => 20 });
-    const ok = await settled(calm.r, calm.r.jobs.fromMessage(calm.r.pid, calm.r.say(SPACING).id));
+    const ok = await settled(calm.r, calm.r.tasks.fromMessage(calm.r.pid, calm.r.say(SPACING).id));
     expect(ok.routing).toMatchObject({ kind: "duck" });
   });
 
@@ -1021,7 +1021,7 @@ describe("the decider routes a new Task", () => {
       at: iso(20),
     });
     expect(r.room.touchedFiles(r.store.duckForSession(s.id, r.pid)!.id)).toEqual(["ToolbarBadge.swift"]);
-    const t = await settled(r, r.jobs.fromMessage(r.pid, r.say("fix the toolbar badge colours").id));
+    const t = await settled(r, r.tasks.fromMessage(r.pid, r.say("fix the toolbar badge colours").id));
     expect(t.routing).toMatchObject({ kind: "duck", name: "Pixel" });
     expect(t.routing!.reason).toBe("knows ToolbarBadge.swift");
   });
@@ -1029,9 +1029,9 @@ describe("the decider routes a new Task", () => {
   it("A Closed Duck can come back for related work", async () => {
     const { r, layout } = layoutRig();
     r.room.setOpen(layout.id, false);
-    const t = await settled(r, r.jobs.fromMessage(r.pid, r.say(SPACING).id));
+    const t = await settled(r, r.tasks.fromMessage(r.pid, r.say(SPACING).id));
     expect(t.routing).toMatchObject({ kind: "duck" });
-    await r.jobs.act(r.pid, t.id, { action: "go" });
+    await r.tasks.act(r.pid, t.id, { action: "go" });
     expect(r.store.duckBySession(layout.id)!.state).toBe("open");
   });
 
@@ -1049,11 +1049,11 @@ describe("the decider routes a new Task", () => {
       model,
     });
     const { r, layout } = layoutRig({ decider: unsureDecider });
-    const first = await settled(r, r.jobs.fromMessage(r.pid, r.say("layout rules for the export dialog").id));
+    const first = await settled(r, r.tasks.fromMessage(r.pid, r.say("layout rules for the export dialog").id));
     expect(asked).toEqual(["layout rules for the export dialog"]);
     expect(first.routing).toMatchObject({ kind: "hatch" });
     answer = "pick";
-    const second = await settled(r, r.jobs.fromMessage(r.pid, r.say("spacing rules for the footer links").id));
+    const second = await settled(r, r.tasks.fromMessage(r.pid, r.say("spacing rules for the footer links").id));
     expect(second.suggestion!.sessionId).toBe(layout.id);
     expect(second.routing).toMatchObject({ kind: "duck" });
   });
@@ -1076,42 +1076,42 @@ describe("the decider routes a new Task", () => {
     });
     const layout = r.chat("Layout builder");
     r.turn(layout, "t1", "refactor the layout builder grid", 30, { minAgo: 10, reply: "Grid refactored." });
-    r.jobs.attach(r.room as any);
+    r.tasks.attach(r.room as any);
     const sug = r.say("please sort out the layout rules for the export dialog");
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect(asked).toEqual([]);
-    expect(r.jobs.list(r.pid).find((t) => t.messageId === sug.id)!.routing).toBeDefined();
-    r.jobs.fromMessage(r.pid, sug.id);
-    await r.jobs.idle();
+    expect(r.tasks.list(r.pid).find((t) => t.messageId === sug.id)!.routing).toBeDefined();
+    r.tasks.fromMessage(r.pid, sug.id);
+    await r.tasks.idle();
     expect(asked).toHaveLength(1);
   });
 
   it("one tap re-routes a waiting Task to another Duck, or to a new one, without starting anything", async () => {
     const { r, layout } = layoutRig();
     const other = r.chat("Billing webhook");
-    const t = await settled(r, r.jobs.fromMessage(r.pid, r.say(SPACING).id));
+    const t = await settled(r, r.tasks.fromMessage(r.pid, r.say(SPACING).id));
     const otherDuck = r.store.duckBySession(other.id)!;
-    const moved = await r.jobs.act(r.pid, t.id, { action: "reroute", duckId: otherDuck.id });
+    const moved = await r.tasks.act(r.pid, t.id, { action: "reroute", duckId: otherDuck.id });
     expect(moved).toMatchObject({
       state: "waiting",
       suggestion: { duckId: otherDuck.id, sessionId: other.id },
       routing: { kind: "duck", duckId: otherDuck.id, by: "person" },
     });
     expect(r.sent).toEqual([]);
-    const fresh = await r.jobs.act(r.pid, t.id, { action: "reroute" });
+    const fresh = await r.tasks.act(r.pid, t.id, { action: "reroute" });
     expect(fresh.suggestion).toBeUndefined();
     expect(fresh.routing).toMatchObject({ kind: "hatch", by: "person" });
-    const back = await r.jobs.act(r.pid, t.id, { action: "reroute", duckId: r.store.duckBySession(layout.id)!.id });
-    await r.jobs.act(r.pid, back.id, { action: "go" });
+    const back = await r.tasks.act(r.pid, t.id, { action: "reroute", duckId: r.store.duckBySession(layout.id)!.id });
+    await r.tasks.act(r.pid, back.id, { action: "go" });
     expect(r.sent.map((x) => x.id)).toEqual([layout.id]);
-    await expect(r.jobs.act(r.pid, t.id, { action: "reroute" })).rejects.toThrow(/already been taken up/);
+    await expect(r.tasks.act(r.pid, t.id, { action: "reroute" })).rejects.toThrow(/already been taken up/);
   });
 
   it("re-route refuses a Duck that is not in the pond, and keys that do not belong", async () => {
     const { r } = layoutRig();
-    const t = await settled(r, r.jobs.fromMessage(r.pid, r.say(SPACING).id));
-    await expect(r.jobs.act(r.pid, t.id, { action: "reroute", duckId: "nope" })).rejects.toThrow(/isn't in this pond/);
-    await expect(r.jobs.act(r.pid, t.id, { action: "reroute", place: { kind: "new", branch: "x" } })).rejects.toThrow(
+    const t = await settled(r, r.tasks.fromMessage(r.pid, r.say(SPACING).id));
+    await expect(r.tasks.act(r.pid, t.id, { action: "reroute", duckId: "nope" })).rejects.toThrow(/isn't in this pond/);
+    await expect(r.tasks.act(r.pid, t.id, { action: "reroute", place: { kind: "new", branch: "x" } })).rejects.toThrow(
       /place is only/,
     );
   });
@@ -1128,13 +1128,13 @@ describe("the decider routes a new Task", () => {
       },
     });
     const { r } = layoutRig({ decider: slow });
-    const t = r.jobs.fromMessage(r.pid, r.say(SPACING).id);
+    const t = r.tasks.fromMessage(r.pid, r.say(SPACING).id);
     // The tap waits for the routing to land, then wins; the routing is never rewritten after it.
-    const tap = r.jobs.act(r.pid, t.id, { action: "reroute" });
+    const tap = r.tasks.act(r.pid, t.id, { action: "reroute" });
     release();
     await tap;
-    await r.jobs.idle();
-    expect(r.jobs.get(t.id)!.job.routing).toMatchObject({ kind: "hatch", by: "person" });
+    await r.tasks.idle();
+    expect(r.tasks.get(t.id)!.task.routing).toMatchObject({ kind: "hatch", by: "person" });
   });
 });
 
@@ -1143,9 +1143,9 @@ describe("@mentioning a Duck by name", () => {
     const r = rig();
     const pip = r.store.createDuck({ projectId: r.pid, name: "Pip" });
     const squeak = r.store.createDuck({ projectId: r.pid, name: "Pip Squeak" });
-    expect(r.jobs.mentionedDuck(r.pid, "@Pip Squeak fix the login")?.id).toBe(squeak.id);
-    expect(r.jobs.mentionedDuck(r.pid, "@Pip fix the login")?.id).toBe(pip.id);
-    expect(r.jobs.mentionedDuck(r.pid, "@Pip Squeak and @Pip")?.id).toBe(squeak.id);
+    expect(r.tasks.mentionedDuck(r.pid, "@Pip Squeak fix the login")?.id).toBe(squeak.id);
+    expect(r.tasks.mentionedDuck(r.pid, "@Pip fix the login")?.id).toBe(pip.id);
+    expect(r.tasks.mentionedDuck(r.pid, "@Pip Squeak and @Pip")?.id).toBe(squeak.id);
   });
 });
 
@@ -1155,9 +1155,9 @@ describe("a hatch starts a new Duck at once", () => {
     const r = rig({ rules: { askBeforeStarting: false, maxWorkingDucks: 4 } });
     const chat = r.chat("Layout builder");
     r.turn(chat, "t1", "refactor the layout builder grid", 30, { minAgo: 10, reply: "Grid refactored." });
-    const t = r.jobs.fromMessage(r.pid, r.say("translate the onboarding strings to french").id);
-    await r.jobs.idle();
-    const now = r.jobs.get(t.id)!.job;
+    const t = r.tasks.fromMessage(r.pid, r.say("translate the onboarding strings to french").id);
+    await r.tasks.idle();
+    const now = r.tasks.get(t.id)!.task;
     expect(now).toMatchObject({ state: "working", routing: { kind: "hatch" }, handedTo: { newThread: true } });
     expect(r.calls).toEqual(["translate the onboarding strings to french"]);
     expect(started).toEqual([]);
@@ -1165,9 +1165,9 @@ describe("a hatch starts a new Duck at once", () => {
 
   it("the Pond asking first keeps a hatch waiting for the person", async () => {
     const r = rig({ rules: { askBeforeStarting: true, maxWorkingDucks: 4 } });
-    const t = r.jobs.fromMessage(r.pid, r.say("translate the onboarding strings to french").id);
-    await r.jobs.idle();
-    expect(r.jobs.get(t.id)!.job).toMatchObject({ state: "waiting", routing: { kind: "hatch" } });
+    const t = r.tasks.fromMessage(r.pid, r.say("translate the onboarding strings to french").id);
+    await r.tasks.idle();
+    expect(r.tasks.get(t.id)!.task).toMatchObject({ state: "waiting", routing: { kind: "hatch" } });
     expect(r.calls).toEqual([]);
   });
 });
@@ -1209,10 +1209,10 @@ describe("a started Duck may take a role (22.8)", () => {
 
   it("starts with the role the decider names, and gives it the names and descriptions", async () => {
     const { r, specs, asked } = roleRig('{"role":"reviewer"}');
-    const t = r.jobs.fromMessage(r.pid, r.say(TASK).id);
+    const t = r.tasks.fromMessage(r.pid, r.say(TASK).id);
     await settled(r, t);
-    await r.jobs.idle();
-    expect(r.jobs.get(t.id)!.job.state).toBe("working");
+    await r.tasks.idle();
+    expect(r.tasks.get(t.id)!.task.state).toBe("working");
     expect(specs).toEqual([{ role: "Reviewer" }]);
     expect(asked).toEqual([{ task: TASK, roles: ROLES }]);
   });
@@ -1220,27 +1220,27 @@ describe("a started Duck may take a role (22.8)", () => {
   it("ignores a role that does not exist, a refusal to pick, and a failing model: the start still goes ahead", async () => {
     for (const answer of ['{"role":"Wizard"}', '{"role":"none"}', "nonsense", null, "throw"] as const) {
       const { r, specs } = roleRig(answer);
-      const t = r.jobs.fromMessage(r.pid, r.say(TASK).id);
+      const t = r.tasks.fromMessage(r.pid, r.say(TASK).id);
       await settled(r, t);
-      await r.jobs.idle();
-      expect(r.jobs.get(t.id)!.job.state).toBe("working");
+      await r.tasks.idle();
+      expect(r.tasks.get(t.id)!.task.state).toBe("working");
       expect(specs).toEqual([{}]);
     }
   });
 
   it("a Task that carries a role starts with it, without asking the decider", async () => {
     const { r, specs, asked } = roleRig('{"role":"Designer"}', true);
-    const t = await settled(r, r.jobs.fromMessage(r.pid, r.say(TASK).id));
-    await r.jobs.act(r.pid, t.id, { action: "new", role: "Reviewer" });
+    const t = await settled(r, r.tasks.fromMessage(r.pid, r.say(TASK).id));
+    await r.tasks.act(r.pid, t.id, { action: "new", role: "Reviewer" });
     expect(specs).toEqual([{ role: "Reviewer" }]);
-    expect(r.jobs.get(t.id)!.job.role).toBe("Reviewer");
+    expect(r.tasks.get(t.id)!.task.role).toBe("Reviewer");
     expect(asked).toEqual([]);
   });
 
   it("role on an action must be text and only for go, allow and new", async () => {
     const { r } = roleRig(null, true);
-    const t = await settled(r, r.jobs.fromMessage(r.pid, r.say(TASK).id));
-    await expect(r.jobs.act(r.pid, t.id, { action: "drop", role: "Reviewer" })).rejects.toThrow(/role is only/);
-    await expect(r.jobs.act(r.pid, t.id, { action: "new", role: 3 })).rejects.toThrow(/role is only/);
+    const t = await settled(r, r.tasks.fromMessage(r.pid, r.say(TASK).id));
+    await expect(r.tasks.act(r.pid, t.id, { action: "drop", role: "Reviewer" })).rejects.toThrow(/role is only/);
+    await expect(r.tasks.act(r.pid, t.id, { action: "new", role: 3 })).rejects.toThrow(/role is only/);
   });
 });

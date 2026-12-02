@@ -46,7 +46,7 @@ function rig() {
   const chat = (title: string) =>
     store.createSession({ cwd: duckDir, agent: "claude", model: "m", permissionMode: "default", title });
   const checks: string[] = [];
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }), // these tests tap Go
@@ -60,7 +60,7 @@ function rig() {
       return '{"job":false,"text":""}';
     },
   });
-  return { store, room, jobs, project, pid: project.id, sent, started, chat, duckDir, checks, dir };
+  return { store, room, tasks, project, pid: project.id, sent, started, chat, duckDir, checks, dir };
 }
 
 describe("checking attachments", () => {
@@ -163,9 +163,9 @@ describe("a room message with attachments", () => {
 
   it("the job check hears the count, never the bytes", async () => {
     const r = rig();
-    r.jobs.attach(r.room as any);
+    r.tasks.attach(r.room as any);
     r.room.personPost(r.pid, "please fix the spacing in the layout builder", "room", [img(), img(JPG), doc()]);
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect(r.checks).toHaveLength(1);
     expect(r.checks[0]).toContain("(+2 images, 1 file)");
     expect(r.checks[0]).not.toContain(b64(PNG));
@@ -179,8 +179,8 @@ describe("attachments travel into a duck's turn", () => {
     const r = rig();
     const s = r.chat("Layout builder");
     const post = r.room.personPost(r.pid, "fix the layout builder spacing", "room", [img(), doc("spec.pdf")]);
-    const job = r.jobs.fromMessage(r.pid, post.id);
-    await r.jobs.act(r.pid, job.id, { action: "go" });
+    const task = r.tasks.fromMessage(r.pid, post.id);
+    await r.tasks.act(r.pid, task.id, { action: "go" });
     const sent = r.sent[0]!;
     expect(sent.id).toBe(s.id);
     expect(sent.text.startsWith("fix the layout builder spacing\n\n@⟦image-1.png⟧(")).toBe(true);
@@ -190,7 +190,7 @@ describe("attachments travel into a duck's turn", () => {
     expect(fs.readFileSync(path.join(r.duckDir, imageRel))).toEqual(PNG);
     expect(file).toMatch(/^Attached file: \.context\/attachments\/[0-9a-f]{8}\/spec\.pdf$/);
     expect(fs.readFileSync(path.join(r.duckDir, file!.slice("Attached file: ".length)), "utf8")).toBe("hello");
-    // the job binds to the turn whose prompt carries the lines
+    // the task binds to the turn whose prompt carries the lines
     const log = (await import("./timeline-log.js")).TimelineLog;
     new log(rawDbForTests(r.store)).append(s.id, {
       type: "turn.started",
@@ -199,16 +199,16 @@ describe("attachments travel into a duck's turn", () => {
       text: sent.text,
       at: new Date().toISOString(),
     } as any);
-    expect(r.jobs.reconcileJob(r.pid, r.jobs.get(job.id)!.job).state).toBe("working");
+    expect(r.tasks.reconcileTask(r.pid, r.tasks.get(task.id)!.task).state).toBe("working");
   });
 
   it("allow: a claim granted sends the attachments too", async () => {
     const r = rig();
     const a = r.chat("Layout builder");
     const post = r.room.personPost(r.pid, "fix the layout builder spacing", "room", [img(JPG)]);
-    const job = r.jobs.fromMessage(r.pid, post.id);
-    r.jobs.claim(a, r.pid, job.id, "5 min");
-    await r.jobs.act(r.pid, job.id, { action: "allow" });
+    const task = r.tasks.fromMessage(r.pid, post.id);
+    r.tasks.claim(a, r.pid, task.id, "5 min");
+    await r.tasks.act(r.pid, task.id, { action: "allow" });
     expect(r.sent).toHaveLength(1);
     expect(lines(r.sent[0]!.text)).toHaveLength(1);
     expect(r.sent[0]!.text).toContain("image-1.jpg");
@@ -217,8 +217,8 @@ describe("attachments travel into a duck's turn", () => {
   it("new duck: the first message of the new thread carries them", async () => {
     const r = rig();
     const post = r.room.personPost(r.pid, "add a dark mode toggle to settings", "room", [img()]);
-    const job = r.jobs.fromMessage(r.pid, post.id);
-    await r.jobs.act(r.pid, job.id, { action: "new" });
+    const task = r.tasks.fromMessage(r.pid, post.id);
+    await r.tasks.act(r.pid, task.id, { action: "new" });
     expect(r.started).toHaveLength(1);
     expect(lines(r.started[0]!)).toHaveLength(1);
     expect(r.started[0]).toMatch(/^add a dark mode toggle to settings\n\n@⟦image-1\.png⟧/);
@@ -227,10 +227,10 @@ describe("attachments travel into a duck's turn", () => {
   it("a picture-only message still makes a job with words, and nothing is sent without attachments", async () => {
     const r = rig();
     r.chat("Layout builder");
-    const job = r.jobs.fromMessage(r.pid, r.room.personPost(r.pid, "", "room", [img()]).id);
-    expect(job.text).toBe("See the attached images.");
-    const plain = r.jobs.fromMessage(r.pid, r.room.personPost(r.pid, "fix the layout builder spacing").id);
-    await r.jobs.act(r.pid, plain.id, { action: "go" });
+    const task = r.tasks.fromMessage(r.pid, r.room.personPost(r.pid, "", "room", [img()]).id);
+    expect(task.text).toBe("See the attached images.");
+    const plain = r.tasks.fromMessage(r.pid, r.room.personPost(r.pid, "fix the layout builder spacing").id);
+    await r.tasks.act(r.pid, plain.id, { action: "go" });
     expect(r.sent[0]!.text).toBe("fix the layout builder spacing");
   });
 
@@ -239,11 +239,11 @@ describe("attachments travel into a duck's turn", () => {
     r.chat("Layout builder");
     const elsewhere = fs.mkdtempSync(path.join(os.tmpdir(), "elsewhere-"));
     fs.symlinkSync(elsewhere, path.join(r.duckDir, ".context"));
-    const job = r.jobs.fromMessage(
+    const task = r.tasks.fromMessage(
       r.pid,
       r.room.personPost(r.pid, "fix the layout builder spacing", "room", [img()]).id,
     );
-    await expect(r.jobs.act(r.pid, job.id, { action: "go" })).rejects.toThrow(/isn't safe/);
+    await expect(r.tasks.act(r.pid, task.id, { action: "go" })).rejects.toThrow(/isn't safe/);
     expect(fs.readdirSync(elsewhere)).toEqual([]);
     expect(r.sent).toEqual([]);
   });

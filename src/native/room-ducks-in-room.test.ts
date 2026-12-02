@@ -38,7 +38,7 @@ function rig(opts: { members?: number; notebook?: string } = {}) {
     return { s, d: store.duckRow(d.id)! };
   };
   const sent: Array<{ id: string; text: string }> = [];
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
@@ -50,7 +50,7 @@ function rig(opts: { members?: number; notebook?: string } = {}) {
     store,
     project,
     room,
-    jobs,
+    tasks,
     chat,
     duck,
     delivered,
@@ -84,8 +84,8 @@ describe("catch-up briefing", () => {
       detail: "Grid is in settings.tsx; the header still needs work.",
       toSessionId: sage.s.id,
     });
-    const task = r.jobs.fromMessage(r.pid, ask.id);
-    const text = r.jobs.briefingOf(r.pid, task, sage.d);
+    const task = r.tasks.fromMessage(r.pid, ask.id);
+    const text = r.tasks.briefingOf(r.pid, task, sage.d);
     expect(text.split("\n")[0]).toBe(task.text);
     expect(text).toContain("the settings page is ugly");
     expect(text).toContain("Hand-off note from Pip");
@@ -100,21 +100,21 @@ describe("catch-up briefing", () => {
     const r = rig();
     const sage = r.duck("Sage");
     const ask = r.room.personPost(r.pid, "please redo the settings page");
-    const task = r.jobs.fromMessage(r.pid, ask.id);
-    const text = r.jobs.briefingOf(r.pid, task, sage.d);
+    const task = r.tasks.fromMessage(r.pid, ask.id);
+    const text = r.tasks.briefingOf(r.pid, task, sage.d);
     expect(text).not.toContain("Hand-off note");
     expect(text).not.toContain("Pond Notebook");
     expect(text).toMatch(/no greeting or preamble/);
     r.setMembers(1);
-    expect(r.jobs.briefingOf(r.pid, task, sage.d)).toMatch(/two or three plain sentences/);
+    expect(r.tasks.briefingOf(r.pid, task, sage.d)).toMatch(/two or three plain sentences/);
   });
 
   it("is what a Duck is sent when it takes the Task", async () => {
     const r = rig();
     const sage = r.duck("Sage");
     const ask = r.room.personPost(r.pid, "please redo the settings page");
-    const task = r.jobs.fromMessage(r.pid, ask.id);
-    await r.jobs.act(r.pid, task.id, { action: "go", duckId: sage.d.id });
+    const task = r.tasks.fromMessage(r.pid, ask.id);
+    await r.tasks.act(r.pid, task.id, { action: "go", duckId: sage.d.id });
     expect(r.sent[0]!.text).toContain("How to work this task:");
     expect(r.sent[0]!.text.startsWith(task.text)).toBe(true);
   });
@@ -282,10 +282,10 @@ describe("waking", () => {
     const r = rig();
     const sage = r.duck("Sage");
     const ask = r.room.personPost(r.pid, "please redo the settings page");
-    const task = r.jobs.fromMessage(r.pid, ask.id);
-    await r.jobs.act(r.pid, task.id, { action: "go", duckId: sage.d.id });
+    const task = r.tasks.fromMessage(r.pid, ask.id);
+    await r.tasks.act(r.pid, task.id, { action: "go", duckId: sage.d.id });
     r.sent.length = 0;
-    await r.jobs.act(r.pid, task.id, { action: "drop" });
+    await r.tasks.act(r.pid, task.id, { action: "drop" });
     expect(r.sent).toHaveLength(1);
     expect(r.sent[0]!.id).toBe(sage.s.id);
     expect(r.sent[0]!.text).toContain("was dropped");

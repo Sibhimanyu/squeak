@@ -34,7 +34,7 @@ export class TaskLine {
     for (const d of this.host.o.store.listDucks(projectId)) {
       if (this.host.o.room.duckView(d).state === "working") out.add(d.id);
     }
-    for (const r of this.host.o.store.roomJobRows(projectId)) {
+    for (const r of this.host.o.store.roomTaskRows(projectId)) {
       const t = JSON.parse(r.data) as RoomTask;
       if (t.state === "working" && t.handedTo?.duckId) out.add(t.handedTo.duckId);
     }
@@ -52,7 +52,7 @@ export class TaskLine {
   /** A Duck finished, a setting changed or a Task was dropped: whoever is waiting in line may start now. */
   startWaiting(projectId?: string): void {
     for (const p of projectId ? [projectId] : this.host.o.store.listProjects().map((x) => x.id)) {
-      if (this.host.o.store.roomJobRows(p).some((r) => (JSON.parse(r.data) as RoomTask).inLine)) this.startSoon(p);
+      if (this.host.o.store.roomTaskRows(p).some((r) => (JSON.parse(r.data) as RoomTask).inLine)) this.startSoon(p);
     }
   }
 
@@ -80,7 +80,7 @@ export class TaskLine {
     const rules = this.host.rules(projectId);
     if (rules.askBeforeStarting) return;
     const line = this.host.o.store
-      .roomJobRows(projectId)
+      .roomTaskRows(projectId)
       .map((r) => JSON.parse(r.data) as RoomTask)
       .filter((t) => t.inLine && t.state === "waiting" && !t.proposed && t.claim?.status !== "asking")
       .sort((a, b) => a.createdAt - b.createdAt);

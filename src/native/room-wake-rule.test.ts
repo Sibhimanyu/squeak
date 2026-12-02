@@ -37,7 +37,7 @@ function rig(opts: { askBeforeStarting?: boolean; call?: () => Promise<string> }
     store.attachSessionToDuck(d.id, s.id);
     return { s, d: store.duckRow(d.id)! };
   };
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     settings: () => ({ askBeforeStarting: opts.askBeforeStarting ?? true, maxWorkingDucks: 4 }),
@@ -49,8 +49,8 @@ function rig(opts: { askBeforeStarting?: boolean; call?: () => Promise<string> }
     },
     call: opts.call ?? (async () => '{"job":false,"text":""}'),
   });
-  jobs.attach(room as never);
-  return { store, project, room, jobs, duck, delivered, sent, pid: project.id };
+  tasks.attach(room as never);
+  return { store, project, room, tasks, duck, delivered, sent, pid: project.id };
 }
 
 describe("the wake rule", () => {
@@ -68,7 +68,7 @@ describe("the wake rule", () => {
     r.duck("Sage");
     r.room.personPost(r.pid, "morning everyone, anyone seen the build?");
     r.room.personPost(r.pid, "thanks all, that looks right");
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect(r.delivered).toHaveLength(0);
     expect(r.sent).toHaveLength(0);
   });
@@ -98,11 +98,11 @@ describe("the wake rule", () => {
     });
     log.append(layout.s.id, { type: "turn.ended", turnId: "t1", outcome: "done", at: iso(10) } as never);
     const post = r.room.personPost(r.pid, "the layout builder spacing needs to be consistent, can someone do it");
-    await r.jobs.idle();
-    const task = r.jobs.list(r.pid).find((t) => t.messageId === post.id)!;
-    await r.jobs.routed(task.id);
-    await r.jobs.idle();
-    const routed = r.jobs.get(task.id)!.job;
+    await r.tasks.idle();
+    const task = r.tasks.list(r.pid).find((t) => t.messageId === post.id)!;
+    await r.tasks.routed(task.id);
+    await r.tasks.idle();
+    const routed = r.tasks.get(task.id)!.task;
     expect(routed.routing).toMatchObject({ by: "decider" });
     expect(r.delivered).toHaveLength(0);
     expect(r.sent.length).toBeLessThanOrEqual(1);

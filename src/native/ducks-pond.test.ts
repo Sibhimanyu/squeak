@@ -50,7 +50,7 @@ function rig(mode: "routing" | "folder" | "git" = "routing") {
   const started: StartSpec[] = [];
   const sent: Array<{ id: string; text: string }> = [];
   let srvRef: NativeServer | null = null;
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }), // these tests tap Go
@@ -91,7 +91,7 @@ function rig(mode: "routing" | "folder" | "git" = "routing") {
     checkBranch: (p, b) => (mode === "git" ? srvRef!.starter.checkBranch(p, b) : b),
     call: async () => '{"job":false,"text":""}',
   });
-  const srv = new NativeServer({ host, store, workspaces, tokenPath, port: 0, routines: false, room, jobs });
+  const srv = new NativeServer({ host, store, workspaces, tokenPath, port: 0, routines: false, room, tasks });
   srvRef = srv;
   open.push(async () => {
     await srv.stop();
@@ -134,18 +134,18 @@ function rig(mode: "routing" | "folder" | "git" = "routing") {
       log.append(s.id, { type: "turn.ended", turnId: id, outcome: "done", at: iso(minAgo) } as any);
     }
   };
-  const job = async (text: string) => {
-    const t = jobs.fromMessage(project.id, room.personPost(project.id, text).id);
-    await jobs.routed(t.id);
-    return jobs.get(t.id)!.job;
+  const task = async (text: string) => {
+    const t = tasks.fromMessage(project.id, room.personPost(project.id, text).id);
+    await tasks.routed(t.id);
+    return tasks.get(t.id)!.task;
   };
-  const act = (id: string, body: Record<string, unknown>) => jobs.act(project.id, id, body);
+  const act = (id: string, body: Record<string, unknown>) => tasks.act(project.id, id, body);
   const code = (p: Promise<unknown>) =>
     p.then(
       () => 0,
       (e) => (e instanceof TaskError ? e.status : -1),
     );
-  return { store, srv, room, jobs, project, call, stream, chatIn, turn, job, act, code, started, sent, log };
+  return { store, srv, room, tasks, project, call, stream, chatIn, turn, task, act, code, started, sent, log };
 }
 
 describe("duck migration", () => {
@@ -286,9 +286,9 @@ describe("identity-only ducks and routes", () => {
     const { duck } = (await (
       await h.call("POST", `/native/projects/${h.project.id}/ducks`, { name: "Pip", role: "webcam layout builder" })
     ).json()) as any;
-    expect(h.jobs.rank(h.project.id, "fix webcam layout builder")).toHaveLength(1);
+    expect(h.tasks.rank(h.project.id, "fix webcam layout builder")).toHaveLength(1);
     h.room.setOpenById(duck.id, false);
-    expect(h.jobs.rank(h.project.id, "fix webcam layout builder")).toHaveLength(1);
+    expect(h.tasks.rank(h.project.id, "fix webcam layout builder")).toHaveLength(1);
   });
 });
 
@@ -304,15 +304,15 @@ describe("place and go", () => {
       const ws = h.stream("control-bar");
       const s = h.chatIn("Control bar", ws);
       h.turn(s, "t1", "tweak the control bar spacing", 30, "Adjusted the control bar spacing.");
-      const strong = await h.job("fix the control bar spacing");
+      const strong = await h.task("fix the control bar spacing");
       expect(strong.suggestion).toMatchObject({ sessionId: s.id });
       expect(strong.place).toEqual({ kind: "stream", workspaceId: ws.id, branch: ws.branch });
       // One shared word: suggested (title) but not strong enough to stay in that stream.
-      const weak = await h.job("add a control to export settings");
+      const weak = await h.task("add a control to export settings");
       expect(weak.place?.kind).toBe("new");
       expect((weak.place as any).branch).toMatch(/^[\w./-]*add-a-control-to-export-settings$/);
       // Nothing matches: a new stream, no suggestion.
-      const none = await h.job("translate the onboarding strings");
+      const none = await h.task("translate the onboarding strings");
       expect(none.suggestion).toBeUndefined();
       expect(none.place).toMatchObject({ kind: "new" });
     },
@@ -323,7 +323,7 @@ describe("place and go", () => {
     const ws = h.stream("control-bar");
     const s = h.chatIn("Control bar", ws);
     h.turn(s, "t1", "tweak the control bar spacing", 30, "Adjusted the control bar spacing.");
-    const j = await h.job("fix the control bar spacing");
+    const j = await h.task("fix the control bar spacing");
     const done = await h.act(j.id, { action: "go" });
     expect(done.handedTo).toMatchObject({ sessionId: s.id, newThread: false });
     expect(h.sent).toEqual([{ id: s.id, text: "fix the control bar spacing" }]);
@@ -337,7 +337,7 @@ describe("place and go", () => {
     const s = h.chatIn("Control bar", ws);
     h.turn(s, "t1", "tweak the control bar spacing", 30, "Adjusted the control bar spacing.");
     const duck = h.room.duckOfSession(s)!;
-    const j = await h.job("fix the control bar spacing");
+    const j = await h.task("fix the control bar spacing");
     const done = await h.act(j.id, {
       action: "go",
       place: { kind: "stream", workspaceId: other.id, branch: other.branch },
@@ -363,7 +363,7 @@ describe("place and go", () => {
   it("go to a new place creates the stream (a worktree on the branch) and a session in it", gitTimeout, async () => {
     const h = rig("git");
     const s = h.chatIn("Layout builder");
-    const j = await h.job("polish the webcam overlay");
+    const j = await h.task("polish the webcam overlay");
     expect(j.place).toMatchObject({ kind: "new" });
     const done = await h.act(j.id, {
       action: "go",
@@ -380,7 +380,7 @@ describe("place and go", () => {
   it("validates a place override: bad shape 400, taken branch or other pond's stream 409", gitTimeout, async () => {
     const h = rig("git");
     const s = h.chatIn("Layout builder");
-    const j = await h.job("polish the webcam overlay");
+    const j = await h.task("polish the webcam overlay");
     const go = (place: unknown) => h.code(h.act(j.id, { action: "go", sessionId: s.id, place }));
     expect(await go("x")).toBe(400);
     expect(await go({ kind: "moon" })).toBe(400);
@@ -397,7 +397,7 @@ describe("place and go", () => {
     const ws = h.stream("control-bar");
     const s = h.chatIn("Control bar", ws);
     const duck = h.room.duckOfSession(s)!;
-    const j1 = await h.job("polish the webcam overlay");
+    const j1 = await h.task("polish the webcam overlay");
     const fresh = await h.act(j1.id, { action: "new" });
     const made = h.store.duckBySession(fresh.handedTo!.sessionId)!;
     expect(made.id).not.toBe(duck.id);
@@ -407,7 +407,7 @@ describe("place and go", () => {
     expect(h.store.getSession(fresh.handedTo!.sessionId)!.workspaceId).toBeTruthy();
     // A working duck can't be sent to a stream other than its own.
     rawDbForTests(h.store).prepare("UPDATE sessions SET status='working' WHERE id=?").run(s.id);
-    const j2 = await h.job("rename the settings panel labels");
+    const j2 = await h.task("rename the settings panel labels");
     expect(
       await h.code(h.act(j2.id, { action: "go", duckId: duck.id, place: { kind: "new", branch: "sq/labels" } })),
     ).toBe(409);
@@ -422,13 +422,13 @@ describe("place and go", () => {
 
   it("a plain-folder pond has no places: the job carries none and a new duck runs in the folder", async () => {
     const h = rig("folder");
-    const j = await h.job("polish the webcam overlay");
+    const j = await h.task("polish the webcam overlay");
     expect(j.place).toBeUndefined();
     const done = await h.act(j.id, { action: "new" });
     expect(h.store.getSession(done.handedTo!.sessionId)!.workspaceId).toBeNull();
     expect(
       await h.code(
-        h.act((await h.job("tidy the footer links")).id, { action: "go", place: { kind: "new", branch: "x" } }),
+        h.act((await h.task("tidy the footer links")).id, { action: "go", place: { kind: "new", branch: "x" } }),
       ),
     ).toBe(409);
   });
