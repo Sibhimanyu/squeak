@@ -17,12 +17,15 @@ import { logger } from "../utils/logger.js";
 import type { SqueakConfig } from "../squeak/config.js";
 import type { FleetMonitor } from "../fleet/fleet-monitor.js";
 import type { FleetStore } from "../fleet/fleet-store.js";
+import type { CliqStore } from "./cliq-store.js";
 
 export interface CliqHostDeps {
   config: Pick<SqueakConfig, "cliqWebhookUrl" | "cliqTwoWay" | "remoteDatabaseUrl">;
   cloud: () => SwitchableStore | null;
   monitor: () => FleetMonitor;
   store: () => FleetStore;
+  /** Cliq's own tables (05.16), on the same connection. */
+  cliqStore: () => CliqStore;
   router: () => FleetReplyRouter;
   claudeLimits: () => ReturnType<ClaudeLimitsStore["latest"]>;
   notifySettings: NotifySettingsStore;
@@ -79,6 +82,7 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
       webhook,
       monitor: deps.monitor(),
       store: deps.store(),
+      cards: deps.cliqStore(),
       claudeLimits: () => deps.claudeLimits(),
       notify: channelFilter(deps.notifySettings, "cliq", Date.now, deps.pushCounter),
       roomMoments: deps.roomMoments,
@@ -91,7 +95,7 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
                 ...cliqInboxStores(deps, twoWay.projectId),
                 relayId: twoWay.relayId,
                 secret: twoWay.relaySecret,
-                seen: deps.store(),
+                seen: deps.cliqStore(),
               }),
             ),
             replier: deps.router(),

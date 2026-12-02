@@ -10,6 +10,7 @@ import {
 } from "../channels/chat-route.js";
 import type { FleetMonitor } from "../fleet/fleet-monitor.js";
 import type { FleetStore } from "../fleet/fleet-store.js";
+import type { CliqStore } from "./cliq-store.js";
 import { cardLabel, renderAttentionCard, renderQuotaAlert, renderRadar, renderUsage } from "../fleet/radar.js";
 import { replyTargetFor } from "../fleet/reply-router.js";
 import type { AssistantAnswer } from "../fleet/assistant.js";
@@ -70,10 +71,9 @@ export interface CliqChannelDependencies {
   notify?: NotifyFilter | null;
   webhook: Pick<CliqWebhook, "post">;
   monitor: Pick<FleetMonitor, "onPush" | "onQuotaAlert" | "refresh">;
-  store: Pick<
-    FleetStore,
-    "setCliqCard" | "getCliqCard" | "setCliqPending" | "takeCliqPending" | "setMute" | "clearMute"
-  >;
+  store: Pick<FleetStore, "setMute" | "clearMute">;
+  /** The card, pending-text and seen tables (05.16). */
+  cards: Pick<CliqStore, "setCliqCard" | "getCliqCard" | "setCliqPending" | "takeCliqPending">;
   inbound?: CliqInbound | null;
   /** Runs a Room task decision from a Room moment card's button (`fleet/room-moments.ts`). */
   roomMoments?: { decide(handle: number, approve: boolean): Promise<string> } | null;
@@ -232,7 +232,7 @@ export class CliqChannel {
       return;
     }
 
-    const card = record.msgid ? this.deps.store.getCliqCard(record.msgid) : null;
+    const card = record.msgid ? this.deps.cards.getCliqCard(record.msgid) : null;
     switch (record.kind) {
       case "message":
         if (card) {
@@ -269,7 +269,7 @@ export class CliqChannel {
         } else if (record.arg === "full") {
           await this.fullMessage(card, inbound);
         } else if (record.arg === "confirm") {
-          const text = this.deps.store.takeCliqPending(record.msgid!);
+          const text = this.deps.cards.takeCliqPending(record.msgid!);
           if (text === null) {
             await this.post("That was already sent or cancelled.");
           } else {
@@ -277,7 +277,7 @@ export class CliqChannel {
           }
         } else if (record.arg === "cancel") {
           await this.post(
-            this.deps.store.takeCliqPending(record.msgid!) === null ? "Nothing to cancel." : "Cancelled.",
+            this.deps.cards.takeCliqPending(record.msgid!) === null ? "Nothing to cancel." : "Cancelled.",
           );
         } else {
           logger.warn("cliq button with an unknown key ignored");
@@ -323,7 +323,7 @@ export class CliqChannel {
     }
     const id = await this.post(`**${card.label}**\n\n${text}`, this.buttons(parseChoices(text), inbound));
     if (id) {
-      this.deps.store.setCliqCard(id, { target: card.target, label: card.label, turn: textStamp(text) });
+      this.deps.cards.setCliqCard(id, { target: card.target, label: card.label, turn: textStamp(text) });
     }
   }
 
@@ -421,8 +421,8 @@ ${quote(text)}`,
     // Bound to the turn it was proposed against, like any card: if the chat
     // moves on before the tap, the send is refused rather than landing on a
     // question it was not meant for.
-    this.deps.store.setCliqCard(id, { target, label, turn: turnStamp(inbound.replier, target, "text") });
-    this.deps.store.setCliqPending(id, text);
+    this.deps.cards.setCliqCard(id, { target, label, turn: turnStamp(inbound.replier, target, "text") });
+    this.deps.cards.setCliqPending(id, text);
   }
 
   private async pushAttention(all: AttentionItem[]): Promise<void> {
@@ -445,7 +445,7 @@ ${quote(text)}`,
       const buttons = inbound && turnText ? this.buttons(choices, inbound) : [];
       const id = await this.post(renderAttentionCard(item, this.now(), choices), buttons);
       if (id && buttons.length > 0) {
-        this.deps.store.setCliqCard(id, { target, label: cardLabel(item.session), turn: textStamp(turnText) });
+        this.deps.cards.setCliqCard(id, { target, label: cardLabel(item.session), turn: textStamp(turnText) });
       }
     }
   }

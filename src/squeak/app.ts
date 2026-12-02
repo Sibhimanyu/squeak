@@ -59,6 +59,7 @@ import { TelegramAvatar } from "../telegram/avatar.js";
 import { TelegramStatus } from "./telegram-status.js";
 import { TelegramHost } from "../telegram/telegram-host.js";
 import { createCliqChannel } from "../cliq/cliq-host.js";
+import { CliqStore } from "../cliq/cliq-store.js";
 import { hookStatus } from "./hook-status.js";
 import { VoiceHost } from "../voice/voice-host.js";
 import { MachineHost } from "./machine-host.js";
@@ -140,6 +141,7 @@ export class SqueakApp {
   /** The direct same-Wi-Fi path to a paired phone (remote/local-channel.ts); null when off. */
   private readonly localChannel: LocalChannelServer | null;
   private readonly cliq: CliqChannel | null;
+  private cliqStore: CliqStore | null = null;
   private readonly roomMoments: RoomMomentNotifier;
   /** The Cliq webhook the channel posts through, for one-off notes (an awake session's end). */
   private cliqWebhook: CliqWebhook | null = null;
@@ -542,6 +544,7 @@ export class SqueakApp {
       cloud: () => this.cloud,
       monitor: () => this.runtime.monitor,
       store: () => this.runtime.store,
+      cliqStore: () => (this.cliqStore ??= new CliqStore(this.runtime.store.sharedDb())),
       router: () => this.router,
       claudeLimits: () => this.claudeLimits.latest(),
       notifySettings: this.notifySettings,
