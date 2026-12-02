@@ -1,4 +1,3 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { HttpAccountRelay } from "../cloud/account.js";
 import fs from "node:fs";
 import os from "node:os";
@@ -22,13 +21,7 @@ import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { ClaudeLimitsRefresher } from "../fleet/claude-limits-refresh.js";
 import { ClaudeAccountSwitcher } from "../fleet/claude-accounts.js";
 import { fetchClaudeUsage } from "../fleet/claude-usage-api.js";
-import { Caffeinator } from "../fleet/caffeinate.js";
-import { applyAwakeAction, type AwakeEnd, AwakeSession, readAwakeAction } from "../fleet/awake-session.js";
-import { LidSleepGuard, SUDOERS_PATH, sudoersRule } from "../fleet/lid-sleep.js";
-import type { SqueakMachine } from "./machine.js";
-import { ensureBackstop } from "../fleet/awake-backstop.js";
-import { awakeRules, readPower, type PowerReading } from "../fleet/power-monitor.js";
-import { LidActions, readOpenSettings, readSettings as readLidActionSettings } from "../fleet/lid-actions.js";
+import { SUDOERS_PATH, sudoersRule } from "../fleet/lid-sleep.js";
 import { readPendingAsk } from "../fleet/question.js";
 import { readPhoneImage } from "../remote/phone-image.js";
 import { ChatPresetsStore } from "../fleet/chat-presets.js";
@@ -42,19 +35,9 @@ import {
   type NotifyChannel,
 } from "../fleet/notify-settings.js";
 import { RoomMomentNotifier } from "../fleet/room-moments.js";
-import { HOTSPOT_PHONE_RECENT_MS, HotspotFailover, macHotspotSystem, readHotspotRequest } from "../fleet/hotspot.js";
-import {
-  FANS_HELPER_PRIVILEGED,
-  FANS_SUDOERS_PATH,
-  fansSudoersRule,
-  HEAT_CHECK_MS,
-  HeatGovernor,
-  macHeatSystem,
-} from "../fleet/heat.js";
-import { MacControls, macControlsSystem } from "../fleet/mac-controls.js";
-import { macTabsSystem, WindowTabs } from "../fleet/window-tabs.js";
+import { FANS_HELPER_PRIVILEGED, FANS_SUDOERS_PATH, fansSudoersRule } from "../fleet/heat.js";
 import { UsageStats } from "../fleet/usage-stats.js";
-import { POWER_SUDOERS_PATH, PowerMode, isPowerChoice, powerSudoersRule, powerSystem } from "../fleet/power-mode.js";
+import { POWER_SUDOERS_PATH, isPowerChoice, powerSudoersRule } from "../fleet/power-mode.js";
 import { answerControl } from "../fleet/answer.js";
 import { HooksSetup } from "../fleet/hooks-setup.js";
 import { externalHookAgents } from "../fleet/external-hooks.js";
@@ -93,6 +76,8 @@ import { TelegramHost } from "../telegram/telegram-host.js";
 import { createCliqChannel } from "../cliq/cliq-host.js";
 import { hookStatus } from "./hook-status.js";
 import { VoiceHost } from "../voice/voice-host.js";
+import { MachineHost } from "./machine-host.js";
+import type { SqueakMachine } from "./machine.js";
 import { claimPath, OrphanWatch, realOrphanWatchDeps } from "./orphan-watch.js";
 import { loadMacVersion } from "../cloud/client-version.js";
 import { ChannelsSetup, RESTART_DELAY_MS } from "./channels-setup.js";
@@ -183,127 +168,32 @@ export class SqueakApp {
   private readonly claudeRefresher: ClaudeLimitsRefresher;
   /** What Squeak Hands holds, for the Mac app's permission explainer (GET /control/hands/grants). */
   private readonly handsGrants = new HandsGrantsReader();
-  /** Keeps the Mac awake while an agent works, and while plugged in (SQUEAK_CAFFEINATE). */
-  private readonly caffeinator: Caffeinator;
-  /** Joins the iPhone's hotspot when the Mac's internet drops while something needs it. */
-  private readonly hotspot: HotspotFailover;
+  /** The Mac's awake session, heat, hotspot, lid, energy mode and controls (machine-host.ts). */
+  private readonly machine: MachineHost;
   private projectIconsTimer: NodeJS.Timeout | null = null;
-  /** The user's awake session (menu bar, window, phone); held through the caffeinator. */
-  private readonly awake: AwakeSession;
-  /** What a closed lid does during a lid session: display off, mute, Low Power Mode, pause chat apps. */
-  private readonly lidActions: LidActions;
-  private lidRuleTimer: NodeJS.Timeout | null = null;
-  private safetyTimer: NodeJS.Timeout | null = null;
-  /** Temperatures and fans while an awake session runs (fleet/heat.ts). */
-  private readonly heat: HeatGovernor;
-  private heatTimer: NodeJS.Timeout | null = null;
-  /** Volume and brightness every 2 s while a phone is on the direct path, so a Mac-side change shows live. */
-  private liveControlsTimer: NodeJS.Timeout | null = null;
   /** Detailed usage for the phone's Usage › Details (fleet/usage-stats.ts). */
   private readonly usageStats: UsageStats;
-  /** Volume, brightness and fans from the phone's Mac controls page (fleet/mac-controls.ts). */
-  private readonly controls: MacControls;
-  /** Automatic, Low Power or High Power from the phone (fleet/power-mode.ts). */
-  private readonly energy: PowerMode;
-  /** The Mac's last battery/heat/lid reading, for the phone; refreshed once a minute. */
-  private power: PowerReading | null = null;
-  private unwatchCaffeinate: (() => void) | null = null;
   /** The Telegram poll loop and handlers (src/telegram/telegram-host.ts); null without a bot token. */
   private telegramHost: TelegramHost | null = null;
   private stopped = false;
   /** Cleans up if Squeak.app is dragged to the Trash; armed only for an app-managed daemon (app-install.json). */
   private orphanWatch: OrphanWatch | null = null;
 
-  /** The Mac-changing calls; production leaves every one at its real default (squeak/machine.ts). */
-  private readonly machine: SqueakMachine;
-
   constructor(config: SqueakConfig, machine: SqueakMachine = {}) {
     this.config = config;
-    this.machine = machine;
-    this.caffeinator = new Caffeinator(machine.caffeinateSpawn);
-    const lidGuard = new LidSleepGuard({
-      journalPath: path.join(config.supportDir, "lid-journal.json"),
-      ...(machine.lidSleepRun ? { run: machine.lidSleepRun } : {}),
-      // High Power picked on the phone: heat and safety rules go back to it, not to battery's switch.
-      powerPick: () => this.energy.pick,
-    });
-    this.energy = new PowerMode({
-      file: path.join(config.supportDir, "power-mode.json"),
-      system: machine.power ?? powerSystem(),
-      override: lidGuard,
-      onChange: () => this.remote?.changed(),
-    });
-    this.awake = new AwakeSession({
-      path: path.join(config.supportDir, "keep-awake.json"),
-      hold: (on) => this.caffeinator.setKeepAwake(on),
-      lid: lidGuard,
-      onChange: () => {
-        this.remote?.changed();
-        // A session starting or ending changes which mode's actions apply; no need to wait for the poll.
-        void this.lidActions?.check();
-      },
-      onEnd: (end) => this.announceAwakeEnd(end),
-      // Sleep left disabled (a failed restore, another tool's disable, a bit put back mid-session).
-      onWarning: (text) => this.announce(text),
-    });
     this.addons = addonHost ?? new AddonHost(config.supportDir);
-    this.hotspot = new HotspotFailover({
-      settingsPath: path.join(config.supportDir, "hotspot.json"),
-      system: machine.hotspot ?? macHotspotSystem(config.handsAppPath),
-      // An awake session, an agent at work, or a phone that looked at this Mac lately: the times a lost connection
-      // costs something. A phone that was just here is the one that will want to reach it again.
-      wanted: () =>
-        this.awake.active ||
-        this.runtime?.monitor.snapshot.active.some((s) => s.state === "working") === true ||
-        this.remote?.phoneSeenWithin(HOTSPOT_PHONE_RECENT_MS) === true,
-      onChange: () => this.remote?.changed(),
-      notify: (text) => this.announce(text),
+    this.machine = new MachineHost({
+      config,
+      effects: machine,
+      addons: this.addons,
+      changed: () => this.remote?.changed(),
+      announce: (text) => this.announce(text),
+      workingChat: () => this.runtime?.monitor.snapshot.active.some((s) => s.state === "working") === true,
+      phoneSeenWithin: (ms) => this.remote?.phoneSeenWithin(ms) === true,
+      phoneLive: () => this.localChannel?.hasPhone() === true && this.remote?.isPhoneOpen() === true,
+      phoneOpen: () => this.remote?.isPhoneOpen() === true,
     });
-    this.heat = new HeatGovernor({
-      // The Mac app bundles the reader; a hand-built one in the support folder works too.
-      system:
-        machine.heat ??
-        macHeatSystem([
-          "/Applications/Squeak.app/Contents/Helpers/squeak-fans",
-          path.join(config.supportDir, "squeak-fans"),
-        ]),
-      journalPath: path.join(config.supportDir, "heat-journal.json"),
-      setLowPower: (want, why) => void this.awake.setHeat(want, why),
-      end: (why) => this.awake.end("heat", why),
-      notify: (text) => this.announce(text),
-      onChange: () => this.remote?.changed(),
-    });
-    const readers = [
-      "/Applications/Squeak.app/Contents/Helpers/squeak-fans",
-      path.join(config.supportDir, "squeak-fans"),
-    ];
-    const appsHelpers = [
-      "/Applications/Squeak.app/Contents/Helpers/squeak-apps",
-      path.join(config.supportDir, "squeak-apps"),
-    ];
-    const controlsSystem = machine.controls ?? macControlsSystem(readers, appsHelpers, config.handsAppPath);
-    // The front app's tabs: a host app's workspaces and chats from its add-on, any other app's through Squeak Hands.
-    const tabs = new WindowTabs(
-      macTabsSystem({
-        handsAppPath: config.handsAppPath,
-        front: async () => {
-          const front = (await controlsSystem.running())?.find((app) => app.active);
-          return front ? { id: front.id, name: front.name } : null;
-        },
-        hosts: () => this.addons.frontApps(),
-      }),
-    );
-    this.controls = new MacControls(controlsSystem, this.heat, () => this.remote?.changed(), this.energy, tabs);
     this.usageStats = new UsageStats({ cachePath: path.join(config.supportDir, "usage-stats.json") });
-    this.lidActions = new LidActions({
-      settingsPath: path.join(config.supportDir, "awake-settings.json"),
-      journalPath: path.join(config.supportDir, "lid-actions.json"),
-      setLowPowerWanted: (wanted) => void this.awake.setLidLowPower(wanted),
-      lidSessionOn: () => this.awake.state?.lidStatus === "on",
-      sessionOn: () => this.awake.active,
-      holdScreen: (on) => this.holdScreen(on),
-      ...(machine.lidActionsRun ? { run: machine.lidActionsRun } : {}),
-    });
     this.telegram = config.botToken ? new TelegramClient(config.botToken) : null;
     const telegram = this.telegram;
     this.telegramAvatar = new TelegramAvatar({ telegram });
@@ -581,14 +471,8 @@ export class SqueakApp {
             // The phone's Refresh on Usage: the same once-a-minute refresher as the Mac's button.
             refreshUsage: () => this.claudeRefresher.refresh(),
             stats: (range, agent) => this.usageStats.view(range, agent),
-            controls: {
-              state: () => this.controls.state,
-              apply: (change) => this.controls.apply(change),
-            },
-            hotspot: {
-              state: () => this.hotspot.state,
-              apply: (request) => this.applyHotspot(request),
-            },
+            controls: this.machine.phoneControls(),
+            hotspot: this.machine.phoneHotspot(),
             telegramAvatar: { apply: (request) => this.telegramAvatar.apply(request) },
             channelsSetup: {
               state: () => this.channelsSetup.state(),
@@ -612,18 +496,7 @@ export class SqueakApp {
               state: () => this.chatPresets.snapshot(),
               apply: (request) => this.applyPresets(request),
             },
-            awake: {
-              state: () => this.awake.state,
-              lidReady: () => this.awake.lidReady,
-              power: () => (this.power ? phonePower(this.power) : null),
-              heat: () => phoneHeat(this.heat, this.awake.active),
-              apply: (request) => this.applyAwake(request),
-              lidActions: () => this.lidActions.settings,
-              openActions: () => this.lidActions.openSettings,
-              rules: () => awakeRules(config.awakeSafety),
-              lastEnd: () => this.awake.lastEnd,
-              sleepProblem: () => this.awake.sleepProblem,
-            },
+            awake: this.machine.phoneAwake(),
             // A signed phone may start a chat in a listed workspace; the bridge re-reads the list per command.
             answerer: answers,
             projectIcons: () => this.addons.projectIcons()?.current() ?? {},
@@ -753,13 +626,13 @@ export class SqueakApp {
       },
       refreshClaudeUsage: () => this.claudeRefresher.refresh(),
       handsGrants: () => this.handsGrants.read(),
-      awake: (request) => this.applyAwake(request),
+      awake: (request) => this.machine.applyAwake(request),
       power: (choice) =>
         isPowerChoice(choice)
-          ? this.energy.apply(choice)
+          ? this.machine.energy.apply(choice)
           : Promise.resolve({ ok: false, reason: "That energy mode isn't available." }),
       // The same function the phone's signed `hotspot` command ends in.
-      hotspot: (request) => this.applyHotspot(request),
+      hotspot: (request) => this.machine.applyHotspot(request),
       notify: { read: () => this.notifyView(), apply: (request) => this.applyNotify(request) },
       projectCorrection: (key, request) => applyProjectCorrection(this.projectInference, key, request),
       archiveThread: async (key, request) => {
@@ -878,20 +751,7 @@ export class SqueakApp {
     this.runtime.monitor.setWidenFinishes(() => wantsAllFinishes(this.notifySettings.settings));
     this.claudeLimits = new ClaudeLimitsStore(path.join(config.supportDir, "claude-limits.json"));
     this.runtime.setClaudeLimits(() => this.claudeLimits.latest());
-    this.runtime.setAwake(() => ({
-      state: this.awake.state,
-      lidReady: this.awake.lidReady,
-      lastEnd: this.awake.lastEnd,
-      lidActions: this.lidActions.settings,
-      openActions: this.lidActions.openSettings,
-      lidClosedNow: this.lidActions.active,
-      sleepProblem: this.awake.sleepProblem,
-      rules: awakeRules(config.awakeSafety),
-      hotspot: this.hotspot.state,
-      heat: this.heat.state,
-      power: this.energy.state,
-      sendDefault: this.sendDefault.mode,
-    }));
+    this.runtime.setAwake(() => this.machine.view(this.sendDefault.mode));
     const claudeRunner = claudeCliRunner(config.claudeBin, path.join(config.supportDir, "assistant"), (limits) =>
       this.claudeLimits.record(limits),
     );
@@ -991,46 +851,15 @@ export class SqueakApp {
     this.cliq?.start();
     this.roomMoments.start();
     this.voiceHost.start();
-    if (this.config.caffeinate) {
-      this.unwatchCaffeinate = this.runtime.monitor.onSnapshot((snapshot) => this.caffeinator.update(snapshot));
-    }
-    // The user's own switch is honoured even with SQUEAK_CAFFEINATE=off: they asked.
-    // Undoes what a previous run left behind (sleep disabled, muted, apps paused) before anything else.
-    // The session first, so the lid actions can tell a resumed lid session
-    // with the lid still shut, and keep what they did rather than undo and redo it.
-    await this.awake.restore();
-    await this.lidActions.recover();
-    await this.heat.recover();
-    void this.controls.refresh();
+    if (this.config.caffeinate) this.machine.watchFleet(this.runtime.monitor);
+    await this.machine.start();
     // The first read of every transcript (seconds, once; then only changed files), off the start's path.
     setTimeout(() => void this.usageStats.scan(), 30_000).unref?.();
-    void this.energy.refresh(true);
-    await this.hotspot.start().catch((error: unknown) =>
-      logger.warn("hotspot failover failed to start", {
-        error: error instanceof Error ? error.message : String(error),
-      }),
-    );
-    this.lidActions.start();
-    void this.refreshLidRule();
-    this.lidRuleTimer = setInterval(() => void this.refreshLidRule(), 10 * 60_000);
-    this.lidRuleTimer.unref?.();
-    // The safety rules read the battery and heat once a minute while a session runs.
-    this.safetyTimer = setInterval(() => void this.checkAwakeSafety(), 60_000);
-    this.safetyTimer.unref?.();
-    // Heat is looked at every 15 s, but acted on only during an awake session.
-    this.heatTimer = setInterval(() => void this.checkHeat(), HEAT_CHECK_MS);
-    this.heatTimer.unref?.();
-    this.liveControlsTimer = setInterval(() => {
-      if (this.localChannel?.hasPhone() && this.remote?.isPhoneOpen()) void this.controls.refresh();
-    }, 2_000);
-    this.liveControlsTimer.unref?.();
+    await this.machine.startWatching();
     // The host's repository icons, read now and every few minutes (they change when someone sets one).
     void this.refreshProjectIcons();
     this.projectIconsTimer = setInterval(() => void this.refreshProjectIcons(), 5 * 60_000);
     this.projectIconsTimer.unref?.();
-    if (this.config.caffeinateOnPower) {
-      this.caffeinator.holdOnPower();
-    }
     startupPhase("fleet");
     await this.controller.start();
     startupPhase("listening");
@@ -1079,27 +908,18 @@ export class SqueakApp {
       return;
     }
     this.stopped = true;
-    this.unwatchCaffeinate?.();
+    this.machine.stopTimers();
     this.orphanWatch?.stop();
-    if (this.lidRuleTimer) clearInterval(this.lidRuleTimer);
-    if (this.safetyTimer) clearInterval(this.safetyTimer);
-    if (this.heatTimer) clearInterval(this.heatTimer);
-    if (this.liveControlsTimer) clearInterval(this.liveControlsTimer);
     // Each step is logged by name if it fails or hangs, and the rest still run (the undo steps matter most:
     // heat, lid actions and awake put the Mac's sleep, fans and frozen apps back). Bounded as a whole.
     const steps: StopStep[] = [
-      { name: "controls", run: () => this.controls.stop() },
-      { name: "heat", run: () => this.heat.stop() },
+      ...this.machine.stopSteps(),
       {
         name: "project-icons timer",
         run: () => {
           if (this.projectIconsTimer) clearInterval(this.projectIconsTimer);
         },
       },
-      { name: "lid-actions", run: () => this.lidActions.stop() },
-      { name: "awake", run: () => this.awake.stop() },
-      { name: "hotspot", run: () => this.hotspot.stop() },
-      { name: "caffeinate", run: () => this.caffeinator.stop() },
       { name: "remote", run: () => this.remote?.stop() },
       { name: "hosted", run: () => this.hosted.stop() },
       { name: "local channel", run: () => this.localChannel?.stop() },
@@ -1115,7 +935,6 @@ export class SqueakApp {
     logger.info("squeak stopped");
   }
 
-  /** Hotspot failover's one entry: the phone's signed command and the Mac app's control route both end here. */
   /** Agent hooks from the Mac app (fleet/hooks-setup.ts) for the ingress's `/control/hooks*` routes. */
   private hooksSetup(): NonNullable<HooksDeps["hooks"]> {
     const setup = new HooksSetup({
@@ -1209,85 +1028,6 @@ export class SqueakApp {
     return outcome.ok ? { ok: true as const, state: outcome.doc } : outcome;
   }
 
-  private async applyHotspot(request: unknown) {
-    const parsed = readHotspotRequest(request);
-    return parsed
-      ? this.hotspot.apply(parsed)
-      : { ok: false as const, reason: "Not a hotspot request this Mac understands." };
-  }
-
-  /** The lid-open mode's display hold: a `caffeinate -d` child that dies with the daemon, so it cannot outlive it. */
-  private screenHold: ChildProcess | null = null;
-  private holdScreen(on: boolean): void {
-    if (this.machine.holdScreen) {
-      this.machine.holdScreen(on);
-      return;
-    }
-    if (!on) {
-      this.screenHold?.kill();
-      this.screenHold = null;
-      return;
-    }
-    if (this.screenHold && this.screenHold.exitCode === null) return;
-    const child = spawn("/usr/bin/caffeinate", ["-d", "-w", String(process.pid)], { stdio: "ignore" });
-    child.on("error", () => {
-      if (this.screenHold === child) this.screenHold = null;
-    });
-    child.unref();
-    this.screenHold = child;
-  }
-
-  private async applyAwake(request: unknown) {
-    // What a closed lid does: { action: "lid-actions", settings: { mute: false, ... } }.
-    // Lid open's: { action: "lid-actions", mode: "open", settings: { screenOn: true } }.
-    if ((request as { action?: unknown } | null)?.action === "lid-actions") {
-      const { settings, mode } = request as { settings?: unknown; mode?: unknown };
-      if (typeof settings !== "object" || settings === null) {
-        return { ok: false as const, reason: "Expected settings." };
-      }
-      if (mode !== undefined && mode !== "open" && mode !== "closed") {
-        return { ok: false as const, reason: "Mode must be open or closed." };
-      }
-      if (mode === "open") {
-        this.lidActions.updateOpenSettings(readOpenSettings({ ...this.lidActions.openSettings, ...settings }));
-      } else {
-        this.lidActions.updateSettings(readLidActionSettings({ ...this.lidActions.settings, ...settings }));
-      }
-      return { ok: true as const, state: this.awake.state };
-    }
-    // The Mac app asks after installing fan control.
-    if ((request as { action?: unknown } | null)?.action === "recheck-fans") {
-      this.heat.recheckFanControl();
-      await this.checkHeat(true);
-      return { ok: true as const, state: this.awake.state };
-    }
-    // The Mac app asks after installing the energy mode rule.
-    if ((request as { action?: unknown } | null)?.action === "recheck-power") {
-      await this.energy.refresh(true);
-      return { ok: true as const, state: this.awake.state };
-    }
-    // The Mac app asks after installing or removing the lid rule.
-    if ((request as { action?: unknown } | null)?.action === "recheck-lid") {
-      await this.refreshLidRule();
-      return { ok: true as const, state: this.awake.state };
-    }
-    const action = readAwakeAction(request);
-    if (!action) {
-      return { ok: false as const, reason: "Not a request to change the awake session." };
-    }
-    if (action.kind === "start" && action.lid) {
-      await this.refreshLidRule();
-    }
-    const outcome = applyAwakeAction(this.awake, action);
-    // A session started on 8% battery should end now, not in a minute.
-    if (outcome.ok && action.kind === "start") {
-      await this.checkAwakeSafety();
-      return { ok: true as const, state: this.awake.state };
-    }
-    return outcome;
-  }
-
-  /** Re-checks the sudoers rule; with it in, makes sure the backstop agent is there too. */
   /** Hides a thread in Squeak only, or a Squeak chat through its host (fleet/thread-archive.ts); one path for the Mac and phones. */
   private setThreadArchived(key: string, archived: boolean): Promise<ThreadArchiveResult> {
     return setThreadArchived(
@@ -1308,46 +1048,6 @@ export class SqueakApp {
     }
   }
 
-  private async refreshLidRule(): Promise<void> {
-    if (!(await this.awake.refreshLidRule())) {
-      return;
-    }
-    await ensureBackstop({
-      supportDir: this.config.supportDir,
-      journalPath: path.join(this.config.supportDir, "lid-journal.json"),
-      actionsPath: path.join(this.config.supportDir, "lid-actions.json"),
-      ...(this.machine.launchctl ? { launchctl: this.machine.launchctl } : {}),
-    }).catch((error: unknown) => {
-      logger.warn("awake backstop failed", { error: error instanceof Error ? error.message : String(error) });
-    });
-  }
-
-  /** A session's look at heat; outside one, a look a minute only so surfaces have a reading. */
-  private heatLooks = 0;
-  private async checkHeat(now = false): Promise<void> {
-    // The controls page shows volume and brightness live while a phone looks.
-    if (this.remote?.isPhoneOpen()) void this.controls.refresh();
-    const active = this.awake.active;
-    if (!active && !now && this.heatLooks++ % 4 !== 0) return;
-    const power = active ? await (this.machine.readPower ?? readPower)() : this.power;
-    await this.heat.check({ battery: power?.batteryTemp ?? null, lidClosed: power?.lidClosed ?? null }, active);
-  }
-
-  private async checkAwakeSafety(): Promise<void> {
-    // Home's Mac status strip shows the current energy mode from `/state`.
-    // Refresh it with the existing minute power check so a change made in
-    // macOS (outside Squeak) does not leave the strip showing an old mode.
-    void this.energy.refresh();
-    const before = JSON.stringify(this.power && phonePower(this.power));
-    this.power = await (this.machine.readPower ?? readPower)();
-    if (JSON.stringify(phonePower(this.power)) !== before) this.remote?.changed();
-    if (!this.awake.active) {
-      return;
-    }
-    await this.awake.checkSafety(this.power, this.config.awakeSafety);
-  }
-
-  /** A safety rule ended a session: say so wherever the owner hears from Squeak. */
   /** A one-off note to every allowed Telegram chat and to Cliq. */
   private announce(text: string): void {
     for (const chatId of this.config.allowedChatIds ?? []) {
@@ -1368,17 +1068,6 @@ export class SqueakApp {
     }
   }
 
-  private announceAwakeEnd(end: AwakeEnd): void {
-    if (end.reason !== "battery" && end.reason !== "heat") {
-      return;
-    }
-    const text = `Squeak let your Mac sleep again: ${end.why ?? (end.reason === "heat" ? "it was too hot" : "the battery was low")}.`;
-    for (const chatId of this.config.allowedChatIds ?? []) {
-      void this.telegram?.sendMessage(chatId, text).catch(() => undefined);
-    }
-    void this.cliqWebhook?.post(text).catch(() => null);
-  }
-
   /** Links the one-step sign-in's held ticket once this Mac's channel lives on the hosted relay; null while it cannot yet. */
   private async linkHeldTicket(): Promise<{ ok: true; email: string } | { ok: false; reason: string } | null> {
     const location = this.cloud?.location;
@@ -1388,28 +1077,4 @@ export class SqueakApp {
     this.hosted.dropTicket();
     return this.remote.linkAccountFromTicket(ticket);
   }
-}
-
-/** What the phone shows of the Mac's power: whole percent and watts, so a reading does not republish every minute. */
-function phonePower(reading: PowerReading) {
-  return {
-    percent: reading.percent,
-    onBattery: reading.onBattery,
-    watts: reading.watts == null ? null : Math.round(reading.watts),
-    lidClosed: reading.lidClosed ?? null,
-  };
-}
-
-/** Heat as the phone shows it, while a session runs: whole degrees, rounded fan speeds. */
-function phoneHeat(heat: HeatGovernor, active: boolean) {
-  const state = heat.state;
-  if (!active || (state.die === null && state.battery === null)) return null;
-  return {
-    level: state.level,
-    chip: state.die,
-    battery: state.battery,
-    fansRpm: state.fansRpm,
-    fansMax: state.fansMax,
-    fanControl: state.fanControl,
-  };
 }
