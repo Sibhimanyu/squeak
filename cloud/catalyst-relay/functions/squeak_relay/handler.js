@@ -72,7 +72,8 @@
 //   limited to the scope's kinds in scoped.SCOPES), and POST /pond-stream {name} -> that pond's own Data Streams token pair
 //
 // Every other request needs header x-squeak-relay equal to RELAY_KEY (the operator's, opens everything; constant-time
-// compare) or a valid x-squeak-mac-key; anything else is a bare 401.
+// compare) or a valid x-squeak-mac-key (the one canonical Mac-key header; a Mac key in x-squeak-relay is still accepted,
+// remove after the next relay release); anything else is a bare 401. authenticate(req, route) resolves this once.
 const crypto = require("node:crypto");
 const { CHANNEL, DOC, MAX_BODY, NAME, parseDocPath, parseKindPath, validDoc } = require("./rules");
 const scoped = require("./scoped");
@@ -475,14 +476,14 @@ function createRelay(deps) {
    *   read:  a Mac of the Pond, an account that is a member (people.isMember), a pond token of the Pond (not revoked), the key
    *   write: a Mac of the Pond or a member's Mac, a guest or member token (a Member's own post, kind rposts), the key
    */
-  async function handleBlob(req, res, url, method, mac) {
+  async function handleBlob(req, res, url, method, mac, who) {
     if (!blobs.enabled) return send(res, 503, { error: "blobs-off" }, NO_STORE);
     if (method !== "GET" && method !== "PUT" && method !== "DELETE") return send(res, 405, {}, NO_STORE);
     const pond = url.searchParams.get("pond");
     const id = url.searchParams.get("id");
     if (!scoped.POND.test(pond || "") || !BLOB_ID.test(id || "")) return send(res, 400, { error: "blob" }, NO_STORE);
-    const hasKey = req.headers["x-squeak-relay"] !== undefined;
-    const token = req.headers["x-squeak-pond-token"];
+    const hasKey = who.relayGiven;
+    const token = who.pondToken;
     let by = "operator";
     let kinds = ["room", "rposts"];
     let canWrite = true;
@@ -508,14 +509,14 @@ function createRelay(deps) {
       by = who.memberId;
       kinds = ["rposts"];
       canDelete = false;
-    } else if (!hasKey && req.headers["x-squeak-account"] !== undefined) {
+    } else if (!hasKey && who.accountToken) {
       const user = await accountUser(req, true);
       if (!user) return send(res, 401, undefined, NO_STORE);
       if (!(await deps.people.isMember(pond, user.userId))) return send(res, 403, {}, NO_STORE);
       by = user.userId;
       canWrite = false;
       canDelete = false;
-    } else if (!sameKey(req.headers["x-squeak-relay"], deps.key)) {
+    } else if (!who.operator) {
       return send(res, 401);
     }
     if (method === "GET") {
@@ -1865,6 +1866,39 @@ function createRelay(deps) {
     });
   }
 
+  /**
+   * Who a request is, resolved once per request from its headers into one principal; the routes below read this and never
+   * the credential headers. Fields: `mac` (the per-Mac record or null), `refused` (401: both Mac-key headers, or a Mac key
+   * nobody holds), `relay` (the raw x-squeak-relay value), `relayGiven` (it is present), `operator` (it is the shared
+   * RELAY_KEY), `pondToken`, `accountToken` (x-squeak-account is present), `cliq` and `hist` (raw write tokens).
+   * The one canonical Mac-key header is x-squeak-mac-key. The old way, a Mac key in x-squeak-relay (anything that is not
+   * the operator's key, compared first, constant time), is still accepted: remove after the next relay release.
+   */
+  async function authenticate(req, route) {
+    const h = req.headers;
+    const relay = h["x-squeak-relay"];
+    let macGiven = h[MAC_HEADER];
+    const principal = {
+      mac: null,
+      refused: false,
+      relay,
+      relayGiven: relay !== undefined,
+      operator: relay !== undefined && sameKey(relay, deps.key),
+      pondToken: h["x-squeak-pond-token"],
+      accountToken: h["x-squeak-account"] !== undefined,
+      cliq: h["x-squeak-cliq"],
+      hist: h["x-squeak-hist"],
+    };
+    if (macGiven === undefined && relay !== undefined && !principal.operator)
+      macGiven = relay; // deprecation shim: remove after the next relay release
+    else if (macGiven !== undefined && relay !== undefined) return { ...principal, refused: true };
+    if (macGiven !== undefined && route !== "/account/macs/provision") {
+      principal.mac = await tenants.authenticate(Array.isArray(macGiven) ? "" : macGiven);
+      if (!principal.mac) principal.refused = true;
+    }
+    return principal;
+  }
+
   return async function handle(req, res) {
     try {
       const url = new URL(req.url || "/", "http://relay");
@@ -1921,17 +1955,12 @@ function createRelay(deps) {
         route === "/account/zoho-photo/callback"
       )
         return await handleZohoPhoto(req, res, url, route, method);
-      const relayGiven = req.headers["x-squeak-relay"];
-      let macGiven = req.headers[MAC_HEADER];
-      // Phones, the voice add-on and the daemon send a grant's key as x-squeak-relay: anything that is not the operator's
-      // key (compared first, constant time) is looked up as a Mac key.
-      if (macGiven === undefined && relayGiven !== undefined && !sameKey(relayGiven, deps.key)) macGiven = relayGiven;
-      else if (macGiven !== undefined && relayGiven !== undefined) return send(res, 401);
-      let mac = null;
-      if (macGiven !== undefined && route !== "/account/macs/provision") {
+      // Phones, the voice add-on and the daemon may still send a grant's key as x-squeak-relay (see authenticate).
+      const who = await authenticate(req, route);
+      if (who.refused) return send(res, 401);
+      const mac = who.mac;
+      if (mac) {
         // A per-Mac key (tenants.js); it counts against its account's day.
-        mac = await tenants.authenticate(Array.isArray(macGiven) ? "" : macGiven);
-        if (!mac) return send(res, 401);
         if (!(await tenants.chargeRequest(mac))) return send(res, 429, { error: "quota" });
         await stampSeen(mac.macId);
       }
@@ -1976,18 +2005,16 @@ function createRelay(deps) {
         return await handleAccountDevices(req, res, url, route, method, mac);
       {
         const m = /^\/ponds\/([^/]+)\/members\/accounts$/.exec(route);
-        if (m && (mac || (relayGiven !== undefined && sameKey(relayGiven, deps.key))))
-          return await handlePondAccounts(req, res, method, mac, m[1]);
+        if (m && (mac || who.operator)) return await handlePondAccounts(req, res, method, mac, m[1]);
       }
       if (route === "/account/avatar") {
-        const keyGiven = req.headers["x-squeak-relay"];
         if (mac) return await handleAvatarMac(res, url, method, mac);
-        if (keyGiven !== undefined) {
-          if (!sameKey(keyGiven, deps.key)) return send(res, 401);
+        if (who.relayGiven) {
+          if (!who.operator) return send(res, 401);
           return await handleAvatarMac(res, url, method);
         }
         // a pond token is never an account
-        if (req.headers["x-squeak-pond-token"] !== undefined) return send(res, 401);
+        if (who.pondToken !== undefined) return send(res, 401);
         return await handleAccountCookie(req, res, url, route, method);
       }
       if (route === "/account/macs/ask") {
@@ -2026,10 +2053,10 @@ function createRelay(deps) {
       // A Cliq handler's write-only key: it may PUT one document of kind cliq and nothing else, whatever it asks for.
       // Either the channel's own token (registered by its Mac, charged to that Mac's account) or, while Macs migrate,
       // the one shared CLIQ_KEY.
-      if (req.headers["x-squeak-cliq"] !== undefined) {
+      if (who.cliq !== undefined) {
         const parsed = route === "/doc" && method === "PUT" ? parseDocPath(url.searchParams.get("path")) : null;
         if (!parsed || parsed.kind !== "cliq") return send(res, 401);
-        const cliqGiven = Array.isArray(req.headers["x-squeak-cliq"]) ? "" : req.headers["x-squeak-cliq"];
+        const cliqGiven = Array.isArray(who.cliq) ? "" : who.cliq;
         const owner = await tenants.authenticateCliq(parsed.channel, cliqGiven);
         // TODO(2027-03-01): remove the shared CLIQ_KEY once every Mac's handlers carry their own token.
         if (!owner && !sameKey(cliqGiven, deps.cliqKey)) return send(res, 401);
@@ -2043,15 +2070,10 @@ function createRelay(deps) {
         await publishNotice(parsed.pk, parsed.doc);
         return send(res, 200, { ok: true });
       }
-      if (route === "/blob") return await handleBlob(req, res, url, method, mac);
+      if (route === "/blob") return await handleBlob(req, res, url, method, mac, who);
       // A signed-in account reads its Pond's changes if the people tables say it is a member (people.js isMember); a Pond
       // that is not theirs, a removed member and a Relay without the tables all read as 403, never as an empty feed.
-      if (
-        route === "/changes" &&
-        !mac &&
-        req.headers["x-squeak-account"] !== undefined &&
-        !req.headers["x-squeak-relay"]
-      ) {
+      if (route === "/changes" && !mac && who.accountToken && !who.relay) {
         if (method !== "GET") return send(res, 405, {});
         const user = await accountUser(req, true);
         if (!user) return send(res, 401, undefined, NO_STORE);
@@ -2060,10 +2082,9 @@ function createRelay(deps) {
           return send(res, 403, {}, NO_STORE);
         return await sendChanges(res, url, pondId);
       }
-      const given = req.headers["x-squeak-pond-token"];
-      if (!mac && given !== undefined && !req.headers["x-squeak-relay"])
-        return await handleGuest(req, res, url, route, method, given);
-      if (!mac && !sameKey(req.headers["x-squeak-relay"], deps.key)) return send(res, 401);
+      if (!mac && who.pondToken !== undefined && !who.relay)
+        return await handleGuest(req, res, url, route, method, who.pondToken);
+      if (!mac && !who.operator) return send(res, 401);
 
       if (route === "/account/link" || route === "/account/unlink")
         return await handleAccountMac(req, res, route, method, mac);
@@ -2179,7 +2200,7 @@ function createRelay(deps) {
         if ((method === "PUT" || method === "DELETE") && parsed.kind === "hist") {
           // History in the cloud: written and deleted only by the Mac holding the channel's write token (the operator's
           // key too), capped per account. A device that merely holds the channel's key reads, and cannot write.
-          const hg = req.headers["x-squeak-hist"];
+          const hg = who.hist;
           const writer = mac ? await tenants.authenticateHist(parsed.channel, Array.isArray(hg) ? "" : hg) : null;
           if (mac && !writer) return forbidden();
           const owner = writer ? writer.userId : null;
