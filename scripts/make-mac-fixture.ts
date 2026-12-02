@@ -341,7 +341,10 @@ const bridge = new RemoteBridge({
   macName: "Test Mac",
 });
 
-const key = openTestChannel(bridge).k;
+const channel = openTestChannel(bridge);
+const key = channel.k;
+// The iPhone interop test still reads the key out of a pairing-shaped URL (PairingPayload.parse), so the fixture keeps one.
+const pairingURL = `squeak://pair?d=${Buffer.from(JSON.stringify(channel)).toString("base64url")}`;
 // The phone in front of this Mac reads films and Squeak chats' requests: its presence would say so.
 (bridge as unknown as { phoneCaps: string[] }).phoneCaps = ["films", "native", "ponds2"];
 // ... and has the pond "p-shop" open.
