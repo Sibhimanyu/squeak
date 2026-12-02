@@ -58,7 +58,7 @@ struct RoomInspector: View {
                         DuckAvatar(sessionId: r.colourSeed, agent: r.agent, size: 30, off: false)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(verbatim: r.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                            Text(verbatim: r.text).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(2)
+                            Text(verbatim: r.text).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(2)
                         }
                         Spacer(minLength: 0)
                         Lucide(.triangleAlert, size: 12, color: Theme.warning)
@@ -74,7 +74,7 @@ struct RoomInspector: View {
     // MARK: People and ducks
 
     private func label(_ t: String, _ n: Int) -> some View {
-        Text(verbatim: "\(t) \u{00B7} \(n)").font(.system(size: 11)).foregroundStyle(Theme.subtle).padding(.horizontal, 6)
+        Text(verbatim: "\(t) \u{00B7} \(n)").font(.system(size: 12)).foregroundStyle(Theme.subtle).padding(.horizontal, 6)
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -106,13 +106,13 @@ struct RoomInspector: View {
         let closed = RoomRoster.closedGroup(allDucks, threads: room.feed.threads)
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text(verbatim: RoomRoster.header(all.available.count)).font(.system(size: 11)).foregroundStyle(Theme.subtle).padding(.horizontal, 6)
+                Text(verbatim: RoomRoster.header(all.available.count)).font(.system(size: 12)).foregroundStyle(Theme.subtle).padding(.horizontal, 6)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button { withAnimation(Motion.standard) { adding.toggle() } } label: {
                     HStack(spacing: 4) { Lucide(.plus, size: 11, color: Theme.muted); Text("New duck").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink) }
                         .padding(.horizontal, 8).frame(height: 24)
-                        .background(Theme.selected, in: RoundedRectangle(cornerRadius: 6, style: .continuous)).contentShape(Rectangle())
+                        .background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)).contentShape(Rectangle())
                 }
                 .buttonStyle(.squeakPlain).accessibilityLabel("New duck")
             }
@@ -123,7 +123,7 @@ struct RoomInspector: View {
                         .accessibilityLabel(RoomRoster.searchPrompt)
                 }
                 .padding(.horizontal, 8).frame(height: 26)
-                .background(Theme.selected, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 .padding(.horizontal, 2)
             }
             if adding {
@@ -165,7 +165,7 @@ struct RoomInspector: View {
         Button { withAnimation(Motion.standard) { closedOpen.toggle() } } label: {
             HStack(spacing: 6) {
                 Lucide(.chevronRight, size: 11, color: Theme.subtle).rotationEffect(.degrees(closedOpen ? 90 : 0))
-                Text(verbatim: RoomRoster.closedLabel(total)).font(.system(size: 11)).foregroundStyle(Theme.subtle)
+                Text(verbatim: RoomRoster.closedLabel(total)).font(.system(size: 12)).foregroundStyle(Theme.subtle)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 6).frame(height: 24).contentShape(Rectangle())
@@ -174,7 +174,7 @@ struct RoomInspector: View {
         .accessibilityLabel(RoomRoster.closedLabel(total)).accessibilityValue(closedOpen ? "expanded" : "collapsed")
         if closedOpen {
             ForEach(g.rows) { d in duckRow(d) }
-            if g.more > 0 { Text(verbatim: RoomRoster.closedMoreLine(g.more)).font(.system(size: 11)).foregroundStyle(Theme.muted).padding(.horizontal, 6) }
+            if g.more > 0 { Text(verbatim: RoomRoster.closedMoreLine(g.more)).font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.horizontal, 6) }
         }
     }
 
@@ -189,7 +189,7 @@ struct RoomInspector: View {
                         if open, roster.error == nil { search = "" }
                     }
                 })
-            if notice == d.id { Text(verbatim: noticeLine).font(.system(size: 11)).foregroundStyle(Theme.muted).padding(.leading, 51).padding(.bottom, 4) }
+            if notice == d.id { Text(verbatim: noticeLine).font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.leading, 51).padding(.bottom, 4) }
         }
     }
 
@@ -255,7 +255,7 @@ private struct DuckRow: View {
         }
         .opacity(duck.isOpen ? 1 : 0.55)
         .padding(.horizontal, 6).padding(.vertical, 7)
-        .background(hover ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(hover ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         .onHover { hover = $0 }
         .contextMenu {
             Button("Rename\u{2026}") { edit(.name) }
@@ -273,19 +273,19 @@ private struct DuckRow: View {
                     Text(verbatim: duck.heading).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                 }
                 if !duck.isOpen, let summary = duck.lastSummary {
-                    Text(verbatim: summary).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Text(verbatim: summary).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
                 }
-                if let r = duck.role { Text(verbatim: r).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1) }
+                if let r = duck.role { Text(verbatim: r).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1) }
                 HStack(spacing: 5) {
                     switch duck.presence {
                     case .working: WorkingGlyph(slot: TideGlyph.Grid.micro.size.width, alignment: .leading, grid: .micro)
                     case .waiting: Lucide(.triangleAlert, size: 11, color: Theme.warning)
                     case .idle, .off: EmptyView()
                     }
-                    Text(verbatim: duck.presenceLine).font(.system(size: 11)).foregroundStyle(Theme.subtle).lineLimit(1)
+                    Text(verbatim: duck.presenceLine).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
                     if let chip = duck.streamLabels.joined(separator: ", ") as String?, !chip.isEmpty {
-                        Text(verbatim: chip).font(.system(size: 10)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
-                            .padding(.horizontal, 5).frame(height: 16).background(Theme.selected, in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        Text(verbatim: chip).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
+                            .padding(.horizontal, 5).frame(height: 16).background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                     }
                 }
                 .padding(.top, 1)
@@ -295,8 +295,8 @@ private struct DuckRow: View {
 
     private func hoverButton(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Text(verbatim: title).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.ink).padding(.horizontal, 7).frame(height: 22)
-                .background(Theme.selectedStrong, in: RoundedRectangle(cornerRadius: 6, style: .continuous)).contentShape(Rectangle())
+            Text(verbatim: title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).padding(.horizontal, 7).frame(height: 22)
+                .background(Theme.selectedStrong, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)).contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain).accessibilityLabel("\(title) \(duck.name)")
     }

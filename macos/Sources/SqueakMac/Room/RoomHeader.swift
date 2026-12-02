@@ -38,7 +38,7 @@ struct RoomSegmented<T: Hashable>: View {
                     Text(verbatim: title(item)).font(.system(size: 13, weight: on ? .medium : .regular)).lineLimit(1).fixedSize()
                         .foregroundStyle(on ? Theme.ink : Theme.muted)
                         .padding(.horizontal, 12).frame(height: height - 4)
-                        .background(on ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .background(on ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.squeakPlain)
@@ -47,8 +47,8 @@ struct RoomSegmented<T: Hashable>: View {
         }
         .padding(2)
         .background {
-            RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Theme.surface)
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.line))
+            RoundedRectangle(cornerRadius: Radius.control, style: .continuous).fill(Theme.surface)
+                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
         }
         .animation(reduceMotion ? nil : Motion.quick, value: selection)
     }
@@ -147,7 +147,7 @@ struct RoomHeader: View {
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
                     .accessibilityAddTraits(.isHeader)
-                Text(verbatim: RoomDucks.subtitle(people: people, ducks: ducks.count, connection: pond?.connection)).font(.system(size: 11)).foregroundStyle(Theme.subtle).lineLimit(1)
+                Text(verbatim: RoomDucks.subtitle(people: people, ducks: ducks.count, connection: pond?.connection)).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
             }
             Spacer(minLength: Space.s)
             // New layout: the Duck row above the page carries the Ducks, so the header does not repeat them.

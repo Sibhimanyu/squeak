@@ -102,7 +102,7 @@ private struct DuckChip: View {
                 avatar
                 VStack(alignment: .leading, spacing: 0) {
                     Text(verbatim: duck.name).font(.system(size: 13, weight: .medium)).foregroundStyle(selected ? Theme.ink : Theme.muted).lineLimit(1)
-                    Text(verbatim: duck.presenceLine).font(.system(size: 11)).foregroundStyle(Theme.subtle).lineLimit(1)
+                    Text(verbatim: duck.presenceLine).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
                 }
                 .frame(maxWidth: 110, alignment: .leading)
             }

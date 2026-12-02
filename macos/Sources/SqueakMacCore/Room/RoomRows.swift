@@ -18,9 +18,31 @@ public enum RoomRowPlan {
     public static let readingWidth: Double = 700
     public static let rowRadius: Double = 8
     public static let nameSize: Double = 14.5
-    public static let timeSize: Double = 11
+    public static let timeSize: Double = 12
     /// Where every inline card (Task, question, canvas) starts: under the name, in the text column.
     public static var textInset: Double { avatar + gutterGap }
+
+    // MARK: One card width, one inset (18.6)
+
+    /// Every inline card the Room draws under a name (question, offer, Task, plan, canvas, hand-off detail) is at most this wide, as
+    /// the mock's `.card` (560): one width, so cards line up down the feed.
+    public static let cardWidth: Double = 560
+    /// A row's own side padding (left and right of the avatar column).
+    public static let rowSidePad: Double = 12
+    /// The one left inset of anything not drawn inside a row (a Task card, a system line): the text column, from the feed's edge.
+    public static var cardInset: Double { rowSidePad + textInset }
+
+    public enum CardKind: String, CaseIterable, Sendable { case question, offer, task, plan, canvas, detail, systemLine }
+    /// Width and inset a card of `kind` takes; the same for every kind (tested).
+    public static func cardMetrics(_ kind: CardKind) -> (width: Double, inset: Double) { (cardWidth, cardInset) }
+
+    /// The working row shows one working signal: the pixel glyph (animated). The avatar beside it is static identity.
+    public static let workingSignals = 1
+    /// A system line's mini avatar (the mock's `.sl .mini .av`), its text size and side padding, and minimum height.
+    public static let miniAvatar: Double = 18
+    public static let systemTextSize: Double = 12
+    public static let systemPad: Double = 6
+    public static let systemMinHeight: Double = 26
 
     // MARK: Who gets what
 

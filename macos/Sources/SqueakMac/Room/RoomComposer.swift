@@ -96,8 +96,8 @@ struct RoomComposer: View {
             bar
     }
     .padding(.horizontal, 14).padding(.bottom, 10)
-    .background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(focused ? Theme.lineStrong : Theme.line))
+    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(focused ? Theme.lineStrong : Theme.line))
     }
 
     // MARK: New layout (DESIGN.md §8.12): the same composer card as the chat (Direction A)
@@ -172,7 +172,7 @@ struct RoomComposer: View {
 
     private func quoteBlock(_ quote: String) -> some View {
         HStack(spacing: 8) {
-            RoundedRectangle(cornerRadius: 1).fill(Theme.lineStrong).frame(width: 2, height: 16)
+            Capsule().fill(Theme.lineStrong).frame(width: 2, height: 16)
                 .accessibilityHidden(true)
             Text(verbatim: quote)
                 .font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
@@ -207,7 +207,7 @@ struct RoomComposer: View {
                     Button { to = .everyone } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.muted) }
                         .buttonStyle(.squeakPlain).accessibilityLabel("Send to the whole pond instead")
                 }
-                .padding(.horizontal, 8).frame(height: 22).background(Theme.selected, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .padding(.horizontal, 8).frame(height: 22).background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
             }
             Spacer(minLength: 0)
             RoomAttachButton(tray: tray)
@@ -269,12 +269,12 @@ struct RoomComposer: View {
                 else { Lucide(.messageSquare, size: 14, color: Theme.muted).frame(width: 18) }
                 VStack(alignment: .leading, spacing: 0) {
                     Text(verbatim: c.addressee.label).font(.system(size: 13)).foregroundStyle(Theme.ink).lineLimit(1)
-                    Text(verbatim: c.subtitle).font(.system(size: 11)).foregroundStyle(Theme.subtle).lineLimit(1)
+                    Text(verbatim: c.subtitle).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
                 }
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 8).frame(maxWidth: .infinity).frame(height: 38)
-            .background(index == highlighted ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .background(index == highlighted ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain).accessibilityLabel(c.addressee.label + ", " + c.subtitle)

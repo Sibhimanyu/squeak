@@ -57,7 +57,7 @@ struct RoomCardView: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 14)
-        .frame(maxWidth: 560, alignment: .leading)
+        .frame(maxWidth: CGFloat(RoomRowPlan.cardWidth), alignment: .leading)
         .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.card))
         .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Theme.line))
         .padding(.top, 6)

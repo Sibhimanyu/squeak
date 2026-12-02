@@ -185,12 +185,12 @@ struct RoomTaskCardView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 14).padding(.leading, needsYou ? 3 : 0)
         // The message column's width and leading edge: the card never runs past the text above it.
-        .frame(maxWidth: CGFloat(RoomRowPlan.readingWidth), alignment: .leading)
-        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line).allowsHitTesting(false))
+        .frame(maxWidth: CGFloat(RoomRowPlan.cardWidth), alignment: .leading)
+        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Theme.line).allowsHitTesting(false))
         .overlay(alignment: .leading) { if needsYou { Rectangle().fill(Theme.warning).frame(width: 3) } }
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .padding(.leading, CGFloat(RoomRowPlan.textInset) + 12).padding(.trailing, 12)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain).accessibilityLabel(card.spoken)
     }
@@ -198,14 +198,14 @@ struct RoomTaskCardView: View {
     /// The one quiet routing line; while the Task waits, one tap gives it to another Duck.
     private func routingLine(_ line: RoomRoutingLine) -> some View {
         HStack(spacing: 6) {
-            Text(verbatim: line.text).font(.system(size: 11)).foregroundStyle(Theme.subtle).lineLimit(1).truncationMode(.tail)
+            Text(verbatim: line.text).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1).truncationMode(.tail)
             if !line.choices.isEmpty {
                 Menu {
                     ForEach(line.choices) { c in
                         Button(c.name) { act(card.taskId, .reroute(duckId: c.duckId), nil) }
                     }
                 } label: {
-                    Text("Change").font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    Text("Change").font(.system(size: 12)).foregroundStyle(Theme.muted)
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Give this task to another duck")
             }

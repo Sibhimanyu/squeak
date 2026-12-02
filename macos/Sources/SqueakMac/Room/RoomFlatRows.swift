@@ -162,7 +162,7 @@ private struct RoomHoverButton: View {
             .foregroundStyle(hover ? Theme.ink : Theme.muted)
             .padding(.horizontal, 6)
             .frame(height: CGFloat(RoomRowPlan.barHeight))
-            .background(hover ? Theme.selectedStrong : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .background(hover ? Theme.selectedStrong : Color.clear, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain).onHover { hover = $0 }
@@ -220,7 +220,7 @@ struct RoomNameLine<Name: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             name()
             if let tag { Text(verbatim: tag).font(.system(size: CGFloat(RoomRowPlan.timeSize))).foregroundStyle(Theme.subtle) }
-            Text(verbatim: RoomRipples.clock(at)).font(.system(size: CGFloat(RoomRowPlan.timeSize) + 1)).monospacedDigit().foregroundStyle(Theme.subtle)
+            Text(verbatim: RoomRipples.clock(at)).font(.system(size: CGFloat(RoomRowPlan.timeSize))).monospacedDigit().foregroundStyle(Theme.subtle)
             if let mark { Text(verbatim: "\u{00B7} \(mark)").font(.system(size: CGFloat(RoomRowPlan.timeSize))).foregroundStyle(Theme.subtle) }
         }
         .lineLimit(1)
@@ -398,8 +398,6 @@ struct RoomGroupView: View {
 
     @ViewBuilder private func partView(_ m: RoomMessage, _ part: RoomPart) -> some View {
         switch part {
-        case .text(let t, .trace):
-            RoomTraceLine(text: t, open: opener(PondClick.target(part: part, in: m)))
         case .text(let t, let tone):
             RoomTextPart(text: t, tone: tone, name: group.author.name, open: group.author.kind == .duck ? opener(PondClick.target(part: part, in: m)) : nil)
         case .chip(let sid, let text): FilesChip(text: text) { open(sid) }.padding(.top, 5)
@@ -425,7 +423,7 @@ private struct RoomTextPart: View {
             switch tone {
             case .attention: Lucide(.triangleAlert, size: 14, color: Theme.warning).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
             case .failed: Lucide(.circleX, size: 14, color: Theme.negative).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
-            case .normal, .trace: EmptyView()
+            case .normal: EmptyView()
             }
             RoomRowBody(text: text, name: name, open: open)
         }
