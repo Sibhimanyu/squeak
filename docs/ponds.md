@@ -599,6 +599,14 @@ Routes (token-gated, no CORS, strict JSON bodies, an unknown key is a 400):
   Limit defaults to 100, at most 200.
 - `POST /native/projects/<id>/room` `{ text, level? }` -> 201 `{ post }`; author is the person (pond member name, else
   the macOS full name, else "owner"), kind `message`.
+- Threads and reactions (19.5, flag `roomPostThreads`; off, none of this is served and the routes refuse): the room page
+  names `postThreads: true`; posts carry `threadOf` and `reactions: { emoji: [actorId] }` (deleted ones carry neither text nor
+  reactions). `POST .../room { text, threadOf }` is a reply in the thread of any post of the pond (400 with the flag off or a post
+  that is not there); `replyTo` stays the comment on a Task or plan card. `POST .../room/posts/<postId>/reactions { emoji }`
+  toggles the Owner's reaction (taken back when already there) and answers `{ post }`; a word where an emoji belongs is a 400.
+  `GET .../room/threads/<postId>` -> `{ posts }`: the post and every reply, a Duck's Task updates included (the feed leaves
+  those out; the stream sends a post that is in a thread). A Member's reply or reaction has no route yet (the relay's `react`
+  act is read, not queued from a Member's Mac).
 - `GET /native/projects/<id>/room/stream` -> SSE: `event: hello` `{latestSeq}`, then `event: post` (a `RoomPost`, `id:` =
   seq), `event: turn` (a `RoomTurn`, upserted by `id`: sent when a turn starts, gets a new intent or progress, closes
   with a reply or ends; at most one frame per turn per 500 ms), a `: ping` comment every 25 s. Any GET or an open stream marks the room viewed.

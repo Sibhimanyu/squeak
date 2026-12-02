@@ -1,4 +1,4 @@
-import { readRoomCard, type RoomCard } from "../shared/pond-documents.js";
+import { readEmoji, readRoomCard, type RoomCard } from "../shared/pond-documents.js";
 import { ASK_DEFAULT_URGENCY, type AskFormat, type AskUrgency } from "../shared/pond-wire.js";
 import { EventEmitter } from "node:events";
 import { flag } from "../squeak/flags.js";
@@ -125,6 +125,10 @@ export interface RoomPost {
   onBehalf?: true;
   /** 19.4 (flag `roomPostThreads`): when the author last edited the text ("(edited)"). */
   editedAt?: number;
+  /** 19.5 (flag `roomPostThreads`): the post that starts the thread this one is a reply in. */
+  threadOf?: string;
+  /** 19.5 (flag `roomPostThreads`): who reacted with what, `{ emoji: [actor id] }`, earliest first. Absent with none. */
+  reactions?: Record<string, string[]>;
   /** 19.4 (flag `roomPostThreads`): when the post was deleted; `text` is then empty ("Message deleted" is the client's wording). */
   deletedAt?: number;
   at: number;
@@ -358,6 +362,7 @@ export function toRoomPost(r: RoomPostRow): RoomPost {
     ...(r.fullBody && !gone ? { fullBody: r.fullBody } : {}),
     ...(card && !gone ? { card } : {}),
     ...(r.replyTo ? { replyTo: r.replyTo } : {}),
+    ...(flag("roomPostThreads") && r.threadOf ? { threadOf: r.threadOf } : {}),
     ...(parseCanvases(r.canvases).length > 0 && !gone ? { canvases: parseCanvases(r.canvases) } : {}),
     ...(r.id.startsWith(FINISH_ID_PREFIX) ? { onBehalf: true as const } : {}),
     ...(flag("roomPostThreads") && r.editedAt && !gone ? { editedAt: r.editedAt } : {}),
@@ -599,6 +604,23 @@ export class Room extends EventEmitter {
     const fresh = this.store.roomPostById(postId);
     if (fresh) this.emit("post-updated", fresh);
     return true;
+  }
+
+  /**
+   * 19.5 (flag `roomPostThreads`): a person's reaction toggles: taken back when they already reacted with that emoji,
+   * else added. The emoji must be a pictograph (the same check the Members' document uses). Answers the post.
+   */
+  toggleReaction(postId: string, actorId: string, emoji: unknown): RoomPostRow {
+    if (!flag("roomPostThreads")) throw new RoomError("Reactions are not on.");
+    const e = readEmoji(emoji);
+    if (!e) throw new RoomError("That is not an emoji.");
+    const post = this.store.roomPostById(postId);
+    if (!post || post.deletedAt !== null) throw new RoomError("That message is not in this room.");
+    const mine = this.store.postReactions([postId]).get(postId)?.[e]?.includes(actorId) === true;
+    this.store.setPostReaction(postId, actorId, e, !mine, this.now());
+    const fresh = this.store.roomPostById(postId)!;
+    this.emit("post-updated", fresh);
+    return fresh;
   }
 
   /**
@@ -870,13 +892,20 @@ export class Room extends EventEmitter {
     replyTo?: string,
     /** 21.7a: the id a client key gave the post; a retry of the same key finds the stored post. */
     id?: string,
+    /** 19.5 (flag `roomPostThreads`): a reply in the thread of this post (any message; a Task's card is its own thread). */
+    threadOf?: string,
   ): RoomPostRow {
+    if (threadOf && !flag("roomPostThreads")) throw new RoomError("Threads are not on.");
+    const root = threadOf ? this.store.roomPostById(threadOf) : undefined;
+    if (threadOf && (!root || root.projectId !== projectId || root.deletedAt !== null))
+      throw new RoomError("That message is not in this room.");
     const taken = id ? this.store.roomPostById(id) : undefined;
     if (taken && taken.projectId !== projectId) throw new RoomError("That key was already used in another pond.");
     return this.post({
       ...(id ? { id } : {}),
       ...(attachments !== undefined ? { attachments } : {}),
       ...(replyTo ? { replyTo } : {}),
+      ...(threadOf ? { threadOf } : {}),
       projectId,
       author: { kind: "person", id: "owner", name: this.ownerName() },
       kind: "message",
@@ -1076,8 +1105,10 @@ export class Room extends EventEmitter {
       projectId,
       rows.filter((r) => r.authorKind === "person").map((r) => r.id),
     );
+    const reactions = flag("roomPostThreads") ? this.store.postReactions(rows.map((r) => r.id)) : null;
     return rows.map((r) => {
       const a = flag("roomPostThreads") && r.deletedAt !== null ? undefined : atts.get(r.id);
+      const reacted = r.deletedAt === null ? reactions?.get(r.id) : undefined;
       const toName = r.toSessionId ? this.receiverName(r.toSessionId) : null;
       const post = toRoomPost(r);
       return {
@@ -1085,6 +1116,7 @@ export class Room extends EventEmitter {
         author: this.shownAuthor(projectId, r, post.author),
         ...(toName ? { toName } : {}),
         ...(a?.length ? { attachments: a } : {}),
+        ...(reacted ? { reactions: reacted } : {}),
         ...this.turnOfPost(r),
       };
     });

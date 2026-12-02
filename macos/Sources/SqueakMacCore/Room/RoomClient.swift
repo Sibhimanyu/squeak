@@ -87,6 +87,30 @@ public struct RoomClient: Sendable {
         do { return try JSONDecoder().decode(R.self, from: data).post } catch { throw NativeHostError.badResponse }
     }
 
+    /// A reply in a message's thread (19.5): `POST .../room { text, threadOf }`. The Owner's Mac only; a host with threads off refuses.
+    public func reply(project: String, inThread rootId: String, text: String) async throws -> RoomPost {
+        struct R: Decodable { var post: RoomPost }
+        let fields: [String: NativeJSON] = ["text": .string(text), "threadOf": .string(rootId)]
+        let data = try await host.call("POST", path(project), body: .object(fields), timeout: 20, maybeSent: true)
+        do { return try JSONDecoder().decode(R.self, from: data).post } catch { throw NativeHostError.badResponse }
+    }
+
+    /// Your reaction to a post, toggled (19.5): `POST .../room/posts/<id>/reactions { emoji }` answers the post as it now is.
+    public func react(project: String, postId: String, emoji: String) async throws -> RoomPost {
+        struct R: Decodable { var post: RoomPost }
+        let data = try await host.call("POST", path(project) + "/posts/" + NativeHostClient.id(postId) + "/reactions", body: .object(["emoji": .string(emoji)]), timeout: 15)
+        do { return try JSONDecoder().decode(R.self, from: data).post } catch { throw NativeHostError.badResponse }
+    }
+
+    /// A thread's posts (19.5): its first post and every reply, a Duck's Task updates too. nil from a host without the route.
+    public func thread(project: String, id rootId: String) async throws -> [RoomPost]? {
+        struct R: Decodable { var posts: [Failable<RoomPost>] }
+        do {
+            let data = try await host.call("GET", path(project) + "/threads/" + NativeHostClient.id(rootId), timeout: 15)
+            do { return try JSONDecoder().decode(R.self, from: data).posts.compactMap(\.value) } catch { throw NativeHostError.badResponse }
+        } catch where PondsClient.isAbsent(error) { return nil }
+    }
+
     /// An attachment's bytes (`GET` its `url`, token-gated).
     public func attachment(_ a: RoomAttachment) async throws -> Data {
         guard a.url.hasPrefix("/native/") else { throw NativeHostError.badResponse }

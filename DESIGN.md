@@ -1354,7 +1354,13 @@ produces sits beside its chat. The new layout is the default for everyone who ha
   minutes are one group. Rows are 2pt apart, groups 10pt (plus 6pt of row padding) apart. Hovering a row fills it with
   `selected` (radius 8); layout never changes with hover. A floating pill over the row's top-right corner (6pt above its top edge, an overlay: it never moves a row) offers Reply (not on your
   own), Make task (only where a Task can be made), Copy, then a ⋯ menu (Open <Duck>): `surface-raised`, `line-strong` border, radius 9, 12pt medium
-  labels with an SF Symbol, a soft shadow. Your own messages look like everyone's and carry only a 2pt line at the left edge in
+  labels with an SF Symbol, a soft shadow. With replies and reactions on (spec 19.5) the pill is Reply (opens the thread; your
+  own too), React, Make task, Copy. Under a message: reaction chips (24pt high, capsule, `selected` fill, `line` border, 14pt
+  emoji and a 12pt count; yours in `info`) and a quiet "3 replies \u00B7 Upma, Asha" line (12pt, count in `info` semibold, a
+  message-square glyph, a `line` border on hover) that opens the thread in a side panel on the right (the mock's `.side`:
+  380pt, 320 at least, a 1pt `line` edge, a 48pt header with "Thread" and a close button, the first post, a "4 replies"
+  divider, the replies as ordinary rows, a "Reply in thread" box); in a narrow window it overlays the feed's right edge
+  instead of narrowing it below 420pt. Your own messages look like everyone's and carry only a 2pt line at the left edge in
   the Pond's colour (and "you" as the tag); "Sending\u2026", then nothing, or "Not sent" with Retry, sits small under the text.
   The text is Markdown at the chat's reading size (14/22) with lists, code blocks and quotes laid out by the chat's own
   reader, in full and selectable. Only an unusually long message (more than 12 lines, estimated from the text so a row never

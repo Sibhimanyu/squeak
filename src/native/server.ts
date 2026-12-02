@@ -1059,7 +1059,8 @@ export class NativeServer {
     const onPost = (row: RoomPostRow): void => {
       if (row.projectId !== projectId) return;
       // Only what a person would read goes out as a feed row (the Room's `feedRows`).
-      if (room.feedRows([row]).length === 0) return;
+      // 19.5 (flag `roomPostThreads`): a post in a thread also goes out (the Mac keeps threads out of the main feed).
+      if (room.feedRows([row]).length === 0 && !(row.threadOf && flag("roomPostThreads"))) return;
       res.write(`id: ${row.seq}\nevent: post\ndata: ${JSON.stringify(room.toPosts(projectId, [row])[0])}\n\n`);
     };
     const onTurn = (f: { projectId: string; turn: unknown }): void => {

@@ -1603,6 +1603,15 @@ export class NativeStore {
     return rows.map(roomPostRow);
   }
 
+  /** 19.5: a thread's posts, the thread's first post and every reply in it, oldest first. */
+  roomThreadPosts(projectId: string, threadId: string): RoomPostRow[] {
+    return (
+      this.db
+        .prepare("SELECT * FROM room_posts WHERE project_id=? AND (id=? OR thread_of=?) ORDER BY seq ASC LIMIT 500")
+        .all(projectId, threadId, threadId) as Row[]
+    ).map(roomPostRow);
+  }
+
   deleteRoomPost(id: string): void {
     this.db.prepare("DELETE FROM room_posts WHERE id=?").run(id);
     this.db.prepare("DELETE FROM room_post_reactions WHERE post_id=?").run(id);
