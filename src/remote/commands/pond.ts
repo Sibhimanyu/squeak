@@ -2,7 +2,7 @@
 // Bodies are the bridge's own methods moved verbatim (`this` is the bridge, typed as `PhoneHost`); a kind's guards
 // and refusal sentences are unchanged. Must not be called except through the registry in remote-bridge.ts.
 import { logger } from "../../utils/logger.js";
-import { type PhoneDuckPlace, type PhonePond } from "../../fleet/native-phone.js";
+import { type PhoneDuckPlace, type PhonePond } from "../native-phone.js";
 import { NativeHostError } from "../../native/client.js";
 import { FLOCK_MESSAGE_MAX } from "../flock-thread.js";
 import { flag } from "../../squeak/flags.js";

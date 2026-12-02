@@ -1,4 +1,4 @@
-import type { PhoneFlockAccess, PhoneFlockThread } from "../fleet/native-phone.js";
+import type { PhoneFlockAccess, PhoneFlockThread } from "./native-phone.js";
 import { liveHandle } from "./live-turn.js";
 
 /**

@@ -231,7 +231,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
 
 - `/native/ponds/*` (`mount.ts`): from `native/server.ts`. The Mac and the phone ask, this area answers; refusals are
   fixed sentences (`FlotillaError`).
-- `/state` and the phone view: `src/fleet/native-phone.ts` and `src/remote/remote-bridge.ts`, `pond-room.ts` read
+- `/state` and the phone view: `src/remote/native-phone.ts` and `src/remote/remote-bridge.ts`, `pond-room.ts` read
   `FlotillaService.list/view/roomPort`; `me.can` comes from `canMap`. `native-phone.ts:589-598` still re-derives message
   ability from `role` when `can` is absent (5.1).
 - Relay HTTP: `HttpPondRelay` (tokens, account index, share), `HttpPondInvites`, `HttpAccountRelay`, `CatalystStore`;
@@ -242,7 +242,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
 - Shared with web: `src/shared/{pond-policy,box,member-box,shapes}.ts` (daemon and `webapp/` compile the same files).
 - Deciders: the Owner's Mac enforces policy where requests arrive (`allow`, `commandRefusal`, `applyMemberAct`); the relay
   enforces removal; the Member's Mac and web only draw `can`.
-- Importers of `src/flotilla/`: `src/native/{main,server}.ts`, `src/squeak/{app,cli}.ts`, `src/fleet/native-phone.ts`,
+- Importers of `src/flotilla/`: `src/native/{main,server}.ts`, `src/squeak/{app,cli}.ts`, `src/remote/native-phone.ts`,
   `src/remote/{remote-bridge,history-cloud,local-channel,mirror-store,rtdb-rest,fake-rtdb}.ts` (the last four for crypto or
   types). `src/cloud/` is imported by flotilla (about 50 import lines), remote, voice and the app.
 
@@ -316,7 +316,7 @@ The Owner's Mac is the authority for content; the relay is the authority for peo
   seam that names them separately. `move.ts` has two seal paths (`sealPhoneMove`, `sealAddonMove`), a phone/voice concern
   in the Pond cloud folder.
 - `src/flotilla` depends on 30 `src/native/*` and `src/fleet/*` modules (`native/types` 12, `native/host` 10, `native/store`
-  8, `native/room-tasks` 6, `native/room` 6, `fleet/native-phone` 1, `fleet/activity`, `fleet/work-split`...). The folder is
+  8, `native/room-tasks` 6, `native/room` 6, `remote/native-phone` 1, `fleet/activity`, `fleet/work-split`...). The folder is
   a vertical slice of the host, not a layer.
 - `src/shared/box.ts` and `member-box.ts` mention `src/flotilla/crypto.ts` in comments: shared code that is documented
   by reference to daemon code.

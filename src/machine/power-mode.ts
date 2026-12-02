@@ -1,3 +1,4 @@
+// The Mac's energy mode (pmset) through a sudoers rule.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 

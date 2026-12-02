@@ -4,9 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { applyAwakeAction, AwakeSession, readAwakeAction } from "../fleet/awake-session.js";
-import { LidActions, readSettings as readLidActionSettings } from "../fleet/lid-actions.js";
-import { awakeRules } from "../fleet/power-monitor.js";
+import { applyAwakeAction, AwakeSession, readAwakeAction } from "../machine/awake-session.js";
+import { LidActions, readSettings as readLidActionSettings } from "../machine/lid-actions.js";
+import { awakeRules } from "../machine/power-monitor.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { FleetSnapshot } from "../fleet/fleet-monitor.js";

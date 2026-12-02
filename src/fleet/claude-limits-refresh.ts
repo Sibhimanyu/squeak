@@ -1,5 +1,5 @@
 import type { ClaudeLimits, ClaudeLimitsStore } from "./claude-limits.js";
-import type { ClaudeUsageOutcome } from "./claude-usage-api.js";
+import type { ClaudeUsageOutcome } from "../usage/claude-usage-api.js";
 
 /** One press of Refresh at most this often; a second press gets the cached reading. */
 export const CLAUDE_REFRESH_MIN_INTERVAL_MS = 60_000;

@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import type { PhonePond } from "../fleet/native-phone.js";
+import type { PhonePond } from "./native-phone.js";
 import { MainRepoFinder, type RepoIdentity } from "../fleet/repo-identity.js";
 
 export { MainRepoFinder, type RepoIdentity };

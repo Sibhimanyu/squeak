@@ -1,3 +1,4 @@
+// Awake-session backstop: a root-owned fallback that undoes Squeak's sleep and fan changes if the daemon dies.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -33,7 +34,7 @@ const DAEMON_LABEL = "com.squeak.daemon";
 export function backstopScript(journalPath: string, actionsPath: string, heatPath?: string): string {
   const heat = heatPath ?? path.join(path.dirname(journalPath), "heat-journal.json");
   return `#!/bin/bash
-# Squeak's awake backstop (src/fleet/awake-backstop.ts). Undoes what Squeak
+# Squeak's awake backstop (src/machine/awake-backstop.ts). Undoes what Squeak
 # journalled but did not undo: a sleep disable or Low Power Mode when the
 # daemon is not running or the session's end passed two minutes ago (an
 # unreadable journal: sleep, at once); paused apps and muted sound when the

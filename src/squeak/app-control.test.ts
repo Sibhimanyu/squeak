@@ -28,7 +28,7 @@ const mac = vi.hoisted(() => ({
   energySets: [] as number[],
 }));
 
-vi.mock("../fleet/caffeinate.js", () => ({
+vi.mock("../machine/caffeinate.js", () => ({
   Caffeinator: class {
     setKeepAwake(on: boolean) {
       mac.keepAwake.push(on);
@@ -38,8 +38,8 @@ vi.mock("../fleet/caffeinate.js", () => ({
     stop() {}
   },
 }));
-vi.mock("../fleet/lid-sleep.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../fleet/lid-sleep.js")>()),
+vi.mock("../machine/lid-sleep.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../machine/lid-sleep.js")>()),
   LidSleepGuard: class {
     ruleInstalled = async () => mac.lidRule;
     sleepDisabled = async () => null;
@@ -53,13 +53,13 @@ vi.mock("../fleet/lid-sleep.js", async (importOriginal) => ({
     setRestorePower = () => undefined;
   },
 }));
-vi.mock("../fleet/awake-backstop.js", () => ({
+vi.mock("../machine/awake-backstop.js", () => ({
   ensureBackstop: async () => {
     mac.backstops += 1;
   },
 }));
-vi.mock("../fleet/hotspot.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../fleet/hotspot.js")>()),
+vi.mock("../machine/hotspot.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../machine/hotspot.js")>()),
   macHotspotSystem: () => ({
     wifiDevice: async () => null,
     address: async () => null,
@@ -70,8 +70,8 @@ vi.mock("../fleet/hotspot.js", async (importOriginal) => ({
     storePassword: async () => undefined,
   }),
 }));
-vi.mock("../fleet/mac-controls.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../fleet/mac-controls.js")>()),
+vi.mock("../machine/mac-controls.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../machine/mac-controls.js")>()),
   macControlsSystem: () => ({
     volume: async () => ({ volume: 30, muted: false }),
     setVolume: async () => true,
@@ -101,8 +101,8 @@ vi.mock("../fleet/claude-accounts.js", async (importOriginal) => ({
     }
   },
 }));
-vi.mock("../fleet/claude-usage-api.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../fleet/claude-usage-api.js")>()),
+vi.mock("../usage/claude-usage-api.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../usage/claude-usage-api.js")>()),
   fetchClaudeUsage: async () => ({ ok: false, error: "stubbed" }),
 }));
 vi.mock("../fleet/hands-grants.js", async (importOriginal) => ({

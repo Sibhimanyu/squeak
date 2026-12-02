@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { ClaudeLimits } from "./claude-limits.js";
 import { CLAUDE_REFRESH_MIN_INTERVAL_MS, ClaudeLimitsRefresher } from "./claude-limits-refresh.js";
-import type { ClaudeUsageOutcome } from "./claude-usage-api.js";
+import type { ClaudeUsageOutcome } from "../usage/claude-usage-api.js";
 
 const OLD = "2026-10-16T00:00:00.000Z";
 const RESET = "2026-10-19T12:00:00.000Z";

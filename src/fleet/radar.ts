@@ -8,7 +8,7 @@ import { DEFAULT_CONTEXT_PRESSURE_PERCENT, isActionable } from "./attention.js";
 import { summarizeOutcome } from "./card-text.js";
 import type { ParsedChoices } from "./choices.js";
 import type { ClaudeLimits, ClaudeLimitWindow } from "./claude-limits.js";
-import { describeWindowSpan, type CodexUsage } from "./codex-usage.js";
+import { describeWindowSpan, type CodexUsage } from "../usage/codex-usage.js";
 import { diffPageCount, diffPageSlice, type WorkspaceDiff } from "./diff-view.js";
 import { describeGitState } from "./git-state.js";
 import { loopingText } from "./looping.js";

@@ -83,7 +83,7 @@ const schema = z.object({
   SQUEAK_REMOTE_LOCAL: z.string().optional(),
   SQUEAK_REMOTE_LOCAL_PORT: z.string().optional(),
   /**
-   * Keeping the Mac awake (fleet/caffeinate.ts). Default: while agents work,
+   * Keeping the Mac awake (machine/caffeinate.ts). Default: while agents work,
    * and always while plugged in, so the phone can reach it. "working": only
    * while agents work. "off": never.
    */

@@ -1,5 +1,6 @@
-import { resolveClaudeCredentials, type ClaudeCredentialResult } from "./claude-credentials.js";
-import type { ClaudeLimitWindow } from "./claude-limits.js";
+// Claude's usage limits from Anthropic's usage API.
+import { resolveClaudeCredentials, type ClaudeCredentialResult } from "../fleet/claude-credentials.js";
+import type { ClaudeLimitWindow } from "../fleet/claude-limits.js";
 
 export const USAGE_URL = "https://api.anthropic.com/api/oauth/usage";
 export const USAGE_TIMEOUT_MS = 10_000;

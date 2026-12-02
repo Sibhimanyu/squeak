@@ -86,7 +86,7 @@ import {
   type PhonePond,
   type PhonePondDetail,
   type PhonePondOrder,
-} from "../fleet/native-phone.js";
+} from "./native-phone.js";
 import { isNativeKey, nativeSessionId } from "../fleet/native-reply.js";
 import { MainRepoFinder, matchPond } from "./pond-match.js";
 import { condenseHistory, LIVE_STEP_CHARS, LIVE_STEPS, liveHistoryHandle, LiveTurnPublisher } from "./live-turn.js";
@@ -216,7 +216,7 @@ export { PHONE_PONDS2_CAP, type PhoneViewPond } from "./phone-view-pond.js";
  */
 
 /** What is kept on the Mac, never in the cloud. Mode 0600. */
-/** Heat as the phone shows it (fleet/heat.ts): whole °C, fan speeds rounded to 100 rpm. */
+/** Heat as the phone shows it (machine/heat.ts): whole °C, fan speeds rounded to 100 rpm. */
 
 /** Raw bytes per sealed chunk: base64 twice over stays under the rules' 900,000-character box. */
 /** Own-account devices added without a code per minute; the relay holds the same limit per account. */

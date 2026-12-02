@@ -14,8 +14,8 @@ import type { PondStreamWire } from "../shared/shapes.js";
 import { HookIngressServer } from "./hook-ingress.js";
 import { PondStreamsFeed } from "./pond-streams-feed.js";
 
-import { DEFAULT_LID_ACTIONS } from "./lid-actions.js";
-import { awakeRules } from "./power-monitor.js";
+import { DEFAULT_LID_ACTIONS } from "../machine/lid-actions.js";
+import { awakeRules } from "../machine/power-monitor.js";
 import type { AwakeView } from "./runtime.js";
 import { buildState } from "./state-test-util.js";
 import type { FleetMonitor } from "./fleet-monitor.js";

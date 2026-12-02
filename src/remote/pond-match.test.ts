@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { PhonePond } from "../fleet/native-phone.js";
+import type { PhonePond } from "./native-phone.js";
 import { MainRepoFinder, matchPond } from "./pond-match.js";
 
 const dirs: string[] = [];

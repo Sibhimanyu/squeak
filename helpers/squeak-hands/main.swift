@@ -703,7 +703,7 @@ case "probe":
     write(["ok": true, "nodes": nodes], to: outPath)
 case "system-key":
     // system-key <request.json> <result.json>: one of six fixed system actions for the phone's Mac
-    // controls page (src/fleet/mac-controls.ts). Never a key the caller names: only these.
+    // controls page (src/machine/mac-controls.ts). Never a key the caller names: only these.
     struct KeyRequest: Decodable { let action: String }
     let resultPath = args.count > 3 ? args[3] : "/tmp/squeak-hands-result.json"
     guard let data = FileManager.default.contents(atPath: outPath),

@@ -1,9 +1,9 @@
-import type { PowerState } from "./power-mode.js";
-import type { AwakeEnd, AwakeState } from "./awake-session.js";
-import type { HeatState } from "./heat.js";
-import type { HotspotState } from "./hotspot.js";
-import type { LidActionSettings, OpenActionSettings } from "./lid-actions.js";
-import type { AwakeRules } from "./power-monitor.js";
+import type { PowerState } from "../machine/power-mode.js";
+import type { AwakeEnd, AwakeState } from "../machine/awake-session.js";
+import type { HeatState } from "../machine/heat.js";
+import type { HotspotState } from "../machine/hotspot.js";
+import type { LidActionSettings, OpenActionSettings } from "../machine/lid-actions.js";
+import type { AwakeRules } from "../machine/power-monitor.js";
 
 /** The awake session as /state shows it (src/squeak/machine-host.ts assembles it). */
 export interface AwakeView {
@@ -22,14 +22,14 @@ export interface AwakeView {
   hotspot?: HotspotState;
   /** Temperatures, fans and what heat.ts is doing about them. */
   heat?: HeatState;
-  /** Energy mode (fleet/power-mode.ts); absent on a Mac with none. */
+  /** Energy mode (machine/power-mode.ts); absent on a Mac with none. */
   power?: PowerState | null;
   /** What a message to a working chat does when it names no mode (fleet/send-default.ts). */
   sendDefault?: "queue" | "steer";
 }
 import path from "node:path";
 import type { ClaudeLimits } from "./claude-limits.js";
-import { CodexUsageReader } from "./codex-usage.js";
+import { CodexUsageReader } from "../usage/codex-usage.js";
 import { DiffReader } from "./diff-view.js";
 import { FleetMonitor } from "./fleet-monitor.js";
 import { FleetStore } from "./fleet-store.js";
@@ -110,7 +110,7 @@ export interface FleetRuntime {
   setNativeDucklings(read: (() => Promise<Map<string, FleetDucklings>>) | null): void;
   /** Where /state reads Claude's last plan-limit reading from. */
   setClaudeLimits(read: (() => ClaudeLimits | null) | null): void;
-  /** Where /state reads the awake session from (fleet/awake-session.ts). */
+  /** Where /state reads the awake session from (machine/awake-session.ts). */
   setAwake(read: (() => AwakeView) | null): void;
 }
 

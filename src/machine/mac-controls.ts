@@ -1,11 +1,12 @@
+// The phone's Mac controls page: volume, mute, brightness, fans, apps, screen off.
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 
 import { logger } from "../utils/logger.js";
-import { runHands } from "./hands.js";
+import { runHands } from "../fleet/hands.js";
 import { type FanMode, FANS_HELPER_PRIVILEGED, type HeatGovernor, isFanMode } from "./heat.js";
 import { isPowerChoice, type PowerChoice, type PowerMode, type PowerState } from "./power-mode.js";
-import { type FrontTabs, readSelectTab, readShowChat, type WindowTabs } from "./window-tabs.js";
+import { type FrontTabs, readSelectTab, readShowChat, type WindowTabs } from "../fleet/window-tabs.js";
 
 /**
  * Live controls for the Mac from the phone's Mac controls page: volume and

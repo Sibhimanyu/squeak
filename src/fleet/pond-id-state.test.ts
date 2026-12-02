@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { buildDirectory, withFleetSessions, type DirSession } from "../flotilla/directory.js";
 import { MainRepoFinder, matchPond } from "../remote/pond-match.js";
-import { phonePondsOf } from "./native-phone.js";
+import { phonePondsOf } from "../remote/native-phone.js";
 import type { FleetMonitor } from "./fleet-monitor.js";
 import { buildState } from "./state-test-util.js";
 import type { FleetSession } from "./types.js";

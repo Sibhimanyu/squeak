@@ -2,14 +2,14 @@
 // one of these. Production passes nothing and gets the real implementations; tests pass `inertMachine()` so a route
 // that reaches for pmset/launchctl/caffeinate/osascript/networksetup changes nothing (and the test safety guard,
 // docs/agents/testing.md, would refuse the real call anyway).
-import type { Spawn } from "../fleet/caffeinate.js";
-import type { HeatSystem } from "../fleet/heat.js";
-import type { HotspotSystem } from "../fleet/hotspot.js";
-import type { Run as LidActionsRun } from "../fleet/lid-actions.js";
-import type { Run as LidSleepRun } from "../fleet/lid-sleep.js";
-import type { ControlsSystem } from "../fleet/mac-controls.js";
-import type { PowerSystem } from "../fleet/power-mode.js";
-import type { PowerReading } from "../fleet/power-monitor.js";
+import type { Spawn } from "../machine/caffeinate.js";
+import type { HeatSystem } from "../machine/heat.js";
+import type { HotspotSystem } from "../machine/hotspot.js";
+import type { Run as LidActionsRun } from "../machine/lid-actions.js";
+import type { Run as LidSleepRun } from "../machine/lid-sleep.js";
+import type { ControlsSystem } from "../machine/mac-controls.js";
+import type { PowerSystem } from "../machine/power-mode.js";
+import type { PowerReading } from "../machine/power-monitor.js";
 
 export interface SqueakMachine {
   /** `pmset powermode` (PowerMode). */

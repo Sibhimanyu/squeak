@@ -2,7 +2,7 @@
 // view lists. Pure: no reads, no clock of its own. Must not talk to the host; the bridge refreshes the directory.
 import { pondCounts, type PondCounts } from "../fleet/pond-counts.js";
 import { isStalled, needsYouAt } from "../fleet/attention.js";
-import type { PhonePond, PhonePondDetail, PhonePondOrder } from "../fleet/native-phone.js";
+import type { PhonePond, PhonePondDetail, PhonePondOrder } from "./native-phone.js";
 import { rollupStatus, type RollupActivity, type StatusRollup } from "../fleet/status-rollup.js";
 import type { FleetSession } from "../fleet/types.js";
 import { onMainFolder } from "./pond-threads.js";

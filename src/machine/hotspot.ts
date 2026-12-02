@@ -1,9 +1,10 @@
+// Hotspot failover: joins the iPhone's hotspot when the internet is gone during an awake session.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { promisify } from "node:util";
 
 import { logger } from "../utils/logger.js";
-import { runHands } from "./hands.js";
+import { runHands } from "../fleet/hands.js";
 
 const execFileAsync = promisify(execFile);
 

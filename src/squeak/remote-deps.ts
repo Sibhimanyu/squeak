@@ -10,13 +10,13 @@ import type { AddonHost } from "../addon-host.js";
 import { readActivity } from "../fleet/activity.js";
 import type { ClaudeLimits } from "../fleet/claude-limits.js";
 import { defaultHookInstallPaths } from "../fleet/hook-install.js";
-import { NativePhone } from "../fleet/native-phone.js";
+import { NativePhone } from "../remote/native-phone.js";
 import { newChatControl } from "../fleet/new-chat.js";
 import { readPendingAsk } from "../fleet/question.js";
 import type { FleetRuntime } from "../fleet/runtime.js";
 import type { FleetReplyRouter } from "../fleet/reply-router.js";
 import type { SubagentActivityReader } from "../fleet/subagent-activity.js";
-import type { UsageStats } from "../fleet/usage-stats.js";
+import type { UsageStats } from "../usage/usage-stats.js";
 import { DEFAULT_HOST_PORT } from "../native/server.js";
 import type { LocalChannelServer } from "../remote/local-channel.js";
 import { readPhoneImage } from "../remote/phone-image.js";
@@ -82,7 +82,7 @@ export function remoteBridgeDeps(d: RemoteDepsInput): RemoteBridgeDependencies {
     // A device of the linked account added without a code: always told (a security event, not muted).
     onOwnDeviceAdded: ({ text }) => d.announce(text),
     replier: d.router,
-    // Squeak's own chats: the open request in full, answering it, starting a chat (src/fleet/native-phone.ts).
+    // Squeak's own chats: the open request in full, answering it, starting a chat (src/remote/native-phone.ts).
     native: new NativePhone({
       dbPath: path.join(config.supportDir, "native.db"),
       baseUrl: `http://127.0.0.1:${Number.parseInt(process.env.SQUEAK_HOST_PORT ?? "", 10) || DEFAULT_HOST_PORT}`,

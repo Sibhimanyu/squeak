@@ -1,3 +1,4 @@
+// Battery, charger and draw of the Mac, and an awake session's safety rules over them.
 import { execFile } from "node:child_process";
 
 import { readBatteryTemperature } from "./heat.js";
