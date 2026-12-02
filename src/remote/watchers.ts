@@ -5,7 +5,7 @@ import { isUnclaimedHeadless } from "../fleet/active.js";
 import { logger } from "../utils/logger.js";
 import { chatTitle, sessionLabel } from "../fleet/radar.js";
 import type { FleetSession } from "../fleet/types.js";
-import { type PhoneHostThread, type PhonePond } from "../fleet/native-phone.js";
+import { type PhoneHostThread, type PhonePond } from "./native-phone.js";
 import {
   buildFlockThreadDoc,
   flockThreadDoc,

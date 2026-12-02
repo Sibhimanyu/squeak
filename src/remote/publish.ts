@@ -21,7 +21,7 @@ import {
 } from "./phone-view.js";
 import type { ChatModel } from "../fleet/chat-models.js";
 import { SPLIT_WORKERS, type SplitWorker } from "../fleet/work-split.js";
-import { NATIVE_PERMISSION_MODES, PHONE_NATIVE_CAP, type NativeProjectChoice } from "../fleet/native-phone.js";
+import { NATIVE_PERMISSION_MODES, PHONE_NATIVE_CAP, type NativeProjectChoice } from "./native-phone.js";
 import { flag } from "../squeak/flags.js";
 import { seal } from "./remote-crypto.js";
 import { type RemoteConfig } from "./remote-types.js";
