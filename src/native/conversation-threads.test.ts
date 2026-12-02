@@ -6,6 +6,7 @@ import { inThreadLine } from "./conversation.js";
 import { SessionHost } from "./host.js";
 import { Room } from "./room.js";
 import { RoomTasks } from "./room-tasks.js";
+import { TRACE_ID_PREFIX } from "./room-trace.js";
 import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
 
@@ -178,6 +179,48 @@ describe("thread replies (21.2)", () => {
     r.runners.get(r.pixel.s.id)!.hooks.onTurnEnd("idle");
     await tick(10);
     expect(r.room.activeThreadOf(r.pixel.s.id)).toBeUndefined();
+  });
+
+  it("a direct message to the Duck on a Task shows in the thread, credited to its sender (21.3)", async () => {
+    const r = await rig();
+    const { card } = await r.task(r.pixel);
+    await tick(10);
+    await r.host.send(r.pixel.s.id, "also cover the leap second", {
+      author: { id: "u-asha", name: "Asha", kind: "person" },
+    });
+    await tick(20);
+    const posts = r.store.roomThreadPosts(r.project.id, card.id).filter((p) => p.text.includes("leap second"));
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ authorKind: "person", authorName: "Asha", threadOf: card.id });
+    // the Duck already has it: the thread copy wakes nobody a second time
+    expect(r.sentTo(r.pixel).some((t) => t.includes("(in the thread)"))).toBe(false);
+    expect(r.room.activeThreadOf(r.pixel.s.id)).toBe(card.id);
+  });
+
+  it("a direct message to a Duck with no Task is not mirrored anywhere (21.3)", async () => {
+    const r = await rig();
+    await r.host.send(r.pip.s.id, "tidy the readme", { author: { id: "u-asha", name: "Asha", kind: "person" } });
+    await tick(20);
+    expect(r.store.roomPosts(r.project.id, { limit: 50 }).some((p) => p.text.includes("tidy the readme"))).toBe(false);
+  });
+
+  it("a reply on an untasked Duck's trace line goes to that Duck (21.3)", async () => {
+    const r = await rig();
+    const line = r.room.post({
+      id: `${TRACE_ID_PREFIX}${r.pip.s.id}:t1`,
+      projectId: r.project.id,
+      author: { kind: "agent", id: r.pip.s.id, name: "Pip" },
+      sessionId: r.pip.s.id,
+      kind: "message",
+      text: "Pip changed the readme for Sam",
+      noWake: true,
+    });
+    r.runners.get(r.pip.s.id)!.hooks.onTurnEnd("idle");
+    await tick(10);
+    r.room.personPost(r.project.id, "can you also fix the title", "room", undefined, undefined, undefined, line.id);
+    await tick(20);
+    expect(r.sentTo(r.pip).at(-1)).toBe("Sam (in the thread): can you also fix the title");
+    expect(r.sentTo(r.pixel).some((x) => x.includes("fix the title"))).toBe(false);
   });
 
   it("flag off: unchanged (a reply to a Task card is refused, no thread link)", async () => {

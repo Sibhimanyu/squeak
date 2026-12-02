@@ -46,7 +46,8 @@ import { taskDocuments } from "./room-task-documents.js";
 import type { TaskFolders } from "./room-task-folder.js";
 import { TaskTurns } from "./room-task-turns.js";
 import { firstSentence } from "./room-turns.js";
-import type { HostEvent } from "./host.js";
+import type { DirectMessage, HostEvent } from "./host.js";
+import { pondOf } from "./pond-of.js";
 import type { DuckRow, RoomPostRow } from "./store.js";
 import type { SessionRow } from "./types.js";
 import type { TaskDocumentRef } from "../shared/room-documents.js";
@@ -283,12 +284,41 @@ export class RoomTasks extends EventEmitter {
         logger.warn("room job watcher failed", { error: String(error) });
       }
     };
+    const onDirect = (m: DirectMessage): void => {
+      try {
+        this.mirrorDirect(m);
+      } catch (error) {
+        logger.warn("room direct mirror failed", { error: String(error) });
+      }
+    };
     this.o.room.on("post", onPost);
     host.on("event", onEvent);
+    host.on("direct", onDirect);
     return () => {
       this.o.room.off("post", onPost);
       host.off("event", onEvent);
+      host.off("direct", onDirect);
     };
+  }
+
+  /**
+   * 21.3 (flag `roomPostThreads`): a person's own message to a Duck's chat (not a Room turn, not an @mention) while
+   * the Duck holds a Task also shows in that Task's thread, credited to who sent it.
+   */
+  private mirrorDirect(m: DirectMessage): void {
+    if (!flag("roomPostThreads")) return;
+    if (m.author && m.author.kind !== undefined && m.author.kind !== "person" && m.author.kind !== "owner") return;
+    const s = this.o.store.getSession(m.sessionId);
+    const pond = s ? pondOf(this.o.store, s, { lenient: true }) : null;
+    if (!pond) return;
+    const held = this.o.store
+      .roomTaskRows(pond.id)
+      .map((r) => JSON.parse(r.data) as RoomTask)
+      .filter((t) => (t.state === "working" || t.state === "blocked") && t.handedTo?.sessionId === m.sessionId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!held) return;
+    const who = m.author && m.author.kind !== "owner" ? m.author : { id: "owner", name: this.o.room.ownerName() };
+    this.o.room.mirrorDirect(m.sessionId, held.messageId, who, m.text);
   }
 
   /** Resolves when the background checks so far are done (tests). */

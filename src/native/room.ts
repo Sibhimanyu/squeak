@@ -17,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { logger } from "../utils/logger.js";
-import type { HostEvent } from "./host.js";
+import type { DirectMessage, HostEvent } from "./host.js";
 import type { FileClash } from "./file-locks.js";
 import type { DuckRow, DuckState, NativeStore, RoomAuthorKind, RoomLevel, RoomPostKind, RoomPostRow } from "./store.js";
 import { pondOf } from "./pond-of.js";
@@ -65,7 +65,7 @@ import {
 import { stripNumberSuffix } from "./store.js";
 import { Conversation, inThreadLine } from "./conversation.js";
 import { AttachmentError, checkAttachments, RoomAttachments, type RoomAttachment } from "./room-attachments.js";
-import { ROOM_CANVAS_CARDS_MAX, ROOM_DETAIL_MAX, ROOM_MAX_TEXT } from "../shared/room-documents.js";
+import { ROOM_CANVAS_CARDS_MAX, ROOM_DETAIL_MAX, ROOM_MAX_TEXT, TRACE_POST_PREFIX } from "../shared/room-documents.js";
 
 export { ROOM_MAX_TEXT, ROOM_DETAIL_MAX, ROOM_CANVAS_CARDS_MAX };
 export const ROOM_AGENT_POSTS_PER_HOUR = 30;
@@ -725,7 +725,11 @@ export class Room extends EventEmitter {
     const r = this.store.roomPostById(id);
     if (!r || r.projectId !== projectId) return null;
     // 21.2 (flag `roomPostThreads`): a Task's card, and any post already in a Task's thread, takes a person's reply too.
-    if (r.kind === "plan" || (flag("roomPostThreads") && (r.threadOf || this.store.roomTaskRowByMessage(r.id))))
+    if (
+      r.kind === "plan" ||
+      (flag("roomPostThreads") &&
+        (r.threadOf || this.store.roomTaskRowByMessage(r.id) || r.id.startsWith(TRACE_POST_PREFIX)))
+    )
       return r;
     return null;
   }
@@ -738,6 +742,11 @@ export class Room extends EventEmitter {
     if (!flag("roomPostThreads")) return null;
     const cardId = row.threadOf ?? row.replyTo;
     const task = cardId ? this.store.roomTaskRowByMessage(cardId) : null;
+    // 21.3: untasked direct work has no Task; its trace line is the thread root, held by the Duck that wrote it.
+    if (cardId && !task) {
+      const root = this.store.roomPostById(cardId);
+      if (root?.id.startsWith(TRACE_POST_PREFIX) && root.sessionId) return { cardId, holder: root.sessionId };
+    }
     if (!cardId || !task) return null;
     try {
       const t = JSON.parse(task.data) as { state?: string; handedTo?: { sessionId?: string } };
@@ -755,6 +764,33 @@ export class Room extends EventEmitter {
   /** A turn that belongs to a thread began in this chat. */
   enterThread(sessionId: string, threadId: string): void {
     this.conversation.enterThread(sessionId, threadId);
+  }
+
+  /**
+   * 21.3 (flag `roomPostThreads`): a person's direct message to a Duck that holds a Task also shows in that Task's
+   * thread, credited to its sender, and the Duck's answer joins the thread. It wakes nobody (the Duck already has it).
+   */
+  mirrorDirect(
+    sessionId: string,
+    threadId: string,
+    author: { id: string; name: string },
+    text: string,
+  ): RoomPostRow | null {
+    if (!flag("roomPostThreads") || !text.trim()) return null;
+    const s = this.store.getSession(sessionId);
+    const pond = s ? pondOf(this.store, s, { lenient: true }) : null;
+    if (!pond) return null;
+    const row = this.post({
+      projectId: pond.id,
+      author: { kind: "person", id: author.id, name: author.name },
+      kind: "message",
+      level: "room",
+      text,
+      threadOf: threadId,
+      noWake: true,
+    });
+    this.conversation.enterThread(sessionId, threadId);
+    return row;
   }
 
   /** The chat's turn ended. */
@@ -1899,6 +1935,8 @@ export interface HostEvents {
   off(event: "event", listener: (e: HostEvent) => void): unknown;
   on(event: "file-clash", listener: (c: FileClash) => void): unknown;
   off(event: "file-clash", listener: (c: FileClash) => void): unknown;
+  on(event: "direct", listener: (m: DirectMessage) => void): unknown;
+  off(event: "direct", listener: (m: DirectMessage) => void): unknown;
 }
 
 /** A line Squeak says about the Pond itself (joined, left, removed, renamed): kept in the feed, and Members read it too. */
