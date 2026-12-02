@@ -1861,6 +1861,18 @@ export class NativeStore {
     ).map(roomPostRow);
   }
 
+  /** 19.12: a chat's `plan` cards and its `done` lines that carry canvases since an instant (ms), not deleted, oldest first. */
+  roomDocumentPostsBySession(sessionId: string, since: number): RoomPostRow[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM room_posts WHERE session_id=? AND at>=? AND deleted_at IS NULL
+             AND (kind='plan' OR (kind='done' AND canvases IS NOT NULL)) ORDER BY seq ASC`,
+        )
+        .all(sessionId, since) as Row[]
+    ).map(roomPostRow);
+  }
+
   /** A chat's newest `done` post: the last thing it reported finishing. */
   latestDonePost(sessionId: string): RoomPostRow | null {
     const r = this.db

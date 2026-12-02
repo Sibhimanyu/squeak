@@ -135,6 +135,16 @@ export interface RoomInboxDoc {
   act?: MemberAct;
 }
 
+/** 19.12 (flag `roomPostThreads`): one document a Task card lists. No body: it opens elsewhere. */
+export interface TaskDocumentRef {
+  kind: "plan" | "notes" | "pad" | "changes";
+  id: string;
+  title: string;
+  updatedAt: number;
+}
+export const TASK_DOCUMENT_KINDS: readonly string[] = ["plan", "notes", "pad", "changes"];
+export const TASK_DOCUMENTS_MAX = 20;
+
 /** `rtasks`/<task id>: a Task as Members see it (no discussion, no place, no Duck's chat). Written by the Owner's Mac. */
 export interface RoomTaskDoc {
   v: 1;
@@ -150,6 +160,8 @@ export interface RoomTaskDoc {
   /** 19.2 (flag `roomPostThreads`): replies in the Task's thread and the newest one. Additive; absent with none. */
   replyCount?: number;
   lastReply?: { at: number; by: string };
+  /** 19.12 (flag `roomPostThreads`): the card's documents, newest first. Additive; absent with none. */
+  documents?: TaskDocumentRef[];
   parentTaskId?: string;
   result?: string;
   createdAt: number;
@@ -246,6 +258,18 @@ export function readInboxDoc(v: unknown): RoomInboxDoc | null {
 /** A Task's id is `task:<uuid>` on the Owner's Mac; the document id is the same with every character a path cannot hold made a dash. */
 export const taskDocId = (id: string): string => id.replace(/[^A-Za-z0-9_-]/g, "-");
 
+/** The documents a Task doc lists: each wrong entry drops itself, newest first, capped. */
+function readTaskDocuments(v: unknown): TaskDocumentRef[] {
+  if (!Array.isArray(v)) return [];
+  const out: TaskDocumentRef[] = [];
+  for (const d of v) {
+    if (!rec(d) || typeof d.kind !== "string" || !TASK_DOCUMENT_KINDS.includes(d.kind)) continue;
+    if (!str(d.id, 200) || !d.id || !str(d.title, 200) || !num(d.updatedAt)) continue;
+    out.push({ kind: d.kind as TaskDocumentRef["kind"], id: d.id, title: d.title, updatedAt: d.updatedAt });
+  }
+  return out.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, TASK_DOCUMENTS_MAX);
+}
+
 export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
   if (!rec(v) || v.v !== 1 || !str(v.id, 80) || !v.id || !str(v.messageId, 80)) return null;
   if (
@@ -267,6 +291,7 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
   const lr = v.lastReply;
   const lastReply = rec(lr) && str(lr.by, 100) && num(lr.at) ? { at: lr.at, by: lr.by } : null;
   const replyCount = num(v.replyCount) && Number.isInteger(v.replyCount) && v.replyCount > 0 ? v.replyCount : 0;
+  const documents = readTaskDocuments(v.documents);
   return {
     v: 1,
     id: v.id,
@@ -277,6 +302,7 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
     ...(rec(na) && typeof na.name === "string" ? { needsApproval: { name: na.name } } : {}),
     ...(stopped ? { stopped } : {}),
     ...(replyCount ? { replyCount, ...(lastReply ? { lastReply } : {}) } : {}),
+    ...(documents.length > 0 ? { documents } : {}),
     ...(typeof v.parentTaskId === "string" && v.parentTaskId ? { parentTaskId: v.parentTaskId } : {}),
     ...(typeof v.result === "string" && v.result ? { result: v.result } : {}),
     createdAt: v.createdAt,
@@ -426,6 +452,7 @@ export interface RoomTaskSource {
   stopped?: { by: string; at: number };
   replyCount?: number;
   lastReply?: { at: number; by: string };
+  documents?: TaskDocumentRef[];
   createdAt: number;
   updatedAt: number;
 }
@@ -445,6 +472,16 @@ export function taskDocOf(t: RoomTaskSource): RoomTaskDoc | null {
       ? {
           replyCount: t.replyCount,
           ...(t.lastReply ? { lastReply: { at: t.lastReply.at, by: t.lastReply.by.slice(0, 100) } } : {}),
+        }
+      : {}),
+    ...(t.documents && t.documents.length > 0
+      ? {
+          documents: t.documents.slice(0, TASK_DOCUMENTS_MAX).map((d) => ({
+            kind: d.kind,
+            id: d.id.slice(0, 200),
+            title: d.title.slice(0, 200),
+            updatedAt: d.updatedAt,
+          })),
         }
       : {}),
     ...(t.parentTaskId ? { parentTaskId: t.parentTaskId.slice(0, 80) } : {}),

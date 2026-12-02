@@ -7,7 +7,7 @@ import type { FinishWriterPort } from "./room-finish.js";
 import type { Room } from "./room.js";
 import type { DuckRow, NativeStore } from "./store.js";
 import type { SessionRow } from "./types.js";
-import type { TaskState } from "../shared/room-documents.js";
+import type { TaskDocumentRef, TaskState } from "../shared/room-documents.js";
 
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
 export type { TaskState };
@@ -39,6 +39,8 @@ export interface RoomTaskItem extends RoomTask {
   replyCount?: number;
   lastReply?: { at: number; by: string; text: string };
   open?: { sessionId: string; turnId?: string };
+  /** 19.12 (flag `roomPostThreads`): the plan and Pads the Task's Duck made, newest first, no bodies. Additive; absent with none. */
+  documents?: TaskDocumentRef[];
 }
 
 export interface TaskThreadRef {
