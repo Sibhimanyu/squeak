@@ -72,7 +72,8 @@ describe("publishing (moved out of remote-bridge.ts)", () => {
     await bridge.tick();
     const written = [...store.docs.keys()].filter((p) => p.startsWith(`${channel}/state/`));
     expect(written.length).toBeGreaterThan(0);
-    for (const p of written) expect(typeof (store.docs.get(p) as unknown as Record<string, unknown>).box).toBe("string");
+    for (const p of written)
+      expect(typeof (store.docs.get(p) as unknown as Record<string, unknown>).box).toBe("string");
   });
 
   it("a change nudge becomes one publish after the delay, and a second one waits out the minimum gap", async () => {
