@@ -12,7 +12,13 @@
 // or an ask for the Owner's Mac (`task:{messageId}`, `start:{...}`, `leave`, `removeDevice`), which is not a post. Kind `rtasks`:
 // Tasks. Kind `roomnote` (`trim`): the relay's plain note that it paged the oldest out (25 MB cap per Pond).
 
-import { readInboxDoc, readRoomDoc, readRoomTaskDoc, type RoomPostKind } from "../../../src/shared/room-documents.js";
+import {
+  readInboxDoc,
+  readRoomDoc,
+  readRoomTaskDoc,
+  type BlobRef,
+  type RoomPostKind,
+} from "../../../src/shared/room-documents.js";
 import type { TaskState } from "../../../src/shared/pond-wire.js";
 import type { AnswerChoice, MemberAsk, RoomCard } from "../../../src/shared/pond-documents.js";
 import { newKey } from "./duck-format.js";
@@ -38,6 +44,8 @@ export interface RoomPost {
   /** Canvases a Duck made: the web names them and says "Open on your Mac". */
   canvases: { id: string; title: string; kind: string }[];
   replyTo: string | null;
+  /** Pictures and files the post carries (sealed blobs in the cloud). The web names them; it does not open or send them yet. */
+  blobs: BlobRef[];
   /** 16.5b: the Duck's turn the post came from; null on a post from an Owner Mac that does not send it. */
   turnId: string | null;
   /** 16.5b: Squeak wrote it for the Duck. Only a trace line ("Upma changed the timer for Sibhi") travels, so this is a trace. */
@@ -77,6 +85,7 @@ export function readRoomPost(value: unknown, feedSeq: number): RoomPost | null {
     card: doc.card ?? null,
     canvases: (doc.canvases ?? []).map((c) => ({ id: c.id, title: c.title, kind: c.kind })),
     replyTo: doc.replyTo ?? null,
+    blobs: doc.blobs ?? [],
     turnId: doc.turnId ?? null,
     onBehalf: doc.onBehalf === true,
     toName: doc.toName ?? null,
@@ -107,6 +116,7 @@ export function readMemberPost(value: unknown, feedSeq: number, from: { id: stri
     card: null,
     canvases: [],
     replyTo: doc.replyTo ?? null,
+    blobs: doc.blobs ?? [],
     turnId: null,
     onBehalf: false,
     toName: null,

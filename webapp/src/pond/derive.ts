@@ -8,6 +8,7 @@ import type { AskableAction } from "../../../src/shared/pond-documents.js";
 import { askLine } from "./asks.js";
 import type { Duck, DuckEvent, NeedsYouReason } from "./duck-format.js";
 import type { PondData } from "./feed.js";
+import { taskWords } from "./room-copy.js";
 import type { RoomPost, RoomTask } from "./room-format.js";
 
 export const firstName = (name: string): string => name.trim().split(/\s+/)[0] || name;
@@ -256,12 +257,9 @@ export function roomItems(data: PondData, selfId: string, selfName: string): Roo
   });
 }
 
+/** One Task in the Tasks list: its title, then its state in words (`taskWords`, sentence case, never the raw state). */
 export const taskLine = (t: RoomTask): string =>
-  t.approver && t.state === "waiting"
-    ? `${t.title} · waiting for ${firstName(t.approver)} to approve`
-    : t.stoppedBy && t.state === "working"
-      ? `${t.title} · Stopped by ${firstName(t.stoppedBy)}`
-      : `${t.title} · ${t.state}`;
+  `${t.title} · ${taskWords({ state: t.state, approver: t.approver ? firstName(t.approver) : null, stoppedBy: t.stoppedBy ? firstName(t.stoppedBy) : null })}`;
 
 // ---- A Duck's conversation ----
 
