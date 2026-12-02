@@ -193,6 +193,15 @@ export function check(input: string | RoomCard): Verdict {
   return { ok: true };
 }
 
+/** The plain rendering of a card, kept as the post's `text` for Telegram, Cliq and older readers. */
+export function renderCard(c: RoomCard): string {
+  return [
+    `${c.headline} · ${c.status}`,
+    ...c.points.map((p) => `• ${p}`),
+    ...(c.forYou ? [`For you: ${c.forYou}`] : []),
+  ].join("\n");
+}
+
 // MARK: Words
 
 /** What a Duck is called when nothing better is known. */

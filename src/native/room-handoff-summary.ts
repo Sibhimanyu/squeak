@@ -1,4 +1,7 @@
 import type { TitleModelCall } from "./auto-title.js";
+import { flag } from "../squeak/flags.js";
+import type { RoomCard } from "../shared/pond-documents.js";
+import { askForCard, CARD_FORMAT, retryNote, type CardRetry } from "./room-finish.js";
 import { check, RULE } from "./room-voice.js";
 import type { NativeStore, RoomPostRow } from "./store.js";
 
@@ -21,9 +24,23 @@ export const SUMMARY_SYSTEM = [
   RULE,
 ].join(" ");
 
-export function summaryPrompt(message: string): string {
+/** 17.3 (flag `roomCards`): the ask is for a card as JSON; `retry` is the second ask after a card was refused. */
+export interface SummaryAsk {
+  card?: boolean;
+  retry?: CardRetry;
+}
+
+export function summarySystem(ask?: SummaryAsk): string {
+  return ask?.card ? `${SUMMARY_SYSTEM} ${CARD_FORMAT}` : SUMMARY_SYSTEM;
+}
+
+export function summaryPrompt(message: string, ask?: SummaryAsk): string {
   const flat = message.trim();
-  return `The message:\n${flat.length > 3000 ? `${flat.slice(0, 3000)}…` : flat}\n\nChat line:`;
+  return [
+    `The message:\n${flat.length > 3000 ? `${flat.slice(0, 3000)}…` : flat}`,
+    ...(ask?.retry ? [retryNote(ask.retry)] : []),
+    ask?.card ? "Chat card (JSON):" : "Chat line:",
+  ].join("\n\n");
 }
 
 /** At most `max` characters, cut at a word end (never mid-word), with an ellipsis when cut. */
@@ -62,14 +79,14 @@ export function localSummary(message: string): string | null {
 
 /** A model that turns a Duck-to-Duck message into one Room line. null = no answer (the next one is tried). */
 export interface SummaryWriterPort {
-  write(message: string, signal: AbortSignal): Promise<string | null>;
+  write(message: string, signal: AbortSignal, ask?: SummaryAsk): Promise<string | null>;
 }
 
 /** The Haiku port: the same small-model call the titles and the finish message use. */
 export function haikuSummaryWriter(call: () => TitleModelCall): SummaryWriterPort {
   return {
-    async write(message, signal) {
-      return call()({ prompt: summaryPrompt(message), system: SUMMARY_SYSTEM, signal });
+    async write(message, signal, ask) {
+      return call()({ prompt: summaryPrompt(message, ask), system: summarySystem(ask), signal });
     },
   };
 }
@@ -97,6 +114,39 @@ export async function writeSummary(
     }
   }
   return null;
+}
+
+/** A hand-off's Room line: the one-line `summary`, and a `card` when it was written as one (17.3). */
+export interface SummaryLine {
+  summary: string;
+  card?: RoomCard;
+}
+
+/**
+ * With `roomCards` on: asks each writer for a card (one regenerate on a refused answer); its headline is the summary and
+ * the whole message is its details. When none gives a valid card the line is written as prose, as with the flag off.
+ */
+export async function writeSummaryLine(
+  writers: SummaryWriterPort[],
+  message: string,
+  timeoutMs: number,
+  onError?: (error: unknown) => void,
+): Promise<SummaryLine | null> {
+  if (flag("roomCards")) {
+    for (const w of writers) {
+      const card = await askForCard(
+        (retry, signal) => w.write(message, signal, { card: true, ...(retry ? { retry } : {}) }),
+        timeoutMs,
+        onError,
+      );
+      if (card) {
+        const details = card.details ?? ([...message.trim()].length <= 2000 ? message.trim() : undefined);
+        return { summary: card.headline, card: { ...card, ...(details ? { details } : {}) } };
+      }
+    }
+  }
+  const summary = await writeSummary(writers, message, timeoutMs, onError);
+  return summary ? { summary } : null;
 }
 
 /** The message a post's summary is about: its whole body, else its text. */

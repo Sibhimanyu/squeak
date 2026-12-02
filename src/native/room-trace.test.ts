@@ -3,10 +3,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { Room } from "./room.js";
 import { RoomTrace } from "./room-trace.js";
+import type { FinishInput, FinishWriterPort } from "./room-finish.js";
 import { humanFile } from "./room-voice.js";
 import { NativeStore } from "./store.js";
 import { TimelineLog } from "./timeline-log.js";
@@ -15,7 +16,13 @@ import { rawDbForTests } from "./store-test-support.js";
 
 const isoAgo = (minAgo: number): string => new Date(Date.now() - minAgo * 60_000).toISOString();
 
-function rig(members: number, opts: { isPrivate?: (sessionId: string, projectId: string) => boolean } = {}) {
+function rig(
+  members: number,
+  opts: {
+    isPrivate?: (sessionId: string, projectId: string) => boolean;
+    writers?: (line: string) => FinishWriterPort[];
+  } = {},
+) {
   const store = new NativeStore(":memory:");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "trace-"));
   const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
@@ -26,7 +33,12 @@ function rig(members: number, opts: { isPrivate?: (sessionId: string, projectId:
     return s;
   };
   const log = new TimelineLog(rawDbForTests(store));
-  const trace = new RoomTrace({ store, room, ...(opts.isPrivate ? { isPrivate: opts.isPrivate } : {}) });
+  const trace = new RoomTrace({
+    store,
+    room,
+    ...(opts.isPrivate ? { isPrivate: opts.isPrivate } : {}),
+    ...(opts.writers ? { writers: opts.writers } : {}),
+  });
   const listeners: Array<(e: HostEvent) => void> = [];
   trace.attach({ on: (_n: string, l: any) => void listeners.push(l), off: () => undefined } as any);
   const turn = (sessionId: string, turnId: string, labels: string[], opts: { room?: boolean; ago?: number } = {}) => {
@@ -167,5 +179,89 @@ describe("RoomTrace (16.2a)", () => {
   it("says files as people do", () => {
     expect(humanFile("LoginPage.tsx")).toBe("login page");
     expect(humanFile("room_voice.test.ts")).toBe("room voice test");
+  });
+});
+
+describe("RoomTrace lines as cards (17.3, flag roomCards)", () => {
+  const before = process.env.SQUEAK_ROOM_CARDS;
+  afterEach(() => {
+    if (before === undefined) delete process.env.SQUEAK_ROOM_CARDS;
+    else process.env.SQUEAK_ROOM_CARDS = before;
+  });
+  const CARD = { headline: "Upma changed the login page", status: "Done", points: ["The button now works"] };
+  const model = (cards: string[]) => {
+    const asks: FinishInput[] = [];
+    const writers = (line: string): FinishWriterPort[] => [
+      {
+        write: async (i) => {
+          asks.push(i);
+          return i.card ? (cards[asks.filter((a) => a.card).length - 1] ?? "") : line;
+        },
+      },
+    ];
+    return { asks, writers };
+  };
+
+  it("a valid card posts under the fb:trace: id with text = the rendering", async () => {
+    process.env.SQUEAK_ROOM_CARDS = "on";
+    const m = model([JSON.stringify(CARD)]);
+    const r = rig(1, { writers: m.writers });
+    const s = r.chat("Upma");
+    r.turn(s.id, "t1", ["Edit LoginPage.tsx"]);
+    await r.trace.idle();
+    const [row] = r.lines();
+    expect(row!.id).toMatch(/^fb:trace:/);
+    expect(row!.text).toBe("Upma changed the login page · Done\n• The button now works");
+    expect(JSON.parse(row!.card!)).toMatchObject(CARD);
+    expect(m.asks).toHaveLength(1);
+  });
+
+  it("invalid then valid on the retry posts the card after exactly two model calls", async () => {
+    process.env.SQUEAK_ROOM_CARDS = "on";
+    const m = model(["{broken", JSON.stringify(CARD)]);
+    const r = rig(1, { writers: m.writers });
+    const s = r.chat("Upma");
+    r.turn(s.id, "t1", ["Edit LoginPage.tsx"]);
+    await r.trace.idle();
+    expect(m.asks).toHaveLength(2);
+    expect(JSON.parse(r.lines()[0]!.card!)).toMatchObject(CARD);
+  });
+
+  it("invalid twice falls back to the prose line, posted once", async () => {
+    process.env.SQUEAK_ROOM_CARDS = "on";
+    const m = model(["nope", "nope"]);
+    const r = rig(1, { writers: m.writers });
+    const s = r.chat("Upma");
+    r.turn(s.id, "t1", ["Edit LoginPage.tsx"]);
+    await r.trace.idle();
+    expect(r.lines().map((p) => [p.text, p.card])).toEqual([["Upma changed the login page for Sibhi", null]]);
+  });
+
+  it("a second changing turn grows the same card line in place", async () => {
+    process.env.SQUEAK_ROOM_CARDS = "on";
+    const second = { ...CARD, points: ["The button now works", "The page is wider"] };
+    const m = model([JSON.stringify(CARD), JSON.stringify(second)]);
+    const r = rig(1, { writers: m.writers });
+    const s = r.chat("Upma");
+    r.turn(s.id, "t1", ["Edit LoginPage.tsx"]);
+    await r.trace.idle();
+    r.turn(s.id, "t2", ["Edit LoginPage.css"]);
+    await r.trace.idle();
+    const rows = r.lines();
+    expect(rows).toHaveLength(1);
+    expect(JSON.parse(rows[0]!.card!).points).toHaveLength(2);
+    expect(rows[0]!.text).toContain("The page is wider");
+  });
+
+  it("flag off asks the model for prose, exactly as before", async () => {
+    delete process.env.SQUEAK_ROOM_CARDS;
+    const m = model([JSON.stringify(CARD)]);
+    const r = rig(1, { writers: m.writers });
+    const s = r.chat("Upma");
+    r.turn(s.id, "t1", ["Edit LoginPage.tsx"]);
+    await r.trace.idle();
+    expect(m.asks).toHaveLength(1);
+    expect(m.asks[0]!.card).toBeUndefined();
+    expect(r.lines().map((p) => p.text)).toEqual(["Upma changed the login page for Sibhi"]);
   });
 });

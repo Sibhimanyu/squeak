@@ -1,4 +1,5 @@
 import { pickDuckName } from "./duck-names.js";
+import type { RoomCard } from "../shared/pond-documents.js";
 import { prettifyName } from "./stream-names.js";
 import { randomUUID } from "node:crypto";
 import { NOTEBOOK_ENTRY_MAX, overCap } from "./pond-notebook.js";
@@ -1702,6 +1703,29 @@ export class NativeStore {
     return (
       this.db.prepare("UPDATE room_posts SET text=? WHERE id=? AND deleted_at IS NULL AND text<>?").run(text, id, text)
         .changes === 1
+    );
+  }
+
+  /** 17.3: a model-written hand-off line gets its card (the post's text stays the whole message). True when it changed. */
+  setRoomPostCard(id: string, card: RoomCard): boolean {
+    return (
+      this.db.prepare("UPDATE room_posts SET card=? WHERE id=? AND deleted_at IS NULL").run(JSON.stringify(card), id)
+        .changes === 1
+    );
+  }
+
+  /**
+   * 17.3: a trace line that grows in place as a card (or, with no card, as plain text). Text, card and the write-up
+   * (`full_body`) change together, never one without the others. Not an edit: `edited_at` stays unset.
+   */
+  updateRoomPostLine(id: string, text: string, card: RoomCard | null): boolean {
+    const json = card ? JSON.stringify(card) : null;
+    return (
+      this.db
+        .prepare(
+          "UPDATE room_posts SET text=?, card=?, full_body=? WHERE id=? AND deleted_at IS NULL AND (text<>? OR card IS NOT ?)",
+        )
+        .run(text, json, card?.details ?? null, id, text, json).changes === 1
     );
   }
 

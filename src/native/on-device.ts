@@ -16,8 +16,8 @@ import {
   type RoleModelInput,
   type SimilarityPort,
 } from "./decider.js";
-import { FINISH_SYSTEM, finishPrompt, type FinishInput, type FinishWriterPort } from "./room-finish.js";
-import { SUMMARY_SYSTEM, summaryPrompt, type SummaryWriterPort } from "./room-handoff-summary.js";
+import { finishSystem, finishPrompt, type FinishInput, type FinishWriterPort } from "./room-finish.js";
+import { summarySystem, summaryPrompt, type SummaryAsk, type SummaryWriterPort } from "./room-handoff-summary.js";
 
 /**
  * The on-device decider: the Mac app bundles `squeak-decider` (helpers/squeak-decider), which embeds text with Apple's
@@ -247,7 +247,7 @@ export class OnDeviceFinishWriter implements FinishWriterPort {
 
   async write(input: FinishInput): Promise<string | null> {
     const reply = await this.gate.call(
-      { op: "write", system: FINISH_SYSTEM, prompt: finishPrompt(input) },
+      { op: "write", system: finishSystem(input), prompt: finishPrompt(input) },
       WRITE_TIMEOUT_MS,
     );
     const text = reply?.kind === "ok" ? reply.body.text : undefined;
@@ -262,9 +262,9 @@ export class OnDeviceSummaryWriter implements SummaryWriterPort {
     this.gate = new HelperGate(o);
   }
 
-  async write(message: string): Promise<string | null> {
+  async write(message: string, _signal?: AbortSignal, ask?: SummaryAsk): Promise<string | null> {
     const reply = await this.gate.call(
-      { op: "write", system: SUMMARY_SYSTEM, prompt: summaryPrompt(message) },
+      { op: "write", system: summarySystem(ask), prompt: summaryPrompt(message, ask) },
       WRITE_TIMEOUT_MS,
     );
     const text = reply?.kind === "ok" ? reply.body.text : undefined;

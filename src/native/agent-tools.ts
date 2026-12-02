@@ -37,6 +37,7 @@ import { Quota } from "../utils/quota.js";
 import { instructionFilesNote } from "./instruction-files.js";
 import {
   check as checkVoice,
+  renderCard,
   createdLine,
   joinedLine,
   leftLine,
@@ -572,14 +573,8 @@ function cardOfArgs(args: Record<string, unknown>): RoomCard {
   return card;
 }
 
-/** The plain rendering of a card, kept as the post's `text` for Telegram, Cliq and older readers. */
-export function renderCard(c: RoomCard): string {
-  return [
-    `${c.headline} · ${c.status}`,
-    ...c.points.map((p) => `• ${p}`),
-    ...(c.forYou ? [`For you: ${c.forYou}`] : []),
-  ].join("\n");
-}
+/** The plain rendering of a card (moved to RoomVoice so the model-written lines share it). */
+export { renderCard };
 
 const READ_ONLY = new Set([...TOOLS, ...PLACEMENT_TOOLS].filter((t) => t.readOnly).map((t) => t.name));
 

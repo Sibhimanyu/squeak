@@ -58,7 +58,7 @@ import {
   bodyOf,
   cleanHandoffSummary,
   localSummary,
-  writeSummary,
+  writeSummaryLine,
   type SummaryWriterPort,
 } from "./room-handoff-summary.js";
 import { stripNumberSuffix } from "./store.js";
@@ -671,8 +671,10 @@ export class Room extends EventEmitter {
   private summariseLater(row: RoomPostRow): void {
     const body = bodyOf(row);
     void (async () => {
-      const line = (await writeSummary(this.summaryWriters, body, 12_000)) ?? localSummary(body);
+      const written = await writeSummaryLine(this.summaryWriters, body, 12_000);
+      const line = written?.summary ?? localSummary(body);
       if (line && this.store.setRoomPostSummary(row.id, line)) {
+        if (written?.card) this.store.setRoomPostCard(row.id, written.card);
         const fresh = this.store.roomPostById(row.id);
         if (fresh) this.emit("post-updated", fresh);
       }
