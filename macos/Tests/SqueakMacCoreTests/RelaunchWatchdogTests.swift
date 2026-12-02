@@ -154,10 +154,9 @@ import Testing
     @Test func reopensWithinSecondsWhenTheInstallerEndedWithoutInstalling() throws {
         // The real failure: the installer was denied and exited; the version on disk is unchanged.
         let rig = try Rig(version: "2.12.24")
-        let started = Date()
         #expect(try rig.run(oldVersion: "2.12.24", appRunning: false, limit: 60, installerJob: false, absent: 2))
-        // Alone it takes ~4 s (2 s of absence plus reading the log); the bound only has to beat the 60 s limit on a loaded machine.
-        #expect(Date().timeIntervalSince(started) < 40)
+        // "Within seconds" is proved by which path reopened, not by a wall-clock bound: the script counts its own ticks
+        // (limit 60), so the early reopen logs "installer finished" and the 60-tick last resort never logs "no relaunch".
         #expect(rig.logText.contains("installer finished without installing; reopening"))
         #expect(!rig.logText.contains("no relaunch within"))
         #expect(rig.logText.contains("opening Squeak"))

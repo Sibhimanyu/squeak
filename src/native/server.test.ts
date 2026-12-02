@@ -837,9 +837,18 @@ describe("GET /native/sessions chatStatus (01.4)", () => {
       tool_use_result: { status: "async_launched", isAsync: true },
     });
     hooks.onBackground!(1);
+    // The turn closes asynchronously; wait for the host's own "idle" status event, not a timer.
+    const idle = new Promise<void>((resolve) => {
+      const on = (e: { type: string; sessionId?: string; status?: string }) => {
+        if (e.type === "status" && e.sessionId === id && e.status === "idle") {
+          h.host.off("event", on);
+          resolve();
+        }
+      };
+      h.host.on("event", on);
+    });
     hooks.onTurnEnd("idle");
-    for (let i = 0; i < 100 && h.store.getSession(id)?.status !== "idle"; i++)
-      await new Promise((r) => setTimeout(r, 10));
+    await idle;
     const row = (await call(h, "GET", "/native/sessions")).json.sessions.find((s: { id: string }) => s.id === id);
     expect(row.status).toBe("idle");
     expect(row.chatStatus).toEqual({ working: true, busy: true, recent: true });

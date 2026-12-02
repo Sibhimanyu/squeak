@@ -63,16 +63,51 @@ struct FileChangeWatcherTests {
         w.stop()
     }
 
+    /// A debounce wait the test releases itself: no wall-clock decides when a nudge's refresh runs.
+    private final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var permits = 0
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+        private var entered = 0
+        var enteredCount: Int { lock.withLock { entered } }
+
+        func sleep(_ duration: Duration) async {
+            await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
+                let now: Bool = lock.withLock {
+                    entered += 1
+                    if permits > 0 { permits -= 1; return true }
+                    waiting.append(c)
+                    return false
+                }
+                if now { c.resume() }
+            }
+        }
+
+        func release() {
+            let c: CheckedContinuation<Void, Never>? = lock.withLock {
+                if waiting.isEmpty { permits += 1; return nil }
+                return waiting.removeFirst()
+            }
+            c?.resume()
+        }
+    }
+
     @Test func nudgeCoalescesABurstIntoOneRefresh() async throws {
         let a = FakeAdapter(sessions: [makeSession("c1")])
-        let broker = Broker(adapters: [a], clock: FakeClock(), nudgeDebounce: .milliseconds(30))
+        let gate = Gate()
+        let broker = Broker(adapters: [a], clock: FakeClock(), nudgeSleep: { await gate.sleep($0) })
         for _ in 0..<5 { await broker.nudge() }
-        // A generous wait: in a full parallel run (the release build) other suites can hold the cooperative pool
-        // for seconds, and 3 s failed there once. What this test pins is the coalescing, not the latency.
-        #expect(await waitFor(20) { await a.discoverCount >= 1 })
-        try await Task.sleep(for: .milliseconds(150))
-        #expect(await a.discoverCount == 1)
+        // The burst is held in one debounce wait: nothing has refreshed, and only one wait was started.
+        #expect(await waitFor(20) { gate.enteredCount == 1 })
+        #expect(await a.discoverCount == 0)
+        gate.release()
+        #expect(await waitFor(20) { await a.discoverCount == 1 })
+        // Five nudges made one wait and one refresh; a later nudge starts a second.
+        #expect(gate.enteredCount == 1)
         await broker.nudge()
+        #expect(await waitFor(20) { gate.enteredCount == 2 })
+        #expect(await a.discoverCount == 1)
+        gate.release()
         #expect(await waitFor(20) { await a.discoverCount == 2 })
         await broker.stop()
     }
