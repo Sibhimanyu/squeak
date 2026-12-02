@@ -15,6 +15,7 @@ import { CatalystStore, type StreamSocket } from "../cloud/catalyst-store.js";
 import { createCloudStore } from "../cloud/config.js";
 import { FlotillaBridge } from "./bridge.js";
 import { randomId, sealAt, signedText, signText } from "./crypto.js";
+import { allowOwnDucks } from "./own-ducks.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { FakeHost, session } from "./journey-support.js";
 import { HttpPondRelay, RelayRefused } from "./relay.js";
@@ -248,6 +249,7 @@ describe("the multiplayer journey over the real relay", () => {
     });
     pondId = pond.id;
     await admitMember(A.service, B.service, pondId, "member", { id: B.userId });
+    await allowOwnDucks(A.service, pondId, B.service);
     const view = await B.service.view(pondId);
     expect(view.me.role).toBe("member");
     expect(view.members.map((m) => m.name).sort()).toEqual(["Aarav", "Sibhi"]);

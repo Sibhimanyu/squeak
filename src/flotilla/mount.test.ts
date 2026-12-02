@@ -378,6 +378,22 @@ describe("flotilla routes", () => {
     expect((await h.call("POST", `/native/ponds/${pond.id}/policy`, { nonsense: 1 })).status).toBe(400);
   });
 
+  it("the policy route takes runOwnDucks (Beta, 26.1): validated, signed, kept when another setting changes", async () => {
+    const h = await boot(true, null);
+    const pond = (await h.call("POST", "/native/ponds", { name: "Own", projectId: "proj-Own" })).json.pond;
+    const url = `/native/ponds/${pond.id}/policy`;
+    const set = await h.call("POST", url, { runOwnDucks: "members" });
+    expect(set.status).toBe(200);
+    expect(set.json).toEqual({ reachDucks: "room", startDucks: "room", runOwnDucks: "members" });
+    // Another setting changing does not drop it.
+    expect((await h.call("POST", url, { reachDucks: "direct" })).json.runOwnDucks).toBe("members");
+    expect((await h.call("POST", url, { runOwnDucks: "everyone" })).status).toBe(400);
+    expect((await h.call("POST", url, { overrides: { nobody: { runOwnDucks: "off" } } })).status).toBe(404);
+    const view = (await h.call("GET", `/native/ponds/${pond.id}`)).json;
+    expect(view.policy.runOwnDucks).toBe("members");
+    expect(view.me.policy).toMatchObject({ runOwnDucks: "members", custom: { runOwnDucks: false } });
+  });
+
   it("answering a request is token-gated route work: an unknown request is a 404, a bad body a 400 (13.2b)", async () => {
     const h = await boot(true, null);
     const pond = (await h.call("POST", "/native/ponds", { name: "Ans", projectId: "proj-Ans" })).json.pond;

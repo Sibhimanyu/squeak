@@ -7,6 +7,7 @@ import type { CloudStore } from "../cloud/store.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import { FlotillaRoutes } from "./mount.js";
 import { FlotillaService, CLOUD_DOWN } from "./service.js";
+import { allowOwnDucks } from "./own-ducks.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 
@@ -87,13 +88,18 @@ const world = (): World => {
 /** An owner, with a member and optionally a viewer already in. */
 async function flock(w: World, roles: Array<{ name: string; role: "member" | "viewer" }> = []) {
   const A = w.mac("Sibhi", { owner: true });
-  const pond = await A.service.createPond({ name: "Greenroom", projectId: "proj-Greenroom" });
+  const pond = await A.service.createPond({
+    name: "Greenroom",
+    projectId: "proj-Greenroom",
+    gitRemote: "git@github.com:acme/greenroom.git",
+  });
   const others = [];
   for (const { name, role } of roles) {
     const M = w.mac(name);
     await admitMember(A.service, M.service, pond.id, role);
     others.push(M);
   }
+  await allowOwnDucks(A.service, pond.id, ...others.map((m) => m.service));
   return { A, pondId: pond.id, others };
 }
 

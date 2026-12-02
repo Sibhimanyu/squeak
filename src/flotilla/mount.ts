@@ -270,10 +270,10 @@ export class FlotillaRoutes {
       ctx.json(200, { ok: true });
       return true;
     }
-    // The Pond policy (docs/adr/0006-pond-policy.md): the Owner's two settings and each person's overrides.
+    // The Pond policy (docs/adr/0006-pond-policy.md): the Owner's three settings (reachDucks, startDucks, runOwnDucks (Beta)) and each person's overrides.
     if (b === "policy" && parts.length === 3 && method === "POST") {
       const body = await ctx.body();
-      exact(body, ["reachDucks", "startDucks", "overrides"]);
+      exact(body, ["reachDucks", "startDucks", "runOwnDucks", "overrides"]);
       const overrides = body.overrides;
       if (overrides !== undefined && (typeof overrides !== "object" || overrides === null || Array.isArray(overrides)))
         throw new FlotillaError("overrides is a list of people");
@@ -282,6 +282,7 @@ export class FlotillaRoutes {
         await service.setPolicy(pondId, {
           reachDucks: body.reachDucks,
           startDucks: body.startDucks,
+          runOwnDucks: body.runOwnDucks,
           ...(overrides ? { overrides: overrides as Record<string, unknown> } : {}),
         }),
       );

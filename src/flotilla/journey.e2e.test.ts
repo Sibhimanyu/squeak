@@ -9,6 +9,7 @@ import { FakeHost, session } from "./journey-support.js";
 import { FlotillaBridge } from "./bridge.js";
 import { randomId, sealAt, signedText, signText } from "./crypto.js";
 import { FlotillaService, type FlotillaOptions } from "./service.js";
+import { allowOwnDucks } from "./own-ducks.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 
@@ -79,6 +80,7 @@ describe("the multiplayer journey: shared thread, then a member's own thread", (
     });
     pondId = pond.id;
     await admitMember(A.service, B.service, pondId, "member");
+    await allowOwnDucks(A.service, pondId, B.service);
     const view = await B.service.view(pondId);
     expect(view.me.role).toBe("member");
     expect(view.members.map((m) => m.name).sort()).toEqual(["Aarav", "Sibhi"]);
