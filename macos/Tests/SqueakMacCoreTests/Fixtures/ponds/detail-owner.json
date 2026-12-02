@@ -41,15 +41,18 @@
       "policy": {
         "reachDucks": "direct",
         "startDucks": "members",
+        "runOwnDucks": "off",
         "custom": {
           "reachDucks": false,
-          "startDucks": false
+          "startDucks": false,
+          "runOwnDucks": false
         }
       },
       "can": {
         "post-room": true,
         "make-task": true,
         "start-duck": true,
+        "run-own-duck": true,
         "message-duck": true,
         "answer-question": true,
         "request-diff": true,
@@ -79,15 +82,18 @@
       "policy": {
         "reachDucks": "direct",
         "startDucks": "members",
+        "runOwnDucks": "off",
         "custom": {
           "reachDucks": false,
-          "startDucks": false
+          "startDucks": false,
+          "runOwnDucks": false
         }
       },
       "can": {
         "post-room": true,
         "make-task": true,
         "start-duck": true,
+        "run-own-duck": "Running your own Ducks is a Beta setting the Owner has not turned on.",
         "message-duck": true,
         "answer-question": true,
         "request-diff": true,
@@ -116,15 +122,18 @@
       "policy": {
         "reachDucks": "direct",
         "startDucks": "members",
+        "runOwnDucks": "off",
         "custom": {
           "reachDucks": false,
-          "startDucks": false
+          "startDucks": false,
+          "runOwnDucks": false
         }
       },
       "can": {
         "post-room": "viewers only watch",
         "make-task": "viewers only watch",
         "start-duck": "viewers only watch",
+        "run-own-duck": "viewers only watch",
         "message-duck": "viewers only watch",
         "answer-question": "viewers only watch",
         "request-diff": true,
@@ -268,6 +277,7 @@
       "post-room": true,
       "make-task": true,
       "start-duck": true,
+      "run-own-duck": true,
       "message-duck": true,
       "answer-question": true,
       "request-diff": true,
@@ -286,9 +296,11 @@
     "policy": {
       "reachDucks": "direct",
       "startDucks": "members",
+      "runOwnDucks": "off",
       "custom": {
         "reachDucks": false,
-        "startDucks": false
+        "startDucks": false,
+        "runOwnDucks": false
       }
     }
   },
