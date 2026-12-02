@@ -117,6 +117,15 @@ export interface RoomTask {
    * someone continues or drops it. `by` is that person's display name, `at` when. Additive; absent when not stopped.
    */
   stopped?: { by: string; at: number };
+  /**
+   * 19.17 (flag `taskPause`): a person paused this Task. It keeps its state (a working Task stays working and held, a
+   * waiting one stays waiting) and is never started or picked up until Resume. Additive; absent when not paused.
+   */
+  paused?: { at: number };
+  /** 19.17 (flag `taskPause`): turns of its Duck that failed since the last success or Continue. Additive; absent at 0. */
+  failures?: number;
+  /** 19.17 (flag `taskPause`): set at 3 failures in a row, with the reason in plain words. Cleared by Resume, done, drop. */
+  needsYou?: { reason: string; at: number };
   /** Set by Continue: the next turn the chat starts is this Task's, whatever its words. Never sent anywhere. */
   resumedAt?: number;
   createdAt: number;
@@ -148,6 +157,8 @@ export const TASK_LISTED_MS = 24 * 3_600_000;
  * dropped the queued send, the turn was interrupted before it was recorded) is not working once its chat is idle this
  * long. Without it the Task, and the Room's working glyph, stayed on for good.
  */
+/** 19.17: this many failed turns in a row make a Task needs-you. */
+export const FAILURES_NEEDING_YOU = 3;
 export const TASK_UNBOUND_MS = 120_000;
 /** A thread must score at least this (a title word is 3, an intent word 2, a past-turn word 1.5) to be suggested. */
 export const TASK_MIN_SCORE = 3;
@@ -187,6 +198,8 @@ export interface RoomTasksOptions {
   ) => Promise<unknown>;
   /** A new thread in the pond with `text`, run by the owner's defaults (used when `start` is absent). */
   newThread: (projectId: string, text: string, title: string, attach?: (cwd: string) => string) => Promise<SessionRow>;
+  /** 19.17: ends the chat's running turn, the same path as Stop (the host's `interrupt`); absent: Pause only marks the Task. */
+  interrupt?: (sessionId: string) => Promise<unknown>;
   /** Starts a fresh session for `duck` in `place` (creating the stream when it is new) with its identity. */
   start?: (spec: StartSpec) => Promise<SessionRow>;
   /** The roles a Duck may start with in this Pond (name and description); absent: the decider never picks one. */

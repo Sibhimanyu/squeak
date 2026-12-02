@@ -150,6 +150,7 @@ export async function runHost(supportDir: string): Promise<void> {
     newThread: (projectId, text, title, attach) => starter.taskThread(projectId, text, title, attach),
     notebook: (projectId) => notebook.forBriefing(projectId),
     folders: new TaskFolders(supportDir),
+    interrupt: (id) => host.interrupt(id),
     start: (spec) => starter.startDuck(spec),
     roles: (projectId) => starter.roles(projectId).roles,
     newBranch: (projectId, text) => starter.newBranch(projectId, text),

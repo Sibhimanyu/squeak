@@ -36,6 +36,7 @@ const legacy: Record<FlagName, (raw: string | undefined) => boolean> = {
   shareMemory: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
   roomCards: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
   handoverNote: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
+  taskPause: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
   notificationChoices: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
   taskFolder: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
 };

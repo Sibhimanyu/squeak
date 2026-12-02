@@ -50,7 +50,11 @@ export class TaskActions {
       throw new TaskError("role is only for go, allow and new, and must be text", 400);
     }
     const action = body.action;
-    if (!["go", "new", "drop", "allow", "deny", "reroute", "approve", "continue"].includes(action as string)) {
+    // 19.17 (flag `taskPause`): pause and resume exist only with the flag on.
+    const held = flag("taskPause") ? ["pause", "resume"] : [];
+    if (
+      ![...["go", "new", "drop", "allow", "deny", "reroute", "approve", "continue"], ...held].includes(action as string)
+    ) {
       throw new TaskError("action must be go, new, drop, allow, deny, reroute, approve or continue", 400);
     }
     if (body.messageIds !== undefined && !["go", "allow", "new"].includes(action as string)) {
@@ -77,11 +81,18 @@ export class TaskActions {
     if (!found || found.projectId !== projectId) throw new TaskError("No such job.", 404);
     const task = found.task;
     if (this.host.busy.has(taskId)) throw new TaskError("That job is being handed over right now.", 409);
-    if (action === "drop") {
+    if (action === "pause") {
+      if (task.paused) throw new TaskError("That task is already paused.", 409);
+      if (task.state !== "waiting" && task.state !== "working") throw new TaskError("That task cannot be paused.", 409);
+    } else if (action === "resume") {
+      if (!task.paused && !(task.state === "blocked" && task.handedTo))
+        throw new TaskError("That task is not paused.", 409);
+    } else if (action === "drop") {
       if (task.state === "dropped") throw new TaskError("That task was already dropped.", 409);
       if (task.state === "done") throw new TaskError("That task is done.", 409);
     } else if (action === "continue") {
       if (task.state !== "working" || !task.stopped) throw new TaskError("That task is not stopped.", 409);
+      if (task.paused) throw new TaskError("That task is paused; resume it.", 409);
     } else if (task.state !== "waiting") {
       throw new TaskError(
         task.state === "dropped" ? "That task was dropped." : "That task has already been taken up by a Duck.",
@@ -118,11 +129,17 @@ export class TaskActions {
         }
         case "continue":
           return this.continueStopped(projectId, task);
+        case "pause":
+          return this.pause(projectId, task);
+        case "resume":
+          return this.resume(projectId, task);
         case "drop": {
           const was = task.state as TaskState;
           const sid = task.handedTo?.sessionId;
           task.state = "dropped";
           delete task.stopped;
+          delete task.paused;
+          delete task.needsYou;
           delete task.inLine;
           delete task.approval;
           const dropped = this.host.save(projectId, task);
@@ -314,7 +331,60 @@ export class TaskActions {
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
     }
     delete task.stopped;
+    // 19.17: Continue starts the failure count again.
+    delete task.failures;
+    delete task.needsYou;
     delete to.turnId;
+    task.resumedAt = this.host.now();
+    task.updatedAt = task.resumedAt;
+    return this.host.save(projectId, task);
+  }
+
+  /**
+   * 19.17 Pause: the Task is held. A working one's turn is ended the way Stop ends it (the host's interrupt, no name, so
+   * the turn's end leaves the Task held, not blocked); a waiting one is simply kept out of the line.
+   */
+  private async pause(projectId: string, task: RoomTask): Promise<RoomTask> {
+    task.paused = { at: this.host.now() };
+    const saved = this.host.save(projectId, task);
+    const sid = task.state === "working" ? task.handedTo?.sessionId : undefined;
+    if (sid && this.host.o.interrupt) {
+      try {
+        await this.host.o.interrupt(sid);
+      } catch (error) {
+        logger.warn("task pause interrupt failed", { error: String(error) });
+      }
+    }
+    return saved;
+  }
+
+  /**
+   * 19.17 Resume: a paused working Task's Duck is told to carry on (the next turn is followed as the Task's, as for
+   * Continue); a paused waiting Task re-enters the line; a blocked Task is tried again. The failure count is kept, so a
+   * third failure in a row is still needs-you. A send that fails leaves the Task as it was.
+   */
+  private async resume(projectId: string, task: RoomTask): Promise<RoomTask> {
+    const to = task.handedTo;
+    if (!to) {
+      delete task.paused;
+      const saved = this.host.save(projectId, task);
+      if (saved.inLine) queueMicrotask(() => this.host.startSoon(projectId));
+      return saved;
+    }
+    const again = task.state === "blocked";
+    try {
+      await this.host.o.send(
+        to.sessionId,
+        `[Room] The task "${task.title}" was ${again ? "blocked" : "paused"}. ${again ? "Try it again" : "Continue it where you left off"}.`,
+      );
+    } catch (error) {
+      throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
+    }
+    delete task.paused;
+    delete task.stopped;
+    delete task.needsYou;
+    delete to.turnId;
+    task.state = "working";
     task.resumedAt = this.host.now();
     task.updatedAt = task.resumedAt;
     return this.host.save(projectId, task);
