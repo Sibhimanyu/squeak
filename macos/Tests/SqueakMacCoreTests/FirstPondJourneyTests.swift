@@ -23,10 +23,6 @@ import Testing
         #expect(FirstPondJourney.emptyPondDetail(plainFolder: false).contains("Room"))
     }
 
-    @Test func theEmptyRoomSaysHowToHandOutWork() {
-        #expect(FirstPondJourney.emptyRoom.contains("Make task"))
-    }
-
     @Test func theNewBlankPondSaysItStaysLocalAndCanBePublishedLater() {
         let note = FirstPondJourney.choiceNote(.blank, blankPath: "~/Squeak/notes")
         #expect(note?.contains("~/Squeak/notes") == true)
@@ -37,7 +33,7 @@ import Testing
     }
 
     @Test func noCopyUsesTheAvoidedWords() {
-        let all = [FirstPondJourney.noPondsDetail, FirstPondJourney.emptyRoom, FirstPondJourney.emptyPondDetail(plainFolder: true),
+        let all = [FirstPondJourney.noPondsDetail, FirstPondJourney.emptyPondDetail(plainFolder: true),
                    FirstPondJourney.emptyPondDetail(plainFolder: false)]
         for s in all {
             #expect(!s.localizedCaseInsensitiveContains("thread"))

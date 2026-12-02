@@ -20,6 +20,8 @@ final class PondRoomModel {
     private(set) var canPost = true
     private(set) var phase: Phase = .loading
     private(set) var loadingOlder = false
+    /// The last earlier-page read failed; cleared when it is tried again.
+    private(set) var olderFailed = false
     var filter = RoomFilter()
     static let pageSize = 50
 
@@ -31,6 +33,7 @@ final class PondRoomModel {
 
     @ObservationIgnored private var running = false
     @ObservationIgnored private var warming = false
+    @ObservationIgnored private var retryingLoad = false
     /// What the person is attaching to the next message; survives leaving the room and coming back.
     @ObservationIgnored let tray = RoomAttachmentTray()
     /// The attachments of a message still on its way, kept so Retry sends them again.
@@ -113,6 +116,8 @@ final class PondRoomModel {
         } catch {
             phase = await EngineUpdateState.calmLine(after: error) == nil ? .failed : .engineUpdating
             try? await Task.sleep(for: .seconds(3))
+            // A Try again may have read the Room while this waited.
+            if feed.loaded { phase = .ready; return }
             if !Task.isCancelled { await initialRead(client) }
         }
     }
@@ -147,11 +152,33 @@ final class PondRoomModel {
         phase = .ready
     }
 
+    /// Try again on a Room that failed to load: shows the skeleton and reads once now instead of waiting for the next
+    /// automatic attempt. A failure goes back to the failed state, which keeps retrying on its own.
+    func retryLoad(host: NativeHostClient) async {
+        guard phase == .failed || phase == .engineUpdating, !retryingLoad, !feed.loaded else { return }
+        retryingLoad = true
+        defer { retryingLoad = false }
+        let previous = phase
+        phase = .loading
+        do {
+            guard let page = try await client(host).page(project: projectId, limit: Self.pageSize) else { phase = .unavailable; return }
+            guard !feed.loaded else { phase = .ready; return }
+            var f = feed
+            f.apply(page: page, pageSize: Self.pageSize)
+            feed = f
+            if member { ownerOffline = page.ownerOffline; canPost = page.canPost }
+            phase = .ready
+        } catch {
+            phase = previous
+        }
+    }
+
     func loadOlder(host: NativeHostClient) async {
         guard feed.hasMoreBefore, !loadingOlder, let before = feed.oldestSeq else { return }
         loadingOlder = true
+        olderFailed = false
         defer { loadingOlder = false }
-        guard let page = try? await client(host).page(project: projectId, before: before, limit: Self.pageSize) else { return }
+        guard let page = try? await client(host).page(project: projectId, before: before, limit: Self.pageSize) else { olderFailed = true; return }
         var f = feed
         f.prepend(page: page, pageSize: Self.pageSize)
         feed = f
@@ -307,11 +334,14 @@ struct PondRoomView: View {
 
     private var room: PondRoomModel { roomStore.model(for: projectId, member: member) }
 
+    /// The Owner's first name for a Member's view; nil for the Owner's own Room.
+    private var ownerName: String? { member ? key.flatMap { pondsModel.chrome(key: $0).ownerName } : nil }
+
     /// Why a Member cannot post (the Owner turned messaging off, or the role only watches); nil when they can.
     private var postBlock: String? {
         guard member else { return nil }
         if case .disabled(let reason) = key.map({ pondsModel.chrome(key: $0).composer }) ?? .full { return reason }
-        return room.canPost ? nil : "The owner has turned off messaging for you in this pond."
+        return room.canPost ? nil : RoomCopy.messagingOff(ownerName: ownerName)
     }
 
     var body: some View {
@@ -342,13 +372,15 @@ struct PondRoomView: View {
     @ViewBuilder private func content(_ room: PondRoomModel) -> some View {
         switch room.phase {
         case .unavailable:
-            Text("Update Squeak's host to use the room.").font(.system(size: 14)).foregroundStyle(Theme.muted)
+            Text(verbatim: RoomCopy.unavailable(member: member, ownerName: ownerName)).font(.system(size: 14)).foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .engineUpdating:
             Text(verbatim: EngineUpdateState.line).font(.system(size: 14)).foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-        case .loading, .failed:
-            Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .loading:
+            RoomSkeletonView(reduceMotion: reduceMotion)
+        case .failed:
+            RoomLoadFailedView(retry: { Task { await room.retryLoad(host: model.nativeHost) } })
         case .ready:
             let selfId = member ? key.flatMap { pondsModel.detail(key: $0)?.me.id } : nil
             let built = RoomFold.fold(RoomMessages.build(feed: room.feed, owner: pondsModel.myName, filesFor: { model.changesStore(for: $0).changes?.files.count }, memberView: member, selfId: selfId, canMakeMemberTask: room.canPost))
@@ -388,14 +420,17 @@ struct PondRoomView: View {
         } else {
             reply = nil
         }
+        let viewState = RoomStates.decide(load: .ready, hasContent: !(items.isEmpty && working.isEmpty), olderLoading: room.loadingOlder, olderFailed: room.olderFailed)
         return ScrollViewReader { proxy in
             ScrollView {
                 // Eager, not lazy: every row of the newest window is laid out at once, so the bottom anchor is exact from the
                 // first layout and the slide's picture of the Room shows real rows while the page is off screen.
                 VStack(alignment: .leading, spacing: 0) {
-                    if items.isEmpty && working.isEmpty {
-                        Text(verbatim: FirstPondJourney.emptyRoom)
-                            .font(.system(size: 13)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity).padding(.vertical, Space.xl)
+                    switch viewState {
+                    case .empty: RoomEmptyView()
+                    case .olderLoading: RoomOlderLoadingRow(reduceMotion: reduceMotion)
+                    case .olderFailed: RoomOlderFailedRow(retry: { Task { await room.loadOlder(host: model.nativeHost) } })
+                    default: EmptyView()
                     }
                     ForEach(items) { item in
                         RoomItemView(
@@ -425,7 +460,7 @@ struct PondRoomView: View {
                 .frame(maxWidth: 740 + 2 * Metrics.readingInset).frame(maxWidth: .infinity)
                 .background(ScrollMemory(
                     id: "pond:\(key ?? projectId):room", fromBottom: true,
-                    onNearTop: room.feed.hasMoreBefore ? { Task { await room.loadOlder(host: model.nativeHost) } } : nil))
+                    onNearTop: RoomStates.autoLoadsOlder(hasMoreBefore: room.feed.hasMoreBefore, olderFailed: room.olderFailed) ? { Task { await room.loadOlder(host: model.nativeHost) } } : nil))
             }
             .defaultScrollAnchor(.bottom)
             .scrollIndicators(.hidden)   // no scroll bar riding along in the Dashboard/Room slide
