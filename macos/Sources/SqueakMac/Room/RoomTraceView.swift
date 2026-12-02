@@ -6,15 +6,19 @@ import SwiftUI
 /// (`docs/mocks/2026-11-30/room`): a chevron, the line in muted 12 point on one row, and Details. Details goes to the Duck's chat
 /// turn when the row can reach it; otherwise it opens the line in place (the whole line, then Hide).
 struct RoomTraceLine: View {
-    let text: String
-    /// Opens the Duck's chat at the turn (the row's own open-the-turn action); nil when the row names no turn.
+    let trace: RoomTrace
+    /// Opens the Duck's chat at the turn (the line's own open-the-turn action); nil when the line names no turn.
     let open: (() -> Void)?
     @State private var expanded = false
 
+    private var text: String { trace.text }
+
+    /// A system line (`.trace .sl` in the mock): left aligned, the Duck's mini avatar, no name or time header, 12 pt muted text.
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 7) {
+        HStack(alignment: .center, spacing: 7) {
             Lucide(expanded ? .chevronDown : .chevronRight, size: 12, color: Theme.subtle).accessibilityHidden(true)
-            Text(verbatim: text).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            DuckAvatar(sessionId: trace.sessionId, agent: trace.agent, size: CGFloat(RoomRowPlan.miniAvatar))
+            Text(verbatim: text).font(.system(size: CGFloat(RoomRowPlan.systemTextSize))).foregroundStyle(Theme.muted)
                 .lineLimit(expanded ? nil : 1).truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: expanded)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -24,7 +28,8 @@ struct RoomTraceLine: View {
             }
             .buttonStyle(.squeakPlain)
         }
-        .frame(minHeight: 26)
+        .padding(.horizontal, CGFloat(RoomRowPlan.systemPad))
+        .frame(minHeight: CGFloat(RoomRowPlan.systemMinHeight))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(text)
     }

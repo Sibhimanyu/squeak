@@ -1365,10 +1365,10 @@ produces sits beside its chat. The new layout is the default for everyone who ha
   time, the title in semibold 14.5pt, the summary when done, then Open (to the Duck's chat at the turn the Task began in) and
   Drop. A Duck's question is the same kind of card with the amber triangle, "<Duck> needs your answer", the 3pt edge, lettered
   options and a field. A message the host wrote itself because the Duck did not post shows "\u00B7 written by Squeak" after
-  its time, in `subtle` 11pt. The unread divider is one line, a 45% `duck` hairline with "3 new" in `duck` 12pt semibold, drawn
+  its time, in `subtle` 12pt. The unread divider is one line, a 45% `duck` hairline with "3 new" in `duck` 12pt semibold, drawn
   once before the first thing from someone else that arrived since the Room was last read, and held for the whole visit.
-  Day separators are a hairline either side of a `subtle` 12pt label. Moments ("took it", "finished", blocked) that remain
-  are compact centred lines in `muted` 12pt; a run of one Duck's moments folds into "Ruby 2 \u00B7 4 updates". Tapping a
+  Every inline card is one width (560pt, `RoomRowPlan.cardWidth`) at one left inset (the text column); text in the Room is never below 12pt (SF Symbol glyphs aside), radii are the `radius-*` tokens, and no tint is hard-coded white. Day separators are a hairline either side of a `subtle` 12pt label. Moments ("took it", "finished", blocked) that remain
+  are compact system lines, left aligned in the text column (the mock's `.sys .sl`: a Duck's 18pt mini avatar, `muted` 12pt, no name or time header; a Squeak trace of a Duck's direct-chat turn is one, with Details); a run of one Duck's moments folds into "Ruby 2 \u00B7 4 updates". Tapping a
   row, its avatar or its name opens that Duck's chat scrolled to the turn the message came from (a person's message: the
   Duck it went to). To answer a specific line, choose Reply to quote it above the Room draft, @mention the sender and focus the
   composer; Remove quote drops the excerpt. The feed is append-only and id-stable. The empty Room explains you can talk to

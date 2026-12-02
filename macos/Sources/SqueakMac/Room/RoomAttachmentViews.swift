@@ -112,8 +112,8 @@ struct RoomAttachmentStrip: View {
             if let image = tray.thumbs[item.id] { Image(nsImage: image).resizable().scaledToFill() } else { Theme.surfaceRaised }
         }
         .frame(width: 44, height: 44)
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.lineStrong))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.lineStrong))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Attached image")
     }
@@ -123,12 +123,12 @@ struct RoomAttachmentStrip: View {
             Lucide(.fileText, size: 14, color: Theme.muted)
             VStack(alignment: .leading, spacing: 0) {
                 Text(verbatim: item.name).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
-                Text(verbatim: RoomAttachmentText.size(item.data.count)).font(.system(size: 10)).foregroundStyle(Theme.subtle)
+                Text(verbatim: RoomAttachmentText.size(item.data.count)).font(.system(size: 12)).foregroundStyle(Theme.subtle)
             }
         }
         .padding(.horizontal, 8).frame(maxWidth: 180, minHeight: 44, alignment: .leading)
-        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.lineStrong))
+        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.lineStrong))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Attached file, \(item.name), \(RoomAttachmentText.size(item.data.count))")
     }
@@ -239,7 +239,7 @@ struct RoomAttachmentsView: View {
                     .resizable().frame(width: 20, height: 20)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(verbatim: a.name).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
-                    Text(verbatim: RoomAttachmentText.size(a.size)).font(.system(size: 11)).foregroundStyle(Theme.subtle)
+                    Text(verbatim: RoomAttachmentText.size(a.size)).font(.system(size: 12)).foregroundStyle(Theme.subtle)
                 }
             }
             .padding(.horizontal, 10).padding(.vertical, 6).frame(maxWidth: 260, alignment: .leading)
@@ -287,8 +287,8 @@ private struct RoomPicture: View {
                 else if pending { ProgressView().controlSize(.small) }
             }
             .frame(width: size.width, height: size.height)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line))
+            .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
             .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain).disabled(attachment.isLocal)

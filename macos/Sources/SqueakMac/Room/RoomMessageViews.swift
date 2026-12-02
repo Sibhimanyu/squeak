@@ -111,7 +111,7 @@ struct DuckHitAvatar: View {
     var body: some View {
         Button { openTarget(target) } label: {
             avatar
-                .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Theme.lineStrong, lineWidth: 1.5).opacity(hovering ? 1 : 0))
+                .overlay(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.avatar) * 0.3, style: .continuous).strokeBorder(Theme.lineStrong, lineWidth: 1.5).opacity(hovering ? 1 : 0))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain).onHover(perform: set)
@@ -156,8 +156,8 @@ struct FilesChip: View {
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.subtle).padding(.leading, 2)
             }
             .font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.leading, 8).padding(.trailing, 9).frame(height: 22)
-            .background(hover ? Theme.selectedStrong : Theme.selected, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Theme.line))
+            .background(hover ? Theme.selectedStrong : Theme.selected, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous).strokeBorder(Theme.line))
             .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain).onHover { hover = $0 }
@@ -230,7 +230,7 @@ struct AskCardView: View {
             HStack(spacing: 6) {
                 if !quiet { Lucide(.triangleAlert, size: 13, color: Theme.warning) }
                 Text(verbatim: quiet ? "\(card.name) asks" : "\(card.name) needs you").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
-                if quiet { Text("Whenever").font(.system(size: 11)).foregroundStyle(Theme.muted) }
+                if quiet { Text("Whenever").font(.system(size: 12)).foregroundStyle(Theme.muted) }
             }
             .padding(.bottom, 6)
             Text(verbatim: card.question).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
@@ -261,16 +261,16 @@ struct AskCardView: View {
                 }
             }
             .padding(.horizontal, 11).frame(height: 30)
-            .background(Theme.bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.lineStrong))
+            .background(Theme.bg, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.lineStrong))
             .padding(.top, 8)
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(maxWidth: 640, alignment: .leading)
-        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .frame(maxWidth: CGFloat(RoomRowPlan.cardWidth), alignment: .leading)
+        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .overlay(alignment: .leading) { Rectangle().fill(quiet ? Theme.line : Theme.warning).frame(width: 3) }
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .opacity(sent ? 0.6 : 1)
         .accessibilityElement(children: .contain).accessibilityLabel("\(card.name) asks. \(card.question)")
     }
@@ -311,9 +311,9 @@ struct OfferView: View {
             if let e = offer.error { Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true) }
         }
         .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 10)
-        .frame(maxWidth: 560, alignment: .leading)
-        .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
+        .frame(maxWidth: CGFloat(RoomRowPlan.cardWidth), alignment: .leading)
+        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Theme.line))
         .accessibilityElement(children: .contain).accessibilityLabel(offer.text)
     }
 
@@ -331,7 +331,7 @@ struct OfferView: View {
     }
 }
 
-/// Squeak never speaks as a person: a quiet centred line with its buttons.
+/// Squeak never speaks as a person: a quiet left-aligned line (the mock's `.sys .sl`) with its buttons, in the text column.
 private struct RoomSystemView: View {
     let line: RoomSystemLine
     let act: (String, RoomTaskAction, String?) -> Void
@@ -342,12 +342,14 @@ private struct RoomSystemView: View {
     @State private var showEarlier = false
 
     var body: some View {
-        if line.earlier.isEmpty { single }
+        if let trace = line.trace {
+            RoomTraceLine(trace: trace, open: open).padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+        } else if line.earlier.isEmpty { single }
         else {
             // A folded run: one row above the latest line ("Show 4 earlier from Ruby 2"), lined up with the names, that opens
             // the run's older lines right under it. The row never moves and nothing already drawn is replaced (ids are the lines' own).
             VStack(alignment: .leading, spacing: 8) {
-                // One compact centred line for the run ("Ruby 2 \u{00B7} 4 updates"); it opens in place, below, pushing nothing up.
+                // One compact left-aligned line for the run ("Ruby 2 \u{00B7} 4 updates"); it opens in place, below, pushing nothing up.
                 let foldLabel = RoomMoment.foldLabel(name: RoomFold.owner(of: line) ?? "Duck", updates: line.earlier.count + 1)
                 Button { showEarlier.toggle() } label: {
                     HStack(spacing: 4) {
@@ -355,7 +357,8 @@ private struct RoomSystemView: View {
                         Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(Theme.subtle)
                             .rotationEffect(.degrees(showEarlier ? 90 : 0))
                     }
-                    .frame(maxWidth: .infinity, minHeight: 24).contentShape(Rectangle())
+                    .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading).contentShape(Rectangle())
+                    .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
                 }
                 .buttonStyle(.squeakPlain)
                 .accessibilityLabel(foldLabel + (showEarlier ? ", open" : ", closed"))
@@ -374,11 +377,11 @@ private struct RoomSystemView: View {
         else { quiet }
     }
 
+    /// A quiet line that acts is a real Button (focusable, labelled); one that does nothing is plain text.
     private var quiet: some View {
-        VStack(spacing: 4) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 8) {
-                Text(verbatim: line.text).font(.system(size: 12)).foregroundStyle(Theme.subtle)
-                    .clickable(open != nil) { open?() }
+                quietText
                 if let n = line.note { Text(verbatim: n).font(.system(size: 12)).foregroundStyle(Theme.muted) }
                 if let id = line.jobId, let c = line.place, line.note == nil { RoomPlaceChipView(jobId: id, chip: c) }
                 if let id = line.jobId {
@@ -387,8 +390,19 @@ private struct RoomSystemView: View {
             }
             if let e = line.error { Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative) }
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 2)
-        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 2)
+        .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+    }
+
+    @ViewBuilder private var quietText: some View {
+        let label = Text(verbatim: line.text).font(.system(size: 12)).foregroundStyle(Theme.subtle)
+        if let open {
+            Button(action: open) { label.frame(minHeight: 22).contentShape(Rectangle()) }
+                .buttonStyle(.squeakPlain).pointerHand(true)
+                .accessibilityLabel(line.text)
+        } else {
+            label.accessibilityLabel(line.text)
+        }
     }
 }
 
@@ -495,7 +509,7 @@ private struct RoomHandoffBody: View {
                 }
                 .buttonStyle(.squeakPlain)
                 if disclosure.isOpen {
-                    MessageText(markdown: whole, style: .reading).frame(maxWidth: 640, alignment: .leading)
+                    MessageText(markdown: whole, style: .reading).frame(maxWidth: CGFloat(RoomRowPlan.cardWidth), alignment: .leading)
                 }
             }
         }
@@ -540,14 +554,14 @@ struct RoomCanvasCardView: View {
                 Lucide(.layers, size: 16, color: Theme.muted).frame(width: 20)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(verbatim: card.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                    Text(verbatim: card.subtitle + (memberView ? " \u{00B7} View only" : "")).font(.system(size: 11)).foregroundStyle(Theme.subtle).lineLimit(1)
+                    Text(verbatim: card.subtitle + (memberView ? " \u{00B7} View only" : "")).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
                 }
                 Spacer(minLength: 8)
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(Theme.muted)
             }
-            .padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: 360, alignment: .leading)
-            .background(hovering ? Theme.selected : Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Theme.line))
+            .padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: CGFloat(RoomRowPlan.cardWidth), alignment: .leading)
+            .background(hovering ? Theme.selected : Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Theme.line))
             .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain).onHover { hovering = $0 }
@@ -575,19 +589,19 @@ private struct RoomStatusLineView: View {
         if status.kind == .plan { planCard } else { moment }
     }
 
-    /// A moment is not chat: one compact centred line, a small duck glyph then "Ruby 2 finished \u{00B7} summary" in muted 12pt.
+    /// A moment is not chat: one compact left-aligned line, a small duck glyph then "Ruby 2 finished \u{00B7} summary" in muted 12pt.
     /// A tap opens that Duck (a closed one too). A canvas or a longer detail sits quietly under it.
     private var moment: some View {
         let target = PondClick.target(status: status, threads: threads)
         let text = RoomMoment.line(name: status.name, verb: status.verb, summary: status.summary)
-        return VStack(spacing: 4) {
+        return VStack(alignment: .leading, spacing: 4) {
             Button { if let target { openTarget(target) } } label: {
                 HStack(spacing: 6) {
                     if let id = status.sessionId { ThreadDuckView(id: id, agent: status.agent, size: 14) }
                     Text(verbatim: text).font(.system(size: 12)).foregroundStyle(status.kind == .blocked ? Theme.negative : Theme.muted)
                         .lineLimit(1).truncationMode(.tail).underline(hover && target != nil, color: Theme.muted)
                 }
-                .frame(maxWidth: .infinity, minHeight: 24).contentShape(Rectangle())
+                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.squeakPlain).pointerHand(target != nil).onHover { hover = $0 }
             .help(target != nil ? "Open \(status.name)'s chat" : "").accessibilityLabel(text + (target != nil ? ". Opens \(status.name)'s chat" : ""))
@@ -600,10 +614,11 @@ private struct RoomStatusLineView: View {
                 .buttonStyle(.squeakPlain)
             }
             if disclosure.isOpen, let d = status.detail {
-                MessageText(markdown: d, style: .reading).frame(maxWidth: 640, alignment: .leading)
+                MessageText(markdown: d, style: .reading).frame(maxWidth: CGFloat(RoomRowPlan.cardWidth), alignment: .leading)
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
     }
 
     private var planCard: some View {
@@ -621,7 +636,7 @@ private struct RoomStatusLineView: View {
                 .buttonStyle(.squeakPlain)
             }
             if disclosure.isOpen, let d = status.detail {
-                MessageText(markdown: d, style: .reading).frame(maxWidth: 640, alignment: .leading)
+                MessageText(markdown: d, style: .reading).frame(maxWidth: CGFloat(RoomRowPlan.cardWidth), alignment: .leading)
                 if let card = status.commentTarget { commentBox(card) }
             }
         }
@@ -635,14 +650,14 @@ extension RoomStatusLineView {
         HStack(spacing: 8) {
             TextField("Comment on this plan", text: $draft).textFieldStyle(.plain).font(.system(size: 13))
                 .padding(.horizontal, 10).frame(height: 30)
-                .background(Theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Theme.line))
+                .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
                 .onSubmit { submit(card) }
             Button(sent ? "Sent" : "Comment") { submit(card) }
                 .buttonStyle(SmallButtonStyle(role: .secondary))
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .frame(maxWidth: 640, alignment: .leading)
+        .frame(maxWidth: CGFloat(RoomRowPlan.cardWidth), alignment: .leading)
     }
 
     fileprivate func submit(_ card: String) {
@@ -662,13 +677,16 @@ struct RoomWorkingRow: View {
     var body: some View {
         HStack(spacing: CGFloat(RoomRowPlan.gutterGap)) {
             Button { open(line.sessionId) } label: { DuckAvatar(sessionId: line.sessionId, agent: line.agent) }.buttonStyle(.squeakPlain).help("Open \(line.name)'s chat").accessibilityLabel("Open \(line.name)'s chat")
-            WorkingGlyph(slot: TideGlyph.Grid.mark.size.width, alignment: .leading, grid: .mark)
-            (Text(verbatim: line.name).fontWeight(.semibold).foregroundStyle(Theme.ink)
-                + Text(verbatim: " is working" + (line.detail.map { " \u{00B7} " + $0 } ?? "")).foregroundStyle(Theme.muted))
-                .font(.system(size: 13)).lineLimit(1)
+            // One working signal: the animated glyph. The avatar beside it is static identity, and the text starts in the text column.
+            HStack(spacing: 8) {
+                WorkingGlyph(slot: TideGlyph.Grid.mark.size.width, alignment: .leading, grid: .mark)
+                (Text(verbatim: line.name).fontWeight(.semibold).foregroundStyle(Theme.ink)
+                    + Text(verbatim: " is working" + (line.detail.map { " \u{00B7} " + $0 } ?? "")).foregroundStyle(Theme.muted))
+                    .font(.system(size: 13)).lineLimit(1)
+            }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, CGFloat(RoomRowPlan.rowSidePad))
         .accessibilityElement(children: .ignore).accessibilityLabel(line.spoken)
     }
 }

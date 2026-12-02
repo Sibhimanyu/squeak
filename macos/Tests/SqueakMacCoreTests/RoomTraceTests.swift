@@ -29,11 +29,17 @@ struct RoomTraceTests {
         #expect(p[1].isTrace && !p[1].fallback)
     }
 
-    @Test func aTracePostBecomesACollapsedTracePart() throws {
-        let m = try #require(messages(try posts()).first { $0.id == "fb:trace:s1:t9" })
-        #expect(m.parts == [.text("Upma changed the timer for Sibhi", .trace)])
-        #expect(m.turnId == "t9", "Details goes to the turn")
-        #expect(!m.fallback)
+    private func systemLines(_ posts: [RoomPost]) -> [RoomSystemLine] {
+        items(posts).compactMap { if case .system(let s) = $0 { s } else { nil } }
+    }
+
+    @Test func aTracePostBecomesASystemLineWithAMiniAvatarAndNoGroup() throws {
+        let line = try #require(systemLines(try posts()).first { $0.id == "fb:trace:s1:t9" })
+        let trace = try #require(line.trace)
+        #expect(trace.text == "Upma changed the timer for Sibhi")
+        #expect(trace.turnId == "t9", "Details goes to the turn")
+        #expect(PondClick.target(line: line) == .turn(duck: trace.sessionId, turnId: "t9"))
+        #expect(!messages(try posts()).contains { $0.id == "fb:trace:s1:t9" }, "a trace is not in the Duck's message group")
     }
 
     @Test func aFinishLineIsNotATrace() throws {

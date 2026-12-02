@@ -51,10 +51,7 @@ public struct RoomOffer: Sendable, Equatable {
 }
 
 public enum RoomPart: Sendable, Equatable {
-    public enum Tone: Sendable, Equatable { case normal, attention, failed
-        /// Squeak's one-line trace of a turn (`RoomPost.isTrace`): drawn collapsed, with Details to the turn.
-        case trace
-    }
+    public enum Tone: Sendable, Equatable { case normal, attention, failed }
     case text(String, Tone)
     /// "7 files \u{00B7} 4m 20s": opens the duck's tab.
     case chip(sessionId: String, text: String)
@@ -115,6 +112,19 @@ public struct RoomSystemLine: Sendable, Equatable, Identifiable {
     public var status: RoomStatusLine? = nil
     /// The same duck's earlier state lines this row folded (oldest first); see `RoomFold`.
     public var earlier: [RoomSystemLine] = []
+    /// Squeak's one-line trace of a Duck's direct-chat turn (`RoomPost.isTrace`): a system line with the Duck's tiny avatar and no header.
+    public var trace: RoomTrace? = nil
+}
+
+/// "Upma changed the timer for Sibhi": a trace of a turn. It is a system line (left aligned, a mini avatar, no name or time header),
+/// never part of the Duck's message group; Details opens the Duck's chat at `turnId`.
+public struct RoomTrace: Sendable, Equatable {
+    public var sessionId: String
+    public var name: String
+    public var agent: String?
+    public var text: String
+    /// The host's bare turn id Details goes to; nil when the post names none.
+    public var turnId: String?
 }
 
 /// A line that opens and closes: closed by default, one tap opens it. Pure state so the drawing is testable.
@@ -317,7 +327,16 @@ public enum RoomMessages {
                 let sid = p.sessionId ?? ""
                 let a = author(sid, p.author.name, nil)
                 let tone: RoomPart.Tone = p.kind == .needs ? .attention : .normal
-                let part: RoomPart = p.isTrace ? .text(p.text, .trace) : p.card.map { .card($0, fullBody: p.fullBody) } ?? .text(p.text, tone)
+                if p.isTrace {
+                    // A trace is a system line, not the Duck's own message: it never joins (or breaks) the Duck's group.
+                    let name = threads[sid]?.duckName ?? (p.author.name.isEmpty ? "Duck" : p.author.name)
+                    let trace = RoomTrace(sessionId: sid, name: name, agent: threads[sid]?.agent ?? a.agent, text: p.text,
+                                          turnId: p.turnId.map { RoomTurnId.bare($0, session: sid) })
+                    entries.append(Entry(at: p.at, order: 1, content: .system(RoomSystemLine(
+                        id: r.id, at: p.at, text: p.text, jobId: nil, buttons: [], opens: sid.isEmpty ? nil : sid, trace: trace))))
+                    continue
+                }
+                let part: RoomPart = p.card.map { .card($0, fullBody: p.fullBody) } ?? .text(p.text, tone)
                 var said = RoomMessage(id: r.id, at: p.at, author: a, parts: [part])
                 said.turnId = p.turnId.map { RoomTurnId.bare($0, session: sid) }
                 said.fallback = p.fallback
