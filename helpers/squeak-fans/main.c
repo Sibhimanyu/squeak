@@ -1,4 +1,4 @@
-// squeak-fans: the Mac's temperatures and fans, for src/fleet/heat.ts.
+// squeak-fans: the Mac's temperatures and fans, for src/machine/heat.ts.
 //
 //   squeak-fans read            one line of JSON: the hottest die sensor, every fan's speed and mode,
 //                               and the built-in display's brightness. No root.

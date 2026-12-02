@@ -3,7 +3,7 @@
 // are per chat and cached; the pure builder (phone-view.ts) is handed their results. Must not shape the view itself.
 import type { ParsedChoices } from "../fleet/choices.js";
 import { parseChoices } from "../fleet/choices.js";
-import type { PhoneNativeRequest } from "../fleet/native-phone.js";
+import type { PhoneNativeRequest } from "./native-phone.js";
 import type { QuestionPrompt } from "../fleet/pending-question.js";
 import type { FleetSession } from "../fleet/types.js";
 import { logger } from "../utils/logger.js";

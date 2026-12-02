@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import Database from "better-sqlite3";
 
-import type { PhonePond } from "../src/fleet/native-phone.js";
+import type { PhonePond } from "../src/remote/native-phone.js";
 import { MainRepoFinder, matchPond } from "../src/remote/pond-match.js";
 
 const state = (await (await fetch("http://127.0.0.1:8477/state")).json()) as {

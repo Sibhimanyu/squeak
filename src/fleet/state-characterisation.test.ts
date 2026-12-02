@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DEFAULT_LID_ACTIONS } from "./lid-actions.js";
-import { awakeRules } from "./power-monitor.js";
+import { DEFAULT_LID_ACTIONS } from "../machine/lid-actions.js";
+import { awakeRules } from "../machine/power-monitor.js";
 import { createFleetRuntime, type FleetRuntime, type FleetRuntimeOptions } from "./runtime.js";
 import type { FleetSession } from "./types.js";
 import type { ProjectInference } from "./project-inference.js";

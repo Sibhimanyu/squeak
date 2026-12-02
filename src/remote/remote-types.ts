@@ -6,7 +6,7 @@ import {
   type AwakeMode,
   type LidActionSettings,
   type OpenActionSettings,
-} from "../fleet/lid-actions.js";
+} from "../machine/lid-actions.js";
 import type { FleetSnapshot } from "../fleet/fleet-monitor.js";
 import { type NewChatAgent } from "../fleet/chat-starter.js";
 import type { QueueAction, ReplyMode } from "../fleet/reply-types.js";
@@ -14,7 +14,7 @@ import type { DiffFile, WorkspaceDiff } from "../fleet/diff-view.js";
 import type { FleetSession } from "../fleet/types.js";
 import type { AddonCommandHandler, AddonPhoneCall, PhoneMediaResult } from "../addons.js";
 import { type WorkSplit } from "../fleet/work-split.js";
-import { type PhoneDuckPlace } from "../fleet/native-phone.js";
+import { type PhoneDuckPlace } from "./native-phone.js";
 
 export interface PhoneHeat {
   level: "ok" | "warm" | "hot";
@@ -497,7 +497,7 @@ export interface UsageCommand {
 }
 
 /**
- * A signed change to the Mac's awake session (fleet/awake-session.ts): `on`
+ * A signed change to the Mac's awake session (machine/awake-session.ts): `on`
  * false ends it; true starts one for `minutes` (absent: until ended), or with
  * `extend` adds that many minutes to the running one. It reaches no agent and
  * carries no text. The first phones sent only `on`.
@@ -516,7 +516,7 @@ export interface AwakeCommand {
 }
 
 /**
- * A signed change to what the Mac does during an awake session (fleet/lid-actions.ts): with `mode`
+ * A signed change to what the Mac does during an awake session (machine/lid-actions.ts): with `mode`
  * "closed" (or absent, as the first phones sent it) when its lid closes during a lid-closed session,
  * with "open" while a session runs with the lid open. `settings` holds one to four of that mode's four
  * switches, booleans only. It reaches no agent and carries no text.
@@ -533,7 +533,7 @@ export interface LidActionsCommand {
 
 /**
  * A signed live control of the Mac from the phone's Mac controls page
- * (fleet/mac-controls.ts): volume, mute, brightness, fans, screen off.
+ * (machine/mac-controls.ts): volume, mute, brightness, fans, screen off.
  * `change` holds exactly one of them, checked by `readControlChange`. It
  * reaches no agent and carries no text.
  */
@@ -547,7 +547,7 @@ export interface ControlsCommand {
 }
 
 /**
- * A signed ask for detailed usage (fleet/usage-stats.ts) over one range. It
+ * A signed ask for detailed usage (usage/usage-stats.ts) over one range. It
  * reads only the Mac's own totals and reaches no agent; the answer travels in
  * the command's result, never in the published view.
  */

@@ -194,7 +194,7 @@ sessionId, file?, nonce, expiresAt }`, read-only but signed, since it
 - **Lid actions (2026-10-23).** `{ v: 1, kind: "lidActions", settings:
 { displayOff?, mute?, lowPower?, freezeApps? }, nonce, expiresAt }` changes
   what the Mac does when its lid closes in a lid-closed awake session
-  (fleet/lid-actions.ts). After the shared checks the Mac reads `settings`
+  (machine/lid-actions.ts). After the shared checks the Mac reads `settings`
   strictly: one to four known keys, booleans only, anything else is refused,
   and nothing is applied. It is applied through the daemon's `applyAwake`
   (`{ action: "lid-actions", settings }`), the same path as the Mac app's
@@ -271,7 +271,7 @@ paired phone could also interrupt a question. Revoking the device removes all of
 ## Squeak's own chats from the phone (2026-11-09)
 
 Native chats (`src/native/`, origin `squeak`, key `squeak-native:<id>`) are answered and started by one signed
-command, `kind: "native"`, built in `src/fleet/native-phone.ts` and checked in `RemoteBridge.handleNative`. It rides
+command, `kind: "native"`, built in `src/remote/native-phone.ts` and checked in `RemoteBridge.handleNative`. It rides
 the same envelope as every command, so the shared checks hold first and unchanged: a paired, unrevoked device's
 signature over the exact box, `expiresAt` within 10 minutes, a nonce seen once. Then, per action:
 

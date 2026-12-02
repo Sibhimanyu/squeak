@@ -7,7 +7,7 @@ import type { ControlRoutes } from "./http-adapter.js";
 
 export interface MachineDeps {
   /**
-   * Hotspot failover (fleet/hotspot.ts, `readHotspotRequest` shapes): set it up
+   * Hotspot failover (machine/hotspot.ts, `readHotspotRequest` shapes): set it up
    * (name and password go to hotspot.json and the Keychain), switch now or
    * back, or clear it. Answers its state, never the password.
    */

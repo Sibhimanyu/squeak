@@ -7,7 +7,7 @@ import type { AnswerRateLimit } from "../../fleet/answer-command.js";
 import type { TranscriptResult } from "../../fleet/transcript.js";
 import type { FleetSession } from "../../fleet/types.js";
 import type { FrontTabs } from "../../fleet/window-tabs.js";
-import type { PhonePond } from "../../fleet/native-phone.js";
+import type { PhonePond } from "../native-phone.js";
 import type { FlockReduction } from "../flock-thread.js";
 import type { PhoneWorkspace } from "../phone-view.js";
 import type { SubagentFeedPublisher } from "../subagent-feed.js";

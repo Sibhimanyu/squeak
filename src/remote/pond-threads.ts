@@ -1,6 +1,6 @@
 import path from "node:path";
 
-import type { PhoneFlockThread, PhoneHostThread, PhonePond } from "../fleet/native-phone.js";
+import type { PhoneFlockThread, PhoneHostThread, PhonePond } from "./native-phone.js";
 import type { FleetSession } from "../fleet/types.js";
 import { liveHandle } from "./live-turn.js";
 

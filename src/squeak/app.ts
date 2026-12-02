@@ -16,7 +16,7 @@ import { claudeCliRunner, FleetAssistant } from "../fleet/assistant.js";
 import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { ClaudeLimitsRefresher } from "../fleet/claude-limits-refresh.js";
 import { ClaudeAccountSwitcher } from "../fleet/claude-accounts.js";
-import { fetchClaudeUsage } from "../fleet/claude-usage-api.js";
+import { fetchClaudeUsage } from "../usage/claude-usage-api.js";
 import { ChatPresetsStore } from "../fleet/chat-presets.js";
 import { SendDefaultStore } from "../fleet/send-default.js";
 import {
@@ -28,7 +28,7 @@ import {
   type NotifyChannel,
 } from "../fleet/notify-settings.js";
 import { RoomMomentNotifier } from "../fleet/room-moments.js";
-import { UsageStats } from "../fleet/usage-stats.js";
+import { UsageStats } from "../usage/usage-stats.js";
 import { HooksSetup } from "../fleet/hooks-setup.js";
 import { externalHookAgents } from "../fleet/external-hooks.js";
 import { FleetController } from "../fleet/fleet-controller.js";
@@ -159,7 +159,7 @@ export class SqueakApp {
   /** The Mac's awake session, heat, hotspot, lid, energy mode and controls (machine-host.ts). */
   private readonly machine: MachineHost;
   private projectIconsTimer: NodeJS.Timeout | null = null;
-  /** Detailed usage for the phone's Usage › Details (fleet/usage-stats.ts). */
+  /** Detailed usage for the phone's Usage › Details (usage/usage-stats.ts). */
   private readonly usageStats: UsageStats;
   /** The Telegram poll loop and handlers (src/telegram/telegram-host.ts); null without a bot token. */
   private telegramHost: TelegramHost | null = null;

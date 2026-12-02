@@ -28,7 +28,7 @@ Grouped by concern. "Deep" and "shallow" follow the codebase-design vocabulary.
   (`canvasStream`, `showStream`, `artifactsStream`, `roomStream`, `stream`). Interface is "every route"; the
   implementation is mostly one-line delegations plus inline validation. Shallow and a god file.
 - `client.ts` (145): `NativeHostClient`, the daemon-side HTTP client; `NATIVE_HOST_DOWN`, `NativeHostError`,
-  `tokenFromFile`. Callers: `fleet/native-phone.ts`, `fleet/native-reply.ts`, `fleet/fleet-controller.ts`,
+  `tokenFromFile`. Callers: `remote/native-phone.ts`, `fleet/native-reply.ts`, `fleet/fleet-controller.ts`,
   `squeak/app.ts:89`, `remote/remote-bridge.ts:88`. Shallow adapter (one method per route).
 - `show-relay.ts` (76): the "open this in the Mac app" request and ack relay between an agent tool and the app's SSE.
 
@@ -73,7 +73,7 @@ Grouped by concern. "Deep" and "shallow" follow the codebase-design vocabulary.
   Covers projects, workspaces, sessions, messages, requests, queue, rules, turns, diff comments, backlog, routines,
   timeline events, room posts, room tasks, room attachments, ducks, aliases, duck streams, notebook, shown artifacts,
   search. Interface is as wide as the implementation (one method per query). Shallow and the biggest file.
-- `searchableText` (:403) and `snippetAround` (:421) are search rendering rules living in the store; `fleet/native-phone.ts:10`
+- `searchableText` (:403) and `snippetAround` (:421) are search rendering rules living in the store; `remote/native-phone.ts:10`
   imports `searchableText`.
 
 ### 2.5 Pond content: Room, Tasks, Ducks

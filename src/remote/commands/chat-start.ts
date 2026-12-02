@@ -6,7 +6,7 @@ import { type StartChatOutcome } from "../../fleet/chat-starter.js";
 import { PHONE_WORKSPACE_LIMIT } from "../phone-view.js";
 import type { ChatModel } from "../../fleet/chat-models.js";
 import { checkWorkSplit, describeSplit } from "../../fleet/work-split.js";
-import { checkAnswers, NATIVE_PERMISSION_MODES, type RemoteNative } from "../../fleet/native-phone.js";
+import { checkAnswers, NATIVE_PERMISSION_MODES, type RemoteNative } from "../native-phone.js";
 import { NativeHostError } from "../../native/client.js";
 import { type PairedDevice, type StartCommand, START_MIN_GAP_MS } from "../remote-types.js";
 import type { PhoneHost } from "./host.js";

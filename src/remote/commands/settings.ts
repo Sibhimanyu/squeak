@@ -2,7 +2,7 @@
 // Bodies are the bridge's own methods moved verbatim (`this` is the bridge, typed as `PhoneHost`); a kind's guards
 // and refusal sentences are unchanged. Must not be called except through the registry in remote-bridge.ts.
 import { parsePinAction } from "../../voice/relay-protocol.js";
-import { readControlChange } from "../../fleet/mac-controls.js";
+import { readControlChange } from "../../machine/mac-controls.js";
 import { runAnswerCommand } from "../../fleet/answer-command.js";
 import type { AnswerCommand } from "../../fleet/answer-command.js";
 import {
@@ -21,7 +21,7 @@ import type { PhoneHost } from "./host.js";
  * Hotspot failover from the phone: set it up (name, password, on/off),
  * switch the Mac to the hotspot now, or back to its usual Wi-Fi.
  * Signature, freshness and nonce have already held; the shape is checked
- * again in fleet/hotspot.ts. The password goes to the Mac's Keychain and
+ * again in machine/hotspot.ts. The password goes to the Mac's Keychain and
  * nowhere else, never into a result or the phone's view.
  */
 export async function handleHotspot(

@@ -21,7 +21,7 @@ import type { ClaudeTranscriptObserver } from "./observers/claude-transcript.js"
 import type { CodexRolloutObserver } from "./observers/codex-rollout.js";
 import type { SqueakNativeObserver } from "./observers/squeak-native.js";
 import type { FleetObserver } from "../addons.js";
-import type { CodexUsage, CodexUsageReader } from "./codex-usage.js";
+import type { CodexUsage, CodexUsageReader } from "../usage/codex-usage.js";
 import { decisionQuestion } from "./choices.js";
 import type { ClaudeCostReader } from "./claude-cost.js";
 import type { GitState, GitStateReader } from "./git-state.js";

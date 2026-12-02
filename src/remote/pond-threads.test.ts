@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { PhonePond } from "../fleet/native-phone.js";
+import type { PhonePond } from "./native-phone.js";
 import type { FleetSession } from "../fleet/types.js";
 import { buildPondThreads, onMainFolder } from "./pond-threads.js";
 

@@ -11,7 +11,7 @@ import {
 } from "./directory.js";
 import { owner } from "./fixtures/owner-shape.js";
 import { classify } from "../shared/chat-status.js";
-import { phonePondsOf } from "../fleet/native-phone.js";
+import { phonePondsOf } from "../remote/native-phone.js";
 
 const names = (d: ReturnType<typeof buildDirectory>): string[] => d.ponds.map((p) => p.name);
 

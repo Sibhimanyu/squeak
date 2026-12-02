@@ -1,14 +1,14 @@
 // What a RemoteBridge is given: its dependencies (every reader and actor behind a phone kind) and the channel store.
 // Types only. A kind whose dependency is absent is refused, and its page hidden from the phone.
 import { type PinAction } from "../voice/relay-protocol.js";
-import type { AwakeEnd, AwakeState } from "../fleet/awake-session.js";
-import { type LidActionSettings, type OpenActionSettings } from "../fleet/lid-actions.js";
-import type { AwakeRules } from "../fleet/power-monitor.js";
-import type { HotspotState } from "../fleet/hotspot.js";
-import { type ControlChange, type MacApp, type MacControlsState } from "../fleet/mac-controls.js";
+import type { AwakeEnd, AwakeState } from "../machine/awake-session.js";
+import { type LidActionSettings, type OpenActionSettings } from "../machine/lid-actions.js";
+import type { AwakeRules } from "../machine/power-monitor.js";
+import type { HotspotState } from "../machine/hotspot.js";
+import { type ControlChange, type MacApp, type MacControlsState } from "../machine/mac-controls.js";
 import type { WorkSteps } from "../fleet/work-steps.js";
 import type { FrontTabs } from "../fleet/window-tabs.js";
-import type { StatsAgent, StatsRange, UsageStatsView } from "../fleet/usage-stats.js";
+import type { StatsAgent, StatsRange, UsageStatsView } from "../usage/usage-stats.js";
 import type { FleetSnapshot } from "../fleet/fleet-monitor.js";
 import { type NewChatWorkspace } from "../fleet/new-chat.js";
 import { type NewChatAgent, type StartChatOutcome } from "../fleet/chat-starter.js";
@@ -26,7 +26,7 @@ import type { CloudLocation } from "../cloud/location.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import type { ChatModel } from "../fleet/chat-models.js";
 import { type WorkSplit } from "../fleet/work-split.js";
-import { type RemoteNative } from "../fleet/native-phone.js";
+import { type RemoteNative } from "./native-phone.js";
 import { type SubagentActivity } from "../fleet/subagent-activity.js";
 import { type AccountRelay } from "../cloud/account.js";
 import {
@@ -165,12 +165,12 @@ export interface RemoteBridgeDependencies {
    */
   refreshUsage?: (() => Promise<{ refreshed: boolean; throttled: boolean; error?: string }>) | null;
   /**
-   * Hotspot failover (fleet/hotspot.ts): its state for the phone, and the
+   * Hotspot failover (machine/hotspot.ts): its state for the phone, and the
    * way to set it up, switch now, or switch back. Absent: phones hide it.
    */
-  /** Detailed usage over a range (fleet/usage-stats.ts). Absent: phones hide Usage › Details. */
+  /** Detailed usage over a range (usage/usage-stats.ts). Absent: phones hide Usage › Details. */
   stats?: (range: StatsRange, agent?: StatsAgent) => Promise<UsageStatsView>;
-  /** Live controls (fleet/mac-controls.ts): their state for the phone, and one change at a time. Absent: phones hide the page. */
+  /** Live controls (machine/mac-controls.ts): their state for the phone, and one change at a time. Absent: phones hide the page. */
   controls?: {
     state(): MacControlsState;
     apply(
@@ -268,7 +268,7 @@ export interface RemoteBridgeDependencies {
       watts: number | null;
       lidClosed: boolean | null;
     } | null;
-    /** Temperatures and fans while a session runs (fleet/heat.ts); null otherwise. */
+    /** Temperatures and fans while a session runs (machine/heat.ts); null otherwise. */
     heat?(): PhoneHeat | null;
     apply(
       request: unknown,

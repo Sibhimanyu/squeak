@@ -1,4 +1,4 @@
-// squeak-apps: the Mac's apps, for the phone's Mac controls page (src/fleet/mac-controls.ts).
+// squeak-apps: the Mac's apps, for the phone's Mac controls page (src/machine/mac-controls.ts).
 //
 //   squeak-apps running       JSON: the apps with a Dock icon now, which one is in front
 //   squeak-apps installed     JSON: the apps in the Applications folders

@@ -17,7 +17,7 @@ import {
   uninstallFleetHooks,
 } from "../fleet/hook-install.js";
 import type { AddonUninstallStep } from "../addons.js";
-import { HOTSPOT_KEYCHAIN_SERVICE } from "../fleet/hotspot.js";
+import { HOTSPOT_KEYCHAIN_SERVICE } from "../machine/hotspot.js";
 import { defaultSqueakSupportDir } from "./paths.js";
 
 /**

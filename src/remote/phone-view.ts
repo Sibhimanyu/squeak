@@ -6,14 +6,14 @@ import { isUnclaimedHeadless } from "../fleet/active.js";
 import { isLooping, isStalled, needsYouAt } from "../fleet/attention.js";
 import type { ParsedChoices } from "../fleet/choices.js";
 import type { ClaudeLimits } from "../fleet/claude-limits.js";
-import type { CodexUsage } from "../fleet/codex-usage.js";
+import type { CodexUsage } from "../usage/codex-usage.js";
 import type { ChatModel } from "../fleet/chat-models.js";
 import type { NewChatAgent } from "../fleet/chat-starter.js";
 import type { FleetSnapshot } from "../fleet/fleet-monitor.js";
 import { describeGitState } from "../fleet/git-state.js";
-import type { AwakeEnd, AwakeState } from "../fleet/awake-session.js";
-import type { HotspotState } from "../fleet/hotspot.js";
-import type { LidActionSettings, OpenActionSettings } from "../fleet/lid-actions.js";
+import type { AwakeEnd, AwakeState } from "../machine/awake-session.js";
+import type { HotspotState } from "../machine/hotspot.js";
+import type { LidActionSettings, OpenActionSettings } from "../machine/lid-actions.js";
 import {
   PHONE_DUCKLINGS_CAP,
   PHONE_NATIVE_CAP,
@@ -22,8 +22,8 @@ import {
   type PhonePond,
   type PhonePondDetail,
   type PhonePondOrder,
-} from "../fleet/native-phone.js";
-import type { AwakeRules } from "../fleet/power-monitor.js";
+} from "./native-phone.js";
+import type { AwakeRules } from "../machine/power-monitor.js";
 import { chatTitle, distinctTitles, sessionLabel } from "../fleet/radar.js";
 import type { SendDefault } from "../fleet/send-default.js";
 import type { SplitWorker } from "../fleet/work-split.js";
