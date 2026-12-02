@@ -1030,7 +1030,7 @@ per-Mac key, an owner and a size cap exist there; a self-hosted relay or Firebas
 
 - _What._ Chats from a host app (the ones that can page) that moved in the last 30 days, at most 100, not archived or retired,
   clipped exactly as a history page is (`HistoryEntry`: text only, each clipped; images never leave the Mac). A chat keeps its
-  newest 7 pages of 50 entries. Code: `src/remote/history-cloud.ts` (`HistoryCloudSync`), driven by the bridge's pass in its own
+  newest 7 pages of 50 entries. Code: `src/remote/history-cloud.ts` (`HistoryCloudSync`), driven by the bridge's pass (`history-cloud-bridge.ts`) in its own
   task (30 s throttle, six chats a run, so a first upload spreads out and never holds a pass).
 - _Layout_ (kind `hist`, `channels/<id>/hist/<doc>`). `idx`: the index, `{v:1, chats:[{key, pages:[{f, t}] (oldest first),
 newest, complete, act}], seq, at}`; the only document that wakes readers (a change notice). A page: `<handle>-<f>`, where the

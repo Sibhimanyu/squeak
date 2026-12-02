@@ -1,40 +1,23 @@
-import { isUnclaimedHeadless } from "../fleet/active.js";
-import { PHONE_CALLS_CAP } from "../voice/phone-voice.js";
-import type { FrontTabs } from "../fleet/window-tabs.js";
+import * as publishing from "./publish.js";
+import { ACTIVE_PUBLISH_MS, CHANGE_PUBLISH_DELAY_MS } from "./publish.js";
+import * as watchers from "./watchers.js";
+import * as webAccount from "./web-account.js";
+import * as historyCloudBridge from "./history-cloud-bridge.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { logger } from "../utils/logger.js";
 import type { FleetSnapshot } from "../fleet/fleet-monitor.js";
-import { chatTitle, sessionLabel } from "../fleet/radar.js";
 import { resolveSendMode } from "../fleet/send-default.js";
 import type { QueueItem } from "../fleet/reply-types.js";
 import type { TranscriptResult } from "../fleet/transcript.js";
 import { replyMatchesTurn, routeOf, turnStamp, type ChatRoute } from "../channels/chat-route.js";
 import { workFolder as sessionWorkFolder } from "../fleet/session-folder.js";
 import { HISTORY_DELTA_ACTION, HISTORY_DELTA_CAP } from "./history-delta.js";
-import {
-  HistoryCloudSync,
-  newHistToken,
-  relayHistStore,
-  HIST_RETENTION_MS,
-  type HistCandidate,
-} from "./history-cloud.js";
+import { HistoryCloudSync } from "./history-cloud.js";
 import type { FleetSession } from "../fleet/types.js";
 import { NonceLedger, NONCE_WINDOW_MS } from "./nonce-ledger.js";
-import {
-  PHONE_GENERIC_CAP,
-  PHONE_RECENT_LIMIT,
-  PHONE_RECENT_MAX,
-  PHONE_WORKSPACE_LIMIT,
-  buildPhoneView,
-  recentSessions,
-  type PhoneAwakeInput,
-  type PhoneSessionFacts,
-  type PhoneView,
-  type PhoneVoiceInput,
-  type PhoneWorkspace,
-} from "./phone-view.js";
+import { PHONE_RECENT_LIMIT, PHONE_RECENT_MAX, recentSessions } from "./phone-view.js";
 import { PhoneSessionReader } from "./phone-view-facts.js";
 import { PHONE_PONDS2_CAP } from "./phone-view-pond.js";
 import { handleStart, handleNative } from "./commands/chat-start.js";
@@ -75,41 +58,14 @@ import type { AnswerCommand } from "../fleet/answer-command.js";
 import type { CloudLocation } from "../cloud/location.js";
 import { movePath, sealPhoneMove } from "../cloud/move.js";
 import type { ChannelDoc } from "../cloud/store.js";
-import type { ChatModel } from "../fleet/chat-models.js";
-import { SPLIT_WORKERS, type SplitWorker } from "../fleet/work-split.js";
 import { PhoneAttachments } from "../fleet/phone-attachments.js";
-import {
-  NATIVE_PERMISSION_MODES,
-  PHONE_NATIVE_CAP,
-  type NativeProjectChoice,
-  type PhoneHostThread,
-  type PhonePond,
-  type PhonePondDetail,
-  type PhonePondOrder,
-} from "./native-phone.js";
+import { type PhonePond, type PhonePondDetail, type PhonePondOrder } from "./native-phone.js";
 import { isNativeKey, nativeSessionId } from "../fleet/native-reply.js";
 import { MainRepoFinder, matchPond } from "./pond-match.js";
 import { condenseHistory, LIVE_STEP_CHARS, LIVE_STEPS, liveHistoryHandle, LiveTurnPublisher } from "./live-turn.js";
-import {
-  buildFlockThreadDoc,
-  flockThreadDoc,
-  PHONE_FLOCK_THREAD_CAP,
-  reduceFlockEvents,
-  type FlockReduction,
-} from "./flock-thread.js";
-import { flag } from "../squeak/flags.js";
-import { buildPondRoom, PHONE_POND_ROOM_CAP, pondRoomDoc } from "./pond-room.js";
-import { buildPondThreads, PHONE_POND_THREADS_CAP, pondThreadsDoc } from "./pond-threads.js";
+import { type FlockReduction } from "./flock-thread.js";
 import { SubagentFeedPublisher } from "./subagent-feed.js";
-import {
-  AccountTicketError,
-  DEVREQ_MAX_AGE_MS,
-  isAvatarJpeg,
-  readDeviceRequest,
-  type AccountRelay,
-} from "../cloud/account.js";
-import { sealToMember } from "../flotilla/crypto.js";
-import { generateChannel, open, pairingCode, seal } from "./remote-crypto.js";
+import { generateChannel, open, seal } from "./remote-crypto.js";
 import { writeJsonAtomic } from "../utils/json-file.js";
 import {
   type RemoteConfig,
@@ -223,36 +179,6 @@ export { PHONE_PONDS2_CAP, type PhoneViewPond } from "./phone-view-pond.js";
 const AUTO_ADD_PER_MINUTE = 5;
 const PONDS_REFRESH_MS = 30_000;
 const NATIVE_ICONS_REFRESH_MS = 60_000;
-/** A bare Squeak chat for a host-listed thread the snapshot lacks: enough to open it for history and queue, nothing more. */
-function hostThreadSession(thread: PhoneHostThread, pond: PhonePond): FleetSession {
-  return {
-    key: thread.key,
-    source: "squeak-native",
-    agent: "claude",
-    origin: "squeak",
-    sourceId: thread.key.replace(/^squeak-native:/, ""),
-    agentSessionId: null,
-    hostSessionId: null,
-    cwd: thread.cwd,
-    repoName: pond.name,
-    ...(pond.projectId ? { projectId: pond.projectId } : {}),
-    branch: thread.branch ?? null,
-    ...(thread.duckId ? { duckId: thread.duckId } : {}),
-    title: thread.title || null,
-    state: thread.state as FleetSession["state"],
-    detail: null,
-    lastActivityAt: thread.at,
-    transcriptPath: null,
-    contextPercent: null,
-    retired: false,
-    baseRef: null,
-    costUsd: null,
-    pid: null,
-    alive: false,
-    git: null,
-    stateSource: "squeak",
-  } as FleetSession;
-}
 
 /** The pond a phone has open is read at most this often, and never for longer than 3 s. */
 const POND_DETAIL_REFRESH_MS = 10_000;
@@ -272,12 +198,6 @@ const PRESENCE_WINDOW_MS = 60_000;
 const ALIVE_MIN_GAP_MS = 10_000;
 const ACTIVE_POLL_MS = 2_000;
 const IDLE_POLL_MS = 15_000;
-const ACTIVE_PUBLISH_MS = 3_000;
-const IDLE_PUBLISH_MS = 60_000;
-/** A change publishes after this long, so a burst of snapshots becomes one write. */
-const CHANGE_PUBLISH_DELAY_MS = 300;
-/** Even change-driven publishes keep this gap, to bound Firestore writes. */
-const CHANGE_PUBLISH_MIN_GAP_MS = 1_500;
 /**
  * A working chat's newest steps ride in the whole view, so each one used to re-seal and rewrite it (about one write per
  * 3 s per working chat while a phone looks). A step-only change now waits this long and coalesces into one trailing
@@ -285,8 +205,6 @@ const CHANGE_PUBLISH_MIN_GAP_MS = 1_500;
  * done, a question) still publishes on the 300 ms path.
  */
 const STEP_PUBLISH_MS = 10_000;
-/** Waits before retrying a failed change publish; after these the 60 s pass is the retry. */
-const PUBLISH_RETRY_MS = [5_000, 15_000];
 /** With a streaming store a pass runs on every change; this is only the safety net. */
 const STREAM_FALLBACK_MS = 60_000;
 /** The same safety net while the store says its stream is up and subscribed: a drop wakes a pass at once. */
@@ -303,9 +221,6 @@ const RESULT_SWEEP_EVERY_MS = 5 * 60_000;
 
 const ACTIVITY_LIMIT = 50;
 
-/** How often the linked owner's photo is looked up again. */
-const AVATAR_REFRESH_MS = 10 * 60_000;
-
 /** What a kind's handler is given once the gate has passed a message. */
 interface PhoneCall {
   config: RemoteConfig;
@@ -321,7 +236,7 @@ export class RemoteBridge {
   readonly deps: RemoteBridgeDependencies;
   readonly now: () => number;
   config: RemoteConfig | null;
-  private readonly pending = new Map<string, PendingPairing>();
+  readonly pending = new Map<string, PendingPairing>();
   private readonly nonces: NonceLedger;
   /**
    * Core phone kinds by name (`CORE_COMMAND_KINDS` minus "reply"; `command-kinds.test.ts` reads this list). A plain
@@ -407,30 +322,30 @@ export class RemoteBridge {
   ]);
   readonly lastStartAt = new Map<string, number>();
   /** The host's ponds, refreshed in the pass (the view is built synchronously); null = unknown, so the fields are absent. */
-  private nativeIconsCache: { at: number; value: Record<string, string> | null } = { at: 0, value: null };
+  nativeIconsCache: { at: number; value: Record<string, string> | null } = { at: 0, value: null };
   private readonly mainRepos = new MainRepoFinder();
   pondsCache: { at: number; value: PhonePond[] | null } = { at: 0, value: null };
   /** The sidebar's pond order and the open pond's page, read with the ponds; null = unknown (field absent). */
-  private pondOrderCache: PhonePondOrder | null = null;
-  private pondDetailCache: { at: number; id: string; value: PhonePondDetail | null } | null = null;
+  pondOrderCache: PhonePondOrder | null = null;
+  pondDetailCache: { at: number; id: string; value: PhonePondDetail | null } | null = null;
   /** The pond the phone's last presence said is open (its page), or null. */
-  private presencePond: string | null = null;
+  presencePond: string | null = null;
 
   private readonly activity: RemoteActivity[] = [];
-  private readonly reader: PhoneSessionReader;
+  readonly reader: PhoneSessionReader;
   readonly answerLimit = new AnswerRateLimit();
   /** Media in the channel now, by phone copy, so watching again reuses the upload. */
   /** Chats whose earlier-messages page is being read now: one at a time each. */
   readonly historyBusy = new Set<string>();
   /** The cloud copy of recent history (history-cloud.ts); made when the setting is on, on Squeak's hosted relay. */
-  private historyCloud: { sync: HistoryCloudSync; channel: string; token: string } | null = null;
-  private historyCloudAt = 0;
-  private historyCloudBusy = false;
+  historyCloud: { sync: HistoryCloudSync; channel: string; token: string } | null = null;
+  historyCloudAt = 0;
+  historyCloudBusy = false;
   readonly mediaUploads = new Map<string, { media: Record<string, unknown>; expiresAt: number }>();
   /** Devices with an upload under way: one at a time each. */
   readonly mediaBusy = new Set<string>();
   /** The keys of the last phone view that came from add-ons, for the publish hash. */
-  private addonViewKeys: string[] = [];
+  addonViewKeys: string[] = [];
   /** Voice samples: devices making one now, and when each last asked. */
   readonly sampleBusy = new Set<string>();
   readonly sampleAt = new Map<string, number>();
@@ -445,32 +360,32 @@ export class RemoteBridge {
   private aliveWrittenAt = 0;
   /** When own-account devices were last added without a code (`AUTO_ADD_PER_MINUTE`). */
   private autoAddTimes: number[] = [];
-  private lastPublishedAt = 0;
-  private lastPublished = "";
+  lastPublishedAt = 0;
+  lastPublished = "";
   private timer: NodeJS.Timeout | null = null;
   private busy = false;
-  private publishing = false;
-  private stopped = false;
+  publishing = false;
+  stopped = false;
   private unsubscribe: (() => void) | null = null;
-  private watching: { channelId: string; stops: Array<() => void> } | null = null;
+  watching: { channelId: string; stops: Array<() => void> } | null = null;
   /** A change arrived during a pass; run another as soon as it ends. */
   private dirty = false;
   /** The session the phone's last presence said it is watching in verbose mode. */
   presenceWatching: string | null = null;
   /** The pond whose thread list is published for the phone (`pond-threads.ts`), with what was last written. */
-  private pondThreadsOut: { pond: string; last: string } | null = null;
+  pondThreadsOut: { pond: string; last: string } | null = null;
   /** The keys in that list: chats a phone may open from it though they are not active or Recent. */
-  private pondThreadKeys = new Set<string>();
+  pondThreadKeys = new Set<string>();
   /** The member's thread the phone has open (`flock` in its presence), and the rows reduced from the pond's events. */
-  private presenceFlock: string | null = null;
+  presenceFlock: string | null = null;
   /** The pond whose Room the phone has open (`room` in its presence), and what was last written for it. */
-  private presenceRoom: string | null = null;
+  presenceRoom: string | null = null;
   roomOut: { pond: string; readAt: number; last: string } | null = null;
   flockOut: { pond: string; thread: string; reduced: FlockReduction; readAt: number; last: string } | null = null;
   /** Host-listed chats the fleet snapshot lacks (older than its newest 100), so they can be opened from the pond page. */
-  private pondHostSessions = new Map<string, FleetSession>();
+  pondHostSessions = new Map<string, FleetSession>();
   /** How many recent chats the phone asked for ("Show more"); a view preference, not a command. */
-  private recentWanted = PHONE_RECENT_LIMIT;
+  recentWanted = PHONE_RECENT_LIMIT;
   readonly attachments = new PhoneAttachments();
   readonly attachTimes = new Map<string, number[]>();
   private readonly live: LiveTurnPublisher | null;
@@ -479,17 +394,71 @@ export class RemoteBridge {
   private lastStepsSignature: string | null = null;
   private lastRecentSignature: string | null = null;
   /** Change publishes that failed in a row; drives the retry backoff. */
-  private publishFailures = 0;
+  publishFailures = 0;
   /** What the phone in front of this Mac said it can read (its presence `caps`). */
   phoneCaps: string[] = [];
   /** The counter every published document carries as `seq`, so a phone keeps only the newest. */
-  private seq = 0;
-  private lastRecentPublished = "";
+  seq = 0;
+  lastRecentPublished = "";
   /** A history document may exist, so clearing the live turn deletes it too. */
   private historyWritten = false;
-  private changeTimer: NodeJS.Timeout | null = null;
-  private avatarTimer: NodeJS.Timeout | null = null;
-  private changeDueAt = 0;
+  changeTimer: NodeJS.Timeout | null = null;
+  avatarTimer: NodeJS.Timeout | null = null;
+  changeDueAt = 0;
+
+  // publish.ts: moved verbatim (04.11b); each is this bridge's own method, so `this` stays the bridge.
+  readonly nudgePublish = publishing.nudgePublish;
+  readonly publishForChange = publishing.publishForChange;
+  readonly recentSignature = publishing.recentSignature;
+  readonly claudeAccountsView = publishing.claudeAccountsView;
+  readonly publish = publishing.publish;
+  readonly publishView = publishing.publishView;
+  readonly format = publishing.format;
+  readonly sealTrimmed = publishing.sealTrimmed;
+  readonly sealForPhone = publishing.sealForPhone;
+  readonly nextSeq = publishing.nextSeq;
+  readonly phoneViewParts = publishing.phoneViewParts;
+  readonly phoneView = publishing.phoneView;
+  readonly sessionFacts = publishing.sessionFacts;
+  readonly awakeInput = publishing.awakeInput;
+  readonly voiceInput = publishing.voiceInput;
+  readonly tabsForPhone = publishing.tabsForPhone;
+  readonly phoneNative = publishing.phoneNative;
+  readonly phoneProjectIcons = publishing.phoneProjectIcons;
+  readonly phoneChatModels = publishing.phoneChatModels;
+  readonly phoneRepos = publishing.phoneRepos;
+  readonly phoneWorkspaces = publishing.phoneWorkspaces;
+  // watchers.ts: moved verbatim (04.11b); each is this bridge's own method, so `this` stays the bridge.
+  readonly updatePondThreads = watchers.updatePondThreads;
+  readonly updatePondRoom = watchers.updatePondRoom;
+  readonly dropPondRoom = watchers.dropPondRoom;
+  readonly updateFlockThread = watchers.updateFlockThread;
+  readonly dropFlockThread = watchers.dropFlockThread;
+  readonly dropPondThreads = watchers.dropPondThreads;
+  readonly ensureWatches = watchers.ensureWatches;
+  readonly stopWatches = watchers.stopWatches;
+  // web-account.ts: moved verbatim (04.11b); each is this bridge's own method, so `this` stays the bridge.
+  readonly accountRelay = webAccount.accountRelay;
+  readonly accountState = webAccount.accountState;
+  readonly avatarFile = webAccount.avatarFile;
+  readonly avatarAt = webAccount.avatarAt;
+  readonly removeAvatar = webAccount.removeAvatar;
+  readonly startAvatarRefresh = webAccount.startAvatarRefresh;
+  readonly refreshAvatar = webAccount.refreshAvatar;
+  readonly accountAvatar = webAccount.accountAvatar;
+  readonly setAccountSettings = webAccount.setAccountSettings;
+  readonly unlinkAccount = webAccount.unlinkAccount;
+  readonly linkTicket = webAccount.linkTicket;
+  readonly linkAccountFromTicket = webAccount.linkAccountFromTicket;
+  readonly readDeviceRequests = webAccount.readDeviceRequests;
+  readonly answerDeviceRequest = webAccount.answerDeviceRequest;
+  // history-cloud-bridge.ts: moved verbatim (04.11b); each is this bridge's own method, so `this` stays the bridge.
+  readonly historyCloudAvailable = historyCloudBridge.historyCloudAvailable;
+  readonly historyCloudOn = historyCloudBridge.historyCloudOn;
+  readonly historyCloudFor = historyCloudBridge.historyCloudFor;
+  readonly historyCloudCandidates = historyCloudBridge.historyCloudCandidates;
+  readonly syncHistoryCloud = historyCloudBridge.syncHistoryCloud;
+  readonly purgeHistoryCloud = historyCloudBridge.purgeHistoryCloud;
 
   constructor(deps: RemoteBridgeDependencies) {
     this.deps = deps;
@@ -629,68 +598,6 @@ export class RemoteBridge {
     this.nudgePublish(0);
   }
 
-  nudgePublish(delayMs: number): void {
-    if (this.stopped || !this.config?.devices.some((device) => !device.revokedAt)) {
-      return;
-    }
-    const due = this.now() + delayMs;
-    // One pending publish; a sooner reason (a state change behind a step) moves it up.
-    if (this.changeTimer) {
-      if (due >= this.changeDueAt) {
-        return;
-      }
-      clearTimeout(this.changeTimer);
-    }
-    this.changeDueAt = due;
-    this.changeTimer = setTimeout(() => {
-      this.changeTimer = null;
-      void this.publishForChange();
-    }, delayMs);
-    this.changeTimer.unref?.();
-  }
-
-  private async publishForChange(): Promise<void> {
-    const config = this.config;
-    if (this.stopped || !config || !config.devices.some((device) => !device.revokedAt)) {
-      return;
-    }
-    const wait = this.lastPublishedAt + CHANGE_PUBLISH_MIN_GAP_MS - this.now();
-    if (wait > 0 || this.publishing) {
-      this.nudgePublish(Math.max(wait, CHANGE_PUBLISH_DELAY_MS));
-      return;
-    }
-    try {
-      await this.publish(config, true);
-      if (this.publishFailures > 0) {
-        logger.info("remote change publish recovered", { after: this.publishFailures });
-        this.publishFailures = 0;
-      }
-    } catch (error) {
-      this.publishFailures += 1;
-      logger.warn("remote change publish failed", { error: error instanceof Error ? error.message : String(error) });
-      // Retry soon rather than leaving the phone stale until the 60 s pass: 5 s, 15 s, then that pass.
-      const retry = PUBLISH_RETRY_MS[this.publishFailures - 1];
-      if (retry !== undefined) {
-        this.nudgePublish(retry);
-      }
-    }
-  }
-
-  /** What the phone's Recent list shows, cheaply: a change here publishes promptly like an active one. */
-  private recentSignature(snapshot: FleetSnapshot): string {
-    const { recent } = recentSessions(snapshot, this.phoneOpen() ? this.recentWanted : PHONE_RECENT_LIMIT, this.now());
-    return JSON.stringify(
-      recent.map((session) => [
-        session.key,
-        session.lastActivityAt,
-        session.state,
-        session.title,
-        session.closed ?? null,
-        session.detail,
-      ]),
-    );
-  }
-
   stop(): void {
     this.stopped = true;
     this.nonces.flush();
@@ -760,7 +667,7 @@ export class RemoteBridge {
   }
 
   /** What a QR code carries, and what a web account's approved device gets sealed to its own key. */
-  private pairingPayload(config: RemoteConfig): Record<string, unknown> {
+  pairingPayload(config: RemoteConfig): Record<string, unknown> {
     return {
       v: 1,
       // No Firebase on a Catalyst Mac: `p` (and `r`) are then absent.
@@ -821,7 +728,7 @@ export class RemoteBridge {
    * A device of the account this Mac is linked to is added without the code (the owner's choice, unless "Ask before
    * adding my own devices"): the exact approve path, then told at once (activity, Telegram/Cliq) so it can be revoked.
    */
-  private async autoAddOwnDevice(config: RemoteConfig, request: PendingPairing): Promise<void> {
+  async autoAddOwnDevice(config: RemoteConfig, request: PendingPairing): Promise<void> {
     // A second wall behind the relay's per-account limit: a stolen token cannot add more than a few keys a minute. A
     // request over the cap stays on the relay (it expires in 10 min) and is looked at again on a later pass.
     const now = this.now();
@@ -897,7 +804,7 @@ export class RemoteBridge {
 
   /* ---------- the loop ---------- */
 
-  private schedule(delayMs: number): void {
+  schedule(delayMs: number): void {
     if (this.stopped) {
       return;
     }
@@ -1008,252 +915,7 @@ export class RemoteBridge {
     return null;
   }
 
-  /**
-   * A pond's whole thread list, only while a phone that reads it has that pond open and this Mac knows the pond:
-   * written when it changes, deleted the moment the phone leaves, closes, or the Mac stops.
-   */
-  private async updatePondThreads(config: RemoteConfig): Promise<void> {
-    const pondId = this.presencePond;
-    const pond = pondId ? this.pondsCache.value?.find((candidate) => candidate.id === pondId) : undefined;
-    const allowed =
-      Boolean(this.deps.store.watch) &&
-      pond !== undefined &&
-      this.phoneCaps.includes(PHONE_POND_THREADS_CAP) &&
-      this.phoneOpen() &&
-      this.hasPairedPhone();
-    const out = this.pondThreadsOut;
-    if (!allowed || !pond) {
-      // The document goes at once; the keys stay while the phone is open, since opening a thread from the page
-      // leaves the pond page (an older thread opens through history, which needs its key to be known).
-      if (!this.phoneOpen()) {
-        this.pondThreadKeys = new Set();
-        this.pondHostSessions = new Map();
-      }
-      if (out) {
-        this.pondThreadsOut = null;
-        await this.deps.store.delete(this.channel(config, "live", pondThreadsDoc(out.pond)));
-      }
-      return;
-    }
-    if (out && out.pond !== pond.id) {
-      await this.deps.store.delete(this.channel(config, "live", pondThreadsDoc(out.pond)));
-    }
-    // The host's own list of the project's chats (bounded like every host read); a down host adds nothing.
-    const hostThreads = pond.projectId
-      ? ((await Promise.race([
-          this.deps.native?.projectThreads?.(pond.projectId).catch(() => null) ?? Promise.resolve(null),
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), 2_000).unref()),
-        ])) ?? [])
-      : [];
-    const doc = buildPondThreads(
-      pond,
-      this.deps.snapshot().sessions,
-      (session) => this.pondOf(session)?.id === pond.id,
-      (session) => chatTitle(session) ?? sessionLabel(session),
-      (session) => isUnclaimedHeadless(session),
-      hostThreads,
-      flag("ducksOwnBranch"),
-    );
-    const known = new Set(this.deps.snapshot().sessions.map((candidate) => candidate.key));
-    this.pondHostSessions = new Map(
-      hostThreads
-        .filter((thread) => !known.has(thread.key))
-        .map((thread) => [thread.key, hostThreadSession(thread, pond)] as const),
-    );
-    this.pondThreadKeys = new Set(doc.streams.flatMap((stream) => stream.threads.map((thread) => thread.key)));
-    // Other members' threads and this person's switches, from the pond itself (Flotilla), bounded like every host read.
-    const flock = await Promise.race([
-      this.deps.native?.pondFlock?.(pond.pondId ?? pond.id).catch(() => null) ?? Promise.resolve(null),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2_000).unref()),
-    ]);
-    if (flock) {
-      if (flock.threads.length) doc.flock = flock.threads;
-      doc.access = { canMessage: flock.canMessage, ...(flock.reason ? { reason: flock.reason } : {}) };
-    }
-    const body = JSON.stringify(doc);
-    if (out?.pond === pond.id && out.last === body) return;
-    this.pondThreadsOut = { pond: pond.id, last: body };
-    await this.deps.store.set(this.channel(config, "live", pondThreadsDoc(pond.id)), {
-      box: this.sealForPhone(config, { ...doc, seq: this.nextSeq() }),
-      at: this.now(),
-    });
-  }
-
-  /** The Room is read from the host at most this often while a phone has it open. */
-  private static readonly ROOM_READ_MS = 2_000;
-
-  /**
-   * The Room of the pond a phone has open (`pond-room.ts`): read from the host (an Owner's own) or from what the
-   * Owner's Mac published (a Member's), reduced to the rows the phone draws, written sealed into `live` when it
-   * changes and deleted the moment the phone leaves. Posting and Tasks are signed `pond` commands; nothing here writes.
-   */
-  private async updatePondRoom(config: RemoteConfig): Promise<void> {
-    const pond = this.presenceRoom
-      ? this.pondsCache.value?.find((candidate) => candidate.id === this.presenceRoom)
-      : undefined;
-    const native = this.deps.native;
-    const allowed =
-      Boolean(this.deps.store.watch) &&
-      pond !== undefined &&
-      Boolean(native?.roomPage) &&
-      this.phoneCaps.includes(PHONE_POND_ROOM_CAP) &&
-      this.phoneOpen() &&
-      this.hasPairedPhone();
-    const out = this.roomOut;
-    if (!allowed || !pond || !native?.roomPage) {
-      if (out) {
-        this.roomOut = null;
-        await this.deps.store.delete(this.channel(config, "live", pondRoomDoc(out.pond)));
-      }
-      return;
-    }
-    if (out && out.pond !== pond.id) {
-      await this.deps.store.delete(this.channel(config, "live", pondRoomDoc(out.pond)));
-    }
-    const current = out && out.pond === pond.id ? out : null;
-    if (current && this.now() - current.readAt < RemoteBridge.ROOM_READ_MS) return;
-    const read = await Promise.race([
-      native.roomPage(pond).catch(() => null),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_000).unref()),
-    ]);
-    if (!read) {
-      // The host cannot say: keep what the phone has, and look again later.
-      if (current) this.roomOut = { ...current, readAt: this.now() };
-      return;
-    }
-    const doc = buildPondRoom(pond.id, read);
-    const body = JSON.stringify(doc);
-    this.roomOut = { pond: pond.id, readAt: this.now(), last: body };
-    if (current && current.last === body) return;
-    await this.deps.store.set(this.channel(config, "live", pondRoomDoc(pond.id)), {
-      box: this.sealForPhone(config, { ...doc, seq: this.nextSeq() }),
-      at: this.now(),
-    });
-  }
-
-  /** Delete a published Room (stop, reset); best effort. */
-  private dropPondRoom(config: RemoteConfig | null): void {
-    const out = this.roomOut;
-    this.roomOut = null;
-    if (out && config)
-      void this.deps.store.delete(this.channel(config, "live", pondRoomDoc(out.pond))).catch(() => undefined);
-  }
-
-  /** Events of an open member thread are read at most this often. */
-  private static readonly FLOCK_READ_MS = 2_000;
-
-  /**
-   * A pond member's thread the phone has open: its events read through the pond (never from the starter's files),
-   * reduced to rows and written sealed into `live` when they change, deleted the moment the phone leaves, closes or
-   * loses `see`. Messaging is a separate signed `pond` command; nothing here can write to the thread.
-   */
-  private async updateFlockThread(config: RemoteConfig): Promise<void> {
-    const pondId = this.presencePond;
-    const pond = pondId ? this.pondsCache.value?.find((candidate) => candidate.id === pondId) : undefined;
-    const thread = this.presenceFlock;
-    const native = this.deps.native;
-    const allowed =
-      Boolean(this.deps.store.watch) &&
-      pond !== undefined &&
-      thread !== null &&
-      Boolean(native?.flockThread && native.flockEvents) &&
-      this.phoneCaps.includes(PHONE_FLOCK_THREAD_CAP) &&
-      this.phoneOpen() &&
-      this.hasPairedPhone();
-    const out = this.flockOut;
-    if (!allowed || !pond || !thread || !native?.flockThread || !native.flockEvents) {
-      if (out) {
-        this.flockOut = null;
-        await this.deps.store.delete(this.channel(config, "live", flockThreadDoc(out.thread)));
-      }
-      return;
-    }
-    const hostId = pond.pondId ?? pond.id;
-    if (out && out.thread !== thread) {
-      await this.deps.store.delete(this.channel(config, "live", flockThreadDoc(out.thread)));
-    }
-    const current = out && out.thread === thread && out.pond === pond.id ? out : null;
-    if (current && this.now() - current.readAt < RemoteBridge.FLOCK_READ_MS) return;
-    const bounded = <T>(promise: Promise<T | null>): Promise<T | null> =>
-      Promise.race([
-        promise.catch(() => null),
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_000).unref()),
-      ]);
-    const found = await bounded(native.flockThread(hostId, thread));
-    if (!found) {
-      // Not theirs to see (any more): nothing is published, and what was is taken back.
-      if (out) {
-        this.flockOut = null;
-        await this.deps.store.delete(this.channel(config, "live", flockThreadDoc(out.thread)));
-      }
-      return;
-    }
-    const before: FlockReduction = current?.reduced ?? { entries: [], state: null, lastSeq: 0 };
-    const read = await bounded(native.flockEvents(hostId, thread, before.lastSeq));
-    const reduced = read ? reduceFlockEvents(before, read.events) : before;
-    const doc = buildFlockThreadDoc(pond.id, found.thread, found.access, reduced);
-    const body = JSON.stringify(doc);
-    const unchanged = current !== null && current.last === body;
-    this.flockOut = { pond: pond.id, thread, reduced, readAt: this.now(), last: body };
-    if (unchanged) return;
-    await this.deps.store.set(this.channel(config, "live", flockThreadDoc(thread)), {
-      box: this.sealForPhone(config, { ...doc, seq: this.nextSeq() }),
-      at: this.now(),
-    });
-  }
-
-  private dropFlockThread(config: RemoteConfig | null): void {
-    const out = this.flockOut;
-    this.flockOut = null;
-    if (out && config)
-      void this.deps.store.delete(this.channel(config, "live", flockThreadDoc(out.thread))).catch(() => undefined);
-  }
-
-  /** Delete a published pond thread list (stop, reset); best effort. */
-  private dropPondThreads(config: RemoteConfig | null): void {
-    const out = this.pondThreadsOut;
-    this.pondThreadsOut = null;
-    this.pondThreadKeys = new Set();
-    this.pondHostSessions = new Map();
-    if (out && config)
-      void this.deps.store.delete(this.channel(config, "live", pondThreadsDoc(out.pond))).catch(() => undefined);
-  }
-
   /* ---------- streaming (Realtime Database) ---------- */
-
-  /** Watch what phones write: presence and commands (and device requests on Catalyst). One stream each. */
-  private ensureWatches(): void {
-    const watch = this.deps.store.watch?.bind(this.deps.store);
-    const config = this.config;
-    if (!watch || this.stopped || !config) {
-      if (!config) this.stopWatches();
-      return;
-    }
-    if (this.watching?.channelId === config.channelId) {
-      return;
-    }
-    this.stopWatches();
-    const onError = (error: Error) => {
-      logger.debug("remote watch dropped; reconnecting", { error: error.message });
-      // The safety pass may be minutes away while the stream was healthy: run one now, and it re-arms the 60 s net.
-      this.wake();
-    };
-    this.watching = {
-      channelId: config.channelId,
-      stops: [
-        this.channel(config, "state", "presence"),
-        this.channel(config, "commands"),
-        ...(this.deps.location?.()?.provider === "catalyst" ? [this.channel(config, "devreqs")] : []),
-      ].map((path) => watch(path, () => this.wake(), { onError })),
-    };
-  }
-
-  private stopWatches(): void {
-    for (const stop of this.watching?.stops ?? []) {
-      stop();
-    }
-    this.watching = null;
-  }
 
   /** At most every 30 s, and never longer than 3 s: a down host or Ponds off leaves the fields absent. */
   async refreshPonds(): Promise<void> {
@@ -1350,7 +1012,7 @@ export class RemoteBridge {
   }
 
   /** A phone wrote something: run a pass now (or right after the one running). */
-  private wake(): void {
+  wake(): void {
     if (this.stopped) {
       return;
     }
@@ -1805,7 +1467,7 @@ export class RemoteBridge {
    * What a phone may do with this chat, from who handles it here: a host app's chats take everything its replier
    * and the Mac's own readers offer; a Squeak chat replies and shows its changes. A phone draws exactly this.
    */
-  private actionsFor(session: FleetSession): string[] {
+  actionsFor(session: FleetSession): string[] {
     const route = this.routeOf(session);
     if (!route.handle) return [];
     const replier = this.deps.replier;
@@ -1834,764 +1496,19 @@ export class RemoteBridge {
   }
 
   /** Who the chat belongs to, for a phone's badge and words: the host's own label, or Squeak. */
-  private sourceOf(session: FleetSession): { id: string; label: string } | null {
+  sourceOf(session: FleetSession): { id: string; label: string } | null {
     return this.routeOf(session).source;
   }
 
   /* ---------- web accounts ---------- */
 
-  /** The relay's account client, only for a channel that lives on Catalyst. */
-  accountRelay(): AccountRelay | null {
-    if (this.deps.location?.()?.provider !== "catalyst") return null;
-    return this.deps.accountRelay?.() ?? null;
-  }
-
-  /** The linked account, for the Mac app's `GET /control/remote/account`. */
-  accountState(): {
-    linked: boolean;
-    email?: string;
-    askOwnDevices?: boolean;
-    keepHistoryInCloud?: boolean;
-    signInUrl?: string;
-    avatarAt?: number;
-  } {
-    const account = this.config?.account;
-    const location = this.deps.location?.() ?? null;
-    // The page a native app sends the browser to (the web app): the Catalyst app's own /app/index.html.
-    const signInUrl =
-      location?.provider === "catalyst" ? { signInUrl: `${new URL(location.relayUrl).origin}/app/index.html` } : {};
-    const avatarAt = account ? this.avatarAt() : null;
-    return account
-      ? {
-          linked: true,
-          email: account.email,
-          askOwnDevices: account.askOwnDevices === true,
-          ...(this.historyCloudAvailable() ? { keepHistoryInCloud: this.historyCloudOn() } : {}),
-          ...signInUrl,
-          ...(avatarAt ? { avatarAt } : {}),
-        }
-      : { linked: false, ...signInUrl };
-  }
-
   /* The linked owner's profile photo: kept beside remote.json as account-avatar.jpg (0600), fetched with the relay key. */
-
-  private avatarFile(): string {
-    return path.join(path.dirname(this.deps.configPath), "account-avatar.jpg");
-  }
-
-  /** When the cached photo last changed (ms), or null when there is none. */
-  private avatarAt(): number | null {
-    try {
-      return Math.floor(fs.statSync(this.avatarFile()).mtimeMs);
-    } catch {
-      return null;
-    }
-  }
-
-  private removeAvatar(): void {
-    try {
-      fs.rmSync(this.avatarFile(), { force: true });
-    } catch {
-      // Nothing to remove.
-    }
-  }
-
-  private startAvatarRefresh(): void {
-    if (this.avatarTimer) clearInterval(this.avatarTimer);
-    void this.refreshAvatar();
-    this.avatarTimer = setInterval(() => void this.refreshAvatar(), AVATAR_REFRESH_MS);
-    this.avatarTimer.unref?.();
-  }
-
-  /**
-   * Fetch the linked user's photo and keep it: replaced only when the bytes changed (so its mtime is "changed at"),
-   * deleted when the relay has none or no account is linked, kept as it is when the relay cannot be reached.
-   */
-  async refreshAvatar(): Promise<void> {
-    const account = this.config?.account;
-    const relay = account ? this.accountRelay() : null;
-    if (!account) {
-      this.removeAvatar();
-      return;
-    }
-    if (!relay) return;
-    try {
-      const bytes = await relay.fetchAvatar(account.userId);
-      if (this.config?.account?.userId !== account.userId) return; // unlinked or replaced while the request ran
-      if (!bytes) {
-        this.removeAvatar();
-        return;
-      }
-      const file = this.avatarFile();
-      try {
-        if (fs.readFileSync(file).equals(bytes)) return;
-      } catch {
-        // No cached copy yet.
-      }
-      fs.mkdirSync(path.dirname(file), { recursive: true });
-      const tmp = `${file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, bytes, { mode: 0o600 });
-      fs.renameSync(tmp, file);
-      this.nudgePublish(0);
-    } catch {
-      logger.info("account avatar not refreshed");
-    }
-  }
-
-  /** `GET /control/remote/account/avatar`: the cached photo (re-fetched first when asked), or null. */
-  async accountAvatar(refresh: boolean): Promise<Buffer | null> {
-    if (!this.config?.account) return null;
-    if (refresh) await this.refreshAvatar();
-    try {
-      const bytes = fs.readFileSync(this.avatarFile());
-      return isAvatarJpeg(bytes) ? bytes : null;
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * `POST /control/remote/account/settings` `{ askOwnDevices }` or `{ keepHistoryInCloud }`, strict: exactly one key, a
-   * boolean. Turning the cloud copy off deletes it.
-   */
-  setAccountSettings(body: unknown): { ok: boolean; reason?: string } {
-    const keys = body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : [];
-    if (keys.length === 1 && keys[0] === "keepHistoryInCloud") {
-      const on = (body as { keepHistoryInCloud?: unknown }).keepHistoryInCloud;
-      const account = this.config?.account;
-      if (typeof on !== "boolean") return { ok: false, reason: "Not a setting this Mac understands." };
-      if (!account) return { ok: false, reason: "No account is linked." };
-      if (!this.historyCloudAvailable()) return { ok: false, reason: "Squeak's cloud isn't connected on this Mac." };
-      if (on) delete account.keepHistoryInCloud;
-      else account.keepHistoryInCloud = false;
-      this.save();
-      if (!on) void this.purgeHistoryCloud();
-      else this.nudgePublish(0);
-      return { ok: true };
-    }
-    const value = (body as { askOwnDevices?: unknown } | null)?.askOwnDevices;
-    if (keys.length !== 1 || keys[0] !== "askOwnDevices" || typeof value !== "boolean")
-      return { ok: false, reason: "Not a setting this Mac understands." };
-    const account = this.config?.account;
-    if (!account) return { ok: false, reason: "No account is linked." };
-    if (value) account.askOwnDevices = true;
-    else delete account.askOwnDevices;
-    this.save();
-    void this.accountRelay()
-      ?.setAsk?.(value)
-      .catch(() => undefined);
-    return { ok: true };
-  }
 
   /* ---------- history in the cloud (Layer 2, history-cloud.ts) ---------- */
 
-  /** Only on Squeak's hosted relay with a linked account: the one place a per-Mac key, an owner and a size cap exist. */
-  private historyCloudAvailable(): boolean {
-    const location = this.deps.location?.() ?? null;
-    return location?.provider === "catalyst" && location.hosted === true && Boolean(this.config?.account);
-  }
-
-  /** The owner's choice: on unless they switched it off. */
-  private historyCloudOn(): boolean {
-    return this.config?.account?.keepHistoryInCloud !== false;
-  }
-
-  /** The sync for this channel, made once its write token is registered; null when unavailable or off. */
-  private async historyCloudFor(config: RemoteConfig): Promise<{ sync: HistoryCloudSync } | null> {
-    const location = this.deps.location?.() ?? null;
-    if (!this.historyCloudAvailable() || location?.provider !== "catalyst") return null;
-    const current = this.historyCloud;
-    if (current && current.channel === config.channelId && current.token === config.historyCloudToken) return current;
-    this.historyCloud = null;
-    const first = !config.historyCloudToken;
-    const token = config.historyCloudToken ?? newHistToken();
-    const store = relayHistStore({
-      baseUrl: location.relayUrl,
-      key: location.relayKey,
-      keyHeader: "x-squeak-mac-key",
-      channel: config.channelId,
-      token,
-    });
-    // The first token wins on the relay: when this Mac has one saved, the relay already holds it.
-    if (first) {
-      await store.register();
-      config.historyCloudToken = token;
-      this.save();
-    }
-    const sync = new HistoryCloudSync({
-      store,
-      seal: (value) => this.sealForPhone(config, value),
-      open: <T>(box: string) => {
-        try {
-          return open<T>(config.key, box);
-        } catch {
-          return null;
-        }
-      },
-      candidates: () => this.historyCloudCandidates(),
-      now: () => this.now(),
-      nextSeq: () => this.nextSeq(),
-    });
-    this.historyCloud = { sync, channel: config.channelId, token };
-    return this.historyCloud;
-  }
-
-  /** The chats to keep: any a phone could list (host chats; not archived or retired) that moved within the retention window. */
-  private historyCloudCandidates(): HistCandidate[] {
-    const snapshot = this.deps.snapshot();
-    const since = this.now() - HIST_RETENTION_MS;
-    const seen = new Set<string>();
-    const out: HistCandidate[] = [];
-    for (const session of [...snapshot.active, ...snapshot.sessions]) {
-      if (seen.has(session.key)) continue;
-      seen.add(session.key);
-      const read = this.historyReader(session);
-      const activityAt = Date.parse(session.lastActivityAt);
-      if (!read || !Number.isFinite(activityAt) || activityAt < since) continue;
-      if (session.archivedAt !== undefined || (session.workspaceRetired ?? session.retired)) continue;
-      if (isUnclaimedHeadless(session) || this.historyBusy.has(session.key)) continue;
-      out.push({
-        key: session.key,
-        activityAt,
-        read: (limit, before) => read(limit, before),
-      });
-    }
-    return out;
-  }
-
-  /** One throttled run of the cloud copy: every 30 s at most, one at a time, and never a reason to fail a pass. */
-  private async syncHistoryCloud(config: RemoteConfig): Promise<void> {
-    if (this.historyCloudBusy || this.now() - this.historyCloudAt < 30_000) return;
-    if (!this.historyCloudAvailable() || !this.historyCloudOn()) return;
-    this.historyCloudBusy = true;
-    try {
-      const target = await this.historyCloudFor(config);
-      const result = await target?.sync.run();
-      this.historyCloudAt = this.now() - (result?.more ? 30_000 : 0);
-    } catch (error) {
-      this.historyCloudAt = this.now();
-      logger.debug("history cloud failed", { error: error instanceof Error ? error.message : String(error) });
-    } finally {
-      this.historyCloudBusy = false;
-    }
-  }
-
-  /** Deletes the whole cloud copy (setting off, account unlinked, channel reset). Best effort; never throws. */
-  private async purgeHistoryCloud(): Promise<void> {
-    const config = this.config;
-    if (!config?.historyCloudToken) return;
-    try {
-      const location = this.deps.location?.() ?? null;
-      if (location?.provider !== "catalyst" || !location.hosted) return;
-      this.historyCloud = null;
-      const target = await this.historyCloudFor(config);
-      await target?.sync.purge();
-    } catch (error) {
-      logger.debug("history cloud purge failed", { error: error instanceof Error ? error.message : String(error) });
-    } finally {
-      this.historyCloud = null;
-    }
-  }
-
-  /** Unlink (the Mac app's route and the `accountUnlink` command). The relay first: the link is only cleared if it let go. */
-  async unlinkAccount(): Promise<{ ok: true } | { ok: false; reason: string }> {
-    const config = this.config;
-    if (!config?.account) return { ok: true };
-    const relay = this.accountRelay();
-    if (!relay)
-      return { ok: false, reason: "This Mac's channel is not on Catalyst, so there is no account to unlink." };
-    try {
-      await relay.unlink(config.channelId);
-    } catch {
-      return { ok: false, reason: "The relay did not answer. Try again in a moment." };
-    }
-    await this.purgeHistoryCloud();
-    delete config.historyCloudToken;
-    delete config.account; // takes askOwnDevices with it
-    this.removeAvatar();
-    this.save();
-    for (const [id, request] of this.pending) if (request.via === "account") this.pending.delete(id);
-    this.nudgePublish(0);
-    return { ok: true };
-  }
-
-  /**
-   * The one place a ticket links this Mac (the `accountLink` command and the Mac app's `POST /control/remote/account/link`):
-   * the relay confirms it, a different account replaces the old one, the link is saved and published.
-   */
-  async linkTicket(
-    config: RemoteConfig,
-    relay: AccountRelay,
-    ticket: string,
-  ): Promise<{ ok: true; email: string } | { ok: false; reason: string; log: string }> {
-    let linked: { userId: string; email: string };
-    try {
-      linked = await relay.link(ticket, config.channelId, this.macName());
-    } catch (error) {
-      if (error instanceof AccountTicketError)
-        return { ok: false, reason: "That sign-in expired. Sign in again.", log: "ticket refused" };
-      return { ok: false, reason: "The relay did not answer. Try again in a moment.", log: "relay failed" };
-    }
-    // Linking a different account replaces the old one: its pending requests are no longer anybody's to approve.
-    if (config.account && config.account.userId !== linked.userId) {
-      for (const [pid, request] of this.pending) if (request.via === "account") this.pending.delete(pid);
-    }
-    config.account = { userId: linked.userId, email: linked.email, linkedAt: new Date(this.now()).toISOString() };
-    this.save();
-    this.removeAvatar(); // another account's photo must not outlive its link
-    void this.refreshAvatar();
-    this.stopWatches();
-    this.nudgePublish(0);
-    this.schedule(0);
-    return { ok: true, email: linked.email };
-  }
-
-  /**
-   * The Mac app's sign-in: `POST /control/remote/account/link` `{ ticket }`. Makes the channel first if this Mac has none
-   * (Catalyst only: on Firebase or with no cloud there is no account to link).
-   */
-  async linkAccountFromTicket(ticket: unknown): Promise<{ ok: true; email: string } | { ok: false; reason: string }> {
-    const relay = this.accountRelay();
-    if (!relay) return { ok: false, reason: "Squeak isn't set up for the cloud yet." };
-    if (typeof ticket !== "string" || ticket.length === 0 || ticket.length > 512) {
-      return { ok: false, reason: "That sign-in could not be read. Sign in again." };
-    }
-    const config = this.config ?? this.createChannel();
-    const linked = await this.linkTicket(config, relay, ticket);
-    if (!linked.ok) {
-      logger.info("remote account link refused", { detail: linked.log });
-      return { ok: false, reason: linked.reason };
-    }
-    logger.info("remote account linked", { detail: "app" });
-    return { ok: true, email: linked.email };
-  }
-
-  /**
-   * The relay's `devreqs` (a browser signed in to the linked account asking in): each is dropped (deleted) when it
-   * belongs to another user, is older than 10 minutes or is malformed; the rest are the linked account's own devices:
-   * added without a code, or (askOwnDevices) held in the same pending list as a QR pairing request with its
-   * six-digit code, whether or not the pairing window is open.
-   */
-  private async readDeviceRequests(config: RemoteConfig): Promise<void> {
-    const account = config.account;
-    if (!account || this.deps.location?.()?.provider !== "catalyst") return;
-    const now = this.now();
-    const relay = this.accountRelay();
-    if (!relay) return;
-    const listed = await relay.listDocs(this.channel(config, "devreqs"));
-    const seen = new Set<string>();
-    for (const { id, doc } of listed) {
-      const request = readDeviceRequest(id, doc);
-      const drop = () => relay.deleteDoc(this.channel(config, "devreqs", id)).catch(() => undefined);
-      if (!request || request.userId !== account.userId || now - request.at > DEVREQ_MAX_AGE_MS) {
-        await drop();
-        continue;
-      }
-      if (config.devices.some((device) => device.id === id && !device.revokedAt)) {
-        await drop();
-        continue;
-      }
-      seen.add(id);
-      if (this.pending.has(id)) continue;
-      const pending: PendingPairing = {
-        id,
-        name: request.name,
-        publicKey: request.publicKey,
-        code: pairingCode(request.publicKey),
-        requestedAt: new Date(now).toISOString(),
-        via: "account",
-        email: request.email,
-        boxKey: request.boxKey,
-      };
-      if (account.askOwnDevices !== true) {
-        // Same account (checked above): no code needed. A failed answer leaves the request on the relay to retry.
-        await this.autoAddOwnDevice(config, pending).catch(() => undefined);
-        continue;
-      }
-      this.pending.set(id, pending);
-    }
-    // A request the relay no longer holds (expired there, or answered) is not the Mac's to approve.
-    for (const [id, request] of this.pending) if (request.via === "account" && !seen.has(id)) this.pending.delete(id);
-  }
-
-  /** Answer one device request: the pairing payload sealed to its `boxKey` when approved, `{ denied: true }` otherwise. */
-  private async answerDeviceRequest(config: RemoteConfig, request: PendingPairing, approved: boolean): Promise<void> {
-    const relay = this.accountRelay();
-    if (!relay) return;
-    const doc =
-      approved && request.boxKey
-        ? { box: sealToMember(request.boxKey, this.pairingPayload(config)) }
-        : { denied: true };
-    await relay.putDoc(this.channel(config, "devresults", request.id), doc);
-    await relay.deleteDoc(this.channel(config, "devreqs", request.id)).catch(() => undefined);
-  }
-
-  private claudeAccountsView(): { claudeAccounts?: unknown } {
-    if (!this.deps.claudeAccounts) return {};
-    const state = this.deps.claudeAccounts.state();
-    return state ? { claudeAccounts: state } : {};
-  }
-
-  /** The phone's whole view, encrypted. Written only when it changed. */
-  private async publish(config: RemoteConfig, force = false): Promise<void> {
-    const interval = this.phoneOpen() ? ACTIVE_PUBLISH_MS : IDLE_PUBLISH_MS;
-    if (this.publishing || (!force && this.now() - this.lastPublishedAt < interval)) {
-      return;
-    }
-    this.publishing = true;
-    try {
-      await this.publishView(config);
-    } finally {
-      this.publishing = false;
-    }
-  }
-
-  private async publishView(config: RemoteConfig): Promise<void> {
-    const view = this.phoneView();
-    const format = this.format();
-    // Readings' ages are drawn on the phone from observedAt, so an unchanged
-    // reading must not republish the snapshot just because it was re-read.
-    const core =
-      JSON.stringify(view.sessions) +
-      JSON.stringify(this.addonViewKeys.map((key) => (view as Record<string, unknown>)[key] ?? null)) +
-      JSON.stringify(view.duck) +
-      JSON.stringify(view.keepAwake) +
-      JSON.stringify(view.awakeUntil) +
-      JSON.stringify(view.awakeLid) +
-      JSON.stringify(view.awakeLidReady) +
-      JSON.stringify(view.awakeSafety) +
-      JSON.stringify(view.macPower) +
-      JSON.stringify(view.macHeat) +
-      JSON.stringify(view.awakeLidActions) +
-      JSON.stringify(view.awakeOpenActions) +
-      JSON.stringify(view.awakeRules) +
-      JSON.stringify(view.awakeLastEnd) +
-      JSON.stringify(view.awakeSleepProblem) +
-      JSON.stringify(view.hotspot) +
-      JSON.stringify(view.notify) +
-      JSON.stringify(view.sendDefault) +
-      JSON.stringify(view.claudeAccounts) +
-      JSON.stringify(view.presets) +
-      JSON.stringify(view.voice) +
-      JSON.stringify(view.telegramAvatar) +
-      JSON.stringify(view.account) +
-      JSON.stringify(view.channelsSetup) +
-      JSON.stringify(view.macControls) +
-      JSON.stringify(view.local) +
-      JSON.stringify(view.usage, (key, value: unknown) => (key === "observedAt" ? undefined : value));
-    const { recent, recentMore, workspaces, projectIcons, chatModels, chatWorkers, ...rest } = view;
-    const lists = JSON.stringify([
-      recent,
-      recentMore,
-      workspaces ?? null,
-      projectIcons ?? null,
-      chatModels ?? null,
-      chatWorkers ?? null,
-    ]);
-    const kind = `${format.split ? "split" : "whole"}|${format.compress ? "z" : "plain"}|`;
-    const serialized = kind + core + (format.split ? "" : lists);
-    if (format.split) {
-      // The recent list and the workspaces change rarely and are most of the
-      // view's size, so a phone that reads them apart gets them only when
-      // they change. Written first, so the view never names a list not there.
-      if (kind + lists !== this.lastRecentPublished) {
-        const box = this.sealTrimmed(
-          config,
-          (keep) => ({
-            v: 1,
-            recent: recent.slice(0, keep),
-            recentMore,
-            ...(workspaces ? { workspaces } : {}),
-            ...(projectIcons ? { projectIcons } : {}),
-            ...(chatModels ? { chatModels } : {}),
-            ...(chatWorkers ? { chatWorkers } : {}),
-            seq: this.nextSeq(),
-          }),
-          recent.length,
-        );
-        await this.deps.store.set(this.channel(config, "state", "recent"), { box, at: this.now() });
-        logger.debug("remote recent published", { bytes: box.length });
-        this.lastRecentPublished = kind + lists;
-      }
-    } else {
-      this.lastRecentPublished = "";
-    }
-    if (serialized === this.lastPublished) {
-      return;
-    }
-    // The icons go only in the recent document: the whole format has size limits and no room for them.
-    const box = this.sealTrimmed(
-      config,
-      (keep) =>
-        format.split
-          ? { ...rest, split: true, seq: this.nextSeq() }
-          : {
-              ...rest,
-              recent: recent.slice(0, keep),
-              recentMore,
-              ...(workspaces ? { workspaces } : {}),
-              seq: this.nextSeq(),
-            },
-      recent.length,
-    );
-    await this.deps.store.set(this.channel(config, "state", "snapshot"), { box, at: this.now() });
-    logger.debug("remote snapshot published", {
-      bytes: box.length,
-      split: format.split,
-      compressed: format.compress,
-      sinceLastMs: this.lastPublishedAt ? this.now() - this.lastPublishedAt : null,
-      phoneOpen: this.phoneOpen(),
-    });
-    this.lastPublished = serialized;
-    this.lastPublishedAt = this.now();
-  }
-
-  /**
-   * How to write for the phone in front of this Mac: compressed ("z") and
-   * with the recent list and the live turn's history apart ("split"), each
-   * only when its presence says it reads them, and only on the Realtime
-   * Database (Firestore's rules have no `recent`). Anything else, or an older
-   * phone, gets the original format.
-   */
-  private format(): { compress: boolean; split: boolean } {
-    const streaming = Boolean(this.deps.store.watch);
-    return {
-      compress: streaming && this.phoneCaps.includes("z"),
-      split: streaming && this.phoneCaps.includes("split"),
-    };
-  }
-
-  /**
-   * Seals a document built for the whole list of `total` recent chats.
-   */
-  private sealTrimmed(config: RemoteConfig, build: (keep: number) => unknown, total: number): string {
-    return this.sealForPhone(config, build(total));
-  }
-
-  sealForPhone(config: RemoteConfig, value: unknown): string {
-    return seal(config.key, value, { compress: this.format().compress });
-  }
-
-  /** Increasing across restarts too: never below the clock. */
-  nextSeq(): number {
-    this.seq = Math.max(this.seq + 1, this.now());
-    return this.seq;
-  }
-
-  /** The phone's view in the split format: the snapshot and the recent document, each as published. */
-  phoneViewParts() {
-    const { recent, recentMore, workspaces, projectIcons, chatModels, chatWorkers, ...rest } = this.phoneView();
-    return {
-      snapshot: { ...rest, split: true as const },
-      recent: {
-        v: 1 as const,
-        recent,
-        recentMore,
-        ...(workspaces ? { workspaces } : {}),
-        ...(projectIcons ? { projectIcons } : {}),
-        ...(chatModels ? { chatModels } : {}),
-        ...(chatWorkers ? { chatWorkers } : {}),
-      },
-    };
-  }
-
-  phoneView(): PhoneView {
-    const snapshot = this.deps.snapshot();
-    const recentLimit = this.phoneOpen() ? this.recentWanted : PHONE_RECENT_LIMIT;
-    const { recent } = recentSessions(snapshot, recentLimit, this.now());
-    const addonFields = this.deps.addonPhone?.viewFields(snapshot, this.phoneCaps) ?? {};
-    this.addonViewKeys = Object.keys(addonFields).sort();
-    const facts = new Map<string, PhoneSessionFacts>();
-    for (const session of [...snapshot.active, ...recent]) {
-      facts.set(session.key, this.sessionFacts(session));
-    }
-    const deps = this.deps;
-    const detail = this.pondDetailCache;
-    const claudeAccounts = deps.claudeAccounts?.state();
-    return buildPhoneView({
-      now: this.now(),
-      macName: this.macName(),
-      caps: this.phoneCaps,
-      recentLimit,
-      fleet: snapshot,
-      claudeLimits: deps.claudeLimits?.() ?? null,
-      awake: this.awakeInput(),
-      hotspot: deps.hotspot ? { value: deps.hotspot.state() } : null,
-      notify: deps.notify ? { value: deps.notify.state() } : null,
-      addons: deps.addons ? { value: deps.addons() } : null,
-      sendDefault: deps.sendDefault ? { value: deps.sendDefault.state() } : null,
-      claudeAccounts: claudeAccounts ? { value: claudeAccounts } : null,
-      presets: deps.presets ? { value: deps.presets.state() } : null,
-      voice: deps.voice ? { value: this.voiceInput(deps.voice) } : null,
-      telegramAvatar: Boolean(deps.telegramAvatar),
-      account: this.config?.account ? { email: this.config.account.email } : null,
-      channelsSetup: deps.channelsSetup ? { value: deps.channelsSetup.state() } : null,
-      usageStats: Boolean(deps.stats),
-      workSteps: Boolean(deps.replier.workBetween && deps.verbose !== false),
-      macControls: deps.controls ? { value: deps.controls.state() } : null,
-      local: deps.localEndpoint?.() ?? null,
-      workspaces: deps.newChat ? { value: this.phoneWorkspaces() } : null,
-      repos: this.phoneRepos(),
-      projectIcons: this.phoneProjectIcons(),
-      chatModels: this.phoneChatModels(),
-      native: this.phoneNative(),
-      ponds: {
-        ponds: this.pondsCache.value,
-        order: this.pondOrderCache,
-        detail: detail?.value && detail.id === this.presencePond ? detail.value : null,
-      },
-      ducksOwn: flag("ducksOwnBranch"),
-      addonFields,
-      facts,
-    });
-  }
-
-  /** What one chat's row reads from the daemon's readers; the pure builder shapes it (phone-view.ts). */
-  private sessionFacts(session: FleetSession): PhoneSessionFacts {
-    const conductorSessionId = session.hostSessionId;
-    const handle = this.handleOf(session);
-    return {
-      handle,
-      message: handle ? this.reader.message(handle, session.lastActivityAt) : null,
-      source: this.sourceOf(session),
-      actions: handle ? this.actionsFor(session) : null,
-      pond: this.pondOf(session),
-      turnId: handle ? turnStamp(this.deps.replier, handle, "id") : null,
-      lastUser: conductorSessionId ? this.reader.lastUserFor(conductorSessionId, session.lastActivityAt) : {},
-      activity: session.state === "working" ? this.reader.activityFor(session) : null,
-      background: this.reader.backgroundFor(session),
-      compacting: Boolean(
-        session.state === "working" && conductorSessionId && this.deps.replier.isCompacting?.(conductorSessionId),
-      ),
-      question: session.state === "awaiting_input" ? this.reader.questionFor(session) : null,
-      nativeRequest:
-        session.nativeRequest && this.phoneCaps.includes(PHONE_NATIVE_CAP)
-          ? this.reader.nativeRequestView(session)
-          : {},
-      failure:
-        session.state === "error" && conductorSessionId
-          ? this.reader.failure(conductorSessionId, session.lastActivityAt)
-          : null,
-      addonFields: this.deps.addonPhone?.sessionFields(session) ?? {},
-    };
-  }
-
-  /** The awake session's readings; null when this Mac has none (phones then hide it). */
-  private awakeInput(): PhoneAwakeInput | null {
-    const awake = this.deps.awake;
-    if (!awake) {
-      return null;
-    }
-    return {
-      state: awake.state(),
-      lidReady: Boolean(awake.lidReady?.()),
-      power: awake.power?.() ?? null,
-      heat: awake.heat?.() ?? null,
-      lidActions: awake.lidActions ? { value: awake.lidActions() } : null,
-      openActions: awake.openActions ? { value: awake.openActions() } : null,
-      rules: awake.rules ? { value: awake.rules() } : null,
-      lastEnd: awake.lastEnd?.() ?? null,
-      sleepProblem: awake.sleepProblem?.() ?? null,
-    };
-  }
-
-  /** The voice page's readings; the calls log only for a phone that named `calls`, and it never breaks the view. */
-  private voiceInput(voice: NonNullable<RemoteBridgeDependencies["voice"]>): PhoneVoiceInput {
-    const state = voice.state();
-    // A phone is offered the sample only when this Mac can make one and leave media in the channel.
-    const canSample = Boolean(voice.preview && this.deps.store.watch);
-    let calls: PhoneVoiceInput["calls"] = null;
-    if (voice.calls && this.phoneCaps.includes(PHONE_CALLS_CAP) && typeof state === "object" && state !== null) {
-      try {
-        calls = { value: voice.calls() };
-      } catch (error) {
-        logger.debug("could not list calls", { error: error instanceof Error ? error.message : String(error) });
-      }
-    }
-    return { state, calls, canSample };
-  }
-
-  /** Front-app tabs in the shape this phone reads: a host's own kind becomes `groups` for a phone that knows it. */
-  tabsForPhone(tabs: FrontTabs): FrontTabs {
-    if (!this.phoneCaps.includes(PHONE_GENERIC_CAP) || tabs.kind === "tabs" || tabs.kind === "none") return tabs;
-    return { ...tabs, kind: "groups" };
-  }
-
-  /** Projects and workspaces a Squeak chat can start in, and the models; only for a phone that names `native`. */
-  private phoneNative(): {
-    nativeProjects?: NativeProjectChoice[];
-    nativeModels?: ChatModel[];
-    nativePermissionModes?: string[];
-  } {
-    const native = this.deps.native;
-    if (!native || !this.phoneCaps.includes(PHONE_NATIVE_CAP)) {
-      return {};
-    }
-    try {
-      const projects = native.projects().map(({ id, name, workspaces }) => ({ id, name, workspaces }));
-      const models = native.models();
-      return {
-        nativeProjects: projects,
-        ...(models.length > 0 ? { nativeModels: models } : {}),
-        nativePermissionModes: [...NATIVE_PERMISSION_MODES, ...(native.allowBypass() ? ["bypassPermissions"] : [])],
-      };
-    } catch {
-      return {};
-    }
-  }
-
-  /** The icon Conductor shows for each repository, so the phone can mark a project with it; absent when there are none. */
-  private phoneProjectIcons(): { projectIcons?: Record<string, string> } {
-    try {
-      // Squeak's own icon wins over Conductor's for the same key: it is the one the person chose.
-      const icons = { ...(this.deps.projectIcons?.() ?? {}), ...(this.nativeIconsCache.value ?? {}) };
-      return Object.keys(icons).length > 0 ? { projectIcons: icons } : {};
-    } catch {
-      return {};
-    }
-  }
-
-  /** The models a new chat can start with, as Conductor's picker lists them; absent when this Mac cannot choose one. */
-  private phoneChatModels(): { chatModels?: ChatModel[]; chatWorkers?: SplitWorker[] } {
-    try {
-      const models = this.deps.newChat?.models?.() ?? [];
-      // The workers say this Mac reads a start's `split`; a phone shows "Split the work" only with them.
-      return models.length > 0
-        ? { chatModels: models, ...(models.some((m) => m.agent === "claude") ? { chatWorkers: SPLIT_WORKERS } : {}) }
-        : {};
-    } catch {
-      return {};
-    }
-  }
-
-  private phoneRepos(): { repos?: Array<{ id: string; name: string }> } {
-    const actions = this.deps.workspaceActions;
-    if (!actions) return {};
-    try {
-      return { repos: actions.repos().slice(0, 30) };
-    } catch {
-      return {};
-    }
-  }
-
-  phoneWorkspaces(): PhoneWorkspace[] {
-    try {
-      return (this.deps.newChat?.workspaces() ?? []).slice(0, PHONE_WORKSPACE_LIMIT).map((workspace) => ({
-        id: workspace.id,
-        label: `${workspace.repoName} · ${workspace.branch}`,
-        defaultAgent: workspace.defaultAgent,
-      }));
-    } catch (error) {
-      logger.debug("could not list workspaces for the phone", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return [];
-    }
-  }
-
   /* ---------- bookkeeping ---------- */
 
-  private createChannel(): RemoteConfig {
+  createChannel(): RemoteConfig {
     const generated = generateChannel();
     const preferred = this.deps.preferredChannelId?.() ?? null;
     const channelId = preferred && /^[A-Za-z0-9_-]{22,64}$/.test(preferred) ? preferred : generated.channelId;
@@ -2601,7 +1518,7 @@ export class RemoteBridge {
     return this.config;
   }
 
-  private save(): void {
+  save(): void {
     if (!this.config) {
       return;
     }
@@ -2617,7 +1534,7 @@ export class RemoteBridge {
     logger.info("remote command", { device, outcome, detail });
   }
 
-  private macName(): string {
+  macName(): string {
     return this.deps.macName ?? os.hostname().replace(/\.local$/, "");
   }
 }
