@@ -29,11 +29,11 @@ import Testing
         return d
     }
 
-    @Test func theFlagIsOffByDefaultAndEachValuePicksItsPath() {
+    @Test func theFlagIsOnByDefaultAndEachValuePicksItsPath() {
         let d = defaults()
         #expect(SidebarStreamsFlag.key == "sidebarStreams")
-        #expect(SidebarStreamsFlag.isOn(d) == false)
-        #expect(SidebarStreamsFlag.layout(d) == .classic)
+        #expect(SidebarStreamsFlag.isOn(d) == true)
+        #expect(SidebarStreamsFlag.layout(d) == .streams)
         d.set(true, forKey: "sidebarStreams")
         #expect(SidebarStreamsFlag.layout(d) == .streams)
         d.set(false, forKey: "sidebarStreams")
