@@ -203,6 +203,10 @@ export function lineOf(pond: PondSummary, data: PondData): string {
 
 export type RoomItem =
   | { kind: "message"; id: string; mine: boolean; author: string; text: string; at: number; post: RoomPost }
+  /** 16.5b: Squeak's one-line trace of a direct-chat turn, collapsed; `full` opens in place under Details. */
+  | { kind: "trace"; id: string; duck: string; text: string; full: string; at: number }
+  /** 16.5b: a Duck's message to another Duck: the summary, collapsed; `full` opens in place. */
+  | { kind: "relay"; id: string; duck: string; to: string; text: string; full: string; at: number }
   | {
       kind: "state";
       id: string;
@@ -221,6 +225,22 @@ export function roomItems(data: PondData, selfId: string, selfName: string): Roo
     if (post.kind === "message" && post.author.kind === "person") {
       const mine = post.author.id !== null ? post.author.id === selfId : post.author.name === selfName;
       return { kind: "message", id: post.id, mine, author: post.author.name, text: post.text, at: post.at, post };
+    }
+    if (post.onBehalf) {
+      const full = post.fullBody ?? post.text;
+      return { kind: "trace", id: post.id, duck: post.author.name, text: oneLine(post.text, 160), full, at: post.at };
+    }
+    if (post.toName && post.summary) {
+      const full = post.fullBody ?? post.text;
+      return {
+        kind: "relay",
+        id: post.id,
+        duck: post.author.name,
+        to: post.toName,
+        text: oneLine(post.summary, 160),
+        full,
+        at: post.at,
+      };
     }
     return {
       kind: "state",

@@ -38,6 +38,14 @@ export interface RoomPost {
   /** Canvases a Duck made: the web names them and says "Open on your Mac". */
   canvases: { id: string; title: string; kind: string }[];
   replyTo: string | null;
+  /** 16.5b: the Duck's turn the post came from; null on a post from an Owner Mac that does not send it. */
+  turnId: string | null;
+  /** 16.5b: Squeak wrote it for the Duck. Only a trace line ("Upma changed the timer for Sibhi") travels, so this is a trace. */
+  onBehalf: boolean;
+  /** 16.5b: Duck-to-Duck: the receiving Duck's name, a plain summary, and the whole message. All null on any other post. */
+  toName: string | null;
+  summary: string | null;
+  fullBody: string | null;
   at: number;
 }
 
@@ -69,6 +77,11 @@ export function readRoomPost(value: unknown, feedSeq: number): RoomPost | null {
     card: doc.card ?? null,
     canvases: (doc.canvases ?? []).map((c) => ({ id: c.id, title: c.title, kind: c.kind })),
     replyTo: doc.replyTo ?? null,
+    turnId: doc.turnId ?? null,
+    onBehalf: doc.onBehalf === true,
+    toName: doc.toName ?? null,
+    summary: doc.summary ?? null,
+    fullBody: doc.fullBody ?? null,
     at: doc.at,
   };
 }
@@ -94,6 +107,11 @@ export function readMemberPost(value: unknown, feedSeq: number, from: { id: stri
     card: null,
     canvases: [],
     replyTo: doc.replyTo ?? null,
+    turnId: null,
+    onBehalf: false,
+    toName: null,
+    summary: null,
+    fullBody: null,
     at: doc.at,
   };
 }

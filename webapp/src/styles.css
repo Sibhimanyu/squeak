@@ -740,6 +740,24 @@ button:disabled {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.state-line.folded {
+  align-items: flex-start;
+  font-size: 13px;
+}
+.state-line.trace {
+  background: transparent;
+}
+.fold-toggle {
+  font-size: 12.5px;
+}
+.fold-more {
+  display: block;
+  margin-top: 6px;
+  color: var(--ink);
+  line-height: 20px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .mac-line {
   margin-top: 2px;
 }

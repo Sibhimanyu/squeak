@@ -14,6 +14,8 @@ export const readStanding = (v: unknown): Standing | undefined => (v === "left" 
 
 export const ROOM_MAX_TEXT = 500;
 export const ROOM_DETAIL_MAX = 4000;
+/** The most of a Duck-to-Duck summary a document carries. */
+export const ROOM_SUMMARY_MAX = 600;
 /** Most canvas cards one done line carries. */
 export const ROOM_CANVAS_CARDS_MAX = 6;
 
@@ -102,6 +104,16 @@ export interface RoomDoc {
   card?: RoomCard;
   /** The canvases a Duck's Task made or changed (a `done` line); a Member views them, never edits. */
   canvases?: RoomCanvasDoc[];
+  /** 16.5b: the Duck's turn the post came from (the host's bare turn id). Optional: older documents carry none. */
+  turnId?: string;
+  /** 16.5b: Squeak wrote the line for the Duck. The only such post that travels is a trace line (its id is hashed). */
+  onBehalf?: true;
+  /** 16.5b: the receiving Duck's name on a Duck-to-Duck post (never its chat id, which stays on the Owner's Mac). */
+  toName?: string;
+  /** 16.5b: a Duck-to-Duck message in one or two plain sentences; with `fullBody` it draws collapsed. */
+  summary?: string;
+  /** 16.5b: the whole Duck-to-Duck message, shown when the line is opened. */
+  fullBody?: string;
   /** The `plan` card a person's comment is on. */
   replyTo?: string;
   /** 19.1: the post that starts the thread this post is in (a reply's is the root post's id; a Task's thread is its card post). */
@@ -192,6 +204,12 @@ export function readRoomDoc(v: unknown): RoomDoc | null {
   const reactions = readReactions(v.reactions);
   const editedAt = stamp(v.editedAt);
   const deletedAt = stamp(v.deletedAt);
+  const turnId = typeof v.turnId === "string" && v.turnId && v.turnId.length <= 200 ? v.turnId : "";
+  const toName = typeof v.toName === "string" && v.toName.trim() && v.toName.length <= 100 ? v.toName : "";
+  const summary =
+    typeof v.summary === "string" && v.summary.trim() && v.summary.length <= ROOM_SUMMARY_MAX ? v.summary : "";
+  const fullBody =
+    typeof v.fullBody === "string" && v.fullBody.trim() && v.fullBody.length <= ROOM_DETAIL_MAX * 2 ? v.fullBody : "";
   return {
     v: 1,
     seq: v.seq,
@@ -208,6 +226,11 @@ export function readRoomDoc(v: unknown): RoomDoc | null {
     ...(detail ? { detail } : {}),
     ...(card ? { card } : {}),
     ...(canvases.length > 0 ? { canvases } : {}),
+    ...(turnId ? { turnId } : {}),
+    ...(v.onBehalf === true ? { onBehalf: true as const } : {}),
+    ...(toName ? { toName } : {}),
+    ...(summary ? { summary } : {}),
+    ...(fullBody ? { fullBody } : {}),
     ...(replyTo ? { replyTo } : {}),
     ...(threadOf ? { threadOf } : {}),
     ...(Object.keys(reactions).length > 0 ? { reactions } : {}),
@@ -359,6 +382,9 @@ export function roomDocOf(
     threadOf?: string | null;
     editedAt?: number | null;
     deletedAt?: number | null;
+    /** 16.5b: a Duck-to-Duck message in plain sentences, and its whole text. */
+    summary?: string | null;
+    fullBody?: string | null;
   },
   ownerId?: string,
   /** `attached`: the post has pictures or files (a post of only a picture has no text); `blobs`: their cloud references, once uploaded. */
@@ -371,6 +397,8 @@ export function roomDocOf(
     reactions?: Record<string, string[]>;
     /** 17.1b (flag `roomCards`): carry the post's `card`; off, the document is what it was before. */
     cards?: boolean;
+    /** 16.5b: what the Owner's Mac knows about the post beyond the row: the receiving Duck's name and the Duck's turn. */
+    extra?: { toName?: string | undefined; turnId?: string | undefined } | undefined;
   } = {},
 ): RoomDoc | null {
   // A line Squeak says about the Pond (someone joined, left, was removed) travels as a message from Squeak.
@@ -409,6 +437,11 @@ export function roomDocOf(
     ...(row.detail && !gone ? { detail: row.detail.slice(0, ROOM_DETAIL_MAX * 2) } : {}),
     ...(card ? { card } : {}),
     ...(canvases.length > 0 ? { canvases } : {}),
+    ...(!gone && opts.extra?.turnId ? { turnId: opts.extra.turnId.slice(0, 200) } : {}),
+    ...(row.id.startsWith(TRACE_POST_PREFIX) ? { onBehalf: true as const } : {}),
+    ...(!gone && opts.extra?.toName ? { toName: opts.extra.toName.slice(0, 100) } : {}),
+    ...(!gone && row.summary?.trim() ? { summary: row.summary.slice(0, ROOM_SUMMARY_MAX) } : {}),
+    ...(!gone && row.fullBody?.trim() ? { fullBody: row.fullBody.slice(0, ROOM_DETAIL_MAX * 2) } : {}),
     ...(row.replyTo && DOC_ID.test(row.replyTo) ? { replyTo: row.replyTo } : {}),
     ...(threadOf ? { threadOf } : {}),
     ...(Object.keys(reactions).length > 0 ? { reactions } : {}),
