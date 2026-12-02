@@ -723,6 +723,17 @@ describe("room cards (17.2, flag roomCards)", () => {
     return { store, pid: project.id, call, post, list };
   }
 
+  it("a working post posts nothing and points the Duck to set_progress (17.4)", async () => {
+    const r = rig();
+    const out = await r.call("post_to_room", {
+      kind: "working",
+      text: "Checking which tools are available for this task",
+    });
+    expect(out.result.isError).toBeUndefined();
+    expect(JSON.stringify(out)).toContain("set_progress");
+    expect(r.store.roomPosts(r.pid, { limit: 5 })).toHaveLength(0);
+  });
+
   it("flag on: prose-only text is refused with a rewrite reason and nothing is posted", async () => {
     process.env.SQUEAK_ROOM_CARDS = "on";
     const r = rig();

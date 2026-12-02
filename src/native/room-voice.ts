@@ -273,10 +273,6 @@ export function statusLine(
   }
 }
 
-/** The fixed Room lines for a Duck's separate place to work (a Stream), in plain words. */
-export function createdLine(label: string): string {
-  return `set up a separate place to work: ${label}`;
-}
 /**
  * The Room line when a Duck starts another ("Upma started Kiwi to check the tests"). `purpose` is the new chat's title:
  * its first letter is lowered unless it opens with a name or an acronym. A new chat with no Duck name yet is "a new chat".
@@ -288,12 +284,6 @@ export function startedLine(starter: string, started: string | undefined, purpos
     .replace(/[.!?]+$/, "");
   const lowered = /^[A-Z][a-z]/.test(words) ? words.charAt(0).toLowerCase() + words.slice(1) : words;
   return `${starter} started ${started?.trim() || "a new chat"} to ${lowered}`;
-}
-export function joinedLine(label: string): string {
-  return `joined the separate work on ${label}`;
-}
-export function leftLine(label: string): string {
-  return `left the separate work on ${label}`;
 }
 
 /** The Room line when a Duck waits for another Duck to finish with a file. */

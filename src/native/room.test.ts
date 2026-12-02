@@ -939,9 +939,12 @@ describe("room MCP tools", () => {
     const other = pond(h.store, "other").chat("Elsewhere");
     h.store.updateDuck(h.store.duckForSession(a.id, p.project.id)!.id, { name: "Uploader" });
     h.store.updateDuck(h.store.duckForSession(b.id, p.project.id)!.id, { name: "Parser" });
-    expect(
-      (await tools(h, a.id, "post_to_room", { kind: "working", text: "Wiring retry\ninto uploader" })).isError,
-    ).toBeFalsy();
+    // 17.4: the tool no longer posts `working`; the host's own path still can.
+    const note = await tools(h, a.id, "post_to_room", { kind: "working", text: "Wiring retry\ninto uploader" });
+    expect(note.isError).toBeFalsy();
+    expect(note.content[0]!.text).toContain("set_progress");
+    expect(h.store.roomPosts(p.project.id, { limit: 10 })).toHaveLength(0);
+    h.room.agentPost(a, { kind: "working", text: "Wiring retry\ninto uploader" });
     await tools(h, b.id, "post_to_room", {
       kind: "handoff",
       level: "agents",
@@ -977,8 +980,8 @@ describe("room MCP tools", () => {
     const h = await start();
     const a = pond(h.store).chat("Chatty");
     for (let i = 0; i < ROOM_AGENT_POSTS_PER_HOUR; i++)
-      await tools(h, a.id, "post_to_room", { kind: "working", text: `w${i}` });
-    const r = await tools(h, a.id, "post_to_room", { kind: "working", text: "more" });
+      await tools(h, a.id, "post_to_room", { kind: "message", text: `w${i}` });
+    const r = await tools(h, a.id, "post_to_room", { kind: "message", text: "more" });
     expect(r.isError).toBe(true);
     expect(r.content[0]!.text).toMatch(/posted enough/);
   });

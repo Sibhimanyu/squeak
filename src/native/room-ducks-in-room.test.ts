@@ -227,7 +227,7 @@ describe("solo Pond silence", () => {
       method: "tools/call",
       params: { name: "post_to_room", arguments: { kind: "working", text: "Again" } },
     });
-    expect(JSON.stringify(out)).toContain("Not posted");
+    expect(JSON.stringify(out)).toContain("Nothing was posted");
   });
 
   it("speaks as soon as the pond is shared or a second Duck works", () => {

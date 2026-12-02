@@ -35,16 +35,7 @@ import { pondOf } from "./pond-of.js";
 import { HOUR_MS, LIMITS, messageTooLong, stopRetrying, waitUntil } from "./limits.js";
 import { Quota } from "../utils/quota.js";
 import { instructionFilesNote } from "./instruction-files.js";
-import {
-  check as checkVoice,
-  renderCard,
-  createdLine,
-  joinedLine,
-  leftLine,
-  limitStopLine,
-  RULE,
-  startedLine,
-} from "./room-voice.js";
+import { check as checkVoice, renderCard, limitStopLine, RULE, startedLine } from "./room-voice.js";
 import { flag } from "../squeak/flags.js";
 import { readRoomCard, ROOM_CARD_LIMITS, ROOM_CARD_STATUSES, type RoomCard } from "../shared/pond-documents.js";
 import type { DiffCommentRow, NativeStore } from "./store.js";
@@ -349,7 +340,7 @@ export const TOOLS: ToolDef[] = [
     description:
       "Write a message in this pond's room, the shared chat the person and the other chats read. Use kind message. Write one when you finish a task from the room, and when someone in the room asked you something: two or three plain sentences saying what you did, what you found, and what you need from the reader (leave that out if nothing). Start with the substance, with no greeting or preamble, and never paste tool output, logs or code. " +
       RULE +
-      ' A post that reads like a commit log is refused; the details are in your chat, which the reader can open from your message. A "took it" or "finished" line is not needed: the room already shows the task moving. Other kinds: needs (you are blocked and need the person; say what you need; format: yesno, choices with choices of 2 to 8 short options, or text (default); urgency: now (default) or whenever when it can wait), handoff (you are passing work on; name the chat in toChatId), plan (a spec and plan card, only for a task that is more than small: text is its title, detail the spec and plan; people comment on it and you get the comments at your next turn). done and working still post, but the room shows only what a person would read, so prefer a message. level: room (default, what the person sees) or agents (coordination the person need not see; shown collapsed). When you write to another chat with toChatId, also give summary: one plain sentence (two at most) of what this tells that chat to do or know, which is what the room shows. At most 500 characters of text, 4000 of detail; 30 posts per chat per hour. In a pond nobody else reads, status lines are skipped and you are told so.',
+      ' A post that reads like a commit log is refused; the details are in your chat, which the reader can open from your message. A "took it" or "finished" line is not needed: the room already shows the task moving. Other kinds: needs (you are blocked and need the person; say what you need; format: yesno, choices with choices of 2 to 8 short options, or text (default); urgency: now (default) or whenever when it can wait), handoff (you are passing work on; name the chat in toChatId), plan (a spec and plan card, only for a task that is more than small: text is its title, detail the spec and plan; people comment on it and you get the comments at your next turn). done still posts, but the room shows only what a person would read, so prefer a message. Do not post kind working: progress goes in set_progress. level: room (default, what the person sees) or agents (coordination the person need not see; shown collapsed). When you write to another chat with toChatId, also give summary: one plain sentence (two at most) of what this tells that chat to do or know, which is what the room shows. At most 500 characters of text, 4000 of detail; 30 posts per chat per hour. In a pond nobody else reads, status lines are skipped and you are told so.',
     inputSchema: obj(
       {
         text: { type: "string" },
@@ -1049,6 +1040,10 @@ export class AgentTools {
       room.react(held.task.messageId, duck?.id ?? s.id, "👀");
       return "Noted on the task with a 👀; no line is needed.";
     }
+    // 17.4: progress belongs on the Duck (set_progress), not in the Room.
+    if (kind === "working") {
+      return "Nothing was posted: progress belongs in set_progress, which shows on you, not in the Room.";
+    }
     // 21.2: so is everything said in answer to a thread reply (a Duck without a working Task too), plain messages and
     // cards included; a held Task's cards join its thread, its plain messages stay main-Room lines.
     const answering = level === "room" && !toSessionId && !held ? room.activeThreadOf(s.id) : undefined;
@@ -1526,7 +1521,6 @@ export class AgentTools {
       if (name === "streams") return this.streamsText(s, placement);
       if (name === "leave_stream" || name === "move_to_main") {
         const left = placement.leaveStream(s.id, text("name"));
-        this.streamLine(s, leftLine(left.stream.title || left.stream.branch));
         const rest = left.streams.length
           ? `You are still in: ${left.streams.map((w) => w.branch).join(", ")}.`
           : "You are in no branch now; your folder is the read-only main folder.";
@@ -1554,9 +1548,6 @@ export class AgentTools {
         };
       }
       const opened = await placement.openStream(s.id, req);
-      const label = opened.stream.title || opened.stream.branch;
-      if (opened.created) this.streamLine(s, createdLine(label));
-      else if (opened.joined) this.streamLine(s, joinedLine(label));
       const folder = opened.stream.path;
       const lead = opened.created
         ? `Created branch ${opened.stream.branch}`
@@ -1602,7 +1593,7 @@ export class AgentTools {
     return lines.join("\n");
   }
 
-  /** One status line in the Room: a Duck joined, left or created a Stream. Never fails the tool. */
+  /** One quiet Room line in Squeak's voice (a started Duck). Never fails the tool. */
   private streamLine(s: SessionRow, text: string): void {
     const { room, store } = this.deps;
     const project = pondOf(store, s, { lenient: true });
