@@ -141,7 +141,7 @@ describe("ducks", () => {
     expect(h.srv.room.candidates(h.project.id, Infinity).map((c) => c.session.id)).toContain(a.id);
     expect(h.srv.tasks.rank(h.project.id, "fix the layout builder spacing").length).toBeGreaterThan(0);
     expect((await h.tool(a, "open_jobs")).content[0]!.text).not.toBe("No open jobs fit this chat.");
-    const claim = await h.tool(a, "claim_job", { taskId: task.id });
+    const claim = await h.tool(a, "claim_job", { jobId: task.id });
     expect(claim.isError).not.toBe(true);
     const wake = await h.tool(b, "hand_off", {
       text: "hello there",

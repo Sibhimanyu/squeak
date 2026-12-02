@@ -2574,8 +2574,8 @@ const JOB_STATUS_TO_STATE: Record<string, string> = {
 };
 
 /**
- * A pre-Task task row's JSON as a Task's (status becomes state, outcomeText becomes result, a title and no discussion);
- * null when the row already is a Task. A suggested task stays a proposal until the person acts on it.
+ * A pre-Task job row's JSON as a Task's (status becomes state, outcomeText becomes result, a title and no discussion);
+ * null when the row already is a Task. A suggested job stays a proposal until the person acts on it.
  */
 export function taskFromJobData(data: string): string | null {
   let o: Record<string, unknown>;

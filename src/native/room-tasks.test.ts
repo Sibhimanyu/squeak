@@ -450,13 +450,13 @@ describe("tools and routes", () => {
     };
     const listed = await tool("open_jobs");
     expect(listed.content[0]!.text).toContain(task.id);
-    const claimed = await tool("claim_job", { taskId: task.id, eta: "5 min" });
+    const claimed = await tool("claim_job", { jobId: task.id, eta: "5 min" });
     expect(claimed.isError).toBeFalsy();
     expect(h.srv.tasks.get(task.id)!.task).toMatchObject({
       state: "waiting",
       claim: { status: "asking", eta: "5 min" },
     });
-    expect((await tool("claim_job", { taskId: task.id })).isError).toBe(true);
+    expect((await tool("claim_job", { jobId: task.id })).isError).toBe(true);
     expect((await tool("claim_job", {})).isError).toBe(true);
   });
 });
