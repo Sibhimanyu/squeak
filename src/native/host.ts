@@ -322,6 +322,25 @@ export function defaultRunnerFactory(
         });
 }
 
+/** What a caller may say about a message it sends into a chat. */
+export interface SendOptions {
+  mode?: "queue" | "steer";
+  author?: MessageAuthor;
+  clientNonce?: string;
+  room?: boolean;
+  /** The Room post this message came from (an @mention): the chat's turn links back to it. */
+  fromRoom?: { postId: string; threadId?: string };
+  /** Told when the message went into the running turn as a steer (its step's seq, and whether the agent has yet to read it). */
+  onSteered?: (steer: { seq: number; waiting: boolean }) => void;
+}
+
+/** A person's own message the chat took (21.3): what the Room mirrors into a Task thread. */
+export interface DirectMessage {
+  sessionId: string;
+  text: string;
+  author: MessageAuthor | undefined;
+}
+
 /** Approvals that "Skip approvals" answers: tools, commands and file edits (never a plan or a question). */
 const SKIPPABLE: ReadonlySet<RequestKind> = new Set<RequestKind>(["tool", "command", "file_change"]);
 export class SessionHost extends EventEmitter {
@@ -966,20 +985,19 @@ export class SessionHost extends EventEmitter {
     return link;
   }
 
-  async send(
-    id: string,
-    text: string,
-    options: {
-      mode?: "queue" | "steer";
-      author?: MessageAuthor;
-      clientNonce?: string;
-      room?: boolean;
-      /** The Room post this message came from (an @mention): the chat's turn links back to it. */
-      fromRoom?: { postId: string; threadId?: string };
-      /** Told when the message went into the running turn as a steer (its step's seq, and whether the agent has yet to read it). */
-      onSteered?: (steer: { seq: number; waiting: boolean }) => void;
-    } = {},
-  ): Promise<{ queued: boolean }> {
+  /**
+   * Sends a message into a chat. A person's own message (not a Room turn, not an @mention) is announced as `direct`
+   * once the chat has taken it, so the Room can show it in the Task thread of the Duck that holds one (21.3).
+   */
+  async send(id: string, text: string, options: SendOptions = {}): Promise<{ queued: boolean }> {
+    const r = await this.sendNow(id, text, options);
+    if (!r.dropped && !options.room && !options.fromRoom && text.trim()) {
+      this.emit("direct", { sessionId: id, text, author: options.author } satisfies DirectMessage);
+    }
+    return { queued: r.queued };
+  }
+
+  private async sendNow(id: string, text: string, options: SendOptions): Promise<{ queued: boolean; dropped?: true }> {
     const s = this.require(id);
     // A new workspace's setup script is still running: the first message waits for it, in the queue.
     const settingUp = s.workspaceId ? this.store.getWorkspace(s.workspaceId)?.state === "setting_up" : false;
@@ -993,7 +1011,7 @@ export class SessionHost extends EventEmitter {
         { from: asSender(options.author), empty: !text.trim() },
         { startedBy: this.turnStarters.get(id) },
       );
-      if (route === "drop") return { queued: false };
+      if (route === "drop") return { queued: false, dropped: true };
       // A `/compact` is never a steer: it cannot run inside a turn, so it waits in the queue for the chat to go idle.
       // Only who started the turn steers it (`routeIncoming`); anyone else's message waits in the queue.
       if (options.mode === "steer" && !compactRequest(text) && route === "steer") {

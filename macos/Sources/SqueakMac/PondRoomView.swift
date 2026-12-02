@@ -20,6 +20,8 @@ final class PondRoomModel {
     private(set) var canPost = true
     private(set) var phase: Phase = .loading
     private(set) var loadingOlder = false
+    /// Who is here and typing (19.6). No source feeds it on the Mac yet, so it stays empty and nothing draws.
+    private(set) var signals = RoomSignals.empty
     /// The last earlier-page read failed; cleared when it is tried again.
     private(set) var olderFailed = false
     var filter = RoomFilter()
@@ -469,6 +471,7 @@ struct PondRoomView: View {
                         Text(verbatim: block).font(.system(size: 13)).foregroundStyle(Theme.muted).frame(maxWidth: .infinity, alignment: .leading)
                             .padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     } else {
+                        RoomTypingLine(names: RoomPresence.others(key.flatMap { pondsModel.detail(key: $0)?.members } ?? [], in: room.signals.typing).map(\.name))
                         RoomComposer(room: room, pondName: key.map { pondsModel.name(key: $0) } ?? "the pond", send: sendTo)
                     }
                 }
