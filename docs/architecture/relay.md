@@ -117,8 +117,8 @@ All data is in three Catalyst services plus Data Streams. Nothing is on disk.
 
 ## 4. Seams
 
-- **Daemon and Mac to relay (HTTP, `src/cloud/`).** Mac key in `x-squeak-mac-key` (or a grant key in `x-squeak-relay`,
-  `handler.js:1955`), `x-squeak-client: mac/<v>` for the version gate. Files: `src/cloud/catalyst-store.ts`, `hosted.ts`,
+- **Daemon and Mac to relay (HTTP, `src/cloud/`).** Mac key in `x-squeak-mac-key` (the canonical header; a grant key in `x-squeak-relay` is a deprecated shim,
+  accepted until the next relay release, resolved in `authenticate()` in `handler.js`), `x-squeak-client: mac/<v>` for the version gate. Files: `src/cloud/catalyst-store.ts`, `hosted.ts`,
   `live-notices.ts`, `client-version.ts`, `src/flotilla/invites-port.ts`, `src/remote/remote-bridge.ts`,
   `src/remote/history-cloud.ts`, `src/cliq/handlers.ts`. The Mac decides who may do what with Ducks (`decide()` in
   `src/flotilla/permissions.ts`, ADR 0006); the relay decides membership, Owner-only people actions, Viewer-writes-nothing,
@@ -192,10 +192,13 @@ v.role === "viewer" ? "viewer" : "member"`. Two sources answer "who owns it" and
   Zoho OAuth, invitations and mail, People sheet, devices, overview, guests, blobs, store routes, notices. Header comment `:1`-`:103`
   duplicates the route list and is already stale in places (for example it describes `/account/devices` and the legacy
   `/invites/*` list at length but not `/ponds/<id>/share`).
-- Dispatch order is the auth model: `handle` (`:1895`) checks the gate, then public routes, then cookie/app-token routes, then
-  decides a Mac key, an account token, a pond token or the relay key by header presence (`:1949`-`:2095`). Two headers can name
-  a Mac key (`x-squeak-mac-key` and a non-operator `x-squeak-relay`, `:1960`-`:1962`), and `/changes` has its own early branch
-  for account tokens (`:2086`) before the general one (`:2287`). The model works but is only readable by reading all of `handle`.
+- Dispatch order is the auth model: `handle` checks the gate, then public routes, then cookie/app-token routes, then
+  calls `authenticate(req, route)` once. It returns one principal (`mac`, `refused`, `operator`, `relay`, `relayGiven`,
+  `pondToken`, `accountToken`, `cliq`, `hist`) and the routes read that, not the credential headers. The canonical Mac-key
+  header is `x-squeak-mac-key`; a non-operator `x-squeak-relay` is still looked up as a Mac key (deprecation shim,
+  remove after the next relay release; iPhone `CatalystClient` still sends grants that way). Still reading headers
+  directly: `accountUser` and `accountOf` (account tokens, shared with the pre-auth cookie routes) and `handleZohoPhoto`.
+  `/changes` has its own early branch for account tokens before the general one. Pinned by `test/authenticate.test.ts`.
 - `deps.people` is optional on 65 lines. Most invitation and People routes assume it and a few silently fall back (overview,
   `/changes`, leave); a relay without the people tables is no longer supported (02.9a).
 - `invitesChanged` is passed to `people.onChange` and fans out a notice in handler.js, while `withRemovalNotice` wraps people in
