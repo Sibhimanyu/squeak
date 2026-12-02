@@ -1,5 +1,6 @@
-// "What is new since I last looked" for one Pond's Room, kept in this browser only (localStorage). The relay's per-person
-// `readUpTo` (GET/PUT /ponds/<id>/read, docs/remote-channel.md) has no web client yet; slice 19.10 swaps this store for it.
+// "What is new since I last looked" for one Pond's Room. With the Room's thread fields on (19.10) the relay's per-person
+// `readUpTo` (GET/PUT /ponds/<id>/read, docs/remote-channel.md) is the source of truth; this browser's own marker
+// (localStorage) is the offline cache and the fallback when the relay does not answer, and it is all there is without the flag.
 
 import type { KeyValueStore } from "../auth/session.js";
 
@@ -22,6 +23,21 @@ export function writeSeen(store: KeyValueStore | null, pondId: string, seq: numb
   } catch {
     // a full or blocked store: the divider just does not remember
   }
+}
+
+/** Where the "New" divider sits: the relay's marker when it answered with one, else this browser's own. */
+export function startingSeen(remote: number | null | undefined, local: number): number {
+  return typeof remote === "number" ? remote : local;
+}
+
+/** The mention posts to tell the person about: someone else's, newer than what was notified and what was already read. */
+export function mentionsToNotify<T extends { seq: number; mine: boolean }>(
+  posts: readonly T[],
+  notifiedUpTo: number | null,
+  readUpTo: number | null,
+): T[] {
+  const floor = Math.max(notifiedUpTo ?? 0, readUpTo ?? 0);
+  return posts.filter((p) => !p.mine && p.seq > floor).sort((a, b) => a.seq - b.seq);
 }
 
 export interface SeqRow {

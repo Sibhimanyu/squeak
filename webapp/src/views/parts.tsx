@@ -112,6 +112,8 @@ export interface ComposerProps {
   blocked?: string | undefined;
   /** The Pond's Ducks and people: typing @ offers them. Absent: no picker (a new Duck's first message). */
   mentions?: MentionTarget[] | undefined;
+  /** The person is typing (19.10): called on each input with text in the box; the caller throttles. */
+  onType?: (() => void) | undefined;
 }
 
 /** The list under "@": who matches what was typed, or "No one called ..." when nobody does. */
@@ -260,6 +262,7 @@ export function Composer(props: ComposerProps) {
           onInput={(e) => {
             const el = e.target as HTMLTextAreaElement;
             setText(el.value);
+            if (el.value.trim()) props.onType?.();
             setCaret(el.selectionStart ?? el.value.length);
             setActive(0);
             setDismissed(false);

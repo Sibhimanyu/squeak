@@ -1352,6 +1352,33 @@ button:disabled {
   color: var(--ink);
 }
 
+/* Live signals (19.10): who is here now (header), who is typing, a row that mentions you. No red: none of this is a failure. */
+.here-now {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.here-now .avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 12px;
+  box-shadow: 0 0 0 2px var(--bg);
+  margin-left: -6px;
+}
+.here-now .avatar:first-child {
+  margin-left: 0;
+}
+.typing-line {
+  margin: 0;
+  padding: 2px 16px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.msg.mentions-me .bubble {
+  box-shadow: 0 0 0 2px var(--sel2);
+  background-color: var(--sel);
+}
+
 /* Threads and reactions (19.9): chips under a post, the replies line, and the Thread side panel (mock: .reacts, .rx, .thr, .side). */
 .post-extras {
   order: 4;

@@ -12,6 +12,7 @@ import type { Device } from "../pond/device.js";
 import { lineOf, needsYouOf, orderNeedsYou, ownerOrder, type NeedsYouItem, type PondDerived } from "../pond/derive.js";
 import { createSession, type PondSession } from "../pond/session.js";
 import type { Relay } from "../relay/client.js";
+import { createSignalsHub, type PondSignals } from "../relay/room-signals.js";
 import { createLive, readPresence, type Connection, type LiveOptions } from "../relay/live.js";
 
 export interface PondsState {
@@ -43,6 +44,8 @@ export interface PondsStore {
   refresh(): Promise<void>;
   /** The open session of a Pond in the last overview, or null. */
   session(pondId: string): PondSession | null;
+  /** The Pond's Room signals (here, typing, read marker; 19.10), or null with no live service or relay address configured. */
+  signals(pondId: string): PondSignals | null;
   /** This person has looked at the Pond up to its newest change: it is no longer unread. */
   markSeen(pondId: string): void;
   /** Join: the Pond to open once the cloud confirms, or null. */
@@ -54,6 +57,8 @@ export interface PondsStoreDeps {
   relay: Relay;
   token: string;
   liveBase: string | null;
+  /** The relay's base URL: the read marker routes live there (19.10). */
+  relayBase?: string | null;
   device: Device;
   /** Where "seen up to" is kept (localStorage). */
   seen: KeyValueStore;
@@ -208,13 +213,26 @@ export function createPondsStore(deps: PondsStoreDeps): PondsStore {
     return reading;
   };
 
+  const deviceId = deps.deviceId ?? Math.random().toString(36).slice(2, 12);
+  const hub =
+    deps.liveBase && deps.relayBase
+      ? createSignalsHub({
+          liveBase: deps.liveBase,
+          relayBase: deps.relayBase,
+          token: deps.token,
+          deviceId,
+          ...(deps.fetch ? { fetch: deps.fetch } : {}),
+          ...(deps.now ? { now: deps.now } : {}),
+        })
+      : null;
   const live = createLive({
     base: deps.liveBase,
     token: deps.token,
-    deviceId: deps.deviceId ?? Math.random().toString(36).slice(2, 12),
+    deviceId,
     ponds: () => state.overview.ponds.map((p) => p.pondId),
     onChange: () => void refresh(),
     onState: (connection) => set({ connection }),
+    ...(hub ? { onSignal: hub.push } : {}),
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
   });
 
@@ -252,11 +270,13 @@ export function createPondsStore(deps: PondsStoreDeps): PondsStore {
     },
     stop() {
       live.stop();
+      hub?.stop();
       for (const { session } of sessions.values()) session.stop();
       sessions.clear();
     },
     refresh,
     session: (pondId) => sessions.get(pondId)?.session ?? null,
+    signals: (pondId) => hub?.pond(pondId) ?? null,
     markSeen(pondId) {
       const held = sessions.get(pondId);
       if (!held) return;

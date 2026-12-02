@@ -13,22 +13,31 @@ import { canOf } from "../pond/can.js";
 import { RoomCardView } from "./room-card.js";
 import { FoldedLine } from "./room-folded.js";
 import { countedNeedsYou, duckGroups, firstName, roomItems, taskLine, type NeedsYouItem } from "../pond/derive.js";
-import { mentionTargets } from "../pond/mentions.js";
+import { mentionParts, mentionTargets } from "../pond/mentions.js";
 import { memoryEmptyLine, memoryEntries, memoryLine } from "../pond/memory-format.js";
 import { canMakeTask, EARLIER_LINE, roomPostIdOf } from "../pond/room-format.js";
 import { DELETED_LINE, NOT_SENT, RETRY, SENDING, SENT, taskWords, waitingForMac } from "../pond/room-copy.js";
 import { reactionChips, replyIds, threadSummary } from "../pond/threads.js";
-import { browserStore, firstUnreadId, readSeen, writeSeen } from "../pond/unread.js";
+import { browserStore, firstUnreadId, mentionsToNotify, readSeen, startingSeen, writeSeen } from "../pond/unread.js";
 import type { Duck } from "../pond/duck-format.js";
 import type { RoomPost, RoomTask } from "../pond/room-format.js";
 import type { PondSession, SendResult, SessionState } from "../pond/session.js";
 import type { Connection } from "../relay/live.js";
+import { threadsOn, type PondSignals } from "../relay/room-signals.js";
 import type { Route } from "../router.js";
 import { connectionLine } from "./Ponds.js";
 import { Avatar, Tile, tint, Warning, Working } from "./marks.js";
 import { PoweredByFlotilla } from "./PoweredByFlotilla.js";
 import { BackBar, Composer, href, OpenOnMac, useSession, useStickToBottom } from "./parts.js";
 import { Attachments, JumpToLatest, UnreadDivider } from "./room-parts.js";
+import {
+  HereNow,
+  othersIn,
+  TypingLine,
+  useMentionNotices,
+  useRoomSignals,
+  type RoomSignalsState,
+} from "./room-signals.js";
 import { PostWords, Reactions, ThreadLine, ThreadPanel } from "./room-thread.js";
 
 type PondRoute = Extract<Route, { name: "pond" }>;
@@ -72,6 +81,8 @@ export interface PondScreenProps {
   macCard?: { href: string; onDismiss: () => void } | null;
   /** Where this browser remembers how far each Room was read (localStorage); null keeps nothing. */
   readStore?: KeyValueStore | null;
+  /** 19.10: the Room's live signals (here, typing, read marker); null without a live service. Used only once the documents carry thread fields. */
+  signals?: PondSignals | null;
 }
 
 export function PondScreen(props: PondScreenProps) {
@@ -81,6 +92,10 @@ export function PondScreen(props: PondScreenProps) {
   const [asked, setAsked] = useState<string[]>([]);
   const [ducks, setDucks] = useState<PendingDuck[]>([]);
   const head = state?.data?.head ?? 0;
+  // The thread fields are the daemon's flag: once seen, signals stay on for this Room even if every reply is later deleted.
+  const flagged = useRef(false);
+  if (threadsOn(state?.data)) flagged.current = true;
+  const sig = useRoomSignals(props.signals ?? null, flagged.current, route.tab === "room");
   useEffect(() => {
     if (head > 0) props.onSeen();
     // onSeen is stable per Pond; the head is what changes
@@ -111,6 +126,7 @@ export function PondScreen(props: PondScreenProps) {
           <h1>{pond.name}</h1>
           <span class="subtitle">{sub}</span>
         </div>
+        {data ? <HereNow people={othersIn(data.members, sig.here, accountOf(data.members, state?.selfId))} /> : null}
         {data && data.members.length > 0 ? (
           <a class="flock" href={href({ name: "people", pondId: pond.pondId })} aria-label="People in this Pond">
             {data.members.map((m) => (
@@ -154,6 +170,8 @@ export function PondScreen(props: PondScreenProps) {
             asked={asked}
             setAsked={setAsked}
             readStore={props.readStore === undefined ? browserStore() : props.readStore}
+            signals={flagged.current ? (props.signals ?? null) : null}
+            sig={sig}
           />
         ) : route.tab === "memory" ? (
           <MemoryTab state={state} now={now} />
@@ -169,6 +187,9 @@ export function PondScreen(props: PondScreenProps) {
     </section>
   );
 }
+
+const accountOf = (members: readonly { id: string; accountId: string | null }[], selfId: string | undefined) =>
+  members.find((m) => m.id === selfId)?.accountId ?? null;
 
 /**
  * The question waiting on this person in this Pond, pinned over the Room in the daemon's order: its options as buttons (the
@@ -304,6 +325,9 @@ function RoomTab(props: {
   asked: string[];
   setAsked: (update: (a: string[]) => string[]) => void;
   readStore: KeyValueStore | null;
+  /** Non-null once the documents carry thread fields (19.10). */
+  signals: PondSignals | null;
+  sig: RoomSignalsState;
 }) {
   const { pond, session, state, now } = props;
   const data = state.data!;
@@ -362,15 +386,48 @@ function RoomTab(props: {
   const seqOf = new Map(data.posts.map((p) => [p.id, p.seq]));
   const newest = data.posts.reduce((m, p) => Math.max(m, p.seq), 0);
   const anchor = useRef<number | null>(null);
-  if (anchor.current === null) anchor.current = readSeen(props.readStore, pond.pondId);
+  // With signals on, the marker is the relay's (this browser's own when the relay did not answer); the divider waits for it.
+  const { signals, sig } = props;
+  const local = readSeen(props.readStore, pond.pondId);
+  if (anchor.current === null && sig.ready) anchor.current = startingSeen(sig.markers?.readUpTo, local);
   const unreadId = firstUnreadId(
     items.map((i) => ({ id: i.id, seq: seqOf.get(i.id) ?? 0, mine: i.kind === "message" && i.mine })),
-    anchor.current,
+    anchor.current ?? 0,
   );
-  if (!stick.away && unreadId === null) anchor.current = newest;
+  if (anchor.current !== null && !stick.away && unreadId === null) anchor.current = newest;
   useEffect(() => {
-    if (!stick.away) writeSeen(props.readStore, pond.pondId, newest);
-  }, [stick.away, newest, pond.pondId]);
+    if (stick.away || !sig.ready) return;
+    writeSeen(props.readStore, pond.pondId, newest);
+    if (newest > 0) signals?.markRead(newest);
+  }, [stick.away, newest, pond.pondId, sig.ready]);
+  // A post that @mentions this person: drawn lightly, and noticed once across devices (notifiedUpTo) when permitted.
+  const selfName = self?.name ?? "";
+  const mentionsMe = (text: string): boolean =>
+    signals !== null && selfName !== "" && mentionParts(text, [selfName]).some((p) => p.mention);
+  const mentionRows = items.flatMap((i) =>
+    i.kind === "message" && !i.post.deletedAt && mentionsMe(i.post.text)
+      ? [
+          {
+            seq: seqOf.get(i.id) ?? 0,
+            mine: i.mine,
+            title: `${i.author} mentioned you`,
+            body: i.post.text.slice(0, 120),
+          },
+        ]
+      : [],
+  );
+  useMentionNotices(
+    signals,
+    sig.ready
+      ? mentionsToNotify(
+          mentionRows,
+          sig.markers?.notifiedUpTo ?? null,
+          startingSeen(sig.markers?.readUpTo, local),
+        ).map((m) => ({ seq: m.seq, title: `${m.title} in ${pond.name}`, body: m.body }))
+      : [],
+    signals !== null,
+  );
+  const typingPeople = othersIn(data.members, sig.typing, accountOf(data.members, state.selfId));
   const mentionNames = [...data.members.map((m) => m.name), ...data.ducks.map((d) => d.duckName ?? d.title)];
   const people = mentionTargets(data.ducks, data.members, state.selfId);
 
@@ -442,7 +499,11 @@ function RoomTab(props: {
               ...items.flatMap((item) => [
                 ...(item.id === unreadId ? [<UnreadDivider key={`new:${item.id}`} />] : []),
                 item.kind === "message" ? (
-                  <li key={item.id} class={`msg${item.mine ? " mine" : ""}`} data-post={item.id}>
+                  <li
+                    key={item.id}
+                    class={`msg${item.mine ? " mine" : ""}${!item.mine && mentionsMe(item.post.text) ? " mentions-me" : ""}`}
+                    data-post={item.id}
+                  >
                     {item.mine ? null : <Avatar name={item.author} small />}
                     <div class="bubble">
                       {item.mine ? null : <span class="who">{item.author}</span>}
@@ -508,10 +569,12 @@ function RoomTab(props: {
         </div>
         {stick.away ? <JumpToLatest count={stick.newCount} onJump={stick.jump} /> : null}
       </div>
+      <TypingLine people={typingPeople} />
       <Composer
         role={pond.role}
         owner={owner}
         label="Message the Room"
+        onType={signals ? () => signals.sendTyping() : undefined}
         placeholder="Message the Room"
         send={compose}
         taskOption={can.makeTask === true}
