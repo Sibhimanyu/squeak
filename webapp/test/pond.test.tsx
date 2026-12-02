@@ -276,6 +276,35 @@ describe("Room tab", () => {
     expect(qa('[data-feed="room"] .state-line')).toHaveLength(1);
   });
 
+  it("a trace line and a Duck-to-Duck line draw collapsed and open in place; a plain post is unchanged (16.5b)", async () => {
+    await open("member", "#/ponds/p-green/room", (s) => {
+      stateLine(s.mac, 1, "t-trace1", "Upma", "Upma changed the timer for Sibhi", { onBehalf: true, turnId: "turn-1" });
+      stateLine(s.mac, 2, "d2d1", "Upma", "Pixel, please check the build and tell me what broke.", {
+        kind: "handoff",
+        toName: "Pixel",
+        summary: "Asks Pixel to check the build",
+        fullBody: "Pixel, please check the build and tell me what broke.",
+      });
+      stateLine(s.mac, 3, "plain1", "Upma", "finished the tabs");
+    });
+    const trace = q('[data-post="t-trace1"]')!;
+    expect(trace.getAttribute("data-fold")).toBe("trace");
+    expect(trace.textContent).toContain("Upma changed the timer for Sibhi");
+    expect(trace.querySelector(".fold-more")).toBeNull();
+    act(() => trace.querySelector<HTMLButtonElement>(".fold-toggle")!.click());
+    expect(trace.querySelector(".fold-more")!.textContent).toBe("Upma changed the timer for Sibhi");
+    const relay = q('[data-post="d2d1"]')!;
+    expect(relay.getAttribute("data-fold")).toBe("relay");
+    expect(relay.textContent).toContain("Asks Pixel to check the build");
+    expect(relay.textContent).not.toContain("tell me what broke");
+    act(() => relay.querySelector<HTMLButtonElement>(".fold-toggle")!.click());
+    expect(relay.querySelector(".fold-more")!.textContent).toContain("tell me what broke");
+    const plain = q('[data-post="plain1"]')!;
+    expect(plain.getAttribute("data-fold")).toBeNull();
+    expect(plain.querySelector(".fold-toggle")).toBeNull();
+    expect(plain.textContent).toContain("finished the tabs");
+  });
+
   it("a Member posts and Makes a task, with no approval line", async () => {
     const setup = await open("member", "#/ponds/p-green/room", (s) => {
       policy(s.mac, OLDER);

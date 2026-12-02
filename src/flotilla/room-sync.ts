@@ -498,6 +498,13 @@ export class RoomSync extends EventEmitter {
       projectId,
       rows.map((r) => r.id),
     );
+    // 16.5b: the receiving Duck's name and the Duck's turn, which the Room works out (never the chat ids themselves).
+    const extras = new Map<string, { toName?: string; turnId?: string }>();
+    for (const p of this.o.room.toPosts(
+      projectId,
+      rows.filter((r) => r.toSessionId || r.authorKind === "agent"),
+    ))
+      extras.set(p.id, { ...(p.toName ? { toName: p.toName } : {}), ...(p.turnId ? { turnId: p.turnId } : {}) });
     let floor = 0;
     if (first) {
       for (const d of await port.list("rposts")) if (d.seq !== undefined) this.inbox(pondId).add(`m-${d.id}`);
@@ -509,6 +516,7 @@ export class RoomSync extends EventEmitter {
           standing: port.standing,
           threads,
           cards,
+          extra: extras.get(row.id),
         });
         if (doc) want.set(doc.id, JSON.stringify(doc));
       }
@@ -547,6 +555,7 @@ export class RoomSync extends EventEmitter {
         standing: port.standing,
         threads,
         cards,
+        extra: extras.get(row.id),
       });
       // A Member's post the cloud numbered is in the cloud already, as their own signed document: not written twice.
       if (!doc || inboxIds.has(doc.id)) continue;

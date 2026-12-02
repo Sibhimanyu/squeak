@@ -102,6 +102,41 @@ describe("trace lines reach Members (16.2b)", () => {
     expect(readRoomDoc(wire(doc))).toMatchObject({ id: doc?.id, level: "room" });
   });
 
+  it("a trace line, a turn and a Duck-to-Duck post carry their fields; a wrong type drops only itself (16.5b)", () => {
+    const id = `fb:trace:chat-1:turn-1`;
+    const trace = roomDocOf(row(id), undefined, { extra: { turnId: "turn-1" } })!;
+    expect(trace).toMatchObject({ onBehalf: true, turnId: "turn-1", level: "room" });
+    const d2d = roomDocOf(
+      {
+        ...row("p9"),
+        summary: "Asks Pixel to check the build",
+        fullBody: "Pixel, please check the build.",
+        kind: "handoff" as const,
+      },
+      undefined,
+      { extra: { toName: "Pixel" } },
+    )!;
+    expect(d2d).toMatchObject({
+      toName: "Pixel",
+      summary: "Asks Pixel to check the build",
+      fullBody: "Pixel, please check the build.",
+    });
+    expect(d2d.onBehalf).toBeUndefined();
+    expect(readRoomDoc(wire(d2d))).toEqual(d2d);
+    expect(readRoomDoc(wire(trace))).toEqual(trace);
+    const bad = readRoomDoc({
+      ...(wire(d2d) as object),
+      toName: 7,
+      summary: ["x"],
+      fullBody: {},
+      turnId: 3,
+      onBehalf: "yes",
+    });
+    expect(bad).toMatchObject({ id: "p9", text: row("p9").text });
+    for (const k of ["toName", "summary", "fullBody", "turnId", "onBehalf"]) expect(bad).not.toHaveProperty(k);
+    expect(roomDocOf(row("p10"))).not.toHaveProperty("toName");
+  });
+
   it("another fb: line (a Task's finish line) still stays on the Owner's Mac", () => {
     expect(roomDocOf(row("fb:task-1"))).toBeNull();
   });

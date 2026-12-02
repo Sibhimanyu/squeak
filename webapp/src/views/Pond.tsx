@@ -10,6 +10,7 @@ import { AccessPin, AskOwner } from "./ask.js";
 import { ChoiceButtons } from "./choices.js";
 import { canOf } from "../pond/can.js";
 import { RoomCardView } from "./room-card.js";
+import { FoldedLine } from "./room-folded.js";
 import { countedNeedsYou, duckGroups, firstName, roomItems, taskLine, type NeedsYouItem } from "../pond/derive.js";
 import { memoryEmptyLine, memoryEntries, memoryLine } from "../pond/memory-format.js";
 import { canMakeTask, EARLIER_LINE, roomPostIdOf } from "../pond/room-format.js";
@@ -380,6 +381,8 @@ function RoomTab(props: {
                   </div>
                   {item.mine ? meta(item) : null}
                 </li>
+              ) : item.kind === "trace" || item.kind === "relay" ? (
+                <FoldedLine key={item.id} item={item} age={age(now, item.at)} />
               ) : item.card ? (
                 <li key={item.id} class="card-post" data-post={item.id}>
                   <span class="duck" style={tint(item.duck)} aria-hidden="true" />

@@ -187,6 +187,11 @@ describe("Room documents: shared writers in, web readers out", () => {
       card: null,
       canvases: [{ id: "cv1", title: "Board", kind: "design" }],
       replyTo: "post-0",
+      turnId: null,
+      onBehalf: false,
+      toName: null,
+      summary: null,
+      fullBody: null,
       at: 1000,
     });
     const person = roomDocOf(
@@ -221,6 +226,11 @@ describe("Room documents: shared writers in, web readers out", () => {
       card: null,
       canvases: [],
       replyTo: "post-1",
+      turnId: null,
+      onBehalf: false,
+      toName: null,
+      summary: null,
+      fullBody: null,
       at: 500,
     });
   });
