@@ -18,17 +18,26 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     let at: Int64
     var actions: [RoomRowPlan.Action] = []
     var perform: (RoomRowPlan.Action) -> Void = { _ in }
-    /// The ⋯ menu's "Open <Duck>" entry (nil: no ⋯); it runs `tap`.
+    /// The ⋯ menu's "Open <Duck>" entry (nil: no ⋯); it runs `open`. Clicking the row itself opens nothing (18.5).
     var openLabel: String?
-    var tap: (() -> Void)?
+    var open: (() -> Void)?
+    /// The row's id and the feed's keyboard focus: a focused row shows the pill like hover does.
+    var id: String = ""
+    /// A request from the feed to focus a row (arrow keys); the row takes it when it is the one named.
+    var focusRequest: Binding<String?> = .constant(nil)
+    /// Arrow keys: move to the previous or next row; false when there is none (the key falls through).
+    var step: (RoomRowPlan.Step) -> Bool = { _ in false }
     @ViewBuilder var header: () -> Header
     @ViewBuilder var content: () -> Content
     @State private var rowHover = false
     @State private var barHover = false
     @State private var copied = false
-    @FocusState private var barFocus: Bool
+    @FocusState private var barFocus: Int?
+    @FocusState private var rowFocus: Bool
 
+    private var rowFocused: Bool { rowFocus }
     private var hover: Bool { rowHover || barHover }
+    private var showsPill: Bool { RoomRowPlan.pillVisible(hover: rowHover || barHover, rowFocused: rowFocused, barFocused: barFocus != nil) }
     private var hasPill: Bool { !actions.isEmpty || openLabel != nil }
 
     var body: some View {
@@ -46,9 +55,16 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, first ? 6 : CGFloat(RoomRowPlan.rowPad)).padding(.bottom, CGFloat(RoomRowPlan.rowPad))
-        .background(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.rowRadius), style: .continuous).fill(hover ? Theme.selected : Color.clear))
+        .background(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.rowRadius), style: .continuous).fill(hover || rowFocused ? Theme.selected : Color.clear))
+        .overlay(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.rowRadius), style: .continuous).strokeBorder(Theme.lineStrong, lineWidth: 1.5).opacity(rowFocused ? 1 : 0).allowsHitTesting(false))
         .contentShape(Rectangle())
-        .clickable(tap != nil) { tap?() }
+        // Rows take keyboard focus (Tab, or the arrows within a run); Space and Return do nothing on one.
+        .focusable().focused($rowFocus).focusEffectDisabled()
+        .onChange(of: focusRequest.wrappedValue) { _, want in if want == id { rowFocus = true; focusRequest.wrappedValue = nil } }
+        .onKeyPress(.upArrow) { step(.up) ? .handled : .ignored }
+        .onKeyPress(.downArrow) { step(.down) ? .handled : .ignored }
+        .onKeyPress(.space) { RoomRowPlan.rowKeyActivates ? .ignored : .handled }
+        .onKeyPress(.return) { RoomRowPlan.rowKeyActivates ? .ignored : .handled }
         // A continuation row's time sits at the row's right edge, always laid out; only its opacity changes on hover.
         .overlay(alignment: .topTrailing) {
             if !first {
@@ -62,20 +78,25 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
         // row moves or resizes when it shows.
         .overlay(alignment: .topTrailing) {
             if hasPill {
-                RoomHoverBar(actions: actions, openLabel: openLabel, copied: copied, perform: { a in
+                RoomHoverBar(actions: actions, openLabel: openLabel, copied: copied, focus: $barFocus, perform: { a in
                     if a == .copy { copied = true; Task { try? await Task.sleep(for: .seconds(1.2)); copied = false } }
                     perform(a)
-                }, open: { tap?() })
+                }, open: { open?() })
                 .onHover { barHover = $0 }
-                .focused($barFocus)
-                .opacity(RoomRowPlan.barOpacity(hover: hover, focusWithin: barFocus))
-                .allowsHitTesting(hover || barFocus)
+                // Esc inside the pill goes back to the row.
+                .onKeyPress(.escape) {
+                    guard barFocus != nil else { return .ignored }
+                    barFocus = nil; rowFocus = true
+                    return .handled
+                }
+                .opacity(RoomRowPlan.barOpacity(hover: showsPill, focusWithin: false))
+                .allowsHitTesting(showsPill)
                 .padding(.trailing, CGFloat(RoomRowPlan.pillTrailing))
                 .offset(y: CGFloat(RoomRowPlan.pillOffsetY))
             }
         }
         .onHover { rowHover = $0 }
-        .zIndex(hover || barFocus ? 1 : 0)
+        .zIndex(showsPill ? 1 : 0)
         .animation(Motion.quick, value: hover)
     }
 }
@@ -86,18 +107,22 @@ struct RoomHoverBar: View {
     let actions: [RoomRowPlan.Action]
     var openLabel: String?
     let copied: Bool
+    var focus: FocusState<Int?>.Binding
     let perform: (RoomRowPlan.Action) -> Void
     var open: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(actions, id: \.self) { a in RoomHoverButton(action: a, copied: copied && a == .copy, perform: perform) }
+            ForEach(Array(actions.enumerated()), id: \.element) { i, a in
+                RoomHoverButton(action: a, copied: copied && a == .copy, perform: perform).focused(focus, equals: i)
+            }
             if let openLabel {
                 Menu { Button(openLabel, action: open) } label: {
                     Image(systemName: "ellipsis").font(.system(size: CGFloat(RoomRowPlan.glyphSize), weight: .medium)).foregroundStyle(Theme.muted)
                         .frame(width: CGFloat(RoomRowPlan.barHeight), height: CGFloat(RoomRowPlan.barHeight)).contentShape(Rectangle())
                 }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .focusable().focused(focus, equals: actions.count)
                 .help("More").accessibilityLabel("More")
             }
         }
@@ -141,6 +166,7 @@ private struct RoomHoverButton: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain).onHover { hover = $0 }
+        .focusable()
         .help(tip)
         .accessibilityLabel(action.rawValue)
     }
@@ -239,7 +265,7 @@ struct RoomUnreadDivider: View {
 // MARK: Groups
 
 /// One sender's run of messages (within five minutes of each other): the first row has the avatar and name, the others only
-/// their text (the time on hover at the right edge). Tapping a row, the avatar or the name opens that Duck's chat at the turn the message came from.
+/// their text (the time on hover at the right edge). A Duck's avatar and name open its chat at the turn the message came from; a click on a row's body, or on a person's avatar, opens nothing (`RoomRowPlan.click`). The ⋯ menu's Open entry is the explicit way.
 struct RoomGroupView: View {
     @Environment(PondsModel.self) private var pondsModel
     let group: RoomMessageGroup
@@ -253,6 +279,7 @@ struct RoomGroupView: View {
     let act: (String, RoomTaskAction, String?) -> Void
 
     @State private var hoverDuck = false
+    @State private var focusRequest: String?
     @Environment(\.roomThreads) private var threads
 
     private var own: Bool { RoomRowPlan.isOwn(group.author) }
@@ -269,13 +296,20 @@ struct RoomGroupView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(group.messages.enumerated()), id: \.element.id) { i, m in
-                messageRow(m, first: RoomRowPlan.showsHeader(index: i))
+                messageRow(m, index: i, first: RoomRowPlan.showsHeader(index: i))
                     .padding(.top, CGFloat(RoomRowPlan.leadAbove(index: i)))
             }
         }
     }
 
     private func opener(_ target: PondOpenTarget?) -> (() -> Void)? { target.map { t in { openTarget(t) } } }
+
+    /// Arrow keys step between this run's rows; at either end the key falls through.
+    private func step(from index: Int, _ s: RoomRowPlan.Step) -> Bool {
+        guard let next = RoomRowPlan.moveFocus(from: index, count: group.messages.count, s) else { return false }
+        focusRequest = group.messages[next].id
+        return true
+    }
 
     /// Where the group's avatar and name lead: the first message's chat and turn.
     private var groupTarget: PondOpenTarget? { group.messages.first.flatMap { PondClick.target(message: $0) } }
@@ -286,14 +320,16 @@ struct RoomGroupView: View {
         }.joined(separator: "\n\n")
     }
 
-    private func messageRow(_ m: RoomMessage, first: Bool) -> some View {
+    private func messageRow(_ m: RoomMessage, index: Int, first: Bool) -> some View {
         let text = plainText(m)
         let actions = RoomRowPlan.actions(for: m, text: text, canReply: reply != nil)
+        let openLabel = RoomRowPlan.openMenuLabel(for: m.author, canOpen: PondClick.target(message: m) != nil)
         return RoomRow(
             first: first, avatar: { avatar }, at: m.at, actions: actions,
             perform: { a in perform(a, message: m, text: text) },
-            openLabel: RoomRowPlan.openMenuLabel(for: m.author, canOpen: PondClick.target(message: m) != nil),
-            tap: opener(PondClick.target(message: m)),
+            openLabel: openLabel,
+            open: opener(PondClick.target(message: m)),
+            id: m.id, focusRequest: $focusRequest, step: { step(from: index, $0) },
             header: { header(m) },
             content: {
                 ForEach(Array(m.parts.enumerated()), id: \.offset) { _, part in partView(m, part) }
@@ -302,10 +338,18 @@ struct RoomGroupView: View {
             })
         .opacity(m.pending ? 0.6 : 1)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(displayName): \(text)")
+        .accessibilityLabel(RoomRowPlan.voiceOverLabel(name: displayName, at: m.at, text: text))
         .accessibilityActions {
-            if actions.contains(.reply), let r = RoomRowPlan.reply(to: m.author, quoting: text), let reply { Button("Reply") { reply(r) } }
-            if actions.contains(.makeTask), let id = m.postId { Button("Make task") { makeJob(id) } }
+            ForEach(RoomRowPlan.voiceOverActions(actions: actions, openLabel: openLabel), id: \.name) { a in
+                Button(a.name) {
+                    switch a {
+                    case .reply: perform(.reply, message: m, text: text)
+                    case .makeTask: perform(.makeTask, message: m, text: text)
+                    case .copy: perform(.copy, message: m, text: text)
+                    case .open: opener(PondClick.target(message: m))?()
+                    }
+                }
+            }
         }
     }
 
@@ -321,11 +365,11 @@ struct RoomGroupView: View {
 
     @ViewBuilder private var avatar: some View {
         let a = group.author
-        if a.kind == .duck, let id = a.sessionId, let t = groupTarget {
+        if RoomRowPlan.click(.avatar, sender: RoomRowPlan.sender(of: a), canOpen: groupTarget != nil) == .openChat,
+           let id = a.sessionId, let t = groupTarget {
             DuckHitAvatar(target: t, name: a.name, hovering: hoverDuck, set: { hoverDuck = $0 }, avatar: AnyView(DuckAvatar(sessionId: id, agent: a.agent)))
-        } else if let t = groupTarget {
-            // A person's avatar opens the Duck their message went to.
-            Button { openTarget(t) } label: { PersonAvatar(name: displayName, tintId: look.tintId) }.buttonStyle(.squeakPlain).help("Open the Duck it went to")
+        } else if a.kind == .duck, let id = a.sessionId {
+            DuckAvatar(sessionId: id, agent: a.agent)
         } else {
             PersonAvatar(name: displayName, tintId: look.tintId)
         }
@@ -341,7 +385,7 @@ struct RoomGroupView: View {
         let a = group.author
         let label = Text(verbatim: displayName).font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .bold))
             .foregroundStyle(look.tintId.map { PersonTintColour.name($0) } ?? Theme.ink)
-        if a.kind == .duck, let t = groupTarget {
+        if RoomRowPlan.click(.name, sender: RoomRowPlan.sender(of: a), canOpen: groupTarget != nil) == .openChat, let t = groupTarget {
             DuckHitName(target: t, name: a.name, hovering: hoverDuck, set: { hoverDuck = $0 }) { label }
         } else if let email = nameEmail {
             label.help(email)
