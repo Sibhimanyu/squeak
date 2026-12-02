@@ -8,6 +8,7 @@ import { encodeMulaw, MAX_CLIP_BYTES, type Clip } from "./clips.js";
 import { fixedPhrases as catalogFixedPhrases, readBackParts, VOICE_PREVIEW } from "./prompts.js";
 import {
   assembleLine,
+  engineTag,
   SentenceCache,
   speechGroups,
   splitSentences,
@@ -52,6 +53,7 @@ import { DEFAULT_EMOTION, EMOTION_LEVELS, moodFor, type EmotionLevel, type Mood 
  * voice speaks, so a call is never lost to a speech problem.
  */
 
+export { engineTag } from "./natural-cache.js";
 export {
   availableVoices,
   BACKGROUND_NICE,
@@ -699,20 +701,6 @@ export class NaturalVoice {
     this.backgroundTimer = null;
     for (const id of this.runtimes.keys()) this.stopRuntime(id);
     fs.rmSync(this.tmp, { recursive: true, force: true });
-  }
-}
-
-/** The engine's identity for the cache: a replaced model file (or another engine) changes every key. */
-export function engineTag(paths: NaturalPaths, engine: EngineId): string {
-  try {
-    const stat = fs.statSync(paths.required?.[0] ?? paths.model);
-    const own = `${stat.size}-${Math.round(stat.mtimeMs)}`;
-    // Kokoro's tag stays as it was, so its saved sentences remain good.
-    if (engine === "kokoro") return own;
-    // Ming's voices became clones of the shared reference clips: its old sentences (other voice ids) never come back.
-    return `${engine}-${VOICE_ENGINES[engine].model}${engine === "ming" ? "-clone" : ""}-${own}`;
-  } catch {
-    return "none";
   }
 }
 
