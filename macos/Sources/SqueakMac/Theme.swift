@@ -60,6 +60,8 @@ enum Theme {
     static let warning = adaptive(Tokens.Dark.warning, Tokens.Light.warning)
     static let working = adaptive(Tokens.Dark.working, Tokens.Light.working)
     static let done = adaptive(Tokens.Dark.done, Tokens.Light.done)
+    /// 19.7: the resting tint of a Room row that @mentions you: the unread token, quiet (never the failure red).
+    static let mentionRow = done.opacity(0.12)
     static let success = adaptive(Tokens.Dark.success, Tokens.Light.success)
     static let info = adaptive(Tokens.Dark.info, Tokens.Light.info)
     static let idle = adaptive(Tokens.Dark.idle, Tokens.Light.idle)

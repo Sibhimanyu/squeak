@@ -64,10 +64,68 @@ final class PondRoomModel {
         let stored = UserDefaults.standard.object(forKey: seenKey) as? Int64
         visitSeenAt = stored
         visitThrough = nil
+        beginReadVisit()
+    }
+
+    /// 19.7 (flag `roomPostThreads`, served by the host): the person's `readUpTo`, a Pond feed seq. `visitReadUpTo` is where it stood
+    /// when this visit began: the "New" divider sits before the first message after it and stays put for the whole visit.
+    private(set) var readServed = false
+    private(set) var readUpTo: Int?
+    private(set) var visitReadUpTo: Int?
+    private(set) var visitThroughSeq: Int?
+    @ObservationIgnored private var pendingRead: Task<Void, Never>?
+    @ObservationIgnored private var pendingSeq: Int?
+
+    /// A visit starts when the Room first draws and each time the page is shown again.
+    func beginReadVisit() {
+        visitReadUpTo = readUpTo
+        visitThroughSeq = nil
+    }
+
+    /// Reads the person's marker from the host; nothing changes where the host does not serve it (a Member, flag off).
+    func loadReadState(host: NativeHostClient) async { await loadReadState(client: client(host)) }
+
+    private func loadReadState(client: RoomClient) async {
+        guard !member, let state = try? await client.readState(project: projectId) else { return }
+        readServed = true
+        if let held = state.readUpTo { readUpTo = max(readUpTo ?? held, held) }
+        if visitThroughSeq == nil { visitReadUpTo = readUpTo }
+    }
+
+    /// The person reached the newest end with the window visible and the Room shown: write `readUpTo` after a short wait, never lower.
+    func advanceRead(visible: Bool, shown: Bool, atBottom: Bool, host: NativeHostClient) {
+        guard readServed, feed.latestSeq > 0,
+              let seq = RoomReadRules.advance(current: pendingSeq ?? readUpTo, newest: feed.latestSeq, visible: visible, roomShown: shown, atBottom: atBottom) else { return }
+        pendingSeq = seq
+        pendingRead?.cancel()
+        pendingRead = Task { [weak self] in
+            try? await Task.sleep(for: RoomReadRules.debounce)
+            guard !Task.isCancelled else { return }
+            await self?.writeRead(host: host)
+        }
+    }
+
+    /// Leaving the Room (or its page): writes what is waiting now.
+    func flushRead(host: NativeHostClient) async {
+        pendingRead?.cancel()
+        await writeRead(host: host)
+    }
+
+    private func writeRead(host: NativeHostClient) async {
+        guard let seq = pendingSeq else { return }
+        pendingSeq = nil
+        do {
+            try await client(host).markRead(project: projectId, upTo: seq)
+            readUpTo = max(readUpTo ?? 0, seq)
+            RoomUnreadStore.shared.noteRead(projectId: projectId, upTo: seq)
+        } catch {
+            pendingSeq = pendingSeq ?? seq
+        }
     }
 
     func noteVisitEdge(_ items: [RoomItem]) {
         if visitThrough == nil { visitThrough = RoomUnread.seenUpTo(items) }
+        if visitThroughSeq == nil { visitThroughSeq = feed.latestSeq }
     }
 
     /// The Room has been read up to its newest thing (written while it is on screen at its newest end, and as it is left).
@@ -120,6 +178,7 @@ final class PondRoomModel {
             f.apply(page: page, pageSize: Self.pageSize)
             feed = f
             if member { ownerOffline = page.ownerOffline; canPost = page.canPost }
+            await loadReadState(client: client)
             phase = .ready
         } catch {
             phase = await EngineUpdateState.calmLine(after: error) == nil ? .failed : .engineUpdating
@@ -401,6 +460,9 @@ struct PondRoomView: View {
     @State private var unseen = 0
     @State private var ledger = RoomFadeLedger()
     @State private var openNote: String?
+    @Environment(\.workbenchVisible) private var workbenchVisible
+    /// 19.7: the "New" divider has been scrolled to once for this visit.
+    @State private var scrolledToNew = false
 
     private var room: PondRoomModel { roomStore.model(for: projectId, member: member) }
 
@@ -453,8 +515,11 @@ struct PondRoomView: View {
             RoomLoadFailedView(retry: { Task { await room.retryLoad(host: model.nativeHost) } })
         case .ready:
             let selfId = member ? key.flatMap { pondsModel.detail(key: $0)?.me.id } : nil
-            let built = RoomFold.fold(RoomMessages.build(feed: room.feed, owner: pondsModel.myName, filesFor: { model.changesStore(for: $0).changes?.files.count }, memberView: member, selfId: selfId, canMakeMemberTask: room.canPost))
-            let items = RoomUnread.insert(into: built, seenAt: room.visitSeenAt, through: room.visitThrough)
+            let built = RoomFold.fold(RoomMessages.build(feed: room.feed, owner: pondsModel.myName, filesFor: { model.changesStore(for: $0).changes?.files.count }, memberView: member, selfId: selfId, canMakeMemberTask: room.canPost, mentionNames: [pondsModel.myName].compactMap { $0 }))
+            // 19.7: with the host's `readUpTo` the divider and count come from it; without, the 18.4 time-based divider as before.
+            let items = room.readServed
+                ? RoomReadRules.insertDivider(into: built, readUpTo: room.visitReadUpTo, through: room.visitThroughSeq)
+                : RoomUnread.insert(into: built, seenAt: room.visitSeenAt, through: room.visitThrough)
             let working = RoomMessages.working(feed: room.feed)
             let mainColumn = VStack(spacing: 0) {
                 conversation(room, items, working)
@@ -585,8 +650,19 @@ struct PondRoomView: View {
             }
             .defaultScrollAnchor(.bottom)
             .scrollIndicators(.hidden)   // no scroll bar riding along in the Dashboard/Room slide
-            .onAppear { ledger.freeze(items.map(\.id)); room.noteVisitEdge(items) }
-            .onDisappear { room.markSeen(items) }
+            .onAppear { ledger.freeze(items.map(\.id)); room.noteVisitEdge(items); readTick(room, proxy, items) }
+            .onDisappear {
+                room.markSeen(items)
+                RoomUnreadStore.shared.setReading(projectId, false)
+                Task { await room.flushRead(host: model.nativeHost) }
+            }
+            // 19.7: reading to the newest end advances `readUpTo`; a page switch or a hidden window stops it and writes what waits.
+            .onChange(of: RoomReadTick(atBottom: atBottom, reading: reading, latest: room.feed.latestSeq, unread: hasDivider(items))) { _, _ in readTick(room, proxy, items) }
+            .onChange(of: shown) { _, now in
+                guard now else { return }
+                scrolledToNew = false
+                if room.readServed { room.beginReadVisit(); Task { await room.loadReadState(host: model.nativeHost); readTick(room, proxy, items) } }
+            }
             .onChange(of: count) { old, new in
                 if atBottom { room.markSeen(items) }
                 guard new > old else { return }
@@ -612,6 +688,34 @@ struct PondRoomView: View {
             }
             .animation(reduceMotion ? nil : Motion.quick, value: atBottom)
         }
+    }
+
+    // MARK: Unread (19.7)
+
+    /// The Room is the shown page of its Pond.
+    private var shown: Bool { key.map { RoomViewPref.shared.mode(for: $0) == .room } ?? true }
+    /// The person can see the Room right now: window visible, nothing laid over it, the Room the shown page.
+    private var reading: Bool { workbenchVisible && model.windowVisible && shown }
+
+    private func hasDivider(_ items: [RoomItem]) -> Bool { items.contains { if case .unread = $0 { true } else { false } } }
+
+    /// Tells the store whether the Room is being read, scrolls to "New" once per visit, and advances or flushes `readUpTo`.
+    private func readTick(_ room: PondRoomModel, _ proxy: ScrollViewProxy, _ items: [RoomItem]) {
+        RoomUnreadStore.shared.setReading(projectId, reading)
+        guard room.readServed else { return }
+        if reading, !scrolledToNew, hasDivider(items) {
+            scrolledToNew = true
+            Task {
+                try? await Task.sleep(for: .milliseconds(80))
+                proxy.scrollTo("unread", anchor: .top)
+                // Short feeds are still at the bottom after the scroll: once the position settles, read as usual.
+                try? await Task.sleep(for: .milliseconds(200))
+                readTick(room, proxy, items)
+            }
+            return
+        }
+        guard reading else { Task { await room.flushRead(host: model.nativeHost) }; return }
+        room.advanceRead(visible: model.windowVisible && workbenchVisible, shown: shown, atBottom: atBottom, host: model.nativeHost)
     }
 
     // MARK: Actions
@@ -656,6 +760,9 @@ struct PondRoomView: View {
         return nil
     }
 }
+
+/// What decides the read marker: any change re-runs `readTick`.
+private struct RoomReadTick: Equatable { var atBottom: Bool; var reading: Bool; var latest: Int; var unread: Bool }
 
 /// Remembers which rows were there at the first draw, so only rows that arrive later fade in (once).
 @MainActor final class RoomFadeLedger {

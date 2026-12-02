@@ -628,6 +628,7 @@ final class AppModel {
         updates.startWatching()
         native.onProjectsChanged = { [weak self] in self?.nativeProjectsChanged() }
         startLoops()
+        if !demoMode, !captureMode, Bundled.isApp { Task { [weak self] in await self?.watchRoomUnread() } }
         if !demoMode, !captureMode, Bundled.isApp { watchShownFiles() }
         // The sidebar card is the update UI: make sure the conversation window (which holds it) is on screen.
         updates.updater.onNeedsAttention = { [weak self] in self?.showUpdateWhereThePersonIs() }

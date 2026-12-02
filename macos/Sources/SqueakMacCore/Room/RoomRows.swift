@@ -258,8 +258,8 @@ public enum RoomRowPlan {
     }
 
     /// "Anya, Today 15:02: the words". An empty text reads the sender and time only.
-    public static func voiceOverLabel(name: String, at: Int64, text: String, now: Date = Date(), calendar: Calendar = .current) -> String {
-        let head = "\(name), \(fullTime(at, now: now, calendar: calendar))"
+    public static func voiceOverLabel(name: String, at: Int64, text: String, now: Date = Date(), calendar: Calendar = .current, mentionsYou: Bool = false) -> String {
+        let head = "\(name), \(fullTime(at, now: now, calendar: calendar))" + (mentionsYou ? ", \(RoomReadRules.mentionsYouWords)" : "")
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return body.isEmpty ? head : "\(head): \(body)"
     }

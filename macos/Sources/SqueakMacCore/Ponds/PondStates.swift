@@ -297,7 +297,7 @@ public enum PondThreadStatus {
 // MARK: Notifications from list and view transitions
 
 public struct PondNote: Sendable, Equatable, Identifiable {
-    public enum Kind: Sendable, Equatable { case joined, invited, approved, declined, expired, revoked, removed, threadNeedsYou }
+    public enum Kind: Sendable, Equatable { case joined, invited, approved, declined, expired, revoked, removed, threadNeedsYou, roomMention }
     public var id: String
     public var kind: Kind
     public var title: String

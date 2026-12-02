@@ -85,6 +85,10 @@ public struct RoomMessage: Sendable, Equatable, Identifiable {
     /// nil for a line made from a turn or a Task.
     public var postRef: String?
     public var reactions: [String: [String]] = [:]
+    /// 19.7: the Pond feed seq of the post this message is (nil for a line made from a turn or a Task): what `readUpTo` is measured in.
+    public var seq: Int?
+    /// 19.7 (flag `roomPostThreads`): the post @mentions the person; its row is tinted and says "mentions you".
+    public var mentionsYou = false
 }
 
 public struct RoomMessageGroup: Sendable, Equatable, Identifiable {
@@ -228,7 +232,8 @@ public enum RoomMessages {
 
     public static func build(
         feed: RoomFeed, now: Date = Date(), calendar: Calendar = .current, owner: String? = nil, filesFor: (String) -> Int? = { _ in nil },
-        memberView: Bool = false, selfId: String? = nil, canMakeMemberTask: Bool = true
+        memberView: Bool = false, selfId: String? = nil, canMakeMemberTask: Bool = true,
+        mentionNames: [String] = []
     ) -> [RoomItem] {
         var entries: [Entry] = []
         let threads = Dictionary(feed.threads.map { ($0.sessionId, $0) }, uniquingKeysWith: { a, _ in a })
@@ -320,7 +325,8 @@ public enum RoomMessages {
                     id: r.id, at: p.at > 0 ? p.at : Int64(now.timeIntervalSince1970 * 1000),
                     author: mine ? .me : .person(RoomPresentation.authorName(p.author)), parts: p.text.isEmpty && !p.attachments.isEmpty ? [] : [.text(p.text, .normal)])
                 m.attachments = p.attachments
-                if !r.pending { m.postRef = p.id; m.reactions = p.reactions }
+                if !r.pending { m.postRef = p.id; m.reactions = p.reactions; m.seq = p.seq }
+                m.mentionsYou = feed.threadsOn && !mine && RoomMentionYou.mentions(p.text, names: mentionNames)
                 m.pending = r.pending; m.failed = r.failed; m.postId = p.id
                 // A Member can make a Task from a message (queued for the Owner's Mac, where it may wait for approval) when they
                 // may post at all; dropping and approving stay with the Owner.
@@ -347,7 +353,8 @@ public enum RoomMessages {
                 var said = RoomMessage(id: r.id, at: p.at, author: a, parts: [part])
                 said.turnId = p.turnId.map { RoomTurnId.bare($0, session: sid) }
                 said.fallback = p.fallback
-                said.postRef = p.id; said.reactions = p.reactions
+                said.postRef = p.id; said.reactions = p.reactions; said.seq = p.seq
+                said.mentionsYou = feed.threadsOn && RoomMentionYou.mentions(p.text, names: mentionNames)
                 add(said, order: 1)
             }
         }

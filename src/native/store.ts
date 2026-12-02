@@ -1925,6 +1925,27 @@ export class NativeStore {
     return this.db.prepare("INSERT OR IGNORE INTO once_flags (key, at) VALUES (?,?)").run(key, at).changes === 1;
   }
 
+  /**
+   * Slice 19.7: this Mac's marker for a pond's Room, a Pond feed seq (`read`: the last post read; `notified`: the last mention that
+   * notified). Null until first set. Kept in `once_flags` (the integer is the seq), apart from every table the Room serves.
+   */
+  roomMarker(projectId: string, kind: "read" | "notified"): number | null {
+    this.db.exec(ONCE_FLAGS_DDL);
+    const r = this.db.prepare("SELECT at FROM once_flags WHERE key=?").get(`room-${kind}:${projectId}`) as
+      | Row
+      | undefined;
+    return r ? (r.at as number) : null;
+  }
+
+  /** Moves the marker forward only (a lower or equal seq keeps what is held); answers the marker now held. */
+  advanceRoomMarker(projectId: string, kind: "read" | "notified", seq: number): number {
+    this.db.exec(ONCE_FLAGS_DDL);
+    this.db
+      .prepare("INSERT INTO once_flags (key, at) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET at=MAX(at, excluded.at)")
+      .run(`room-${kind}:${projectId}`, seq);
+    return this.roomMarker(projectId, kind) ?? seq;
+  }
+
   markRoomBackfilled(projectId: string, at: number): boolean {
     // Created here, not as a migration: a pond whose room was filled once from its chats' timelines never is again.
     this.db.exec(ROOM_BACKFILL_DDL);
