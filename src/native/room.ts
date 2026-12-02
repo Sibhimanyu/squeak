@@ -399,6 +399,8 @@ export interface RoomOptions {
   store: NativeStore;
   /** 19.11 (flag `roomPostThreads`): notifies the owner of an @mention once across devices. Absent: no mention notice. */
   mentionNotice?: MentionNoticePort;
+  /** 19.14: false when the owner turned mention notices off (flag `notificationChoices`). Absent: always wanted. */
+  mentionsWanted?: () => boolean;
   /** The pond member name for the owner, when there is one (else the macOS full name, else "owner"). */
   ownerName?: () => string | null;
   /** How a person's post stands: "left" / "former" for someone who is out of the Pond (docs/spec.md); absent for everyone else. */
@@ -757,6 +759,7 @@ export class Room extends EventEmitter {
     const port = this.options.mentionNotice;
     if (!port || !flag("roomPostThreads") || row.authorKind === "squeak" || row.authorId === "owner") return;
     if (!mentions(row.text, this.ownerName())) return;
+    if (this.options.mentionsWanted && !this.options.mentionsWanted()) return;
     void noticeMention(port, row);
   }
 

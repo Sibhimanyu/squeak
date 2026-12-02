@@ -145,6 +145,15 @@ export const FLAGS = [
     stage: "beta",
     parse: "on-word",
   },
+  {
+    name: "notificationChoices",
+    env: "SQUEAK_NOTIFICATION_CHOICES",
+    default: false,
+    description:
+      "Each person chooses what notifies them (mentions, Needs you, my Tasks finishing, any Task finishing) and the daemon drops the notices they turned off (spec 19.14). Off, every notice is made as before.",
+    stage: "beta",
+    parse: "on-word",
+  },
 ] as const satisfies readonly FlagDefinition[];
 
 export type FlagName = (typeof FLAGS)[number]["name"];

@@ -88,6 +88,8 @@ described with their features: `docs/cliq.md` and `docs/voice.md`. `SQUEAK_REMOT
 `SQUEAK_REMOTE_PROJECT` belong to the old Firebase setup, which a Mac keeps until it signs in. When a new
 switch is added, add it to the registry, not here.
 
+`notificationChoices` / `SQUEAK_NOTIFICATION_CHOICES` is off by default (spec 19, slice 19.14). Set it to `on`, `1`, `true` or `yes` and the daemon drops the notices a person turned off in their notification choices (mentions, Needs you, my Tasks finishing, any Task finishing; `GET`/`PUT /native/notification-choices`). Off, every notice is made as today; the choices are still stored.
+
 ## Reading them
 
 `GET /control/flags` (token-gated, read-only, no CORS header) answers

@@ -26,6 +26,7 @@ import { HostError, logHostError, type HostEvent, type SessionHost } from "./hos
 import type { NativeStore, RoomPostRow } from "./store.js";
 import { Room } from "./room.js";
 import { MemorySeen } from "./memory-seen.js";
+import { NotificationChoicesStore } from "./notification-choices.js";
 import { PondNotebook } from "./pond-notebook.js";
 import { RoomTasks, type RoomTask } from "./room-tasks.js";
 import { WorkspaceError, WorkspaceManager } from "./workspaces.js";
@@ -368,6 +369,7 @@ export class NativeServer {
       focus: this.focus,
       prefs: this.prefs,
       agentSettings: this.agentSettings,
+      notificationChoices: options.supportDir ? new NotificationChoicesStore(options.supportDir) : null,
       directory: () => this.directory(),
       prefsView: (key) => this.prefsView(key),
     });
