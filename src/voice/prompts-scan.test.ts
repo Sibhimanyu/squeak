@@ -101,7 +101,7 @@ const ALLOWED: Array<{ file: string; match: RegExp; why: string }> = [
     why: "the instruction to the model that writes a custom persona's waiting lines",
   },
   {
-    file: "memo-inbox.ts",
+    file: "call-in-session.ts",
     match: /^The message you phoned in for /,
     why: "a note shown in the apps when a phoned-in message failed, never said on the call",
   },

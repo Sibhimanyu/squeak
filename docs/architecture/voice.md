@@ -42,7 +42,7 @@ two Python TTS workers run as children of the daemon.
 
 ### Call in (the phone asks the Mac)
 
-- **MemoInbox** (`memo-inbox.ts` 1,839). The Mac's half of calling in: publishes the chat directory as audio and
+- **MemoInbox** (`memo-inbox.ts`, now a facade over `CallInSession`, split in 05.23 into `call-in-*.ts`; line numbers below are from before the split). The Mac's half of calling in: publishes the chat directory as audio and
   numbers, takes recorded memos in pieces, transcribes, reads back, confirms, sends, answers questions, starts new
   chats, holds the line while a chat works, picks by voice, and persists call state across restarts.
   Interface: `class MemoInbox` with `start/stop/publish/pass/registerCall/busy` (`:464-1009`) plus a
@@ -176,7 +176,7 @@ which chats exist. The directory doc published to the add-on is a copy that goes
 
 ## 6. Deepening candidates (ranked)
 
-1. **Split MemoInbox into a CallIn module with named sub-modules.** New deep module `CallInSession`
+1. **DONE (05.23, flat `src/voice/call-in-*.ts`).** **Split MemoInbox into a CallIn module with named sub-modules.** New deep module `CallInSession`
    (`memo-inbox.ts` -> `call-in/`): `Directory` (publish, versions), `MemoIntake` (parts, transcribe), `Confirm`
    (yes/no/proposal state machine, pure), `Hold` (loop), `NewChat`. Interface sketch:
    `intake.take(doc): Transcript`, `confirm.next(state, heard): Step`, `directory.publish(snapshot)`. Deletes the

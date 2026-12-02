@@ -40,8 +40,10 @@ describe("what the Mac says is not uploaded; what the add-on says is", () => {
   });
 
   it("leaves no refusal as a literal at the point of use", () => {
-    const source = fs.readFileSync(path.join(__dirname, "memo-inbox.ts"), "utf8");
-    expect(source).not.toMatch(/refuse\(\s*message\.id,\s*["`]/);
-    expect(source).not.toMatch(/reply\(\s*"[^"]/);
+    for (const file of fs.readdirSync(__dirname).filter((n) => /^call-in-.*\.ts$/.test(n) && !n.endsWith(".test.ts"))) {
+      const source = fs.readFileSync(path.join(__dirname, file), "utf8");
+      expect(source, file).not.toMatch(/refuse\(\s*message\.id,\s*["`]/);
+      expect(source, file).not.toMatch(/reply\(\s*"[^"]/);
+    }
   });
 });

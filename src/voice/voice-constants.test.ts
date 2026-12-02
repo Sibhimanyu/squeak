@@ -41,7 +41,8 @@ describe("voice constants", () => {
     const bare: Record<string, RegExp[]> = {
       "dialog.ts": [/MAX_PIN_TRIES = 2\b/, /PIN_LENGTH = 12\b/],
       "inbound-flow.ts": [/PIN_TRIES = 2\b/, /\/ 8000\b/],
-      "memo-inbox.ts": [/HOLD_MAX_MS = 10 \*/],
+      "call-in-session.ts": [/HOLD_MAX_MS = 10 \*/],
+      "call-in-hold.ts": [/HOLD_MAX_MS = 10 \*/],
       "config.ts": [/\\d\{4,12\}/],
       "relay-protocol.ts": [/\\d\{4,12\}/],
       "up-stream.ts": [/= 8000\b/],

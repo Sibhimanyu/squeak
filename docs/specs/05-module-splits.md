@@ -8,7 +8,7 @@ people journey (`people-journey.relay.e2e.test.ts`) is the gate for Pond code.
 - `FlotillaService` (5,215): `PondRegistry` (local Ponds, `ponds.json`, snapshot), `Membership`, `Invites`, `Sync`,
   `ThreadHub`, `StartQueue`, behind a facade for `mount.ts`; the prototype monkey-patching at `service.ts:5190-5215`
   becomes explicit wrapping. After 02 and 03.
-- `MemoInbox` (1,839) into a `CallInSession` with directory, intake, confirm, hold and new-chat parts, after a `Prompts`
+- `MemoInbox` (1,839; done 05.23: `call-in-*.ts`, `memo-inbox.ts` is a facade) into a `CallInSession` with directory, intake, confirm, hold and new-chat parts, after a `Prompts`
   catalog owns every spoken line (`SAYS`, `TALK_SAYS`, `mac-says`) and computes the prewarm list (no hand list in
   `fixedPhrases()`). Pick-by-voice (`voice-pick.ts`) and talk mode (`talk-flow.ts`) are dropped first.
 - Voice: one `SipLine` replacing `baresip-line.ts` + `sip-phone.ts` (direct mode kept, frozen); `NaturalVoice` into
