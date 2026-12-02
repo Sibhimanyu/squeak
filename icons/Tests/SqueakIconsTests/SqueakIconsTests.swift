@@ -125,6 +125,11 @@ private func p(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x, y: y) }
         #expect(LucideName(rawValue: "square-pen") == .squarePen)
     }
 
+    @Test func queuedCardMenuIconsExist() {
+        #expect(LucideName(rawValue: "undo-2") == .undo2)
+        #expect(LucideName(rawValue: "pencil") == .pencil)
+    }
+
     @Test func shapeFitsFrame() {
         let r = CGRect(x: 0, y: 0, width: 48, height: 48)
         let b = LucideIcon(.search).path(in: r).boundingRect

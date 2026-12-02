@@ -100,6 +100,9 @@ export const CURATED = [
   "file",
   "pen-tool",
   "palette",
+  // queued chat cards: Withdraw, Edit
+  "undo-2",
+  "pencil",
 ];
 
 const num = (s: string | undefined, d = 0) => (s === undefined ? d : Number(s));

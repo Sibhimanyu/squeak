@@ -87,6 +87,8 @@ public enum LucideName: String, CaseIterable, Sendable {
     case file = "file"
     case penTool = "pen-tool"
     case palette = "palette"
+    case undo2 = "undo-2"
+    case pencil = "pencil"
 }
 
 extension LucideName {
@@ -340,13 +342,13 @@ extension LucideName {
         ]
         case .brain: return [
             .path("M12 18V5"),
-            .path("M15 13a4.17 4.17 0 01-3-4 4.17 4.17 0 01-3 4"),
-            .path("M17.707 6.294A3 3 0 1012 5a3 3 0 10-5.707 1.294"),
-            .path("M17.996 5.125a4 4 0 012.526 5.77"),
-            .path("M18 18a4 4 0 002-7.465"),
-            .path("M19.967 17.482a4 4 0 11-7.967.517 4 4 0 11-7.967-.517"),
-            .path("M6 18a4 4 0 01-2-7.465"),
-            .path("M6.004 5.125a4 4 0 00-2.526 5.77"),
+            .path("M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4"),
+            .path("M17.598 6.5A3 3 0 1 0 12 5a3 3 0 1 0-5.598 1.5"),
+            .path("M17.997 5.125a4 4 0 0 1 2.526 5.77"),
+            .path("M18 18a4 4 0 0 0 2-7.464"),
+            .path("M19.967 17.483A4 4 0 1 1 12 18a4 4 0 1 1-7.967-.517"),
+            .path("M6 18a4 4 0 0 1-2-7.464"),
+            .path("M6.003 5.125a4 4 0 0 0-2.526 5.77"),
         ]
         case .sparkles: return [
             .path("M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"),
@@ -439,16 +441,16 @@ extension LucideName {
             .path("M3 10a2 2 0 0 0 2 2h3"),
             .path("M3 5v12a2 2 0 0 0 2 2h3"),
         ]
-        case .waves: return [
-            .path("M2 12q2.5 2 5 0t5 0 5 0 5 0"),
-            .path("M2 19q2.5 2 5 0t5 0 5 0 5 0"),
-            .path("M2 5q2.5 2 5 0t5 0 5 0 5 0"),
-        ]
         case .folderTree: return [
             .path("M20 10a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1h-2.5a1 1 0 0 1-.8-.4l-.9-1.2A1 1 0 0 0 15 3h-2a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"),
             .path("M20 21a1 1 0 0 0 1-1v-3a1 1 0 0 0-1-1h-2.9a1 1 0 0 1-.88-.55l-.42-.85a1 1 0 0 0-.92-.6H13a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1Z"),
             .path("M3 5a2 2 0 0 0 2 2h3"),
             .path("M3 3v13a2 2 0 0 0 2 2h3"),
+        ]
+        case .waves: return [
+            .path("M2 12q2.5 2 5 0t5 0 5 0 5 0"),
+            .path("M2 19q2.5 2 5 0t5 0 5 0 5 0"),
+            .path("M2 5q2.5 2 5 0t5 0 5 0 5 0"),
         ]
         case .ellipsisVertical: return [
             .circle(cx: 12, cy: 12, r: 1),
@@ -495,6 +497,14 @@ extension LucideName {
             .circle(cx: 17.5, cy: 10.5, r: 0.5),
             .circle(cx: 6.5, cy: 12.5, r: 0.5),
             .circle(cx: 8.5, cy: 7.5, r: 0.5),
+        ]
+        case .undo2: return [
+            .path("M9 14 4 9l5-5"),
+            .path("M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"),
+        ]
+        case .pencil: return [
+            .path("M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"),
+            .path("m15 5 4 4"),
         ]
         }
     }
