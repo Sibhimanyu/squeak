@@ -10,6 +10,8 @@ export default defineConfig({
     // Git-backed tests spawn real git; with several builds running on this Mac they ran past the 5 s default
     // (every one passed alone). A slow test still fails, just not at 5 s.
     testTimeout: 20_000,
+    // The test safety guard: temp HOME, no writes to real config dirs, no live-port calls, no pmset/launchctl/...
+    setupFiles: ["./src/test-support/vitest-setup.ts"],
     ...(maxWorkers ? { maxWorkers } : {}),
   },
 });
