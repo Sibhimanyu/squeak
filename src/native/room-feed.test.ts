@@ -208,6 +208,46 @@ describe("a Task is one live item that fills in place", () => {
     expect(prompts).toHaveLength(1);
   });
 
+  it("with roomCards on, a card is posted with its fb: id, text = the rendering, the card stored (17.3)", async () => {
+    const was = process.env.SQUEAK_ROOM_CARDS;
+    process.env.SQUEAK_ROOM_CARDS = "on";
+    try {
+      const card = { headline: "The spacing is fixed", status: "Done", points: ["The gaps are even again"] };
+      const asks: boolean[] = [];
+      const r = rig([{ write: async (i) => (asks.push(!!i.card), JSON.stringify(card)) }]);
+      const s = r.chat("Layout builder");
+      const id = await working(r, s);
+      finish(r, s, id, "Spacing fixed. Tests pass.");
+      await r.jobs.idle();
+      expect(asks).toEqual([true]);
+      const post = r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)!;
+      expect(post.text).toBe("The spacing is fixed · Done\n• The gaps are even again");
+      expect(JSON.parse(post.card!)).toMatchObject(card);
+      expect(r.room.page(r.pid, {}).posts.find((p) => p.id === post.id)).toMatchObject({ card, onBehalf: true });
+    } finally {
+      if (was === undefined) delete process.env.SQUEAK_ROOM_CARDS;
+      else process.env.SQUEAK_ROOM_CARDS = was;
+    }
+  });
+
+  it("with roomCards on and no valid card twice, one prose line is posted", async () => {
+    const was = process.env.SQUEAK_ROOM_CARDS;
+    process.env.SQUEAK_ROOM_CARDS = "on";
+    try {
+      const r = rig([{ write: async (i) => (i.card ? "nope" : "I fixed the spacing. Everything still works.") }]);
+      const s = r.chat("Layout builder");
+      const id = await working(r, s);
+      finish(r, s, id, "Spacing fixed.");
+      await r.jobs.idle();
+      const post = r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)!;
+      expect(post.text).toBe("I fixed the spacing. Everything still works.");
+      expect(post.card).toBeNull();
+    } finally {
+      if (was === undefined) delete process.env.SQUEAK_ROOM_CARDS;
+      else process.env.SQUEAK_ROOM_CARDS = was;
+    }
+  });
+
   it("falls back to the next writer when the first has no answer, and writes nothing when none do", async () => {
     const none: FinishWriterPort = { write: async () => null };
     const haiku: FinishWriterPort = { write: async () => "Haiku wrote it. It works." };

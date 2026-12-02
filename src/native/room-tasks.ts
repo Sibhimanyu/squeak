@@ -11,7 +11,7 @@ import { routeByRules, type Route } from "./conversation.js";
 import { DEFAULT_MAX_WORKING_DUCKS } from "./project-settings.js";
 import { pondOf } from "./pond-of.js";
 import { AttachmentError, stripAttachmentLines } from "./room-attachments.js";
-import { FINISH_ID_PREFIX, writeFinish, type FinishWriterPort } from "./room-finish.js";
+import { FINISH_ID_PREFIX, writeFinishLine, type FinishWriterPort } from "./room-finish.js";
 import { firstSentence, oneLine, type TurnBase } from "./room-turns.js";
 import type { HostEvent } from "./host.js";
 import { RULE } from "./room-voice.js";
@@ -1889,10 +1889,11 @@ export class RoomTasks extends EventEmitter {
     try {
       const id = `${FINISH_ID_PREFIX}${taskId}`;
       if (this.o.store.roomPostById(id)) return;
-      const text = await writeFinish(writers, { task, reply }, this.o.finishTimeoutMs ?? 12_000, (error) =>
+      const line = await writeFinishLine(writers, { task, reply }, this.o.finishTimeoutMs ?? 12_000, (error) =>
         logger.warn("finish message failed", { error: error instanceof Error ? error.message : String(error) }),
       );
-      if (!text) return;
+      if (!line) return;
+      const { text, card } = line;
       const s = this.o.store.getSession(sessionId);
       if (!s) return;
       this.o.room.post({
@@ -1902,13 +1903,14 @@ export class RoomTasks extends EventEmitter {
         sessionId: s.id,
         kind: "message",
         text,
+        ...(card ? { card } : {}),
         ...(threadOf ? { threadOf } : {}),
         // Squeak wrote it for the Duck: it must not wake anyone it names.
         noWake: true,
       });
       const fresh = this.get(taskId);
       if (fresh && !fresh.job.summary) {
-        fresh.job.summary = text;
+        fresh.job.summary = card?.headline ?? text;
         this.save(projectId, fresh.job);
       }
     } catch (error) {

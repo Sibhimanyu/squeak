@@ -1,7 +1,13 @@
 import { logger } from "../utils/logger.js";
 import { pondOf } from "./pond-of.js";
 import type { HostEvent } from "./host.js";
-import { fixedFinishWriter, writeFinish, type FinishWriterPort } from "./room-finish.js";
+import {
+  fixedFinishWriter,
+  writeFinish,
+  writeFinishLine,
+  type FinishLine,
+  type FinishWriterPort,
+} from "./room-finish.js";
 import type { HostEvents, Room } from "./room.js";
 import { personName, traceLine } from "./room-voice.js";
 import { TRACE_POST_PREFIX } from "../shared/room-documents.js";
@@ -148,13 +154,19 @@ export class RoomTrace {
       };
       const line = traceLine(t.duck, t.person, { files: [...next.files], pushed: next.pushed, shown: next.shown });
       const writers = this.o.writers?.(line) ?? [fixedFinishWriter(line)];
-      const text = await writeFinish(writers, { task: "", reply: line }, this.o.timeoutMs ?? 5_000, (error) =>
-        logger.warn("room trace line failed", { error: error instanceof Error ? error.message : String(error) }),
-      );
-      if (!text) return;
+      const onError = (error: unknown): void =>
+        logger.warn("room trace line failed", { error: error instanceof Error ? error.message : String(error) });
+      const input = { task: "", reply: line };
+      const timeoutMs = this.o.timeoutMs ?? 5_000;
+      // 17.3: only a model-written line (injected writers) can be a card; the worded line itself stays plain text.
+      const written: FinishLine | null = this.o.writers
+        ? await writeFinishLine(writers, input, timeoutMs, onError)
+        : await writeFinish(writers, input, timeoutMs, onError).then((x) => (x ? { text: x } : null));
+      if (!written) return;
+      const { text, card } = written;
       if (live) {
         // The line grows in place; readers (the Room, the web, Members through room-sync) hear `post-updated`.
-        if (this.o.store.updateRoomPostText(live.postId, text)) {
+        if (this.o.store.updateRoomPostLine(live.postId, text, card ?? null)) {
           this.o.room.emit("post-updated", this.o.store.roomPostById(live.postId)!);
         }
       } else {
@@ -166,6 +178,7 @@ export class RoomTrace {
           sessionId: t.sessionId,
           kind: "message",
           text,
+          ...(card ? { card } : {}),
           // Squeak wrote it for the Duck: it must not wake anyone it names.
           noWake: true,
           at: t.at,
