@@ -28,22 +28,6 @@ const mac = vi.hoisted(() => ({
   energySets: [] as number[],
 }));
 
-vi.mock("node:child_process", async (importOriginal) => {
-  const real = await importOriginal<typeof import("node:child_process")>();
-  return {
-    ...real,
-    spawn: (command: string, args: string[], ...rest: unknown[]) => {
-      if (command !== "/usr/bin/caffeinate")
-        return (real.spawn as (...a: unknown[]) => unknown)(command, args, ...rest);
-      mac.spawned.push([command, ...args]);
-      return { exitCode: null, on: () => undefined, unref: () => undefined, kill: () => undefined };
-    },
-  };
-});
-vi.mock("../fleet/power-monitor.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../fleet/power-monitor.js")>()),
-  readPower: async () => mac.power,
-}));
 vi.mock("../fleet/caffeinate.js", () => ({
   Caffeinator: class {
     setKeepAwake(on: boolean) {
@@ -73,28 +57,6 @@ vi.mock("../fleet/awake-backstop.js", () => ({
   ensureBackstop: async () => {
     mac.backstops += 1;
   },
-}));
-vi.mock("../fleet/heat.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../fleet/heat.js")>()),
-  macHeatSystem: () => ({
-    read: async () => ({ die: mac.die, fans: [] }),
-    fanControl: async () => false,
-    setFans: async () => true,
-    processes: async () => [],
-    slow: async () => true,
-  }),
-}));
-vi.mock("../fleet/power-mode.js", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../fleet/power-mode.js")>()),
-  powerSystem: () => ({
-    read: async () => ({ mode: mac.energyMode, available: ["auto", "low", "high"] }),
-    ruleInstalled: async () => true,
-    set: async (value: 0 | 1 | 2) => {
-      mac.energySets.push(value);
-      mac.energyMode = (["auto", "low", "high"] as const)[value];
-      return { ok: true, stderr: "" };
-    },
-  }),
 }));
 vi.mock("../fleet/hotspot.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../fleet/hotspot.js")>()),
@@ -154,6 +116,7 @@ vi.mock("../fleet/hands-grants.js", async (importOriginal) => ({
 
 import { SqueakApp } from "./app.js";
 import type { SqueakConfig } from "./config.js";
+import { inertMachine, type SqueakMachine } from "./machine.js";
 
 interface Harness {
   app: SqueakApp;
@@ -217,13 +180,40 @@ function baseConfig(dir: string, hookPort: number, over: Partial<SqueakConfig> =
   };
 }
 
+/** Every real Mac effect inert (machine.ts), the ones these tests drive replaced by the `mac` stand-ins. */
+function macMachine(): SqueakMachine {
+  return {
+    ...inertMachine(),
+    readPower: async () => mac.power as never,
+    heat: {
+      read: async () => ({ die: mac.die, fans: [] }),
+      fanControl: async () => false,
+      setFans: async () => true,
+      processes: async () => [],
+      slow: async () => true,
+    },
+    power: {
+      read: async () => ({ mode: mac.energyMode, available: ["auto", "low", "high"] }),
+      ruleInstalled: async () => true,
+      set: async (value: 0 | 1 | 2) => {
+        mac.energySets.push(value);
+        mac.energyMode = (["auto", "low", "high"] as const)[value];
+        return { ok: true, stderr: "" };
+      },
+    },
+    holdScreen: (on) => {
+      if (on) mac.spawned.push(["/usr/bin/caffeinate", "-d", "-w", String(process.pid)]);
+    },
+  };
+}
+
 async function make(over: Partial<SqueakConfig> = {}): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-app-control-"));
   // Nothing may reach the owner's real files: the `.env` the Cliq handlers rewrite, and anything under the home folder.
   vi.stubEnv("SQUEAK_ENV_PATH", path.join(dir, ".env"));
   vi.stubEnv("HOME", dir);
   const port = await freePort();
-  const app = new SqueakApp(baseConfig(dir, port, over));
+  const app = new SqueakApp(baseConfig(dir, port, over), macMachine());
   const ingress = (app as unknown as { runtime: { ingress: { start(): Promise<void> } } }).runtime.ingress;
   await ingress.start();
   const token = fs.readFileSync(path.join(dir, "hook-token"), "utf8").trim();
@@ -294,7 +284,9 @@ beforeEach(() => {
   // Nothing leaves the machine; a Telegram send is recorded instead.
   vi.stubGlobal("fetch", (input: unknown, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
-    if (url.startsWith("http://127.0.0.1:")) return realFetch(input as string, init as RequestInit);
+    // The owner's live session host (8479) is never reached from a test.
+    if (url.startsWith("http://127.0.0.1:") && !url.startsWith("http://127.0.0.1:8479"))
+      return realFetch(input as string, init as RequestInit);
     const telegram = /api\.telegram\.org\/bot[^/]+\/(\w+)/.exec(url);
     if (telegram) {
       telegramCalls.push({ method: telegram[1]!, body: JSON.parse(String(init?.body ?? "{}")) });
