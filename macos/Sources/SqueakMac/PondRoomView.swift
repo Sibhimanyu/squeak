@@ -464,6 +464,7 @@ struct PondRoomView: View {
     @Environment(\.workbenchVisible) private var workbenchVisible
     /// 19.7: the "New" divider has been scrolled to once for this visit.
     @State private var scrolledToNew = false
+    @State private var search = RoomSearchModel()
 
     private var room: PondRoomModel { roomStore.model(for: projectId, member: member) }
 
@@ -606,6 +607,7 @@ struct PondRoomView: View {
         } else {
             reply = nil
         }
+        let found = search.isOpen ? RoomSearch.matches(in: items, query: search.query) : []
         let viewState = RoomStates.decide(load: .ready, hasContent: !(items.isEmpty && working.isEmpty), olderLoading: room.loadingOlder, olderFailed: room.olderFailed)
         return ScrollViewReader { proxy in
             ScrollView {
@@ -626,6 +628,7 @@ struct PondRoomView: View {
                             reply: reply,
                             act: { jobId, a, title in Task { await room.act(jobId: jobId, a, title: title, host: model.nativeHost) } },
                             comment: { card, text in Task { await room.comment(cardId: card, text: text, host: model.nativeHost) } })
+                            .roomSearchMark(item.id)
                     }
                     if !working.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
@@ -638,6 +641,7 @@ struct PondRoomView: View {
                         .onDisappear { atBottom = false }
                 }
                 .environment(\.roomMemberView, member)
+                .environment(\.roomSearchMarks, RoomSearchMarks(found: Set(found.map(\.target)), active: search.activeId))
                 .environment(\.roomThreadContext, threadContext(room))
                 .environment(\.roomSend, RoomSendContext(member: member, ownerReachable: room.ownerOffline == nil, ownerName: ownerName))
                 .environment(\.roomPondId, key.flatMap { pondsModel.pond(key: $0)?.id })
@@ -650,7 +654,15 @@ struct PondRoomView: View {
                     id: "pond:\(key ?? projectId):room", fromBottom: true,
                     onNearTop: RoomStates.autoLoadsOlder(hasMoreBefore: room.feed.hasMoreBefore, olderFailed: room.olderFailed) ? { Task { await room.loadOlder(host: model.nativeHost) } } : nil))
             }
+
             .defaultScrollAnchor(.bottom)
+            .overlay(alignment: .top) { if search.isOpen { RoomSearchBar(search: search, matches: found) } }
+            // ⌘F opens the search bar (or puts the caret back in it); it never touches the composer's own keys.
+            .background { Button("") { search.open() }.keyboardShortcut("f", modifiers: .command).frame(width: 0, height: 0).opacity(0).accessibilityHidden(true) }
+            .onChange(of: search.activeId) { _, id in
+                guard let id else { return }
+                withAnimation(reduceMotion ? nil : Motion.standard) { proxy.scrollTo(id, anchor: .center) }
+            }
             .scrollIndicators(.hidden)   // no scroll bar riding along in the Dashboard/Room slide
             .onAppear { ledger.freeze(items.map(\.id)); room.noteVisitEdge(items); readTick(room, proxy, items) }
             .onDisappear {

@@ -38,7 +38,7 @@ public enum ShortcutID: String, CaseIterable, Sendable, Hashable {
     case toggleSidebar, toggleInspector, toggleCode, toggleTerminal, zenMode, fullScreen, minimize, closeWindow, stepBack
     case newChat, newWorkspace, openSession, home, previousWorkspace, nextWorkspace, pinRow, readRow, movePondUp, movePondDown
     case newTab, reopenTab, closeTab, nextTab, previousTab, moveTabLeft, moveTabRight, diffView
-    case nextAttention, expandTools, focusComposer
+    case nextAttention, expandTools, focusComposer, findInRoom
     case forkChat, archiveThread
     case send, newline, steer, cyclePermission, modelPicker, effortPicker, attach, dictate
     case stop
@@ -125,6 +125,8 @@ public enum ShortcutRegistry {
         // ⇧⌘D is dictation and ⇧⌘/ is macOS's Help search, so the diff view and effort take ⇧⌘G and ⇧⌘E.
         e(.diffView, "Chat tabs", "View all changes (review)", KeyChord("G", [c, s])),
         e(.nextAttention, "Chat", "Next chat that needs you", KeyChord("L", [c, o])),
+        // ⌘F opens the Room's search bar (messages and Tasks); Esc closes it. The Artifacts tab's own ⌘F is live only on that tab.
+        e(.findInRoom, "Chat", "Search the Room", KeyChord("F", c)),
         e(.expandTools, "Chat", "Expand or fold every step", KeyChord("O", .control)),
         e(.forkChat, "Chat", "Fork this chat at its latest message", KeyChord("↵", [c, o])),
         // ⇧⌘A is free (Finder's Applications is Finder's own); it archives the open thread, or shows it again if archived.
