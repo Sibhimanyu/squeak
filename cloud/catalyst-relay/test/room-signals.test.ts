@@ -103,18 +103,18 @@ const read = `/ponds/${POND}/read`;
 describe("readUpTo is private and monotonic", () => {
   it("A sets it, B cannot read it, and A's value never moves backwards", async () => {
     const { deps, rows } = await room();
-    expect((await call(deps, "GET", read, as("u-asha"))).json).toEqual({ readUpTo: null });
+    expect((await call(deps, "GET", read, as("u-asha"))).json).toEqual({ readUpTo: null, notifiedUpTo: null });
     expect((await call(deps, "PUT", read, as("u-asha"), { readUpTo: 12 })).json).toEqual({ readUpTo: 12 });
-    expect((await call(deps, "GET", read, as("u-asha"))).json).toEqual({ readUpTo: 12 });
+    expect((await call(deps, "GET", read, as("u-asha"))).json).toEqual({ readUpTo: 12, notifiedUpTo: null });
     // the other member has their own marker, not Asha's
-    expect((await call(deps, "GET", read, as("u-sam"))).json).toEqual({ readUpTo: null });
+    expect((await call(deps, "GET", read, as("u-sam"))).json).toEqual({ readUpTo: null, notifiedUpTo: null });
     expect((await call(deps, "PUT", read, as("u-sam"), { readUpTo: 3 })).json).toEqual({ readUpTo: 3 });
-    expect((await call(deps, "GET", read, as("u-asha"))).json).toEqual({ readUpTo: 12 });
+    expect((await call(deps, "GET", read, as("u-asha"))).json).toEqual({ readUpTo: 12, notifiedUpTo: null });
     // never backwards: an older value answers the one held
     expect((await call(deps, "PUT", read, as("u-asha"), { readUpTo: 5 })).json).toEqual({ readUpTo: 12 });
     expect((await call(deps, "PUT", read, as("u-asha"), { readUpTo: 12 })).json).toEqual({ readUpTo: 12 });
     expect((await call(deps, "PUT", read, as("u-asha"), { readUpTo: 20 })).json).toEqual({ readUpTo: 20 });
-    expect((await call(deps, "GET", read, as("u-asha"))).json).toEqual({ readUpTo: 20 });
+    expect((await call(deps, "GET", read, as("u-asha"))).json).toEqual({ readUpTo: 20, notifiedUpTo: null });
     // it is nowhere in the shared feed, the documents or the lists
     const feed = await call(deps, "GET", `/changes?pond=${POND}&since=0`, as("u-sam"));
     expect(JSON.stringify(feed.json)).not.toContain("readUpTo");
@@ -123,6 +123,33 @@ describe("readUpTo is private and monotonic", () => {
     });
     expect(JSON.stringify(list.json ?? {})).not.toContain("readUpTo");
     expect([...rows.keys()].filter((k) => k.includes("readupto")).length).toBe(2);
+  });
+
+  it("notifiedUpTo (19.11) is private, monotonic and independent of readUpTo", async () => {
+    const { deps, rows } = await room();
+    const notified = `/ponds/${POND}/notified`;
+    expect((await call(deps, "PUT", notified, as("u-asha"), { notifiedUpTo: 7 })).json).toEqual({ notifiedUpTo: 7 });
+    expect((await call(deps, "GET", read, as("u-asha"))).json).toEqual({ readUpTo: null, notifiedUpTo: 7 });
+    expect((await call(deps, "GET", read, as("u-sam"))).json).toEqual({ readUpTo: null, notifiedUpTo: null });
+    expect((await call(deps, "PUT", notified, as("u-asha"), { notifiedUpTo: 3 })).json).toEqual({ notifiedUpTo: 7 });
+    expect((await call(deps, "PUT", notified, as("u-asha"), { notifiedUpTo: 9 })).json).toEqual({ notifiedUpTo: 9 });
+    // the old-style PUT still works and leaves the other marker alone
+    expect((await call(deps, "PUT", read, as("u-asha"), { readUpTo: 4 })).json).toEqual({ readUpTo: 4 });
+    expect((await call(deps, "GET", read, as("u-asha"))).json).toEqual({ readUpTo: 4, notifiedUpTo: 9 });
+    const feed = await call(deps, "GET", `/changes?pond=${POND}&since=0`, as("u-sam"));
+    expect(JSON.stringify(feed.json)).not.toContain("notifiedUpTo");
+    expect([...rows.keys()].filter((k) => k.includes("notifiedupto")).length).toBe(1);
+    expect((await call(deps, "PUT", notified, as("u-stranger"), { notifiedUpTo: 1 })).status).toBe(403);
+    expect((await call(deps, "PUT", notified, {}, { notifiedUpTo: 1 })).status).toBe(401);
+    expect((await call(deps, "GET", notified, as("u-asha"))).status).toBe(405);
+    for (const bad of [
+      { notifiedUpTo: -1 },
+      { notifiedUpTo: 1.5 },
+      { notifiedUpTo: "3" },
+      {},
+      { notifiedUpTo: 1, readUpTo: 2 },
+    ])
+      expect((await call(deps, "PUT", notified, as("u-asha"), bad)).status).toBe(400);
   });
 
   it("refuses a stranger, no sign-in, a pond token, and bad values", async () => {

@@ -1071,7 +1071,15 @@ them (the daemon flag `roomPostThreads` gates the clients).
   never moves backwards: an older value answers the marker already held. Auth is the account (token or cookie) or the
   account's own Mac key; the caller must be a member of the Pond (403 otherwise; a pond token is 401). The marker is
   per Pond and person, kept in the relay's private `readupto/<pond>` rows, and is never in `/changes`, `/doc`, `/list`,
-  a notice or a Room document. No one can read another person's marker. (`notifiedUpTo` is slice 19.11.)
+  a notice or a Room document. No one can read another person's marker.
+- Slice 19.11 (additive): `GET /ponds/<id>/read` now answers `{ readUpTo, notifiedUpTo }` (each an integer or null; an old
+  client ignores the new key). `PUT /ponds/<id>/notified {notifiedUpTo: <integer >= 0>}` answers `{ notifiedUpTo }`, the
+  marker now held. It is a separate route so `PUT .../read` keeps its exact-one-key body. `notifiedUpTo` is the Pond feed
+  seq of the last @mention that notified the person on any device; it is monotonic, private (relay row
+  `notifiedupto/<pond>`, same auth and member rule as `readUpTo`) and never in `/changes`, `/doc`, `/list` or a notice. A
+  device notifies a mention only when its seq is above `notifiedUpTo`, then PUTs the new value. The daemon's Room does this
+  through an injected `mentionNotice` port (`src/native/room-notified.ts`, `shouldNotify`), behind flag `roomPostThreads`;
+  no port, no notice. No relay client for the markers exists in `src/` yet, so nothing wires the port.
 - On `squeak-live`: `POST /typing {pond}` (existing) and new `POST /here {pond}` (204; 403 when not a member). The hub
   passes each to the other connections watching the Pond as `typing {pond, user}` (unchanged) and `here {pond, user,
 ttlMs}`. Nothing is stored in the Room. Clients send `here` about every 20 s (it lapses after 30 s) and `typing` while
