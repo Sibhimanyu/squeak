@@ -29,7 +29,7 @@ import type { FleetSnapshot } from "./fleet-monitor.js";
 
 export const CAFFEINATE_GRACE_MS = 2 * 60_000;
 
-type Spawn = (command: string, args: string[]) => Pick<ChildProcess, "kill" | "on" | "pid">;
+export type Spawn = (command: string, args: string[]) => Pick<ChildProcess, "kill" | "on" | "pid">;
 
 export class Caffeinator {
   private child: Pick<ChildProcess, "kill" | "on" | "pid"> | null = null;

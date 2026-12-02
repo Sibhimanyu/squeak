@@ -34,6 +34,9 @@ npm run build   # safe in a worktree, never in the live checkout
 macos/scripts/test.sh        # both runners (XCTest, Swift Testing); red when either fails or reports nothing
 ```
 
+Tests never touch the live machine (real home, live ports 8477/8479, pmset/launchctl/caffeinate): a guard enforces it,
+`docs/agents/testing.md`.
+
 ## Where to look
 
 Read only what your task touches. Index: `docs/agents/README.md`.

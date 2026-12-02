@@ -22,6 +22,15 @@ function system(steps: AddonUninstallStep[]): UninstallSystem {
     handsRunning: async () => false,
     adminPaths: [],
     keychainExists: async () => false,
+    // The real ones run launchctl, sudo pmset, the fans helper, an admin prompt and the login keychain: never in a test.
+    bootout: async () => false,
+    quitHands: async () => false,
+    runBackstop: async () => false,
+    energyModeAutomatic: async () => false,
+    fansAuto: async () => false,
+    adminRemove: async () => ({ ok: false, cancelled: true }),
+    keychainDelete: async () => false,
+    notify: async () => undefined,
     addonSteps: () => steps,
   };
 }
