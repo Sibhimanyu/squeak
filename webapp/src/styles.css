@@ -1492,3 +1492,60 @@ button:disabled {
   flex: 1;
   min-width: 0;
 }
+
+/* Member reactions, edit and delete (19.5b): the add-reaction button, the six-emoji picker, the ⋯ menu and the edit box. */
+.rx-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.post-actions {
+  order: 5;
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+}
+.post-actions .link {
+  min-width: 24px;
+  min-height: 24px;
+}
+.react-picker,
+.post-menu-list {
+  display: flex;
+  gap: 2px;
+  margin: 0;
+  padding: 2px 4px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sel);
+}
+.react-picker button,
+.post-menu-list button {
+  min-width: 28px;
+  min-height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+}
+.post-edit {
+  flex-basis: 100%;
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+}
+.post-edit textarea {
+  flex: 1;
+  font: inherit;
+}

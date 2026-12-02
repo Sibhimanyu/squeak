@@ -211,6 +211,35 @@ export function answerDoc(
   return { v: 1, id, text: "", at, key, answer: { key: target, choice, ...(reason ? { reason } : {}) } };
 }
 
+/** A person adds (`on`) or takes back their reaction to a Room post (`MemberAct.react`): the Owner's Mac applies it, once per key. */
+export function reactDoc(
+  id: string,
+  at: number,
+  react: { postId: string; emoji: string; on: boolean },
+  key: string = newKey(),
+): Record<string, unknown> {
+  return { v: 1, id, text: "", at, key, react };
+}
+
+/** The author rewrites their own post's words (`MemberAct.editPost`). */
+export function editPostDoc(
+  id: string,
+  at: number,
+  postId: string,
+  text: string,
+  key: string = newKey(),
+): Record<string, unknown> {
+  return { v: 1, id, text: "", at, key, editPost: { postId, text } };
+}
+
+/** The author deletes their own post (`MemberAct.deletePost`); it stays as a tombstone. */
+export function deletePostDoc(id: string, at: number, postId: string, key: string = newKey()): Record<string, unknown> {
+  return { v: 1, id, text: "", at, key, deletePost: { postId } };
+}
+
+/** The reactions a person may pick from (a free emoji input is not offered). */
+export const REACTION_EMOJI = ["👍", "❤️", "😂", "🎉", "👀", "✅"] as const;
+
 /** A Member's message is its own `rposts` document and is never published a second time: its Room post id is the document id. */
 export const roomPostIdOf = (inboxId: string): string => inboxId;
 

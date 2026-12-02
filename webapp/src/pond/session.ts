@@ -25,6 +25,9 @@ import {
   startDuckDoc,
   taskRequestDoc,
   withdrawDoc,
+  reactDoc,
+  editPostDoc,
+  deletePostDoc,
 } from "./room-format.js";
 
 export type Access = "connecting" | "ready" | "removed" | "failed";
@@ -53,6 +56,11 @@ export interface PondSession {
   newPostId(): string;
   post(id: string, text: string, replyTo?: string): Promise<SendResult>;
   makeTask(messageId: string): Promise<SendResult>;
+  /** A person adds (`on`) or takes back their reaction to a Room post: a queued act the Owner's Mac applies (19.5b). */
+  react(postId: string, emoji: string, on: boolean): Promise<SendResult>;
+  /** The author edits or deletes their own Room post: a queued act the Owner's Mac applies (19.5b). */
+  editPost(postId: string, text: string): Promise<SendResult>;
+  deletePost(postId: string): Promise<SendResult>;
   command(input: CommandInput): Promise<SendResult>;
   /** Asks the Owner's Mac to start a Duck: a queued `rposts` ask (it waits for the Mac). */
   startDuck(request: { requestId: string; text: string }): Promise<SendResult>;
@@ -288,6 +296,11 @@ export function createSession(deps: SessionDeps): PondSession {
           answerDoc(a.docId, a.at, key, choice, reason, a.key),
         ),
       ),
+    react: (postId, emoji, on) =>
+      written(act(`react:${postId}:${emoji}:${on}`, (a) => reactDoc(a.docId, a.at, { postId, emoji, on }, a.key))),
+    editPost: (postId, text) =>
+      written(act(`edit:${postId}:${text}`, (a) => editPostDoc(a.docId, a.at, postId, text, a.key))),
+    deletePost: (postId) => written(act(`delete:${postId}`, (a) => deletePostDoc(a.docId, a.at, postId, a.key))),
     command: (input) => {
       // A waiting message's Withdraw, Edit or Send now is one action: a tap that repeats an uncertain one keeps its key (21.7c).
       if (input.kind === "withdraw" || input.kind === "edit-queued" || input.kind === "steer-queued") {

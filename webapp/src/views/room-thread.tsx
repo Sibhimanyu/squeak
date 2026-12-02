@@ -2,11 +2,12 @@
 // post, the "n replies · names" line, and the Thread side panel with its Reply in thread box. Each draws what the documents
 // carry; none decides anything, and a post with no thread fields draws no extra row.
 
+import { useState } from "preact/hooks";
 import { age } from "../format.js";
 import { reactionChips, threadReplies, type ReactionChip } from "../pond/threads.js";
 import { firstName } from "../pond/derive.js";
 import type { PondData } from "../pond/feed.js";
-import type { RoomPost } from "../pond/room-format.js";
+import { REACTION_EMOJI, type RoomPost } from "../pond/room-format.js";
 import {
   CLOSE_THREAD,
   DELETED_LINE,
@@ -37,26 +38,173 @@ export function PostWords({ post, names }: { post: RoomPost; names: readonly str
 
 const chipTitle = (c: ReactionChip): string => c.names.join(", ");
 
-/** Reactions under a post: the emoji and who reacted; yours is outlined. Read only: reacting is the Owner's Mac's to apply. */
-export function Reactions({ chips }: { chips: readonly ReactionChip[] }) {
+/** Reactions under a post: the emoji and who reacted; yours is outlined. With `onToggle`, a chip is a button that adds or takes back yours. */
+export function Reactions({
+  chips,
+  onToggle,
+}: {
+  chips: readonly ReactionChip[];
+  onToggle?: ((emoji: string, on: boolean) => void) | undefined;
+}) {
   if (chips.length === 0) return null;
   return (
     <ul class="reacts" aria-label="Reactions" data-block="reactions">
-      {chips.map((c) => (
-        <li
-          key={c.emoji}
-          class={`rx${c.mine ? " mine" : ""}`}
-          data-emoji={c.emoji}
-          data-mine={c.mine ? "" : undefined}
-          title={chipTitle(c)}
-        >
-          <span class="em" aria-hidden="true">
-            {c.emoji}
-          </span>
-          <span class="who-list">{c.names.join(", ")}</span>
-        </li>
-      ))}
+      {chips.map((c) => {
+        const inner = (
+          <>
+            <span class="em" aria-hidden="true">
+              {c.emoji}
+            </span>
+            <span class="who-list">{c.names.join(", ")}</span>
+          </>
+        );
+        return (
+          <li
+            key={c.emoji}
+            class={`rx${c.mine ? " mine" : ""}`}
+            data-emoji={c.emoji}
+            data-mine={c.mine ? "" : undefined}
+            title={chipTitle(c)}
+          >
+            {onToggle ? (
+              <button
+                type="button"
+                class="rx-btn"
+                aria-pressed={c.mine}
+                aria-label={`${c.emoji} ${c.names.join(", ")}`}
+                onClick={() => onToggle(c.emoji, !c.mine)}
+              >
+                {inner}
+              </button>
+            ) : (
+              inner
+            )}
+          </li>
+        );
+      })}
     </ul>
+  );
+}
+
+export interface PostActionsProps {
+  post: RoomPost;
+  /** Which of the six emoji this person already has on the post. */
+  mineEmoji: ReadonlySet<string>;
+  onReact: (emoji: string, on: boolean) => void;
+  /** Present only on this person's own post: Edit and Delete in the menu. */
+  own?: { onEdit: (text: string) => void; onDelete: () => void } | undefined;
+}
+
+/** "Add reaction" (six emoji) and, on your own post, the ⋯ menu with Edit and Delete. What lands is drawn from the documents. */
+export function PostActions(p: PostActionsProps) {
+  const [picking, setPicking] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  if (p.post.deletedAt) return null;
+  return (
+    <div class="post-actions" data-actions={p.post.id}>
+      <button
+        type="button"
+        class="link add-reaction"
+        aria-label="Add reaction"
+        aria-expanded={picking}
+        onClick={() => {
+          setPicking(!picking);
+          setMenu(false);
+        }}
+      >
+        +
+      </button>
+      {picking ? (
+        <ul class="react-picker" role="menu" aria-label="Pick a reaction">
+          {REACTION_EMOJI.map((e) => (
+            <li key={e}>
+              <button
+                type="button"
+                role="menuitem"
+                data-pick={e}
+                onClick={() => {
+                  setPicking(false);
+                  p.onReact(e, !p.mineEmoji.has(e));
+                }}
+              >
+                {e}
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {p.own ? (
+        <>
+          <button
+            type="button"
+            class="link post-menu"
+            aria-label="More"
+            aria-expanded={menu}
+            onClick={() => {
+              setMenu(!menu);
+              setPicking(false);
+            }}
+          >
+            ⋯
+          </button>
+          {menu ? (
+            <ul class="post-menu-list" role="menu">
+              <li>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-edit=""
+                  onClick={() => {
+                    setMenu(false);
+                    setEditing(p.post.text);
+                  }}
+                >
+                  Edit
+                </button>
+              </li>
+              <li>
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-delete=""
+                  onClick={() => {
+                    setMenu(false);
+                    p.own!.onDelete();
+                  }}
+                >
+                  Delete
+                </button>
+              </li>
+            </ul>
+          ) : null}
+        </>
+      ) : null}
+      {editing !== null && p.own ? (
+        <form
+          class="post-edit"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const next = editing.trim();
+            setEditing(null);
+            if (next && next !== p.post.text) p.own!.onEdit(next);
+          }}
+        >
+          <textarea
+            aria-label="Edit message"
+            rows={2}
+            value={editing}
+            onInput={(e) => setEditing((e.target as HTMLTextAreaElement).value)}
+          />
+          <button type="submit" class="primary">
+            Save
+          </button>
+          <button type="button" class="link" onClick={() => setEditing(null)}>
+            Cancel
+          </button>
+        </form>
+      ) : null}
+    </div>
   );
 }
 
@@ -70,6 +218,8 @@ export function ThreadLine(props: { count: number; names: readonly string[]; onO
 }
 
 function Reply(props: {
+  actions?: ((post: RoomPost) => preact.ComponentChildren) | undefined;
+  onToggle?: ((post: RoomPost, emoji: string, on: boolean) => void) | undefined;
   post: RoomPost;
   data: PondData;
   selfIds: readonly string[];
@@ -87,7 +237,11 @@ function Reply(props: {
         <p>
           <PostWords post={post} names={props.mention} />
         </p>
-        <Reactions chips={reactionChips(data, post, props.selfIds)} />
+        <Reactions
+          chips={reactionChips(data, post, props.selfIds)}
+          onToggle={props.onToggle ? (e, on) => props.onToggle!(post, e, on) : undefined}
+        />
+        {props.actions?.(post)}
       </div>
     </li>
   );
@@ -104,8 +258,11 @@ export interface ThreadPanelProps {
   owner: string;
   mentionNames: readonly string[];
   mentions: MentionTarget[];
-  /** Null when the Owner's Mac does not take replies here (only a Task's card and a plan card do). */
+  /** Null when this person cannot reply (the Pond policy). */
   reply: ((text: string) => Promise<SendResult>) | null;
+  /** The reaction picker and (on your own posts) the ⋯ menu, drawn under a post; and how a chip toggles. Absent: read only. */
+  actions?: ((post: RoomPost) => preact.ComponentChildren) | undefined;
+  onToggle?: ((post: RoomPost, emoji: string, on: boolean) => void) | undefined;
   pending: { id: string; text: string; failed: boolean }[];
   onClose: () => void;
 }
@@ -127,12 +284,25 @@ export function ThreadPanel(p: ThreadPanelProps) {
             {firstName(p.root.author.name)} <span class="meta">{age(p.now, p.root.at)}</span>
           </span>
           <p>{p.root.deletedAt ? <span class="deleted">{DELETED_LINE}</span> : p.rootText}</p>
-          <Reactions chips={reactionChips(p.data, p.root, p.selfIds)} />
+          <Reactions
+            chips={reactionChips(p.data, p.root, p.selfIds)}
+            onToggle={p.onToggle ? (e, on) => p.onToggle!(p.root, e, on) : undefined}
+          />
+          {p.actions?.(p.root)}
         </div>
         {replies.length === 0 && p.pending.length === 0 ? <p class="note">{NO_REPLIES_YET}</p> : null}
         <ol class="thread-replies">
           {replies.map((r) => (
-            <Reply key={r.id} post={r} data={p.data} selfIds={p.selfIds} now={p.now} mention={p.mentionNames} />
+            <Reply
+              key={r.id}
+              actions={p.actions}
+              onToggle={p.onToggle}
+              post={r}
+              data={p.data}
+              selfIds={p.selfIds}
+              now={p.now}
+              mention={p.mentionNames}
+            />
           ))}
           {p.pending.map((x) => (
             <li key={x.id} class="thread-reply pending" data-reply={x.id}>
