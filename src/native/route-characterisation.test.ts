@@ -1741,7 +1741,7 @@ const MATRIX_PONDS: Array<[string, string[], string[]]> = [
       "404",
     ],
     [
-      "200 keys:posts,latestSeq,threads,turns,counts,tasks",
+      "200 keys:postThreads,posts,latestSeq,threads,turns,counts,tasks",
       '400 {"error":"text must be text"}',
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
@@ -1760,7 +1760,7 @@ const MATRIX_PONDS: Array<[string, string[], string[]]> = [
       "404",
     ],
     [
-      "200 keys:posts,latestSeq,threads,turns,counts,tasks",
+      "200 keys:postThreads,posts,latestSeq,threads,turns,counts,tasks",
       '400 {"error":"text must be text"}',
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
@@ -2106,6 +2106,7 @@ describe("NativeServer projects, streams, Room and Tasks routes, bodies and head
       [
         "counts",
         "latestSeq",
+        "postThreads",
         "posts",
         "tasks",
         "threads",
