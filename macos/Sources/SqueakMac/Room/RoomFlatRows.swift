@@ -5,7 +5,7 @@ import SqueakMarkup
 import SwiftUI
 
 // DESIGN.md 8.12, the Room as flat rows (Slack or Cliq style; mock-up direction B): avatar, bold name, muted time, the text on
-// the page with no box. A run by one sender sits under one name; a row lights up on hover with a quiet bar under its text; your own
+// the page with no box. A run by one sender sits under one name; a row lights up on hover with a small pill over its top-right corner; your own
 // are marked only by a thin Pond-coloured line. Every number and word is decided in `RoomRowPlan`; this only places them.
 
 /// One row of the Room. Layout never depends on hover: the highlight is a background, the bar an overlay, and the time of a
@@ -21,6 +21,8 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     var ownAccent: Color?
     var actions: [RoomRowPlan.Action] = []
     var perform: (RoomRowPlan.Action) -> Void = { _ in }
+    /// The ⋯ menu's "Open <Duck>" entry (nil: no ⋯); it runs `tap`.
+    var openLabel: String?
     var tap: (() -> Void)?
     @ViewBuilder var header: () -> Header
     @ViewBuilder var content: () -> Content
@@ -31,16 +33,12 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     @Environment(\.roomPondId) private var pondId
 
     private var hover: Bool { rowHover || barHover }
+    private var hasPill: Bool { !actions.isEmpty || openLabel != nil }
 
     var body: some View {
         HStack(alignment: .top, spacing: CGFloat(RoomRowPlan.gutterGap)) {
             ZStack(alignment: .top) {
-                if first {
-                    avatar()
-                } else {
-                    Text(verbatim: RoomRipples.clock(at)).font(.system(size: CGFloat(RoomRowPlan.timeSize))).monospacedDigit()
-                        .foregroundStyle(Theme.subtle).opacity(rowHover ? 1 : 0).padding(.top, 4).accessibilityHidden(true)
-                }
+                if first { avatar() }
             }
             .frame(width: CGFloat(RoomRowPlan.avatar), alignment: .top)
             VStack(alignment: .leading, spacing: 1) {
@@ -55,20 +53,29 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
         .background(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.rowRadius), style: .continuous).fill(hover ? Theme.selected : Color.clear))
         .contentShape(Rectangle())
         .clickable(tap != nil) { tap?() }
-        // The actions bar takes no layout: it hangs in the gap under the text (left edge of the text column), overlapping the next
-        // row's top padding where the gap is short, never its text. The row's height is the same hovered or not.
-        .overlay(alignment: .bottomLeading) {
-            if !actions.isEmpty {
-                RoomHoverBar(actions: actions, copied: copied, perform: { a in
+        // A continuation row's time sits at the row's right edge, always laid out; only its opacity changes on hover.
+        .overlay(alignment: .topTrailing) {
+            if !first {
+                Text(verbatim: RoomRipples.clock(at)).font(.system(size: CGFloat(RoomRowPlan.timeSize))).monospacedDigit()
+                    .foregroundStyle(Theme.subtle).opacity(RoomRowPlan.timeOpacity(first: first, hover: rowHover))
+                    .padding(.top, CGFloat(RoomRowPlan.timeTop(hasPill: hasPill))).padding(.trailing, CGFloat(RoomRowPlan.pillTrailing))
+                    .accessibilityHidden(true).allowsHitTesting(false)
+            }
+        }
+        // The actions pill floats over the row's top-right corner. It is an overlay with a fixed offset: it takes no layout, so no
+        // row moves or resizes when it shows.
+        .overlay(alignment: .topTrailing) {
+            if hasPill {
+                RoomHoverBar(actions: actions, openLabel: openLabel, copied: copied, perform: { a in
                     if a == .copy { copied = true; Task { try? await Task.sleep(for: .seconds(1.2)); copied = false } }
                     perform(a)
-                })
+                }, open: { tap?() })
                 .onHover { barHover = $0 }
                 .focused($barFocus)
                 .opacity(RoomRowPlan.barOpacity(hover: hover, focusWithin: barFocus))
                 .allowsHitTesting(hover || barFocus)
-                .padding(.leading, 12 + CGFloat(RoomRowPlan.textInset))
-                .offset(y: CGFloat(RoomRowPlan.barHeight - RoomRowPlan.rowPad - RoomRowPlan.barRaise))
+                .padding(.trailing, CGFloat(RoomRowPlan.pillTrailing))
+                .offset(y: CGFloat(RoomRowPlan.pillOffsetY))
             }
         }
         .overlay(alignment: .leading) {
@@ -84,16 +91,31 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     }
 }
 
-/// Reply, Copy, Make task: small icon buttons (tooltips name them) in the gap under the row's text, left-aligned with it.
+/// The floating pill: Reply, Make task, Copy, then ⋯ (Open <Duck>). `surface-raised`, a `line-strong` hairline, radius 9, 12pt
+/// medium labels, a soft shadow (DESIGN.md 8.12).
 struct RoomHoverBar: View {
     let actions: [RoomRowPlan.Action]
+    var openLabel: String?
     let copied: Bool
     let perform: (RoomRowPlan.Action) -> Void
+    var open: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(actions, id: \.self) { a in RoomHoverButton(action: a, copied: copied && a == .copy, perform: perform) }
+            if let openLabel {
+                Menu { Button(openLabel, action: open) } label: {
+                    Image(systemName: "ellipsis").font(.system(size: CGFloat(RoomRowPlan.glyphSize), weight: .medium)).foregroundStyle(Theme.muted)
+                        .frame(width: CGFloat(RoomRowPlan.barHeight), height: CGFloat(RoomRowPlan.barHeight)).contentShape(Rectangle())
+                }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help("More").accessibilityLabel("More")
+            }
         }
+        .padding(CGFloat(RoomRowPlan.pillPad))
+        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.pillRadius), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.pillRadius), style: .continuous).strokeBorder(Theme.lineStrong, lineWidth: 1))
+        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
         .fixedSize()
         .accessibilityElement(children: .contain)
     }
@@ -119,11 +141,15 @@ private struct RoomHoverButton: View {
 
     var body: some View {
         Button { perform(action) } label: {
-            Image(systemName: symbol).font(.system(size: CGFloat(RoomRowPlan.glyphSize), weight: .medium))
-                .foregroundStyle(hover ? Theme.ink : Theme.muted)
-                .frame(width: CGFloat(RoomRowPlan.barHeight), height: CGFloat(RoomRowPlan.barHeight))
-                .background(hover ? Theme.selectedStrong : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .contentShape(Rectangle())
+            HStack(spacing: 4) {
+                Image(systemName: symbol).font(.system(size: CGFloat(RoomRowPlan.glyphSize), weight: .medium))
+                Text(verbatim: copied ? "Copied" : action.rawValue).font(.system(size: CGFloat(RoomRowPlan.pillTextSize), weight: .medium))
+            }
+            .foregroundStyle(hover ? Theme.ink : Theme.muted)
+            .padding(.horizontal, 6)
+            .frame(height: CGFloat(RoomRowPlan.barHeight))
+            .background(hover ? Theme.selectedStrong : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain).onHover { hover = $0 }
         .help(tip)
@@ -222,7 +248,7 @@ struct RoomUnreadDivider: View {
 // MARK: Groups
 
 /// One sender's run of messages (within five minutes of each other): the first row has the avatar and name, the others only
-/// their text. Tapping a row, the avatar or the name opens that Duck's chat at the turn the message came from.
+/// their text (the time on hover at the right edge). Tapping a row, the avatar or the name opens that Duck's chat at the turn the message came from.
 struct RoomGroupView: View {
     @Environment(PondsModel.self) private var pondsModel
     let group: RoomMessageGroup
@@ -255,7 +281,7 @@ struct RoomGroupView: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(group.messages.enumerated()), id: \.element.id) { i, m in
                 messageRow(m, first: RoomRowPlan.showsHeader(index: i))
-                    .padding(.top, i == 0 ? CGFloat(RoomRowPlan.groupLead) : 0)
+                    .padding(.top, CGFloat(RoomRowPlan.leadAbove(index: i)))
             }
         }
     }
@@ -276,7 +302,9 @@ struct RoomGroupView: View {
         let actions = RoomRowPlan.actions(for: m, text: text, canReply: reply != nil)
         return RoomRow(
             first: first, avatar: { avatar }, at: m.at, own: own, actions: actions,
-            perform: { a in perform(a, message: m, text: text) }, tap: opener(PondClick.target(message: m)),
+            perform: { a in perform(a, message: m, text: text) },
+            openLabel: RoomRowPlan.openMenuLabel(for: m.author, canOpen: PondClick.target(message: m) != nil),
+            tap: opener(PondClick.target(message: m)),
             header: { header(m) },
             content: {
                 ForEach(Array(m.parts.enumerated()), id: \.offset) { _, part in partView(m, part) }

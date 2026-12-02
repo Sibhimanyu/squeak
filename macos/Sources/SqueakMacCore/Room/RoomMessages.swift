@@ -488,7 +488,7 @@ public enum RoomMessages {
             switch e.content {
             case .system(let s): close(); out.append(.system(s))
             case .message(let m):
-                if var g = open, g.author.key == m.author.key, m.at - g.messages[g.messages.count - 1].at <= groupGap {
+                if var g = open, RoomRowPlan.continuesGroup(sameAuthor: g.author.key == m.author.key, gapMs: m.at - g.messages[g.messages.count - 1].at) {
                     g.messages.append(m); open = g
                 } else {
                     close(); open = RoomMessageGroup(author: m.author, messages: [m])

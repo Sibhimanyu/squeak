@@ -132,6 +132,24 @@ struct RoomMessagesTests {
 
     // MARK: Grouping and order
 
+    @Test func exactlyFiveMinutesStillGroupsAndOneMillisecondMoreBreaks() {
+        let anya = RoomAuthor(kind: .person, id: "u2", name: "Anya")
+        let f = feed(posts: [
+            post(1, "a", by: anya, at: base), post(2, "b", by: anya, at: base + 5 * min),
+            post(3, "c", by: anya, at: base + 10 * min + 1),
+        ])
+        let g = groups(RoomMessages.build(feed: f, now: now, calendar: cal))
+        #expect(g.map { $0.messages.map(\.id) } == [["p1", "p2"], ["p3"]])
+    }
+
+    @Test func aDuckRowsHeadingIsTheDucksNameWhetherOpenOrClosedNeverItsChatTitle() {
+        for isOpen in [true, false] {
+            let f = feed(turns: [turn("s1:1", at: base)], threads: [thread("s1", name: "Marlow", isOpen: isOpen)])
+            let duck = groups(RoomMessages.build(feed: f, now: now, calendar: cal)).first { $0.author.kind == .duck }
+            #expect(duck?.author.name == "Marlow")
+        }
+    }
+
     @Test func consecutiveMessagesOfOneAuthorGroupAndAGapOrAnotherAuthorBreaksIt() {
         let anya = RoomAuthor(kind: .person, id: "u2", name: "Anya")
         let me = RoomAuthor(kind: .person, id: "me", name: "Sibhi")

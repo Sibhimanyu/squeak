@@ -2,7 +2,7 @@ import Foundation
 
 // DESIGN.md 8.12, the Room as flat rows (Slack or Cliq style): avatar, bold name, muted time, the text on the page with no
 // box. Every number and word the feed draws from here is pure and tested; the views only place them. Grouping itself (one
-// sender, five minutes) is `RoomMessages.groupGap`; the feed stays append-only and id-stable.
+// sender, five minutes) is `RoomRowPlan.continuesGroup` over `RoomMessages.groupGap`; the feed stays append-only and id-stable.
 
 public enum RoomRowPlan {
     // MARK: Metrics (points; the mock-up's direction B)
@@ -95,36 +95,67 @@ public enum RoomRowPlan {
 
     // MARK: Hover actions
 
-    public enum Action: String, Equatable, Sendable { case reply = "Reply", copy = "Copy", makeTask = "Make task" }
+    public enum Action: String, Equatable, Sendable { case reply = "Reply", makeTask = "Make task", copy = "Copy" }
 
-    /// The icon bar's height (points). It adds no height to a row: it is drawn in the gap between rows (`rowGap`).
+    /// The pill's button height (points). The pill is an overlay: it adds no height to any row.
     public static let barHeight: Double = 20
+    /// Padding between the pill's border and its buttons.
+    public static let pillPad: Double = 2
+    public static var pillHeight: Double { barHeight + pillPad * 2 }
+    /// Mock-up radius (DESIGN.md 8.12).
+    public static let pillRadius: Double = 9
+    /// How far the pill's top edge sits above the row's top edge. At most `rowPad`, so it reaches only into the gap above (the
+    /// previous row's bottom padding) and never covers that row's text.
+    public static let pillRaise: Double = 6
+    /// The pill's offset from the row's top edge (negative is up); the same hovered or not.
+    public static var pillOffsetY: Double { -pillRaise }
+    /// The pill's distance from the row's right edge.
+    public static let pillTrailing: Double = 12
+    /// What the pill adds to a row's height, hovered or not: nothing, it is drawn over the row.
+    public static let barLayoutHeight: Double = 0
+    /// A row's height from its content's: padding and content only; hover and the pill never enter it.
+    public static func rowHeight(content: Double, first _: Bool, hover _: Bool, pill _: Bool) -> Double {
+        rowPad * 2 + content + barLayoutHeight
+    }
+    /// The pill overlaps the row's own top by this much (the rest of its height is the raise above).
+    public static var pillIntoRow: Double { pillHeight - pillRaise }
+    public static var pillClearsPreviousRow: Bool { pillRaise <= rowPad }
+    public static let glyphSize: Double = 11
+    /// Pressable text in the pill is 12 points, the minimum.
+    public static let pillTextSize: Double = 12
+    /// A continuation row's time on hover: at the row's right edge, just under the pill when there is one, else level with the
+    /// first line. Always laid out; only its opacity changes.
+    public static func timeTop(hasPill: Bool) -> Double { hasPill ? pillIntoRow + 2 : rowPad + 3 }
+    /// The time shows on hover for a continuation row; the first row of a group shows it beside the name always.
+    public static func timeOpacity(first: Bool, hover: Bool) -> Double { first ? 0 : (hover ? 1 : 0) }
+    public static func showsTimeBesideName(index: Int) -> Bool { showsHeader(index: index) }
+
+    // MARK: Grouping
+
+    /// Messages by one author within five minutes are one run: the avatar and name once, the rest tighter.
+    /// Exactly five minutes still groups; one millisecond more starts a new group.
+    public static func continuesGroup(sameAuthor: Bool, gapMs: Int64) -> Bool { sameAuthor && gapMs <= RoomMessages.groupGap }
+    /// Space above a row: a group's first row has extra lead, the rest of the run none (rows of a run sit `rowGap` apart).
+    public static func leadAbove(index: Int) -> Double { index == 0 ? groupLead : 0 }
     /// The gap between two rows of one run (one row's bottom padding plus the next one's top padding).
     public static var rowGap: Double { rowPad * 2 }
-    /// The bar's top edge sits this far above the row's bottom padding, i.e. inside the last line's own leading.
-    public static let barRaise: Double = 2
-    /// Where the bar's top edge is, measured down from the bottom of the row's text (points; negative is up into the text's
-    /// own line leading). Its glyphs, centred in the bar, must end before the next row's text starts.
-    public static var barOffsetBelowText: Double { -barRaise }
-    /// How far the bar reaches below the text: into the gap, and where that is too small, into the next row's top padding.
-    public static var barReach: Double { barHeight - barRaise }
-    /// Points of the bar's reach left over the gap (it overlaps the next row's top padding by this much, never its text, because
-    /// the icon sits centred with at least `glyphMargin` free above and below).
-    public static var barOverlapOfNext: Double { max(0, barReach - rowGap) }
-    public static let glyphSize: Double = 11
-    public static var glyphMargin: Double { (barHeight - glyphSize) / 2 }
-    /// The icons clear the next row's first line: the gap plus that line's own leading (about 3 points) holds the glyph's bottom.
-    public static var glyphClearsNextRow: Bool { barOffsetBelowText + glyphMargin + glyphSize <= rowGap + 3 }
     /// The bar is drawn on hover or keyboard focus only; it takes no layout, so the feed never changes height as the pointer passes.
     public static func barOpacity(hover: Bool, focusWithin: Bool) -> Double { hover || focusWithin ? 1 : 0 }
 
-    /// The small bar under a row's text: Reply (never on my own), Copy, Make task (only where a Task can be made), in this order.
+    /// The pill's buttons: Reply (never on my own), Make task (only where a Task can be made), Copy, in this order; then the ⋯ menu.
     public static func actions(for message: RoomMessage, text: String, canReply: Bool) -> [Action] {
         var out: [Action] = []
         if canReply, reply(to: message.author, quoting: text) != nil { out.append(.reply) }
-        out.append(.copy)
         if message.canMakeTask, message.postId != nil { out.append(.makeTask) }
+        out.append(.copy)
         return out
+    }
+
+    /// The ⋯ menu's one entry: where the row opens a Duck's chat (the Duck's own post, or the Duck a person's went to).
+    public static func openMenuLabel(for author: RoomMessageAuthor, canOpen: Bool) -> String? {
+        guard canOpen else { return nil }
+        let n = author.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return author.kind == .duck && !n.isEmpty ? "Open \(n)" : "Open Duck"
     }
 
     // MARK: Delivery
