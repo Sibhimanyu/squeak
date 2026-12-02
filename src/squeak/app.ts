@@ -1,4 +1,3 @@
-import { HttpAccountRelay } from "../cloud/account.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,8 +21,6 @@ import { ClaudeLimitsRefresher } from "../fleet/claude-limits-refresh.js";
 import { ClaudeAccountSwitcher } from "../fleet/claude-accounts.js";
 import { fetchClaudeUsage } from "../fleet/claude-usage-api.js";
 import { SUDOERS_PATH, sudoersRule } from "../fleet/lid-sleep.js";
-import { readPendingAsk } from "../fleet/question.js";
-import { readPhoneImage } from "../remote/phone-image.js";
 import { ChatPresetsStore } from "../fleet/chat-presets.js";
 import { SendDefaultStore, resolveSendMode } from "../fleet/send-default.js";
 import {
@@ -67,7 +64,6 @@ import { MirrorStore } from "../remote/mirror-store.js";
 import { createFleetRuntime, type FleetRuntime } from "../fleet/runtime.js";
 import { defaultHookInstallPaths } from "../fleet/hook-install.js";
 import { NativeReplier } from "../fleet/native-reply.js";
-import { NativePhone } from "../fleet/native-phone.js";
 import { NativeHostClient, tokenFromFile } from "../native/client.js";
 import { DEFAULT_HOST_PORT } from "../native/server.js";
 import { TelegramAvatar } from "../telegram/avatar.js";
@@ -78,6 +74,7 @@ import { hookStatus } from "./hook-status.js";
 import { VoiceHost } from "../voice/voice-host.js";
 import { MachineHost } from "./machine-host.js";
 import type { SqueakMachine } from "./machine.js";
+import { remoteBridgeDeps } from "./remote-deps.js";
 import { claimPath, OrphanWatch, realOrphanWatchDeps } from "./orphan-watch.js";
 import { loadMacVersion } from "../cloud/client-version.js";
 import { ChannelsSetup, RESTART_DELAY_MS } from "./channels-setup.js";
@@ -419,108 +416,51 @@ export class SqueakApp {
     const localMirror = cloudStore && config.remoteLocal ? new MirrorStore(cloudStore) : null;
     this.remote =
       bridgeProjectId && cloudStore
-        ? new RemoteBridge({
-            configPath: path.join(config.supportDir, "remote.json"),
-            projectId: bridgeProjectId,
-            // The Realtime Database when configured: streamed, billed by bytes not reads.
-            store: localMirror ?? cloudStore,
-            localEndpoint: () => this.localChannel?.endpoint() ?? null,
-            onDevicesChanged: () => void this.localChannel?.refresh(),
-            databaseUrl: cloudLocation?.provider === "catalyst" ? null : config.remoteDatabaseUrl,
-            location: () => this.cloud?.location ?? null,
-            preferredChannelId: () => readCloudConfig(config.supportDir)?.hosted?.macId ?? null,
-            accountRelay: () => {
-              const location = this.cloud?.location;
-              return location?.provider === "catalyst"
-                ? new HttpAccountRelay(location.relayUrl, location.relayKey, undefined, location.hosted === true)
-                : null;
-            },
-            // A device of the linked account added without a code: always told (a security event, not muted).
-            onOwnDeviceAdded: ({ text }) => this.announce(text),
-            replier: this.router,
-            // Squeak's own chats: the open request in full, answering it, starting a chat (src/fleet/native-phone.ts).
-            native: new NativePhone({
-              dbPath: path.join(config.supportDir, "native.db"),
-              baseUrl: `http://127.0.0.1:${Number.parseInt(process.env.SQUEAK_HOST_PORT ?? "", 10) || DEFAULT_HOST_PORT}`,
-              tokenPath: defaultHookInstallPaths(config.supportDir).tokenPath,
-              models: () => this.addons.chatModels(),
+        ? new RemoteBridge(
+            remoteBridgeDeps({
+              config,
+              projectId: bridgeProjectId,
+              // The Realtime Database when configured: streamed, billed by bytes not reads.
+              store: localMirror ?? cloudStore,
+              cloudLocation,
+              cloud: this.cloud,
+              localChannel: () => this.localChannel,
+              addons: this.addons,
+              router: this.router,
+              runtime: this.runtime,
+              subagents: this.subagents,
+              claudeLimits: () => this.claudeLimits?.latest() ?? null,
+              // The phone's Refresh on Usage: the same once-a-minute refresher as the Mac's button.
+              refreshUsage: () => this.claudeRefresher.refresh(),
+              usageStats: this.usageStats,
+              machine: this.machine,
+              telegramAvatar: this.telegramAvatar,
+              channelsSetup: this.channelsSetup,
+              voice: this.voiceHost.phone(),
+              notify: {
+                state: () => this.notifyView(),
+                apply: (request) => this.applyNotify(request),
+              },
+              sendDefault: {
+                state: () => this.sendDefault.mode,
+                apply: (request) => this.applySendDefault(request),
+              },
+              claudeAccounts: {
+                state: () => this.claudeAccountsView(),
+                apply: (request) => this.applyClaudeAccount(request),
+              },
+              presets: {
+                state: () => this.chatPresets.snapshot(),
+                apply: (request) => this.applyPresets(request),
+              },
+              // A signed phone may start a chat in a listed workspace; the bridge re-reads the list per command.
+              answers,
+              archiveThread: (key, archived) => this.setThreadArchived(key, archived),
+              newChatHost: () => this.newChatHost(),
+              announce: (text) => this.announce(text),
+              hostOff: HOST_OFF,
             }),
-            snapshot: () => this.runtime.monitor.snapshot,
-            onSnapshot: (listener) => this.runtime.monitor.onSnapshot(listener),
-            activity: (session) =>
-              session.transcriptPath ? readActivity(session.agent, session.transcriptPath) : null,
-            background: (session) =>
-              session.transcriptPath ? this.subagents.tasks(session.transcriptPath, Date.now(), session.agent) : [],
-            subagentActivity: (session, taskId, limit, stepChars) =>
-              session.transcriptPath
-                ? this.subagents.read(session.transcriptPath, taskId, Date.now(), { limit, stepChars }, session.agent)
-                : null,
-            // A question's prompts, or a plan waiting on approval with its text (the phone's plan card).
-            question: (session) =>
-              session.agent === "claude" && session.transcriptPath ? readPendingAsk(session.transcriptPath) : null,
-            liveActivity: (session, limit, stepChars) =>
-              session.transcriptPath ? readActivity(session.agent, session.transcriptPath, limit, { stepChars }) : null,
-            verbose: config.remoteVerbose,
-            // The phone's "what changed": the same reader Telegram's diff pages use.
-            diff: this.runtime.diff,
-            // An image a chat's agent showed, for the phone: only inside that chat's workspace.
-            image: (source, cwd, root) => readPhoneImage(source, cwd, {}, root),
-            // What enabled add-ons add to the phone: view fields, command kinds, pictures and media (RasanAI).
-            addonPhone: this.addons.remotePhone(),
-            claudeLimits: () => this.claudeLimits?.latest() ?? null,
-            // The phone's Refresh on Usage: the same once-a-minute refresher as the Mac's button.
-            refreshUsage: () => this.claudeRefresher.refresh(),
-            stats: (range, agent) => this.usageStats.view(range, agent),
-            controls: this.machine.phoneControls(),
-            hotspot: this.machine.phoneHotspot(),
-            telegramAvatar: { apply: (request) => this.telegramAvatar.apply(request) },
-            channelsSetup: {
-              state: () => this.channelsSetup.state(),
-              telegram: (change) => this.channelsSetup.telegram(change),
-              cliq: (change) => this.channelsSetup.cliq(change),
-            },
-            voice: this.voiceHost.phone(),
-            notify: {
-              state: () => this.notifyView(),
-              apply: (request) => this.applyNotify(request),
-            },
-            sendDefault: {
-              state: () => this.sendDefault.mode,
-              apply: (request) => this.applySendDefault(request),
-            },
-            claudeAccounts: {
-              state: () => this.claudeAccountsView(),
-              apply: (request) => this.applyClaudeAccount(request),
-            },
-            presets: {
-              state: () => this.chatPresets.snapshot(),
-              apply: (request) => this.applyPresets(request),
-            },
-            awake: this.machine.phoneAwake(),
-            // A signed phone may start a chat in a listed workspace; the bridge re-reads the list per command.
-            answerer: answers,
-            projectIcons: () => this.addons.projectIcons()?.current() ?? {},
-            renamer: { rename: (sessionId, title) => this.router.rename(sessionId, title) },
-            archiver: { archive: (key, archived) => this.setThreadArchived(key, archived) },
-            closer: { close: (sessionId) => this.router.close(sessionId) },
-            addons: () => this.addons.enabledIds(),
-            workspaceActions: {
-              repos: () => this.addons.workspaceActions()?.repos() ?? [],
-              archive: async (workspaceId) =>
-                this.addons.workspaceActions()?.archive(workspaceId) ?? { ok: false, reason: HOST_OFF },
-              create: async (repoId) =>
-                this.addons.workspaceActions()?.create(repoId) ?? { ok: false, reason: HOST_OFF },
-              prPrompt: (workspaceId) => this.addons.workspaceActions()?.prPrompt(workspaceId) ?? null,
-            },
-            newChat: {
-              workspaces: () => this.newChatHost()?.workspaces(20) ?? [],
-              models: () => this.addons.chatModels(),
-              start: async (args) =>
-                this.newChatHost()
-                  ? newChatControl(this.newChatHost()!).startChat(args)
-                  : { ok: false, reason: HOST_OFF },
-            },
-          })
+          )
         : null;
     const bridge = this.remote;
     this.localChannel =
