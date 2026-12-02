@@ -124,6 +124,7 @@ describe("room post threads: columns and backfill (19.1)", () => {
   it("a new reply joins its parent's thread only with the flag on", () => {
     const s = new NativeStore(":memory:");
     const p = s.createProject({ name: "p", rootPath: "/tmp/p", defaultBranch: "main" });
+    process.env.SQUEAK_ROOM_POST_THREADS = "off";
     post(s, p.id, "root");
     expect(post(s, p.id, "off1", "root").threadOf).toBeNull();
     process.env.SQUEAK_ROOM_POST_THREADS = "on";

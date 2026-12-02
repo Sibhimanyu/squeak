@@ -191,7 +191,7 @@ describe("plan-first Tasks", () => {
   });
 
   it("flag off: no plan mode is chosen, the acts do not exist, and the Task starts as before", async () => {
-    delete process.env.SQUEAK_PLAN_FIRST;
+    process.env.SQUEAK_PLAN_FIRST = "off";
     const r = rig();
     const s = r.chat("Billing");
     const t = await r.make(BIG);

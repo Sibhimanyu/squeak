@@ -4,10 +4,10 @@ import Foundation
 // the pin order; must not compute a status, count or order of its own: those come from the daemon's `pondStreams`.
 
 public enum SidebarStreamsFlag {
-    /// UserDefaults key: `defaults write <bundle id> sidebarStreams -bool true`. Absent reads off.
+    /// UserDefaults key: On by default: absent reads on; `defaults write <bundle id> sidebarStreams -bool false` turns it off.
     public static let key = "sidebarStreams"
     public enum Layout: Equatable, Sendable { case classic, streams }
-    public static func isOn(_ defaults: UserDefaults = .standard) -> Bool { defaults.bool(forKey: key) }
+    public static func isOn(_ defaults: UserDefaults = .standard) -> Bool { defaults.object(forKey: key) == nil ? true : defaults.bool(forKey: key) }
     public static func layout(_ defaults: UserDefaults = .standard) -> Layout { isOn(defaults) ? .streams : .classic }
 }
 

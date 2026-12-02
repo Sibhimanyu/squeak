@@ -63,7 +63,7 @@ describe("room post cards (17.1b)", () => {
   });
 
   it("flag off: nothing is stored and no card is served", () => {
-    delete process.env.SQUEAK_ROOM_CARDS;
+    process.env.SQUEAK_ROOM_CARDS = "off";
     const r = rig();
     r.post(CARD);
     const [row] = r.store.roomPosts(r.pid, { limit: 5 });
@@ -72,7 +72,7 @@ describe("room post cards (17.1b)", () => {
     // A card stored while the flag was on is not served once it is off.
     process.env.SQUEAK_ROOM_CARDS = "on";
     r.post(CARD);
-    delete process.env.SQUEAK_ROOM_CARDS;
+    process.env.SQUEAK_ROOM_CARDS = "off";
     for (const p of r.room.page(r.pid, {}).posts) expect(p).not.toHaveProperty("card");
   });
 

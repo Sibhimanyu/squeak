@@ -130,7 +130,7 @@ describe("the unread routes", () => {
         400,
       );
       expect((await s.call("PUT", `/native/projects/${s.project.id}/room/read`, { readUpTo: -1 })).status).toBe(400);
-      delete process.env.SQUEAK_ROOM_POST_THREADS;
+      process.env.SQUEAK_ROOM_POST_THREADS = "off";
       expect((await s.call("GET", "/native/room/unread")).status).toBe(404);
     } finally {
       await s.stop();

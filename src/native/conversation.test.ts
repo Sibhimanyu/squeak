@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   Conversation,
   inThreadLine,
@@ -188,6 +188,9 @@ describe("Conversation wake cap (16.6)", () => {
 type Link = { postId: string };
 
 describe("Room posts through the Conversation (21.1b)", () => {
+  // Written before Task threads: a link is just the post, so threads are pinned off here (21.2 is in conversation-threads.test.ts).
+  beforeEach(() => void vi.stubEnv("SQUEAK_ROOM_POST_THREADS", "off"));
+  afterEach(() => vi.unstubAllEnvs());
   function rig(call: () => Promise<string>) {
     const store = new NativeStore(":memory:");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "conv-"));

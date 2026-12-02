@@ -66,11 +66,11 @@ describe("NotificationChoicesStore", () => {
     expect(new NotificationChoicesStore(dir).get()).toEqual(DEFAULT_NOTIFICATION_CHOICES);
   });
 
-  it("filters only with the flag on", () => {
+  it("filters unless the flag is turned off", () => {
     const store = new NotificationChoicesStore(tmp());
-    expect(store.active()).toBeNull();
-    process.env.SQUEAK_NOTIFICATION_CHOICES = "on";
     expect(store.active()).toEqual(DEFAULT_NOTIFICATION_CHOICES);
+    process.env.SQUEAK_NOTIFICATION_CHOICES = "off";
+    expect(store.active()).toBeNull();
   });
 });
 
@@ -194,8 +194,11 @@ describe("the notification-choices routes", () => {
       expect((await fetch(url)).status).toBe(401);
       expect(await call("GET")).toEqual({
         status: 200,
-        body: { choices: DEFAULT_NOTIFICATION_CHOICES, enabled: false },
+        body: { choices: DEFAULT_NOTIFICATION_CHOICES, enabled: true },
       });
+      process.env.SQUEAK_NOTIFICATION_CHOICES = "off";
+      expect((await call("GET")).body.enabled).toBe(false);
+      delete process.env.SQUEAK_NOTIFICATION_CHOICES;
       const put = await call("PUT", { mentions: false });
       expect(put.status).toBe(200);
       expect((await call("GET")).body.choices).toEqual(choices({ mentions: false }));

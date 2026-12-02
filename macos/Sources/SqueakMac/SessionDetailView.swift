@@ -111,7 +111,7 @@ struct SessionDetail: View {
     @State private var composerExpanded = false
 
     /// 21.17: the Duck header's context meter, off until `defaults write com.squeak.mac contextMeter -bool true`.
-    @AppStorage(ContextMeter.key) private var contextMeterOn = false
+    @AppStorage(ContextMeter.key) private var contextMeterOn = true
 
     /// "context 72%" under the Duck header, muted; the warning and danger tints are the composer ring's (`ContextFormat.level`).
     private func contextMeter(_ words: String) -> some View {

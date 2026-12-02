@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TOOLS } from "./agent-tools.js";
 import { SessionHost } from "./host.js";
@@ -21,6 +21,7 @@ import { rawDbForTests } from "./store-test-support.js";
 
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   while (open.length) await open.pop()!();
 });
 
@@ -178,6 +179,8 @@ describe("a Task is one live item that fills in place", () => {
 
   it("without a post, the on-device writer writes one on the Duck's behalf and the item updates in place", async () => {
     const prompts: string[] = [];
+    vi.stubEnv("SQUEAK_ROOM_CARDS", "off"); // the writer is asked for prose here
+    vi.stubEnv("SQUEAK_HANDOVER_NOTE", "off");
     const device: FinishWriterPort = {
       write: async (i) => (
         prompts.push(i.reply),

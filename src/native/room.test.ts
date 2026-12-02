@@ -32,6 +32,8 @@ function pond(store: NativeStore, name = "app") {
   return { project, dir, chat };
 }
 
+afterEach(() => vi.unstubAllEnvs());
+
 describe("room store", () => {
   it("migrates in a room_posts table and trims to 2000 per project", () => {
     const store = new NativeStore(":memory:");
@@ -836,6 +838,8 @@ describe("room routes", () => {
       turns: [],
       tasks: [],
       counts: { open: 0, working: 0, needsYou: 0, closed: 0, total: 0 },
+      // roomPostThreads is on by default: the page says so.
+      postThreads: true,
     });
   });
 
@@ -977,6 +981,7 @@ describe("room MCP tools", () => {
   });
 
   it("rate-limits post_to_room with a fixed sentence", async () => {
+    vi.stubEnv("SQUEAK_ROOM_CARDS", "off"); // prose posts, not cards
     const h = await start();
     const a = pond(h.store).chat("Chatty");
     for (let i = 0; i < ROOM_AGENT_POSTS_PER_HOUR; i++)

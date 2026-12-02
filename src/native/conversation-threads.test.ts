@@ -35,7 +35,7 @@ afterEach(() => {
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
 async function rig(flagOn = true) {
-  if (flagOn) process.env.SQUEAK_ROOM_POST_THREADS = "on";
+  process.env.SQUEAK_ROOM_POST_THREADS = flagOn ? "on" : "off";
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "conv-threads-"));
   const store = new NativeStore(":memory:");
   const runners = new Map<string, FakeRunner>();

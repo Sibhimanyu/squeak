@@ -1078,7 +1078,7 @@ them (the daemon flag `roomPostThreads` gates the clients).
   seq of the last @mention that notified the person on any device; it is monotonic, private (relay row
   `notifiedupto/<pond>`, same auth and member rule as `readUpTo`) and never in `/changes`, `/doc`, `/list` or a notice. A
   device notifies a mention only when its seq is above `notifiedUpTo`, then PUTs the new value. The daemon's Room does this
-  through an injected `mentionNotice` port (`src/native/room-notified.ts`, `shouldNotify`), behind flag `roomPostThreads`;
+  through an injected `mentionNotice` port (`src/native/room-notified.ts`, `shouldNotify`), under flag `roomPostThreads` (on by default);
   no port, no notice. No relay client for the markers exists in `src/` yet, so nothing wires the port.
 - On `squeak-live`: `POST /typing {pond}` (existing) and new `POST /here {pond}` (204; 403 when not a member). The hub
   passes each to the other connections watching the Pond as `typing {pond, user}` (unchanged) and `here {pond, user,

@@ -142,7 +142,7 @@ describe("a Task that fails three times in a row (19.17)", () => {
   });
 
   it("flag off: a failed turn blocks the Task as before and carries no failure fields", async () => {
-    delete process.env.SQUEAK_TASK_PAUSE;
+    process.env.SQUEAK_TASK_PAUSE = "off";
     const r = rig();
     const { s, id } = await working(r);
     r.turn(s, "failed");

@@ -25,8 +25,8 @@ struct WorkbenchSidebar: View {
     @AppStorage("sidebarShowHiddenPonds") private var showHiddenPonds = false
     /// Ducks mode: the ponds whose ducks are grouped by branch (JSON list of pond keys; `DuckGroupPrefs`).
     @AppStorage("sidebarDucksByBranch") private var groupedPonds = "[]"
-    /// 11.4a: the Streams layout (the daemon's `pondStreams`), off until switched on: `defaults write <bundle id> sidebarStreams -bool true`.
-    @AppStorage(SidebarStreamsFlag.key) private var sidebarStreams = false
+    /// 11.4a: the Streams layout (the daemon's `pondStreams`), on by default; `defaults write <bundle id> sidebarStreams -bool false` turns it off.
+    @AppStorage(SidebarStreamsFlag.key) private var sidebarStreams = true
     /// All, Shared (out or with me) or Not shared (`PondSharing.Scope` raw value).
     @AppStorage("sidebarPondScope") private var pondScope = PondSharing.Scope.all.rawValue
     private var scope: PondSharing.Scope { PondSharing.Scope.restore(pondScope) }

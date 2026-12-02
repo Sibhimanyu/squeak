@@ -112,11 +112,11 @@ export const FLAGS = [
   {
     name: "roomPostThreads",
     env: "SQUEAK_ROOM_POST_THREADS",
-    default: false,
+    default: true,
     description:
-      "Room posts carry threads, reactions, edit and delete (spec 19): a reply joins its parent's thread, reactions and edits are applied and written to the Room's documents. The columns and readers are always there; off, no post gets a thread, no reaction or edit is written and the documents are what they were.",
-    stage: "beta",
-    parse: "on-word",
+      "On by default; SQUEAK_ROOM_POST_THREADS=off (or flags.json false) turns it off. Room posts carry threads, reactions, edit and delete (spec 19): a reply joins its parent's thread, reactions and edits are applied and written to the Room's documents. The columns and readers are always there; off, no post gets a thread, no reaction or edit is written and the documents are what they were.",
+    stage: "off-switch",
+    parse: "off-word-extended",
   },
   {
     name: "shareMemory",
@@ -130,56 +130,56 @@ export const FLAGS = [
   {
     name: "roomCards",
     env: "SQUEAK_ROOM_CARDS",
-    default: false,
+    default: true,
     description:
-      "A Duck's Room message is a card (spec 17): post_to_room takes headline, status, points, forYou and details instead of prose, and refuses prose with a reason to rewrite. Off, post_to_room takes text as before.",
-    stage: "beta",
-    parse: "on-word",
+      "On by default; SQUEAK_ROOM_CARDS=off (or flags.json false) turns it off. A Duck's Room message is a card (spec 17): post_to_room takes headline, status, points, forYou and details instead of prose, and refuses prose with a reason to rewrite. Off, post_to_room takes text as before.",
+    stage: "off-switch",
+    parse: "off-word-extended",
   },
   {
     name: "handoverNote",
     env: "SQUEAK_HANDOVER_NOTE",
-    default: false,
+    default: true,
     description:
-      "Before a Duck compacts its chat or hands a Task on, it writes a short note of what was decided and what is still open into the Task's thread (spec 21.16; needs roomPostThreads). The daemon also fills each Squeak chat's contextPercent in /state from its stored token usage. Off, nothing is posted and contextPercent stays null for Squeak chats.",
-    stage: "beta",
-    parse: "on-word",
+      "On by default; SQUEAK_HANDOVER_NOTE=off (or flags.json false) turns it off. Before a Duck compacts its chat or hands a Task on, it writes a short note of what was decided and what is still open into the Task's thread (spec 21.16; needs roomPostThreads). The daemon also fills each Squeak chat's contextPercent in /state from its stored token usage. Off, nothing is posted and contextPercent stays null for Squeak chats.",
+    stage: "off-switch",
+    parse: "off-word-extended",
   },
   {
     name: "taskPause",
     env: "SQUEAK_TASK_PAUSE",
-    default: false,
+    default: true,
     description:
-      "A Task whose Duck fails 3 turns in a row becomes needs-you with a plain reason, and a Task can be paused and resumed (spec 19.17): the Task act route takes pause and resume, a paused Task is held and never auto-started, and the Task carries failures, needsYou and paused. Off, none of that exists and a failed turn blocks the Task as before.",
-    stage: "beta",
-    parse: "on-word",
+      "On by default; SQUEAK_TASK_PAUSE=off (or flags.json false) turns it off. A Task whose Duck fails 3 turns in a row becomes needs-you with a plain reason, and a Task can be paused and resumed (spec 19.17): the Task act route takes pause and resume, a paused Task is held and never auto-started, and the Task carries failures, needsYou and paused. Off, none of that exists and a failed turn blocks the Task as before.",
+    stage: "off-switch",
+    parse: "off-word-extended",
   },
   {
     name: "planFirst",
     env: "SQUEAK_PLAN_FIRST",
-    default: false,
+    default: true,
     description:
-      "Big or risky Tasks are plan-first (spec 21.14): the Duck posts a short plan into the Task's thread and waits, in plan mode, until a person approves it; the decider picks which Tasks, and the mode can be switched on the Task before it starts. Off, every Task starts and works straight away as before.",
-    stage: "beta",
-    parse: "on-word",
+      "On by default; SQUEAK_PLAN_FIRST=off (or flags.json false) turns it off. Big or risky Tasks are plan-first (spec 21.14): the Duck posts a short plan into the Task's thread and waits, in plan mode, until a person approves it; the decider picks which Tasks, and the mode can be switched on the Task before it starts. Off, every Task starts and works straight away as before.",
+    stage: "off-switch",
+    parse: "off-word-extended",
   },
   {
     name: "notificationChoices",
     env: "SQUEAK_NOTIFICATION_CHOICES",
-    default: false,
+    default: true,
     description:
-      "Each person chooses what notifies them (mentions, Needs you, my Tasks finishing, any Task finishing) and the daemon drops the notices they turned off (spec 19.14). Off, every notice is made as before.",
-    stage: "beta",
-    parse: "on-word",
+      "On by default; SQUEAK_NOTIFICATION_CHOICES=off (or flags.json false) turns it off. Each person chooses what notifies them (mentions, Needs you, my Tasks finishing, any Task finishing) and the daemon drops the notices they turned off (spec 19.14). Off, every notice is made as before.",
+    stage: "off-switch",
+    parse: "off-word-extended",
   },
   {
     name: "taskFolder",
     env: "SQUEAK_TASK_FOLDER",
-    default: false,
+    default: true,
     description:
-      "Each Task has a folder of small text files (plans, notes, findings, deliverables) that any Duck working on it reads and adds to with the agent tools task_files, task_file_read and task_file_add (spec 19.16); the Task lists them as files. Off, those tools are not listed or answered, nothing is written and the Task lists no files.",
-    stage: "beta",
-    parse: "on-word",
+      "On by default; SQUEAK_TASK_FOLDER=off (or flags.json false) turns it off. Each Task has a folder of small text files (plans, notes, findings, deliverables) that any Duck working on it reads and adds to with the agent tools task_files, task_file_read and task_file_add (spec 19.16); the Task lists them as files. Off, those tools are not listed or answered, nothing is written and the Task lists no files.",
+    stage: "off-switch",
+    parse: "off-word-extended",
   },
 ] as const satisfies readonly FlagDefinition[];
 

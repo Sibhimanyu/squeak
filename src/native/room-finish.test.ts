@@ -73,7 +73,7 @@ describe("model-written finish line as a card (17.3)", () => {
   });
 
   it("flag off asks for prose exactly as before", async () => {
-    delete process.env.SQUEAK_ROOM_CARDS;
+    process.env.SQUEAK_ROOM_CARDS = "off";
     const m = model([JSON.stringify(GOOD)]);
     expect(await writeFinishLine([m.writer], input, 1000)).toEqual({ text: PROSE });
     expect(m.asks).toHaveLength(1);

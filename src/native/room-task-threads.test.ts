@@ -21,7 +21,7 @@ afterEach(async () => {
 
 /** A pond with one Duck holding a Task made from a Room message. */
 async function rig(flagOn: boolean) {
-  if (flagOn) process.env.SQUEAK_ROOM_POST_THREADS = "on";
+  process.env.SQUEAK_ROOM_POST_THREADS = flagOn ? "on" : "off";
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "task-threads-"));
   const store = new NativeStore(":memory:");
   const host = new SessionHost({ store } as any);

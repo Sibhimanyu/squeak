@@ -793,7 +793,7 @@ describe("room cards (17.2, flag roomCards)", () => {
   });
 
   it("flag off: prose text posts as before and the schema has no card fields", async () => {
-    delete process.env.SQUEAK_ROOM_CARDS;
+    process.env.SQUEAK_ROOM_CARDS = "off";
     const r = rig();
     const out = await r.post({ text: "Finished the checkout page." });
     expect(JSON.stringify(out)).toContain("Posted to the room");

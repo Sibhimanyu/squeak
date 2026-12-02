@@ -19,11 +19,13 @@ struct ContextMeterTests {
         #expect(ContextMeter.text(percent: 140) == "context 100%")
     }
 
-    @Test func theFlagIsOffByDefault() {
+    @Test func theFlagIsOnByDefault() {
         let name = "contextMeter-\(UUID().uuidString)"
         let d = UserDefaults(suiteName: name)!
         d.removePersistentDomain(forName: name)
         #expect(ContextMeter.key == "contextMeter")
+        #expect(ContextMeter.isOn(d) == true)
+        d.set(false, forKey: "contextMeter")
         #expect(ContextMeter.isOn(d) == false)
         d.set(true, forKey: "contextMeter")
         #expect(ContextMeter.isOn(d) == true)
