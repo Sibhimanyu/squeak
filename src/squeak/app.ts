@@ -73,7 +73,7 @@ import { FleetReplyRouter, replyTargetFor } from "../fleet/reply-router.js";
 import { newChatControl } from "../fleet/new-chat.js";
 import type { HooksDeps } from "../fleet/control/hooks.js";
 import { AddonHost } from "../addon-host.js";
-import type { AddonConfig } from "../addons.js";
+import { addonConfigFor, type AddonConfigSource } from "./addon-config.js";
 import { lastAgentMessage } from "../fleet/last-agent-message.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { CloudControl } from "../cloud/control.js";
@@ -211,45 +211,12 @@ function helpText(): string {
 /** The add-ons loaded for this run (src/addons.ts): every distributed one, and any `SQUEAK_ADDONS` names. */
 let addonHost: AddonHost | null = null;
 
-/** What core hands an add-on. */
-export function addonConfigFor(
-  config: Pick<
-    SqueakConfig,
-    | "dbPath"
-    | "supportDir"
-    | "workspacesRoot"
-    | "defaultFallbackModel"
-    | "defaultPermissionMode"
-    | "claudeBin"
-    | "codexBin"
-    | "handsAppPath"
-    | "activeWindowMs"
-    | "hookPort"
-    | "idleAfterMs"
-  >,
-): AddonConfig {
-  return {
-    dbPath: config.dbPath,
-    supportDir: config.supportDir,
-    workspacesRoot: config.workspacesRoot,
-    defaultFallbackModel: config.defaultFallbackModel,
-    defaultPermissionMode: config.defaultPermissionMode,
-    claudeBin: config.claudeBin,
-    codexBin: config.codexBin,
-    handsAppPath: config.handsAppPath,
-    activeWindowMs: config.activeWindowMs,
-    hookPort: config.hookPort,
-    idleAfterMs: config.idleAfterMs,
-    nativeDbPath: path.join(config.supportDir, "native.db"),
-  };
-}
-
 /**
  * Call once before `new SqueakApp` (after the config has put `.env` into `process.env`). Loads the add-ons and runs
  * their start-up maintenance, enabled or not (the host add-on puts back what Squeak's old relay changed, which
  * protects installs whose relay add-on is gone).
  */
-export async function loadSqueakAddons(config: Parameters<typeof addonConfigFor>[0]): Promise<void> {
+export async function loadSqueakAddons(config: AddonConfigSource): Promise<void> {
   addonHost = new AddonHost(config.supportDir);
   await addonHost.load(addonConfigFor(config));
 }
