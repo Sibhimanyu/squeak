@@ -284,6 +284,34 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
   };
 }
 
+/**
+ * 16.2b: a trace line's post id ("fb:trace:<chat>:<turn>"); its colons are not a document id, so its document takes a safe
+ * one (`traceDocId`). Other `fb:` posts (Task finish lines) still stay on the Owner's Mac.
+ */
+export const TRACE_POST_PREFIX = "fb:trace:";
+
+/** cyrb53: a small stable string hash (no Node crypto here: this file is shared with the web). */
+function hash53(text: string, seed: number): number {
+  let h1 = 0xdeadbeef ^ seed;
+  let h2 = 0x41c6ce57 ^ seed;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+}
+
+/**
+ * A trace line's document id: a hash of its post id. The id holds the Duck's chat id, which never leaves the Owner's Mac, and
+ * has colons a document id cannot. Stable, so the line is the same document each time it grows.
+ */
+export function traceDocId(id: string): string {
+  return `t-${hash53(id, 1).toString(36)}${hash53(id, 2).toString(36)}`;
+}
+
 /** The Owner's Mac: a Room post as a document, or null for one Members do not see (Squeak's own lines, Duck-to-Duck talk). */
 export function roomDocOf(
   row: {
@@ -324,7 +352,8 @@ export function roomDocOf(
   if (row.level !== "room" || (row.authorKind !== "person" && row.authorKind !== "agent" && !line)) return null;
   const tombstone = opts.threads === true && stamp(row.deletedAt) !== undefined;
   const blobs = tombstone ? [] : (opts.blobs ?? []);
-  if (!DOC_ID.test(row.id) || (!tombstone && !row.text && !opts.attached && blobs.length === 0)) return null;
+  const docId = row.id.startsWith(TRACE_POST_PREFIX) ? traceDocId(row.id) : row.id;
+  if (!DOC_ID.test(docId) || (!tombstone && !row.text && !opts.attached && blobs.length === 0)) return null;
   const gone = tombstone;
   const canvases = gone ? [] : canvasDocsOf(row.canvases);
   const reactions = opts.threads === true && !gone ? readReactions(opts.reactions) : {};
@@ -334,7 +363,7 @@ export function roomDocOf(
   return {
     v: 1,
     seq: row.seq,
-    id: row.id,
+    id: docId,
     author: {
       kind: line ? "agent" : (row.authorKind as "person" | "agent"),
       // A Duck's id is its chat's id on the Owner's Mac: it stays there. A person's is their member id.

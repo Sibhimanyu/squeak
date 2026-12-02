@@ -81,6 +81,32 @@ describe("room documents: one definition the daemon and the web read", () => {
   });
 });
 
+describe("trace lines reach Members (16.2b)", () => {
+  const row = (id: string) => ({
+    seq: 4,
+    id,
+    authorKind: "agent",
+    authorId: "chat-1",
+    authorName: "Upma",
+    kind: "message" as const,
+    level: "room",
+    text: "Upma changed the login page for Sibhi",
+    at: 5,
+  });
+
+  it("a trace line travels under a safe document id that reads back", () => {
+    const id = `fb:trace:${"a1b2c3d4-0000-4000-8000-000000000000"}:turn-${"x".repeat(60)}`;
+    const doc = roomDocOf(row(id));
+    expect(doc?.id).toMatch(/^[A-Za-z0-9_-]{1,80}$/);
+    expect(doc?.text).toBe("Upma changed the login page for Sibhi");
+    expect(readRoomDoc(wire(doc))).toMatchObject({ id: doc?.id, level: "room" });
+  });
+
+  it("another fb: line (a Task's finish line) still stays on the Owner's Mac", () => {
+    expect(roomDocOf(row("fb:task-1"))).toBeNull();
+  });
+});
+
 describe("post threads, reactions, edit and delete (19.1)", () => {
   const base = {
     v: 1,

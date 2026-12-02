@@ -2453,6 +2453,10 @@ export class FlotillaService extends EventEmitter {
     return this.threadHub.privateSessionIds(pondId);
   }
 
+  isPrivateDuck(projectId: string, sessionId: string): boolean {
+    return this.threadHub.isPrivateDuck(projectId, sessionId);
+  }
+
   requestArtifacts(pondId: string, id?: string): Promise<{ requestId: string; ownerName: string }> {
     return this.threadHub.requestArtifacts(pondId, id);
   }

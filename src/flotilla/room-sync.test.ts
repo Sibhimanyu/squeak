@@ -381,6 +381,31 @@ describe("the Room reaches Members", () => {
     }
   });
 
+  it("a trace line reaches Members, and when it grows in place the new text follows (16.2b)", async () => {
+    const id = `fb:trace:sess-trace:t1`;
+    host.room.post({
+      id,
+      projectId: host.project.id,
+      author: { kind: "agent", id: "sess-trace", name: "Maple" },
+      sessionId: "sess-trace",
+      kind: "message",
+      text: "Maple changed the footer for Sibhi",
+      noWake: true,
+    });
+    await host.sync.idle();
+    const find = async () => (await bSync.page(pondId, { limit: 200 })).posts.find((x) => x.text.startsWith("Maple "));
+    const first = await find();
+    expect(first?.text).toBe("Maple changed the footer for Sibhi");
+    expect(first?.id).toMatch(/^[A-Za-z0-9_-]+$/);
+    expect(JSON.stringify(first)).not.toContain("sess-trace");
+    expect(host.store.updateRoomPostText(id, "Maple changed 2 files for Sibhi")).toBe(true);
+    host.room.emit("post-updated", host.store.roomPostById(id)!);
+    await host.sync.idle();
+    const grown = await find();
+    expect(grown?.text).toBe("Maple changed 2 files for Sibhi");
+    expect(grown?.id).toBe(first?.id);
+  });
+
   it("a post that waited longer than a week is dropped unread", async () => {
     const old = `${(clock.now - ROOM_INBOX_LIFE_MS - 1000).toString(36).padStart(9, "0")}-${randomId(6)}`;
     await rawInbox(B, pondId, old, "ancient", clock.now - ROOM_INBOX_LIFE_MS - 1000);
