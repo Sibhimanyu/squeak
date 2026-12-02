@@ -126,6 +126,70 @@ describe("SessionHost", () => {
     expect(events.find((e) => e.type === "message" && e.role === "user" && e.author)).toMatchObject({ author: guest });
   });
 
+  it("a Member's message to a turn the Owner started queues, with the Member as the row's author, even when asked to steer (21.11)", async () => {
+    const { host, store, runners } = setup({ canSteer: true });
+    const s = await host.create({ ...spec, text: "mine" });
+    const asha = { id: "m-asha", name: "Asha" };
+    expect(await host.send(s.id, "hello", { mode: "steer", author: asha })).toEqual({ queued: true });
+    expect(runners[0]!.steered).toEqual([]);
+    expect(store.queued(s.id)[0]!.author).toEqual(asha);
+    // The Owner's own steer, and an Owner-kind author, still go into the turn.
+    expect(await host.send(s.id, "nudge", { mode: "steer" })).toEqual({ queued: false });
+    const owner = { kind: "owner" as const, id: "owner", name: "Sibhi" };
+    expect(await host.send(s.id, "nudge2", { mode: "steer", author: owner })).toEqual({ queued: false });
+    expect(runners[0]!.steered).toEqual(["nudge", "nudge2"]);
+  });
+
+  it("a Member steers a turn they started; the Owner's message to a Member's turn queues (21.11)", async () => {
+    const { host, store, runners } = setup({ canSteer: true });
+    const asha = { id: "m-asha", name: "Asha" };
+    const s = await host.create({ ...spec });
+    await host.send(s.id, "asha starts", { author: asha });
+    expect(await host.send(s.id, "asha again", { mode: "steer", author: asha })).toEqual({ queued: false });
+    expect(await host.send(s.id, "owner chimes in", { mode: "steer" })).toEqual({ queued: true });
+    expect(runners[0]!.steered).toEqual([expect.stringContaining("asha again")]);
+    expect(store.queued(s.id)[0]!.author).toBeUndefined();
+  });
+
+  it("an empty message is dropped, and a /compact is never a steer (21.11)", async () => {
+    const { host, store, runners } = setup({ canSteer: true });
+    const s = await host.create({ ...spec, text: "go" });
+    expect(await host.send(s.id, "   ", { mode: "steer" })).toEqual({ queued: false });
+    expect(runners[0]!.steered).toEqual([]);
+    expect(store.queued(s.id)).toHaveLength(0);
+    expect(await host.send(s.id, "/compact", { mode: "steer" })).toEqual({ queued: true });
+    expect(runners[0]!.steered).toEqual([]);
+  });
+
+  it("only who started the turn, or the Owner, can stop it by name (21.11)", async () => {
+    const { host, runners } = setup();
+    const asha = { id: "m-asha", name: "Asha" };
+    const s = await host.create({ ...spec, text: "mine" });
+    await expect(host.interrupt(s.id, { from: asha })).rejects.toMatchObject({ status: 403 });
+    expect(runners[0]!.interrupted).toBe(0);
+    await host.interrupt(s.id);
+    expect(runners[0]!.interrupted).toBe(1);
+  });
+
+  it("only the sender or the Owner may withdraw, edit or promote a queued message (21.11)", async () => {
+    const { host, store } = setup({ canSteer: true });
+    const s = await host.create({ ...spec, text: "go" });
+    const asha = { id: "m-asha", name: "Asha" };
+    const ben = { id: "m-ben", name: "Ben" };
+    await host.send(s.id, "sibhi later");
+    await host.send(s.id, "asha later", { author: asha });
+    const [mine, hers] = host.queue(s.id);
+    expect(() => host.removeQueued(s.id, mine!.id, asha)).toThrow(/only the sender/);
+    expect(() => host.editQueued(s.id, mine!.id, "x", asha)).toThrow(/only the sender/);
+    await expect(host.steerQueued(s.id, mine!.id, asha)).rejects.toMatchObject({ status: 403 });
+    expect(() => host.removeQueued(s.id, hers!.id, ben)).toThrow(/only the sender/);
+    expect(store.queued(s.id)).toHaveLength(2);
+    host.editQueued(s.id, hers!.id, "asha edited", asha);
+    await host.steerQueued(s.id, hers!.id, asha);
+    host.removeQueued(s.id, mine!.id, { kind: "owner", id: "owner", name: "Sibhi" });
+    expect(store.queued(s.id)).toHaveLength(0);
+  });
+
   it("create with text starts a turn, persists the user message, and emits it with a seq", async () => {
     const { host, runners, events, store } = setup();
     const s = await host.create({ ...spec, text: "hello" });
