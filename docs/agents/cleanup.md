@@ -55,7 +55,7 @@ Split along the suggested seam, one file per PR, tests moved alongside.
     (they read `location`, drafts and windows), the `UpdateInstallController` singleton (a view-facing install wait
     that predates this). `ChannelsModel` still holds the daemon's voice state and saves.
 - `src/native/host.ts` (1,994), `store.ts` (1,577), `server.ts` (1,558) — routes, turn runner, persistence
-- `src/voice/memo-inbox.ts` (1,839) — transcription, storage, routing
+- `src/voice/memo-inbox.ts` — done (05.23): a 10-line facade over `call-in-session.ts` (438) and the parts `call-in-directory.ts`, `call-in-intake.ts`, `call-in-speech.ts`, `call-in-confirm.ts` (pure), `call-in-hold.ts` (pure), `call-in-new-chat.ts`, `call-in-types.ts` (dependency groups). Flat in `src/voice/` so the prompt scan keeps reading them
 - `addons/conductor/registry.ts` (1,499) — reads vs writes vs migrations
 - Also over 1,000: `NativeHostClient.swift` (1,360), `Channel.swift` (1,254),
   `natural-voice.ts` (1,246), `inbound-flow.ts` (1,237), `ChannelsModel.swift` (1,214), `WorkbenchSidebar.swift` (1,062)

@@ -247,7 +247,7 @@ directory it publishes (`ask: true`); without that flag the steps above are exac
   last message only. The reply is made fit to be heard (`spokenAnswer`: no markdown, paths, links or emoji, anything that
   looks like a secret replaced, whole sentences within 600 characters).
 - **Read-only.** Two new `voiceup` kinds, `ask` (names the recording) and `status` (names the chat), answered by a new
-  `voicedown` status `answer`. `MemoInbox.handleAnswer` never calls `send`, `canSend` or any writer, so a question cannot
+  `voicedown` status `answer`. `CallInSession.handleAnswer` (`call-in-session.ts`) never calls `send`, `canSend` or any writer, so a question cannot
   become a message to an agent, type anywhere or change a chat; the recording stays so it can still be sent after being
   asked about. At most 40 answers an hour; the call trace says `key: 2 (ask it as a question)`, `step: Question answered`,
   `step: Status read out`.
@@ -352,7 +352,7 @@ clip; an older Mac never sends it, so a newer add-on speaks the whole answer as 
 
 - _The read-back plays as it is made._ The `transcript` message (a memo's read-back and a new chat's) gains `audio` (the
   clip of the first part) and `audioFollows: { parts }`, later parts as `replyaudio-<memo id>-<n>` documents, written by
-  the same code as an answer's (`MemoInbox.streamedSpeech`, rendered by `NaturalVoice.partClips`). The parts are cut in
+  the same code as an answer's (`CallSpeech.streamedSpeech`, rendered by `NaturalVoice.partClips`). The parts are cut in
   `read-back-parts.ts`: a fixed head ("I heard:" / "I'll start a new chat in X with Y:"), the person's words in parts of
   at least 80 characters, and a fixed tail ("Press 1 to send it to ..." / "Say yes to start it, or no."). Head and tail
   are made ahead after the prompts are published (`prepareSpeech`), so the first clip is a cache hit and the call waits
@@ -392,7 +392,7 @@ with a spoken answer.
   goes as the last piece, then the up message carries no `audio` but `audioParts`: the SHA-256 (lowercase hex) of each
   piece's Opus bytes, in order. `readUp` accepts exactly one of `audio` and `audioParts` (1 to 40 well-formed hashes). If any piece failed to encode or write, the pieces
   are deleted and the whole recording goes as `audio`: a message is never lost to this.
-- **The Mac** (`memo-inbox.ts`) never reads an `upaudio-` document as a message. Each pass takes them in first (seal, id,
+- **The Mac** (`call-in-session.ts`, intake in `call-in-intake.ts`) never reads an `upaudio-` document as a message. Each pass takes them in first (seal, id,
   stream, number) and decodes each to 16 kHz PCM in the background (`Transcriber.decode`), cached per stream for 3 min.
   A message with `audioParts` gathers each piece from that cache or fetches it, waits up to 10 s for one that has not
   arrived, requires every hash and the count to match exactly, joins the PCM and transcribes it as one recording
@@ -427,7 +427,7 @@ merged to at least 80 characters, or 160 when the engine's real-time factor is o
 
 `NaturalVoice.rtf()` is a running average (weight 0.3) of render time / audio as played per engine, counted from the later
 of a render's start and the previous one's end (the worker is serial); seeds until measured: Kokoro 0.15, Ming 0.5,
-Qwen3 0.8, Chatterbox 1.0. `MemoInbox.streamedSpeech` holds the reply (first clip plus `audioFollows`) until
+Qwen3 0.8, Chatterbox 1.0. `CallSpeech.streamedSpeech` (`call-in-speech.ts`) holds the reply (first clip plus `audioFollows`) until
 `canStartAnswer`: audio rendered so far (ms) >= remaining characters / (14 x speed) x 1000 x rtf + 500 ms, or until
 everything is rendered, or until the budget (20 s answers, 8 s read-back) runs out, when what is ready goes. The
 add-on's waiting lines cover the wait. Kokoro/Ming usually go right after the first part; Chatterbox waits longer.
@@ -615,3 +615,7 @@ presence). `POST /control/voice` and the phone's signed `voice` command take exa
 - `menusByVoice` (default true): stored and shown, but unread since pick by voice was cut (05.21); the menus are the keypad's.
 
 The persona block also carries `customLinesByClaude: true`: a custom character's waiting lines are written by `claude -p`.
+
+## Call in on the Mac: the parts (05.23)
+
+`MemoInbox` (`memo-inbox.ts`, a facade) is `CallInSession` (`call-in-session.ts`: the pass, the pending memos, call state across restarts, answers, delivery) composed of `Directory` (`call-in-directory.ts`: `buildDirectory`, versions, prompt audio), `MemoIntake` (`call-in-intake.ts`: pieces, transcription), `CallSpeech` (`call-in-speech.ts`), `NewChat` (`call-in-new-chat.ts`), plus pure `confirmStep` (`call-in-confirm.ts`, yes/no/again) and the call-activity rules (`call-in-hold.ts`). `MemoInboxDependencies` is the union of per-part groups in `call-in-types.ts`.
