@@ -306,7 +306,8 @@ describe("tools and routes", () => {
     const srv = new NativeServer({
       host,
       store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+      // gitUser given: settings never spawn a sync, load-sensitive `git config` for the branch prefix.
+      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws"), gitUser: "tester" }),
       tokenPath,
       port: 0,
       heartbeatMs: 40,
