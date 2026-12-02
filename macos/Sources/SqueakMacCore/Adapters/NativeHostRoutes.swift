@@ -149,6 +149,9 @@ enum NativeRoutes {
     static let agentSettingsGet = NativeRoute(.settings, "GET", "/native/agent-settings", clients: ["claudeAiConnectors", "deciderModel"])
     static let agentSettingsSet = NativeRoute(.settings, "PUT", "/native/agent-settings", clients: ["setClaudeAiConnectors", "setDeciderModel"])
 
+    static let notificationChoicesGet = NativeRoute(.settings, "GET", "/native/notification-choices", clients: ["notificationChoices"])
+    static let notificationChoicesSet = NativeRoute(.settings, "PUT", "/native/notification-choices", clients: ["setNotificationChoice"])
+
     // MARK: Events
 
     static let sessionStream = NativeRoute(.events, "GET", "/native/sessions/{id}/stream", clients: ["stream"])
@@ -220,7 +223,7 @@ enum NativeRoutes {
         workspaceList, workspaceCreate, suggestStream, branchList, pullList, issueList,
         backlogList, backlogAdd, backlogRemove, routineList, routineAdd, routineEnable, routineRemove, routineRun,
         memoryList, memoryAdd, memoryEdit, memoryDelete, memorySeen,
-        agentSettingsGet, agentSettingsSet,
+        agentSettingsGet, agentSettingsSet, notificationChoicesGet, notificationChoicesSet,
         sessionStream,
         sessionGit, sessionAction, sessionMerge, workspaceChanges, workspaceChangeFile, workspaceGit, workspaceAction, workspaceMerge, workspaceLog,
         workspaceRunGet, workspaceRunSet, workspaceArchive, workspaceDeleteBranch, projectSettingsGet, projectSettingsPatch, projectRemove,

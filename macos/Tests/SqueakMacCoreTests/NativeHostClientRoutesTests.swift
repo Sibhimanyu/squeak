@@ -161,6 +161,8 @@ private let cases: [Case] = [
     Case(name: "setClaudeAiConnectors", reply: "{}", expect: #"PUT /native/agent-settings t=8 body={"claudeAiConnectors":true}"#) { _ = try await $0.setClaudeAiConnectors(true) },
     Case(name: "deciderModel", reply: #"{"deciderModel":"haiku"}"#, expect: "GET /native/agent-settings t=8 body=-") { _ = try await $0.deciderModel() },
     Case(name: "setDeciderModel", reply: "{}", expect: #"PUT /native/agent-settings t=8 body={"deciderModel":"haiku"}"#) { _ = try await $0.setDeciderModel("haiku") },
+    Case(name: "notificationChoices", reply: #"{"choices":{},"enabled":true}"#, expect: "GET /native/notification-choices t=8 body=-") { _ = try await $0.notificationChoices() },
+    Case(name: "setNotificationChoice", reply: #"{"choices":{},"enabled":true}"#, expect: #"PUT /native/notification-choices t=8 body={"anyTaskFinishing":true}"#) { _ = try await $0.setNotificationChoice(.anyTaskFinishing, true) },
     Case(name: "projectIcon", reply: "png", expect: "GET /native/projects/k/icon t=8 body=-") { _ = try await $0.projectIcon(key: "k") },
     Case(name: "setProjectIcon", reply: "{}", expect: #"PUT /native/projects/k/icon t=20 body={"icon":"data:image/png;base64,AQID"}"#) {
         try await $0.setProjectIcon(key: "k", image: Data([1, 2, 3]), mime: "image/png")
