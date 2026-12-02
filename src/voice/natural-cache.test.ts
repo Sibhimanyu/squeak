@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   assembleLine,
+  engineTag,
   normalizeText,
   SentenceCache,
   speechParts,
@@ -368,5 +369,19 @@ describe("canStartAnswer", () => {
     expect(canStartAnswer({ renderedMs: 3_000, remainingChars: 280, rtf: 0.1, speed: 1 })).toBe(true);
     expect(canStartAnswer({ renderedMs: 8_000, remainingChars: 280, rtf: 0.5, speed: 1 })).toBe(false);
     expect(canStartAnswer({ renderedMs: 8_300, remainingChars: 280, rtf: 0.5, speed: 1.3 })).toBe(true);
+  });
+});
+
+describe("engineTag", () => {
+  it("keeps Kokoro's tag as size-mtime, tags the others by engine and model, and is none without the model", () => {
+    const dir = tmp();
+    const model = path.join(dir, "model.bin");
+    fs.writeFileSync(model, "abcd");
+    const own = `4-${Math.round(fs.statSync(model).mtimeMs)}`;
+    const paths = { dir, python: "p", worker: "w", model, voices: model };
+    expect(engineTag(paths, "kokoro")).toBe(own);
+    expect(engineTag(paths, "qwen3")).toMatch(/^qwen3-.+-4-\d+$/);
+    expect(engineTag(paths, "ming")).toContain("-clone-");
+    expect(engineTag({ ...paths, model: path.join(dir, "missing") }, "kokoro")).toBe("none");
   });
 });

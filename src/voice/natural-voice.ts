@@ -1,29 +1,34 @@
-import { LINE_RATE, NATURAL_SOURCE_RATE } from "./voice-constants.js";
-import { spawn, type ChildProcess } from "node:child_process";
+import { LINE_RATE } from "./voice-constants.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import readline from "node:readline";
 
 import { logger } from "../utils/logger.js";
-import { encodeMulaw, MAX_CLIP_BYTES, type Clip } from "./clips.js";
-import { fixedPhrases as catalogFixedPhrases, readBackParts, VOICE_PREVIEW } from "./prompts.js";
+import { encodeMulaw, type Clip } from "./clips.js";
+import { fixedPhrases as catalogFixedPhrases, VOICE_PREVIEW } from "./prompts.js";
 import {
   assembleLine,
-  pcmOfWav,
+  engineTag,
   SentenceCache,
   speechGroups,
   splitSentences,
   wavOfPcm,
   type LineStats,
 } from "./natural-cache.js";
-import { CallDialog, type CallScript } from "./dialog.js";
-import { WORKER_MARKER } from "./natural-worker-mlx.js";
+import { downsampleToLine, LEAD_SILENCE_MS, padLine, TAIL_SILENCE_MS } from "./call-audio.js";
+import {
+  availableVoices,
+  BACKGROUND_NICE,
+  naturalInstalled,
+  type NaturalPaths,
+  RtfTracker,
+  type RenderPriority,
+  WorkerProc,
+} from "./natural-engine.js";
 import type { Speaker } from "./tts.js";
 import {
   DEFAULT_ENGINE,
   DEFAULT_NATURAL_VOICE,
-  engineDir,
   engineHasVoice,
   ENGINE_IDS,
   isEngineId,
@@ -33,7 +38,6 @@ import {
   referenceClip,
   resolveVoiceRequest,
   usesReferenceClips,
-  type EngineVoice,
   VOICE_ENGINES,
   type EngineId,
 } from "./voice-engines.js";
@@ -49,98 +53,37 @@ import { DEFAULT_EMOTION, EMOTION_LEVELS, moodFor, type EmotionLevel, type Mood 
  * voice speaks, so a call is never lost to a speech problem.
  */
 
+export {
+  CLIPS_BUDGET_MS,
+  callPrompts,
+  downsampleToLine,
+  JOIN_GAP_MS,
+  joinClips,
+  LEAD_SILENCE_MS,
+  OLD_GATEWAY_CLIPS_BUDGET_MS,
+  padLine,
+  PROMPT_RENDER_SECONDS,
+  PromptClipCache,
+  READ_BACK_HEAD_MAX_CHARS,
+  ReadBackClips,
+  renderCallClips,
+  TAIL_SILENCE_MS,
+} from "./call-audio.js";
+export { engineTag } from "./natural-cache.js";
+export {
+  availableVoices,
+  BACKGROUND_NICE,
+  naturalInstalled,
+  naturalPaths,
+  type NaturalPaths,
+  readPcm24k,
+  refreshWorker,
+  type RenderPriority,
+  writeEngineFiles,
+} from "./natural-engine.js";
+
 export const NATURAL_DIR = VOICE_ENGINES.kokoro.folder;
 export { DEFAULT_NATURAL_VOICE, NATURAL_VOICE, NATURAL_VOICES };
-/** The worker makes about five seconds of speech a second here; a stuck one is killed after this. */
-const RENDER_TIMEOUT_MS = 30_000;
-/** An expressive engine loads gigabytes of weights before it answers: its first start is given longer. */
-const MLX_START_TIMEOUT_MS = 120_000;
-/** And a render is given longer too: they speak slower than Kokoro, and a long sentence is ten seconds of audio. */
-const MLX_RENDER_TIMEOUT_MS = 60_000;
-/** Most time a call waits for its clips before ringing without the rest. */
-export const CLIPS_BUDGET_MS = 25_000;
-/** An add-on that cannot take clips after dialling gets them in the request, so the ring waits: keep that short. */
-export const OLD_GATEWAY_CLIPS_BUDGET_MS = 6_000;
-/** Silence around every line clip: media takes a moment to start, and the first syllable was eaten ("egram"). */
-export const LEAD_SILENCE_MS = 300;
-export const TAIL_SILENCE_MS = 250;
-
-export interface NaturalPaths {
-  dir: string;
-  python: string;
-  /** What the worker gets as its first argument: Kokoro's model file, an MLX engine's weights folder. */
-  model: string;
-  /** Its second: Kokoro's voice list, an MLX engine's own folder. */
-  voices: string;
-  worker: string;
-  /** Which engine these are (absent: Kokoro). */
-  engine?: EngineId;
-  /** The files that prove the engine installed besides the Python and the worker (absent: `model` and `voices`). */
-  required?: string[];
-}
-
-export function naturalPaths(supportDir: string, engine: EngineId = DEFAULT_ENGINE): NaturalPaths {
-  const dir = engineDir(supportDir, engine);
-  const python = path.join(dir, "venv", "bin", "python3");
-  const worker = path.join(dir, "worker.py");
-  if (engine === "kokoro") {
-    return { dir, python, model: path.join(dir, "kokoro.onnx"), voices: path.join(dir, "voices.bin"), worker };
-  }
-  return {
-    dir,
-    python,
-    model: path.join(dir, "model"),
-    voices: dir,
-    worker,
-    engine,
-    required: VOICE_ENGINES[engine].repos.flatMap((repo) => repo.proof.map((file) => path.join(dir, repo.dir, file))),
-  };
-}
-
-/**
- * The voices an engine can speak right now: all of them, except that Ming and Chatterbox clone a reference clip made
- * with Kokoro (`ensureReferenceClips`), so a voice whose clip is not there yet is left out.
- */
-export function availableVoices(paths: NaturalPaths, engine: EngineId): EngineVoice[] {
-  const voices = VOICE_ENGINES[engine].voices;
-  if (!usesReferenceClips(engine)) return [...voices];
-  return voices.filter((voice) => fs.existsSync(referenceClip(paths.dir, voice.id)));
-}
-
-/**
- * Puts this version's worker script in an installed engine's folder before it starts, so a fix to the script reaches
- * MLX engines set up by an older Squeak without running setup again. A folder that cannot be written keeps its script.
- */
-export function refreshWorker(paths: NaturalPaths): void {
-  if (!paths.engine || paths.engine === "kokoro") return;
-  const engine = VOICE_ENGINES[paths.engine];
-  try {
-    if (!fs.existsSync(paths.worker)) return;
-    const current = fs.readFileSync(paths.worker, "utf8");
-    // Only a script Squeak wrote: one put there by hand is left as it is, and so are the files beside it.
-    if (!current.startsWith(WORKER_MARKER)) return;
-    if (current !== engine.worker) fs.writeFileSync(paths.worker, engine.worker, { mode: 0o600 });
-    writeEngineFiles(paths.dir, engine.files);
-  } catch {
-    // The script already there still speaks.
-  }
-}
-
-/** An engine's small data files (the designed voices), rewritten only when they differ. */
-export function writeEngineFiles(dir: string, files: Readonly<Record<string, string>> | undefined): void {
-  for (const [name, contents] of Object.entries(files ?? {})) {
-    const file = path.join(dir, name);
-    if (fs.existsSync(file) && fs.readFileSync(file, "utf8") === contents) continue;
-    fs.writeFileSync(file, contents, { mode: 0o600 });
-  }
-}
-
-/** Whether everything the worker needs is on disk. */
-export function naturalInstalled(paths: NaturalPaths): boolean {
-  return [paths.python, paths.worker, ...(paths.required ?? [paths.model, paths.voices])].every((file) =>
-    fs.existsSync(file),
-  );
-}
 
 export interface NaturalSettings {
   enabled: boolean;
@@ -279,184 +222,6 @@ export class NaturalSettingsStore {
   }
 }
 
-interface Pending {
-  resolve: (ok: boolean) => void;
-  out: string;
-}
-
-/** `urgent`: a ringing call waits for it (normal CPU priority). `background`: made ahead at idle (niced). */
-export type RenderPriority = "background" | "urgent";
-/** Nice value of the background worker: it gives way to builds, agents and the urgent worker. */
-export const BACKGROUND_NICE = 10;
-
-/** One Python worker process, started on first use and kept for the next render; replaced if it dies or hangs. */
-class WorkerProc {
-  private child: ChildProcess | null = null;
-  private ready: Promise<void> | null = null;
-  private readonly pending = new Map<number, Pending>();
-  private nextId = 1;
-  /** Renders waiting for their turn: an urgent one always starts before any background one; FIFO within each. */
-  private readonly queue: Record<RenderPriority, Array<() => Promise<void>>> = { urgent: [], background: [] };
-  private busy = false;
-  /** Whether a start was ever requested (a death before that is not an unexpected one). */
-  starts = 0;
-
-  constructor(
-    private readonly paths: NaturalPaths,
-    private readonly tmp: string,
-    private readonly tag: string,
-    private readonly nice: number | null,
-    /** Called when the process dies by itself (not by `stop`). */
-    private readonly onDied?: () => void,
-  ) {}
-
-  get running(): boolean {
-    return this.child !== null;
-  }
-
-  start(): Promise<void> {
-    if (this.ready) return this.ready;
-    this.starts += 1;
-    refreshWorker(this.paths);
-    const child = spawn(this.paths.python, [this.paths.worker, this.paths.model, this.paths.voices], {
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    if (this.nice !== null && child.pid) {
-      try {
-        os.setPriority(child.pid, this.nice);
-      } catch {
-        // Normal priority is only slower for others.
-      }
-    }
-    this.child = child;
-    let stderr = "";
-    child.stderr?.on("data", (chunk: Buffer) => (stderr = (stderr + chunk.toString()).slice(-500)));
-    const ready = new Promise<void>((resolve, reject) => {
-      const lines = readline.createInterface({ input: child.stdout! });
-      lines.on("line", (line) => {
-        let message: { ready?: boolean; id?: number; ok?: boolean; error?: string } | null;
-        try {
-          message = JSON.parse(line);
-        } catch {
-          return;
-        }
-        if (!message) return;
-        if (message.ready) return resolve();
-        const waiting = message.id === undefined ? undefined : this.pending.get(message.id);
-        if (!waiting) return;
-        this.pending.delete(message.id!);
-        if (!message.ok) logger.warn("voice natural speech failed", { error: message.error });
-        waiting.resolve(message.ok === true);
-      });
-      child.on("error", reject);
-      child.on("exit", (code) => {
-        reject(new Error(`the voice worker exited ${code}: ${stderr.trim()}`));
-        const mine = this.child === child;
-        this.drop(child);
-        if (mine && !this.stopping) this.onDied?.();
-      });
-    });
-    this.ready = ready;
-    ready.catch(() => this.drop(child));
-    return ready;
-  }
-
-  private stopping = false;
-
-  private drop(child: ChildProcess): void {
-    if (this.child !== child) return;
-    this.child = null;
-    this.ready = null;
-    for (const waiting of this.pending.values()) waiting.resolve(false);
-    this.pending.clear();
-  }
-
-  /** 24 kHz mono PCM of `text`, or null if the worker could not make it. One at a time per worker. */
-  render(
-    text: string,
-    voice: string,
-    speed: number,
-    mood: Mood = "neutral",
-    level: EmotionLevel = "off",
-    priority: RenderPriority = "urgent",
-  ): Promise<Int16Array | null> {
-    const run = async (): Promise<Int16Array | null> => {
-      this.stopping = false;
-      let startupTimer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        await Promise.race([
-          this.start(),
-          new Promise<never>((_, reject) => {
-            startupTimer = setTimeout(
-              () => {
-                this.child?.kill("SIGKILL");
-                reject(new Error("the voice worker took too long to start"));
-              },
-              this.paths.engine ? MLX_START_TIMEOUT_MS : RENDER_TIMEOUT_MS,
-            );
-          }),
-        ]);
-      } catch (error) {
-        logger.warn("voice natural speech could not start", {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        return null;
-      } finally {
-        clearTimeout(startupTimer);
-      }
-      const child = this.child;
-      if (!child?.stdin) return null;
-      const id = this.nextId++;
-      const out = path.join(this.tmp, `${this.tag}${id}.wav`);
-      const done = new Promise<boolean>((resolve) => this.pending.set(id, { resolve, out }));
-      const timer = setTimeout(
-        () => {
-          logger.warn("voice natural speech timed out; restarting the worker");
-          child.kill("SIGKILL");
-        },
-        this.paths.engine ? MLX_RENDER_TIMEOUT_MS : RENDER_TIMEOUT_MS,
-      );
-      child.stdin.write(`${JSON.stringify({ id, text, voice, speed, out, mood, level })}\n`);
-      const ok = await done;
-      clearTimeout(timer);
-      try {
-        return ok ? readPcm24k(fs.readFileSync(out)) : null;
-      } catch {
-        return null;
-      } finally {
-        fs.rmSync(out, { force: true });
-      }
-    };
-    return new Promise<Int16Array | null>((resolve, reject) => {
-      this.queue[priority].push(() => run().then(resolve, reject));
-      this.pump();
-    });
-  }
-
-  /** Starts the next waiting render if none runs: one at a time per worker, urgent first. */
-  private pump(): void {
-    if (this.busy) return;
-    const next = this.queue.urgent.shift() ?? this.queue.background.shift();
-    if (!next) return;
-    this.busy = true;
-    void next().finally(() => {
-      this.busy = false;
-      this.pump();
-    });
-  }
-
-  stop(signal: NodeJS.Signals = "SIGTERM"): void {
-    this.stopping = true;
-    this.child?.kill(signal);
-    this.child = null;
-    this.ready = null;
-    // Renders waiting on the stopped process fail now. Left waiting, the exit no longer counts as this worker's, so they
-    // never settled, and every render queued behind them (and the one sample the app may ask for) hung for good.
-    for (const waiting of this.pending.values()) waiting.resolve(false);
-    this.pending.clear();
-  }
-}
-
 export interface NaturalVoiceOptions {
   /** Where rendered sentences are kept (default `<engine folder>/cache`). */
   cacheDir?: string;
@@ -511,13 +276,9 @@ const WARM_TEXT = "Hello.";
  * nice does nothing for the GPU. Renders for one worker are serial, so the CPU is never hammered by two at once.
  * Switching engine stops the old engine's workers and starts the new one's.
  */
-/** Real-time factors assumed until an engine has rendered something here (a high guess waits rather than starves). */
-const SEED_RTF: Record<EngineId, number> = { kokoro: 0.15, ming: 0.5, qwen3: 0.8, chatterbox: 1 };
-const RTF_WEIGHT = 0.3;
 
 export class NaturalVoice {
-  private readonly rtfs = new Map<EngineId, number>();
-  private readonly renderedAt = new Map<EngineId, number>();
+  private readonly rtfs: RtfTracker;
   private readonly runtimes = new Map<EngineId, EngineRuntime>();
   private active: EngineId | null = null;
   private readonly tmp = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-natural-"));
@@ -542,6 +303,7 @@ export class NaturalVoice {
     this.restartDelayMs = options.restartDelayMs ?? 2_000;
     this.backgroundIdleMs = options.backgroundIdleMs ?? 30_000;
     this.now = options.now ?? Date.now;
+    this.rtfs = new RtfTracker(this.now);
     this.pathsFor = typeof paths === "function" ? paths : () => paths;
   }
 
@@ -559,7 +321,7 @@ export class NaturalVoice {
    * it rendered, a conservative seed until one has been measured. Speed is in it, since a faster pace is shorter audio.
    */
   rtf(engine: EngineId = this.engine): number {
-    return this.rtfs.get(engine) ?? SEED_RTF[engine];
+    return this.rtfs.rtf(engine);
   }
 
   /** What a streamed answer needs to know to start safely: the engine's real-time factor and the speed in force. */
@@ -701,21 +463,6 @@ export class NaturalVoice {
       .then((pcm) => (pcm ? timeStretch(pcm, speed) : pcm));
   }
 
-  /**
-   * Folds one render into the engine's real-time factor. Renders queue on a serial worker, so the time counts from the
-   * later of this render's start and the previous one's end, never from when it was queued.
-   */
-  private noteRender(engine: EngineId, queuedAt: number, samples: number): void {
-    const end = this.now();
-    const start = Math.max(queuedAt, this.renderedAt.get(engine) ?? 0);
-    this.renderedAt.set(engine, end);
-    const audioMs = (samples / LINE_RATE) * 1000;
-    if (audioMs < 300 || end <= start) return;
-    const sample = (end - start) / audioMs;
-    const before = this.rtfs.get(engine);
-    this.rtfs.set(engine, before === undefined ? sample : before + RTF_WEIGHT * (sample - before));
-  }
-
   /** The background worker where an engine has one, else the only worker. */
   private procFor(runtime: EngineRuntime, priority: RenderPriority): WorkerProc {
     if (priority === "urgent" || !runtime.background) return runtime.urgent;
@@ -759,7 +506,7 @@ export class NaturalVoice {
           const pcm = await proc.render(text, voice, SPEED, delivery.mood, delivery.level, priority);
           if (!pcm || pcm.length === 0) return null;
           const line = downsampleToLine(timeStretch(pcm, speed));
-          this.noteRender(runtime.id, began, line.length);
+          this.rtfs.note(runtime.id, began, line.length);
           runtime.cache.put(key, line);
           return line;
         } finally {
@@ -966,20 +713,6 @@ export class NaturalVoice {
   }
 }
 
-/** The engine's identity for the cache: a replaced model file (or another engine) changes every key. */
-export function engineTag(paths: NaturalPaths, engine: EngineId): string {
-  try {
-    const stat = fs.statSync(paths.required?.[0] ?? paths.model);
-    const own = `${stat.size}-${Math.round(stat.mtimeMs)}`;
-    // Kokoro's tag stays as it was, so its saved sentences remain good.
-    if (engine === "kokoro") return own;
-    // Ming's voices became clones of the shared reference clips: its old sentences (other voice ids) never come back.
-    return `${engine}-${VOICE_ENGINES[engine].model}${engine === "ming" ? "-clone" : ""}-${own}`;
-  } catch {
-    return "none";
-  }
-}
-
 /**
  * Every sentence the call flows say whatever the chat: the dialog's PIN lines, the call-in prompts and the greeting.
  * Pre-rendered at idle (`NaturalVoice.prewarm`) so they are instant when a call needs them.
@@ -1007,226 +740,4 @@ export class NaturalSpeaker implements Speaker {
     this.natural.stop();
     this.fallback.dispose();
   }
-}
-
-/** Most seconds of speech one rebuild of the call-in prompts renders anew (cached ones cost nothing). */
-export const PROMPT_RENDER_SECONDS = 60;
-
-/**
- * The Mac's recordings of call-in prompts, remembered by voice and words so a rebuild renders only what is missing.
- * What a rebuild no longer asks for is forgotten, so the cache cannot grow past the current prompts.
- */
-export class PromptClipCache {
-  private readonly made = new Map<string, Clip>();
-
-  constructor(
-    private readonly natural: Pick<NaturalVoice, "clip" | "usable">,
-    private readonly voice: () => string,
-    private readonly maxSeconds = PROMPT_RENDER_SECONDS,
-  ) {}
-
-  /**
-   * `onProgress(done, total)` runs after each prompt that has a clip, cached or made. `priority` "background" is for
-   * preparing ahead: a call's own speech or a sample must not wait behind it on a shared worker.
-   */
-  async clips(
-    texts: readonly string[],
-    onProgress?: (done: number, total: number) => void,
-    priority: RenderPriority = "urgent",
-  ): Promise<Clip[]> {
-    if (!this.natural.usable) return [];
-    const voice = this.voice();
-    const wanted = new Map<string, string>(texts.map((text) => [`${voice}\n${text}`, text]));
-    const out: Clip[] = [];
-    let renderedBytes = 0;
-    for (const [id, text] of wanted) {
-      let clip = this.made.get(id);
-      if (!clip && renderedBytes < this.maxSeconds * LINE_RATE) {
-        clip = (await this.natural.clip(text, { priority })) ?? undefined;
-        if (clip) {
-          this.made.set(id, clip);
-          renderedBytes += Math.floor((clip.mulaw.length * 3) / 4);
-        }
-      }
-      if (clip) {
-        out.push(clip);
-        onProgress?.(out.length, wanted.size);
-      }
-    }
-    for (const id of [...this.made.keys()]) if (!wanted.has(id)) this.made.delete(id);
-    return out;
-  }
-}
-
-/** Silence kept between the two halves of a joined clip. */
-export const JOIN_GAP_MS = 120;
-/** A read-back whose heard part is longer than this is left to the add-on's voice: it would take too long to make. */
-export const READ_BACK_HEAD_MAX_CHARS = 300;
-
-/** Two line clips as one saying `text`: the first's tail pad and the second's lead pad go, a short gap stays. */
-export function joinClips(first: Clip, second: Clip, text: string, gapMs = JOIN_GAP_MS): Clip {
-  const a = Buffer.from(first.mulaw, "base64");
-  const b = Buffer.from(second.mulaw, "base64");
-  const cutA = Math.min(a.length, Math.round((TAIL_SILENCE_MS / 1000) * LINE_RATE));
-  const cutB = Math.min(b.length, Math.round((LEAD_SILENCE_MS / 1000) * LINE_RATE));
-  const gap = Buffer.alloc(Math.round((gapMs / 1000) * LINE_RATE), 0xff); // mu-law zero
-  return { text, mulaw: Buffer.concat([a.subarray(0, a.length - cutA), gap, b.subarray(cutB)]).toString("base64") };
-}
-
-/**
- * The read-back in the Mac's voice, made fast: the suffix ("Press 1 to send it to ...") is fixed per chat, so it is
- * rendered once per voice and kept; a call renders only what was heard and joins the two into one clip.
- */
-export class ReadBackClips {
-  private readonly tails = new Map<
-    string,
-    { made: Promise<Clip | null>; priority: RenderPriority; pending: boolean }
-  >();
-
-  constructor(
-    private readonly natural: Pick<NaturalVoice, "clip" | "usable">,
-    private readonly voice: () => string,
-  ) {}
-
-  private tailClip(tail: string, priority: RenderPriority = "urgent"): Promise<Clip | null> {
-    const id = `${this.voice()}\n${tail}`;
-    let entry = this.tails.get(id);
-    // A call wanting a tail that is only queued as background work must not wait behind that queue: it asks again as
-    // urgent (the cache and in-flight renders make a repeat cheap) and its answer replaces the entry.
-    if (!entry || (priority === "urgent" && entry.priority === "background" && entry.pending)) {
-      const made = this.natural.clip(tail, { priority }).catch(() => null);
-      const mine = { made, priority, pending: true };
-      entry = mine;
-      this.tails.set(id, entry);
-      void made.then((clip) => {
-        mine.pending = false;
-        if (!clip && this.tails.get(id)?.made === made) this.tails.delete(id);
-      });
-      while (this.tails.size > 60) this.tails.delete(this.tails.keys().next().value as string);
-    }
-    return entry.made;
-  }
-
-  /** Renders the suffix for each of these chats ahead of any call. */
-  async prepare(labels: readonly string[], ask = false): Promise<void> {
-    if (!this.natural.usable) return;
-    for (const label of new Set(labels)) await this.tailClip(readBackParts("", label, ask).tail, "background");
-  }
-
-  /** Renders these fixed words ahead (the streamed read-back's head and tail), so a call finds them in the cache. */
-  async prepareTexts(texts: readonly string[]): Promise<void> {
-    if (!this.natural.usable) return;
-    for (const text of new Set(texts)) await this.tailClip(text, "background");
-  }
-
-  /** One clip saying exactly `readBackSentence(text, label)`; undefined when it should be left to the add-on. */
-  async clip(text: string, label: string, ask = false): Promise<Clip | undefined> {
-    if (!this.natural.usable) return undefined;
-    const { head, tail } = readBackParts(text, label, ask);
-    if (head.length > READ_BACK_HEAD_MAX_CHARS) return undefined;
-    const [first, second] = await Promise.all([this.natural.clip(head), this.tailClip(tail)]);
-    if (!first || !second) return undefined;
-    return joinClips(first, second, `${head} ${tail}`);
-  }
-}
-
-/** The words a dialog may ask for, most important first, for the Mac to record. */
-export function callPrompts(script: CallScript, pin: "ask" | "none" | "both"): string[] {
-  const withPin = new CallDialog(script, "0000", true).prompts();
-  const withoutPin = new CallDialog(script, null, true).prompts();
-  // withPin: [greeting + ask, question, wrong again, wrong goodbye, sent...]; withoutPin: [greeting + question, sent...]
-  const [ask, question, again, goodbye, ...sent] = withPin;
-  const combined = withoutPin[0]!;
-  // Nothing to press: the call only tells, in one piece.
-  if (script.options.length === 0) return [combined, ...(script.keypad ? [script.keypad] : [])];
-  const order =
-    pin === "ask"
-      ? [ask, question, again, goodbye, ...sent]
-      : pin === "none"
-        ? [combined, question, ...sent]
-        : [ask, question, combined, again, goodbye, ...sent];
-  // A voice call that falls back to keys says the keypad's own wording: last, since it is the rarest.
-  if (script.keypad) order.push(script.keypad);
-  return [...new Set(order.filter((text): text is string => typeof text === "string" && text.length > 0))];
-}
-
-/**
- * The clips for one call, made within `budgetMs` and the request's size cap; whatever is not ready (or does not fit)
- * is left for the add-on's own voice. Undefined when none could be made.
- */
-export async function renderCallClips(
-  natural: Pick<NaturalVoice, "clip" | "usable">,
-  script: CallScript,
-  pin: "ask" | "none" | "both",
-  budgetMs = CLIPS_BUDGET_MS,
-  now: () => number = Date.now,
-  /** Told each clip the moment it is made, so a call already ringing can have it. */
-  onClip?: (clip: Clip) => void,
-): Promise<Clip[] | undefined> {
-  if (!natural.usable) return undefined;
-  const deadline = now() + budgetMs;
-  const clips: Clip[] = [];
-  let bytes = 0;
-  for (const text of callPrompts(script, pin)) {
-    if (now() >= deadline) break;
-    const clip = await Promise.race([
-      natural.clip(text),
-      new Promise<null>((resolve) => setTimeout(() => resolve(null), Math.max(0, deadline - now())).unref()),
-    ]);
-    if (!clip) continue;
-    const size = Math.floor((clip.mulaw.length * 3) / 4);
-    if (bytes + size > MAX_CLIP_BYTES) continue;
-    bytes += size;
-    clips.push(clip);
-    onClip?.(clip);
-  }
-  return clips.length > 0 ? clips : undefined;
-}
-
-/** A Kaiser-free, plain Hamming-windowed sinc low-pass at 3.6 kHz for the 3:1 step from 24 kHz to the line's 8 kHz. */
-const TAPS = (() => {
-  const length = 97;
-  const cutoff = 3600 / NATURAL_SOURCE_RATE;
-  const half = (length - 1) / 2;
-  const taps = new Float64Array(length);
-  let sum = 0;
-  for (let i = 0; i < length; i += 1) {
-    const x = i - half;
-    const sinc = x === 0 ? 2 * cutoff : Math.sin(2 * Math.PI * cutoff * x) / (Math.PI * x);
-    taps[i] = sinc * (0.54 - 0.46 * Math.cos((2 * Math.PI * i) / (length - 1)));
-    sum += taps[i]!;
-  }
-  for (let i = 0; i < length; i += 1) taps[i]! /= sum;
-  return taps;
-})();
-
-/** 24 kHz to the phone line's 8 kHz: low-pass first (nothing above the line's band folds back), then every third sample. */
-export function downsampleToLine(pcm: Int16Array): Int16Array {
-  const step = NATURAL_SOURCE_RATE / LINE_RATE;
-  const half = (TAPS.length - 1) / 2;
-  const out = new Int16Array(Math.floor(pcm.length / step));
-  for (let n = 0; n < out.length; n += 1) {
-    const centre = n * step;
-    let acc = 0;
-    for (let k = 0; k < TAPS.length; k += 1) {
-      const at = centre + k - half;
-      if (at >= 0 && at < pcm.length) acc += pcm[at]! * TAPS[k]!;
-    }
-    out[n] = Math.max(-32768, Math.min(32767, Math.round(acc)));
-  }
-  return out;
-}
-
-/** Line audio with a little silence before and after, so a clip starts and ends cleanly. */
-export function padLine(line: Int16Array): Int16Array {
-  const lead = Math.round((LEAD_SILENCE_MS / 1000) * LINE_RATE);
-  const tail = Math.round((TAIL_SILENCE_MS / 1000) * LINE_RATE);
-  const out = new Int16Array(lead + line.length + tail);
-  out.set(line, lead);
-  return out;
-}
-
-/** The samples of a 16-bit mono WAV written by the worker. */
-export function readPcm24k(wav: Buffer): Int16Array {
-  return pcmOfWav(wav);
 }

@@ -1,4 +1,6 @@
 import { LINE_RATE } from "./voice-constants.js";
+import type { NaturalPaths } from "./natural-engine.js";
+import { VOICE_ENGINES, type EngineId } from "./voice-engines.js";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -306,5 +308,19 @@ export class SentenceCache {
     }
     this.total = total;
     for (const key of [...this.memory.keys()]) if (!fs.existsSync(this.file(key))) this.memory.delete(key);
+  }
+}
+
+/** The engine's identity for the cache: a replaced model file (or another engine) changes every key. */
+export function engineTag(paths: NaturalPaths, engine: EngineId): string {
+  try {
+    const stat = fs.statSync(paths.required?.[0] ?? paths.model);
+    const own = `${stat.size}-${Math.round(stat.mtimeMs)}`;
+    // Kokoro's tag stays as it was, so its saved sentences remain good.
+    if (engine === "kokoro") return own;
+    // Ming's voices became clones of the shared reference clips: its old sentences (other voice ids) never come back.
+    return `${engine}-${VOICE_ENGINES[engine].model}${engine === "ming" ? "-clone" : ""}-${own}`;
+  } catch {
+    return "none";
   }
 }
