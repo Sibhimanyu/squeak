@@ -1669,6 +1669,8 @@ export class SessionHost extends EventEmitter {
     // The one point where a message's text reaches a Codex runner: `/compact [..]` is a turn like any other for the
     // chat (the person's prompt, its clientNonce echo, Working, then Codex's own note), but the runner is asked to
     // compact the thread instead of being handed text. Typed on an idle chat or dequeued, the same path.
+    // 21.16: whoever keeps notes for the Task hears it before the chat's memory is compacted (any agent, any trigger).
+    if (!steered && compactRequest(text)) this.emit("before-compact", { sessionId: s.id });
     const compacting = s.agent === "codex" && !steered && compactRequest(text) !== null;
     const compactWith = compacting ? this.compactRunner(s) : null;
     this.clearTimer(s.id);

@@ -4,6 +4,8 @@ import path from "node:path";
 
 import Database from "better-sqlite3";
 
+import { claudeContextStep } from "../../native/context-usage.js";
+import { flag } from "../../squeak/flags.js";
 import type { FleetState, NativeRequestSummary, ObservedSession } from "../types.js";
 
 export interface SqueakNativeObserverOptions {
@@ -87,7 +89,18 @@ export class SqueakNativeObserver {
       const openRequest = db.prepare(
         "SELECT id, kind, payload FROM requests WHERE session_id = ? AND resolved_at IS NULL ORDER BY created_at DESC LIMIT 1",
       );
-      return sessions.map((row) => this.toObserved(row, firstMessage, openRequest));
+      // 21.16 (flag `handoverNote`): the percent of the model's window the last request used; else null (never a made-up 0).
+      const usageRows = flag("handoverNote")
+        ? db.prepare(
+            `SELECT kind, json_extract(payload, '$.message.usage') AS usage, json_extract(payload, '$.parent_tool_use_id') AS parent,
+                    json_extract(payload, '$.isSidechain') AS side
+             FROM messages WHERE session_id = ? AND kind IN ('assistant', 'system/compact_boundary') ORDER BY seq DESC LIMIT 40`,
+          )
+        : null;
+      return sessions.map((row) => ({
+        ...this.toObserved(row, firstMessage, openRequest),
+        ...(usageRows ? { contextPercent: contextPercentOf(row, usageRows) } : {}),
+      }));
     } catch {
       return [];
     } finally {
@@ -171,6 +184,27 @@ export function toFleetState(status: string, lastTurnEndedAt: string | null): Fl
     default:
       return lastTurnEndedAt ? "finished" : "idle";
   }
+}
+
+/** A Claude chat's context percent from its newest stored usage (the host's own rule, `claudeContextStep`); null when unknown. */
+function contextPercentOf(row: Row, usageRows: { all(...args: unknown[]): unknown[] }): number | null {
+  if (row.agent === "codex" || typeof row.model !== "string") return null;
+  for (const r of usageRows.all(row.id) as Row[]) {
+    let usage: unknown;
+    try {
+      usage = typeof r.usage === "string" ? JSON.parse(r.usage) : undefined;
+    } catch {
+      usage = undefined;
+    }
+    const payload = {
+      ...(typeof r.parent === "string" ? { parent_tool_use_id: r.parent } : {}),
+      ...(r.side === 1 || r.side === "true" ? { isSidechain: true } : {}),
+      message: { usage },
+    };
+    const step = claudeContextStep(r.kind as string, payload, row.model);
+    if (step !== undefined) return step?.percent ?? null;
+  }
+  return null;
 }
 
 function clip(text: string | null, max: number): string | null {

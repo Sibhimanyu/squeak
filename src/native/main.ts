@@ -23,6 +23,7 @@ import type { AgentTools } from "./agent-tools.js";
 import { attachSqueakPosts, Room } from "./room.js";
 import { PondNotebook } from "./pond-notebook.js";
 import { ShowRelay } from "./show-relay.js";
+import { HandoverNote } from "./handover-note.js";
 import { RoomTasks } from "./room-tasks.js";
 import { RoomTrace } from "./room-trace.js";
 import { defaultTitleCall, type TitleModelCall } from "./auto-title.js";
@@ -154,8 +155,16 @@ export async function runHost(supportDir: string): Promise<void> {
       haiku: haikuFinishWriter(() => (titleCall ??= defaultTitleCall())),
     }),
     contextPercent: (s) => host.contextOf(s)?.percent ?? null,
+    beforeHandOff: (sessionId) => void handover.write(sessionId, "handoff"),
   });
   jobs.attach(host);
+  // 21.16 (flag `handoverNote`): before a chat compacts or a Duck hands its Task on, a short note goes into the Task's thread.
+  const handover = new HandoverNote({
+    store,
+    room,
+    threadOf: (sessionId) => jobs.currentFor(sessionId)?.messageId ?? null,
+  });
+  handover.attach(host);
   // A private Duck leaves no trace line: the Pond's private flag lives in Flotilla, reached through this one question.
   new RoomTrace({
     store,

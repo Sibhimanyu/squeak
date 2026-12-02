@@ -301,6 +301,8 @@ export interface RoomTasksOptions {
   deciderModel?: DeciderModelPort | "haiku";
   /** How full a chat's context is, 0..100 (the host's context meter); null/absent = unknown. */
   contextPercent?: (session: SessionRow) => number | null;
+  /** 21.16: a Duck is about to hand its Task on (`hand_off`): the handover note is written first. Never throws into the hand-off. */
+  beforeHandOff?: (sessionId: string) => void;
   /** Defaults to the SQUEAK_ROOM_JOBS switch. */
   enabled?: () => boolean;
   now?: () => number;
@@ -622,6 +624,15 @@ export class RoomTasks extends EventEmitter {
       ...(o.parentTaskId ? { parentTaskId: o.parentTaskId } : {}),
       direct: { duckId, reason: o.reason ?? "it was @mentioned" },
     });
+  }
+
+  /** 21.16: the Duck in `sessionId` is handing work on; whoever writes its handover note hears it first. */
+  noteHandOff(sessionId: string): void {
+    try {
+      this.o.beforeHandOff?.(sessionId);
+    } catch (error) {
+      logger.warn("hand-off note failed", { error: String(error) });
+    }
   }
 
   /** The Task `sessionId`'s chat is working on now (the parent of what that Duck hands on). */

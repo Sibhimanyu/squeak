@@ -129,6 +129,17 @@ describe("a Duck hands work on with hand_off", () => {
     expect(r.woken).toEqual([]);
   });
 
+  it("tells the handover note once, with the handing Duck's chat, before the hand-off is posted (21.16)", async () => {
+    const r = rig();
+    const heard: string[] = [];
+    (r.jobs as unknown as { o: { beforeHandOff: (id: string) => void } }).o.beforeHandOff = (id: string) =>
+      heard.push(`${id}:${r.room.page(r.pid, {}).posts.some((p) => p.text.startsWith("@Sage"))}`);
+    const pip = r.duck("Pip");
+    r.duck("Sage");
+    await r.tools.call(pip.s.id, "hand_off", { text: "write the settings tests", toDuck: "sage" });
+    expect(heard).toEqual([`${pip.s.id}:false`]);
+  });
+
   it("without toDuck: a sub-Task that goes through the decider, which hatches a new Duck for unrelated work", async () => {
     const r = rig();
     const pip = r.duck("Pip");

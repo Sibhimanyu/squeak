@@ -35,6 +35,7 @@ const legacy: Record<FlagName, (raw: string | undefined) => boolean> = {
   roomPostThreads: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
   shareMemory: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
   roomCards: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
+  handoverNote: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
 };
 
 describe("flag registry matches the old parsing", () => {

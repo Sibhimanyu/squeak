@@ -1097,6 +1097,7 @@ export class AgentTools {
     }
     const body = args.text.trim();
     const parent = jobs.currentFor(s.id);
+    jobs.noteHandOff(s.id);
     let row: ReturnType<Room["agentPost"]>;
     try {
       row = room.agentPost(s, {

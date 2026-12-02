@@ -133,6 +133,15 @@ export const FLAGS = [
     stage: "beta",
     parse: "on-word",
   },
+  {
+    name: "handoverNote",
+    env: "SQUEAK_HANDOVER_NOTE",
+    default: false,
+    description:
+      "Before a Duck compacts its chat or hands a Task on, it writes a short note of what was decided and what is still open into the Task's thread (spec 21.16; needs roomPostThreads). The daemon also fills each Squeak chat's contextPercent in /state from its stored token usage. Off, nothing is posted and contextPercent stays null for Squeak chats.",
+    stage: "beta",
+    parse: "on-word",
+  },
 ] as const satisfies readonly FlagDefinition[];
 
 export type FlagName = (typeof FLAGS)[number]["name"];
