@@ -126,6 +126,15 @@ export interface RoomTask {
   failures?: number;
   /** 19.17 (flag `taskPause`): set at 3 failures in a row, with the reason in plain words. Cleared by Resume, done, drop. */
   needsYou?: { reason: string; at: number };
+   * 21.14 (flag `planFirst`): how this Task starts. `first`: the Duck posts a short plan and waits for a person to approve
+   * it; `by` is who chose (the decider, or a person on the Task card, whose choice stands). Additive; absent: straight.
+   */
+  planMode?: { first: boolean; by: "decider" | "person"; reason: string };
+  /**
+   * 21.14: a plan-first Task once its Duck has it: `proposed` while the Duck plans and waits (its chat is in plan mode),
+   * `approved` after a person approved. `priorMode` is the chat's permission mode to give back on approval. Additive.
+   */
+  plan?: { state: "proposed" | "approved"; priorMode?: string };
   /** Set by Continue: the next turn the chat starts is this Task's, whatever its words. Never sent anywhere. */
   resumedAt?: number;
   createdAt: number;
@@ -176,7 +185,12 @@ export interface StartSpec {
   role?: string;
   /** The Room post whose @mention made this Task: the first turn links back to it (16.1b). */
   fromRoom?: { postId: string; threadId?: string };
+  /** 21.14: the chat's permission mode (plan for a plan-first Task); absent: the usual new-chat mode. */
+  permissionMode?: string;
 }
+
+/** The permission mode a Task's new chat starts in (mirrors `NEW_THREAD_PERMISSION_MODE`); a plan-first chat gets it back on approval. */
+export const TASK_CHAT_MODE = "bypassPermissions";
 
 /** How a Pond starts routed Tasks (its settings). */
 export interface StartRules {
@@ -196,6 +210,8 @@ export interface RoomTasksOptions {
     text: string,
     opts?: { fromRoom?: { postId: string; threadId?: string } },
   ) => Promise<unknown>;
+  /** 21.14: sets a chat's permission mode (the host's `setMode`); absent: a plan-first Task cannot be held and runs straight. */
+  setMode?: (sessionId: string, mode: string) => Promise<void>;
   /** A new thread in the pond with `text`, run by the owner's defaults (used when `start` is absent). */
   newThread: (projectId: string, text: string, title: string, attach?: (cwd: string) => string) => Promise<SessionRow>;
   /** 19.17: ends the chat's running turn, the same path as Stop (the host's `interrupt`); absent: Pause only marks the Task. */

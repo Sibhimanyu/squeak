@@ -155,6 +155,15 @@ export const FLAGS = [
     parse: "on-word",
   },
   {
+    name: "planFirst",
+    env: "SQUEAK_PLAN_FIRST",
+    default: false,
+    description:
+      "Big or risky Tasks are plan-first (spec 21.14): the Duck posts a short plan into the Task's thread and waits, in plan mode, until a person approves it; the decider picks which Tasks, and the mode can be switched on the Task before it starts. Off, every Task starts and works straight away as before.",
+    stage: "beta",
+    parse: "on-word",
+  },
+  {
     name: "notificationChoices",
     env: "SQUEAK_NOTIFICATION_CHOICES",
     default: false,

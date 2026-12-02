@@ -152,6 +152,7 @@ export async function runHost(supportDir: string): Promise<void> {
     folders: new TaskFolders(supportDir),
     interrupt: (id) => host.interrupt(id),
     start: (spec) => starter.startDuck(spec),
+    setMode: (id, mode) => host.setMode(id, mode),
     roles: (projectId) => starter.roles(projectId).roles,
     newBranch: (projectId, text) => starter.newBranch(projectId, text),
     checkBranch: (projectId, branch) => starter.checkBranch(projectId, branch),

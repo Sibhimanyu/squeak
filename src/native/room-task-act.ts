@@ -6,8 +6,16 @@ import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
 import { duckMentionTokens, mentionedToken } from "./room.js";
 import { AttachmentError } from "./room-attachments.js";
+import { planFirstOn } from "./room-task-briefing.js";
 import { ref } from "./room-task-text.js";
-import { TaskError, type RoomTask, type RoomTasksOptions, type StartRules, type TaskPlace } from "./room-task-types.js";
+import {
+  TASK_CHAT_MODE,
+  TaskError,
+  type RoomTask,
+  type RoomTasksOptions,
+  type StartRules,
+  type TaskPlace,
+} from "./room-task-types.js";
 import type { Decider } from "./decider.js";
 import type { DuckRow } from "./store.js";
 import type { SessionRow } from "./types.js";
@@ -35,12 +43,17 @@ export interface TaskActHost {
   reconcileTask(projectId: string, task: RoomTask): RoomTask;
 }
 
+/** The extra body keys the plan-first acts take (21.14). */
+const PLAN_KEYS = ["planFirst", "member"];
+
 export class TaskActions {
   constructor(private readonly host: TaskActHost) {}
 
   async act(projectId: string, taskId: string, body: Record<string, unknown>): Promise<RoomTask> {
+    const planActs = flag("planFirst");
     const unknown = Object.keys(body).filter(
-      (k) => !["action", "sessionId", "duckId", "place", "messageIds", "role"].includes(k),
+      (k) =>
+        !["action", "sessionId", "duckId", "place", "messageIds", "role", ...(planActs ? PLAN_KEYS : [])].includes(k),
     );
     if (unknown.length) throw new TaskError(`unknown key: ${unknown[0]}`, 400);
     if (
@@ -53,7 +66,18 @@ export class TaskActions {
     // 19.17 (flag `taskPause`): pause and resume exist only with the flag on.
     const held = flag("taskPause") ? ["pause", "resume"] : [];
     if (
-      ![...["go", "new", "drop", "allow", "deny", "reroute", "approve", "continue"], ...held].includes(action as string)
+      ![
+        "go",
+        "new",
+        "drop",
+        "allow",
+        "deny",
+        "reroute",
+        "approve",
+        "continue",
+        ...held,
+        ...(planActs ? ["approve-plan", "plan-mode"] : []),
+      ].includes(action as string)
     ) {
       throw new TaskError("action must be go, new, drop, allow, deny, reroute, approve or continue", 400);
     }
@@ -75,6 +99,17 @@ export class TaskActions {
     if (body.place !== undefined && !["go", "allow", "new"].includes(action as string)) {
       throw new TaskError("place is only for go, allow and new", 400);
     }
+    if (body.member !== undefined && action !== "approve-plan")
+      throw new TaskError("member is only for approve-plan", 400);
+    if (action === "plan-mode" && typeof body.planFirst !== "boolean") {
+      throw new TaskError("plan-mode needs planFirst, true or false", 400);
+    }
+    if (body.planFirst !== undefined && action !== "plan-mode")
+      throw new TaskError("planFirst is only for plan-mode", 400);
+    // 21.14: this Mac's Owner approves a plan; a call made for a Member is refused, like a Member's start without the permission.
+    if (action === "approve-plan" && body.member !== undefined) {
+      throw new TaskError("Only the Owner can approve a plan.", 403);
+    }
     // A Task still being routed is acted on once its routing has landed (Go needs the suggestion).
     await this.host.routed(taskId);
     const found = this.host.get(taskId);
@@ -93,6 +128,12 @@ export class TaskActions {
     } else if (action === "continue") {
       if (task.state !== "working" || !task.stopped) throw new TaskError("That task is not stopped.", 409);
       if (task.paused) throw new TaskError("That task is paused; resume it.", 409);
+    } else if (action === "approve-plan") {
+      if (task.state !== "working" || task.plan?.state !== "proposed") {
+        throw new TaskError("That task has no plan waiting for approval.", 409);
+      }
+    } else if (action === "plan-mode") {
+      if (task.state !== "waiting") throw new TaskError("That task has already started.", 409);
     } else if (task.state !== "waiting") {
       throw new TaskError(
         task.state === "dropped" ? "That task was dropped." : "That task has already been taken up by a Duck.",
@@ -133,6 +174,13 @@ export class TaskActions {
           return this.pause(projectId, task);
         case "resume":
           return this.resume(projectId, task);
+        case "approve-plan":
+          return this.approvePlan(projectId, task);
+        case "plan-mode": {
+          const first = body.planFirst === true;
+          task.planMode = { first, by: "person", reason: first ? "you chose plan-first" : "you chose to run straight" };
+          return this.host.save(projectId, task);
+        }
         case "drop": {
           const was = task.state as TaskState;
           const sid = task.handedTo?.sessionId;
@@ -315,6 +363,29 @@ export class TaskActions {
   }
 
   /**
+   * 21.14: a person approved the Task's plan. The Duck's chat gets its working mode back, then is told once to go ahead
+   * (through the Task's own delivery path), and the next turn the chat starts is followed as the Task's. A mode or send
+   * that fails leaves the plan proposed, so approving again is possible and a plan is never released twice.
+   */
+  private async approvePlan(projectId: string, task: RoomTask): Promise<RoomTask> {
+    const to = task.handedTo;
+    if (!to || !task.plan) throw new TaskError("That task has no plan waiting for approval.", 409);
+    const prior = task.plan.priorMode ?? TASK_CHAT_MODE;
+    try {
+      await this.host.o.setMode?.(to.sessionId, prior);
+      await this.host.o.send(to.sessionId, "Plan approved. Go ahead.");
+    } catch (error) {
+      await this.host.o.setMode?.(to.sessionId, "plan").catch(() => undefined);
+      throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
+    }
+    task.plan = { ...task.plan, state: "approved" };
+    delete to.turnId;
+    task.resumedAt = this.host.now();
+    task.updatedAt = task.resumedAt;
+    return this.host.save(projectId, task);
+  }
+
+  /**
    * Continue on a Task a person stopped: the Duck still holds it, so it is told once to carry on, and the next turn
    * its chat starts is followed as the Task's. A send that fails leaves the Task stopped.
    */
@@ -416,6 +487,8 @@ export class TaskActions {
     const inPlace = live && (!place || (place.kind === "stream" && live.workspaceId === place.workspaceId));
     if (!inPlace) return this.startFor(projectId, task, duck, place, live);
     const s = live;
+    // 21.14: a plan-first Task holds its Duck in plan mode until a person approves the plan.
+    const holds = planFirstOn(task) && !!this.host.o.setMode;
     task.state = "working";
     task.handedTo = { sessionId: s.id, duckId: duck.id, title: this.host.o.room.duckName(s), newThread: false };
     task.updatedAt = this.host.now();
@@ -423,6 +496,7 @@ export class TaskActions {
     this.host.o.room.setOpenById(duck.id, true);
     try {
       const fromRoom = this.fromRoomFor(task, duck);
+      if (holds) await this.host.o.setMode!(s.id, "plan");
       await this.host.o.send(
         s.id,
         this.host.briefingOf(projectId, task, duck) + this.attachLines(projectId, task, s.cwd),
@@ -433,6 +507,7 @@ export class TaskActions {
       task.state = "waiting";
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
     }
+    if (holds) task.plan = { state: "proposed", priorMode: s.permissionMode };
     this.host.save(projectId, task);
     this.host.pickedUp(task);
     return this.host.reconcileTask(projectId, task);
@@ -479,6 +554,8 @@ export class TaskActions {
       throw new TaskError(`${name} is busy in another stream; wait for it to finish, or let it claim this after.`, 409);
     }
     this.host.o.room.setOpenById(duck.id, true);
+    // 21.14: only a Duck started with the host's own start can be held in plan mode from its first turn.
+    const holds = planFirstOn(task) && !!this.host.o.start && !!this.host.o.setMode;
     const role = this.host.o.start ? await this.roleFor(projectId, task) : undefined;
     let child: SessionRow;
     const fromRoom = this.fromRoomFor(task, duck);
@@ -490,6 +567,7 @@ export class TaskActions {
           ...(place ? { place } : {}),
           ...(role ? { role } : {}),
           ...(fromRoom ? { fromRoom } : {}),
+          ...(holds ? { permissionMode: "plan" } : {}),
           text: this.host.briefingOf(projectId, task, duck),
           title: task.title,
           ...(this.hasAttachments(task) ? { attach: (cwd: string) => this.attachLines(projectId, task, cwd) } : {}),
@@ -519,6 +597,7 @@ export class TaskActions {
       newThread: true,
     };
     if (place) task.place = place;
+    if (holds) task.plan = { state: "proposed", priorMode: TASK_CHAT_MODE };
     this.host.save(projectId, task);
     this.host.pickedUp(task);
     return this.host.reconcileTask(projectId, task);

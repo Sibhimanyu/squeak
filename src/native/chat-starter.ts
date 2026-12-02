@@ -407,7 +407,7 @@ export class ChatStarter {
       cwd,
       agent,
       model,
-      permissionMode: NEW_THREAD_PERMISSION_MODE,
+      permissionMode: spec.permissionMode ?? NEW_THREAD_PERMISSION_MODE,
       workspaceId,
       title: spec.title,
       text: spec.text + (spec.attach?.(cwd) ?? ""),

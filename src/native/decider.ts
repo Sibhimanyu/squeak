@@ -157,6 +157,44 @@ export function smallness(text: string): number {
   return clamp01((60 - wordCount(text)) / 60);
 }
 
+const RISKY_WORDS = ["migrate", "migration", "refactor", "delete", "remove all", "rewrite", "overhaul", "drop table"];
+const FILE_PATH =
+  /(?:^|[\s(,])[\w./-]+\.(?:ts|tsx|js|jsx|mjs|swift|py|go|rs|java|kt|css|html|json|md|sql|yml|yaml)\b/gi;
+
+/**
+ * 21.14: should this Task start plan-first? A small, deterministic score, no model: three or more files named (2), a risky
+ * word such as migrate, refactor, delete or rewrite (2), the word "all" (1), the Main branch named in the words (1), the
+ * Task landing on Main (1). Two points make it plan-first; one weak sign alone does not.
+ */
+export function planFirstFor(text: string, ctx: { onMain?: boolean }): { first: boolean; reason: string } {
+  const lower = text.toLowerCase();
+  const reasons: string[] = [];
+  let score = 0;
+  const files = new Set((text.match(FILE_PATH) ?? []).map((f) => f.trim().replace(/^[(,]/, "").toLowerCase()));
+  if (files.size >= 3) {
+    score += 2;
+    reasons.push(`it names ${files.size} files`);
+  }
+  const risky = RISKY_WORDS.find((w) => new RegExp(`\\b${w}`).test(lower));
+  if (risky) {
+    score += 2;
+    reasons.push(`it says "${risky}"`);
+  }
+  if (/\ball\b/.test(lower)) {
+    score += 1;
+    reasons.push('it says "all"');
+  }
+  if (/\b(main|master|production)\b/.test(lower)) {
+    score += 1;
+    reasons.push("it names Main");
+  }
+  if (ctx.onMain) {
+    score += 1;
+    reasons.push("it works on Main");
+  }
+  return score >= 2 ? { first: true, reason: reasons.join(", ") } : { first: false, reason: "" };
+}
+
 function basename(p: string): string {
   return p.split("/").pop() || p;
 }

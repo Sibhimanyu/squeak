@@ -1,11 +1,12 @@
 // Routing a new Task: runs the decider once, records its choice (the suggestion, the other Ducks, the place and the one
 // routing line) and joins the start line when it can (05.5, moved out of room-tasks.ts). The person's own choice stands.
 
+import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
 import { stripAttachmentLines } from "./room-attachments.js";
 import { ref, pitchOf } from "./room-task-text.js";
 import type { RoomTask, RoomTasksOptions, StartRules, TaskPlace, TaskThreadRef } from "./room-task-types.js";
-import type { Decider, DeciderDuck, ScoredDuck } from "./decider.js";
+import { planFirstFor, type Decider, type DeciderDuck, type ScoredDuck } from "./decider.js";
 import type { RoomThread } from "./room.js";
 import type { DuckRow } from "./store.js";
 import type { SessionRow } from "./types.js";
@@ -93,6 +94,13 @@ export class TaskRouter {
     const place = this.host.choosePlace(projectId, task.text, pick ? chosen!.row : null, pick ? chosen!.session : null);
     if (place) task.place = place;
     else delete task.place;
+    // 21.14 (flag `planFirst`): big or risky Tasks plan first; a person's choice on the card stands.
+    if (flag("planFirst") && task.planMode?.by !== "person") {
+      const onMain = this.host.o.store.getProject(projectId)?.kind === "git" && !task.place;
+      const pf = planFirstFor(task.text, { onMain });
+      if (pf.first) task.planMode = { first: true, by: "decider", reason: pf.reason };
+      else delete task.planMode;
+    }
     // The destination is set: a Task that starts at once joins the line now.
     if (start && this.host.hasDestination(task) && !this.host.rules(projectId).askBeforeStarting) task.inLine = true;
     const saved = this.host.save(projectId, task);

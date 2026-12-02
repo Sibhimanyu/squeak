@@ -103,8 +103,22 @@ export function briefingOf(deps: BriefingDeps, projectId: string, task: RoomTask
       "- Judge the size first. A small task: just do it. More than small (several steps, files or decisions): post a spec and plan card first (post_to_room kind plan, the title as text and the spec and plan as detail) and keep going; comments on it reach you at your next turn.",
     ].join("\n"),
   );
+  if (planFirstOn(task)) parts.push(PLAN_FIRST_BRIEF);
   return parts.join("\n\n");
 }
+
+/** 21.14: the Task is plan-first (flag `planFirst` on, and the decider or a person chose it). */
+export function planFirstOn(task: RoomTask): boolean {
+  return flag("planFirst") && task.planMode?.first === true;
+}
+
+/** What a plan-first Duck is told on top of the usual briefing: plan in the Task's thread, then stop and wait. */
+export const PLAN_FIRST_BRIEF = [
+  "This task is plan-first. Do not start the work yet: your chat is in plan mode, so do not edit files or run commands.",
+  "- First post one short plan for the task (post_to_room kind message, so it lands in this task's thread): a headline, then at most four points saying in plain words what you will do and what it touches. " +
+    RULE,
+  '- Then end your turn and wait. A person reads the plan and approves it; you are then told "Plan approved. Go ahead." Only after that do the work.',
+].join("\n");
 
 /** The newest hand-off note addressed to `duck` (to one of its chats, or @mentioning it) in the last 24 h. */
 function handoffNoteFor(deps: BriefingDeps, projectId: string, duck: DuckRow): { from: string; text: string } | null {
