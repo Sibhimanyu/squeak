@@ -31,10 +31,10 @@ two Python TTS workers run as children of the daemon.
   `composeScript` / `composeCallbackScript` / `shouldCall` build what a call says and which keys mean what;
   `CallDialog` is the keypad state machine (PIN tries, options). Deep, pure, well tested. `CallPolicy` is the rate gate
   (min gap, quiet hours).
-- **Line** (`relay-line.ts` 353, `direct-line.ts` 21, `baresip-line.ts` 345). `VoiceLine` is the one interface
+- **Line** (`relay-line.ts` 353, `direct-line.ts` 21, `baresip-line.ts` 194). `VoiceLine` is the one interface
   `VoiceChannel` places calls through; `relayLineFor` implements it over the sealed relay (gateway), `DirectLine`
   over `BaresipLine` (Mac registers with the PBX). Good seam: both satisfy the same `call()`.
-- **Gateway (add-on side)** (`gateway-main.ts` 716, `gateway.ts` 365, `sip-phone.ts` 780, `gateway-claim.ts`,
+- **Gateway (add-on side)** (`gateway-main.ts` 716, `gateway.ts` 365, `sip-phone.ts` 728, `sip-line.ts` 283, `gateway-claim.ts`,
   `addon-*.ts`, `pairing-window.ts`, `pair-protocol.ts`, `claim-protocol.ts`). Runs inside Home Assistant: claims
   requests from the Realtime Database, places the call, plays clips, answers incoming calls. `gateway-main.ts` is a
   god file (config, pairing, SIP, inbound, status, updates in one 716-line function body).
@@ -156,7 +156,7 @@ which chats exist. The directory doc published to the add-on is a copy that goes
    engine and sentence cache do not know `CallScript`.) Before, `natural-voice.ts` imported `inbound-flow.ts` (`:9`) and `dialog.ts` for
    `callPrompts`/`renderCallClips`, so the voice engine depends on the call script, and `inbound-flow.ts` depends on
    `answer-audio`/`fillers`. Direction should be call flow -> speech, not both.
-7. **Two SIP implementations.** `baresip-line.ts` (345, outbound only, used by `app.ts:2851`) and `sip-phone.ts`
+7. **Two SIP implementations (done in slice 05.24b: both now sit on `sip-line.ts`).** `baresip-line.ts` (345, outbound only, used by `app.ts:2851`) and `sip-phone.ts`
    (780, used by `gateway-main.ts:478`) both spawn baresip, write the `accounts` file (`baresip-line.ts:191`,
    `sip-phone.ts:563`) and read `ctrl_tcp` events; `sip-phone.ts` imports helpers from `baresip-line.ts`
    (`accountsFile`, `netstring`). Direct mode and gateway mode do the same job through different code, and they
@@ -187,7 +187,9 @@ which chats exist. The directory doc published to the add-on is a copy that goes
 2. **One `VoiceFiles` persistence module.** `readJson/writeJsonAtomic(file, schema, mode)` used by the 9 stores
    (leak 9). Deletes about 9 copies of rename/parse code; tests the failure modes (corrupt file, concurrent writer)
    once. Low risk, independent.
-3. **Merge SIP into one `SipLine` with outbound and inbound.** A single class that spawns baresip, owns `accounts`
+3. **Merge SIP into one `SipLine` with outbound and inbound.** (Done, slice 05.24b, for the process half: `SipLine` in
+   `sip-line.ts` owns the baresip child, the `accounts`/`config` files and the `ctrl_tcp` reader; `BaresipLine` and
+   `SipPhone` keep their call logic on top. The `LiveCall`/`PhoneCall` side was not moved.) A single class that spawns baresip, owns `accounts`
    and `ctrl_tcp`, and exposes `PhoneCall` (already in `phone.ts`); `BaresipLine.call` becomes a thin dialog runner
    over it. Deletes about 300 lines of duplicate setup (leak 7); lets the direct mode answer calls. Risk: high
    (real SIP behaviour; needs a test PBX), keep the `PhoneCall` fake as the test seam.
