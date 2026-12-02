@@ -221,9 +221,7 @@ export class Directory {
   }
 
   /** The versions as `call-state.ts` saves them. */
-  snapshot(
-    now: number,
-  ): Array<{
+  snapshot(now: number): Array<{
     version: string;
     targets: string[];
     spaces: Array<{ workspaceId: string; label: string }>;

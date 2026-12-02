@@ -45,7 +45,7 @@ export interface IntakeDependencies extends BaseDependencies {
 }
 
 /** Speech: the Mac's voice for what a call hears (read-backs, answers, refusals). */
-export interface SpeechDependencies extends BaseDependencies {
+export interface SpeechDependencies extends BaseDependencies, Pick<AnswerDependencies, "describe" | "answer"> {
   /** The Mac's recording of the read-back sentence; undefined (or a failure) leaves it to the add-on. */
   readBack?: (text: string, label: string, ask?: boolean) => Promise<Clip | undefined>;
   /** The Mac's recording of an answer's words; undefined (or a failure) leaves it to the add-on. */

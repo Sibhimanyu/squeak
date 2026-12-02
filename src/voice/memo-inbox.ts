@@ -1,32 +1,14 @@
-import type { ChannelDoc } from "../cloud/store.js";
 import { logger } from "../utils/logger.js";
 import { type Clip } from "./clips.js";
-import {
-  ASK_FAILED,
-  NEW_CHAT_SAYS,
-  PARTS_SAYS,
-  REFUSED_SAYS,
-  chatBusy,
-  couldNotFind,
-  newChatReadBack,
-} from "./prompts.js";
+import { ASK_FAILED, NEW_CHAT_SAYS, REFUSED_SAYS, chatBusy, couldNotFind, newChatReadBack } from "./prompts.js";
 import type { StartChatOutcome } from "../fleet/chat-starter.js";
-import { canStartAnswer, laterPartMinChars, speechParts } from "./natural-cache.js";
 import { loadCallState, saveCallState } from "./call-state.js";
-import { memoReadBackSpeech, newChatReadBackSpeech } from "./read-back-parts.js";
+import { newChatReadBackSpeech } from "./read-back-parts.js";
 import {
-  audioPath,
-  MAX_ANSWER_PARTS,
-  replyAudioId,
-  type AudioFollows,
-  sealAudio,
   downPath,
   MAX_ANSWER_CHARS,
   readUp,
-  readUpPart,
   UP_AUDIO_PREFIX,
-  upAudioId,
-  upPartHash,
   sealDown,
   UP_KIND,
   upPath,
@@ -34,7 +16,8 @@ import {
   type UpMessage,
   UP_TTL_MS,
 } from "./memo-protocol.js";
-import { canAsk } from "./call-in-types.js";
+import { MemoIntake } from "./call-in-intake.js";
+import { CallSpeech, READ_BACK_BUDGET_MS } from "./call-in-speech.js";
 import { Directory, spokenModelLabel } from "./call-in-directory.js";
 import { busyAt, touchedActivity, type CallActivity } from "./call-in-hold.js";
 import { confirmStep } from "./call-in-confirm.js";
@@ -71,42 +54,6 @@ export const LAST_CHAT_FRESH_MS = 2 * 60 * 60_000;
 const REMEMBER = 200;
 /** A call out names its chat for this long: longer than any call lasts. */
 const CALL_TARGET_TTL_MS = 30 * 60_000;
-const READ_BACK_BUDGET_MS = 8_000;
-/** The longest transcript a `transcript` carries (`readDown`'s cap); a longer one is never streamed. */
-const MAX_TRANSCRIPT_CHARS = 1500;
-type AudioFollowsFields = { audio?: Clip; audioFollows?: AudioFollows };
-/**
- * An answer or status read out in the Mac's voice: several sentences, about a second each and more when the voice is
- * busy. A budget shorter than that leaves the add-on to say it in its plain voice, the "different voice" heard on a
- * status. The add-on waits for it (uplink.ts), and says "Still working on it" meanwhile.
- */
-const ANSWER_AUDIO_BUDGET_MS = 20_000;
-/** A refusal is short and made ahead; if its clip is not ready this fast it goes without. */
-const REFUSAL_AUDIO_BUDGET_MS = 1_500;
-/** How long the later sentences of an answer stay in the database: the add-on deletes them, this is the backstop. */
-const REPLY_AUDIO_TTL_MS = 10 * 60_000;
-const REPLY_AUDIO_WRITE_MS = 90_000;
-/** Pieces of a recording (`upaudio-` documents): how long the Mac keeps what it decoded, and how long a document may sit. */
-const PART_CACHE_TTL_MS = 3 * 60_000;
-const PART_DOC_TTL_MS = 10 * 60_000;
-const MAX_CACHED_STREAMS = 8;
-/** How long a message naming pieces waits for one that has not arrived yet. */
-const PARTS_WAIT_MS = 10_000;
-const PARTS_POLL_MS = 250;
-
-/** A recording as it reaches the transcriber: the whole Opus file, or the decoded pieces joined (with a note for the trace). */
-type UpSpeech =
-  | { kind: "opus"; audio: Buffer; note: string }
-  | { kind: "pcm"; pcm: Buffer; note: string }
-  | { kind: "refused"; reason: string };
-
-interface PartEntry {
-  hash: string;
-  bytes: number;
-  at: number;
-  pcm: Promise<Buffer>;
-}
-
 /** A phone is not a keyboard: this many sends an hour is a stuck loop, not a person. */
 const MAX_SENDS_PER_HOUR = 20;
 /** A model answer is worth a minute of a person's time, not more; the add-on waits a little longer than this. */
@@ -150,6 +97,8 @@ export class MemoInbox {
   private readonly pendingNew = new Map<string, PendingNewChat>();
   private readonly newChatStarts: number[] = [];
   private readonly directory: Directory;
+  private readonly intake: MemoIntake;
+  private readonly speech: CallSpeech;
   /** Calls out that may take a message for, or read the status of, the chat that asked: the call's id is their "version". */
   private readonly calls = new Map<
     string,
@@ -159,19 +108,18 @@ export class MemoInbox {
       at: number;
     }
   >();
-  /** Pieces of recordings still going up, by the stream (the up message's id) and the piece's number, decoded as they arrive. */
-  private readonly partCache = new Map<string, Map<number, PartEntry>>();
-  private partsSwept = false;
   private readonly sends: number[] = [];
   private readonly answers: number[] = [];
 
   constructor(private readonly deps: MemoInboxDependencies) {
     this.now = deps.now ?? Date.now;
+    this.intake = new MemoIntake(deps, { now: this.now });
+    this.speech = new CallSpeech(deps, { now: this.now });
     this.directory = new Directory(deps, {
       now: this.now,
       persist: () => this.persist(),
       stopped: () => this.stopped,
-      canParts: () => this.canParts,
+      canParts: () => this.intake.canParts,
     });
     this.restore();
   }
@@ -235,11 +183,11 @@ export class MemoInbox {
     this.timer = setInterval(() => {
       this.wake();
       void this.publish().catch(() => undefined);
-      void this.sweepParts(false).catch(() => undefined);
+      void this.intake.sweepParts(false).catch(() => undefined);
     }, 60_000);
     this.timer.unref?.();
     void this.publish().catch(() => undefined);
-    void this.sweepParts(true).catch(() => undefined);
+    void this.intake.sweepParts(true).catch(() => undefined);
   }
 
   stop(): void {
@@ -280,7 +228,7 @@ export class MemoInbox {
     const { store, channel, key } = this.deps;
     const docs = await store.list(`channels/${channel}/${UP_KIND}`);
     // Pieces of a recording are never messages: take them in (decoding starts now) before any message is looked at.
-    for (const { id, doc } of docs) if (id.startsWith(UP_AUDIO_PREFIX)) this.takePart(id, doc);
+    for (const { id, doc } of docs) if (id.startsWith(UP_AUDIO_PREFIX)) this.intake.takePart(id, doc);
     for (const { id, doc } of docs) {
       if (this.stopped) return;
       if (id.startsWith(UP_AUDIO_PREFIX)) continue;
@@ -314,140 +262,7 @@ export class MemoInbox {
         return { v: 1, id, at: this.now(), status: "refused", reason: REFUSED_SAYS.wentWrong };
       });
       this.persist();
-      await store.set(downPath(channel, id), sealDown(key, await this.withRefusalAudio(answer)));
-    }
-  }
-
-  /** Whether this Mac can take a recording in pieces: it needs a transcriber that decodes them and reads the joined audio. */
-  private get canParts(): boolean {
-    const { transcriber } = this.deps;
-    return Boolean(transcriber.decode && transcriber.transcribePcm);
-  }
-
-  /** Reads one `upaudio-` document and starts decoding it. A stale one is deleted; one that does not check out is ignored. */
-  private takePart(id: string, doc: ChannelDoc): void {
-    const { store, channel, key } = this.deps;
-    const now = this.now();
-    if (typeof doc.at === "number" && now - doc.at > PART_DOC_TTL_MS) {
-      void Promise.resolve(store.delete(upPath(channel, id))).catch(() => undefined);
-      return;
-    }
-    const read = readUpPart(key, id, doc);
-    if (!read || !this.canParts) return;
-    for (const [stream, entries] of [...this.partCache]) {
-      const newest = Math.max(...[...entries.values()].map((entry) => entry.at));
-      if (now - newest > PART_CACHE_TTL_MS) this.partCache.delete(stream);
-    }
-    const hash = upPartHash(read.opus);
-    let entries = this.partCache.get(read.stream);
-    if (!entries) {
-      entries = new Map();
-      this.partCache.set(read.stream, entries);
-      while (this.partCache.size > MAX_CACHED_STREAMS)
-        this.partCache.delete(this.partCache.keys().next().value as string);
-    }
-    if (entries.get(read.index)?.hash === hash) return;
-    const pcm = this.deps.transcriber.decode!(read.opus);
-    pcm.catch(() => undefined);
-    entries.set(read.index, { hash, bytes: read.opus.length, at: now, pcm });
-  }
-
-  /** Deletes every `upaudio-` document older than ten minutes, or (at start) all of them: a call cannot outlive the daemon. */
-  private async sweepParts(all: boolean): Promise<void> {
-    if (all && this.partsSwept) return;
-    if (all) this.partsSwept = true;
-    const { store, channel } = this.deps;
-    const now = this.now();
-    for (const { id, doc } of await store.list(`channels/${channel}/${UP_KIND}`)) {
-      if (!id.startsWith(UP_AUDIO_PREFIX)) continue;
-      if (all || typeof doc.at !== "number" || now - doc.at > PART_DOC_TTL_MS) {
-        await store.delete(upPath(channel, id)).catch(() => undefined);
-      }
-    }
-  }
-
-  /**
-   * The audio an up message carries: its whole recording, or the pieces it names, gathered (from what was decoded ahead,
-   * else fetched; one that has not arrived is waited for) and checked against their hashes. Anything short of exact is
-   * refused, never a partial recording. The pieces' documents are deleted once used.
-   */
-  private async audioOf(message: { id: string; audio?: string; audioParts?: string[] }): Promise<UpSpeech> {
-    const { parts } = { parts: message.audioParts };
-    if (!parts) {
-      const audio = Buffer.from(message.audio ?? "", "base64");
-      return { kind: "opus", audio, note: `${Math.max(1, Math.round(audio.length / 1024))} KB` };
-    }
-    if (!this.canParts) return { kind: "refused", reason: PARTS_SAYS.unsupported };
-    const { store, channel } = this.deps;
-    try {
-      const deadline = Date.now() + (this.deps.partsWaitMs ?? PARTS_WAIT_MS);
-      for (;;) {
-        const entries = this.partCache.get(message.id);
-        const missing = parts.map((_, index) => index).filter((index) => !entries?.has(index));
-        if (missing.length === 0) break;
-        for (const index of missing) {
-          const id = upAudioId(message.id, index);
-          try {
-            const doc = await store.get(upPath(channel, id));
-            if (doc) this.takePart(id, doc);
-          } catch {
-            // The next look tries again; the deadline ends it.
-          }
-        }
-        if (parts.every((_, index) => this.partCache.get(message.id)?.has(index))) break;
-        if (Date.now() >= deadline) return { kind: "refused", reason: PARTS_SAYS.missing };
-        await new Promise((resolve) => setTimeout(resolve, this.deps.partsPollMs ?? PARTS_POLL_MS));
-      }
-      const have = this.partCache.get(message.id)!;
-      for (const [index, hash] of parts.entries()) {
-        if (have.get(index)?.hash !== hash) return { kind: "refused", reason: PARTS_SAYS.missing };
-      }
-      let pcm: Buffer[];
-      try {
-        pcm = await Promise.all(parts.map((_, index) => have.get(index)!.pcm));
-      } catch {
-        return { kind: "refused", reason: PARTS_SAYS.missing };
-      }
-      const bytes = parts.reduce((sum, _, index) => sum + have.get(index)!.bytes, 0);
-      return {
-        kind: "pcm",
-        pcm: Buffer.concat(pcm),
-        note: `${Math.max(1, Math.round(bytes / 1024))} KB in ${parts.length} pieces`,
-      };
-    } finally {
-      this.partCache.delete(message.id);
-      await Promise.allSettled(parts.map((_, index) => store.delete(upPath(channel, upAudioId(message.id, index)))));
-    }
-  }
-
-  private transcribeUp(speech: Exclude<UpSpeech, { kind: "refused" }>): Promise<string> {
-    return speech.kind === "opus"
-      ? this.deps.transcriber.transcribe(speech.audio)
-      : this.deps.transcriber.transcribePcm!(speech.pcm);
-  }
-
-  /** The read-back in the Mac's voice, within a short budget: a slow render must not hold up the phone line. */
-  private get canAsk(): boolean {
-    return canAsk(this.deps);
-  }
-
-  /** The memo read-back's clip: in parts as they are made for an add-on that follows, else the one clip. */
-  private async memoReadBackFields(id: string, text: string, label: string): Promise<AudioFollowsFields> {
-    const streamed = await this.readBackParts(id, text, memoReadBackSpeech(text, label, this.canAsk));
-    if (streamed) return streamed;
-    const audio = await this.readBackAudio(text, label);
-    return audio ? { audio } : {};
-  }
-
-  private async readBackAudio(text: string, label: string): Promise<Clip | undefined> {
-    if (!this.deps.readBack) return undefined;
-    try {
-      return await Promise.race([
-        this.deps.readBack(text, label, this.canAsk),
-        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), READ_BACK_BUDGET_MS).unref()),
-      ]);
-    } catch {
-      return undefined;
+      await store.set(downPath(channel, id), sealDown(key, await this.speech.withRefusalAudio(answer)));
     }
   }
 
@@ -486,133 +301,6 @@ export class MemoInbox {
 
   private refuse(id: string, reason: string): DownMessage {
     return { v: 1, id, at: this.now(), status: "refused", reason };
-  }
-
-  /** The recording's words in the Mac's voice, within a short budget; undefined leaves it to the add-on. */
-  private async answerAudio(text: string, budgetMs = ANSWER_AUDIO_BUDGET_MS): Promise<Clip | undefined> {
-    if (!this.deps.speech) return undefined;
-    try {
-      return await Promise.race([
-        this.deps.speech(text),
-        new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), budgetMs).unref()),
-      ]);
-    } catch {
-      return undefined;
-    }
-  }
-
-  /**
-   * A refusal in the Mac's voice: its clip rides in the message (add-on 0.20.0), so none of these lines has to be held
-   * by the add-on. Made ahead (`prepareMacSays`), so this is normally a cache hit; not ready within the short budget,
-   * it goes as text and the add-on speaks it.
-   */
-  private async withRefusalAudio(answer: DownMessage): Promise<DownMessage> {
-    if (answer.status !== "refused" || answer.audio || !this.deps.refusalAudio?.()) return answer;
-    const clip = await this.answerAudio(answer.reason, REFUSAL_AUDIO_BUDGET_MS);
-    return clip && clip.text === answer.reason ? { ...answer, audio: clip } : answer;
-  }
-
-  /**
-   * The spoken part of an answer. With an add-on that follows (`streamsAnswers`) and a text of two or
-   * more sentences: waits only for the first sentence's clip (within the same budget), returns it with `audioFollows`,
-   * and writes each later sentence's clip, in order, as it is made. Otherwise the whole text as one clip, as before.
-   */
-  private async spokenFields(id: string, text: string): Promise<{ audio?: Clip; audioFollows?: AudioFollows }> {
-    const { speechStream, streamsAnswers } = this.deps;
-    const pace = this.deps.speechPace?.();
-    const laterMin = pace ? laterPartMinChars(pace.rtf) : undefined;
-    const parts = speechParts(text, laterMin);
-    if (!speechStream || !streamsAnswers?.() || parts.length < 2 || parts.length > MAX_ANSWER_PARTS) {
-      const audio = await this.answerAudio(text);
-      return audio ? { audio } : {};
-    }
-    return this.streamedSpeech(id, parts, (onPart) => speechStream(text, onPart, laterMin), ANSWER_AUDIO_BUDGET_MS);
-  }
-
-  /**
-   * The read-back as parts when the add-on plays them as they are made: the head first (made ahead, so it is ready at
-   * once), the words, the tail. `parts` is what `memoReadBackSpeech` / `newChatReadBackSpeech` cut. Anything else
-   * (an older add-on, no streaming voice, a text too long for the transcript) is `undefined`: the caller sends the one
-   * clip as before.
-   */
-  private async readBackParts(id: string, text: string, parts: string[]): Promise<AudioFollowsFields | undefined> {
-    const { speechParts: render, streamsReadBack } = this.deps;
-    if (!render || !streamsReadBack?.() || parts.length < 2 || parts.length > MAX_ANSWER_PARTS) return undefined;
-    if (text.length > MAX_TRANSCRIPT_CHARS || parts.some((part) => part.length > MAX_ANSWER_CHARS)) return undefined;
-    // Tried once: a head that is not ready in time leaves the whole read-back to the add-on, never a second wait.
-    return this.streamedSpeech(id, parts, (onPart) => render(parts, onPart), READ_BACK_BUDGET_MS);
-  }
-
-  /**
-   * Waits only for the first part's clip (within `budgetMs`), returns it with `audioFollows`, and writes each later
-   * part's clip as the document `replyaudio-<id>-<n>`, in order, as it is made. No first clip in time: `{}` and the
-   * rest is dropped.
-   */
-  private async streamedSpeech(
-    id: string,
-    parts: string[],
-    render: (onPart: (part: { index: number; total: number; clip: Clip }) => void) => Promise<void>,
-    budgetMs: number,
-  ): Promise<{ audio?: Clip; audioFollows?: AudioFollows }> {
-    const { store, channel, key } = this.deps;
-    let release: (clip: Clip | undefined) => void = () => undefined;
-    const go = new Promise<Clip | undefined>((resolve) => (release = resolve));
-    let abandoned = false;
-    let chain: Promise<void> = Promise.resolve();
-    const written: string[] = [];
-    // The first clip is held back until the rest cannot fall behind it (`canStartAnswer`): audio rendered so far
-    // against the estimated render time of the parts still to come. No pace known: it goes at once, as before.
-    const pace = this.deps.speechPace?.();
-    let firstClip: Clip | undefined;
-    let renderedMs = 0;
-    let remainingChars = parts.reduce((sum, part) => sum + part.length, 0);
-    const clipMs = (clip: Clip) => Buffer.byteLength(clip.mulaw, "base64") / 8;
-    const maybeGo = () => {
-      if (!firstClip) return;
-      if (!pace || canStartAnswer({ renderedMs, remainingChars, ...pace })) release(firstClip);
-    };
-    void render(({ index, clip }) => {
-      if (clip.text !== parts[index]) {
-        if (index === 0) release(undefined);
-        return;
-      }
-      renderedMs += clipMs(clip);
-      remainingChars -= clip.text.length;
-      if (index === 0) firstClip = clip;
-      if (index > 0) {
-        chain = chain.then(async () => {
-          if (abandoned) return;
-          const docId = replyAudioId(id, index);
-          try {
-            await store.set(audioPath(channel, docId), sealAudio(key, docId, id, [clip], this.now()), {
-              timeoutMs: REPLY_AUDIO_WRITE_MS,
-            });
-            written.push(docId);
-          } catch {
-            // The add-on speaks what does not arrive.
-          }
-        });
-      }
-      maybeGo();
-    })
-      .catch(() => undefined)
-      // Everything rendered (or given up): whatever first clip there is goes.
-      .finally(() => release(firstClip));
-    // Out of budget: what is ready goes, as before.
-    const audio = await Promise.race([
-      go,
-      new Promise<Clip | undefined>((resolve) => setTimeout(() => resolve(firstClip), budgetMs).unref()),
-    ]);
-    // The backstop: the add-on deletes these when the answer is spoken; a call that dropped leaves them to this.
-    setTimeout(() => {
-      abandoned = true;
-      void chain.then(() => Promise.allSettled(written.map((docId) => store.delete(audioPath(channel, docId)))));
-    }, REPLY_AUDIO_TTL_MS).unref();
-    if (!audio) {
-      abandoned = true;
-      return {};
-    }
-    return { audio, audioFollows: { parts } };
   }
 
   /**
@@ -672,7 +360,7 @@ export class MemoInbox {
       { label, ms: Date.now() - began },
     );
     trace?.("said", text, { label });
-    const spoken = await this.spokenFields(message.id, text);
+    const spoken = await this.speech.spokenFields(message.id, text);
     return { v: 1, id: message.id, at: this.now(), status: "answer", text, ...spoken };
   }
 
@@ -686,7 +374,7 @@ export class MemoInbox {
       if (!target) return this.refuse(message.id, REFUSED_SAYS.staleList);
       const label = this.labelOf(message.dirVersion, target, message.choice);
       const { trace } = this.deps;
-      const speech = await this.audioOf(message);
+      const speech = await this.intake.audioOf(message);
       if (speech.kind === "refused") {
         trace?.("warn", "The recording did not arrive whole", { label });
         return this.refuse(message.id, speech.reason);
@@ -695,7 +383,7 @@ export class MemoInbox {
       let text: string;
       const began = Date.now();
       try {
-        text = await this.transcribeUp(speech);
+        text = await this.intake.transcribeUp(speech);
       } catch (error) {
         logger.warn("voice memo could not be transcribed", {
           error: error instanceof Error ? error.message : String(error),
@@ -709,7 +397,7 @@ export class MemoInbox {
       }
       const transcribedMs = Date.now() - began;
       // The Mac's voice starts on the words as soon as they are known; the trace lines are written meanwhile.
-      const spokenPromise = this.memoReadBackFields(message.id, text, label);
+      const spokenPromise = this.speech.memoReadBackFields(message.id, text, label);
       trace?.("heard", text, { ms: transcribedMs, label });
       trace?.("step", `Transcribed in ${(transcribedMs / 1000).toFixed(1)} s`, { ms: transcribedMs, label });
       trace?.("said", text, { label });
@@ -757,7 +445,7 @@ export class MemoInbox {
     label: string,
   ): Promise<DownMessage> {
     this.deps.trace?.("said", text, { label });
-    const spoken = await this.spokenFields(id, text);
+    const spoken = await this.speech.spokenFields(id, text);
     return {
       v: 1,
       id,
@@ -779,7 +467,7 @@ export class MemoInbox {
     const space = this.directory.newChatSpaces.get(message.dirVersion)?.[message.workspace - 1];
     if (!space) return this.refuse(message.id, NEW_CHAT_SAYS.stale);
     const { label } = space;
-    const speech = await this.audioOf(message);
+    const speech = await this.intake.audioOf(message);
     if (speech.kind === "refused") {
       trace?.("warn", "The recording did not arrive whole", { label });
       return this.refuse(message.id, speech.reason);
@@ -788,7 +476,7 @@ export class MemoInbox {
     let text: string;
     const began = Date.now();
     try {
-      text = cleanNewChatText(await this.transcribeUp(speech));
+      text = cleanNewChatText(await this.intake.transcribeUp(speech));
     } catch (error) {
       logger.warn("voice new chat could not be transcribed", {
         error: error instanceof Error ? error.message : String(error),
@@ -819,10 +507,10 @@ export class MemoInbox {
     // The read-back in the Mac's voice (the add-on says exactly these words), within a short budget.
     const sentence = newChatReadBack(text, label, modelLabel);
     let spoken: Clip | undefined;
-    const streamed = await this.readBackParts(message.id, text, newChatReadBackSpeech(text, label, modelLabel));
+    const streamed = await this.speech.readBackParts(message.id, text, newChatReadBackSpeech(text, label, modelLabel));
     if (!streamed && this.deps.speech) {
       spoken = await Promise.race([
-        this.answerAudio(sentence),
+        this.speech.answerAudio(sentence),
         new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), READ_BACK_BUDGET_MS).unref()),
       ]);
     }
@@ -856,9 +544,9 @@ export class MemoInbox {
       pending.busy = true;
       let heard = "";
       try {
-        const speech = await this.audioOf(message);
+        const speech = await this.intake.audioOf(message);
         if (speech.kind === "refused") throw new Error(speech.reason);
-        heard = await this.transcribeUp(speech);
+        heard = await this.intake.transcribeUp(speech);
       } catch (error) {
         logger.warn("voice new chat answer could not be transcribed", {
           error: error instanceof Error ? error.message : String(error),
