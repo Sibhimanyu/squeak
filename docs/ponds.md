@@ -657,7 +657,7 @@ Mac writes its posts and Tasks; every Member writes their own posts as signed do
   is the relay's own plain note that it paged the oldest out. Pond lines (someone joined, left, was removed, renamed, a Duck declined) are
   Room posts by Squeak with ids `ln-<id>` (`ln-dec-<requestId>` for a declined Duck, which tells that Member's Mac to stop saying
   "Waiting"); they travel as a message from "Squeak".
-- **Threads, reactions, edit and delete (spec 19, slice 19.1, flag `roomPostThreads`, off).** A `room` document may carry `threadOf` (the id of the post
+- **Threads, reactions, edit and delete (spec 19, slice 19.1, flag `roomPostThreads`, on by default; `SQUEAK_ROOM_POST_THREADS=off` turns it off).** A `room` document may carry `threadOf` (the id of the post
   that starts its thread: a reply's is the root post, a Task's thread is its card post), `reactions` (`{ emoji: [actor id] }`, at most 12 emoji and
   50 people each), `editedAt` and `deletedAt` (a tombstone: no text, detail, pictures or reactions). All optional, strictly read (a wrong one drops only
   itself); an older reader ignores them. They are the Owner's Mac's document, so another person's reaction, edit or delete cannot sign the post:

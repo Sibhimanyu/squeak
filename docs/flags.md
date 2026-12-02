@@ -42,24 +42,22 @@ Members for them (docs/ponds.md, spec 26.1); the flag alone changes nothing for 
 `SQUEAK_POND_OWN_THREADS` and the flag name `pondOwnThreads` (also in `flags.json`) are deprecated aliases that still set
 it; `SQUEAK_OWN_DUCKS` wins when both are set. `GET /control/flags` lists `ownDucks` only.
 
-`roomPostThreads` / `SQUEAK_ROOM_POST_THREADS` is off by default (spec 19, slice 19.1). Set it to `on`, `1`, `true` or
-`yes` to let Room posts carry `threadOf`, reactions, `editedAt` and `deletedAt` in the Room's documents. The columns,
+`roomPostThreads` / `SQUEAK_ROOM_POST_THREADS` is on by default (spec 19, slice 19.1). Set `SQUEAK_ROOM_POST_THREADS` to `off`, `0`, `false` or `no` (or `flags.json` to false) to turn it off. With it on, this lets Room posts carry `threadOf`, reactions, `editedAt` and `deletedAt` in the Room's documents. The columns,
 the reaction table and the readers are always there; the flag gates new behaviour only. Slice 19.2 adds: a Duck's Task
 updates, questions and hand-offs post as replies on the Task's card (not main-Room lines), the card carries
 `replyCount` and `lastReply`, and 👀 and ✅ reactions replace the "took it" and "finished" lines.
 
-`roomCards` / `SQUEAK_ROOM_CARDS` is off by default (spec 17, slice 17.2). Set it to `on`, `1`, `true` or `yes` and
+`roomCards` / `SQUEAK_ROOM_CARDS` is on by default (spec 17, slice 17.2). Set `SQUEAK_ROOM_CARDS` to `off`, `0`, `false` or `no` (or `flags.json` to false) to turn it off. With it on,
 `post_to_room` with `kind: message` takes `headline`, `status`, `points[]`, `forYou` and `details` instead of prose;
 prose-only and over-long fields are refused with a rewrite reason. Other kinds are unchanged.
 
-`handoverNote` / `SQUEAK_HANDOVER_NOTE` is off by default (spec 21, slice 21.16). Set it to `on`, `1`, `true` or `yes` and a
+`handoverNote` / `SQUEAK_HANDOVER_NOTE` is on by default (spec 21, slice 21.16). Set `SQUEAK_HANDOVER_NOTE` to `off`, `0`, `false` or `no` (or `flags.json` to false) to turn it off. With it on, a
 Duck about to compact its chat or hand its Task on writes one short note (what is decided, what is still open) into the
 Task's thread; it needs `roomPostThreads` too. The same flag fills `contextPercent` in `/state` for Squeak chats from their
 stored token usage (null when unknown). Spec 21.18 rides the same flag: at those same two points the Duck also saves up to two
-lasting lessons from its last reply to the pond's Memory (the shared Memory Members may read), so nothing is written until
-the owner turns it on. Off, nothing is posted or saved and `contextPercent` stays null.
+lasting lessons from its last reply to the pond's Memory (the shared Memory Members may read), so nothing is written when it is off. Off, nothing is posted or saved and `contextPercent` stays null.
 
-`taskFolder` / `SQUEAK_TASK_FOLDER` is off by default (spec 19, slice 19.16). Set it to `on`, `1`, `true` or `yes` and each Task
+`taskFolder` / `SQUEAK_TASK_FOLDER` is on by default (spec 19, slice 19.16). Set `SQUEAK_TASK_FOLDER` to `off`, `0`, `false` or `no` (or `flags.json` to false) to turn it off. With it on, each Task
 has a folder of small text files (plans, notes, findings, deliverables) any Duck working it reads and adds to with the
 agent tools `task_files`, `task_file_read` and `task_file_add` (listed only with the flag on; a Duck must hold a working
 Task). Files live under `<support dir>/task-folders/<task>/` (not the repo, not native.db), capped at 30 files, 32 KiB per
@@ -96,15 +94,15 @@ described with their features: `docs/cliq.md` and `docs/voice.md`. `SQUEAK_REMOT
 `SQUEAK_REMOTE_PROJECT` belong to the old Firebase setup, which a Mac keeps until it signs in. When a new
 switch is added, add it to the registry, not here.
 
-`notificationChoices` / `SQUEAK_NOTIFICATION_CHOICES` is off by default (spec 19, slice 19.14). Set it to `on`, `1`, `true` or `yes` and the daemon drops the notices a person turned off in their notification choices (mentions, Needs you, my Tasks finishing, any Task finishing; `GET`/`PUT /native/notification-choices`). Off, every notice is made as today; the choices are still stored.
+`notificationChoices` / `SQUEAK_NOTIFICATION_CHOICES` is on by default (spec 19, slice 19.14). Set `SQUEAK_NOTIFICATION_CHOICES` to `off`, `0`, `false` or `no` (or `flags.json` to false) to turn it off. With it on, the daemon drops the notices a person turned off in their notification choices (mentions, Needs you, my Tasks finishing, any Task finishing; `GET`/`PUT /native/notification-choices`). Off, every notice is made as today; the choices are still stored.
 
 ## Reading them
 
 `GET /control/flags` (token-gated, read-only, no CORS header) answers
 `{ flags: [{ name, env, value, source: "env" | "file" | "default", default, stage, description }] }`.
 
-`taskPause` / `SQUEAK_TASK_PAUSE` is off by default (spec 19, slice 19.17). Set it to `on`, `1`, `true` or `yes` and a Task whose Duck's turns fail 3 times in a row (outcome `error`; a stop is neither a failure nor a success) carries `needsYou: {reason, at}` ("Pixel failed 3 times on this Task") and `failures`; a successful turn and Continue reset the count, Resume keeps it. The Task act route also takes `pause` (a working Task's turn is interrupted through the host's `interrupt`, the same path as Stop; a waiting one leaves the start line) and `resume` (a paused Task, or a blocked one, "try again"). A paused Task keeps its `state`, carries `paused: {at}`, and is never auto-started, offered to a Duck or claimed. Off, those fields never appear, `pause` and `resume` are refused as unknown actions, and a failed turn blocks the Task as before.
-`planFirst` / `SQUEAK_PLAN_FIRST` is off by default (spec 21, slice 21.14). Set it to `on`, `1`, `true` or `yes` and big or
+`taskPause` / `SQUEAK_TASK_PAUSE` is on by default (spec 19, slice 19.17). Set `SQUEAK_TASK_PAUSE` to `off`, `0`, `false` or `no` (or `flags.json` to false) to turn it off. With it on, a Task whose Duck's turns fail 3 times in a row (outcome `error`; a stop is neither a failure nor a success) carries `needsYou: {reason, at}` ("Pixel failed 3 times on this Task") and `failures`; a successful turn and Continue reset the count, Resume keeps it. The Task act route also takes `pause` (a working Task's turn is interrupted through the host's `interrupt`, the same path as Stop; a waiting one leaves the start line) and `resume` (a paused Task, or a blocked one, "try again"). A paused Task keeps its `state`, carries `paused: {at}`, and is never auto-started, offered to a Duck or claimed. Off, those fields never appear, `pause` and `resume` are refused as unknown actions, and a failed turn blocks the Task as before.
+`planFirst` / `SQUEAK_PLAN_FIRST` is on by default (spec 21, slice 21.14). Set `SQUEAK_PLAN_FIRST` to `off`, `0`, `false` or `no` (or `flags.json` to false) to turn it off. With it on, big or
 risky Tasks (the decider's word-and-file heuristic) start plan-first: the Duck's chat is held in plan mode, it posts a short
 plan into the Task's thread and waits for the `approve-plan` act; `plan-mode` switches a waiting Task between plan-first and
 straight. Off, those acts are unknown and every Task starts and works straight away.
