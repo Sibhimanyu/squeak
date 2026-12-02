@@ -235,6 +235,59 @@ public struct RoomClient: Sendable {
     }
 }
 
+/// 19.7: the person's place in one Pond's Room as the daemon holds it (`GET /native/room/unread`, `.../room/read`).
+public struct RoomReadState: Sendable, Equatable, Decodable {
+    public struct Mention: Sendable, Equatable, Decodable {
+        public var seq: Int
+        public var id: String
+        public var author: String
+        public var text: String
+    }
+    public var projectId: String
+    public var readUpTo: Int?
+    public var notifiedUpTo: Int?
+    public var latestSeq: Int
+    public var unread: Int
+    public var mentions: Int
+    /// The newest mention that has not notified and was not read; nil when none.
+    public var mention: Mention?
+
+    public init(projectId: String, readUpTo: Int? = nil, notifiedUpTo: Int? = nil, latestSeq: Int = 0, unread: Int = 0, mentions: Int = 0, mention: Mention? = nil) {
+        self.projectId = projectId; self.readUpTo = readUpTo; self.notifiedUpTo = notifiedUpTo; self.latestSeq = latestSeq
+        self.unread = unread; self.mentions = mentions; self.mention = mention
+    }
+}
+
+public extension RoomClient {
+    /// nil from a host without the routes or with the flag off: the Room then keeps its own time-based divider.
+    func readState(project: String) async throws -> RoomReadState? {
+        guard !member else { return nil }
+        do {
+            let data = try await host.call("GET", "/native/projects/\(NativeHostClient.id(project))/room/read", timeout: 10)
+            do { return try JSONDecoder().decode(RoomReadState.self, from: data) } catch { throw NativeHostError.badResponse }
+        } catch where PondsClient.isAbsent(error) { return nil }
+    }
+
+    /// Every Pond's state, for the sidebar and the mention notice; nil when the host serves none.
+    func unreadAll() async throws -> [RoomReadState]? {
+        struct R: Decodable { var ponds: [RoomReadState] }
+        do {
+            let data = try await host.call("GET", "/native/room/unread", timeout: 10)
+            do { return try JSONDecoder().decode(R.self, from: data).ponds } catch { throw NativeHostError.badResponse }
+        } catch where PondsClient.isAbsent(error) { return nil }
+    }
+
+    /// Moves the person's `readUpTo` forward (the host never moves it back).
+    func markRead(project: String, upTo seq: Int) async throws {
+        _ = try await host.call("PUT", "/native/projects/\(NativeHostClient.id(project))/room/read", body: .object(["readUpTo": .number(Double(seq))]), timeout: 10)
+    }
+
+    /// Records that a mention up to `seq` has notified.
+    func markNotified(project: String, upTo seq: Int) async throws {
+        _ = try await host.call("PUT", "/native/projects/\(NativeHostClient.id(project))/room/notified", body: .object(["notifiedUpTo": .number(Double(seq))]), timeout: 10)
+    }
+}
+
 /// A field of a duck PATCH: left alone, set, or cleared (null).
 public enum RoomDuckField: Sendable, Equatable {
     case unchanged, set(String), clear

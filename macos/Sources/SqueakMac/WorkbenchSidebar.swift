@@ -393,6 +393,7 @@ struct WorkbenchSidebar: View {
                 onDisclose: { sidebarStreams && !StreamDuckChoice.expands(native) ? openHome(key) : toggleFold(key) },
                 folded: projectFolded,
                 badge: pondsModel.chrome(key: key).badge,
+                roomMark: RoomUnreadStore.shared.mark(projectId: entry?.projectId),
                 pondId: pondRecord?.id, projectId: entry?.projectId
             ) { openHome(key) }
             // Ducks mode: the row's number is the host's open count (the directory's `duckCounts`, from the same roster function).
@@ -662,6 +663,8 @@ private struct FoldRow: View {
     var folded = false
     /// A small quiet label after a pond's name ("Remote": ducks on someone else's Mac).
     var badge: String?
+    /// 19.7: the Room's unread count (an "@" first when you were mentioned); nil at zero or with the flag off.
+    var roomMark: RoomReadRules.PondMark?
     /// The pond behind a project row: its icon sits on the pond's tint.
     var pondId: String?
     /// The pond's project: its icon sits on the tile.
@@ -700,6 +703,14 @@ private struct FoldRow: View {
         } else {
             mark.frame(width: 24, alignment: .trailing).help(help).accessibilityLabel(help)
         }
+    }
+
+    /// The Room's unread count: the unread token on a hairline pill, never the failure red; "@3" when you were mentioned.
+    private func roomUnread(_ m: RoomReadRules.PondMark) -> some View {
+        Text(verbatim: m.text).font(.system(size: 12, weight: m.mention ? .bold : .semibold)).monospacedDigit().foregroundStyle(Theme.done)
+            .padding(.horizontal, 6).frame(minWidth: 18, minHeight: 18)
+            .overlay(Capsule().strokeBorder(Theme.done, lineWidth: 1))
+            .fixedSize().help(m.spoken).accessibilityLabel(m.spoken)
     }
 
     @ViewBuilder private var pondMark: some View {
@@ -794,6 +805,7 @@ private struct FoldRow: View {
                     .foregroundStyle(depth == 0 || selected || unread ? Theme.ink : Theme.muted).lineLimit(1)
                     .truncationMode(.tail)
                 if depth == 0, let badge { Text(verbatim: badge).font(Typo.meta).foregroundStyle(Theme.subtle).lineLimit(1).fixedSize() }
+                if depth == 0, let roomMark { roomUnread(roomMark) }
                 // An open pond shows its chats, each with its own mark: the rollup would only repeat them.
                 if depth == 0, newLayout { newMarks }
                 if depth == 0, folded || count != nil, !(newLayout && hasNewMarks) { pondMark }

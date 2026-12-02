@@ -25,6 +25,8 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     var react: ((String) -> Void)?
     /// The row's id and the feed's keyboard focus: a focused row shows the pill like hover does.
     var id: String = ""
+    /// 19.7: the post mentions the person; the row rests on a quiet tint (`Theme.mentionRow`), hover and focus still win.
+    var mentionsYou = false
     /// A request from the feed to focus a row (arrow keys); the row takes it when it is the one named.
     var focusRequest: Binding<String?> = .constant(nil)
     /// Arrow keys: move to the previous or next row; false when there is none (the key falls through).
@@ -58,7 +60,7 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, first ? 6 : CGFloat(RoomRowPlan.rowPad)).padding(.bottom, CGFloat(RoomRowPlan.rowPad))
-        .background(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.rowRadius), style: .continuous).fill(hover || rowFocused ? Theme.selected : Color.clear))
+        .background(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.rowRadius), style: .continuous).fill(hover || rowFocused ? Theme.selected : (mentionsYou ? Theme.mentionRow : Color.clear)))
         .overlay(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.rowRadius), style: .continuous).strokeBorder(Theme.lineStrong, lineWidth: 1.5).opacity(rowFocused ? 1 : 0).allowsHitTesting(false))
         .contentShape(Rectangle())
         // Rows take keyboard focus (Tab, or the arrows within a run); Space and Return do nothing on one.
@@ -338,7 +340,7 @@ struct RoomGroupView: View {
             openLabel: openLabel,
             open: opener(PondClick.target(message: m)),
             react: m.postRef.map { id in { e in thread.react(id, e) } },
-            id: m.id, focusRequest: $focusRequest, step: { step(from: index, $0) },
+            id: m.id, mentionsYou: m.mentionsYou, focusRequest: $focusRequest, step: { step(from: index, $0) },
             header: { header(m) },
             content: {
                 ForEach(Array(m.parts.enumerated()), id: \.offset) { _, part in partView(m, part) }
@@ -351,7 +353,7 @@ struct RoomGroupView: View {
             })
         .opacity(m.pending ? 0.6 : 1)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(RoomRowPlan.voiceOverLabel(name: displayName, at: m.at, text: text))
+        .accessibilityLabel(RoomRowPlan.voiceOverLabel(name: displayName, at: m.at, text: text, mentionsYou: m.mentionsYou))
         .accessibilityActions {
             ForEach(RoomRowPlan.voiceOverActions(actions: actions, openLabel: openLabel), id: \.name) { a in
                 Button(a.name) {
