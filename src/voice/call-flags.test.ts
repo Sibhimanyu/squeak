@@ -135,8 +135,8 @@ describe("GET /control/voice keeps its boolean menusByVoice (2.37.0 Macs and iPh
     expect(typeof store.menusByVoice()).toBe("boolean");
   });
 
-  it("is in the view the daemon builds for the route (no app harness exists, so the source is pinned)", () => {
-    const source = fs.readFileSync(path.join(__dirname, "../squeak/app.ts"), "utf8");
+  it("is in the view the daemon builds for the route (src/squeak/app-wiring.test.ts reads the live route; the source is pinned too)", () => {
+    const source = fs.readFileSync(path.join(__dirname, "voice-host.ts"), "utf8");
     expect(source).toMatch(/menusByVoice: this\.voiceSettings\.menusByVoice\(\),/);
   });
 });
