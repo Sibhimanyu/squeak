@@ -174,11 +174,30 @@ export interface RoomTaskDoc {
   lastReply?: { at: number; by: string };
   /** 19.12 (flag `roomPostThreads`): the card's documents, newest first. Additive; absent with none. */
   documents?: TaskDocumentRef[];
+  /** 19.18 (flags `taskPause`, `taskFolder`, `planFirst`): all additive and absent when not set. */
+  paused?: { at: number };
+  /** Failures in a row, a positive integer; absent at 0. */
+  failures?: number;
+  needsYou?: { reason: string; at: number };
+  files?: TaskFileDoc[];
+  /** Never carries the chat's internal `priorMode`. */
+  plan?: { state: "proposed" | "approved" };
+  planMode?: { first: boolean; by: "decider" | "person"; reason: string };
   parentTaskId?: string;
   result?: string;
   createdAt: number;
   updatedAt: number;
 }
+
+/** 19.18: one file of a Task's folder, by name (no body). */
+export interface TaskFileDoc {
+  name: string;
+  bytes: number;
+  by: string;
+}
+export const TASK_FILES_MAX = 30;
+export const TASK_FILE_NAME_MAX = 60;
+const TASK_TEXT_MAX = 300;
 
 const rec = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown, max: number): v is string => typeof v === "string" && v.length <= max;
@@ -293,6 +312,18 @@ function readTaskDocuments(v: unknown): TaskDocumentRef[] {
   return out.sort((a, b) => b.updatedAt - a.updatedAt).slice(0, TASK_DOCUMENTS_MAX);
 }
 
+function readTaskFiles(v: unknown): TaskFileDoc[] {
+  if (!Array.isArray(v)) return [];
+  const out: TaskFileDoc[] = [];
+  for (const f of v) {
+    if (!rec(f) || !str(f.name, TASK_FILE_NAME_MAX) || !f.name || !str(f.by, 100)) continue;
+    if (!num(f.bytes) || !Number.isInteger(f.bytes) || f.bytes < 0) continue;
+    out.push({ name: f.name, bytes: f.bytes, by: f.by });
+    if (out.length >= TASK_FILES_MAX) break;
+  }
+  return out;
+}
+
 export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
   if (!rec(v) || v.v !== 1 || !str(v.id, 80) || !v.id || !str(v.messageId, 80)) return null;
   if (
@@ -315,6 +346,24 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
   const lastReply = rec(lr) && str(lr.by, 100) && num(lr.at) ? { at: lr.at, by: lr.by } : null;
   const replyCount = num(v.replyCount) && Number.isInteger(v.replyCount) && v.replyCount > 0 ? v.replyCount : 0;
   const documents = readTaskDocuments(v.documents);
+  const pa = v.paused;
+  const paused = rec(pa) && num(pa.at) ? { at: pa.at } : null;
+  const failures = num(v.failures) && Number.isInteger(v.failures) && v.failures > 0 ? v.failures : 0;
+  const ny = v.needsYou;
+  const needsYou =
+    rec(ny) && str(ny.reason, TASK_TEXT_MAX) && ny.reason && num(ny.at) ? { reason: ny.reason, at: ny.at } : null;
+  const files = readTaskFiles(v.files);
+  const pl = v.plan;
+  const plan: RoomTaskDoc["plan"] | null =
+    rec(pl) && (pl.state === "proposed" || pl.state === "approved") ? { state: pl.state } : null;
+  const pm = v.planMode;
+  const planMode: RoomTaskDoc["planMode"] | null =
+    rec(pm) &&
+    typeof pm.first === "boolean" &&
+    (pm.by === "decider" || pm.by === "person") &&
+    str(pm.reason, TASK_TEXT_MAX)
+      ? { first: pm.first, by: pm.by, reason: pm.reason }
+      : null;
   return {
     v: 1,
     id: v.id,
@@ -326,6 +375,12 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
     ...(stopped ? { stopped } : {}),
     ...(replyCount ? { replyCount, ...(lastReply ? { lastReply } : {}) } : {}),
     ...(documents.length > 0 ? { documents } : {}),
+    ...(paused ? { paused } : {}),
+    ...(failures ? { failures } : {}),
+    ...(needsYou ? { needsYou } : {}),
+    ...(files.length > 0 ? { files } : {}),
+    ...(plan ? { plan } : {}),
+    ...(planMode ? { planMode } : {}),
     ...(typeof v.parentTaskId === "string" && v.parentTaskId ? { parentTaskId: v.parentTaskId } : {}),
     ...(typeof v.result === "string" && v.result ? { result: v.result } : {}),
     createdAt: v.createdAt,
@@ -486,6 +541,13 @@ export interface RoomTaskSource {
   replyCount?: number;
   lastReply?: { at: number; by: string };
   documents?: TaskDocumentRef[];
+  paused?: { at: number };
+  failures?: number;
+  needsYou?: { reason: string; at: number };
+  files?: TaskFileDoc[];
+  /** `priorMode` is the chat's own and is never copied. */
+  plan?: { state: "proposed" | "approved"; priorMode?: string };
+  planMode?: { first: boolean; by: "decider" | "person"; reason: string };
   createdAt: number;
   updatedAt: number;
 }
@@ -516,6 +578,22 @@ export function taskDocOf(t: RoomTaskSource): RoomTaskDoc | null {
             updatedAt: d.updatedAt,
           })),
         }
+      : {}),
+    ...(t.paused ? { paused: { at: t.paused.at } } : {}),
+    ...(t.failures && t.failures > 0 ? { failures: t.failures } : {}),
+    ...(t.needsYou ? { needsYou: { reason: t.needsYou.reason.slice(0, TASK_TEXT_MAX), at: t.needsYou.at } } : {}),
+    ...(t.files && t.files.length > 0
+      ? {
+          files: t.files.slice(0, TASK_FILES_MAX).map((f) => ({
+            name: f.name.slice(0, TASK_FILE_NAME_MAX),
+            bytes: f.bytes,
+            by: f.by.slice(0, 100),
+          })),
+        }
+      : {}),
+    ...(t.plan ? { plan: { state: t.plan.state } } : {}),
+    ...(t.planMode
+      ? { planMode: { first: t.planMode.first, by: t.planMode.by, reason: t.planMode.reason.slice(0, TASK_TEXT_MAX) } }
       : {}),
     ...(t.parentTaskId ? { parentTaskId: t.parentTaskId.slice(0, 80) } : {}),
     ...(t.result ? { result: t.result.slice(0, 1000) } : {}),
