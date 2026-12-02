@@ -137,8 +137,13 @@ export function inboxDoc(id: string, text: string, at: number, replyTo?: string)
 }
 
 /** "Make task" from a Room message (`RoomInboxDoc.task`): the Owner's Mac makes the Task, with approval for a Member. */
-export function taskRequestDoc(id: string, messageId: string, at: number): Record<string, unknown> {
-  return { v: 1, id, text: "", at, key: newKey(), task: { messageId } };
+export function taskRequestDoc(
+  id: string,
+  messageId: string,
+  at: number,
+  key: string = newKey(),
+): Record<string, unknown> {
+  return { v: 1, id, text: "", at, key, task: { messageId } };
 }
 
 /** A Duck a person asks the Owner's Mac to start: one `rposts` ask that waits for it (`MemberAct.start`). */
@@ -146,8 +151,9 @@ export function startDuckDoc(
   id: string,
   at: number,
   start: { requestId: string; text: string; agent: "claude" | "codex"; model: string },
+  key: string = newKey(),
 ): Record<string, unknown> {
-  return { v: 1, id, text: "", at, key: newKey(), start };
+  return { v: 1, id, text: "", at, key, start };
 }
 
 /** A Member asks the Owner for what their role is refused (spec 13): one `rposts` ask, named by its `key` (`MemberAct.ask`). */
@@ -156,8 +162,8 @@ export function askDoc(id: string, at: number, key: string, ask: MemberAsk): Rec
 }
 
 /** A Member withdraws their own open request, by the key it was asked under (`MemberAct.withdraw`). */
-export function withdrawDoc(id: string, at: number, target: string): Record<string, unknown> {
-  return { v: 1, id, text: "", at, key: newKey(), withdraw: { key: target } };
+export function withdrawDoc(id: string, at: number, target: string, key: string = newKey()): Record<string, unknown> {
+  return { v: 1, id, text: "", at, key, withdraw: { key: target } };
 }
 
 /**
@@ -170,8 +176,9 @@ export function answerDoc(
   target: string,
   choice: AnswerChoice,
   reason?: string,
+  key: string = newKey(),
 ): Record<string, unknown> {
-  return { v: 1, id, text: "", at, key: newKey(), answer: { key: target, choice, ...(reason ? { reason } : {}) } };
+  return { v: 1, id, text: "", at, key, answer: { key: target, choice, ...(reason ? { reason } : {}) } };
 }
 
 /** A Member's message is its own `rposts` document and is never published a second time: its Room post id is the document id. */
