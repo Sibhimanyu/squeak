@@ -49,6 +49,8 @@ interface GuardState {
   /** Environment as it was before the guard (for allowRealMachine). */
   originalEnv: Record<string, string | undefined>;
   allowed: string | null;
+  /** Every refusal, so a test that swallows the thrown error still fails its file (vitest-setup.ts). */
+  violations: string[];
   listeningPorts: Map<net.Server, number>;
   originalHomedir: () => string;
   originalUserInfo: typeof os.userInfo;
@@ -104,15 +106,30 @@ function toPath(arg: unknown): string | undefined {
   return undefined;
 }
 
+function record(error: Error): Error {
+  guardState()?.violations.push(error.message.split(". ")[0] ?? error.message);
+  return error;
+}
+
+/** Refusals recorded in this process since the last clear. */
+export function guardViolations(): readonly string[] {
+  return guardState()?.violations ?? [];
+}
+
+export function clearGuardViolations(): void {
+  const state = guardState();
+  if (state) state.violations.length = 0;
+}
+
 function writeBlocked(op: string, target: string, root: string): Error {
-  return new Error(
+  return record(new Error(
     `TEST SAFETY GUARD: ${op}(${JSON.stringify(target)}) would WRITE under the real machine location ${root}. ` +
       `Tests must never touch the owner's real files. Fix: write under a temp dir (fs.mkdtempSync(path.join(os.tmpdir(), "x-"))), ` +
       `or pass a temp path (SQUEAK_ENV_PATH, a support-dir argument, an injected store). ` +
       `HOME is already a per-worker temp dir, so this path came from the real home computed another way ` +
       `(os.userInfo(), a hard-coded "~/Library/Application Support/squeak" or an absolute /Users/... path). ` +
       `Only if the test truly needs the real machine: allowRealMachine("why") from src/test-support/real-machine.ts.`,
-  );
+  ));
 }
 
 const WRITE_FLAG = /[wa+]/;
@@ -258,11 +275,11 @@ function installSqliteGuard(): void {
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0", "::", "127.0.0.2"]);
 
 function liveConnectionError(host: string, port: number): Error {
-  return new Error(
+  return record(new Error(
     `TEST SAFETY GUARD: connection to ${host}:${port} is the owner's LIVE ${port === 8477 ? "daemon" : "session host"}. ` +
       `A test must start its own server (listen on port 0 and use the port it reports) or inject a fake client/fetch. ` +
       `Only if the test truly needs the live machine: allowRealMachine("why") from src/test-support/real-machine.ts.`,
-  );
+  ));
 }
 
 function ownServerOn(port: number): boolean {
@@ -396,12 +413,12 @@ function blockedShellScript(script: string): string | undefined {
 }
 
 function commandBlocked(binary: string): Error {
-  return new Error(
+  return record(new Error(
     `TEST SAFETY GUARD: a test process tried to run "${binary}" for real. That changes the owner's actual Mac ` +
       `(power mode, launch agents, sleep, volume, Wi-Fi...). Fix: inject a runner into the code under test ` +
       `(every machine-changing module takes one; see docs/agents/testing.md) or vi.mock("node:child_process") ` +
       `in this test file. Only if the test truly needs the real machine: allowRealMachine("why") from src/test-support/real-machine.ts.`,
-  );
+  ));
 }
 
 function assertCommandAllowed(command: unknown, args: unknown, options: unknown): void {
@@ -519,12 +536,18 @@ export function installTestSafetyGuard(): GuardState {
     process.env[key] = value;
   }
   fs.mkdirSync(path.join(tempHome, "Library", "Application Support", "squeak"), { recursive: true });
+  // git reads $HOME/.gitconfig: tests that run real git need an identity and the default branch name the suite assumes.
+  fs.writeFileSync(
+    path.join(tempHome, ".gitconfig"),
+    "[user]\n\tname = Squeak Test\n\temail = test@squeak.invalid\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgsign = false\n[tag]\n\tgpgsign = false\n",
+  );
 
   const state: GuardState = {
     realHome,
     tempHome,
     originalEnv,
     allowed: null,
+    violations: [],
     listeningPorts: new Map(),
     originalHomedir,
     originalUserInfo,

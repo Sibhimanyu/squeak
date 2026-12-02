@@ -7,17 +7,22 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { allowRealMachine } from "./real-machine.js";
 import {
   PROTECTED_HOME_SUBPATHS,
   blockedCommandReason,
+  clearGuardViolations,
+  guardViolations,
   guardRealHome,
   guardTempHome,
   isGuardActive,
   protectedRootFor,
 } from "./safety-guard.js";
+
+// These tests provoke refusals on purpose; the file-level "no swallowed refusals" check would otherwise fail them.
+afterEach(() => clearGuardViolations());
 
 const realSupport = () => path.join(guardRealHome(), "Library", "Application Support", "squeak");
 
@@ -187,5 +192,18 @@ describe("opt-in", () => {
     expect(() => allowRealMachine("")).toThrow(/real reason/);
     expect(() => allowRealMachine("short")).toThrow(/real reason/);
     expect(isGuardActive()).toBe(true);
+  });
+});
+
+describe("swallowed refusals", () => {
+  it("records every refusal so a test that catches the error still fails its file", () => {
+    clearGuardViolations();
+    try {
+      fs.writeFileSync(path.join(guardRealHome(), ".codex", "x"), "x");
+    } catch {
+      // swallowed on purpose
+    }
+    expect(guardViolations()).toHaveLength(1);
+    expect(guardViolations()[0]).toMatch(/TEST SAFETY GUARD/);
   });
 });
