@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { runChatCommand, type ChatCommandContext } from "../channels/commands.js";
 import { parseChoices, type ParsedChoices } from "../fleet/choices.js";
 import { canReplyFromCard, deliveredText, type FleetReplier } from "../fleet/fleet-controller.js";
 import type { FleetMonitor } from "../fleet/fleet-monitor.js";
@@ -30,23 +31,6 @@ const STREAMED_POLL_MS = 60_000;
 /** A record and its claim (a delete, also a change) become one pass. */
 const WAKE_DEBOUNCE_MS = 50;
 const BACKOFF_MS = 30_000;
-const SNOOZE_MS = 60 * 60_000;
-
-const HELP = [
-  "**Squeak** watches every coding agent on the Mac and messages you when one of them wants something.",
-  "",
-  "**Answering a card**",
-  "· tap a letter when it asked you to pick one",
-  "· tap Reply, or reply to the card, and type",
-  "· Full message shows everything it said",
-  "",
-  "**Or just ask**",
-  '"anything need me?" · "what did the parser chat change?" · "mute for two hours"',
-  '"tell squeak · main to go with B" — I show you the exact message and send it only when you tap Send.',
-  "",
-  "**Quick commands**",
-  "radar · usage · snooze · unmute · hooks",
-].join("\n");
 
 function quote(text: string): string {
   return text
@@ -349,40 +333,37 @@ export class CliqChannel {
   }
 
   private async command(text: string, inbound: CliqInbound): Promise<void> {
-    const word = text.trim().toLowerCase().replace(/^\//, "").split(/\s+/)[0] ?? "";
-    switch (word) {
-      case "radar":
-      case "status":
-      case "start":
-        await this.post(renderRadar(await this.deps.monitor.refresh(), this.now()));
-        return;
-      case "snooze":
-      case "mute":
-        this.deps.store.setMute("*", new Date(this.now() + SNOOZE_MS).toISOString());
-        await this.post("Snoozed for an hour.");
-        return;
-      case "unmute":
-        this.deps.store.clearMute("*");
-        await this.post("Unmuted.");
-        return;
-      case "usage":
-        await this.post(renderUsage(await this.deps.monitor.refresh(), this.now(), this.deps.claudeLimits?.() ?? null));
-        return;
-      case "hooks":
-        await this.post(inbound.hookStatus());
-        return;
-      case "help":
-        await this.post(HELP);
-        return;
-      default:
-        if (inbound.ask) {
-          await this.converse(text, inbound);
-          return;
-        }
-        // Loose text has no addressee: several chats may be waiting, and
-        // guessing which one it was for would put words in the wrong chat.
-        await this.post("To answer a chat, reply to its card or tap Reply. Type *radar* to see what is running.");
+    const handled = await runChatCommand(text, this.commandContext(inbound));
+    if (handled) {
+      if (handled.reply !== null) {
+        await this.post(handled.reply);
+      }
+      return;
     }
+    if (inbound.ask) {
+      await this.converse(text, inbound);
+      return;
+    }
+    // Loose text has no addressee: several chats may be waiting, and
+    // guessing which one it was for would put words in the wrong chat.
+    await this.post("To answer a chat, reply to its card or tap Reply. Type *radar* to see what is running.");
+  }
+
+  /** What a chat command needs from Cliq: the store mutes, the monitor draws the radar. */
+  private commandContext(inbound: CliqInbound): ChatCommandContext {
+    return {
+      requireSlash: false,
+      assistant: inbound.ask !== null && inbound.ask !== undefined,
+      radar: async () => renderRadar(await this.deps.monitor.refresh(), this.now()),
+      snooze: async (durationMs) => {
+        this.deps.store.setMute("*", new Date(this.now() + durationMs).toISOString());
+      },
+      unmute: async () => {
+        this.deps.store.clearMute("*");
+      },
+      usage: async () => renderUsage(await this.deps.monitor.refresh(), this.now(), this.deps.claudeLimits?.() ?? null),
+      hooks: () => inbound.hookStatus(),
+    };
   }
 
   /**

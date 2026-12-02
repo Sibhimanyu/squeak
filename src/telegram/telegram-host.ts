@@ -3,51 +3,13 @@
 import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { FleetController } from "../fleet/fleet-controller.js";
 import { renderUsage } from "../fleet/radar.js";
+import { runChatCommand, telegramMenu, type ChatCommandContext } from "../channels/commands.js";
 import { TelegramStatus } from "../squeak/telegram-status.js";
 import { TelegramClient, isTransientTelegramError, summarizeTelegramError } from "./client.js";
 import type { TelegramChat, TelegramConversationTarget, TelegramUpdate } from "../types.js";
 import { logger } from "../utils/logger.js";
-import { normalizeTelegramCommand } from "../utils/telegram-command.js";
 import { splitMarkdown } from "../utils/tg-format.js";
 import type { FleetMonitor } from "../fleet/fleet-monitor.js";
-
-const COMMANDS = [
-  { command: "radar", description: "Show what every agent is doing right now" },
-  // /mute still works — it is what the button and the older habit say — but one
-  // of the two is enough in the menu.
-  { command: "snooze", description: "Silence alerts for an hour" },
-  { command: "unmute", description: "Resume alerts" },
-  { command: "usage", description: "Codex quota and Claude's estimated cost" },
-  { command: "hooks", description: "Check whether live signal is wired up" },
-  { command: "help", description: "What Squeak does" },
-];
-
-function helpText(): string {
-  return [
-    "**Squeak** watches every coding agent on the Mac and squeaks when one of them",
-    "wants something.",
-    "",
-    "It messages you when a session:",
-    "· is blocked waiting for your approval",
-    "· is blocked waiting for an answer",
-    "· is a Conductor chat and has finished",
-    "",
-    "**Answering a finished Conductor chat**",
-    "· tap a letter when it asked you to pick one",
-    "· tap Reply, or swipe left on the card, and type",
-    "It is typed into Conductor's own window, so it shows there live. If the",
-    "Mac is locked or the chat is not open as a tab, it runs in the background",
-    "instead and Conductor shows it on its next reload. Either way the answer",
-    "comes back here as a new card.",
-    "",
-    "Everything else — errors, sessions running low on context — waits on the radar.",
-    "",
-    "/radar  what is running right now",
-    "/snooze  silence for an hour · /unmute  resume",
-    "/usage  Codex quota and Claude's estimated cost",
-    "/hooks  check live-signal wiring",
-  ].join("\n");
-}
 
 export interface TelegramHostDeps {
   telegram: TelegramClient;
@@ -89,7 +51,7 @@ export class TelegramHost {
       this.status.setBot(null);
       this.status.pollFailed(summarizeTelegramError(error).message);
     }
-    await telegram.setMyCommands(COMMANDS).catch((error) => {
+    await telegram.setMyCommands(telegramMenu()).catch((error) => {
       logger.warn("could not publish squeak commands", { error: summarizeTelegramError(error) });
     });
   }
@@ -161,44 +123,41 @@ export class TelegramHost {
       return;
     }
 
-    const command = normalizeTelegramCommand(message.text.trim());
-    switch (command) {
-      case "/start":
-      case "/radar":
-      case "/status":
-        await this.controller.showRadar(location);
-        return;
-      case "/snooze":
-      case "/mute":
-        await this.controller.handleCallback(location, "fleet:mute:60");
-        await this.send(location, "Snoozed for an hour.");
-        return;
-      case "/unmute":
-        await this.controller.handleCallback(location, "fleet:unmute");
-        await this.send(location, "Unmuted.");
-        return;
-      case "/usage":
-        await this.send(
-          location,
-          renderUsage(await this.deps.monitor().refresh(), Date.now(), this.deps.claudeLimits()),
-        );
-        return;
-      case "/hooks":
-        await this.send(location, this.deps.hookStatus());
-        return;
-      case "/help":
-        await this.send(location, helpText());
-        return;
-      default:
-        // Loose text has no addressee: there may be several chats waiting, and
-        // guessing which one it was for would put words in the wrong chat.
-        await this.send(
-          location,
-          replyTo !== undefined
-            ? "That message is not one I can answer through. Reply to a card, or tap its Reply button."
-            : "To answer a chat, swipe left on its card and reply, or tap Reply. /radar shows what is running.",
-        );
+    const handled = await runChatCommand(message.text, this.commandContext(location));
+    if (handled) {
+      if (handled.reply !== null) {
+        await this.send(location, handled.reply);
+      }
+      return;
     }
+    // Loose text has no addressee: there may be several chats waiting, and
+    // guessing which one it was for would put words in the wrong chat.
+    await this.send(
+      location,
+      replyTo !== undefined
+        ? "That message is not one I can answer through. Reply to a card, or tap its Reply button."
+        : "To answer a chat, swipe left on its card and reply, or tap Reply. /radar shows what is running.",
+    );
+  }
+
+  /** What a chat command needs from Telegram: the radar and the mute go through the card controller. */
+  private commandContext(location: TelegramConversationTarget): ChatCommandContext {
+    return {
+      requireSlash: true,
+      assistant: false,
+      radar: async () => {
+        await this.controller.showRadar(location);
+        return null;
+      },
+      snooze: async (durationMs) => {
+        await this.controller.handleCallback(location, `fleet:mute:${Math.round(durationMs / 60_000)}`);
+      },
+      unmute: async () => {
+        await this.controller.handleCallback(location, "fleet:unmute");
+      },
+      usage: async () => renderUsage(await this.deps.monitor().refresh(), Date.now(), this.deps.claudeLimits()),
+      hooks: () => this.deps.hookStatus(),
+    };
   }
 
   private async send(location: TelegramConversationTarget, text: string): Promise<void> {
