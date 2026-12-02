@@ -96,7 +96,7 @@ What Cliq can do:
 - Tap **A**, **B** or **C** to answer with that letter.
 - Use **Reply** or reply to the card to send text. **Full message** shows the agent's full last message.
 - Ask a question in plain words. To send an instruction, type “tell <chat> to …” and confirm the card.
-- Type `radar` to see what is running, `snooze` or `unmute` to manage alerts, or `hooks` and `help` for wiring and help.
+- Type `radar` to see what is running, `snooze` or `unmute` to manage alerts, or `hooks` and `help` for wiring and help. These words run the same code as Telegram's slash commands (`src/channels/commands.ts`); a leading slash is optional here.
 
 ### Chatting
 

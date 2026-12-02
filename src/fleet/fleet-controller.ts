@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 
+import { SNOOZE_MS } from "../channels/commands.js";
 import type { TelegramClient } from "../telegram/client.js";
 import { isTelegramMessageNotModifiedError } from "../telegram/client.js";
 import type { TelegramConversationTarget, TelegramInlineKeyboard } from "../types.js";
@@ -32,7 +33,6 @@ import { workFolder } from "./session-folder.js";
 const RADAR_MIN_EDIT_INTERVAL_MS = 8_000;
 /** What a reply says when no add-on names the host app (a session's `rules.label` does). */
 export const HOST_LABEL_FALLBACK = "the host app";
-const SNOOZE_MS = 60 * 60 * 1000;
 /** Paging through a diff should not re-shell git for every tap. */
 const DIFF_CACHE_TTL_MS = 60_000;
 

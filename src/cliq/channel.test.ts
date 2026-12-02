@@ -517,8 +517,10 @@ describe("CliqChannel quick commands (characterisation, 05.15a)", () => {
   });
 
   it("answers help with what Squeak does and the quick commands", async () => {
-    const [help] = posts(await say("help"));
+    const [help] = posts(await say("help", { ask: async () => ({ reply: "", action: { type: "none" as const } }) }));
+    expect(help).toContain("Or just ask");
     expect(help).toContain("**Squeak** watches every coding agent");
+    expect(help).not.toContain("Conductor");
     expect(help).toContain("radar");
     expect(help).toContain("snooze");
     expect(help).toContain("unmute");

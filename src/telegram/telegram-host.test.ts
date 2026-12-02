@@ -14,7 +14,9 @@ function rig() {
   };
   const controller = {
     showRadar: vi.fn(async () => undefined),
-    handleCallback: vi.fn(async () => ({ handled: true })),
+    handleCallback: vi.fn<(location: unknown, data: string) => Promise<{ handled: boolean }>>(async () => ({
+      handled: true,
+    })),
     handleReplyMessage: vi.fn(async () => false),
   };
   const monitor = { refresh: vi.fn(async () => ({ sessions: [], active: [], attention: [] })) };
@@ -68,6 +70,7 @@ describe("TelegramHost commands", () => {
     expect(t.sent[0]).toMatch(/^\*\*Usage\*\*/);
     expect(t.sent[1]).toBe("**Hooks: installed**");
     expect(t.sent[2]).toContain("**Squeak** watches every coding agent");
+    expect(t.sent[2]).not.toContain("Conductor");
     for (const command of ["/radar", "/snooze", "/unmute", "/usage", "/hooks"]) expect(t.sent[2]).toContain(command);
     expect(t.sent[3]).toBe(
       "To answer a chat, swipe left on its card and reply, or tap Reply. /radar shows what is running.",
