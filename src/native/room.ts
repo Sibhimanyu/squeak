@@ -720,6 +720,18 @@ export class Room extends EventEmitter {
     return t;
   }
 
+  /**
+   * 19.5b: how a Member's reply to a post is posted. A plan or a Task's card keeps the comment path (`replyTo`); with
+   * `roomPostThreads` on, any other live post of this pond is a thread reply (`threadOf`, which resolves to the thread's
+   * root). Anything else is left as `replyTo`, which `post` refuses.
+   */
+  replyRef(projectId: string, id: string): { replyTo: string } | { threadOf: string } {
+    if (this.cardOf(projectId, id)) return { replyTo: id };
+    const r = flag("roomPostThreads") ? this.store.roomPostById(id) : undefined;
+    if (r && r.projectId === projectId && r.deletedAt === null && r.level === "room") return { threadOf: id };
+    return { replyTo: id };
+  }
+
   /** A spec+plan card of this pond, by post id. */
   private cardOf(projectId: string, id: string): RoomPostRow | null {
     const r = this.store.roomPostById(id);

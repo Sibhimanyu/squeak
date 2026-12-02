@@ -605,8 +605,10 @@ Routes (token-gated, no CORS, strict JSON bodies, an unknown key is a 400):
   that is not there); `replyTo` stays the comment on a Task or plan card. `POST .../room/posts/<postId>/reactions { emoji }`
   toggles the Owner's reaction (taken back when already there) and answers `{ post }`; a word where an emoji belongs is a 400.
   `GET .../room/threads/<postId>` -> `{ posts }`: the post and every reply, a Duck's Task updates included (the feed leaves
-  those out; the stream sends a post that is in a thread). A Member's reply or reaction has no route yet (the relay's `react`
-  act is read, not queued from a Member's Mac).
+  those out; the stream sends a post that is in a thread). A Member's reaction, edit, delete and thread reply (19.5b) are queued
+  `rposts` acts (`react`, `editPost`, `deletePost`, or a post with `replyTo`) the Owner's Mac applies under `post-room` (a Viewer never; edit and
+  delete only on the person's own post), then rewrites the post's document (with `reactions`, `editedAt`, `deletedAt`, `threadOf`) for everyone; a Member reads
+  threads from those documents, and a reply to any live post is a thread reply (a plan or Task card keeps the comment path).
 - `GET /native/projects/<id>/room/stream` -> SSE: `event: hello` `{latestSeq}`, then `event: post` (a `RoomPost`, `id:` =
   seq), `event: turn` (a `RoomTurn`, upserted by `id`: sent when a turn starts, gets a new intent or progress, closes
   with a reply or ends; at most one frame per turn per 500 ms), a `: ping` comment every 25 s. Any GET or an open stream marks the room viewed.
