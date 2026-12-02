@@ -22,8 +22,8 @@ export interface TaskActHost {
   /** Tasks whose routing is still being decided. */
   routings: Map<string, Promise<void>>;
   now(): number;
-  get(id: string): { job: RoomTask; projectId: string } | null;
-  save(projectId: string, job: RoomTask): RoomTask;
+  get(id: string): { task: RoomTask; projectId: string } | null;
+  save(projectId: string, task: RoomTask): RoomTask;
   routed(taskId: string): Promise<void>;
   rules(projectId: string): StartRules;
   hasDestination(task: RoomTask): boolean;
@@ -31,14 +31,14 @@ export interface TaskActHost {
   startWaiting(projectId?: string): void;
   choosePlace(projectId: string, text: string, duck: DuckRow | null, session: SessionRow | null): TaskPlace | undefined;
   briefingOf(projectId: string, task: RoomTask, duck: DuckRow): string;
-  pickedUp(job: RoomTask): void;
-  reconcileJob(projectId: string, job: RoomTask): RoomTask;
+  pickedUp(task: RoomTask): void;
+  reconcileTask(projectId: string, task: RoomTask): RoomTask;
 }
 
 export class TaskActions {
   constructor(private readonly host: TaskActHost) {}
 
-  async act(projectId: string, jobId: string, body: Record<string, unknown>): Promise<RoomTask> {
+  async act(projectId: string, taskId: string, body: Record<string, unknown>): Promise<RoomTask> {
     const unknown = Object.keys(body).filter(
       (k) => !["action", "sessionId", "duckId", "place", "messageIds", "role"].includes(k),
     );
@@ -72,43 +72,43 @@ export class TaskActions {
       throw new TaskError("place is only for go, allow and new", 400);
     }
     // A Task still being routed is acted on once its routing has landed (Go needs the suggestion).
-    await this.host.routed(jobId);
-    const found = this.host.get(jobId);
+    await this.host.routed(taskId);
+    const found = this.host.get(taskId);
     if (!found || found.projectId !== projectId) throw new TaskError("No such job.", 404);
-    const job = found.job;
-    if (this.host.busy.has(jobId)) throw new TaskError("That job is being handed over right now.", 409);
+    const task = found.task;
+    if (this.host.busy.has(taskId)) throw new TaskError("That job is being handed over right now.", 409);
     if (action === "drop") {
-      if (job.state === "dropped") throw new TaskError("That task was already dropped.", 409);
-      if (job.state === "done") throw new TaskError("That task is done.", 409);
+      if (task.state === "dropped") throw new TaskError("That task was already dropped.", 409);
+      if (task.state === "done") throw new TaskError("That task is done.", 409);
     } else if (action === "continue") {
-      if (job.state !== "working" || !job.stopped) throw new TaskError("That task is not stopped.", 409);
-    } else if (job.state !== "waiting") {
+      if (task.state !== "working" || !task.stopped) throw new TaskError("That task is not stopped.", 409);
+    } else if (task.state !== "waiting") {
       throw new TaskError(
-        job.state === "dropped" ? "That task was dropped." : "That task has already been taken up by a Duck.",
+        task.state === "dropped" ? "That task was dropped." : "That task has already been taken up by a Duck.",
         409,
       );
     }
     const override = body.place !== undefined ? this.cleanPlace(projectId, body.place) : undefined;
-    this.host.busy.add(jobId);
+    this.host.busy.add(taskId);
     try {
       if (action === "go" || action === "allow" || action === "new") {
         // Taking a suggestion up makes it a Task; the person's trim is what the Duck is sent.
-        delete job.proposed;
-        delete job.approval;
-        if (body.messageIds !== undefined) this.trim(job, body.messageIds);
+        delete task.proposed;
+        delete task.approval;
+        if (body.messageIds !== undefined) this.trim(task, body.messageIds);
         // A role the person named for the Duck this starts (never checked here: an unknown one starts with none).
-        if (typeof body.role === "string" && body.role.trim()) job.role = body.role.trim();
+        if (typeof body.role === "string" && body.role.trim()) task.role = body.role.trim();
       }
       switch (action) {
         case "reroute":
-          return this.reroute(projectId, job, body.duckId as string | undefined);
+          return this.reroute(projectId, task, body.duckId as string | undefined);
         case "approve": {
           // The Owner lets a Member's Task go ahead: it proceeds like the Owner's own, started at once if it can be.
-          if (!job.approval) throw new TaskError("That task is not waiting for approval.", 409);
+          if (!task.approval) throw new TaskError("That task is not waiting for approval.", 409);
           // Its routing may still be running; the destination it names is what starts.
-          const routing = this.host.routings.get(job.id);
+          const routing = this.host.routings.get(task.id);
           if (routing) await routing;
-          const fresh = this.host.get(jobId)?.job ?? job;
+          const fresh = this.host.get(taskId)?.task ?? task;
           delete fresh.approval;
           if (this.host.hasDestination(fresh) && !this.host.rules(projectId).askBeforeStarting) fresh.inLine = true;
           const approved = this.host.save(projectId, fresh);
@@ -117,34 +117,34 @@ export class TaskActions {
           return approved;
         }
         case "continue":
-          return this.continueStopped(projectId, job);
+          return this.continueStopped(projectId, task);
         case "drop": {
-          const was = job.state as TaskState;
-          const sid = job.handedTo?.sessionId;
-          job.state = "dropped";
-          delete job.stopped;
-          delete job.inLine;
-          delete job.approval;
-          const dropped = this.host.save(projectId, job);
+          const was = task.state as TaskState;
+          const sid = task.handedTo?.sessionId;
+          task.state = "dropped";
+          delete task.stopped;
+          delete task.inLine;
+          delete task.approval;
+          const dropped = this.host.save(projectId, task);
           // A dropped working Task frees its Duck, and the Duck is told (it stops at its next turn).
           this.host.startWaiting(projectId);
           if (was === "working" && sid) {
             void this.host.o
               .send(
                 sid,
-                `[Room] The task "${job.title}" was dropped. Stop work on it unless you are asked to continue.`,
+                `[Room] The task "${task.title}" was dropped. Stop work on it unless you are asked to continue.`,
               )
               .catch((error) => logger.warn("task drop notice failed", { error: String(error) }));
           }
           return dropped;
         }
         case "deny":
-          if (job.claim?.status !== "asking") throw new TaskError("No Duck is asking to take this task.", 409);
-          job.claim.status = "denied";
-          return this.host.save(projectId, job);
+          if (task.claim?.status !== "asking") throw new TaskError("No Duck is asking to take this task.", 409);
+          task.claim.status = "denied";
+          return this.host.save(projectId, task);
         case "allow": {
-          if (job.claim?.status !== "asking") throw new TaskError("No Duck is asking to take this task.", 409);
-          const claimer = this.host.o.store.getSession(job.claim.sessionId);
+          if (task.claim?.status !== "asking") throw new TaskError("No Duck is asking to take this task.", 409);
+          const claimer = this.host.o.store.getSession(task.claim.sessionId);
           const duck = claimer ? this.host.o.room.duckOfSession(claimer) : null;
           if (!duck) throw new TaskError("That thread isn't available in this pond any more.", 409);
           if (body.duckId !== undefined && body.duckId !== duck.id) {
@@ -152,9 +152,9 @@ export class TaskActions {
           }
           const done = await this.handTo(
             projectId,
-            job,
+            task,
             duck,
-            override ?? this.placeFor(projectId, job, duck, claimer),
+            override ?? this.placeFor(projectId, task, duck, claimer),
           );
           if (done.claim) done.claim.status = "allowed";
           return this.host.save(projectId, done);
@@ -167,7 +167,7 @@ export class TaskActions {
             duck = this.host.o.store.duckRow(body.duckId);
             if (!duck || duck.projectId !== projectId) throw new TaskError("That duck isn't in this pond.", 409);
           } else {
-            const id = (body.sessionId as string | undefined) ?? job.suggestion?.sessionId;
+            const id = (body.sessionId as string | undefined) ?? task.suggestion?.sessionId;
             if (id) {
               const s = this.host.o.store.getSession(id);
               const inPond =
@@ -181,15 +181,15 @@ export class TaskActions {
                 place = this.host.o.room.placeOf(s);
                 pinned = true;
               }
-            } else if (job.suggestion?.duckId) {
-              duck = this.host.o.store.duckRow(job.suggestion.duckId);
+            } else if (task.suggestion?.duckId) {
+              duck = this.host.o.store.duckRow(task.suggestion.duckId);
             }
           }
           if (!duck) throw new TaskError("There is no thread to send this to; start a new one.", 409);
           const cur = duck.currentSessionId ? this.host.o.store.getSession(duck.currentSessionId) : null;
           return this.host.save(
             projectId,
-            await this.handTo(projectId, job, duck, pinned ? place : this.placeFor(projectId, job, duck, cur)),
+            await this.handTo(projectId, task, duck, pinned ? place : this.placeFor(projectId, task, duck, cur)),
           );
         }
         default: {
@@ -200,16 +200,16 @@ export class TaskActions {
             duck = this.host.o.store.duckRow(body.duckId);
             if (!duck || duck.projectId !== projectId) throw new TaskError("That duck isn't in this pond.", 409);
           } else {
-            duck = this.host.o.store.createDuck({ projectId, name: this.freshDuckName(projectId, job.text) });
+            duck = this.host.o.store.createDuck({ projectId, name: this.freshDuckName(projectId, task.text) });
           }
           const cur = duck.currentSessionId ? this.host.o.store.getSession(duck.currentSessionId) : null;
           // "New": always a session of its own, in the chosen place, even for a duck that works elsewhere.
-          const place = override ?? this.placeFor(projectId, job, duck, cur, true);
-          return this.host.save(projectId, await this.startFor(projectId, job, duck, place, cur));
+          const place = override ?? this.placeFor(projectId, task, duck, cur, true);
+          return this.host.save(projectId, await this.startFor(projectId, task, duck, place, cur));
         }
       }
     } finally {
-      this.host.busy.delete(jobId);
+      this.host.busy.delete(taskId);
     }
   }
 
@@ -217,15 +217,15 @@ export class TaskActions {
    * The person's one tap on the routing line: give the waiting Task to another Duck, or (no `duckId`) to a new one.
    * Nothing starts; Go does that. The person's choice is final, the decider does not overrule it.
    */
-  reroute(projectId: string, job: RoomTask, duckId: string | undefined, why = "you chose it"): RoomTask {
+  reroute(projectId: string, task: RoomTask, duckId: string | undefined, why = "you chose it"): RoomTask {
     const at = this.host.now();
-    delete job.suggestion;
-    delete job.place;
+    delete task.suggestion;
+    delete task.place;
     if (duckId === undefined) {
-      job.routing = { kind: "hatch", reason: "you chose a new Duck", by: "person", at };
-      const branch = this.host.o.newBranch?.(projectId, job.text);
-      if (branch && this.host.o.store.getProject(projectId)?.kind !== "folder") job.place = { kind: "new", branch };
-      return this.enterLine(projectId, job);
+      task.routing = { kind: "hatch", reason: "you chose a new Duck", by: "person", at };
+      const branch = this.host.o.newBranch?.(projectId, task.text);
+      if (branch && this.host.o.store.getProject(projectId)?.kind !== "folder") task.place = { kind: "new", branch };
+      return this.enterLine(projectId, task);
     }
     const duck = this.host.o.store.duckRow(duckId);
     if (!duck || duck.projectId !== projectId) throw new TaskError("That duck isn't in this pond.", 409);
@@ -233,42 +233,49 @@ export class TaskActions {
     const live = session && !session.archivedAt ? session : null;
     const reason = why;
     const state = this.host.o.room.duckView(duck).state;
-    job.suggestion = ref({ duck, session: live, state, score: 0, reason, pitch: reason });
-    job.routing = { kind: "duck", duckId: duck.id, name: duck.name ?? live?.title ?? "Duck", reason, by: "person", at };
-    const place = this.host.choosePlace(projectId, job.text, duck, live);
-    if (place) job.place = place;
-    return this.enterLine(projectId, job);
+    task.suggestion = ref({ duck, session: live, state, score: 0, reason, pitch: reason });
+    task.routing = {
+      kind: "duck",
+      duckId: duck.id,
+      name: duck.name ?? live?.title ?? "Duck",
+      reason,
+      by: "person",
+      at,
+    };
+    const place = this.host.choosePlace(projectId, task.text, duck, live);
+    if (place) task.place = place;
+    return this.enterLine(projectId, task);
   }
 
   /** A re-routed Task that is not waiting for the person starts the way a routed one does. */
-  private enterLine(projectId: string, job: RoomTask): RoomTask {
+  private enterLine(projectId: string, task: RoomTask): RoomTask {
     if (
-      !job.proposed &&
-      !job.approval &&
-      this.host.hasDestination(job) &&
+      !task.proposed &&
+      !task.approval &&
+      this.host.hasDestination(task) &&
       !this.host.rules(projectId).askBeforeStarting
     )
-      job.inLine = true;
-    const saved = this.host.save(projectId, job);
+      task.inLine = true;
+    const saved = this.host.save(projectId, task);
     if (saved.inLine) this.host.startSoon(projectId);
     return saved;
   }
 
-  /** The place for `duck`: the job's own when the suggested duck takes it, else chosen for this duck. */
+  /** The place for `duck`: the task's own when the suggested duck takes it, else chosen for this duck. */
   private placeFor(
     projectId: string,
-    job: RoomTask,
+    task: RoomTask,
     duck: DuckRow,
     cur: SessionRow | null,
     forceNew = false,
   ): TaskPlace | undefined {
-    const stored = job.suggestion?.duckId === duck.id ? job.place : undefined;
+    const stored = task.suggestion?.duckId === duck.id ? task.place : undefined;
     if (stored?.kind === "new" && this.host.o.checkBranch) {
-      // The branch was free when the job was made; take another one if it is not any more.
+      // The branch was free when the task was made; take another one if it is not any more.
       try {
         return { kind: "new", branch: this.host.o.checkBranch(projectId, stored.branch) };
       } catch {
-        const fresh = this.host.o.newBranch?.(projectId, job.text);
+        const fresh = this.host.o.newBranch?.(projectId, task.text);
         return fresh ? { kind: "new", branch: fresh } : undefined;
       }
     }
@@ -276,10 +283,10 @@ export class TaskActions {
     if (forceNew) {
       const project = this.host.o.store.getProject(projectId);
       if (!project || project.kind === "folder") return undefined;
-      const branch = this.host.o.newBranch?.(projectId, job.text);
+      const branch = this.host.o.newBranch?.(projectId, task.text);
       return branch ? { kind: "new", branch } : undefined;
     }
-    return this.host.choosePlace(projectId, job.text, duck, cur);
+    return this.host.choosePlace(projectId, task.text, duck, cur);
   }
 
   private freshDuckName(projectId: string, text: string): string {
@@ -294,23 +301,23 @@ export class TaskActions {
    * Continue on a Task a person stopped: the Duck still holds it, so it is told once to carry on, and the next turn
    * its chat starts is followed as the Task's. A send that fails leaves the Task stopped.
    */
-  private async continueStopped(projectId: string, job: RoomTask): Promise<RoomTask> {
-    const to = job.handedTo;
+  private async continueStopped(projectId: string, task: RoomTask): Promise<RoomTask> {
+    const to = task.handedTo;
     if (!to) throw new TaskError("That task is not stopped.", 409);
-    const by = job.stopped?.by;
+    const by = task.stopped?.by;
     try {
       await this.host.o.send(
         to.sessionId,
-        `[Room] The task "${job.title}" was stopped${by ? ` by ${by}` : ""}. Continue it where you left off.`,
+        `[Room] The task "${task.title}" was stopped${by ? ` by ${by}` : ""}. Continue it where you left off.`,
       );
     } catch (error) {
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
     }
-    delete job.stopped;
+    delete task.stopped;
     delete to.turnId;
-    job.resumedAt = this.host.now();
-    job.updatedAt = job.resumedAt;
-    return this.host.save(projectId, job);
+    task.resumedAt = this.host.now();
+    task.updatedAt = task.resumedAt;
+    return this.host.save(projectId, task);
   }
 
   /**
@@ -318,8 +325,8 @@ export class TaskActions {
    * goes to (a mention hand-off), like a plain mention's nudge does (16.1b). Read from the stored message, so it holds
    * after a restart or a wait.
    */
-  private fromRoomFor(job: RoomTask, duck: DuckRow): { postId: string; threadId?: string } | undefined {
-    const post = this.host.o.store.roomPostById(job.messageId);
+  private fromRoomFor(task: RoomTask, duck: DuckRow): { postId: string; threadId?: string } | undefined {
+    const post = this.host.o.store.roomPostById(task.messageId);
     if (!post || post.kind !== "message" || post.authorKind === "squeak") return undefined;
     // 21.2 (flag `roomPostThreads`): the Duck's turn on a Task belongs to the Task's thread.
     if (flag("roomPostThreads")) return { postId: post.id, threadId: post.id };
@@ -327,49 +334,49 @@ export class TaskActions {
     return mentionedToken(post.text, duckMentionTokens(duck, title)) ? { postId: post.id } : undefined;
   }
 
-  /** Hands the job to `duck`: the next turn of its current chat when that is in the place, else a fresh session there. */
+  /** Hands the task to `duck`: the next turn of its current chat when that is in the place, else a fresh session there. */
   private async handTo(
     projectId: string,
-    job: RoomTask,
+    task: RoomTask,
     duck: DuckRow,
     place: TaskPlace | undefined,
   ): Promise<RoomTask> {
     const cur = duck.currentSessionId ? this.host.o.store.getSession(duck.currentSessionId) : null;
     const live = cur && !cur.archivedAt ? cur : null;
     const inPlace = live && (!place || (place.kind === "stream" && live.workspaceId === place.workspaceId));
-    if (!inPlace) return this.startFor(projectId, job, duck, place, live);
+    if (!inPlace) return this.startFor(projectId, task, duck, place, live);
     const s = live;
-    job.state = "working";
-    job.handedTo = { sessionId: s.id, duckId: duck.id, title: this.host.o.room.duckName(s), newThread: false };
-    job.updatedAt = this.host.now();
-    // A job handed to a Closed Duck opens it.
+    task.state = "working";
+    task.handedTo = { sessionId: s.id, duckId: duck.id, title: this.host.o.room.duckName(s), newThread: false };
+    task.updatedAt = this.host.now();
+    // A task handed to a Closed Duck opens it.
     this.host.o.room.setOpenById(duck.id, true);
     try {
-      const fromRoom = this.fromRoomFor(job, duck);
+      const fromRoom = this.fromRoomFor(task, duck);
       await this.host.o.send(
         s.id,
-        this.host.briefingOf(projectId, job, duck) + this.attachLines(projectId, job, s.cwd),
+        this.host.briefingOf(projectId, task, duck) + this.attachLines(projectId, task, s.cwd),
         ...(fromRoom ? [{ fromRoom }] : []),
       );
     } catch (error) {
-      delete job.handedTo;
-      job.state = "waiting";
+      delete task.handedTo;
+      task.state = "waiting";
       throw new TaskError(error instanceof Error ? error.message : "Could not send it.", 409);
     }
-    this.host.save(projectId, job);
-    this.host.pickedUp(job);
-    return this.host.reconcileJob(projectId, job);
+    this.host.save(projectId, task);
+    this.host.pickedUp(task);
+    return this.host.reconcileTask(projectId, task);
   }
 
-  private hasAttachments(job: RoomTask): boolean {
-    const c = this.host.o.room.attachments.counts(job.messageId);
+  private hasAttachments(task: RoomTask): boolean {
+    const c = this.host.o.room.attachments.counts(task.messageId);
     return c.images + c.files > 0;
   }
 
-  /** The attachment lines of the job's message, copied under `cwd` the way a chat's are; a failure refuses the send. */
-  private attachLines(projectId: string, job: RoomTask, cwd: string): string {
+  /** The attachment lines of the task's message, copied under `cwd` the way a chat's are; a failure refuses the send. */
+  private attachLines(projectId: string, task: RoomTask, cwd: string): string {
     try {
-      return this.host.o.room.attachments.forTurn(projectId, job.messageId, cwd);
+      return this.host.o.room.attachments.forTurn(projectId, task.messageId, cwd);
     } catch (error) {
       throw new TaskError(error instanceof AttachmentError ? error.message : "Couldn't copy the attachments.", 409);
     }
@@ -379,11 +386,11 @@ export class TaskActions {
    * The role a new Duck starts this Task with: the Task's own (set by a person or Duck), else the one the decider names
    * from the Pond's roles, else none. Never throws and never blocks a start over a role.
    */
-  private async roleFor(projectId: string, job: RoomTask): Promise<string | undefined> {
-    if (job.role) return job.role;
+  private async roleFor(projectId: string, task: RoomTask): Promise<string | undefined> {
+    if (task.role) return task.role;
     try {
       const roles = this.host.o.roles?.(projectId) ?? [];
-      return (await this.host.decider.pickRole(job.text, roles)) ?? undefined;
+      return (await this.host.decider.pickRole(task.text, roles)) ?? undefined;
     } catch {
       return undefined;
     }
@@ -392,7 +399,7 @@ export class TaskActions {
   /** A fresh session for the duck in `place`; the old one stays as history. A duck busy elsewhere cannot start one. */
   private async startFor(
     projectId: string,
-    job: RoomTask,
+    task: RoomTask,
     duck: DuckRow,
     place: TaskPlace | undefined,
     cur: SessionRow | null,
@@ -402,9 +409,9 @@ export class TaskActions {
       throw new TaskError(`${name} is busy in another stream; wait for it to finish, or let it claim this after.`, 409);
     }
     this.host.o.room.setOpenById(duck.id, true);
-    const role = this.host.o.start ? await this.roleFor(projectId, job) : undefined;
+    const role = this.host.o.start ? await this.roleFor(projectId, task) : undefined;
     let child: SessionRow;
-    const fromRoom = this.fromRoomFor(job, duck);
+    const fromRoom = this.fromRoomFor(task, duck);
     try {
       if (this.host.o.start) {
         child = await this.host.o.start({
@@ -413,16 +420,16 @@ export class TaskActions {
           ...(place ? { place } : {}),
           ...(role ? { role } : {}),
           ...(fromRoom ? { fromRoom } : {}),
-          text: this.host.briefingOf(projectId, job, duck),
-          title: job.title,
-          ...(this.hasAttachments(job) ? { attach: (cwd: string) => this.attachLines(projectId, job, cwd) } : {}),
+          text: this.host.briefingOf(projectId, task, duck),
+          title: task.title,
+          ...(this.hasAttachments(task) ? { attach: (cwd: string) => this.attachLines(projectId, task, cwd) } : {}),
         });
       } else {
         child = await this.host.o.newThread(
           projectId,
-          this.host.briefingOf(projectId, job, duck),
-          job.title,
-          this.hasAttachments(job) ? (cwd) => this.attachLines(projectId, job, cwd) : undefined,
+          this.host.briefingOf(projectId, task, duck),
+          task.title,
+          this.hasAttachments(task) ? (cwd) => this.attachLines(projectId, task, cwd) : undefined,
         );
         this.host.o.store.attachSessionToDuck(duck.id, child.id);
       }
@@ -431,20 +438,20 @@ export class TaskActions {
       throw new TaskError(error instanceof Error ? error.message : "Could not start a thread.", 409);
     }
     this.host.o.store.attachSessionToDuck(duck.id, child.id);
-    // A new thread is a turn: a Closed Duck given the job opens (it emits when the flag changes).
+    // A new thread is a turn: a Closed Duck given the task opens (it emits when the flag changes).
     this.host.o.room.setOpenById(duck.id, true);
     this.host.o.room.emitDuck(duck.id);
-    job.state = "working";
-    job.handedTo = {
+    task.state = "working";
+    task.handedTo = {
       sessionId: child.id,
       duckId: duck.id,
-      title: child.title ?? job.title,
+      title: child.title ?? task.title,
       newThread: true,
     };
-    if (place) job.place = place;
-    this.host.save(projectId, job);
-    this.host.pickedUp(job);
-    return this.host.reconcileJob(projectId, job);
+    if (place) task.place = place;
+    this.host.save(projectId, task);
+    this.host.pickedUp(task);
+    return this.host.reconcileTask(projectId, task);
   }
 
   /** The person's trim: keep only these messages of the Task's discussion, in their order. */
@@ -492,7 +499,7 @@ export class TaskActions {
   }
 }
 
-/** Short names a new duck is given (the first one not used in the pond, picked by the job's words). */
+/** Short names a new duck is given (the first one not used in the pond, picked by the task's words). */
 const DUCK_NAMES = [
   "Pip",
   "Mallow",

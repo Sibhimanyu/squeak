@@ -18,7 +18,7 @@ import { decodeKey, type NativeRoutes } from "./http-adapter.js";
 export interface SettingsRouteDeps {
   store: NativeStore;
   workspaces: WorkspaceManager;
-  jobs: RoomTasks;
+  tasks: RoomTasks;
   focus: ChatFocus;
   /** Null without a support folder: the preference routes then answer 404. */
   prefs: ProjectPrefs | null;
@@ -122,7 +122,7 @@ export function registerSettingsRoutes(routes: NativeRoutes, d: SettingsRouteDep
     if (!project) throw new HttpError(404, "no such project");
     store.saveProjectSettings(patchSettings(store.getProjectSettings(id), await c.body()));
     // A raised limit, or Ask before starting turned off, lets Tasks that are waiting in line start.
-    d.jobs.startWaiting(id);
+    d.tasks.startWaiting(id);
     return json(workspaces.settingsFor(project));
   });
 }

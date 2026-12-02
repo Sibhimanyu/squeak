@@ -153,7 +153,7 @@ export function fixedFinishWriter(line: string): FinishWriterPort {
   return { write: async () => line };
 }
 
-/** The Haiku port: the same small-model call the titles and the job check use. */
+/** The Haiku port: the same small-model call the titles and the task check use. */
 export function haikuFinishWriter(call: () => TitleModelCall): FinishWriterPort {
   return {
     async write(input, signal) {

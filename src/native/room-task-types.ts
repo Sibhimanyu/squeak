@@ -25,7 +25,7 @@ export interface TaskDiscussionMessage {
   at: number;
 }
 
-/** Where a job runs: an existing stream, or a new stream (a worktree off the default branch) on this branch. */
+/** Where a task runs: an existing stream, or a new stream (a worktree off the default branch) on this branch. */
 export type TaskPlace = { kind: "stream"; workspaceId: string; branch: string } | { kind: "new"; branch: string };
 
 /**
@@ -89,7 +89,7 @@ export interface RoomTask {
   suggestion?: TaskThreadRef;
   candidates?: TaskThreadRef[];
   routing?: TaskRouting;
-  /** Chosen by the host when the job is made; the person can override it on Go. Absent in a plain-folder pond. */
+  /** Chosen by the host when the task is made; the person can override it on Go. Absent in a plain-folder pond. */
   place?: TaskPlace;
   /** A Duck role (spec 22.7) a person or Duck set for this Task: its Duck starts with it. Additive; absent: the decider may pick. */
   role?: string;
@@ -136,10 +136,10 @@ export class TaskError extends Error {
   }
 }
 
-export const JOB_CHECK_PER_HOUR = 30;
-export const JOB_CLAIMS_PER_HOUR = 10;
-export const JOB_MATCH_WINDOW_MS = 7 * 24 * 3_600_000;
-export const JOB_LISTED_MS = 24 * 3_600_000;
+export const TASK_CHECK_PER_HOUR = 30;
+export const TASK_CLAIMS_PER_HOUR = 10;
+export const TASK_MATCH_WINDOW_MS = 7 * 24 * 3_600_000;
+export const TASK_LISTED_MS = 24 * 3_600_000;
 /**
  * A working Task whose handed turn never shows up (the message was steered into another turn, the host restarted and
  * dropped the queued send, the turn was interrupted before it was recorded) is not working once its chat is idle this
@@ -147,7 +147,7 @@ export const JOB_LISTED_MS = 24 * 3_600_000;
  */
 export const TASK_UNBOUND_MS = 120_000;
 /** A thread must score at least this (a title word is 3, an intent word 2, a past-turn word 1.5) to be suggested. */
-export const JOB_MIN_SCORE = 3;
+export const TASK_MIN_SCORE = 3;
 export const MIN_WORDS = 3;
 
 export interface StartSpec {
@@ -156,7 +156,7 @@ export interface StartSpec {
   place?: TaskPlace;
   text: string;
   title: string;
-  /** The lines for the job's message's attachments, written under the session's folder once that is known. */
+  /** The lines for the task's message's attachments, written under the session's folder once that is known. */
   attach?: (cwd: string) => string;
   /** A Duck role by name (spec 22.7). */
   role?: string;
@@ -170,8 +170,8 @@ export interface StartRules {
   maxWorkingDucks: number;
 }
 
-/** A stream's recent turns must match the job this strongly (a title word is 3, a turn word 1.5) to continue there. */
-export const JOB_CONTINUE_SCORE = 4.5;
+/** A stream's recent turns must match the task this strongly (a title word is 3, a turn word 1.5) to continue there. */
+export const TASK_CONTINUE_SCORE = 4.5;
 
 export interface RoomTasksOptions {
   store: NativeStore;
@@ -188,7 +188,7 @@ export interface RoomTasksOptions {
   start?: (spec: StartSpec) => Promise<SessionRow>;
   /** The roles a Duck may start with in this Pond (name and description); absent: the decider never picks one. */
   roles?: (projectId: string) => Array<{ name: string; description: string }>;
-  /** A free, valid branch name for a new stream slugged from the job text; null when the pond has no streams. */
+  /** A free, valid branch name for a new stream slugged from the task text; null when the pond has no streams. */
   newBranch?: (projectId: string, text: string) => string | null;
   /** The typed branch as git accepts it for a new stream, or a TaskError saying why not. */
   checkBranch?: (projectId: string, branch: string) => string;
@@ -204,7 +204,7 @@ export interface RoomTasksOptions {
   onTaskDone?: (sessionId: string) => void;
   /** The decider that routes a new Task; default: local similarity plus `deciderModel`. */
   decider?: Decider;
-  /** Settles an unsure routing: a port, or "haiku" (the same small-model call as the job check); absent = never asked. */
+  /** Settles an unsure routing: a port, or "haiku" (the same small-model call as the task check); absent = never asked. */
   deciderModel?: DeciderModelPort | "haiku";
   /** How full a chat's context is, 0..100 (the host's context meter); null/absent = unknown. */
   contextPercent?: (session: SessionRow) => number | null;

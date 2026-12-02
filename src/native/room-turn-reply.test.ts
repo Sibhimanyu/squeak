@@ -64,7 +64,7 @@ async function rig(
     deliver: async (id, text, o) =>
       void (await host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) })),
   });
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     send: async (id, text) => void (await host.send(id, text, { room: true })),
@@ -75,7 +75,7 @@ async function rig(
     call: async () => '{"job":false,"text":""}',
     finishWriters: [writer],
   });
-  jobs.attach(host);
+  tasks.attach(host);
   const tokenPath = path.join(dir, "hook-token");
   const srv = new NativeServer({
     host,
@@ -84,7 +84,7 @@ async function rig(
     tokenPath,
     port: 0,
     room,
-    jobs,
+    tasks,
   });
   const port = await srv.start();
   open.push(async () => {
@@ -112,7 +112,7 @@ async function rig(
     own?.();
     runners[0]!.hooks.onTurnEnd("idle");
     await tick(20);
-    await jobs.idle();
+    await tasks.idle();
   };
   const turns = () =>
     host
@@ -120,7 +120,7 @@ async function rig(
       .events.filter((e) => e.type === "turn.started")
       .map((e) => ({ text: (e as { text: string }).text, room: (e as { room?: true }).room }));
   const roomPosts = () => store.roomPosts(project.id, { limit: 50 });
-  return { store, host, runners, room, jobs, project, k, duck, call, answer, turns, roomPosts };
+  return { store, host, runners, room, tasks, project, k, duck, call, answer, turns, roomPosts };
 }
 
 describe("a message to a Duck from the Room", () => {
@@ -217,7 +217,7 @@ describe("a message typed in the Duck's own chat", () => {
     });
     await tick(10);
     await r.answer("On it.");
-    expect(r.jobs.list(r.project.id)).toHaveLength(0);
+    expect(r.tasks.list(r.project.id)).toHaveLength(0);
     expect(r.roomPosts().filter((p) => p.kind === "message")).toHaveLength(0);
   });
 });

@@ -54,7 +54,7 @@ async function rig(flagOn = true) {
     deliver: async (id, text, o) =>
       void (await host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) })),
   });
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     send: async (id, text, o) =>
@@ -65,7 +65,7 @@ async function rig(flagOn = true) {
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
     call: async () => '{"job":false,"text":""}',
   });
-  jobs.attach(host);
+  tasks.attach(host);
   const mk = async (name: string) => {
     const s = await host.create({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", text: "start" });
     const duck = store.duckForSession(s.id, project.id)!;
@@ -80,11 +80,11 @@ async function rig(flagOn = true) {
   /** A Task card made from a person's message, held by `holder`. */
   const task = async (holder: { duck: { id: string } }) => {
     const card = room.personPost(project.id, "fix the clock drift in the timer");
-    const t = jobs.fromMessage(project.id, card.id);
-    await jobs.act(project.id, t.id, { action: "go", duckId: holder.duck.id });
+    const t = tasks.fromMessage(project.id, card.id);
+    await tasks.act(project.id, t.id, { action: "go", duckId: holder.duck.id });
     return { card, t };
   };
-  return { store, host, room, jobs, project, pixel, pip, sentTo, task, runners };
+  return { store, host, room, tasks, project, pixel, pip, sentTo, task, runners };
 }
 
 const reply = (r: Awaited<ReturnType<typeof rig>>, cardId: string, text: string) =>
@@ -109,14 +109,14 @@ describe("thread replies (21.2)", () => {
     const { card, t } = await r.task(r.pixel);
     await tick(10);
     // What RoomTasks does when the Task moves to another Duck: `handedTo` is rewritten (see `handTo`).
-    const row = r.store.roomJobRowByMessage(card.id)!;
-    const job = JSON.parse(row.data) as { handedTo: unknown };
-    job.handedTo = { sessionId: r.pip.s.id, duckId: r.pip.duck.id, title: "Pip", newThread: false };
+    const row = r.store.roomTaskRowByMessage(card.id)!;
+    const task = JSON.parse(row.data) as { handedTo: unknown };
+    task.handedTo = { sessionId: r.pip.s.id, duckId: r.pip.duck.id, title: "Pip", newThread: false };
     r.store.saveRoomTask({
       id: t.id,
       projectId: r.project.id,
       messageId: card.id,
-      data: JSON.stringify(job),
+      data: JSON.stringify(task),
       updatedAt: Date.now(),
     });
     r.runners.get(r.pip.s.id)!.hooks.onTurnEnd("idle");
@@ -130,12 +130,12 @@ describe("thread replies (21.2)", () => {
   it("a reply to a Task with no holder wakes no Duck and makes no new Task", async () => {
     const r = await rig();
     const card = r.room.personPost(r.project.id, "fix the clock drift in the timer");
-    r.jobs.fromMessage(r.project.id, card.id);
+    r.tasks.fromMessage(r.project.id, card.id);
     reply(r, card.id, "can someone look at this please soon");
     await tick(20);
     expect(r.sentTo(r.pixel).some((x) => x.includes("someone look"))).toBe(false);
     expect(r.sentTo(r.pip).some((x) => x.includes("someone look"))).toBe(false);
-    expect(r.store.roomJobRows(r.project.id)).toHaveLength(1);
+    expect(r.store.roomTaskRows(r.project.id)).toHaveLength(1);
   });
 
   it("a plain people message wakes no Duck", async () => {

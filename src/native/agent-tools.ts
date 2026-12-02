@@ -110,8 +110,8 @@ export interface AgentToolDeps {
   room?: Room;
   /** The Pond's Memory (`remember`); default: one over the store. */
   notebook?: PondNotebook;
-  /** The pond's room jobs (`open_jobs`, `claim_job`). Absent: those tools say so. */
-  jobs?: RoomTasks;
+  /** The pond's room tasks (`open_jobs`, `claim_job`). Absent: those tools say so. */
+  tasks?: RoomTasks;
   /**
    * The Pond policy's answer to "may this Duck start another Duck here" (`FlotillaService.duckMayStart`, spec 22.4).
    * Absent, or a project with no Pond record: allowed (a plain local project is the Owner's own).
@@ -903,9 +903,9 @@ export class AgentTools {
       case "remember":
         return this.noteToNotebook(s, args);
       case "open_jobs":
-        return this.openJobs(s);
+        return this.openTasks(s);
       case "claim_job":
-        return this.claimJob(s, args);
+        return this.claimTask(s, args);
       case "streams":
       case "open_stream":
       case "leave_stream":
@@ -1034,7 +1034,7 @@ export class AgentTools {
     // 19.2: a Duck holding a Task from the Room posts its updates, questions and hand-offs in the Task's thread; its
     // "took it" line is a 👀 on the card (flag `roomPostThreads`; off, every post is a main-Room line as before).
     const held =
-      level === "room" && !toSessionId && flag("roomPostThreads") ? this.deps.jobs?.workingTaskOf(s.id) : null;
+      level === "room" && !toSessionId && flag("roomPostThreads") ? this.deps.tasks?.workingTaskOf(s.id) : null;
     if (held && kind === "working") {
       const duck = this.deps.store.duckBySession(s.id);
       room.react(held.task.messageId, duck?.id ?? s.id, "👀");
@@ -1072,7 +1072,7 @@ export class AgentTools {
   }
 
   private handOff(s: SessionRow, args: Record<string, unknown>): string {
-    const { jobs, pond } = this.jobsOf(s);
+    const { tasks, pond } = this.tasksOf(s);
     const room = this.roomOf();
     if (typeof args.text !== "string" || !args.text.trim()) throw new ToolError("text is required.");
     if (args.toDuck !== undefined && (typeof args.toDuck !== "string" || !args.toDuck.trim())) {
@@ -1086,8 +1086,8 @@ export class AgentTools {
       if (target.currentSessionId === s.id) throw new ToolError("That is you: do the work yourself.");
     }
     const body = args.text.trim();
-    const parent = jobs.currentFor(s.id);
-    jobs.noteHandOff(s.id);
+    const parent = tasks.currentFor(s.id);
+    tasks.noteHandOff(s.id);
     let row: ReturnType<Room["agentPost"]>;
     try {
       row = room.agentPost(s, {
@@ -1100,13 +1100,13 @@ export class AgentTools {
       });
       if (!row) throw new ToolError("Could not post the hand-off.");
       if (target) {
-        jobs.handOff(pond.id, row.id, target.id, {
+        tasks.handOff(pond.id, row.id, target.id, {
           text: body,
           ...(parent ? { parentTaskId: parent.id } : {}),
           reason: `${agentName(s)} handed it over`,
         });
       } else {
-        jobs.fromMessage(pond.id, row.id, parent?.id);
+        tasks.fromMessage(pond.id, row.id, parent?.id);
       }
     } catch (error) {
       if (error instanceof RoomError || error instanceof TaskError) throw new ToolError(error.message);
@@ -1117,11 +1117,11 @@ export class AgentTools {
       : "Posted the task to the room; Squeak is choosing who takes it (it may start a new duck).";
   }
 
-  private jobsOf(s: SessionRow): { jobs: RoomTasks; pond: { id: string; name: string } } {
-    if (!this.deps.jobs) throw new ToolError("Jobs aren't available here.");
+  private tasksOf(s: SessionRow): { tasks: RoomTasks; pond: { id: string; name: string } } {
+    if (!this.deps.tasks) throw new ToolError("Jobs aren't available here.");
     const pond = pondOf(this.deps.store, s, { lenient: true });
     if (!pond) throw new ToolError("This chat isn't in a pond, so it has no jobs.");
-    return { jobs: this.deps.jobs, pond };
+    return { tasks: this.deps.tasks, pond };
   }
 
   /**
@@ -1129,10 +1129,10 @@ export class AgentTools {
    * only when it says the Task is done (`taskDone`), and at most NOTEBOOK_PER_TASK lessons per Task.
    */
   private noteToNotebook(s: SessionRow, args: Record<string, unknown>): string {
-    const { jobs, pond } = this.jobsOf(s);
+    const { tasks, pond } = this.tasksOf(s);
     const notebook = this.deps.notebook ?? new PondNotebook(this.deps.store, this.now);
     if (typeof args.lesson !== "string" || !args.lesson.trim()) throw new ToolError("lesson is required.");
-    const working = jobs.workingTaskOf(s.id);
+    const working = tasks.workingTaskOf(s.id);
     if (!working) {
       throw new ToolError("Memory is written only at the end of a task you took from the room; you have none.");
     }
@@ -1155,19 +1155,19 @@ export class AgentTools {
     }
   }
 
-  private openJobs(s: SessionRow): string {
-    const { jobs, pond } = this.jobsOf(s);
-    const open = jobs.openFor(pond.id, s);
+  private openTasks(s: SessionRow): string {
+    const { tasks, pond } = this.tasksOf(s);
+    const open = tasks.openFor(pond.id, s);
     if (open.length === 0) return "No open jobs fit this chat.";
-    return open.map(({ job, why }) => `${job.id}: ${job.text}${why ? ` (${why})` : ""}`).join("\n");
+    return open.map(({ task, why }) => `${task.id}: ${task.text}${why ? ` (${why})` : ""}`).join("\n");
   }
 
-  private claimJob(s: SessionRow, args: Record<string, unknown>): string {
-    const { jobs, pond } = this.jobsOf(s);
+  private claimTask(s: SessionRow, args: Record<string, unknown>): string {
+    const { tasks, pond } = this.tasksOf(s);
     if (typeof args.jobId !== "string" || !args.jobId) throw new ToolError("jobId is required.");
     if (args.eta !== undefined && typeof args.eta !== "string") throw new ToolError("eta must be text.");
     try {
-      jobs.claim(s, pond.id, args.jobId, args.eta as string | undefined);
+      tasks.claim(s, pond.id, args.jobId, args.eta as string | undefined);
     } catch (error) {
       if (error instanceof TaskError) throw new ToolError(error.message);
       throw error;

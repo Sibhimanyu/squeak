@@ -38,7 +38,7 @@ function rig() {
     store.attachSessionToDuck(d.id, s.id);
     return { s, d: store.duckRow(d.id)! };
   };
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
@@ -49,7 +49,7 @@ function rig() {
   const tools = new AgentTools({
     store,
     room,
-    jobs,
+    tasks,
     notebook,
     send: async () => ({ queued: false }),
     create: async () => {
@@ -62,11 +62,11 @@ function rig() {
   const working = async (name: string, text = "please redo the settings page") => {
     const d = duck(name);
     const ask = room.personPost(pid, text);
-    const task = jobs.fromMessage(pid, ask.id);
-    await jobs.act(pid, task.id, { action: "go", duckId: d.d.id });
+    const task = tasks.fromMessage(pid, ask.id);
+    await tasks.act(pid, task.id, { action: "go", duckId: d.d.id });
     return { ...d, task };
   };
-  return { store, project, pid, notebook, jobs, tools, duck, working, room, chat };
+  return { store, project, pid, notebook, tasks, tools, duck, working, room, chat };
 }
 
 const note = (r: ReturnType<typeof rig>, sessionId: string, args: Record<string, unknown>) =>
@@ -171,7 +171,7 @@ describe("remember: Task end only", () => {
   it("refuses after the Task has ended", async () => {
     const r = rig();
     const pip = await r.working("Pip");
-    const row = r.store.roomJobRows(r.pid)[0]!;
+    const row = r.store.roomTaskRows(r.pid)[0]!;
     const task = JSON.parse(row.data);
     task.state = "done";
     r.store.saveRoomTask({
@@ -191,8 +191,8 @@ describe("the briefing and the owner", () => {
     r.notebook.add(r.pid, "Run npm run ci before pushing.", "Pip");
     const sage = r.duck("Sage");
     const ask = r.room.personPost(r.pid, "tidy the footer");
-    const task = r.jobs.fromMessage(r.pid, ask.id);
-    const text = r.jobs.briefingOf(r.pid, task, sage.d);
+    const task = r.tasks.fromMessage(r.pid, ask.id);
+    const text = r.tasks.briefingOf(r.pid, task, sage.d);
     expect(text).toContain("Pond Notebook");
     expect(text).toContain("- Run npm run ci before pushing.");
     expect(text).toMatch(/remember/);

@@ -67,7 +67,7 @@ export interface FlotillaDeps {
   supportDir: string;
   /** The Room and its Tasks, carried to Members of a shared pond (`room-sync.ts`); without them nothing is published. */
   room?: Room;
-  jobs?: RoomTasks;
+  tasks?: RoomTasks;
   /** The Pond's Memory: published to Members of a shared pond as one document (`memory-sync.ts`, the `shareMemory` flag). */
   notebook?: PondNotebook;
   /** The host's "Remove from Squeak" for a project; a local Pond's Delete runs it (PondEnding). */
@@ -237,11 +237,11 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
       })),
   });
   const roomSync =
-    deps.room && deps.jobs
+    deps.room && deps.tasks
       ? new RoomSync({
           service,
           room: deps.room,
-          jobs: deps.jobs,
+          tasks: deps.tasks,
           store: deps.store,
           ...(deps.notebook ? { notebook: deps.notebook, shareMemory: () => flag("shareMemory") } : {}),
         })

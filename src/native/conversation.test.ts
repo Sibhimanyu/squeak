@@ -205,7 +205,7 @@ describe("Room posts through the Conversation (21.1b)", () => {
     const d = store.createDuck({ projectId: project.id, name: "Pixel" });
     store.attachSessionToDuck(d.id, s.id);
     const started: Array<{ fromRoom?: Link }> = [];
-    const jobs = new RoomTasks({
+    const tasks = new RoomTasks({
       store,
       room,
       settings: () => ({ askBeforeStarting: false, maxWorkingDucks: 4 }),
@@ -219,8 +219,8 @@ describe("Room posts through the Conversation (21.1b)", () => {
       },
       call,
     });
-    jobs.attach(room as never);
-    return { room, jobs, store, started, delivered, sent, pid: project.id, session: s };
+    tasks.attach(room as never);
+    return { room, tasks, store, started, delivered, sent, pid: project.id, session: s };
   }
 
   it("a mention with a work-like phrase is exactly one delivery and no Task-suggest call", async () => {
@@ -230,17 +230,17 @@ describe("Room posts through the Conversation (21.1b)", () => {
       return '{"job":true,"text":"fix the drift in the timer"}';
     });
     r.room.personPost(r.pid, "@Pixel the timer drifts a lot, could you look into it when free?");
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect(asked).toBe(0);
     expect(r.delivered.map((x) => x.id)).toEqual([r.session.id]);
     expect(r.sent).toHaveLength(0);
-    expect(r.jobs.list(r.pid)).toHaveLength(0);
+    expect(r.tasks.list(r.pid)).toHaveLength(0);
   });
 
   it("a verb-first mention is a Task hand-off whose first turn names the post", async () => {
     const r = rig(async () => '{"job":false,"text":""}');
     const row = r.room.personPost(r.pid, "@Pixel check the clock");
-    await r.jobs.idle();
+    await r.tasks.idle();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(r.delivered).toHaveLength(0);
     expect(r.sent).toHaveLength(1);
@@ -252,7 +252,7 @@ describe("Room posts through the Conversation (21.1b)", () => {
     const r = rig(async () => '{"job":false,"text":""}');
     r.store.setArchivedAt(r.session.id, new Date().toISOString());
     const row = r.room.personPost(r.pid, "@Pixel check the clock");
-    await r.jobs.idle();
+    await r.tasks.idle();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(r.sent).toHaveLength(0);
     expect(r.started).toHaveLength(1);
@@ -263,7 +263,7 @@ describe("Room posts through the Conversation (21.1b)", () => {
     const r = rig(async () => '{"job":false,"text":""}');
     r.room.personPost(r.pid, "@Pixel thanks");
     r.room.personPost(r.pid, "make this a task: check the clock");
-    await r.jobs.idle();
+    await r.tasks.idle();
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(r.sent.every((x) => !x.fromRoom)).toBe(true);
   });

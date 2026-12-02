@@ -144,10 +144,10 @@ function optionalBranch(v: unknown): string | undefined {
 }
 
 /**
- * The one way a Duck's chat starts. Every path (the host route, the Planner, Room jobs, Duck agent tools, Git
+ * The one way a Duck's chat starts. Every path (the host route, the Planner, Room tasks, Duck agent tools, Git
  * actions) ends in `create`, the only caller of the host's low-level create; this module owns placement (which Stream,
  * Pond-wide start in the main folder, Main read-only in Git Ponds, a folder Pond's own folder), the model a new chat
- * inherits and the Duck link. Errors: `PlacementError` for requests, `TaskError` for jobs; callers map them.
+ * inherits and the Duck link. Errors: `PlacementError` for requests, `TaskError` for tasks; callers map them.
  */
 export class ChatStarter {
   constructor(private readonly o: ChatStarterOptions) {}
@@ -375,7 +375,7 @@ export class ChatStarter {
   }
 
   /**
-   * A fresh session for a duck, in the place the job names: an existing stream, a new stream off the default branch
+   * A fresh session for a duck, in the place the task names: an existing stream, a new stream off the default branch
    * (a worktree, setup scripts included), or the pond's own folder. The duck's identity rides in the session's note.
    */
   async startDuck(spec: StartSpec): Promise<SessionRow> {
@@ -418,8 +418,8 @@ export class ChatStarter {
     });
   }
 
-  /** A job's new thread: the pond's own folder (Main), the owner's default permission mode, the model of its newest chat. */
-  async jobThread(
+  /** A task's new thread: the pond's own folder (Main), the owner's default permission mode, the model of its newest chat. */
+  async taskThread(
     projectId: string,
     text: string,
     title: string,
@@ -472,7 +472,7 @@ export class ChatStarter {
     });
   }
 
-  /** A free branch for a new stream, slugged from the job text; null in a pond with no streams. */
+  /** A free branch for a new stream, slugged from the task text; null in a pond with no streams. */
   newBranch(projectId: string, text: string): string | null {
     const { store, workspaces } = this.o;
     const project = store.getProject(projectId);

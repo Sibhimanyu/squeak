@@ -52,7 +52,7 @@ function host(service: FlotillaService, enabled: { on: boolean }) {
   dirs.push(folder);
   const project = store.createProject({ name: "site", rootPath: folder, defaultBranch: "main", kind: "folder" });
   const room = new Room({ store, ownerName: () => "Sibhi" });
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
@@ -65,7 +65,7 @@ function host(service: FlotillaService, enabled: { on: boolean }) {
   const sync = new RoomSync({
     service,
     room,
-    jobs,
+    tasks,
     store,
     debounceMs: 1,
     notebook,

@@ -18,8 +18,8 @@ export interface TaskRouterHost {
   routings: Map<string, Promise<void>>;
   inflight: Set<Promise<void>>;
   now(): number;
-  get(id: string): { job: RoomTask; projectId: string } | null;
-  save(projectId: string, job: RoomTask): RoomTask;
+  get(id: string): { task: RoomTask; projectId: string } | null;
+  save(projectId: string, task: RoomTask): RoomTask;
   rules(projectId: string): StartRules;
   hasDestination(task: RoomTask): boolean;
   startSoon(projectId: string): void;
@@ -56,14 +56,14 @@ export class TaskRouter {
     if (!found) return;
     const pool = this.deciderPool(projectId);
     const result = await this.host.decider.decide(
-      found.job.text,
+      found.task.text,
       pool.map((p) => p.duck),
       { useModel },
     );
     // The person may have acted or re-routed while it ran: theirs stands.
     const now = this.host.get(taskId);
-    if (!now || now.job.state !== "waiting" || now.job.routing?.by === "person") return;
-    const job = now.job;
+    if (!now || now.task.state !== "waiting" || now.task.routing?.by === "person") return;
+    const task = now.task;
     const byId = new Map(pool.map((p) => [p.duck.id, p]));
     const refOf = (r: ScoredDuck, reason = r.reason): TaskThreadRef | null => {
       const p = byId.get(r.duckId);
@@ -71,31 +71,31 @@ export class TaskRouter {
         ? ref({ duck: p.row, session: p.session, state: p.state, score: r.score, reason, pitch: pitchOf(reason) })
         : null;
     };
-    delete job.suggestion;
-    delete job.candidates;
+    delete task.suggestion;
+    delete task.candidates;
     const chosen = result.kind === "duck" ? byId.get(result.duckId) : undefined;
     const top = result.ranked.find((r) => r.duckId === chosen?.duck.id);
     const pick = top ? refOf(top, result.reason) : null;
-    if (pick) job.suggestion = pick;
+    if (pick) task.suggestion = pick;
     const rest = result.ranked
       .filter((r) => r.duckId !== chosen?.duck.id && r.score >= 0.1)
       .slice(0, 3)
       .map((r) => refOf(r))
       .filter((r): r is TaskThreadRef => r !== null);
-    if (rest.length) job.candidates = rest;
-    job.routing = {
+    if (rest.length) task.candidates = rest;
+    task.routing = {
       kind: result.kind === "duck" && !pick ? "hatch" : result.kind,
       ...(pick && chosen ? { duckId: chosen.duck.id, name: chosen.duck.name } : {}),
       reason: result.reason,
       by: "decider",
       at: this.host.now(),
     };
-    const place = this.host.choosePlace(projectId, job.text, pick ? chosen!.row : null, pick ? chosen!.session : null);
-    if (place) job.place = place;
-    else delete job.place;
+    const place = this.host.choosePlace(projectId, task.text, pick ? chosen!.row : null, pick ? chosen!.session : null);
+    if (place) task.place = place;
+    else delete task.place;
     // The destination is set: a Task that starts at once joins the line now.
-    if (start && this.host.hasDestination(job) && !this.host.rules(projectId).askBeforeStarting) job.inLine = true;
-    const saved = this.host.save(projectId, job);
+    if (start && this.host.hasDestination(task) && !this.host.rules(projectId).askBeforeStarting) task.inLine = true;
+    const saved = this.host.save(projectId, task);
     if (saved.inLine) this.host.startSoon(projectId);
   }
 
@@ -106,7 +106,7 @@ export class TaskRouter {
     session: SessionRow | null;
     state: RoomThread["state"];
   }> {
-    const tasks = this.host.o.store.roomJobRows(projectId).map((r) => JSON.parse(r.data) as RoomTask);
+    const tasks = this.host.o.store.roomTaskRows(projectId).map((r) => JSON.parse(r.data) as RoomTask);
     return this.host.o.room.duckCandidates(projectId, 30 * 24 * 3_600_000).map((c) => {
       const texts: string[] = [];
       const add = (t: string | null | undefined): void => {

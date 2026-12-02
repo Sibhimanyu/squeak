@@ -31,7 +31,7 @@ export function discussionFor(
   selfId?: string,
 ): TaskDiscussionMessage[] {
   let boundary = 0;
-  for (const r of deps.store.roomJobRows(projectId)) {
+  for (const r of deps.store.roomTaskRows(projectId)) {
     const t = JSON.parse(r.data) as RoomTask;
     if (t.id === selfId || t.proposed || t.state === "dropped") continue;
     const seq = deps.store.roomPostById(t.messageId)?.seq ?? 0;

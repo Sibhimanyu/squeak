@@ -181,7 +181,7 @@ export interface CreateSpec {
   modelPicked?: boolean;
   /** A duck taking this session as its current place (made before the agent starts, so its note carries the duck). */
   duckId?: string;
-  /** The first message comes from the pond's room (a job): its turn is a room turn. */
+  /** The first message comes from the pond's room (a task): its turn is a room turn. */
   room?: boolean;
   /** The Room post that made this first message (a mention hand-off): its turn links back to it, like `send`'s `fromRoom`. */
   fromRoom?: { postId: string; threadId?: string };

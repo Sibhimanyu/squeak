@@ -33,7 +33,7 @@ function rig(askBeforeStarting = false) {
   };
   const sent: Array<{ id: string; text: string }> = [];
   const hatched: string[] = [];
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     settings: () => ({ askBeforeStarting, maxWorkingDucks: 4 }),
@@ -44,18 +44,18 @@ function rig(askBeforeStarting = false) {
     },
     call: async () => '{"job":false,"text":""}',
   });
-  jobs.attach(room as never);
+  tasks.attach(room as never);
   const tools = new AgentTools({
     store,
     room,
-    jobs,
+    tasks,
     send: async () => ({ queued: false }),
     create: async () => {
       throw new Error("unused");
     },
     post: () => {},
   } as never);
-  return { store, room, jobs, tools, pid: project.id, duck, woken, sent, hatched };
+  return { store, room, tasks, tools, pid: project.id, duck, woken, sent, hatched };
 }
 
 describe("a person's @mention gives work straight to that Duck", () => {
@@ -64,8 +64,8 @@ describe("a person's @mention gives work straight to that Duck", () => {
     r.duck("Sage");
     const pixel = r.duck("Pixel");
     const post = r.room.personPost(r.pid, "@Pixel fix the login page spacing");
-    await r.jobs.idle();
-    const [task] = r.jobs.list(r.pid);
+    await r.tasks.idle();
+    const [task] = r.tasks.list(r.pid);
     expect(task).toMatchObject({
       messageId: post.id,
       text: "fix the login page spacing",
@@ -81,8 +81,8 @@ describe("a person's @mention gives work straight to that Duck", () => {
     const r = rig(true);
     const pixel = r.duck("Pixel");
     r.room.personPost(r.pid, "@Pixel fix the login page spacing");
-    await r.jobs.idle();
-    expect(r.jobs.list(r.pid)[0]).toMatchObject({ state: "waiting", suggestion: { duckId: pixel.d.id } });
+    await r.tasks.idle();
+    expect(r.tasks.list(r.pid)[0]).toMatchObject({ state: "waiting", suggestion: { duckId: pixel.d.id } });
     expect(r.sent).toEqual([]);
   });
 
@@ -91,8 +91,8 @@ describe("a person's @mention gives work straight to that Duck", () => {
     const pixel = r.duck("Pixel");
     r.room.personPost(r.pid, "@Pixel thanks");
     r.room.personPost(r.pid, "@Nobody fix the login page spacing");
-    await r.jobs.idle();
-    expect(r.jobs.list(r.pid)).toEqual([]);
+    await r.tasks.idle();
+    expect(r.tasks.list(r.pid)).toEqual([]);
     // The ping still wakes the Duck the way a mention always did.
     expect(r.woken.map((w) => w.id)).toEqual([pixel.s.id]);
   });
@@ -109,14 +109,14 @@ describe("a Duck hands work on with hand_off", () => {
     const pip = r.duck("Pip");
     const sage = r.duck("Sage");
     r.room.personPost(r.pid, "@Pip rebuild the settings page now");
-    await r.jobs.idle();
-    const parent = r.jobs.list(r.pid)[0]!;
-    expect(r.jobs.get(parent.id)!.job).toMatchObject({ state: "working", handedTo: { sessionId: pip.s.id } });
+    await r.tasks.idle();
+    const parent = r.tasks.list(r.pid)[0]!;
+    expect(r.tasks.get(parent.id)!.task).toMatchObject({ state: "working", handedTo: { sessionId: pip.s.id } });
     r.sent.length = 0;
     const out = await r.tools.call(pip.s.id, "hand_off", { text: "write the settings tests", toDuck: "sage" });
     expect(out).toContain("Sage");
-    await r.jobs.idle();
-    const sub = r.jobs.list(r.pid).find((t) => t.parentTaskId)!;
+    await r.tasks.idle();
+    const sub = r.tasks.list(r.pid).find((t) => t.parentTaskId)!;
     expect(sub).toMatchObject({
       text: "write the settings tests",
       parentTaskId: parent.id,
@@ -132,7 +132,7 @@ describe("a Duck hands work on with hand_off", () => {
   it("tells the handover note once, with the handing Duck's chat, before the hand-off is posted (21.16)", async () => {
     const r = rig();
     const heard: string[] = [];
-    (r.jobs as unknown as { o: { beforeHandOff: (id: string) => void } }).o.beforeHandOff = (id: string) =>
+    (r.tasks as unknown as { o: { beforeHandOff: (id: string) => void } }).o.beforeHandOff = (id: string) =>
       heard.push(`${id}:${r.room.page(r.pid, {}).posts.some((p) => p.text.startsWith("@Sage"))}`);
     const pip = r.duck("Pip");
     r.duck("Sage");
@@ -145,8 +145,8 @@ describe("a Duck hands work on with hand_off", () => {
     const pip = r.duck("Pip");
     const out = await r.tools.call(pip.s.id, "hand_off", { text: "translate the onboarding strings to french" });
     expect(out).toMatch(/Squeak is choosing/);
-    await r.jobs.idle();
-    const t = r.jobs.list(r.pid)[0]!;
+    await r.tasks.idle();
+    const t = r.tasks.list(r.pid)[0]!;
     expect(t).toMatchObject({ routing: { kind: "hatch", by: "decider" }, state: "working" });
     expect(r.hatched).toEqual(["translate the onboarding strings to french"]);
   });
@@ -159,8 +159,8 @@ describe("a Duck hands work on with hand_off", () => {
     expect(r.store.duckRow(sage.d.id)!.state).toBe("closed");
     const out = await r.tools.call(pip.s.id, "hand_off", { text: "write the settings tests", toDuck: "Sage" });
     expect(out).toContain("Sage");
-    await r.jobs.idle();
-    const sub = r.jobs.list(r.pid).find((t) => t.routing?.kind === "duck")!;
+    await r.tasks.idle();
+    const sub = r.tasks.list(r.pid).find((t) => t.routing?.kind === "duck")!;
     expect(sub).toMatchObject({ routing: { kind: "duck", duckId: sage.d.id }, handedTo: { sessionId: sage.s.id } });
     expect(r.store.duckRow(sage.d.id)!.state).toBe("open");
   });
@@ -172,7 +172,7 @@ describe("a Duck hands work on with hand_off", () => {
     expect(await bad({ text: "do it", toDuck: "Ghost" })).toMatch(/No duck named Ghost/);
     expect(await bad({ text: "do it", toDuck: "Pip" })).toMatch(/That is you/);
     expect(await bad({ text: " " })).toMatch(/text is required/);
-    expect(r.jobs.list(r.pid)).toEqual([]);
+    expect(r.tasks.list(r.pid)).toEqual([]);
   });
 });
 
@@ -181,7 +181,7 @@ describe("a Member's @mention without the start permission", () => {
     const r = rig();
     r.duck("Sage");
     const pixel = r.duck("Pixel");
-    r.jobs.withMemberPost("m-1", { memberId: "dev-1", name: "Mira", canStart: false }, () =>
+    r.tasks.withMemberPost("m-1", { memberId: "dev-1", name: "Mira", canStart: false }, () =>
       r.room.post({
         projectId: r.pid,
         id: "m-1",
@@ -191,8 +191,8 @@ describe("a Member's @mention without the start permission", () => {
         text: "@Pixel fix the login page spacing",
       }),
     );
-    await r.jobs.idle();
-    const [task] = r.jobs.list(r.pid);
+    await r.tasks.idle();
+    const [task] = r.tasks.list(r.pid);
     expect(task).toMatchObject({
       state: "waiting",
       approval: { name: "Mira" },
@@ -200,8 +200,8 @@ describe("a Member's @mention without the start permission", () => {
     });
     expect(r.sent).toEqual([]);
     expect(r.woken).toEqual([]);
-    await r.jobs.act(r.pid, task!.id, { action: "approve" });
-    await r.jobs.idle();
-    expect(r.jobs.list(r.pid)[0]).toMatchObject({ state: "working", handedTo: { sessionId: pixel.s.id } });
+    await r.tasks.act(r.pid, task!.id, { action: "approve" });
+    await r.tasks.idle();
+    expect(r.tasks.list(r.pid)[0]).toMatchObject({ state: "working", handedTo: { sessionId: pixel.s.id } });
   });
 });

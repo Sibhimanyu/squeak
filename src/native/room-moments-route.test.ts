@@ -65,7 +65,7 @@ describe("the host's room moments route, read through the daemon's client", () =
       level: "room",
       text: "please add dark mode",
     });
-    const made = srv.jobs.fromMessage(project.id, post.id, undefined, {
+    const made = srv.tasks.fromMessage(project.id, post.id, undefined, {
       memberId: "m-aarav",
       name: "Aarav",
       canStart: false,

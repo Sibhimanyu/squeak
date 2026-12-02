@@ -210,7 +210,7 @@ function ownerHost(service: FlotillaService) {
   dirs.push(folder);
   const project = store.createProject({ name: "site", rootPath: folder, defaultBranch: "main", kind: "folder" });
   const room = new Room({ store, ownerName: () => "Sibhi", now: () => clock.t });
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
@@ -220,15 +220,15 @@ function ownerHost(service: FlotillaService) {
     enabled: () => false,
     now: () => clock.t,
   });
-  const sync = new RoomSync({ service, room, jobs, store, now: () => clock.t, debounceMs: 1 });
+  const sync = new RoomSync({ service, room, tasks, store, now: () => clock.t, debounceMs: 1 });
   sync.start();
-  return { store, project, room, jobs, sync };
+  return { store, project, room, tasks, sync };
 }
 
 function memberSync(who: Mac) {
   const store = new NativeStore(":memory:");
   const room = new Room({ store, now: () => clock.t });
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
@@ -236,7 +236,7 @@ function memberSync(who: Mac) {
     newThread: async () => ({}) as SessionRow,
     enabled: () => false,
   });
-  return new RoomSync({ service: who.service, room, jobs, store, now: () => clock.t, debounceMs: 1 });
+  return new RoomSync({ service: who.service, room, tasks, store, now: () => clock.t, debounceMs: 1 });
 }
 
 const user = (name: string): TestUser => ({

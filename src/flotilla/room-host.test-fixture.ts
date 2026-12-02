@@ -11,7 +11,7 @@ import type { SessionRow } from "../native/types.js";
 import { RoomSync } from "./room-sync.js";
 import type { FlotillaService } from "./service.js";
 
-const tasks = (store: NativeStore, room: Room) =>
+const newRoomTasks = (store: NativeStore, room: Room) =>
   new RoomTasks({
     store,
     room,
@@ -29,15 +29,15 @@ export function ownerHost(service: FlotillaService, ownerName: string, dirs: str
   dirs.push(folder);
   const project = store.createProject({ name: "site", rootPath: folder, defaultBranch: "main", kind: "folder" });
   const room = new Room({ store, ownerName: () => ownerName });
-  const jobs = tasks(store, room);
-  const sync = new RoomSync({ service, room, jobs, store, debounceMs: 1 });
+  const tasks = newRoomTasks(store, room);
+  const sync = new RoomSync({ service, room, tasks, store, debounceMs: 1 });
   sync.start();
-  return { store, project, room, jobs, sync };
+  return { store, project, room, tasks, sync };
 }
 
 /** A Member's side of the Room: reads the cloud's numbered posts and writes their own. */
 export function memberSync(service: FlotillaService): RoomSync {
   const store = new NativeStore(":memory:");
   const room = new Room({ store });
-  return new RoomSync({ service, room, jobs: tasks(store, room), store, debounceMs: 1 });
+  return new RoomSync({ service, room, tasks: newRoomTasks(store, room), store, debounceMs: 1 });
 }

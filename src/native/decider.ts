@@ -335,7 +335,7 @@ export function matchRole(raw: string | null, roles: DeciderRole[]): string | nu
   return roles.find((r) => r.name.toLowerCase() === want)?.name ?? null;
 }
 
-/** The model port over a small-model call (Haiku, the same transport the job check and titles use). */
+/** The model port over a small-model call (Haiku, the same transport the task check and titles use). */
 export function haikuDecider(call: () => TitleModelCall, timeoutMs = MODEL_TIMEOUT_MS): DeciderModelPort {
   return {
     async chooseRole(input) {

@@ -703,7 +703,7 @@ export class Room extends EventEmitter {
     const r = this.store.roomPostById(id);
     if (!r || r.projectId !== projectId) return null;
     // 21.2 (flag `roomPostThreads`): a Task's card, and any post already in a Task's thread, takes a person's reply too.
-    if (r.kind === "plan" || (flag("roomPostThreads") && (r.threadOf || this.store.roomJobRowByMessage(r.id))))
+    if (r.kind === "plan" || (flag("roomPostThreads") && (r.threadOf || this.store.roomTaskRowByMessage(r.id))))
       return r;
     return null;
   }
@@ -715,10 +715,10 @@ export class Room extends EventEmitter {
   taskThreadOf(row: Pick<RoomPostRow, "replyTo" | "threadOf">): { cardId: string; holder: string | null } | null {
     if (!flag("roomPostThreads")) return null;
     const cardId = row.threadOf ?? row.replyTo;
-    const job = cardId ? this.store.roomJobRowByMessage(cardId) : null;
-    if (!cardId || !job) return null;
+    const task = cardId ? this.store.roomTaskRowByMessage(cardId) : null;
+    if (!cardId || !task) return null;
     try {
-      const t = JSON.parse(job.data) as { state?: string; handedTo?: { sessionId?: string } };
+      const t = JSON.parse(task.data) as { state?: string; handedTo?: { sessionId?: string } };
       return { cardId, holder: t.state === "dropped" ? null : (t.handedTo?.sessionId ?? null) };
     } catch {
       return null;
@@ -852,7 +852,7 @@ export class Room extends EventEmitter {
 
   /** True when the message is a Task that was routed straight to `duckId` (an @mention hand-off). */
   private routedTo(messageId: string, duckId: string): boolean {
-    const r = this.store.roomJobRowByMessage(messageId);
+    const r = this.store.roomTaskRowByMessage(messageId);
     if (!r) return false;
     try {
       return (JSON.parse(r.data) as { routing?: { by?: string; duckId?: string } }).routing?.duckId === duckId;

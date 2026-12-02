@@ -38,7 +38,7 @@ function rig(writers?: FinishWriterPort[]) {
     return s;
   };
   const sent: string[] = [];
-  const jobs = new RoomTasks({
+  const tasks = new RoomTasks({
     store,
     room,
     send: async (_id, text) => void sent.push(text),
@@ -76,7 +76,7 @@ function rig(writers?: FinishWriterPort[]) {
       at: Date.now(),
       ...over,
     } as never);
-  return { store, project, room, chat, jobs, log, turn, row, sent, pid: project.id };
+  return { store, project, room, chat, tasks, log, turn, row, sent, pid: project.id };
 }
 
 describe("the Room feed serves only readable posts", () => {
@@ -145,16 +145,16 @@ describe("the Room feed serves only readable posts", () => {
 describe("a Task is one live item that fills in place", () => {
   async function working(r: ReturnType<typeof rig>, s: SessionRow) {
     const msg = r.room.personPost(r.pid, "fix the layout builder spacing");
-    const job = r.jobs.fromMessage(r.pid, msg.id);
-    await r.jobs.act(r.pid, job.id, { action: "go" });
+    const task = r.tasks.fromMessage(r.pid, msg.id);
+    await r.tasks.act(r.pid, task.id, { action: "go" });
     r.turn(s, "u1", 0);
-    r.jobs.reconcileJob(r.pid, r.jobs.get(job.id)!.job);
-    return job.id;
+    r.tasks.reconcileTask(r.pid, r.tasks.get(task.id)!.task);
+    return task.id;
   }
   const finish = (r: ReturnType<typeof rig>, s: SessionRow, id: string, reply: string) => {
     r.log.append(s.id, { type: "reply.done", turnId: "u1", messageId: "r1", text: reply, at: iso(0) });
     r.log.append(s.id, { type: "turn.ended", turnId: "u1", outcome: "done", at: iso(0) } as any);
-    r.jobs.reconcileJob(r.pid, r.jobs.get(id)!.job);
+    r.tasks.reconcileTask(r.pid, r.tasks.get(id)!.task);
   };
 
   it("when the Duck posted its own message, that is the summary and nothing is written for it", async () => {
@@ -164,10 +164,10 @@ describe("a Task is one live item that fills in place", () => {
     const id = await working(r, s);
     r.row(s, { text: "The spacing is fixed. Tests pass. Nothing needed from you." });
     finish(r, s, id, "Spacing fixed. Tests pass.");
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect(asked).toEqual([]);
     expect(r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)).toBeNull();
-    expect(r.jobs.list(r.pid)[0]).toMatchObject({
+    expect(r.tasks.list(r.pid)[0]).toMatchObject({
       id,
       state: "done",
       summary: "The spacing is fixed. Tests pass. Nothing needed from you.",
@@ -188,10 +188,10 @@ describe("a Task is one live item that fills in place", () => {
     const s = r.chat("Layout builder");
     const id = await working(r, s);
     const seen: any[] = [];
-    r.jobs.on("job", (f) => seen.push(f.job));
+    r.tasks.on("task", (f) => seen.push(f.task));
     finish(r, s, id, "Spacing fixed.\n\n```\nnpm test output...\n```");
-    expect(r.jobs.list(r.pid)[0]).toMatchObject({ id, state: "done" });
-    await r.jobs.idle();
+    expect(r.tasks.list(r.pid)[0]).toMatchObject({ id, state: "done" });
+    await r.tasks.idle();
     expect(prompts).toHaveLength(1);
     const post = r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)!;
     expect(post).toMatchObject({ authorKind: "agent", sessionId: s.id, kind: "message", level: "room" });
@@ -201,10 +201,10 @@ describe("a Task is one live item that fills in place", () => {
     // One item, same id, state done first and the summary filled in place after.
     expect(seen.map((j) => j.id)).toEqual(seen.map(() => id));
     expect(seen.at(-1)).toMatchObject({ state: "done", summary: post.text });
-    expect(r.jobs.list(r.pid)).toHaveLength(1);
+    expect(r.tasks.list(r.pid)).toHaveLength(1);
     // A second pass changes nothing and writes nothing more.
-    r.jobs.reconcileJob(r.pid, r.jobs.get(id)!.job);
-    await r.jobs.idle();
+    r.tasks.reconcileTask(r.pid, r.tasks.get(id)!.task);
+    await r.tasks.idle();
     expect(prompts).toHaveLength(1);
   });
 
@@ -218,7 +218,7 @@ describe("a Task is one live item that fills in place", () => {
       const s = r.chat("Layout builder");
       const id = await working(r, s);
       finish(r, s, id, "Spacing fixed. Tests pass.");
-      await r.jobs.idle();
+      await r.tasks.idle();
       expect(asks).toEqual([true]);
       const post = r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)!;
       expect(post.text).toBe("The spacing is fixed · Done\n• The gaps are even again");
@@ -238,7 +238,7 @@ describe("a Task is one live item that fills in place", () => {
       const s = r.chat("Layout builder");
       const id = await working(r, s);
       finish(r, s, id, "Spacing fixed.");
-      await r.jobs.idle();
+      await r.tasks.idle();
       const post = r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)!;
       expect(post.text).toBe("I fixed the spacing. Everything still works.");
       expect(post.card).toBeNull();
@@ -255,16 +255,16 @@ describe("a Task is one live item that fills in place", () => {
     const s = r.chat("Layout builder");
     const id = await working(r, s);
     finish(r, s, id, "All fine.");
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect(r.store.roomPostById(`${FINISH_ID_PREFIX}${id}`)!.text).toBe("Haiku wrote it. It works.");
 
     const q = rig([none, { write: async () => Promise.reject(new Error("down")) }]);
     const t = q.chat("Layout builder");
     const qid = await working(q, t);
     finish(q, t, qid, "All fine.");
-    await q.jobs.idle();
+    await q.tasks.idle();
     expect(q.store.roomPostById(`${FINISH_ID_PREFIX}${qid}`)).toBeNull();
-    expect(q.jobs.list(q.pid)[0]).toMatchObject({ state: "done", summary: "All fine." });
+    expect(q.tasks.list(q.pid)[0]).toMatchObject({ state: "done", summary: "All fine." });
   });
 
   it("the written message never wakes a Duck it names", async () => {
@@ -275,7 +275,7 @@ describe("a Task is one live item that fills in place", () => {
     r.chat("Wren");
     const id = await working(r, s);
     finish(r, s, id, "Done.");
-    await r.jobs.idle();
+    await r.tasks.idle();
     expect(woken).toEqual([]);
   });
 });

@@ -14,22 +14,22 @@ import {
   ago,
   asksForTask,
   looksImperative,
-  parseJobCheck,
+  parseTaskCheck,
   stripMention,
   stripTaskPhrase,
   taskTitle,
   tokens,
   wordCount,
-  JOB_CHECK_SYSTEM,
+  TASK_CHECK_SYSTEM,
   type Scored,
 } from "./room-task-text.js";
 import {
-  JOB_CHECK_PER_HOUR,
-  JOB_CLAIMS_PER_HOUR,
-  JOB_CONTINUE_SCORE,
-  JOB_LISTED_MS,
-  JOB_MATCH_WINDOW_MS,
-  JOB_MIN_SCORE,
+  TASK_CHECK_PER_HOUR,
+  TASK_CLAIMS_PER_HOUR,
+  TASK_CONTINUE_SCORE,
+  TASK_LISTED_MS,
+  TASK_MATCH_WINDOW_MS,
+  TASK_MIN_SCORE,
   MIN_WORDS,
   TaskError,
   type RoomTask,
@@ -59,12 +59,12 @@ import type { TaskDocumentRef } from "../shared/room-documents.js";
 // The shapes, limits and pure helpers moved out (05.5); every name that was exported here still is.
 export type { TaskState } from "../shared/room-documents.js";
 export {
-  JOB_CHECK_PER_HOUR,
-  JOB_CLAIMS_PER_HOUR,
-  JOB_CONTINUE_SCORE,
-  JOB_LISTED_MS,
-  JOB_MATCH_WINDOW_MS,
-  JOB_MIN_SCORE,
+  TASK_CHECK_PER_HOUR,
+  TASK_CLAIMS_PER_HOUR,
+  TASK_CONTINUE_SCORE,
+  TASK_LISTED_MS,
+  TASK_MATCH_WINDOW_MS,
+  TASK_MIN_SCORE,
   TASK_DISCUSSION_WINDOW_MS,
   TASK_UNBOUND_MS,
   TaskError,
@@ -81,9 +81,9 @@ export {
 export {
   ago,
   asksForTask,
-  JOB_CHECK_SYSTEM,
+  TASK_CHECK_SYSTEM,
   looksImperative,
-  parseJobCheck,
+  parseTaskCheck,
   stripMention,
   stripTaskPhrase,
   taskTitle,
@@ -91,7 +91,7 @@ export {
   wordCount,
 } from "./room-task-text.js";
 
-/** Emits `job` `{ projectId, job }` for every create or change. */
+/** Emits `task` `{ projectId, task }` for every create or change. */
 export class RoomTasks extends EventEmitter {
   private readonly now: () => number;
   private readonly checks = new Map<string, number[]>();
@@ -126,7 +126,7 @@ export class RoomTasks extends EventEmitter {
       inflight: this.inflight,
       now: () => this.now(),
       get: (id) => this.get(id),
-      save: (projectId, job) => this.save(projectId, job),
+      save: (projectId, task) => this.save(projectId, task),
     });
     this.line = new TaskLine({
       o,
@@ -141,7 +141,7 @@ export class RoomTasks extends EventEmitter {
       inflight: this.inflight,
       now: () => this.now(),
       get: (id) => this.get(id),
-      save: (projectId, job) => this.save(projectId, job),
+      save: (projectId, task) => this.save(projectId, task),
       rules: (projectId) => this.rules(projectId),
       hasDestination: (task) => this.hasDestination(task),
       startSoon: (projectId) => this.startSoon(projectId),
@@ -154,7 +154,7 @@ export class RoomTasks extends EventEmitter {
       routings: this.routings,
       now: () => this.now(),
       get: (id) => this.get(id),
-      save: (projectId, job) => this.save(projectId, job),
+      save: (projectId, task) => this.save(projectId, task),
       routed: (taskId) => this.routed(taskId),
       rules: (projectId) => this.rules(projectId),
       hasDestination: (task) => this.hasDestination(task),
@@ -162,8 +162,8 @@ export class RoomTasks extends EventEmitter {
       startWaiting: (projectId) => this.startWaiting(projectId),
       choosePlace: (projectId, text, duck, session) => this.choosePlace(projectId, text, duck, session),
       briefingOf: (projectId, task, duck) => this.briefingOf(projectId, task, duck),
-      pickedUp: (job) => this.pickedUp(job),
-      reconcileJob: (projectId, job) => this.reconcileJob(projectId, job),
+      pickedUp: (task) => this.pickedUp(task),
+      reconcileTask: (projectId, task) => this.reconcileTask(projectId, task),
     });
   }
 
@@ -171,83 +171,83 @@ export class RoomTasks extends EventEmitter {
 
   /** Open Tasks (waiting, working, blocked) plus those updated in the last 24 h, oldest first (newest last). */
   list(projectId: string): RoomTaskItem[] {
-    const cutoff = this.now() - JOB_LISTED_MS;
+    const cutoff = this.now() - TASK_LISTED_MS;
     return this.o.store
-      .roomJobRows(projectId)
+      .roomTaskRows(projectId)
       .map((r) => JSON.parse(r.data) as RoomTask)
       .filter((j) => j.state === "waiting" || j.state === "working" || j.state === "blocked" || j.updatedAt >= cutoff)
       .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
       .slice(-50)
-      .map((j) => this.item(j.state === "working" ? this.reconcileJob(projectId, j) : j));
+      .map((j) => this.item(j.state === "working" ? this.reconcileTask(projectId, j) : j));
   }
 
   /** The feed item of a Task: the Task, its owner Duck by its current name, where to open it, and on done its summary. */
-  item(job: RoomTask): RoomTaskItem {
-    const to = job.handedTo;
-    const thread = this.threadFields(job);
-    if (!to) return { ...job, ...thread };
-    const documents = this.documentsOf(job);
+  item(task: RoomTask): RoomTaskItem {
+    const to = task.handedTo;
+    const thread = this.threadFields(task);
+    if (!to) return { ...task, ...thread };
+    const documents = this.documentsOf(task);
     const name = (
       to.duckId ? this.o.store.duckRow(to.duckId)?.name : this.o.store.duckBySession(to.sessionId)?.name
     )?.trim();
     const bare = to.turnId?.startsWith(`${to.sessionId}:`) ? to.turnId.slice(to.sessionId.length + 1) : to.turnId;
     return {
-      ...job,
+      ...task,
       ...thread,
       ...(documents.length > 0 ? { documents } : {}),
-      ...(job.state === "done" && !job.summary && job.result ? { summary: job.result } : {}),
+      ...(task.state === "done" && !task.summary && task.result ? { summary: task.result } : {}),
       owner: { ...(to.duckId ? { duckId: to.duckId } : {}), name: name || to.title, sessionId: to.sessionId },
       open: { sessionId: to.sessionId, ...(bare ? { turnId: bare } : {}) },
     };
   }
 
   /** 19.12 (flag `roomPostThreads`): the Task's documents, newest first; empty when off or none. */
-  private documentsOf(job: RoomTask): TaskDocumentRef[] {
-    if (!flag("roomPostThreads") || !job.handedTo) return [];
-    return taskDocuments(this.o.store.roomDocumentPostsBySession(job.handedTo.sessionId, job.createdAt));
+  private documentsOf(task: RoomTask): TaskDocumentRef[] {
+    if (!flag("roomPostThreads") || !task.handedTo) return [];
+    return taskDocuments(this.o.store.roomDocumentPostsBySession(task.handedTo.sessionId, task.createdAt));
   }
 
   /** 19.2 (flag `roomPostThreads`): the card's reply count and its newest reply; nothing while the thread is empty. */
-  private threadFields(job: RoomTask): Pick<RoomTaskItem, "replyCount" | "lastReply"> {
+  private threadFields(task: RoomTask): Pick<RoomTaskItem, "replyCount" | "lastReply"> {
     if (!flag("roomPostThreads")) return {};
-    const { count, last } = this.o.store.threadReplyStats(job.messageId);
+    const { count, last } = this.o.store.threadReplyStats(task.messageId);
     if (count === 0 || !last) return {};
     return { replyCount: count, lastReply: { at: last.at, by: last.authorName, text: last.text.slice(0, 200) } };
   }
 
   /** 19.2: the Duck took the Task up: a 👀 on the card instead of a "took it" line. */
-  private pickedUp(job: RoomTask): void {
-    const to = job.handedTo;
-    if (to) this.o.room.react(job.messageId, to.duckId ?? to.sessionId, "👀");
+  private pickedUp(task: RoomTask): void {
+    const to = task.handedTo;
+    if (to) this.o.room.react(task.messageId, to.duckId ?? to.sessionId, "👀");
   }
 
-  get(id: string): { job: RoomTask; projectId: string } | null {
-    const r = this.o.store.roomJobRow(id);
-    return r ? { job: JSON.parse(r.data) as RoomTask, projectId: r.projectId } : null;
+  get(id: string): { task: RoomTask; projectId: string } | null {
+    const r = this.o.store.roomTaskRow(id);
+    return r ? { task: JSON.parse(r.data) as RoomTask, projectId: r.projectId } : null;
   }
 
-  private save(projectId: string, job: RoomTask): RoomTask {
-    job.updatedAt = Math.max(this.now(), job.updatedAt);
+  private save(projectId: string, task: RoomTask): RoomTask {
+    task.updatedAt = Math.max(this.now(), task.updatedAt);
     this.o.store.saveRoomTask({
-      id: job.id,
+      id: task.id,
       projectId,
-      messageId: job.messageId,
-      data: JSON.stringify(job),
-      updatedAt: job.updatedAt,
+      messageId: task.messageId,
+      data: JSON.stringify(task),
+      updatedAt: task.updatedAt,
     });
-    this.emit("job", { projectId, job: this.item(job) });
-    return job;
+    this.emit("task", { projectId, task: this.item(task) });
+    return task;
   }
 
-  // ---- making jobs ----
+  // ---- making tasks ----
 
   /** Watches the room: every person message gets the background check. Returns the detach. */
   attach(host: HostEvents): () => void {
     const onPost = (p: RoomPostRow): void => {
       // 19.2: a reply in a Task's thread changes its card (count, newest reply).
       if (p.threadOf && flag("roomPostThreads")) {
-        const card = this.o.store.roomJobRowByMessage(p.threadOf);
-        if (card) this.emit("job", { projectId: card.projectId, job: this.item(JSON.parse(card.data) as RoomTask) });
+        const card = this.o.store.roomTaskRowByMessage(p.threadOf);
+        if (card) this.emit("task", { projectId: card.projectId, task: this.item(JSON.parse(card.data) as RoomTask) });
       }
       if (p.authorKind !== "person" || p.kind !== "message" || p.level !== "room") return;
       // The Conversation's table says what the post is for; a mention or a thread comment is delivered by the Room,
@@ -295,11 +295,11 @@ export class RoomTasks extends EventEmitter {
     if (!(this.o.enabled ?? (() => flag("roomJobs")))()) return;
     const text = post.text.trim();
     if (wordCount(text) < MIN_WORDS && !looksImperative(text)) return;
-    if (this.o.store.roomJobRowByMessage(post.id)) return;
+    if (this.o.store.roomTaskRowByMessage(post.id)) return;
     const hour = this.now() - 3_600_000;
     const recent = (this.checks.get(post.projectId) ?? []).filter((t) => t > hour);
     this.checks.set(post.projectId, recent);
-    if (recent.length >= JOB_CHECK_PER_HOUR) return;
+    if (recent.length >= TASK_CHECK_PER_HOUR) return;
     recent.push(this.now());
     const run = this.runCheck(post)
       .catch((error) => logger.warn("room job check failed", { error: String(error) }))
@@ -321,7 +321,7 @@ export class RoomTasks extends EventEmitter {
     const call = (this.call ??= defaultTitleCall());
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), this.o.timeoutMs ?? TITLE_TIMEOUT_MS);
-    let answer: { job: boolean; text: string } | null;
+    let answer: { task: boolean; text: string } | null;
     try {
       const timedOut = new Promise<never>((_, reject) =>
         abort.signal.addEventListener("abort", () => reject(new Error("job check timed out")), { once: true }),
@@ -329,20 +329,20 @@ export class RoomTasks extends EventEmitter {
       const raw = await Promise.race([
         call({
           prompt: `Message:\n${post.text.slice(0, 1500)}${this.attachmentNote(post.id)}\n\nJSON:`,
-          system: JOB_CHECK_SYSTEM,
+          system: TASK_CHECK_SYSTEM,
           signal: abort.signal,
         }),
         timedOut,
       ]);
-      answer = parseJobCheck(raw);
+      answer = parseTaskCheck(raw);
     } catch {
       answer = null;
     } finally {
       clearTimeout(timer);
     }
-    if (!answer?.job) return;
-    // The person may have made it a job by hand while the call ran.
-    if (this.o.store.roomJobRowByMessage(post.id)) return;
+    if (!answer?.task) return;
+    // The person may have made it a task by hand while the call ran.
+    if (this.o.store.roomTaskRowByMessage(post.id)) return;
     this.create(post.projectId, post.id, answer.text.trim() || post.text, { proposed: true });
   }
 
@@ -362,7 +362,7 @@ export class RoomTasks extends EventEmitter {
       if (wordCount(rest) < MIN_WORDS && !looksImperative(rest)) return false;
       // A question to a Duck ("are you done?") is a nudge it answers in the Room, not work to track.
       if (/\?\s*$/.test(rest.trim()) && !looksImperative(rest)) return false;
-      if (this.o.store.roomJobRowByMessage(post.id)) return true;
+      if (this.o.store.roomTaskRowByMessage(post.id)) return true;
       this.handOff(post.projectId, post.id, duck.id, { text: rest, reason: "you @mentioned it" });
       return true;
     } catch (error) {
@@ -430,7 +430,7 @@ export class RoomTasks extends EventEmitter {
     if (!post || post.projectId !== projectId || post.kind !== "message") {
       throw new TaskError("That isn't a message in this pond's room.", 404);
     }
-    if (this.o.store.roomJobRowByMessage(messageId)) throw new TaskError("That message is already a task.", 409);
+    if (this.o.store.roomTaskRowByMessage(messageId)) throw new TaskError("That message is already a task.", 409);
     const duck = this.o.store.duckRow(duckId);
     if (!duck || duck.projectId !== projectId) throw new TaskError("That duck isn't in this pond.", 409);
     if (o.parentTaskId) {
@@ -483,7 +483,7 @@ export class RoomTasks extends EventEmitter {
       const parent = this.get(parentTaskId);
       if (!parent || parent.projectId !== projectId) throw new TaskError("That parent Task isn't in this pond.", 404);
     }
-    const existing = this.o.store.roomJobRowByMessage(messageId);
+    const existing = this.o.store.roomTaskRowByMessage(messageId);
     if (existing) {
       const task = JSON.parse(existing.data) as RoomTask;
       if (task.state === "dropped") {
@@ -565,7 +565,7 @@ export class RoomTasks extends EventEmitter {
     if (!text) text = "See the discussion in the room.";
     // Tasks line up by creation time, so two made in the same millisecond must not tie (the line starts them in order).
     const newest = this.o.store
-      .roomJobRows(projectId)
+      .roomTaskRows(projectId)
       .reduce((m, r) => Math.max(m, (JSON.parse(r.data) as RoomTask).createdAt), 0);
     const at = Math.max(this.now(), newest + 1);
     const task: RoomTask = {
@@ -653,7 +653,7 @@ export class RoomTasks extends EventEmitter {
   // ---- places ----
 
   /**
-   * Where a job runs. A duck that already works in a stream whose recent turns match the job strongly continues
+   * Where a task runs. A duck that already works in a stream whose recent turns match the task strongly continues
    * there; anything else goes to a new stream off the default branch (a plain-folder pond has no streams: absent).
    */
   choosePlace(
@@ -665,12 +665,12 @@ export class RoomTasks extends EventEmitter {
     const project = this.o.store.getProject(projectId);
     if (!project || project.kind === "folder") return undefined;
     const here = this.o.room.placeOf(session);
-    if (here && duck && this.streamScore(session!, tokens(text)) >= JOB_CONTINUE_SCORE) return here;
+    if (here && duck && this.streamScore(session!, tokens(text)) >= TASK_CONTINUE_SCORE) return here;
     const branch = this.o.newBranch?.(projectId, text);
     return branch ? { kind: "new", branch } : undefined;
   }
 
-  /** How well a chat's stream (title, branch) and its last turns fit a job's words. */
+  /** How well a chat's stream (title, branch) and its last turns fit a task's words. */
   private streamScore(session: SessionRow, want: Set<string>): number {
     const ws = session.workspaceId ? this.o.store.getWorkspace(session.workspaceId) : null;
     const named = tokens(`${session.title ?? ""} ${ws?.title ?? ""} ${ws?.branch.replace(/[-_/]+/g, " ") ?? ""}`);
@@ -691,7 +691,7 @@ export class RoomTasks extends EventEmitter {
     if (want.size === 0) return [];
     const marks = this.o.store.latestRoomMarks(projectId);
     const out: Scored[] = [];
-    for (const c of this.o.room.duckCandidates(projectId, JOB_MATCH_WINDOW_MS)) {
+    for (const c of this.o.room.duckCandidates(projectId, TASK_MATCH_WINDOW_MS)) {
       const hit = this.score(
         c.duck,
         c.session,
@@ -700,12 +700,12 @@ export class RoomTasks extends EventEmitter {
         want,
         c.session ? marks.get(c.session.id)?.working?.text : undefined,
       );
-      if (hit && hit.score >= JOB_MIN_SCORE) out.push(hit);
+      if (hit && hit.score >= TASK_MIN_SCORE) out.push(hit);
     }
     return out.sort((a, b) => b.score - a.score || a.duck.id.localeCompare(b.duck.id));
   }
 
-  /** How well one duck fits a job's words (name, role, chat title, notebook, last turns), with a phrase for why. */
+  /** How well one duck fits a task's words (name, role, chat title, notebook, last turns), with a phrase for why. */
   score(
     duck: DuckRow,
     session: SessionRow | null,
@@ -744,7 +744,7 @@ export class RoomTasks extends EventEmitter {
       }
     }
     const age = this.now() - at;
-    const recency = age <= 3_600_000 ? 1 : age <= JOB_LISTED_MS ? 0.6 : age <= 3 * JOB_LISTED_MS ? 0.3 : 0;
+    const recency = age <= 3_600_000 ? 1 : age <= TASK_LISTED_MS ? 0.6 : age <= 3 * TASK_LISTED_MS ? 0.3 : 0;
     const phrase = (words: string[]): string => words.slice(0, 3).join(" ");
     let reason: string;
     let pitch: string;
@@ -760,45 +760,49 @@ export class RoomTasks extends EventEmitter {
       reason = `its thread is about ${phrase(matched)}`;
       pitch = `have a thread about ${phrase(matched)}`;
     }
-    return { duck, session, state, score: raw + (raw >= JOB_MIN_SCORE ? recency : 0), reason, pitch };
+    return { duck, session, state, score: raw + (raw >= TASK_MIN_SCORE ? recency : 0), reason, pitch };
   }
 
-  /** Suggested jobs of this pond, best fit for `session`'s duck first (the agent's `open_jobs`). */
-  openFor(projectId: string, session: SessionRow): Array<{ job: RoomTask; why: string }> {
+  /** Suggested tasks of this pond, best fit for `session`'s duck first (the agent's `open_jobs`). */
+  openFor(projectId: string, session: SessionRow): Array<{ task: RoomTask; why: string }> {
     const marks = this.o.store.latestRoomMarks(projectId);
-    const me = this.o.room.duckCandidates(projectId, JOB_MATCH_WINDOW_MS).find((c) => c.session?.id === session.id);
+    const me = this.o.room.duckCandidates(projectId, TASK_MATCH_WINDOW_MS).find((c) => c.session?.id === session.id);
     if (!me) return [];
-    const out: Array<{ job: RoomTask; why: string; score: number }> = [];
-    for (const job of this.list(projectId)) {
-      if (job.state !== "waiting" || job.approval) continue;
-      if (job.claim && job.claim.status !== "denied" && job.claim.sessionId !== session.id) continue;
-      if (job.claim?.status === "denied" && job.claim.sessionId === session.id) continue;
+    const out: Array<{ task: RoomTask; why: string; score: number }> = [];
+    for (const task of this.list(projectId)) {
+      if (task.state !== "waiting" || task.approval) continue;
+      if (task.claim && task.claim.status !== "denied" && task.claim.sessionId !== session.id) continue;
+      if (task.claim?.status === "denied" && task.claim.sessionId === session.id) continue;
       const hit = this.score(
         me.duck,
         me.session,
         me.state,
         me.at,
-        tokens(job.text),
+        tokens(task.text),
         marks.get(session.id)?.working?.text,
       );
-      const named = job.suggestion?.duckId
-        ? job.suggestion.duckId === me.duck.id
-        : job.suggestion?.sessionId === session.id;
-      if (!named && (!hit || hit.score < JOB_MIN_SCORE / 2)) continue;
-      out.push({ job, why: hit?.reason ?? job.suggestion?.reason ?? "", score: (hit?.score ?? 0) + (named ? 10 : 0) });
+      const named = task.suggestion?.duckId
+        ? task.suggestion.duckId === me.duck.id
+        : task.suggestion?.sessionId === session.id;
+      if (!named && (!hit || hit.score < TASK_MIN_SCORE / 2)) continue;
+      out.push({
+        task,
+        why: hit?.reason ?? task.suggestion?.reason ?? "",
+        score: (hit?.score ?? 0) + (named ? 10 : 0),
+      });
     }
-    return out.sort((a, b) => b.score - a.score).map(({ job, why }) => ({ job, why }));
+    return out.sort((a, b) => b.score - a.score).map(({ task, why }) => ({ task, why }));
   }
 
   // ---- claims (agents) ----
 
-  claim(session: SessionRow, projectId: string, jobId: string, eta?: string): RoomTask {
-    const found = this.get(jobId);
+  claim(session: SessionRow, projectId: string, taskId: string, eta?: string): RoomTask {
+    const found = this.get(taskId);
     if (!found || found.projectId !== projectId) throw new TaskError("No such job in this pond.", 404);
-    const job = found.job;
-    if (job.state !== "waiting") throw new TaskError("That task is no longer open.", 409);
-    if (job.approval) throw new TaskError("That task is waiting for the Owner's approval.", 409);
-    const c = job.claim;
+    const task = found.task;
+    if (task.state !== "waiting") throw new TaskError("That task is no longer open.", 409);
+    if (task.approval) throw new TaskError("That task is waiting for the Owner's approval.", 409);
+    const c = task.claim;
     if (c && c.sessionId === session.id) {
       throw new TaskError(
         c.status === "denied"
@@ -811,12 +815,12 @@ export class RoomTasks extends EventEmitter {
     const hour = this.now() - 3_600_000;
     const recent = (this.claims.get(session.id) ?? []).filter((t) => t > hour);
     this.claims.set(session.id, recent);
-    if (recent.length >= JOB_CLAIMS_PER_HOUR)
+    if (recent.length >= TASK_CLAIMS_PER_HOUR)
       throw new TaskError("This chat has asked for enough jobs this hour.", 429);
     recent.push(this.now());
     const cleanEta = eta?.replace(/\s+/g, " ").trim().slice(0, 60);
     const duck = this.o.store.duckBySession(session.id);
-    job.claim = {
+    task.claim = {
       sessionId: session.id,
       ...(duck ? { duckId: duck.id } : {}),
       title: session.title ?? "Untitled",
@@ -824,13 +828,13 @@ export class RoomTasks extends EventEmitter {
       at: this.now(),
       status: "asking",
     };
-    return this.save(projectId, job);
+    return this.save(projectId, task);
   }
 
   // ---- the person's actions (room-task-act.ts) ----
 
-  act(projectId: string, jobId: string, body: Record<string, unknown>): Promise<RoomTask> {
-    return this.actions.act(projectId, jobId, body);
+  act(projectId: string, taskId: string, body: Record<string, unknown>): Promise<RoomTask> {
+    return this.actions.act(projectId, taskId, body);
   }
 
   // ---- following the handed turn (room-task-turns.ts) ----
@@ -844,8 +848,8 @@ export class RoomTasks extends EventEmitter {
   }
 
   /** Binds a working Task to the turn its text started, and follows that turn to its end. Saves only on change. */
-  reconcileJob(projectId: string, job: RoomTask): RoomTask {
-    return this.turns.reconcileJob(projectId, job);
+  reconcileTask(projectId: string, task: RoomTask): RoomTask {
+    return this.turns.reconcileTask(projectId, task);
   }
 
   /** The Task this chat is working now (the one it took from the Room), with its pond; null when it has none. */

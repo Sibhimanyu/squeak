@@ -1925,10 +1925,10 @@ export class NativeStore {
     );
   }
 
-  private jobsReady = false;
+  private tasksReady = false;
 
-  private jobsTable(): void {
-    if (this.jobsReady) return;
+  private tasksTable(): void {
+    if (this.tasksReady) return;
     // Created here, not as a migration (like room_backfill): a Task is JSON the room-tasks module owns. The table was
     // `room_jobs` before Tasks: it is renamed once and its rows are mapped to the Task states.
     const hasOld = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='room_jobs'").get();
@@ -1943,7 +1943,7 @@ export class NativeStore {
       const next = taskFromJobData(r.data as string);
       if (next) this.db.prepare("UPDATE room_tasks SET data=? WHERE id=?").run(next, r.id as string);
     }
-    this.jobsReady = true;
+    this.tasksReady = true;
   }
 
   private attachmentsReady = false;
@@ -2003,7 +2003,7 @@ export class NativeStore {
   }
 
   saveRoomTask(row: { id: string; projectId: string; messageId: string; data: string; updatedAt: number }): void {
-    this.jobsTable();
+    this.tasksTable();
     this.db
       .prepare(
         `INSERT INTO room_tasks (id, project_id, message_id, data, updated_at) VALUES (?,?,?,?,?)
@@ -2012,23 +2012,23 @@ export class NativeStore {
       .run(row.id, row.projectId, row.messageId, row.data, row.updatedAt);
   }
 
-  roomJobRows(projectId: string): Array<{ id: string; projectId: string; messageId: string; data: string }> {
-    this.jobsTable();
+  roomTaskRows(projectId: string): Array<{ id: string; projectId: string; messageId: string; data: string }> {
+    this.tasksTable();
     return (
       this.db.prepare("SELECT * FROM room_tasks WHERE project_id=? ORDER BY updated_at ASC").all(projectId) as Row[]
-    ).map(jobRow);
+    ).map(taskRow);
   }
 
-  roomJobRow(id: string): { id: string; projectId: string; messageId: string; data: string } | null {
-    this.jobsTable();
+  roomTaskRow(id: string): { id: string; projectId: string; messageId: string; data: string } | null {
+    this.tasksTable();
     const r = this.db.prepare("SELECT * FROM room_tasks WHERE id=?").get(id) as Row | undefined;
-    return r ? jobRow(r) : null;
+    return r ? taskRow(r) : null;
   }
 
-  roomJobRowByMessage(messageId: string): { id: string; projectId: string; messageId: string; data: string } | null {
-    this.jobsTable();
+  roomTaskRowByMessage(messageId: string): { id: string; projectId: string; messageId: string; data: string } | null {
+    this.tasksTable();
     const r = this.db.prepare("SELECT * FROM room_tasks WHERE message_id=?").get(messageId) as Row | undefined;
-    return r ? jobRow(r) : null;
+    return r ? taskRow(r) : null;
   }
 
   private ducksReady = false;
@@ -2574,8 +2574,8 @@ const JOB_STATUS_TO_STATE: Record<string, string> = {
 };
 
 /**
- * A pre-Task job row's JSON as a Task's (status becomes state, outcomeText becomes result, a title and no discussion);
- * null when the row already is a Task. A suggested job stays a proposal until the person acts on it.
+ * A pre-Task task row's JSON as a Task's (status becomes state, outcomeText becomes result, a title and no discussion);
+ * null when the row already is a Task. A suggested task stays a proposal until the person acts on it.
  */
 export function taskFromJobData(data: string): string | null {
   let o: Record<string, unknown>;
@@ -2600,7 +2600,7 @@ export function taskFromJobData(data: string): string | null {
   });
 }
 
-function jobRow(r: Row): { id: string; projectId: string; messageId: string; data: string } {
+function taskRow(r: Row): { id: string; projectId: string; messageId: string; data: string } {
   return {
     id: r.id as string,
     projectId: r.project_id as string,

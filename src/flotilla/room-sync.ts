@@ -130,7 +130,7 @@ export interface MemberRoomPage {
 export interface RoomSyncOptions {
   service: FlotillaService;
   room: Room;
-  jobs: RoomTasks;
+  tasks: RoomTasks;
   store: NativeStore;
   /** The Pond's Memory, published to Members as one document (10.1c); without it nothing of the Memory is published. */
   notebook?: PondNotebook;
@@ -180,7 +180,7 @@ export class RoomSync extends EventEmitter {
     this.o.room.on("post", onPost);
     this.o.room.on("post-updated", onPost);
     this.o.room.on("thread", onThread);
-    this.o.jobs.on("job", onTask);
+    this.o.tasks.on("task", onTask);
     this.o.service.on("pass", onPass);
     this.o.service.on("line", onLine);
     // The Pond's Memory changed (a Duck remembered, the Owner edited): its one document is republished.
@@ -211,7 +211,7 @@ export class RoomSync extends EventEmitter {
       () => this.o.room.off("post", onPost),
       () => this.o.room.off("post-updated", onPost),
       () => this.o.room.off("thread", onThread),
-      () => this.o.jobs.off("job", onTask),
+      () => this.o.tasks.off("task", onTask),
       () => this.o.service.off("pass", onPass),
     );
   }
@@ -439,7 +439,7 @@ export class RoomSync extends EventEmitter {
           if (doc.task) {
             // "Make task": the Owner's Task rules, with the approval gate for a Member without the start permission.
             try {
-              this.o.jobs.fromMessage(port.projectId!, doc.task.messageId, undefined, origin);
+              this.o.tasks.fromMessage(port.projectId!, doc.task.messageId, undefined, origin);
               applied += 1;
               return `task:${doc.task.messageId}`;
             } catch (error) {
@@ -450,7 +450,7 @@ export class RoomSync extends EventEmitter {
           const postId = `m-${doc.id}`;
           const files = await this.fetchFiles(port, doc.blobs);
           try {
-            this.o.jobs.withMemberPost(postId, origin, () =>
+            this.o.tasks.withMemberPost(postId, origin, () =>
               this.o.room.post({
                 projectId: port.projectId!,
                 id: postId,
@@ -586,7 +586,7 @@ export class RoomSync extends EventEmitter {
       known.delete(id);
     }
     const tasks = new Map<string, RoomTaskDoc>();
-    for (const t of this.o.jobs.list(projectId)) {
+    for (const t of this.o.tasks.list(projectId)) {
       const doc = taskDocOf(t);
       if (doc) tasks.set(taskDocId(doc.id), doc);
     }
