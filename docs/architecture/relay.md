@@ -27,6 +27,16 @@ Depth is judged by interface width against implementation.
   `appsail/server.js`, `test/transport.ts`. **Shallow and a god file.** The interface is small, but one closure holds about
   50 `handle*` functions, 12 `*_PK` constants, 65 `deps.people` guards and 72 raw `deps.store.*` calls. The header comment
   (`:1`-`:103`) is the only route table.
+- **routes-<family>.js** (04.9; account, invites, people, devices, avatar, zoho, blobs, pond-store, stream; `routes-` because
+  `people.js` and `blobs.js` are taken). Each exports `ROUTES`, a table of `{id, stage, match(c), run(ctx, c)}` where
+  `c = {req, res, url, route, method, who, mac}` and `who` is the principal. handler.js `handle` keeps the version gate,
+  `authenticate`, the rate limit, the Cliq write-only gate and the guest/401 gates, and runs the stages in order: `open`
+  (before authenticate), `account` (after the rate limit), the Cliq gate, `scoped`, the guest and 401 gates, `keyed`, then 404. A family file never reads a raw header; `credentialsOf(req)` in handler.js is the one place that does (and
+  `accountUser`, `accountOf` and `handleZohoPhoto` now take their credentials from it). The small bodies (`/me`,
+  `/account/handoff`, `/account/names`, the Mac-key admin calls, `/doc`, `/list`, `/changes`, `/pond-token`, `/pond-revoke`,
+  `/ping`, `/live/*`, `/token`) moved into the family files; the large `handle*` functions stay in the handler.js closure and
+  are reached through `ctx`. There is no quota route: quota is enforced in `handle`. Pinned by `test/route-coverage.test.ts`
+  (every route, no credentials and relay key) and `test/route-tables.test.ts` (each route once, no raw header).
 - **people.js** (870) with **people-datastore.js** (120), **people-memory.js** (75), **people-schema.json**. Owns the people
   rules: accounts, devices, push tokens, Ponds, memberships, slots, invitations, the 10-person cap. Interface:
   `createPeople({tables, now})` returns about 35 methods (`upsertAccount`, `addMember`, `removeMember`, `setRole`, `invite`,
@@ -253,6 +263,7 @@ Ranked by leverage per risk. 1 helps 2 and 3.
    an `if` ladder. Deletes the 1,000 lines of closure state sharing; keeps `createRelay(deps)` as the public interface.
    - Tests: auth matrix (each credential against each route family) as one test, today scattered over 25 files.
    - Risk: medium and mechanical; the route tests and people journey guard it. Depends on 1 for the people routes.
+   - Status: the ladder moved in 04.9 (see `routes-<family>.js` above); the `handle*` bodies are still in handler.js.
 3. **One `kinds` module.** Derive `FEED_KINDS`, `POND_KINDS`, write scopes, relay-owned and no-key-put sets from one table in
    `kinds.json` (`{kind, family: "pond"|"phone"|"relay-owned", feed, scopes:[...], keyPut}`), plus the shared id regexes
    (`POND`, `USER_ID`, `normEmail`, `EMAIL`, `INVITE_TTL_MS`). Deletes about 8 duplicate lists and 3 email regexes. Tests: adding a
