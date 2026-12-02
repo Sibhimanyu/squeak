@@ -218,6 +218,7 @@ export type RoomItem =
       more: string | null;
       card: RoomPost["card"];
       detail: string | null;
+      post: RoomPost;
     };
 
 /** The Room in reading order (oldest first, as chat does). A Duck's lines are one collapsed line each. */
@@ -253,6 +254,7 @@ export function roomItems(data: PondData, selfId: string, selfName: string): Roo
       more: post.detail ? oneLine(post.detail, 300) : null,
       card: post.card,
       detail: post.detail,
+      post,
     };
   });
 }
