@@ -7,4 +7,4 @@ export const CLOUD_DOWN = "Can't reach Squeak's cloud. Try again in a moment.";
 export const ACCESS_ENDED = "You no longer have access to this pond.";
 export const WAITING_FOR_KEY = "Waiting for the pond owner's Mac to send you the new pond key.";
 export const OWN_THREADS_OFF =
-  "Running a thread on your own Mac in someone else's pond is switched off. Use Runs on the owner's Mac.";
+  "Running a Duck on your own Mac in someone else's Pond is a Beta setting that is switched off. Use Runs on the owner's Mac.";
