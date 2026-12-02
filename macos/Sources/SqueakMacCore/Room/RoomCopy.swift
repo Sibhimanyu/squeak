@@ -14,6 +14,17 @@ public enum RoomCopy {
     public static let loadingOlder = "Loading earlier messages"
     public static let olderFailed = "Couldn\u{2019}t load earlier messages."
 
+    public static let sending = "Sending\u{2026}"
+    public static let notSent = "Not sent"
+    public static let retry = "Retry"
+    public static let jumpToLatest = "Jump to latest"
+
+    /// Under a Member's message the Owner's Mac has not answered yet.
+    public static func waitingForMac(_ ownerName: String?) -> String {
+        if let n = ownerName?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty { return "Waiting for \(n)\u{2019}s Mac" }
+        return "Waiting for the Owner\u{2019}s Mac"
+    }
+
     /// The mention list when the typed name matches no Duck and no person.
     public static func noOneCalled(_ typed: String) -> String { "No one called \u{201C}\(typed)\u{201D}" }
 
@@ -39,6 +50,6 @@ public enum RoomCopy {
     public static func all(ownerName: String? = "Asha") -> [String] {
         [loadFailedTitle, loadFailedDetail, tryAgain, emptyTitle, emptyTalk, emptyShowsUp, loadingOlder, olderFailed, noOneCalled("zed"),
          ownerMac(ownerName), ownerMac(nil), unavailable(member: true, ownerName: ownerName), unavailable(member: true, ownerName: nil),
-         unavailable(member: false, ownerName: nil), messagingOff(ownerName: ownerName), messagingOff(ownerName: nil)]
+         unavailable(member: false, ownerName: nil), sending, notSent, retry, jumpToLatest, waitingForMac(ownerName), waitingForMac(nil), messagingOff(ownerName: ownerName), messagingOff(ownerName: nil)]
     }
 }
