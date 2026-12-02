@@ -1,0 +1,225 @@
+// Room Tasks' shapes and limits: the Task, its feed item, its routing and place, the options a RoomTasks is made with.
+// Types and constants only; no behaviour lives here (05.5 moved them out of room-tasks.ts, which re-exports them).
+
+import type { Decider, DeciderModelPort } from "./decider.js";
+import type { TitleModelCall } from "./auto-title.js";
+import type { FinishWriterPort } from "./room-finish.js";
+import type { Room } from "./room.js";
+import type { DuckRow, NativeStore } from "./store.js";
+import type { SessionRow } from "./types.js";
+import type { TaskState } from "../shared/room-documents.js";
+
+/** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
+export type { TaskState };
+
+/** The Room discussion a Task carries is never older than this before the message that made it. */
+export const TASK_DISCUSSION_WINDOW_MS = 2 * 3_600_000;
+export const DISCUSSION_MAX_MESSAGES = 60;
+
+/** One Room message a Task carries. */
+export interface TaskDiscussionMessage {
+  id: string;
+  author: string;
+  authorKind: "person" | "agent";
+  text: string;
+  at: number;
+}
+
+/** Where a job runs: an existing stream, or a new stream (a worktree off the default branch) on this branch. */
+export type TaskPlace = { kind: "stream"; workspaceId: string; branch: string } | { kind: "new"; branch: string };
+
+/**
+ * The Task as the Room feed serves it: one live item per Task (its `id` never changes; it updates in place as the state
+ * moves waiting, working, blocked or done). `owner` is the Duck that holds it; `open` is the Duck's chat and turn to open
+ * (the turn's `RoomTurn.id` is `${sessionId}:${turnId}`), present once the Duck has started the turn.
+ */
+export interface RoomTaskItem extends RoomTask {
+  owner?: { duckId?: string; name: string; sessionId: string };
+  /** 19.2 (flag `roomPostThreads`): replies in the card's thread and the newest one. Additive; absent with none. */
+  replyCount?: number;
+  lastReply?: { at: number; by: string; text: string };
+  open?: { sessionId: string; turnId?: string };
+}
+
+export interface TaskThreadRef {
+  /** The duck (a pond-level identity); `sessionId` is its current chat, empty when it has not worked yet. */
+  duckId?: string;
+  name?: string;
+  sessionId: string;
+  title: string;
+  reason: string;
+  /** The reason in the first person, for the duck to say "I <pitch>": "worked on the control bar an hour ago". */
+  pitch: string;
+  state: "working" | "idle";
+}
+
+/** What the decider chose when the Task was made (or the person chose after): shown as the Room's one routing line. */
+export interface TaskRouting {
+  kind: "duck" | "hatch" | "wait";
+  duckId?: string;
+  name?: string;
+  /** "related to icon work": the words in the line. Never part of any Duck's prompt. */
+  reason: string;
+  by: "decider" | "person";
+  at: number;
+}
+
+export interface RoomTask {
+  id: string;
+  /** The Room message that made this Task. */
+  messageId: string;
+  text: string;
+  /** One line: the Task's first clause. */
+  title: string;
+  state: TaskState;
+  /** Only suggested by the check so far: the person has not taken it up, and it does not cut the discussion. */
+  proposed?: boolean;
+  parentTaskId?: string;
+  /** The Room messages since the previous Task (at most 2 h), as the person trimmed them. */
+  discussion: TaskDiscussionMessage[];
+  /** How it ended: the Duck's first sentence. */
+  result?: string;
+  /**
+   * On done: the Duck's own Room message for the Task (what it did, found and needs), else the one Squeak wrote for it
+   * from the turn's result. Fills in place, so the feed's Task item never changes id.
+   */
+  summary?: string;
+  suggestion?: TaskThreadRef;
+  candidates?: TaskThreadRef[];
+  routing?: TaskRouting;
+  /** Chosen by the host when the job is made; the person can override it on Go. Absent in a plain-folder pond. */
+  place?: TaskPlace;
+  /** A Duck role (spec 22.7) a person or Duck set for this Task: its Duck starts with it. Additive; absent: the decider may pick. */
+  role?: string;
+  /** Squeak starts this Task itself, in order, once a Duck is free: set when it is made with a destination. */
+  inLine?: true;
+  /**
+   * A Member made it and may not start things (the `start` permission is off): it waits for the Owner's approval
+   * (`approve`, Go, New or Allow from the Owner's Room) and is never started or offered to a Duck before that.
+   */
+  approval?: { by: string; name: string };
+  claim?: {
+    sessionId: string;
+    duckId?: string;
+    title: string;
+    eta?: string;
+    at: number;
+    status: "asking" | "allowed" | "denied";
+  };
+  handedTo?: { sessionId: string; duckId?: string; title: string; turnId?: string; newThread: boolean };
+  /**
+   * A person pressed Stop on the Duck holding this Task (08.5): it stays `working` and held (the Duck keeps it) until
+   * someone continues or drops it. `by` is that person's display name, `at` when. Additive; absent when not stopped.
+   */
+  stopped?: { by: string; at: number };
+  /** Set by Continue: the next turn the chat starts is this Task's, whatever its words. Never sent anywhere. */
+  resumedAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Who made a Task from a Member's words, and whether they may start things. */
+export interface TaskOrigin {
+  memberId: string;
+  name: string;
+  canStart: boolean;
+}
+
+export class TaskError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+export const JOB_CHECK_PER_HOUR = 30;
+export const JOB_CLAIMS_PER_HOUR = 10;
+export const JOB_MATCH_WINDOW_MS = 7 * 24 * 3_600_000;
+export const JOB_LISTED_MS = 24 * 3_600_000;
+/**
+ * A working Task whose handed turn never shows up (the message was steered into another turn, the host restarted and
+ * dropped the queued send, the turn was interrupted before it was recorded) is not working once its chat is idle this
+ * long. Without it the Task, and the Room's working glyph, stayed on for good.
+ */
+export const TASK_UNBOUND_MS = 120_000;
+/** A thread must score at least this (a title word is 3, an intent word 2, a past-turn word 1.5) to be suggested. */
+export const JOB_MIN_SCORE = 3;
+export const MIN_WORDS = 3;
+
+export interface StartSpec {
+  projectId: string;
+  duck: DuckRow;
+  place?: TaskPlace;
+  text: string;
+  title: string;
+  /** The lines for the job's message's attachments, written under the session's folder once that is known. */
+  attach?: (cwd: string) => string;
+  /** A Duck role by name (spec 22.7). */
+  role?: string;
+  /** The Room post whose @mention made this Task: the first turn links back to it (16.1b). */
+  fromRoom?: { postId: string; threadId?: string };
+}
+
+/** How a Pond starts routed Tasks (its settings). */
+export interface StartRules {
+  askBeforeStarting: boolean;
+  maxWorkingDucks: number;
+}
+
+/** A stream's recent turns must match the job this strongly (a title word is 3, a turn word 1.5) to continue there. */
+export const JOB_CONTINUE_SCORE = 4.5;
+
+export interface RoomTasksOptions {
+  store: NativeStore;
+  room: Room;
+  /** A new turn for an existing chat, from the person (queued if busy). */
+  send: (
+    sessionId: string,
+    text: string,
+    opts?: { fromRoom?: { postId: string; threadId?: string } },
+  ) => Promise<unknown>;
+  /** A new thread in the pond with `text`, run by the owner's defaults (used when `start` is absent). */
+  newThread: (projectId: string, text: string, title: string, attach?: (cwd: string) => string) => Promise<SessionRow>;
+  /** Starts a fresh session for `duck` in `place` (creating the stream when it is new) with its identity. */
+  start?: (spec: StartSpec) => Promise<SessionRow>;
+  /** The roles a Duck may start with in this Pond (name and description); absent: the decider never picks one. */
+  roles?: (projectId: string) => Array<{ name: string; description: string }>;
+  /** A free, valid branch name for a new stream slugged from the job text; null when the pond has no streams. */
+  newBranch?: (projectId: string, text: string) => string | null;
+  /** The typed branch as git accepts it for a new stream, or a TaskError saying why not. */
+  checkBranch?: (projectId: string, branch: string) => string;
+  /** The Pond's start rules; absent means the defaults (start at once, 4 working Ducks). */
+  settings?: (projectId: string) => StartRules;
+  /**
+   * The Pond's Notebook as text for a Duck's briefing (`PondNotebook.forBriefing`); absent or empty: the briefing
+   * has no Notebook section.
+   */
+  notebook?: (projectId: string) => string | null | undefined;
+  call?: TitleModelCall;
+  /** A Task just finished in this chat (once per finish): the host looks at the chat's title again. */
+  onTaskDone?: (sessionId: string) => void;
+  /** The decider that routes a new Task; default: local similarity plus `deciderModel`. */
+  decider?: Decider;
+  /** Settles an unsure routing: a port, or "haiku" (the same small-model call as the job check); absent = never asked. */
+  deciderModel?: DeciderModelPort | "haiku";
+  /** How full a chat's context is, 0..100 (the host's context meter); null/absent = unknown. */
+  contextPercent?: (session: SessionRow) => number | null;
+  /** 21.16: a Duck is about to hand its Task on (`hand_off`): the handover note is written first. Never throws into the hand-off. */
+  beforeHandOff?: (sessionId: string) => void;
+  /** Defaults to the SQUEAK_ROOM_JOBS switch. */
+  enabled?: () => boolean;
+  now?: () => number;
+  timeoutMs?: number;
+  /** Runs `fn` after `ms` (default: an unref'd timer); tests inject a manual clock. */
+  schedule?: (fn: () => void, ms: number) => void;
+  /** Waits before each retry of a start that failed for a transient reason; its length is the attempt cap. */
+  retryDelaysMs?: number[];
+  /**
+   * Writers of the Room message for a Task whose Duck finished without posting one (the on-device model, then Haiku).
+   * Absent: no message is written (the Task still shows the Duck's first sentence).
+   */
+  finishWriters?: FinishWriterPort[];
+  finishTimeoutMs?: number;
+}

@@ -85,7 +85,7 @@ describe("words.ts: one list, one tokenizer, identical output for both callers",
   }
 
   it("both consumers import the one STOP_WORDS and keep no list of their own", () => {
-    for (const file of ["decider.ts", "room-tasks.ts"]) {
+    for (const file of ["decider.ts", "room-task-text.ts"]) {
       const src = readFileSync(new URL(`./${file}`, import.meta.url), "utf8");
       expect(src, file).toMatch(/from "\.\/words\.js"/);
       expect(src, file).not.toMatch(/new Set\(\s*"the and for/);
