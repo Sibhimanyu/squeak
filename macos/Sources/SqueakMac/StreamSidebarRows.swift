@@ -12,20 +12,32 @@ struct StreamSidebarRows: View {
     /// The classic tree's workspaces for this Pond: used only to find the chats a Stream row opens.
     let workspaces: [SidebarWorkspace]
     let pins: Set<String>
+    /// The Pond's folder has no Git (`NativeProject.isPlainFolder`): a click opens its Room (`StreamDuckChoice`).
+    var isPlainFolder = false
     let onOpen: (SidebarWorkspace) -> Void
     let onTogglePin: (String) -> Void
     @Environment(AppModel.self) private var model
     @State private var streams: [String: [PondStream]] = [:]
+    /// The Stream whose "Which Duck?" popout is open (one at a time).
+    @State private var popoutFor: String?
 
     var body: some View {
         let mine = StreamLookup.streams(in: streams, projectId: projectId)
         let rows = StreamClick.pinnedFirst(SidebarStreams.rows(mine), in: workspaces, pins: pins)
         let pinned = StreamClick.pinnedIds(rows, in: workspaces, pins: pins)
+        let roster = projectId.map { RoomRosterStore.shared.model(for: $0) }
         ForEach(rows) { row in
+            let ducks = duckChoices(row, in: mine, roster: roster)
             StreamRowView(row: row, pinned: pinned.contains(row.id), workspace: StreamClick.workspace(for: row, in: workspaces),
                           nativeWorkspace: model.git.workspaces.first { $0.id == row.id },
-                          onClick: { click(row) }, onTogglePin: { onTogglePin($0) })
+                          onClick: { click(row, ducks: ducks, rosterKnown: roster?.ducks != nil) }, onTogglePin: { onTogglePin($0) })
+                .popover(isPresented: Binding(get: { popoutFor == row.id }, set: { if !$0, popoutFor == row.id { popoutFor = nil } }), arrowEdge: .trailing) {
+                    StreamDuckPopout(ducks: ducks, onOpen: { duck in popoutFor = nil; open(duck, row: row) },
+                                     onNewDuck: { popoutFor = nil; newDuck(row) })
+                }
         }
+        // The roster is the host's list, read through its one shared model (one poll per Pond).
+        .task(id: projectId) { roster?.keepFresh(host: model.nativeHost) }
         // The state is the daemon's, read on its own tick (the answer is cached by ETag, so a tick is cheap).
         .task {
             while !Task.isCancelled {
@@ -35,7 +47,35 @@ struct StreamSidebarRows: View {
         }
     }
 
-    private func click(_ row: StreamRow) {
+    private func duckChoices(_ row: StreamRow, in mine: [PondStream], roster: RoomRosterModel?) -> [StreamDuck] {
+        guard let stream = mine.first(where: { $0.id == row.id }), let roster else { return [] }
+        return StreamDuckChoice.ducks(of: stream, roster: roster.list)
+    }
+
+    /// Core decides (`StreamDuckChoice`): one Duck opens, several ask, none offers a new one, no Git opens the Room. Until the
+    /// roster has answered, or when a Duck has no chat here, the click does what 11.4a did.
+    private func click(_ row: StreamRow, ducks: [StreamDuck], rosterKnown: Bool) {
+        guard StreamClick.isClickable(row) else { return }
+        switch StreamDuckChoice.decide(ducks, isPlainFolder: isPlainFolder) {
+        case .room: if let projectId { WorkbenchNav.openProject(model, key: pondsModel.key(forProject: projectId)) }
+        case .newDuck: if rosterKnown { popoutFor = row.id } else { classicClick(row) }
+        case .open(let duck): open(duck, row: row)
+        case .popout: popoutFor = row.id
+        }
+    }
+
+    private func open(_ duck: StreamDuck, row: StreamRow) {
+        if let key = StreamDuckChoice.chat(of: duck, in: model.sessions) { model.select(key) } else { classicClick(row) }
+    }
+
+    /// "New Duck in this Stream": the one front door with the Stream named, which carries the role chip (22.8).
+    private func newDuck(_ row: StreamRow) {
+        guard let projectId else { return }
+        if row.isMain || row.id == PondStream.mainId { model.openStart(pondKey: pondsModel.key(forProject: projectId)) }
+        else { model.openNewThread(projectId: projectId, workspaceId: row.id) }
+    }
+
+    private func classicClick(_ row: StreamRow) {
         switch StreamClick.target(row, in: workspaces) {
         case .open(let id): if let w = workspaces.first(where: { $0.id == id }) { onOpen(w) }
         case .startInMain: if let projectId { model.openStart(pondKey: pondsModel.key(forProject: projectId)) }
