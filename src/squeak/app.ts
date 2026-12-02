@@ -25,6 +25,7 @@ import { fetchClaudeUsage } from "../fleet/claude-usage-api.js";
 import { Caffeinator } from "../fleet/caffeinate.js";
 import { applyAwakeAction, type AwakeEnd, AwakeSession, readAwakeAction } from "../fleet/awake-session.js";
 import { LidSleepGuard, SUDOERS_PATH, sudoersRule } from "../fleet/lid-sleep.js";
+import type { SqueakMachine } from "./machine.js";
 import { ensureBackstop } from "../fleet/awake-backstop.js";
 import { awakeRules, readPower, type PowerReading } from "../fleet/power-monitor.js";
 import { LidActions, readOpenSettings, readSettings as readLidActionSettings } from "../fleet/lid-actions.js";
@@ -213,17 +214,22 @@ export class SqueakApp {
   /** Cleans up if Squeak.app is dragged to the Trash; armed only for an app-managed daemon (app-install.json). */
   private orphanWatch: OrphanWatch | null = null;
 
-  constructor(config: SqueakConfig) {
+  /** The Mac-changing calls; production leaves every one at its real default (squeak/machine.ts). */
+  private readonly machine: SqueakMachine;
+
+  constructor(config: SqueakConfig, machine: SqueakMachine = {}) {
     this.config = config;
-    this.caffeinator = new Caffeinator();
+    this.machine = machine;
+    this.caffeinator = new Caffeinator(machine.caffeinateSpawn);
     const lidGuard = new LidSleepGuard({
       journalPath: path.join(config.supportDir, "lid-journal.json"),
+      ...(machine.lidSleepRun ? { run: machine.lidSleepRun } : {}),
       // High Power picked on the phone: heat and safety rules go back to it, not to battery's switch.
       powerPick: () => this.energy.pick,
     });
     this.energy = new PowerMode({
       file: path.join(config.supportDir, "power-mode.json"),
-      system: powerSystem(),
+      system: machine.power ?? powerSystem(),
       override: lidGuard,
       onChange: () => this.remote?.changed(),
     });
@@ -243,7 +249,7 @@ export class SqueakApp {
     this.addons = addonHost ?? new AddonHost(config.supportDir);
     this.hotspot = new HotspotFailover({
       settingsPath: path.join(config.supportDir, "hotspot.json"),
-      system: macHotspotSystem(config.handsAppPath),
+      system: machine.hotspot ?? macHotspotSystem(config.handsAppPath),
       // An awake session, an agent at work, or a phone that looked at this Mac lately: the times a lost connection
       // costs something. A phone that was just here is the one that will want to reach it again.
       wanted: () =>
@@ -255,10 +261,12 @@ export class SqueakApp {
     });
     this.heat = new HeatGovernor({
       // The Mac app bundles the reader; a hand-built one in the support folder works too.
-      system: macHeatSystem([
-        "/Applications/Squeak.app/Contents/Helpers/squeak-fans",
-        path.join(config.supportDir, "squeak-fans"),
-      ]),
+      system:
+        machine.heat ??
+        macHeatSystem([
+          "/Applications/Squeak.app/Contents/Helpers/squeak-fans",
+          path.join(config.supportDir, "squeak-fans"),
+        ]),
       journalPath: path.join(config.supportDir, "heat-journal.json"),
       setLowPower: (want, why) => void this.awake.setHeat(want, why),
       end: (why) => this.awake.end("heat", why),
@@ -273,7 +281,7 @@ export class SqueakApp {
       "/Applications/Squeak.app/Contents/Helpers/squeak-apps",
       path.join(config.supportDir, "squeak-apps"),
     ];
-    const controlsSystem = macControlsSystem(readers, appsHelpers, config.handsAppPath);
+    const controlsSystem = machine.controls ?? macControlsSystem(readers, appsHelpers, config.handsAppPath);
     // The front app's tabs: a host app's workspaces and chats from its add-on, any other app's through Squeak Hands.
     const tabs = new WindowTabs(
       macTabsSystem({
@@ -294,6 +302,7 @@ export class SqueakApp {
       lidSessionOn: () => this.awake.state?.lidStatus === "on",
       sessionOn: () => this.awake.active,
       holdScreen: (on) => this.holdScreen(on),
+      ...(machine.lidActionsRun ? { run: machine.lidActionsRun } : {}),
     });
     this.telegram = config.botToken ? new TelegramClient(config.botToken) : null;
     const telegram = this.telegram;
@@ -1210,6 +1219,10 @@ export class SqueakApp {
   /** The lid-open mode's display hold: a `caffeinate -d` child that dies with the daemon, so it cannot outlive it. */
   private screenHold: ChildProcess | null = null;
   private holdScreen(on: boolean): void {
+    if (this.machine.holdScreen) {
+      this.machine.holdScreen(on);
+      return;
+    }
     if (!on) {
       this.screenHold?.kill();
       this.screenHold = null;
@@ -1303,6 +1316,7 @@ export class SqueakApp {
       supportDir: this.config.supportDir,
       journalPath: path.join(this.config.supportDir, "lid-journal.json"),
       actionsPath: path.join(this.config.supportDir, "lid-actions.json"),
+      ...(this.machine.launchctl ? { launchctl: this.machine.launchctl } : {}),
     }).catch((error: unknown) => {
       logger.warn("awake backstop failed", { error: error instanceof Error ? error.message : String(error) });
     });
@@ -1315,7 +1329,7 @@ export class SqueakApp {
     if (this.remote?.isPhoneOpen()) void this.controls.refresh();
     const active = this.awake.active;
     if (!active && !now && this.heatLooks++ % 4 !== 0) return;
-    const power = active ? await readPower() : this.power;
+    const power = active ? await (this.machine.readPower ?? readPower)() : this.power;
     await this.heat.check({ battery: power?.batteryTemp ?? null, lidClosed: power?.lidClosed ?? null }, active);
   }
 
@@ -1325,7 +1339,7 @@ export class SqueakApp {
     // macOS (outside Squeak) does not leave the strip showing an old mode.
     void this.energy.refresh();
     const before = JSON.stringify(this.power && phonePower(this.power));
-    this.power = await readPower();
+    this.power = await (this.machine.readPower ?? readPower)();
     if (JSON.stringify(phonePower(this.power)) !== before) this.remote?.changed();
     if (!this.awake.active) {
       return;

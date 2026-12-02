@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { readVoiceConfig, readVoiceRelayConfig } from "../voice/config.js";
 import { SqueakApp } from "./app.js";
+import { inertMachine, type SqueakMachine } from "./machine.js";
 import type { SqueakConfig } from "./config.js";
 
 interface Harness {
@@ -71,10 +72,13 @@ function baseConfig(dir: string, hookPort: number, over: Partial<SqueakConfig> =
   };
 }
 
-async function make(over: (dir: string) => Partial<SqueakConfig> = () => ({})): Promise<Harness> {
+async function make(
+  over: (dir: string) => Partial<SqueakConfig> = () => ({}),
+  machine: SqueakMachine = inertMachine(),
+): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-app-wiring-"));
   const port = await freePort();
-  const app = new SqueakApp(baseConfig(dir, port, over(dir)));
+  const app = new SqueakApp(baseConfig(dir, port, over(dir)), machine);
   const ingress = (app as unknown as { runtime: { ingress: { start(): Promise<void> } } }).runtime.ingress;
   await ingress.start();
   const token = fs.readFileSync(path.join(dir, "hook-token"), "utf8").trim();
@@ -392,5 +396,20 @@ describe("Cliq", () => {
     const h = await make(() => ({ cliqWebhookUrl: "https://cliq.zoho.in/api/v2/bots/squeak/incoming?zapikey=k" }));
     expect((h.app as unknown as { cliq: unknown }).cliq).not.toBeNull();
     expect((await get(h, "/control/channels")).body).toMatchObject({ cliq: { oneWay: true, twoWay: false } });
+  });
+});
+
+describe("Mac-changing routes go through the injected machine", () => {
+  it("POST /control/power reaches the injected power system, never pmset", async () => {
+    const set = vi.fn(async () => ({ ok: true, stderr: "" }));
+    const machine = inertMachine();
+    machine.power = {
+      read: async () => ({ mode: "auto", available: ["auto", "low", "high"] }),
+      ruleInstalled: async () => true,
+      set,
+    };
+    const h = await make(() => ({}), machine);
+    await post(h, "/control/power", { choice: "high" });
+    expect(set).toHaveBeenCalledWith(2);
   });
 });

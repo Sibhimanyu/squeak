@@ -136,7 +136,7 @@ export function isFreezeApp(executable: string): boolean {
   return FREEZE_APPS.some((app) => executable.includes(`/${app}.app/Contents/`));
 }
 
-type Run = (command: string, args: string[]) => Promise<{ ok: boolean; stdout: string }>;
+export type Run = (command: string, args: string[]) => Promise<{ ok: boolean; stdout: string }>;
 
 const defaultRun: Run = (command, args) =>
   new Promise((resolve) => {
