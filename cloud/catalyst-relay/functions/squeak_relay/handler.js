@@ -1312,14 +1312,17 @@ function createRelay(deps) {
   /**
    * A person's own read marker in a Pond's Room (spec 19, slice 19.3): private to the account, never in a shared document,
    * never in /changes, /doc or /list, never in a notice. A member of the Pond only; the account token or the account's Mac key.
-   *   GET /ponds/<id>/read              -> { readUpTo: <integer> | null }   (null: nothing read yet)
+   *   GET /ponds/<id>/read              -> { readUpTo, notifiedUpTo }       each an integer or null (null: none yet)
    *   PUT /ponds/<id>/read {readUpTo}   -> { readUpTo }                     the stored marker; it never moves backwards, so an
-   *                                        older value answers the marker already held.
-   * `readUpTo` is the Pond feed seq of the last Room post the person has read.
+   *                                        older value answers the marker already held. Exactly one key, as before.
+   *   PUT /ponds/<id>/notified {notifiedUpTo} -> { notifiedUpTo }           slice 19.11, same rules, own route so the body
+   *                                        check above is untouched; kept in `notifiedupto/<pond>`, apart from `readupto`.
+   * `readUpTo` is the Pond feed seq of the last Room post the person has read; `notifiedUpTo` the last mention that
+   * notified them on any device, so a mention notifies once.
    */
-  async function handleRead(req, res, method, mac, pondId) {
+  async function handleRead(req, res, method, mac, pondId, notified = false) {
     const out = (status, body) => send(res, status, body, NO_STORE);
-    if (method !== "GET" && method !== "PUT") return out(405, {});
+    if (notified ? method !== "PUT" : method !== "GET" && method !== "PUT") return out(405, {});
     if (!scoped.POND.test(pondId)) return out(400, { error: "ids" });
     const user = await accountOf(req, mac);
     if (!user) return out(401, { error: "signin" });
@@ -1329,7 +1332,24 @@ function createRelay(deps) {
       const row = parseOr(await deps.store.get(`readupto/${pondId}`, user.userId));
       return row && Number.isSafeInteger(row.readUpTo) && row.readUpTo >= 0 ? row.readUpTo : null;
     };
-    if (method === "GET") return out(200, { readUpTo: await held() });
+    const heldNotified = async () => {
+      const row = parseOr(await deps.store.get(`notifiedupto/${pondId}`, user.userId));
+      return row && Number.isSafeInteger(row.notifiedUpTo) && row.notifiedUpTo >= 0 ? row.notifiedUpTo : null;
+    };
+    if (method === "GET") return out(200, { readUpTo: await held(), notifiedUpTo: await heldNotified() });
+    if (notified) {
+      const note = await readJson(req, 256);
+      if (!note || !Number.isSafeInteger(note.notifiedUpTo) || note.notifiedUpTo < 0 || Object.keys(note).length !== 1)
+        return out(400, { error: "notifiedUpTo" });
+      const was = await heldNotified();
+      if (was !== null && was >= note.notifiedUpTo) return out(200, { notifiedUpTo: was });
+      await deps.store.put(
+        `notifiedupto/${pondId}`,
+        user.userId,
+        JSON.stringify({ v: 1, notifiedUpTo: note.notifiedUpTo, at: Date.now() }),
+      );
+      return out(200, { notifiedUpTo: note.notifiedUpTo });
+    }
     const body = await readJson(req, 256);
     if (!body || !Number.isSafeInteger(body.readUpTo) || body.readUpTo < 0 || Object.keys(body).length !== 1)
       return out(400, { error: "readUpTo" });
@@ -1928,6 +1948,8 @@ function createRelay(deps) {
       {
         const m = /^\/ponds\/([^/]+)\/read$/.exec(route);
         if (m) return await handleRead(req, res, method, mac, m[1]);
+        const n = /^\/ponds\/([^/]+)\/notified$/.exec(route);
+        if (n) return await handleRead(req, res, method, mac, n[1], true);
       }
       {
         const m = /^\/ponds\/([^/]+)\/share$/.exec(route);

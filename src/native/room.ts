@@ -2,6 +2,7 @@ import { readRoomCard, type RoomCard } from "../shared/pond-documents.js";
 import { ASK_DEFAULT_URGENCY, type AskFormat, type AskUrgency } from "../shared/pond-wire.js";
 import { EventEmitter } from "node:events";
 import { flag } from "../squeak/flags.js";
+import { noticeMention, type MentionNoticePort } from "./room-notified.js";
 import { pondCounts, type PondCounts } from "../fleet/pond-counts.js";
 import {
   classify,
@@ -396,6 +397,8 @@ export interface NewRoomPost {
 
 export interface RoomOptions {
   store: NativeStore;
+  /** 19.11 (flag `roomPostThreads`): notifies the owner of an @mention once across devices. Absent: no mention notice. */
+  mentionNotice?: MentionNoticePort;
   /** The pond member name for the owner, when there is one (else the macOS full name, else "owner"). */
   ownerName?: () => string | null;
   /** How a person's post stands: "left" / "former" for someone who is out of the Pond (docs/spec.md); absent for everyone else. */
@@ -583,6 +586,7 @@ export class Room extends EventEmitter {
     // A person's post ends the run of Duck-to-Duck wakes (16.6).
     if (row.authorKind === "person") this.conversation.personPosted(row.projectId);
     if (!input.noWake) this.wake(row);
+    this.noticeOwnerMention(row);
     return row;
   }
 
@@ -746,6 +750,14 @@ export class Room extends EventEmitter {
     } catch {
       return false;
     }
+  }
+
+  /** 19.11: an @mention of the owner by someone else notifies once, the relay's `notifiedUpTo` marker deciding. */
+  private noticeOwnerMention(row: RoomPostRow): void {
+    const port = this.options.mentionNotice;
+    if (!port || !flag("roomPostThreads") || row.authorKind === "squeak" || row.authorId === "owner") return;
+    if (!mentions(row.text, this.ownerName())) return;
+    void noticeMention(port, row);
   }
 
   /**
