@@ -63,12 +63,13 @@ two Python TTS workers run as children of the daemon.
 
 ### Speech output (TTS)
 
-- **NaturalVoice** (`natural-voice.ts` 1,246, `natural-cache.ts` 310, `natural-worker.ts`, `natural-worker-mlx.ts` 323,
+- **NaturalVoice** (`natural-voice.ts` 743, `natural-engine.ts` 326, `call-audio.ts` 237, `natural-cache.ts` 326, `natural-worker.ts`, `natural-worker-mlx.ts` 323,
   `voice-engines.ts` 237, `voice-mood.ts`, `time-stretch.ts`, `qwen3-designed-voices.ts`, `voice-pick.ts` unrelated).
   Python worker processes, render queue (urgent vs background), sentence cache, speed, mood, line-format conversion.
-  Classes in one file: `NaturalSettingsStore`, `WorkerProc`, `NaturalVoice`, `NaturalSpeaker`, `PromptClipCache`,
-  `ReadBackClips`, plus `callPrompts`/`renderCallClips` and the PCM helpers (`:166, :295, :520, :1006, :1033, :1094,
-:1148, :1218`). Six concerns in 1,246 lines.
+  Split in 05.24a into: `natural-engine.ts` (`WorkerProc` and its queue, `NaturalPaths`, `RtfTracker`), `natural-cache.ts`
+  (`SentenceCache`, sentence splitting, `engineTag`), `call-audio.ts` (`PromptClipCache`, `ReadBackClips`, `callPrompts`,
+  `renderCallClips`, line conversion), and `natural-voice.ts` (the `NaturalVoice` facade composing them,
+  `NaturalSettingsStore`, `NaturalSpeaker`; it re-exports every name it exported before).
 - **Setup** (`natural-setup.ts` 772). `NaturalInstaller` (venv, model download, reference clips); same code behind
   `squeak voice-tts-setup` and `POST /control/voice/natural/setup`.
 - **Speaker** (`tts.ts` 452). `Speaker` interface (`:94`) with `MacSpeaker` (`say`), `EspeakSpeaker`, `PiperSpeaker`,
@@ -151,7 +152,8 @@ which chats exist. The directory doc published to the add-on is a copy that goes
    `talk-flow.ts`, Mac-spoken phrases in `mac-says.ts`, and `fixedPhrases()` in `natural-voice.ts:989` must manually
    list them (`inboundPrompts(null, true/false)` `:999-1000`). A new prompt that is not added to that list is spoken
    by the plain add-on voice: no test fails. `mac-says.ts:3` documents this coupling in prose.
-6. **TTS logic inside call logic.** `natural-voice.ts` imports `inbound-flow.ts` (`:9`) and `dialog.ts` for
+6. **TTS logic inside call logic.** (Half fixed in 05.24a: the call-script import now lives only in `call-audio.ts`; the
+   engine and sentence cache do not know `CallScript`.) Before, `natural-voice.ts` imported `inbound-flow.ts` (`:9`) and `dialog.ts` for
    `callPrompts`/`renderCallClips`, so the voice engine depends on the call script, and `inbound-flow.ts` depends on
    `answer-audio`/`fillers`. Direction should be call flow -> speech, not both.
 7. **Two SIP implementations.** `baresip-line.ts` (345, outbound only, used by `app.ts:2851`) and `sip-phone.ts`
@@ -193,7 +195,7 @@ which chats exist. The directory doc published to the add-on is a copy that goes
    `allPrompts(directory, pin): string[]` computed from the same table the flows use. Removes the manual
    `fixedPhrases` list and the prose coupling (leak 5); a test asserts every prompt a flow speaks is in the list.
    Low risk. Enables candidate 1 and 5.
-5. **`NaturalVoice` into three modules.** `engine-runtime` (WorkerProc, queue, RTF), `SentenceCache`, `CallAudio`
+5. **`NaturalVoice` into three modules. DONE (05.24a).** `engine-runtime` (WorkerProc, queue, RTF), `SentenceCache`, `CallAudio`
    (`PromptClipCache`, `ReadBackClips`, `renderCallClips`, line conversion). The call-script import (leak 6) moves into
    `CallAudio` only, so the engine no longer knows `CallScript`. Medium risk.
 6. **Move readiness into the daemon.** `GET /control/voice` returns `setup: { ready, stepsLeft, steps[] }`; delete
@@ -212,5 +214,5 @@ which chats exist. The directory doc published to the add-on is a copy that goes
 - Should the voice vocabulary (memo, call, gateway, line, clip, Duck, Pond) go into `GLOSSARY.md`? Recommend yes, so
   "memo" vs "message" vs "voicemail" stops drifting.
 - Four TTS engines (Kokoro, Qwen3, Ming, Chatterbox) with separate venvs: keep all? Recommend keep Kokoro plus the
-  one expressive engine picked in `docs/voice-tts-bakeoff.md`; drop the rest to cut the 1,246-line engine code.
+  one expressive engine picked in `docs/voice-tts-bakeoff.md`; drop the rest to cut the engine code.
 - Is the "pick by voice" and "talk" mode used? If not, drop `voice-pick.ts` (264) and `talk-flow.ts` (146) before the split.

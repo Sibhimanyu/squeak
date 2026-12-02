@@ -425,7 +425,7 @@ A sentence is never cut at a comma (2026-11-01: each part was rendered alone, so
 restarted, "The chat, ... has finished" with a pause between). Parts are the first sentence alone, then whole sentences
 merged to at least 80 characters, or 160 when the engine's real-time factor is over 0.6 (`laterPartMinChars`).
 
-`NaturalVoice.rtf()` is a running average (weight 0.3) of render time / audio as played per engine, counted from the later
+`NaturalVoice.rtf()` (kept by `RtfTracker` in `natural-engine.ts`) is a running average (weight 0.3) of render time / audio as played per engine, counted from the later
 of a render's start and the previous one's end (the worker is serial); seeds until measured: Kokoro 0.15, Ming 0.5,
 Qwen3 0.8, Chatterbox 1.0. `CallSpeech.streamedSpeech` (`call-in-speech.ts`) holds the reply (first clip plus `audioFollows`) until
 `canStartAnswer`: audio rendered so far (ms) >= remaining characters / (14 x speed) x 1000 x rtf + 500 ms, or until
