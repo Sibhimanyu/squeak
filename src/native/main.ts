@@ -21,6 +21,7 @@ import { createFlotilla, flotillaEnabled, type Flotilla } from "../flotilla/inde
 import { agentSdkPresent, prefetchAgentSdk } from "./agent-sdk.js";
 import type { AgentTools } from "./agent-tools.js";
 import { attachSqueakPosts, Room } from "./room.js";
+import { MemoryLessons } from "./memory-lessons.js";
 import { PondNotebook } from "./pond-notebook.js";
 import { ShowRelay } from "./show-relay.js";
 import { HandoverNote } from "./handover-note.js";
@@ -155,7 +156,10 @@ export async function runHost(supportDir: string): Promise<void> {
       haiku: haikuFinishWriter(() => (titleCall ??= defaultTitleCall())),
     }),
     contextPercent: (s) => host.contextOf(s)?.percent ?? null,
-    beforeHandOff: (sessionId) => void handover.write(sessionId, "handoff"),
+    beforeHandOff: (sessionId) => {
+      handover.write(sessionId, "handoff");
+      lessons.write(sessionId);
+    },
   });
   jobs.attach(host);
   // 21.16 (flag `handoverNote`): before a chat compacts or a Duck hands its Task on, a short note goes into the Task's thread.
@@ -165,6 +169,9 @@ export async function runHost(supportDir: string): Promise<void> {
     threadOf: (sessionId) => jobs.currentFor(sessionId)?.messageId ?? null,
   });
   handover.attach(host);
+  // 21.18 (same flag): at those two points a Duck also saves up to two lasting lessons to Memory, as `remember` would.
+  const lessons = new MemoryLessons({ store, room, notebook, workingTaskOf: (id) => jobs.workingTaskOf(id) });
+  lessons.attach(host);
   // A private Duck leaves no trace line: the Pond's private flag lives in Flotilla, reached through this one question.
   new RoomTrace({
     store,
