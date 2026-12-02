@@ -220,14 +220,16 @@ struct RoomDaySeparator: View {
     }
 }
 
-/// "3 new" in the duck's yellow, once.
+/// "3 new" once: a line on both sides of a centred label, both in the unread token (`RoomUnreadStyle`: checked 4.5:1 text,
+/// 3:1 line, light and dark).
 struct RoomUnreadDivider: View {
     let count: Int
 
     var body: some View {
         HStack(spacing: 10) {
-            Rectangle().fill(Theme.duck.opacity(0.45)).frame(height: 1)
-            Text(verbatim: RoomUnread.label(count)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.duck).fixedSize()
+            Rectangle().fill(Theme.done).frame(height: 1)
+            Text(verbatim: RoomUnread.label(count)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.done).fixedSize()
+            Rectangle().fill(Theme.done).frame(height: 1)
         }
         .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 6)
         .accessibilityElement(children: .ignore).accessibilityLabel(RoomUnread.label(count))
@@ -296,13 +298,7 @@ struct RoomGroupView: View {
             content: {
                 ForEach(Array(m.parts.enumerated()), id: \.offset) { _, part in partView(m, part) }
                 if !m.attachments.isEmpty { RoomAttachmentsView(attachments: m.attachments, pending: m.pending).padding(.top, 4) }
-                if own, let words = RoomRowPlan.words(RoomRowPlan.ownState(pending: m.pending, failed: m.failed)) {
-                    HStack(spacing: 6) {
-                        Text(verbatim: words).font(.system(size: 11)).foregroundStyle(m.failed ? Theme.negative : Theme.subtle)
-                        if m.failed { Button("Retry") { retry(m.id) }.buttonStyle(.squeakPlain).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.negative) }
-                    }
-                    .padding(.top, 2)
-                }
+                if own, m.pending || m.failed { RoomSendLine(message: m, retry: retry).padding(.top, 2) }
             })
         .opacity(m.pending ? 0.6 : 1)
         .accessibilityElement(children: .contain)
@@ -388,6 +384,53 @@ private struct RoomTextPart: View {
             case .normal, .trace: EmptyView()
             }
             RoomRowBody(text: text, name: name, open: open)
+        }
+    }
+}
+
+extension EnvironmentValues {
+    /// What a message's sending line needs: whether this is a Member's Room, whether the Owner's Mac is known to be away,
+    /// and the Owner's name for "Waiting for <Owner>'s Mac".
+    @Entry var roomSend = RoomSendContext(member: false, ownerReachable: true, ownerName: nil)
+}
+
+struct RoomSendContext: Equatable {
+    var member: Bool
+    var ownerReachable: Bool
+    var ownerName: String?
+}
+
+/// Under your own message while it goes or when it failed: "Sending…", "Waiting for <Owner>'s Mac" or "Not sent" + Retry, at 12 pt.
+/// The decision is `RoomSending.decide`; a pending line re-reads it every 15 s so a long wait turns into "Waiting".
+struct RoomSendLine: View {
+    let message: RoomMessage
+    let retry: (String) -> Void
+    @Environment(\.roomSend) private var ctx
+
+    var body: some View {
+        if message.pending && !message.failed {
+            TimelineView(.periodic(from: .now, by: 15)) { t in line(at: t.date) }
+        } else {
+            line(at: Date())
+        }
+    }
+
+    @ViewBuilder private func line(at now: Date) -> some View {
+        let age = now.timeIntervalSince1970 - Double(message.at) / 1000
+        let state = RoomSending.decide(pending: message.pending, failed: message.failed, ageSeconds: age, ownerReachable: ctx.ownerReachable, member: ctx.member)
+        if let words = RoomSending.words(state, ownerName: ctx.ownerName) {
+            let tone = state == .failed ? Theme.negative : Theme.muted
+            HStack(spacing: 6) {
+                Lucide(state == .failed ? .circleAlert : .clock, size: 14, color: tone)
+                Text(verbatim: words).font(.system(size: CGFloat(RoomSending.minFontSize))).foregroundStyle(tone)
+                if state == .failed {
+                    Button { retry(message.id) } label: {
+                        Text(verbatim: RoomCopy.retry).font(.system(size: CGFloat(RoomSending.minFontSize), weight: .medium)).foregroundStyle(Theme.negative).underline()
+                    }
+                    .buttonStyle(.squeakPlain)
+                }
+            }
+            .accessibilityElement(children: .combine)
         }
     }
 }

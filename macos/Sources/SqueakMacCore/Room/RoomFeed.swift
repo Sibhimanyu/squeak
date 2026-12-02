@@ -194,8 +194,9 @@ public struct RoomFeed: Sendable, Equatable {
         // The host's copy of a message sent from here (the stream can beat the POST's answer): the pending row
         // becomes it, in place, under its own id.
         if post.author.kind == .person,
-            let i = rows.firstIndex(where: { $0.pending && !$0.failed && $0.post.text == post.text && $0.post.attachments.count == post.attachments.count }) {
-            rows[i].post = post; rows[i].pending = false
+            let i = rows.firstIndex(where: { $0.pending && $0.post.text == post.text && $0.post.attachments.count == post.attachments.count }) {
+            // A row marked "Not sent" whose message turned up anyway was sent after all: it reads as sent.
+            rows[i].post = post; rows[i].pending = false; rows[i].failed = false
             return
         }
         let row = RoomRow(id: post.id, post: post, pending: false, failed: false)
@@ -238,6 +239,21 @@ public struct RoomFeed: Sendable, Equatable {
 
     public mutating func retry(pendingId: String) {
         if let i = rows.firstIndex(where: { $0.id == pendingId }) { rows[i].failed = false }
+    }
+
+    /// Retry is idempotent without a client id: before resending, look for the host's own copy of the message (same words, from a
+    /// person, posted after it was typed). If it is there the first send did arrive: the failed row goes and nothing is resent.
+    /// Returns true when the message had already arrived.
+    @discardableResult
+    public mutating func adoptArrived(pendingId: String) -> Bool {
+        guard let i = rows.firstIndex(where: { $0.id == pendingId }), rows[i].pending else { return false }
+        let p = rows[i].post
+        let arrived = rows.contains { r in
+            !r.pending && r.post.seq > 0 && r.post.author.kind == .person && r.post.text == p.text
+                && r.post.attachments.count == p.attachments.count && r.post.at >= p.at - 5_000
+        }
+        if arrived { rows.remove(at: i) }
+        return arrived
     }
 
     public func pendingRow(_ id: String) -> RoomRow? { rows.first { $0.id == id } }

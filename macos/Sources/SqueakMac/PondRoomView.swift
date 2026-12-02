@@ -198,6 +198,8 @@ final class PondRoomModel {
 
     func retry(_ id: String, host: NativeHostClient) async {
         guard let row = feed.pendingRow(id), row.failed else { return }
+        // The first send may have arrived after all (the answer was lost): then there is nothing to send again.
+        if feed.adoptArrived(pendingId: id) { outgoing[id] = nil; return }
         feed.retry(pendingId: id)
         await deliver(pendingId: id, text: row.post.text, level: row.post.level, host: host)
     }
@@ -414,6 +416,7 @@ struct PondRoomView: View {
 
     private func conversation(_ room: PondRoomModel, _ items: [RoomItem], _ working: [RoomWorkingLine]) -> some View {
         let count = items.count + working.count + items.reduce(0) { n, i in if case .group(let g) = i { n + g.messages.count } else { n } }
+        let messageCount = items.reduce(0) { n, i in if case .group(let g) = i { n + g.messages.count } else { n } }
         let reply: ((RoomReply) -> Void)?
         if MacLayoutPreference.shared.isNew && postBlock == nil {
             reply = { excerpt in room.beginReply(excerpt) }
@@ -452,6 +455,7 @@ struct PondRoomView: View {
                         .onDisappear { atBottom = false }
                 }
                 .environment(\.roomMemberView, member)
+                .environment(\.roomSend, RoomSendContext(member: member, ownerReachable: room.ownerOffline == nil, ownerName: ownerName))
                 .environment(\.roomPondId, key.flatMap { pondsModel.pond(key: $0)?.id })
                 .environment(\.roomOpenCanvas, { card in
                     if let key { model.openCanvas(pond: key, path: card.openPath(memberView: member)) }
@@ -469,23 +473,27 @@ struct PondRoomView: View {
             .onChange(of: count) { old, new in
                 if atBottom { room.markSeen(items) }
                 guard new > old else { return }
-                if atBottom { proxy.scrollTo("room-bottom", anchor: .bottom) } else { unseen += new - old }
+                if atBottom { proxy.scrollTo("room-bottom", anchor: .bottom) } 
             }
+            .onChange(of: messageCount) { old, new in if !atBottom { unseen += RoomJump.arrived(old: old, new: new) } }
             .overlay(alignment: .bottom) {
-                if !atBottom && unseen > 0 {
+                if let plan = RoomJump.plan(atBottom: atBottom, unseen: unseen) {
                     Button {
                         unseen = 0
-                        proxy.scrollTo("room-bottom", anchor: .bottom)
+                        withAnimation(reduceMotion ? nil : Motion.standard) { proxy.scrollTo("room-bottom", anchor: .bottom) }
                     } label: {
-                        Text("New activity").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
-                            .padding(.horizontal, 12).frame(height: Metrics.pill + 4)
-                            .background(Theme.surfaceRaised, in: Capsule()).overlay(Capsule().strokeBorder(Theme.lineStrong))
+                        HStack(spacing: 6) {
+                            Lucide(.arrowUp, size: 14, color: Theme.ink).rotationEffect(.degrees(180))
+                            Text(verbatim: plan.label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
+                        }
+                        .padding(.horizontal, 12).frame(height: Metrics.pill + 4)
+                        .background(Theme.surfaceRaised, in: Capsule()).overlay(Capsule().strokeBorder(Theme.lineStrong))
                     }
                     .buttonStyle(.squeakPlain).padding(.bottom, Space.s).transition(.opacity)
-                    .accessibilityLabel("Scroll to new activity")
+                    .accessibilityLabel(plan.count > 0 ? plan.label : "Scroll to the latest message")
                 }
             }
-            .animation(reduceMotion ? nil : Motion.quick, value: unseen > 0)
+            .animation(reduceMotion ? nil : Motion.quick, value: atBottom)
         }
     }
 
