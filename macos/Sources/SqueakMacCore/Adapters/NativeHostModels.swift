@@ -206,15 +206,18 @@ public struct NativeMessage: Sendable, Equatable, Decodable {
 public struct NativeAuthor: Sendable, Equatable, Decodable {
     public var id: String
     public var name: String
+    /// Who this is (21.8). Absent on an author written before 21.8, which is a person (a pond member).
+    public var kind: ChatAuthorKind?
 
-    enum CodingKeys: String, CodingKey { case id, name }
+    enum CodingKeys: String, CodingKey { case id, name, kind }
 
-    public init(id: String, name: String = "") { self.id = id; self.name = name }
+    public init(id: String, name: String = "", kind: ChatAuthorKind? = nil) { self.id = id; self.name = name; self.kind = kind }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         name = c.lenient(String.self, .name) ?? ""
+        kind = c.lenient(String.self, .kind).flatMap(ChatAuthorKind.init(rawValue:))
     }
 }
 
@@ -273,11 +276,14 @@ public struct NativeRequest: Sendable, Equatable, Decodable, Identifiable {
     /// `description`, `blockedPath`. Codex: the app-server request's params (`command`, `cwd`, `reason`, `item`).
     public var payload: NativeJSON
     public var createdAt: Date?
+    /// Who answered it (21.8), once it is answered; nil while it waits and on a request answered before 21.8.
+    public var approver: NativeAuthor?
 
-    enum CodingKeys: String, CodingKey { case id, sessionId, kind, payload, createdAt }
+    enum CodingKeys: String, CodingKey { case id, sessionId, kind, payload, createdAt, resolution }
+    private enum ResolutionKeys: String, CodingKey { case approver }
 
-    public init(id: String, sessionId: String = "s", kind: String, payload: NativeJSON, createdAt: Date? = nil) {
-        self.id = id; self.sessionId = sessionId; self.kind = kind; self.payload = payload; self.createdAt = createdAt
+    public init(id: String, sessionId: String = "s", kind: String, payload: NativeJSON, createdAt: Date? = nil, approver: NativeAuthor? = nil) {
+        self.id = id; self.sessionId = sessionId; self.kind = kind; self.payload = payload; self.createdAt = createdAt; self.approver = approver
     }
 
     public init(from decoder: Decoder) throws {
@@ -287,6 +293,8 @@ public struct NativeRequest: Sendable, Equatable, Decodable, Identifiable {
         kind = c.lenient(String.self, .kind) ?? "tool"
         payload = c.lenient(NativeJSON.self, .payload) ?? .null
         createdAt = c.lenient(String.self, .createdAt).flatMap(DaemonDate.parse)
+        approver = (try? c.nestedContainer(keyedBy: ResolutionKeys.self, forKey: .resolution))
+            .flatMap { $0.lenient(NativeAuthor.self, .approver) }
     }
 }
 

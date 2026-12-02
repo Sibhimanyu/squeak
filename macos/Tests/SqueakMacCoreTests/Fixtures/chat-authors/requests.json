@@ -1,0 +1,5 @@
+{"requests":[
+ {"id":"r1","sessionId":"s","kind":"tool","payload":{"toolName":"Bash"},"createdAt":"2026-12-01T10:00:00.000Z","resolution":{"decision":"allow","approver":{"kind":"person","id":"m1","name":"Asha"}}},
+ {"id":"r2","sessionId":"s","kind":"tool","payload":{"toolName":"Bash"},"createdAt":"2026-12-01T10:00:00.000Z","resolution":{"decision":"allow"}},
+ {"id":"r3","sessionId":"s","kind":"tool","payload":{"toolName":"Bash"},"createdAt":"2026-12-01T10:00:00.000Z"}
+]}
