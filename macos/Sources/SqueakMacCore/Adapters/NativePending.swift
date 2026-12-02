@@ -19,8 +19,28 @@ public struct NativePendingItem: Sendable, Equatable, Decodable, Identifiable {
     public var helper: String?
     /// The host can deliver this steer now (`canSendNow`); the host says nothing on a row it did not stamp.
     public var canSendNow = false
+    /// Who sent it (21.11): a Member's message waits here under their name. Nil is the Owner's own, or a host that does not say.
+    public var author: NativeAuthor?
 
-    enum CodingKeys: String, CodingKey { case id, text, state, createdAt, held, seq, waitingFor, helper, canSendNow }
+    enum CodingKeys: String, CodingKey { case id, text, state, createdAt, held, seq, waitingFor, helper, canSendNow, author }
+
+    /// An author as a pending row carries it: any part may be missing, and only a name or an id makes it someone.
+    private struct Sender: Decodable {
+        var id: String?
+        var name: String?
+        var kind: ChatAuthorKind?
+        enum Keys: String, CodingKey { case id, name, kind }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: Keys.self)
+            id = c.lenient(String.self, .id)
+            name = c.lenient(String.self, .name)
+            kind = c.lenient(String.self, .kind).flatMap(ChatAuthorKind.init(rawValue:))
+        }
+        var author: NativeAuthor? {
+            let n = name ?? "", i = id ?? ""
+            return n.isEmpty && i.isEmpty ? nil : NativeAuthor(id: i, name: n, kind: kind)
+        }
+    }
 
     public init(id: String, text: String, state: State = .queued, createdAt: Date? = nil, held: Bool = false, seq: Int? = nil, waitingForHelper: Bool = false) {
         self.waitingForHelper = waitingForHelper; self.id = id; self.text = text; self.state = state; self.createdAt = createdAt; self.held = held; self.seq = seq
@@ -37,6 +57,7 @@ public struct NativePendingItem: Sendable, Equatable, Decodable, Identifiable {
         waitingForHelper = c.lenient(String.self, .waitingFor) == "helper"
         helper = c.lenient(String.self, .helper).flatMap { $0.isEmpty ? nil : $0 }
         canSendNow = waitingForHelper && (c.lenient(Bool.self, .canSendNow) ?? false)
+        author = c.lenient(Sender.self, .author)?.author
     }
 
     public init(_ q: NativeQueueItem) { self.init(id: q.id, text: q.text, state: .queued, createdAt: q.createdAt) }
@@ -64,6 +85,9 @@ public struct NativePendingStack: Sendable, Equatable {
         public var settled = false
     }
 
+    /// Cards whose controls the host refused (403: not the sender, not the Owner). Hidden for good, not retried.
+    private var refused: Set<String> = []
+
     public private(set) var host: [NativePendingItem] = []
     public private(set) var locals: [Local] = []
     /// Steered messages the host reported consumed since this chat opened: their rows are plain transcript now.
@@ -86,6 +110,7 @@ public struct NativePendingStack: Sendable, Equatable {
             dropMatchedLocals()
         case .remove(let id, let consumed, let seq):
             host.removeAll { $0.id == id }
+            refused.remove(id)
             if consumed, let seq { consumedSeqs.insert(seq) }
         }
     }
@@ -115,9 +140,15 @@ public struct NativePendingStack: Sendable, Equatable {
 
     public mutating func reset() { self = NativePendingStack() }
 
+    /// The host said 403 to Withdraw, Edit or Send now on this card: its controls go and stay gone (no error loop).
+    public mutating func hideControls(id: String) { refused.insert(id) }
+
+    /// Whether the controls of this card are still offered (false once the host refused them).
+    public func mayAct(on id: String) -> Bool { !refused.contains(id) }
+
     /// What the stack draws, oldest first so the newest is last.
     public var cards: [Card] {
-        host.map { Card(id: $0.id, text: $0.text, kind: Card.kind(of: $0), held: $0.held, isLocal: false, waitingForHelper: $0.waitingForHelper, helper: $0.helper, canSendNow: $0.canSendNow) }
+        host.map { Card(id: $0.id, text: $0.text, kind: Card.kind(of: $0), held: $0.held, isLocal: false, waitingForHelper: $0.waitingForHelper, helper: $0.helper, canSendNow: $0.canSendNow, author: $0.author, showsControls: mayAct(on: $0.id)) }
             + locals.map { Card(id: $0.id, text: $0.text, kind: $0.steer ? .steering : .sending, held: false, isLocal: true) }
     }
 
@@ -140,6 +171,13 @@ public struct NativePendingStack: Sendable, Equatable {
         public var waitingForHelper = false
         public var helper: String?
         public var canSendNow = false
+        /// Who sent it; nil is the Owner's own message.
+        public var author: NativeAuthor?
+        /// Withdraw, Edit and Send now are offered: until the host refuses them for this card.
+        public var showsControls = true
+
+        /// The sender's name over the words; nil for the Owner's own and for a name the host did not give.
+        public var senderName: String? { author.flatMap { $0.name.isEmpty ? nil : $0.name } }
 
         /// The words beside a steer card's glyph; nil for a card that says nothing.
         public var label: String? {

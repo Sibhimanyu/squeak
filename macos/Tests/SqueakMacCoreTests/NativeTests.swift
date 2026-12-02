@@ -457,6 +457,20 @@ struct NativeAdapterTests {
         #expect(await a.interrupt(session("x", provider: "claude-terminal").withHostId("not-native")) == .failed(reason: "This isn't a Squeak chat"))
     }
 
+    @Test func a403WithAnErrorSentenceIsTheHostsRefusalAndABareOneIsTheTokenGate() async throws {
+        let sentence = Stub { _ in ok(#"{"error":"only the sender or the Owner can change a queued message"}"#, 403) }
+        await #expect(throws: NativeHostError.http(403, "only the sender or the Owner can change a queued message")) { try await host(sentence).removeQueued(id: "s", queueId: "q") }
+        let bare = Stub { _ in ok("", 403) }
+        await #expect(throws: NativeHostError.tokenRejected) { try await host(bare).removeQueued(id: "s", queueId: "q") }
+    }
+
+    @Test func aQueuedActionTheHostForbidsReadsAsNotYours() async throws {
+        let a = nativeAdapter(Stub { _ in ok(#"{"error":"only the sender or the Owner can change a queued message"}"#, 403) })
+        #expect(await a.removeQueued(session(), queueId: "q1") == .refused(reason: NativeQueueNote.notYours))
+        #expect(await a.holdQueued(session(), queueId: "q1", held: true, text: nil) == .refused(reason: NativeQueueNote.notYours))
+        #expect(await a.steerQueued(session(), queueId: "q1") == .refused(reason: NativeQueueNote.notYours))
+    }
+
     @Test func pagesByRowSeqNewestFirstAndStepsBack() async throws {
         // 30 exchanges, two rows each: user at odd seq, assistant at even.
         let all: [NativeMessage] = (1...60).map { seq in

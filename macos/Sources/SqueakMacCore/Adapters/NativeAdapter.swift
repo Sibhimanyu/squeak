@@ -454,15 +454,15 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     }
 
     public func removeQueued(_ session: HostSession, queueId: String) async -> NativeActionResult {
-        await act(session) { id in try await host.removeQueued(id: id, queueId: queueId) }
+        await act(session, forbidden: NativeQueueNote.notYours) { id in try await host.removeQueued(id: id, queueId: queueId) }
     }
 
     public func editQueued(_ session: HostSession, queueId: String, text: String) async -> NativeActionResult {
-        await act(session) { id in try await host.editQueued(id: id, queueId: queueId, text: text) }
+        await act(session, forbidden: NativeQueueNote.notYours) { id in try await host.editQueued(id: id, queueId: queueId, text: text) }
     }
 
     public func holdQueued(_ session: HostSession, queueId: String, held: Bool, text: String?) async -> NativeActionResult {
-        await act(session) { id in try await host.holdQueued(id: id, queueId: queueId, held: held, text: text) }
+        await act(session, forbidden: NativeQueueNote.notYours) { id in try await host.holdQueued(id: id, queueId: queueId, held: held, text: text) }
     }
 
     public func pending(for session: HostSession) async throws -> [NativePendingItem] {
@@ -472,7 +472,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     }
 
     public func steerQueued(_ session: HostSession, queueId: String) async -> NativeActionResult {
-        await act(session) { id in try await host.steerQueued(id: id, queueId: queueId) }
+        await act(session, forbidden: NativeQueueNote.notYours) { id in try await host.steerQueued(id: id, queueId: queueId) }
     }
 
     public func sendSteerNow(_ session: HostSession, itemId: String) async -> NativeActionResult {
@@ -504,17 +504,19 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
         do { return try await body() } catch let e as NativeHostError { throw e.adapterError }
     }
 
-    private func act(_ session: HostSession, _ body: (String) async throws -> Void) async -> NativeActionResult {
+    private func act(_ session: HostSession, forbidden: String? = nil, _ body: (String) async throws -> Void) async -> NativeActionResult {
         guard let id = Self.nativeId(session) else { return .failed(reason: "This isn't a Squeak chat") }
-        return await act { try await body(id) }
+        return await act(forbidden: forbidden) { try await body(id) }
     }
 
-    private func act(_ body: () async throws -> Void) async -> NativeActionResult {
+    /// `forbidden`: the fixed sentence a 403 reads as (a queued message that is not this person's to change).
+    private func act(forbidden: String? = nil, _ body: () async throws -> Void) async -> NativeActionResult {
         do {
             try await body()
             return .done
         } catch let e as NativeHostError {
             switch e {
+            case .http(403, _) where forbidden != nil: return .refused(reason: forbidden ?? e.reason)
             // The host said no in its own sentence: nothing changed.
             case .http(let c, let m) where (400..<500).contains(c): return .refused(reason: m ?? e.reason)
             default: return .failed(reason: e.reason)

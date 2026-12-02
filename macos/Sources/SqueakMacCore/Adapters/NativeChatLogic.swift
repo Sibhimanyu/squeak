@@ -352,6 +352,11 @@ public struct NativeLiveState: Equatable, Sendable {
 }
 
 public enum NativeQueueNote {
+    /// What a 403 on a queued message's action reads as: the card is someone else's and this Mac is not the Owner's.
+    public static let notYours = "Only the sender or the Owner can change a queued message."
+
+    public static func isNotYours(_ reason: String) -> Bool { reason == notYours }
+
     /// The host's 409 for a Claude chat, in the app's words.
     public static func steerRefused(_ reason: String, agent: String) -> String {
         reason.lowercased().contains("can't steer")
