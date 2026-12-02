@@ -1,5 +1,5 @@
 import { joinedAccess, type DirRecord } from "./directory.js";
-import crypto from "node:crypto";
+
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
@@ -9,18 +9,16 @@ import { newBlobId, openBlob, sealBlob } from "./blobs.js";
 import { logger } from "../utils/logger.js";
 import { Quota } from "../utils/quota.js";
 import { flag } from "../squeak/flags.js";
-import { hasRole, isOwnerMember, isOwnerRole, isPlainMember, type PondStanding, standingOf } from "./pond-standing.js";
+import { hasRole, isOwnerMember, isOwnerRole, type PondStanding, standingOf } from "./pond-standing.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import { type CloudLocation } from "../cloud/location.js";
-import { readKey, type AskUrgency } from "../shared/pond-wire.js";
-import { type AnswerChoice, type AskableAction, DECLINE_REASON_MAX, type MemberAsk } from "../shared/pond-documents.js";
+import { type AskUrgency } from "../shared/pond-wire.js";
+import { type AnswerChoice, type AskableAction, type MemberAsk } from "../shared/pond-documents.js";
 import {
   generateMemberKey,
   memberIdOf,
   openAt,
-  openFromMember,
   randomId,
-  newKey,
   randomKey,
   sealAt,
   SecretFile,
@@ -32,7 +30,6 @@ import {
   DEFAULT_POLICY,
   isReachDucks,
   isStartDucks,
-  memberPolicyView,
   readPolicy,
   START_FROM_ROOM,
   VIEWERS_CANT_START,
@@ -49,6 +46,13 @@ import { connectionOf, overallConnection, type Connection } from "./connection.j
 import { type PeopleView } from "./pond-people.js";
 import { INVITATIONS_TTL_MS, Invites, type InvitesHost } from "./invites.js";
 import { LOCAL_ONLY, Membership, type MembershipHost } from "./membership.js";
+import { NAME_REFRESH_MS, Sync, TERMINAL, type SyncHost } from "./sync.js";
+import { StartQueue, type StartQueueHost } from "./start-queue.js";
+import { offlineWrite } from "./writes.js";
+import { ACCESS_ENDED, CLOUD_DOWN, OFFLINE_WRITE, OWN_THREADS_OFF } from "./sentences.js";
+export { CLOUD_DOWN, OFFLINE_WRITE, OWN_THREADS_OFF } from "./sentences.js";
+import { ThreadHub, type ThreadHubHost } from "./thread-hub.js";
+export { REMOTE_NO_CODE, VIEWERS_READ, noMessageWithoutAsking } from "./thread-hub.js";
 import {
   PondEnding,
   type EndKind,
@@ -61,48 +65,24 @@ import {
 } from "./pond-ending.js";
 import { type Invitation, type InviteRecord, type InviteResult, type PondInvites } from "./invites-port.js";
 import { RelayRefused, type AccountDevice, type AccountNames, type PondRelay, type TokenScope } from "./relay.js";
-import { grantedLine, personName } from "../native/room-voice.js";
+import { personName } from "../native/room-voice.js";
 import { planStart, type StartAnswer } from "../native/chat-starter.js";
 import type { RoomPort, RoomSignedDoc } from "./room-sync.js";
 import { IdempotencyLedger, memoryKeys, type KeyBackend } from "./idempotency.js";
 import type { Standing } from "./standing.js";
 import {
-  ARTIFACT_CHUNK_BYTES,
-  ARTIFACT_FETCH_PER_HOUR,
-  ARTIFACT_ID,
-  ARTIFACT_RESULT_TTL_MS,
   COMMAND_KINDS,
-  DIFF_RESULT_TTL_MS,
-  MAX_ARTIFACT_BYTES,
-  readArtifactChunk,
-  readArtifactsResult,
   type ArtifactsResult,
   type SharedArtifact,
-  DOC_ID,
   FlotillaError,
-  START_PER_HOUR,
-  readDiffResult,
   type DiffResult,
   HOLD_MS,
-  DUCK_HISTORY_MS,
-  KEEP_EVENTS,
-  MAX_PARTICIPANTS,
-  sortParticipants,
-  MAX_COMMAND_LIFE_MS,
-  MAX_SKEW_MS,
-  POND_ID,
-  readCommand,
   readHold,
   readMember,
-  readMeta,
-  devicesOf,
   keysOfMember,
   memberOfDevice,
   type MemberDevice,
-  readMemberAct,
   type MemberAct,
-  readThread,
-  readThreadEvent,
   type CommandDoc,
   type Hold,
   type MemberDoc,
@@ -115,31 +95,11 @@ import {
   type RippleKind,
   type Role,
   type ThreadEvent,
-  ALLOWED_REF,
-  ALLOWED_ONCE_REF,
 } from "./types.js";
-
-/** What each command a member can send is, for `can`. There is no approve to map; `stop` is the Owner's alone (`can` refuses everyone else). */
-const COMMAND_ACTION: Record<(typeof COMMAND_KINDS)[number], Action> = {
-  message: "message-duck",
-  steer: "message-duck",
-  answer: "answer-question",
-  diff: "request-diff",
-  start: "start-duck",
-  artifacts: "view-pond",
-  artifact: "view-pond",
-  stop: "stop",
-};
 
 /** A caller's own sentence stands in for a refusal, except the Pond policy's: those say what to do instead. */
 const refusalSentence = (reason: string, message?: string): string =>
   message === undefined || reason === TALK_IN_ROOM || reason === START_FROM_ROOM ? reason : message;
-
-/** Said when anyone but the Owner asks a Mac to stop a Duck. */
-const ONLY_OWNER_STOPS = "Only the Owner can stop a duck.";
-
-/** Said when a member's Mac is asked for code in a remote pond (changes, diffs). */
-export const REMOTE_NO_CODE = "This is a remote pond: you talk to their agents, and code stays on their Mac.";
 
 /** What a Mac keeps about one thread it starts: the session behind it never leaves this file. */
 export interface LocalThread {
@@ -179,9 +139,6 @@ export interface LocalThread {
   batchAt?: number[];
 }
 
-export const VIEWERS_READ = "Viewers can read but not send.";
-export const noMessageWithoutAsking = (starter: string): string =>
-  `Only ${starter} can message this thread while it runs without asking.`;
 const NO_CLOUD = "Connect to the relay before inviting someone to a pond.";
 
 /** A pond-scoped relay token a member holds (docs/ponds.md, "Scoped tokens"). */
@@ -193,11 +150,10 @@ export interface HeldToken {
 
 /** A pond's state as every surface says it (docs/ponds.md, "States"). `denied` is the stored spelling of `declined`. */
 export type PondStatus = "local" | "pending" | "active" | "declined" | "expired" | "revoked" | "removed";
-type StoredStatus = "pending" | "active" | "removed" | "denied" | "revoked" | "expired";
+export type StoredStatus = "pending" | "active" | "removed" | "denied" | "revoked" | "expired";
 /** Statuses that end a membership: the row stays until the person presses Remove. */
 const NEEDS_PROJECT = "A pond is made from a project. Choose a project; names are not ponds.";
 const ONE_PER_PROJECT = "That project already has a pond.";
-const TERMINAL: readonly StoredStatus[] = ["removed", "denied", "revoked", "expired"];
 
 export { readPondLocation, type PondLocation, type PondSnapshot };
 
@@ -539,17 +495,8 @@ export interface MemberView {
   you: boolean;
 }
 
-/** An owner's Mac re-reads its members' account names at most this often per pond (one relay call per 50 members). */
-const NAME_REFRESH_MS = 30 * 60_000;
-/** A Ripple a member writes to ask the owner's Mac to end one of their own devices: `removed my device <id>`. */
-const DEVICE_REMOVE_PREFIX = "removed my device ";
-/** Device Ripples (the request above, and older "added/removed a device" ones) are plumbing: no pond shows them. */
-const isDeviceRipple = (text: string): boolean =>
-  text.startsWith(DEVICE_REMOVE_PREFIX) || /(^|\s)(added|removed) a device$/.test(text);
 /** An owner's Mac adds at most this many devices a minute to one pond: a stolen account token cannot spray keys. */
 const DEVICE_ADDS_PER_MINUTE = 5;
-/** A Mac asks the relay for its account's ponds at most this often (and at sign-in). */
-const ACCOUNT_SYNC_MS = 5 * 60_000;
 /** After this device leaves a pond, the account sync leaves it alone this long. */
 const LEFT_SKIP_MS = 24 * 60 * 60_000;
 /** What a member without a verified Squeak account is called. */
@@ -590,14 +537,9 @@ export interface PondView {
   connection?: Connection;
 }
 
-export const OFFLINE_WRITE = "The pond can't be reached right now, so it is read-only until the connection returns.";
-/** What a read says when the relay did not answer: never `fetch failed` or a status code. */
 /** A leave the cloud did not confirm stays a Member's: the Mac shows this and Try again (issue #130). */
 export const LEAVE_NOT_CONFIRMED =
   "Squeak couldn't confirm leaving with the cloud. You're still in the Pond. Try again.";
-export const CLOUD_DOWN = "Can't reach Squeak's cloud. Try again in a moment.";
-const ACCESS_ENDED = "You no longer have access to this pond.";
-const WAITING_FOR_KEY = "Waiting for the pond owner's Mac to send you the new pond key.";
 /** A pond list or view answers within this long, from the last good read when the relay is slower. */
 const DEFAULT_BUDGET_MS = 6_000;
 /** The host's own heartbeat keeps a running Mac online in every pond it is in. */
@@ -624,12 +566,6 @@ const RIPPLE_KEEP = 100;
 /** The host's own heartbeat: a running Mac is online in every pond it is in. A write only when this old (or changed). */
 /** Our own write's notice comes back within seconds; one that long after is someone else's. */
 const ECHO_WINDOW_MS = 5_000;
-const BACKOFF_FIRST_MS = 30_000;
-const BACKOFF_MAX_MS = 10 * 60_000;
-/** The safety poll: only a net under the stream. */
-const POLL_ALONE_MS = 5 * 60_000;
-const POLL_SHARED_MS = 2 * 60_000;
-const STATS_MS = 5 * 60_000;
 /** A summary row reused this long (a list asks again every few seconds). */
 const SUMMARY_TTL_MS = 20_000;
 
@@ -647,17 +583,6 @@ export interface StartDecision {
   plan: StartAnswer;
 }
 
-export const OWN_THREADS_OFF =
-  "Running a thread on your own Mac in someone else's pond is switched off. Use Runs on the owner's Mac.";
-/** A Member may have this many requests waiting for the Owner's approval at once; a request lapses after a day. */
-const PENDING_STARTS_PER_MEMBER = 10;
-const PENDING_START_LIFE_MS = 24 * 60 * 60_000;
-/** A decline blocks asking the same action again for this long (docs/ponds.md, "Access requests"). */
-const DECLINE_BLOCK_MS = 24 * 60 * 60_000;
-/** What `decide` needs to judge an ask: where a Duck is asked from, or a thread nobody in particular started. */
-const askContext = (action: AskableAction): Context =>
-  action === "start-duck" ? { via: "direct" } : { thread: { starter: "", private: false } };
-
 /** A store's one-feed-read of several collections and plain documents (`CatalystStore.readMany`). */
 type ReadMany = (
   collections: string[],
@@ -671,37 +596,29 @@ export class FlotillaService extends EventEmitter {
   private readonly registry: PondRegistry;
   /** Keys of commands, asks and inbox documents already done, by pond and sender (`idempotency.ts`). */
   private readonly ledger: IdempotencyLedger;
-  private readonly watches = new Map<string, () => void>();
-  private readonly running = new Set<string>();
-  private readonly dirty = new Set<string>();
   private readonly stores = new Map<string, CloudStore>();
-  private readonly nameChecks = new Map<string, number>();
-  private readonly indexChecks = new Map<string, number>();
   private readonly deviceAdds = new Quota(DEVICE_ADDS_PER_MINUTE, 60_000, () => this.now());
-  /** Ponds whose device request the relay refused or could not take: not asked again until then. */
-  private readonly deviceSkips = new Map<string, number>();
-  private accountSyncAt = 0;
-  private accountSyncing = false;
-  private readonly commandChains = new Map<string, Promise<void>>();
   private readonly budgetMs: number;
-  private statsTimer: NodeJS.Timeout | null = null;
-  private stats: SyncStats = FlotillaService.emptyStats();
   /** When this Mac's own writes that echo (presence, thread events) were made, newest last. */
   private readonly echoes = new Map<string, number[]>();
-  private readonly wakeTimers = new Map<string, { timer: NodeJS.Timeout; quiet: boolean }>();
-  private readonly lastRunAt = new Map<string, number>();
-  private readonly backoffs = new Map<string, { ms: number; until: number }>();
   private readonly summaryCache = new Map<string, { at: number; row: PondSummary }>();
   /** Whether the Owner's Mac was online at the last presence read of each Pond (connection.ts); not stored. */
   private readonly ownerSeen = new Map<string, boolean>();
   private readonly lastPresence = new Map<string, { viewing?: string; typing?: string; at: number }>();
-  private readonly pendingWake = new Map<string, number>();
   /** Every way a Pond ends, and how it becomes shared (pond-ending.ts). It alone decides local versus shared. */
   private readonly endings: PondEnding;
   /** The relay's invite record, both sides: the owner's invites and the invited person's invitations (invites.ts). */
   private readonly invites: Invites;
   /** Removals, roles, key rotation, device requests and a member's leave (membership.ts). */
   private readonly membership: Membership;
+  /** The Members' asks to the Owner's Mac, their queue and the Owner's open requests (start-queue.ts). */
+  private readonly startQueue: StartQueue;
+  /** The thread read model, the thread and event documents, commands, diffs and files (thread-hub.ts). */
+  private readonly threadHub: ThreadHub;
+  /** The account sync, the refresh pass, the watches and the wake and back-off timers (sync.ts). */
+  private readonly sync: Sync;
+  private readonly pendingWake = new Map<string, number>();
+  private readonly indexChecks = new Map<string, number>();
 
   constructor(private readonly options: FlotillaOptions) {
     super();
@@ -714,34 +631,103 @@ export class FlotillaService extends EventEmitter {
     this.registry = new PondRegistry(dir, this.now);
     this.invites = new Invites(this.invitesHost());
     this.membership = new Membership(this.membershipHost());
+    this.startQueue = new StartQueue(this.startQueueHost());
+    this.threadHub = new ThreadHub(this.threadHubHost());
+    this.sync = new Sync(this.syncHost());
     this.on("changed", (pondId: string) => this.summaryCache.delete(pondId));
   }
 
-  private static emptyStats(): SyncStats {
-    return {
-      refreshes: 0,
-      relayCalls: 0,
-      streamEvents: 0,
-      skippedOwnEcho: 0,
-      coalesced: 0,
-      polls: 0,
-      backoffs: 0,
-      presenceWrites: 0,
-      presenceSkipped: 0,
-    };
-  }
+  // Sync (sync.ts) holds the account sync, the refresh pass, the watches and the wake and back-off timers; these keep the names every caller uses
 
-  /** The counters since the last call (and resets them): what the five-minute log line prints. */
   takeStats(): SyncStats {
-    const out = this.stats;
-    this.stats = FlotillaService.emptyStats();
-    return out;
+    return this.sync.takeStats();
   }
 
-  /** Back-off for a pond the relay rate-limited, if any (ms left). */
   backoffLeft(pondId: string): number {
-    const b = this.backoffs.get(pondId);
-    return b ? Math.max(0, b.until - this.now()) : 0;
+    return this.sync.backoffLeft(pondId);
+  }
+
+  accountChanged(): void {
+    this.sync.accountChanged();
+  }
+
+  private syncAccountPondsSoon(): void {
+    this.sync.syncAccountPondsSoon();
+  }
+
+  syncAccountPonds(): Promise<number> {
+    return this.sync.syncAccountPonds();
+  }
+
+  refresh(pondId: string, options: { quiet?: boolean } = {}): Promise<void> {
+    return this.sync.refresh(pondId, options);
+  }
+
+  private syncKeys(pond: LocalPond, allowRemoval = true): Promise<void> {
+    return this.sync.syncKeys(pond, allowRemoval);
+  }
+
+  watch(pondId: string): void {
+    this.sync.watch(pondId);
+  }
+
+  start(): void {
+    this.sync.start();
+  }
+
+  stop(): void {
+    this.sync.stop();
+  }
+
+  onNotice(pondId: string, source: WatchSource = "stream"): void {
+    this.sync.onNotice(pondId, source);
+  }
+
+  wake(pondId: string, options: { quiet?: boolean } = {}): void {
+    this.sync.wake(pondId, options);
+  }
+
+  pass(pondId: string): Promise<void> {
+    return this.sync.pass(pondId);
+  }
+
+  /** What Sync reaches back for: the parts of a Pond it does not own (sync.ts, `SyncHost`). */
+  private syncHost(): SyncHost {
+    return {
+      now: () => this.now(),
+      emit: (event, ...args) => this.emit(event, ...args),
+      listeners: (event) => this.listeners(event),
+      accountEmail: (...args) => this.accountEmail(...args),
+      accountLabel: (...args) => this.accountLabel(...args),
+      adoptDeviceRequests: (...args) => this.adoptDeviceRequests(...args),
+      adoptPolicy: (...args) => this.adoptPolicy(...args),
+      applyQueuedActs: (...args) => this.applyQueuedActs(...args),
+      docPath: (...args) => this.docPath(...args),
+      emailField: (...args) => this.emailField(...args),
+      forgetPond: (...args) => this.forgetPond(...args),
+      markEnded: (...args) => this.markEnded(...args),
+      meIn: (...args) => this.meIn(...args),
+      members: (...args) => this.members(...args),
+      membersRead: (...args) => this.membersRead(...args),
+      onAccessEnded: (...args) => this.onAccessEnded(...args),
+      pondIds: (...args) => this.pondIds(...args),
+      readSigned: (...args) => this.readSigned(...args),
+      reconcileAccountIndex: (...args) => this.reconcileAccountIndex(...args),
+      registerSelf: (...args) => this.registerSelf(...args),
+      rememberOwnerName: (...args) => this.rememberOwnerName(...args),
+      resumeEndings: (...args) => this.resumeEndings(...args),
+      save: (...args) => this.save(...args),
+      standing: (...args) => this.standing(...args),
+      storeOf: (...args) => this.storeOf(...args),
+      takeEcho: (...args) => this.takeEcho(...args),
+      writeMember: (...args) => this.writeMember(...args),
+      identity: () => this.identity,
+      isAccessEnded: (error) => FlotillaService.isAccessEnded(error),
+      syncInvites: (pond) => this.invites.syncInvites(pond),
+      renewTokens: (pond) => this.membership.renewTokens(pond),
+      registry: this.registry,
+      options: this.options,
+    };
   }
 
   /** A relay failure, not an answer: a refusal the relay gave (403, 404) is never served from the cache. */
@@ -775,7 +761,7 @@ export class FlotillaService extends EventEmitter {
   /** A store whose failures are sentences and whose successes say the relay is reachable. */
   private guard(pondId: string, store: CloudStore): CloudStore {
     const run = async <T>(call: () => Promise<T>): Promise<T> => {
-      this.stats.relayCalls += 1;
+      this.sync.countRelayCall();
       try {
         const out = await call();
         return out;
@@ -1712,8 +1698,7 @@ export class FlotillaService extends EventEmitter {
     pond.endedAt = this.now();
     delete pond.token;
     delete pond.joinToken;
-    this.watches.get(pond.id)?.();
-    this.watches.delete(pond.id);
+    this.sync.unwatch(pond.id);
     // This device's copy of the Pond goes the next time it learns of the end (issue #128): the row stays to say why.
     pond.keys = {};
     this.save();
@@ -1778,8 +1763,8 @@ export class FlotillaService extends EventEmitter {
       ripple: (id, text, who, kind) => this.ripple(id, text, who, kind),
       forgetPond: (id) => this.forgetPond(id),
       syncAccountPondsIfDue: (fresh) => {
-        if (fresh || this.now() - this.accountSyncAt >= INVITATIONS_TTL_MS) {
-          this.accountSyncAt = 0;
+        if (fresh || this.now() - this.sync.accountSyncAt >= INVITATIONS_TTL_MS) {
+          this.sync.accountSyncAt = 0;
           void this.syncAccountPonds().catch(() => undefined);
         }
       },
@@ -1801,10 +1786,10 @@ export class FlotillaService extends EventEmitter {
     return this.membership.adoptDeviceRequests(pond);
   }
   removeMember(pondId: string, memberId: string): Promise<void> {
-    return this.membership.removeMember(pondId, memberId);
+    return offlineWrite(() => this.membership.removeMember(pondId, memberId));
   }
   removeDevice(pondId: string, memberId: string, deviceKeyId: string): Promise<void> {
-    return this.membership.removeDevice(pondId, memberId, deviceKeyId);
+    return offlineWrite(() => this.membership.removeDevice(pondId, memberId, deviceKeyId));
   }
   removeOwnDevice(pondId: string, deviceId: string): Promise<void> {
     return this.membership.removeOwnDevice(pondId, deviceId);
@@ -1817,13 +1802,13 @@ export class FlotillaService extends EventEmitter {
     return this.membership.isRemoving(pondId, memberId);
   }
   changeRole(pondId: string, memberId: string, role: Role): Promise<void> {
-    return this.membership.changeRole(pondId, memberId, role);
+    return offlineWrite(() => this.membership.changeRole(pondId, memberId, role));
   }
   leave(pondId: string): Promise<void> {
-    return this.membership.leave(pondId);
+    return offlineWrite(() => this.membership.leave(pondId));
   }
   rotateKey(pondId: string): Promise<void> {
-    return this.membership.rotateKey(pondId);
+    return offlineWrite(() => this.membership.rotateKey(pondId));
   }
 
   /** What Membership reaches back for: the parts of a Pond it does not own (membership.ts, `MembershipHost`). */
@@ -1967,109 +1952,6 @@ export class FlotillaService extends EventEmitter {
 
   // Members are accounts: this Mac as a later device
 
-  /** The account on this Mac changed (signed in): the next sync is not held back by the last one. */
-  accountChanged(): void {
-    this.accountSyncAt = 0;
-    this.deviceSkips.clear();
-    this.registry.clearLeft();
-  }
-
-  /** Runs `syncAccountPonds` in the background at most every few minutes; never throws. */
-  private syncAccountPondsSoon(): void {
-    if (this.now() - this.accountSyncAt < ACCOUNT_SYNC_MS) return;
-    void this.syncAccountPonds().catch(() => undefined);
-  }
-
-  /**
-   * A Mac signed in to an account that is a member of ponds it has not opened (it joined in a browser first) asks to be
-   * added to each: the relay lists them for this account only, and the owner's Mac adds this device. No invite, code or
-   * approval. A pond already here, in any state, is left alone, and a removed device is refused by the relay.
-   */
-  async syncAccountPonds(): Promise<number> {
-    const relay = this.options.relay;
-    if (!relay?.accountPonds || !relay.requestDevice || this.accountSyncing) return 0;
-    this.accountSyncing = true;
-    this.accountSyncAt = this.now();
-    let asked = 0;
-    try {
-      await this.registerSelf();
-      let list;
-      try {
-        list = await relay.accountPonds();
-      } catch {
-        return 0;
-      }
-      const me = this.identity;
-      this.registry.pruneLeft(new Set(list.filter((e) => !e.left && !e.deleted).map((e) => e.pondId)));
-      for (const entry of list) {
-        if (entry.deleted) {
-          // The Owner deleted the pond and this device missed the Owner's note: it still reads "<Pond> was deleted".
-          const mine = this.registry.get(entry.pondId);
-          if (mine && !this.standing(mine).owner && !TERMINAL.includes(mine.status))
-            this.markEnded(mine, "removed", true);
-          continue;
-        }
-        if (entry.left) {
-          // This account left the pond on another device: drop it here and never ask for it again.
-          const mine = this.registry.get(entry.pondId);
-          if (mine && !this.standing(mine).owner) {
-            this.forgetPond(entry.pondId);
-            this.emit("changed", entry.pondId);
-          }
-          continue;
-        }
-        const existing = this.registry.get(entry.pondId);
-        const lapsed =
-          existing?.deviceJoin && existing.status === "pending" && (existing.inviteExpiresAt ?? 0) <= this.now();
-        if (existing && !TERMINAL.includes(existing.status) && !lapsed) continue;
-        if ((this.deviceSkips.get(entry.pondId) ?? 0) > this.now()) continue;
-        if ((this.registry.leftUntil(entry.pondId) ?? 0) > this.now()) continue;
-        if (!POND_ID.test(entry.pondId)) continue;
-        let issued;
-        try {
-          issued = await relay.requestDevice({
-            pondId: entry.pondId,
-            publicKey: me.publicKey,
-            boxKey: me.publicKey,
-            client: me.nest === null ? "web" : "mac",
-            nest: me.nest,
-          });
-        } catch {
-          // Refused (removed, rate limit) or unreachable: not again for a while.
-          this.deviceSkips.set(entry.pondId, this.now() + ACCOUNT_SYNC_MS * 3);
-          continue;
-        }
-        const at = this.now();
-        this.registry.set({
-          id: entry.pondId,
-          name: (entry.name ?? "A pond").slice(0, 200),
-          ...(entry.ownerName ? { ownerName: entry.ownerName.slice(0, 100) } : {}),
-          status: "pending",
-          role: "viewer",
-          ownerKey: entry.ownerKey,
-          location: { provider: "catalyst", relayUrl: relay.url },
-          joinToken: issued.token,
-          deviceJoin: true,
-          keys: {},
-          current: 0,
-          requestId: issued.reqId,
-          inviteExpiresAt: issued.expiresAt,
-          requestedAt: at,
-          threads: {},
-          nonces: {},
-        });
-        this.save();
-        asked += 1;
-        this.watch(entry.pondId);
-        this.wake(entry.pondId);
-        this.emit("changed", entry.pondId);
-      }
-    } finally {
-      this.accountSyncing = false;
-    }
-    return asked;
-  }
-
   /** Throws the calm refusal when this Mac may not start its own Ducks in the pond (before anything is started). */
   async assertCanStart(pondId: string): Promise<void> {
     this.activePond(pondId);
@@ -2166,7 +2048,11 @@ export class FlotillaService extends EventEmitter {
   }
 
   /** Owner: renames the pond for everyone (the meta document), and here. */
-  async renamePond(pondId: string, name: string): Promise<void> {
+  renamePond(pondId: string, name: string): Promise<void> {
+    return offlineWrite(() => this.renamePondNow(pondId, name));
+  }
+
+  private async renamePondNow(pondId: string, name: string): Promise<void> {
     const pond = this.activePond(pondId);
     this.allow(pond, "rename-pond", {}, "Only an owner can rename the pond.");
     const next = name.trim();
@@ -2194,7 +2080,11 @@ export class FlotillaService extends EventEmitter {
    * Owner: Delete. A local Pond is forgotten here (same id kept aside, Ducks stay linked); a shared one ends for everyone,
    * cloud first, with progress recorded so a half-done delete resumes (PondEnding).
    */
-  async deletePond(pondId: string): Promise<void> {
+  deletePond(pondId: string): Promise<void> {
+    return offlineWrite(() => this.deletePondNow(pondId));
+  }
+
+  private async deletePondNow(pondId: string): Promise<void> {
     const pond = this.pond(pondId);
     // Who may delete is the Pond policy's call (a Pond mid-delete is still this Owner's: the resume needs no new check).
     if (pond.status === "active" && !pond.ending)
@@ -2416,724 +2306,248 @@ export class FlotillaService extends EventEmitter {
 
   // refresh: what a wake-up does
 
-  /** Reads what changed that this Mac must act on: an approval, a rotated key, a removal. Then tells listeners. */
-  async refresh(pondId: string, options: { quiet?: boolean } = {}): Promise<void> {
-    const pond = this.registry.get(pondId);
-    if (!pond || TERMINAL.includes(pond.status)) return;
-    if (pond.local) return;
-    const before = options.quiet ? JSON.stringify(pond) : "";
-    if (pond.status === "pending") {
-      await this.refreshPending(pond);
-    } else {
-      await this.refreshActive(pond);
-    }
-    // A safety poll that found this Mac's own record unchanged says nothing: the app need not read the pond again.
-    if (options.quiet && JSON.stringify(this.registry.get(pondId)) === before) return;
-    this.emit("changed", pondId);
-  }
-
-  /**
-   * A later device of an account already in the Pond, waiting for the Owner's Mac to seal the key (docs/ponds.md, "Members
-   * are accounts"): in once its key is a member's, gone when the relay refuses its read token or the token runs out.
-   */
-  private async refreshPending(pond: LocalPond): Promise<void> {
-    // A pending record that is no device's (an old join request) has nothing to wait on.
-    if (!pond.deviceJoin) return this.forgetPond(pond.id);
-    const me = this.identity;
-    const lapsed = (): boolean => pond.inviteExpiresAt !== undefined && this.now() >= pond.inviteExpiresAt;
-    let read: { members: Map<string, MemberDoc>; raw: number };
-    try {
-      read = await this.membersRead(pond);
-      if (read.members.size === 0 && read.raw > 0) {
-        // Let in with a newer key than the first: the key arrives in this member's own keys document.
-        await this.syncKeys(pond, false);
-        read = await this.membersRead(pond);
-      }
-    } catch (error) {
-      if (!FlotillaService.isAccessEnded(error)) throw error;
-      // A device's own token refused (it ran out, or the owner ended it): nothing to show, the account's ponds ask again.
-      return this.dropDeviceJoin(pond);
-    }
-    const mine = memberOfDevice(read.members, me.id);
-    if (mine) {
-      pond.status = "active";
-      pond.role = mine.role;
-      // A later device of someone acts as that member from here on (the id the owner's documents name).
-      if (mine.id !== me.id) pond.memberId = mine.id;
-      delete pond.deviceJoin;
-      delete pond.requestedAt;
-      this.rememberOwnerName(pond, read.members);
-      this.save();
-      await this.syncKeys(pond, false);
-      const meta = await this.meta(pond);
-      if (meta) {
-        pond.name = meta.name;
-        if (meta.gitRemote) pond.gitRemote = meta.gitRemote;
-        this.adoptPolicy(pond, meta);
-        this.save();
-      }
-      this.emit("joined", pond.id);
-      return;
-    }
-    this.rememberOwnerName(pond, read.members);
-    // No join request document: the device's read token runs out, and the next sync asks again.
-    if (lapsed()) this.dropDeviceJoin(pond);
-  }
-
-  /** A device's request that nobody answered (or whose token the relay refused) leaves nothing behind. */
-  private dropDeviceJoin(pond: LocalPond): void {
-    this.deviceSkips.set(pond.id, this.now() + ACCOUNT_SYNC_MS);
-    this.forgetPond(pond.id);
-  }
-
-  private async refreshActive(pond: LocalPond): Promise<void> {
-    const me = this.meIn(pond);
-    try {
-      await this.syncKeys(pond);
-    } catch (error) {
-      if (!FlotillaService.isAccessEnded(error)) throw error;
-      if ((await this.onAccessEnded(pond)) === "removed") return;
-    }
-    if (!this.standing(pond).owner) {
-      const read = await this.membersRead(pond).catch((error: unknown) => {
-        if (FlotillaService.isAccessEnded(error)) return "ended" as const;
-        throw error;
-      });
-      if (read === "ended") {
-        await this.onAccessEnded(pond);
-        return;
-      }
-      const mine = memberOfDevice(read.members, this.identity.id);
-      void me;
-      if (mine) {
-        pond.role = mine.role;
-        this.rememberOwnerName(pond, read.members);
-        this.save();
-      } else if (read.members.size > 0 || read.raw === 0) {
-        this.markEnded(pond, "removed");
-        return;
-      }
-      // The owner may have renamed the pond.
-      const meta = await this.meta(pond).catch(() => null);
-      if (meta && meta.name !== pond.name) {
-        pond.name = meta.name;
-        this.save();
-      }
-      // ...or changed what Members may do: this Mac's own checks and `me.can` follow at once.
-      if (meta && this.adoptPolicy(pond, meta)) {
-        this.save();
-        this.emit("changed", pond.id);
-      }
-    }
-    // This Mac's account may be a member of ponds it has not opened yet (it joined in a browser first).
-    this.syncAccountPondsSoon();
-    if (this.standing(pond).owner) {
-      await this.applyQueuedActs(pond).catch(() => undefined);
-      // The relay's invite record first: a person who joined is listed so their devices can ask, and is made a Member when one does.
-      await this.invites.syncInvites(pond).catch(() => undefined);
-      await this.adoptDeviceRequests(pond).catch(() => undefined);
-      await this.reconcileAccountIndex(pond).catch(() => undefined);
-      await this.membership.renewTokens(pond).catch(() => undefined);
-      await this.refreshMemberNames(pond).catch(() => undefined);
-    }
-  }
-
   /** What the flock sees for a member: their account's name, "Signed-out member" for a Catalyst member with no account. */
   private shownName(pond: LocalPond, m: MemberDoc): string {
     if (m.accountId || isOwnerMember(m)) return m.name;
     return (pond.location as { provider?: string } | null)?.provider === "catalyst" ? SIGNED_OUT_MEMBER : m.name;
   }
 
-  /**
-   * An owner's Mac keeps member names equal to their accounts' (a person may change their name at Zoho or Google): at most
-   * every 30 minutes per pond, one relay call for up to 50 members, a member document rewritten only when a name differs.
-   * The owner's own document follows this Mac's account the same way.
-   */
-  private async refreshMemberNames(pond: LocalPond): Promise<void> {
-    const account = this.options.account;
-    if (!account || pond.local || pond.status !== "active") return;
-    const at = this.now();
-    if (at - (this.nameChecks.get(pond.id) ?? 0) < NAME_REFRESH_MS) return;
-    this.nameChecks.set(pond.id, at);
-    const me = this.identity;
-    const members = await this.members(pond);
-    const mine = members.get(me.id);
-    const own = this.accountLabel();
-    const ownEmail = this.accountEmail();
-    if (mine && (mine.name !== own || (ownEmail && mine.email !== ownEmail))) {
-      await this.writeMember(pond, { ...mine, name: own, ...this.emailField() });
-    }
-    const withAccount = [...members.values()].filter((m) => m.accountId && m.id !== me.id);
-    for (let i = 0; i < withAccount.length; i += 50) {
-      const chunk = withAccount.slice(i, i + 50);
-      const found = await account.names(chunk.map((m) => m.accountId!));
-      for (const m of chunk) {
-        const row = found.names[m.accountId!];
-        const name = row ? personName(row.name, row.email) : undefined;
-        if (row && name && (name !== m.name || (row.email && row.email !== m.email))) {
-          await this.writeMember(pond, { ...m, name, ...(row.email ? { email: row.email.slice(0, 200) } : {}) });
-        }
-      }
-    }
-  }
-
-  private async meta(pond: LocalPond): Promise<PondMeta | null> {
-    const doc = await this.storeOf(pond).get(this.docPath(pond.id, "pond", "meta"));
-    if (!doc) return null;
-    const read = this.readSigned(pond, "pond", "meta", doc, (d) =>
-      d === memberIdOf(pond.ownerKey) ? pond.ownerKey : null,
-    );
-    const meta = read ? readMeta(read.value) : null;
-    return meta && meta.ownerKey === pond.ownerKey ? meta : null;
-  }
-
-  /** Picks up a rotated pond key: sealed to this member's public key, signed by the owner. */
-  private async syncKeys(pond: LocalPond, allowRemoval = true): Promise<void> {
-    const me = this.identity;
-    const docPath = this.docPath(pond.id, "keys", me.id);
-    const doc = await this.storeOf(pond).get(docPath);
-    if (!doc?.sig || doc.device !== memberIdOf(pond.ownerKey)) return;
-    if (!verifyText(pond.ownerKey, signedText(docPath, doc.box), doc.sig)) return;
-    try {
-      const grant = openFromMember<{
-        version: number;
-        key: string;
-        versions?: unknown;
-        removed?: unknown;
-        deleted?: unknown;
-        token?: { value?: unknown; expiresAt?: unknown };
-      }>(me.privateKey, doc.box);
-      if (grant.removed === true) {
-        // A person asking to join again still has the old note: it ends nothing until the owner approves.
-        if (allowRemoval) this.markEnded(pond, "removed", grant.deleted === true);
-        return;
-      }
-      const held: Array<[string, string]> = [];
-      if (typeof grant.version === "number" && typeof grant.key === "string")
-        held.push([String(grant.version), grant.key]);
-      if (grant.versions && typeof grant.versions === "object" && !Array.isArray(grant.versions)) {
-        for (const [v, k] of Object.entries(grant.versions as Record<string, unknown>))
-          if (/^\d{1,6}$/.test(v) && typeof k === "string" && k) held.push([v, k]);
-      }
-      let learned = false;
-      for (const [v, k] of held) {
-        if (pond.keys[v]) continue;
-        pond.keys[v] = k;
-        pond.current = Math.max(pond.current, Number(v));
-        learned = true;
-      }
-      if (learned) this.save();
-      const t = grant.token;
-      if (t && typeof t.value === "string" && typeof t.expiresAt === "number" && pond.token?.value !== t.value) {
-        pond.token = { value: t.value, expiresAt: t.expiresAt };
-        this.save();
-        this.rebind(pond);
-      }
-    } catch {
-      // Not sealed to this key: ignore.
-    }
-  }
-
-  /** The credential changed (the join token gave way to the pond token): watch through the store it now opens. */
-  private rebind(pond: LocalPond): void {
-    const stop = this.watches.get(pond.id);
-    if (!stop) return;
-    stop();
-    this.watches.delete(pond.id);
-    this.watch(pond.id);
-  }
-
-  // watching: a wake-up only, never data
-
-  watch(pondId: string): void {
-    const pond = this.registry.get(pondId);
-    if (!pond || pond.local || this.watches.has(pondId)) return;
-    let stop: () => void;
-    try {
-      const alone = (this.registry.snapshot(pondId)?.counts.members ?? 0) <= 1;
-      stop = this.storeOf(pond).watch(`channels/${pondId}`, (source) => this.onNotice(pondId, source), {
-        pollMs: alone ? POLL_ALONE_MS : POLL_SHARED_MS,
-      });
-    } catch {
-      return; // no cloud on this Mac: nothing to watch
-    }
-    this.watches.set(pondId, stop);
-  }
-
-  /** Starts watching every pond this Mac is in and runs one pass for each. */
-  /** The old invite records (a code carried the pond key) and join words are gone: they leave `ponds.json` too. */
-  private dropOldInvites(): void {
-    let changed = false;
-    for (const pond of this.registry.all()) {
-      const old = pond as unknown as Record<string, unknown>;
-      for (const key of ["invites", "words", "requestedRole"]) {
-        if (key in old) {
-          delete old[key];
-          changed = true;
-        }
-      }
-    }
-    if (changed) this.save();
-  }
-
-  start(): void {
-    this.dropOldInvites();
-    // An end that was half done (a delete the cloud refused, a removal whose index call failed) carries on now.
-    void this.resumeEndings();
-    for (const id of this.pondIds()) {
-      this.watch(id);
-      this.wake(id);
-    }
-    // Ponds this Mac's account is a member of, joined elsewhere first (a browser), arrive here without an invite.
-    this.syncAccountPondsSoon();
-    if (!this.statsTimer) {
-      this.statsTimer = setInterval(() => this.logStats(), STATS_MS);
-      this.statsTimer.unref?.();
-    }
-  }
-
-  /** One line per 5 minutes, only when something happened: how busy the pond sync was. */
-  private logStats(): void {
-    const stats = this.takeStats();
-    if (Object.values(stats).every((n) => n === 0)) return;
-    logger.info("ponds sync (5 min)", { ...stats });
-  }
-
-  stop(): void {
-    if (this.statsTimer) clearInterval(this.statsTimer);
-    this.statsTimer = null;
-    for (const { timer } of this.wakeTimers.values()) clearTimeout(timer);
-    this.wakeTimers.clear();
-    for (const stop of this.watches.values()) stop();
-    this.watches.clear();
-  }
-
-  /**
-   * What the watch's callback does. A notice from the stream is only "something in this pond may have changed": the
-   * echo of this Mac's own write is dropped, a burst becomes one read a second later, and a pond the relay rate-limited
-   * waits out its back-off. A safety poll reads quietly (it tells the app only if this Mac's own record changed).
-   */
-  onNotice(pondId: string, source: WatchSource = "stream"): void {
-    if (source === "poll") this.stats.polls += 1;
-    if (source === "stream") {
-      this.stats.streamEvents += 1;
-      if (this.takeEcho(pondId)) {
-        this.stats.skippedOwnEcho += 1;
-        return;
-      }
-    }
-    // The start already read it (or is about to): the watch's own first call adds nothing.
-    if (source === "first" && this.now() - (this.lastRunAt.get(pondId) ?? -Infinity) < 10_000) return;
-    this.schedule(pondId, source === "poll");
-  }
-
-  private schedule(pondId: string, quiet: boolean): void {
-    const waiting = this.wakeTimers.get(pondId);
-    if (waiting) {
-      if (!quiet) waiting.quiet = false;
-      this.stats.coalesced += 1;
-      return;
-    }
-    const now = this.now();
-    const last = this.lastRunAt.get(pondId);
-    const debounce = this.options.wakeDebounceMs ?? 1_000;
-    const gap = Math.max(
-      debounce,
-      last === undefined ? 0 : last + (this.options.wakeMinIntervalMs ?? 3_000) - now,
-      this.backoffLeft(pondId),
-    );
-    const entry = {
-      quiet,
-      timer: setTimeout(() => {
-        this.wakeTimers.delete(pondId);
-        this.wake(pondId, { quiet: entry.quiet });
-      }, gap),
-    };
-    entry.timer.unref?.();
-    this.wakeTimers.set(pondId, entry);
-  }
-
-  /** The relay said 429: this pond is left alone for a while, longer each time, with jitter. */
-  private backOff(pondId: string): void {
-    const prev = this.backoffs.get(pondId);
-    const ms = Math.min(prev ? prev.ms * 2 : BACKOFF_FIRST_MS, BACKOFF_MAX_MS);
-    const jitter = 0.8 + 0.4 * (this.options.random ?? Math.random)();
-    this.backoffs.set(pondId, { ms, until: this.now() + Math.round(ms * jitter) });
-    this.stats.backoffs += 1;
-  }
-
-  /** A change during a pass schedules another, so nothing is dropped until a safety poll. */
-  wake(pondId: string, options: { quiet?: boolean } = {}): void {
-    if (this.running.has(pondId)) {
-      this.dirty.add(pondId);
-      return;
-    }
-    let quiet = options.quiet === true;
-    this.running.add(pondId);
-    void (async () => {
-      try {
-        do {
-          this.dirty.delete(pondId);
-          this.lastRunAt.set(pondId, this.now());
-          this.stats.refreshes += 1;
-          try {
-            await this.refresh(pondId, { quiet });
-            await this.pass(pondId);
-            this.backoffs.delete(pondId);
-          } catch (error) {
-            if (error instanceof FlotillaError && error.extra.rateLimited === true) this.backOff(pondId);
-            this.emit("error-pass", error);
-          }
-          quiet = false;
-          // A pond in back-off is not read again straight away, whatever changed meanwhile.
-          if (this.backoffLeft(pondId) > 0) {
-            this.dirty.delete(pondId);
-            this.schedule(pondId, false);
-          }
-        } while (this.dirty.has(pondId));
-      } finally {
-        this.running.delete(pondId);
-      }
-    })();
-  }
-
-  /** The bridge's work after a refresh (commands for this Mac's threads). Subscribers may be async. */
-  async pass(pondId: string): Promise<void> {
-    const listeners = this.listeners("pass") as Array<(id: string) => unknown>;
-    for (const listener of listeners) await listener(pondId);
-  }
-
   // reading
 
-  private async threadsOf(pond: LocalPond, known?: Map<string, MemberDoc>): Promise<PondThread[]> {
-    const members = known ?? (await this.members(pond));
-    const out: PondThread[] = [];
-    for (const { id, doc } of await this.storeOf(pond).list(`channels/${pond.id}/threads`)) {
-      const read = this.readSigned(pond, "threads", id, doc, (d) => keysOfMember(members.get(d)));
-      const thread = read ? readThread(read.value) : null;
-      if (!thread || thread.id !== id || thread.starter !== read!.device || thread.private) continue;
-      const mine = this.localThread(pond.id, id);
-      // Stashed: a member's own-Mac thread is not shown while SQUEAK_POND_OWN_THREADS is off.
-      if (thread.mode === "own" && !flag("pondOwnThreads") && !isOwnerMember(members.get(thread.starter))) continue;
-      // Your own threads carry the freshest running set; someone else's carries what their Mac last published.
-      out.push(
-        mine
-          ? {
-              ...thread,
-              ...this.shape(mine),
-              ...(mine.waitingFor ? { waitingFor: mine.waitingFor } : {}),
-              sessionId: mine.sessionId,
-            }
-          : thread,
-      );
-    }
-    // Your own private threads show to you only.
-    for (const [id, local] of Object.entries(pond.threads)) {
-      if (!local.private) continue;
-      if (local.mode === "own" && !this.standing(pond).owner && !flag("pondOwnThreads")) continue;
-      const me = this.meIn(pond);
-      out.push({
-        id,
-        title: local.title,
-        starter: me.id,
-        starterName: me.name,
-        nest: me.nest ?? "",
-        agent: local.agent,
-        model: local.model,
-        state: local.state ?? "idle",
-        private: true,
-        mode: local.mode,
-        sessionId: local.sessionId,
-        updatedAt: this.now(),
-        ...(local.permissionMode ? { permissionMode: local.permissionMode } : {}),
-        ...(local.waitingFor ? { waitingFor: local.waitingFor } : {}),
-        ...this.shape(local),
-      });
-    }
-    return out.sort((a, b) => b.updatedAt - a.updatedAt || a.title.localeCompare(b.title));
+  // ThreadHub (thread-hub.ts) holds the thread read model, the thread and event documents, commands, diffs and files; these keep the names every caller uses
+
+  private threadsOf(pond: LocalPond, known?: Map<string, MemberDoc>): Promise<PondThread[]> {
+    return this.threadHub.threadsOf(pond, known);
   }
 
-  async threads(pondId: string): Promise<PondThread[]> {
-    return this.threadsOf(this.activePond(pondId));
+  threads(pondId: string): Promise<PondThread[]> {
+    return this.threadHub.threads(pondId);
   }
 
-  /** Whether a chat's permission mode lets members message it: only a chat that asks first can be steered by others. */
-  private static asks(permissionMode: string | undefined): boolean {
-    return permissionMode !== "bypassPermissions";
+  view(pondId: string): Promise<PondView> {
+    return this.threadHub.view(pondId);
   }
 
-  /** What a thread says about itself to this reader: derived here, never stored (docs/ponds.md, "Thread fields"). */
-  private decorateThread(thread: PondThread, online: Set<string>, me: string): PondThread {
-    const mine = thread.starter === me;
-    const starterOnline = mine || online.has(thread.starter);
-    const first = thread.starterName;
-    let line: string;
-    if (!starterOnline && thread.state !== "idle") line = `${first}'s Mac is offline`;
-    else if (thread.state === "working") line = mine ? "Working on your Mac" : `Working on ${first}'s Mac`;
-    else if (thread.state === "waiting") {
-      line =
-        thread.waitingFor === "question"
-          ? "Waiting for an answer"
-          : mine
-            ? "Waiting for you to approve an edit"
-            : `Waiting for ${first} to approve an edit`;
-    } else if (thread.state === "error") line = "Stopped with an error";
-    else line = !starterOnline ? `${first}'s Mac is offline` : "Ready for the next message";
+  private ownerStanding(pond: LocalPond, members: Map<string, MemberDoc>): Promise<{ name: string; online: boolean }> {
+    return this.threadHub.ownerStanding(pond, members);
+  }
+
+  publishThread(
+    pondId: string,
+    input: {
+      sessionId: string;
+      title: string;
+      agent: string;
+      model: string;
+      mode: "own" | "shared";
+      private?: boolean;
+      permissionMode?: string;
+      state?: PondThread["state"];
+      duckName?: string;
+      open?: boolean;
+      workspace?: string;
+      branch?: string;
+      /** A member asked for this thread: it is theirs to see first, and the Ripple says they started it. */
+      requester?: { memberId: string; requestId: string; name: string };
+    },
+  ): Promise<PondThread> {
+    return this.threadHub.publishThread(pondId, input);
+  }
+
+  private threadDoc(
+    pond: LocalPond,
+    threadId: string,
+    state: PondThread["state"],
+    permissionMode?: string,
+  ): PondThread {
+    return this.threadHub.threadDoc(pond, threadId, state, permissionMode);
+  }
+
+  noteParticipant(
+    pondId: string,
+    threadId: string,
+    who: { id: string; name: string },
+    at: number,
+    state: PondThread["state"] = "idle",
+  ): Promise<void> {
+    return this.threadHub.noteParticipant(pondId, threadId, who, at, state);
+  }
+
+  updateThread(
+    pondId: string,
+    threadId: string,
+    patch: {
+      state: PondThread["state"];
+      title?: string;
+      permissionMode?: string;
+      waitingFor?: "approval" | "question" | null;
+      needsYou?: ThreadNeedsYou | null;
+      urgency?: AskUrgency | null;
+      duckName?: string;
+      open?: boolean;
+    },
+  ): Promise<void> {
+    return this.threadHub.updateThread(pondId, threadId, patch);
+  }
+
+  setThreadPrivate(
+    pondId: string,
+    threadId: string,
+    isPrivate: boolean,
+    state: PondThread["state"] = "idle",
+  ): Promise<void> {
+    return this.threadHub.setThreadPrivate(pondId, threadId, isPrivate, state);
+  }
+
+  allocSeq(pondId: string, threadId: string, count: number): number {
+    return this.threadHub.allocSeq(pondId, threadId, count);
+  }
+
+  publishEvents(pondId: string, threadId: string, events: ThreadEvent[]): Promise<void> {
+    return this.threadHub.publishEvents(pondId, threadId, events);
+  }
+
+  readEvents(
+    pondId: string,
+    threadId: string,
+    after = 0,
+  ): Promise<{ events: ThreadEvent[]; lastSeq: number; gap: boolean }> {
+    return this.threadHub.readEvents(pondId, threadId, after);
+  }
+
+  sendCommand(
+    pondId: string,
+    threadId: string,
+    input: { kind: (typeof COMMAND_KINDS)[number]; text?: string; requestId?: string; answer?: string; path?: string },
+    lifeMs = 5 * 60_000,
+  ): Promise<string> {
+    return this.threadHub.sendCommand(pondId, threadId, input, lifeMs);
+  }
+
+  sendCommandTo(
+    pondId: string,
+    threadId: string,
+    input: { kind: (typeof COMMAND_KINDS)[number]; text?: string; requestId?: string; answer?: string; path?: string },
+    lifeMs = 5 * 60_000,
+  ): Promise<{ id: string; starterName: string }> {
+    return offlineWrite(() => this.threadHub.sendCommandTo(pondId, threadId, input, lifeMs));
+  }
+
+  requestDiff(pondId: string, threadId: string, path?: string): Promise<{ requestId: string }> {
+    return this.threadHub.requestDiff(pondId, threadId, path);
+  }
+
+  publishDiffResult(
+    pondId: string,
+    threadId: string,
+    input: Omit<DiffResult, "id" | "threadId" | "at" | "expiresAt"> & { id: string },
+  ): Promise<DiffResult> {
+    return this.threadHub.publishDiffResult(pondId, threadId, input);
+  }
+
+  diffResult(pondId: string, threadId: string, requestId: string): Promise<DiffResult | null> {
+    return this.threadHub.diffResult(pondId, threadId, requestId);
+  }
+
+  privateSessionIds(pondId: string): Set<string> {
+    return this.threadHub.privateSessionIds(pondId);
+  }
+
+  requestArtifacts(pondId: string, id?: string): Promise<{ requestId: string; ownerName: string }> {
+    return this.threadHub.requestArtifacts(pondId, id);
+  }
+
+  publishArtifactsResult(
+    pondId: string,
+    input: {
+      id: string;
+      to: string;
+      items: SharedArtifact[];
+      file?: { path: string; name: string; kind: string; bytes: Buffer };
+    },
+  ): Promise<ArtifactsResult> {
+    return this.threadHub.publishArtifactsResult(pondId, input);
+  }
+
+  publishArtifactsRefusal(pondId: string, id: string, to: string, error: string): Promise<void> {
+    return this.threadHub.publishArtifactsRefusal(pondId, id, to, error);
+  }
+
+  artifactsResult(pondId: string, requestId: string): Promise<ArtifactsResult | null> {
+    return this.threadHub.artifactsResult(pondId, requestId);
+  }
+
+  artifactFile(
+    pondId: string,
+    requestId: string,
+  ): Promise<{
+    ready: boolean;
+    error?: string;
+    progress?: { have: number; total: number };
+    file?: { path: string; name: string; kind: string; size: number; ownerName?: string };
+  }> {
+    return this.threadHub.artifactFile(pondId, requestId);
+  }
+
+  pruneArtifactCache(dir: string, keep: string): void {
+    this.threadHub.pruneArtifactCache(dir, keep);
+  }
+
+  processCommands(pondId: string, run: (verified: VerifiedCommand) => Promise<void>): Promise<CommandOutcome[]> {
+    return this.threadHub.processCommands(pondId, run);
+  }
+
+  /** What ThreadHub reaches back for: the parts of a Pond it does not own (thread-hub.ts, `ThreadHubHost`). */
+  private threadHubHost(): ThreadHubHost {
     return {
-      ...thread,
-      asks: FlotillaService.asks(thread.permissionMode),
-      waitingOn: thread.state === "waiting" ? (thread.waitingFor ?? "approval") : null,
-      starterOnline,
-      ...(thread.nest ? { nestName: thread.nest } : {}),
-      stateLine: line,
+      now: () => this.now(),
+      identity: () => this.identity,
+      accessOf: (...args) => this.accessOf(...args),
+      activePond: (...args) => this.activePond(...args),
+      allow: (...args) => this.allow(...args),
+      dedupe: (...args) => this.dedupe(...args),
+      docPath: (...args) => this.docPath(...args),
+      emailField: (...args) => this.emailField(...args),
+      hasCloud: (...args) => this.hasCloud(...args),
+      holdsOf: (...args) => this.holdsOf(...args),
+      keySeen: (...args) => this.keySeen(...args),
+      localThread: (...args) => this.localThread(...args),
+      meIn: (...args) => this.meIn(...args),
+      members: (...args) => this.members(...args),
+      nameIn: (...args) => this.nameIn(...args),
+      needsCount: (...args) => this.needsCount(...args),
+      offlineLineOf: (...args) => this.offlineLineOf(...args),
+      onAccessEnded: (...args) => this.onAccessEnded(...args),
+      openDoc: (...args) => this.openDoc(...args),
+      ownerLabel: (...args) => this.ownerLabel(...args),
+      policyOf: (...args) => this.policyOf(...args),
+      pond: (...args) => this.pond(...args),
+      put: (...args) => this.put(...args),
+      putShared: (...args) => this.putShared(...args),
+      readSigned: (...args) => this.readSigned(...args),
+      rememberOwnerName: (...args) => this.rememberOwnerName(...args),
+      requestsView: (...args) => this.requestsView(...args),
+      ripple: (...args) => this.ripple(...args),
+      save: (...args) => this.save(...args),
+      selfId: (...args) => this.selfId(...args),
+      shownName: (...args) => this.shownName(...args),
+      standing: (...args) => this.standing(...args),
+      standingOfMember: (...args) => this.standingOfMember(...args),
+      startAnswer: (...args) => this.startAnswer(...args),
+      storeOf: (...args) => this.storeOf(...args),
+      summary: (...args) => this.summary(...args),
+      takeStartSlot: (...args) => this.takeStartSlot(...args),
+      withConnection: (...args) => this.withConnection(...args),
+      within: (...args) => this.within(...args),
+      isAccessEnded: (error) => FlotillaService.isAccessEnded(error),
+      isOutage: (error) => FlotillaService.isOutage(error),
+      visibility: (pondId, threadId, isPrivate) => void this.emit("visibility", pondId, threadId, isPrivate),
+      rotate: (pond, remaining) => this.membership.rotate(pond, remaining),
+      registry: this.registry,
+      options: this.options,
+      budgetMs: this.budgetMs,
+      ownerSeen: this.ownerSeen,
     };
-  }
-
-  async view(pondId: string): Promise<PondView> {
-    const pond = this.pond(pondId);
-    if (pond.status !== "active") return this.idleView(pond);
-    if (pond.local) return this.liveView(pond);
-    // One that does not finish within the budget answers with the last good read, and carries on to refresh it.
-    const work = this.readView(pond);
-    work.catch(() => undefined);
-    const view = await this.within(work, this.budgetMs, () => {
-      const stale = this.staleView(pond);
-      if (!stale) throw new FlotillaError(CLOUD_DOWN, 503);
-      return stale;
-    });
-    const row = this.withConnection(view.pond);
-    return { ...view, pond: row, ...(row.connection ? { connection: row.connection } : {}) };
-  }
-
-  /** A pond that is not (or not yet) the person's to read: its state and the sentence for it, and nothing else. */
-  private idleView(pond: LocalPond): PondView {
-    const me = this.meIn(pond);
-    return {
-      pond: this.summary(pond, 0, 0, 0),
-      cloud: this.hasCloud(),
-      members: [],
-      threads: [],
-      ripples: [],
-      presence: [],
-      holds: [],
-      me: {
-        id: me.id,
-        name: me.name,
-        role: pond.role,
-        nest: me.nest,
-        can: this.standing(pond).canAll(),
-        askable: this.standing(pond).askableAll(),
-      },
-    };
-  }
-
-  private staleView(pond: LocalPond): PondView | null {
-    const snap = this.registry.snapshot(pond.id);
-    if (!snap?.view) return null;
-    const { counts } = snap;
-    // A snapshot an older daemon wrote may lack `me.can`: filled here the way the live view does.
-    const saved = snap.view.me as Partial<PondView["me"]> & Pick<PondView["me"], "id">;
-    return {
-      ...snap.view,
-      me: { ...snap.view.me, can: saved.can ?? this.standing(pond).canAll() },
-      pond: {
-        ...this.summary(pond, counts.members, counts.threads, counts.needsYou),
-        offline: true,
-        asOf: snap.asOf,
-        offlineLine: this.offlineLineOf(snap.asOf),
-      },
-      offline: true,
-      asOf: snap.asOf,
-      offlineLine: this.offlineLineOf(snap.asOf),
-    };
-  }
-
-  private async readView(pond: LocalPond): Promise<PondView> {
-    try {
-      const view = await this.liveView(pond);
-      this.registry.remember(pond.id, {
-        counts: { members: view.members.length, threads: view.threads.length, needsYou: view.pond.needsYou },
-        view: this.metadataOnly(view),
-      });
-      return view;
-    } catch (error) {
-      if (FlotillaService.isAccessEnded(error)) {
-        const verdict = await this.onAccessEnded(pond);
-        if (verdict === "removed") return this.idleView(pond);
-        if (verdict === "ok") return this.liveView(pond);
-        if (verdict === "waiting") {
-          const stale = this.staleView(pond);
-          if (stale) return stale;
-          throw new FlotillaError(WAITING_FOR_KEY, 503);
-        }
-      } else if (!FlotillaService.isOutage(error)) {
-        throw error;
-      }
-      const stale = this.staleView(pond);
-      if (stale) return stale;
-      throw error instanceof FlotillaError && error.status >= 500 ? error : new FlotillaError(CLOUD_DOWN, 503);
-    }
-  }
-
-  /** What may rest on disk: names, titles and the Ripples feed. No presence, holds, pending joins or session ids. */
-  private metadataOnly(view: PondView): PondView {
-    return {
-      ...view,
-      pond: { ...view.pond },
-      threads: view.threads.map((t) => {
-        const copy = { ...t };
-        delete copy.sessionId;
-        return copy;
-      }),
-      presence: [],
-      holds: [],
-    };
-  }
-
-  private async liveView(pond: LocalPond): Promise<PondView> {
-    const me = this.meIn(pond);
-    if (pond.local) {
-      // Same page as a published pond: a flock of just you, no threads or Ripples in the cloud yet.
-      return {
-        pond: this.summary(pond, 1, 0, 0),
-        cloud: this.hasCloud(),
-        members: [
-          {
-            id: me.id,
-            name: me.name,
-            ...this.emailField(),
-            role: "owner",
-            nest: me.nest,
-            nestName: me.nest,
-            client: me.nest === null ? "web" : "mac",
-            online: true,
-            lastSeenAt: this.now(),
-            you: true,
-          },
-        ],
-        threads: [],
-        ripples: [],
-        presence: [],
-        holds: [],
-        me: {
-          id: me.id,
-          name: me.name,
-          role: pond.role,
-          nest: me.nest,
-          can: this.standing(pond).canAll(),
-          askable: this.standing(pond).askableAll(),
-          policy: memberPolicyView(this.policyOf(pond), this.selfId(pond)),
-        },
-        policy: this.policyOf(pond),
-      };
-    }
-    const members = await this.members(pond);
-    if (members.size === 0 || (!this.standing(pond).owner && !memberOfDevice(members, this.identity.id))) {
-      throw new FlotillaError(ACCESS_ENDED, 403, { access: "ended" });
-    }
-    this.rememberOwnerName(pond, members);
-    if (this.standing(pond).owner && pond.rotationPending) {
-      // A removal whose new key did not finish going out: finished here, quietly, the next time anyone looks.
-      try {
-        await this.membership.rotate(pond, members);
-        delete pond.rotationPending;
-        this.save();
-      } catch {
-        // Still pending; the next view or a retry of the removal tries again.
-      }
-    }
-    // Everything here is independent of everything else: one round trip's time, not ten.
-    const [holds, threadsRead, live] = await Promise.all([
-      this.holdsOf(pond, members),
-      this.threadsOf(pond, members),
-      this.options.presenceOf ? this.options.presenceOf(pond.id).catch(() => []) : Promise.resolve([]),
-    ]);
-    const now = this.now();
-    // Who is online comes from the live connections (#121); this Mac is always online to itself.
-    const presence: PresenceDoc[] = [];
-    const beat = new Map<string, number>();
-    const online = new Set<string>([me.id]);
-    for (const l of live) {
-      if (!members.has(l.memberId)) continue;
-      if (l.online) online.add(l.memberId);
-      if (l.lastSeenAt) beat.set(l.memberId, l.lastSeenAt);
-      this.ownerSeen.set(pond.id, this.standing(pond).owner || online.has(memberIdOf(pond.ownerKey)));
-    }
-    // The Ripples feed is this Owner's Mac's own record of what happened (the Room carries the same lines).
-    const ripples: Ripple[] = [...(pond.recent ?? [])];
-    ripples.sort((a, b) => b.at - a.at);
-    const threads = threadsRead.map((t) => this.decorateThread(t, online, me.id));
-    const needsYou = this.needsCount(pond, threads);
-    const requests = this.requestsView(pond, members, me, threads);
-    // The older `starts` list: the open start-duck requests, in the shape clients already read.
-    const starts: PendingStartView[] = requests
-      .filter((r) => r.state === "open" && r.action === "start-duck")
-      .map(({ requestId, memberId, name, title, text, at, mine }) => ({
-        requestId,
-        memberId,
-        name,
-        title,
-        ...(text !== undefined ? { text } : {}),
-        at,
-        mine,
-      }));
-    return {
-      pond: this.summary(pond, members.size, threads.length, needsYou),
-      cloud: this.hasCloud(),
-      ...(starts.length ? { starts } : {}),
-      ...(requests.length ? { requests } : {}),
-      members: [...members.values()].map((m) => ({
-        id: m.id,
-        name: this.shownName(pond, m),
-        // Under the name and on hover: the account's email (this Mac's own account for you, else what the document says).
-        ...(m.id === me.id ? this.emailField() : m.email ? { email: m.email } : {}),
-        role: m.role,
-        nest: m.nest,
-        nestName: m.nest,
-        client: m.client ?? (m.nest === null ? "web" : "mac"),
-        policy: memberPolicyView(this.policyOf(pond), m.id),
-        can: this.standingOfMember(pond, m).canAll(),
-        online: online.has(m.id),
-        // A person once. Nothing about their devices is in a pond (docs/ponds.md, "Members are accounts").
-        ...(m.id === me.id ? { lastSeenAt: now } : beat.has(m.id) ? { lastSeenAt: beat.get(m.id)! } : {}),
-        you: m.id === me.id,
-      })),
-      threads,
-      ripples: ripples
-        .filter((r) => !isDeviceRipple(r.text))
-        .slice(0, 50)
-        .map((r) => this.rippleView(pond, r, members)),
-      presence,
-      holds: holds.map((h) => ({ ...h, heldBy: h.by, heldByName: h.byName })),
-      me: {
-        id: me.id,
-        name: this.nameIn(),
-        role: pond.role,
-        nest: me.nest,
-        can: this.standing(pond).canAll(),
-        askable: this.standing(pond).askableAll(),
-        policy: memberPolicyView(this.policyOf(pond), this.selfId(pond)),
-      },
-      policy: this.policyOf(pond),
-    };
-  }
-
-  /**
-   * A Ripple as a surface draws it: "<actorName or You> <text>". The name is the member it is about (the Mac that wrote it
-   * says so for another member's answer or joining), else the signer's, from the flock; a name already at the start of an
-   * older Ripple's text is not said twice, and a thread's title never shows once that thread is private.
-   */
-  private rippleView(pond: LocalPond, r: Ripple, members: Map<string, MemberDoc>): Ripple & { actorName?: string } {
-    const actor = members.get(r.actor);
-    const actorName = r.onBehalf?.name ?? (actor ? this.shownName(pond, actor) : undefined);
-    let text = r.text;
-    if (actorName && text.toLowerCase().startsWith(`${actorName.toLowerCase()} `))
-      text = text.slice(actorName.length + 1);
-    // Ripples written before names were left out of them: "<name> made the pond".
-    for (const t of Object.values(pond.threads)) {
-      if (t.private && t.title && text.includes(t.title)) text = text.replace(t.title, "a private thread");
-    }
-    return { ...r, text, ...(actorName ? { actorName } : {}) };
   }
 
   // presence, ripples, holds
@@ -3211,7 +2625,14 @@ export class FlotillaService extends EventEmitter {
    * Whoever starts answering holds the question for 2 minutes, renewed while they type (the Mac stops renewing after a
    * pause). First writer wins: a hold somebody else has is refused (409, naming who), and the writer reads it back.
    */
-  async hold(pondId: string, requestId: string): Promise<{ ok: true; heldBy: string } | { ok: false; heldBy: string }> {
+  hold(pondId: string, requestId: string): Promise<{ ok: true; heldBy: string } | { ok: false; heldBy: string }> {
+    return offlineWrite(() => this.holdNow(pondId, requestId));
+  }
+
+  private async holdNow(
+    pondId: string,
+    requestId: string,
+  ): Promise<{ ok: true; heldBy: string } | { ok: false; heldBy: string }> {
     const pond = this.activePond(pondId);
     const members = await this.members(pond);
     this.allow(
@@ -3384,747 +2805,47 @@ export class FlotillaService extends EventEmitter {
     };
   }
 
-  /** The Owner's name and whether their Mac is up, from the members already read. */
-  private async ownerStanding(
-    pond: LocalPond,
-    members: Map<string, MemberDoc>,
-  ): Promise<{ name: string; online: boolean }> {
-    const ownerId = memberIdOf(pond.ownerKey);
-    const owner = members.get(ownerId);
-    const ownerName = owner ? owner.name : this.ownerLabel(pond);
-    if (this.standing(pond).owner) return { name: ownerName, online: true };
-    // Without a live-connection source there is nothing to say the Owner's Mac is away: say nothing.
-    const live = this.options.presenceOf ? await this.options.presenceOf(pond.id).catch(() => null) : null;
-    if (!live) return { name: ownerName, online: true };
-    const up = live.some((l) => l.memberId === ownerId && l.online);
-    this.ownerSeen.set(pond.id, up);
-    return { name: ownerName, online: up };
-  }
-
-  // threads (the starter's side)
-
-  async publishThread(
-    pondId: string,
-    input: {
-      sessionId: string;
-      title: string;
-      agent: string;
-      model: string;
-      mode: "own" | "shared";
-      private?: boolean;
-      permissionMode?: string;
-      state?: PondThread["state"];
-      duckName?: string;
-      open?: boolean;
-      workspace?: string;
-      branch?: string;
-      /** A member asked for this thread: it is theirs to see first, and the Ripple says they started it. */
-      requester?: { memberId: string; requestId: string; name: string };
-    },
-  ): Promise<PondThread> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "start-thread", {}, VIEWERS_READ);
-    // Stashed: a member's own thread (their agent on their Mac) is never published unless SQUEAK_POND_OWN_THREADS is on.
-    if (input.mode === "own" && !input.requester && !this.standing(pond).owner && !flag("pondOwnThreads")) {
-      throw new FlotillaError(OWN_THREADS_OFF, 403);
-    }
-    if (this.identity.nest === null) throw new FlotillaError("A web guest has no machine to run a thread on.", 403);
-    const threadId = randomId(10);
-    pond.threads[threadId] = {
-      sessionId: input.sessionId,
-      private: input.private === true,
-      mode: input.mode,
-      title: input.title,
-      agent: input.agent,
-      model: input.model,
-      ...(input.duckName ? { duckName: input.duckName } : {}),
-      ...(input.open !== undefined ? { open: input.open } : {}),
-      ...(input.workspace ? { workspace: input.workspace } : {}),
-      ...(input.branch ? { branch: input.branch } : {}),
-      ...(input.requester
-        ? { requester: { memberId: input.requester.memberId, requestId: input.requester.requestId } }
-        : {}),
-      participants: [{ memberId: this.selfId(pond), name: this.nameIn(), lastAt: new Date(this.now()).toISOString() }],
-      seq: 0,
-      batches: [],
-    };
-    this.save();
-    pond.threads[threadId]!.state = input.state ?? "idle";
-    const thread = this.threadDoc(pond, threadId, input.state ?? "idle", input.permissionMode);
-    if (!pond.threads[threadId]!.private) {
-      await this.putShared(pond, "threads", threadId, thread);
-      // A private thread says nothing to the pond, its title least of all.
-      const rippleId = await this.ripple(
-        pondId,
-        `${input.mode === "own" || input.requester ? "started" : "shared"} ${input.title}`,
-        input.requester ? { id: input.requester.memberId, name: input.requester.name } : undefined,
-      ).catch(() => undefined);
-      if (rippleId) pond.threads[threadId]!.rippleId = rippleId;
-      this.save();
-    }
-    return { ...thread, private: input.private === true, sessionId: input.sessionId };
-  }
-
-  private threadDoc(
-    pond: LocalPond,
-    threadId: string,
-    state: PondThread["state"],
-    permissionMode?: string,
-  ): PondThread {
-    const local = pond.threads[threadId]!;
-    const me = this.meIn(pond);
-    if (permissionMode) local.permissionMode = permissionMode;
-    permissionMode ??= local.permissionMode;
+  /** What StartQueue reaches back for: the parts of a Pond it does not own (start-queue.ts, `StartQueueHost`). */
+  private startQueueHost(): StartQueueHost {
     return {
-      id: threadId,
-      title: local.title,
-      starter: me.id,
-      starterName: this.nameIn(),
-      nest: me.nest ?? "",
-      agent: local.agent,
-      model: local.model,
-      state,
-      private: false,
-      mode: local.mode,
-      updatedAt: this.now(),
-      ...(local.duckName ? { duckName: local.duckName } : {}),
-      ...(local.open !== undefined ? { open: local.open } : {}),
-      ...(permissionMode ? { permissionMode } : {}),
-      ...(state === "waiting" && local.waitingFor ? { waitingFor: local.waitingFor } : {}),
-      ...(state === "waiting" && local.needsYou
-        ? {
-            status: {
-              needsYou: { reason: local.needsYou, ...(local.needsUrgency ? { urgency: local.needsUrgency } : {}) },
-            },
-          }
-        : {}),
-      ...this.shape(local),
+      now: () => this.now(),
+      identity: () => this.identity,
+      registry: this.registry,
+      ledger: this.ledger,
+      changed: (pondId) => void this.emit("changed", pondId),
+      activePond: (id) => this.activePond(id),
+      allow: (pond, action, ctx, message, live) => this.allow(pond, action, ctx, message, live),
+      members: (pond) => this.members(pond),
+      storeOf: (pond) => this.storeOf(pond),
+      readSigned: (pond, kind, docId, doc, keyOf) => this.readSigned(pond, kind, docId, doc, keyOf),
+      docPath: (pondId, kind, doc) => this.docPath(pondId, kind, doc),
+      put: (pond, kind, docId, value) => this.put(pond, kind, docId, value),
+      selfId: (pond) => this.selfId(pond),
+      shownName: (pond, member) => this.shownName(pond, member),
+      nameIn: () => this.nameIn(),
+      standing: (pond, live) => this.standing(pond, live),
+      standingOfMember: (pond, member) => this.standingOfMember(pond, member),
+      startAnswer: (pondId, requester, opts) => this.startAnswer(pondId, requester, opts),
+      setPolicy: (pondId, input, opts) => this.setPolicy(pondId, input, opts),
+      ripple: (pondId, text, onBehalf, kind, ref) => this.ripple(pondId, text, onBehalf, kind, ref),
+      removeDevice: (pondId, memberId, deviceKeyId) => this.removeDevice(pondId, memberId, deviceKeyId),
+      removeAndRotate: (pondId, memberId, say, leaver) =>
+        this.membership.removeAndRotate(pondId, memberId, say, leaver),
+      save: () => this.save(),
     };
   }
 
-  /** The fields a thread carries beyond its basics: workspace, branch and who has taken part (newest first). */
-  private shape(local: LocalThread): Pick<PondThread, "workspace" | "branch" | "participants" | "requester"> {
-    return {
-      ...(local.workspace ? { workspace: local.workspace } : {}),
-      ...(local.branch ? { branch: local.branch } : {}),
-      ...(local.requester ? { requester: local.requester } : {}),
-      ...(local.participants ? { participants: sortParticipants(local.participants) } : {}),
-    };
-  }
+  // StartQueue (start-queue.ts) holds the Members' asks to the Owner's Mac, their queue and the Owner's open requests; these
+  // keep the names every caller uses
 
-  /**
-   * A member's message ran in one of this Mac's threads: remember them (running set, saved with the pond state, so
-   * no history is re-read). Republishes the thread document only when someone new joined.
-   */
-  async noteParticipant(
-    pondId: string,
-    threadId: string,
-    who: { id: string; name: string },
-    at: number,
-    state: PondThread["state"] = "idle",
-  ): Promise<void> {
-    const pond = this.pond(pondId);
-    const local = pond.threads[threadId];
-    if (!local) return;
-    const list = (local.participants ??= [
-      { memberId: this.selfId(pond), name: this.identity.name, lastAt: new Date(at).toISOString() },
-    ]);
-    const lastAt = new Date(at).toISOString();
-    const known = list.find((p) => p.memberId === who.id);
-    if (known) {
-      if (Date.parse(lastAt) > (Date.parse(known.lastAt) || 0)) known.lastAt = lastAt;
-      known.name = who.name;
-      this.save();
-      return;
-    }
-    list.push({ memberId: who.id, name: who.name, lastAt });
-    if (list.length > MAX_PARTICIPANTS) {
-      list.sort((a, b) => (Date.parse(b.lastAt) || 0) - (Date.parse(a.lastAt) || 0));
-      list.length = MAX_PARTICIPANTS;
-    }
-    this.save();
-    if (!local.private && pond.status === "active") {
-      await this.putShared(pond, "threads", threadId, this.threadDoc(pond, threadId, state)).catch(() => undefined);
-    }
-  }
-
-  /** Rewrites one of this Mac's thread documents (state, title, mode). */
-  async updateThread(
-    pondId: string,
-    threadId: string,
-    patch: {
-      state: PondThread["state"];
-      title?: string;
-      permissionMode?: string;
-      waitingFor?: "approval" | "question" | null;
-      needsYou?: ThreadNeedsYou | null;
-      urgency?: AskUrgency | null;
-      duckName?: string;
-      open?: boolean;
-    },
-  ): Promise<void> {
-    const pond = this.activePond(pondId);
-    const local = pond.threads[threadId];
-    if (!local) throw new FlotillaError("no such thread", 404);
-    if (patch.title) local.title = patch.title;
-    if (patch.duckName) local.duckName = patch.duckName;
-    if (patch.open !== undefined) local.open = patch.open;
-    local.state = patch.state;
-    if (patch.waitingFor === null || patch.state !== "waiting") delete local.waitingFor;
-    else if (patch.waitingFor) local.waitingFor = patch.waitingFor;
-    if (patch.needsYou === null || patch.state !== "waiting") delete local.needsYou;
-    else if (patch.needsYou) local.needsYou = patch.needsYou;
-    if (patch.urgency === null || patch.state !== "waiting") delete local.needsUrgency;
-    else if (patch.urgency) local.needsUrgency = patch.urgency;
-    if (patch.permissionMode) local.permissionMode = patch.permissionMode;
-    this.save();
-    if (!local.private)
-      await this.putShared(
-        pond,
-        "threads",
-        threadId,
-        this.threadDoc(pond, threadId, patch.state, patch.permissionMode),
-      );
-  }
-
-  async setThreadPrivate(
-    pondId: string,
-    threadId: string,
-    isPrivate: boolean,
-    state: PondThread["state"] = "idle",
-  ): Promise<void> {
-    const pond = this.activePond(pondId);
-    const local = pond.threads[threadId];
-    this.allow(pond, "set-private", { thread: { starter: local ? this.identity.id : "", private: false } });
-    if (!local) return;
-    if (local.private === isPrivate) return;
-    local.private = isPrivate;
-    this.save();
-    if (pond.local) {
-      // Nothing was published, so nothing to take back; only its title leaves the feed.
-      if (isPrivate && local.rippleId) {
-        pond.recent = (pond.recent ?? []).filter((r) => r.id !== local.rippleId);
-        delete local.rippleId;
-        this.save();
-      }
-      this.emit("visibility", pondId, threadId, isPrivate);
-      return;
-    }
-    const store = this.storeOf(pond);
-    if (isPrivate) {
-      // Its title is not left behind in the feed.
-      if (local.rippleId) {
-        pond.recent = (pond.recent ?? []).filter((r) => r.id !== local.rippleId);
-        delete local.rippleId;
-      }
-      await store.delete(this.docPath(pond.id, "threads", threadId));
-      for (const { id } of await store.list(`channels/${pond.id}/tevents`)) {
-        if (id.startsWith(`${threadId}-`)) await store.delete(this.docPath(pond.id, "tevents", id));
-      }
-      local.batches = [];
-      this.save();
-    } else {
-      await this.putShared(pond, "threads", threadId, this.threadDoc(pond, threadId, state));
-    }
-    this.emit("visibility", pondId, threadId, isPrivate);
-  }
-
-  /** Reserves `count` sequence numbers for a thread's next events; returns the first. */
-  allocSeq(pondId: string, threadId: string, count: number): number {
-    const local = this.pond(pondId).threads[threadId];
-    if (!local) throw new FlotillaError("no such thread", 404);
-    const first = local.seq + 1;
-    local.seq += count;
-    this.save();
-    return first;
-  }
-
-  /**
-   * One batch of events, one document; then the thread keeps the last 30 days of them (and never more than `KEEP_EVENTS`). What is
-   * published is only what a person reads: messages and short step labels. A tool's output, a diff or a file is never in an event;
-   * a Member opening one asks the Owner's Mac (`diff` and `artifact` commands) and is told when that Mac is away.
-   */
-  async publishEvents(pondId: string, threadId: string, events: ThreadEvent[]): Promise<void> {
-    if (events.length === 0) return;
-    const pond = this.activePond(pondId);
-    const local = pond.threads[threadId];
-    if (!local) throw new FlotillaError("no such thread", 404);
-    // Events are what a Member reads from the cloud; a Pond only on this Mac has no Members.
-    if (local.private || pond.local) return;
-    const first = events[0]!.seq;
-    const last = events[events.length - 1]!.seq;
-    await this.putShared(pond, "tevents", `${threadId}-${first}`, { events });
-    local.batches.push([first, last]);
-    const times = [...(local.batchAt ?? []), events[events.length - 1]!.at];
-    while (times.length < local.batches.length) times.unshift(0); // older records: unknown, kept until counted out
-    local.batchAt = times;
-    let total = local.batches.reduce((n, [a, b]) => n + (b - a + 1), 0);
-    const cutoff = this.now() - DUCK_HISTORY_MS;
-    // Whatever is older than 30 days goes (wherever it sits in the list), then the oldest while over the safety ceiling.
-    for (let i = local.batches.length - 1; i >= 0; i--) {
-      if (!(local.batchAt[i]! > 0 && local.batchAt[i]! < cutoff)) continue;
-      const [a, b] = local.batches.splice(i, 1)[0]!;
-      local.batchAt.splice(i, 1);
-      total -= b - a + 1;
-      await this.storeOf(pond).delete(this.docPath(pond.id, "tevents", `${threadId}-${a}`));
-    }
-    while (local.batches.length > 1 && total - (local.batches[0]![1] - local.batches[0]![0] + 1) >= KEEP_EVENTS) {
-      const [a, b] = local.batches.shift()!;
-      local.batchAt.shift();
-      total -= b - a + 1;
-      await this.storeOf(pond).delete(this.docPath(pond.id, "tevents", `${threadId}-${a}`));
-    }
-    this.save();
-  }
-
-  /** Events after `after`, in order, for any member; `gap` says what a resume missed was pruned. */
-  async readEvents(
-    pondId: string,
-    threadId: string,
-    after = 0,
-  ): Promise<{ events: ThreadEvent[]; lastSeq: number; gap: boolean }> {
-    const pond = this.activePond(pondId);
-    const members = await this.members(pond);
-    const threadDoc = await this.storeOf(pond).get(this.docPath(pond.id, "threads", threadId));
-    const threadRead = threadDoc
-      ? this.readSigned(pond, "threads", threadId, threadDoc, (d) => keysOfMember(members.get(d)))
-      : null;
-    const thread = threadRead ? readThread(threadRead.value) : null;
-    if (!thread || thread.private) {
-      const mine = pond.threads[threadId];
-      if (!mine) throw new FlotillaError("no such thread", 404);
-    }
-    const starter = thread?.starter ?? this.selfId(pond);
-    const starterKey = keysOfMember(members.get(starter));
-    if (starterKey.length === 0) throw new FlotillaError("no such thread", 404);
-    const events: ThreadEvent[] = [];
-    for (const { id, doc } of await this.storeOf(pond).list(`channels/${pond.id}/tevents`)) {
-      if (!id.startsWith(`${threadId}-`)) continue;
-      const read = this.readSigned(pond, "tevents", id, doc, (d) => (d === starter ? starterKey : null));
-      const batch = read && (read.value as { events?: unknown[] }).events;
-      if (!Array.isArray(batch)) continue;
-      for (const raw of batch) {
-        const ev = readThreadEvent(raw);
-        if (ev && ev.seq > after) events.push(ev);
-      }
-    }
-    events.sort((a, b) => a.seq - b.seq);
-    // `author` marks a teammate's message; the starter's own words carry none.
-    for (const ev of events) if (ev.type === "user" && ev.by === starter) delete ev.author;
-    return {
-      events,
-      lastSeq: events.length ? events[events.length - 1]!.seq : after,
-      gap: events.length > 0 && events[0]!.seq > after + 1 && after > 0,
-    };
-  }
-
-  // commands: a member asks, the starter's Mac decides
-
-  /** Signs and writes a command for a thread someone else started. Nothing runs until the starter's Mac verifies it. */
-  async sendCommand(
-    pondId: string,
-    threadId: string,
-    input: { kind: (typeof COMMAND_KINDS)[number]; text?: string; requestId?: string; answer?: string; path?: string },
-    lifeMs = 5 * 60_000,
-  ): Promise<string> {
-    return (await this.sendCommandTo(pondId, threadId, input, lifeMs)).id;
-  }
-
-  /** `sendCommand`, saying whose thread it went to. */
-  async sendCommandTo(
-    pondId: string,
-    threadId: string,
-    input: { kind: (typeof COMMAND_KINDS)[number]; text?: string; requestId?: string; answer?: string; path?: string },
-    lifeMs = 5 * 60_000,
-  ): Promise<{ id: string; starterName: string }> {
-    const pond = this.activePond(pondId);
-    this.allow(
-      pond,
-      COMMAND_ACTION[input.kind],
-      { thread: { starter: "", private: false }, via: "direct" },
-      VIEWERS_READ,
-      await this.members(pond),
-    );
-    const me = this.meIn(pond);
-    const threads = await this.threadsOf(pond);
-    const thread = threads.find((t) => t.id === threadId);
-    if (!thread || thread.private) throw new FlotillaError("That thread is no longer shared with the pond.", 404);
-    if (thread.starter === me.id) throw new FlotillaError("That is your own thread.");
-    if ((input.kind === "message" || input.kind === "steer") && !FlotillaService.asks(thread.permissionMode)) {
-      throw new FlotillaError(noMessageWithoutAsking(thread.starterName), 403, { refused: true });
-    }
-    const now = this.now();
-    const cmd: CommandDoc = {
-      id: randomId(12),
-      kind: input.kind,
-      threadId,
-      issuedAt: now,
-      expiresAt: now + Math.min(lifeMs, MAX_COMMAND_LIFE_MS),
-      nonce: randomId(12),
-      key: newKey(),
-      ...(input.text !== undefined ? { text: input.text } : {}),
-      ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
-      ...(input.answer !== undefined ? { answer: input.answer } : {}),
-      ...(input.path !== undefined ? { path: input.path } : {}),
-    };
-    await this.put(pond, "tcmds", cmd.id, cmd);
-    return { id: cmd.id, starterName: thread.starterName };
-  }
-
-  /** A member's Mac asks this thread's starter for what changed (and, with a path, that file's patch). Nothing polls. */
-  async requestDiff(pondId: string, threadId: string, path?: string): Promise<{ requestId: string }> {
-    // A remote pond shows no code: this Mac never asks for a diff there (the owner's caps are a separate switch).
-    if (this.accessOf(pondId) === "remote") throw new FlotillaError(REMOTE_NO_CODE, 403);
-    const requestId = await this.sendCommand(pondId, threadId, {
-      kind: "diff",
-      ...(path ? { path: path.slice(0, 500) } : {}),
-    });
-    return { requestId };
-  }
-
-  /**
-   * The starter's answer to a `diff` command: sealed with the pond key and signed by the starter, in `tevents` beside the
-   * thread's events (`<thread>-r<command id>`; the event reader skips it), deleted after `DIFF_RESULT_TTL_MS`.
-   */
-  async publishDiffResult(
-    pondId: string,
-    threadId: string,
-    input: Omit<DiffResult, "id" | "threadId" | "at" | "expiresAt"> & { id: string },
-  ): Promise<DiffResult> {
-    const pond = this.activePond(pondId);
-    const local = pond.threads[threadId];
-    if (!local || local.private) throw new FlotillaError("no such thread", 404);
-    const at = this.now();
-    const result: DiffResult = { ...input, threadId, at, expiresAt: at + DIFF_RESULT_TTL_MS };
-    const doc = `${threadId}-r${input.id}`;
-    if (!DOC_ID.test(doc)) throw new FlotillaError("not a command this Mac runs");
-    await this.put(pond, "tevents", doc, { result });
-    (pond.results ??= []).push({ doc, until: result.expiresAt });
-    this.save();
-    const timer = setTimeout(
-      () => void this.deleteResult(pond.id, doc).catch(() => undefined),
-      DIFF_RESULT_TTL_MS + 1000,
-    );
-    timer.unref?.();
-    return result;
-  }
-
-  private async deleteResult(pondId: string, doc: string): Promise<void> {
-    const pond = this.registry.get(pondId);
-    if (!pond) return;
-    await this.storeOf(pond).delete(this.docPath(pond.id, "tevents", doc));
-    pond.results = (pond.results ?? []).filter((r) => r.doc !== doc);
-    this.save();
-  }
-
-  /** Results past their time are deleted (from the list this Mac keeps: no listing of the cloud). */
-  private sweepResults(pond: LocalPond): void {
-    const now = this.now();
-    for (const r of [...(pond.results ?? [])]) {
-      if (r.until <= now) void this.deleteResult(pond.id, r.doc).catch(() => undefined);
-    }
-  }
-
-  /** The answer to a diff request, or null while the starter's Mac has not written it (or it has expired or was withdrawn). */
-  async diffResult(pondId: string, threadId: string, requestId: string): Promise<DiffResult | null> {
-    const pond = this.activePond(pondId);
-    const doc = `${threadId}-r${requestId}`;
-    if (!DOC_ID.test(doc)) throw new FlotillaError("not a request");
-    const members = await this.members(pond);
-    const threads = await this.threadsOf(pond, members);
-    const thread = threads.find((th) => th.id === threadId);
-    // A thread that went private is gone for everyone but its starter, results included.
-    if (!thread) return null;
-    const starterKey = keysOfMember(members.get(thread.starter));
-    const raw = await this.storeOf(pond).get(this.docPath(pond.id, "tevents", doc));
-    if (!raw || starterKey.length === 0) return null;
-    const read = this.readSigned(pond, "tevents", doc, raw, (d) => (d === thread.starter ? starterKey : null));
-    const result = read ? readDiffResult(read.value) : null;
-    if (!result || result.id !== requestId || result.threadId !== threadId) return null;
-    return result.expiresAt > this.now() ? result : null;
-  }
-
-  // artifacts: the owner's outputs, for a member who cannot see code (docs/ponds.md, "Artifacts across Macs")
-
-  /** The chats of this pond that are private on this Mac: nothing they made is ever handed to a member. */
-  privateSessionIds(pondId: string): Set<string> {
-    const out = new Set<string>();
-    for (const th of Object.values(this.pond(pondId).threads)) if (th.private) out.add(th.sessionId);
-    return out;
-  }
-
-  /** A member's Mac asks the pond owner's Mac for its artifacts (`kind: "artifacts"`) or one file (`"artifact"`). */
-  async requestArtifacts(pondId: string, id?: string): Promise<{ requestId: string; ownerName: string }> {
-    const pond = this.activePond(pondId);
-    if (this.standing(pond).owner) throw new FlotillaError("That is your own Mac: its artifacts are here.");
-    if (id !== undefined && !ARTIFACT_ID.test(id)) throw new FlotillaError("not an artifact");
-    this.allow(pond, "view-pond", {}, VIEWERS_READ);
-    const members = await this.members(pond);
-    const owner = members.get(memberIdOf(pond.ownerKey));
-    if (!owner) throw new FlotillaError("Can't reach Squeak's cloud.", 503);
-    const now = this.now();
-    const cmd: CommandDoc = {
-      id: randomId(12),
-      kind: id ? "artifact" : "artifacts",
-      threadId: "",
-      issuedAt: now,
-      expiresAt: now + 5 * 60_000,
-      nonce: randomId(12),
-      key: newKey(),
-      ...(id ? { path: id } : {}),
-    };
-    await this.put(pond, "tcmds", cmd.id, cmd);
-    return { requestId: cmd.id, ownerName: owner.name };
-  }
-
-  /**
-   * The owner's answer: a file's chunks first (so a result that exists means every chunk does), then the result document.
-   * All are deleted after `ARTIFACT_RESULT_TTL_MS`.
-   */
-  async publishArtifactsResult(
-    pondId: string,
-    input: {
-      id: string;
-      to: string;
-      items: SharedArtifact[];
-      file?: { path: string; name: string; kind: string; bytes: Buffer };
-    },
-  ): Promise<ArtifactsResult> {
-    const pond = this.activePond(pondId);
-    const doc = `art-r${input.id}`;
-    if (!DOC_ID.test(doc) || !this.standing(pond).owner) throw new FlotillaError("not a command this Mac runs");
-    const at = this.now();
-    const expiresAt = at + ARTIFACT_RESULT_TTL_MS;
-    const docs: string[] = [];
-    let file: ArtifactsResult["file"];
-    if (input.file) {
-      const bytes = input.file.bytes;
-      if (bytes.length > MAX_ARTIFACT_BYTES) throw new FlotillaError("That file is too large to send.");
-      const chunks = Math.ceil(bytes.length / ARTIFACT_CHUNK_BYTES);
-      for (let i = 0; i < chunks; i++) {
-        const piece = bytes.subarray(i * ARTIFACT_CHUNK_BYTES, (i + 1) * ARTIFACT_CHUNK_BYTES);
-        const chunkDoc = `${doc}-${i}`;
-        await this.put(pond, "tevents", chunkDoc, { chunk: { id: input.id, n: i, data: piece.toString("base64") } });
-        docs.push(chunkDoc);
-        (pond.results ??= []).push({ doc: chunkDoc, until: expiresAt });
-      }
-      file = {
-        path: input.file.path,
-        name: input.file.name,
-        kind: input.file.kind,
-        size: bytes.length,
-        chunks,
-        sha256: crypto.createHash("sha256").update(bytes).digest("hex"),
-      };
-    }
-    const result: ArtifactsResult = {
-      id: input.id,
-      to: input.to,
-      at,
-      expiresAt,
-      ownerName: this.meIn(pond).name,
-      items: input.items,
-      ...(file ? { file } : {}),
-    };
-    await this.put(pond, "tevents", doc, { artifacts: result });
-    docs.push(doc);
-    (pond.results ??= []).push({ doc, until: expiresAt });
-    this.save();
-    const timer = setTimeout(
-      () => void Promise.all(docs.map((d) => this.deleteResult(pond.id, d).catch(() => undefined))),
-      ARTIFACT_RESULT_TTL_MS + 1000,
-    );
-    timer.unref?.();
-    return result;
-  }
-
-  /** The owner's refusal of one request, kept short and fixed (a file gone, too large): the member's Mac shows it. */
-  async publishArtifactsRefusal(pondId: string, id: string, to: string, error: string): Promise<void> {
-    const pond = this.activePond(pondId);
-    const doc = `art-r${id}`;
-    if (!DOC_ID.test(doc) || !this.standing(pond).owner) return;
-    const at = this.now();
-    const result: ArtifactsResult = {
-      id,
-      to,
-      at,
-      expiresAt: at + ARTIFACT_RESULT_TTL_MS,
-      ownerName: this.meIn(pond).name,
-      items: [],
-      error,
-    };
-    await this.put(pond, "tevents", doc, { artifacts: result });
-    (pond.results ??= []).push({ doc, until: result.expiresAt });
-    this.save();
-    const timer = setTimeout(
-      () => void this.deleteResult(pond.id, doc).catch(() => undefined),
-      ARTIFACT_RESULT_TTL_MS + 1000,
-    );
-    timer.unref?.();
-  }
-
-  /** The owner's answer to an `artifacts` / `artifact` request, or null until its Mac writes it (or after it expires). */
-  async artifactsResult(pondId: string, requestId: string): Promise<ArtifactsResult | null> {
-    const pond = this.activePond(pondId);
-    const doc = `art-r${requestId}`;
-    if (!DOC_ID.test(doc)) throw new FlotillaError("not a request");
-    const members = await this.members(pond);
-    const ownerId = memberIdOf(pond.ownerKey);
-    const ownerKey = keysOfMember(members.get(ownerId));
-    const raw = await this.storeOf(pond).get(this.docPath(pond.id, "tevents", doc));
-    if (!raw || ownerKey.length === 0) return null;
-    const read = this.readSigned(pond, "tevents", doc, raw, (d) => (d === ownerId ? ownerKey : null));
-    const result = read ? readArtifactsResult(read.value) : null;
-    if (!result || result.id !== requestId) return null;
-    return result.expiresAt > this.now() ? result : null;
-  }
-
-  private readonly downloads = new Map<string, { chunks: Buffer[]; busy: Promise<void> | null; done?: string }>();
-
-  /**
-   * A member's Mac reads the file the owner sent: chunk by chunk (a poll takes what it can in a few seconds), checked
-   * against the size and hash the owner signed, then kept under `<support>/artifact-cache/<pond>/` (pruned). Answers
-   * `{ ready: false, progress? }` until the whole file is here, then `{ ready: true, file }` with the local path.
-   */
-  async artifactFile(
-    pondId: string,
-    requestId: string,
-  ): Promise<{
-    ready: boolean;
-    error?: string;
-    progress?: { have: number; total: number };
-    file?: { path: string; name: string; kind: string; size: number; ownerName?: string };
-  }> {
-    const result = await this.artifactsResult(pondId, requestId);
-    if (!result) return { ready: false };
-    if (result.error) return { ready: false, error: result.error };
-    const meta = result.file;
-    if (!meta) return { ready: false };
-    const key = `${pondId}:${requestId}`;
-    const state = this.downloads.get(key) ?? { chunks: [], busy: null };
-    this.downloads.set(key, state);
-    const done = (p: string) => ({
-      ready: true,
-      file: {
-        path: p,
-        name: meta.name,
-        kind: meta.kind,
-        size: meta.size,
-        ...(result.ownerName ? { ownerName: result.ownerName } : {}),
-      },
-    });
-    if (state.done && fs.existsSync(state.done)) return done(state.done);
-    if (!state.busy) {
-      state.busy = this.pullChunks(pondId, requestId, meta.chunks, state).finally(() => {
-        state.busy = null;
-      });
-    }
-    await Promise.race([state.busy, new Promise((r) => setTimeout(r, 4000))]).catch(() => undefined);
-    if (state.chunks.length < meta.chunks) {
-      return { ready: false, progress: { have: state.chunks.length, total: meta.chunks } };
-    }
-    const bytes = Buffer.concat(state.chunks);
-    if (bytes.length !== meta.size || crypto.createHash("sha256").update(bytes).digest("hex") !== meta.sha256) {
-      this.downloads.delete(key);
-      return { ready: false, error: "The file did not arrive intact. Try again." };
-    }
-    const dir = path.join(this.options.supportDir, "artifact-cache", pondId);
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const safe =
-      meta.name
-        .replace(/[^A-Za-z0-9._ -]/g, "_")
-        .replace(/^\.+/, "_")
-        .slice(-100) || "file";
-    const file = path.join(dir, `${meta.path}-${safe}`);
-    fs.writeFileSync(file, bytes, { mode: 0o600 });
-    state.done = file;
-    state.chunks = [];
-    this.pruneArtifactCache(dir, file);
-    return done(file);
-  }
-
-  private async pullChunks(
-    pondId: string,
-    requestId: string,
-    total: number,
-    state: { chunks: Buffer[] },
-  ): Promise<void> {
-    const pond = this.activePond(pondId);
-    const members = await this.members(pond);
-    const ownerId = memberIdOf(pond.ownerKey);
-    const ownerKey = keysOfMember(members.get(ownerId));
-    const store = this.storeOf(pond);
-    while (state.chunks.length < total) {
-      const n = state.chunks.length;
-      const doc = `art-r${requestId}-${n}`;
-      const raw = await store.get(this.docPath(pond.id, "tevents", doc));
-      const read = raw ? this.readSigned(pond, "tevents", doc, raw, (d) => (d === ownerId ? ownerKey : null)) : null;
-      const chunk = read ? readArtifactChunk(read.value) : null;
-      if (!chunk || chunk.id !== requestId || chunk.n !== n)
-        throw new FlotillaError("The file is no longer available.");
-      state.chunks.push(Buffer.from(chunk.data, "base64"));
-    }
-  }
-
-  /** Keeps a pond's cache to a week, 40 files and 400 MB, oldest first; the file just written stays. */
-  pruneArtifactCache(dir: string, keep: string): void {
-    try {
-      const now = this.now();
-      const rows = fs
-        .readdirSync(dir)
-        .map((name) => ({ file: path.join(dir, name), st: fs.statSync(path.join(dir, name)) }))
-        .filter((r) => r.st.isFile())
-        .sort((a, b) => b.st.mtimeMs - a.st.mtimeMs);
-      let bytes = 0;
-      rows.forEach((r, i) => {
-        bytes += r.st.size;
-        const old = now - r.st.mtimeMs > 7 * 24 * 3600_000;
-        if (r.file !== keep && (old || i >= 40 || bytes > 400 * 1024 * 1024)) fs.rmSync(r.file, { force: true });
-      });
-    } catch {
-      // a cache that cannot be pruned is only large
-    }
-  }
-
-  /** A member asks the pond owner's Mac to start a thread there (a pond with no Git remote, or "Run on their Mac"). */
-  async requestStart(
+  requestStart(
     pondId: string,
     input: { text: string; title?: string; agent: string; model: string },
   ): Promise<{ requestId: string; ownerName: string }> {
-    const pond = this.activePond(pondId);
-    if (this.standing(pond).owner) throw new FlotillaError("That is your own Mac: start the thread here.");
-    const members = await this.members(pond);
-    this.allow(pond, "start-duck", { via: "direct" }, VIEWERS_CANT_START, members);
-    const ownerId = memberIdOf(pond.ownerKey);
-    const owner = members.get(ownerId);
-    if (!owner) throw new FlotillaError("Can't reach Squeak's cloud.", 503);
-    const text = input.text.trim();
-    if (!text) throw new FlotillaError("empty message");
-    const now = this.now();
-    const requestId = randomId(10);
-    const title = input.title ? input.title.slice(0, 200) : undefined;
-    // Sealed, signed and ordered by the cloud: it waits there for the Owner's Mac as long as that Mac is away (a command
-    // expires in 5 minutes; this does not), and is applied in order when it is back (room-sync.ts).
-    await this.queueForOwner(pondId, {
-      start: { requestId, text, agent: input.agent, model: input.model, ...(title ? { title } : {}) },
-    });
-    const cmd = { requestId, title, text };
-    // Remembered here so this Mac can say "Waiting for <Owner>" until the Duck appears or the Owner declines.
-    pond.asked = [
-      ...(pond.asked ?? []).filter((a) => now - a.at < PENDING_START_LIFE_MS),
-      { requestId, title: (cmd.title ?? text).replace(/\s+/g, " ").slice(0, 80), at: now },
-    ].slice(-PENDING_STARTS_PER_MEMBER);
-    this.save();
-    this.emit("changed", pondId);
-    return { requestId, ownerName: owner.name };
+    return this.startQueue.requestStart(pondId, input);
   }
 
-  /**
-   * A Member asks the Owner for an action their role is refused but a grant could lift (spec 13). Only an askable refusal
-   * can be asked; the Owner's Mac decides again when it applies the ask. `key` is the idempotency key (a retry of the same
-   * ask passes the same one). One open request per action: a second one is refused here (and dropped by the Owner's Mac).
-   */
-  async askOwner(
+  askOwner(
     pondId: string,
     input: {
       action: AskableAction;
@@ -4136,774 +2857,118 @@ export class FlotillaService extends EventEmitter {
       key?: string;
     },
   ): Promise<{ key: string; ownerName: string }> {
-    const pond = this.activePond(pondId);
-    if (this.standing(pond).owner) throw new FlotillaError("That is your own Mac.", 400);
-    const members = await this.members(pond);
-    const ctx = askContext(input.action);
-    const refusal = this.standing(pond).can(input.action, ctx);
-    if (refusal === true) throw new FlotillaError("You can do that without asking.", 400);
-    if (!this.standing(pond).askable(input.action, ctx)) throw new FlotillaError(refusal, 403);
-    const owner = members.get(memberIdOf(pond.ownerKey));
-    if (!owner) throw new FlotillaError("Can't reach Squeak's cloud.", 503);
-    const text = input.text.trim();
-    if (!text) throw new FlotillaError("empty message");
-    const now = this.now();
-    const live = (pond.asked ?? []).filter((a) => now - a.at < PENDING_START_LIFE_MS);
-    const key = readKey(input.key) ?? newKey();
-    if (live.some((a) => a.requestId === key)) return { key, ownerName: owner.name };
-    if (live.some((a) => a.action === input.action && !this.askAnswered(pond, a.requestId)))
-      throw new FlotillaError("You already asked for that: it is waiting for the Owner.", 409);
-    const ask = readMemberAct({ key, ask: { ...input, text } })?.ask;
-    if (!ask)
-      throw new FlotillaError(input.action === "start-duck" ? "choose Claude or Codex and a model" : "invalid request");
-    await this.queueForOwner(pondId, { key, ask });
-    pond.asked = [
-      ...live,
-      { requestId: key, action: input.action, title: (ask.title ?? text).replace(/\s+/g, " ").slice(0, 80), at: now },
-    ].slice(-PENDING_STARTS_PER_MEMBER);
-    this.save();
-    this.emit("changed", pondId);
-    return { key, ownerName: owner.name };
+    return this.startQueue.askOwner(pondId, input);
   }
 
-  /** A Member withdraws their own open request: it stops waiting here and on the Owner's Mac. */
-  async withdrawAsk(pondId: string, key: string): Promise<void> {
-    const pond = this.activePond(pondId);
-    if (this.standing(pond).owner) throw new FlotillaError("That is your own Mac.", 400);
-    if (!(pond.asked ?? []).some((a) => a.requestId === key))
-      throw new FlotillaError("That request is no longer waiting.", 404);
-    await this.queueForOwner(pondId, { withdraw: { key } });
-    pond.asked = (pond.asked ?? []).filter((a) => a.requestId !== key);
-    this.save();
-    this.emit("changed", pondId);
+  withdrawAsk(pondId: string, key: string): Promise<void> {
+    return this.startQueue.withdrawAsk(pondId, key);
   }
 
-  private askAnswered(pond: LocalPond, requestId: string): boolean {
-    return (pond.answered ?? []).includes(requestId);
+  queueForOwner(pondId: string, act: Record<string, unknown>): Promise<string> {
+    return this.startQueue.queueForOwner(pondId, act);
   }
 
-  /**
-   * A Member's Mac asks the Owner's Mac for something that must wait if that Mac is away: a post, a Task, a Duck, leaving, ending
-   * a device. One sealed, signed `rposts` document in the Pond's own queue: the cloud gives it its place in the one order, and
-   * the Owner's Mac applies it, oldest first, when it is running (`applyMemberAct`, room-sync.ts).
-   */
-  async queueForOwner(pondId: string, act: Record<string, unknown>): Promise<string> {
-    const pond = this.activePond(pondId);
-    if (this.standing(pond).owner) throw new FlotillaError("That is your own Mac.", 400);
-    const at = this.now();
-    const id = `${at.toString(36).padStart(9, "0")}-${randomId(6)}`;
-    await this.put(pond, "rposts", id, { v: 1, id, text: "", at, key: newKey(), ...act });
-    return id;
+  applyQueuedActsOf(pondId: string): Promise<void> {
+    return this.startQueue.applyQueuedActsOf(pondId);
   }
 
-  /**
-   * The Owner's Mac reads the Members' queued asks (`rposts` documents carrying a leave, a device removal or a Duck request) and
-   * applies each once, in the cloud's order (seq; the Member's own time on a store that does not number). A numbered document
-   * stays in the cloud, as the Room's record; the Mac remembers how far it has applied (`actsSeq`). An unnumbered one is
-   * deleted when applied.
-   */
-  async applyQueuedActsOf(pondId: string): Promise<void> {
-    const pond = this.registry.get(pondId);
-    if (pond && this.standing(pond).owner && pond.status === "active" && !pond.local) await this.applyQueuedActs(pond);
+  applyMemberAct(pondId: string, from: { id: string; name: string; role: Role }, act: MemberAct): Promise<void> {
+    return this.startQueue.applyMemberAct(pondId, from, act);
   }
 
-  private async applyQueuedActs(pond: LocalPond): Promise<void> {
-    const members = await this.members(pond);
-    const cursor = pond.actsSeq ?? 0;
-    const waiting: Array<{ id: string; act: MemberAct; from: MemberDoc; seq: number | undefined; at: number }> = [];
-    for (const { id, doc } of await this.storeOf(pond).list(`channels/${pond.id}/rposts`)) {
-      const read = this.readSigned(pond, "rposts", id, doc, (d) => keysOfMember(members.get(d)));
-      const from = read ? members.get(read.device) : undefined;
-      const act = read ? readMemberAct(read.value) : null;
-      if (!read || !from || !act || (read.value as { id?: unknown }).id !== id) continue;
-      if (doc.seq !== undefined && doc.seq <= cursor) continue;
-      waiting.push({ id, act, from, seq: doc.seq, at: Number((read.value as { at?: unknown }).at) || 0 });
-    }
-    const numbered = waiting.every((w) => w.seq !== undefined);
-    waiting.sort((a, b) => (numbered ? a.seq! - b.seq! : a.at - b.at || (a.id < b.id ? -1 : 1)));
-    for (const w of waiting) {
-      await this.applyMemberAct(
-        pond.id,
-        { id: w.from.id, name: this.shownName(pond, w.from), role: w.from.role },
-        w.act,
-      );
-      if (w.seq !== undefined) {
-        pond.actsSeq = Math.max(pond.actsSeq ?? 0, w.seq);
-        this.save();
-      } else {
-        await this.storeOf(pond)
-          .delete(this.docPath(pond.id, "rposts", w.id))
-          .catch(() => undefined);
-      }
-    }
-  }
-
-  /**
-   * The Owner's Mac applies one queued ask of a Member (leave, end one of their devices, a Duck), under the same rules as
-   * the command it replaced. Anything the rules refuse is dropped quietly.
-   */
-  async applyMemberAct(pondId: string, from: { id: string; name: string; role: Role }, act: MemberAct): Promise<void> {
-    const pond = this.activePond(pondId);
-    if (!this.standing(pond).owner) return;
-    if (act.leave) {
-      if (from.id === this.identity.id) return;
-      await this.membership.removeAndRotate(pondId, from.id, () => "left", true).catch(() => undefined);
-    } else if (act.removeDevice) {
-      const member = (await this.members(pond)).get(from.id);
-      if (member && devicesOf(member).some((d) => d.id === act.removeDevice))
-        await this.removeDevice(pondId, from.id, act.removeDevice).catch(() => undefined);
-    } else if (act.ask) {
-      await this.receiveAsk(pondId, from, act.key, act.ask).catch(() => undefined);
-    } else if (act.withdraw) {
-      await this.settleRequest(pondId, act.withdraw.key, from.id).catch(() => undefined);
-    } else if (act.answer) {
-      // Only the Owner's own device (their browser) answers; a Member's or anyone else's is dropped.
-      if (!isOwnerMember(from) || from.id !== this.identity.id) return;
-      const a = act.answer;
-      await this.dedupe(pondId, from.id, act.key, async () => {
-        await this.answerRequest(pondId, a.key, { choice: a.choice, ...(a.reason ? { reason: a.reason } : {}) });
-        return "answered";
-      }).catch(() => undefined);
-    } else if (act.start) {
-      const r = act.start;
-      // The Owner's own device (their browser) asks for a Duck: no approval, it starts at once, as it would on this Mac.
-      if (isOwnerMember(from) && from.id === this.identity.id) {
-        if (this.startAnswer(pondId, from).where !== "this-mac") return;
-        await this.dedupe(pondId, from.id, act.key, async () => {
-          if (!this.takeStartSlot(pondId, from.id) || !this.ownerStarter) return undefined;
-          const started = await this.ownerStarter(
-            pondId,
-            this.startRequest(from, {
-              requestId: r.requestId,
-              key: act.key,
-              text: r.text,
-              agent: r.agent,
-              model: r.model,
-              title: r.title,
-            }),
-          );
-          return started || "started";
-        }).catch(() => undefined);
-        return;
-      }
-      // A repeat of a start that already ran takes no slot: the first Duck stands.
-      if (!isPlainMember(from) || (!this.keySeen(pondId, from.id, act.key) && !this.takeStartSlot(pondId, from.id)))
-        return;
-      await this.receiveStart(pondId, from, {
-        ...(act.key ? { key: act.key } : {}),
-        id: r.requestId,
-        kind: "start",
-        threadId: "",
-        issuedAt: this.now(),
-        expiresAt: this.now(),
-        nonce: "",
-        text: r.text,
-        agent: r.agent,
-        model: r.model,
-        ...(r.title ? { title: r.title } : {}),
-        requestId: r.requestId,
-      }).catch(() => undefined);
-    }
-  }
-
-  /** Set by the bridge: starts the Owner's own Duck at once (no approval). Without it this Mac drops the Owner's own start. */
-  private ownerStarter: ((pondId: string, request: StartRequest) => Promise<string | void>) | null = null;
   setOwnerStarter(starter: ((pondId: string, request: StartRequest) => Promise<string | void>) | null): void {
-    this.ownerStarter = starter;
+    this.startQueue.setOwnerStarter(starter);
   }
 
-  /** A Member's Mac learns the Owner allowed these requests: they are done, not waiting (and not declined). */
   noteAllowed(pondId: string, requestIds: string[]): void {
-    const pond = this.registry.get(pondId);
-    if (!pond || this.standing(pond).owner || requestIds.length === 0) return;
-    const gone = new Set(requestIds);
-    const left = (pond.asked ?? []).filter((a) => !gone.has(a.requestId));
-    if (left.length === (pond.asked ?? []).length) return;
-    pond.asked = left;
-    this.save();
-    this.emit("changed", pondId);
+    this.startQueue.noteAllowed(pondId, requestIds);
   }
 
-  /** A Member's Mac learns the Owner answered (declined) these start requests: they stop saying "Waiting". */
   noteAnswered(pondId: string, requestIds: string[]): void {
-    const pond = this.registry.get(pondId);
-    if (!pond || this.standing(pond).owner || requestIds.length === 0) return;
-    const have = new Set(pond.answered ?? []);
-    const fresh = requestIds.filter((id) => !have.has(id));
-    if (fresh.length === 0) return;
-    pond.answered = [...(pond.answered ?? []), ...fresh].slice(-200);
-    this.save();
-    this.emit("changed", pondId);
+    this.startQueue.noteAnswered(pondId, requestIds);
   }
 
-  /**
-   * The Owner's Mac: a Member asks for a Duck of their own. The Pond policy decides (`start-duck`): refused under
-   * `startDucks: room` (they say it in the Room), started at once under `members`. Every way a request arrives (a verified command, a queued ask) comes through here.
-   */
-  async receiveStart(
+  receiveStart(
     pondId: string,
     from: { id: string; name: string; role: Role },
     cmd: CommandDoc,
   ): Promise<string | undefined> {
-    const pond = this.activePond(pondId);
-    if (!this.standing(pond).owner) throw new FlotillaError("Only the Owner's Mac holds a Duck for approval.", 403);
-    // A repeat of a start that already ran (the same sender's same key) returns the first Duck, and starts nothing.
-    return this.dedupe(pondId, from.id, cmd.key, async () => {
-      // The one start answer, asked as the Owner's Mac answers a request: its sentence is the refusal.
-      const answer = this.startAnswer(pondId, from, { ask: true });
-      if (answer.where === "refuse") throw new FlotillaError(answer.reason!, 403);
-      const text = cmd.text?.trim();
-      const agent = cmd.agent === "codex" ? "codex" : cmd.agent === "claude" ? "claude" : null;
-      if (!text || !agent || !cmd.model) throw new FlotillaError("choose Claude or Codex and a model");
-      if (!this.ownerStarter) return undefined;
-      const started = await this.ownerStarter(
-        pondId,
-        this.startRequest(from, {
-          requestId: cmd.requestId ?? cmd.id,
-          key: cmd.key,
-          text,
-          agent,
-          model: cmd.model,
-          title: cmd.title,
-        }),
-      );
-      return started || "started";
-    });
+    return this.startQueue.receiveStart(pondId, from, cmd);
   }
 
-  /**
-   * Runs `run` once per sender and key in a pond (the idempotency ledger): a repeat returns the first result, one running
-   * now is waited for, a failure or an `undefined` result leaves the key unwritten so a retry runs. No key: just runs.
-   */
   dedupe(
     pondId: string,
     memberId: string,
     key: string | undefined,
     run: () => Promise<string | undefined>,
   ): Promise<string | undefined> {
-    return this.ledger.once(`${pondId}:${memberId}`, key, run);
+    return this.startQueue.dedupe(pondId, memberId, key, run);
   }
 
-  /** Whether this sender's key already ran in the pond (a check that runs nothing). */
   keySeen(pondId: string, memberId: string, key: string | undefined): boolean {
-    return !!key && this.ledger.seen(`${pondId}:${memberId}`, key) !== undefined;
+    return this.startQueue.keySeen(pondId, memberId, key);
   }
 
-  /** A start request as the Owner's Mac holds or runs it: key and request id default to each other. */
-  private startRequest(
-    from: { id: string; name: string },
-    r: {
-      requestId: string;
-      key?: string | undefined;
-      text: string;
-      agent: "claude" | "codex";
-      model: string;
-      title?: string | undefined;
-    },
-  ): StartRequest {
-    return {
-      key: r.key ?? r.requestId,
-      requestId: r.requestId,
-      memberId: from.id,
-      name: from.name,
-      action: "start-duck",
-      text: r.text,
-      agent: r.agent,
-      model: r.model,
-      ...(r.title ? { title: r.title } : {}),
-      at: this.now(),
-      state: "open",
-    };
-  }
-
-  /** The Owner's Mac's requests that still count: open ones for a day, declines for the 24 h they block a new ask. */
-  private requestsOf(pond: LocalPond): AccessRequest[] {
-    const now = this.now();
-    const all = pond.requests ?? [];
-    const kept = all.filter((r) =>
-      r.state === "open"
-        ? now - r.at < PENDING_START_LIFE_MS
-        : (r.state === "declined" || r.state === "allowed") && now - (r.settledAt ?? r.at) < DECLINE_BLOCK_MS,
-    );
-    if (kept.length !== all.length) pond.requests = kept;
-    return kept;
-  }
-
-  private findOpen(pond: LocalPond, id: string, action?: AskableAction): AccessRequest | undefined {
-    return this.requestsOf(pond).find(
-      (r) => r.state === "open" && (r.key === id || r.requestId === id) && (!action || r.action === action),
-    );
-  }
-
-  /**
-   * The Owner's Mac applies a Member's `ask` (spec 13): recorded as an open request when the Member's refusal is askable,
-   * no decline of the same action is under 24 h old, and they have no other open request for it. Anything else is dropped
-   * quietly (the Member's Mac checks the same before it asks). The key makes a repeat of the same ask a no-op (the ledger).
-   * Which of "refuse" or "merge" for a second ask under a different key: refuse; a merge would quietly swap what the
-   * Owner was about to answer.
-   */
-  async receiveAsk(
+  receiveAsk(
     pondId: string,
     from: { id: string; name: string; role: Role },
     key: string | undefined,
     ask: MemberAsk,
   ): Promise<string | undefined> {
-    const pond = this.activePond(pondId);
-    if (!this.standing(pond).owner) throw new FlotillaError("Only the Owner's Mac holds a request.", 403);
-    if (!key || !isPlainMember(from)) return undefined;
-    return this.dedupe(pondId, from.id, key, async () => {
-      if (!this.standingOfMember(pond, from).askable(ask.action, askContext(ask.action))) return undefined;
-      const now = this.now();
-      const kept = this.requestsOf(pond);
-      const mine = kept.filter((r) => r.memberId === from.id && r.action === ask.action);
-      // The decline rule reads the Owner's own record (`requests`), never the Member's capped caches.
-      if (mine.some((r) => r.state === "declined")) return undefined;
-      if (mine.some((r) => r.state === "open")) return undefined;
-      pond.requests = [
-        ...kept,
-        {
-          key,
-          requestId: key,
-          memberId: from.id,
-          name: from.name,
-          action: ask.action,
-          text: ask.text,
-          at: now,
-          state: "open",
-          ...(ask.agent ? { agent: ask.agent } : {}),
-          ...(ask.model ? { model: ask.model } : {}),
-          ...(ask.title ? { title: ask.title } : {}),
-          ...(ask.threadId ? { threadId: ask.threadId } : {}),
-        },
-      ];
-      this.save();
-      this.emit("changed", pondId);
-      await this.ripple(pondId, ask.action === "start-duck" ? "asked for a duck" : "asked to talk to a duck", {
-        id: from.id,
-        name: from.name,
-      }).catch(() => undefined);
-      return "asked";
-    });
+    return this.startQueue.receiveAsk(pondId, from, key, ask);
   }
 
-  /** An open request settles without an Owner's answer (Withdraw, by the Member who asked; `memberId` must be theirs): it is removed. */
-  async settleRequest(pondId: string, id: string, memberId?: string): Promise<void> {
-    const pond = this.activePond(pondId);
-    const found = this.findOpen(pond, id);
-    if (!found || (memberId !== undefined && found.memberId !== memberId)) return;
-    pond.requests = (pond.requests ?? []).filter((r) => r !== found);
-    this.save();
-    this.emit("changed", pondId);
+  settleRequest(pondId: string, id: string, memberId?: string): Promise<void> {
+    return this.startQueue.settleRequest(pondId, id, memberId);
   }
 
-  /** The Owner takes one waiting request to run it (nothing is left behind), or hears it is gone. */
-  async takeStart(pondId: string, requestId: string): Promise<AccessRequest> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "approve-start", {}, "Only an owner can approve a duck.");
-    const found = this.findOpen(pond, requestId, "start-duck");
-    if (!found) throw new FlotillaError("That duck is no longer waiting.", 404);
-    const from = (await this.members(pond)).get(found.memberId);
-    pond.requests = (pond.requests ?? []).filter((p) => p !== found);
-    this.save();
-    this.emit("changed", pondId);
-    if (!from || !isPlainMember(from)) {
-      throw new FlotillaError(`${found.name} is no longer a member, so that duck was dropped.`, 409);
-    }
-    return { ...found, name: this.shownName(pond, from), state: "allowed" };
+  takeStart(pondId: string, requestId: string): Promise<AccessRequest> {
+    return this.startQueue.takeStart(pondId, requestId);
   }
 
-  /** A taken request that could not start goes back to waiting (its place by time kept). */
-  async restoreStart(pondId: string, request: AccessRequest): Promise<void> {
-    const pond = this.activePond(pondId);
-    if (this.requestsOf(pond).some((p) => p.key === request.key && p.state === "open")) return;
-    pond.requests = [...(pond.requests ?? []), { ...request, state: "open" }];
-    this.save();
-    this.emit("changed", pondId);
+  restoreStart(pondId: string, request: AccessRequest): Promise<void> {
+    return this.startQueue.restoreStart(pondId, request);
   }
 
-  /**
-   * The Owner declines: the request stays as a decline (it blocks the same ask for 24 h) and the Room says so in one line,
-   * naming the request for its Member's Mac.
-   */
-  async declineStart(pondId: string, requestId: string, reason?: string): Promise<void> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "approve-start", {}, "Only an owner can decline a duck.");
-    const found = this.findOpen(pond, requestId);
-    if (!found) throw new FlotillaError("That duck is no longer waiting.", 404);
-    found.state = "declined";
-    found.settledAt = this.now();
-    const why = reason?.replace(/\s+/g, " ").trim().slice(0, DECLINE_REASON_MAX);
-    if (why) found.reason = why;
-    this.save();
-    this.emit("changed", pondId);
-    const title = (found.title ?? found.text).replace(/\s+/g, " ").slice(0, 60);
-    const what =
-      found.action === "start-duck" ? `declined the duck "${title}"` : `declined a message to a duck "${title}"`;
-    await this.ripple(
-      pondId,
-      why ? `${what}: ${why}` : what,
-      { id: found.memberId, name: found.name },
-      undefined,
-      found.requestId,
-    ).catch(() => undefined);
+  declineStart(pondId: string, requestId: string, reason?: string): Promise<void> {
+    return this.startQueue.declineStart(pondId, requestId, reason);
   }
 
-  /** Set by the bridge: runs what an allowed request asked for (a Duck with the Member's message, a message to a Duck). */
-  private replayer: RequestReplayer | null = null;
   setReplayer(replayer: RequestReplayer | null): void {
-    this.replayer = replayer;
+    this.startQueue.setReplayer(replayer);
   }
 
-  private requestAny(pond: LocalPond, id: string): AccessRequest | undefined {
-    return this.requestsOf(pond).find((r) => r.key === id || r.requestId === id);
-  }
-
-  /** Removes and returns the one-time grant for exactly this person, action and request, or false when there is none. */
-  private takeGrant(pond: LocalPond, request: AccessRequest): boolean {
-    const grants = pond.grants ?? [];
-    const at = grants.findIndex(
-      (g) => g.key === request.key && g.memberId === request.memberId && g.action === request.action,
-    );
-    if (at < 0) return false;
-    pond.grants = grants.filter((_, i) => i !== at);
-    return true;
-  }
-
-  /**
-   * The Owner answers an open access request (spec 13): `allow-once` leaves a one-time grant and replays the request;
-   * `always-allow` writes that person's override through `setPolicy` (the signed Pond meta) and replays it; `decline` settles it
-   * with the reason (bounded) and starts the 24 h block. 404 for an unknown request, 409 for one already answered.
-   */
-  async answerRequest(
+  answerRequest(
     pondId: string,
     id: string,
     answer: { choice: AnswerChoice; reason?: string },
   ): Promise<{ key: string; state: AccessRequestState }> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "approve-start", {}, "Only an owner can answer a request.");
-    const members = await this.members(pond);
-    const found = this.requestAny(pond, id);
-    if (!found) throw new FlotillaError("That request is no longer waiting.", 404);
-    if (found.state !== "open") throw new FlotillaError("That request is already answered.", 409);
-    if (answer.choice === "decline") {
-      await this.declineStart(pondId, found.key, answer.reason);
-      return { key: found.key, state: "declined" };
-    }
-    const from = members.get(found.memberId);
-    if (!from || !isPlainMember(from)) {
-      pond.requests = (pond.requests ?? []).filter((r) => r !== found);
-      this.save();
-      this.emit("changed", pondId);
-      throw new FlotillaError(`${found.name} is no longer a member, so that request was dropped.`, 409);
-    }
-    // Settled before anything is awaited: a second answer to the same request sees it answered.
-    found.state = "allowed";
-    found.settledAt = this.now();
-    const reopen = (): void => {
-      found.state = "open";
-      delete found.settledAt;
-      pond.grants = (pond.grants ?? []).filter((g) => g.key !== found.key);
-      this.save();
-      this.emit("changed", pondId);
-    };
-    try {
-      if (answer.choice === "always-allow") {
-        await this.setPolicy(
-          pondId,
-          {
-            overrides: {
-              [found.memberId]: found.action === "start-duck" ? { startDucks: "members" } : { reachDucks: "direct" },
-            },
-          },
-          { quiet: true },
-        );
-      } else {
-        pond.grants = [...(pond.grants ?? []), { memberId: found.memberId, action: found.action, key: found.key }];
-      }
-      this.save();
-      this.emit("changed", pondId);
-      await this.replayRequest(pondId, found.key);
-    } catch (error) {
-      reopen();
-      throw error;
-    }
-    // Always allow leaves one quiet Room line; Allow once leaves none, only the signal the Member's Mac clears "Waiting" by.
-    const owner = members.get(this.selfId(pond));
-    if (answer.choice === "always-allow")
-      await this.ripple(
-        pondId,
-        grantedLine(owner ? this.shownName(pond, owner) : this.identity.name, this.shownName(pond, from), found.action),
-        undefined,
-        undefined,
-        ALLOWED_REF + found.key,
-      ).catch(() => undefined);
-    else
-      await this.ripple(pondId, "allowed", undefined, undefined, ALLOWED_ONCE_REF + found.key).catch(() => undefined);
-    return { key: found.key, state: "allowed" };
+    return this.startQueue.answerRequest(pondId, id, answer);
   }
 
-  /**
-   * Runs the action an allowed request asked for, once. The one-time grant is consumed here and the Pond policy decides again
-   * with it (`ctx.granted`): the request's own person, action and key, nothing else. A second replay is refused.
-   */
-  async replayRequest(pondId: string, id: string): Promise<void> {
-    const pond = this.activePond(pondId);
-    this.allow(pond, "approve-start", {}, "Only an owner can answer a request.");
-    const members = await this.members(pond);
-    const found = this.requestAny(pond, id);
-    if (!found) throw new FlotillaError("That request is no longer waiting.", 404);
-    if (found.state !== "allowed" || found.replayed) throw new FlotillaError("That request already ran.", 409);
-    const from = members.get(found.memberId);
-    if (!from || !isPlainMember(from)) throw new FlotillaError(`${found.name} is no longer a member.`, 409);
-    const replayer = this.replayer;
-    if (!replayer) throw new FlotillaError("This Mac can't run that right now.", 503);
-    if (found.action === "start-duck" && (!found.agent || !found.model))
-      throw new FlotillaError("That request is not a Duck to start.", 409);
-    const granted = this.takeGrant(pond, found);
-    const verdict = this.standingOfMember(pond, from).verdict(found.action, {
-      ...(found.action === "start-duck"
-        ? { via: "direct" as const }
-        : { thread: { starter: this.selfId(pond), private: false }, via: "direct" as const }),
-      ...(granted ? { granted: true as const } : {}),
-    });
-    if (!verdict.ok) throw new FlotillaError(verdict.reason, 403);
-    found.replayed = true;
-    this.save();
-    try {
-      if (found.action === "start-duck")
-        await replayer.start(pondId, { ...found, agent: found.agent!, model: found.model! });
-      else await replayer.message(pondId, found);
-    } catch (error) {
-      delete found.replayed;
-      if (granted)
-        pond.grants = [...(pond.grants ?? []), { memberId: found.memberId, action: found.action, key: found.key }];
-      this.save();
-      throw error;
-    }
+  replayRequest(pondId: string, id: string): Promise<void> {
+    return this.startQueue.replayRequest(pondId, id);
   }
 
-  /**
-   * The open access requests the Room serves as Owner-only Needs-you items (13.2c): this Mac must be the Owner's, else none
-   * (a Member never sees another's ask, and their own `mine` rows are not asks to answer).
-   */
   ownerRequests(pondId: string): AccessRequestView[] {
-    const pond = this.registry.get(pondId);
-    if (!pond || pond.status !== "active" || !this.standing(pond).owner) return [];
-    return this.requestsOf(pond)
-      .filter((p) => p.state === "open")
-      .map((p) => ({
-        key: p.key,
-        requestId: p.requestId,
-        memberId: p.memberId,
-        name: p.name,
-        action: p.action,
-        title: (p.title ?? p.text).replace(/\s+/g, " ").slice(0, 80),
-        text: p.text.slice(0, 500),
-        at: p.at,
-        state: p.state,
-        mine: false,
-      }));
+    return this.startQueue.ownerRequests(pondId);
   }
 
-  /** What waits for the Owner, for the pond view: all of it for the Owner, a Member's own for that Member. */
   private requestsView(
     pond: LocalPond,
     members: Map<string, MemberDoc>,
     me: { id: string; name: string },
     threads: PondThread[],
   ): AccessRequestView[] {
-    const now = this.now();
-    if (this.standing(pond).owner) {
-      return this.requestsOf(pond)
-        .filter((p) => p.state === "open" && isPlainMember(members.get(p.memberId)))
-        .map((p) => ({
-          key: p.key,
-          requestId: p.requestId,
-          memberId: p.memberId,
-          name: this.shownName(pond, members.get(p.memberId)!),
-          action: p.action,
-          title: (p.title ?? p.text).replace(/\s+/g, " ").slice(0, 80),
-          text: p.text.slice(0, 500),
-          at: p.at,
-          state: p.state,
-          mine: false,
-        }))
-        .sort((a, b) => a.at - b.at);
-    }
-    const started = new Set<string>();
-    for (const t of threads) if (t.requester?.requestId) started.add(t.requester.requestId);
-    return (pond.asked ?? [])
-      .filter((a) => now - a.at < PENDING_START_LIFE_MS && !started.has(a.requestId))
-      .map((a) => ({
-        key: a.requestId,
-        requestId: a.requestId,
-        memberId: me.id,
-        name: this.nameIn(),
-        action: a.action ?? "start-duck",
-        title: a.title,
-        at: a.at,
-        state: this.askAnswered(pond, a.requestId) ? ("declined" as const) : ("open" as const),
-        mine: true,
-      }));
+    return this.startQueue.requestsView(pond, members, me, threads);
   }
 
-  /** At most `START_PER_HOUR` starts per member per pond per hour; kept in memory (a restart is a fresh hour). */
   private takeStartSlot(pondId: string, memberId: string): boolean {
-    return this.startLog.take(`${pondId}:${memberId}`);
-  }
-  private readonly startLog = new Quota(START_PER_HOUR, 60 * 60_000, () => this.now());
-
-  /** At most `ARTIFACT_FETCH_PER_HOUR` file fetches per member per pond per hour (in memory). */
-  private takeArtifactSlot(pondId: string, memberId: string): boolean {
-    return this.artifactLog.take(`${pondId}:${memberId}`);
-  }
-  private readonly artifactLog = new Quota(ARTIFACT_FETCH_PER_HOUR, 60 * 60_000, () => this.now());
-
-  /**
-   * The starter's side: every pending command for one of this Mac's threads, checked, handed to `run` if good,
-   * and deleted either way. A refusal is a fixed sentence, never the command's content.
-   */
-  processCommands(pondId: string, run: (verified: VerifiedCommand) => Promise<void>): Promise<CommandOutcome[]> {
-    // One at a time per pond: a second listing must see the first one's deletions, or a command runs twice.
-    const previous = this.commandChains.get(pondId) ?? Promise.resolve();
-    const next = previous.then(
-      () => this.drainCommands(pondId, run),
-      () => this.drainCommands(pondId, run),
-    );
-    this.commandChains.set(
-      pondId,
-      next.then(
-        () => undefined,
-        () => undefined,
-      ),
-    );
-    return next;
+    return this.startQueue.takeStartSlot(pondId, memberId);
   }
 
-  private async drainCommands(
-    pondId: string,
-    run: (verified: VerifiedCommand) => Promise<void>,
-  ): Promise<CommandOutcome[]> {
-    const pond = this.registry.get(pondId);
-    // An owner's Mac also answers `start`, which names no thread; any other Mac needs a thread of its own to answer for.
-    if (!pond || pond.status !== "active" || (Object.keys(pond.threads).length === 0 && !this.standing(pond).owner))
-      return [];
-    this.sweepResults(pond);
-    const store = this.storeOf(pond);
-    const members = await this.members(pond);
-    const outcomes: CommandOutcome[] = [];
-    for (const { id, doc } of await store.list(`channels/${pond.id}/tcmds`)) {
-      const checked = this.verifyCommand(pond, members, id, doc);
-      if (checked === "not-mine") continue;
-      await store.delete(this.docPath(pond.id, "tcmds", id));
-      if (typeof checked === "string") {
-        outcomes.push({ id, ok: false, reason: checked });
-        continue;
-      }
-      if (checked.duplicate) {
-        outcomes.push({ id, ok: true, kind: checked.cmd.kind });
-        continue;
-      }
-      try {
-        // A `start` keeps its own key in `receiveStart` (it must hand back the first Duck); the rest are written here, after they ran.
-        if (checked.cmd.kind === "start") await run(checked);
-        else
-          await this.dedupe(pondId, checked.from.id, checked.cmd.key, async () => {
-            await run(checked);
-            return "done";
-          });
-        outcomes.push({ id, ok: true, kind: checked.cmd.kind });
-      } catch (error) {
-        outcomes.push({
-          id,
-          ok: false,
-          kind: checked.cmd.kind,
-          reason: error instanceof Error ? error.message : "failed",
-        });
-      }
-    }
-    return outcomes;
-  }
-
-  /** The fixed sentence for a refused command: the older ones keep their words, the policy's say what to do instead. */
-  private commandRefusal(kind: (typeof COMMAND_KINDS)[number], reason: string): string {
-    if (reason === TALK_IN_ROOM || reason === START_FROM_ROOM) return reason;
-    if (kind === "start") return VIEWERS_CANT_START;
-    return kind === "stop" ? ONLY_OWNER_STOPS : VIEWERS_READ;
-  }
-
-  /** A verified command, a fixed reason it is refused, or `not-mine` (leave it for its starter). */
-  private verifyCommand(
-    pond: LocalPond,
-    members: Map<string, MemberDoc>,
-    id: string,
-    doc: ChannelDoc,
-  ): VerifiedCommand | string {
-    const docPath = this.docPath(pond.id, "tcmds", id);
-    const from = doc.device ? members.get(doc.device) : undefined;
-    if (!from) return "not a member";
-    if (!doc.sig || !keysOfMember(from).some((k) => verifyText(k, signedText(docPath, doc.box), doc.sig!)))
-      return "bad signature";
-    if (!doc.box.startsWith(`${pond.current}.`)) return "sealed with an old key";
-    let value: unknown;
-    try {
-      value = this.openDoc(pond, docPath, doc);
-    } catch {
-      return "unreadable";
-    }
-    const raw = value as { threadId?: unknown; kind?: unknown } | null;
-    // `start` names no thread: the pond's owner's Mac is the one that answers it, and every other Mac leaves it be.
-    const starting = raw?.kind === "start";
-    // `artifacts` / `artifact` are pond-level too: only the owner's Mac holds the outputs, and it answers.
-    const podLevel = starting || raw?.kind === "artifacts" || raw?.kind === "artifact";
-    if (podLevel) {
-      if (!this.standing(pond).owner) return "not-mine";
-    } else if (typeof raw?.threadId === "string" && !pond.threads[raw.threadId]) return "not-mine";
-    const cmd = readCommand(value);
-    if (!cmd || cmd.id !== id) return "not a command this Mac runs";
-    const thread = podLevel ? null : (pond.threads[cmd.threadId] ?? null);
-    if (!podLevel && !thread) return "not-mine";
-    // The only things a member can ask of a starter are COMMAND_ACTION's: approving is not among them, and stopping is the Owner's.
-    if (thread?.private) return "that thread is private";
-    if (cmd.kind === "start") {
-      const answer = this.startAnswer(pond.id, from, { ask: true });
-      if (answer.where === "refuse") return this.commandRefusal("start", answer.reason!);
-    } else {
-      const verdict = this.standingOfMember(pond, from).verdict(COMMAND_ACTION[cmd.kind], {
-        thread: { starter: this.selfId(pond), private: false },
-        via: "direct",
-      });
-      if (!verdict.ok) return this.commandRefusal(cmd.kind, verdict.reason);
-    }
-    // Code (changed files, patches) leaves this Mac only for a member at the "git" level: the owner's own flag is on, the
-    // pond has a Git remote and the member has a machine of their own. Anyone else is remote, whatever their client claims.
-    if (
-      cmd.kind === "diff" &&
-      !isOwnerMember(from) &&
-      !(flag("pondOwnThreads") && pond.gitRemote && from.nest !== null)
-    )
-      return REMOTE_NO_CODE;
-    const now = this.now();
-    if (cmd.expiresAt <= now) return "expired";
-    if (cmd.expiresAt - cmd.issuedAt > MAX_COMMAND_LIFE_MS) return "lives too long";
-    if (cmd.issuedAt > now + MAX_SKEW_MS) return "from the future";
-    const nonceKey = `${from.id}:${cmd.nonce}`;
-    for (const [key, until] of Object.entries(pond.nonces)) if (until < now) delete pond.nonces[key];
-    if (pond.nonces[nonceKey] !== undefined) return "already used";
-    // The same sender's same key already ran: acknowledged without running again, and it takes no slot. (A `start` meets its
-    // key in `receiveStart`, which hands back the first Duck.)
-    if (!starting && this.keySeen(pond.id, from.id, cmd.key)) {
-      pond.nonces[nonceKey] = cmd.expiresAt + MAX_SKEW_MS;
-      this.save();
-      return { cmd, from, thread, duplicate: true };
-    }
-    if (starting && !this.keySeen(pond.id, from.id, cmd.key) && !this.takeStartSlot(pond.id, from.id))
-      return "too many threads started this hour";
-    if (cmd.kind === "artifact" && !this.takeArtifactSlot(pond.id, from.id))
-      return "too many files asked for this hour";
-    pond.nonces[nonceKey] = cmd.expiresAt + MAX_SKEW_MS;
-    this.save();
-    return { cmd, from, thread };
+  private applyQueuedActs(pond: LocalPond): Promise<void> {
+    return this.startQueue.applyQueuedActs(pond);
   }
 
   /**
@@ -4913,52 +2978,21 @@ export class FlotillaService extends EventEmitter {
   wipeLocalCopy(pondId: string): void {
     this.registry.forgetSnapshot(pondId);
     this.summaryCache.delete(pondId);
-    for (const key of [...this.downloads.keys()]) if (key.startsWith(`${pondId}:`)) this.downloads.delete(key);
+    this.threadHub.forgetDownloads(pondId);
     fs.rmSync(path.join(this.options.supportDir, "artifact-cache", pondId), { recursive: true, force: true });
     this.emit("wiped", pondId);
   }
 
   /** Forget a member's pending work and local ponds, for tests and for leaving. */
   forgetPond(pondId: string): void {
-    this.watches.get(pondId)?.();
-    this.watches.delete(pondId);
+    this.sync.unwatch(pondId);
     this.registry.remove(pondId);
     // An invitation read before this (a joined one waiting for the Owner's Mac) must not bring the Pond back as Connecting.
     this.invites.forget(pondId);
     this.save();
     this.lastPresence.delete(pondId);
     this.echoes.delete(pondId);
-    this.backoffs.delete(pondId);
+    this.sync.forgetBackoff(pondId);
     this.wipeLocalCopy(pondId);
   }
-}
-
-/**
- * A write that cannot reach the relay always says the one fixed sentence (`OFFLINE_WRITE`), whichever read it failed on
- * first (a removal reads the members before it deletes anything); reads say `CLOUD_DOWN`.
- */
-const WRITES = [
-  "removeMember",
-  "removeDevice",
-  "changeRole",
-  "leave",
-  "renamePond",
-  "deletePond",
-  "rotateKey",
-  "hold",
-  "sendCommandTo",
-] as const;
-for (const name of WRITES) {
-  const proto = FlotillaService.prototype as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
-  const original = proto[name]!;
-  proto[name] = async function (this: FlotillaService, ...args: unknown[]) {
-    try {
-      return await original.apply(this, args);
-    } catch (error) {
-      if (error instanceof FlotillaError && error.status === 503 && error.message === CLOUD_DOWN) {
-        throw new FlotillaError(OFFLINE_WRITE, 503);
-      }
-      throw error;
-    }
-  };
 }

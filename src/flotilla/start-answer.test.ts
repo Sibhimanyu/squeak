@@ -35,8 +35,7 @@ function mac(name: string) {
 }
 
 interface Inside {
-  commandRefusal(kind: string, reason: string): string;
-  ownerStarter: ((pondId: string, request: { memberId: string }) => Promise<void>) | null;
+  threadHub: { commandRefusal(kind: string, reason: string): string };
   pond(id: string): { requests?: Array<{ state: string }> };
   identity: { id: string };
 }
@@ -76,7 +75,7 @@ describe("one start answer", () => {
           await expect(attempt).rejects.toThrow(answer.reason!);
           if (role === "viewer") expect(answer.reason).toBe(VIEWERS_CANT_START);
           // The refusal sentence for a command: the Room's own, else the Viewers'.
-          expect(inside(A).commandRefusal("start", answer.reason!)).toBe(
+          expect(inside(A).threadHub.commandRefusal("start", answer.reason!)).toBe(
             answer.reason === START_FROM_ROOM ? START_FROM_ROOM : VIEWERS_CANT_START,
           );
         } else {
@@ -96,7 +95,7 @@ describe("one start answer", () => {
     const A = mac("Sibhi");
     const created = await A.createPond({ name: "Site", projectId: "p1", gitRemote: "git@github.com:a/s.git" });
     const started: string[] = [];
-    inside(A).ownerStarter = async (_p, r) => void started.push(r.memberId);
+    A.setOwnerStarter(async (_p, r) => void started.push(r.memberId));
     expect(A.startAnswer(created.id).where).toBe("this-mac");
     const id = inside(A).identity.id;
     await A.applyMemberAct(
