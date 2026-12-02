@@ -1373,6 +1373,12 @@ produces sits beside its chat. The new layout is the default for everyone who ha
   options and a field. A message the host wrote itself because the Duck did not post shows "\u00B7 written by Squeak" after
   its time, in `subtle` 12pt. The unread divider is one line, a 45% `duck` hairline with "3 new" in `duck` 12pt semibold, drawn
   once before the first thing from someone else that arrived since the Room was last read, and held for the whole visit.
+  A day divider reads "Today", "Yesterday", then the weekday and date ("Tuesday 25 Nov", the year only outside this one). Attachments are
+  chips, 44pt high and 260 wide, `surface` with a `line` border and radius 8: a 32pt thumbnail (radius 6; a picture's preview, or the
+  file's type icon), the name in 13pt medium and the size in 12pt `subtle`; the height never changes when a preview arrives. ⌘F opens a
+  search bar over the top of the Room (`surface-raised`, `line-strong` border, radius 8, 30pt high, 13pt field): "2 of 5", previous and next,
+  close; found rows take a soft `info` tint and the active one a stronger tint with an `info` outline; none found reads "No matches in
+  the loaded Room" in `warning`.
   Every inline card is one width (560pt, `RoomRowPlan.cardWidth`) at one left inset (the text column); text in the Room is never below 12pt (SF Symbol glyphs aside), radii are the `radius-*` tokens, and no tint is hard-coded white. Day separators are a hairline either side of a `subtle` 12pt label. Moments ("took it", "finished", blocked) that remain
   are compact system lines, left aligned in the text column (the mock's `.sys .sl`: a Duck's 18pt mini avatar, `muted` 12pt, no name or time header; a Squeak trace of a Duck's direct-chat turn is one, with Details); a run of one Duck's moments folds into "Ruby 2 \u00B7 4 updates". Tapping a
   row, its avatar or its name opens that Duck's chat scrolled to the turn the message came from (a person's message: the
