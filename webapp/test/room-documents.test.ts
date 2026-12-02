@@ -184,6 +184,7 @@ describe("Room documents: shared writers in, web readers out", () => {
       kind: "done",
       text: "Shipped",
       detail: "More",
+      card: null,
       canvases: [{ id: "cv1", title: "Board", kind: "design" }],
       replyTo: "post-0",
       at: 1000,
@@ -195,6 +196,7 @@ describe("Room documents: shared writers in, web readers out", () => {
     expect(readRoomPost(wire(person), 3)).toMatchObject({
       author: { kind: "person", id: "m1" },
       detail: null,
+      card: null,
       canvases: [],
       replyTo: null,
     });
@@ -216,6 +218,7 @@ describe("Room documents: shared writers in, web readers out", () => {
       kind: "message",
       text: "hello",
       detail: null,
+      card: null,
       canvases: [],
       replyTo: "post-1",
       at: 500,

@@ -28,6 +28,7 @@
   --line: #e7e2dd;
   --ls: rgba(20, 16, 15, 0.16);
   --warn: #a16207;
+  --ok: #16a249;
   --work: #1d4ed8;
   --neg: #dc2626;
   --paper: #f8f7f3;
@@ -69,6 +70,7 @@
     --line: rgba(255, 255, 255, 0.1);
     --ls: rgba(255, 255, 255, 0.2);
     --warn: #e0a030;
+    --ok: #4ade80;
     --work: #4c8dff;
     --neg: #f87171;
     --paper: #13100c;
@@ -637,6 +639,107 @@ button:disabled {
   min-width: 38px;
   text-align: right;
 }
+/* A Duck's post as a card (17.6): the Mac's card, same fields. */
+.card-post {
+  display: flex;
+  gap: 10px;
+  margin-left: 50px;
+  align-items: flex-start;
+}
+.card-post > .duck {
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  flex: none;
+}
+.card-body {
+  flex: 1;
+  min-width: 0;
+}
+.card-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.card-who strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.card-who .waiting {
+  width: 16px;
+  height: 16px;
+}
+.room-card {
+  margin-top: 6px;
+  max-width: 560px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  color: var(--ink);
+}
+.rc-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.rc-headline {
+  flex: 1;
+  min-width: 0;
+  font-weight: 650;
+  font-size: 14.5px;
+  overflow-wrap: anywhere;
+}
+.rc-chip {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 1px 10px;
+  border: 1px solid var(--ls);
+  color: var(--muted);
+}
+.rc-chip.ok {
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 40%, transparent);
+}
+.rc-chip.work {
+  color: var(--work);
+  border-color: color-mix(in srgb, var(--work) 40%, transparent);
+}
+.rc-chip.warn {
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+}
+.room-card ul {
+  margin: 8px 0 8px 18px;
+  padding: 0;
+  font-size: 14px;
+  line-height: 22px;
+}
+.room-card li::marker {
+  color: var(--subtle);
+}
+.rc-foryou {
+  margin: 4px 0 0;
+  font-size: 14px;
+  line-height: 22px;
+  background: var(--sel);
+  border-radius: 8px;
+  padding: 6px 10px;
+}
+.rc-foot {
+  margin-top: 10px;
+}
+.rc-more {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .mac-line {
   margin-top: 2px;
 }
@@ -866,6 +969,7 @@ button:disabled {
     gap: 12px;
   }
   .state-line,
+  .card-post,
   .tools,
   .reply {
     margin-left: 48px;

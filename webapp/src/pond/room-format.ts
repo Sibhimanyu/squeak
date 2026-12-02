@@ -14,7 +14,7 @@
 
 import { readInboxDoc, readRoomDoc, readRoomTaskDoc, type RoomPostKind } from "../../../src/shared/room-documents.js";
 import type { TaskState } from "../../../src/shared/pond-wire.js";
-import type { AnswerChoice, MemberAsk } from "../../../src/shared/pond-documents.js";
+import type { AnswerChoice, MemberAsk, RoomCard } from "../../../src/shared/pond-documents.js";
 import { newKey } from "./duck-format.js";
 
 export type PostKind = RoomPostKind;
@@ -33,6 +33,8 @@ export interface RoomPost {
   kind: PostKind;
   text: string;
   detail: string | null;
+  /** 17.6 (flag `roomCards`, served only with it on): a Duck's post as a card; absent, the post draws as its text. */
+  card: RoomCard | null;
   /** Canvases a Duck made: the web names them and says "Open on your Mac". */
   canvases: { id: string; title: string; kind: string }[];
   replyTo: string | null;
@@ -64,6 +66,7 @@ export function readRoomPost(value: unknown, feedSeq: number): RoomPost | null {
     kind: doc.kind,
     text: doc.text,
     detail: doc.detail ?? null,
+    card: doc.card ?? null,
     canvases: (doc.canvases ?? []).map((c) => ({ id: c.id, title: c.title, kind: c.kind })),
     replyTo: doc.replyTo ?? null,
     at: doc.at,
@@ -88,6 +91,7 @@ export function readMemberPost(value: unknown, feedSeq: number, from: { id: stri
     kind: "message",
     text: doc.text,
     detail: null,
+    card: null,
     canvases: [],
     replyTo: doc.replyTo ?? null,
     at: doc.at,

@@ -9,6 +9,7 @@ import { age } from "../format.js";
 import { AccessPin, AskOwner } from "./ask.js";
 import { ChoiceButtons } from "./choices.js";
 import { canOf } from "../pond/can.js";
+import { RoomCardView } from "./room-card.js";
 import { countedNeedsYou, duckGroups, firstName, roomItems, taskLine, type NeedsYouItem } from "../pond/derive.js";
 import { memoryEmptyLine, memoryEntries, memoryLine } from "../pond/memory-format.js";
 import { canMakeTask, EARLIER_LINE, roomPostIdOf } from "../pond/room-format.js";
@@ -378,6 +379,17 @@ function RoomTab(props: {
                     {item.mine ? null : meta(item)}
                   </div>
                   {item.mine ? meta(item) : null}
+                </li>
+              ) : item.card ? (
+                <li key={item.id} class="card-post" data-post={item.id}>
+                  <span class="duck" style={tint(item.duck)} aria-hidden="true" />
+                  <div class="card-body">
+                    <span class="card-who">
+                      <strong>{item.duck}</strong> <span class="meta">{age(now, item.at)}</span>
+                      {latestOf.get(item.duck) === item.id ? duckMark(duckState.get(item.duck)) : null}
+                    </span>
+                    <RoomCardView card={item.card} detail={item.detail} />
+                  </div>
                 </li>
               ) : (
                 <li key={item.id} class="state-line" data-post={item.id}>
