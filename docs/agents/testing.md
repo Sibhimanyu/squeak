@@ -36,6 +36,13 @@ Inject, never run. Every machine-changing module takes its runner: `PowerMode({ 
 ones. Config and `.env` writes go to a `fs.mkdtempSync(path.join(os.tmpdir(), ...))` dir passed in; the temp HOME is
 the safety net, not the plan.
 
+## Deterministic under load
+
+- No real sleeps or raised timeouts: use fake timers or an injected clock/sleep, and await the event (`host.on("event")`,
+  a deferred you resolve) instead of polling. A test that passes alone and fails when the machine is busy is a bug.
+- `WorkspaceManager({ gitUser })` in server tests: without it every settings read spawns a sync `git config` that blocks
+  the loop the server and client share. Fetch with `connection: "close"` when the test shells out to git between calls.
+
 ## Opting out (do not)
 
 `allowRealMachine("reason of at least a sentence")` from `src/test-support/real-machine.ts` switches the guard off for
