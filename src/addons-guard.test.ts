@@ -202,9 +202,4 @@ const CONDUCTOR_ALLOWLIST: Array<{ file: string; line: RegExp; reason: string }>
   },
   { file: "voice/fixtures.ts", line: /"conductor/, reason: "fixture session carries the stored origin and key prefix" },
   { file: "squeak/uninstall.ts", line: /restartConductor/, reason: "event key the Mac app decodes" },
-  {
-    file: "telegram/telegram-host.ts",
-    line: /Conductor/,
-    reason: "agent help text kept as is (brief 06.1b)",
-  },
 ];
