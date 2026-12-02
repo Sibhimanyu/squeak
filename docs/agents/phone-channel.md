@@ -12,7 +12,7 @@ Threat model and design: `docs/remote-channel.md` — read it before touching `s
   expiry (≤10 min), nonce; the first failure wins, a bad signature or an unopenable box gets no result at all, and the nonce
   is spent before any kind runs. Never re-check those in a handler. Core kinds are the `handlers` map in `remote-bridge.ts`
   (kind -> handler; `command-kinds.test.ts` reads it and `CORE_COMMAND_KINDS` must list each). Each handler is a function
-  in `src/remote/commands/` (`chat-start`, `chat-ops`, `pond`, `reading`, `media`, `settings`) whose `this` is the bridge
+  in `src/remote/commands/` (publishing, the watchers, the web account and history-in-the-cloud moved out the same way into `publish.ts`, `watchers.ts`, `web-account.ts`, `history-cloud-bridge.ts`; tests `publish.test.ts`, `watchers.test.ts`) (`chat-start`, `chat-ops`, `pond`, `reading`, `media`, `settings`) whose `this` is the bridge
   typed as `PhoneHost` (`commands/host.ts`, the whole surface a handler may use; a new need is a new line there). A plain
   reply (no kind, or `reply`) stays in `handleCommand`, and add-on kinds fall through to `handleAddonCommand`
   (`commands/media.ts`; it owns the 64,000-character cap, `withinAddonSize`). `phone-gate.test.ts` and
