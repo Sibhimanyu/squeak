@@ -13,6 +13,7 @@ import { randomId, sealAt, signedText, signText } from "./crypto.js";
 import { FlotillaService } from "./service.js";
 import { MAX_DIFF_RESULT_BYTES, START_PER_HOUR, type ChangedFiles } from "./types.js";
 import { START_FROM_ROOM } from "../shared/pond-policy.js";
+import { allowOwnDucks } from "./own-ducks.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 
@@ -158,7 +159,7 @@ describe("a member reads the changes of someone else's thread", () => {
       [V, "viewer"],
     ] as const) {
       await admitMember(A.service, m.service, pondId, role);
-      await m.service.refresh(pondId);
+      await allowOwnDucks(A.service, pondId, m.service);
     }
     A.host.sessions.set("s1", session("s1"));
     A.host.sessions.set("s2", session("s2", { title: "Secret" }));

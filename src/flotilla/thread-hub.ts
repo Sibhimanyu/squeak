@@ -7,7 +7,7 @@ import { type CloudStore } from "../cloud/store.js";
 
 import { Quota } from "../utils/quota.js";
 import { flag } from "../squeak/flags.js";
-import { isOwnerMember, type PondStanding } from "./pond-standing.js";
+import { isOwnerMember, type PondStanding, runsOwnDucks } from "./pond-standing.js";
 import type { ChannelDoc } from "../cloud/store.js";
 
 import { type AskUrgency } from "../shared/pond-wire.js";
@@ -567,7 +567,12 @@ export class ThreadHub {
     const pond = this.host.activePond(pondId);
     this.host.allow(pond, "start-thread", {}, VIEWERS_READ);
     // Stashed: a member's own thread (their agent on their Mac) is never published unless SQUEAK_POND_OWN_THREADS is on.
-    if (input.mode === "own" && !input.requester && !this.host.standing(pond).owner && !flag("pondOwnThreads")) {
+    if (
+      input.mode === "own" &&
+      !input.requester &&
+      !this.host.standing(pond).owner &&
+      !(runsOwnDucks(this.host.standing(pond)) && pond.gitRemote)
+    ) {
       throw new FlotillaError(OWN_THREADS_OFF, 403);
     }
     if (this.host.identity().nest === null)

@@ -15,6 +15,7 @@ import {
   DEFAULT_POLICY,
   effectivePolicy,
   memberPolicyView,
+  OWN_DUCKS_OFF,
   POND_ACTIONS,
   readPolicy,
   START_FROM_ROOM,
@@ -324,8 +325,8 @@ describe("Pond policy: decide(actor, action, ctx, policy)", () => {
     const open: PondPolicy = { reachDucks: "direct", startDucks: "members", overrides: { M: { reachDucks: "room" } } };
     expect(ok(member, "message-duck", thread("O"), open)).toBe(false);
     expect(ok(other, "message-duck", thread("O"), open)).toBe(true);
-    expect(effectivePolicy(policy, "N")).toEqual({ reachDucks: "room", startDucks: "room" });
-    expect(effectivePolicy(policy, "nobody")).toEqual({ reachDucks: "room", startDucks: "room" });
+    expect(effectivePolicy(policy, "N")).toEqual({ reachDucks: "room", startDucks: "room", runOwnDucks: "off" });
+    expect(effectivePolicy(policy, "nobody")).toEqual({ reachDucks: "room", startDucks: "room", runOwnDucks: "off" });
     // An override cannot lift what only the Owner may do, nor a Viewer's read-only place.
     const wide = { reachDucks: "direct", startDucks: "members" } as const;
     const lifted: PondPolicy = { ...room, overrides: { M: wide, V: wide } };
@@ -380,10 +381,11 @@ describe("Pond policy: decide(actor, action, ctx, policy)", () => {
     }
     expect(decide(viewer, "start-duck", direct, room)).not.toHaveProperty("askable");
     expect(decide(viewer, "message-duck", thread("O"), room)).not.toHaveProperty("askable");
-    expect(askableOf(member, room)).toEqual(["start-duck", "message-duck"]);
+    expect(askableOf(member, room)).toEqual(["start-duck", "run-own-duck", "message-duck"]);
     expect(askableOf(viewer, room)).toEqual([]);
     expect(askableOf(owner, room)).toEqual([]);
-    expect(askableOf(member, { reachDucks: "direct", startDucks: "members" })).toEqual([]);
+    expect(askableOf(member, { reachDucks: "direct", startDucks: "members", runOwnDucks: "members" })).toEqual([]);
+    expect(askableOf(member, { reachDucks: "direct", startDucks: "members" })).toEqual(["run-own-duck"]);
     // me.can values are unchanged.
     expect(canMap(member, room)["start-duck"]).toBe(START_FROM_ROOM);
   });
@@ -402,9 +404,10 @@ describe("Pond policy: decide(actor, action, ctx, policy)", () => {
     expect(memberPolicyView(policy, "M")).toEqual({
       reachDucks: "direct",
       startDucks: "room",
-      custom: { reachDucks: true, startDucks: false },
+      runOwnDucks: "off",
+      custom: { reachDucks: true, startDucks: false, runOwnDucks: false },
     });
-    expect(memberPolicyView(policy, "N").custom).toEqual({ reachDucks: false, startDucks: false });
+    expect(memberPolicyView(policy, "N").custom).toEqual({ reachDucks: false, startDucks: false, runOwnDucks: false });
   });
 
   it("readPolicy keeps only well-formed overrides", () => {
@@ -414,5 +417,94 @@ describe("Pond policy: decide(actor, action, ctx, policy)", () => {
       overrides: { M: { reachDucks: "room", junk: 1 }, N: { reachDucks: "bad" }, O: "x", P: null },
     });
     expect(read).toEqual({ reachDucks: "direct", startDucks: "members", overrides: { M: { reachDucks: "room" } } });
+  });
+});
+
+describe("Pond policy: runOwnDucks (Beta, spec 26)", () => {
+  const off: PondPolicy = { reachDucks: "room", startDucks: "room" };
+  const members: PondPolicy = { ...off, runOwnDucks: "members" };
+  const agent = (role: Role): Actor => ({ kind: "agent", memberId: role === "owner" ? "O" : "M", role });
+
+  it("is off by default, and a policy stored before the setting existed reads as off without being rewritten", () => {
+    expect(DEFAULT_POLICY).toEqual({ reachDucks: "room", startDucks: "room" });
+    expect(effectivePolicy(DEFAULT_POLICY, "M").runOwnDucks).toBe("off");
+    const old = { reachDucks: "direct", startDucks: "members" };
+    expect(readPolicy(old)).toEqual(old);
+    expect(effectivePolicy(readPolicy(old), "M").runOwnDucks).toBe("off");
+  });
+
+  it("readPolicy is lenient: an unknown value is the default (off), a known one is kept, in a person's override too", () => {
+    expect(readPolicy({ ...off, runOwnDucks: "everyone" })).toEqual(off);
+    expect(readPolicy({ ...off, runOwnDucks: 3 })).toEqual(off);
+    expect(readPolicy({ ...off, runOwnDucks: "members" })).toEqual(members);
+    expect(readPolicy({ ...off, runOwnDucks: "off" })).toEqual({ ...off, runOwnDucks: "off" });
+    expect(readPolicy({ ...off, overrides: { M: { runOwnDucks: "members" }, N: { runOwnDucks: "bad" } } })).toEqual({
+      ...off,
+      overrides: { M: { runOwnDucks: "members" } },
+    });
+  });
+
+  it("a Viewer never, whatever the policy or a grant", () => {
+    for (const policy of [off, members]) {
+      expect(decide(viewer, "run-own-duck", {}, policy)).toEqual({ ok: false, reason: "viewers only watch" });
+      expect(decide(viewer, "run-own-duck", { granted: true }, policy).ok).toBe(false);
+    }
+  });
+
+  it("a Member under off is refused with the Beta sentence and may ask; under members is allowed", () => {
+    expect(OWN_DUCKS_OFF).toMatch(/Beta/);
+    expect(decide(member, "run-own-duck", {}, off)).toEqual({ ok: false, reason: OWN_DUCKS_OFF, askable: true });
+    expect(decide(member, "run-own-duck", {}, DEFAULT_POLICY)).toMatchObject({ ok: false, askable: true });
+    expect(decide(member, "run-own-duck", {}, members)).toEqual({ ok: true });
+  });
+
+  it("the Owner always may, and the refusal never carries the request content", () => {
+    for (const policy of [off, members]) expect(decide(owner, "run-own-duck", {}, policy)).toEqual({ ok: true });
+    expect(JSON.stringify(decide(member, "run-own-duck", {}, off))).not.toMatch(/secret/);
+  });
+
+  it("an agent acts with its starter's role", () => {
+    expect(decide(agent("member"), "run-own-duck", {}, off)).toMatchObject({ ok: false, askable: true });
+    expect(decide(agent("member"), "run-own-duck", {}, members)).toEqual({ ok: true });
+    expect(decide(agent("owner"), "run-own-duck", {}, off)).toEqual({ ok: true });
+  });
+
+  it("a person's override wins both ways, for that person only", () => {
+    const allow: PondPolicy = { ...off, overrides: { M: { runOwnDucks: "members" } } };
+    expect(decide(member, "run-own-duck", {}, allow).ok).toBe(true);
+    expect(decide(other, "run-own-duck", {}, allow).ok).toBe(false);
+    const hold: PondPolicy = { ...members, overrides: { M: { runOwnDucks: "off" } } };
+    expect(decide(member, "run-own-duck", {}, hold).ok).toBe(false);
+    expect(decide(other, "run-own-duck", {}, hold).ok).toBe(true);
+    expect(memberPolicyView(allow, "M")).toMatchObject({ runOwnDucks: "members", custom: { runOwnDucks: true } });
+    expect(memberPolicyView(allow, "N")).toMatchObject({ runOwnDucks: "off", custom: { runOwnDucks: false } });
+  });
+
+  it("a one-time grant lifts only the askable refusal", () => {
+    expect(decide(member, "run-own-duck", { granted: true }, off)).toEqual({ ok: true });
+    expect(decide(member, "approve-edit", { ...thread("O"), granted: true }, off).ok).toBe(false);
+    expect(decide(viewer, "run-own-duck", { granted: true }, off).ok).toBe(false);
+  });
+
+  it("me.can and me.askable carry it", () => {
+    expect(canMap(member, off)["run-own-duck"]).toBe(OWN_DUCKS_OFF);
+    expect(canMap(member, members)["run-own-duck"]).toBe(true);
+    expect(canMap(owner, off)["run-own-duck"]).toBe(true);
+    expect(canMap(viewer, members)["run-own-duck"]).toBe("viewers only watch");
+    expect(askableOf(member, off)).toContain("run-own-duck");
+    expect(askableOf(member, members)).not.toContain("run-own-duck");
+  });
+
+  it("the full matrix: every role and kind under both settings and both grant states has an answer", () => {
+    const kinds = ["human", "agent"] as const;
+    const roles: Role[] = ["owner", "member", "viewer"];
+    for (const kind of kinds)
+      for (const role of roles)
+        for (const policy of [off, members])
+          for (const granted of [false, true]) {
+            const d = decide({ kind, memberId: "M", role }, "run-own-duck", granted ? { granted: true } : {}, policy);
+            const expected = role === "owner" || (role === "member" && (policy.runOwnDucks === "members" || granted));
+            expect(d.ok, `${kind} ${role} ${policy.runOwnDucks ?? "off"} granted=${granted}`).toBe(expected);
+          }
   });
 });

@@ -9,7 +9,7 @@ import { newBlobId, openBlob, sealBlob } from "./blobs.js";
 import { logger } from "../utils/logger.js";
 import { Quota } from "../utils/quota.js";
 import { flag } from "../squeak/flags.js";
-import { hasRole, isOwnerMember, isOwnerRole, type PondStanding, standingOf } from "./pond-standing.js";
+import { hasRole, isOwnerMember, isOwnerRole, type PondStanding, runsOwnDucks, standingOf } from "./pond-standing.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import { type CloudLocation } from "../cloud/location.js";
 import { type AskUrgency } from "../shared/pond-wire.js";
@@ -29,6 +29,7 @@ import {
 import {
   DEFAULT_POLICY,
   isReachDucks,
+  isRunOwnDucks,
   isStartDucks,
   readPolicy,
   START_FROM_ROOM,
@@ -1111,7 +1112,7 @@ export class FlotillaService extends EventEmitter {
         heldHere: opts.heldHere ?? true,
         kind: opts.kind ?? null,
         remote: Boolean(pond.gitRemote),
-        ownThreads: opts.ask ? false : flag("pondOwnThreads"),
+        ownThreads: opts.ask ? false : runsOwnDucks(who) && Boolean(pond.gitRemote),
       },
       opts.defaults ?? (() => null),
     );
@@ -1959,7 +1960,10 @@ export class FlotillaService extends EventEmitter {
     // the Owner's; a Duck that runs on the Owner's Mac is asked for with `requestStart` and waits for approval.
     const answer = this.startAnswer(pondId);
     if (answer.where === "this-mac") return;
-    throw new FlotillaError(flag("pondOwnThreads") ? (answer.reason ?? OWN_THREADS_OFF) : OWN_THREADS_OFF, 403);
+    throw new FlotillaError(
+      runsOwnDucks(this.standing(this.pond(pondId))) ? (answer.reason ?? OWN_THREADS_OFF) : OWN_THREADS_OFF,
+      403,
+    );
   }
 
   /** A Member's Mac takes the policy the Owner's meta document carries. True when it changed. */
@@ -1977,14 +1981,19 @@ export class FlotillaService extends EventEmitter {
    */
   async setPolicy(
     pondId: string,
-    input: { reachDucks?: unknown; startDucks?: unknown; overrides?: Record<string, unknown> },
+    input: { reachDucks?: unknown; startDucks?: unknown; runOwnDucks?: unknown; overrides?: Record<string, unknown> },
     /** `quiet`: the caller says its own Room line (Always allow, 13.6), so this change adds none. */
     opts: { quiet?: boolean } = {},
   ): Promise<PondPolicy> {
     const pond = this.activePond(pondId);
     this.allow(pond, "set-policy", {}, "Only an owner can change what Members may do.");
     const current = this.policyOf(pond);
-    const settings: PolicySettings = { reachDucks: current.reachDucks, startDucks: current.startDucks };
+    const settings: PolicySettings = {
+      reachDucks: current.reachDucks,
+      startDucks: current.startDucks,
+      // Absent stays absent: a policy stored before spec 26 is not rewritten with a field the Owner never set.
+      ...(current.runOwnDucks !== undefined ? { runOwnDucks: current.runOwnDucks } : {}),
+    };
     if (input.reachDucks !== undefined) {
       if (!isReachDucks(input.reachDucks)) throw new FlotillaError("Ducks are reached in the room or directly.");
       settings.reachDucks = input.reachDucks;
@@ -1992,6 +2001,11 @@ export class FlotillaService extends EventEmitter {
     if (input.startDucks !== undefined) {
       if (!isStartDucks(input.startDucks)) throw new FlotillaError("Ducks are started by the room or by members.");
       settings.startDucks = input.startDucks;
+    }
+    if (input.runOwnDucks !== undefined) {
+      if (!isRunOwnDucks(input.runOwnDucks))
+        throw new FlotillaError("Members run their own Ducks (Beta) or they do not.");
+      settings.runOwnDucks = input.runOwnDucks;
     }
     const overrides: Record<string, Partial<PolicySettings>> = { ...current.overrides };
     if (input.overrides) {
@@ -2015,6 +2029,11 @@ export class FlotillaService extends EventEmitter {
           if (w.startDucks === null) delete next.startDucks;
           else if (isStartDucks(w.startDucks)) next.startDucks = w.startDucks;
           else throw new FlotillaError("Ducks are started by the room or by members.");
+        }
+        if ("runOwnDucks" in w) {
+          if (w.runOwnDucks === null) delete next.runOwnDucks;
+          else if (isRunOwnDucks(w.runOwnDucks)) next.runOwnDucks = w.runOwnDucks;
+          else throw new FlotillaError("Members run their own Ducks (Beta) or they do not.");
         }
         if (Object.keys(next).length === 0) delete overrides[memberId];
         else overrides[memberId] = next;

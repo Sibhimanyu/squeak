@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { START_FROM_ROOM, VIEWERS_CANT_START } from "../shared/pond-policy.js";
+import { allowOwnDucks } from "./own-ducks.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 import { FlotillaService, OWN_THREADS_OFF } from "./service.js";
@@ -113,6 +114,7 @@ describe("one start answer", () => {
       const B = mac("Aarav");
       const created = await A.createPond({ name: "Site", projectId: "p1", gitRemote: "git@github.com:a/s.git" });
       await admitMember(A, B, created.id, "member");
+      await allowOwnDucks(A, created.id, B);
       const local = A.ensureLocalPond({ name: "Mine", projectId: "p2" });
       for (const [svc, id, name] of [
         [A, created.id, "owner"],

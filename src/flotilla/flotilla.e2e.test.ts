@@ -14,6 +14,7 @@ import { FlotillaService } from "./service.js";
 import { FlotillaError, readCommand } from "./types.js";
 import { VIEWERS_CANT_START } from "../shared/pond-policy.js";
 import { IDEMPOTENCY_KEY } from "../shared/pond-wire.js";
+import { allowOwnDucks } from "./own-ducks.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 
@@ -176,6 +177,7 @@ describe("two Macs over one store", () => {
     expect((await A.service.view(pondId)).members).toHaveLength(1);
     await admitMember(A.service, B.service, pondId, "member");
     await admitMember(A.service, V.service, pondId, "viewer");
+    await allowOwnDucks(A.service, pondId, B.service, V.service);
     const view = await B.service.view(pondId);
     expect(view.members.map((m) => m.name).sort()).toEqual(["Aarav", "Sibhi", "Vera"]);
     expect(view.me.role).toBe("member");
@@ -436,8 +438,13 @@ describe("members with no Nest and the wire", () => {
   it("a member with no Nest sees and messages, but cannot start a thread", async () => {
     const A = mac("Owner2");
     const W = mac("Web", null);
-    const pond = await A.service.createPond({ name: "Docs", projectId: "proj-Docs" });
+    const pond = await A.service.createPond({
+      name: "Docs",
+      projectId: "proj-Docs",
+      gitRemote: "git@github.com:acme/docs.git",
+    });
     await admitMember(A.service, W.service, pond.id, "member");
+    await allowOwnDucks(A.service, pond.id, W.service);
     const view = await W.service.view(pond.id);
     expect(view.members.find((m) => m.you)).toMatchObject({ nest: null });
     await expect(
@@ -495,7 +502,8 @@ describe("the Pond policy on the wire (docs/adr/0006-pond-policy.md)", () => {
     expect(view.me.can).toMatchObject({ "post-room": true, "make-task": true });
     expect(view.me.can!["message-duck"]).toMatch(/Room/);
     expect(view.me.can!["start-duck"]).toMatch(/Room/);
-    expect(view.me.askable).toEqual(["start-duck", "message-duck"]);
+    // run-own-duck (Beta) is askable here because this suite turns the own-Ducks flag on.
+    expect(view.me.askable).toEqual(["start-duck", "run-own-duck", "message-duck"]);
     expect(view.me.can!["set-policy"]).toBe("Only the Owner can do that.");
     expect((await A.service.view(pondId)).me.can).toMatchObject({ "set-policy": true, "message-duck": true });
     expect(view.members.find((m) => m.you)?.policy).toMatchObject({ reachDucks: "room", startDucks: "room" });

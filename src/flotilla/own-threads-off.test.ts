@@ -8,6 +8,7 @@ import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { FakeHost, session } from "./journey-support.js";
 import { FlotillaBridge } from "./bridge.js";
 import { FlotillaService } from "./service.js";
+import { allowOwnDucks } from "./own-ducks.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 
@@ -51,6 +52,8 @@ async function pond() {
     gitRemote: "git@github.com:acme/site.git",
   });
   await admitMember(A.service, B.service, created.id, "member");
+  // The Pond lets Members run their own Ducks; the flag is what these tests turn on and off.
+  await allowOwnDucks(A.service, created.id, B.service);
   return { A, B, pondId: created.id };
 }
 

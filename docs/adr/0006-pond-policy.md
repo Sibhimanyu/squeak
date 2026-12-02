@@ -1,4 +1,4 @@
-# Pond policy: two settings the Owner sets, Room first by default
+# Pond policy: the settings the Owner sets, Room first by default
 
 Who may do what in a Pond is one pure function, `decide(actor, action, ctx, policy)` in `src/shared/pond-policy.ts` (re-exported by `src/flotilla/permissions.ts`; `standingOf` in `src/flotilla/pond-standing.ts` is the per-Pond answer built on it),
 and the **Pond policy** is its input: two settings the Owner sets, `reachDucks` (`room` or `direct`) and `startDucks`
@@ -28,3 +28,9 @@ asks the Owner per request (Allow once, Always allow, Decline).
 
 Addendum 2026-11-30: the approver of a step is the account whose credentials the step runs on. The Owner approves the
 Owner's Ducks because they run with the Owner's tokens; a Member's own Duck (spec 26) is approved by that Member.
+
+Addendum 2026-12-01 (spec 26.1): a third setting, `runOwnDucks` (`off` by default, or `members`), with per-person overrides
+like the other two. It is the Owner's say over a Member running a Duck on their own Mac in a Git Pond (Beta): the action
+`run-own-duck`, refused with a fixed Beta sentence and askable per request. The daemon's Beta flag `ownDucks` (which replaces
+`SQUEAK_POND_OWN_THREADS`) is checked beside it in `standingOf`; `decide` still reads policy only. A policy signed before this
+setting has no field and reads as `off`; it is never rewritten.

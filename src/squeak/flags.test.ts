@@ -30,7 +30,7 @@ const legacy: Record<FlagName, (raw: string | undefined) => boolean> = {
   autoTitle: (raw) => raw?.trim().toLowerCase() !== "off",
   roomSummary: (raw) => raw?.trim().toLowerCase() !== "off",
   roomJobs: (raw) => raw?.trim().toLowerCase() !== "off",
-  pondOwnThreads: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
+  ownDucks: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
   ducksOwnBranch: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
   roomPostThreads: (raw) => /^(?:on|1|true|yes)$/i.test((raw ?? "").trim()),
   shareMemory: (raw) => !/^(?:off|0|false|no)$/i.test((raw ?? "").trim()),
@@ -89,5 +89,30 @@ describe("flags.json", () => {
     expect(list.find((item) => item.name === "caffeinate")).toMatchObject({ value: false, source: "file" });
     expect(list.find((item) => item.name === "remote.local")).toMatchObject({ value: false, source: "env" });
     expect(list.find((item) => item.name === "askFormat")).toMatchObject({ value: true, source: "default" });
+  });
+});
+
+describe("ownDucks (Beta, spec 26) and its deprecated aliases", () => {
+  it("is off by default, beta, set by SQUEAK_OWN_DUCKS", () => {
+    const registry = new FlagRegistry();
+    expect(FLAGS.find((f) => f.name === "ownDucks")).toMatchObject({ env: "SQUEAK_OWN_DUCKS", stage: "beta" });
+    expect(registry.resolve("ownDucks", {})).toEqual({ value: false, source: "default" });
+    expect(registry.resolve("ownDucks", { SQUEAK_OWN_DUCKS: "on" })).toEqual({ value: true, source: "env" });
+  });
+
+  it("SQUEAK_POND_OWN_THREADS still sets the same flag, and the new variable wins when both are set", () => {
+    const registry = new FlagRegistry();
+    expect(registry.flag("ownDucks", { SQUEAK_POND_OWN_THREADS: "on" })).toBe(true);
+    expect(registry.flag("ownDucks", { SQUEAK_OWN_DUCKS: "off", SQUEAK_POND_OWN_THREADS: "on" })).toBe(false);
+    expect(registry.flag("ownDucks", { SQUEAK_OWN_DUCKS: "", SQUEAK_POND_OWN_THREADS: "on" })).toBe(true);
+  });
+
+  it("the name pondOwnThreads still reads it, and flags.json may use either name", () => {
+    expect(new FlagRegistry().flag("pondOwnThreads", { SQUEAK_POND_OWN_THREADS: "on" })).toBe(true);
+    expect(readFlagFile(supportDir('{"pondOwnThreads": true}'))).toEqual({ ownDucks: true });
+    expect(readFlagFile(supportDir('{"pondOwnThreads": true, "ownDucks": false}'))).toEqual({ ownDucks: false });
+    expect(readFlagFile(supportDir('{"ownDucks": false, "pondOwnThreads": true}'))).toEqual({ ownDucks: false });
+    expect(new FlagRegistry(readFlagFile(supportDir('{"pondOwnThreads": true}'))).flag("ownDucks", {})).toBe(true);
+    expect(new FlagRegistry().list({}).some((v) => (v.name as string) === "pondOwnThreads")).toBe(false);
   });
 });
