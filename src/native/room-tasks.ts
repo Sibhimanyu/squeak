@@ -42,11 +42,13 @@ import {
 } from "./room-task-types.js";
 import { TaskLine } from "./room-task-line.js";
 import { TaskRouter } from "./room-task-routing.js";
+import { taskDocuments } from "./room-task-documents.js";
 import { TaskTurns } from "./room-task-turns.js";
 import { firstSentence } from "./room-turns.js";
 import type { HostEvent } from "./host.js";
 import type { DuckRow, RoomPostRow } from "./store.js";
 import type { SessionRow } from "./types.js";
+import type { TaskDocumentRef } from "../shared/room-documents.js";
 
 /**
  * Room Tasks: a person's message that asks for work becomes a Task Squeak routes to a Duck. Squeak never chats (its
@@ -184,6 +186,7 @@ export class RoomTasks extends EventEmitter {
     const to = job.handedTo;
     const thread = this.threadFields(job);
     if (!to) return { ...job, ...thread };
+    const documents = this.documentsOf(job);
     const name = (
       to.duckId ? this.o.store.duckRow(to.duckId)?.name : this.o.store.duckBySession(to.sessionId)?.name
     )?.trim();
@@ -191,10 +194,17 @@ export class RoomTasks extends EventEmitter {
     return {
       ...job,
       ...thread,
+      ...(documents.length > 0 ? { documents } : {}),
       ...(job.state === "done" && !job.summary && job.result ? { summary: job.result } : {}),
       owner: { ...(to.duckId ? { duckId: to.duckId } : {}), name: name || to.title, sessionId: to.sessionId },
       open: { sessionId: to.sessionId, ...(bare ? { turnId: bare } : {}) },
     };
+  }
+
+  /** 19.12 (flag `roomPostThreads`): the Task's documents, newest first; empty when off or none. */
+  private documentsOf(job: RoomTask): TaskDocumentRef[] {
+    if (!flag("roomPostThreads") || !job.handedTo) return [];
+    return taskDocuments(this.o.store.roomDocumentPostsBySession(job.handedTo.sessionId, job.createdAt));
   }
 
   /** 19.2 (flag `roomPostThreads`): the card's reply count and its newest reply; nothing while the thread is empty. */
