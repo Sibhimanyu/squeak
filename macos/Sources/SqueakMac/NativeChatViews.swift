@@ -90,9 +90,9 @@ struct NativeQueueStack: View {
                         .buttonStyle(SecondaryButtonStyle())
                         .help("Send now: send this into the turn now (↵ on the focused message)")
                     SqueakMenu {
-                        Button("Withdraw", role: .destructive) { run(card) { _ = await model.nativeDeleteQueued(session, card.id) } }
-                        Button("Edit") { edit(card) }
-                        Button("Send now") { run(card) { await model.nativeSteerQueued(session, card.id) } }
+                        Button(role: .destructive) { run(card) { _ = await model.nativeDeleteQueued(session, card.id) } } label: { LucideLabel("Withdraw", .undo2, size: 14) }
+                        Button { edit(card) } label: { LucideLabel("Edit", .pencil, size: 14) }
+                        Button { run(card) { await model.nativeSteerQueued(session, card.id) } } label: { LucideLabel("Send now", .arrowUp, size: 14) }
                     } label: {
                         Lucide(.ellipsis, size: 14, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
                     }
