@@ -161,11 +161,13 @@ function fixture() {
     observers: () => [hostObserver],
     claude: { observe: () => claudeRows } as unknown as FleetMonitorDependencies["claude"],
     codex: { observe: () => [] } as unknown as FleetMonitorDependencies["codex"],
-    native: { observe: () => nativeRows } as unknown as FleetMonitorDependencies["native"],
+    native: { observe: () => nativeRows } as never,
     liveness: {
       observe: async () => [{ pid: 4242, agent: "claude" as const, cwd: "/tmp/spike-2", command: "claude" }],
     },
-    archived: { apply: (sessions: FleetSession[]) => sessions.filter((s) => s.key !== "claude-transcript:gone") } as never,
+    archived: {
+      apply: (sessions: FleetSession[]) => sessions.filter((s) => s.key !== "claude-transcript:gone"),
+    } as never,
     spawnParents: { parentCwdOf: () => null } as never,
     git: {
       read: async (targets: Array<{ dir: string }>) => {
@@ -180,7 +182,8 @@ function fixture() {
         return sessions;
       },
     },
-    lastMessage: (session) => (session.key === "claude-transcript:asks" ? "Which way?\n\nA) Deploy now\nB) Wait" : null),
+    lastMessage: (session) =>
+      session.key === "claude-transcript:asks" ? "Which way?\n\nA) Deploy now\nB) Wait" : null,
   };
   const monitor = new FleetMonitor(deps, { now: () => Date.parse(NOW) });
   monitor.setNativeDucklingsSource(async () => ducklings);

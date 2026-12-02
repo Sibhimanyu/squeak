@@ -28,11 +28,9 @@ Sizes: `src/fleet` is 40,464 lines in 170 files (incl. tests); non-test 24,498. 
 - `fleet/merge.ts` (285): `mergeObservations`, `applyHookEvents`, `applyLiveness` (`merge.ts:14,155,208`). Joins on the
   agent session id; precedence native > transcript > host row. Deep for its size.
 - `fleet/spawn-parents.ts` (277): `applySpawnNesting`, `retireTempRuns`; persists parent map JSON (7-day TTL).
-- `fleet/fleet-monitor.ts` (878): `FleetMonitor`, the orchestrator. Interface callers use: `start/stop`, `refresh`,
+- `fleet/fleet-monitor.ts` (456): `FleetMonitor`, the scheduler (the stages are in `snapshot-stages.ts`, 5.7). Interface callers use: `start/stop`, `refresh`,
   `snapshot`, `ingestHookEvent`, `onSnapshot/onPush/onQuotaAlert`, `requestRefresh`, `rewatch`, plus 4 `set*Source`
-  injectors. `buildSnapshot` (`:451-520+`) is a nine-deep nested call: `annotateAsks(annotateSessions(applyArchived(
-retireTemp(holdTerminalHelpers(applyLiveness(nestSpawned(applyHookEvents(resolveHostSessions(merge)))))))))`.
-  Medium depth: public interface small, but the ordering of the nine stages is an undocumented invariant.
+  injectors. `buildSnapshot` runs the declared stage list (5.7).
 - `fleet/change-watcher.ts` (221): fs.watch with stat-poll fallback, coalescing 250 ms / 600 ms.
 - `fleet/active.ts` (~115): `isActiveSession`, `selectActiveSessions`, `newestFirst`, `DEFAULT_RECENTLY_FINISHED_MS`.
 
@@ -224,11 +222,19 @@ Telegram avatar, Cliq. Callers: `runtime.ts:153` constructs it; `squeak/app.ts` 
 - `src/utils/telegram-command.ts` (5 lines, one use at `squeak/app.ts:169`).
 - `FleetStore` has a `cliq_*` section (3 tables, `fleet-store.ts:96-115`): a channel's private data in the fleet store.
 
-### 5.7 Pipeline ordering is implicit
+### 5.7 Pipeline ordering is declared (05.14)
 
-`buildSnapshot` ordering (`fleet-monitor.ts:487-503`) matters (e.g. `retireTemp` after liveness sets `alive`, comment at
-`:430`), yet each stage is a private method on a 878-line class with injected getters (`setLastMessageSource`,
-`setNativeDucklingsSource`, `setWidenFinishes`) rather than an explicit list of stages.
+`FleetMonitor.buildSnapshot` used to be a nine-deep nested call whose order lived in comments. It is now a declared
+list in `src/fleet/snapshot-stages.ts`: `Stage { name, needs?, run(ctx) }` over a small mutable `SnapshotContext`, run in
+list order by `runStages`; `validateStages` (called in the monitor's constructor) throws unless every `needs` names an
+EARLIER stage, so reordering `retire-temp` ahead of `alive` fails at construction (tested). Stages, in order, with
+`needs`: `observe`; `read-processes`; `merge` [observe]; `resolve-host` [merge, read-processes]; `hook-events`
+[resolve-host]; `nest-spawned` [hook-events]; `alive` [nest-spawned, read-processes]; `hold-terminal-helpers` [alive];
+`retire-temp` [alive, hold-terminal-helpers]; `archived` [retire-temp]; `annotate` [archived]; `asks` [annotate];
+`attention` [asks]; `prune-snapshots` [attention]; `git` [attention, prune-snapshots]; `cost` [git]; `push` [cost];
+`quota`; `assemble` [cost, quota]. Stage bodies reach the monitor through a narrow `StageHost` (deps, clock, hook events,
+caches, `emitPush`, `checkQuotaAlerts`), so `FleetMonitor` keeps only scheduling, watching and listeners
+(878 to 456 lines). `fleet-monitor-stages.test.ts` pins the whole snapshot from a fixed fixture.
 
 ## 6. Deepening candidates (ranked)
 
@@ -255,7 +261,7 @@ Telegram avatar, Cliq. Callers: `runtime.ts:153` constructs it; `squeak/app.ts` 
 5. **Move machine control out: `src/machine/` (awake, lid, heat, hotspot, power, mac-controls) and `src/usage/`.**
    Each exposes `{ state(), settings(), apply(...) }` and a control module from candidate 2. `fleet/` then holds only
    observe, merge, attention, push, replying. Large but mechanical; reduces `fleet/` by about 6,700 lines.
-6. **Explicit pipeline in `FleetMonitor`.** `const stages: Stage[]` with named ordering requirements (`needs: ["alive"]`),
+6. **(Done, 05.14.) Explicit pipeline in `FleetMonitor`.** `const stages: Stage[]` with named ordering requirements (`needs: ["alive"]`),
    so tests can run any prefix. Candidate for a `SnapshotBuilder` that the monitor only schedules.
 7. **Move add-on-only helpers into `addons/conductor/`:** `workspace-priority.ts`, `branch-name.ts`, `ClaudeCodeAdapter`
    (keep `toClaudeCliModel` in `native/`), and `normalizeRemoteUrl` into `flotilla/` or `fleet/repo-identity.ts` (drop `core/`).

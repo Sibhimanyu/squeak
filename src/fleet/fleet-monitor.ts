@@ -1,19 +1,8 @@
 import { logger } from "../utils/logger.js";
-import { newestFirst, selectActiveSessions } from "./active.js";
-import {
-  DEFAULT_CONTEXT_PRESSURE_PERCENT,
-  PUSH_FINISH_WITHIN_MS,
-  PUSH_KINDS,
-  shouldPush,
-  classifyAttentions,
-  scoreAttention,
-  sortAttention,
-} from "./attention.js";
+import { DEFAULT_CONTEXT_PRESSURE_PERCENT } from "./attention.js";
 import type { FleetStore } from "./fleet-store.js";
 import { BackgroundWorkReader } from "./background-work.js";
-import { applySpawnNesting, retireTempRuns, type SpawnParents } from "./spawn-parents.js";
-import { attachDucklings, holdForBackgroundTasks } from "./ducklings.js";
-import { applyHookEvents, applyLiveness, mergeObservations } from "./merge.js";
+import type { SpawnParents } from "./spawn-parents.js";
 import { isSessionEndEvent, stateFromHookEvent } from "./hook-protocol.js";
 import { Coalescer, realTimers, realWatchDeps, watchFiles } from "./change-watcher.js";
 import type { Timers, WatchDeps, WatchHandle, WatchSpec } from "./change-watcher.js";
@@ -22,13 +11,19 @@ import type { CodexRolloutObserver } from "./observers/codex-rollout.js";
 import type { SqueakNativeObserver } from "./observers/squeak-native.js";
 import type { FleetObserver } from "../addons.js";
 import type { CodexUsage, CodexUsageReader } from "../usage/codex-usage.js";
-import { decisionQuestion } from "./choices.js";
 import type { ClaudeCostReader } from "./claude-cost.js";
-import type { GitState, GitStateReader } from "./git-state.js";
+import type { GitStateReader } from "./git-state.js";
 import type { ArchivedSessions } from "./archived-sessions.js";
 import type { LiveAgentProcess } from "./process-table.js";
-import type { AttentionItem, FleetDucklings, FleetSession, HookEvent, ObservedSession } from "./types.js";
-import { workFolder } from "./session-folder.js";
+import type { AttentionItem, FleetDucklings, FleetSession, HookEvent } from "./types.js";
+import {
+  buildSnapshotStages,
+  DETACHED_BRANCH,
+  newSnapshotContext,
+  runStages,
+  validateStages,
+  type Stage,
+} from "./snapshot-stages.js";
 import { NoticeLog } from "./notice-log.js";
 
 export interface FleetSnapshot {
@@ -122,11 +117,6 @@ const DEFAULT_STOP_FOLLOW_UPS_MS = [500, 1_500, 4_000];
 const DEFAULT_HOOK_DEBOUNCE_MS = 400;
 const DEFAULT_SNAPSHOT_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_CODEX_QUOTA_WARN_PERCENT = 85;
-/** A finished session is read for a closing question only this long: older ones are not waiting on you. */
-const ASKS_WINDOW_MS = 24 * 60 * 60 * 1000;
-/** A message not readable yet (a transcript still flushing) is looked at again after this. */
-const ASKS_RETRY_MS = 5_000;
-
 /**
  * Turns "what is on this machine" into "what needs you".
  *
@@ -136,8 +126,7 @@ const ASKS_RETRY_MS = 5_000;
  * precision and immediacy, with a hook arrival kicking an out-of-band refresh
  * so a blocked agent reaches Telegram in about a second rather than twenty.
  */
-/** What a session whose checkout is on a detached HEAD shows in place of a branch. */
-export const DETACHED_BRANCH = "detached";
+export { DETACHED_BRANCH };
 
 export class FleetMonitor {
   private readonly deps: FleetMonitorDependencies;
@@ -183,6 +172,8 @@ export class FleetMonitor {
   private started = false;
 
   private readonly backgroundWork = new BackgroundWorkReader();
+  /** The refresh as declared stages with their ordering (snapshot-stages.ts). */
+  private readonly stages: Stage[];
 
   constructor(deps: FleetMonitorDependencies, options: FleetMonitorOptions = {}) {
     this.deps = deps;
@@ -199,6 +190,20 @@ export class FleetMonitor {
     this.stopFollowUpsMs = options.stopFollowUpsMs ?? DEFAULT_STOP_FOLLOW_UPS_MS;
     this.timers = options.timers ?? realTimers;
     this.watchDeps = options.watchDeps ?? realWatchDeps;
+    this.stages = buildSnapshotStages({
+      deps: this.deps,
+      now: () => this.now(),
+      hookEvents: this.hookEvents,
+      backgroundWork: this.backgroundWork,
+      asksCache: this.asksCache,
+      contextPressurePercent: this.contextPressurePercent,
+      snapshotTtlMs: this.snapshotTtlMs,
+      widenFinishes: () => this.widenFinishes?.(),
+      nativeDucklings: () => this.nativeDucklings(),
+      emitPush: (items) => this.emitPush(items),
+      checkQuotaAlerts: (usage, observedAt) => this.checkQuotaAlerts(usage, observedAt),
+    });
+    validateStages(this.stages);
   }
 
   /** Whether any channel wants finishes from every agent, not only the host's. Absent: none does. */
@@ -390,301 +395,10 @@ export class FleetMonitor {
     }
   }
 
-  /**
-   * A host settles its own sessions after the merge (its observer's `resolve`): a chat the host calls `waiting`
-   * whose only background work is an old shell is finished. Background work is read only when asked for.
-   * A Squeak chat gets its helpers from the session host.
-   */
-  private resolveHostSessions(
-    sessions: FleetSession[],
-    observers: FleetObserver[],
-    ducklings: Map<string, FleetDucklings>,
-  ): FleetSession[] {
-    const resolvers = observers.filter((observer) => observer.resolve && observer.hostId);
-    const nowMs = this.now();
-    const context = {
-      nowMs,
-      backgroundTasks: (session: FleetSession) =>
-        session.transcriptPath ? this.backgroundWork.read(session.transcriptPath, nowMs) : [],
-    };
-    return sessions.map((session) => {
-      const resolver = session.hostId ? resolvers.find((observer) => observer.hostId === session.hostId) : undefined;
-      const settled = resolver?.resolve ? resolver.resolve(session, context) : session;
-      // A Squeak-run chat's helpers ride along; its turn ended, so it stays what the host says (ready).
-      return settled.origin === "squeak" ? attachDucklings(settled, ducklings.get(settled.sourceId), nowMs) : settled;
-    });
-  }
-
-  /** A terminal Claude chat with a live process and background workers still running is working, not finished. */
-  private holdTerminalHelpers(sessions: FleetSession[]): FleetSession[] {
-    const nowMs = this.now();
-    return sessions.map((session) =>
-      session.agent === "claude" &&
-      !session.hostId &&
-      session.origin !== "squeak" &&
-      session.alive &&
-      session.transcriptPath &&
-      (session.state === "finished" || session.state === "idle")
-        ? holdForBackgroundTasks(session, this.backgroundWork.read(session.transcriptPath, nowMs), nowMs)
-        : session,
-    );
-  }
-
-  private nestSpawned(sessions: FleetSession[]): FleetSession[] {
-    const parents = this.deps.spawnParents;
-    return parents
-      ? applySpawnNesting(sessions, {
-          parentCwdOf: (id) => parents.parentCwdOf(id),
-          hideStray: Boolean(this.deps.native),
-        })
-      : sessions;
-  }
-
-  /** After liveness (`alive` is set there): a throwaway run in a temp folder, with or without spawn parents or the native observer. */
-  private retireTemp(sessions: FleetSession[]): FleetSession[] {
-    const parents = this.deps.spawnParents;
-    return retireTempRuns(sessions, parents ? (id) => parents.parentCwdOf(id) : undefined);
-  }
-
-  private applyArchived(sessions: FleetSession[]): FleetSession[] {
-    return this.deps.archived ? this.deps.archived.apply(sessions) : sessions;
-  }
-
   private async buildSnapshot(): Promise<FleetSnapshot> {
-    const observedAt = new Date(this.now()).toISOString();
-
-    const hostObservers = this.deps.observers?.() ?? [];
-    const owned: ObservedSession[] = [
-      ...hostObservers.flatMap((observer) => safeObserve(() => observer.observe(), observer.source)),
-      ...safeObserve(() => this.deps.native?.observe() ?? [], "squeak-native"),
-    ];
-    // Claimed mode: the transcript of a chat something else already names, unless an enabled external add-on's
-    // full scan has read it (those rows carry the same sources).
-    const claimed = (agent: "claude" | "codex", source: string): Set<string> => {
-      const scanned = new Set(owned.filter((row) => row.source === source).map((row) => row.agentSessionId));
-      return new Set(
-        owned
-          .filter((row) => row.agent === agent && row.agentSessionId && !scanned.has(row.agentSessionId))
-          .map((row) => row.agentSessionId as string),
-      );
-    };
-    const observations: ObservedSession[] = [
-      ...owned,
-      ...safeObserve(
-        () => this.deps.claude.observe({ ids: claimed("claude", "claude-transcript") }),
-        "claude-transcript",
-      ),
-      ...safeObserve(() => this.deps.codex.observe({ ids: claimed("codex", "codex-rollout") }), "codex-rollout"),
-    ];
-
-    const processes = (await this.deps.liveness?.observe()) ?? [];
-    const ducklings = await this.nativeDucklings();
-    const sessions = this.annotateAsks(
-      this.annotateSessions(
-        this.applyArchived(
-          this.retireTemp(
-            this.holdTerminalHelpers(
-              applyLiveness(
-                this.nestSpawned(
-                  applyHookEvents(
-                    this.resolveHostSessions(mergeObservations(observations), hostObservers, ducklings),
-                    this.hookEvents,
-                  ),
-                ),
-                processes,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-
-    const attention: AttentionItem[] = [];
-    const pushes: AttentionItem[] = [];
-    const seenKeys = new Set<string>();
-    // Everything is still tracked, so a session waking up is noticed — but
-    // only the active few can ask for attention or reach a screen.
-    const activeKeys = new Set(selectActiveSessions(sessions, this.now()).map((session) => session.key));
-
-    for (const session of sessions) {
-      seenKeys.add(session.key);
-      const recorded = this.deps.store.recordState({
-        sessionKey: session.key,
-        state: session.state,
-        lastActivityAt: session.lastActivityAt,
-        observedAt,
-      });
-
-      if (!activeKeys.has(session.key)) {
-        continue;
-      }
-
-      const kinds = classifyAttentions(session, this.contextPressurePercent, this.now());
-      if (kinds.length === 0) {
-        continue;
-      }
-
-      const review = this.deps.store.getReview(session.key);
-      if (review?.snoozedUntil && review.snoozedUntil > observedAt) {
-        continue;
-      }
-
-      for (const kind of kinds) {
-        // A stall is timed from the last thing the agent wrote, so each stall
-        // is its own episode (one card each), not the whole working stretch.
-        // A workflow's call is its own episode too: picking a story and then
-        // being asked for a look is two pages, even if no refresh saw the
-        // director working in between.
-        const since =
-          kind === "stalled"
-            ? (session.waitingSince ?? recorded.stateEnteredAt)
-            : kind === "looping" && session.looping
-              ? session.looping.since || recorded.stateEnteredAt
-              : kind === "blocked_question" && session.workflow
-                ? session.workflow.since
-                : recorded.stateEnteredAt;
-        const item: AttentionItem = {
-          session,
-          kind,
-          since,
-          score: scoreAttention({ kind, since, session, now: this.now() }),
-        };
-        attention.push(item);
-
-        // D2: only genuinely blocked sessions interrupt. Everything else waits
-        // on the radar, where it costs the user nothing to not look.
-        // A channel set to "every finish" widens it; each channel then applies its own settings (notify-settings.ts).
-        const wide =
-          PUSH_KINDS.has(kind) &&
-          (kind === "finished_unreviewed" || kind === "asked_question") &&
-          this.widenFinishes?.() === true;
-        if (!(wide || shouldPush(kind, session)) || this.isMuted(session, observedAt)) {
-          continue;
-        }
-        // Active for a day, but a finish is news only for a few minutes.
-        if (
-          (kind === "finished_unreviewed" || kind === "asked_question") &&
-          this.now() - Date.parse(session.lastActivityAt) >= PUSH_FINISH_WITHIN_MS
-        ) {
-          continue;
-        }
-        const claimed = this.deps.store.claimNotification({
-          sessionKey: session.key,
-          kind,
-          stateEnteredAt: since,
-          notifiedAt: observedAt,
-        });
-        if (claimed) {
-          pushes.push(item);
-        }
-      }
-    }
-
-    this.deps.store.pruneSnapshots(seenKeys, new Date(this.now() - this.snapshotTtlMs).toISOString());
-
-    // Read git last and only for the sessions that will be rendered, then
-    // restate everything against the enriched copies — push cards are worth
-    // more with a diffstat on them, so this has to happen before they go out.
-    const gitEnriched = await this.attachGitState(sessions, attention);
-    const enriched = this.attachClaudeCost(
-      gitEnriched.sessions,
-      attention.map((item) => gitEnriched.remap(item)),
-    );
-
-    if (pushes.length > 0) {
-      this.emitPush(sortAttention(pushes.map((item) => enriched.remap(gitEnriched.remap(item)))));
-    }
-
-    const codexUsage = this.readCodexUsage();
-    if (codexUsage) {
-      this.checkQuotaAlerts(codexUsage, observedAt);
-    }
-
-    return {
-      sessions: enriched.sessions,
-      active: newestFirst(enriched.sessions.filter((session) => activeKeys.has(session.key))),
-      attention: sortAttention(attention.map((item) => enriched.remap(gitEnriched.remap(item)))),
-      generatedAt: observedAt,
-      codexUsage,
-    };
-  }
-
-  /**
-   * Marks a finished session whose last message closes on a question for the person. Only finished, open
-   * sessions touched in the last day are read, once per change, so a long list of old chats costs nothing.
-   */
-  private annotateAsks(sessions: FleetSession[]): FleetSession[] {
-    const read = this.deps.lastMessage;
-    if (!read) {
-      return sessions;
-    }
-    const nowMs = this.now();
-    const live = new Set<string>();
-    const result = sessions.map((session) => {
-      if (
-        session.state !== "finished" ||
-        session.retired ||
-        nowMs - Date.parse(session.lastActivityAt) > ASKS_WINDOW_MS
-      ) {
-        return session;
-      }
-      const cacheKey = `${session.key}|${session.lastActivityAt}`;
-      live.add(cacheKey);
-      let entry = this.asksCache.get(cacheKey);
-      // A just-ended turn may not be readable yet (a transcript still flushing): look again for a minute.
-      if (
-        entry?.asks === null &&
-        nowMs - entry.at >= ASKS_RETRY_MS &&
-        nowMs - Date.parse(session.lastActivityAt) < 60_000
-      ) {
-        entry = undefined;
-      }
-      if (!entry) {
-        let asks: string | null = null;
-        try {
-          asks = decisionQuestion(read(session));
-        } catch (error) {
-          logger.debug("fleet last message read failed", {
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
-        entry = { asks, at: nowMs };
-        this.asksCache.set(cacheKey, entry);
-      }
-      return entry.asks ? { ...session, asks: entry.asks } : session;
-    });
-    for (const key of [...this.asksCache.keys()]) {
-      if (!live.has(key)) {
-        this.asksCache.delete(key);
-      }
-    }
-    return result;
-  }
-
-  private annotateSessions(sessions: FleetSession[]): FleetSession[] {
-    if (!this.deps.annotator) {
-      return sessions;
-    }
-    try {
-      return this.deps.annotator.annotate(sessions);
-    } catch (error) {
-      logger.warn("fleet session annotation failed", { error: error instanceof Error ? error.message : String(error) });
-      return sessions;
-    }
-  }
-
-  private readCodexUsage(): CodexUsage | null {
-    if (!this.deps.codexUsage) {
-      return null;
-    }
-    try {
-      return this.deps.codexUsage.read();
-    } catch (error) {
-      logger.warn("fleet codex usage read failed", {
-        error: error instanceof Error ? error.message : String(error),
-      });
-      return null;
-    }
+    const context = newSnapshotContext();
+    await runStages(this.stages, context);
+    return context.snapshot as FleetSnapshot;
   }
 
   /**
@@ -718,133 +432,6 @@ export class FleetMonitor {
     }
   }
 
-  /**
-   * Attach working-tree state to the sessions a human is about to look at.
-   *
-   * Deliberately not every session: git is the most expensive thing here, and
-   * the twenty idle sessions that never reach the radar would pay for nothing.
-   */
-  private async attachGitState(
-    sessions: FleetSession[],
-    attention: AttentionItem[],
-  ): Promise<{ sessions: FleetSession[]; remap: (item: AttentionItem) => AttentionItem }> {
-    const identity = {
-      sessions,
-      remap: (item: AttentionItem): AttentionItem => item,
-    };
-    if (!this.deps.git) {
-      return identity;
-    }
-
-    const wanted = new Set(attention.map((item) => item.session.key));
-    for (const session of selectActiveSessions(sessions, this.now())) {
-      wanted.add(session.key);
-    }
-    if (wanted.size === 0) {
-      return identity;
-    }
-
-    const targets = new Map<string, string | null>();
-    for (const session of sessions) {
-      const folder = workFolder(session);
-      if (wanted.has(session.key) && folder) {
-        // Two sessions in one workspace share a working tree; read it once.
-        targets.set(folder, targets.get(folder) ?? session.baseRef);
-      }
-    }
-    if (targets.size === 0) {
-      return identity;
-    }
-
-    let states: Map<string, GitState>;
-    try {
-      states = await this.deps.git.read(
-        Array.from(targets, ([dir, baseRef]) => ({ dir, ...(baseRef ? { baseRef } : {}) })),
-      );
-    } catch (error) {
-      logger.warn("fleet git read failed", { error: error instanceof Error ? error.message : String(error) });
-      return identity;
-    }
-
-    const byKey = new Map<string, FleetSession>();
-    const next = sessions.map((session) => {
-      const folder = workFolder(session);
-      const state = wanted.has(session.key) && folder ? (states.get(folder) ?? null) : null;
-      // A transcript's "HEAD" is not a branch: the repo's own answer is, and when it has none the checkout is detached.
-      const branch = state && session.branch === "HEAD" ? (state.branch ?? DETACHED_BRANCH) : session.branch;
-      const updated = state ? { ...session, git: state, branch } : session;
-      byKey.set(session.key, updated);
-      return updated;
-    });
-
-    return {
-      sessions: next,
-      remap: (item) => {
-        const session = byKey.get(item.session.key);
-        return session ? { ...item, session } : item;
-      },
-    };
-  }
-
-  /**
-   * Fills in a session's cost when Claude Code never reported one itself —
-   * the common case for anything the host drives. Reading a whole transcript
-   * to sum it is real work, so this runs only for the sessions about to be
-   * rendered, the same discipline attachGitState uses.
-   */
-  private attachClaudeCost(
-    sessions: FleetSession[],
-    attention: AttentionItem[],
-  ): { sessions: FleetSession[]; remap: (item: AttentionItem) => AttentionItem } {
-    const identity = { sessions, remap: (item: AttentionItem): AttentionItem => item };
-    if (!this.deps.claudeCost) {
-      return identity;
-    }
-
-    const wanted = new Set(attention.map((item) => item.session.key));
-    for (const session of selectActiveSessions(sessions, this.now())) {
-      wanted.add(session.key);
-    }
-    if (wanted.size === 0) {
-      return identity;
-    }
-
-    const byKey = new Map<string, FleetSession>();
-    const next = sessions.map((session) => {
-      if (!wanted.has(session.key) || session.agent !== "claude" || !session.transcriptPath) {
-        byKey.set(session.key, session);
-        return session;
-      }
-      let costUsd: number | null;
-      try {
-        costUsd = this.deps.claudeCost!.read(session.transcriptPath, session.costUsd);
-      } catch (error) {
-        logger.warn("fleet claude cost read failed", {
-          error: error instanceof Error ? error.message : String(error),
-        });
-        costUsd = session.costUsd;
-      }
-      const updated = costUsd === session.costUsd ? session : { ...session, costUsd };
-      byKey.set(session.key, updated);
-      return updated;
-    });
-
-    return {
-      sessions: next,
-      remap: (item) => {
-        const session = byKey.get(item.session.key);
-        return session ? { ...item, session } : item;
-      },
-    };
-  }
-
-  private isMuted(session: FleetSession, atIso: string): boolean {
-    if (this.deps.store.isMuted("*", atIso)) {
-      return true;
-    }
-    return session.repoName ? this.deps.store.isMuted(session.repoName, atIso) : false;
-  }
-
   private emit(snapshot: FleetSnapshot): void {
     for (const listener of this.listeners) {
       try {
@@ -865,18 +452,5 @@ export class FleetMonitor {
         logger.warn("fleet push listener threw", { error: error instanceof Error ? error.message : String(error) });
       }
     }
-  }
-}
-
-/** One broken observer must not blind the other three. */
-function safeObserve(read: () => ObservedSession[], name: string): ObservedSession[] {
-  try {
-    return read();
-  } catch (error) {
-    logger.warn("fleet observer failed", {
-      observer: name,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return [];
   }
 }
