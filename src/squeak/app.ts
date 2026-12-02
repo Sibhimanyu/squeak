@@ -1,14 +1,11 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import type { ChangeSet } from "../fleet/diff-view.js";
-import type { FleetDucklings, FleetSession } from "../fleet/types.js";
+import type { FleetDucklings } from "../fleet/types.js";
 import { PondStreamsFeed } from "../fleet/pond-streams-feed.js";
 import type { PondMemoryWire } from "../shared/shapes.js";
-import { readArchiveRequest, setThreadArchived, type ThreadArchiveResult } from "../fleet/thread-archive.js";
-import { applyProjectCorrection, ProjectInference, readKnownPonds } from "../fleet/project-inference.js";
-import { workFolder } from "../fleet/session-folder.js";
+import { setThreadArchived, type ThreadArchiveResult } from "../fleet/thread-archive.js";
+import { ProjectInference, readKnownPonds } from "../fleet/project-inference.js";
 import { fileURLToPath } from "node:url";
 import { startupPhase } from "./startup.js";
 import { appOwnsSignals, shutdownOnSignals } from "./early-listen.js";
@@ -20,9 +17,8 @@ import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { ClaudeLimitsRefresher } from "../fleet/claude-limits-refresh.js";
 import { ClaudeAccountSwitcher } from "../fleet/claude-accounts.js";
 import { fetchClaudeUsage } from "../fleet/claude-usage-api.js";
-import { SUDOERS_PATH, sudoersRule } from "../fleet/lid-sleep.js";
 import { ChatPresetsStore } from "../fleet/chat-presets.js";
-import { SendDefaultStore, resolveSendMode } from "../fleet/send-default.js";
+import { SendDefaultStore } from "../fleet/send-default.js";
 import {
   channelFilter,
   NotifySettingsStore,
@@ -32,22 +28,14 @@ import {
   type NotifyChannel,
 } from "../fleet/notify-settings.js";
 import { RoomMomentNotifier } from "../fleet/room-moments.js";
-import { FANS_HELPER_PRIVILEGED, FANS_SUDOERS_PATH, fansSudoersRule } from "../fleet/heat.js";
 import { UsageStats } from "../fleet/usage-stats.js";
-import { POWER_SUDOERS_PATH, isPowerChoice, powerSudoersRule } from "../fleet/power-mode.js";
-import { answerControl } from "../fleet/answer.js";
 import { HooksSetup } from "../fleet/hooks-setup.js";
 import { externalHookAgents } from "../fleet/external-hooks.js";
 import { FleetController } from "../fleet/fleet-controller.js";
 import { HandsGrantsReader } from "../fleet/hands-grants.js";
-import { readActivity } from "../fleet/activity.js";
 import { BackgroundWorkReader } from "../fleet/background-work.js";
 import { SubagentActivityReader } from "../fleet/subagent-activity.js";
-import { parseChoices } from "../fleet/choices.js";
-import { isLooping } from "../fleet/attention.js";
-import { loopingSteer } from "../fleet/looping.js";
-import { FleetReplyRouter, replyTargetFor } from "../fleet/reply-router.js";
-import { newChatControl } from "../fleet/new-chat.js";
+import { FleetReplyRouter } from "../fleet/reply-router.js";
 import type { HooksDeps } from "../fleet/control/hooks.js";
 import { AddonHost } from "../addon-host.js";
 import { addonConfigFor, type AddonConfigSource } from "./addon-config.js";
@@ -67,18 +55,18 @@ import { NativeReplier } from "../fleet/native-reply.js";
 import { NativeHostClient, tokenFromFile } from "../native/client.js";
 import { DEFAULT_HOST_PORT } from "../native/server.js";
 import { TelegramAvatar } from "../telegram/avatar.js";
-import { channelsControl, TelegramStatus } from "./telegram-status.js";
+import { TelegramStatus } from "./telegram-status.js";
 import { TelegramHost } from "../telegram/telegram-host.js";
 import { createCliqChannel } from "../cliq/cliq-host.js";
 import { hookStatus } from "./hook-status.js";
 import { VoiceHost } from "../voice/voice-host.js";
 import { MachineHost } from "./machine-host.js";
 import type { SqueakMachine } from "./machine.js";
+import { controlTable } from "./control-table.js";
 import { remoteBridgeDeps } from "./remote-deps.js";
 import { claimPath, OrphanWatch, realOrphanWatchDeps } from "./orphan-watch.js";
 import { loadMacVersion } from "../cloud/client-version.js";
 import { ChannelsSetup, RESTART_DELAY_MS } from "./channels-setup.js";
-import { flags } from "./flags.js";
 import { resolveSqueakEnvPath } from "./paths.js";
 import { TelegramClient } from "../telegram/client.js";
 import { logger } from "../utils/logger.js";
@@ -475,218 +463,41 @@ export class SqueakApp {
 
     // The Mac app answers chats through the same replier as Telegram, over
     // the loopback ingress, gated by the hook token.
-    this.runtime.ingress.setControl({
-      ...answerControl(answers),
-      cloud: { handle: (method, route, body) => this.cloudControl.handle(method, route, body) },
-      remote: async (action, deviceId, body) => {
-        // The Mac app's sign-in on Squeak's hosted cloud: `{ token }` (an account token) sets this Mac up, with or
-        // without a phone channel yet. A ticket (`{ ticket }`) links the account on a channel that already exists.
-        if (action === "account-link" && body && typeof body === "object" && "token" in body) {
-          const unreadable = { ok: false as const, reason: "That sign-in could not be read. Sign in again." };
-          const keys = Object.keys(body);
-          if (keys.length === 1) return this.hosted.signIn((body as { token: unknown }).token);
-          // One browser pass: the page's ticket and token together. Provision first, then link the ticket on the
-          // channel the hosted relay gives this Mac (held across the restart a brand-new Mac makes).
-          const both = body as { ticket?: unknown; token?: unknown };
-          if (
-            keys.length !== 2 ||
-            typeof both.ticket !== "string" ||
-            both.ticket.length === 0 ||
-            both.ticket.length > 512 ||
-            typeof both.token !== "string" ||
-            both.token.length > 1024
-          )
-            return unreadable;
-          const current = this.cloud?.location ?? null;
-          if (current && !(current.provider === "catalyst" && current.hosted)) {
-            return { ok: false as const, reason: "Update Squeak, then sign in again." };
-          }
-          this.hosted.holdTicket(both.ticket);
-          const signed = await this.hosted.signIn(both.token);
-          if (!signed.ok) {
-            this.hosted.dropTicket();
-            return signed;
-          }
-          const linked = await this.linkHeldTicket();
-          return linked ?? signed;
-        }
-        const remote = this.remote;
-        if (!remote && action === "account") {
-          // A brand-new Mac has no channel yet; the hosted cloud is what it signs in to.
-          return { linked: false, signInUrl: this.hosted.view().signInUrl };
-        }
-        if (!remote) {
-          return { configured: false, available: false };
-        }
-        switch (action) {
-          case "status":
-            return { available: true, ...(remote.status() as object) };
-          case "approve":
-            return { ok: deviceId ? await remote.approve(deviceId) : false };
-          case "reject":
-            return { ok: deviceId ? await remote.reject(deviceId) : false };
-          case "revoke":
-            return { ok: deviceId ? remote.revoke(deviceId) : false };
-          case "reset":
-            remote.reset();
-            return { ok: true };
-          case "account": {
-            const state = remote.accountState();
-            return state.signInUrl || this.cloud?.location
-              ? state
-              : { ...state, signInUrl: this.hosted.view().signInUrl };
-          }
-          case "account-avatar":
-            return { avatar: await remote.accountAvatar(deviceId === "refresh") };
-          case "account-settings":
-            return remote.setAccountSettings(body);
-          case "account-unlink":
-            return remote.unlinkAccount();
-          case "account-link":
-            return remote.linkAccountFromTicket((body as { ticket?: unknown } | null)?.ticket);
-          default:
-            return { ok: false };
-        }
-      },
-      // A host's new chats and workspace actions; with none enabled these answer as an empty list / a plain refusal.
-      workspaces: () => (this.newChatHost() ? newChatControl(this.newChatHost()!).workspaces() : { workspaces: [] }),
-      startChat: async (body) =>
-        this.newChatHost() ? newChatControl(this.newChatHost()!).startChat(body) : { ok: false, reason: HOST_OFF },
-      workspaceRepos: () => this.addons.workspaceActions()?.control.workspaceRepos() ?? { repos: [] },
-      workspaceAction: async (body) =>
-        this.addons.workspaceActions()?.control.workspaceAction(body) ?? { ok: false, reason: HOST_OFF },
-      ...channelsControl(this.telegramStatus, () => ({
-        cliqOneWay: Boolean(config.cliqWebhookUrl),
-        cliqTwoWay: Boolean(config.cliqTwoWay),
-        phone: this.remote !== null,
-      })),
-      sessionMessage: (target) => {
-        const text = this.router.lastTurnText(target);
-        return { text, choices: parseChoices(text) };
-      },
-      refreshClaudeUsage: () => this.claudeRefresher.refresh(),
-      handsGrants: () => this.handsGrants.read(),
-      awake: (request) => this.machine.applyAwake(request),
-      power: (choice) =>
-        isPowerChoice(choice)
-          ? this.machine.energy.apply(choice)
-          : Promise.resolve({ ok: false, reason: "That energy mode isn't available." }),
-      // The same function the phone's signed `hotspot` command ends in.
-      hotspot: (request) => this.machine.applyHotspot(request),
-      notify: { read: () => this.notifyView(), apply: (request) => this.applyNotify(request) },
-      projectCorrection: (key, request) => applyProjectCorrection(this.projectInference, key, request),
-      archiveThread: async (key, request) => {
-        const parsed = readArchiveRequest(request);
-        if (!parsed) return { ok: false, reason: "Say archived or not." };
-        return this.setThreadArchived(key, parsed.archived);
-      },
-      sendDefault: {
-        read: () => ({ mode: this.sendDefault.mode }),
-        apply: (request) => {
-          const outcome = this.applySendDefault(request);
-          return outcome.ok ? { ok: true as const, state: { mode: outcome.state } } : outcome;
-        },
-      },
-      claudeAccounts: {
-        read: () => this.claudeAccounts.list(),
-        apply: (request) => this.applyClaudeAccount(request),
-      },
-      presets: { read: () => this.chatPresets.snapshot(), apply: (request) => this.applyPresets(request) },
-      telegramAvatar: (request) => this.telegramAvatar.apply(request),
-      cliqHandlers: async () => {
-        await this.cliqHandlers.ensure();
-        return this.cliqHandlers.view();
-      },
-      cliqRetry: async () => {
-        await this.cliqHandlers.ensure(true);
-        return this.cliqHandlers.view();
-      },
-      cliqRegenerate: () => this.cliqHandlers.regenerate(),
-      fanRule: () => {
-        const rule = fansSudoersRule(os.userInfo().username);
-        return rule ? { path: FANS_SUDOERS_PATH, rule, helperPath: FANS_HELPER_PRIVILEGED } : null;
-      },
-      powerRule: () => {
-        const rule = powerSudoersRule(os.userInfo().username);
-        return rule ? { path: POWER_SUDOERS_PATH, rule } : null;
-      },
-      lidRule: () => {
-        const rule = sudoersRule(os.userInfo().username);
-        return rule ? { path: SUDOERS_PATH, rule } : null;
-      },
-      ...this.voiceHost.control(),
-      transcript: (target, limit, before) => this.router.transcript(target, limit, before),
-      activity: (key) => {
-        const session = this.runtime.monitor.snapshot.sessions.find((candidate) => candidate.key === key);
-        if (!session?.transcriptPath) return { steps: [], total: 0 };
-        // Subagents and background shells ride along for a Claude chat (fleet/background-work.ts), and a Codex chat's
-        // subagents too (fleet/codex-subagents.ts).
-        const background = this.subagents.tasks(session.transcriptPath, Date.now(), session.agent);
-        return { ...readActivity(session.agent, session.transcriptPath), ...(background.length ? { background } : {}) };
-      },
-      changes: async (key) => (await this.readChanges(key))?.changes ?? null,
-      changeFile: async (key, filePath) => {
-        const read = await this.readChanges(key);
-        if (!read) return null;
-        const patch = await this.runtime.diff.readChangePatch(
-          read.folder,
-          read.session.baseRef,
-          read.changes,
-          filePath,
-        );
-        return patch ? { path: filePath, ...patch } : null;
-      },
-      subagentActivity: (key, taskId) => {
-        const session = this.runtime.monitor.snapshot.sessions.find((candidate) => candidate.key === key);
-        if (!session?.transcriptPath) return null;
-        return this.subagents.read(session.transcriptPath, taskId, Date.now(), {}, session.agent);
-      },
-      chatModels: () => this.addons.chatModels(),
-      flags: () => flags().list(),
-      sessionAction: (sessionId, action, body) => this.router.action(sessionId, action, body),
-      queue: (sessionId) => this.router.queue(sessionId),
-      addonRoutes: [...this.addons.coreRoutes(), ...this.addons.routes()],
-      hooks: this.hooksSetup(),
-      queueAction: (sessionId, messageId, action) => this.router.queueAction(sessionId, messageId, action),
-      stopRetrying: async (target) => {
-        const session = this.runtime.monitor.snapshot.sessions.find(
-          (candidate) => candidate.key === target || candidate.hostSessionId === target,
-        );
-        if (!session?.looping || !isLooping(session)) {
-          return { status: "refused", reason: "That chat is not repeating a failing step now." };
-        }
-        // The steer comes from what the daemon saw, never from the caller; Squeak says it is Squeak.
-        const outcome = await this.router.send(
-          replyTargetFor(session),
-          `Squeak: ${loopingSteer(session.looping)}`,
-          (message) => {
-            logger.warn("stop-retrying steer failed", { target, message });
-          },
-          { mode: "steer", urgent: true },
-        );
-        return outcome.status === "started"
-          ? { ok: true, status: outcome.status }
-          : {
-              ok: false,
-              status: outcome.status,
-              reason: "reason" in outcome ? outcome.reason : "Squeak couldn't send that.",
-            };
-      },
-      reply: async (target, text, mode, answersTurn) => {
-        // A client that names the turn it answered is refused once the chat has moved on (answered on the laptop).
-        if (typeof answersTurn === "string" && this.router.lastTurnId(target) !== answersTurn) {
-          return { status: "refused", reason: "That chat has moved on, so nothing was sent." };
-        }
-        return this.router.send(
-          target,
-          text,
-          (message) => {
-            logger.warn("reply from the Mac app failed", { target, message });
-          },
-          { mode: resolveSendMode(mode, this.sendDefault.mode) },
-        );
-      },
-    });
+    this.runtime.ingress.setControl(
+      controlTable({
+        config,
+        answers,
+        cloudControl: this.cloudControl,
+        hosted: this.hosted,
+        cloud: this.cloud,
+        remote: this.remote,
+        linkHeldTicket: () => this.linkHeldTicket(),
+        addons: this.addons,
+        newChatHost: () => this.newChatHost(),
+        hostOff: HOST_OFF,
+        telegramStatus: this.telegramStatus,
+        router: this.router,
+        runtime: this.runtime,
+        subagents: this.subagents,
+        refreshClaudeUsage: () => this.claudeRefresher.refresh(),
+        handsGrants: this.handsGrants,
+        machine: this.machine,
+        projectInference: this.projectInference,
+        setThreadArchived: (key, archived) => this.setThreadArchived(key, archived),
+        notifyView: () => this.notifyView(),
+        applyNotify: (request) => this.applyNotify(request),
+        sendDefault: this.sendDefault,
+        applySendDefault: (request) => this.applySendDefault(request),
+        claudeAccounts: this.claudeAccounts,
+        applyClaudeAccount: (request) => this.applyClaudeAccount(request),
+        chatPresets: this.chatPresets,
+        applyPresets: (request) => this.applyPresets(request),
+        telegramAvatar: this.telegramAvatar,
+        cliqHandlers: this.cliqHandlers,
+        voice: this.voiceHost.control(),
+        hooks: this.hooksSetup(),
+      }),
+    );
 
     this.runtime.monitor.setWidenFinishes(() => wantsAllFinishes(this.notifySettings.settings));
     this.claudeLimits = new ClaudeLimitsStore(path.join(config.supportDir, "claude-limits.json"));
@@ -898,19 +709,6 @@ export class SqueakApp {
   private externalOn(): boolean {
     const agents = this.externalAgents();
     return agents.claude || agents.codex;
-  }
-
-  /** A session's change list for the Mac inspector, by fleet key (or its host / agent id); null when unknowable. */
-  private async readChanges(
-    key: string,
-  ): Promise<{ session: FleetSession; folder: string; changes: ChangeSet } | null> {
-    const session = this.runtime.monitor.snapshot.sessions.find(
-      (candidate) => candidate.key === key || candidate.hostSessionId === key || candidate.sourceId === key,
-    );
-    const folder = session ? workFolder(session) : null;
-    if (!session || !folder) return null;
-    const changes = await this.runtime.diff.readChanges(folder, session.baseRef);
-    return changes ? { session, folder, changes } : null;
   }
 
   /** The enabled add-on's new-chat pieces, or null when none is on. */
