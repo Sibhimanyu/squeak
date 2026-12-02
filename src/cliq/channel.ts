@@ -1,8 +1,13 @@
-import { createHash } from "node:crypto";
-
 import { runChatCommand, type ChatCommandContext } from "../channels/commands.js";
 import { parseChoices, type ParsedChoices } from "../fleet/choices.js";
-import { canReplyFromCard, deliveredText, type FleetReplier } from "../fleet/fleet-controller.js";
+import {
+  canReplyFromCard,
+  deliveredText,
+  replyMatchesTurn,
+  textStamp,
+  turnStamp,
+  type FleetReplier,
+} from "../channels/chat-route.js";
 import type { FleetMonitor } from "../fleet/fleet-monitor.js";
 import type { FleetStore } from "../fleet/fleet-store.js";
 import { cardLabel, renderAttentionCard, renderQuotaAlert, renderRadar, renderUsage } from "../fleet/radar.js";
@@ -37,16 +42,6 @@ function quote(text: string): string {
     .split("\n")
     .map((line) => `> ${line}`)
     .join("\n");
-}
-
-/**
- * Which turn a card was about, so a tap on an old card cannot answer a newer
- * question. Telegram gets this by collapsing a card's buttons once used; a
- * card posted through Cliq's API cannot be edited from here, so each action
- * is checked against the chat's newest turn instead.
- */
-export function turnStamp(text: string | null): string {
-  return text ? createHash("sha256").update(text).digest("hex").slice(0, 16) : "none";
 }
 
 /** What makes the channel two-way; without it, cards carry no buttons and nothing is read back. */
@@ -298,7 +293,7 @@ export class CliqChannel {
     if (!text.trim()) {
       return;
     }
-    if (turnStamp(inbound.replier.lastTurnText(card.target)) !== card.turn) {
+    if (!replyMatchesTurn(inbound.replier, card.target, card.turn, "text")) {
       await this.post(
         `**${card.label}** has moved on since that card, so I sent nothing. Type *radar* to see where it is.`,
       );
@@ -328,7 +323,7 @@ export class CliqChannel {
     }
     const id = await this.post(`**${card.label}**\n\n${text}`, this.buttons(parseChoices(text), inbound));
     if (id) {
-      this.deps.store.setCliqCard(id, { target: card.target, label: card.label, turn: turnStamp(text) });
+      this.deps.store.setCliqCard(id, { target: card.target, label: card.label, turn: textStamp(text) });
     }
   }
 
@@ -426,7 +421,7 @@ ${quote(text)}`,
     // Bound to the turn it was proposed against, like any card: if the chat
     // moves on before the tap, the send is refused rather than landing on a
     // question it was not meant for.
-    this.deps.store.setCliqCard(id, { target, label, turn: turnStamp(inbound.replier.lastTurnText(target)) });
+    this.deps.store.setCliqCard(id, { target, label, turn: turnStamp(inbound.replier, target, "text") });
     this.deps.store.setCliqPending(id, text);
   }
 
@@ -450,7 +445,7 @@ ${quote(text)}`,
       const buttons = inbound && turnText ? this.buttons(choices, inbound) : [];
       const id = await this.post(renderAttentionCard(item, this.now(), choices), buttons);
       if (id && buttons.length > 0) {
-        this.deps.store.setCliqCard(id, { target, label: cardLabel(item.session), turn: turnStamp(turnText) });
+        this.deps.store.setCliqCard(id, { target, label: cardLabel(item.session), turn: textStamp(turnText) });
       }
     }
   }

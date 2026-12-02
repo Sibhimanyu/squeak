@@ -1,7 +1,7 @@
 import type { TelegramInlineKeyboardButton } from "../types.js";
 import { describe, expect, it, vi } from "vitest";
 
-import { canReplyFromCard } from "./fleet-controller.js";
+import { canReplyFromCard } from "../channels/chat-route.js";
 
 import type { FleetSnapshot } from "./fleet-monitor.js";
 import {

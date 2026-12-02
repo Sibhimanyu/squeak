@@ -8,9 +8,9 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 
 import type { FleetSnapshot } from "../fleet/fleet-monitor.js";
 import type { AttentionItem, AttentionKind, FleetSession } from "../fleet/types.js";
-import { canReplyFromCard, canTakeMessageNow, type FleetReplier } from "../fleet/fleet-controller.js";
+import { canReplyFromCard, canTakeMessageNow, type FleetReplier } from "./chat-route.js";
 import { RemoteBridge } from "../remote/remote-bridge.js";
-import { turnStamp as cliqStamp } from "../cliq/channel.js";
+import { textStamp as cliqStamp } from "./chat-route.js";
 
 function make(overrides: Partial<FleetSession>): FleetSession {
   return {
@@ -46,7 +46,13 @@ const SHAPES: Record<string, FleetSession> = {
   nativeWorking: make({ key: "squeak:native:n1", origin: "squeak", state: "working" }),
   hostChat: make({ key: "conductor:h1", origin: "conductor", hostSessionId: "h1", hostId: "conductor" }),
   legacyHostChat: make({ key: "conductor:h1", origin: "conductor", hostSessionId: "h1" }),
-  otherHost: make({ key: "acme:a1", origin: "conductor", hostSessionId: "a1", hostId: "acme", rules: { label: "Acme" } as never }),
+  otherHost: make({
+    key: "acme:a1",
+    origin: "conductor",
+    hostSessionId: "a1",
+    hostId: "acme",
+    rules: { label: "Acme" } as never,
+  }),
   otherHostNoSession: make({ key: "acme:a2", origin: "conductor", hostId: "acme" }),
   hostWorking: make({ key: "conductor:h1", origin: "conductor", hostSessionId: "h1", state: "working" }),
   terminal: make({ key: "claude-transcript:t1", origin: "terminal" }),
@@ -59,7 +65,11 @@ const KINDS: AttentionKind[] = ["finished_unreviewed", "asked_question", "blocke
 const CAN_REPLY: Array<boolean | undefined> = [undefined, true, false];
 
 function replier(canReply: boolean | undefined): FleetReplier {
-  return { lastTurnText: () => null, send: vi.fn(), ...(canReply === undefined ? {} : { canReply: () => canReply }) } as never;
+  return {
+    lastTurnText: () => null,
+    send: vi.fn(),
+    ...(canReply === undefined ? {} : { canReply: () => canReply }),
+  } as never;
 }
 
 const dirs: string[] = [];

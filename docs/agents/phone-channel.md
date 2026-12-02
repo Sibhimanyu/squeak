@@ -106,3 +106,13 @@ squeak-e2e` first, or it tests yesterday's phone. A format an older phone
 - Signing in (hosted relay) turns the channel on; `SQUEAK_REMOTE_PROJECT` in Squeak's `.env` is only a gate on an old Firebase setup. The
   channel secret lives only in `~/Library/Application Support/squeak/remote.json`
   (0600) and in paired phones' Keychains.
+
+## Who handles a chat, and the reply-turn rule (05.15b)
+
+The phone bridge asks `routeOf(session, replier)` (`src/channels/chat-route.ts`) for a chat's handle (`handleOf`), source
+badge (`sourceOf`), whether a command's id names it (`namesSession`) and its action list (`actionsFor` only gathers which
+capabilities the Mac has wired). A reply, a stop and the PR prompt check the turn with `replyMatchesTurn(..., "id")`:
+the phone's stamp is the newest turn's id, `answersTurn` null meaning "none". Wire shapes and every refusal sentence are
+unchanged; `conductorSessionId` is still emitted for old phones (phone-view.ts) and `routeOf` is the only core code that
+treats a host-session-only chat as Conductor's. The phone's reply gate is stricter for non-host chats than the chat apps'
+(`canReply()` vs `canAnswer()`); that difference is pinned by `chat-route.characterisation.test.ts`.

@@ -10,7 +10,7 @@ import { chatTitle, sessionLabel } from "../fleet/radar.js";
 import { resolveSendMode } from "../fleet/send-default.js";
 import type { QueueItem } from "../fleet/reply-types.js";
 import type { TranscriptResult } from "../fleet/transcript.js";
-import { replyTargetFor } from "../fleet/reply-router.js";
+import { replyMatchesTurn, routeOf, turnStamp, type ChatRoute } from "../channels/chat-route.js";
 import { workFolder as sessionWorkFolder } from "../fleet/session-folder.js";
 import { HISTORY_DELTA_ACTION, HISTORY_DELTA_CAP } from "./history-delta.js";
 import {
@@ -514,7 +514,7 @@ export class RemoteBridge {
               activity: active ? liveActivity(session, LIVE_STEPS, LIVE_STEP_CHARS) : null,
               working: active && session.state === "working",
               state: session.state,
-              turnId: handle ? this.deps.replier.lastTurnId(handle) : null,
+              turnId: handle ? turnStamp(this.deps.replier, handle, "id") : null,
             };
           },
           split: () => this.format().split,
@@ -1614,8 +1614,7 @@ export class RemoteBridge {
     }
 
     // 4. Still answering the question the phone was looking at.
-    const currentTurn = this.deps.replier.lastTurnId(command.sessionId);
-    if ((command.answersTurn ?? null) !== currentTurn) {
+    if (!replyMatchesTurn(this.deps.replier, command.sessionId, command.answersTurn ?? null, "id")) {
       return refuse("That chat has moved on since your phone last looked. Check it and reply again.");
     }
 
@@ -1748,8 +1747,11 @@ export class RemoteBridge {
    * it is, every command still passes the same checks: the Mac resolves it to a session the phone is shown.
    */
   handleOf(session: FleetSession): string | null {
-    if (session.hostId || session.hostSessionId) return replyTargetFor(session);
-    return session.origin === "squeak" ? session.key : null;
+    return this.routeOf(session).handle;
+  }
+
+  private routeOf(session: FleetSession): ChatRoute {
+    return routeOf(session, this.deps.replier);
   }
 
   /**
@@ -1790,14 +1792,13 @@ export class RemoteBridge {
 
   /** The handle of a host app's chat; null for a Squeak chat or a session no host owns (history and queue are the host's). */
   private hostHandle(session: FleetSession): string | null {
-    return session.hostId || session.hostSessionId ? this.handleOf(session) : null;
+    const route = this.routeOf(session);
+    return route.owner === "host" ? route.handle : null;
   }
 
   /** Whether a command's `sessionId` names this session: its handle, or (an older phone) its Conductor id. */
   namesSession(session: FleetSession, sessionId: string): boolean {
-    return (
-      this.handleOf(session) === sessionId || (session.hostSessionId !== null && session.hostSessionId === sessionId)
-    );
+    return this.routeOf(session).names(sessionId);
   }
 
   /**
@@ -1805,52 +1806,36 @@ export class RemoteBridge {
    * and the Mac's own readers offer; a Squeak chat replies and shows its changes. A phone draws exactly this.
    */
   private actionsFor(session: FleetSession): string[] {
-    const handle = this.handleOf(session);
-    if (!handle) return [];
+    const route = this.routeOf(session);
+    if (!route.handle) return [];
     const replier = this.deps.replier;
-    const actions: string[] = [];
-    const hosted = Boolean(session.hostId || session.hostSessionId);
-    if (hosted ? replier.canReply?.(session) !== false : replier.canReply?.(session) === true) actions.push("reply");
-    if (hosted) {
-      if (replier.stopTurn) actions.push("stop");
-      if (this.deps.renamer) actions.push("rename");
-      if (this.deps.closer) actions.push("close");
-      if (replier.setSetup) actions.push("model");
-      if (session.hostWorkspaceId && this.deps.workspaceActions) {
-        actions.push("archive");
-      }
-      if (replier.queue && replier.queueAction) actions.push("queue");
-      actions.push("photos");
-      if (replier.transcript && this.deps.store.watch) {
-        actions.push("earlier");
-        if (this.phoneCaps.includes(HISTORY_DELTA_CAP)) actions.push(HISTORY_DELTA_ACTION);
-      }
-    }
-    // A Squeak chat's history and queue come from its own database and the session host.
-    if (!hosted && session.origin === "squeak") {
-      if (this.deps.native?.history && this.deps.store.watch) {
-        actions.push("earlier");
-        if (this.phoneCaps.includes(HISTORY_DELTA_CAP)) actions.push(HISTORY_DELTA_ACTION);
-      }
-    }
-    // Archive hides a chat in Squeak only; a working or waiting one is refused by the daemon, so it is not offered.
-    if (
-      this.deps.archiver &&
-      session.state !== "working" &&
-      session.state !== "awaiting_approval" &&
-      session.state !== "awaiting_input"
-    ) {
-      actions.push("archiveChat");
-    }
-    if (this.deps.diff && sessionWorkFolder(session)) actions.push("diff");
-    return actions;
+    const history = Boolean(this.deps.store.watch);
+    return route.actions(
+      {
+        stop: Boolean(replier.stopTurn),
+        rename: Boolean(this.deps.renamer),
+        close: Boolean(this.deps.closer),
+        model: Boolean(replier.setSetup),
+        archiveWorkspace: Boolean(session.hostWorkspaceId && this.deps.workspaceActions),
+        queue: Boolean(replier.queue && replier.queueAction),
+        earlierHost: Boolean(replier.transcript && history),
+        earlierNative: Boolean(this.deps.native?.history && history),
+        // Archive hides a chat in Squeak only; a working or waiting one is refused by the daemon, so it is not offered.
+        archiveChat: Boolean(
+          this.deps.archiver &&
+          session.state !== "working" &&
+          session.state !== "awaiting_approval" &&
+          session.state !== "awaiting_input",
+        ),
+        diff: Boolean(this.deps.diff && sessionWorkFolder(session)),
+      },
+      this.phoneCaps.includes(HISTORY_DELTA_CAP) ? HISTORY_DELTA_ACTION : null,
+    );
   }
 
   /** Who the chat belongs to, for a phone's badge and words: the host's own label, or Squeak. */
   private sourceOf(session: FleetSession): { id: string; label: string } | null {
-    if (session.hostId) return { id: session.hostId, label: session.rules?.label ?? session.hostId };
-    if (session.hostSessionId) return { id: "conductor", label: session.rules?.label ?? "Conductor" };
-    return session.origin === "squeak" ? { id: "squeak", label: "Squeak" } : null;
+    return this.routeOf(session).source;
   }
 
   /* ---------- web accounts ---------- */
@@ -2471,7 +2456,7 @@ export class RemoteBridge {
       source: this.sourceOf(session),
       actions: handle ? this.actionsFor(session) : null,
       pond: this.pondOf(session),
-      turnId: handle ? this.deps.replier.lastTurnId(handle) : null,
+      turnId: handle ? turnStamp(this.deps.replier, handle, "id") : null,
       lastUser: conductorSessionId ? this.reader.lastUserFor(conductorSessionId, session.lastActivityAt) : {},
       activity: session.state === "working" ? this.reader.activityFor(session) : null,
       background: this.reader.backgroundFor(session),
