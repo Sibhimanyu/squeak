@@ -6,6 +6,7 @@ import { reapOrphanedAgents, setAgentLedger } from "./agent-procs.js";
 import { defaultHookInstallPaths } from "../fleet/hook-install.js";
 import { AgentSettings } from "./agent-settings.js";
 import { Artifacts } from "./artifacts.js";
+import { NotificationChoicesStore, noticeWanted } from "./notification-choices.js";
 import { ProjectPrefs } from "./project-prefs.js";
 import { logger } from "../utils/logger.js";
 import { SessionHost } from "./host.js";
@@ -101,6 +102,10 @@ export async function runHost(supportDir: string): Promise<void> {
     ownerName: () => flotilla?.service?.identity.name ?? null,
     standing: (projectId, authorId) => flotilla?.service?.authorStanding(projectId, authorId),
     attachmentsDir: path.join(supportDir, "room-attachments"),
+    mentionsWanted: () => {
+      const active = new NotificationChoicesStore(supportDir).active();
+      return !active || noticeWanted(active, "mention");
+    },
     members: (id) => server?.pondMembers(id) ?? 0,
     helpers: (id) => host.helpersOf(id),
     accessRequests: (projectId) => flotilla?.service?.ownerRequests(projectId) ?? [],

@@ -116,6 +116,8 @@ export const NATIVE_ROUTES: ListedRoute[] = [
   router("POST /native/focus"),
   router("GET /native/agent-settings"),
   router("PUT /native/agent-settings"),
+  router("GET /native/notification-choices"),
+  router("PUT /native/notification-choices"),
   router("GET /native/pond-order"),
   router("PUT /native/pond-order"),
   router("GET /native/labels"),

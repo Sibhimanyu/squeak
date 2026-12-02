@@ -87,6 +87,7 @@ import { NativeReplier } from "../fleet/native-reply.js";
 import { NativePhone } from "../fleet/native-phone.js";
 import { NativeHostClient, tokenFromFile } from "../native/client.js";
 import { DEFAULT_HOST_PORT } from "../native/server.js";
+import { NotificationChoicesStore, noticeWanted } from "../native/notification-choices.js";
 import { TelegramAvatar } from "../telegram/avatar.js";
 import { channelsControl, TelegramStatus } from "./telegram-status.js";
 import { TelegramHost } from "../telegram/telegram-host.js";
@@ -415,6 +416,12 @@ export class SqueakApp {
     // The chat the Mac has in front gets no notice (01.5b): read here too, so it is fresh before the notices are decided.
     let focusedKey: string | null = null;
     this.runtime.monitor.notices.setFocused(() => focusedKey);
+    // 19.14 (flag `notificationChoices`): the person's choices drop the notices they turned off; flag off keeps all.
+    const choices = new NotificationChoicesStore(this.config.supportDir);
+    this.runtime.monitor.notices.setWanted((kind) => {
+      const active = choices.active();
+      return !active || noticeWanted(active, kind);
+    });
     const readFocus = (): Promise<void> =>
       this.nativeHost.focus().then(
         (id) => void (focusedKey = id ? `squeak-native:${id}` : null),

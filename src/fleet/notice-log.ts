@@ -71,10 +71,19 @@ export class NoticeLog {
   private recent: Notice[] = [];
   private primed = false;
   private focused: () => string | null = () => null;
+  private wanted: (kind: "needs-you" | "finished") => boolean = () => true;
 
   /** The fleet key of the chat the Mac has in front (01.5b); a notice for it is dropped, the user is looking at it. */
   setFocused(read: () => string | null): void {
     this.focused = read;
+  }
+
+  /**
+   * 19.14: whether the person wants a kind of notice (null: every kind, today's behaviour). A dropped notice is still
+   * tracked, so turning a choice back on never replays what happened while it was off.
+   */
+  setWanted(read: (kind: "needs-you" | "finished") => boolean): void {
+    this.wanted = read;
   }
 
   observe(sessions: readonly FleetSession[], nowMs: number): void {
@@ -95,6 +104,7 @@ export class NoticeLog {
       this.prev.set(session.key, next);
       this.ended.set(session.key, isEnded);
       if (!notice || session.key === focusedKey) continue;
+      if (!this.wanted(notice.kind === "finished" ? "finished" : "needs-you")) continue;
       fresh.push({
         id: `${session.key}|${notice.kind}|${notice.since ?? nowMs}`,
         sessionKey: session.key,

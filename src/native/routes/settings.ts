@@ -5,7 +5,9 @@ import type { PondDirectory } from "../../flotilla/directory.js";
 import { mapOrder } from "../../flotilla/directory.js";
 import { HttpError, json } from "../../shared/router.js";
 import type { AgentSettings } from "../agent-settings.js";
+import { flag } from "../../squeak/flags.js";
 import type { ChatFocus } from "../focus.js";
+import { NotificationChoicesError, type NotificationChoicesStore } from "../notification-choices.js";
 import type { ProjectPrefs } from "../project-prefs.js";
 import { patchSettings } from "../project-settings.js";
 import type { RoomTasks } from "../room-tasks.js";
@@ -21,6 +23,8 @@ export interface SettingsRouteDeps {
   /** Null without a support folder: the preference routes then answer 404. */
   prefs: ProjectPrefs | null;
   agentSettings: AgentSettings | null;
+  /** Null without a support folder: the notification-choices routes then answer 404. */
+  notificationChoices: NotificationChoicesStore | null;
   directory(): Promise<PondDirectory>;
   /** What the sidebar keeps for a project: hidden, labels, and the icon's URL and time. */
   prefsView(key: string): Record<string, unknown>;
@@ -60,6 +64,23 @@ export function registerSettingsRoutes(routes: NativeRoutes, d: SettingsRouteDep
     } catch (error) {
       if (error instanceof HttpError) throw error;
       throw new HttpError(400, error instanceof Error ? error.message : "bad settings");
+    }
+  });
+
+  // 19.14: the person's notification choices. Stored always; the daemon filters notices by them only with the flag on.
+  routes.route("GET", "/native/notification-choices", () => {
+    const store = d.notificationChoices;
+    if (!store) throw new HttpError(404, "not found");
+    return json({ choices: store.get(), enabled: flag("notificationChoices") });
+  });
+  routes.route("PUT", "/native/notification-choices", async (c) => {
+    const store = d.notificationChoices;
+    if (!store) throw new HttpError(404, "not found");
+    try {
+      return json({ choices: store.set(await c.body()), enabled: flag("notificationChoices") });
+    } catch (error) {
+      if (error instanceof NotificationChoicesError) throw new HttpError(400, error.message);
+      throw error;
     }
   });
 
