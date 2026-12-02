@@ -34,4 +34,17 @@ extension NativeHostClient {
         catch NativeHostError.http(404, _) { return false }
         catch NativeHostError.http(400, _) { return false }
     }
+
+    /// `GET /native/notification-choices`: what notifies this person and whether the daemon applies it; nil when the host has no such route (404).
+    public func notificationChoices() async throws -> NotificationChoicesReading? {
+        do { return NotificationChoicesReading(data: try await call(NativeRoutes.notificationChoicesGet)) }
+        catch NativeHostError.http(404, _) { return nil }
+    }
+
+    /// `PUT /native/notification-choices` with only the changed key; the answer is the whole saved state (replace local state with it).
+    /// A refusal (400, a sentence from the host) throws `NativeHostError.http`.
+    public func setNotificationChoice(_ key: NotificationChoiceKey, _ on: Bool) async throws -> NotificationChoicesReading {
+        let body = NotificationChoices.patch(key, on).mapValues { NativeJSON.bool($0) }
+        return NotificationChoicesReading(data: try await call(NativeRoutes.notificationChoicesSet, body: .object(body)))
+    }
 }
