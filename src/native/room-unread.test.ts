@@ -26,7 +26,12 @@ function rig() {
   const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
   const room = new Room({ store, ownerName: () => "Sam", members: () => 2 });
   const say = (text: string, id = "u-asha") =>
-    room.post({ projectId: project.id, author: { kind: "person", id, name: id === "owner" ? "Sam" : "Asha" }, kind: "message", text });
+    room.post({
+      projectId: project.id,
+      author: { kind: "person", id, name: id === "owner" ? "Sam" : "Asha" },
+      kind: "message",
+      text,
+    });
   return { store, room, project, say };
 }
 
@@ -93,7 +98,11 @@ describe("the unread routes", () => {
     const port = await srv.start();
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "room-unread-pond-"));
     const project = store.createProject({ name: "Shop", rootPath: root, defaultBranch: "main", kind: "folder" });
-    const call = async (method: string, p: string, body?: unknown): Promise<{ status: number; json: Record<string, unknown> }> => {
+    const call = async (
+      method: string,
+      p: string,
+      body?: unknown,
+    ): Promise<{ status: number; json: Record<string, unknown> }> => {
       const r = await fetch(`http://127.0.0.1:${port}${p}`, {
         method,
         headers: { "x-squeak-token": fs.readFileSync(tokenPath, "utf8").trim(), "content-type": "application/json" },
@@ -107,12 +116,19 @@ describe("the unread routes", () => {
   it("round-trips the read marker, clamps it to the feed and is 404 with the flag off", async () => {
     const s = await serve();
     try {
-      const a = s.srv.room.post({ projectId: s.project.id, author: { kind: "person", id: "u", name: "Asha" }, kind: "message", text: "x" });
+      const a = s.srv.room.post({
+        projectId: s.project.id,
+        author: { kind: "person", id: "u", name: "Asha" },
+        kind: "message",
+        text: "x",
+      });
       const put = await s.call("PUT", `/native/projects/${s.project.id}/room/read`, { readUpTo: 999 });
       expect(put).toMatchObject({ status: 200, json: { readUpTo: a.seq } });
       const all = await s.call("GET", "/native/room/unread");
       expect((all.json.ponds as unknown[])[0]).toMatchObject({ projectId: s.project.id, readUpTo: a.seq, unread: 0 });
-      expect((await s.call("PUT", `/native/projects/${s.project.id}/room/read`, { readUpTo: 1, x: 1 })).status).toBe(400);
+      expect((await s.call("PUT", `/native/projects/${s.project.id}/room/read`, { readUpTo: 1, x: 1 })).status).toBe(
+        400,
+      );
       expect((await s.call("PUT", `/native/projects/${s.project.id}/room/read`, { readUpTo: -1 })).status).toBe(400);
       delete process.env.SQUEAK_ROOM_POST_THREADS;
       expect((await s.call("GET", "/native/room/unread")).status).toBe(404);

@@ -37,7 +37,8 @@ export function pondUnread(store: NativeStore, projectId: string, ownerName: str
   const latestSeq = store.latestRoomSeq(projectId);
   // A Pond never read or notified has nothing new: the first marker is the newest post (no flood on first use).
   const readFrom = readUpTo ?? latestSeq;
-  const notifyFrom = readUpTo === null && notifiedUpTo === null ? latestSeq : Math.max(readUpTo ?? 0, notifiedUpTo ?? 0);
+  const notifyFrom =
+    readUpTo === null && notifiedUpTo === null ? latestSeq : Math.max(readUpTo ?? 0, notifiedUpTo ?? 0);
   const from = Math.min(readFrom, notifyFrom);
   const rows = latestSeq > from ? store.roomPosts(projectId, { since: from, limit: 500 }) : [];
   let unread = 0;
@@ -49,7 +50,8 @@ export function pondUnread(store: NativeStore, projectId: string, ownerName: str
       if (countsAsUnread(r)) unread += 1;
       if (mine) mentioned += 1;
     }
-    if (mine && r.seq > notifyFrom) mention = { seq: r.seq, id: r.id, author: r.authorName, text: r.text.slice(0, 200) };
+    if (mine && r.seq > notifyFrom)
+      mention = { seq: r.seq, id: r.id, author: r.authorName, text: r.text.slice(0, 200) };
   }
   return { projectId, readUpTo, notifiedUpTo, latestSeq, unread, mentions: mentioned, mention };
 }

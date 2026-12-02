@@ -68,7 +68,8 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
       const b = await c.body();
       const seq = b[key];
       if (Object.keys(b).some((k) => k !== key)) throw new HttpError(400, "unknown key");
-      if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) throw new HttpError(400, `${key} must be a whole number`);
+      if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0)
+        throw new HttpError(400, `${key} must be a whole number`);
       // Never past the newest post: a marker ahead of the feed would hide what arrives next.
       return json({ [key]: store.advanceRoomMarker(id, kind, Math.min(seq, store.latestRoomSeq(id))) });
     });

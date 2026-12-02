@@ -1931,7 +1931,9 @@ export class NativeStore {
    */
   roomMarker(projectId: string, kind: "read" | "notified"): number | null {
     this.db.exec(ONCE_FLAGS_DDL);
-    const r = this.db.prepare("SELECT at FROM once_flags WHERE key=?").get(`room-${kind}:${projectId}`) as Row | undefined;
+    const r = this.db.prepare("SELECT at FROM once_flags WHERE key=?").get(`room-${kind}:${projectId}`) as
+      | Row
+      | undefined;
     return r ? (r.at as number) : null;
   }
 
