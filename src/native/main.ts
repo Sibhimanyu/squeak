@@ -44,7 +44,7 @@ import { RoomSummariser } from "./room-summary.js";
 import { Placement } from "./placement.js";
 import { ChatStarter } from "./chat-starter.js";
 import { createSharedTools } from "./shared-tools.js";
-import { TaskFolders } from "./room-task-folder.js";
+import { startTaskFolderSweep, TaskFolders } from "./room-task-folder.js";
 import { WorkspaceSources } from "./workspace-sources.js";
 
 /** `squeak host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */
@@ -143,13 +143,14 @@ export async function runHost(supportDir: string): Promise<void> {
   // One artifact list and one open-in-app relay: the server routes and the agent tools (`show`) share them.
   const artifacts = new Artifacts({ store });
   const showRelay = new ShowRelay();
+  const taskFolders = new TaskFolders(supportDir);
   const tasks = new RoomTasks({
     store,
     room,
     send: (id, text, o) => host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) }),
     newThread: (projectId, text, title, attach) => starter.taskThread(projectId, text, title, attach),
     notebook: (projectId) => notebook.forBriefing(projectId),
-    folders: new TaskFolders(supportDir),
+    folders: taskFolders,
     interrupt: (id) => host.interrupt(id),
     start: (spec) => starter.startDuck(spec),
     setMode: (id, mode) => host.setMode(id, mode),
@@ -171,6 +172,8 @@ export async function runHost(supportDir: string): Promise<void> {
     },
   });
   tasks.attach(host);
+  // 19.16b (flag `taskFolder`): folders of Tasks done or dropped over 30 days ago go, at start and then daily.
+  const stopFolderSweep = startTaskFolderSweep(taskFolders, (id) => tasks.get(id)?.task ?? null);
   // 21.16 (flag `handoverNote`): before a chat compacts or a Duck hands its Task on, a short note goes into the Task's thread.
   const handover = new HandoverNote({
     store,
@@ -293,6 +296,7 @@ export async function runHost(supportDir: string): Promise<void> {
   const shutdown = (): void => {
     void (async () => {
       flotilla?.stop();
+      stopFolderSweep();
       await server.stop();
       await workspaces.shutdown();
       await host.stop();

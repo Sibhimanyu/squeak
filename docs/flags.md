@@ -65,7 +65,7 @@ agent tools `task_files`, `task_file_read` and `task_file_add` (listed only with
 Task). Files live under `<support dir>/task-folders/<task>/` (not the repo, not native.db), capped at 30 files, 32 KiB per
 file and 256 KiB per Task; text that `redactSecrets` would change is refused. The Task feed item lists them as
 `files: [{name, bytes, by}]` and the briefing says the folder exists. Off, no tool is listed or answered and nothing is
-written or listed.
+written or listed. With it on, the daemon removes the folder of a Task done or dropped over 30 days ago (at start, then daily).
 
 Values are trimmed and case-insensitive.
 
