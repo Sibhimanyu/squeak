@@ -126,6 +126,7 @@ export interface RoomTask {
   failures?: number;
   /** 19.17 (flag `taskPause`): set at 3 failures in a row, with the reason in plain words. Cleared by Resume, done, drop. */
   needsYou?: { reason: string; at: number };
+  /**
    * 21.14 (flag `planFirst`): how this Task starts. `first`: the Duck posts a short plan and waits for a person to approve
    * it; `by` is who chose (the decider, or a person on the Task card, whose choice stands). Additive; absent: straight.
    */
