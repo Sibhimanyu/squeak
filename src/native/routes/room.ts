@@ -2,8 +2,9 @@
 // its ladder unchanged. It owns parsing and error sentences only; the Room does the work. The live stream and the
 // attachment download stay in the ladder (they write their own bytes); Task routes are in tasks.ts.
 import { HttpError, json } from "../../shared/router.js";
+import { flag } from "../../squeak/flags.js";
 import { parseActionKey } from "../action-key.js";
-import { RoomError, type Room } from "../room.js";
+import { isSqueakLine, RoomError, type Room } from "../room.js";
 import { ROOM_ATTACH_BODY_BYTES } from "../room-attachments.js";
 import { roomMoments } from "../room-moments.js";
 import type { RoomTasks } from "../room-tasks.js";
@@ -57,6 +58,8 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
     const limit = num("limit");
     room.markViewed(id);
     return json({
+      // 19.5: a Mac that reads this knows replies and reactions are served (it draws them even before the first one).
+      ...(flag("roomPostThreads") ? { postThreads: true } : {}),
       ...room.page(id, {
         ...(since !== undefined ? { since } : {}),
         ...(before !== undefined ? { before } : {}),
@@ -65,14 +68,24 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
       tasks: tasks.list(id),
     });
   });
+  // 19.5 (flag `roomPostThreads`): one thread's posts, its first post and every reply (a Duck's Task updates too), oldest first.
+  routes.route("GET", "/native/projects/:id/room/threads/:postId", (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    if (!flag("roomPostThreads")) throw new HttpError(404, "threads are not on");
+    const rows = store.roomThreadPosts(id, c.params.postId!).filter((r) => !isSqueakLine(r));
+    if (rows.length === 0) throw new HttpError(404, "no such post");
+    return json({ posts: room.toPosts(id, rows) });
+  });
   routes.route("POST", "/native/projects/:id/room", async (c) => {
     const id = c.params.id!;
     if (!store.getProject(id)) throw new HttpError(404, "no such project");
     const b = await c.body(ROOM_ATTACH_BODY_BYTES);
     const unknown = Object.keys(b).filter(
-      (k) => k !== "text" && k !== "level" && k !== "attachments" && k !== "replyTo" && k !== "key",
+      (k) => k !== "text" && k !== "level" && k !== "attachments" && k !== "replyTo" && k !== "threadOf" && k !== "key",
     );
     if (b.replyTo !== undefined && typeof b.replyTo !== "string") throw new HttpError(400, "replyTo must be text");
+    if (b.threadOf !== undefined && typeof b.threadOf !== "string") throw new HttpError(400, "threadOf must be text");
     if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
     // 21.7a: a keyed post is `c-<key>`, so a retry finds the stored post and returns it (never a second post).
     const key = parseActionKey(b.key);
@@ -87,12 +100,20 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
         b.attachments,
         b.replyTo as string | undefined,
         key ? `c-${key}` : undefined,
+        b.threadOf as string | undefined,
       );
       return json({ post: room.toPosts(id, [post])[0] }, 201);
     } catch (error) {
       if (error instanceof RoomError) throw new HttpError(400, error.message);
       throw error;
     }
+  });
+  // 19.5 (flag `roomPostThreads`): the Owner on this Mac reacts to a post with an emoji; the same call again takes it back.
+  routes.route("POST", "/native/projects/:id/room/posts/:postId/reactions", async (c) => {
+    const id = c.params.id!;
+    const b = await c.body();
+    if (Object.keys(b).some((k) => k !== "emoji")) throw new HttpError(400, "unknown key");
+    return changePost(id, c.params.postId!, (post) => room.toggleReaction(post, "owner", b.emoji));
   });
   // 19.4 (flag `roomPostThreads`): the Owner on this Mac edits or deletes a post. Their own; deleting any post is theirs too.
   routes.route("PATCH", "/native/projects/:id/room/posts/:postId", async (c) => {
