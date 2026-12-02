@@ -146,6 +146,15 @@ export const FLAGS = [
     parse: "on-word",
   },
   {
+    name: "taskPause",
+    env: "SQUEAK_TASK_PAUSE",
+    default: false,
+    description:
+      "A Task whose Duck fails 3 turns in a row becomes needs-you with a plain reason, and a Task can be paused and resumed (spec 19.17): the Task act route takes pause and resume, a paused Task is held and never auto-started, and the Task carries failures, needsYou and paused. Off, none of that exists and a failed turn blocks the Task as before.",
+    stage: "beta",
+    parse: "on-word",
+  },
+  {
     name: "notificationChoices",
     env: "SQUEAK_NOTIFICATION_CHOICES",
     default: false,

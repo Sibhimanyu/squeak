@@ -3,11 +3,12 @@
 // room-tasks.ts). It owns no state beyond what RoomTasks passes through `TaskTurnsHost`.
 
 import { isBusyStatus } from "../shared/chat-status.js";
+import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
 import { pondOf } from "./pond-of.js";
 import { stripAttachmentLines } from "./room-attachments.js";
 import { FINISH_ID_PREFIX, writeFinishLine, type FinishWriterPort } from "./room-finish.js";
-import { TASK_UNBOUND_MS, type RoomTask, type RoomTasksOptions } from "./room-task-types.js";
+import { FAILURES_NEEDING_YOU, TASK_UNBOUND_MS, type RoomTask, type RoomTasksOptions } from "./room-task-types.js";
 import { firstSentence, oneLine, type TurnBase } from "./room-turns.js";
 import type { TaskState } from "../shared/room-documents.js";
 
@@ -55,7 +56,13 @@ export class TaskTurns {
   /** No turn matched a working Task: once its chat has stopped for `TASK_UNBOUND_MS` it did not finish, so it is blocked. */
   private settleUnbound(projectId: string, task: RoomTask): RoomTask {
     const to = task.handedTo;
-    if (!to || task.state !== "working" || task.stopped || this.host.now() - task.updatedAt < TASK_UNBOUND_MS)
+    if (
+      !to ||
+      task.state !== "working" ||
+      task.stopped ||
+      task.paused ||
+      this.host.now() - task.updatedAt < TASK_UNBOUND_MS
+    )
       return task;
     const session = this.host.o.store.getSession(to.sessionId);
     if (session && !session.archivedAt && isBusyStatus(session.status)) return task;
@@ -90,8 +97,11 @@ export class TaskTurns {
     if (turn.endedAt !== undefined) {
       const was = task.state as TaskState;
       // A turn a person stopped leaves the Task held (still working, marked stopped), not blocked.
-      task.state = turn.outcome === "finished" ? "done" : task.stopped ? "working" : "blocked";
+      // A paused Task is held like a stopped one (19.17).
+      const held = task.stopped || (flag("taskPause") && task.paused);
+      task.state = turn.outcome === "finished" ? "done" : held ? "working" : "blocked";
       if (task.state === "done") delete task.stopped;
+      if (flag("taskPause")) this.noteOutcome(task, turn.outcome);
       if (task.state === "done" && was !== "done") {
         try {
           // 19.2: ✅ on the card instead of a "finished" line.
@@ -106,6 +116,21 @@ export class TaskTurns {
       if (task.state === "done") this.settleFinish(projectId, task, turn);
     }
     return JSON.stringify(task) === before ? task : this.host.save(projectId, task);
+  }
+
+  /** 19.17: counts failed turns in a row; the third is needs-you. A success clears both; a stop touches neither. */
+  private noteOutcome(task: RoomTask, outcome: TurnBase["outcome"]): void {
+    if (outcome === "finished") {
+      delete task.failures;
+      delete task.needsYou;
+      delete task.paused;
+    } else if (outcome === "error") {
+      task.failures = (task.failures ?? 0) + 1;
+      if (task.failures >= FAILURES_NEEDING_YOU) {
+        const name = task.handedTo?.title?.trim() || "The Duck";
+        task.needsYou = { reason: `${name} failed ${task.failures} times on this Task`, at: this.host.now() };
+      }
+    }
   }
 
   /**

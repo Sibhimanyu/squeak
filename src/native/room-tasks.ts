@@ -776,7 +776,7 @@ export class RoomTasks extends EventEmitter {
     if (!me) return [];
     const out: Array<{ task: RoomTask; why: string; score: number }> = [];
     for (const task of this.list(projectId)) {
-      if (task.state !== "waiting" || task.approval) continue;
+      if (task.state !== "waiting" || task.approval || task.paused) continue;
       if (task.claim && task.claim.status !== "denied" && task.claim.sessionId !== session.id) continue;
       if (task.claim?.status === "denied" && task.claim.sessionId === session.id) continue;
       const hit = this.score(
@@ -808,6 +808,7 @@ export class RoomTasks extends EventEmitter {
     const task = found.task;
     if (task.state !== "waiting") throw new TaskError("That task is no longer open.", 409);
     if (task.approval) throw new TaskError("That task is waiting for the Owner's approval.", 409);
+    if (task.paused) throw new TaskError("That task is paused.", 409);
     const c = task.claim;
     if (c && c.sessionId === session.id) {
       throw new TaskError(

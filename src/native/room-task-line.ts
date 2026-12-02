@@ -82,7 +82,7 @@ export class TaskLine {
     const line = this.host.o.store
       .roomTaskRows(projectId)
       .map((r) => JSON.parse(r.data) as RoomTask)
-      .filter((t) => t.inLine && t.state === "waiting" && !t.proposed && t.claim?.status !== "asking")
+      .filter((t) => t.inLine && t.state === "waiting" && !t.paused && !t.proposed && t.claim?.status !== "asking")
       .sort((a, b) => a.createdAt - b.createdAt);
     // Once a Task that needs a slot is stuck, later slot-takers wait behind it; Tasks that only queue still pass.
     let slotsFull = false;
