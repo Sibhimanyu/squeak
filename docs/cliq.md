@@ -72,10 +72,10 @@ bot handler (Deluge) ──PUT {doc:{box,sig,at}}, header x-squeak-cliq──►
 - **The relay is an untrusted pipe.** A handler can only create a `{box, sig, at}` record under a relay id of 32+
   random characters; Squeak reads and deletes it. Each `box` carries an HMAC-SHA256 from
   a secret that exists only in Squeak's `.env` and the three handlers; the
-  Mac deletes anything unsigned, altered or already seen (`cliq_seen`)
+  Mac deletes anything unsigned, altered or already seen (`cliq_seen`, `CliqStore`)
   without reading it. Unlike the phone channel the text is not encrypted, so
   a command remains on the relay until Squeak deletes it.
-- **Each card's message id is kept** (`cliq_card` in Squeak's state db,
+- **Each card's message id is kept** (`cliq_card` in Squeak's state db, owned by `CliqStore`, `src/cliq/cliq-store.ts`,
   from `sync_message: true`) with the session it answers and a hash of the
   turn it was about. A tap or a reply names the card it came from, never a
   session guessed from loose text.

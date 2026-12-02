@@ -91,8 +91,8 @@ Telegram avatar, Cliq. Callers: `runtime.ts:153` constructs it; `squeak/app.ts` 
 ### 2.8 Persistence: `fleet-store.ts` (483)
 
 `FleetStore` on `bridge.db` (own connection): tables `fleet_snapshot`, `fleet_review`, `fleet_notification`,
-`fleet_radar`, `fleet_handle` (64-byte callback aliases), `fleet_quota_alert`, `fleet_reply_target`, `cliq_card`,
-`cliq_pending`, `cliq_seen`, `fleet_mute` (`fleet-store.ts:47-115`). Plus JSON files: `archived-sessions.ts` (v1 doc),
+`fleet_radar`, `fleet_handle` (64-byte callback aliases), `fleet_quota_alert`, `fleet_reply_target`, `fleet_mute` (`fleet-store.ts`;
+`cliq_card`, `cliq_pending`, `cliq_seen` are `CliqStore`'s, `src/cliq/cliq-store.ts`, same file and connection). Plus JSON files: `archived-sessions.ts` (v1 doc),
 `spawn-parents.ts`, `notify-settings.ts`, `chat-presets.ts`, `send-default.ts`, `power-mode.ts`, claude accounts dir.
 
 ### 2.9 Phone / Pond view

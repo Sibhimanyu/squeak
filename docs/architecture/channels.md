@@ -113,7 +113,7 @@ uninstall-hooks, hooks-status, uninstall, cliq-relay, voice-*`, plus any add-on'
 - Bridge caches: `pondsCache`, `pondHostSessions`, `pondThreadsOut/roomOut/flockOut` (last written signature, to skip identical writes), `lastPublished*`,
   `phoneCaps`, `presenceWatching/Flock/Room` (the phone's own words about what it has open), `autoAddTimes`. All derived, rebuilt by a pass.
 - `addons.json` (`AddonHost`): `{enabled: {id: {enabledAt}}}`, absent = all off. Written by `/control/addons`.
-- Telegram and Cliq: card ledgers in `FleetStore` (`setCliqCard/getCliqCard/setCliqPending`, mutes `setMute`, per-session `snooze`, anchored radars), SQLite owned by `src/fleet`.
+- Telegram and Cliq: card ledgers (Cliq's in `CliqStore`, `setCliqCard/getCliqCard/setCliqPending`; Telegram's in `FleetStore`, with mutes `setMute`, per-session `snooze`, anchored radars), SQLite owned by `src/fleet`.
   Cliq config in the daemon `.env` (`WEBHOOK_KEY`, `EMAIL_KEY`, `OWNER_ID_KEY`, `channels-setup.ts:19-23`); Telegram token and allowed chat ids likewise.
 - `startup.json` (`StartupReporter`), `flags.json` (`flags.ts:124`), `.env` (`paths.ts`), uninstall state: all in the support dir, one writer each.
 

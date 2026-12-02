@@ -99,7 +99,7 @@ function setup(
         }) as unknown as FleetSnapshot,
     ),
   };
-  const store = {
+  const cardStore = {
     setCliqCard: vi.fn((id: string, card: { target: string; label: string; turn: string }) => cards.set(id, card)),
     getCliqCard: vi.fn((id: string) => cards.get(id) ?? null),
     setCliqPending: vi.fn((id: string, text: string) => pending.set(id, text)),
@@ -108,9 +108,8 @@ function setup(
       pending.delete(id);
       return text;
     }),
-    setMute: vi.fn(),
-    clearMute: vi.fn(),
   };
+  const store = { setMute: vi.fn(), clearMute: vi.fn() };
   const records: CliqInboxRecord[] = [];
   const inbox = {
     list: vi.fn(async () => records.splice(0)),
@@ -135,6 +134,7 @@ function setup(
     webhook,
     monitor,
     store,
+    cards: cardStore,
     inbound: options.inbound === false ? null : inbound,
     notify: options.notify ?? null,
     roomMoments: options.roomMoments ?? null,

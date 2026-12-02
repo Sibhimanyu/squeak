@@ -64,6 +64,8 @@ Telegram, the single fleet process, lint, ask-format, call voices.
   empty text and `deletedAt`; "Message deleted" is the client's wording). An edit reaches a Duck only if the new text
   @mentions it (open Ducks only, never reopens). `room-sync` rewrites a post whose editedAt/deletedAt changed.
 
+Cliq's tables (`cliq_card`, `cliq_pending`, `cliq_seen`) are `CliqStore`'s (`src/cliq/cliq-store.ts`, 05.16), not `FleetStore`'s.
+
 ## Telegram, Cliq and voice share one reply rule (05.15b)
 
 `src/channels/chat-route.ts` holds `FleetReplier`, `canReplyFromCard`, `canTakeMessageNow`, `deliveredText` and the
