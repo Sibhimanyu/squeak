@@ -1,10 +1,9 @@
-import { canReplyFromCard, type FleetReplier } from "../fleet/fleet-controller.js";
+import { canReplyFromCard, replyMatchesTurn, textStamp, type FleetReplier } from "../channels/chat-route.js";
 import type { FleetSession } from "../fleet/types.js";
 import type { FleetMonitor } from "../fleet/fleet-monitor.js";
 import { cardLabel } from "../fleet/radar.js";
 import { replyTargetFor } from "../fleet/reply-router.js";
 import type { AttentionItem } from "../fleet/types.js";
-import { turnStamp } from "../cliq/channel.js";
 import type { NotifyChannel, NotifySettings } from "../fleet/notify-settings.js";
 import { logger } from "../utils/logger.js";
 import type { CallResult } from "./baresip-line.js";
@@ -202,7 +201,7 @@ export class VoiceChannel {
     if (!retry && (await this.holdWhileAtMac(item, episode)) === "gone") return;
     const target = replyTargetFor(current.session);
     const text = safely(() => this.deps.replier.lastTurnText(target));
-    const stamp = turnStamp(text);
+    const stamp = textStamp(text);
     const canAnswer =
       canReplyFromCard(current, this.deps.replier) &&
       (typeof this.deps.canTakeKeys === "function" ? this.deps.canTakeKeys() : this.deps.canTakeKeys);
@@ -507,7 +506,8 @@ export class VoiceChannel {
   ): Promise<"sent" | "moved_on" | "not_sent"> {
     const label = cardLabel(item.session);
     // The call can last a minute: only answer the turn that was read out.
-    if (turnStamp(safely(() => this.deps.replier.lastTurnText(target))) !== stamp) {
+    // A replier that throws reads as a chat with no turn: the stamp then is "none".
+    if (!(safely(() => replyMatchesTurn(this.deps.replier, target, stamp, "text")) ?? stamp === "none")) {
       this.deps.note(`You pressed ${letter} for ${label}, but it has moved on since the call, so I sent nothing.`);
       this.trace("warn", `Moved on: ${label} changed since the call, nothing sent`);
       return "moved_on";

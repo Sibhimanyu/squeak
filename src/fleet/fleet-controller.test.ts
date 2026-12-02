@@ -6,12 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { TelegramClient } from "../telegram/client.js";
 import type { TelegramInlineKeyboard, TelegramInlineKeyboardButton } from "../types.js";
-import {
-  deliveredText,
-  FleetController,
-  type FleetControllerDependencies,
-  type FleetReplier,
-} from "./fleet-controller.js";
+import { deliveredText, type FleetReplier } from "../channels/chat-route.js";
+import { FleetController, type FleetControllerDependencies } from "./fleet-controller.js";
 import type { FleetMonitor } from "./fleet-monitor.js";
 import { FleetStore } from "./fleet-store.js";
 import { NativeHostError } from "../native/client.js";

@@ -1,7 +1,7 @@
 import type { TranscriptResult } from "./transcript.js";
 import { readFileTranscript } from "./file-transcript.js";
 import type { WorkSteps } from "./work-steps.js";
-import type { FleetReplier } from "./fleet-controller.js";
+import type { FleetReplier } from "../channels/chat-route.js";
 import type { AddonReplier } from "../addons.js";
 import { type ReplyFailureHandler, type ReplyOptions, type ReplyOutcome, type QueueAction } from "./reply-types.js";
 import { NATIVE_HOST_DOWN, isNativeKey, type NativeReplier } from "./native-reply.js";

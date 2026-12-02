@@ -11,7 +11,7 @@ import {
   FleetAssistant,
   parseAssistantAnswer,
 } from "./assistant.js";
-import { canTakeMessageNow } from "./fleet-controller.js";
+import { canTakeMessageNow } from "../channels/chat-route.js";
 import type { FleetSnapshot } from "./fleet-monitor.js";
 import type { FleetSession } from "./types.js";
 

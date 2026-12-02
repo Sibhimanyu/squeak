@@ -63,3 +63,10 @@ Telegram, the single fleet process, lint, ask-format, call voices.
   voice-checked); the Owner may also delete any post in their Pond. A delete keeps the row as a tombstone (served with
   empty text and `deletedAt`; "Message deleted" is the client's wording). An edit reaches a Duck only if the new text
   @mentions it (open Ducks only, never reopens). `room-sync` rewrites a post whose editedAt/deletedAt changed.
+
+## Telegram, Cliq and voice share one reply rule (05.15b)
+
+`src/channels/chat-route.ts` holds `FleetReplier`, `canReplyFromCard`, `canTakeMessageNow`, `deliveredText` and the
+reply-turn rule. Each surface keeps its own stamp format and refusal words: Telegram `turnStamp(replier, target,
+"text-or-id")`, Cliq and voice `"text"` (`textStamp` for a message already in hand), the phone `"id"`. Do not
+re-implement the comparison in a channel; call `replyMatchesTurn`.

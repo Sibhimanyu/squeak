@@ -1,5 +1,11 @@
-import { createHash } from "node:crypto";
-
+import {
+  canAnswerSession,
+  canReplyFromCard,
+  deliveredText,
+  HOST_LABEL_FALLBACK,
+  turnStamp,
+  type FleetReplier,
+} from "../channels/chat-route.js";
 import { SNOOZE_MS } from "../channels/commands.js";
 import type { TelegramClient } from "../telegram/client.js";
 import { isTelegramMessageNotModifiedError } from "../telegram/client.js";
@@ -25,35 +31,14 @@ import type { NotifyFilter } from "./notify-settings.js";
 import type { RoomMomentButton } from "./room-moments.js";
 import { replyTargetFor } from "./reply-router.js";
 import { NATIVE_HOST_DOWN, NativeHostError } from "../native/client.js";
-import type { ReplyFailureHandler, ReplyOptions, ReplyOutcome } from "./reply-types.js";
+import type { ReplyFailureHandler } from "./reply-types.js";
 import type { AttentionItem, FleetSession } from "./types.js";
 import { workFolder } from "./session-folder.js";
 
 /** Radar edits are cheap but not free; Telegram rate-limits edits per chat. */
 const RADAR_MIN_EDIT_INTERVAL_MS = 8_000;
-/** What a reply says when no add-on names the host app (a session's `rules.label` does). */
-export const HOST_LABEL_FALLBACK = "the host app";
 /** Paging through a diff should not re-shell git for every tap. */
 const DIFF_CACHE_TTL_MS = 60_000;
-
-/** Which turn a card was about: a short hash of the agent's message. Same rule as Cliq's. */
-function turnStamp(text: string): string {
-  return createHash("sha256").update(text).digest("hex").slice(0, 16);
-}
-
-/**
- * What the controller needs from a replier; narrow so tests can fake it.
- * `target` is `replyTargetFor(session)`: a host chat's id, or a fleet
- * key for a session outside the host.
- */
-export interface FleetReplier {
-  lastTurnText(target: string): string | null;
-  /** The newest turn's id where one exists; stands in for the text when a turn has none yet. */
-  lastTurnId?(target: string): string | null;
-  send(target: string, text: string, onFailed: ReplyFailureHandler, options?: ReplyOptions): Promise<ReplyOutcome>;
-  /** Whether a session outside the host can be answered at all. Absent: only host chats can. */
-  canReply?(session: FleetSession): boolean;
-}
 
 export interface FleetControllerDependencies {
   /** The user's notification settings for Telegram. Absent: every push goes, as before. */
@@ -444,13 +429,7 @@ export class FleetController {
 
   /** Which turn a card is about: the newest message's text, else the turn id; "none" when the chat has neither. */
   private turnOf(target: string): string {
-    const replier = this.deps.replier;
-    const text = replier?.lastTurnText(target) ?? null;
-    if (text) {
-      return turnStamp(text);
-    }
-    const id = replier?.lastTurnId?.(target) ?? null;
-    return id ? `id:${id}` : "none";
+    return turnStamp(this.deps.replier, target, "text-or-id");
   }
 
   /** A card's button was tapped after the chat moved on (answered on the laptop): strip its buttons. */
@@ -971,82 +950,6 @@ export function nativeDecisionFor(item: AttentionItem): { requestId: string; pla
 }
 
 const KEEP_PLANNING_MESSAGE = "Keep planning; don't make changes yet.";
-
-/**
- * A host chat is answered only from a finish: a blocked one is holding
- * its question open inside the host's own process, and a second writer
- * would talk past it. A terminal agent is typed into, so one waiting for
- * input can be answered too — but never one waiting on an approval, whose
- * prompt a typed digit would answer. The send checks again either way.
- *
- * Shared by every surface that puts answer buttons on a card.
- */
-export function canReplyFromCard(item: AttentionItem, replier: FleetReplier | null | undefined): boolean {
-  if (!canAnswerSession(item.session, replier)) {
-    return false;
-  }
-  // The session host queues while a native chat works and answers a blocked one: a blocked card gets Reply too.
-  if (item.session.origin === "squeak") {
-    return true;
-  }
-  // A question a finished chat asks is answered like any finish: it is idle, so a reply is allowed.
-  const finish = item.kind === "finished_unreviewed" || item.kind === "asked_question";
-  if (item.session.hostSessionId) {
-    return finish;
-  }
-  return finish || item.kind === "blocked_question";
-}
-
-/**
- * Whether a message could be typed into this session *now*: the card rules
- * applied to its current state, for surfaces that offer a send without a
- * card (the Cliq assistant). The send checks again either way.
- */
-export function canTakeMessageNow(session: FleetSession, replier: FleetReplier | null | undefined): boolean {
-  if (!canAnswerSession(session, replier)) {
-    return false;
-  }
-  // The session host queues a message while a native chat works and answers one it is blocked on.
-  if (session.origin === "squeak") {
-    return true;
-  }
-  if (session.state === "working" || session.state === "awaiting_approval") {
-    return false;
-  }
-  // A blocked host chat holds its question open inside the host's own process.
-  return !(session.hostSessionId && session.state === "awaiting_input");
-}
-
-/** Whether the replier can answer this session at all, whatever it is doing now. */
-export function canAnswerSession(session: FleetSession, replier: FleetReplier | null | undefined): boolean {
-  if (!replier) {
-    return false;
-  }
-  return session.hostSessionId ? true : (replier.canReply?.(session) ?? false);
-}
-
-/**
- * Whether it went through the host's window matters to the reader: only
- * then is it already visible there. A background reply is not, until
- * The host reloads the chat.
- */
-export function deliveredText(
-  sent: string,
-  outcome: Extract<ReplyOutcome, { status: "started" }>,
-  hostLabel: string = HOST_LABEL_FALLBACK,
-): string {
-  if (outcome.via === "conductor") {
-    return `${sent} in ${hostLabel}. I'll message you when it answers.`;
-  }
-  if (outcome.via === "terminal") {
-    return `${sent} in its terminal.`;
-  }
-  if (outcome.via === "native") {
-    return outcome.delivery === "queued" ? `${sent} in Squeak; it reads it when the turn ends.` : `${sent} in Squeak.`;
-  }
-  const why = outcome.fallbackReason ? ` because ${outcome.fallbackReason}` : "";
-  return `${sent} in the background${why}. ${hostLabel} will show it the next time it loads the chat. I'll message you when it answers.`;
-}
 
 function anchorKey(chatId: number, messageThreadId: number | null): string {
   return `${chatId}:${messageThreadId ?? 0}`;

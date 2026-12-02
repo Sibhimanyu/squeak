@@ -1,6 +1,7 @@
 // Acting on one chat: the `queue`, `stop`, `attach`, `workspace`, `setup`, `rename`, `close` and `archive` kinds.
 // Bodies are the bridge's own methods moved verbatim (`this` is the bridge, typed as `PhoneHost`); a kind's guards
 // and refusal sentences are unchanged. Must not be called except through the registry in remote-bridge.ts.
+import { replyMatchesTurn } from "../../channels/chat-route.js";
 import { logger } from "../../utils/logger.js";
 import type { QueueItem } from "../../fleet/reply-types.js";
 import { resolveSetup } from "../../fleet/chat-setup.js";
@@ -114,7 +115,7 @@ export async function handleStop(
   if (!replier.stopTurn) {
     return refuse("This Mac can't stop an agent from a phone.");
   }
-  if (turn !== replier.lastTurnId(command.sessionId)) {
+  if (!replyMatchesTurn(replier, command.sessionId, turn, "id")) {
     return refuse("That turn already ended.");
   }
   let outcome: { ok: true } | { ok: false; reason: string };
@@ -254,7 +255,7 @@ export async function handleWorkspace(
   if (["working", "awaiting_approval", "awaiting_input"].includes(session.state)) {
     return refuse("The agent is mid-turn. Ask for the PR once it has finished.");
   }
-  if (turn !== this.deps.replier.lastTurnId(command.sessionId)) {
+  if (!replyMatchesTurn(this.deps.replier, command.sessionId, turn, "id")) {
     return refuse("That chat has moved on since your phone last looked. Check it and try again.");
   }
   const text = actions.prPrompt(session.hostWorkspaceId);

@@ -8,7 +8,7 @@ import { FleetAssistant } from "../fleet/assistant.js";
 import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { channelFilter, NotifySettingsStore, PushCounter } from "../fleet/notify-settings.js";
 import { RoomMomentNotifier } from "../fleet/room-moments.js";
-import { canTakeMessageNow } from "../fleet/fleet-controller.js";
+import { canTakeMessageNow } from "../channels/chat-route.js";
 import { readActivity } from "../fleet/activity.js";
 import { FleetReplyRouter, replyTargetFor } from "../fleet/reply-router.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";

@@ -4,7 +4,7 @@
 import path from "node:path";
 import { claudeCliRunner } from "../fleet/assistant.js";
 import { NotifySettingsStore, type NotifyChannel } from "../fleet/notify-settings.js";
-import { canTakeMessageNow } from "../fleet/fleet-controller.js";
+import { canTakeMessageNow } from "../channels/chat-route.js";
 import { BackgroundWorkReader } from "../fleet/background-work.js";
 import { FleetReplyRouter, replyTargetFor } from "../fleet/reply-router.js";
 import { newChatControl } from "../fleet/new-chat.js";
