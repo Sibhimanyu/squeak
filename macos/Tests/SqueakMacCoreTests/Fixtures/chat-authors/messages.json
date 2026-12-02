@@ -1,0 +1,7 @@
+{"messages":[
+ {"seq":1,"sessionId":"s","role":"user","kind":"user/text","payload":{"text":"Please fix the build"},"createdAt":"2026-12-01T10:00:00.000Z","author":{"kind":"person","id":"m1","name":"Asha"}},
+ {"seq":2,"sessionId":"s","role":"user","kind":"user/text","payload":{"text":"Review done"},"createdAt":"2026-12-01T10:01:00.000Z","author":{"kind":"duck","id":"d1","name":"Pixel"}},
+ {"seq":3,"sessionId":"s","role":"user","kind":"user/text","payload":{"text":"Task opened"},"createdAt":"2026-12-01T10:02:00.000Z","author":{"kind":"room","id":"room","name":"Squeak"}},
+ {"seq":4,"sessionId":"s","role":"user","kind":"user/text","payload":{"text":"From before 21.8"},"createdAt":"2026-12-01T10:03:00.000Z","author":{"id":"m2","name":"Ravi"}},
+ {"seq":5,"sessionId":"s","role":"user","kind":"user/text","payload":{"text":"My own words"},"createdAt":"2026-12-01T10:04:00.000Z"}
+]}

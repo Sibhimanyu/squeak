@@ -78,7 +78,7 @@ struct MessageView: View {
         let time = message.at?.formatted(date: .omitted, time: .shortened)
         return VStack(alignment: .trailing, spacing: 4) {
             // A teammate's message in this chat says who wrote it, so it never reads as the person's own.
-            if let who = message.authorName { Text(verbatim: who).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1).padding(.trailing, 4).accessibilityLabel("From \(who)") }
+            if let chip = AuthorChip.of(message) { AuthorChipView(chip: chip).padding(.trailing, 4) }
             if let history, historyModel.editingTurn == history.turn.turn, historyModel.hostId == model.hostId(history.session) {
                 HistoryEditor(handle: history)
             } else { UserBubbleLayout(id: message.id, content: message.text.hashValue) {
@@ -405,5 +405,25 @@ private struct NewLayoutHover: ViewModifier {
     @Binding var hovering: Bool
     @ViewBuilder func body(content: Content) -> some View {
         if active { content.contentShape(Rectangle()).onHover { hovering = $0 } } else { content }
+    }
+}
+
+
+/// The author chip over a message: the name from the item's `author` field. A person is a name in `muted`; a Duck or
+/// Squeak wears its kind as a `selected` chip after the name, so the three never read alike (DESIGN.md: never colour alone).
+struct AuthorChipView: View {
+    let chip: AuthorChip
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(verbatim: chip.name).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1)
+            if let tag = chip.tag {
+                Text(verbatim: tag).font(Typo.meta).foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 6).padding(.vertical, 1)
+                    .background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.chip))
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(chip.accessibilityLabel)
     }
 }

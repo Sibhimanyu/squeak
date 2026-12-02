@@ -8,10 +8,13 @@ public struct TimelineAuthor: Hashable, Sendable, Codable {
     public var id: String
     public var name: String
     public var initial: String
+    /// Who this is (21.8); nil on an author written before the host said (a person).
+    public var kind: ChatAuthorKind?
 
-    public init(id: String, name: String, initial: String? = nil) {
+    public init(id: String, name: String, initial: String? = nil, kind: ChatAuthorKind? = nil) {
         self.id = id
         self.name = name
+        self.kind = kind
         self.initial = initial ?? String(name.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? "?")
     }
 }

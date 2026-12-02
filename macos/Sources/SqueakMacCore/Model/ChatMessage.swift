@@ -54,13 +54,17 @@ public struct ChatMessage: Hashable, Codable, Sendable, Identifiable {
     public var steered: Bool?
     /// A teammate's name on a message they sent into this chat from a pond ("Aarav"); nil on the person's own.
     public var authorName: String?
+    /// Who the author is: a person, a Duck, Squeak (the Room) or the owner; nil with no author, and on a pond member's
+    /// message from before the host said (a person).
+    public var authorKind: ChatAuthorKind?
 
     public init(
         id: String, role: MessageRole, text: String, at: Date? = nil, turnId: String? = nil,
         clientId: UUID? = nil, state: MessageState? = nil, inReplyTo: UUID? = nil, cursor: String? = nil, steered: Bool? = nil,
-        authorName: String? = nil
+        authorName: String? = nil, authorKind: ChatAuthorKind? = nil
     ) {
         self.authorName = authorName
+        self.authorKind = authorKind
         self.steered = steered
         self.id = id
         self.role = role
@@ -139,4 +143,26 @@ public enum AdapterError: Error, Equatable, Sendable {
     case http(Int)
     case badResponse(String)
     case timedOut
+}
+
+/// Who wrote a chat item (21.8): a field the host sends, never words in the text.
+public enum ChatAuthorKind: String, Sendable, Hashable, Codable { case person, duck, room, owner }
+
+/// The author chip over a message: the name from the `author` field and which kind of sender it is, so a person, a Duck
+/// and Squeak itself read differently. A message with no author has no chip (it is the owner's, or the Duck's own).
+public struct AuthorChip: Sendable, Equatable {
+    public var name: String
+    public var kind: ChatAuthorKind
+    public init(name: String, kind: ChatAuthorKind) { self.name = name; self.kind = kind }
+
+    /// The small word after a Duck's or Squeak's name; a person is only their name.
+    public var tag: String? {
+        switch kind { case .duck: "Duck"; case .room: "Squeak"; case .person, .owner: nil }
+    }
+    public var accessibilityLabel: String { "From \(name)" + (tag.map { ", \($0)" } ?? "") }
+
+    public static func of(_ m: ChatMessage) -> AuthorChip? {
+        guard let name = m.authorName, !name.isEmpty else { return nil }
+        return AuthorChip(name: name, kind: m.authorKind ?? .person)
+    }
 }

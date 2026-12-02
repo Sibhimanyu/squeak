@@ -21,6 +21,13 @@ public enum ApprovalPresentation {
         return Clip(shown: lines.prefix(maxLines).joined(separator: "\n"), total: total, clipped: true)
     }
 
+    /// Who answered an approval (21.8), from the request's `resolution.approver` field: "Approved by Asha". Nil when the host
+    /// did not say (an approval answered before 21.8) or the name is empty.
+    public static func approvedBy(_ request: NativeRequest) -> String? {
+        guard let name = request.approver?.name.trimmingCharacters(in: .whitespaces), !name.isEmpty else { return nil }
+        return "Approved by \(name)"
+    }
+
     /// "Show all 61 lines".
     public static func disclosureTitle(total: Int, expanded: Bool) -> String {
         expanded ? "Show less" : "Show all \(total) lines"

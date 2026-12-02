@@ -51,7 +51,7 @@ let package = Package(
             exclude: ["Resources"]),
         .testTarget(
             name: "SqueakMacCoreTests", dependencies: ["SqueakMacCore", .product(name: "SqueakIcons", package: "icons")],
-            resources: [.copy("Fixtures/native"), .copy("Fixtures/ponds"), .copy("Fixtures/icons"), .copy("Fixtures/words"), .copy("Fixtures/room-cards")]),
+            resources: [.copy("Fixtures/native"), .copy("Fixtures/ponds"), .copy("Fixtures/icons"), .copy("Fixtures/words"), .copy("Fixtures/room-cards"), .copy("Fixtures/chat-authors")]),
     ] + addonTargets,
     swiftLanguageModes: [.v6]
 )

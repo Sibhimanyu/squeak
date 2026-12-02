@@ -456,7 +456,8 @@ extension TimelineTurn {
         guard !auto else { return nil }
         var m = ChatMessage(
             id: promptMessageId ?? "local-\(clientNonce ?? id)", role: .user, text: prompt, at: startedAt, turnId: turnId ?? id,
-            authorName: TimelineLabels.author(author, me: me))
+            authorName: TimelineLabels.author(author, me: me),
+            authorKind: TimelineLabels.author(author, me: me) == nil ? nil : (author?.kind ?? .person))
         m.clientId = clientNonce.flatMap(UUID.init(uuidString:))
         switch state {
         case .sending, .queued: m.state = .pending
