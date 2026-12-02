@@ -12,6 +12,7 @@ import { deviceIdOf, openFromMember, signedText, signText, verifyText } from "..
 import type { PondSummary } from "../../../src/shared/shapes.js";
 import type { Relay, WriteResult } from "../relay/client.js";
 import type { DeviceIdentity } from "../device/vault.js";
+import { createActionKeys } from "./action-keys.js";
 import { commandDoc, newKey, type CommandInput } from "./duck-format.js";
 import { createPondFeed, type PondData, type PondFeed, type PondKeys } from "./feed.js";
 import { readGrant } from "./people-format.js";
@@ -241,6 +242,23 @@ export function createSession(deps: SessionDeps): PondSession {
   /** A time-ordered id: the Owner's Mac drains the inbox oldest first. */
   const orderedId = (): string => `${now().toString(36).padStart(9, "0")}-${randomId(6)}`;
 
+  /** Pending keys of Room actions: a tap that repeats an uncertain one is the same action (21.7c). */
+  const actions = createActionKeys(() => ({ key: newKey(), docId: orderedId(), at: now() }));
+
+  /**
+   * Writes a Room action under its pending key. Only a landed write settles it: the relay does not tell a refusal from a lost
+   * answer (both are "failed"), and a repeat under the same key is a no-op on the Mac either way.
+   */
+  const act = async (
+    action: string,
+    build: (a: { key: string; docId: string; at: number }) => Record<string, unknown>,
+  ): Promise<SendResult> => {
+    const a = actions.begin(action);
+    const result = await write(ROOM_WRITE_KIND, a.docId, build(a));
+    if (result === "sent") actions.settle(action);
+    return result;
+  };
+
   /** A request's own act shows in the list at once: read the feed again once it is written. */
   const written = async (sending: Promise<SendResult>): Promise<SendResult> => {
     const result = await sending;
@@ -257,30 +275,19 @@ export function createSession(deps: SessionDeps): PondSession {
     refresh,
     newPostId: orderedId,
     post: (id, text, replyTo) => write(ROOM_WRITE_KIND, id, inboxDoc(id, text, now(), replyTo)),
-    makeTask: (messageId) => {
-      const id = orderedId();
-      return write(ROOM_WRITE_KIND, id, taskRequestDoc(id, messageId, now()));
-    },
-    startDuck: ({ requestId, text }) => {
-      const id = orderedId();
-      return write(
-        ROOM_WRITE_KIND,
-        id,
-        startDuckDoc(id, now(), { requestId, text, agent: "claude", model: "default" }),
-      );
-    },
-    askOwner: (ask) => {
-      const id = orderedId();
-      return written(write(ROOM_WRITE_KIND, id, askDoc(id, now(), newKey(), ask)));
-    },
-    withdrawAsk: (key) => {
-      const id = orderedId();
-      return written(write(ROOM_WRITE_KIND, id, withdrawDoc(id, now(), key)));
-    },
-    answerAsk: (key, choice, reason) => {
-      const id = orderedId();
-      return written(write(ROOM_WRITE_KIND, id, answerDoc(id, now(), key, choice, reason)));
-    },
+    makeTask: (messageId) => act(`task:${messageId}`, (a) => taskRequestDoc(a.docId, messageId, a.at, a.key)),
+    startDuck: ({ requestId, text }) =>
+      act(`start:${requestId}`, (a) =>
+        startDuckDoc(a.docId, a.at, { requestId, text, agent: "claude", model: "default" }, a.key),
+      ),
+    askOwner: (ask) => written(act(`ask:${JSON.stringify(ask)}`, (a) => askDoc(a.docId, a.at, a.key, ask))),
+    withdrawAsk: (key) => written(act(`withdraw:${key}`, (a) => withdrawDoc(a.docId, a.at, key, a.key))),
+    answerAsk: (key, choice, reason) =>
+      written(
+        act(`answer:${JSON.stringify([key, choice, reason ?? ""])}`, (a) =>
+          answerDoc(a.docId, a.at, key, choice, reason, a.key),
+        ),
+      ),
     command: (input) => {
       const id = randomId(12);
       return write("tcmds", id, commandDoc(input, id, randomId(12), now()));
@@ -289,6 +296,7 @@ export function createSession(deps: SessionDeps): PondSession {
       stopped = true;
       listeners.clear();
       // What this Pond held in this browser goes with it: the keys, the Pond token, the opened documents.
+      actions.clear();
       keys = null;
       joinToken = null;
       grantBox = "";
