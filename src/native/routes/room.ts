@@ -7,6 +7,7 @@ import { parseActionKey } from "../action-key.js";
 import { isSqueakLine, RoomError, type Room } from "../room.js";
 import { ROOM_ATTACH_BODY_BYTES } from "../room-attachments.js";
 import { roomMoments } from "../room-moments.js";
+import { pondUnread } from "../room-unread.js";
 import type { RoomTasks } from "../room-tasks.js";
 import type { NativeStore, RoomPostRow } from "../store.js";
 import type { NativeRoutes } from "./http-adapter.js";
@@ -42,6 +43,36 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
       }),
     );
   });
+
+  // 19.7 (flag `roomPostThreads`): the person's own place in each Pond's Room, for the sidebar's count and the mention notice.
+  // The Mac asks; the daemon holds the markers (a Pond feed seq, forward only) and counts, so no surface decides.
+  routes.route("GET", "/native/room/unread", () => {
+    if (!flag("roomPostThreads")) throw new HttpError(404, "unread is not on");
+    const name = room.ownerName();
+    return json({ ponds: store.listProjects().map((p) => pondUnread(store, p.id, name)) });
+  });
+  routes.route("GET", "/native/projects/:id/room/read", (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    if (!flag("roomPostThreads")) throw new HttpError(404, "unread is not on");
+    return json(pondUnread(store, id, room.ownerName()));
+  });
+  for (const [path, kind, key] of [
+    ["read", "read", "readUpTo"],
+    ["notified", "notified", "notifiedUpTo"],
+  ] as const) {
+    routes.route("PUT", `/native/projects/:id/room/${path}`, async (c) => {
+      const id = c.params.id!;
+      if (!store.getProject(id)) throw new HttpError(404, "no such project");
+      if (!flag("roomPostThreads")) throw new HttpError(404, "unread is not on");
+      const b = await c.body();
+      const seq = b[key];
+      if (Object.keys(b).some((k) => k !== key)) throw new HttpError(400, "unknown key");
+      if (typeof seq !== "number" || !Number.isSafeInteger(seq) || seq < 0) throw new HttpError(400, `${key} must be a whole number`);
+      // Never past the newest post: a marker ahead of the feed would hide what arrives next.
+      return json({ [key]: store.advanceRoomMarker(id, kind, Math.min(seq, store.latestRoomSeq(id))) });
+    });
+  }
 
   routes.route("GET", "/native/projects/:id/room", (c) => {
     const id = c.params.id!;
