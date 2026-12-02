@@ -24,7 +24,7 @@ struct SqueakMacApp: App {
 
     var body: some Scene {
         Window("Squeak", id: "conversation") {
-            ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared)
+            ConversationView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice)
                 .reportAnchor("conversation")
                 // Once per install, say where reports live; only on the main window, never over Welcome.
                 .onAppear { if Self.reportsEnabled { Heresay.introduce() } }
@@ -89,8 +89,8 @@ struct SqueakCommands: Commands {
         // Grouped: older SwiftUI (Swift 6.3, CI) takes at most 10 items in a Commands body.
         Group {
             CommandGroup(after: .appInfo) {
-                Button("Check for updates…") { model.updater.checkForUpdates(reveal: true) }
-                    .disabled(!model.updater.canCheck && !model.updater.isBusy)
+                Button("Check for updates…") { model.updates.updater.checkForUpdates(reveal: true) }
+                    .disabled(!model.updates.updater.canCheck && !model.updates.updater.isBusy)
             }
             // Sidebar, Inspector and every panel now live in Window (Photoshop-style); View keeps the system's own items.
             CommandGroup(replacing: .sidebar) {}

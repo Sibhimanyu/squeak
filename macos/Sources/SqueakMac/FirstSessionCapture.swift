@@ -6,8 +6,8 @@ extension CaptureRunner {
     static func runFirstSession(prefix: String, model: AppModel) async {
         for (name, appearance) in [("dark", NSAppearance.Name.darkAqua), ("light", .aqua)] {
             for (screen, view, size) in [
-                ("walkthrough", AnyView(OnboardingView(stage: .agents, finish: {}).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared)), NSSize(width: 520, height: 600)),
-                ("empty", AnyView(SessionEmptyView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).frame(width: 380).background(Theme.bg)), NSSize(width: 380, height: 240)),
+                ("walkthrough", AnyView(OnboardingView(stage: .agents, finish: {}).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice)), NSSize(width: 520, height: 600)),
+                ("empty", AnyView(SessionEmptyView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice).frame(width: 380).background(Theme.bg)), NSSize(width: 380, height: 240)),
             ] {
                 let host = NSHostingView(rootView: view)
                 host.appearance = NSAppearance(named: appearance)

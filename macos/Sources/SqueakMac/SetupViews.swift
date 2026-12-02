@@ -7,6 +7,7 @@ import SwiftUI
 struct PhoneCallsSetupList: View {
     @Environment(PondsModel.self) private var pondsModel
     @Environment(AppModel.self) private var model
+    @Environment(VoiceModel.self) private var voice
     @State private var pairingGateway = false
 
     var body: some View {
@@ -72,10 +73,10 @@ struct PhoneCallsSetupList: View {
         case .testCall: Task { await m.testCall() }
         case .installVoice, .retryVoice: Task { await m.startNaturalSetup() }
         case .setExtension:
-            model.voiceSettingsTarget = .extensionToRing
+            voice.target = .extensionToRing
             model.openSettings(.voice)
         case .setPin:
-            model.voiceSettingsTarget = .pin
+            voice.target = .pin
             model.openSettings(.voice)
         }
     }

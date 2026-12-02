@@ -14,7 +14,7 @@ final class OnboardingController {
     /// Only for someone who has not finished first run. Updates never bring it back.
     func showIfNeeded() {
         let model = AppModel.shared
-        guard !model.onboardingDone, !model.setup.progress.finished, !model.captureMode else { return }
+        guard !model.settings.onboardingDone, !model.setup.progress.finished, !model.captureMode else { return }
         // Someone invited and not yet on their own: the Invitations come first, so no setup window.
         guard !model.setupFlow.setupWaits else { return }
         show()
@@ -36,7 +36,7 @@ final class OnboardingController {
         window?.title = stage == nil ? "Welcome to Squeak" : "Set up Squeak"
         window?.contentView = NSHostingView(
             rootView: OnboardingView(stage: stage, finish: { [weak self] in self?.window?.close() })
-                .environment(AppModel.shared).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
+                .environment(AppModel.shared).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(AppModel.shared.settings).environment(AppModel.shared.updates).environment(AppModel.shared.voice))
         ActivationPolicyController.shared.willShowWindow()
         window?.makeKeyAndOrderFront(nil)
     }

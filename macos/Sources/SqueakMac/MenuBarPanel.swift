@@ -89,7 +89,7 @@ final class MenuBarController: NSObject {
     private func track(model: AppModel) {
         withObservationTracking {
             _ = MenuBarIcon.State(model: model)
-            _ = model.updateBadgeShown
+            _ = model.updates.badgeShown
             _ = model.attentionCount
         } onChange: { [weak self, weak model] in
             Task { @MainActor in
@@ -102,8 +102,8 @@ final class MenuBarController: NSObject {
 
     private func refresh(model: AppModel) {
         guard let button = item?.button else { return }
-        button.image = MenuBarIcon.image(for: MenuBarIcon.State(model: model), updateDot: model.updateBadgeShown)
-        button.setAccessibilityLabel((model.attentionCount > 0 ? "Squeak, \(model.attentionCount) waiting for you" : "Squeak") + (model.updateBadgeShown ? ", update available" : ""))
+        button.image = MenuBarIcon.image(for: MenuBarIcon.State(model: model), updateDot: model.updates.badgeShown)
+        button.setAccessibilityLabel((model.attentionCount > 0 ? "Squeak, \(model.attentionCount) waiting for you" : "Squeak") + (model.updates.badgeShown ? ", update available" : ""))
     }
 
     // MARK: Open and close
@@ -145,7 +145,7 @@ final class MenuBarController: NSObject {
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.onEscape = { [weak self] in self?.close() }
-        let host = MenuHostingView(rootView: PopoverView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared))
+        let host = MenuHostingView(rootView: PopoverView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
         host.sizingOptions = [.intrinsicContentSize]
         host.onWantedSize = { [weak self] size in self?.resize(to: size) }
         p.contentView = host

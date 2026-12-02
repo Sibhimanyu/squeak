@@ -133,8 +133,13 @@ final class AppModel {
     @ObservationIgnored var addonsLoaded = false
     @ObservationIgnored var addonsApplied = false
 
-    // MARK: Updates (Sparkle installs them; see Updater.swift)
-    let updater = AppUpdater()
+    // MARK: Feature models (05.19), passed to every window root by environment
+    /// The persisted preferences (SettingsModel.swift).
+    let settings: SettingsModel
+    /// Update availability, the alert and the updated note; owns the Sparkle driver (UpdatesModel.swift).
+    let updates: UpdatesModel
+    /// Settings › Phone calls: the page's own state and actions (VoiceModel.swift).
+    @ObservationIgnored lazy var voice = VoiceModel(channels: channels)
 
     // MARK: Selection and conversation
     /// The chat whose transcript, draft and polling are loaded. Not navigation: it follows `location` (a chat sets it, the
@@ -523,18 +528,8 @@ final class AppModel {
         for pond in ponds where !pond.isEmpty { tabStore.save(pond: pond, to: defaults) }
     }
 
-    // MARK: Settings (persisted in UserDefaults; nothing sensitive)
-    var hotKeyID: String? { didSet { defaults.set(HotKeyPreference.storedValue(for: hotKeyID), forKey: "hotKey"); HotKeyCenter.shared.register(HotKeyPreset.preset(id: hotKeyID)) } }
-    var notificationsEnabled: Bool { didSet { defaults.set(notificationsEnabled, forKey: "notifications") } }
-    var notificationsShowNames: Bool { didSet { defaults.set(notificationsShowNames, forKey: "notificationNames") } }
-    /// "Tell me when an update is available": the dot on the menu-bar mark and the one notification per version.
-    var updateAlertsEnabled: Bool { didSet { defaults.set(updateAlertsEnabled, forKey: "updateAlerts"); updateStateChanged() } }
-    var updateBadgeShown: Bool {
-        UpdateAlert.badgeShown(available: updater.availableVersion, ready: updater.readyVersion, switchOn: updateAlertsEnabled)
-    }
-    var launchOfferPending = false
+    // MARK: Window state (the persisted preferences are `settings`)
     var windowVisible = false { didSet { if windowVisible && !oldValue { flushHeldChatPublishes() } } }
-    var onboardingDone: Bool { didSet { defaults.set(onboardingDone, forKey: "onboardingDone") } }
     private(set) var lastUsed: SessionKey?
     var cacheNotice: String?
 
@@ -575,11 +570,9 @@ final class AppModel {
         broker = Broker(adapters: SessionSources.adapters(client: client, native: NativeHostClient.beside(client), addons: on), cache: cache, draftStore: draftStore)
         if !demoMode, !captureMode { tabStore = TabStore(restoring: d) }
         d.removeObject(forKey: "pinned")  // the chat Pin to top is gone (01.7b): drop its stored set, nothing reads it
-        hotKeyID = HotKeyPreference.resolve(stored: d.string(forKey: "hotKey"), alreadyMigrated: d.bool(forKey: HotKeyPreference.migrationKey))
-        notificationsEnabled = d.object(forKey: "notifications") as? Bool ?? true
-        notificationsShowNames = d.bool(forKey: "notificationNames")
-        updateAlertsEnabled = d.object(forKey: "updateAlerts") as? Bool ?? true
-        onboardingDone = d.bool(forKey: "onboardingDone")
+        let settings = SettingsModel(defaults: d, quiet: demoMode || captureMode)
+        self.settings = settings
+        updates = UpdatesModel(settings: settings, defaults: d, demoMode: demoMode, captureMode: captureMode)
         lastUsed = d.string(forKey: "lastUsed").flatMap(SessionKey.init(stringValue:))
         // Demo and capture runs neither read nor write the real unread and anchor state.
         let real = !(captureMode || demoMode)
@@ -597,10 +590,6 @@ final class AppModel {
         anchorLog = real ? d.data(forKey: "notificationAnchors").flatMap { try? JSONDecoder().decode(NotificationAnchorLog.self, from: $0) } ?? NotificationAnchorLog() : NotificationAnchorLog()
         HotKeyCenter.shared.isDisabled = captureMode || demoMode
         HotKeyCenter.shared.previewNotGranted = demoMode
-        if !(captureMode || demoMode) {
-            d.set(true, forKey: HotKeyPreference.migrationKey)
-            d.set(HotKeyPreference.storedValue(for: hotKeyID), forKey: "hotKey")
-        }
     }
 
     // MARK: Lifecycle
@@ -609,7 +598,7 @@ final class AppModel {
         guard !started else { return }
         started = true
         HotKeyCenter.shared.onFire = { QuickComposerController.shared.toggle() }
-        HotKeyCenter.shared.register(HotKeyPreset.preset(id: hotKeyID))  // a no-op in capture and demo runs
+        HotKeyCenter.shared.register(HotKeyPreset.preset(id: settings.hotKeyID))  // a no-op in capture and demo runs
         // Input Monitoring is granted in System Settings: pick it up the moment the app comes back.
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { HotKeyCenter.shared.recheck(); AppModel.shared.daemon.recheckPermission() }
@@ -636,23 +625,21 @@ final class AppModel {
         Notifier.shared.onApproveDevice = { [weak self] id in Task { await self?.channels.approve(id) } }
         channels.onDeviceWaiting = { [weak self] p in Notifier.shared.postDeviceRequest(id: p.id, name: p.name, email: p.email ?? self?.channels.remote?.account?.email) }
         if !demoMode, !captureMode, Bundled.isApp { Task { [weak self] in await self?.channels.watchDevices() } }
-        updater.onChange = { [weak self] in self?.updateStateChanged() }
+        updates.startWatching()
         native.onProjectsChanged = { [weak self] in self?.nativeProjectsChanged() }
         startLoops()
         if !demoMode, !captureMode, Bundled.isApp { watchShownFiles() }
         // The sidebar card is the update UI: make sure the conversation window (which holds it) is on screen.
-        updater.onNeedsAttention = { [weak self] in self?.showUpdateWhereThePersonIs() }
+        updates.updater.onNeedsAttention = { [weak self] in self?.showUpdateWhereThePersonIs() }
         if demoMode, let v = ProcessInfo.processInfo.environment["SQUEAK_MAC_DEMO_UPDATE"], !v.isEmpty {
-            updater.demoFound(v, notes: ["The menu-bar mark shows a dot when an update is waiting."])
+            updates.updater.demoFound(v, notes: ["The menu-bar mark shows a dot when an update is waiting."])
         }
         observeWindowVisibility()
         AppLog.info("started version \(Self.appVersion), add-ons on: \(enabledAddons.sorted().joined(separator: ", "))")
         if demoMode { installDemo(); return }
-        updater.start(enabled: !captureMode)
+        updates.updater.start(enabled: !captureMode)
         QuickComposerController.shared.state.restoreDrafts()
-        UpdateInstallController.shared.resume(
-            offeredVersion: { [weak self] in self?.updater.availableVersion ?? self?.updater.readyVersion },
-            perform: { [weak self] in self?.updater.installWhenReady() })
+        updates.resumeInstallWait()
         daemon.reconcileAtLaunch()
         if !captureMode {
             let support = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/squeak")
@@ -749,8 +736,8 @@ final class AppModel {
                 _ = publishIfChanged(self, \.hostSessions, await broker.sessions())
                 if !firstConnectionSeen {
                     firstConnectionSeen = true
-                    if !captureMode, Bundled.isApp, notificationsEnabled { Notifier.shared.requestAuthorization() }
-                    if !defaults.bool(forKey: "launchOffered"), !LoginItem.isEnabled, Bundled.isApp { launchOfferPending = true }
+                    if !captureMode, Bundled.isApp, settings.notificationsEnabled { Notifier.shared.requestAuthorization() }
+                    settings.offerLaunchAtLoginIfNeeded()
                 }
             }
         case .notify(let n):
@@ -758,7 +745,7 @@ final class AppModel {
             let displayed = screen.isLookingAt(n.key.stringValue)
             // Unread whether or not a banner is shown: the menu's dot is about the update, not the banner.
             if !displayed, let id = n.id { noteUnread(n.key, id: id, at: n.at ?? Date()) }
-            guard notificationsEnabled else { return }
+            guard settings.notificationsEnabled else { return }
             // A Squeak-run chat's needs-you notification: never for the chat in the front window, once per request.
             if session(n.key)?.source == .squeak, n.kind == .blocked || n.kind == .question || n.kind == .plan {
                 let request = (n.key == native.key ? native.card?.id : nil) ?? n.id
@@ -767,22 +754,6 @@ final class AppModel {
             // Off the event loop: a slow transcript read must not hold up the next event.
             Task { [weak self] in await self?.deliver(n) }
         }
-    }
-
-    // MARK: Update alert
-
-    /// One notification per new version, remembered across launches. Never in capture or demo runs.
-    private func updateStateChanged() {
-        guard !captureMode, !demoMode, Bundled.isApp else { return }
-        let downloaded = updater.readyVersion != nil
-        let version = UpdateAlert.pendingVersion(available: updater.availableVersion, ready: updater.readyVersion)
-        guard UpdateAlert.shouldNotify(
-            version: version, lastNotified: defaults.string(forKey: "updateNotifiedVersion"),
-            skipped: updater.skippedVersion, switchOn: updateAlertsEnabled, notificationsOn: notificationsEnabled),
-            let version else { return }
-        defaults.set(version, forKey: "updateNotifiedVersion")
-        Notifier.shared.postUpdate(UpdateAlert.payload(
-            version: version, downloaded: downloaded, notes: downloaded ? updater.readyNotes : updater.availableNotes))
     }
 
     // MARK: Notification delivery and unread
@@ -800,9 +771,9 @@ final class AppModel {
         let anchor = got?.anchor
         // The agent's own words, if the transcript read made it in time; the generic text otherwise.
         let session = session(n.key)
-        let content = notificationsShowNames
+        let content = settings.notificationsShowNames
             ? NotificationText.content(n, lastAgentText: got?.lastAgentText, pond: session?.workspaceTitle ?? session?.repoName) : nil
-        Notifier.shared.post(n, showName: notificationsShowNames, anchor: anchor ?? NotificationAnchor(event: n), content: content)
+        Notifier.shared.post(n, showName: settings.notificationsShowNames, anchor: anchor ?? NotificationAnchor(event: n), content: content)
     }
 
     private func record(_ capture: NotificationCapture, for key: SessionKey) async {
@@ -2344,7 +2315,7 @@ final class AppModel {
             closeSettings()
             showConversationWindow()
         }
-        updater.highlightUpdateCard()
+        updates.updater.highlightUpdateCard()
     }
 
     func open(_ key: SessionKey) {
@@ -2362,8 +2333,6 @@ final class AppModel {
     var settingsSection: SettingsSection? { location.settingsSection }
     /// Settings › Ponds: the pond (directory key) whose page shows; nil = the first of the list.
     var settingsPond: String?
-    /// One-time destination requested by the phone-call setup checklist.
-    var voiceSettingsTarget: VoiceSettingsTarget?
     /// The page the next visit starts on, so reopening Settings lands where it was left.
     @ObservationIgnored private var lastSettingsSection: SettingsSection = .general
 
@@ -2407,14 +2376,6 @@ final class AppModel {
         if location.isSettings { location = restingPlace() }
     }
 
-    // MARK: Launch at login
-
-    func answerLaunchOffer(enable: Bool) {
-        defaults.set(true, forKey: "launchOffered")
-        launchOfferPending = false
-        if enable { try? LoginItem.set(true) }
-    }
-
     // MARK: Privacy
 
     func purgeCache() async {
@@ -2430,16 +2391,6 @@ final class AppModel {
 
     // MARK: Updates
 
-    /// "Updated to 2.x", shown in the panel after a relaunch into a new version until dismissed.
-    private(set) var updateNote: String?
-
-    func dismissUpdateNote() { updateNote = nil }
-
-    func installDemoUpdateNote(_ note: String) {
-        guard demoMode else { return }
-        updateNote = note
-    }
-
     /// Written as the app quits for an update: what is open, so the next launch can put it back.
     /// The open chat's draft is saved with it (drafts live in the cache, not in the marker).
     func saveUpdateRestore(restartAttempt: Bool = false) {
@@ -2453,7 +2404,7 @@ final class AppModel {
         let marker = UpdateRestoreMarker(
             fromVersion: Self.appVersion, window: window, session: lastChat?.stringValue,
             settingsSection: settingsSection?.rawValue, location: location.isRecorded ? location : nil,
-            restartAttempt: restartAttempt ? true : nil, restartTarget: restartAttempt ? updater.flow.knownVersion : nil)
+            restartAttempt: restartAttempt ? true : nil, restartTarget: restartAttempt ? updates.updater.flow.knownVersion : nil)
         defaults.set(marker.encoded(), forKey: UpdateRestoreMarker.defaultsKey)
     }
 
@@ -2468,12 +2419,12 @@ final class AppModel {
         UpdateLog.standard.write("launch: version \(current), change=\(change), marker=\(marker.map { "restartAttempt=\($0.restartAttempt == true)" } ?? "none")")
         if let marker, marker.restartDidNotApply(currentVersion: current) {
             // "Restart to update" quit the app and it came back on the same version: the install did not happen.
-            updater.restartDidNotApply(target: marker.restartTarget, running: current)
+            updates.updater.restartDidNotApply(target: marker.restartTarget, running: current)
         }
         // Remembered across launches: an in-place install was refused here, so updates lead with Download update.
-        updater.restoreInPlaceDenial(change: change, marker: marker, current: current)
+        updates.updater.restoreInPlaceDenial(change: change, marker: marker, current: current)
         guard case .updated = change else { return }
-        updateNote = "Updated to \(current)"
+        updates.announceUpdated(to: current)
         guard let marker = marker?.usable(currentVersion: current), marker.window != .none else { return }
         let place = marker.restoredLocation
         if let place, !place.isSettings, place.composePage == nil { restoreLocation(place) }
@@ -2483,7 +2434,7 @@ final class AppModel {
         switch marker.window {
         case .conversation: showConversationWindow()
         case .settings: openSettings(place?.settingsSection)
-        case .welcome: if !onboardingDone { OnboardingController.shared.show() }
+        case .welcome: if !settings.onboardingDone { OnboardingController.shared.show() }
         case .none: break
         }
         AppLog.info("updates: restored \(marker.window.rawValue) after update from \(marker.fromVersion)")
@@ -2523,7 +2474,7 @@ final class AppModel {
             osVersion: ProcessInfo.processInfo.operatingSystemVersionString,
             adapters: adapters,
             stateCounts: DiagnosticsInput.counts(of: sessions),
-            lastUpdateCheck: updater.lastCheck,
+            lastUpdateCheck: updates.updater.lastCheck,
             logLines: AppLog.buffer.last(50),
             updateLogLines: UpdateLog.standard.tail(80)))
     }
