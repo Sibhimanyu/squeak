@@ -13,6 +13,7 @@ private let sources: URL = URL(fileURLWithPath: #filePath)
 /// Files that extend `NativeHostClient` and make no host request, so they hold no route. One reason each.
 private let noRoute: [String: String] = [
     "Adapters/NativeChatSync.swift": "no route: it only wraps the injected lineSource with an idle timeout",
+    "Adapters/NativeHostClient+ActionKeys.swift": "no route: it only keeps the idempotency key of a Room action across an uncertain retry",
 ]
 
 /// The files of each family, relative to `Sources/SqueakMacCore`. The first nine are `NativeHostClient+<family>.swift`.

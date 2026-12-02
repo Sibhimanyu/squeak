@@ -57,7 +57,12 @@ public struct RoomClient: Sendable {
         struct R: Decodable { var post: RoomPost }
         var fields: [String: NativeJSON] = ["text": .string(text), "level": .string(level.rawValue)]
         if !attachments.isEmpty { fields["attachments"] = RoomAttachmentDraft.wire(attachments) }
-        let data = try await host.call("POST", path(project), body: .object(fields), timeout: attachments.isEmpty ? 20 : 90, maybeSent: true)
+        let scope = "room-send|\(path(project))|\(level.rawValue)|\(text)|\(attachments.isEmpty ? "" : ActionKeyStore.fingerprint(fields["attachments"]!))"
+        let data = try await host.keyed(scope) { key in
+            var body = fields
+            body["key"] = .string(key)
+            return try await host.call("POST", path(project), body: .object(body), timeout: attachments.isEmpty ? 20 : 90, maybeSent: true)
+        }
         do { return try JSONDecoder().decode(R.self, from: data).post } catch { throw NativeHostError.badResponse }
     }
 
@@ -74,8 +79,11 @@ public struct RoomClient: Sendable {
     /// A comment on a duck's spec+plan card: `POST .../room { text, replyTo }`. The host delivers it to that duck at its next turn.
     public func comment(project: String, on cardId: String, text: String) async throws -> RoomPost {
         struct R: Decodable { var post: RoomPost }
-        let fields: [String: NativeJSON] = ["text": .string(text), "replyTo": .string(cardId)]
-        let data = try await host.call("POST", path(project), body: .object(fields), timeout: 20, maybeSent: true)
+        let scope = "room-comment|\(path(project))|\(cardId)|\(text)"
+        let data = try await host.keyed(scope) { key in
+            let fields: [String: NativeJSON] = ["text": .string(text), "replyTo": .string(cardId), "key": .string(key)]
+            return try await host.call("POST", path(project), body: .object(fields), timeout: 20, maybeSent: true)
+        }
         do { return try JSONDecoder().decode(R.self, from: data).post } catch { throw NativeHostError.badResponse }
     }
 
@@ -102,7 +110,14 @@ public struct RoomClient: Sendable {
     /// Go / New thread / Just a note / Allow / No: `POST .../room/tasks/<id>`. A 409 carries its own sentence.
     public func act(project: String, jobId: String, action: RoomTaskAction, place: RoomTaskPlace? = nil, include: [String]? = nil) async throws -> RoomTask {
         let taskPath = path(project) + "/tasks/" + NativeHostClient.id(jobId)
-        return try Self.job(try await host.call("POST", taskPath, body: action.body(place: place, include: include), timeout: 20))
+        let base = action.body(place: place, include: include)
+        let scope = "room-act|\(taskPath)|\(ActionKeyStore.fingerprint(base))"
+        return try Self.job(try await host.keyed(scope) { key in
+            var o: [String: NativeJSON] = [:]
+            if case .object(let fields) = base { o = fields }
+            o["key"] = .string(key)
+            return try await host.call("POST", taskPath, body: .object(o), timeout: 20)
+        })
     }
 
     /// Rename a duck or set its role: `PATCH /native/sessions/<id>/duck { name?, role? }` (null clears). Answers the chosen pair.

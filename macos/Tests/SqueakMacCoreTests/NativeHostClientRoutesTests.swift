@@ -22,7 +22,7 @@ private final class Tape: HTTPTransport, @unchecked Sendable {
 }
 
 private func makeClient(_ t: Tape, token: String? = "tok") -> NativeHostClient {
-    NativeHostClient(baseURL: URL(string: "http://127.0.0.1:8479")!, transport: t, tokenProvider: { token }, sendRetryDelays: [])
+    NativeHostClient(baseURL: URL(string: "http://127.0.0.1:8479")!, transport: t, tokenProvider: { token }, sendRetryDelays: [], keyGenerator: { "fixedkey0001" })
 }
 
 /// `METHOD path?query t=<timeout> body=<sorted-key JSON or ->`, with the headers asserted separately.
@@ -122,8 +122,8 @@ private let cases: [Case] = [
     Case(name: "setModel effort and split", reply: "{}", expect: #"POST /native/sessions/s1/model t=8 body={"effort":"low","model":"m","split":{"code":"opus"}}"#) {
         try await $0.setModel(id: "s1", model: "m", effort: "low", split: WorkSplit(code: "opus"))
     },
-    Case(name: "respond", reply: "{}", expect: #"POST /native/requests/r1 t=8 body={"decision":"allow"}"#) { try await $0.respond(requestId: "r1", allow: true) },
-    Case(name: "respond deny with answers", reply: "{}", expect: #"POST /native/requests/r1 t=8 body={"answers":{"q":"a"},"decision":"deny","message":"no"}"#) {
+    Case(name: "respond", reply: "{}", expect: #"POST /native/requests/r1 t=8 body={"decision":"allow","key":"fixedkey0001"}"#) { try await $0.respond(requestId: "r1", allow: true) },
+    Case(name: "respond deny with answers", reply: "{}", expect: #"POST /native/requests/r1 t=8 body={"answers":{"q":"a"},"decision":"deny","key":"fixedkey0001","message":"no"}"#) {
         try await $0.respond(requestId: "r1", allow: false, message: "no", answers: .object(["q": .string("a")]))
     },
     Case(name: "allowForSession", reply: "{}", expect: #"POST /native/requests/r1 t=8 body={"decision":"allow","scope":"session"}"#) { try await $0.allowForSession(requestId: "r1") },
