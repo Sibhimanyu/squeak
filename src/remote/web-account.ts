@@ -12,37 +12,46 @@ import {
   type AccountRelay,
 } from "../cloud/account.js";
 import { sealToMember } from "../flotilla/crypto.js";
-import { open, pairingCode } from "./remote-crypto.js";
+import { pairingCode } from "./remote-crypto.js";
 import { type RemoteConfig, type PendingPairing } from "./remote-types.js";
 import type { RemoteBridge } from "./remote-bridge.js";
+import type { PublishHost } from "./publish.js";
+import type { HistoryCloudHost } from "./history-cloud-bridge.js";
+import type { WatchersHost } from "./watchers.js";
+
+/** How often the linked owner's photo is looked up again. */
+const AVATAR_REFRESH_MS = 10 * 60_000;
 
 /** What the moved code reads of the bridge: each member below is the bridge's own (not a copy). */
-export type WebAccountHost = Pick<
-  RemoteBridge,
-  | "accountRelay"
-  | "autoAddOwnDevice"
-  | "avatarAt"
-  | "avatarFile"
-  | "avatarTimer"
-  | "channel"
-  | "config"
-  | "createChannel"
-  | "deps"
-  | "historyCloudAvailable"
-  | "historyCloudOn"
-  | "linkTicket"
-  | "macName"
-  | "now"
-  | "nudgePublish"
-  | "pairingPayload"
-  | "pending"
-  | "purgeHistoryCloud"
-  | "refreshAvatar"
-  | "removeAvatar"
-  | "save"
-  | "schedule"
-  | "stopWatches"
->;
+export type WebAccountHost = PublishHost &
+  HistoryCloudHost &
+  WatchersHost &
+  Pick<
+    RemoteBridge,
+    | "accountRelay"
+    | "autoAddOwnDevice"
+    | "avatarAt"
+    | "avatarFile"
+    | "avatarTimer"
+    | "channel"
+    | "config"
+    | "createChannel"
+    | "deps"
+    | "historyCloudAvailable"
+    | "historyCloudOn"
+    | "linkTicket"
+    | "macName"
+    | "now"
+    | "nudgePublish"
+    | "pairingPayload"
+    | "pending"
+    | "purgeHistoryCloud"
+    | "refreshAvatar"
+    | "removeAvatar"
+    | "save"
+    | "schedule"
+    | "stopWatches"
+  >;
 
 /** The relay's account client, only for a channel that lives on Catalyst. */
 export function accountRelay(this: WebAccountHost): AccountRelay | null {

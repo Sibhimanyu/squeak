@@ -10,29 +10,31 @@ import {
   HIST_RETENTION_MS,
   type HistCandidate,
 } from "./history-cloud.js";
-import { open, seal } from "./remote-crypto.js";
+import { open } from "./remote-crypto.js";
 import { type RemoteConfig } from "./remote-types.js";
 import type { RemoteBridge } from "./remote-bridge.js";
+import type { PublishHost } from "./publish.js";
 
 /** What the moved code reads of the bridge: each member below is the bridge's own (not a copy). */
-export type HistoryCloudHost = Pick<
-  RemoteBridge,
-  | "config"
-  | "deps"
-  | "historyBusy"
-  | "historyCloud"
-  | "historyCloudAt"
-  | "historyCloudAvailable"
-  | "historyCloudBusy"
-  | "historyCloudCandidates"
-  | "historyCloudFor"
-  | "historyCloudOn"
-  | "historyReader"
-  | "nextSeq"
-  | "now"
-  | "save"
-  | "sealForPhone"
->;
+export type HistoryCloudHost = PublishHost &
+  Pick<
+    RemoteBridge,
+    | "config"
+    | "deps"
+    | "historyBusy"
+    | "historyCloud"
+    | "historyCloudAt"
+    | "historyCloudAvailable"
+    | "historyCloudBusy"
+    | "historyCloudCandidates"
+    | "historyCloudFor"
+    | "historyCloudOn"
+    | "historyReader"
+    | "nextSeq"
+    | "now"
+    | "save"
+    | "sealForPhone"
+  >;
 
 /** Only on Squeak's hosted relay with a linked account: the one place a per-Mac key, an owner and a size cap exist. */
 export function historyCloudAvailable(this: HistoryCloudHost): boolean {

@@ -2,7 +2,6 @@
 // while it is open, deleted when it leaves), and the presence/commands/devreqs streams. Bodies are the bridge's own
 // methods moved verbatim (`this` is the bridge, typed as `WatchersHost`). Must not write anything a phone did not ask to see.
 import { isUnclaimedHeadless } from "../fleet/active.js";
-import path from "node:path";
 import { logger } from "../utils/logger.js";
 import { chatTitle, sessionLabel } from "../fleet/radar.js";
 import type { FleetSession } from "../fleet/types.js";
@@ -17,37 +16,38 @@ import {
 import { flag } from "../squeak/flags.js";
 import { buildPondRoom, PHONE_POND_ROOM_CAP, pondRoomDoc } from "./pond-room.js";
 import { buildPondThreads, PHONE_POND_THREADS_CAP, pondThreadsDoc } from "./pond-threads.js";
-import { open } from "./remote-crypto.js";
 import { type RemoteConfig } from "./remote-types.js";
 import type { RemoteBridge } from "./remote-bridge.js";
+import type { PublishHost } from "./publish.js";
 
 /** What the moved code reads of the bridge: each member below is the bridge's own (not a copy). */
-export type WatchersHost = Pick<
-  RemoteBridge,
-  | "channel"
-  | "config"
-  | "deps"
-  | "flockOut"
-  | "hasPairedPhone"
-  | "nextSeq"
-  | "now"
-  | "phoneCaps"
-  | "phoneOpen"
-  | "pondHostSessions"
-  | "pondOf"
-  | "pondThreadKeys"
-  | "pondThreadsOut"
-  | "pondsCache"
-  | "presenceFlock"
-  | "presencePond"
-  | "presenceRoom"
-  | "roomOut"
-  | "sealForPhone"
-  | "stopWatches"
-  | "stopped"
-  | "wake"
-  | "watching"
->;
+export type WatchersHost = PublishHost &
+  Pick<
+    RemoteBridge,
+    | "channel"
+    | "config"
+    | "deps"
+    | "flockOut"
+    | "hasPairedPhone"
+    | "nextSeq"
+    | "now"
+    | "phoneCaps"
+    | "phoneOpen"
+    | "pondHostSessions"
+    | "pondOf"
+    | "pondThreadKeys"
+    | "pondThreadsOut"
+    | "pondsCache"
+    | "presenceFlock"
+    | "presencePond"
+    | "presenceRoom"
+    | "roomOut"
+    | "sealForPhone"
+    | "stopWatches"
+    | "stopped"
+    | "wake"
+    | "watching"
+  >;
 
 /** The Room is read from the host at most this often while a phone has it open. */
 const ROOM_READ_MS = 2_000;

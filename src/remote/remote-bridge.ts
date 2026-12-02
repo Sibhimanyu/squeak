@@ -1,44 +1,23 @@
 import * as publishing from "./publish.js";
+import { ACTIVE_PUBLISH_MS, CHANGE_PUBLISH_DELAY_MS } from "./publish.js";
 import * as watchers from "./watchers.js";
 import * as webAccount from "./web-account.js";
 import * as historyCloudBridge from "./history-cloud-bridge.js";
-import { isUnclaimedHeadless } from "../fleet/active.js";
-import { PHONE_CALLS_CAP } from "../voice/phone-voice.js";
-import type { FrontTabs } from "../fleet/window-tabs.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { logger } from "../utils/logger.js";
 import type { FleetSnapshot } from "../fleet/fleet-monitor.js";
-import { chatTitle, sessionLabel } from "../fleet/radar.js";
 import { resolveSendMode } from "../fleet/send-default.js";
 import type { QueueItem } from "../fleet/reply-types.js";
 import type { TranscriptResult } from "../fleet/transcript.js";
 import { replyMatchesTurn, routeOf, turnStamp, type ChatRoute } from "../channels/chat-route.js";
 import { workFolder as sessionWorkFolder } from "../fleet/session-folder.js";
 import { HISTORY_DELTA_ACTION, HISTORY_DELTA_CAP } from "./history-delta.js";
-import {
-  HistoryCloudSync,
-  newHistToken,
-  relayHistStore,
-  HIST_RETENTION_MS,
-  type HistCandidate,
-} from "./history-cloud.js";
+import { HistoryCloudSync } from "./history-cloud.js";
 import type { FleetSession } from "../fleet/types.js";
 import { NonceLedger, NONCE_WINDOW_MS } from "./nonce-ledger.js";
-import {
-  PHONE_GENERIC_CAP,
-  PHONE_RECENT_LIMIT,
-  PHONE_RECENT_MAX,
-  PHONE_WORKSPACE_LIMIT,
-  buildPhoneView,
-  recentSessions,
-  type PhoneAwakeInput,
-  type PhoneSessionFacts,
-  type PhoneView,
-  type PhoneVoiceInput,
-  type PhoneWorkspace,
-} from "./phone-view.js";
+import { PHONE_RECENT_LIMIT, PHONE_RECENT_MAX, recentSessions } from "./phone-view.js";
 import { PhoneSessionReader } from "./phone-view-facts.js";
 import { PHONE_PONDS2_CAP } from "./phone-view-pond.js";
 import { handleStart, handleNative } from "./commands/chat-start.js";
@@ -79,41 +58,14 @@ import type { AnswerCommand } from "../fleet/answer-command.js";
 import type { CloudLocation } from "../cloud/location.js";
 import { movePath, sealPhoneMove } from "../cloud/move.js";
 import type { ChannelDoc } from "../cloud/store.js";
-import type { ChatModel } from "../fleet/chat-models.js";
-import { SPLIT_WORKERS, type SplitWorker } from "../fleet/work-split.js";
 import { PhoneAttachments } from "../fleet/phone-attachments.js";
-import {
-  NATIVE_PERMISSION_MODES,
-  PHONE_NATIVE_CAP,
-  type NativeProjectChoice,
-  type PhoneHostThread,
-  type PhonePond,
-  type PhonePondDetail,
-  type PhonePondOrder,
-} from "./native-phone.js";
+import { type PhonePond, type PhonePondDetail, type PhonePondOrder } from "./native-phone.js";
 import { isNativeKey, nativeSessionId } from "../fleet/native-reply.js";
 import { MainRepoFinder, matchPond } from "./pond-match.js";
 import { condenseHistory, LIVE_STEP_CHARS, LIVE_STEPS, liveHistoryHandle, LiveTurnPublisher } from "./live-turn.js";
-import {
-  buildFlockThreadDoc,
-  flockThreadDoc,
-  PHONE_FLOCK_THREAD_CAP,
-  reduceFlockEvents,
-  type FlockReduction,
-} from "./flock-thread.js";
-import { flag } from "../squeak/flags.js";
-import { buildPondRoom, PHONE_POND_ROOM_CAP, pondRoomDoc } from "./pond-room.js";
-import { buildPondThreads, PHONE_POND_THREADS_CAP, pondThreadsDoc } from "./pond-threads.js";
+import { type FlockReduction } from "./flock-thread.js";
 import { SubagentFeedPublisher } from "./subagent-feed.js";
-import {
-  AccountTicketError,
-  DEVREQ_MAX_AGE_MS,
-  isAvatarJpeg,
-  readDeviceRequest,
-  type AccountRelay,
-} from "../cloud/account.js";
-import { sealToMember } from "../flotilla/crypto.js";
-import { generateChannel, open, pairingCode, seal } from "./remote-crypto.js";
+import { generateChannel, open, seal } from "./remote-crypto.js";
 import { writeJsonAtomic } from "../utils/json-file.js";
 import {
   type RemoteConfig,
@@ -246,12 +198,6 @@ const PRESENCE_WINDOW_MS = 60_000;
 const ALIVE_MIN_GAP_MS = 10_000;
 const ACTIVE_POLL_MS = 2_000;
 const IDLE_POLL_MS = 15_000;
-const ACTIVE_PUBLISH_MS = 3_000;
-const IDLE_PUBLISH_MS = 60_000;
-/** A change publishes after this long, so a burst of snapshots becomes one write. */
-const CHANGE_PUBLISH_DELAY_MS = 300;
-/** Even change-driven publishes keep this gap, to bound Firestore writes. */
-const CHANGE_PUBLISH_MIN_GAP_MS = 1_500;
 /**
  * A working chat's newest steps ride in the whole view, so each one used to re-seal and rewrite it (about one write per
  * 3 s per working chat while a phone looks). A step-only change now waits this long and coalesces into one trailing
@@ -259,8 +205,6 @@ const CHANGE_PUBLISH_MIN_GAP_MS = 1_500;
  * done, a question) still publishes on the 300 ms path.
  */
 const STEP_PUBLISH_MS = 10_000;
-/** Waits before retrying a failed change publish; after these the 60 s pass is the retry. */
-const PUBLISH_RETRY_MS = [5_000, 15_000];
 /** With a streaming store a pass runs on every change; this is only the safety net. */
 const STREAM_FALLBACK_MS = 60_000;
 /** The same safety net while the store says its stream is up and subscribed: a drop wakes a pass at once. */
@@ -276,9 +220,6 @@ export const RESULT_RETENTION_MS = 15 * 60_000;
 const RESULT_SWEEP_EVERY_MS = 5 * 60_000;
 
 const ACTIVITY_LIMIT = 50;
-
-/** How often the linked owner's photo is looked up again. */
-const AVATAR_REFRESH_MS = 10 * 60_000;
 
 /** What a kind's handler is given once the gate has passed a message. */
 interface PhoneCall {

@@ -21,12 +21,21 @@ import {
 } from "./phone-view.js";
 import type { ChatModel } from "../fleet/chat-models.js";
 import { SPLIT_WORKERS, type SplitWorker } from "../fleet/work-split.js";
-import { PHONE_NATIVE_CAP, type NativeProjectChoice } from "../fleet/native-phone.js";
+import { NATIVE_PERMISSION_MODES, PHONE_NATIVE_CAP, type NativeProjectChoice } from "../fleet/native-phone.js";
 import { flag } from "../squeak/flags.js";
 import { seal } from "./remote-crypto.js";
 import { type RemoteConfig } from "./remote-types.js";
 import { type RemoteBridgeDependencies } from "./remote-deps.js";
 import type { RemoteBridge } from "./remote-bridge.js";
+
+export const ACTIVE_PUBLISH_MS = 3_000;
+export const IDLE_PUBLISH_MS = 60_000;
+/** A change publishes after this long, so a burst of snapshots becomes one write. */
+export const CHANGE_PUBLISH_DELAY_MS = 300;
+/** Even change-driven publishes keep this gap, to bound Firestore writes. */
+export const CHANGE_PUBLISH_MIN_GAP_MS = 1_500;
+/** Waits before retrying a failed change publish; after these the 60 s pass is the retry. */
+export const PUBLISH_RETRY_MS = [5_000, 15_000];
 
 /** What the moved code reads of the bridge: each member below is the bridge's own (not a copy). */
 export type PublishHost = Pick<
