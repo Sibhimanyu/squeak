@@ -1,0 +1,211 @@
+// Following a Task's handed turn: binding the working Task to the turn its text started, ending it done or blocked, a
+// stopped turn kept held, a turn that never showed up, and the one Room message a finished turn gets (05.5, moved out of
+// room-tasks.ts). It owns no state beyond what RoomTasks passes through `TaskTurnsHost`.
+
+import { isBusyStatus } from "../shared/chat-status.js";
+import { logger } from "../utils/logger.js";
+import { pondOf } from "./pond-of.js";
+import { stripAttachmentLines } from "./room-attachments.js";
+import { FINISH_ID_PREFIX, writeFinishLine, type FinishWriterPort } from "./room-finish.js";
+import { TASK_UNBOUND_MS, type RoomTask, type RoomTasksOptions } from "./room-task-types.js";
+import { firstSentence, oneLine, type TurnBase } from "./room-turns.js";
+import type { TaskState } from "../shared/room-documents.js";
+
+/** What following a turn asks of the RoomTasks that owns the Tasks. */
+export interface TaskTurnsHost {
+  o: RoomTasksOptions;
+  /** Background work in flight (the finish writers); `idle()` waits on it. */
+  inflight: Set<Promise<void>>;
+  now(): number;
+  get(id: string): { job: RoomTask; projectId: string } | null;
+  save(projectId: string, job: RoomTask): RoomTask;
+}
+
+export class TaskTurns {
+  constructor(private readonly host: TaskTurnsHost) {}
+
+  /**
+   * A person pressed Stop on this chat (08.5): every working Task it holds is marked stopped by them, so the turn
+   * ending as a stop leaves it held instead of blocked. Other ways a turn is stopped (a steer, an archive) pass no name.
+   */
+  noteStopped(sessionId: string, by: string): void {
+    for (const [projectId, job] of this.activeFor(sessionId)) {
+      job.stopped = { by, at: this.host.now() };
+      this.host.save(projectId, job);
+    }
+  }
+
+  reconcileSession(sessionId: string): void {
+    const s = this.host.o.store.getSession(sessionId);
+    if (!s) return;
+    for (const [projectId, job] of this.activeFor(sessionId)) this.reconcileJob(projectId, job);
+  }
+
+  activeFor(sessionId: string): Array<[string, RoomTask]> {
+    const out: Array<[string, RoomTask]> = [];
+    for (const p of this.host.o.store.listProjects()) {
+      for (const r of this.host.o.store.roomJobRows(p.id)) {
+        const j = JSON.parse(r.data) as RoomTask;
+        if (j.state === "working" && j.handedTo?.sessionId === sessionId) out.push([p.id, j]);
+      }
+    }
+    return out;
+  }
+
+  /** No turn matched a working Task: once its chat has stopped for `TASK_UNBOUND_MS` it did not finish, so it is blocked. */
+  private settleUnbound(projectId: string, job: RoomTask): RoomTask {
+    const to = job.handedTo;
+    if (!to || job.state !== "working" || job.stopped || this.host.now() - job.updatedAt < TASK_UNBOUND_MS) return job;
+    const session = this.host.o.store.getSession(to.sessionId);
+    if (session && !session.archivedAt && isBusyStatus(session.status)) return job;
+    job.state = "blocked";
+    return this.host.save(projectId, job);
+  }
+
+  /** Binds a working Task to the turn its text started, and follows that turn to its end. Saves only on change. */
+  reconcileJob(projectId: string, job: RoomTask): RoomTask {
+    const to = job.handedTo;
+    if (!to || job.state !== "working") return job;
+    const turns = this.host.o.room.sessionTurns(to.sessionId);
+    const want = oneLine(job.text);
+    const taken = new Set(
+      this.host.o.store
+        .roomJobRows(projectId)
+        .map((r) => (JSON.parse(r.data) as RoomTask).handedTo?.turnId)
+        .filter((x): x is string => !!x),
+    );
+    const turn = to.turnId
+      ? turns.find((t) => `${to.sessionId}:${t.turnId}` === to.turnId)
+      : turns.find(
+          (t) =>
+            t.startedAt >= job.updatedAt - 10_000 &&
+            (job.resumedAt !== undefined || oneLine(stripAttachmentLines(t.prompt)) === want) &&
+            !taken.has(`${to.sessionId}:${t.turnId}`),
+        );
+    if (!turn) return this.settleUnbound(projectId, job);
+    const before = JSON.stringify(job);
+    to.turnId = `${to.sessionId}:${turn.turnId}`;
+    delete job.resumedAt;
+    if (turn.endedAt !== undefined) {
+      const was = job.state as TaskState;
+      // A turn a person stopped leaves the Task held (still working, marked stopped), not blocked.
+      job.state = turn.outcome === "finished" ? "done" : job.stopped ? "working" : "blocked";
+      if (job.state === "done") delete job.stopped;
+      if (job.state === "done" && was !== "done") {
+        try {
+          // 19.2: ✅ on the card instead of a "finished" line.
+          this.host.o.room.react(job.messageId, to.duckId ?? to.sessionId, "✅");
+          this.host.o.onTaskDone?.(to.sessionId);
+        } catch {
+          // a title is never worth a Task's bookkeeping
+        }
+      }
+      const outcome = turn.reply ? firstSentence(turn.reply) : "";
+      if (outcome) job.result = outcome;
+      if (job.state === "done") this.settleFinish(projectId, job, turn);
+    }
+    return JSON.stringify(job) === before ? job : this.host.save(projectId, job);
+  }
+
+  /**
+   * A finished Task's one Room message. The Duck's own (posted during the turn) is the Task's summary; when it posted
+   * none, the host writes one from the turn's result on the Duck's behalf, once, and the Task's summary fills in place.
+   */
+  private settleFinish(projectId: string, job: RoomTask, turn: TurnBase): void {
+    const to = job.handedTo;
+    if (!to || turn.endedAt === undefined) return;
+    const own = this.host.o.store.duckRoomPosts(to.sessionId, turn.startedAt, turn.endedAt + 5_000).at(-1);
+    if (own) {
+      job.summary = own.text;
+      return;
+    }
+    const reply = turn.reply?.trim();
+    const writers = this.host.o.finishWriters;
+    if (!reply || !writers?.length) return;
+    const run = this.writeFinishFor(projectId, job.id, to.sessionId, job.text, reply, writers).finally(() =>
+      this.host.inflight.delete(run),
+    );
+    this.host.inflight.add(run);
+  }
+
+  /**
+   * A finished turn that began in the Room and is no Task (an @mention, a comment on a plan): the person asked in the
+   * Room, so the answer goes back there. The Duck's own post during the turn is the answer; without one the host writes
+   * it from the turn's reply on the Duck's behalf, once. The Duck's chat keeps the full turn.
+   */
+  settleRoomTurn(sessionId: string, turnId: string): void {
+    const writers = this.host.o.finishWriters;
+    if (!writers?.length) return;
+    const turn = this.host.o.room.sessionTurns(sessionId).find((t) => t.turnId === turnId);
+    if (!turn?.room || turn.endedAt === undefined || turn.outcome !== "finished") return;
+    const reply = turn.reply?.trim();
+    if (!reply) return;
+    const s = this.host.o.store.getSession(sessionId);
+    const project = s ? pondOf(this.host.o.store, s, { lenient: true }) : null;
+    if (!s || !project) return;
+    const key = `${sessionId}:${turnId}`;
+    // A Task's turn is settled with its Task.
+    for (const r of this.host.o.store.roomJobRows(project.id)) {
+      if ((JSON.parse(r.data) as RoomTask).handedTo?.turnId === key) return;
+    }
+    if (this.host.o.store.duckRoomPosts(sessionId, turn.startedAt, turn.endedAt + 5_000).length > 0) return;
+    // The asking message, not the "[Room] Name mentioned you:" line the Duck was woken with.
+    const asked = this.host.o.store
+      .roomPosts(project.id, { limit: 30 })
+      .filter((p) => p.authorKind === "person" && p.kind === "message" && p.at <= turn.startedAt + 2_000)
+      .at(-1);
+    // 21.2: the answer to a thread reply goes back into that thread.
+    const threadOf = this.host.o.room.activeThreadOf(sessionId);
+    const run = this.writeFinishFor(
+      project.id,
+      `t:${key}`,
+      sessionId,
+      asked?.text ?? turn.prompt,
+      reply,
+      writers,
+      threadOf,
+    ).finally(() => this.host.inflight.delete(run));
+    this.host.inflight.add(run);
+  }
+
+  private async writeFinishFor(
+    projectId: string,
+    taskId: string,
+    sessionId: string,
+    task: string,
+    reply: string,
+    writers: FinishWriterPort[],
+    threadOf?: string,
+  ): Promise<void> {
+    try {
+      const id = `${FINISH_ID_PREFIX}${taskId}`;
+      if (this.host.o.store.roomPostById(id)) return;
+      const line = await writeFinishLine(writers, { task, reply }, this.host.o.finishTimeoutMs ?? 12_000, (error) =>
+        logger.warn("finish message failed", { error: error instanceof Error ? error.message : String(error) }),
+      );
+      if (!line) return;
+      const { text, card } = line;
+      const s = this.host.o.store.getSession(sessionId);
+      if (!s) return;
+      this.host.o.room.post({
+        id,
+        projectId,
+        author: { kind: "agent", id: s.id, name: this.host.o.room.duckName(s) },
+        sessionId: s.id,
+        kind: "message",
+        text,
+        ...(card ? { card } : {}),
+        ...(threadOf ? { threadOf } : {}),
+        // Squeak wrote it for the Duck: it must not wake anyone it names.
+        noWake: true,
+      });
+      const fresh = this.host.get(taskId);
+      if (fresh && !fresh.job.summary) {
+        fresh.job.summary = card?.headline ?? text;
+        this.host.save(projectId, fresh.job);
+      }
+    } catch (error) {
+      logger.warn("finish message skipped", { error: String(error) });
+    }
+  }
+}
