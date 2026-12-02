@@ -121,7 +121,7 @@ struct RoomTaskCardView: View {
     @State private var hoverOwner = false
     @Environment(\.roomThreads) private var threads
 
-    private var needsYou: Bool { card.state == .blocked || (card.state == .waiting && card.approvalName != nil) }
+    private var needsYou: Bool { card.state == .blocked || card.needsYou || card.actions.contains(.approvePlan) || (card.state == .waiting && card.approvalName != nil) }
 
     /// The Duck that has the Task: its name is one hit target, like everywhere else in the Room.
     @ViewBuilder private var owner: some View {
@@ -159,8 +159,14 @@ struct RoomTaskCardView: View {
             }
             if let line = card.routing { routingLine(line).padding(.top, 4) }
             if let p = card.parentTitle { Text(verbatim: "Part of \(p)").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.top, 4) }
+            if let f = card.failureLine {
+                Text(verbatim: f).font(.system(size: 12)).foregroundStyle(card.needsYou ? Theme.negative : Theme.muted).padding(.top, 4)
+            }
+            if let f = card.filesLine {
+                Text(verbatim: f).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(2).padding(.top, 4)
+            }
             if let e = card.error { Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative).padding(.top, 4) }
-            if open != nil || card.trimmable || !card.actions.isEmpty {
+            if open != nil || card.trimmable || !card.actions.isEmpty || card.planSwitch != nil {
                 HStack(spacing: 8) {
                     if let open {
                         Button(action: open) {
@@ -175,9 +181,19 @@ struct RoomTaskCardView: View {
                         .buttonStyle(.squeakPlain).accessibilityLabel("Choose the messages this task carries")
                         .popover(isPresented: $trimming, arrowEdge: .bottom) { trimList }
                     }
+                    if card.actions.contains(.approvePlan) {
+                        Button("Approve plan") { act(card.taskId, .approvePlan, nil) }.buttonStyle(SmallButtonStyle(role: .primary))
+                    }
+                    if let first = card.planSwitch {
+                        Toggle("Plan first", isOn: Binding(get: { first }, set: { act(card.taskId, .planMode(first: $0), nil) }))
+                            .toggleStyle(.checkbox).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                            .help(card.planNote ?? "The duck posts a short plan and waits for your approval")
+                    }
                     if card.actions.contains(.continue) {
                         Button("Continue") { act(card.taskId, .continueTask, nil) }.buttonStyle(SmallButtonStyle(role: .secondary))
                     }
+                    if card.actions.contains(.resume) { Button("Resume") { act(card.taskId, .resume, nil) }.buttonStyle(SmallButtonStyle(role: .secondary)) }
+                    if card.actions.contains(.pause) { Button("Pause") { act(card.taskId, .pause, nil) }.buttonStyle(SmallButtonStyle(role: .quiet)) }
                     if card.actions.contains(.drop) { Button("Drop") { act(card.taskId, .drop, nil) }.buttonStyle(SmallButtonStyle(role: .quiet)) }
                 }
                 .padding(.top, 12)
