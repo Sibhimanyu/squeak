@@ -43,8 +43,18 @@ Split along the suggested seam, one file per PR, tests moved alongside.
     `PondRoomStore` is an `@Observable` environment-injected model over a Core `KeyedRegistry`; the host-free Room rules
     (`RoomVisit`, `RoomPostRules`, `RoomOwnerLine`) are in `SqueakMacCore/Room/RoomStoreRules.swift`. `PondRoomModel` stays
     app-side (it drives `RoomClient` and the stream). `RemoteArtifactsStore` is a keyed cache, not yet injected.
+  - 05.19 (Settings, Updates, Voice) done: `SettingsModel` (hot key, notification switches, update alerts, onboarding,
+    launch-at-login offer), `UpdatesModel` (owns `AppUpdater`, the one-notification-per-version rule, the "Updated to"
+    note, the install-wait resume) and `VoiceModel` (Settings › Phone calls' own state and PIN/persona actions) live in
+    `SqueakMac/Settings/`, are owned by `AppModel` (`settings`, `updates`, `voice`; no `.shared`) and injected at every
+    root. Core: `SettingsRules.swift` (keys, sidebar search, subtitles/aliases, hot-key footnote, update-alert decision,
+    highlight window, Plan first, Connections words) and `VoiceSettingsRules.swift` (`VoiceRules`, `VoicePinForm`).
+    `SettingsView.swift` and `VoiceSettingsView.swift` are split by section into `Settings/`. Not moved: `purgeCache`
+    and `cacheNotice` (they drive AppModel's cache and conversation maps), `saveUpdateRestore`/`restoreAfterUpdate`
+    (they read `location`, drafts and windows), the `UpdateInstallController` singleton (a view-facing install wait
+    that predates this). `ChannelsModel` still holds the daemon's voice state and saves.
 - `src/native/host.ts` (1,994), `store.ts` (1,577), `server.ts` (1,558) — routes, turn runner, persistence
 - `src/voice/memo-inbox.ts` (1,839) — transcription, storage, routing
 - `addons/conductor/registry.ts` (1,499) — reads vs writes vs migrations
-- Also over 1,000: `NativeHostClient.swift` (1,360), `VoiceSettingsView.swift` (1,291), `Channel.swift` (1,254),
+- Also over 1,000: `NativeHostClient.swift` (1,360), `Channel.swift` (1,254),
   `natural-voice.ts` (1,246), `inbound-flow.ts` (1,237), `ChannelsModel.swift` (1,214), `WorkbenchSidebar.swift` (1,062)
