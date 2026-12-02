@@ -33,7 +33,8 @@ const read = (file: string) => fs.readFileSync(path.join(src, file), "utf8");
 const RUNS_BINARY =
   /\b(?:execFile|execFileSync|spawn|spawnSync|exec|execSync)\(\s*["'`][^"'`]*\b(?:pmset|launchctl|caffeinate|osascript|networksetup|systemsetup|sudo)\b/;
 const MOCKS_CHILD_PROCESS = /vi\.mock\(\s*["'](?:node:)?child_process["']/;
-const REAL_SUPPORT_PATH = /Library\/Application Support\/(?:squeak|Squeak Mac)\b|"Application Support",\s*"(?:squeak|Squeak Mac)"/;
+const REAL_SUPPORT_PATH =
+  /Library\/Application Support\/(?:squeak|Squeak Mac)\b|"Application Support",\s*"(?:squeak|Squeak Mac)"/;
 
 describe("test safety scan", () => {
   it("scans the tests", () => {
@@ -48,7 +49,9 @@ describe("test safety scan", () => {
   });
 
   it("no test names the real Library/Application Support/squeak folder", () => {
-    const offenders = files.filter((file) => !(file in REAL_SUPPORT_PATH_ALLOWED) && REAL_SUPPORT_PATH.test(read(file)));
+    const offenders = files.filter(
+      (file) => !(file in REAL_SUPPORT_PATH_ALLOWED) && REAL_SUPPORT_PATH.test(read(file)),
+    );
     expect(offenders, "use a temp dir; see docs/agents/testing.md").toEqual([]);
   });
 

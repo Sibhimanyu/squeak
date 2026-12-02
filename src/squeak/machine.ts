@@ -34,12 +34,22 @@ export interface SqueakMachine {
   holdScreen?: (on: boolean) => void;
 }
 
-const noChild = (): ReturnType<Spawn> => ({ kill: () => true, on() { return this as never; }, pid: undefined });
+const noChild = (): ReturnType<Spawn> => ({
+  kill: () => true,
+  on() {
+    return this as never;
+  },
+  pid: undefined,
+});
 
 /** Every machine effect replaced with one that does nothing and reads "unavailable". */
 export function inertMachine(): Required<SqueakMachine> {
   return {
-    power: { read: async () => null, ruleInstalled: async () => false, set: async () => ({ ok: false, stderr: "inert" }) },
+    power: {
+      read: async () => null,
+      ruleInstalled: async () => false,
+      set: async () => ({ ok: false, stderr: "inert" }),
+    },
     lidSleepRun: async () => ({ ok: false, stdout: "", stderr: "inert" }),
     lidActionsRun: async () => ({ ok: false, stdout: "" }),
     controls: {

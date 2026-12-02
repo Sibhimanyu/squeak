@@ -11,6 +11,8 @@ afterAll(() => {
   const violations = [...guardViolations()];
   clearGuardViolations();
   if (violations.length > 0) {
-    throw new Error(`Test safety guard refused ${violations.length} call(s) in this file:\n  ${violations.join("\n  ")}`);
+    throw new Error(
+      `Test safety guard refused ${violations.length} call(s) in this file:\n  ${violations.join("\n  ")}`,
+    );
   }
 });

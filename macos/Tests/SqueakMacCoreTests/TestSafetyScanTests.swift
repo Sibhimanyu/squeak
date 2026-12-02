@@ -53,6 +53,6 @@ import Testing
         let (defaults, remove) = TestSandbox.makeDefaults()
         defer { remove() }
         defaults.set("x", forKey: "k")
-        #expect(UserDefaults(suiteName: "squeak.test.other") ?.string(forKey: "k") == nil)
+        #expect(UserDefaults(suiteName: "squeak.test.other")?.string(forKey: "k") == nil)
     }
 }

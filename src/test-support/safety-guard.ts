@@ -122,14 +122,16 @@ export function clearGuardViolations(): void {
 }
 
 function writeBlocked(op: string, target: string, root: string): Error {
-  return record(new Error(
-    `TEST SAFETY GUARD: ${op}(${JSON.stringify(target)}) would WRITE under the real machine location ${root}. ` +
-      `Tests must never touch the owner's real files. Fix: write under a temp dir (fs.mkdtempSync(path.join(os.tmpdir(), "x-"))), ` +
-      `or pass a temp path (SQUEAK_ENV_PATH, a support-dir argument, an injected store). ` +
-      `HOME is already a per-worker temp dir, so this path came from the real home computed another way ` +
-      `(os.userInfo(), a hard-coded "~/Library/Application Support/squeak" or an absolute /Users/... path). ` +
-      `Only if the test truly needs the real machine: allowRealMachine("why") from src/test-support/real-machine.ts.`,
-  ));
+  return record(
+    new Error(
+      `TEST SAFETY GUARD: ${op}(${JSON.stringify(target)}) would WRITE under the real machine location ${root}. ` +
+        `Tests must never touch the owner's real files. Fix: write under a temp dir (fs.mkdtempSync(path.join(os.tmpdir(), "x-"))), ` +
+        `or pass a temp path (SQUEAK_ENV_PATH, a support-dir argument, an injected store). ` +
+        `HOME is already a per-worker temp dir, so this path came from the real home computed another way ` +
+        `(os.userInfo(), a hard-coded "~/Library/Application Support/squeak" or an absolute /Users/... path). ` +
+        `Only if the test truly needs the real machine: allowRealMachine("why") from src/test-support/real-machine.ts.`,
+    ),
+  );
 }
 
 const WRITE_FLAG = /[wa+]/;
@@ -230,7 +232,8 @@ function wrapOpen(target: Record<string, unknown>, name: string, label: string):
 
 function copyProps(from: object, to: object): void {
   for (const key of Reflect.ownKeys(from)) {
-    if (key === "length" || key === "name" || key === "prototype" || key === Symbol.for("nodejs.util.promisify.custom")) continue;
+    if (key === "length" || key === "name" || key === "prototype" || key === Symbol.for("nodejs.util.promisify.custom"))
+      continue;
     const descriptor = Object.getOwnPropertyDescriptor(from, key);
     if (descriptor) Object.defineProperty(to, key, descriptor);
   }
@@ -275,11 +278,13 @@ function installSqliteGuard(): void {
 const LOOPBACK = new Set(["127.0.0.1", "localhost", "::1", "[::1]", "0.0.0.0", "::", "127.0.0.2"]);
 
 function liveConnectionError(host: string, port: number): Error {
-  return record(new Error(
-    `TEST SAFETY GUARD: connection to ${host}:${port} is the owner's LIVE ${port === 8477 ? "daemon" : "session host"}. ` +
-      `A test must start its own server (listen on port 0 and use the port it reports) or inject a fake client/fetch. ` +
-      `Only if the test truly needs the live machine: allowRealMachine("why") from src/test-support/real-machine.ts.`,
-  ));
+  return record(
+    new Error(
+      `TEST SAFETY GUARD: connection to ${host}:${port} is the owner's LIVE ${port === 8477 ? "daemon" : "session host"}. ` +
+        `A test must start its own server (listen on port 0 and use the port it reports) or inject a fake client/fetch. ` +
+        `Only if the test truly needs the live machine: allowRealMachine("why") from src/test-support/real-machine.ts.`,
+    ),
+  );
 }
 
 function ownServerOn(port: number): boolean {
@@ -390,7 +395,11 @@ const SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
 const DEFAULTS_WRITE = /^(write|delete|import|rename|remove)$/;
 
 /** Why `command args` must not run for real, or undefined when it may. Exported for the guard's tests. */
-export function blockedCommandReason(command: string, args: readonly string[] = [], viaShell = false): string | undefined {
+export function blockedCommandReason(
+  command: string,
+  args: readonly string[] = [],
+  viaShell = false,
+): string | undefined {
   const base = path.basename(command.trim().split(/\s+/)[0] ?? "");
   if ((BLOCKED_BINARIES as readonly string[]).includes(base)) return base;
   if (base === "defaults" && args.some((arg) => DEFAULTS_WRITE.test(arg))) return "defaults write";
@@ -404,21 +413,22 @@ export function blockedCommandReason(command: string, args: readonly string[] = 
 }
 
 function blockedShellScript(script: string): string | undefined {
-  const match = /(?:^|[\s;&|(`$/])(pmset|launchctl|caffeinate|osascript|sudo|networksetup|systemsetup)(?=$|[\s;&|)`])/.exec(
-    script,
-  );
+  const match =
+    /(?:^|[\s;&|(`$/])(pmset|launchctl|caffeinate|osascript|sudo|networksetup|systemsetup)(?=$|[\s;&|)`])/.exec(script);
   if (match) return match[1];
   if (/(?:^|[\s;&|(/])defaults\s+(write|delete|import|rename|remove)\b/.test(script)) return "defaults write";
   return undefined;
 }
 
 function commandBlocked(binary: string): Error {
-  return record(new Error(
-    `TEST SAFETY GUARD: a test process tried to run "${binary}" for real. That changes the owner's actual Mac ` +
-      `(power mode, launch agents, sleep, volume, Wi-Fi...). Fix: inject a runner into the code under test ` +
-      `(every machine-changing module takes one; see docs/agents/testing.md) or vi.mock("node:child_process") ` +
-      `in this test file. Only if the test truly needs the real machine: allowRealMachine("why") from src/test-support/real-machine.ts.`,
-  ));
+  return record(
+    new Error(
+      `TEST SAFETY GUARD: a test process tried to run "${binary}" for real. That changes the owner's actual Mac ` +
+        `(power mode, launch agents, sleep, volume, Wi-Fi...). Fix: inject a runner into the code under test ` +
+        `(every machine-changing module takes one; see docs/agents/testing.md) or vi.mock("node:child_process") ` +
+        `in this test file. Only if the test truly needs the real machine: allowRealMachine("why") from src/test-support/real-machine.ts.`,
+    ),
+  );
 }
 
 function assertCommandAllowed(command: unknown, args: unknown, options: unknown): void {
