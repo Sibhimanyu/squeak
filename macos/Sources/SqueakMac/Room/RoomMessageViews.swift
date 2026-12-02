@@ -413,7 +413,7 @@ struct RoomEventRow<Extra: View>: View {
 
     var body: some View {
         RoomRow(
-            first: true, avatar: { avatarView }, at: at, tap: open,
+            first: true, avatar: { avatarView }, at: at,
             header: { RoomNameLine(tag: nil, at: at) { headlineView } },
             content: {
                 if !text.isEmpty { RoomRowBody(text: text, name: name, muted: quiet, open: open) }

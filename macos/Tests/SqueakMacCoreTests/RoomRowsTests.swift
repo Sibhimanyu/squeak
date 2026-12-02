@@ -332,3 +332,61 @@ import Testing
         #expect(RoomRowPlan.openMenuLabel(for: kit, canOpen: false) == nil)
     }
 }
+
+@Suite struct RoomRowTargetsTests {
+    private let duck = RoomMessageAuthor.duck(nil, sessionId: "s1", fallbackName: "Sage 2", agent: nil)
+
+    @Test func clickTargetsBySenderKind() {
+        typealias P = RoomRowPlan
+        // Only a Duck's name and avatar open its chat, and only when there is a chat.
+        for part in P.ClickPart.allCases {
+            let expected: P.ClickResult = (part == .name || part == .avatar) ? .openChat : .nothing
+            #expect(P.click(part, sender: .duck, canOpen: true) == expected)
+            #expect(P.click(part, sender: .duck, canOpen: false) == .nothing)
+            for sender in [P.Sender.person, .you, .system] {
+                #expect(P.click(part, sender: sender, canOpen: true) == .nothing)
+            }
+        }
+        #expect(P.sender(of: duck) == .duck && P.sender(of: .person("Anya")) == .person && P.sender(of: .me) == .you)
+    }
+
+    @Test func pillShowsOnHoverOrFocusWithinAndTakesNoHeight() {
+        typealias P = RoomRowPlan
+        #expect(!P.pillVisible(hover: false, rowFocused: false, barFocused: false))
+        #expect(P.pillVisible(hover: true, rowFocused: false, barFocused: false))
+        #expect(P.pillVisible(hover: false, rowFocused: true, barFocused: false))
+        #expect(P.pillVisible(hover: false, rowFocused: false, barFocused: true))
+        let h = [false, true].flatMap { hv in [false, true].map { pill in P.rowHeight(content: 40, first: false, hover: hv, pill: pill) } }
+        #expect(Set(h).count == 1)
+    }
+
+    @Test func focusStepsWithinARunAndFallsThroughAtTheEnds() {
+        typealias P = RoomRowPlan
+        #expect(P.moveFocus(from: 0, count: 3, .down) == 1)
+        #expect(P.moveFocus(from: 2, count: 3, .up) == 1)
+        #expect(P.moveFocus(from: 0, count: 3, .up) == nil)
+        #expect(P.moveFocus(from: 2, count: 3, .down) == nil)
+        #expect(P.moveFocus(from: 0, count: 0, .down) == nil)
+        #expect(P.escape(from: .bar(1)) == .row)
+        #expect(P.escape(from: .row) == .row)
+        #expect(P.escape(from: nil) == nil)
+        #expect(!P.rowKeyActivates)
+    }
+
+    @Test func voiceOverActionsFollowThePillThenOpen() {
+        typealias P = RoomRowPlan
+        #expect(P.voiceOverActions(actions: [.reply, .makeTask, .copy], openLabel: "Open Sage 2").map(\.name) == ["Reply", "Make task", "Copy", "Open Sage 2"])
+        #expect(P.voiceOverActions(actions: [.copy], openLabel: nil) == [.copy])
+        #expect(P.voiceOverActions(actions: [.copy], openLabel: "Open Duck") == [.copy, .open("Open Duck")])
+    }
+
+    @Test func voiceOverLabelHasSenderFullTimeAndText() {
+        var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
+        let at: Int64 = 1_700_000_000_000 // 2023-11-14 22:13 UTC
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        #expect(RoomRowPlan.voiceOverLabel(name: "Anya", at: at, text: " Ship it ", now: now, calendar: cal) == "Anya, Today 22:13: Ship it")
+        #expect(RoomRowPlan.voiceOverLabel(name: "Anya", at: at, text: "", now: now, calendar: cal) == "Anya, Today 22:13")
+        let later = Date(timeIntervalSince1970: 1_700_000_000 + 3 * 86_400)
+        #expect(RoomRowPlan.fullTime(at, now: later, calendar: cal) == "Tue 14 Nov 22:13")
+    }
+}

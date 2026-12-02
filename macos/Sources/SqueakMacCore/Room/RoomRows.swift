@@ -156,6 +156,84 @@ public enum RoomRowPlan {
         return author.kind == .duck && !n.isEmpty ? "Open \(n)" : "Open Duck"
     }
 
+    // MARK: Click targets (18.5)
+
+    /// Who a row is from, for what a click does: a Duck, another person, you, or a system line.
+    public enum Sender: Equatable, Sendable, CaseIterable { case duck, person, you, system }
+    /// The three places on a row a click can land.
+    public enum ClickPart: Equatable, Sendable, CaseIterable { case name, avatar, body }
+    public enum ClickResult: Equatable, Sendable { case openChat, nothing }
+
+    public static func sender(of author: RoomMessageAuthor) -> Sender {
+        switch author.kind { case .duck: .duck; case .person: .person; case .me: .you }
+    }
+
+    /// The one table: only a Duck's name and avatar open its chat (when there is a chat to open). A person's avatar, your own
+    /// name, a system line and every row body do nothing; "Open chat" in the pill's ⋯ menu is the explicit way for the rest.
+    public static func click(_ part: ClickPart, sender: Sender, canOpen: Bool) -> ClickResult {
+        guard sender == .duck, canOpen else { return .nothing }
+        switch part { case .name, .avatar: return .openChat; case .body: return .nothing }
+    }
+
+    // MARK: Keyboard and VoiceOver (18.5)
+
+    /// Where keyboard focus can be inside one row: the row itself, then each pill button in order (Tab), the ⋯ last.
+    public enum Focus: Hashable, Sendable { case row, bar(Int) }
+
+    /// The pill shows on hover or when focus is anywhere in the row (the row or its pill): the same value for both.
+    public static func pillVisible(hover: Bool, rowFocused: Bool, barFocused: Bool) -> Bool { hover || rowFocused || barFocused }
+
+    /// Arrow keys move between the rows of one feed run. Nil at an end, so the key falls through to the system (Tab goes on).
+    public enum Step: Sendable { case up, down }
+    public static func moveFocus(from index: Int, count: Int, _ step: Step) -> Int? {
+        guard count > 0, (0..<count).contains(index) else { return nil }
+        let next = step == .up ? index - 1 : index + 1
+        return (0..<count).contains(next) ? next : nil
+    }
+
+    /// Esc inside the pill goes back to the row; Esc on the row leaves focus alone.
+    public static func escape(from focus: Focus?) -> Focus? {
+        if case .bar = focus { return .row }
+        return focus
+    }
+
+    /// Space and Return on a focused row do nothing (nothing destructive, nothing opens).
+    public static let rowKeyActivates = false
+
+    /// A VoiceOver custom action, one per pill action, plus Open when the row has somewhere to go.
+    public enum VoiceOverAction: Equatable, Sendable {
+        case reply, makeTask, copy, open(String)
+        public var name: String {
+            switch self {
+            case .reply: Action.reply.rawValue
+            case .makeTask: Action.makeTask.rawValue
+            case .copy: Action.copy.rawValue
+            case .open(let label): label
+            }
+        }
+    }
+
+    /// Reply, Make task, Copy as the pill has them, then Open chat when `openLabel` is set.
+    public static func voiceOverActions(actions: [Action], openLabel: String?) -> [VoiceOverAction] {
+        var out = actions.map { a -> VoiceOverAction in
+            switch a { case .reply: .reply; case .makeTask: .makeTask; case .copy: .copy }
+        }
+        if let openLabel { out.append(.open(openLabel)) }
+        return out
+    }
+
+    /// "Today 15:02" or "Mon 30 Nov 15:02": the full time VoiceOver reads even where the visible time shows only on hover.
+    public static func fullTime(_ at: Int64, now: Date = Date(), calendar: Calendar = .current) -> String {
+        "\(RoomRipples.dayLabel(at, now: now, calendar: calendar)) \(RoomRipples.clock(at, calendar: calendar))"
+    }
+
+    /// "Anya, Today 15:02: the words". An empty text reads the sender and time only.
+    public static func voiceOverLabel(name: String, at: Int64, text: String, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let head = "\(name), \(fullTime(at, now: now, calendar: calendar))"
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return body.isEmpty ? head : "\(head): \(body)"
+    }
+
     // MARK: Delivery
 
     /// Under your own row: nothing once sent, "Sending…" while it goes, "Not sent" with Retry when it failed.
