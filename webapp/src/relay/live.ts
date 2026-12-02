@@ -6,6 +6,7 @@
 // that comes back reads once, so nothing missed is lost. No live service configured: "polling", the same 30 s read.
 
 import { ACCOUNT_HEADER, type FetchLike } from "./client.js";
+import type { SignalEvent } from "./room-signals.js";
 
 export type Connection = "live" | "reconnecting" | "polling";
 
@@ -25,6 +26,8 @@ export interface LiveOptions {
   /** Something may have changed: read the lists again. */
   onChange(): void;
   onState(state: Connection): void;
+  /** A `here` or `typing` event of a Pond's Room (19.10); never a reason to read the lists again. */
+  onSignal?(event: SignalEvent): void;
   fetch?: FetchLike;
   random?: () => number;
 }
@@ -94,6 +97,23 @@ export function createLive(o: LiveOptions): Live {
     down();
   };
 
+  const signal = (name: string, block: string): void => {
+    const raw = /^data:\s*(.+)$/m.exec(block)?.[1];
+    if (!raw || !o.onSignal) return;
+    try {
+      const d = JSON.parse(raw) as { pond?: unknown; user?: unknown; ttlMs?: unknown };
+      if (typeof d.pond !== "string" || typeof d.user !== "string") return;
+      o.onSignal({
+        kind: name as "here" | "typing",
+        pond: d.pond,
+        user: d.user,
+        ...(typeof d.ttlMs === "number" ? { ttlMs: d.ttlMs } : {}),
+      });
+    } catch {
+      // a malformed event is ignored
+    }
+  };
+
   const handle = (s: Stream, name: string): void => {
     if (name === "hello") {
       if (current !== s) {
@@ -148,7 +168,8 @@ export function createLive(o: LiveOptions): Live {
             const block = buffer.slice(0, cut);
             buffer = buffer.slice(cut + 2);
             const name = /^event:\s*(.+)$/m.exec(block)?.[1]?.trim();
-            if (name) handle(stream, name);
+            if (name === "here" || name === "typing") signal(name, block);
+            else if (name) handle(stream, name);
           }
         }
       } catch {

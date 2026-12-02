@@ -44,6 +44,8 @@ export interface AppProps {
   router: Router;
   /** The `squeak-live` base URL; null reads the lists every 30 s instead. */
   liveBase?: string | null;
+  /** The relay's base URL, for the Room's read marker (19.10); absent: the browser's own marker only. */
+  relayBase?: string | null;
   /** The fetch the live stream uses (tests); the page's own by default. */
   liveFetch?: FetchLike;
   /** Where this browser's device key is kept (IndexedDB); tests pass an in-memory one. */
@@ -72,7 +74,7 @@ function PeopleHost(
   ) : null;
 }
 
-export function App({ auth, relay, router, liveBase = null, liveFetch, vault, seen, mac }: AppProps) {
+export function App({ auth, relay, router, liveBase = null, relayBase = null, liveFetch, vault, seen, mac }: AppProps) {
   const state: AuthState = useSubscribed(auth.state, auth.subscribe);
   const route: Route = useSubscribed(router.current, router.subscribe);
   const onMac = mac ?? isMac(navigator);
@@ -109,6 +111,7 @@ export function App({ auth, relay, router, liveBase = null, liveFetch, vault, se
             relay,
             token,
             liveBase,
+            relayBase,
             // This browser is a device of the account: its key is made once and kept, and the Owner's Mac seals Pond keys to it.
             device: createDevice({ relay, token, userId, vault: keyVault }),
             seen: seen ?? defaultSeen(),
@@ -116,7 +119,7 @@ export function App({ auth, relay, router, liveBase = null, liveFetch, vault, se
             onSignedOut: () => auth.signOut(),
           })
         : null,
-    [relay, token, userId, liveBase, liveFetch, auth, keyVault, seen],
+    [relay, token, userId, liveBase, relayBase, liveFetch, auth, keyVault, seen],
   );
   const ponds = useStore(store);
   const seenStore = seen ?? defaultSeen();
@@ -204,6 +207,7 @@ export function App({ auth, relay, router, liveBase = null, liveFetch, vault, se
             pond={ponds.overview.ponds.find((p) => p.pondId === route.pondId)}
             deletedName={ponds.deleted[route.pondId]}
             session={store.session(route.pondId)}
+            signals={store.signals(route.pondId)}
             connection={ponds.connection}
             needsYou={ponds.needsYou}
             onSeen={() => store.markSeen(route.pondId)}

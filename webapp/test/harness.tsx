@@ -116,6 +116,7 @@ export function bootApp(
         relay={relay}
         router={router}
         liveBase={o.presence || o.liveFetch ? "https://live.example.test" : null}
+        relayBase={o.liveFetch ? CONFIG.relayBase : null}
         {...(o.liveFetch ? { liveFetch: o.liveFetch } : o.presence ? { liveFetch } : {})}
         vault={vault}
         seen={seen}

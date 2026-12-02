@@ -10,6 +10,15 @@ export const NOT_SENT = "Not sent";
 export const RETRY = "Retry";
 export const JUMP_TO_LATEST = "Jump to latest";
 export const NEW_DIVIDER = "New";
+
+/** "Asha is typing…" for one, two names for two, a plain count line beyond. First names only. */
+export function typingLine(names: readonly string[]): string {
+  if (names.length === 0) return "";
+  if (names.length === 1) return `${names[0]} is typing…`;
+  if (names.length === 2) return `${names[0]} and ${names[1]} are typing…`;
+  return "Several people are typing…";
+}
+export const hereLabel = (names: readonly string[]): string => `Here now: ${names.join(", ")}`;
 export const NO_ONE_CALLED_TITLE = "Mention someone";
 
 /** Under a Member's message the Owner's Mac has not answered yet. `owner` is the Owner's first name, when known. */
