@@ -114,7 +114,12 @@ export function DuckScreen(props: DuckScreenProps) {
                   <li key={item.id} class={`msg${item.mine ? " mine" : ""}`} data-item={item.id}>
                     {item.mine ? null : <Avatar name={item.author} small />}
                     <div class="bubble">
-                      {item.mine ? null : <span class="who">{item.author}</span>}
+                      {item.mine ? null : item.chip ? (
+                        <span class="who" data-chip>
+                          {item.chip.name}
+                          {item.chip.tag ? <span class="tag">{item.chip.tag}</span> : null}
+                        </span>
+                      ) : null}
                       <p>{item.text}</p>
                       {item.mine ? null : <span class="meta">{age(now, item.at)}</span>}
                     </div>
