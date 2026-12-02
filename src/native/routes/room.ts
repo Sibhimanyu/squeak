@@ -2,6 +2,7 @@
 // its ladder unchanged. It owns parsing and error sentences only; the Room does the work. The live stream and the
 // attachment download stay in the ladder (they write their own bytes); Task routes are in tasks.ts.
 import { HttpError, json } from "../../shared/router.js";
+import { parseActionKey } from "../action-key.js";
 import { RoomError, type Room } from "../room.js";
 import { ROOM_ATTACH_BODY_BYTES } from "../room-attachments.js";
 import { roomMoments } from "../room-moments.js";
@@ -69,10 +70,12 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
     if (!store.getProject(id)) throw new HttpError(404, "no such project");
     const b = await c.body(ROOM_ATTACH_BODY_BYTES);
     const unknown = Object.keys(b).filter(
-      (k) => k !== "text" && k !== "level" && k !== "attachments" && k !== "replyTo",
+      (k) => k !== "text" && k !== "level" && k !== "attachments" && k !== "replyTo" && k !== "key",
     );
     if (b.replyTo !== undefined && typeof b.replyTo !== "string") throw new HttpError(400, "replyTo must be text");
     if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
+    // 21.7a: a keyed post is `c-<key>`, so a retry finds the stored post and returns it (never a second post).
+    const key = parseActionKey(b.key);
     if (b.level !== undefined && b.level !== "room" && b.level !== "agents") {
       throw new HttpError(400, "level must be room or agents");
     }
@@ -83,6 +86,7 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
         b.level === "agents" ? "agents" : "room",
         b.attachments,
         b.replyTo as string | undefined,
+        key ? `c-${key}` : undefined,
       );
       return json({ post: room.toPosts(id, [post])[0] }, 201);
     } catch (error) {

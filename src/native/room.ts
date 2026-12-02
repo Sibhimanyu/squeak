@@ -865,8 +865,13 @@ export class Room extends EventEmitter {
     level: RoomLevel = "room",
     attachments?: unknown,
     replyTo?: string,
+    /** 21.7a: the id a client key gave the post; a retry of the same key finds the stored post. */
+    id?: string,
   ): RoomPostRow {
+    const taken = id ? this.store.roomPostById(id) : undefined;
+    if (taken && taken.projectId !== projectId) throw new RoomError("That key was already used in another pond.");
     return this.post({
+      ...(id ? { id } : {}),
       ...(attachments !== undefined ? { attachments } : {}),
       ...(replyTo ? { replyTo } : {}),
       projectId,

@@ -5,6 +5,7 @@
 import { checkWorkSplit, splitBrief } from "../../fleet/work-split.js";
 import { isWaitingStatus } from "../../shared/chat-status.js";
 import { HttpError, json } from "../../shared/router.js";
+import { parseActionKey } from "../action-key.js";
 import type { GitActions } from "../git-actions.js";
 import type { SessionHost } from "../host.js";
 import { PlacementError } from "../placement.js";
@@ -58,6 +59,13 @@ export function registerSessionRoutes(routes: NativeRoutes, d: SessionRouteDeps)
       throw new HttpError(400, "decision must be allow, deny or allowEditsForChat");
     if (b.scope !== undefined && b.scope !== "session") throw new HttpError(400, "scope must be session");
     if (b.rule !== undefined && b.scope !== "session") throw new HttpError(400, "rule needs scope session");
+    // 21.7a: a keyed answer is given once. The same key again is a quiet no-op with the same success shape (not 409).
+    const key = parseActionKey(b.key);
+    const scope = `request:${c.params.id!}`;
+    if (key) {
+      const done = store.idempotencyGet(scope, key);
+      if (done !== undefined) return json(JSON.parse(done) as object);
+    }
     const rule = host.respond(c.params.id!, {
       decision: b.decision,
       ...(b.scope === "session" ? { scope: "session" as const } : {}),
@@ -65,7 +73,9 @@ export function registerSessionRoutes(routes: NativeRoutes, d: SessionRouteDeps)
       ...(typeof b.message === "string" ? { message: b.message } : {}),
       ...(b.answers !== undefined ? { answers: b.answers } : {}),
     });
-    return json(rule ? { ok: true, rule } : { ok: true });
+    const answered = rule ? { ok: true, rule } : { ok: true };
+    if (key) store.idempotencyPut(scope, key, JSON.stringify(answered), Date.now());
+    return json(answered);
   });
   routes.route("GET", "/native/sessions/:id/ducklings/:duckling", (c) => {
     const id = c.params.id!;
