@@ -37,6 +37,7 @@ import { Quota } from "../utils/quota.js";
 import { instructionFilesNote } from "./instruction-files.js";
 import { check as checkVoice, renderCard, limitStopLine, RULE, startedLine } from "./room-voice.js";
 import { flag } from "../squeak/flags.js";
+import { TASK_FOLDER_TOOLS, TASK_FOLDER_TOOL_NAMES, TaskFolderError, wrapTaskFile } from "./room-task-folder.js";
 import { readRoomCard, ROOM_CARD_LIMITS, ROOM_CARD_STATUSES, type RoomCard } from "../shared/pond-documents.js";
 import type { DiffCommentRow, NativeStore } from "./store.js";
 import { NO_CHANGES, NO_STREAMS } from "./version-history.js";
@@ -567,7 +568,9 @@ function cardOfArgs(args: Record<string, unknown>): RoomCard {
 /** The plain rendering of a card (moved to RoomVoice so the model-written lines share it). */
 export { renderCard };
 
-const READ_ONLY = new Set([...TOOLS, ...PLACEMENT_TOOLS].filter((t) => t.readOnly).map((t) => t.name));
+const READ_ONLY = new Set(
+  [...TOOLS, ...PLACEMENT_TOOLS, ...TASK_FOLDER_TOOLS].filter((t) => t.readOnly).map((t) => t.name),
+);
 
 /** A Squeak tool that only reads or writes into Squeak itself: allowed in every chat, whatever its role says (22.8). */
 export function isSqueakReadOnlyTool(toolName: string): boolean {
@@ -579,7 +582,7 @@ export function isSqueakReadOnlyTool(toolName: string): boolean {
 export function isSqueakTool(toolName: string): boolean {
   if (!toolName.startsWith(MCP_TOOL_PREFIX)) return false;
   const name = currentToolName(toolName.slice(MCP_TOOL_PREFIX.length));
-  return TOOLS.some((t) => t.name === name) || PLACEMENT_NAMES.has(name);
+  return TOOLS.some((t) => t.name === name) || PLACEMENT_NAMES.has(name) || TASK_FOLDER_TOOL_NAMES.has(name);
 }
 const SUBAGENT_BARRED = new Set(["start_chat", "hand_off"]);
 
@@ -902,6 +905,10 @@ export class AgentTools {
         return this.readRoom(s, args);
       case "remember":
         return this.noteToNotebook(s, args);
+      case "task_files":
+      case "task_file_read":
+      case "task_file_add":
+        return this.taskFolderTool(s, name, args);
       case "open_jobs":
         return this.openTasks(s);
       case "claim_job":
@@ -1151,6 +1158,41 @@ export class AgentTools {
       return r.added ? "Saved to the pond's Memory." : "That was already in Memory.";
     } catch (error) {
       if (error instanceof NotebookError) throw new ToolError(error.message);
+      throw error;
+    }
+  }
+
+  /** 19.16 (flag `taskFolder`): list, read or add to the folder of the Task this chat is working. Off: an unknown tool. */
+  private taskFolderTool(s: SessionRow, name: string, args: Record<string, unknown>): string {
+    if (!flag("taskFolder")) throw new ToolError(`Unknown tool ${name}.`);
+    const folders = this.deps.tasks?.folders;
+    if (!folders) throw new ToolError("Task folders aren't available here.");
+    const working = this.deps.tasks!.workingTaskOf(s.id);
+    if (!working) throw new ToolError("You have no task from the room, so there is no task folder to use.");
+    const id = working.task.id;
+    const duck = this.deps.store.duckBySession(s.id);
+    try {
+      if (name === "task_files") {
+        const files = folders.list(id);
+        return files.length === 0
+          ? "No files yet."
+          : files.map((f) => `${f.name} (${f.bytes} bytes, by ${f.by})`).join("\n");
+      }
+      if (name === "task_file_read") {
+        const got = folders.read(id, typeof args.name === "string" ? args.name : "");
+        if (!got) throw new ToolError("No such file in this task's folder; task_files lists them.");
+        return wrapTaskFile(String(args.name).trim(), got.by, got.text);
+      }
+      const by = { key: duck?.id ?? s.id, name: duck?.name ?? s.title ?? "A Duck" };
+      const r = folders.add(
+        id,
+        typeof args.name === "string" ? args.name : "",
+        typeof args.text === "string" ? args.text : "",
+        by,
+      );
+      return `${r.replaced ? "Replaced" : "Saved"} ${r.name} (${r.bytes} bytes) in this task's folder.`;
+    } catch (error) {
+      if (error instanceof TaskFolderError) throw new ToolError(error.message);
       throw error;
     }
   }
@@ -1698,12 +1740,18 @@ export async function handleMcpMessage(
       return ok({});
     case "tools/list":
       return ok({
-        tools: [...TOOLS, ...(ducksOwnBranch() ? PLACEMENT_TOOLS : [])].map(roomCardsAdvertised).map((t) => ({
-          name: t.name,
-          description: t.description,
-          inputSchema: t.inputSchema,
-          annotations: { readOnlyHint: t.readOnly },
-        })),
+        tools: [
+          ...TOOLS,
+          ...(ducksOwnBranch() ? PLACEMENT_TOOLS : []),
+          ...(flag("taskFolder") ? TASK_FOLDER_TOOLS : []),
+        ]
+          .map(roomCardsAdvertised)
+          .map((t) => ({
+            name: t.name,
+            description: t.description,
+            inputSchema: t.inputSchema,
+            annotations: { readOnlyHint: t.readOnly },
+          })),
       });
     case "tools/call": {
       const name = req.params?.name;

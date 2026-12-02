@@ -154,6 +154,15 @@ export const FLAGS = [
     stage: "beta",
     parse: "on-word",
   },
+  {
+    name: "taskFolder",
+    env: "SQUEAK_TASK_FOLDER",
+    default: false,
+    description:
+      "Each Task has a folder of small text files (plans, notes, findings, deliverables) that any Duck working on it reads and adds to with the agent tools task_files, task_file_read and task_file_add (spec 19.16); the Task lists them as files. Off, those tools are not listed or answered, nothing is written and the Task lists no files.",
+    stage: "beta",
+    parse: "on-word",
+  },
 ] as const satisfies readonly FlagDefinition[];
 
 export type FlagName = (typeof FLAGS)[number]["name"];

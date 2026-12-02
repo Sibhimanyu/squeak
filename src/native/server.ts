@@ -1,4 +1,5 @@
 import { flag } from "../squeak/flags.js";
+import { TaskFolders } from "./room-task-folder.js";
 import { classify, isBusyStatus, isWaitingStatus } from "../shared/chat-status.js";
 import { buildDirectory, type DirSession, type PondDirectory } from "../flotilla/directory.js";
 import { AgentSettings } from "./agent-settings.js";
@@ -249,6 +250,7 @@ export class NativeServer {
         send: (id, text, o) => host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) }),
         newThread: (projectId, text, title, attach) => this.starter.taskThread(projectId, text, title, attach),
         notebook: (projectId) => this.notebook.forBriefing(projectId),
+        ...(options.supportDir ? { folders: new TaskFolders(options.supportDir) } : {}),
         start: (spec) => this.starter.startDuck(spec),
         roles: (projectId) => this.starter.roles(projectId).roles,
         newBranch: (projectId, text) => this.starter.newBranch(projectId, text),

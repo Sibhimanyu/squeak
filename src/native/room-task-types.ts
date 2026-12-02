@@ -7,6 +7,7 @@ import type { FinishWriterPort } from "./room-finish.js";
 import type { Room } from "./room.js";
 import type { DuckRow, NativeStore } from "./store.js";
 import type { SessionRow } from "./types.js";
+import type { TaskFileRef, TaskFolders } from "./room-task-folder.js";
 import type { TaskDocumentRef, TaskState } from "../shared/room-documents.js";
 
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
@@ -41,6 +42,8 @@ export interface RoomTaskItem extends RoomTask {
   open?: { sessionId: string; turnId?: string };
   /** 19.12 (flag `roomPostThreads`): the plan and Pads the Task's Duck made, newest first, no bodies. Additive; absent with none. */
   documents?: TaskDocumentRef[];
+  /** 19.16 (flag `taskFolder`): the Task folder's files, by name. Additive; absent with none. */
+  files?: TaskFileRef[];
 }
 
 export interface TaskThreadRef {
@@ -200,6 +203,8 @@ export interface RoomTasksOptions {
    */
   notebook?: (projectId: string) => string | null | undefined;
   call?: TitleModelCall;
+  /** 19.16 (flag `taskFolder`): the Tasks' folders (`<support dir>/task-folders`); absent: no Task has one. */
+  folders?: TaskFolders;
   /** A Task just finished in this chat (once per finish): the host looks at the chat's title again. */
   onTaskDone?: (sessionId: string) => void;
   /** The decider that routes a new Task; default: local similarity plus `deciderModel`. */
