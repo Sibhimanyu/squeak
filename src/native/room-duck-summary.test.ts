@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { AgentTools, TOOLS } from "./agent-tools.js";
 import { Room } from "./room.js";
@@ -63,6 +63,7 @@ function rig(writers: SummaryWriterPort[] = []) {
 }
 
 describe("Duck-to-Duck posts carry a summary and the whole message", () => {
+  afterEach(() => vi.unstubAllEnvs());
   it("hand_off stores its summary and body and points at the receiving chat", async () => {
     const r = rig();
     const quill = r.duck("Quill");
@@ -90,6 +91,9 @@ describe("Duck-to-Duck posts carry a summary and the whole message", () => {
   });
 
   it("writes a missing summary in the background with the first writer that answers, then announces it", async () => {
+    vi.stubEnv("SQUEAK_HANDOVER_NOTE", "off"); // the note would ask the writers too
+    vi.stubEnv("SQUEAK_ROOM_CARDS", "off"); // the writer is asked for prose, once
+    vi.stubEnv("SQUEAK_ROOM_POST_THREADS", "off"); // no reaction update beside the summary one
     const asked: string[] = [];
     const failing: SummaryWriterPort = { write: async () => null };
     const haiku: SummaryWriterPort = {

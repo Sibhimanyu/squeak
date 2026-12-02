@@ -18,7 +18,7 @@ afterEach(async () => {
 });
 
 async function rig(flagOn: boolean) {
-  if (flagOn) process.env.SQUEAK_ROOM_POST_THREADS = "on";
+  process.env.SQUEAK_ROOM_POST_THREADS = flagOn ? "on" : "off";
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "task-docs-"));
   const store = new NativeStore(":memory:");
   const host = new SessionHost({ store } as any);
@@ -103,7 +103,7 @@ describe("Task documents (19.12, flag roomPostThreads)", () => {
     const on = await rig(true);
     expect("documents" in on.item()).toBe(false);
     expect("documents" in taskDocOf(on.item())!).toBe(false);
-    delete process.env.SQUEAK_ROOM_POST_THREADS;
+    process.env.SQUEAK_ROOM_POST_THREADS = "off";
     const off = await rig(false);
     off.post("plan", "Spec", 1000);
     expect("documents" in off.item()).toBe(false);

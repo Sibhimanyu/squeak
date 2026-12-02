@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TOOLS } from "./agent-tools.js";
 import { SessionHost } from "./host.js";
@@ -292,6 +292,9 @@ describe("Questions reach the Room", () => {
 });
 
 describe("post_to_room refusal", () => {
+  // These post prose, so cards (on by default) are pinned off.
+  beforeEach(() => void vi.stubEnv("SQUEAK_ROOM_CARDS", "off"));
+  afterEach(() => vi.unstubAllEnvs());
   async function server() {
     const r = rig();
     const tokenPath = path.join(r.dir, "hook-token");

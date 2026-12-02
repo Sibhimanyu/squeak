@@ -50,7 +50,7 @@ describe("hand-off summary as a card (17.3)", () => {
   });
 
   it("flag off calls the model for prose once", async () => {
-    delete process.env.SQUEAK_ROOM_CARDS;
+    process.env.SQUEAK_ROOM_CARDS = "off";
     const m = model([JSON.stringify(GOOD)]);
     expect(await writeSummaryLine([m.writer], MESSAGE, 1000)).toEqual({ summary: PROSE });
     expect(m.asks).toEqual([undefined]);

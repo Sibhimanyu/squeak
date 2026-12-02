@@ -254,7 +254,7 @@ describe("RoomTrace lines as cards (17.3, flag roomCards)", () => {
   });
 
   it("flag off asks the model for prose, exactly as before", async () => {
-    delete process.env.SQUEAK_ROOM_CARDS;
+    process.env.SQUEAK_ROOM_CARDS = "off";
     const m = model([JSON.stringify(CARD)]);
     const r = rig(1, { writers: m.writers });
     const s = r.chat("Upma");

@@ -194,8 +194,8 @@ describe("SqueakNativeObserver context percent (21.16)", () => {
     expect(byId.get(codex.id)).toBeNull();
   });
 
-  it("flag off (default): the percent stays null so nothing else changes", () => {
-    delete process.env.SQUEAK_HANDOVER_NOTE;
+  it("flag off: the percent stays null so nothing else changes", () => {
+    process.env.SQUEAK_HANDOVER_NOTE = "off";
     const { store, observer, dir } = setup();
     const s = store.createSession({ cwd: dir, agent: "claude", model: "opus", permissionMode: "default" });
     store.appendMessage(s.id, "agent", "assistant", usage(100_000));

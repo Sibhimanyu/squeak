@@ -101,7 +101,7 @@ describe("edit and delete your own posts", () => {
   });
 
   it("flag off: edit and delete are refused and the served post is unchanged", () => {
-    delete process.env.SQUEAK_ROOM_POST_THREADS;
+    process.env.SQUEAK_ROOM_POST_THREADS = "off";
     const r = rig();
     const p = r.room.personPost(r.pid, "hello");
     expect(() => r.room.editPost(p.id, { kind: "person", id: "owner" }, "x")).toThrow(RoomError);
