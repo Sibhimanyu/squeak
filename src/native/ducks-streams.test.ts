@@ -72,7 +72,11 @@ async function start() {
   const call = async (method: string, url: string, body?: unknown) => {
     const res = await fetch(`http://127.0.0.1:${port}${url}`, {
       method,
-      headers: { "x-squeak-token": token, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+      headers: {
+        connection: "close",
+        "x-squeak-token": token,
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     const text = await res.text();
@@ -84,7 +88,7 @@ async function start() {
     const endpoint = server.mcpEndpoint(sessionId)!;
     const res = await fetch(endpoint.url, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${endpoint.token}` },
+      headers: { connection: "close", "content-type": "application/json", authorization: `Bearer ${endpoint.token}` },
       body: JSON.stringify(body),
     });
     return ((await res.json()) as { result: T }).result;

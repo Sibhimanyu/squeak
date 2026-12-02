@@ -60,7 +60,8 @@ async function start() {
       close: async () => {},
     }),
   });
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") });
+  // gitUser given: settings spawn no sync `git config` on the event loop shared with the server.
+  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws"), gitUser: "tester" });
   const actions = new GitActions({
     store,
     workspaces,
@@ -81,7 +82,13 @@ async function start() {
   const call = async (method: string, url: string, body?: unknown) => {
     const res = await fetch(`http://127.0.0.1:${port}${url}`, {
       method,
-      headers: { "x-squeak-token": token, ...(body !== undefined ? { "content-type": "application/json" } : {}) },
+      // One connection per request: a keep-alive socket idles while the test shells out to git (a stalled launch can
+      // outlast the server's keep-alive), and reusing it is what reset the connection.
+      headers: {
+        connection: "close",
+        "x-squeak-token": token,
+        ...(body !== undefined ? { "content-type": "application/json" } : {}),
+      },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
     const text = await res.text();
@@ -196,20 +203,24 @@ describe("Main, a git pond's own folder", () => {
   });
 
   it("answers /native/projects fast while git hangs, then has the branch once it returns", async () => {
-    const slow = (): Promise<string | null> => new Promise((r) => setTimeout(() => r("main"), 1500));
-    const t0 = Date.now();
-    expect(await mainBranchSoon("/hung/repo", { budgetMs: 50, run: slow })).toBeNull();
-    expect(Date.now() - t0).toBeLessThan(500);
+    // A git that answers only when the test lets it, so no wall-clock decides anything.
+    let release!: () => void;
+    const slow = (): Promise<string | null> =>
+      new Promise((r) => {
+        release = () => r("main");
+      });
+    // The budget runs out while git is still pending: the ask answers null instead of waiting for it.
+    expect(await mainBranchSoon("/hung/repo", { budgetMs: 1, run: slow })).toBeNull();
     // an ask that comes while the first is still running does not start another git
     let runs = 0;
     const counted = (): Promise<string | null> => {
       runs++;
       return slow();
     };
-    await mainBranchSoon("/hung/repo", { budgetMs: 10, run: counted });
+    await mainBranchSoon("/hung/repo", { budgetMs: 1, run: counted });
     expect(runs).toBe(0);
-    await new Promise((r) => setTimeout(r, 1700));
-    expect(await mainBranchSoon("/hung/repo", { budgetMs: 10, run: slow })).toBe("main");
+    release();
+    expect(await mainBranchSoon("/hung/repo", { budgetMs: 1, run: slow })).toBe("main");
   });
 
   it("serves a stale branch at once and refreshes it behind the request", async () => {
@@ -219,7 +230,8 @@ describe("Main, a git pond's own folder", () => {
     branch = "b";
     const later = Date.now() + 10_000;
     expect(await mainBranchSoon("/stale/repo", { run, now: later })).toBe("a");
-    await new Promise((r) => setTimeout(r, 20));
+    // The refresh runs behind the request: let every queued promise step finish, no timer.
+    await new Promise((r) => setImmediate(r));
     expect(await mainBranchSoon("/stale/repo", { run, now: later })).toBe("b");
   });
 
