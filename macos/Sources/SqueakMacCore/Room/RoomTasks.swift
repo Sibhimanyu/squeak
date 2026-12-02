@@ -565,7 +565,7 @@ extension RoomTasks {
 
 // MARK: - Place (where a job's work happens)
 
-/// The chip under an offer: "\u{2192} on <branch>" or "\u{2192} new stream <branch>", with what Change may pick.
+/// The chip under an offer: "Works in <stream>" or "Works in new stream <name>", with what Change may pick.
 public struct RoomPlaceChip: Sendable, Equatable {
     public var text: String
     public var place: RoomTaskPlace
@@ -598,8 +598,8 @@ public enum RoomPlaces {
 
     public static func chipText(_ place: RoomTaskPlace) -> String {
         switch place {
-        case .stream(_, let b): "\u{2192} on \(b)"
-        case .new(let b): "\u{2192} new stream \(b)"
+        case .stream(_, let b): "Works in \(b)"
+        case .new(let b): "Works in new stream \(b)"
         }
     }
 
@@ -649,18 +649,18 @@ public enum RoomPlaces {
         return String(words.joined(separator: "-").prefix(40)).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
     }
 
-    /// A sentence when the name cannot be a new stream's branch (git's `check-ref-format` rules, plus a name a stream already has); nil when fine.
+    /// A sentence when the name cannot be a new stream's name (git's `check-ref-format` rules underneath, plus a name a stream already has); nil when fine. The words never say "git" or "branch".
     public static func branchProblem(_ raw: String, taken: [String]) -> String? {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if name.isEmpty { return "Give the stream a name." }
         if name.count > 200 { return "That name is too long." }
-        let bad = "That isn\u{2019}t a name git accepts."
+        let bad = "That name can\u{2019}t be used. Try letters, numbers and dashes."
         if name == "@" || name.hasPrefix("/") || name.hasSuffix("/") || name.hasSuffix(".") || name.contains("//") || name.contains("..") || name.contains("@{") {
             return bad
         }
         if name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f || " ~^:?*[\\".unicodeScalars.contains($0) }) { return bad }
         for part in name.split(separator: "/") where part.hasPrefix(".") || part.hasSuffix(".lock") { return bad }
-        if taken.contains(name) { return "A stream is already on \(name)." }
+        if taken.contains(name) { return "A stream named \(name) already exists." }
         return nil
     }
 }
@@ -709,7 +709,7 @@ public struct RoomTaskCard: Sendable, Equatable, Identifiable {
     public var actions: [Action] = []
     public enum Action: Sendable, Equatable { case `continue`, drop, pause, resume, approvePlan }
     public var error: String?
-    /// The one quiet routing line ("\u{2192} given to Pixel (related to icon work)"); nil until the decider has chosen.
+    /// The one quiet routing line ("Pixel is on it \u{00B7} related to icon work"); nil until the decider has chosen.
     public var routing: RoomRoutingLine? = nil
     /// Waiting for the Owner's approval: who asked. The label says whose turn it is.
     public var approvalName: String? = nil
@@ -799,16 +799,24 @@ extension RoomTasks {
         return "\(names.count == 1 ? "1 file" : "\(names.count) files"): \(head)\(more)"
     }
 
-    /// "\u{2192} given to Pixel (related to icon work)"; a new Duck and a wait read the same way.
+    /// "Pixel is on it \u{00B7} related to icon work": the Duck's name, in plain words, with the host's reason after a dot. A Task
+    /// still waiting says what will happen ("Pixel will take it"), one under way says who has it.
+    public static func routingText(kind: String, name: String?, reason: String, state: RoomTaskState) -> String {
+        let why = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tail = why.isEmpty ? "" : " \u{00B7} \(why)"
+        let started = state != .waiting
+        let who = (name?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 }
+        switch kind {
+        case "duck": return "\(who ?? "A duck") \(started ? "is on it" : "will take it")\(tail)"
+        case "wait": return "Waiting for the right moment\(tail)"
+        default: return "\(started ? "A new duck is on it" : "A new duck will take it")\(tail)"
+        }
+    }
+
+    /// The routing line and, while the Task waits, the other Ducks it could go to.
     public static func routingLine(for task: RoomTask) -> RoomRoutingLine? {
         guard let r = task.routing, task.state != .dropped else { return nil }
-        let why = r.reason.isEmpty ? "" : " (\(r.reason))"
-        let text: String
-        switch r.kind {
-        case "duck": text = "\u{2192} given to \(r.name ?? task.suggestion?.title ?? "a duck")\(why)"
-        case "wait": text = "\u{2192} waiting\(why)"
-        default: text = "\u{2192} new duck\(why)"
-        }
+        let text = routingText(kind: r.kind, name: r.name ?? task.suggestion?.title, reason: r.reason, state: task.state)
         guard task.state == .waiting else { return RoomRoutingLine(text: text, choices: []) }
         var choices = task.candidates.compactMap { c -> RoomRoutingLine.Choice? in
             guard let id = c.duckId, id != r.duckId else { return nil }

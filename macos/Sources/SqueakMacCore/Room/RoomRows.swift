@@ -107,6 +107,14 @@ public enum RoomRowPlan {
         return Clip(shown: shown.joined(separator: "\n"), clipped: true)
     }
 
+    /// What a row draws: the cut text, or all of it once the person pressed "Show more" (a message with no chat to open).
+    public static func shown(_ text: String, expanded: Bool) -> Clip {
+        expanded ? Clip(shown: text.trimmingCharacters(in: .whitespacesAndNewlines), clipped: false) : clip(text)
+    }
+
+    /// The inline toggle under a long message that has no chat to open.
+    public static func expandLabel(expanded: Bool) -> String { expanded ? "Show less" : "Show more" }
+
     /// "Open in Kit's chat".
     public static func openLabel(name: String) -> String {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -253,13 +261,13 @@ public enum RoomRowPlan {
     }
 
     /// "Today 15:02" or "Mon 30 Nov 15:02": the full time VoiceOver reads even where the visible time shows only on hover.
-    public static func fullTime(_ at: Int64, now: Date = Date(), calendar: Calendar = .current) -> String {
-        "\(RoomRipples.dayLabel(at, now: now, calendar: calendar)) \(RoomRipples.clock(at, calendar: calendar))"
+    public static func fullTime(_ at: Int64, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) -> String {
+        "\(RoomRipples.dayLabel(at, now: now, calendar: calendar, locale: locale)) \(RoomRipples.clock(at, calendar: calendar, locale: locale))"
     }
 
     /// "Anya, Today 15:02: the words". An empty text reads the sender and time only.
-    public static func voiceOverLabel(name: String, at: Int64, text: String, now: Date = Date(), calendar: Calendar = .current, mentionsYou: Bool = false) -> String {
-        let head = "\(name), \(fullTime(at, now: now, calendar: calendar))" + (mentionsYou ? ", \(RoomReadRules.mentionsYouWords)" : "")
+    public static func voiceOverLabel(name: String, at: Int64, text: String, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current, mentionsYou: Bool = false) -> String {
+        let head = "\(name), \(fullTime(at, now: now, calendar: calendar, locale: locale))" + (mentionsYou ? ", \(RoomReadRules.mentionsYouWords)" : "")
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return body.isEmpty ? head : "\(head): \(body)"
     }

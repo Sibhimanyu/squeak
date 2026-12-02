@@ -45,7 +45,7 @@ extension EnvironmentValues {
     }
 }
 
-/// "-> on <branch>" / "-> new stream <branch>" with a Change menu: the pond's streams, then a new stream with a name.
+/// "Works in <stream>" / "Works in new stream <name>" with a Change menu: the pond's streams, then a new stream with a name.
 struct RoomPlaceChipView: View {
     let jobId: String
     let chip: RoomPlaceChip
@@ -87,7 +87,7 @@ struct RoomPlaceChipView: View {
     private var namer: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("New stream").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ink)
-            TextField("Branch name", text: $draft).textFieldStyle(.roundedBorder).frame(width: 240).onSubmit(commit)
+            TextField("Stream name", text: $draft).textFieldStyle(.roundedBorder).frame(width: 240).onSubmit(commit)
             if !draft.isEmpty, let p = problem { Text(verbatim: p).font(.system(size: 12)).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true) }
             HStack {
                 Spacer()
@@ -119,6 +119,8 @@ struct RoomTaskCardView: View {
     @Environment(\.roomPlaceContext) private var context
     @State private var trimming = false
     @State private var hoverOwner = false
+    /// A Drop pressed and waiting out its undo window; the host hears of it only when the window ends.
+    @State private var dropping: Task<Void, Never>?
     @Environment(\.roomThreads) private var threads
 
     private var needsYou: Bool { card.state == .blocked || card.needsYou || card.actions.contains(.approvePlan) || (card.state == .waiting && card.approvalName != nil) }
@@ -143,10 +145,44 @@ struct RoomTaskCardView: View {
     }
 
     var body: some View {
+        if dropping != nil { droppedLine } else { cardBody }
+    }
+
+    /// "Dropped "title"  Undo": the card steps aside for the undo window, then the Drop goes to the host.
+    private var droppedLine: some View {
+        HStack(spacing: 8) {
+            Text(verbatim: RoomDropUndo.line(title: card.title)).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+            Button("Undo") { dropping?.cancel(); dropping = nil }
+                .buttonStyle(.squeakPlain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).frame(minHeight: 22)
+                .accessibilityLabel("Undo drop")
+        }
+        .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+        .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+        .onDisappear { commitDrop() }
+    }
+
+    private func startDrop() {
+        let id = card.taskId
+        dropping = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(RoomDropUndo.seconds))
+            guard !Task.isCancelled else { return }
+            dropping = nil
+            act(id, .drop, nil)
+        }
+    }
+
+    /// The row went away while the undo window was open: the person meant it, so the Drop goes now.
+    private func commitDrop() {
+        guard let t = dropping else { return }
+        t.cancel(); dropping = nil
+        act(card.taskId, .drop, nil)
+    }
+
+    private var cardBody: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 glyph.frame(width: 18, height: 18)
-                Text(verbatim: card.status).font(.system(size: 12, weight: .semibold)).textCase(.uppercase).tracking(0.4).foregroundStyle(card.state == .blocked ? Theme.negative : Theme.muted)
+                Text(verbatim: card.status).font(.system(size: 12, weight: .semibold)).foregroundStyle(card.state == .blocked ? Theme.negative : Theme.muted)
                 owner
                 Spacer(minLength: 8)
                 if at > 0 { Text(verbatim: RoomRipples.clock(at)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.subtle) }
@@ -194,7 +230,7 @@ struct RoomTaskCardView: View {
                     }
                     if card.actions.contains(.resume) { Button("Resume") { act(card.taskId, .resume, nil) }.buttonStyle(SmallButtonStyle(role: .secondary)) }
                     if card.actions.contains(.pause) { Button("Pause") { act(card.taskId, .pause, nil) }.buttonStyle(SmallButtonStyle(role: .quiet)) }
-                    if card.actions.contains(.drop) { Button("Drop") { act(card.taskId, .drop, nil) }.buttonStyle(SmallButtonStyle(role: .quiet)) }
+                    if card.actions.contains(.drop) { Button("Drop") { startDrop() }.buttonStyle(SmallButtonStyle(role: .quiet)) }
                 }
                 .padding(.top, 12)
             }

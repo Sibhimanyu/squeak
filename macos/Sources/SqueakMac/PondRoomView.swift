@@ -747,8 +747,8 @@ struct PondRoomView: View {
     }
 
     /// An answer to a needs-you card goes through the chat's own send path, marked as an answer (a letter is just the letter).
-    private func answer(_ sessionId: String, _ text: String) {
-        model.answerAsk(sessionId: sessionId, text, threads: room.feed.threads)
+    private func answer(_ sessionId: String, _ text: String) async -> String? {
+        await model.answerAsk(sessionId: sessionId, text, threads: room.feed.threads)
     }
 
     /// A sentence when the attachments could not be prepared (nothing was sent), else nil.

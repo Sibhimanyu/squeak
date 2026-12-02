@@ -169,7 +169,7 @@ struct RoomThreadPanel: View {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, item in
                         RoomItemView(
-                            item: item, ducks: room.feed.threads, ledger: ledger, open: open, openTarget: openTarget, answer: { _, _ in },
+                            item: item, ducks: room.feed.threads, ledger: ledger, open: open, openTarget: openTarget, answer: { _, _ in nil },
                             retry: { _ in }, makeJob: { _ in }, reply: nil, act: { _, _, _ in }, comment: { _, _ in })
                         if i == 0, thread.parent != nil, !thread.replies.isEmpty { RoomDaySeparator(label: RoomThreads.dividerLabel(count: thread.replies.count)) }
                     }
