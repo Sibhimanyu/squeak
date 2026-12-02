@@ -10,6 +10,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readdirSync,
   readSync,
   renameSync,
   rmSync,
@@ -18,6 +19,8 @@ import {
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 
+import { flag } from "../squeak/flags.js";
+import { logger } from "../utils/logger.js";
 import { redactSecrets } from "../utils/redact-secrets.js";
 
 /** Hard limits: files per Task, bytes (UTF-8) per file, bytes in the whole folder. */
@@ -87,6 +90,18 @@ function realDir(dir: string): void {
   }
 }
 
+/** How long a done or dropped Task keeps its folder. */
+export const TASK_FOLDER_SWEEP_DAYS = 30;
+const DAY_MS = 86_400_000;
+/** A folder the store made: `task:<uuid>` with the colon as an underscore. Anything else in the root is not ours. */
+const SWEEP_NAME_RE = /^task_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/** What the sweep needs of a Task: its state and when it last changed (for done or dropped, when it finished). */
+export interface TaskFolderState {
+  state: string;
+  updatedAt: number;
+}
+
 export class TaskFolders {
   private readonly root: string;
 
@@ -111,6 +126,45 @@ export class TaskFolders {
     } catch {
       return {};
     }
+  }
+
+  /**
+   * Removes the folder of every Task that was done or dropped over 30 days ago (flag `taskFolder` only); returns the
+   * folder names removed. A folder whose Task no longer exists goes only when the folder itself is over 30 days old
+   * (mtime). Open Tasks keep theirs whatever the age. Only real directories directly under the root whose name is
+   * `task_<uuid>` are looked at: a symlink, a file or any other name is left alone and never followed.
+   */
+  sweep(lookup: (taskId: string) => TaskFolderState | null, now: number = Date.now()): string[] {
+    if (!flag("taskFolder")) return [];
+    const cutoff = now - TASK_FOLDER_SWEEP_DAYS * DAY_MS;
+    let names: string[];
+    try {
+      if (!lstatSafe(this.root)) return [];
+      names = readdirSync(this.root);
+    } catch {
+      return [];
+    }
+    const removed: string[] = [];
+    for (const name of names) {
+      const m = SWEEP_NAME_RE.exec(name);
+      if (!m) continue;
+      const dir = path.join(this.root, name);
+      let st;
+      try {
+        st = lstatSync(dir);
+      } catch {
+        continue;
+      }
+      if (st.isSymbolicLink() || !st.isDirectory()) continue;
+      const task = lookup(`task:${m[1]}`);
+      const old = task
+        ? (task.state === "done" || task.state === "dropped") && task.updatedAt < cutoff
+        : st.mtimeMs < cutoff;
+      if (!old) continue;
+      rmSync(dir, { recursive: true, force: true });
+      removed.push(name);
+    }
+    return removed;
   }
 
   /** The files, by name. A listed name that is not a plain file on disk (removed, or a planted link) is left out. */
@@ -240,6 +294,32 @@ export class TaskFolders {
     );
     return { name, replaced, bytes };
   }
+}
+
+interface SweepTimers {
+  now?: () => number;
+  setInterval?: (fn: () => void, ms: number) => NodeJS.Timeout;
+  clearInterval?: (t: NodeJS.Timeout) => void;
+}
+
+/** Sweeps now and then once a day on an unref'd timer; errors are logged at debug and never thrown. Returns stop. */
+export function startTaskFolderSweep(
+  folders: TaskFolders,
+  lookup: (taskId: string) => TaskFolderState | null,
+  timers: SweepTimers = {},
+): () => void {
+  const run = (): void => {
+    try {
+      const removed = folders.sweep(lookup, (timers.now ?? Date.now)());
+      if (removed.length) logger.debug("task folders swept", { removed: removed.length });
+    } catch (error) {
+      logger.debug("task folder sweep failed", { error: String(error) });
+    }
+  };
+  run();
+  const timer = (timers.setInterval ?? ((fn, ms) => setInterval(fn, ms)))(run, DAY_MS);
+  timer.unref();
+  return () => (timers.clearInterval ?? ((t) => clearInterval(t)))(timer);
 }
 
 function lstatSafe(p: string): boolean {
