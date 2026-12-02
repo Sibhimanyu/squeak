@@ -479,3 +479,50 @@ describe("CliqChannel Room moment cards", () => {
     expect(lastPost(bare.webhook)).toBe("That task is no longer waiting.");
   });
 });
+
+describe("CliqChannel quick commands (characterisation, 05.15a)", () => {
+  async function say(body: string, options: Parameters<typeof setup>[0] = {}) {
+    const t = setup(options);
+    t.records.push(record({ body }));
+    await t.channel.pollOnce();
+    return t;
+  }
+  const posts = (t: ReturnType<typeof setup>) => t.webhook.post.mock.calls.map(([text]) => text);
+
+  it("answers radar, status and start (with or without a slash) with the radar", async () => {
+    for (const word of ["radar", "/status", "Start"]) {
+      const t = await say(word);
+      expect(t.monitor.refresh).toHaveBeenCalled();
+      expect(posts(t)).toHaveLength(1);
+    }
+  });
+
+  it("snoozes and mutes everything for an hour, and unmutes", async () => {
+    for (const word of ["snooze", "/mute"]) {
+      const t = await say(word);
+      expect(t.store.setMute).toHaveBeenCalledWith("*", new Date(now + 60 * 60_000).toISOString());
+      expect(posts(t)).toEqual(["Snoozed for an hour."]);
+    }
+    const t = await say("unmute");
+    expect(t.store.clearMute).toHaveBeenCalledWith("*");
+    expect(posts(t)).toEqual(["Unmuted."]);
+  });
+
+  it("answers usage and hooks, and says how to answer a chat for anything else", async () => {
+    expect(posts(await say("usage"))[0]).toMatch(/^\*\*Usage\*\*/);
+    expect(posts(await say("hooks"))).toEqual(["**Hooks: installed**"]);
+    expect(posts(await say("please keep it"))).toEqual([
+      "To answer a chat, reply to its card or tap Reply. Type *radar* to see what is running.",
+    ]);
+  });
+
+  it("answers help with what Squeak does and the quick commands", async () => {
+    const [help] = posts(await say("help"));
+    expect(help).toContain("**Squeak** watches every coding agent");
+    expect(help).toContain("radar");
+    expect(help).toContain("snooze");
+    expect(help).toContain("unmute");
+    expect(help).toContain("usage");
+    expect(help).toContain("hooks");
+  });
+});
