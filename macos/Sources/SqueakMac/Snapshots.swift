@@ -166,10 +166,10 @@ private enum Fixtures {
         let card = RoomTasks.card(for: task, among: [task])
         return page(width: width, height: 560, centre: PondCentre(page: .room), dark: dark) {
             VStack(alignment: .leading, spacing: 0) {
-                RoomRow(first: true, avatar: { PersonAvatar(name: "Sibhi V", size: CGFloat(RoomRowPlan.avatar)) }, at: 1_700_000_000_000, own: true, ownAccent: accent(seed: greenroom), header: {
+                RoomRow(first: true, avatar: { PersonAvatar(name: "Sibhi V", size: CGFloat(RoomRowPlan.avatar)) }, at: 1_700_000_000_000, header: {
                     RoomNameLine(tag: nil, at: 1_700_000_000_000) { Text("Sibhi").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink) }
                 }, content: { RoomRowBody(text: "Can someone write the greeting copy for the sign-in screen?") })
-                RoomRow(first: false, avatar: { EmptyView() }, at: 1_700_000_060_000, own: true, ownAccent: accent(seed: greenroom), header: { EmptyView() },
+                RoomRow(first: false, avatar: { EmptyView() }, at: 1_700_000_060_000, header: { EmptyView() },
                         content: { RoomRowBody(text: "Keep it short, one friendly line.") })
                 RoomRow(first: true, avatar: { ThreadDuckView(id: "dhol", size: CGFloat(RoomRowPlan.avatar)) }, at: 1_700_000_120_000, header: {
                     RoomNameLine(tag: "Duck", at: 1_700_000_120_000) { Text("Dhol").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink) }

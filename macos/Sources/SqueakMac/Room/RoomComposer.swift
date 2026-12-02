@@ -34,6 +34,11 @@ struct RoomComposer: View {
     private var candidates: [RoomMention.Candidate] {
         mention.map { RoomMention.candidates(query: $0.query, threads: room.feed.threads, people: people) } ?? []
     }
+    private var pickerState: RoomMention.PickerState { RoomMention.pickerState(active: mention, candidates: candidates) }
+    /// Every name a chip can carry: the Ducks and people the mention list offers.
+    private var mentionNames: [String] {
+        RoomMention.candidates(query: "", threads: room.feed.threads, people: people).map(\.addressee.label)
+    }
     /// Window x of the typed `@`: the list opens from it.
     private var mentionX: CGFloat? {
         mention.flatMap { fieldHandle.windowX(ofCharacterAt: draft.utf16.distance(from: draft.startIndex, to: $0.range.lowerBound)) }
@@ -41,10 +46,10 @@ struct RoomComposer: View {
     /// The shared placement: above the field's own top edge, from the `@`, best match nearest it, scrolling past six rows.
     private func withMentionList<V: View>(_ box: V) -> some View {
         box.suggestionPopup(
-            isPresented: mention != nil && !candidates.isEmpty, direction: $pickerDirection, selected: highlighted,
+            isPresented: pickerState != .hidden, direction: $pickerDirection, selected: highlighted,
             triggerX: mentionX, rowHeight: 38
         ) {
-            picker(candidates, chrome: false)
+            mentionList
         }
     }
     private var tray: RoomAttachmentTray { room.tray }
@@ -83,7 +88,7 @@ struct RoomComposer: View {
                     text: $room.draft, sendKey: .returnSends, placeholder: "Message \(pondName), or @ a duck\u{2026}",
                     focusToken: focusToken,
                     onSend: submit, onContentHeight: { contentHeight = $0 },
-                    onImages: { tray.addImages($0) }, onFiles: { tray.add($0) }, onPickerKey: pickerKey, handle: fieldHandle, onFocus: { focused = $0 }
+                    onImages: { tray.addImages($0) }, onFiles: { tray.add($0) }, onPickerKey: pickerKey, mentionNames: mentionNames, handle: fieldHandle, onFocus: { focused = $0 }
                 )
                 .frame(height: min(max(contentHeight, 24), 140)).padding(.top, 12).padding(.bottom, 4)
             }
@@ -115,7 +120,7 @@ struct RoomComposer: View {
                     focusToken: focusToken,
                     moveCaretToEndOnFocus: room.reply != nil,
                     onSend: submit, onContentHeight: { contentHeight = $0 }, lineHeight: 22,
-                    onImages: { tray.addImages($0) }, onFiles: { tray.add($0) }, onPickerKey: pickerKey, handle: fieldHandle, onFocus: { focused = $0 }
+                    onImages: { tray.addImages($0) }, onFiles: { tray.add($0) }, onPickerKey: pickerKey, mentionNames: mentionNames, handle: fieldHandle, onFocus: { focused = $0 }
                 )
                 .composerFieldFrame(contentHeight)
             }
@@ -134,10 +139,10 @@ struct RoomComposer: View {
                 .buttonStyle(.squeakPlain).disabled(!canSend).accessibilityLabel("Send").padding(.leading, 4)
         }
         .suggestionPopup(
-            isPresented: mention != nil && !candidates.isEmpty, direction: $pickerDirection, selected: highlighted,
+            isPresented: pickerState != .hidden, direction: $pickerDirection, selected: highlighted,
             triggerX: mentionX, rowHeight: 38
         ) {
-            picker(candidates, chrome: false)
+            mentionList
         }
     }
 
@@ -227,6 +232,17 @@ struct RoomComposer: View {
         .accessibilityLabel("Dictate a message")
     }
 
+    /// The inline list, or the one quiet row when nobody has the typed name.
+    @ViewBuilder private var mentionList: some View {
+        if case .empty(let typed) = pickerState {
+            Text(verbatim: RoomCopy.noOneCalled(typed)).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+                .padding(.horizontal, 14).frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+                .accessibilityLabel(RoomCopy.noOneCalled(typed))
+        } else {
+            picker(candidates, chrome: false)
+        }
+    }
+
     /// `chrome: false` is the inline list (the suggestion popup draws its own frame); the "@" button's popover keeps its own.
     @ViewBuilder
     private func picker(_ list: [RoomMention.Candidate], everyone: Bool = false, chrome: Bool = true) -> some View {
@@ -264,21 +280,15 @@ struct RoomComposer: View {
         .buttonStyle(.squeakPlain).accessibilityLabel(c.addressee.label + ", " + c.subtitle)
     }
 
+    /// The typed `@word` becomes the mention in place (the field draws it as a chip); a Duck or person also becomes who the
+    /// message goes to, as before. A Closed Duck's mention is its own wake-up, so the recipient stays.
     private func choose(_ c: RoomMention.Candidate) {
-        if let insertion = c.insertion {
-            // A Closed Duck: the mention goes into the message (the host wakes it and gives it a fresh name).
-            var d = draft
-            if let m = mention { d.replaceSubrange(m.range, with: insertion) }
-            else { d += (d.isEmpty || d.hasSuffix(" ") ? "" : " ") + insertion }
-            room.draft = d
-            chooser = false
-            highlighted = 0
-            return
-        }
-        if let m = mention { room.draft = RoomMention.removing(m, from: draft) }
-        to = c.addressee
+        let choice = RoomMention.choose(c, active: mention, in: draft)
+        if choice.draft != draft { room.draft = choice.draft }
+        if let who = choice.recipient { to = who }
         chooser = false
         highlighted = 0
+        if choice.draft != draft { DispatchQueue.main.async { fieldHandle.moveCaretToEnd() } }
     }
 
     private func pickerKey(_ key: ComposerPickerKey) -> Bool {
@@ -296,7 +306,7 @@ struct RoomComposer: View {
 
     private func submit() {
         guard canSend else { return }
-        let body = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = RoomMention.body(draft, to: to)
         let reply = MacLayoutPreference.shared.isNew ? room.reply : nil
         let text = reply?.messageText(body) ?? body
         let items = tray.items

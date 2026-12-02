@@ -6,7 +6,7 @@ import SwiftUI
 
 // DESIGN.md 8.12, the Room as flat rows (Slack or Cliq style; mock-up direction B): avatar, bold name, muted time, the text on
 // the page with no box. A run by one sender sits under one name; a row lights up on hover with a small pill over its top-right corner; your own
-// are marked only by a thin Pond-coloured line. Every number and word is decided in `RoomRowPlan`; this only places them.
+// read "You" with a small "you" tag; every person has their own tint (`PersonTint`). Every number and word is decided in `RoomRowPlan`; this only places them.
 
 /// One row of the Room. Layout never depends on hover: the highlight is a background, the bar an overlay, and the time of a
 /// continuation row is always in its gutter (only its opacity changes), so a row never changes height or width as the pointer
@@ -16,9 +16,6 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     let first: Bool
     @ViewBuilder let avatar: () -> Avatar
     let at: Int64
-    var own = false
-    /// The own-message line's colour; the Pond's accent when nil.
-    var ownAccent: Color?
     var actions: [RoomRowPlan.Action] = []
     var perform: (RoomRowPlan.Action) -> Void = { _ in }
     /// The ⋯ menu's "Open <Duck>" entry (nil: no ⋯); it runs `tap`.
@@ -30,7 +27,6 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     @State private var barHover = false
     @State private var copied = false
     @FocusState private var barFocus: Bool
-    @Environment(\.roomPondId) private var pondId
 
     private var hover: Bool { rowHover || barHover }
     private var hasPill: Bool { !actions.isEmpty || openLabel != nil }
@@ -76,13 +72,6 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
                 .allowsHitTesting(hover || barFocus)
                 .padding(.trailing, CGFloat(RoomRowPlan.pillTrailing))
                 .offset(y: CGFloat(RoomRowPlan.pillOffsetY))
-            }
-        }
-        .overlay(alignment: .leading) {
-            if own {
-                Capsule().fill((ownAccent ?? PondColour.pondAccent(pondId, fallback: PondColour.tint(pondId))).opacity(0.55))
-                    .frame(width: CGFloat(RoomRowPlan.ownLineWidth)).padding(.vertical, 3).padding(.top, first ? 4 : 0)
-                    .accessibilityHidden(true)
             }
         }
         .onHover { rowHover = $0 }
@@ -265,14 +254,12 @@ struct RoomGroupView: View {
     @Environment(\.roomThreads) private var threads
 
     private var own: Bool { RoomRowPlan.isOwn(group.author) }
-    private var displayName: String {
-        guard own else { return group.author.name }
-        let n = pondsModel.myName.trimmingCharacters(in: .whitespaces)
-        return n.isEmpty ? group.author.name : n
-    }
+    private var members: [FlockMember] { pondsModel.homeProject.flatMap { pondsModel.detail(key: $0) }?.members ?? [] }
+    /// "You" with a "you" tag for me, a person's own name for the rest, and the stable id their tint comes from.
+    private var look: RoomPersonLook { RoomPersonLook.of(group.author, members: members) }
+    private var displayName: String { look.name }
     /// The account's email, on hover of a name: for you, the "you" member's; for another person, the one member of that name.
     private var nameEmail: String? {
-        let members = pondsModel.homeProject.flatMap { pondsModel.detail(key: $0) }?.members ?? []
         if own { return members.first(where: \.you).flatMap(PersonName.emailLine) }
         return PersonName.email(forName: displayName, in: members)
     }
@@ -301,7 +288,7 @@ struct RoomGroupView: View {
         let text = plainText(m)
         let actions = RoomRowPlan.actions(for: m, text: text, canReply: reply != nil)
         return RoomRow(
-            first: first, avatar: { avatar }, at: m.at, own: own, actions: actions,
+            first: first, avatar: { avatar }, at: m.at, actions: actions,
             perform: { a in perform(a, message: m, text: text) },
             openLabel: RoomRowPlan.openMenuLabel(for: m.author, canOpen: PondClick.target(message: m) != nil),
             tap: opener(PondClick.target(message: m)),
@@ -342,21 +329,22 @@ struct RoomGroupView: View {
             DuckHitAvatar(target: t, name: a.name, hovering: hoverDuck, set: { hoverDuck = $0 }, avatar: AnyView(DuckAvatar(sessionId: id, agent: a.agent)))
         } else if let t = groupTarget {
             // A person's avatar opens the Duck their message went to.
-            Button { openTarget(t) } label: { PersonAvatar(name: displayName) }.buttonStyle(.squeakPlain).help("Open the Duck it went to")
+            Button { openTarget(t) } label: { PersonAvatar(name: displayName, tintId: look.tintId) }.buttonStyle(.squeakPlain).help("Open the Duck it went to")
         } else {
-            PersonAvatar(name: displayName)
+            PersonAvatar(name: displayName, tintId: look.tintId)
         }
     }
 
     private func header(_ m: RoomMessage) -> some View {
         let a = group.author
-        let tag = RoomRowPlan.tag(for: a)
+        let tag = look.tag
         return RoomNameLine(tag: tag, at: group.at, mark: RoomRowPlan.fallbackMark(for: m)) { nameText }
     }
 
     @ViewBuilder private var nameText: some View {
         let a = group.author
-        let label = Text(verbatim: displayName).font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .bold)).foregroundStyle(Theme.ink)
+        let label = Text(verbatim: displayName).font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .bold))
+            .foregroundStyle(look.tintId.map { PersonTintColour.name($0) } ?? Theme.ink)
         if a.kind == .duck, let t = groupTarget {
             DuckHitName(target: t, name: a.name, hovering: hoverDuck, set: { hoverDuck = $0 }) { label }
         } else if let email = nameEmail {
