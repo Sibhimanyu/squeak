@@ -185,6 +185,8 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     public var stoppedBy: String?
     public var createdAt: Int64
     public var updatedAt: Int64
+    /// 19.5: how many replies the Task's thread holds, as the host counted them (0 from a host that sends none).
+    public var replyCount: Int = 0
 
     public init(
         id: String, messageId: String, text: String = "", title: String? = nil, state: RoomTaskState = .waiting, proposed: Bool = false,
@@ -204,7 +206,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, messageId, text, title, state, proposed, parentTaskId, discussion, suggestion, candidates, routing, place, claim, handedTo, result
-        case createdAt, updatedAt, approval, needsApproval, stopped
+        case createdAt, updatedAt, approval, needsApproval, stopped, replyCount
     }
     private struct Approver: Decodable { var name: String }
     private struct Stopper: Decodable { var by: String }
@@ -232,6 +234,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
         let approver = (try? c.decode(Approver.self, forKey: .approval)) ?? (try? c.decode(Approver.self, forKey: .needsApproval))
         approvalName = approver.map { $0.name.trimmingCharacters(in: .whitespaces).isEmpty ? "A Member" : $0.name }
         stoppedBy = (try? c.decode(Stopper.self, forKey: .stopped)).flatMap { $0.by.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0.by }
+        replyCount = max(0, (try? c.decode(Int.self, forKey: .replyCount)) ?? 0)
         createdAt = c.ms(.createdAt) ?? 0
         updatedAt = c.ms(.updatedAt) ?? createdAt
     }
@@ -618,6 +621,9 @@ public struct RoomRoutingLine: Sendable, Equatable {
 public struct RoomTaskCard: Sendable, Equatable, Identifiable {
     public var id: String { "task:" + taskId }
     public var taskId: String
+    /// 19.5: the Task's card post (its thread's id) and the replies the host counted in it.
+    public var messageId: String = ""
+    public var replyCount: Int = 0
     public var title: String
     public var state: RoomTaskState
     /// "Waiting", "Working", ... (a suggestion nobody took up says "Suggested").

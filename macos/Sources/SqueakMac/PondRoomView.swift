@@ -30,6 +30,13 @@ final class PondRoomModel {
     }
     var reply: RoomReply?
     private(set) var replyFocusToken = 0
+    /// 19.5: the one thread open in the side panel (its first post's id), what the host's thread read gave for threads read so far,
+    /// the reply being typed per thread, and the last refusal of a reply or reaction.
+    private(set) var openThreadId: String?
+    private(set) var fetchedThreads: [String: [RoomPost]] = [:]
+    var threadDrafts: [String: String] = [:]
+    private(set) var threadSending = false
+    private(set) var threadError: String?
 
     @ObservationIgnored private var running = false
     @ObservationIgnored private var warming = false
@@ -95,6 +102,7 @@ final class PondRoomModel {
                 var f = feed
                 let effect = f.receive(p)
                 feed = f
+                refreshFetched(p)
                 await react(effect, client)
             case .turn(let t): feed.upsert(turn: t)
             case .task(let j): feed.upsert(job: j)
@@ -182,6 +190,66 @@ final class PondRoomModel {
         var f = feed
         f.prepend(page: page, pageSize: Self.pageSize)
         feed = f
+    }
+
+    // MARK: Threads and reactions (19.5)
+
+    /// A post that came again (a reaction, a new reply): a thread read earlier takes the new copy, or the new reply.
+    private func refreshFetched(_ p: RoomPost) {
+        let root = p.threadOf ?? p.id
+        guard var list = fetchedThreads[root] else { return }
+        if let i = list.firstIndex(where: { $0.id == p.id }) { list[i] = p } else if p.threadOf != nil { list.append(p) }
+        fetchedThreads[root] = list
+    }
+
+    /// Opens a thread in the panel (replacing the one open) and reads it from the host; what is held shows meanwhile.
+    func openThread(_ id: String, host: NativeHostClient) async {
+        openThreadId = RoomThreads.opening(id, current: openThreadId)
+        threadError = nil
+        guard !member, let posts = try? await client(host).thread(project: projectId, id: id), openThreadId == id else { return }
+        fetchedThreads[id] = posts
+    }
+
+    func closeThread() { openThreadId = RoomThreads.closing(current: openThreadId); threadError = nil }
+
+    /// Your reaction to a post, toggled by the host; the post it answers replaces the row. A Member's has no route yet.
+    func react(postId: String, emoji: String, host: NativeHostClient) async {
+        guard !member else { return }
+        do {
+            let post = try await client(host).react(project: projectId, postId: postId, emoji: emoji)
+            var f = feed
+            _ = f.receive(post)
+            feed = f
+            refreshFetched(post)
+        } catch { threadError = RoomTasks.refusal(error) }
+    }
+
+    /// A reply typed in a thread (`RoomThreads.replyRoute` says where it goes); the draft goes when the host took it.
+    func sendReply(root: String, text: String, host: NativeHostClient) async {
+        let clean = RoomPostRules.clean(text)
+        let route = RoomThreads.replyRoute(rootIsCard: isCard(root), member: member)
+        guard route != .none, !threadSending, RoomPostRules.accepts(text: text, attachmentCount: 0, member: member) else { return }
+        threadSending = true; threadError = nil
+        defer { threadSending = false }
+        switch route {
+        case .comment:
+            await comment(cardId: root, text: clean, host: host)
+        case .threadReply:
+            do {
+                let post = try await client(host).reply(project: projectId, inThread: root, text: clean)
+                var f = feed
+                _ = f.receive(post)
+                feed = f
+                refreshFetched(post)
+            } catch { threadError = RoomTasks.refusal(error); return }
+        case .none: return
+        }
+        threadDrafts[root] = nil
+    }
+
+    /// A Task's card, or a plan card: replies to it go through the comment path.
+    func isCard(_ postId: String) -> Bool {
+        feed.jobs.contains { $0.messageId == postId } || feed.rows.contains { $0.post.id == postId && $0.post.kind == .plan }
     }
 
     /// A message to the whole room (or to a person, whose name leads it).
@@ -388,7 +456,7 @@ struct PondRoomView: View {
             let built = RoomFold.fold(RoomMessages.build(feed: room.feed, owner: pondsModel.myName, filesFor: { model.changesStore(for: $0).changes?.files.count }, memberView: member, selfId: selfId, canMakeMemberTask: room.canPost))
             let items = RoomUnread.insert(into: built, seenAt: room.visitSeenAt, through: room.visitThrough)
             let working = RoomMessages.working(feed: room.feed)
-            VStack(spacing: 0) {
+            let mainColumn = VStack(spacing: 0) {
                 conversation(room, items, working)
                 if let key, !member { GitHubLineView(key: key, room: room) }
                 if let line = room.ownerOffline {
@@ -406,7 +474,55 @@ struct PondRoomView: View {
                 }
                 .padding(.bottom, Space.l).padding(.top, Space.s)
             }
+            threaded(room, main: mainColumn)
         }
+    }
+
+    /// 19.5: the Room, and beside it (or over its right edge in a narrow window) the open thread. The panel is the page's own, so the
+    /// roster column outside it is never touched; `RoomThreads.placement` decides how the two share the width.
+    @ViewBuilder private func threaded<Main: View>(_ room: PondRoomModel, main: Main) -> some View {
+        if room.feed.threadsOn, let root = room.openThreadId {
+            GeometryReader { geo in
+                let place = RoomThreads.placement(roomWidth: Double(geo.size.width))
+                let panel = RoomThreadPanel(room: room, root: root, key: key, member: member, openTarget: openTarget, open: openThread).id(root)
+                switch place {
+                case .beside(let width):
+                    HStack(spacing: 0) {
+                        main.frame(maxWidth: .infinity)
+                        Rectangle().fill(Theme.line).frame(width: 1)
+                        panel.frame(width: CGFloat(width))
+                    }
+                case .over(let width):
+                    ZStack(alignment: .trailing) {
+                        main
+                        HStack(spacing: 0) {
+                            Rectangle().fill(Theme.line).frame(width: 1)
+                            panel.frame(width: CGFloat(width))
+                        }
+                        .shadow(color: .black.opacity(0.18), radius: 6)
+                    }
+                }
+            }
+        } else {
+            main
+        }
+    }
+
+    /// What the rows need to draw replies and reactions (all off while the host does not serve them).
+    private func threadContext(_ room: PondRoomModel) -> RoomThreadContext {
+        let me = member ? (key.flatMap { pondsModel.detail(key: $0)?.me.id } ?? "") : "owner"
+        let members = key.flatMap { pondsModel.detail(key: $0)?.members } ?? []
+        let people = Dictionary(members.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
+        let posts = room.feed.rows.map(\.post)
+        let ducks = room.feed.threads
+        return RoomThreadContext(
+            enabled: room.feed.threadsOn, me: me, canReact: !member && room.feed.threadsOn,
+            name: { RoomThreads.actorName($0, me: me, ducks: ducks, people: people) },
+            summary: { id, hostCount in
+                RoomThreads.summary(replies: RoomThreads.replies(to: id, in: posts), hostCount: hostCount, name: { RoomThreads.authorName($0, me: me, ducks: ducks) })
+            },
+            open: { id in Task { await room.openThread(id, host: model.nativeHost) } },
+            react: { id, e in Task { await room.react(postId: id, emoji: e, host: model.nativeHost) } })
     }
 
     /// The centred reading column (740 at most).
@@ -455,6 +571,7 @@ struct PondRoomView: View {
                         .onDisappear { atBottom = false }
                 }
                 .environment(\.roomMemberView, member)
+                .environment(\.roomThreadContext, threadContext(room))
                 .environment(\.roomSend, RoomSendContext(member: member, ownerReachable: room.ownerOffline == nil, ownerName: ownerName))
                 .environment(\.roomPondId, key.flatMap { pondsModel.pond(key: $0)?.id })
                 .environment(\.roomOpenCanvas, { card in

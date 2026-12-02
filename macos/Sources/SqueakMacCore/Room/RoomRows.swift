@@ -115,7 +115,7 @@ public enum RoomRowPlan {
 
     // MARK: Hover actions
 
-    public enum Action: String, Equatable, Sendable { case reply = "Reply", makeTask = "Make task", copy = "Copy" }
+    public enum Action: String, Equatable, Sendable { case reply = "Reply", react = "React", makeTask = "Make task", copy = "Copy" }
 
     /// The pill's button height (points). The pill is an overlay: it adds no height to any row.
     public static let barHeight: Double = 20
@@ -163,9 +163,14 @@ public enum RoomRowPlan {
     public static func barOpacity(hover: Bool, focusWithin: Bool) -> Double { hover || focusWithin ? 1 : 0 }
 
     /// The pill's buttons: Reply (never on my own), Make task (only where a Task can be made), Copy, in this order; then the ⋯ menu.
-    public static func actions(for message: RoomMessage, text: String, canReply: Bool) -> [Action] {
+    ///
+    /// With replies and reactions on (19.5, `threads`) a message that is a Room post also offers Reply (it opens the message's thread,
+    /// your own too) and React, in that order; with it off the list is what it always was.
+    public static func actions(for message: RoomMessage, text: String, canReply: Bool, threads: RoomThreads.Offer = .none) -> [Action] {
         var out: [Action] = []
-        if canReply, reply(to: message.author, quoting: text) != nil { out.append(.reply) }
+        if threads.reply, canReply { out.append(.reply) }
+        else if !threads.reply, canReply, reply(to: message.author, quoting: text) != nil { out.append(.reply) }
+        if threads.react { out.append(.react) }
         if message.canMakeTask, message.postId != nil { out.append(.makeTask) }
         out.append(.copy)
         return out
@@ -224,23 +229,26 @@ public enum RoomRowPlan {
 
     /// A VoiceOver custom action, one per pill action, plus Open when the row has somewhere to go.
     public enum VoiceOverAction: Equatable, Sendable {
-        case reply, makeTask, copy, open(String)
+        case reply, makeTask, copy, open(String), react(String)
         public var name: String {
             switch self {
             case .reply: Action.reply.rawValue
             case .makeTask: Action.makeTask.rawValue
             case .copy: Action.copy.rawValue
             case .open(let label): label
+            case .react(let emoji): RoomThreads.reactActionName(emoji)
             }
         }
     }
 
     /// Reply, Make task, Copy as the pill has them, then Open chat when `openLabel` is set.
     public static func voiceOverActions(actions: [Action], openLabel: String?) -> [VoiceOverAction] {
-        var out = actions.map { a -> VoiceOverAction in
-            switch a { case .reply: .reply; case .makeTask: .makeTask; case .copy: .copy }
+        // React has no single VoiceOver action: it is one action per quick emoji, after the others (`RoomThreads.quick`).
+        var out = actions.compactMap { a -> VoiceOverAction? in
+            switch a { case .reply: .reply; case .react: nil; case .makeTask: .makeTask; case .copy: .copy }
         }
         if let openLabel { out.append(.open(openLabel)) }
+        if actions.contains(.react) { out += RoomThreads.quick.map { .react($0) } }
         return out
     }
 

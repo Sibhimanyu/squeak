@@ -150,6 +150,12 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
     public var card: RoomCard?
     /// The spec+plan card a person's comment is on.
     public var replyTo: String?
+    /// 19.5 (flag `roomPostThreads`): the post that starts the thread this one is a reply in; nil from a host with threads off.
+    public var threadOf: String?
+    /// 19.5: who reacted with what, `{ emoji: [actor id] }`, earliest first within an emoji; empty from a host that sends none.
+    public var reactions: [String: [String]] = [:]
+    /// 19.4: the author deleted it (its text is then empty); false from a host that never says.
+    public var deleted = false
     /// Pictures and files a person attached; empty for a host that does not send them.
     public var attachments: [RoomAttachment] = []
     /// The canvases the Task made or changed (a done line); empty for a host that sends none.
@@ -180,7 +186,7 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
         self.level = level; self.text = text; self.toSessionId = toSessionId; self.attachments = attachments; self.at = at
     }
 
-    private enum CodingKeys: String, CodingKey { case seq, id, author, sessionId, kind, level, text, toSessionId, toName, detail, summary, fullBody, card, replyTo, attachments, canvases, turnId, fallback, onBehalf, at }
+    private enum CodingKeys: String, CodingKey { case seq, id, author, sessionId, kind, level, text, toSessionId, toName, detail, summary, fullBody, card, replyTo, threadOf, reactions, deletedAt, attachments, canvases, turnId, fallback, onBehalf, at }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         // A post with no seq or id cannot be placed; the page drops it (see `Failable`).
@@ -198,6 +204,9 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
         fullBody = (try? c.decode(String.self, forKey: .fullBody)).flatMap { $0.isEmpty ? nil : $0 }
         card = try? c.decode(RoomCard.self, forKey: .card)
         replyTo = try? c.decode(String.self, forKey: .replyTo)
+        threadOf = (try? c.decode(String.self, forKey: .threadOf)).flatMap { $0.isEmpty ? nil : $0 }
+        reactions = ((try? c.decode([String: [String]].self, forKey: .reactions)) ?? [:]).filter { !$0.value.isEmpty }
+        deleted = (try? c.decode(Int64.self, forKey: .deletedAt)) != nil
         attachments = ((try? c.decode([Failable<RoomAttachment>].self, forKey: .attachments)) ?? []).compactMap(\.value)
         canvases = ((try? c.decode([Failable<RoomCanvasCard>].self, forKey: .canvases)) ?? []).compactMap(\.value)
         turnId = (try? c.decode(String.self, forKey: .turnId)).flatMap { $0.isEmpty ? nil : $0 }
@@ -513,13 +522,16 @@ public struct RoomPage: Sendable, Equatable, Decodable {
     /// The Owner's Needs-you list in the host's one order (13.7b): thread session ids and `access:<key>` ids. Nil or empty when the
     /// host sent none; the Mac never sorts on its own.
     public var needsYouOrder: [String]?
+    /// 19.5: the host serves replies and reactions (its flag `roomPostThreads` is on); false from a host that says nothing.
+    public var postThreads: Bool
 
-    public init(posts: [RoomPost] = [], latestSeq: Int = 0, threads: [RoomThread] = [], turns: [RoomTurn]? = nil, tasks: [RoomTask]? = nil, ownerOffline: String? = nil, canPost: Bool = true, needsYouOrder: [String]? = nil) {
+    public init(posts: [RoomPost] = [], latestSeq: Int = 0, threads: [RoomThread] = [], turns: [RoomTurn]? = nil, tasks: [RoomTask]? = nil, ownerOffline: String? = nil, canPost: Bool = true, needsYouOrder: [String]? = nil, postThreads: Bool = false) {
+        self.postThreads = postThreads
         self.posts = posts; self.latestSeq = latestSeq; self.threads = threads; self.turns = turns; self.tasks = tasks
         self.ownerOffline = ownerOffline; self.canPost = canPost; self.needsYouOrder = needsYouOrder
     }
 
-    private enum CodingKeys: String, CodingKey { case posts, latestSeq, threads, turns, tasks, ownerOffline, canPost, needsYouOrder }
+    private enum CodingKeys: String, CodingKey { case posts, latestSeq, threads, turns, tasks, ownerOffline, canPost, needsYouOrder, postThreads }
     private struct OfflineLine: Decodable { var line: String? }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -531,5 +543,6 @@ public struct RoomPage: Sendable, Equatable, Decodable {
         ownerOffline = (try? c.decode(OfflineLine.self, forKey: .ownerOffline))?.line
         canPost = (try? c.decode(Bool.self, forKey: .canPost)) ?? true
         needsYouOrder = (try? c.decode([Failable<String>].self, forKey: .needsYouOrder)).map { $0.compactMap(\.value) }
+        postThreads = (try? c.decode(Bool.self, forKey: .postThreads)) ?? false
     }
 }

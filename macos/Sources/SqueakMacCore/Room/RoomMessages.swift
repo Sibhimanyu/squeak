@@ -81,6 +81,10 @@ public struct RoomMessage: Sendable, Equatable, Identifiable {
     public var turnId: String?
     /// The host wrote this Duck message itself because the Duck did not post one.
     public var fallback = false
+    /// 19.5: the Room post this message is (a person's or a Duck's own words), the thread it opens and what it takes reactions on;
+    /// nil for a line made from a turn or a Task.
+    public var postRef: String?
+    public var reactions: [String: [String]] = [:]
 }
 
 public struct RoomMessageGroup: Sendable, Equatable, Identifiable {
@@ -280,6 +284,8 @@ public enum RoomMessages {
         let postsById = Dictionary(feed.rows.map { ($0.post.id, $0) }, uniquingKeysWith: { a, _ in a })
         for r in feed.rows {
             let p = r.post
+            // 19.5: a reply is in its thread's panel, not in the main feed.
+            if RoomThreads.isReply(p, threadsOn: feed.threadsOn) { continue }
             if p.kind == .handoff || (p.level == .agents && p.author.kind != .person) || (p.author.kind == .agent && p.toSessionId != nil) {
                 if p.kind == .handoff || p.toSessionId != nil {
                     let from = p.sessionId.flatMap { threads[$0]?.duckName } ?? RoomPresentation.authorName(p.author)
@@ -314,6 +320,7 @@ public enum RoomMessages {
                     id: r.id, at: p.at > 0 ? p.at : Int64(now.timeIntervalSince1970 * 1000),
                     author: mine ? .me : .person(RoomPresentation.authorName(p.author)), parts: p.text.isEmpty && !p.attachments.isEmpty ? [] : [.text(p.text, .normal)])
                 m.attachments = p.attachments
+                if !r.pending { m.postRef = p.id; m.reactions = p.reactions }
                 m.pending = r.pending; m.failed = r.failed; m.postId = p.id
                 // A Member can make a Task from a message (queued for the Owner's Mac, where it may wait for approval) when they
                 // may post at all; dropping and approving stay with the Owner.
@@ -340,6 +347,7 @@ public enum RoomMessages {
                 var said = RoomMessage(id: r.id, at: p.at, author: a, parts: [part])
                 said.turnId = p.turnId.map { RoomTurnId.bare($0, session: sid) }
                 said.fallback = p.fallback
+                said.postRef = p.id; said.reactions = p.reactions
                 add(said, order: 1)
             }
         }
@@ -351,6 +359,7 @@ public enum RoomMessages {
             // Every Task shows with its state; a dropped one leaves.
             if var card = RoomTasks.card(for: job, among: feed.jobs, local: local, excluded: feed.taskExcluded[job.id] ?? [], memberView: memberView) {
                 if memberView { card.canDrop = false }
+                card.messageId = job.messageId; card.replyCount = job.replyCount
                 entries.append(Entry(at: at, order: 1, content: .system(RoomSystemLine(
                     id: "task:\(job.id)", at: at, text: card.title, jobId: nil, buttons: [], opens: card.opens, task: card))))
             }

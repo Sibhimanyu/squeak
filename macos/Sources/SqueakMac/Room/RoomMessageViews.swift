@@ -373,7 +373,13 @@ private struct RoomSystemView: View {
     @ViewBuilder private var single: some View {
         if let h = line.handoff { RoomHandoffCard(note: h, at: line.at, open: open) }
         else if let st = line.status { RoomStatusLineView(status: st, at: line.at, comment: comment, open: open) }
-        else if let t = line.task { RoomTaskCardView(card: t, at: line.at, act: act, open: open) }
+        else if let t = line.task {
+            VStack(alignment: .leading, spacing: 0) {
+                RoomTaskCardView(card: t, at: line.at, act: act, open: open)
+                RoomRepliesLine(postId: t.messageId, hostCount: t.replyCount)
+                    .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+            }
+        }
         else { quiet }
     }
 

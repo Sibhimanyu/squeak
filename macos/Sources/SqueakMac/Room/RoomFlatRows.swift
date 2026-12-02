@@ -21,6 +21,8 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     /// The ⋯ menu's "Open <Duck>" entry (nil: no ⋯); it runs `open`. Clicking the row itself opens nothing (18.5).
     var openLabel: String?
     var open: (() -> Void)?
+    /// 19.5: the picker's choice for the pill's React (nil: the row has no React). The picker is a popover on the pill.
+    var react: ((String) -> Void)?
     /// The row's id and the feed's keyboard focus: a focused row shows the pill like hover does.
     var id: String = ""
     /// A request from the feed to focus a row (arrow keys); the row takes it when it is the one named.
@@ -32,12 +34,13 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     @State private var rowHover = false
     @State private var barHover = false
     @State private var copied = false
+    @State private var picking = false
     @FocusState private var barFocus: Int?
     @FocusState private var rowFocus: Bool
 
     private var rowFocused: Bool { rowFocus }
     private var hover: Bool { rowHover || barHover }
-    private var showsPill: Bool { RoomRowPlan.pillVisible(hover: rowHover || barHover, rowFocused: rowFocused, barFocused: barFocus != nil) }
+    private var showsPill: Bool { RoomRowPlan.pillVisible(hover: rowHover || barHover || picking, rowFocused: rowFocused, barFocused: barFocus != nil) }
     private var hasPill: Bool { !actions.isEmpty || openLabel != nil }
 
     var body: some View {
@@ -80,9 +83,11 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
             if hasPill {
                 RoomHoverBar(actions: actions, openLabel: openLabel, copied: copied, focus: $barFocus, perform: { a in
                     if a == .copy { copied = true; Task { try? await Task.sleep(for: .seconds(1.2)); copied = false } }
+                    if a == .react { picking = true; return }
                     perform(a)
                 }, open: { open?() })
                 .onHover { barHover = $0 }
+                .roomEmojiPopover(isPresented: $picking) { e in react?(e) }
                 // Esc inside the pill goes back to the row.
                 .onKeyPress(.escape) {
                     guard barFocus != nil else { return .ignored }
@@ -144,6 +149,7 @@ private struct RoomHoverButton: View {
     private var symbol: String {
         switch action {
         case .reply: "arrowshape.turn.up.left"
+        case .react: "face.smiling"
         case .copy: copied ? "checkmark" : "doc.on.doc"
         case .makeTask: copied ? "checkmark" : "checkmark.circle"
         }
@@ -281,6 +287,7 @@ struct RoomGroupView: View {
     @State private var hoverDuck = false
     @State private var focusRequest: String?
     @Environment(\.roomThreads) private var threads
+    @Environment(\.roomThreadContext) private var thread
 
     private var own: Bool { RoomRowPlan.isOwn(group.author) }
     private var members: [FlockMember] { pondsModel.homeProject.flatMap { pondsModel.detail(key: $0) }?.members ?? [] }
@@ -322,18 +329,24 @@ struct RoomGroupView: View {
 
     private func messageRow(_ m: RoomMessage, index: Int, first: Bool) -> some View {
         let text = plainText(m)
-        let actions = RoomRowPlan.actions(for: m, text: text, canReply: reply != nil)
+        let offer = RoomThreads.offer(threadsOn: thread.enabled, isPost: m.postRef != nil, member: !thread.canReact)
+        let actions = RoomRowPlan.actions(for: m, text: text, canReply: reply != nil || (offer.reply && !thread.inPanel), threads: thread.inPanel ? .none : offer)
         let openLabel = RoomRowPlan.openMenuLabel(for: m.author, canOpen: PondClick.target(message: m) != nil)
         return RoomRow(
             first: first, avatar: { avatar }, at: m.at, actions: actions,
             perform: { a in perform(a, message: m, text: text) },
             openLabel: openLabel,
             open: opener(PondClick.target(message: m)),
+            react: m.postRef.map { id in { e in thread.react(id, e) } },
             id: m.id, focusRequest: $focusRequest, step: { step(from: index, $0) },
             header: { header(m) },
             content: {
                 ForEach(Array(m.parts.enumerated()), id: \.offset) { _, part in partView(m, part) }
                 if !m.attachments.isEmpty { RoomAttachmentsView(attachments: m.attachments, pending: m.pending).padding(.top, 4) }
+                if let id = m.postRef {
+                    RoomReactionChips(postId: id, reactions: m.reactions)
+                    RoomRepliesLine(postId: id)
+                }
                 if own, m.pending || m.failed { RoomSendLine(message: m, retry: retry).padding(.top, 2) }
             })
         .opacity(m.pending ? 0.6 : 1)
@@ -347,6 +360,7 @@ struct RoomGroupView: View {
                     case .makeTask: perform(.makeTask, message: m, text: text)
                     case .copy: perform(.copy, message: m, text: text)
                     case .open: opener(PondClick.target(message: m))?()
+                    case .react(let e): if let id = m.postRef { thread.react(id, e) }
                     }
                 }
             }
@@ -355,7 +369,11 @@ struct RoomGroupView: View {
 
     private func perform(_ a: RoomRowPlan.Action, message m: RoomMessage, text: String) {
         switch a {
-        case .reply: if let r = RoomRowPlan.reply(to: m.author, quoting: text) { reply?(r) }
+        case .reply:
+            // With threads on, Reply opens the message's thread; the quote into the composer is what it was before.
+            if thread.enabled, !thread.inPanel, let id = m.postRef { thread.open(id) }
+            else if let r = RoomRowPlan.reply(to: m.author, quoting: text) { reply?(r) }
+        case .react: break
         case .copy: NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string)
         case .makeTask: if let id = m.postId { makeJob(id) }
         }

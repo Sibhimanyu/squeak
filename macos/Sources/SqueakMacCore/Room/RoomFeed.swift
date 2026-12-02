@@ -34,6 +34,8 @@ public struct RoomFeed: Sendable, Equatable {
     public private(set) var turns: [RoomTurn] = []
     /// A host that serves turns says so once (even an empty list); until then the ripples fall back to posts.
     public private(set) var servesTurns = false
+    /// 19.5: replies and reactions show (see `RoomThreads.enabled`); never goes back to false within a visit.
+    public private(set) var threadsOn = false
     /// Room jobs, oldest first by creation (id breaks a tie); an update replaces in place, so a line never moves.
     public private(set) var jobs: [RoomTask] = []
     /// Actions in flight and refusals, by job id (a failed "Make task" is keyed `msg:<message id>`).
@@ -58,6 +60,7 @@ public struct RoomFeed: Sendable, Equatable {
     public mutating func apply(page: RoomPage, pageSize: Int? = nil) -> RoomFeedEffect {
         let first = !loaded
         loaded = true
+        if page.postThreads { threadsOn = true }
         setThreads(page.threads)
         needsYouOrder = page.needsYouOrder ?? []
         if let t = page.turns { servesTurns = true; for turn in t { upsert(turn: turn) } }
@@ -71,7 +74,7 @@ public struct RoomFeed: Sendable, Equatable {
     /// A post from the stream.
     public mutating func receive(_ post: RoomPost) -> RoomFeedEffect {
         guard loaded else { return .refetch(since: 0) }
-        if seen.contains(post.seq) { return .none }
+        if seen.contains(post.seq) { update(post); return .none }
         // A hole: leave it out and read the range, which brings this post too.
         if latestSeq > 0, post.seq > latestSeq + 1 { return .refetch(since: latestSeq) }
         appendReal(post)
@@ -188,7 +191,15 @@ public struct RoomFeed: Sendable, Equatable {
         setThreads(t)
     }
 
+    /// A post the host sent again (a reaction, an edit): the row takes the new copy in place, so it never moves or fades again.
+    private mutating func update(_ post: RoomPost) {
+        if !post.reactions.isEmpty || post.threadOf != nil { threadsOn = true }
+        guard let i = rows.firstIndex(where: { $0.post.id == post.id && !$0.pending }), rows[i].post != post else { return }
+        rows[i].post = post
+    }
+
     private mutating func appendReal(_ post: RoomPost) {
+        if !post.reactions.isEmpty || post.threadOf != nil { threadsOn = true }
         guard !seen.contains(post.seq) else { return }
         seen.insert(post.seq)
         // The host's copy of a message sent from here (the stream can beat the POST's answer): the pending row
