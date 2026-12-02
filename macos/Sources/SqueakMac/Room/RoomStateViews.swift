@@ -33,7 +33,7 @@ struct RoomSkeletonView: View {
         .opacity(reduceMotion ? 1 : (bright ? 1 : 0.55))
         .padding(.horizontal, Metrics.readingInset).padding(.vertical, Space.m)
         .frame(maxWidth: 740 + 2 * Metrics.readingInset).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onAppear { if !reduceMotion { withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { bright = true } } }
+        .onAppear { if !reduceMotion { withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: true)) { bright = true } } }
         .accessibilityElement(children: .ignore).accessibilityLabel("Loading the Room")
     }
 }
