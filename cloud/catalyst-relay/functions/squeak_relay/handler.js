@@ -84,6 +84,26 @@ const { createBlobs, BLOB_ID } = require("./blobs");
 const mailing = require("./mail");
 const { createTenants, HEADER: MAC_HEADER } = require("./tenants");
 const { createClientGate, UPDATE_MESSAGE } = require("./client-gate");
+// The route ladder, one file per family (docs/architecture/relay.md): each exports ROUTES, entries { id, stage, match, run }.
+const ROUTE_FAMILIES = [
+  require("./routes-account"),
+  require("./routes-invites"),
+  require("./routes-people"),
+  require("./routes-devices"),
+  require("./routes-avatar"),
+  require("./routes-zoho"),
+  require("./routes-blobs"),
+  require("./routes-pond-store"),
+  require("./routes-stream"),
+];
+/** Stages in the order `handle` runs them: before authenticate, after the rate limit, after the Cliq gate, for a key or Mac key. */
+const STAGE_ROUTES = Object.fromEntries(
+  ["open", "account", "scoped", "keyed"].map((stage) => [
+    stage,
+    ROUTE_FAMILIES.flatMap((f) => f.ROUTES).filter((r) => r.stage === stage),
+  ]),
+);
+const NOT_HANDLED = Symbol("not-handled");
 
 const VERSION = require("./package.json").version;
 const PREFIX = /^\/server\/squeak_relay/;
@@ -100,14 +120,9 @@ const sameKey = (given, expected) =>
  * Kinds no pond token may touch. devreqs (a signed-in account's
  * request to add a device to its Mac) are written only by the relay itself; devresults is written by the Mac (relay key).
  */
-const { RELAY_OWNED_KINDS, NO_KEY_PUT_KINDS } = require("./kinds");
+const { RELAY_OWNED_KINDS } = require("./kinds");
 const isRelayOwned = (kind) => RELAY_OWNED_KINDS.has(kind);
-/** The relay key itself never PUTs these two: the relay alone writes them (devresults is the Mac's answer, so it may). */
-/** The one history document that wakes readers (the index); pages are read by id from it, so they stay quiet. */
-const HIST_INDEX = "idx";
-const NO_KEY_PUT = NO_KEY_PUT_KINDS;
 const TICKET_TTL_MS = 10 * 60 * 1000;
-const NAMES_MAX = 50;
 const APP_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const REQUEST_TTL_MS = 10 * 60 * 1000;
 const MAX_OPEN_REQUESTS = 3;
@@ -153,21 +168,6 @@ const ZOHO_SCOPE = "profile.userphoto.READ";
 /** Zoho's accounts hosts (one per data centre); an `accounts-server` the callback names is trusted only if it is one. */
 const ZOHO_ACCOUNTS = /^accounts\.zoho\.(com|in|eu|com\.au|jp|com\.cn|sa|ca)$/;
 const ZOHO_APP_PATH = "/app/index.html";
-/** The only places a sign-in handoff may return to (exact origin, no wildcard): the web app's Slate home. */
-const HANDOFF_ORIGINS = ["https://squeak.onslate.in"];
-/** Home, or the invite page (an emailed link opens /invite?code=<invite id>). */
-const HANDOFF_PROVIDERS = ["zoho", "google", "email"];
-const HANDOFF_PATHS = ["/", "/index.html", "/invite"];
-const handoffReturn = (value) => {
-  try {
-    const u = new URL(String(value));
-    if (u.protocol !== "https:" || u.username || u.password || u.port || u.search || u.hash) return null;
-    if (!HANDOFF_ORIGINS.includes(u.origin) || !HANDOFF_PATHS.includes(u.pathname)) return null;
-    return `${u.origin}${u.pathname}`;
-  } catch {
-    return null;
-  }
-};
 /** Invite email (docs/cloud-layer.md): limits and the fixed sentences a failure may carry. */
 const INVITE_PREVIEW_PER_MIN = 60;
 const INVITE_PREVIEW_MEMBERS = 10;
@@ -570,7 +570,7 @@ function createRelay(deps) {
    * is nobody (never the cookie then). Only routes that pass allowToken accept it: a token mints neither tokens nor tickets.
    */
   async function accountUser(req, allowToken) {
-    const given = req.headers["x-squeak-account"];
+    const given = credentialsOf(req).account;
     if (allowToken && given !== undefined) {
       const t = scoped.verifyAppToken(deps.key, Array.isArray(given) ? "" : given, Date.now());
       if (!t) return null;
@@ -777,8 +777,8 @@ function createRelay(deps) {
 
   /** /account/zoho-photo/start, /callback and the hand-over GET /account/zoho-photo: cookie only (no token, key or pond token). */
   async function handleZohoPhoto(req, res, url, route, method) {
-    if (req.headers["x-squeak-relay"] !== undefined || req.headers["x-squeak-pond-token"] !== undefined)
-      return send(res, 401, undefined, NO_STORE);
+    const who = credentialsOf(req);
+    if (who.relayGiven || who.pondToken !== undefined) return send(res, 401, undefined, NO_STORE);
     if (method !== "GET") return send(res, 405, {}, NO_STORE);
     const user = await whoIsThis();
     if (!user) return send(res, 401, undefined, NO_STORE);
@@ -1254,9 +1254,10 @@ function createRelay(deps) {
 
   /** The signed-in account behind a request: a Mac's own key, or an account token (never the operator's key, a pond token or a cookie-less call). */
   async function accountOf(req, mac) {
-    if (req.headers["x-squeak-pond-token"] !== undefined) return null;
+    const who = credentialsOf(req);
+    if (who.pondToken !== undefined) return null;
     if (mac) return USER_ID.test(String(mac.userId)) ? { userId: mac.userId } : null;
-    if (req.headers["x-squeak-relay"] !== undefined) return null;
+    if (who.relayGiven) return null;
     const user = await accountUser(req, true);
     return user && USER_ID.test(String(user.userId)) ? user : null;
   }
@@ -1874,11 +1875,10 @@ function createRelay(deps) {
    * The one canonical Mac-key header is x-squeak-mac-key. The old way, a Mac key in x-squeak-relay (anything that is not
    * the operator's key, compared first, constant time), is still accepted: remove after the next relay release.
    */
-  async function authenticate(req, route) {
+  function credentialsOf(req) {
     const h = req.headers;
     const relay = h["x-squeak-relay"];
-    let macGiven = h[MAC_HEADER];
-    const principal = {
+    return {
       mac: null,
       refused: false,
       relay,
@@ -1886,9 +1886,15 @@ function createRelay(deps) {
       operator: relay !== undefined && sameKey(relay, deps.key),
       pondToken: h["x-squeak-pond-token"],
       accountToken: h["x-squeak-account"] !== undefined,
+      account: h["x-squeak-account"],
       cliq: h["x-squeak-cliq"],
       hist: h["x-squeak-hist"],
     };
+  }
+  async function authenticate(req, route) {
+    const relay = req.headers["x-squeak-relay"];
+    let macGiven = req.headers[MAC_HEADER];
+    const principal = credentialsOf(req);
     if (macGiven === undefined && relay !== undefined && !principal.operator)
       macGiven = relay; // deprecation shim: remove after the next relay release
     else if (macGiven !== undefined && relay !== undefined) return { ...principal, refused: true };
@@ -1899,6 +1905,55 @@ function createRelay(deps) {
     return principal;
   }
 
+  /** What the route files may call: the shared helpers and the handlers that stay here (one object, built once per relay). */
+  const ctx = {
+    deps,
+    send,
+    readJson,
+    NO_STORE,
+    VERSION,
+    USER_ID,
+    APP_TOKEN_TTL_MS,
+    scoped,
+    tenants,
+    pondAccess,
+    live,
+    blobs,
+    roomCloud,
+    publishNotice,
+    stamp,
+    sendChanges,
+    namesOf,
+    avatarOf,
+    accountUser,
+    whoIsThis,
+    handleZohoPhoto,
+    handleInvitePreview,
+    handleAccountCookie,
+    handleAccountMac,
+    handleOverview,
+    handleInvitation,
+    handleAccountPonds,
+    handlePondLeave,
+    handlePondDevice,
+    handleMyInvites,
+    handleRead,
+    handlePondInvites,
+    handlePondPeople,
+    handleAccountDevices,
+    handlePondAccounts,
+    handleAvatarMac,
+    handleBlob,
+  };
+  /** Runs the first route of `stage` (the route files, in order) whose match answers; NOT_HANDLED when none does. */
+  async function dispatch(stage, c) {
+    for (const r of STAGE_ROUTES[stage]) {
+      const m = r.match(c);
+      if (m) return await r.run(ctx, { ...c, m });
+    }
+    return NOT_HANDLED;
+  }
+
   return async function handle(req, res) {
     try {
       const url = new URL(req.url || "/", "http://relay");
@@ -1906,55 +1961,10 @@ function createRelay(deps) {
       const method = req.method || "GET";
       if (oldMac(req, route, url))
         return send(res, 426, { error: "update-required", message: UPDATE_MESSAGE }, NO_STORE);
-      if (route === "/invites/preview") return await handleInvitePreview(res, url, method);
-      if (route === "/me") {
-        if (method !== "GET") return send(res, 405, {});
-        const user = await accountUser(req, true);
-        if (!user) return send(res, 401, undefined);
-        const photo = await avatarOf(user.userId).catch(() => null);
-        const avatarAt = photo && typeof photo.at === "number" && typeof photo.data === "string" ? photo.at : undefined;
-        return send(
-          res,
-          200,
-          { userId: user.userId, email: user.email, name: user.name.trim(), ...(avatarAt ? { avatarAt } : {}) },
-          NO_STORE,
-        );
-      }
-      if (route === "/account/handoff") {
-        if (method !== "GET") return send(res, 405, {}, NO_STORE);
-        const back = handoffReturn(url.searchParams.get("return"));
-        if (!back) return send(res, 400, { error: "return" }, NO_STORE);
-        const user = await whoIsThis();
-        if (!user) {
-          // One hosted-login round trip: a second signed-out arrival (the session was not recognised) stops here, never loops.
-          if (url.searchParams.get("n") === "1") return send(res, 401, { error: "signin" }, NO_STORE);
-          // The sign-in button the person pressed (zoho, google or email) rides along as a hint; anything else is dropped.
-          const hint = HANDOFF_PROVIDERS.includes(url.searchParams.get("provider"))
-            ? `&provider=${url.searchParams.get("provider")}`
-            : "";
-          // Back to this same route on whichever origin served it (the function's prefixed path, or AppSail's bare one).
-          const again = `${url.pathname}?return=${encodeURIComponent(back)}${hint}&n=1`;
-          return send(res, 302, undefined, {
-            ...NO_STORE,
-            Location: `/__catalyst/auth/login?redirect_url=${encodeURIComponent(again)}${hint}`,
-            "Referrer-Policy": "no-referrer",
-          });
-        }
-        const issued = scoped.issueAppToken(deps.key, user.userId, user.email, Date.now(), APP_TOKEN_TTL_MS);
-        if (!issued) return send(res, 400, { error: "user" }, NO_STORE);
-        return send(res, 302, undefined, {
-          ...NO_STORE,
-          Location: `${back}#squeak-token=${issued.token}&exp=${issued.expiresAt}`,
-          "Referrer-Policy": "no-referrer",
-        });
-      }
-      // The Zoho photo routes belong to the signed-in account (cookie): never a Mac key, never the relay key.
-      if (
-        route === "/account/zoho-photo" ||
-        route === "/account/zoho-photo/start" ||
-        route === "/account/zoho-photo/callback"
-      )
-        return await handleZohoPhoto(req, res, url, route, method);
+      // Before authenticate: the public invite preview, /me and the sign-in handoff, and the Zoho photo routes (the signed-in
+      // account's cookie only: never a Mac key, never the relay key). They see the credentials but resolve no Mac.
+      const open = await dispatch("open", { req, res, url, route, method, who: credentialsOf(req), mac: null });
+      if (open !== NOT_HANDLED) return open;
       // Phones, the voice add-on and the daemon may still send a grant's key as x-squeak-relay (see authenticate).
       const who = await authenticate(req, route);
       if (who.refused) return send(res, 401);
@@ -1964,92 +1974,9 @@ function createRelay(deps) {
         if (!(await tenants.chargeRequest(mac))) return send(res, 429, { error: "quota" });
         await stampSeen(mac.macId);
       }
-      const forbidden = () => send(res, 403, {});
-      if (route === "/account/overview") return await handleOverview(req, res, method);
-      {
-        const inv = /^\/account\/invitations\/([A-Za-z0-9_-]{1,100})\/(join|decline)$/.exec(route);
-        if (inv) return await handleInvitation(req, res, method, mac, inv[1], inv[2]);
-      }
-      if (route === "/account/ponds") return await handleAccountPonds(req, res, method, mac);
-      if (route === "/account/pond-leaves") return await handlePondLeave(req, res, method, mac);
-      if (route === "/account/pond-devices") return await handlePondDevice(req, res, method, mac);
-      if (route === "/account/invitations" || route === "/invites") return await handleMyInvites(req, res, method, mac);
-      {
-        const m = /^\/ponds\/([^/]+)\/read$/.exec(route);
-        if (m) return await handleRead(req, res, method, mac, m[1]);
-        const n = /^\/ponds\/([^/]+)\/notified$/.exec(route);
-        if (n) return await handleRead(req, res, method, mac, n[1], true);
-      }
-      {
-        const m = /^\/ponds\/([^/]+)\/share$/.exec(route);
-        if (m) return await handlePondInvites(req, res, method, mac, [m[1], "share"]);
-      }
-      {
-        const m = /^\/ponds\/([^/]+)\/invites(?:\/([^/]+)\/(resend|withdraw|again))?$/.exec(route);
-        if (m) return await handlePondInvites(req, res, method, mac, [m[1], "invites", m[2], m[3]]);
-      }
-      {
-        const m = /^\/ponds\/([^/]+)(?:\/(people)|\/members\/([^/]+)\/role|\/members\/([^/]+))?$/.exec(route);
-        if (m && !(m[4] === "accounts" || m[3] === "accounts") && (m[2] || m[3] || m[4] || method === "DELETE"))
-          return await handlePondPeople(
-            req,
-            res,
-            method,
-            mac,
-            m[1],
-            m[3] || m[4] || null,
-            m[2] ? "people" : m[3] ? "role" : null,
-          );
-      }
-      if (route === "/account/devices" || route.startsWith("/account/devices/"))
-        return await handleAccountDevices(req, res, url, route, method, mac);
-      {
-        const m = /^\/ponds\/([^/]+)\/members\/accounts$/.exec(route);
-        if (m && (mac || who.operator)) return await handlePondAccounts(req, res, method, mac, m[1]);
-      }
-      if (route === "/account/avatar") {
-        if (mac) return await handleAvatarMac(res, url, method, mac);
-        if (who.relayGiven) {
-          if (!who.operator) return send(res, 401);
-          return await handleAvatarMac(res, url, method);
-        }
-        // a pond token is never an account
-        if (who.pondToken !== undefined) return send(res, 401);
-        return await handleAccountCookie(req, res, url, route, method);
-      }
-      if (route === "/account/macs/ask") {
-        // The Mac's own key only: it says whether its owner asks before adding their own devices.
-        if (method !== "POST") return send(res, 405, {});
-        if (!mac) return send(res, 401);
-        const body = await readJson(req, 256);
-        if (!body || typeof body.askOwnDevices !== "boolean" || Object.keys(body).length !== 1)
-          return send(res, 400, { error: "ask" });
-        await deps.store.put(ASK_PK, mac.macId, JSON.stringify({ ask: body.askOwnDevices }));
-        return send(res, 204);
-      }
-      if (route === "/account/macs/hist-token") {
-        // The Mac's own key only, like cliq-token. The first token wins; changing it needs the current one.
-        if (method !== "POST") return send(res, 405, {});
-        if (!mac) return send(res, 401);
-        const r = await tenants.registerHistToken(mac, await readJson(req, 1024));
-        return send(res, r.status, r.body);
-      }
-      if (route === "/account/macs/cliq-token") {
-        // The Mac's own key only: the operator's key and a cookie have no Mac to bind the token to.
-        if (method !== "POST") return send(res, 405, {});
-        if (!mac) return send(res, 401);
-        const r = await tenants.registerCliqToken(mac, await readJson(req, 1024));
-        return send(res, r.status, r.body);
-      }
-      if (
-        route === "/account/link-ticket" ||
-        route === "/account/app-token" ||
-        route === "/account/macs" ||
-        route === "/account/macs/provision" ||
-        route.startsWith("/account/macs/") ||
-        route === "/account/device-request"
-      )
-        return await handleAccountCookie(req, res, url, route, method);
+      const c = { req, res, url, route, method, who, mac };
+      const account = await dispatch("account", c);
+      if (account !== NOT_HANDLED) return account;
       // A Cliq handler's write-only key: it may PUT one document of kind cliq and nothing else, whatever it asks for.
       // Either the channel's own token (registered by its Mac, charged to that Mac's account) or, while Macs migrate,
       // the one shared CLIQ_KEY.
@@ -2070,207 +1997,13 @@ function createRelay(deps) {
         await publishNotice(parsed.pk, parsed.doc);
         return send(res, 200, { ok: true });
       }
-      if (route === "/blob") return await handleBlob(req, res, url, method, mac, who);
-      // A signed-in account reads its Pond's changes if the people tables say it is a member (people.js isMember); a Pond
-      // that is not theirs, a removed member and a Relay without the tables all read as 403, never as an empty feed.
-      if (route === "/changes" && !mac && who.accountToken && !who.relay) {
-        if (method !== "GET") return send(res, 405, {});
-        const user = await accountUser(req, true);
-        if (!user) return send(res, 401, undefined, NO_STORE);
-        const pondId = url.searchParams.get("pond");
-        if (!scoped.POND.test(pondId || "") || !(await deps.people.isMember(pondId, user.userId)))
-          return send(res, 403, {}, NO_STORE);
-        return await sendChanges(res, url, pondId);
-      }
+      const scopedHit = await dispatch("scoped", c);
+      if (scopedHit !== NOT_HANDLED) return scopedHit;
       if (!mac && who.pondToken !== undefined && !who.relay)
         return await handleGuest(req, res, url, route, method, who.pondToken);
       if (!mac && !who.operator) return send(res, 401);
-
-      if (route === "/account/link" || route === "/account/unlink")
-        return await handleAccountMac(req, res, route, method, mac);
-
-      // An owner's Mac resolves account ids to their display names; a Mac key also gets its own account's back as `self`.
-      if (route === "/account/names") {
-        if (method !== "POST") return send(res, 405, {});
-        const body = await readJson(req, 4096);
-        const ids = Array.isArray(body.ids) ? body.ids : [];
-        if (ids.length > NAMES_MAX || !ids.every((id) => typeof id === "string" && USER_ID.test(id)))
-          return send(res, 400, { error: "ids" }, NO_STORE);
-        const names = {};
-        const row = (r) => ({ name: r.name, ...(typeof r.email === "string" && r.email ? { email: r.email } : {}) });
-        await Promise.all(
-          [...new Set(ids)].map(async (id) => {
-            const r = await namesOf(id);
-            if (r && typeof r.name === "string" && r.name) names[id] = row(r);
-          }),
-        );
-        let self;
-        if (mac) {
-          const r = await namesOf(mac.userId);
-          self = { userId: mac.userId, ...(r && r.name ? row(r) : {}) };
-        }
-        return send(res, 200, { names, ...(self ? { self } : {}) }, NO_STORE);
-      }
-
-      if (route === "/pond-token" || route === "/pond-revoke") {
-        if (method !== "POST") return send(res, 405, {});
-        const body = await readJson(req, 1024);
-        if (typeof body.pondId !== "string" || typeof body.memberId !== "string")
-          return send(res, 400, { error: "ids" });
-        if (mac && !(await tenants.channelAllowed(mac, body.pondId))) return forbidden();
-        if (route === "/pond-revoke") {
-          if (!scoped.POND.test(body.pondId) || !scoped.MEMBER.test(body.memberId))
-            return send(res, 400, { error: "ids" });
-          await pondAccess.refuseMember(body.pondId, body.memberId);
-          return send(res, 204);
-        }
-        const issued = scoped.issue(
-          deps.key,
-          body.pondId,
-          body.memberId,
-          Date.now(),
-          body.ttlSec,
-          body.scope === undefined ? "guest" : body.scope,
-        );
-        if (!issued) return send(res, 400, { error: "ids" });
-        // A new token for a member lifts an earlier revocation (a removed guest who is invited again).
-        await pondAccess.admitMember(body.pondId, body.memberId);
-        if (deps.streams.pondChannelId) await deps.streams.pondChannelId(body.pondId, true).catch(() => null);
-        return send(res, 200, issued);
-      }
-
-      if (route === "/ping") {
-        if (method !== "GET") return send(res, 405, {});
-        const store = (await deps.store.ready().catch(() => false)) ? "ready" : "missing";
-        const channelId = await deps.streams.channelId().catch(() => null);
-        return send(res, 200, {
-          ok: true,
-          store,
-          channel: channelId ? "ready" : "missing",
-          // the shared stream's id is the operator's business, not a tenant's
-          ...(channelId && !mac ? { channelId } : {}),
-          version: VERSION,
-        });
-      }
-
-      // The live service (cloud/catalyst-relay/live) holds no Data Streams grant of its own: with the relay key it asks this
-      // function for its token pair and has its messages published (instance to instance, nothing a device sends).
-      if (route === "/live/token" || route === "/live/publish") {
-        if (method !== "POST" || mac) return send(res, mac ? 403 : 405, {});
-        const body = await readJson(req, 4096);
-        if (route === "/live/publish") {
-          if (typeof body.text !== "string" || body.text.length > 2048) return send(res, 400, { error: "text" });
-          await live.raw(body.text);
-          return send(res, 204);
-        }
-        if (typeof body.name !== "string" || !NAME.test(body.name)) return send(res, 400, { error: "name" });
-        const id = deps.streams.liveChannelId ? await deps.streams.liveChannelId() : null;
-        if (!id) return send(res, 503, { error: "channel" });
-        const pair = await deps.streams.token(id, body.name);
-        return send(res, 200, { url: pair.url, key: pair.key, wssId: pair["wss-id"] });
-      }
-
-      if (route === "/token") {
-        if (method !== "POST") return send(res, 405, {});
-        const body = await readJson(req, 1024);
-        if (typeof body.name !== "string" || !NAME.test(body.name)) return send(res, 400, { error: "name" });
-        // `channel` (optional; an old client sends none and gets the shared stream): the caller's own channel id. When that
-        // channel has a stream of its own (a name from scoped.pondStreamName, made in the console, cached with the list),
-        // the token is for it, so the client is woken by its own writes only and not by every tenant's. Otherwise shared.
-        let own = null;
-        if (typeof body.channel === "string" && scoped.POND.test(body.channel) && deps.streams.pondChannelId) {
-          if (mac && !(await tenants.channelAllowed(mac, body.channel))) return forbidden();
-          own = await deps.streams.pondChannelId(body.channel, false).catch(() => null);
-        }
-        const channelId = own ?? (await deps.streams.channelId());
-        if (!channelId) return send(res, 503, { error: "channel" });
-        const pair = await deps.streams.token(channelId, body.name);
-        return send(res, 200, { url: pair.url, key: pair.key, wssId: pair["wss-id"] });
-      }
-
-      if (route === "/doc") {
-        const parsed = parseDocPath(url.searchParams.get("path"));
-        if (!parsed) return send(res, 400, { error: "path" });
-        if (mac && !(await tenants.channelAllowed(mac, parsed.channel))) return forbidden();
-        if (method === "GET") {
-          const json = await deps.store.get(parsed.pk, parsed.doc);
-          if (json === null || json === undefined) return send(res, 404, {});
-          return send(res, 200, { doc: JSON.parse(json) });
-        }
-        if ((method === "PUT" || method === "DELETE") && parsed.kind === "hist") {
-          // History in the cloud: written and deleted only by the Mac holding the channel's write token (the operator's
-          // key too), capped per account. A device that merely holds the channel's key reads, and cannot write.
-          const hg = who.hist;
-          const writer = mac ? await tenants.authenticateHist(parsed.channel, Array.isArray(hg) ? "" : hg) : null;
-          if (mac && !writer) return forbidden();
-          const owner = writer ? writer.userId : null;
-          const was = await deps.store.get(parsed.pk, parsed.doc);
-          const before = was === null || was === undefined ? null : Buffer.byteLength(was);
-          if (method === "DELETE") {
-            await deps.store.del(parsed.pk, parsed.doc);
-            if (owner && before !== null) await tenants.histApply(owner, -before, -1);
-            if (parsed.doc === HIST_INDEX) await publishNotice(parsed.pk, parsed.doc);
-            return send(res, 204);
-          }
-          const body = await readJson(req, MAX_BODY);
-          if (!validDoc(body.doc)) return send(res, 400, { error: "doc" });
-          const stored = JSON.stringify(body.doc);
-          const size = Buffer.byteLength(stored);
-          if (mac && !(await tenants.chargeRequest(mac))) return send(res, 429, { error: "quota" });
-          if (owner && !(await tenants.histApply(owner, size - (before ?? 0), before === null ? 1 : 0)))
-            return send(res, 413, { error: "cap" });
-          await deps.store.put(parsed.pk, parsed.doc, stored);
-          if (parsed.doc === HIST_INDEX) await publishNotice(parsed.pk, parsed.doc);
-          return send(res, 204);
-        }
-        if (method === "PUT") {
-          if (NO_KEY_PUT.has(parsed.kind)) return send(res, 403, {});
-          const body = await readJson(req, MAX_BODY);
-          // A Mac's answer to a device request is a sealed box or a bare refusal `{denied: true}`.
-          const deniedAnswer =
-            parsed.kind === "devresults" && body.doc && Object.keys(body.doc).length === 1 && body.doc.denied === true;
-          if (!deniedAnswer && !validDoc(body.doc)) return send(res, 400, { error: "doc" });
-          const stored = JSON.stringify(body.doc);
-          if (mac && !(await tenants.chargeBytes(mac, Buffer.byteLength(stored))))
-            return send(res, 429, { error: "quota" });
-          const kept = JSON.stringify(await stamp(parsed, body.doc));
-          await deps.store.put(parsed.pk, parsed.doc, kept);
-          if (roomCloud.isRoomKind(parsed.kind)) await roomCloud.wrote(parsed.channel, Buffer.byteLength(kept));
-          await publishNotice(parsed.pk, parsed.doc);
-          // A Cliq handler (Deluge) reads the answer's body to tell success from a bare 401, and a 204 has none.
-          return parsed.kind === "cliq" ? send(res, 200, { ok: true }) : send(res, 204);
-        }
-        if (method === "DELETE") {
-          await stamp(parsed, null);
-          await deps.store.del(parsed.pk, parsed.doc);
-          // A removed post takes its pictures and files with it.
-          if (blobs.enabled && roomCloud.isRoomKind(parsed.kind))
-            await blobs.dropFor(parsed.channel, parsed.kind, parsed.doc).catch(() => undefined);
-          await publishNotice(parsed.pk, parsed.doc);
-          return send(res, 204);
-        }
-        return send(res, 405, {});
-      }
-
-      if (route === "/changes") {
-        if (method !== "GET") return send(res, 405, {});
-        const pondId = url.searchParams.get("pond");
-        if (!scoped.POND.test(pondId || "")) return send(res, 400, { error: "pond" }, NO_STORE);
-        if (mac && !(await tenants.channelAllowed(mac, pondId))) return forbidden();
-        return await sendChanges(res, url, pondId);
-      }
-
-      if (route === "/list") {
-        if (method !== "GET") return send(res, 405, {});
-        const parsed = parseKindPath(url.searchParams.get("prefix"));
-        if (!parsed) return send(res, 400, { error: "prefix" });
-        if (mac && !(await tenants.channelAllowed(mac, parsed.channel))) return forbidden();
-        // Stored history is read page by page by id (the index names them); a list would return every page's box.
-        if (parsed.kind === "hist") return send(res, 403, {});
-        const rows = await deps.store.list(parsed.pk);
-        return send(res, 200, { items: rows.map((r) => ({ id: r.doc, doc: JSON.parse(r.json) })) });
-      }
-
+      const keyed = await dispatch("keyed", c);
+      if (keyed !== NOT_HANDLED) return keyed;
       return send(res, 404, {});
     } catch (e) {
       const status = e && e.status === 413 ? 413 : e && e.status === 400 ? 400 : 500;
