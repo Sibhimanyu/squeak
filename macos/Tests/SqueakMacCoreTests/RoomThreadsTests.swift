@@ -64,7 +64,7 @@ struct RoomThreadsTests {
         let chips = RoomThreads.chips(r, me: "a", name: { $0 })
         #expect(chips.map(\.emoji) == ["\u{2705}", "\u{1F9EA}", "\u{1F44D}", "\u{1F389}", "\u{1F525}"])
         #expect(chips.map(\.count) == [2, 2, 1, 1, 1])
-        #expect(chips.allSatisfy(\.mine))
+        #expect(chips.allSatisfy { $0.mine })
         #expect(RoomThreads.chips([:], me: "a", name: { $0 }).isEmpty)
         #expect(RoomThreads.chips(["\u{1F44D}": []], me: "a", name: { $0 }).isEmpty)
     }
