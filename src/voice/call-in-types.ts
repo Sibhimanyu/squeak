@@ -1,6 +1,6 @@
 // The shapes the call-in parts share: who can take a message (`MemoTarget`), the trace kinds, and the dependency
 // object of `MemoInbox`, regrouped per part (directory, intake, speech, answers, new chat, delivery). Types only: it
-// holds no behaviour and imports no part.
+// holds no behaviour (bar the one `canAsk` predicate) and imports no part.
 import type { CloudStore } from "../cloud/store.js";
 import type { ReplyFailureHandler, ReplyOutcome } from "../fleet/reply-types.js";
 import type { StartChatOutcome } from "../fleet/chat-starter.js";
@@ -189,3 +189,8 @@ export interface MemoInboxDependencies
     NewChatDependencies,
     DirectoryDependencies,
     DeliveryDependencies {}
+
+/** Whether this Mac can answer a spoken question or status: both read-only hooks are wired. */
+export function canAsk(deps: Pick<AnswerDependencies, "describe" | "answer">): boolean {
+  return Boolean(deps.describe && deps.answer);
+}

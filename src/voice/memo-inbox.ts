@@ -1,9 +1,6 @@
-import { MENU_CHOICES } from "./voice-constants.js";
-import crypto from "node:crypto";
-
 import type { ChannelDoc } from "../cloud/store.js";
 import { logger } from "../utils/logger.js";
-import { chunkClips, type Clip } from "./clips.js";
+import { type Clip } from "./clips.js";
 import {
   ASK_FAILED,
   NEW_CHAT_SAYS,
@@ -11,54 +8,37 @@ import {
   REFUSED_SAYS,
   chatBusy,
   couldNotFind,
-  macSays,
   newChatReadBack,
 } from "./prompts.js";
-import { uploadPrompts } from "./inbound-flow.js";
 import type { StartChatOutcome } from "../fleet/chat-starter.js";
-import { numberRepeats } from "./spoken-labels.js";
 import { canStartAnswer, laterPartMinChars, speechParts } from "./natural-cache.js";
 import { loadCallState, saveCallState } from "./call-state.js";
+import { memoReadBackSpeech, newChatReadBackSpeech } from "./read-back-parts.js";
 import {
-  fixedMemoReadBackSpeech,
-  fixedNewChatReadBackSpeech,
-  memoReadBackSpeech,
-  newChatReadBackSpeech,
-} from "./read-back-parts.js";
-import {
-  audioDocId,
   audioPath,
   MAX_ANSWER_PARTS,
-  REPLY_AUDIO_PREFIX,
   replyAudioId,
   type AudioFollows,
-  DIR_KIND,
-  MAX_AUDIO_DOCS,
   sealAudio,
-  dirPath,
   downPath,
   MAX_ANSWER_CHARS,
-  MAX_CHOICES,
-  MAX_WORKSPACES,
   readUp,
   readUpPart,
   UP_AUDIO_PREFIX,
   upAudioId,
   upPartHash,
-  sealDirectory,
   sealDown,
   UP_KIND,
   upPath,
-  type DirectoryDoc,
-  type DirectoryItem,
-  type DirectoryWorkspace,
   type DownMessage,
   type UpMessage,
   UP_TTL_MS,
 } from "./memo-protocol.js";
+import { canAsk } from "./call-in-types.js";
+import { Directory, spokenModelLabel } from "./call-in-directory.js";
 import { busyAt, touchedActivity, type CallActivity } from "./call-in-hold.js";
 import { confirmStep } from "./call-in-confirm.js";
-import type { MemoInboxDependencies, MemoTarget } from "./call-in-types.js";
+import type { MemoInboxDependencies } from "./call-in-types.js";
 
 export type { MemoStore, MemoTarget, TraceKind, MemoInboxDependencies } from "./call-in-types.js";
 
@@ -88,22 +68,9 @@ const MAX_PENDING_NEW_CHATS = 10;
 const MAX_PENDING = 20;
 /** How long the chat used by phone stays "the last one you used". */
 export const LAST_CHAT_FRESH_MS = 2 * 60 * 60_000;
-/** Most recording passes for one list's prompts (each up to a minute of speech). */
-const MAX_AUDIO_PASSES = 8;
-
-/** A digest of what an audio document holds: the clips' words and audio, in order. */
-const clipsDigest = (clips: readonly Clip[]): string => {
-  const hash = crypto.createHash("sha256");
-  for (const clip of clips) hash.update(clip.text).update("\0").update(clip.mulaw).update("\0");
-  return hash.digest("hex");
-};
-const KEEP_VERSIONS = 8;
-const REPUBLISH_MS = 30 * 60_000;
 const REMEMBER = 200;
 /** A call out names its chat for this long: longer than any call lasts. */
 const CALL_TARGET_TTL_MS = 30 * 60_000;
-/** A list version is kept this long after a message last named it. */
-const VERSION_TTL_MS = 30 * 60_000;
 const READ_BACK_BUDGET_MS = 8_000;
 /** The longest transcript a `transcript` carries (`readDown`'s cap); a longer one is never streamed. */
 const MAX_TRANSCRIPT_CHARS = 1500;
@@ -142,7 +109,6 @@ interface PartEntry {
 
 /** A phone is not a keyboard: this many sends an hour is a stuck loop, not a person. */
 const MAX_SENDS_PER_HOUR = 20;
-const MAX_SPOKEN_LABEL = 60;
 /** A model answer is worth a minute of a person's time, not more; the add-on waits a little longer than this. */
 const ANSWER_BUDGET_MS = 45_000;
 /** Questions and status read-outs an hour: a model call each, so a stuck loop is stopped here too. */
@@ -160,18 +126,7 @@ export function cleanNewChatText(raw: unknown): string {
   );
 }
 
-/** A model's name as said on a phone line: "Opus 5.5 · 1M" is "Opus 5.5, 1M". */
-export function spokenModelLabel(label: string): string {
-  return label.replace(/\s*·\s*/g, ", ").trim();
-}
-
-/** A workspace name read aloud: no longer than 60 characters, cut at a word. */
-function spokenLabel(label: string): string {
-  if (label.length <= MAX_SPOKEN_LABEL) return label;
-  const cut = label.slice(0, MAX_SPOKEN_LABEL);
-  const space = cut.lastIndexOf(" ");
-  return (space > 20 ? cut.slice(0, space) : cut).trimEnd();
-}
+export { spokenModelLabel };
 
 /**
  * The Mac's half of calling in. The gateway on Home Assistant answers the call and checks the PIN; this
@@ -189,17 +144,12 @@ export class MemoInbox {
   private readonly handled: string[] = [];
   /** When each handled id was taken, so a restart keeps it only as long as the message could still be replayed. */
   private readonly handledAt = new Map<string, number>();
-  /** When a message last named each directory version. */
-  private readonly versionUsed = new Map<string, number>();
   private activity: CallActivity | null = null;
   private readonly pending = new Map<string, Pending>();
   /** New chats read back and awaiting a yes, by the `newchat` message's id. */
   private readonly pendingNew = new Map<string, PendingNewChat>();
-  /** Per directory version: the workspaces a chat may be started in, by a workspace's `newChat` index. */
-  private readonly newChatSpaces = new Map<string, Array<{ workspaceId: string; label: string }>>();
   private readonly newChatStarts: number[] = [];
-  /** Directory versions the gateway may still be reading from, each as the targets by number. */
-  private readonly versions = new Map<string, string[]>();
+  private readonly directory: Directory;
   /** Calls out that may take a message for, or read the status of, the chat that asked: the call's id is their "version". */
   private readonly calls = new Map<
     string,
@@ -209,12 +159,6 @@ export class MemoInbox {
       at: number;
     }
   >();
-  private published: { version: string; at: number } | null = null;
-  /** Audio document ids written for each directory version, so they go when the version does. */
-  private readonly audioDocs = new Map<string, string[]>();
-  /** What each audio document written holds (a digest of its clips), so an unchanged one is reused, not rewritten. */
-  private readonly audioDigests = new Map<string, string>();
-  private swept = false;
   /** Pieces of recordings still going up, by the stream (the up message's id) and the piece's number, decoded as they arrive. */
   private readonly partCache = new Map<string, Map<number, PartEntry>>();
   private partsSwept = false;
@@ -223,6 +167,12 @@ export class MemoInbox {
 
   constructor(private readonly deps: MemoInboxDependencies) {
     this.now = deps.now ?? Date.now;
+    this.directory = new Directory(deps, {
+      now: this.now,
+      persist: () => this.persist(),
+      stopped: () => this.stopped,
+      canParts: () => this.canParts,
+    });
     this.restore();
   }
 
@@ -242,13 +192,7 @@ export class MemoInbox {
     const saved = loadCallState(stateFile);
     if (!saved) return;
     const now = this.now();
-    for (const v of saved.versions) {
-      if (now - v.usedAt > VERSION_TTL_MS) continue;
-      this.versions.set(v.version, v.targets);
-      this.newChatSpaces.set(v.version, v.spaces);
-      this.versionUsed.set(v.version, v.usedAt);
-    }
-    while (this.versions.size > KEEP_VERSIONS) this.dropVersion(this.versions.keys().next().value as string);
+    this.directory.restore(saved.versions, now);
     for (const { key, ...call } of saved.calls) {
       if (now - (call.at as number) > CALL_TARGET_TTL_MS) continue;
       this.calls.set(key, call as unknown as typeof this.calls extends Map<string, infer C> ? C : never);
@@ -268,12 +212,6 @@ export class MemoInbox {
     }
   }
 
-  private dropVersion(version: string): void {
-    this.versions.delete(version);
-    this.newChatSpaces.delete(version);
-    this.versionUsed.delete(version);
-  }
-
   private persist(): void {
     const { stateFile } = this.deps;
     if (!stateFile) return;
@@ -281,12 +219,7 @@ export class MemoInbox {
     saveCallState(stateFile, {
       v: 1,
       savedAt: now,
-      versions: [...this.versions].map(([version, targets]) => ({
-        version,
-        targets,
-        spaces: this.newChatSpaces.get(version) ?? [],
-        usedAt: this.versionUsed.get(version) ?? now,
-      })),
+      versions: this.directory.snapshot(now),
       calls: [...this.calls].map(([key, call]) => ({ key, ...call })),
       pending: [...this.pending].map(([id, p]) => ({ id, ...p })),
       pendingNew: [...this.pendingNew].map(([id, p]) => ({ id, ...p, busy: false })),
@@ -318,238 +251,8 @@ export class MemoInbox {
   }
 
   /** Writes the list of who can take a message, when it changed (or is getting old). */
-  async publish(): Promise<void> {
-    // Phone calls are off: the list is not refreshed, and nothing a caller leaves is taken (the app also stops the inbox).
-    if (this.deps.enabled && !this.deps.enabled()) return;
-    const all = this.deps.targets();
-    const caller = this.deps.caller();
-    const favorites = [...(this.deps.favorites?.() ?? [])].sort((a, b) => a.n - b.n).slice(0, MAX_WORKSPACES);
-    let targets: MemoTarget[];
-    let items: DirectoryItem[];
-    let workspaces: DirectoryWorkspace[] | undefined;
-    const newChatSpaces: Array<{ workspaceId: string; label: string }> = [];
-    /** The workspace key behind each of `workspaces`, in order. */
-    const workspaceKeys: string[] = [];
-    // Automatic workspaces: the distinct workspaces of the chats no favourite holds, newest chat first.
-    const favoriteKeys = new Set(favorites.map((f) => f.workspace));
-    const rest = all.filter((x) => !x.workspace || !favoriteKeys.has(x.workspace));
-    const autoKeys: string[] = [];
-    for (const t of rest) if (t.workspace && !autoKeys.includes(t.workspace)) autoKeys.push(t.workspace);
-    if (favorites.length === 0 && autoKeys.length < 2) {
-      targets = all.slice(0, MENU_CHOICES);
-      items = targets.map((t, index) => ({ n: index + 1, label: t.label }));
-    } else {
-      targets = [];
-      const room = () => targets.length < MAX_CHOICES;
-      const chatsOf = (key: string, from: MemoTarget[]): DirectoryItem[] => {
-        const chats: DirectoryItem[] = [];
-        for (const t of from.filter((x) => x.workspace === key).slice(0, MAX_WORKSPACES)) {
-          if (!room()) break;
-          targets.push(t);
-          chats.push({ n: chats.length + 1, label: t.label, choice: targets.length });
-        }
-        return chats;
-      };
-      workspaces = favorites.map((fav) => {
-        workspaceKeys.push(fav.workspace);
-        return { n: fav.n, label: spokenLabel(fav.label), chats: chatsOf(fav.workspace, all) };
-      });
-      const used = new Set(favorites.map((f) => f.n));
-      const grouped = new Set<string>();
-      for (const key of autoKeys) {
-        let n = 1;
-        while (used.has(n)) n++;
-        if (n > MAX_WORKSPACES || workspaces.length >= MAX_WORKSPACES) break;
-        used.add(n);
-        grouped.add(key);
-        workspaceKeys.push(key);
-        const first = rest.find((x) => x.workspace === key)!;
-        workspaces.push({ n, label: spokenLabel(first.workspaceLabel ?? first.label), chats: chatsOf(key, rest) });
-      }
-      const numbered = numberRepeats(workspaces.map((w) => w.label));
-      workspaces = workspaces.map((w, i) => ({ ...w, label: numbered[i]! }));
-      // Where a new chat may be started (an add-on that offers it): only workspaces Conductor knows, at most nine.
-      const newChat = this.deps.newChat;
-      if (newChat?.supported()) {
-        workspaces = workspaces.map((w, i) => {
-          if (newChatSpaces.length >= MAX_WORKSPACES) return w;
-          const workspaceId = newChat.workspaceId(workspaceKeys[i]!);
-          if (!workspaceId) return w;
-          newChatSpaces.push({ workspaceId, label: w.label });
-          return { ...w, newChat: newChatSpaces.length };
-        });
-      }
-      items = [];
-      for (const t of rest.filter((x) => !x.workspace || !grouped.has(x.workspace)).slice(0, MENU_CHOICES)) {
-        if (!room()) break;
-        targets.push(t);
-        items.push({ n: items.length + 1, label: t.label, choice: targets.length });
-      }
-    }
-    // The newest chat waiting on the person, offered first, only when the owner turned it on (default: straight to
-    // "Which workspace?"). "The last one you used" is gone for good (`lastChat` stays unwired). The pick is always one
-    // of `targets` (put at the end, off every menu, when no menu lists it), so a memo or a status can name it.
-    let last: DirectoryDoc["last"];
-    if (this.deps.offerWaitingChat?.()) {
-      const waiting = all.find((t) => t.waiting);
-      if (waiting) {
-        let index = targets.findIndex((t) => t.target === waiting.target);
-        if (index < 0 && targets.length < MAX_CHOICES) {
-          targets.push(waiting);
-          index = targets.length - 1;
-        }
-        if (index >= 0) last = { choice: index + 1, label: waiting.label, why: "waiting" };
-      }
-    }
-    const fillers = this.deps.fillers?.() ?? null;
-    const version = crypto
-      .createHash("sha256")
-      .update(
-        JSON.stringify({
-          items,
-          workspaces,
-          caller,
-          last,
-          terse: Boolean(this.deps.terse?.()),
-          fillers,
-          newChat: newChatSpaces.map((space) => space.workspaceId),
-          voice: this.deps.voiceKey?.() ?? null,
-          targets: targets.map((t) => t.target),
-        }),
-      )
-      .digest("hex")
-      .slice(0, 12);
-    const at = this.now();
-    if (this.published?.version === version && at - this.published.at < REPUBLISH_MS) return;
-    this.versions.set(
-      version,
-      targets.map((t) => t.target),
-    );
-    this.newChatSpaces.set(version, newChatSpaces);
-    this.versionUsed.set(version, this.versionUsed.get(version) ?? at);
-    // A version no message has named for a while goes too (the newest is kept whatever its age).
-    for (const known of [...this.versions.keys()]) {
-      if (known !== version && at - (this.versionUsed.get(known) ?? at) > VERSION_TTL_MS) this.dropVersion(known);
-    }
-    while (this.versions.size > KEEP_VERSIONS) this.dropVersion(this.versions.keys().next().value as string);
-    for (const known of [...this.newChatSpaces.keys()]) if (!this.versions.has(known)) this.newChatSpaces.delete(known);
-    this.persist();
-    const doc: DirectoryDoc = {
-      v: 1,
-      at,
-      version,
-      caller,
-      items,
-      ...(workspaces ? { workspaces } : {}),
-      ...(last ? { last } : {}),
-      ...(this.canAsk ? { ask: true as const } : {}),
-      ...(this.deps.terse?.() ? { terse: true as const } : {}),
-      ...(fillers ? { fillers } : {}),
-      ...(this.canParts ? { upParts: true as const } : {}),
-    };
-    const audio = this.audioDocs.get(version);
-    await this.deps.store.set(
-      dirPath(this.deps.channel),
-      sealDirectory(this.deps.key, audio ? { ...doc, audio } : doc),
-    );
-    this.published = { version, at };
-    void this.dropStaleAudio().catch(() => undefined);
-    // The recordings take a while to make: the list is already out, and the audio follows as separate documents.
-    if (this.deps.audioClips) void this.publishAudio(doc).catch(() => undefined);
-  }
-
-  /** Renders the call-in prompts, writes them as audio documents, then names them in the list (same version). */
-  private async publishAudio(doc: DirectoryDoc): Promise<void> {
-    const { store, channel, key } = this.deps;
-    // Only what the add-on says itself, menus first and cut to what the audio documents hold: the Mac's own lines ride
-    // in the messages that carry them.
-    const texts = uploadPrompts(doc);
-    const voiceKey = this.deps.voiceKey?.() ?? null;
-    // One pass records at most a minute of speech (PromptClipCache), so a slow voice leaves most prompts to the
-    // add-on's own (Piper). Each pass is published as soon as it is made, then the next records what is still missing
-    // (the made ones are cached), until all are there, a pass adds nothing, or the list or the voice changed.
-    let previous = -1;
-    for (let pass = 0; pass < MAX_AUDIO_PASSES; pass += 1) {
-      const clips = await this.deps.audioClips!(texts);
-      if (this.stopped) return;
-      const stale = this.published?.version !== doc.version || (this.deps.voiceKey?.() ?? null) !== voiceKey;
-      const more = !stale && clips.length < texts.length && clips.length > previous && pass + 1 < MAX_AUDIO_PASSES;
-      previous = clips.length;
-      if (clips.length > 0) {
-        const groups = chunkClips(clips).slice(0, MAX_AUDIO_DOCS);
-        const ids: string[] = [];
-        for (const [index, group] of groups.entries()) {
-          // A document whose clips are unchanged is not written again (the database's bandwidth is the owner's): one an
-          // earlier pass or a still-kept version already holds is named as it is.
-          const digest = clipsDigest(group);
-          const held = [...this.audioDigests].find(([docId, held]) => held === digest && this.audioHeld(docId));
-          if (held) {
-            ids.push(held[0]);
-            continue;
-          }
-          const id = audioDocId(doc.version, index);
-          await store.set(audioPath(channel, id), sealAudio(key, id, doc.version, group, this.now()));
-          this.audioDigests.set(id, digest);
-          ids.push(id);
-        }
-        // A newer list came out while this rendered: its own audio follows; this one's documents are cleaned with it.
-        this.audioDocs.set(doc.version, ids);
-        if (this.published?.version === doc.version) {
-          await store.set(dirPath(channel), sealDirectory(key, { ...doc, audio: ids }));
-        }
-      }
-      if (!more) break;
-    }
-    this.deps.audioPublished?.(doc.version, voiceKey);
-    await this.dropStaleAudio();
-    if (this.deps.prepareMacSays && !this.stopped) {
-      const labels = [...doc.items, ...(doc.workspaces ?? []).flatMap((w) => w.chats)].map((i) => i.label);
-      await this.deps.prepareMacSays(macSays(labels)).catch(() => undefined);
-    }
-    if (this.deps.prepareReadBack && !this.stopped) {
-      const labels = [...doc.items, ...(doc.workspaces ?? []).flatMap((w) => w.chats)].map((i) => i.label);
-      await this.deps.prepareReadBack(labels, this.canAsk).catch(() => undefined);
-    }
-    if (this.deps.prepareSpeech && this.deps.streamsReadBack?.() && !this.stopped) {
-      const labels = [...doc.items, ...(doc.workspaces ?? []).flatMap((w) => w.chats)].map((i) => i.label);
-      const model = this.deps.newChat?.model();
-      const names = (doc.workspaces ?? []).map((w) => w.label);
-      const spoken = model ? spokenModelLabel(model.label) : undefined;
-      const texts = [...fixedMemoReadBackSpeech(labels, this.canAsk), ...fixedNewChatReadBackSpeech(names, spoken)];
-      await this.deps.prepareSpeech(texts).catch(() => undefined);
-    }
-  }
-
-  /** Whether an audio document written earlier is still named by a kept version (or by the pass being made). */
-  private audioHeld(id: string): boolean {
-    for (const [version, ids] of this.audioDocs) if (this.versions.has(version) && ids.includes(id)) return true;
-    return false;
-  }
-
-  /** Deletes audio documents of directory versions no longer kept (and, once, ones a restart left behind). */
-  private async dropStaleAudio(): Promise<void> {
-    const { store, channel } = this.deps;
-    const keep = new Set<string>();
-    for (const version of this.versions.keys()) for (const id of this.audioDocs.get(version) ?? []) keep.add(id);
-    for (const [version, ids] of [...this.audioDocs]) {
-      if (this.versions.has(version)) continue;
-      this.audioDocs.delete(version);
-      await Promise.all(
-        ids
-          .filter((id) => !keep.has(id))
-          .map((id) => {
-            this.audioDigests.delete(id);
-            return store.delete(audioPath(channel, id)).catch(() => undefined);
-          }),
-      );
-    }
-    if (this.swept) return;
-    this.swept = true;
-    for (const { id } of await store.list(`channels/${channel}/${DIR_KIND}`)) {
-      if (id.startsWith(REPLY_AUDIO_PREFIX)) await store.delete(audioPath(channel, id)).catch(() => undefined);
-      else if (id.startsWith("audio-") && !keep.has(id))
-        await store.delete(audioPath(channel, id)).catch(() => undefined);
-    }
+  publish(): Promise<void> {
+    return this.directory.publish();
   }
 
   private wake(): void {
@@ -603,8 +306,8 @@ export class MemoInbox {
         continue;
       }
       this.touchActivity();
-      if ("dirVersion" in read.message && this.versions.has(read.message.dirVersion)) {
-        this.versionUsed.set(read.message.dirVersion, this.now());
+      if ("dirVersion" in read.message && this.directory.versions.has(read.message.dirVersion)) {
+        this.directory.versionUsed.set(read.message.dirVersion, this.now());
       }
       const answer = await this.handle(read.message).catch((error: unknown): DownMessage => {
         logger.warn("voice memo failed", { error: error instanceof Error ? error.message : String(error) });
@@ -725,7 +428,7 @@ export class MemoInbox {
 
   /** The read-back in the Mac's voice, within a short budget: a slow render must not hold up the phone line. */
   private get canAsk(): boolean {
-    return Boolean(this.deps.describe && this.deps.answer);
+    return canAsk(this.deps);
   }
 
   /** The memo read-back's clip: in parts as they are made for an add-on that follows, else the one clip. */
@@ -763,7 +466,7 @@ export class MemoInbox {
   /** The chats a list version names by number: a published list, or the one chat a call out is about. */
   private targetsOf(version: string): string[] | undefined {
     const call = this.calls.get(version);
-    return this.versions.get(version) ?? (call ? [call.target] : undefined);
+    return this.directory.versions.get(version) ?? (call ? [call.target] : undefined);
   }
 
   /** What to call a chat: as listed now, else as the call out named it, else by number. */
@@ -1073,7 +776,7 @@ export class MemoInbox {
   private async handleNewChat(message: Extract<UpMessage, { kind: "newchat" }>): Promise<DownMessage> {
     const { newChat, trace } = this.deps;
     if (!newChat) return this.refuse(message.id, NEW_CHAT_SAYS.unavailable);
-    const space = this.newChatSpaces.get(message.dirVersion)?.[message.workspace - 1];
+    const space = this.directory.newChatSpaces.get(message.dirVersion)?.[message.workspace - 1];
     if (!space) return this.refuse(message.id, NEW_CHAT_SAYS.stale);
     const { label } = space;
     const speech = await this.audioOf(message);
