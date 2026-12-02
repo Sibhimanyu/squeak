@@ -1350,10 +1350,10 @@ produces sits beside its chat. The new layout is the default for everyone who ha
 - **The Room is flat rows (Slack or Cliq style; owner-approved 2026-11-25, mock-up direction B).** No bubbles, no box around
   text. A row is a 36pt avatar column, a 12pt gap and the text column. The first row of a group has the avatar, the name in
   bold 14.5pt `ink` (a Duck's agent as a small `subtle` tag after it) and the time in `subtle` 12pt; the other rows of the
-  run show only their text, with their time in the avatar column on hover. Consecutive messages from one sender within five
+  run show only their text, with their time at the row's right edge on hover (the first row's time sits beside the name, always). Consecutive messages from one sender within five
   minutes are one group. Rows are 2pt apart, groups 10pt (plus 6pt of row padding) apart. Hovering a row fills it with
-  `selected` (radius 8); layout never changes with hover. A floating bar at the row's top right offers Reply (not on your
-  own), Copy and Make task (only where a Task can be made): `surface-raised`, `line-strong` border, radius 9, 12pt medium
+  `selected` (radius 8); layout never changes with hover. A floating pill over the row's top-right corner (6pt above its top edge, an overlay: it never moves a row) offers Reply (not on your
+  own), Make task (only where a Task can be made), Copy, then a ⋯ menu (Open <Duck>): `surface-raised`, `line-strong` border, radius 9, 12pt medium
   labels with an SF Symbol, a soft shadow. Your own messages look like everyone's and carry only a 2pt line at the left edge in
   the Pond's colour (and "you" as the tag); "Sending\u2026", then nothing, or "Not sent" with Retry, sits small under the text.
   The text is Markdown at the chat's reading size (14/22) with lists, code blocks and quotes laid out by the chat's own

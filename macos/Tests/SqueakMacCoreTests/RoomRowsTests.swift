@@ -94,15 +94,15 @@ import Testing
         return m
     }
 
-    @Test func hoverBarIsReplyCopyMakeTaskInThatOrder() {
+    @Test func hoverBarIsReplyMakeTaskCopyInThatOrder() {
         let m = message(by: .person("Anya"), canMakeTask: true, postId: "p1")
-        #expect(RoomRowPlan.actions(for: m, text: "hello", canReply: true) == [.reply, .copy, .makeTask])
+        #expect(RoomRowPlan.actions(for: m, text: "hello", canReply: true) == [.reply, .makeTask, .copy])
         #expect(RoomRowPlan.Action.makeTask.rawValue == "Make task")
     }
 
     @Test func myOwnRowHasNoReplyAndAMessageThatCannotBeATaskHasNoMakeTask() {
         let mine = message(by: .me, canMakeTask: true, postId: "p1")
-        #expect(RoomRowPlan.actions(for: mine, text: "hello", canReply: true) == [.copy, .makeTask])
+        #expect(RoomRowPlan.actions(for: mine, text: "hello", canReply: true) == [.makeTask, .copy])
         let duck = message(by: .duck(nil, sessionId: "s1", fallbackName: "Kit", agent: nil))
         #expect(RoomRowPlan.actions(for: duck, text: "hello", canReply: true) == [.reply, .copy])
         #expect(RoomRowPlan.actions(for: duck, text: "hello", canReply: false) == [.copy])
@@ -269,14 +269,66 @@ import Testing
         #expect(PondClick.sender(of: anon, threads: threads) == .duck("s2"))
     }
 
-    @Test func rowBarLivesInTheGapAndAddsNoHeight() {
-        // Between 10 and 14 points, so the feed stays concise, continuation rows included (the gap is the same for them).
-        #expect((10.0...14.0).contains(RoomRowPlan.rowGap))
-        #expect(RoomRowPlan.barHeight <= 20)
-        #expect(RoomRowPlan.glyphClearsNextRow)
-        #expect(RoomRowPlan.barOverlapOfNext <= RoomRowPlan.rowPad)
+    @Test func theHoverPillIsAnOverlayThatNeverChangesARowsHeight() {
+        for content in [22.0, 66.0, 400.0] {
+            for first in [true, false] {
+                let base = RoomRowPlan.rowHeight(content: content, first: first, hover: false, pill: false)
+                #expect(RoomRowPlan.rowHeight(content: content, first: first, hover: true, pill: true) == base)
+                #expect(RoomRowPlan.rowHeight(content: content, first: first, hover: false, pill: true) == base)
+                #expect(base == content + RoomRowPlan.rowPad * 2)
+            }
+        }
+        #expect(RoomRowPlan.barLayoutHeight == 0)
+        // Its place is fixed: top-right, overlapping the row's top edge, reaching only into the gap above (never the previous
+        // row's text), the same whether the row is hovered or not.
+        #expect(RoomRowPlan.pillOffsetY == -RoomRowPlan.pillRaise && RoomRowPlan.pillRaise > 0)
+        #expect(RoomRowPlan.pillClearsPreviousRow)
+        #expect(RoomRowPlan.pillIntoRow > 0 && RoomRowPlan.pillHeight == RoomRowPlan.barHeight + 4)
+        #expect(RoomRowPlan.pillTextSize >= 12)
         #expect(RoomRowPlan.barOpacity(hover: false, focusWithin: false) == 0)
         #expect(RoomRowPlan.barOpacity(hover: true, focusWithin: false) == 1)
         #expect(RoomRowPlan.barOpacity(hover: false, focusWithin: true) == 1)
+    }
+
+    @Test func aContinuationRowsTimeIsAtTheRightEdgeOnHoverAndClearsThePill() {
+        #expect(RoomRowPlan.timeOpacity(first: false, hover: true) == 1)
+        #expect(RoomRowPlan.timeOpacity(first: false, hover: false) == 0)
+        #expect(RoomRowPlan.timeTop(hasPill: true) >= RoomRowPlan.pillIntoRow)
+    }
+
+    @Test func theFirstMessageOfAGroupAlwaysShowsItsTimeBesideTheName() {
+        #expect(RoomRowPlan.showsTimeBesideName(index: 0))
+        #expect(!RoomRowPlan.showsTimeBesideName(index: 1))
+        #expect(RoomRowPlan.timeOpacity(first: true, hover: false) == 0)  // the gutter time is only for continuation rows
+    }
+
+    @Test(arguments: [
+        (true, Int64(0), true), (true, Int64(60_000), true), (true, Int64(5 * 60_000 - 1), true), (true, Int64(5 * 60_000), true),
+        (true, Int64(5 * 60_000 + 1), false), (true, Int64(60 * 60_000), false),
+        (false, Int64(0), false), (false, Int64(1000), false),
+    ])
+    func oneAuthorWithinFiveMinutesGroups(sameAuthor: Bool, gapMs: Int64, groups: Bool) {
+        #expect(RoomRowPlan.continuesGroup(sameAuthor: sameAuthor, gapMs: gapMs) == groups)
+    }
+
+    @Test func runRowsSitTighterThanGroups() {
+        #expect(RoomRowPlan.leadAbove(index: 0) == RoomRowPlan.groupLead)
+        #expect(RoomRowPlan.leadAbove(index: 1) == 0)
+    }
+
+    @Test func aDucksHeadingIsItsNameOpenOrClosedNeverTheChatTitle() {
+        for isOpen in [true, false] {
+            let t = RoomThread(sessionId: "s1", title: "Fix the login bug", agent: "claude", state: .idle, name: "Kiwi", isOpen: isOpen)
+            let a = RoomMessageAuthor.duck(t, sessionId: "s1", fallbackName: t.title, agent: "claude")
+            #expect(a.name == "Kiwi")
+            #expect(t.heading == "Kiwi")
+        }
+    }
+
+    @Test func theOverflowMenuOpensTheDuck() {
+        let kit = RoomMessageAuthor.duck(nil, sessionId: "s1", fallbackName: "Kit", agent: nil)
+        #expect(RoomRowPlan.openMenuLabel(for: kit, canOpen: true) == "Open Kit")
+        #expect(RoomRowPlan.openMenuLabel(for: .me, canOpen: true) == "Open Duck")
+        #expect(RoomRowPlan.openMenuLabel(for: kit, canOpen: false) == nil)
     }
 }
