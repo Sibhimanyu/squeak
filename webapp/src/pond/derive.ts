@@ -266,7 +266,16 @@ export const taskLine = (t: RoomTask): string =>
 // ---- A Duck's conversation ----
 
 export type ConvItem =
-  | { kind: "message"; id: string; mine: boolean; author: string; text: string; at: number }
+  | {
+      kind: "message";
+      id: string;
+      mine: boolean;
+      author: string;
+      /** 21.9b: the chip over the message; absent draws none. A person is the name alone, a Duck or Squeak adds a tag. */
+      chip?: { name: string; tag: "Duck" | "Squeak" | null };
+      text: string;
+      at: number;
+    }
   | { kind: "reply"; id: string; text: string; at: number }
   | { kind: "tools"; id: string; label: string; labels: string[] }
   | { kind: "changed"; id: string; text: string }
@@ -288,6 +297,11 @@ const toolsLabel = (labels: string[]): string =>
 
 /** The line is drawn as "Changed 4 files · Open on your Mac" (`OpenOnMac` adds the end): code is the Mac's. */
 export const changedLine = (files: number): string => `Changed ${files} ${files === 1 ? "file" : "files"}`;
+
+const chipOf = (a: { name: string; kind: string }): { name: string; tag: "Duck" | "Squeak" | null } => ({
+  name: a.name,
+  tag: a.kind === "duck" ? "Duck" : a.kind === "room" ? "Squeak" : null,
+});
 
 export function conversationOf(duck: Duck, events: readonly DuckEvent[], selfId: string): Conversation {
   const items: ConvItem[] = [];
@@ -317,6 +331,11 @@ export function conversationOf(duck: Duck, events: readonly DuckEvent[], selfId:
         id: `e${e.seq}`,
         mine: e.by === selfId,
         author: e.byName ?? duck.starterName,
+        ...(e.author
+          ? { chip: chipOf(e.author) }
+          : e.byName
+            ? { chip: chipOf({ name: e.byName, kind: "person" }) }
+            : {}),
         text: e.text,
         at: e.at,
       });

@@ -101,8 +101,17 @@ export interface ChangedFiles {
   fileStats?: Array<{ path: string; changes: number }>;
 }
 
+/** Who wrote a user event (21.9b). `kind` is additive: absent (an older Mac) reads as a person. */
+export const THREAD_AUTHOR_KINDS = ["person", "duck", "room", "owner"] as const;
+export type ThreadAuthorKind = (typeof THREAD_AUTHOR_KINDS)[number];
+export interface ThreadAuthor {
+  id: string;
+  name: string;
+  kind?: ThreadAuthorKind;
+}
+
 export type ThreadEventBody =
-  | { type: "user"; by: string; byName?: string; author?: { id: string; name: string }; text: string }
+  | { type: "user"; by: string; byName?: string; author?: ThreadAuthor; text: string }
   | { type: "agent"; text: string }
   | { type: "thinking"; text: string }
   | { type: "tool"; label: string; state: "running" | "done" | "error"; id?: string }
@@ -251,6 +260,16 @@ export function readHold(v: unknown): Hold | null {
   return { requestId: v.requestId, by: v.by, byName: v.byName, until: v.until };
 }
 
+/** A user event's author: the document's own `author` when well formed, else the `by`/`byName` pair (no kind). */
+function authorOf(v: Record<string, unknown>): { author?: ThreadAuthor } {
+  const a = v.author;
+  if (rec(a) && s(a.id, 64) && s(a.name, 100) && a.name !== "") {
+    const kind = THREAD_AUTHOR_KINDS.find((k) => k === a.kind);
+    return { author: { id: a.id, name: a.name, ...(kind ? { kind } : {}) } };
+  }
+  return s(v.byName, 100) && typeof v.by === "string" ? { author: { id: v.by, name: v.byName } } : {};
+}
+
 export function readThreadEvent(v: unknown): ThreadEvent | null {
   if (!rec(v) || !n(v.seq) || !n(v.at) || typeof v.type !== "string") return null;
   const base = { seq: v.seq, at: v.at };
@@ -262,7 +281,8 @@ export function readThreadEvent(v: unknown): ThreadEvent | null {
             type: "user",
             by: v.by,
             text: v.text,
-            ...(s(v.byName, 100) ? { byName: v.byName, author: { id: v.by, name: v.byName } } : {}),
+            ...(s(v.byName, 100) ? { byName: v.byName } : {}),
+            ...authorOf(v),
           }
         : null;
     case "agent":

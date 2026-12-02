@@ -352,7 +352,7 @@ export class FlotillaBridge {
   private attribute(sessionId: string, body: ThreadEventBody, who?: { by: string; byName: string }): ThreadEventBody {
     if (body.type !== "user") return body;
     const s = who ?? this.sender(sessionId, body.text);
-    return { ...body, by: s.by, byName: s.byName };
+    return { ...body, by: s.by, byName: s.byName, author: { id: s.by, name: s.byName, kind: "person" } };
   }
 
   /** Records who took part, for shared and private threads alike (a private thread's events never leave). */

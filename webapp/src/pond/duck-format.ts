@@ -11,6 +11,7 @@ import {
   readThreadEvent,
   readThreadStatus,
   type CommandDoc,
+  type ThreadAuthorKind,
 } from "../../../src/shared/pond-documents.js";
 import { type AskFormat, type AskUrgency, type ThreadState } from "../../../src/shared/pond-wire.js";
 
@@ -109,7 +110,14 @@ export function readDuckEvent(v: unknown): DuckEvent | null {
   const base = { seq: ev.seq, at: ev.at };
   switch (ev.type) {
     case "user":
-      return { ...base, type: "user", by: ev.by, byName: ev.byName ?? null, text: ev.text };
+      return {
+        ...base,
+        type: "user",
+        by: ev.by,
+        byName: ev.byName ?? null,
+        text: ev.text,
+        ...(ev.author?.kind ? { author: { name: ev.author.name, kind: ev.author.kind } } : {}),
+      };
     case "agent":
       return { ...base, type: "agent", text: ev.text };
     case "tool":
@@ -140,7 +148,16 @@ export function readDuckEvent(v: unknown): DuckEvent | null {
 }
 
 export type DuckEvent =
-  | { seq: number; at: number; type: "user"; by: string; byName: string | null; text: string }
+  | {
+      seq: number;
+      at: number;
+      type: "user";
+      by: string;
+      byName: string | null;
+      text: string;
+      /** 21.9b: who wrote it; absent means no chip. */
+      author?: { name: string; kind: ThreadAuthorKind };
+    }
   | { seq: number; at: number; type: "agent"; text: string }
   | { seq: number; at: number; type: "tool"; label: string; id: string | null; state: "running" | "done" | "error" }
   | {
