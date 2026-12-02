@@ -35,6 +35,9 @@ struct ComposerField: NSViewRepresentable {
     var onCaret: ((Int) -> Void)?
     /// Keys the picker wants first while it is open: true when it took the key.
     var onPickerKey: ((ComposerPickerKey) -> Bool)?
+    /// Names a picked mention can carry: each `@Name` in the text is drawn as a chip and deleted whole by Backspace. The text
+    /// itself is unchanged (`RoomMention.chipRanges`); empty: no chips.
+    var mentionNames: [String] = []
     /// Lets the picker replace a range of the text at the caret's place.
     var handle: ComposerFieldHandle?
     /// The field gained or lost the keyboard (the composer box draws its focus ring from it).
@@ -64,6 +67,7 @@ struct ComposerField: NSViewRepresentable {
         tv.textContainer?.widthTracksTextView = true
         tv.placeholder = placeholder
         tv.chips = chips
+        tv.mentionNames = mentionNames
         if let lineHeight { tv.applyLineHeight(lineHeight) }
         tv.setAccessibilityLabel("Message")
         tv.onCommandReturn = { [weak coordinator = context.coordinator] in coordinator?.parent.commandReturn() }
@@ -82,6 +86,7 @@ struct ComposerField: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? PlaceholderTextView else { return }
         tv.chips = chips
+        tv.mentionNames = mentionNames
         if tv.storageText != text {
             tv.setStorageText(text)
             if lineHeight != nil { tv.reapplyLineHeight() }
@@ -89,6 +94,7 @@ struct ComposerField: NSViewRepresentable {
             // A thumbnail may have arrived: chips draw what the source has now.
             tv.needsDisplay = true
         }
+        tv.restyleMentions()
         tv.placeholder = placeholder
         tv.onImages = onImages
         tv.onFiles = onFiles
@@ -123,6 +129,7 @@ struct ComposerField: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let tv = notification.object as? PlaceholderTextView else { return }
             tv.renderTypedTokens()
+            tv.restyleMentions()
             parent.text = tv.storageText
             reportHeight(tv)
             parent.onCaret?(tv.storageOffset(ofDisplay: tv.selectedRange().location))
@@ -182,6 +189,8 @@ final class PlaceholderTextView: NSTextView {
     var placeholder = ""
     /// Inline chips: tokens in the text are drawn as one attachment character each (`InlineAttachments`).
     var chips: InlineChipSource?
+    /// Names a mention chip can carry (see `ComposerField.mentionNames`).
+    var mentionNames: [String] = [] { didSet { if oldValue != mentionNames { restyleMentions(); needsDisplay = true } } }
     private(set) var hoveredChip: NSTextAttachment?
     /// Set by `applyLineHeight`: every line is this tall, glyphs centred in it (the placeholder too).
     private(set) var fixedLineHeight: CGFloat?
@@ -431,7 +440,57 @@ final class PlaceholderTextView: NSTextView {
         super.keyDown(with: event)
     }
 
+    // MARK: Mention chips
+
+    /// The chip ranges now, in the view's characters (only where the text has no attachment chips, so view and stored text agree).
+    private var mentionRanges: [Range<Int>] {
+        guard chips == nil, !mentionNames.isEmpty else { return [] }
+        return RoomMention.chipRanges(in: string, names: mentionNames)
+    }
+
+    private static let mentionInk = NSColor(name: nil) { a in
+        NSColor(hex: a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? Tokens.Dark.info : Tokens.Light.info)
+    }
+
+    /// Backspace after a chip takes it whole, as one undoable edit.
+    override func deleteBackward(_ sender: Any?) {
+        let sel = selectedRange()
+        if sel.length == 0, let r = mentionRanges.first(where: { $0.lowerBound < sel.location && sel.location <= $0.upperBound }) {
+            let range = NSRange(location: r.lowerBound, length: r.count)
+            if shouldChangeText(in: range, replacementString: "") {
+                replaceCharacters(in: range, with: "")
+                didChangeText()
+            }
+            return
+        }
+        super.deleteBackward(sender)
+    }
+
+    /// A chip's text takes `info`: a temporary attribute, so the stored text and its attributes are untouched.
+    func restyleMentions() {
+        guard let lm = layoutManager else { return }
+        let all = NSRange(location: 0, length: (string as NSString).length)
+        lm.removeTemporaryAttribute(.foregroundColor, forCharacterRange: all)
+        for r in mentionRanges {
+            lm.addTemporaryAttribute(.foregroundColor, value: Self.mentionInk, forCharacterRange: NSRange(location: r.lowerBound, length: r.count))
+        }
+    }
+
+    /// A chip's soft `info` wash (radius 6, as in the mock) under its text.
+    private func drawMentionChips() {
+        guard let lm = layoutManager, let tc = textContainer else { return }
+        Self.mentionInk.withAlphaComponent(0.12).setFill()
+        for r in mentionRanges {
+            let glyphs = lm.glyphRange(forCharacterRange: NSRange(location: r.lowerBound, length: r.count), actualCharacterRange: nil)
+            lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: tc) { rect, _ in
+                let box = rect.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y).insetBy(dx: -3, dy: 1)
+                NSBezierPath(roundedRect: box, xRadius: Radius.chip, yRadius: Radius.chip).fill()
+            }
+        }
+    }
+
     override func draw(_ dirtyRect: NSRect) {
+        if !mentionNames.isEmpty { drawMentionChips() }
         super.draw(dirtyRect)
         guard string.isEmpty, !placeholder.isEmpty else { return }
         let attrs: [NSAttributedString.Key: Any] = [.font: font ?? .systemFont(ofSize: 14), .foregroundColor: NSColor.placeholderTextColor]
@@ -469,6 +528,13 @@ final class ComposerFieldHandle {
     private func displayOffset(_ storageOffset: Int) -> Int {
         guard let tv = textView as? PlaceholderTextView, tv.chips != nil else { return storageOffset }
         return InlineAttachments.displayOffset(ofStorage: storageOffset, in: tv.storageText)
+    }
+
+    func moveCaretToEnd() {
+        guard let tv = textView else { return }
+        let end = NSRange(location: (tv.string as NSString).length, length: 0)
+        tv.setSelectedRange(end)
+        tv.scrollRangeToVisible(end)
     }
 
     /// Puts a token at the caret (an inline picture), as one undoable edit.

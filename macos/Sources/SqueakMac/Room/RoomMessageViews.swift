@@ -28,13 +28,27 @@ struct DuckAvatar: View {
     }
 }
 
-/// A person's avatar: initials on a soft tile.
+/// The people tint (`PersonTint`) as dynamic colours: a name's text and an avatar's disc.
+enum PersonTintColour {
+    private static func dynamic(_ f: @escaping (Bool) -> PondTint.RGB) -> Color {
+        Color(nsColor: NSColor(name: nil) { a in
+            let c = f(a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua)
+            return NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1)
+        })
+    }
+    static func name(_ id: String) -> Color { dynamic { PersonTint.name(id: id, dark: $0) } }
+    static func disc(_ id: String) -> Color { dynamic { PersonTint.disc(id: id, dark: $0) } }
+}
+
+/// A person's avatar: initials on a soft tile; with a `tintId`, the person's own tint under `ink` initials.
 struct PersonAvatar: View {
     let name: String
     var size: CGFloat = 36
+    var tintId: String?
     var body: some View {
-        Text(verbatim: RoomPresentation.initials(name)).font(.system(size: size * 0.34, weight: .semibold)).foregroundStyle(Theme.muted)
-            .frame(width: size, height: size).background(Theme.selectedStrong, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
+        Text(verbatim: RoomPresentation.initials(name)).font(.system(size: size * 0.34, weight: .semibold)).foregroundStyle(tintId == nil ? Theme.muted : Theme.ink)
+            .frame(width: size, height: size)
+            .background(tintId.map { PersonTintColour.disc($0) } ?? Theme.selectedStrong, in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
             .accessibilityHidden(true)
     }
 }

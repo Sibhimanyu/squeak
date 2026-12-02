@@ -14,8 +14,6 @@ public enum RoomRowPlan {
     public static let rowPad: Double = 6
     /// Extra room above the first row of a group (a new name).
     public static let groupLead: Double = 10
-    /// The thin line that marks my own messages.
-    public static let ownLineWidth: Double = 2
     /// The widest a message's text runs, so lines keep a comfortable measure in a wide window.
     public static let readingWidth: Double = 700
     public static let rowRadius: Double = 8
@@ -26,7 +24,7 @@ public enum RoomRowPlan {
 
     // MARK: Who gets what
 
-    /// Mine are marked only by the Pond-coloured line; the avatar and name stay like everyone's.
+    /// Mine read "You" with a "you" tag (`RoomPersonLook`); no line beside the row.
     public static func isOwn(_ author: RoomMessageAuthor) -> Bool { author.kind == .me }
 
     /// The small word beside a name: only "you" on my own rows. A Duck is never tagged "Claude", "Codex" or "Duck" in the Room:

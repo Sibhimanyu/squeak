@@ -33,7 +33,7 @@ import Testing
 
     @Test func rowMetricsFollowTheMock() {
         #expect(RoomRowPlan.textInset == 48)
-        #expect(RoomRowPlan.avatar == 36 && RoomRowPlan.gutterGap == 12 && RoomRowPlan.ownLineWidth == 2)
+        #expect(RoomRowPlan.avatar == 36 && RoomRowPlan.gutterGap == 12)
     }
 
     @Test func ownStatesReadSendingSentFailed() {
