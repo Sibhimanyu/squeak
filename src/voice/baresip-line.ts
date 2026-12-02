@@ -1,11 +1,22 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
 
 import { logger } from "../utils/logger.js";
 import type { CallDialog, DialogAction } from "./dialog.js";
+import type { CallQuality } from "./line-quality.js";
+import { configFile, delay, dtmfDigit, isSafeAccountValue, SipLine, type LineConfig } from "./sip-line.js";
 import type { Speaker } from "./tts.js";
+
+// The baresip plumbing lives in sip-line.ts; these are re-exported for the files that have always imported them here.
+export {
+  accountsFile,
+  configFile,
+  encodeNetstring,
+  isSafeAccountValue,
+  NetstringReader,
+  parseEvent,
+  type LineConfig,
+} from "./sip-line.js";
 
 /**
  * Squeak's phone line: a SIP extension on your PBX (3CX's free edition is enough), run by `baresip`
@@ -16,26 +27,6 @@ import type { Speaker } from "./tts.js";
  * Audio never touches the Mac's speakers or microphone: `aufile` plays a WAV into the call and writes
  * what the other side says to a WAV (for dictation later).
  */
-
-export interface LineConfig {
-  /** The PBX: `host` or `host:port`. */
-  host: string;
-  /** The extension Squeak registers as (3CX: its extension number). */
-  user: string;
-  /** 3CX's separate "Authentication ID"; defaults to `user`. */
-  authUser: string | null;
-  secret: string;
-  transport: "udp" | "tcp" | "tls";
-  /** 3CX behind an SBC: the SBC's `host:port`, which every SIP message goes through; null when not used. */
-  proxy: string | null;
-  baresipPath: string;
-  /** Where baresip's modules live; null for its compiled-in default. */
-  modulePath: string | null;
-  /** `<support dir>/voice`: per-call config (holding the secret, 0600) is written under it. */
-  dir: string;
-}
-
-import type { CallQuality } from "./line-quality.js";
 
 export type CallResult =
   | { status: "answered"; letter: string | null; quality?: CallQuality }
@@ -51,123 +42,6 @@ const KEY_TIMEOUT_MS = 25_000;
 const MAX_CALL_MS = 4 * 60_000;
 const GOODBYE_PAD_MS = 400;
 
-/** Values land inside a `"..."` in baresip's accounts file: no quote or newline can get through. */
-export function isSafeAccountValue(value: string): boolean {
-  return value.length > 0 && !/["\\\r\n;<>]/.test(value);
-}
-
-export function accountsFile(config: LineConfig): string {
-  const params = [
-    `auth_user="${config.authUser ?? config.user}"`,
-    `auth_pass="${config.secret}"`,
-    `transport=${config.transport}`,
-    "regint=300",
-    "answermode=manual",
-    ...(config.proxy ? [`outbound="sip:${config.proxy};transport=${config.transport}"`] : []),
-  ];
-  return `<sip:${config.user}@${config.host}>;${params.join(";")}\n`;
-}
-
-export function configFile(config: LineConfig, port: number, firstPrompt: string, recordTo: string): string {
-  const lines = [
-    "call_local_timeout 40",
-    "call_max_calls 1",
-    // Both directions are files: nothing is played on, or recorded from, this Mac.
-    `audio_source aufile,${firstPrompt}`,
-    `audio_player aufile,${recordTo}`,
-    `audio_alert aufile,${recordTo}.alert`,
-    ...(config.modulePath ? [`module_path ${config.modulePath}`] : []),
-    "module g711.so",
-    "module aufile.so",
-    "module account.so",
-    "module menu.so",
-    "module ctrl_tcp.so",
-    `ctrl_tcp_listen 127.0.0.1:${port}`,
-  ];
-  return `${lines.join("\n")}\n`;
-}
-
-/** One baresip ctrl_tcp message: a netstring (`<length>:<json>,`). */
-export function encodeNetstring(value: unknown): Buffer {
-  const body = Buffer.from(JSON.stringify(value), "utf8");
-  return Buffer.concat([Buffer.from(`${body.length}:`), body, Buffer.from(",")]);
-}
-
-/** Splits a stream into netstring payloads; keeps a trailing partial one for the next chunk. */
-export class NetstringReader {
-  private buffer = Buffer.alloc(0);
-
-  push(chunk: Buffer): string[] {
-    this.buffer = Buffer.concat([this.buffer, chunk]);
-    const out: string[] = [];
-    for (;;) {
-      const colon = this.buffer.indexOf(":");
-      if (colon < 0) break;
-      const length = Number(this.buffer.subarray(0, colon).toString());
-      if (!Number.isInteger(length) || length < 0 || length > 1_000_000) {
-        this.buffer = Buffer.alloc(0);
-        break;
-      }
-      const end = colon + 1 + length;
-      if (this.buffer.length < end + 1) break;
-      out.push(this.buffer.subarray(colon + 1, end).toString("utf8"));
-      this.buffer = this.buffer.subarray(end + 1);
-    }
-    return out;
-  }
-}
-
-export interface BaresipEvent {
-  type: string;
-  param: string;
-  direction: string;
-}
-
-export function parseEvent(payload: string): BaresipEvent | null {
-  try {
-    const value = JSON.parse(payload) as Record<string, unknown>;
-    if (value.event !== true || typeof value.type !== "string") return null;
-    return {
-      type: value.type,
-      param: typeof value.param === "string" ? value.param : "",
-      direction: typeof value.direction === "string" ? value.direction : "",
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const { port } = server.address() as net.AddressInfo;
-      server.close(() => resolve(port));
-    });
-  });
-}
-
-export function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-export async function connectWithRetry(port: number, child: ChildProcess): Promise<net.Socket> {
-  for (let attempt = 0; attempt < 40; attempt += 1) {
-    if (child.exitCode !== null) throw new Error("baresip exited before it was ready");
-    try {
-      return await new Promise<net.Socket>((resolve, reject) => {
-        const socket = net.connect(port, "127.0.0.1");
-        socket.once("connect", () => resolve(socket));
-        socket.once("error", reject);
-      });
-    } catch {
-      await delay(150);
-    }
-  }
-  throw new Error("baresip's control port never opened");
-}
-
 export class BaresipLine {
   constructor(
     private readonly config: LineConfig,
@@ -180,51 +54,31 @@ export class BaresipLine {
       return { status: "failed", reason: "The number to call is not one Squeak will dial." };
     }
     const runDir = path.join(this.config.dir, `call-${Date.now()}`);
-    let child: ChildProcess | null = null;
+    let sip: SipLine | null = null;
     try {
       const first = dialog.start().find((a): a is Extract<DialogAction, { type: "play" }> => a.type === "play");
       const prompt = first ? await this.speaker.speak(first.text) : null;
       if (!prompt) return { status: "failed", reason: "There was nothing to say." };
 
-      fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
-      const port = await freePort();
-      fs.writeFileSync(path.join(runDir, "accounts"), accountsFile(this.config), { mode: 0o600 });
-      fs.writeFileSync(
-        path.join(runDir, "config"),
-        configFile(this.config, port, prompt.file, path.join(runDir, "heard.wav")),
-        { mode: 0o600 },
-      );
-      child = spawn(this.config.baresipPath, ["-f", runDir, "-c", "-t", String(Math.ceil(MAX_CALL_MS / 1000))], {
-        stdio: ["ignore", "pipe", "pipe"],
+      sip = new SipLine({
+        line: this.config,
+        runDir,
+        configText: (port) => configFile(this.config, port, prompt.file, path.join(runDir, "heard.wav")),
+        extraArgs: ["-t", String(Math.ceil(MAX_CALL_MS / 1000))],
+        tailChars: 2000,
       });
-      let stderr = "";
-      const keep = (chunk: Buffer): void => {
-        stderr = (stderr + chunk.toString()).slice(-2000);
-      };
-      child.stderr?.on("data", keep);
-      child.stdout?.on("data", keep);
-      const socket = await connectWithRetry(port, child);
-      return await this.drive(socket, child, callee, dialog, prompt.durationMs, () => stderr);
+      await sip.start();
+      return await this.drive(sip, callee, dialog, prompt.durationMs);
     } catch (error) {
       return { status: "failed", reason: error instanceof Error ? error.message : String(error) };
     } finally {
-      child?.kill("SIGTERM");
-      const stuck = child;
-      setTimeout(() => stuck?.kill("SIGKILL"), 3000).unref();
+      sip?.terminate();
       fs.rmSync(runDir, { recursive: true, force: true });
     }
   }
 
-  private drive(
-    socket: net.Socket,
-    child: ChildProcess,
-    callee: string,
-    dialog: CallDialog,
-    firstMs: number,
-    stderr: () => string,
-  ): Promise<CallResult> {
+  private drive(sip: SipLine, callee: string, dialog: CallDialog, firstMs: number): Promise<CallResult> {
     return new Promise<CallResult>((resolve) => {
-      const reader = new NetstringReader();
       let registered = false;
       let established = false;
       let letter: string | null = null;
@@ -232,15 +86,13 @@ export class BaresipLine {
       let keyTimer: NodeJS.Timeout | null = null;
       let chain: Promise<void> = Promise.resolve();
 
-      const send = (command: string, params?: string): void => {
-        socket.write(encodeNetstring({ command, ...(params ? { params } : {}) }));
-      };
+      const send = (command: string, params?: string): void => sip.send(command, params);
       const done = (result: CallResult): void => {
         if (keyTimer) clearTimeout(keyTimer);
         clearTimeout(registerTimer);
         clearTimeout(ringTimer);
         clearTimeout(hardTimer);
-        socket.destroy();
+        sip.closeSocket();
         resolve(result);
       };
       const armKeyTimer = (afterMs: number): void => {
@@ -251,8 +103,7 @@ export class BaresipLine {
         () =>
           done({
             status: "failed",
-            reason:
-              `The PBX did not accept Squeak's extension in time. ${stderr().trim().split("\n").slice(-2).join(" ")}`.trim(),
+            reason: `The PBX did not accept Squeak's extension in time. ${sip.lastOutput()}`.trim(),
           }),
         REGISTER_TIMEOUT_MS,
       );
@@ -283,17 +134,16 @@ export class BaresipLine {
         send("hangup");
       };
 
-      socket.on("data", (chunk: Buffer) => {
-        for (const payload of reader.push(chunk)) {
-          const event = parseEvent(payload);
-          if (!event) continue;
+      sip.listen({
+        onEvent: (event) => {
+          const digit = dtmfDigit(event);
           switch (event.type) {
             case "REGISTER_OK":
               if (!registered) {
                 registered = true;
                 clearTimeout(registerTimer);
                 ringTimer = setTimeout(() => send("hangup"), RING_TIMEOUT_MS);
-                send("dial", `sip:${callee}@${this.config.host}`);
+                sip.dial(callee);
               }
               break;
             case "REGISTER_FAIL":
@@ -308,8 +158,7 @@ export class BaresipLine {
               armKeyTimer(firstMs);
               break;
             case "CALL_DTMF_START":
-              if (established && !hangingUp && event.param) {
-                const digit = event.param.trim().slice(0, 1);
+              if (established && !hangingUp && digit !== null) {
                 chain = chain
                   .then(async () => {
                     for (const action of dialog.key(digit)) await perform(action);
@@ -327,16 +176,16 @@ export class BaresipLine {
             default:
               break;
           }
-        }
+        },
+        onSocketError: () => done({ status: "failed", reason: "Lost baresip's control connection." }),
       });
-      socket.on("error", () => done({ status: "failed", reason: "Lost baresip's control connection." }));
-      child.on("exit", () =>
+      void sip.exited.then(() =>
         done(
           established
             ? { status: "answered", letter }
             : {
                 status: "failed",
-                reason: `baresip stopped. ${stderr().trim().split("\n").slice(-2).join(" ")}`.trim(),
+                reason: `baresip stopped. ${sip.lastOutput()}`.trim(),
               },
         ),
       );

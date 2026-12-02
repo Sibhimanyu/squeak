@@ -5,7 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { BaresipLine, encodeNetstring, NetstringReader, type LineConfig } from "./baresip-line.js";
+import { BaresipLine } from "./baresip-line.js";
+import { encodeNetstring, NetstringReader, type LineConfig } from "./sip-line.js";
 import { SipPhone } from "./sip-phone.js";
 import type { CallDialog } from "./dialog.js";
 import type { Speaker } from "./tts.js";
@@ -69,7 +70,8 @@ vi.mock("node:child_process", async (importOriginal) => ({
       const reader = new NetstringReader();
       record.sockets.push(socket);
       socket.on("data", (chunk) => {
-        for (const payload of reader.push(chunk)) record.received.push(JSON.parse(payload) as Record<string, unknown>);
+        for (const payload of reader.push(chunk as Buffer))
+          record.received.push(JSON.parse(payload) as Record<string, unknown>);
       });
       socket.on("error", () => undefined);
     });
@@ -120,7 +122,8 @@ afterEach(() => {
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-const sent = (s: Spawned): string[] => s.received.map((m) => `${m.command as string} ${(m.params as string) ?? ""}`.trim());
+const sent = (s: Spawned): string[] =>
+  s.received.map((m) => `${m.command as string} ${(m.params as string) ?? ""}`.trim());
 
 const speaker: Speaker = {
   speak: async (text) => ({ file: `/wav/${text}.wav`, durationMs: 10 }),
@@ -179,7 +182,8 @@ describe("the direct line (BaresipLine)", () => {
     spawned[0]?.event("REGISTER_FAIL", "403 Forbidden");
     expect(await refused).toEqual({
       status: "failed",
-      reason: "The PBX refused Squeak's extension (403 Forbidden). Check the extension, authentication ID and password.",
+      reason:
+        "The PBX refused Squeak's extension (403 Forbidden). Check the extension, authentication ID and password.",
     });
     const unanswered = new BaresipLine(line, speaker).call("1", dialog);
     await until(() => spawned[1]?.sockets.length === 1);
@@ -217,7 +221,9 @@ describe("the gateway phone (SipPhone)", () => {
     expect(s.args).toEqual(["-f", path.join(home, "phone"), "-c"]);
     expect(s.accounts).toContain('<sip:900@pbx.local>;auth_user="abc123"');
     expect(s.accountsMode).toBe(0o600);
-    expect(s.config).toMatch(/^call_max_calls 1\naudio_source aufile,.*silence\.wav\naudio_player aufile,.*discard\.wav\n/);
+    expect(s.config).toMatch(
+      /^call_max_calls 1\naudio_source aufile,.*silence\.wav\naudio_player aufile,.*discard\.wav\n/,
+    );
     expect(s.config).not.toContain("call_local_timeout");
     expect(s.config.endsWith(`ctrl_tcp_listen 127.0.0.1:${/:(\d+)\n$/.exec(s.config)?.[1]}\n`)).toBe(true);
   });
@@ -242,7 +248,7 @@ describe("the gateway phone (SipPhone)", () => {
     await until(() => sent(s).includes("accept"));
     expect(incoming).toEqual(["35210"]);
     s.event("CALL_ESTABLISHED");
-    const call = (await answered) as { open: boolean; key(ms: number): Promise<string | null> };
+    const call = (await answered) as unknown as { open: boolean; key(ms: number): Promise<string | null> };
     s.event("CALL_DTMF_START", "7");
     expect(await call.key(1000)).toBe("7");
     s.event("CALL_CLOSED");

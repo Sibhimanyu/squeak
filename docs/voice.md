@@ -98,7 +98,7 @@ SIP extension works.
 
 ## How it works
 
-- Squeak registers as an ordinary third-party SIP extension (`src/voice/baresip-line.ts`: `baresip` as a child process,
+- Squeak registers as an ordinary third-party SIP extension (`src/voice/sip-line.ts` owns the `baresip` child process, its `accounts`/`config` files and `ctrl_tcp`; `baresip-line.ts`:
   one per call, driven over its `ctrl_tcp` module). No 3CX Call Control API, so no paid licence.
 - Audio is files only: `say` + `afconvert` make an 8 kHz WAV that baresip's `aufile` plays into the call, and what you
   say is written to a WAV. Nothing plays on this Mac's speakers or listens on its microphone.

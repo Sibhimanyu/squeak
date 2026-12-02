@@ -1,20 +1,10 @@
 import { LINE_RATE } from "./voice-constants.js";
-import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { logger } from "../utils/logger.js";
-import {
-  accountsFile,
-  connectWithRetry,
-  delay,
-  encodeNetstring,
-  freePort,
-  NetstringReader,
-  parseEvent,
-  type LineConfig,
-} from "./baresip-line.js";
+import { delay, dtmfDigit, persistentConfigFile, SipLine, type LineConfig } from "./sip-line.js";
 import type { DialOutcome, IncomingCall, Phone, PhoneCall, RecordEnd } from "./phone.js";
 import { CachedSpeaker, wavDurationMs, type Speaker } from "./tts.js";
 import { mulawToWav, type Clip } from "./clips.js";
@@ -148,31 +138,6 @@ function tone(frequency: number, seconds: number): Int16Array {
     out[i] = Math.round(Math.sin((2 * Math.PI * frequency * i) / LINE_RATE) * 9000 * fade);
   }
   return out;
-}
-
-export function persistentConfigFile(
-  config: LineConfig,
-  port: number,
-  silence: string,
-  discard: string,
-  listen?: string,
-): string {
-  return (
-    [
-      "call_max_calls 1",
-      ...(listen ? [`sip_listen ${listen}`] : []),
-      `audio_source aufile,${silence}`,
-      `audio_player aufile,${discard}`,
-      `audio_alert aufile,${discard}.alert`,
-      ...(config.modulePath ? [`module_path ${config.modulePath}`] : []),
-      "module g711.so",
-      "module aufile.so",
-      "module account.so",
-      "module menu.so",
-      "module ctrl_tcp.so",
-      `ctrl_tcp_listen 127.0.0.1:${port}`,
-    ].join("\n") + "\n"
-  );
 }
 
 /** The bytes a recording gained since `from`, and where the next look starts. Nothing yet (or no file yet) is empty. */
@@ -446,8 +411,7 @@ export interface SipPhoneOptions {
 export class SipPhone implements Phone {
   private readonly dir: string;
   private readonly files: { silence: string; discard: string; beep: string };
-  private child: ChildProcess | null = null;
-  private socket: { write(data: Buffer): unknown } | null = null;
+  private sip: SipLine | null = null;
   private stopped = true;
   private registered = false;
   private registerError: string | null = null;
@@ -532,9 +496,7 @@ export class SipPhone implements Phone {
 
   stop(): void {
     this.stopped = true;
-    this.child?.kill("SIGTERM");
-    const child = this.child;
-    setTimeout(() => child?.kill("SIGKILL"), 3000).unref();
+    this.sip?.terminate();
     fs.rmSync(this.dir, { recursive: true, force: true });
   }
 
@@ -557,41 +519,27 @@ export class SipPhone implements Phone {
   }
 
   private async session(): Promise<void> {
-    const runDir = path.join(this.options.line.dir, "phone");
-    fs.mkdirSync(runDir, { recursive: true, mode: 0o700 });
-    const port = await freePort();
-    fs.writeFileSync(path.join(runDir, "accounts"), accountsFile(this.options.line), { mode: 0o600 });
-    fs.writeFileSync(
-      path.join(runDir, "config"),
-      persistentConfigFile(this.options.line, port, this.files.silence, this.files.discard, this.options.listen),
-      { mode: 0o600 },
-    );
-    const child = spawn(this.options.line.baresipPath, ["-f", runDir, "-c"], { stdio: ["ignore", "pipe", "pipe"] });
-    let tail = "";
-    const keep = (chunk: Buffer): void => {
-      tail = (tail + chunk.toString()).slice(-1500);
-    };
-    child.stderr?.on("data", keep);
-    child.stdout?.on("data", keep);
-    this.child = child;
-    const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+    const sip = new SipLine({
+      line: this.options.line,
+      runDir: path.join(this.options.line.dir, "phone"),
+      configText: (port) =>
+        persistentConfigFile(this.options.line, port, this.files.silence, this.files.discard, this.options.listen),
+      extraArgs: [],
+      tailChars: 1500,
+    });
+    this.sip = sip;
     try {
-      const socket = await connectWithRetry(port, child);
-      this.socket = socket;
-      const reader = new NetstringReader();
-      socket.on("data", (chunk: Buffer) => {
-        for (const payload of reader.push(chunk)) {
-          const event = parseEvent(payload);
-          if (event) this.onEvent(event.type, event.param);
-          else this.onReply(payload);
-        }
+      await sip.start();
+      sip.listen({
+        onEvent: (event) => this.onEvent(event.type, event.param),
+        onReply: (payload) => this.onReply(payload),
+        onSocketError: () => sip.kill("SIGTERM"),
       });
-      socket.on("error", () => child.kill("SIGTERM"));
-      await exited;
+      await sip.exited;
     } finally {
-      child.kill("SIGKILL");
-      this.child = null;
-      this.socket = null;
+      sip.kill("SIGKILL");
+      sip.release();
+      this.sip = null;
       if (this.registered) {
         this.registered = false;
         this.registrationListener?.();
@@ -600,13 +548,13 @@ export class SipPhone implements Phone {
       this.current = null;
       this.awaiting?.settle(null);
       this.awaiting = null;
-      const last = tail.trim().split("\n").slice(-2).join(" ");
+      const last = sip.lastOutput();
       if (!this.stopped) logger.warn("voice phone stopped", { last });
     }
   }
 
   private send = (command: string, params?: string): void => {
-    this.socket?.write(encodeNetstring({ command, ...(params ? { params } : {}) }));
+    this.sip?.send(command, params);
   };
 
   private context(): CallContext {
@@ -653,7 +601,7 @@ export class SipPhone implements Phone {
         return;
       }
       case "CALL_DTMF_START":
-        if (param) this.current?.pushKey(param.trim().slice(0, 1));
+        if (param) this.current?.pushKey(dtmfDigit({ type, param, direction: "" }) ?? "");
         return;
       case "CALL_CLOSED":
         this.stopStats(this.inCall);
@@ -774,7 +722,7 @@ export class SipPhone implements Phone {
           void delay(SETTLE_MS).then(() => resolve({ status: "connected", call }));
         },
       };
-      this.send("dial", `sip:${callee}@${this.options.line.host}`);
+      this.sip?.dial(callee);
     });
   }
 }
