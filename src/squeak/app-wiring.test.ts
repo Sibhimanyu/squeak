@@ -293,12 +293,14 @@ describe("Telegram routing", () => {
     const reply = spy(false);
     const refresh = spy({ sessions: [], active: [], attention: [] });
     const internals = h.app as unknown as Record<string, unknown>;
-    internals.telegram = { sendMessage: sent.fn, answerCallbackQuery: answered.fn };
+    // The Telegram host (src/telegram/telegram-host.ts) holds the client; the controller is read when used.
+    const host = internals.telegramHost as Record<string, unknown>;
+    host.telegram = { sendMessage: sent.fn, answerCallbackQuery: answered.fn };
+    internals.telegram = host.telegram;
     internals.controller = { handleCallback: callback.fn, showRadar: radar.fn, handleReplyMessage: reply.fn };
     (internals.runtime as { monitor: { refresh: unknown } }).monitor.refresh = refresh.fn;
-    // The handler is whatever the app routes an update to; found by what it is called on this build.
     const handle = (update: unknown): Promise<void> =>
-      (h.app as never as { handleUpdate(u: unknown): Promise<void> }).handleUpdate(update);
+      (host as unknown as { handleUpdate(u: unknown): Promise<void> }).handleUpdate(update);
     return { h, sent, answered, callback, radar, reply, handle };
   }
 

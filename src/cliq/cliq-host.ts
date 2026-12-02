@@ -1,0 +1,126 @@
+// Cliq's side of the daemon (05.12): builds the channel from the config (one-way cards, and the two-way inbox when the
+// relay settings are present). A bad webhook turns Cliq off with a warning; it never fails start-up.
+import { CliqChannel } from "./channel.js";
+import { CliqWebhook } from "./client.js";
+import { CliqHandlers } from "./handlers.js";
+import { CliqRelayInbox, type RelayStore } from "./inbox.js";
+import { FleetAssistant } from "../fleet/assistant.js";
+import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
+import { channelFilter, NotifySettingsStore, PushCounter } from "../fleet/notify-settings.js";
+import { RoomMomentNotifier } from "../fleet/room-moments.js";
+import { canTakeMessageNow } from "../fleet/fleet-controller.js";
+import { readActivity } from "../fleet/activity.js";
+import { FleetReplyRouter, replyTargetFor } from "../fleet/reply-router.js";
+import { RtdbRest } from "../remote/rtdb-rest.js";
+import { SwitchableStore } from "../cloud/switchable-store.js";
+import { logger } from "../utils/logger.js";
+import type { SqueakConfig } from "../squeak/config.js";
+import type { FleetMonitor } from "../fleet/fleet-monitor.js";
+import type { FleetStore } from "../fleet/fleet-store.js";
+
+export interface CliqHostDeps {
+  config: Pick<SqueakConfig, "cliqWebhookUrl" | "cliqTwoWay" | "remoteDatabaseUrl">;
+  cloud: () => SwitchableStore | null;
+  monitor: () => FleetMonitor;
+  store: () => FleetStore;
+  router: () => FleetReplyRouter;
+  claudeLimits: () => ReturnType<ClaudeLimitsStore["latest"]>;
+  notifySettings: NotifySettingsStore;
+  pushCounter: PushCounter;
+  roomMoments: RoomMomentNotifier;
+  cliqHandlers: CliqHandlers;
+  assistant: FleetAssistant;
+  hookStatus: () => string;
+  /** The webhook the channel posts through, handed back so the app can post one-off notes (an awake session's end). */
+  onWebhook: (webhook: CliqWebhook) => void;
+}
+
+function logCliqInbox(inbox: CliqRelayInbox): CliqRelayInbox {
+  logger.info(`cliq inbox reads: ${inbox.describe()}`);
+  return inbox;
+}
+
+/** The inbox's stores for this Mac's cloud (docs/cliq.md); Firebase only while the Mac is still on it. */
+function cliqInboxStores(
+  deps: CliqHostDeps,
+  projectId: string | null,
+): {
+  store: RelayStore;
+  legacy?: RelayStore | null;
+  catalyst?: true;
+  firebase?: { store: RelayStore; legacy?: RelayStore | null } | null;
+} {
+  const cloud = deps.cloud();
+  if (cloud?.location?.provider === "catalyst") {
+    // During the switch the bot's handlers may still post to the Realtime Database: read that inbox too (docs/cliq.md).
+    const firebase =
+      projectId && deps.config.remoteDatabaseUrl ? { store: new RtdbRest(deps.config.remoteDatabaseUrl) } : null;
+    return { store: cloud, catalyst: true, firebase };
+  }
+  if (!deps.config.remoteDatabaseUrl)
+    throw new Error("Cliq's relay is in Firebase here: set SQUEAK_REMOTE_DATABASE_URL, or move to Catalyst.");
+  return { store: new RtdbRest(deps.config.remoteDatabaseUrl) };
+}
+
+/**
+ * A bad URL turns Cliq off rather than failing startup: launchd would
+ * restart the daemon in a loop, and Telegram and the duck with it.
+ */
+export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
+  const url = deps.config.cliqWebhookUrl;
+  if (!url) {
+    return null;
+  }
+  try {
+    const webhook = new CliqWebhook(url);
+    deps.onWebhook(webhook);
+    const twoWay = deps.config.cliqTwoWay;
+    return new CliqChannel({
+      webhook,
+      monitor: deps.monitor(),
+      store: deps.store(),
+      claudeLimits: () => deps.claudeLimits(),
+      notify: channelFilter(deps.notifySettings, "cliq", Date.now, deps.pushCounter),
+      roomMoments: deps.roomMoments,
+      inbound: twoWay
+        ? {
+            inbox: logCliqInbox(
+              new CliqRelayInbox({
+                // On Catalyst: the relay's `cliq` kind, watched by Data Streams. Otherwise streamed from the
+                // Realtime Database.
+                ...cliqInboxStores(deps, twoWay.projectId),
+                relayId: twoWay.relayId,
+                secret: twoWay.relaySecret,
+                seen: deps.store(),
+              }),
+            ),
+            replier: deps.router(),
+            ownerId: twoWay.ownerId,
+            ownerEmail: twoWay.ownerEmail,
+            onOwnerRecord: () => deps.cliqHandlers.recordTap(),
+            hookStatus: () => deps.hookStatus(),
+            ask: (question) =>
+              deps.assistant.ask(question, {
+                snapshot: deps.monitor().snapshot,
+                lastTurnText: (session) => {
+                  try {
+                    return deps.router().lastTurnText(replyTargetFor(session));
+                  } catch {
+                    return null;
+                  }
+                },
+                activity: (session) =>
+                  session.transcriptPath ? readActivity(session.agent, session.transcriptPath) : null,
+                canAnswer: (session) => canTakeMessageNow(session, deps.router()),
+                claudeLimits: deps.claudeLimits(),
+                nowMs: Date.now(),
+              }),
+            sessions: () => deps.monitor().snapshot.sessions,
+          }
+        : null,
+    });
+  } catch (error) {
+    logger.warn("cliq disabled", { error: error instanceof Error ? error.message : String(error) });
+    return null;
+  }
+}

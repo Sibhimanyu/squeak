@@ -17,7 +17,6 @@ import { appOwnsSignals, shutdownOnSignals } from "./early-listen.js";
 import { CliqChannel } from "../cliq/channel.js";
 import { CliqWebhook } from "../cliq/client.js";
 import { CliqHandlers } from "../cliq/handlers.js";
-import { CliqRelayInbox, type RelayStore } from "../cliq/inbox.js";
 import { claudeCliRunner, FleetAssistant } from "../fleet/assistant.js";
 import { ClaudeLimitsStore } from "../fleet/claude-limits.js";
 import { ClaudeLimitsRefresher } from "../fleet/claude-limits-refresh.js";
@@ -58,13 +57,12 @@ import { POWER_SUDOERS_PATH, PowerMode, isPowerChoice, powerSudoersRule, powerSy
 import { answerControl } from "../fleet/answer.js";
 import { HooksSetup } from "../fleet/hooks-setup.js";
 import { externalHookAgents } from "../fleet/external-hooks.js";
-import { canTakeMessageNow, FleetController } from "../fleet/fleet-controller.js";
+import { FleetController } from "../fleet/fleet-controller.js";
 import { HandsGrantsReader } from "../fleet/hands-grants.js";
 import { readActivity } from "../fleet/activity.js";
 import { BackgroundWorkReader } from "../fleet/background-work.js";
 import { SubagentActivityReader } from "../fleet/subagent-activity.js";
 import { parseChoices } from "../fleet/choices.js";
-import { renderUsage } from "../fleet/radar.js";
 import { isLooping } from "../fleet/attention.js";
 import { loopingSteer } from "../fleet/looping.js";
 import { FleetReplyRouter, replyTargetFor } from "../fleet/reply-router.js";
@@ -83,65 +81,27 @@ import { RemoteBridge } from "../remote/remote-bridge.js";
 import { LocalAdvertiser, LocalChannelServer } from "../remote/local-channel.js";
 import { MirrorStore } from "../remote/mirror-store.js";
 import { createFleetRuntime, type FleetRuntime } from "../fleet/runtime.js";
-import { defaultHookInstallPaths, fleetHooksInstalled } from "../fleet/hook-install.js";
+import { defaultHookInstallPaths } from "../fleet/hook-install.js";
 import { NativeReplier } from "../fleet/native-reply.js";
 import { NativePhone } from "../fleet/native-phone.js";
 import { NativeHostClient, tokenFromFile } from "../native/client.js";
 import { DEFAULT_HOST_PORT } from "../native/server.js";
 import { TelegramAvatar } from "../telegram/avatar.js";
 import { channelsControl, TelegramStatus } from "./telegram-status.js";
+import { TelegramHost } from "../telegram/telegram-host.js";
+import { createCliqChannel } from "../cliq/cliq-host.js";
+import { hookStatus } from "./hook-status.js";
 import { VoiceHost } from "../voice/voice-host.js";
 import { claimPath, OrphanWatch, realOrphanWatchDeps } from "./orphan-watch.js";
 import { loadMacVersion } from "../cloud/client-version.js";
 import { ChannelsSetup, RESTART_DELAY_MS } from "./channels-setup.js";
 import { flags } from "./flags.js";
 import { resolveSqueakEnvPath } from "./paths.js";
-import { TelegramClient, isTransientTelegramError, summarizeTelegramError } from "../telegram/client.js";
-import type { TelegramChat, TelegramConversationTarget, TelegramUpdate } from "../types.js";
+import { TelegramClient } from "../telegram/client.js";
 import { logger } from "../utils/logger.js";
 import { runStopSteps, type StopStep } from "./shutdown.js";
-import { normalizeTelegramCommand } from "../utils/telegram-command.js";
 import { openInSqueakLink } from "../fleet/open-link.js";
-import { splitMarkdown } from "../utils/tg-format.js";
 import type { SqueakConfig } from "./config.js";
-
-const COMMANDS = [
-  { command: "radar", description: "Show what every agent is doing right now" },
-  // /mute still works — it is what the button and the older habit say — but one
-  // of the two is enough in the menu.
-  { command: "snooze", description: "Silence alerts for an hour" },
-  { command: "unmute", description: "Resume alerts" },
-  { command: "usage", description: "Codex quota and Claude's estimated cost" },
-  { command: "hooks", description: "Check whether live signal is wired up" },
-  { command: "help", description: "What Squeak does" },
-];
-
-function helpText(): string {
-  return [
-    "**Squeak** watches every coding agent on the Mac and squeaks when one of them",
-    "wants something.",
-    "",
-    "It messages you when a session:",
-    "· is blocked waiting for your approval",
-    "· is blocked waiting for an answer",
-    "· is a Conductor chat and has finished",
-    "",
-    "**Answering a finished Conductor chat**",
-    "· tap a letter when it asked you to pick one",
-    "· tap Reply, or swipe left on the card, and type",
-    "It is typed into Conductor's own window, so it shows there live. If the",
-    "Mac is locked or the chat is not open as a tab, it runs in the background",
-    "instead and Conductor shows it on its next reload. Either way the answer",
-    "comes back here as a new card.",
-    "",
-    "Everything else — errors, sessions running low on context — waits on the radar.",
-    "",
-    "/radar  what is running right now",
-    "/snooze  silence for an hour · /unmute  resume",
-    "/usage  Codex quota and Claude's estimated cost",
-    "/hooks  check live-signal wiring",
-  ].join("\n");
-}
 
 /**
  * Squeak: a notification-only daemon with its own bot.
@@ -247,7 +207,8 @@ export class SqueakApp {
   /** The Mac's last battery/heat/lid reading, for the phone; refreshed once a minute. */
   private power: PowerReading | null = null;
   private unwatchCaffeinate: (() => void) | null = null;
-  private lastUpdateId = 0;
+  /** The Telegram poll loop and handlers (src/telegram/telegram-host.ts); null without a bot token. */
+  private telegramHost: TelegramHost | null = null;
   private stopped = false;
   /** Cleans up if Squeak.app is dragged to the Trash; armed only for an app-managed daemon (app-install.json). */
   private orphanWatch: OrphanWatch | null = null;
@@ -949,7 +910,23 @@ export class SqueakApp {
         },
       ],
     });
-    this.cliq = this.createCliq();
+    this.cliq = createCliqChannel({
+      config,
+      cloud: () => this.cloud,
+      monitor: () => this.runtime.monitor,
+      store: () => this.runtime.store,
+      router: () => this.router,
+      claudeLimits: () => this.claudeLimits.latest(),
+      notifySettings: this.notifySettings,
+      pushCounter: this.pushCounter,
+      roomMoments: this.roomMoments,
+      cliqHandlers: this.cliqHandlers,
+      assistant: this.assistant,
+      hookStatus: () => hookStatus(config),
+      onWebhook: (webhook) => {
+        this.cliqWebhook = webhook;
+      },
+    });
     this.voiceHost.init();
 
     this.controller = new FleetController({
@@ -972,6 +949,19 @@ export class SqueakApp {
       notify: channelFilter(this.notifySettings, "telegram", Date.now, this.pushCounter),
       fallbackChatIds: config.allowedChatIds ? Array.from(config.allowedChatIds) : [],
     });
+    this.telegramHost = telegram
+      ? new TelegramHost({
+          telegram,
+          allowedChatIds: config.allowedChatIds,
+          pollTimeoutSeconds: config.pollTimeoutSeconds,
+          status: this.telegramStatus,
+          controller: () => this.controller,
+          monitor: () => this.runtime.monitor,
+          claudeLimits: () => this.claudeLimits.latest(),
+          hookStatus: () => hookStatus(config),
+          stopped: () => this.stopped,
+        })
+      : null;
   }
 
   async start(): Promise<void> {
@@ -1043,8 +1033,8 @@ export class SqueakApp {
     await this.localChannel?.start().catch((error: unknown) => {
       logger.warn("direct phone path did not start", { error: error instanceof Error ? error.message : String(error) });
     });
-    if (this.telegram) {
-      await this.startTelegram(this.telegram);
+    if (this.telegramHost) {
+      await this.telegramHost.start();
     } else {
       logger.info("telegram is off: no SQUEAK_BOT_TOKEN; the fleet, phone channel and Cliq still run");
     }
@@ -1060,8 +1050,8 @@ export class SqueakApp {
 
     startupPhase("ready");
     logger.info("squeak started", { hookPort: this.config.hookPort });
-    if (this.telegram) {
-      await this.pollLoop(this.telegram);
+    if (this.telegramHost) {
+      await this.telegramHost.pollLoop();
     } else {
       // Nothing to poll: stay alive for the ingress, relay and Cliq until stopped.
       await new Promise<void>((resolve) => {
@@ -1073,21 +1063,6 @@ export class SqueakApp {
         }, 1000);
       });
     }
-  }
-
-  private async startTelegram(telegram: TelegramClient): Promise<void> {
-    if (!this.config.allowedChatIds) {
-      logger.warn("SQUEAK_ALLOWED_CHAT_IDS is not set: every chat that messages the bot is trusted");
-    }
-    try {
-      this.telegramStatus.setBot((await telegram.getMe()).username);
-    } catch (error) {
-      this.telegramStatus.setBot(null);
-      this.telegramStatus.pollFailed(summarizeTelegramError(error).message);
-    }
-    await telegram.setMyCommands(COMMANDS).catch((error) => {
-      logger.warn("could not publish squeak commands", { error: summarizeTelegramError(error) });
-    });
   }
 
   async stop(): Promise<void> {
@@ -1390,218 +1365,6 @@ export class SqueakApp {
     void this.cliqWebhook?.post(text).catch(() => null);
   }
 
-  private async pollLoop(telegram: TelegramClient): Promise<void> {
-    while (!this.stopped) {
-      try {
-        const updates = await telegram.getUpdates(this.lastUpdateId + 1, this.config.pollTimeoutSeconds);
-        this.telegramStatus.pollOk();
-        for (const update of updates) {
-          this.lastUpdateId = Math.max(this.lastUpdateId, update.update_id);
-          await this.handleUpdate(update);
-        }
-      } catch (error) {
-        this.telegramStatus.pollFailed(summarizeTelegramError(error).message);
-        if (!isTransientTelegramError(error)) {
-          logger.error("squeak poll failed", { error: summarizeTelegramError(error) });
-        }
-        await new Promise((resolve) => setTimeout(resolve, 2000));
-      }
-    }
-  }
-
-  /** A chat that is not allowed is remembered for the app to offer, never acted on. */
-  private authorized(chat: TelegramChat): boolean {
-    this.telegramStatus.noteChat(chat);
-    return this.telegramStatus.isAllowed(chat.id);
-  }
-
-  private async handleUpdate(update: TelegramUpdate): Promise<void> {
-    if (update.callback_query) {
-      const message = update.callback_query.message;
-      if (!message || !this.authorized(message.chat)) {
-        return;
-      }
-      const location: TelegramConversationTarget = {
-        chatId: message.chat.id,
-        messageThreadId: message.message_thread_id ?? null,
-      };
-      await this.telegram?.answerCallbackQuery(update.callback_query.id).catch(() => undefined);
-      const result = await this.controller.handleCallback(
-        location,
-        update.callback_query.data ?? "",
-        message.message_id,
-      );
-      if (result.notice) {
-        await this.send(location, result.notice);
-      }
-      return;
-    }
-
-    const message = update.message;
-    if (message && !message.text) {
-      this.authorized(message.chat);
-    }
-    if (!message?.text || !this.authorized(message.chat)) {
-      return;
-    }
-    const location: TelegramConversationTarget = {
-      chatId: message.chat.id,
-      messageThreadId: message.message_thread_id ?? null,
-    };
-
-    // A swipe-reply to a card, or text typed into a Reply prompt, is an answer
-    // for that card's chat — even if it happens to start with a slash.
-    const replyTo = message.reply_to_message?.message_id;
-    if (replyTo !== undefined && (await this.controller.handleReplyMessage(location, replyTo, message.text))) {
-      return;
-    }
-
-    const command = normalizeTelegramCommand(message.text.trim());
-    switch (command) {
-      case "/start":
-      case "/radar":
-      case "/status":
-        await this.controller.showRadar(location);
-        return;
-      case "/snooze":
-      case "/mute":
-        await this.controller.handleCallback(location, "fleet:mute:60");
-        await this.send(location, "Snoozed for an hour.");
-        return;
-      case "/unmute":
-        await this.controller.handleCallback(location, "fleet:unmute");
-        await this.send(location, "Unmuted.");
-        return;
-      case "/usage":
-        await this.send(
-          location,
-          renderUsage(await this.runtime.monitor.refresh(), Date.now(), this.claudeLimits.latest()),
-        );
-        return;
-      case "/hooks":
-        await this.send(location, this.hookStatus());
-        return;
-      case "/help":
-        await this.send(location, helpText());
-        return;
-      default:
-        // Loose text has no addressee: there may be several chats waiting, and
-        // guessing which one it was for would put words in the wrong chat.
-        await this.send(
-          location,
-          replyTo !== undefined
-            ? "That message is not one I can answer through. Reply to a card, or tap its Reply button."
-            : "To answer a chat, swipe left on its card and reply, or tap Reply. /radar shows what is running.",
-        );
-    }
-  }
-
-  private logCliqInbox(inbox: CliqRelayInbox): CliqRelayInbox {
-    logger.info(`cliq inbox reads: ${inbox.describe()}`);
-    return inbox;
-  }
-
-  /** The inbox's stores for this Mac's cloud (docs/cliq.md); Firebase only while the Mac is still on it. */
-  private cliqInboxStores(projectId: string | null): {
-    store: RelayStore;
-    legacy?: RelayStore | null;
-    catalyst?: true;
-    firebase?: { store: RelayStore; legacy?: RelayStore | null } | null;
-  } {
-    if (this.cloud?.location?.provider === "catalyst") {
-      // During the switch the bot's handlers may still post to the Realtime Database: read that inbox too (docs/cliq.md).
-      const firebase =
-        projectId && this.config.remoteDatabaseUrl ? { store: new RtdbRest(this.config.remoteDatabaseUrl) } : null;
-      return { store: this.cloud, catalyst: true, firebase };
-    }
-    if (!this.config.remoteDatabaseUrl)
-      throw new Error("Cliq's relay is in Firebase here: set SQUEAK_REMOTE_DATABASE_URL, or move to Catalyst.");
-    return { store: new RtdbRest(this.config.remoteDatabaseUrl) };
-  }
-
-  /**
-   * A bad URL turns Cliq off rather than failing startup: launchd would
-   * restart the daemon in a loop, and Telegram and the duck with it.
-   */
-  private createCliq(): CliqChannel | null {
-    const url = this.config.cliqWebhookUrl;
-    if (!url) {
-      return null;
-    }
-    try {
-      const webhook = new CliqWebhook(url);
-      this.cliqWebhook = webhook;
-      const twoWay = this.config.cliqTwoWay;
-      return new CliqChannel({
-        webhook,
-        monitor: this.runtime.monitor,
-        store: this.runtime.store,
-        claudeLimits: () => this.claudeLimits.latest(),
-        notify: channelFilter(this.notifySettings, "cliq", Date.now, this.pushCounter),
-        roomMoments: this.roomMoments,
-        inbound: twoWay
-          ? {
-              inbox: this.logCliqInbox(
-                new CliqRelayInbox({
-                  // On Catalyst: the relay's `cliq` kind, watched by Data Streams. Otherwise streamed from the
-                  // Realtime Database.
-                  ...this.cliqInboxStores(twoWay.projectId),
-                  relayId: twoWay.relayId,
-                  secret: twoWay.relaySecret,
-                  seen: this.runtime.store,
-                }),
-              ),
-              replier: this.router,
-              ownerId: twoWay.ownerId,
-              ownerEmail: twoWay.ownerEmail,
-              onOwnerRecord: () => this.cliqHandlers.recordTap(),
-              hookStatus: () => this.hookStatus(),
-              ask: (question) =>
-                this.assistant.ask(question, {
-                  snapshot: this.runtime.monitor.snapshot,
-                  lastTurnText: (session) => {
-                    try {
-                      return this.router.lastTurnText(replyTargetFor(session));
-                    } catch {
-                      return null;
-                    }
-                  },
-                  activity: (session) =>
-                    session.transcriptPath ? readActivity(session.agent, session.transcriptPath) : null,
-                  canAnswer: (session) => canTakeMessageNow(session, this.router),
-                  claudeLimits: this.claudeLimits.latest(),
-                  nowMs: Date.now(),
-                }),
-              sessions: () => this.runtime.monitor.snapshot.sessions,
-            }
-          : null,
-      });
-    } catch (error) {
-      logger.warn("cliq disabled", { error: error instanceof Error ? error.message : String(error) });
-      return null;
-    }
-  }
-
-  private hookStatus(): string {
-    const installed = fleetHooksInstalled(defaultHookInstallPaths(this.config.supportDir));
-    if (installed) {
-      return [
-        "**Hooks: installed**",
-        `Ingress: 127.0.0.1:${this.config.hookPort}`,
-        "",
-        "Agents report state as it happens, and permission prompts reach you within a second.",
-      ].join("\n");
-    }
-    return [
-      "**Hooks: not installed**",
-      `Ingress: 127.0.0.1:${this.config.hookPort}`,
-      "",
-      `Without them I poll every ${Math.round(this.config.pollIntervalMs / 1000)}s and **cannot see permission prompts at all**.`,
-      "",
-      "Install with `squeak install-hooks` on this Mac.",
-    ].join("\n");
-  }
-
   /** Links the one-step sign-in's held ticket once this Mac's channel lives on the hosted relay; null while it cannot yet. */
   private async linkHeldTicket(): Promise<{ ok: true; email: string } | { ok: false; reason: string } | null> {
     const location = this.cloud?.location;
@@ -1610,22 +1373,6 @@ export class SqueakApp {
     if (!ticket) return null;
     this.hosted.dropTicket();
     return this.remote.linkAccountFromTicket(ticket);
-  }
-
-  private async send(location: TelegramConversationTarget, text: string): Promise<void> {
-    const telegram = this.telegram;
-    if (!telegram) {
-      return;
-    }
-    for (const chunk of splitMarkdown(text)) {
-      await telegram
-        .sendMessage(location.chatId, chunk, {
-          ...(location.messageThreadId !== null ? { message_thread_id: location.messageThreadId } : {}),
-        })
-        .catch((error) => {
-          logger.warn("squeak send failed", { error: summarizeTelegramError(error) });
-        });
-    }
   }
 }
 
