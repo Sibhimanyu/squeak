@@ -47,6 +47,14 @@ export interface HostPort {
     options: { mode: "queue" | "steer"; author?: { id: string; name: string } },
   ): Promise<{ queued: boolean }>;
   respond(requestId: string, resolution: Resolution): void;
+  /**
+   * 21.12b: the chat's waiting messages and what a Member may do to them (the session host's, 21.11). Without them this
+   * Mac refuses `withdraw`, `edit-queued` and `steer-queued`. The host re-checks the sender itself.
+   */
+  queue?(id: string): Array<{ id: string; author?: { id: string; name: string; kind?: string } | undefined }>;
+  removeQueued?(id: string, queueId: string, by?: QueuedBy): void;
+  editQueued?(id: string, queueId: string, patch: { text: string }, by?: QueuedBy): void;
+  steerQueued?(id: string, queueId: string, by?: QueuedBy): Promise<void>;
   /** Ends the chat's running turn (the Stop button). Without it this Mac refuses a `stop` command. */
   stop?(id: string, by?: string): Promise<void>;
   /** A Squeak note in the chat, so the starter's own transcript says who sent what. */
@@ -63,6 +71,18 @@ export interface HostPort {
   /** The chat's Duck: its name (null before it has one) and whether it is Open (an older host says nothing). */
   duck?(id: string): { name: string | null; open: boolean };
 }
+
+/** Who changes a queued message: a Member as a person; the Owner's own device as the owner (who may change any). */
+export interface QueuedBy {
+  id: string;
+  name: string;
+  kind: "person" | "owner";
+}
+
+/** Said when a Member changes a queued message that is not theirs. */
+export const QUEUED_NOT_YOURS = "Only the sender or the Owner can change a queued message.";
+/** Said when the queued message is not waiting any more (it started, was withdrawn, or never was). */
+export const QUEUED_GONE = "That message is no longer waiting.";
 
 /** One artifact the owner's Mac may hand over: `path` is absolute and stays here, `id` is the wire id. */
 export interface ShareableArtifactRow extends SharedArtifact {
@@ -609,6 +629,10 @@ export class FlotillaBridge {
       await this.deliver(thread.sessionId, from.id, from.name, cmd.text, cmd.kind === "steer" ? "steer" : "queue");
       return;
     }
+    if (cmd.kind === "withdraw" || cmd.kind === "edit-queued" || cmd.kind === "steer-queued") {
+      await this.changeQueued(thread.sessionId, from, cmd);
+      return;
+    }
     if (cmd.kind === "answer") {
       if (!cmd.requestId || cmd.answer === undefined) throw new FlotillaError("an answer needs its question");
       const request = this.host.openRequests(thread.sessionId).find((r) => r.id === cmd.requestId);
@@ -633,6 +657,35 @@ export class FlotillaBridge {
       // Verified as the Owner's already (service.verifyCommand): any non-private Duck, never a Member's say-so.
       if (!this.host.stop) throw new FlotillaError("this Mac cannot stop a duck");
       await this.host.stop(thread.sessionId, from.name);
+    }
+  }
+
+  /**
+   * `withdraw`, `edit-queued`, `steer-queued` (21.12b): a Member acts only on the queued messages they sent, the Owner on
+   * any. The host checks the sender again; an unknown id is refused here in the same words.
+   */
+  private async changeQueued(
+    sessionId: string,
+    from: { id: string; name: string; role?: string },
+    cmd: CommandDoc,
+  ): Promise<void> {
+    const { host } = this;
+    if (!host.queue || !host.removeQueued || !host.editQueued || !host.steerQueued || !cmd.queuedId)
+      throw new FlotillaError("this Mac cannot change a queued message");
+    const row = host.queue(sessionId).find((q) => q.id === cmd.queuedId);
+    if (!row) throw new FlotillaError(QUEUED_GONE);
+    const owner = from.role === "owner";
+    if (!owner && row.author?.id !== from.id) throw new FlotillaError(QUEUED_NOT_YOURS);
+    const by: QueuedBy = { id: from.id, name: from.name, kind: owner ? "owner" : "person" };
+    try {
+      if (cmd.kind === "withdraw") host.removeQueued(sessionId, cmd.queuedId, by);
+      else if (cmd.kind === "edit-queued") host.editQueued(sessionId, cmd.queuedId, { text: cmd.text ?? "" }, by);
+      else await host.steerQueued(sessionId, cmd.queuedId, by);
+    } catch (error) {
+      // The host's own sentence (already steering, no such message, not yours) is the refusal.
+      throw error instanceof FlotillaError
+        ? error
+        : new FlotillaError(error instanceof Error ? error.message : QUEUED_GONE);
     }
   }
 

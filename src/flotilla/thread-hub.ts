@@ -100,6 +100,9 @@ const COMMAND_ACTION: Record<(typeof COMMAND_KINDS)[number], Action> = {
   artifacts: "view-pond",
   artifact: "view-pond",
   stop: "stop",
+  withdraw: "message-duck",
+  "edit-queued": "message-duck",
+  "steer-queued": "message-duck",
 };
 
 /** Said when anyone but the Owner asks a Mac to stop a Duck. */
@@ -873,7 +876,14 @@ export class ThreadHub {
   async sendCommand(
     pondId: string,
     threadId: string,
-    input: { kind: (typeof COMMAND_KINDS)[number]; text?: string; requestId?: string; answer?: string; path?: string },
+    input: {
+      kind: (typeof COMMAND_KINDS)[number];
+      text?: string;
+      requestId?: string;
+      answer?: string;
+      path?: string;
+      queuedId?: string;
+    },
     lifeMs = 5 * 60_000,
   ): Promise<string> {
     return (await this.sendCommandTo(pondId, threadId, input, lifeMs)).id;
@@ -883,7 +893,14 @@ export class ThreadHub {
   async sendCommandTo(
     pondId: string,
     threadId: string,
-    input: { kind: (typeof COMMAND_KINDS)[number]; text?: string; requestId?: string; answer?: string; path?: string },
+    input: {
+      kind: (typeof COMMAND_KINDS)[number];
+      text?: string;
+      requestId?: string;
+      answer?: string;
+      path?: string;
+      queuedId?: string;
+    },
     lifeMs = 5 * 60_000,
   ): Promise<{ id: string; starterName: string }> {
     const pond = this.host.activePond(pondId);
@@ -915,6 +932,7 @@ export class ThreadHub {
       ...(input.requestId !== undefined ? { requestId: input.requestId } : {}),
       ...(input.answer !== undefined ? { answer: input.answer } : {}),
       ...(input.path !== undefined ? { path: input.path } : {}),
+      ...(input.queuedId !== undefined ? { queuedId: input.queuedId } : {}),
     };
     await this.host.put(pond, "tcmds", cmd.id, cmd);
     return { id: cmd.id, starterName: thread.starterName };

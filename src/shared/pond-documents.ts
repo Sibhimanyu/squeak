@@ -146,7 +146,19 @@ export const MAX_DIFF_BYTES = 64 * 1024;
 export const MAX_TEXT = 20_000;
 
 /** The only things a member can ask of a thread's starter. Approving and stopping are not among them. */
-export const COMMAND_KINDS = ["message", "steer", "answer", "diff", "start", "artifacts", "artifact", "stop"] as const;
+export const COMMAND_KINDS = [
+  "message",
+  "steer",
+  "answer",
+  "diff",
+  "start",
+  "artifacts",
+  "artifact",
+  "stop",
+  "withdraw",
+  "edit-queued",
+  "steer-queued",
+] as const;
 export type CommandKind = (typeof COMMAND_KINDS)[number];
 
 export interface CommandDoc {
@@ -162,6 +174,8 @@ export interface CommandDoc {
   requestId?: string;
   answer?: string;
   path?: string;
+  /** 21.12b: `withdraw`, `edit-queued` (with `text`) and `steer-queued` name the queued message by its `prompt.queued` id. */
+  queuedId?: string;
   /** `start` only (a new thread on the owner's Mac): its title, agent and model. `threadId` is empty. No permission mode. */
   title?: string;
   agent?: string;
@@ -357,6 +371,10 @@ export function readCommand(v: unknown): CommandDoc | null {
   for (const key of ["text", "requestId", "answer", "path", "title", "agent", "model"] as const) {
     if (v[key] !== undefined && !s(v[key], MAX_TEXT)) return null;
   }
+  const queuing = v.kind === "withdraw" || v.kind === "edit-queued" || v.kind === "steer-queued";
+  if (v.queuedId !== undefined && !s(v.queuedId, 100)) return null;
+  if (queuing && (typeof v.queuedId !== "string" || !v.queuedId)) return null;
+  if (v.kind === "edit-queued" && (typeof v.text !== "string" || !v.text.trim())) return null;
   const cmd: CommandDoc = {
     id: v.id,
     kind: v.kind as CommandKind,
@@ -371,6 +389,7 @@ export function readCommand(v: unknown): CommandDoc | null {
   if (typeof v.requestId === "string") cmd.requestId = v.requestId;
   if (typeof v.answer === "string") cmd.answer = v.answer;
   if (typeof v.path === "string") cmd.path = v.path;
+  if (queuing) cmd.queuedId = v.queuedId as string;
   if (typeof v.title === "string") cmd.title = v.title.slice(0, 200);
   if (typeof v.agent === "string") cmd.agent = v.agent.slice(0, 40);
   if (typeof v.model === "string") cmd.model = v.model.slice(0, 100);

@@ -43,6 +43,26 @@ describe("pond documents: one definition the daemon and the web read", () => {
     expect(daemonReadCommand(wire(doc))).toEqual(cmd);
   });
 
+  it("the queued-message commands round-trip, and a strict reader refuses them without their fields (21.12b)", () => {
+    const base = { id: "c1", threadId: "t1", issuedAt: 1000, expiresAt: 2000, nonce: "nonce-12345" };
+    for (const c of [
+      { ...base, kind: "withdraw", queuedId: "q1" },
+      { ...base, kind: "steer-queued", queuedId: "q1" },
+      { ...base, kind: "edit-queued", queuedId: "q1", text: "new words" },
+    ] as CommandDoc[]) {
+      expect(readCommand(wire(commandDoc(c)))).toEqual(JSON.parse(JSON.stringify(c)));
+    }
+    for (const bad of [
+      { ...base, kind: "withdraw" },
+      { ...base, kind: "steer-queued", queuedId: "" },
+      { ...base, kind: "edit-queued", queuedId: "q1" },
+      { ...base, kind: "edit-queued", queuedId: "q1", text: "  " },
+      { ...base, kind: "withdraw", queuedId: 7 },
+    ]) {
+      expect(readCommand(wire(bad))).toBeNull();
+    }
+  });
+
   it("a command written with a key reads back equal, and an odd key is dropped", () => {
     const keyed = { ...cmd, key: "key-1234:abc" };
     expect(daemonReadCommand(wire(commandDoc(keyed)))).toEqual(keyed);

@@ -116,3 +116,4 @@ the phone's stamp is the newest turn's id, `answersTurn` null meaning "none". Wi
 unchanged; `conductorSessionId` is still emitted for old phones (phone-view.ts) and `routeOf` is the only core code that
 treats a host-session-only chat as Conductor's. The phone's reply gate is stricter for non-host chats than the chat apps'
 (`canReply()` vs `canAnswer()`); that difference is pinned by `chat-route.characterisation.test.ts`.
+- Command kinds `withdraw`, `edit-queued`, `steer-queued` (21.12b, `queuedId`, `text` for edit) act on a Duck's waiting messages; strict reader, additive (the Swift side ignores them), fixtures unchanged.

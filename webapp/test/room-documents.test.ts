@@ -113,8 +113,17 @@ describe("Duck documents: shared in, web out", () => {
       seq: 12,
       at: 1,
       type: "timeline",
-      ev: { seq: 1, type: "prompt.dequeued", queuedId: "q", at: "t" },
+      ev: { seq: 1, type: "turn.ended", turnId: "t", outcome: "done", at: "t" },
     };
+    // 21.12b: the waiting-message events are read
+    expect(
+      readDuckEvent({
+        seq: 13,
+        at: 1,
+        type: "timeline",
+        ev: { seq: 1, type: "prompt.dequeued", queuedId: "q", at: "t" },
+      }),
+    ).toEqual({ seq: 13, at: 1, type: "dequeued", queuedId: "q" });
     expect(readDuckEvent(thinking)).toBeNull();
     expect(readDuckEvent(timeline)).toBeNull();
     expect(readDuckEvents({ events: [...events, thinking, timeline] })).toHaveLength(10);
