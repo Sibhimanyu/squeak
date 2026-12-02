@@ -94,6 +94,10 @@ export class TaskTurns {
     const before = JSON.stringify(task);
     to.turnId = `${to.sessionId}:${turn.turnId}`;
     delete task.resumedAt;
+    // 21.14: the Duck's plan turn ending is not the Task finishing; the Task stays held until a person approves the plan.
+    if (turn.endedAt !== undefined && task.plan?.state === "proposed") {
+      return JSON.stringify(task) === before ? task : this.host.save(projectId, task);
+    }
     if (turn.endedAt !== undefined) {
       const was = task.state as TaskState;
       // A turn a person stopped leaves the Task held (still working, marked stopped), not blocked.

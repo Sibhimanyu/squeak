@@ -104,3 +104,7 @@ switch is added, add it to the registry, not here.
 `{ flags: [{ name, env, value, source: "env" | "file" | "default", default, stage, description }] }`.
 
 `taskPause` / `SQUEAK_TASK_PAUSE` is off by default (spec 19, slice 19.17). Set it to `on`, `1`, `true` or `yes` and a Task whose Duck's turns fail 3 times in a row (outcome `error`; a stop is neither a failure nor a success) carries `needsYou: {reason, at}` ("Pixel failed 3 times on this Task") and `failures`; a successful turn and Continue reset the count, Resume keeps it. The Task act route also takes `pause` (a working Task's turn is interrupted through the host's `interrupt`, the same path as Stop; a waiting one leaves the start line) and `resume` (a paused Task, or a blocked one, "try again"). A paused Task keeps its `state`, carries `paused: {at}`, and is never auto-started, offered to a Duck or claimed. Off, those fields never appear, `pause` and `resume` are refused as unknown actions, and a failed turn blocks the Task as before.
+`planFirst` / `SQUEAK_PLAN_FIRST` is off by default (spec 21, slice 21.14). Set it to `on`, `1`, `true` or `yes` and big or
+risky Tasks (the decider's word-and-file heuristic) start plan-first: the Duck's chat is held in plan mode, it posts a short
+plan into the Task's thread and waits for the `approve-plan` act; `plan-mode` switches a waiting Task between plan-first and
+straight. Off, those acts are unknown and every Task starts and works straight away.
