@@ -342,6 +342,8 @@ struct RoomGroupView: View {
 
     @ViewBuilder private func partView(_ m: RoomMessage, _ part: RoomPart) -> some View {
         switch part {
+        case .text(let t, .trace):
+            RoomTraceLine(text: t, open: opener(PondClick.target(part: part, in: m)))
         case .text(let t, let tone):
             RoomTextPart(text: t, tone: tone, name: group.author.name, open: group.author.kind == .duck ? opener(PondClick.target(part: part, in: m)) : nil)
         case .chip(let sid, let text): FilesChip(text: text) { open(sid) }.padding(.top, 5)
@@ -367,7 +369,7 @@ private struct RoomTextPart: View {
             switch tone {
             case .attention: Lucide(.triangleAlert, size: 14, color: Theme.warning).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
             case .failed: Lucide(.circleX, size: 14, color: Theme.negative).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
-            case .normal: EmptyView()
+            case .normal, .trace: EmptyView()
             }
             RoomRowBody(text: text, name: name, open: open)
         }

@@ -51,7 +51,10 @@ public struct RoomOffer: Sendable, Equatable {
 }
 
 public enum RoomPart: Sendable, Equatable {
-    public enum Tone: Sendable, Equatable { case normal, attention, failed }
+    public enum Tone: Sendable, Equatable { case normal, attention, failed
+        /// Squeak's one-line trace of a turn (`RoomPost.isTrace`): drawn collapsed, with Details to the turn.
+        case trace
+    }
     case text(String, Tone)
     /// "7 files \u{00B7} 4m 20s": opens the duck's tab.
     case chip(sessionId: String, text: String)
@@ -267,7 +270,7 @@ public enum RoomMessages {
         let postsById = Dictionary(feed.rows.map { ($0.post.id, $0) }, uniquingKeysWith: { a, _ in a })
         for r in feed.rows {
             let p = r.post
-            if p.kind == .handoff || (p.level == .agents && p.author.kind != .person) || (p.author.kind == .agent && p.toSessionId != nil && p.summary != nil) {
+            if p.kind == .handoff || (p.level == .agents && p.author.kind != .person) || (p.author.kind == .agent && p.toSessionId != nil) {
                 if p.kind == .handoff || p.toSessionId != nil {
                     let from = p.sessionId.flatMap { threads[$0]?.duckName } ?? RoomPresentation.authorName(p.author)
                     let to = p.toName ?? p.toSessionId.flatMap { threads[$0]?.duckName }
@@ -314,7 +317,7 @@ public enum RoomMessages {
                 let sid = p.sessionId ?? ""
                 let a = author(sid, p.author.name, nil)
                 let tone: RoomPart.Tone = p.kind == .needs ? .attention : .normal
-                let part: RoomPart = p.card.map { .card($0, fullBody: p.fullBody) } ?? .text(p.text, tone)
+                let part: RoomPart = p.isTrace ? .text(p.text, .trace) : p.card.map { .card($0, fullBody: p.fullBody) } ?? .text(p.text, tone)
                 var said = RoomMessage(id: r.id, at: p.at, author: a, parts: [part])
                 said.turnId = p.turnId.map { RoomTurnId.bare($0, session: sid) }
                 said.fallback = p.fallback

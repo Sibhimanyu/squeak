@@ -159,8 +159,15 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
     public var turnId: String?
     /// The host wrote this post itself from the turn's result because the Duck did not post: shown with a quiet "written by Squeak".
     public var fallback: Bool = false
+    /// The daemon wrote this post for the Duck (`onBehalf` on the wire): a finish line, or a trace line. Absent reads false.
+    public var onBehalf: Bool = false
     /// Milliseconds since 1970.
     public var at: Int64
+
+    /// The id prefix of a line Squeak wrote for a Duck (`FINISH_ID_PREFIX`), and of a trace line among those (`TRACE_ID_PREFIX`).
+    public static let traceIdPrefix = "fb:trace:"
+    /// "Upma changed the timer for Sibhi": Squeak's one-line trace of a direct-chat turn. The wire marks it by `onBehalf` and its id.
+    public var isTrace: Bool { onBehalf && id.hasPrefix(Self.traceIdPrefix) }
 
     public init(
         seq: Int, id: String, author: RoomAuthor, sessionId: String? = nil, kind: RoomPostKind = .message,
@@ -173,7 +180,7 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
         self.level = level; self.text = text; self.toSessionId = toSessionId; self.attachments = attachments; self.at = at
     }
 
-    private enum CodingKeys: String, CodingKey { case seq, id, author, sessionId, kind, level, text, toSessionId, toName, detail, summary, fullBody, card, replyTo, attachments, canvases, turnId, fallback, at }
+    private enum CodingKeys: String, CodingKey { case seq, id, author, sessionId, kind, level, text, toSessionId, toName, detail, summary, fullBody, card, replyTo, attachments, canvases, turnId, fallback, onBehalf, at }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         // A post with no seq or id cannot be placed; the page drops it (see `Failable`).
@@ -194,7 +201,8 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
         attachments = ((try? c.decode([Failable<RoomAttachment>].self, forKey: .attachments)) ?? []).compactMap(\.value)
         canvases = ((try? c.decode([Failable<RoomCanvasCard>].self, forKey: .canvases)) ?? []).compactMap(\.value)
         turnId = (try? c.decode(String.self, forKey: .turnId)).flatMap { $0.isEmpty ? nil : $0 }
-        fallback = (try? c.decode(Bool.self, forKey: .fallback)) ?? false
+        onBehalf = (try? c.decode(Bool.self, forKey: .onBehalf)) ?? false
+        fallback = ((try? c.decode(Bool.self, forKey: .fallback)) ?? false) || (onBehalf && !id.hasPrefix(Self.traceIdPrefix))
         at = (try? c.decode(Int64.self, forKey: .at)) ?? 0
     }
 }
