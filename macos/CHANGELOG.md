@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.39.0
+
+**Threads, plans you approve, and a Room that keeps up.**
+
+- Reply in a thread: a side panel opens from any post, a "3 replies" line shows under it, and you can react with six emoji or the picker. Your own posts can be edited and deleted.
+- Unread works: a "New" divider and count where you stopped reading, an unread count on each Pond in the sidebar, and mentions of you stand out.
+- See who is in the Room and who is typing.
+- Ducks post to the Room as cards, and a Task's updates go into its thread instead of the main Room.
+- Big or risky Tasks start with a plan: the Duck posts it and waits until you tap Approve plan.
+- A Task that fails three times in a row comes to Needs you with the reason; any Task can be paused and resumed. Each Task has a folder of files its Ducks read and add to.
+- Before a chat compacts or hands its Task on, the Duck leaves a handover note and saves lasting lessons to Memory. The Duck page shows how full its context is.
+- Streams are listed under each Pond in the sidebar.
+- Choose what notifies you (mentions, Needs you, your Tasks finishing) in Settings › Notifications.
+- A message you retry is never sent twice.
+- Members on the web get the same Room: threads, reactions, editing, presence, unread, and queued messages they can withdraw, edit or send now.
+- Phone calls run on one shared line for both call paths.
+
 ## 2.38.0
 
 **Ducks that keep their names, tools that pop out, and a clearer Room.**
