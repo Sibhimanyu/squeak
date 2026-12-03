@@ -8,7 +8,7 @@ extension NativeHostClient {
     /// A `reset` means the host no longer has what the reader asked for: refetch, and the replay that follows is
     /// every message again, so consumers dedupe by `seq`. The stream ends only when the consumer stops iterating.
     public func stream(
-        id: String, after: Int = 0, timelineAfter: Int? = nil, minBackoff: Duration = .milliseconds(500), maxBackoff: Duration = .seconds(5),
+        id: NativeSessionId, after: Int = 0, timelineAfter: Int? = nil, minBackoff: Duration = .milliseconds(500), maxBackoff: Duration = .seconds(5),
         idleTimeout: Duration = .seconds(30),
         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) -> AsyncStream<NativeEvent> {
@@ -24,7 +24,7 @@ extension NativeHostClient {
                         continue
                     }
                     let request = HTTPRequest(
-                        url: url(NativeRoutes.sessionStream.path(id) + "?after=\(last)" + (lastTimeline.map { "&tl=\($0)" } ?? "")), headers: ["x-squeak-token": token], timeout: 90)
+                        url: url(NativeRoutes.sessionStream.path(id.rawValue) + "?after=\(last)" + (lastTimeline.map { "&tl=\($0)" } ?? "")), headers: ["x-squeak-token": token], timeout: 90)
                     var parser = SSEParser()
                     var announced = false
                     do {

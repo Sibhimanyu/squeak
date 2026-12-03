@@ -943,12 +943,12 @@ struct SessionDetail: View {
     /// own list; a chat whose host has no such list (404), and add-on chats, get the folder's list.
     private var pickerSource: ComposerPickerSource? {
         guard let cwd = session.cwd, !cwd.isEmpty else { return nil }
-        let host = model.nativeHost, hostId = session.key.hostSessionId
+        let host = model.nativeHost, hostId = NativeSessionId(session: session)
         let native = isNative
         return ComposerPickerSource(
             folder: cwd,
             commands: {
-                if native, let list = try? await host.commands(sessionId: hostId) { return list }
+                if native, let hostId, let list = try? await host.commands(sessionId: hostId) { return list }
                 return (try? await host.commands(cwd: cwd)) ?? []
             },
             identity: session.key.hostSessionId + "|" + cwd)

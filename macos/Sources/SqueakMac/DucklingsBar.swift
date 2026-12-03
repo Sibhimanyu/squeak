@@ -401,7 +401,7 @@ extension AppModel {
     /// "This helper cannot be stopped from here."). The next status event moves its row on.
     func stopDuckling(session: HostSession, taskId: String) async -> String? {
         if demoMode { return "Demo data: nothing is stopped." }
-        guard let id = hostId(session) else { return DucklingStepsPresentation.fallbackFailure }
+        guard session.source == .squeak, let id = NativeSessionId(session: session) else { return DucklingStepsPresentation.fallbackFailure }
         do { try await nativeHost.stopDuckling(sessionId: id, taskId: taskId); return nil } catch {
             if case NativeHostError.http(_, let m?) = error, !m.isEmpty { return m }
             return error.localizedDescription
@@ -410,7 +410,7 @@ extension AppModel {
 
     /// One duckling from the host; a failure is returned, never thrown. A chat that is not Squeak's has no route (nil).
     func ducklingDetail(session: HostSession, taskId: String) async -> Result<DucklingDetail?, any Error> {
-        guard let id = hostId(session) else { return .success(nil) }
+        guard session.source == .squeak, let id = NativeSessionId(session: session) else { return .success(nil) }
         if demoMode { return .success(nil) }
         do { return .success(try await nativeHost.duckling(sessionId: id, taskId: taskId)) } catch { return .failure(error) }
     }

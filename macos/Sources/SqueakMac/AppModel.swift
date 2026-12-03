@@ -2058,7 +2058,7 @@ final class AppModel {
         if demoMode { return .notSent(reason: "Demo data: nothing is sent.") }
         lastUsed = key
         defaults.set(key.stringValue, forKey: "lastUsed")
-        if fromRoom { nativeAdapter.roomSends.record(from: key.hostSessionId.replacingOccurrences(of: NativeAdapter.keyPrefix, with: ""), to: "room") }
+        if fromRoom { nativeAdapter.roomSends.record(from: (NativeSessionId(key: key)?.rawValue ?? key.hostSessionId), to: "room") }
         readOnSend(key)
         let clearsDraft = DraftPolicy.clearsDraft(answering: answering, requested: clearsDraft)
         if key == lastChat, clearsDraft { draftTask?.cancel(); draft = "" }
@@ -2099,7 +2099,7 @@ final class AppModel {
             if settled.refreshPending, let s = target { await refreshNativePending(s) }
         }
         // A chat that sat in Main moved to its own branch with this message: open the new chat.
-        if case .accepted = result, let to = nativeAdapter.moved.take(from: key.hostSessionId.replacingOccurrences(of: NativeAdapter.keyPrefix, with: "")) {
+        if case .accepted = result, let to = nativeAdapter.moved.take(from: (NativeSessionId(key: key)?.rawValue ?? key.hostSessionId)) {
             await openMovedChat(from: key, to: to)
         }
         // A send that did not go: the chat is not working after all.
@@ -2702,7 +2702,7 @@ extension AppModel {
     /// What opens under a tool row (its output, an edit's diff) is not in the timeline: it is read from the stored rows for the
     /// newest turns and filed by step id. It decorates steps that exist; it never adds or removes one.
     func scheduleDetails(_ s: HostSession) {
-        guard native.detailsTask == nil, let hid = Self.hostId(s.key) else { return }
+        guard native.detailsTask == nil, let hid = NativeSessionId(key: s.key) else { return }
         native.detailsTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(800))
             guard let self else { return }

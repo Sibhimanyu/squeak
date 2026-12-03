@@ -7,7 +7,7 @@ import SwiftUI
 extension AppModel {
     /// Tells the host the failure was seen, then refreshes what draws it. `userAction` is Dismiss; otherwise the chat was opened.
     func dismissFailure(_ s: HostSession, userAction: Bool = true) {
-        guard !demoMode, !captureMode, let id = NativeAdapter.nativeId(s), NeedsYou.failureCounts(s) else { return }
+        guard !demoMode, !captureMode, let id = NativeSessionId(session: s), NeedsYou.failureCounts(s) else { return }
         if !userAction, !failuresReported.insert(s.key.stringValue).inserted { return }
         Task { [weak self] in
             guard let self else { return }

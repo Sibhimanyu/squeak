@@ -185,8 +185,7 @@ extension AppModel {
             await refreshActivity()
         }
         if chatModels.isEmpty { chatModels = await client.chatModels() }
-        let prefix = NativeAdapter.keyPrefix
-        let hostId = key.hostSessionId.hasPrefix(prefix) ? String(key.hostSessionId.dropFirst(prefix.count)) : key.hostSessionId
+        guard let hostId = NativeSessionId(key: key) else { return }
         let newest = (try? await nativeHost.messages(id: hostId, before: nil, limit: 1))?.last?.seq ?? 0
         var live = NativeLiveState()
         // The host repeats a status frame whenever the context count moves (each model step); only a real change
@@ -209,7 +208,6 @@ extension AppModel {
                     native.forceReconnect = true
                     native.cutStream?()
                 case .poll:
-                    let hostId = key.hostSessionId.hasPrefix(prefix) ? String(key.hostSessionId.dropFirst(prefix.count)) : key.hostSessionId
                     guard let session = try? await nativeHost.session(id: hostId) else { continue }
                     // The host's own word reaches the dock and the Stop button whatever the catalog says.
                     if native.key == key { native.info = session }
@@ -335,11 +333,7 @@ extension AppModel {
         return Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000)
     }
 
-    static func hostId(_ key: SessionKey) -> String? {
-        let prefix = NativeAdapter.keyPrefix
-        guard key.hostSessionId.hasPrefix(prefix) else { return nil }
-        return String(key.hostSessionId.dropFirst(prefix.count))
-    }
+    static func hostId(_ key: SessionKey) -> String? { NativeSessionId(key: key)?.rawValue }
 
     /// After a forced reconnect: read the chat's status, requests and queue and the transcript again.
     func refetchNative(_ s: HostSession) async {
@@ -556,8 +550,8 @@ extension AppModel {
     /// "Keep waiting" on the stall strip: the host restarts the stall clock; the next row drops the strip.
     func nativeKeepWaiting(_ s: HostSession) async {
         if demoMode { native.note = "Demo data: nothing changes."; return }
-        guard s.source == .squeak else { return }
-        do { try await nativeHost.keepWaiting(id: s.key.hostSessionId) } catch { native.note = "Couldn't tell Squeak to keep waiting." }
+        guard s.source == .squeak, let id = NativeSessionId(session: s) else { return }
+        do { try await nativeHost.keepWaiting(id: id) } catch { native.note = "Couldn't tell Squeak to keep waiting." }
     }
 
     /// "Try again" on the failure notice: the host resends the last message unless the agent already answered it.

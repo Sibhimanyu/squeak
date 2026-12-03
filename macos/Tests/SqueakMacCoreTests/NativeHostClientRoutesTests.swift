@@ -470,6 +470,22 @@ private let cases: [Case] = [
         try await makeClient(t).stopDuckling(sessionId: "s", taskId: "x")
         #expect(t.requests.isEmpty)
     }
+
+    /// Regression: the Mac's key carries `squeak-native:` before the host's id and the host 404s on that form, so "Keep
+    /// waiting" never worked. An id built from a key reaches every session route bare.
+    @Test func idsBuiltFromAKeyReachSessionRoutesBare() async throws {
+        let key = SessionKey(provider: "claude-squeak", workspaceId: nil, hostSessionId: NativeAdapter.keyPrefix + "abc123")
+        let id = try #require(NativeSessionId(key: key))
+        func path(_ call: (NativeHostClient) async throws -> Void) async throws -> String {
+            let t = Tape("{}")
+            try? await call(makeClient(t))
+            return try #require(t.requests.first).url.path
+        }
+        #expect(try await path { try await $0.keepWaiting(id: id) } == "/native/sessions/abc123/keep-waiting")
+        #expect(try await path { try await $0.interrupt(id: id) } == "/native/sessions/abc123/interrupt")
+        #expect(try await path { _ = try await $0.messages(id: id, before: nil, limit: 1) } == "/native/sessions/abc123/messages")
+        #expect(try await path { try await $0.stopDuckling(sessionId: id, taskId: "task-123") } == "/native/sessions/abc123/ducklings/task-123/stop")
+    }
 }
 
 private final class SeenLines: @unchecked Sendable {

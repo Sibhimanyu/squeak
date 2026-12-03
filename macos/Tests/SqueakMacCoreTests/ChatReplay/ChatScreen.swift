@@ -85,7 +85,7 @@ final class ChatScreen: @unchecked Sendable {
         info = try? await adapter.info(for: session)
         if let requests = try? await adapter.openRequests(for: session) { card = NativeCards.card(for: requests, agent: "Claude") }
         if let list = try? await adapter.pending(for: session) { pending.apply(.snapshot(list), now: clock.now()) }
-        lastSeq = (try? await hostClient.messages(id: chatId, before: nil, limit: 1))?.last?.seq ?? 0
+        lastSeq = (try? await hostClient.messages(id: NativeSessionId(host: chatId)!, before: nil, limit: 1))?.last?.seq ?? 0
         await refreshActivity()
     }
 
