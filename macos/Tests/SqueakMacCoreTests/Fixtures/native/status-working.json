@@ -19,6 +19,7 @@
   "chatStatus": {
     "working": true,
     "busy": true,
+    "turnOpen": true,
     "recent": true
   },
   "busy": true

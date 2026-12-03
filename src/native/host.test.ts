@@ -1075,6 +1075,29 @@ describe("a chat whose helpers still run when its turn ends", () => {
     h.onBackground!(1);
   };
 
+  it("a silent duckling after the turn ended is its own stall: the Duck stays Ready, never stalled or working", async () => {
+    const { host, runners } = setup();
+    const s = await host.create({ ...spec, text: "go" });
+    const h = runners[0]!.hooks;
+    launch(h);
+    h.onTurnEnd("idle");
+    await tick(20);
+    const chat = () => host.list().find((x) => x.id === s.id)!.chatStatus!;
+    expect(chat().stalledDuckling).toBeUndefined();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 200_000);
+      expect(chat()).toMatchObject({ working: false, turnOpen: false, ducklingsRunning: 1 });
+      expect(chat().needsYou).toBeUndefined();
+      expect(chat().stalledDuckling).toMatchObject({ taskId: "toolu_1", title: "Editor page" });
+      // Keep waiting snoozes the Duckling's stall too.
+      host.keepWaiting(s.id);
+      expect(chat().stalledDuckling).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("settles to idle with a running duckling, runs the report as an auto turn, and finishes once", async () => {
     const { host, runners, store, events } = setup();
     const s = await host.create({ ...spec, text: "go" });
@@ -1260,7 +1283,7 @@ describe("a row's ChatStatus (01.2b), beside the old fields", () => {
     expect(row.helpersWorking).toBe(true);
     expect(row.busy).toBeUndefined();
     expect(row.needsYou).toBeUndefined();
-    expect(row.chatStatus).toEqual({ working: true, busy: true, recent: true });
+    expect(row.chatStatus).toEqual({ working: false, busy: true, turnOpen: false, ducklingsRunning: 1, recent: true });
   });
 
   it("a row on awaiting_plan needs you for a plan; busy and needsYou keep their old shape", async () => {

@@ -70,7 +70,7 @@ private enum Fixtures {
                                 status: PondTabStatus.fullLine(for: dhol))]
         if withPip {
             out.append(PondStripTab(item: .duck("pip"), duck: pip, closable: false, title: PondTabStatus.title(for: pip),
-                                    status: PondTabStatus.fullLine(for: pip, activity: "editing auth.ts")))
+                                    status: PondTabStatus.fullLine(for: pip, status: ChatStatus(working: true, busy: true, recent: true), activity: "editing auth.ts")))
         }
         if duckling {
             let tab = TabItem.duckling(session: "s1", task: "t1", parentDuck: "dhol")

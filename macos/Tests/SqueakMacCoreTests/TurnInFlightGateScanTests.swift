@@ -16,6 +16,8 @@ import Testing
         // The timeline/dock state word (`drawnState`) draws the working row; the gate twin is `liveInFlight`.
         ("SessionDetailView.swift", "private var liveWorking: Bool"),
         ("SessionDetailView.swift", "private var shownState: SessionState"),
+        ("SessionDetailView.swift", "private var dockStatus"),
+        ("SessionDetailView.swift", "liveWorking && !session.chatStatus.working"),
         // Turn footers and the message row's agent glyph draw only.
         ("SessionDetailView.swift", "private var footers:"),
         ("SessionDetailView.swift", "message: m, agentName: agent"),

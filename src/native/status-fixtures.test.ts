@@ -103,7 +103,7 @@ describe("chatStatus fixtures for the Mac decoder", () => {
     const s = await host.create({ ...spec, text: "go" });
     await tick(0);
     const row = rowOf(host, s.id);
-    expect(row.chatStatus).toEqual({ working: true, busy: true, recent: true });
+    expect(row.chatStatus).toEqual({ working: true, busy: true, turnOpen: true, recent: true });
     check("working", row);
   });
 
@@ -140,8 +140,16 @@ describe("chatStatus fixtures for the Mac decoder", () => {
     h.onTurnEnd("idle");
     await tick(20);
     const row = rowOf(host, s.id);
-    expect(row.chatStatus).toEqual({ working: true, busy: true, recent: true });
+    // The Duck's turn is finished: Ready, not working, with one Duckling running.
+    expect(row.chatStatus).toEqual({ working: false, busy: true, turnOpen: false, ducklingsRunning: 1, recent: true });
     check("duckling-only-working", row);
+    // Three silent minutes later the Duckling is the one that stalled; the Duck is not.
+    vi.setSystemTime(T0 + 200_000);
+    const silent = rowOf(host, s.id);
+    expect(silent.chatStatus?.needsYou).toBeUndefined();
+    expect(silent.chatStatus?.working).toBe(false);
+    expect(silent.chatStatus?.stalledDuckling?.taskId).toBe("toolu_1");
+    check("duckling-stalled", silent);
   });
 
   it("status-failed-unseen", async () => {
@@ -186,7 +194,7 @@ describe("chatStatus fixtures for the Mac decoder", () => {
     for (let i = 0; i < 50 && store.getSession(s.id)?.status !== "idle"; i++) await tick(5);
     vi.setSystemTime(T0 + 30 * 60 * 60 * 1000);
     const row = rowOf(host, s.id);
-    expect(row.chatStatus).toEqual({ working: false, busy: false, recent: false });
+    expect(row.chatStatus).toEqual({ working: false, busy: false, turnOpen: false, recent: false });
     check("idle-old", row);
   });
 });

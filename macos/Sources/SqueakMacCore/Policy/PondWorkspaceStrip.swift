@@ -17,7 +17,7 @@ public struct PondWorkspaceStrip: Equatable, Sendable {
     /// Every tab of the one bar in order: open Ducks first (never closable), then a Closed Duck whose chat is showing,
     /// then the opened items. `activity` is the open Duck's current step ("editing auth.ts"), which only that Duck knows.
     /// A Duckling's pill follows its parent Duck's tab (`ducklings` has the host's record of each, by tab); the other items follow all Ducks.
-    public func tabs(activity: String? = nil, ducklings: [TabItem: Duckling] = [:], now: Date = Date()) -> [PondStripTab] {
+    public func tabs(activity: String? = nil, ducklings: [TabItem: Duckling] = [:], status: (DuckRowAvatar) -> ChatStatus? = { _ in nil }, now: Date = Date()) -> [PondStripTab] {
         func pill(_ item: TabItem) -> PondStripTab {
             guard item.kind == .duckling else { return PondStripTab(item: item, duck: nil, closable: true, title: nil, status: nil) }
             let parent = item.parentDuck.flatMap { id in row.ducks.first { $0.id == id } }
@@ -30,7 +30,7 @@ public struct PondWorkspaceStrip: Equatable, Sendable {
             out.append(PondStripTab(
                 item: .duck(duck.id), duck: duck, closable: !duck.isOpen,
                 title: PondTabStatus.title(for: duck),
-                status: PondTabStatus.fullLine(for: duck, activity: duck.id == row.selectedDuck ? activity : nil)))
+                status: PondTabStatus.fullLine(for: duck, status: status(duck), activity: duck.id == row.selectedDuck ? activity : nil)))
             out += items.filter { $0.kind == .duckling && $0.parentDuck == duck.id }.map(pill)
         }
         let placed = Set(out.map(\.item))
@@ -99,23 +99,27 @@ public enum PondTabStatus {
 
     /// Line 2: the status, prefixed by the Duck's name while it wears one and the title is not already the name. A Closed
     /// Duck wears none: "Closed".
-    public static func fullLine(for duck: DuckRowAvatar, activity: String? = nil) -> String {
-        let status = line(for: duck, activity: activity)
+    public static func fullLine(for duck: DuckRowAvatar, status: ChatStatus? = nil, activity: String? = nil) -> String {
+        let text = line(for: duck, status: status, activity: activity)
         let named = duck.wearsName && duck.isOpen && title(for: duck) != duck.name
-        return named ? "\(duck.name) \u{00B7} \(status)" : status
+        return named ? "\(duck.name) \u{00B7} \(text)" : text
     }
 
-    public static func line(for duck: DuckRowAvatar, activity: String? = nil) -> String {
-        switch duck.presence {
-        case .waiting: return "Needs you"
-        case .off: return "Closed"
-        case .working:
-            if let step = clean(activity) { return "Working \u{00B7} \(step)" }
-            return duck.presenceLine.hasPrefix("Working") ? duck.presenceLine : "Working"
-        case .idle:
-            let line = duck.presenceLine
-            return line.hasSuffix(" ago") ? String(line.dropLast(4)) : line
+    /// The pill's status from the session's daemon `chatStatus` (one rule for the tab, the composer and the stall strip):
+    /// needs you, else working (with the Duck's current step only while its own turn is open), else Ready with the
+    /// Ducklings still running, else the host's idle line. A Closed Duck says "Closed". No status (the chat is not on
+    /// this Mac) reads as idle.
+    public static func line(for duck: DuckRowAvatar, status: ChatStatus? = nil, activity: String? = nil) -> String {
+        if !duck.isOpen { return "Closed" }
+        if let needs = status?.needsYou, needs.reason != .failed { return "Needs you" }
+        if let status, status.working {
+            if status.turnOpen, let step = clean(activity) { return "Working \u{00B7} \(step)" }
+            return "Working"
         }
+        if let running = status?.ducklingsRunning, running > 0, let ready = DucklingWords.readyLine(running: running) { return ready }
+        let line = duck.presenceLine
+        if line.hasPrefix("Working") || line.hasPrefix("Waiting") { return "Ready" }
+        return line.hasSuffix(" ago") ? String(line.dropLast(4)) : line
     }
 
     /// "Editing auth.ts\u{2026}" reads as "editing auth.ts": lower-cased first letter, no trailing ellipsis.
