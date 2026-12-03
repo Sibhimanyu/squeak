@@ -25,15 +25,8 @@ import SqueakMacCore
 }
 
 extension AppModel {
-    var pondWorkspace: PondWorkspace? {
-        let key: String?
-        switch location {
-        case .pondHome(let pond): key = pond
-        case .chat(let chat): key = session(chat).flatMap { PondsModel.shared.key(of: $0) }
-        default: key = nil
-        }
-        return key.flatMap { PondWorkspace(pond: $0) }
-    }
+    /// The workspace of the Pond on screen (its page, a Duck, an item over either, or the New duck page): `Screen.workspacePond`.
+    var pondWorkspace: PondWorkspace? { screen.workspacePond.flatMap { PondWorkspace(pond: $0) } }
 
     var pondWorkspaceStrip: PondWorkspaceStrip? {
         guard let workspace = pondWorkspace else { return nil }

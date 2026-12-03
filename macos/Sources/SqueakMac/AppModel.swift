@@ -179,6 +179,27 @@ final class AppModel {
         focusCache = (loc, revision, f)
         return f
     }
+    @ObservationIgnored private var screenCache: (inputs: ScreenInputs, screen: Screen)?
+    /// What the centre shows, resolved once from live state (`Screen`): the Pond on screen, the page, the bar, the wash. Every
+    /// surface reads this and derives nothing from `selectedSession` or the location. Recomputed only when its inputs change.
+    var screen: Screen {
+        let focusPond = focus.pond
+        let chat = selectedSession.map { s in
+            ScreenInputs.Chat(key: s.key, duck: s.duckId ?? s.key.stringValue, pond: PondsModel.shared.key(of: s), isDuckView: WorkPaneActions.isDuckView(s))
+        }
+        let facts = focusPond.map { pond -> ScreenInputs.PondFacts in
+            let workspace = PondWorkspace(pond: pond)
+            return ScreenInputs.PondFacts(
+                hasWorkspace: workspace != nil, hasDuckRow: DuckAvatarRowView.isAvailable(pond: pond, in: PondsModel.shared),
+                page: RoomViewPref.shared.mode(for: pond), item: workspace.flatMap { tabStore.currentPondItem($0.project.id) })
+        }
+        let inputs = ScreenInputs(base: baseLocation, artifactLayer: location.isArtifact, focusPond: focusPond, chat: chat,
+                                  newLayout: MacLayoutPreference.shared.isNew, facts: facts)
+        if let c = screenCache, c.inputs == inputs { return c.screen }
+        let s = Screen.resolve(inputs)
+        screenCache = (inputs, s)
+        return s
+    }
     /// Back and forward (⌘[ ⌘]) over locations, pond pages included.
     private(set) var navHistory = NavHistory<WorkbenchLocation>()
     /// The last chat per pond and per workspace: opening a pond returns there.
@@ -743,7 +764,7 @@ final class AppModel {
             }
         case .notify(let n):
             guard !captureMode else { return }
-            let displayed = screen.isLookingAt(n.key.stringValue)
+            let displayed = chatLook.isLookingAt(n.key.stringValue)
             // Unread whether or not a banner is shown: the menu's dot is about the update, not the banner.
             if !displayed, let id = n.id { noteUnread(n.key, id: id, at: n.at ?? Date()) }
             guard settings.notificationsEnabled else { return }
@@ -855,13 +876,13 @@ final class AppModel {
     }
 
     func isUnread(_ s: HostSession) -> Bool {
-        if screen.reads(s.key.stringValue) { return false }
+        if chatLook.reads(s.key.stringValue) { return false }
         return seenLog.isUnread(s)
     }
 
     /// What the person is looking at, from the one rule (`ChatLook`): the window's key state, whether the centre is a chat
     /// (not a pond page, not a file or diff tab over the Duck), and whether the thread is near its bottom.
-    private var screen: ChatLook {
+    private var chatLook: ChatLook {
         if captureMode { return ChatLook(centreChat: lastChat?.stringValue, windowKey: true, nearBottom: true) }
         var itemOpen = false
         if let s = selectedSession, let pond = PondsModel.shared.key(of: s), let workspace = PondWorkspace(pond: pond) {
@@ -898,7 +919,7 @@ final class AppModel {
     /// behind what is drawn; a chat left behind keeps the turn it had read, so only a NEW finish makes it unread.
     private func settleSeen() {
         guard !captureMode, !demoMode else { return }
-        let now = screen
+        let now = chatLook
         let s = now.visibleChat.flatMap { SessionKey(stringValue: $0) }.flatMap { session($0) }
         guard readTracker.settle(now, available: s != nil) != nil, let s else { return }
         // Looking at a failed chat is seeing its failure: the host stops counting it under Needs you (the same moment the
@@ -911,7 +932,7 @@ final class AppModel {
 
     private func markSelectedDisplayed() {
         settleSeen()
-        guard let key = lastChat, let loaded = selectedLoadedAt, unread.hasUnread(key), screen.isLookingAt(key.stringValue) else { return }
+        guard let key = lastChat, let loaded = selectedLoadedAt, unread.hasUnread(key), chatLook.isLookingAt(key.stringValue) else { return }
         unread.markRead(key, through: loaded)
         saveUnread()
     }
@@ -963,7 +984,7 @@ final class AppModel {
     /// chat. Resigning active, a pond page or no chat is `nil`.
     private func syncFocus(force: Bool = false) {
         guard !demoMode, !captureMode else { return }
-        let front = screen.visibleChat.flatMap { SessionKey(stringValue: $0) }
+        let front = chatLook.visibleChat.flatMap { SessionKey(stringValue: $0) }
         let id = front.flatMap { $0.provider == "squeak-native" ?$0.hostSessionId : nil }
         // A repeat of `nil` is not worth a request; a repeat of a chat is the heartbeat.
         guard force ? id != nil : id != sentFocus else { return }

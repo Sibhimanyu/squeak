@@ -36,16 +36,12 @@ final class PondOrigin {
 extension AppModel {
     /// What the pond's centre shows now, read from the live state (the page preference, the open Duck, the selected item tab).
     func liveCentre(pond: String) -> PondCentre {
-        var duck: String?
-        if let s = selectedSession, WorkPaneActions.isDuckView(s), PondsModel.shared.key(of: s) == pond {
-            duck = PondCentre.liveDuck(selected: s.duckId ?? s.key.stringValue, location: baseLocation, selectedKey: s.key)
-        }
+        // `Screen.centre` is the one answer (the Pond the screen names, the Duck, the item, the New duck page); the top bar and
+        // the switch read the same value. Another Pond than the screen's has only its remembered page and item.
+        let screen = screen
+        if screen.pond == pond, let centre = screen.centre { return centre }
         let item = PondWorkspace(pond: pond).flatMap { tabStore.currentPondItem($0.project.id) }
-        // The New duck page is its own centre state: it is open when the creation page is, in the Pond the focus names. The
-        // focus is the one answer to "which Pond is on screen" (WorkbenchFocus); the top bar reads the same value, so the
-        // switch it draws always acts on the page below it.
-        let composing = focus.composePage == .newThread && focus.pond == pond
-        return PondCentre(page: RoomViewPref.shared.mode(for: pond), duck: duck, item: item, newDuck: composing)
+        return PondCentre(page: RoomViewPref.shared.mode(for: pond), item: item)
     }
 
     /// The one way the pond's centre changes: the switch, the swipe, Esc and a deep link each hand in an event on

@@ -51,4 +51,45 @@ import Testing
         }
         #expect(found.isEmpty, "New duck page's Pond derived outside the focus: \(found)")
     }
+
+    /// Which Pond and page are on screen is `Screen`'s answer (`AppModel.screen`). These surfaces read it and never derive a
+    /// Pond from the selected chat, `key(of:` or the location's pond. No allowlist is needed.
+    @Test func screenSurfacesDeriveNoPondOfTheirOwn() throws {
+        let banned = ["key(of:", "selectedSession", "location.pondKey", "baseLocation", "focus.pond", "focus.composePage"]
+        let bodies: [(String, String)] = [
+            ("WorkPane/PondWorkspace.swift", "var pondWorkspace: PondWorkspace?"),
+            ("WorkPane/WorkPaneActions.swift", "static func pondPageKey("),
+            ("WorkbenchCentre.swift", "private func barContext("),
+            ("ConversationWindow.swift", "private var roomContext:"),
+            ("Ponds/PondFlowViews.swift", "func liveCentre(pond: String)"),
+            ("Ponds/PondColour.swift", "static func openPond()"),
+            ("Ponds/PondsModel.swift", "var homeProject:"),
+            ("WindowEscape.swift", "private static func handle("),
+        ]
+        for (file, marker) in bodies {
+            let text = try String(contentsOf: Self.root.appendingPathComponent(file), encoding: .utf8)
+            let lines = Self.code(text)
+            let start = try #require(lines.firstIndex { $0.1.contains(marker) }, "\(file): \(marker) moved; update this scan")
+            var depth = 0
+            var opened = false
+            var body: [(Int, String)] = []
+            for l in lines[start...] {
+                body.append(l)
+                depth += l.1.filter { $0 == "{" }.count - l.1.filter { $0 == "}" }.count
+                if l.1.contains("{") { opened = true }
+                if opened, depth <= 0 { break }
+            }
+            for (n, line) in body {
+                for token in banned where line.contains(token) {
+                    Issue.record("\(file):\(n) derives the Pond with `\(token)`; read AppModel.screen instead")
+                }
+            }
+        }
+    }
+
+    @Test func theDuckSubheaderIsDecidedByTheScreen() throws {
+        let text = try String(contentsOf: Self.root.appendingPathComponent("WorkbenchCentre.swift"), encoding: .utf8)
+        #expect(Self.code(text).contains { $0.1.contains("model.screen.showsDuckSubheader") })
+        #expect(!Self.code(text).contains { $0.1.contains("PondCentre(") }, "WorkbenchCentre builds no throwaway PondCentre")
+    }
 }

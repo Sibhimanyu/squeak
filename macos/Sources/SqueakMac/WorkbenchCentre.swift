@@ -25,13 +25,13 @@ struct WorkbenchCentre: View {
     /// chat, scroll and focus, stays mounted underneath, so coming back to the chat finds it as it was.
     var body: some View {
         // The classic artifact layer uses location; new-layout items use the Pond strip.
-        let newDuck = WorkPaneActions.isDuckView(model.selectedSession)
-        let artifact: (pond: String, path: String)? = newDuck ? nil : model.location.artifactPath.flatMap { path in model.location.pondKey.map { (pond: $0, path: path) } }
+        let duckView = WorkPaneActions.isDuckView(model.selectedSession)
+        let artifact: (pond: String, path: String)? = duckView ? nil : model.location.artifactPath.flatMap { path in model.location.pondKey.map { (pond: $0, path: path) } }
         // An artifact opens as a tab of its pond's chat strip; only a pond with no chat shows it as a layer.
         let held = artifact.flatMap { model.artifactContext(pond: $0.pond) } != nil
         let layer = artifact != nil && !held
         let pondPage = held ? nil : PondRoute(model.baseLocation)
-        let bar = barContext(pondPage: pondPage, newDuck: newDuck && !layer, composing: !layer && model.focus.composePage == .newThread)
+        let bar = held ? nil : barContext(model.screen)
         // New layout: the one top bar is hosted here, above every page, so it keeps its identity (never moves or rebuilds)
         // between the Dashboard, the Room, items and a Duck.
         VStack(spacing: 0) {
@@ -70,38 +70,36 @@ struct WorkbenchCentre: View {
         model.titleBarInset(sidebarHidden: sidebarHidden)
     }
 
-    /// What the one top bar needs: a Pond's Dashboard or Room, or the Pond of the Duck whose chat is showing; nil elsewhere.
-    private func barContext(pondPage: PondRoute?, newDuck: Bool, composing: Bool) -> BarContext? {
-        if let pondPage {
-            guard case .home(let key) = pondPage, let room = PondRouteView.roomProject(key, in: pondsModel),
-                  let workspace = PondWorkspace(pond: key) else { return nil }
+    /// What the one top bar needs, from `Screen.bar`: a Pond's Dashboard or Room, the Pond of the Duck whose chat is showing, or
+    /// the New duck page (the Pond the screen names, never the Pond of the chat selected before it); nil elsewhere.
+    private func barContext(_ screen: Screen) -> BarContext? {
+        guard screen.bar != .none, let key = screen.workspacePond, let workspace = PondWorkspace(pond: key) else { return nil }
+        switch screen.bar {
+        case .none: return nil
+        case .pond:
+            guard let room = PondRouteView.roomProject(key, in: pondsModel) else { return nil }
             let strip = workspace.strip(place: PondPageChrome.rowPlace(page: RoomViewPref.shared.mode(for: key)), store: model.tabStore)
             return BarContext(workspace: workspace, strip: strip, member: room.member, itemShowing: strip.currentItem != nil)
-        }
-        // The New duck page belongs to the Pond the focus names (WorkbenchFocus.pond, the one answer every surface reads),
-        // never the Pond of the chat selected before it: the switch drawn here then acts on that same Pond (`liveCentre`).
-        if composing {
-            guard MacLayoutPreference.shared.isNew, let key = model.focus.pond, DuckAvatarRowView.isAvailable(pond: key, in: pondsModel),
-                  let workspace = PondWorkspace(pond: key) else { return nil }
-            let shell = model.selectedSession.flatMap { pondsModel.key(of: $0) == key ? $0 : nil }
+        case .newDuck:
+            let shell = screen.shellChat.flatMap { model.session($0) }
             let place = shell.map(AppModel.duckRowPlace) ?? PondPageChrome.rowPlace(page: RoomViewPref.shared.mode(for: key))
             // No Duck is selected and no subheader follows.
             let strip = workspace.strip(place: place, store: model.tabStore, newDuck: true)
             return BarContext(workspace: workspace, strip: strip, itemShowing: strip.currentItem != nil, newDuck: true)
+        case .duck:
+            guard let shell = screen.shellChat.flatMap({ model.session($0) }) else { return nil }
+            let strip = workspace.strip(place: AppModel.duckRowPlace(shell), store: model.tabStore)
+            return BarContext(workspace: workspace, strip: strip, itemShowing: strip.currentItem != nil, inDuck: true)
         }
-        guard newDuck, let shell = model.selectedSession, let key = pondsModel.key(of: shell),
-              let workspace = PondWorkspace(pond: key) else { return nil }
-        let strip = workspace.strip(place: AppModel.duckRowPlace(shell), store: model.tabStore)
-        return BarContext(workspace: workspace, strip: strip, itemShowing: strip.currentItem != nil, inDuck: true)
     }
 
     @ViewBuilder private var workbench: some View {
         let focus = model.focus
         let showingCompose = focus.composePage != nil
         let usage = focus.page == .usage
-        let newDuck = WorkPaneActions.isDuckView(model.selectedSession)
+        let duckView = WorkPaneActions.isDuckView(model.selectedSession)
         // The chat the body keeps mounted under a creation page; the shell below follows the page.
-        let artifact: (pond: String, path: String)? = newDuck ? nil : model.location.artifactPath.flatMap { path in model.location.pondKey.map { (pond: $0, path: path) } }
+        let artifact: (pond: String, path: String)? = duckView ? nil : model.location.artifactPath.flatMap { path in model.location.pondKey.map { (pond: $0, path: path) } }
         let artifactChat = artifact.flatMap { model.artifactContext(pond: $0.pond) }
         let bodyChat = usage ? nil : (artifactChat ?? model.selectedSession)
         let chat = showingCompose ? nil : bodyChat
@@ -120,10 +118,10 @@ struct WorkbenchCentre: View {
         let workspace = shell.flatMap { pondsModel.key(of: $0) }.flatMap { PondWorkspace(pond: $0) }
         let item = model.location.chatKey == nil ? nil : workspace.flatMap { model.tabStore.currentPondItem($0.project.id) }
         VStack(spacing: 0) {
-            if let shell, newDuck, let workspace {
+            if let shell, duckView, let workspace {
                 // New layout: the one top bar is above (WorkbenchCentre); a selected Duck adds one subheader and the Pond-coloured
                 // gradient. The New duck page is its own centre state (PondCentre.showsDuckSubheader): no subheader, never the last Duck's.
-                if PondCentre(page: RoomViewPref.shared.mode(for: workspace.pond), duck: shell.duckId ?? shell.key.stringValue, newDuck: focus.composePage == .newThread).showsDuckSubheader {
+                if model.screen.showsDuckSubheader {
                     DuckSubheader(session: shell, workspace: workspace).id(workspace.project.id)
                 }
             } else if let shell {
@@ -147,10 +145,10 @@ struct WorkbenchCentre: View {
             ZStack {
                 // The chat layer: kept mounted under a creation page (not when there is no chat to keep).
                 if !showingCompose || bodyChat != nil {
-                    chatBody(chat: bodyChat, files: bodyFiles, artifact: artifactChat != nil ? artifact : nil, newDuck: newDuck)
+                    chatBody(chat: bodyChat, files: bodyFiles, artifact: artifactChat != nil ? artifact : nil, duckView: duckView)
                         // The chat starts below the subheader and fades in under a soft mask, so text never shows through
                         // behind the controls.
-                        .modifier(ChatTopFade(active: newDuck && workspace != nil))
+                        .modifier(ChatTopFade(active: duckView && workspace != nil))
                         .workbenchLayer(hidden: showingCompose || item != nil)
                 }
                 if !showingCompose, let workspace, let item { PondItemPage(item: item, workspace: workspace) }
@@ -176,13 +174,13 @@ struct WorkbenchCentre: View {
 
 extension WorkbenchCentre {
     /// What the centre shows for a chat (or the Dashboard, Usage and the empty states when there is none).
-    @ViewBuilder fileprivate func chatBody(chat: HostSession?, files: FilesModel?, artifact: (pond: String, path: String)? = nil, newDuck: Bool = false) -> some View {
+    @ViewBuilder fileprivate func chatBody(chat: HostSession?, files: FilesModel?, artifact: (pond: String, path: String)? = nil, duckView: Bool = false) -> some View {
         if let artifact {
             ArtifactViewerPage(pond: artifact.pond, path: artifact.path, embedded: true).id(artifact.path)
         } else if let chat, let ref = DockStore.shared.ducklings.selected[.centre], ref.session == chat.key {
             DucklingPanel(session: chat, chip: model.ducklings(for: chat)?.items.first { $0.id == ref.taskId }, taskId: ref.taskId, centred: true)
                 .id(ref.taskId)
-        } else if newDuck {
+        } else if duckView {
             // The Pond strip owns the item selection in the new layout.
             DetailView()
         } else if let chat, let shell = DockStore.shared.activeTerminals.shown(in: .centre) {
