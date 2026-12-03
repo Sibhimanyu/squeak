@@ -563,3 +563,46 @@ export function readRoomCard(v: unknown): RoomCard | null {
   if (typeof v.details === "string" && v.details.trim()) card.details = v.details.trim();
   return card;
 }
+
+/** A plain line as a legacy card's headline: one line, at most `ROOM_CARD_LIMITS.headline` characters, cut at a word end. */
+function clipHeadline(line: string): string {
+  const flat = line.replace(/\s+/g, " ").trim();
+  if (flat.length <= ROOM_CARD_LIMITS.headline) return flat;
+  const room = flat.slice(0, ROOM_CARD_LIMITS.headline - 1);
+  const cut = room.lastIndexOf(" ");
+  return `${(cut > 40 ? room.slice(0, cut) : room).replace(/[\s.,;:!?-]+$/, "")}…`;
+}
+
+/**
+ * 17.7: an old Duck post (written before cards, so it has none stored) as a card, so a Room with history looks like a new
+ * one. The headline is the post's summary (else its first sentence), Details is its `full_body` (else the whole text when
+ * the headline cut it short). Points and For you stay empty: nothing is invented. Null for anything that is not a Duck's
+ * own message or hand-off in the Room, or has no words.
+ */
+export function legacyRoomCard(post: {
+  authorKind: string;
+  level: string;
+  kind: string;
+  text: string;
+  summary?: string | null | undefined;
+  fullBody?: string | null | undefined;
+}): RoomCard | null {
+  if (post.authorKind !== "agent" || post.level !== "room" || (post.kind !== "message" && post.kind !== "handoff"))
+    return null;
+  const text = post.text.trim();
+  const summary = post.summary?.trim() ?? "";
+  const source =
+    summary ||
+    text
+      .replace(/^@\S+(?: \d+)?\s+/, "")
+      .split(/(?<=[.!?])\s|\n/)[0]
+      ?.trim() ||
+    "";
+  const headline = clipHeadline(source);
+  if (!headline) return null;
+  const whole = post.fullBody?.trim() || (text !== headline ? text : "");
+  const card: RoomCard = { headline, status: text.endsWith("?") ? "Needs you" : "Done", points: [] };
+  // Over the limit, the post's own `full_body` is what Details opens (the card keeps no clipped copy).
+  if (whole && whole !== headline && whole.length <= ROOM_CARD_LIMITS.details) card.details = whole;
+  return readRoomCard(card);
+}

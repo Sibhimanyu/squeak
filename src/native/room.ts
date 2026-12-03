@@ -1,4 +1,4 @@
-import { readEmoji, readRoomCard, type RoomCard } from "../shared/pond-documents.js";
+import { legacyRoomCard, readEmoji, readRoomCard, type RoomCard } from "../shared/pond-documents.js";
 import { ASK_DEFAULT_URGENCY, type AskFormat, type AskUrgency } from "../shared/pond-wire.js";
 import { EventEmitter } from "node:events";
 import { flag } from "../squeak/flags.js";
@@ -65,7 +65,13 @@ import {
 import { stripNumberSuffix } from "./store.js";
 import { Conversation, inThreadLine } from "./conversation.js";
 import { AttachmentError, checkAttachments, RoomAttachments, type RoomAttachment } from "./room-attachments.js";
-import { ROOM_CANVAS_CARDS_MAX, ROOM_DETAIL_MAX, ROOM_MAX_TEXT, TRACE_POST_PREFIX } from "../shared/room-documents.js";
+import {
+  isStreamSetupLine,
+  ROOM_CANVAS_CARDS_MAX,
+  ROOM_DETAIL_MAX,
+  ROOM_MAX_TEXT,
+  TRACE_POST_PREFIX,
+} from "../shared/room-documents.js";
 
 export { ROOM_MAX_TEXT, ROOM_DETAIL_MAX, ROOM_CANVAS_CARDS_MAX };
 export const ROOM_AGENT_POSTS_PER_HOUR = 30;
@@ -341,7 +347,8 @@ export function cardOfRow(raw: string | null): RoomCard | null {
 
 export function toRoomPost(r: RoomPostRow): RoomPost {
   const gone = flag("roomPostThreads") && r.deletedAt !== null;
-  const card = flag("roomCards") ? cardOfRow(r.card) : null;
+  // 17.7: a Duck's post written before cards is drawn as one too (headline from its summary, Details from its full body).
+  const card = flag("roomCards") ? (cardOfRow(r.card) ?? legacyRoomCard(r)) : null;
   return {
     seq: r.seq,
     id: r.id,
@@ -1956,7 +1963,7 @@ export function isPondLine(r: RoomPostRow): boolean {
 
 /** The per-turn lines and `needs` posts Squeak used to make (the room derives turns from timelines now). */
 export function isSqueakLine(r: RoomPostRow): boolean {
-  return r.authorKind === "squeak" && (r.id.startsWith("sq:") || r.kind === "needs");
+  return (r.authorKind === "squeak" && (r.id.startsWith("sq:") || r.kind === "needs")) || isStreamSetupLine(r);
 }
 
 /**

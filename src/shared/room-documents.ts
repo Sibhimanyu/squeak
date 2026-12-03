@@ -2,7 +2,14 @@
 // writers the Owner's Mac uses, Node-free so the daemon and the web read the same bytes. Must not import node:*,
 // src/flotilla, src/native or src/remote; only src/shared. `flotilla/room-sync.ts` re-exports these.
 
-import { readEmoji, readMemberAct, readRoomCard, type MemberAct, type RoomCard } from "./pond-documents.js";
+import {
+  legacyRoomCard,
+  readEmoji,
+  readMemberAct,
+  readRoomCard,
+  type MemberAct,
+  type RoomCard,
+} from "./pond-documents.js";
 import { DOC_ID, readKey, TASK_STATES, type TaskState } from "./pond-wire.js";
 
 export type RoomPostKind = "working" | "done" | "needs" | "message" | "handoff" | "plan";
@@ -415,6 +422,26 @@ export function traceDocId(id: string): string {
   return `t-${hash53(id, 1).toString(36)}${hash53(id, 2).toString(36)}`;
 }
 
+/**
+ * 17.7: the lines Squeak used to post when a Duck set up, joined or left a Stream ("set up a separate place to work: X",
+ * "joined the separate work on X", "left the separate work on X"; older: "created Stream X"). They no longer leave the host
+ * (17.4); the ones already stored stay out of the Room, whoever they were stored as.
+ */
+export function isStreamSetupLine(row: { authorKind: string; kind: string; text: string }): boolean {
+  if (row.kind !== "message" || (row.authorKind !== "squeak" && row.authorKind !== "agent")) return false;
+  const text = row.text.trim();
+  if (
+    ["set up a separate place to work: ", "joined the separate work on ", "left the separate work on "].some(
+      (p) => text.startsWith(p) && text.length > p.length,
+    )
+  )
+    return true;
+  return (
+    row.authorKind === "squeak" &&
+    ["created Stream ", "joined Stream ", "left Stream "].some((p) => text.startsWith(p) && text.length > p.length)
+  );
+}
+
 /** The Owner's Mac: a Room post as a document, or null for one Members do not see (Squeak's own lines, Duck-to-Duck talk). */
 export function roomDocOf(
   row: {
@@ -457,6 +484,7 @@ export function roomDocOf(
 ): RoomDoc | null {
   // A line Squeak says about the Pond (someone joined, left, was removed) travels as a message from Squeak.
   const line = row.authorKind === "squeak" && row.id.startsWith("ln-");
+  if (isStreamSetupLine(row)) return null;
   if (row.level !== "room" || (row.authorKind !== "person" && row.authorKind !== "agent" && !line)) return null;
   const tombstone = opts.threads === true && stamp(row.deletedAt) !== undefined;
   const blobs = tombstone ? [] : (opts.blobs ?? []);
@@ -467,7 +495,7 @@ export function roomDocOf(
   const reactions = opts.threads === true && !gone ? readReactions(opts.reactions) : {};
   const threadOf = opts.threads === true && row.threadOf && DOC_ID.test(row.threadOf) ? row.threadOf : "";
   const editedAt = opts.threads === true && !gone ? stamp(row.editedAt) : undefined;
-  const card = opts.cards === true && !gone ? cardOfJson(row.card) : null;
+  const card = opts.cards === true && !gone ? (cardOfJson(row.card) ?? legacyRoomCard(row)) : null;
   return {
     v: 1,
     seq: row.seq,
