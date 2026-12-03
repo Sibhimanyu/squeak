@@ -1,5 +1,6 @@
 import { PUSH_FINISH_WITHIN_MS } from "./attention.js";
 import { needsYouAt } from "./attention.js";
+import type { DeskMood } from "../shared/shapes.js";
 import { type AttentionItem, type FleetSession } from "./types.js";
 
 /**
@@ -81,4 +82,17 @@ function pickMood(counts: { blocked: number; working: number; justFinished: numb
     return "working";
   }
   return counts.active > 0 ? "idle" : "asleep";
+}
+
+/**
+ * The five moods the desk duck draws (spec 27.1), from the daemon's mood and whether the session host answers.
+ * Needs-you outranks everything (a question can still wait from a chat outside the host); an unreachable host is
+ * offline next; else a recent finish, then working, and idle or nothing at all is asleep.
+ */
+export function deskMoodOf(duck: DuckState, hostReachable: boolean): DeskMood {
+  if (duck.mood === "needs_you") return "needs_you";
+  if (!hostReachable) return "offline";
+  if (duck.mood === "celebrating") return "finished";
+  if (duck.mood === "working") return "working";
+  return "asleep";
 }

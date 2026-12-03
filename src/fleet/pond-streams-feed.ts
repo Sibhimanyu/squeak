@@ -9,6 +9,7 @@ export class PondStreamsFeed<T extends object = Record<string, PondStreamWire[]>
   private value = {} as T;
   private at = Number.NEGATIVE_INFINITY;
   private inflight = false;
+  private failed = false;
 
   constructor(
     private readonly o: {
@@ -18,6 +19,11 @@ export class PondStreamsFeed<T extends object = Record<string, PondStreamWire[]>
     },
   ) {}
 
+  /** False once the last fetch failed (the host is down); true before the first one, so a start is not "offline". */
+  reachable(): boolean {
+    return !this.failed;
+  }
+
   read(): T {
     const now = (this.o.now ?? Date.now)();
     if (!this.inflight && now - this.at >= (this.o.ttlMs ?? 750)) {
@@ -26,8 +32,11 @@ export class PondStreamsFeed<T extends object = Record<string, PondStreamWire[]>
         .fetch()
         .then((next) => {
           this.value = next;
+          this.failed = false;
         })
-        .catch(() => undefined)
+        .catch(() => {
+          this.failed = true;
+        })
         .finally(() => {
           this.at = (this.o.now ?? Date.now)();
           this.inflight = false;
