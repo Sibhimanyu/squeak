@@ -130,12 +130,19 @@ struct SessionDetail: View {
     private var dock: ChatDock.Resolved {
         let info = isNative && model.native.key == session.key ? model.native.info : nil
         return ChatDock.resolve(
-            liveState: shownState, messages: model.displayMessages,
+            drawnState: shownState, messages: model.displayMessages,
             awaitingApproval: session.awaitingApproval == true || nativeCard?.kind == .approval,
             backgroundCount: session.backgroundCount ?? 0, backgroundWaiting: session.backgroundWaiting == true,
             hostStatus: info?.status, hostBackgroundCount: info?.backgroundCount, optimistic: model.optimistic[session.key]?.isStarted == true,
             hostOwnsState: isNative, hasStopRoute: session.hostSessionId != nil || isNative,
-            activity: model.activity, model: chatModelName, ducklings: ducklings, turnOpen: session.turnOpen == true)
+            activity: model.activity, model: chatModelName, ducklings: ducklings, turnOpen: session.turnOpen == true,
+            chatStatus: dockStatus)
+    }
+    /// The daemon's status for the dock, with Send's optimistic "working" until the daemon reports (`OptimisticWork`).
+    private var dockStatus: ChatStatus {
+        liveWorking && !session.chatStatus.working
+            ? ChatStatus(working: true, busy: true, recent: session.chatStatus.recent, ducklingsRunning: session.chatStatus.ducklingsRunning)
+            : session.chatStatus
     }
     /// The chat's background helpers: what the session carries, else the host's record while the chat is open.
     private var ducklings: DucklingSet? {
@@ -190,6 +197,11 @@ struct SessionDetail: View {
         return HistoryHandle(session: session, turn: turn, disabled: NativeHistory.disabledReason(working: isWorking || liveInFlight))
     }
     private var canStop: Bool { dock.canStop }
+    /// Stop on the stall strip acts on what is silent: the Duck's turn, or the one Duckling (its stop route).
+    private func stopStalled(_ strip: StallStrip) -> () -> Void {
+        guard case .duckling(let taskId) = strip.target else { return { stop() } }
+        return { Task { _ = await model.stopDuckling(session: session, taskId: taskId) } }
+    }
     private func stop() { Task { if isNative { await model.nativeInterrupt(session) } else { await model.stopChat(session) } } }
     /// The card a Squeak-run chat waits on, once the host has said what it is.
     private var nativeCard: NativeCard? { isNative && model.native.key == session.key ? model.native.card : nil }
@@ -691,7 +703,7 @@ struct SessionDetail: View {
                 LoopCard(loop: loop) { Task { await model.stopRetrying(sessionKey: session.key.hostSessionId) } }
             }
             if let strip = StallStrip.of(chatStatus: session.chatStatus, stall: model.chatExtras?.stalled, canKeepWaiting: isNative) {
-                StuckCard(strip: strip, stop: { stop() }, keepWaiting: { Task { await model.nativeKeepWaiting(session) } })
+                StuckCard(strip: strip, stop: stopStalled(strip), keepWaiting: { Task { await model.nativeKeepWaiting(session) } })
             }
             if ducklings == nil, let extras = model.chatExtras, working {
                 if let loop = extras.looping, let key = extras.sessionKey {

@@ -590,7 +590,7 @@ describe("thread state", () => {
 });
 
 describe("thread chatStatus", () => {
-  it("carries the one rule's rollup: waiting, plan, working by Ducklings alone, idle, and none for a duck with no chat", () => {
+  it("carries the one rule's rollup: waiting, plan, idle with Ducklings alone, idle, and none for a duck with no chat", () => {
     const store = new NativeStore(":memory:");
     const p = pond(store);
     const helpers = new Map<string, { running: number; keepWorking: boolean; task?: string }>();
@@ -606,8 +606,8 @@ describe("thread chatStatus", () => {
     expect(by(ask.id).chatStatus).toEqual({ activity: "needs_you", working: 0, needsYou: 1 });
     expect(by(ask.id).state).toBe("waiting");
     expect(by(plan.id).chatStatus).toEqual({ activity: "needs_you", working: 0, needsYou: 1 });
-    expect(by(kids.id).chatStatus).toEqual({ activity: "working", working: 1, needsYou: 0 });
-    expect(by(kids.id).state).toBe("working");
+    expect(by(kids.id).chatStatus).toEqual({ activity: "idle", working: 0, needsYou: 0 });
+    expect(by(kids.id).state).toBe("idle");
     expect(by(quiet.id).chatStatus).toEqual({ activity: "idle", working: 0, needsYou: 0 });
     const fresh = store.createDuck({ projectId: p.project.id, name: "Fresh" });
     expect(room.threadOfDuck(store.duckRow(fresh.id)!).chatStatus).toEqual({

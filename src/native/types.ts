@@ -151,12 +151,7 @@ export interface SessionRow {
    * `needsYou`/`busy`/`helpersWorking` (which stay as they are). `status` is taken by the native status string.
    * `needsYou.reason` may be `plan`, which the old `needsYou` never carries.
    */
-  chatStatus?: {
-    working: boolean;
-    busy: boolean;
-    needsYou?: { reason: import("../shared/chat-status.js").ChatNeedsYouReason; since?: string };
-    recent: boolean;
-  };
+  chatStatus?: import("../shared/chat-status.js").ChatStatusWire;
   /** Added by the host: how full the context window is; absent when unknown. */
   context?: { used: number; limit: number; percent: number };
   /** Added by the host when the chat is very large (slow, may fail): the Mac offers a new thread. Absent otherwise. */

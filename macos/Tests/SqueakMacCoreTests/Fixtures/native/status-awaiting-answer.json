@@ -22,6 +22,7 @@
   "chatStatus": {
     "working": false,
     "busy": true,
+    "turnOpen": true,
     "needsYou": {
       "reason": "question",
       "since": "2026-12-01T09:00:00.000Z"

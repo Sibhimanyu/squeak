@@ -30,8 +30,10 @@
   },
   "helpersWorking": true,
   "chatStatus": {
-    "working": true,
+    "working": false,
     "busy": true,
+    "turnOpen": false,
+    "ducklingsRunning": 1,
     "recent": true
   }
 }

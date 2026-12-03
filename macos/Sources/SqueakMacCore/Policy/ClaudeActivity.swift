@@ -73,10 +73,10 @@ public struct DucklingSurface: Equatable, Sendable {
         let session = ClaudeActivity.apply(to: host, activity: activity)
         let steps = turn.map { TimelineSteps.activity(of: $0, now: now) } ?? []
         let dock = ChatDock.resolve(
-            liveState: session.state, messages: [], awaitingApproval: false, backgroundCount: host.backgroundCount ?? 0,
+            drawnState: session.state, messages: [], awaitingApproval: false, backgroundCount: host.backgroundCount ?? 0,
             backgroundWaiting: false, hostStatus: host.state == .working ? "working" : "idle", hostBackgroundCount: host.backgroundCount,
             optimistic: false, hostOwnsState: true, hasStopRoute: true, activity: steps, model: model, ducklings: host.ducklings,
-            turnOpen: session.turnOpen == true, now: now)
+            turnOpen: session.turnOpen == true, chatStatus: host.chatStatus, now: now)
         let phase: ComposerPhase = session.state == .working || session.turnOpen == true ? .working : .idle
         return DucklingSurface(
             activity: activity, session: session, dock: dock,

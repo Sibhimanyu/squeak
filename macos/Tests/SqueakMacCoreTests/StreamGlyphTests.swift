@@ -34,12 +34,11 @@ import Testing
         #expect(StatusRollup.counting([.unruled, .unruled]).state == .idle)
     }
 
-    @Test func aChatWithOnlyADucklingRunningIsWorkingAndItsMarkIsStill() throws {
+    @Test func aChatWithOnlyADucklingRunningIsReadyAndItsMarkIsStill() throws {
         let chat = try StatusFixture.session("duckling-only-working")
-        #expect(chat.chatStatus.working && chat.chatStatus.needsYou == nil)
+        #expect(!chat.chatStatus.working && chat.chatStatus.ducklingsRunning == 1 && chat.chatStatus.needsYou == nil)
         #expect(ChatMark.of(chat, unread: false) == ChatMark(.working, quiet: true))
-        #expect(StatusRollup.counting([chat.chatStatus]).state == .working)
-        #expect(SessionOrdering.isActive(chat))
+        #expect(StatusRollup.counting([chat.chatStatus]).state == .idle)
     }
 
     // The owner's bug: an idle Duck drew the working glyph. Whether helpers keep a chat working is now the daemon's word

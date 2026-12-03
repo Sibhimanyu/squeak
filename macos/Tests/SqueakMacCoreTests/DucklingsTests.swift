@@ -90,7 +90,7 @@ struct DucklingsTests {
     @Test func helpersNeverHoldTheDockOpenOnAHostThatReportsThem() {
         func dock(_ set: DucklingSet?, bg: Int) -> ChatDock.Resolved {
             ChatDock.resolve(
-                liveState: .idle, messages: [], awaitingApproval: false, backgroundCount: bg, backgroundWaiting: false,
+                drawnState: .idle, messages: [], awaitingApproval: false, backgroundCount: bg, backgroundWaiting: false,
                 hostStatus: "idle", hostBackgroundCount: bg, optimistic: false, hostOwnsState: true, hasStopRoute: true,
                 activity: [], model: nil, ducklings: set)
         }
@@ -110,7 +110,7 @@ struct DucklingsTests {
         #expect(ChatMark.of(session, unread: false) == ChatMark(.working, quiet: true))
         #expect(SessionGrouping.kind(of: session, now: Date()) == .working)
         let dock = ChatDock.resolve(
-            liveState: session.state, messages: [], awaitingApproval: false, backgroundCount: 0, backgroundWaiting: false,
+            drawnState: session.state, messages: [], awaitingApproval: false, backgroundCount: 0, backgroundWaiting: false,
             hostStatus: "idle", hostBackgroundCount: nil, optimistic: false, hostOwnsState: true, hasStopRoute: true,
             activity: [], model: nil, ducklings: DucklingSet(running: 1))
         #expect(!dock.working && !dock.showsRow && !dock.canStop)

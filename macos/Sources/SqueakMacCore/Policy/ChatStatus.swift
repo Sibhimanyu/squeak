@@ -9,6 +9,24 @@ public struct ChatStatus: Codable, Equatable, Hashable, Sendable {
     public var busy: Bool
     public var needsYou: NeedsYou?
     public var recent: Bool
+    /// The Duck's own turn is open. False when the turn finished and only Ducklings run: the Duck is then Ready, and the
+    /// step label ("writing") has nothing to say. A daemon that sends no word reads as `working`.
+    public var turnOpen: Bool
+    /// Running Ducklings beside the Duck's own state; 0 when the daemon sends none.
+    public var ducklingsRunning: Int
+    /// A running Duckling silent for minutes: its own stall, never the Duck's.
+    public var stalledDuckling: StalledDuckling?
+
+    public struct StalledDuckling: Codable, Equatable, Hashable, Sendable {
+        public var taskId: String
+        public var title: String
+        /// ISO time of the Duckling's last sign of life.
+        public var since: String?
+
+        public init(taskId: String, title: String, since: String? = nil) {
+            self.taskId = taskId; self.title = title; self.since = since
+        }
+    }
 
     public struct NeedsYou: Codable, Equatable, Hashable, Sendable {
         public var reason: Reason
@@ -47,14 +65,20 @@ public struct ChatStatus: Codable, Equatable, Hashable, Sendable {
     /// A row the host has not ruled on (the reply that creates a chat carries no `chatStatus`): nothing happening, not recent.
     public static let unruled = ChatStatus(working: false, busy: false, needsYou: nil, recent: false)
 
-    public init(working: Bool, busy: Bool, needsYou: NeedsYou? = nil, recent: Bool) {
+    public init(
+        working: Bool, busy: Bool, needsYou: NeedsYou? = nil, recent: Bool, turnOpen: Bool? = nil, ducklingsRunning: Int = 0,
+        stalledDuckling: StalledDuckling? = nil
+    ) {
         self.working = working
         self.busy = busy
         self.needsYou = needsYou
         self.recent = recent
+        self.turnOpen = turnOpen ?? working
+        self.ducklingsRunning = ducklingsRunning
+        self.stalledDuckling = stalledDuckling
     }
 
-    enum CodingKeys: String, CodingKey { case working, busy, needsYou, recent }
+    enum CodingKeys: String, CodingKey { case working, busy, needsYou, recent, turnOpen, ducklingsRunning, stalledDuckling }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -63,5 +87,8 @@ public struct ChatStatus: Codable, Equatable, Hashable, Sendable {
         needsYou = (try? c.decodeIfPresent(NeedsYou.self, forKey: .needsYou)) ?? nil
         // `recent` is true when the daemon had no date to judge by, so a missing field reads as recent.
         recent = (try? c.decodeIfPresent(Bool.self, forKey: .recent)) ?? true
+        turnOpen = (try? c.decodeIfPresent(Bool.self, forKey: .turnOpen)) ?? working
+        ducklingsRunning = (try? c.decodeIfPresent(Int.self, forKey: .ducklingsRunning)) ?? 0
+        stalledDuckling = (try? c.decodeIfPresent(StalledDuckling.self, forKey: .stalledDuckling)) ?? nil
     }
 }

@@ -40,23 +40,21 @@ function rig() {
 }
 
 describe("the Pond roster", () => {
-  it("counts a Duck whose Ducklings still work as Working, in the list, the counts and the status line", () => {
+  it("leaves a Duck whose turn ended Ready while its Ducklings work: idle, with the Ducklings counted beside it", () => {
     const r = rig();
     const pickle = r.duck("Pickle", "Fix Bugs Using Ducklings");
     r.duck("Dhol", "Branch Setup");
     r.helpers.set(pickle.s.id, { running: 1, keepWorking: true, task: "audit" });
     const list = r.room.listDucks(r.project.id);
     const p = list.find((d) => d.name === "Pickle")!;
-    expect(p.state).toBe("working");
-    expect(p.activity).toBe("working");
+    expect(p.activity).toBe("idle");
     expect(p.ducklingsRunning).toBe(1);
-    expect(p.statusLine).toBe("Working on audit");
-    expect(r.room.duckCounts(r.project.id)).toMatchObject({ open: 2, working: 1, needsYou: 0, total: 2 });
-    // The Room's thread for the same chat says Working too.
-    expect(r.room.threads(r.project.id).find((t) => t.sessionId === pickle.s.id)?.state).toBe("working");
+    expect(r.room.duckCounts(r.project.id)).toMatchObject({ open: 2, working: 0, needsYou: 0, total: 2 });
+    // The Room's thread for the same chat says the same.
+    expect(r.room.threads(r.project.id).find((t) => t.sessionId === pickle.s.id)?.state).toBe("idle");
   });
 
-  it("gives every Duck a chatStatus rollup: working for Ducklings alone, idle when 25 h old, none when it has no chat", () => {
+  it("gives every Duck a chatStatus rollup: idle for Ducklings alone, idle when 25 h old, none when it has no chat", () => {
     const r = rig();
     const pickle = r.duck("Pickle", "Ducklings");
     const quiet = r.duck("Quiet", "Quiet");
@@ -65,7 +63,7 @@ describe("the Pond roster", () => {
     rawDbForTests(r.store).prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(ancient, quiet.s.id);
     const fresh = r.store.createDuck({ projectId: r.project.id, name: "Fresh" });
     const list = r.room.listDucks(r.project.id);
-    expect(list.find((d) => d.name === "Pickle")!.chatStatus).toEqual({ activity: "working", working: 1, needsYou: 0 });
+    expect(list.find((d) => d.name === "Pickle")!.chatStatus).toEqual({ activity: "idle", working: 0, needsYou: 0 });
     expect(list.find((d) => d.name === "Quiet")!.chatStatus).toEqual({ activity: "idle", working: 0, needsYou: 0 });
     expect(r.room.duckView(r.store.duckRow(fresh.id)!).chatStatus).toEqual({
       activity: "idle",

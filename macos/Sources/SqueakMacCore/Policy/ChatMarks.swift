@@ -65,6 +65,8 @@ public struct ChatMark: Equatable, Sendable {
             }
         }
         if status.working { return ChatMark(.working, quiet: s.onlyHelpersWork) }
+        // Ducklings alone: the Duck itself is Ready (`working` false), and its mark stays the still ducklings-at-work one.
+        if status.ducklingsRunning > 0 { return ChatMark(.working, quiet: true) }
         return unread ? ChatMark(.unread) : nil
     }
 
