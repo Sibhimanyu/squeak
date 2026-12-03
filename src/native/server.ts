@@ -680,7 +680,6 @@ export class NativeServer {
       prefs: (id) => this.prefs?.get(id),
       order: { mode: order.mode === "manual" ? "manual" : "newest", ids: order.order },
       sessions,
-      ownThreads: flag("pondOwnThreads"),
       checkWork: (project) => {
         // The Pond's own run script is read every time (sqlite); conductor.json only when the folder is rescanned.
         return this.checkWork.get(

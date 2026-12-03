@@ -6,8 +6,7 @@ import path from "node:path";
 import { type CloudStore } from "../cloud/store.js";
 
 import { Quota } from "../utils/quota.js";
-import { flag } from "../squeak/flags.js";
-import { isOwnerMember, type PondStanding, runsOwnDucks } from "./pond-standing.js";
+import { accessOfStanding, isOwnerMember, type PondStanding, runsOwnDucks } from "./pond-standing.js";
 import type { ChannelDoc } from "../cloud/store.js";
 
 import { type AskUrgency } from "../shared/pond-wire.js";
@@ -201,6 +200,12 @@ export class ThreadHub {
 
   private readonly commandChains = new Map<string, Promise<void>>();
 
+  /** The starter is the Owner, or a member whose standing allows own Ducks (`run-own-duck`); an unknown starter is not. */
+  private startersOwnThreadShows(pond: LocalPond, starter: MemberDoc | undefined): boolean {
+    if (!starter) return false;
+    return isOwnerMember(starter) || runsOwnDucks(this.host.standingOfMember(pond, starter));
+  }
+
   async threadsOf(pond: LocalPond, known?: Map<string, MemberDoc>): Promise<PondThread[]> {
     const members = known ?? (await this.host.members(pond));
     const out: PondThread[] = [];
@@ -209,8 +214,8 @@ export class ThreadHub {
       const thread = read ? readThread(read.value) : null;
       if (!thread || thread.id !== id || thread.starter !== read!.device || thread.private) continue;
       const mine = this.host.localThread(pond.id, id);
-      // Stashed: a member's own-Mac thread is not shown while SQUEAK_POND_OWN_THREADS is off.
-      if (thread.mode === "own" && !flag("pondOwnThreads") && !isOwnerMember(members.get(thread.starter))) continue;
+      // Beta: a member's own-Mac thread shows only while its starter may run own Ducks here (flag AND their policy).
+      if (thread.mode === "own" && !this.startersOwnThreadShows(pond, members.get(thread.starter))) continue;
       // Your own threads carry the freshest running set; someone else's carries what their Mac last published.
       out.push(
         mine
@@ -226,7 +231,8 @@ export class ThreadHub {
     // Your own private threads show to you only.
     for (const [id, local] of Object.entries(pond.threads)) {
       if (!local.private) continue;
-      if (local.mode === "own" && !this.host.standing(pond).owner && !flag("pondOwnThreads")) continue;
+      const mine = this.host.standing(pond);
+      if (local.mode === "own" && !mine.owner && !runsOwnDucks(mine)) continue;
       const me = this.host.meIn(pond);
       out.push({
         id,
@@ -1395,12 +1401,13 @@ export class ThreadHub {
       });
       if (!verdict.ok) return this.commandRefusal(cmd.kind, verdict.reason);
     }
-    // Code (changed files, patches) leaves this Mac only for a member at the "git" level: the owner's own flag is on, the
-    // pond has a Git remote and the member has a machine of their own. Anyone else is remote, whatever their client claims.
+    // Code (changed files, patches) leaves this Mac only for a member at the "git" level: their standing runs own Ducks
+    // (flag AND their `runOwnDucks`), the pond has a Git remote and the member has a machine of their own. Anyone else is
+    // remote, whatever their client claims.
     if (
       cmd.kind === "diff" &&
       !isOwnerMember(from) &&
-      !(flag("pondOwnThreads") && pond.gitRemote && from.nest !== null)
+      !(accessOfStanding(this.host.standingOfMember(pond, from), pond.gitRemote) === "git" && from.nest !== null)
     )
       return REMOTE_NO_CODE;
     const now = this.host.now();
