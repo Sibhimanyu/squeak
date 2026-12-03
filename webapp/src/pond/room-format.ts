@@ -78,6 +78,13 @@ export interface RoomTask {
   /** 19.2 (flag `roomPostThreads`): how many replies the card's thread holds and the latest (`by` is an actor id); 0 / null without. */
   replyCount: number;
   lastReply: { at: number; by: string } | null;
+  /** 19.18: a person paused it; failures in a row (0 none); the reason once it needs a person; file names. */
+  paused: boolean;
+  failures: number;
+  needsYou: string | null;
+  files: string[];
+  /** 21.15: `proposed` while the Duck's plan waits for approval; null when the Task is not plan-first. */
+  planState: "proposed" | "approved" | null;
 }
 
 /** One `room` document. `feedSeq` is the cloud's order, which replaces the document's own `seq`. */
@@ -158,6 +165,11 @@ export function readRoomTask(value: unknown): RoomTask | null {
     updatedAt: doc.updatedAt,
     replyCount: doc.replyCount ?? 0,
     lastReply: doc.lastReply ?? null,
+    paused: doc.paused !== undefined,
+    failures: doc.failures ?? 0,
+    needsYou: doc.needsYou?.reason.trim() ? doc.needsYou.reason : null,
+    files: (doc.files ?? []).map((f) => f.name),
+    planState: doc.plan?.state ?? null,
   };
 }
 

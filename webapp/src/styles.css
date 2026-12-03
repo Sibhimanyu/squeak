@@ -800,6 +800,14 @@ button:disabled {
 .tasks li {
   padding: 2px 0;
 }
+.tasks .task-note {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+}
+.tasks .task-note.needs {
+  color: var(--negative);
+}
 
 /* The composer: one rounded field with Make task on the left and Send, in the Pond's colour, on the right. */
 .composer {
