@@ -67,6 +67,18 @@ const spawnOnce: GitRunner = (file, args, opts) =>
 /** Every spawn goes through the host-wide queue (`GIT_SPAWN_CAP` at once). */
 export const execFileRunner: GitRunner = (file, args, opts) => gitSpawnQueue.run(() => spawnOnce(file, args, opts));
 
+export const SPAWN_TRACE = process.env.SQUEAK_SPAWN_TRACE === "1";
+
+/**
+ * The first source frames outside this file, for the load harness's per-command counts (`SQUEAK_SPAWN_TRACE=1`, which only
+ * the harness sets): "who spawned this git". Off in production: no stack is captured.
+ */
+export function callerTag(): string {
+  const frames = (new Error().stack ?? "").split("\n").slice(2);
+  const mine = frames.filter((f) => !f.includes("/utils/git.")).slice(0, 3);
+  return mine.map((f) => /([\w.-]+\.ts):(\d+)/.exec(f)?.slice(1, 3).join(":") ?? "?").join("<");
+}
+
 export class Git {
   constructor(private readonly runner: GitRunner = execFileRunner) {}
 
@@ -75,7 +87,7 @@ export class Git {
       cwd,
       timeout: options.timeout ?? DEFAULT_GIT_TIMEOUT_MS,
       maxBuffer: options.maxBuffer,
-      env: options.env,
+      env: SPAWN_TRACE ? { ...(options.env ?? process.env), SQUEAK_GIT_CALLER: callerTag() } : options.env,
     });
     if (r.killed) return { ok: false, stdout: r.stdout, stderr: r.stderr, code: "ETIMEDOUT" };
     return { ok: r.code === 0, stdout: r.stdout, stderr: r.stderr, code: r.code };

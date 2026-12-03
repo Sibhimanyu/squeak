@@ -110,8 +110,41 @@ function gitSignature(l: Layout): string {
   ].join("|");
 }
 
+/** A ref's sha from its loose file, else `packed-refs`; null when absent; undefined for a symbolic ref (ask the tool). */
+function readRef(commonDir: string, ref: string): string | null | undefined {
+  const loose = readText(path.join(commonDir, ref))?.trim();
+  if (loose !== undefined) return /^[0-9a-f]{40,64}$/.test(loose) ? loose : undefined;
+  const packed = readText(path.join(commonDir, "packed-refs"));
+  if (packed === null) return null;
+  for (const line of packed.split("\n")) {
+    if (line.endsWith(` ${ref}`) && /^[0-9a-f]{40,64} /.test(line)) return line.slice(0, line.indexOf(" "));
+  }
+  return null;
+}
+
+/** `url` of `[remote "<name>"]` in a config file; undefined when a rewrite (`insteadOf`) could change what is reported. */
+export function parseRemoteUrl(config: string, remote: string): string | null | undefined {
+  let section = "";
+  let url: string | null = null;
+  for (const raw of config.split("\n")) {
+    const line = raw.trim();
+    const head = /^\[(.+)\]$/.exec(line);
+    if (head?.[1]) {
+      section = head[1].trim();
+      continue;
+    }
+    const kv = /^([A-Za-z][\w-]*)\s*=\s*(.*)$/.exec(line);
+    if (!kv?.[1]) continue;
+    const key = kv[1].toLowerCase();
+    if (/^url\b/i.test(section) && (key === "insteadof" || key === "pushinsteadof")) return undefined;
+    if (section === `remote "${remote}"` && key === "url" && url === null) url = kv[2]!.replace(/^"(.*)"$/, "$1");
+  }
+  return url;
+}
+
 export class RepoStates extends EventEmitter {
   private readonly entries = new Map<string, Entry>();
+  private readonly remotes = new Map<string, { stamp: string; url: string | null | undefined }>();
   private watching = false;
   private readonly now: () => number;
   private readonly safetyMs: number;
@@ -198,6 +231,109 @@ export class RepoStates extends EventEmitter {
     const packed = readText(path.join(layout.commonDir, "packed-refs"));
     if (packed === null) return false;
     return packed.split("\n").some((line) => line.endsWith(` ${ref}`));
+  }
+
+  /** The repository's layout when its ref files can speak for it (not reftable); else null: the caller asks the tool. */
+  private diskLayout(dir: string): Layout | null {
+    const layout = this.layoutOf(dir);
+    if (!layout || fs.existsSync(path.join(layout.commonDir, "reftable"))) return null;
+    return layout;
+  }
+
+  /** A folder's repository layout without starting to track it (no watchers): for readers that only look once. */
+  private layoutOf(dir: string): Layout | null {
+    return this.entries.get(path.resolve(dir))?.layout ?? resolveLayout(dir);
+  }
+
+  /**
+   * Where `ref` (`refs/heads/main`, `refs/remotes/origin/main`) points, read from the loose ref file, else `packed-refs`:
+   * the sha, `null` when the ref does not exist, `undefined` when the files cannot say (not a repository, reftable, a
+   * symbolic ref): the caller asks the tool. Starts no process.
+   */
+  refTip(dir: string, ref: string): string | null | undefined {
+    const layout = this.diskLayout(dir);
+    return layout ? readRef(layout.commonDir, ref) : undefined;
+  }
+
+  /**
+   * The checked-out branch and its tip, from `HEAD` and the ref files: `branch` is null when detached, `sha` is null on an
+   * unborn branch. undefined when the files cannot say. Starts no process.
+   */
+  head(dir: string): { branch: string | null; sha: string | null } | undefined {
+    const layout = this.diskLayout(dir);
+    if (!layout) return undefined;
+    const text = readText(path.join(layout.gitDir, "HEAD"))?.trim();
+    if (!text) return undefined;
+    const m = /^ref:\s*(\S+)/.exec(text);
+    if (!m?.[1]) return /^[0-9a-f]{40,64}$/.test(text) ? { branch: null, sha: text } : undefined;
+    const sha = readRef(layout.commonDir, m[1]);
+    if (sha === undefined) return undefined;
+    return { branch: m[1].replace(/^refs\/heads\//, ""), sha };
+  }
+
+  /**
+   * The repository's working copies in `worktree list --porcelain` form, rebuilt from `.git/worktrees/*` (each linked
+   * working copy has a folder there with its `gitdir` and `HEAD` files) with no process. null when the layout is not the
+   * plain one (a bare repository, reftable): the caller asks the tool.
+   */
+  worktreeList(dir: string): string | null {
+    const layout = this.diskLayout(dir);
+    if (!layout || path.basename(layout.commonDir) !== ".git") return null;
+    const block = (folder: string, gitDir: string, extra = ""): string => {
+      const text = readText(path.join(gitDir, "HEAD"))?.trim() ?? "";
+      const m = /^ref:\s*(\S+)/.exec(text);
+      const sha = m?.[1] ? (readRef(layout.commonDir, m[1]) ?? "") : text;
+      const lines = [`worktree ${folder}`];
+      if (sha) lines.push(`HEAD ${sha}`);
+      lines.push(m?.[1] ? `branch ${m[1]}` : "detached");
+      if (extra) lines.push(extra);
+      return lines.join("\n");
+    };
+    let main = path.dirname(layout.commonDir);
+    try {
+      main = fs.realpathSync(main);
+    } catch {
+      // keep the path as written
+    }
+    const blocks = [block(main, layout.commonDir)];
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(path.join(layout.commonDir, "worktrees")).sort();
+    } catch {
+      // no linked working copies
+    }
+    for (const name of names) {
+      const folder = path.join(layout.commonDir, "worktrees", name);
+      const pointer = readText(path.join(folder, "gitdir"))?.trim();
+      if (!pointer) continue;
+      blocks.push(
+        block(
+          path.dirname(pointer),
+          folder,
+          fs.existsSync(pointer) ? "" : "prunable gitdir file points to non-existent location",
+        ),
+      );
+    }
+    return blocks.join("\n\n") + "\n";
+  }
+
+  /**
+   * The URL of a remote (`origin`) from the repository's `config`, read again only when that file changed. null when the
+   * repository has no such remote; undefined when the config cannot say (not a repository, URL rewrites such as
+   * `insteadOf`): the caller asks the tool. Starts no process.
+   */
+  remoteUrl(dir: string, remote = "origin"): string | null | undefined {
+    const layout = this.layoutOf(dir);
+    if (!layout) return undefined;
+    const file = path.join(layout.commonDir, "config");
+    const key = `${file}\0${remote}`;
+    const now = stamp(file);
+    const hit = this.remotes.get(key);
+    if (hit && hit.stamp === now) return hit.url;
+    const text = readText(file);
+    const url = text === null ? undefined : parseRemoteUrl(text, remote);
+    this.remotes.set(key, { stamp: now, url });
+    return url;
   }
 
   /**

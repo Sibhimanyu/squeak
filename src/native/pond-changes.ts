@@ -294,8 +294,11 @@ export class PondChangesReader {
       try {
         // Each git call is a process spawn (about 50 ms here): the two that decide whether this is a repository run
         // side by side.
+        // The ref files say whether HEAD is a commit (a repository with history) with no process at all.
+        const head = this.deps.runGit ? undefined : this.states.head(dir);
+        if (head && !head.sha) return null;
         const [, mergeBase] = await Promise.all([
-          this.runGit(dir, ["rev-parse", "HEAD"]),
+          head ? Promise.resolve("") : this.runGit(dir, ["rev-parse", "HEAD"]),
           targetBranch ? this.mergeBase(dir, targetBranch) : Promise.resolve(null),
         ]);
         base = mergeBase;
@@ -324,6 +327,8 @@ export class PondChangesReader {
 
   private branchOf(dir: string): Promise<string | null> {
     return this.states.cached(dir, "branch", async () => {
+      const head = this.deps.runGit ? undefined : this.states.head(dir);
+      if (head) return head.branch && head.sha ? head.branch : null;
       try {
         const b = (await this.runGit(dir, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
         return b && b !== "HEAD" ? b : null;

@@ -4,6 +4,7 @@ import path from "node:path";
 import type { NativeStore } from "./store.js";
 import type { ProjectRow } from "./types.js";
 import { defaultGit as git } from "../utils/git.js";
+import { repoStates } from "./repo-state.js";
 import { HistoryError, type VersionHistory } from "./version-history.js";
 
 export type RepoVisibility = "private" | "public";
@@ -125,6 +126,8 @@ export class GitPond {
   }
 
   private async hasOrigin(dir: string): Promise<boolean> {
+    const onDisk = repoStates.remoteUrl(dir);
+    if (onDisk !== undefined) return onDisk !== null;
     return (await git.run(dir, ["remote", "get-url", "origin"], { timeout: 180_000 })).ok;
   }
 }

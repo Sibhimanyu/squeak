@@ -3,6 +3,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { z } from "zod";
 import { normalizeRemoteUrl } from "../core/repository.js";
+import { repoStates } from "../native/repo-state.js";
 import { defaultGit } from "../utils/git.js";
 import { readJson, writeJsonAtomic } from "../utils/json-file.js";
 import type { FleetSession } from "./types.js";
@@ -48,6 +49,9 @@ const DEFAULT_TTL_MS = 30_000;
 const MAX_REMOTE_READS = 4;
 
 async function defaultReadRemote(dir: string): Promise<string | null> {
+  // The URL is in the repository's config file: read there (and again only when the file changes), no process.
+  const onDisk = repoStates.remoteUrl(dir);
+  if (onDisk !== undefined) return onDisk || null;
   const r = await defaultGit.run(process.cwd(), ["-C", dir, "remote", "get-url", "origin"], {
     timeout: 5_000,
     env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },

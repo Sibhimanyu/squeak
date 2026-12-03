@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { callerTag, SPAWN_TRACE } from "../utils/git.js";
 import { gitSpawnQueue } from "../utils/spawn-queue.js";
 
 const run = promisify(execFile);
@@ -42,9 +43,10 @@ export class Checkpointer {
   };
 
   private async git(root: string, args: string[], extra: Record<string, string> = {}, input?: string): Promise<string> {
+    const caller = SPAWN_TRACE ? callerTag() : "";
     return gitSpawnQueue.run(async () => {
       const child = run("git", ["-C", root, ...args], {
-        env: { ...this.env, ...extra },
+        env: { ...this.env, ...extra, ...(SPAWN_TRACE ? { SQUEAK_GIT_CALLER: caller } : {}) },
         maxBuffer: 256 * 1024 * 1024,
         encoding: "utf8",
       });

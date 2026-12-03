@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from "node:module";
 import fs from "node:fs";
 import { monitorEventLoopDelay, performance } from "node:perf_hooks";
 import process from "node:process";
+import { promisify } from "node:util";
 import { setInterval } from "node:timers";
 
 const file = process.env.SQUEAK_LOOP_DELAY_FILE;
@@ -23,14 +24,32 @@ if (file) {
   };
   const wrap = (name, kind) => {
     const real = cp[name];
-    cp[name] = function (cmd, args, ...rest) {
+    const wrapped = function (cmd, args, ...rest) {
       const t = performance.now();
       try {
         return real.call(this, cmd, args, ...rest);
       } finally {
-        note(kind, label(cmd, Array.isArray(args) ? args : []), performance.now() - t);
+        const env = rest.find((x) => x && typeof x === "object" && x.env)?.env;
+        const who = env?.SQUEAK_GIT_CALLER;
+        note(kind, label(cmd, Array.isArray(args) ? args : []) + (who ? ` @ ${who}` : ""), performance.now() - t);
       }
     };
+    // `promisify(execFile)` resolves { stdout, stderr } through this symbol: a wrapper without it hands callers the bare
+    // stdout string (the checkpoint reads broke in earlier runs), and the real one would skip the count.
+    const custom = real[promisify.custom];
+    if (custom) {
+      wrapped[promisify.custom] = function (cmd, args, ...rest) {
+        const t = performance.now();
+        try {
+          return custom.call(this, cmd, args, ...rest);
+        } finally {
+          const env = rest.find((x) => x && typeof x === "object" && x.env)?.env;
+          const who = env?.SQUEAK_GIT_CALLER;
+          note(kind, label(cmd, Array.isArray(args) ? args : []) + (who ? ` @ ${who}` : ""), performance.now() - t);
+        }
+      };
+    }
+    cp[name] = wrapped;
   };
   wrap("spawn", "async");
   wrap("execFile", "async");
