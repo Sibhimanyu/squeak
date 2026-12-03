@@ -1,3 +1,4 @@
+import type { FileChange } from "./checkpoints.js";
 import { pickDuckName } from "./duck-names.js";
 import type { RoomCard } from "../shared/pond-documents.js";
 import { prettifyName } from "./stream-names.js";
@@ -1388,6 +1389,43 @@ export class NativeStore {
   }
   clearTurnCommits(sessionId: string): void {
     this.db.prepare("UPDATE turns SET start_commit=NULL, end_commit=NULL WHERE session_id=?").run(sessionId);
+    this.db.prepare("DELETE FROM turn_files WHERE session_id=?").run(sessionId);
+  }
+  /** The files a turn changed, stored once the turn's checkpoints exist. */
+  setTurnFiles(sessionId: string, n: number, files: FileChange[]): void {
+    this.db
+      .prepare("INSERT OR REPLACE INTO turn_files (session_id, n, files) VALUES (?,?,?)")
+      .run(sessionId, n, JSON.stringify(files));
+  }
+  /** Stored files per turn number; a turn with no entry has not been worked out yet. */
+  turnFiles(sessionId: string): Map<number, FileChange[]> {
+    const out = new Map<number, FileChange[]>();
+    for (const r of this.db.prepare("SELECT n, files FROM turn_files WHERE session_id=?").all(sessionId) as Row[]) {
+      try {
+        out.set(r.n as number, JSON.parse(r.files as string) as FileChange[]);
+      } catch {
+        // an unreadable row reads as not computed: the backfill writes it again
+      }
+    }
+    return out;
+  }
+  /** Turns with both checkpoints and no stored files, newest first: what the background fill works through. */
+  turnsMissingFiles(limit: number): Array<{ sessionId: string; n: number; startCommit: string; endCommit: string }> {
+    return (
+      this.db
+        .prepare(
+          `SELECT t.session_id, t.n, t.start_commit, t.end_commit FROM turns t
+           LEFT JOIN turn_files f ON f.session_id=t.session_id AND f.n=t.n
+           WHERE t.start_commit IS NOT NULL AND t.end_commit IS NOT NULL AND f.n IS NULL
+           ORDER BY t.created_at DESC LIMIT ?`,
+        )
+        .all(limit) as Row[]
+    ).map((r) => ({
+      sessionId: r.session_id as string,
+      n: r.n as number,
+      startCommit: r.start_commit as string,
+      endCommit: r.end_commit as string,
+    }));
   }
   /** A fork's copy of an earlier chat's turn: same text and range (already remapped), no checkpoints. */
   copyTurn(sessionId: string, t: { n: number; text: string; startSeq: number; endSeq: number | null }): void {
@@ -2413,7 +2451,7 @@ export class NativeStore {
       this.db
         .prepare(
           `SELECT d.*, (SELECT s.workspace_id FROM sessions s WHERE s.id = d.current_session_id) AS chat_workspace_id FROM ducks d
-            WHERE d.id IN (SELECT duck_id FROM duck_streams WHERE workspace_id=?) ORDER BY d.created_at, d.id`,
+            WHERE d.id IN (SELECT duck_id FROM duck_streams WHERE workspace_id=?) ORDER BY d.created_at, d.rowid`,
         )
         .all(workspaceId) as Row[]
     ).map(duckRow);

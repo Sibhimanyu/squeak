@@ -64,6 +64,10 @@ const LADDER_BRANCHES: Array<{ condition: string; serves: string[] }> = [
     serves: ["GET /native/show-requests/stream token"],
   },
   {
+    condition: `area === "repo-events" && id === "stream" && parts.length === 3 && method === "GET"`,
+    serves: ["GET /native/repo-events/stream token"],
+  },
+  {
     condition: `area === "projects" && id && sub === "artifacts" && parts[4] === "stream" && parts.length === 5 && method === "GET"`,
     serves: ["GET /native/projects/:id/artifacts/stream token"],
   },

@@ -30,12 +30,13 @@ struct PondDiffTab: View {
         }
         .task(id: key) { await store.refresh(sessionKey: key, visible: true, activityChanged: true) }
         .task(id: key) {
-            // Read again while the tab is on screen, so the diff follows the Duck's edits.
+            // The fallback read while the tab is on screen; the diff follows the Duck's edits through the host's push below.
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(4))
+                try? await Task.sleep(for: .seconds(ChangesPresentation.refreshInterval))
                 await store.refresh(sessionKey: key, visible: true)
             }
         }
+        .onChange(of: model.repoSignal) { Task { await store.refresh(sessionKey: key, visible: true, activityChanged: true) } }
     }
 }
 

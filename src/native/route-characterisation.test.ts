@@ -110,6 +110,7 @@ const PROBES: Probe[] = [
   ["GET", "/native/projects/{id}/room/stream", false, 404],
   ["GET", "/native/projects/{id}/threads", false, 404],
   ["GET", "/native/show-requests/stream", false, 200],
+  ["GET", "/native/repo-events/stream", false, 200],
   ["POST", "/native/show-requests/{id}/ack", true, 200],
   ["GET", "/native/projects/{id}/artifacts/stream", false, 404],
   ["GET", "/native/projects/{id}/artifacts", false, 404],
@@ -252,7 +253,10 @@ describe("NativeServer route ladder", () => {
       expect(anon.status).toBe(401);
       expect(anon.text).toBe("");
       expect(anon.headers["access-control-allow-origin"]).toBeUndefined();
-      const authed = await send(method, url, { ...body, headersOnly: url.endsWith("/show-requests/stream") });
+      const authed = await send(method, url, {
+        ...body,
+        headersOnly: url.endsWith("/show-requests/stream") || url.endsWith("/repo-events/stream"),
+      });
       expect(authed.status, authed.text).toBe(expected);
       expect(authed.headers["access-control-allow-origin"]).toBeUndefined();
     },

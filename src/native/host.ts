@@ -28,6 +28,7 @@ import {
   type StreamMissing,
 } from "./stream-missing.js";
 import { Checkpointer, checkpointRef, type FileChange } from "./checkpoints.js";
+import { repoStates as sharedRepoStates, type RepoStates } from "./repo-state.js";
 import { closeWithin } from "./agent-procs.js";
 import { ClaudeRunner } from "./claude-runner.js";
 import { CodexRunner } from "./codex-runner.js";
@@ -246,6 +247,8 @@ export interface HostOptions {
   runnerFactory?: RunnerFactory;
   idleMs?: number;
   codexBin?: string;
+  /** What decides when git is asked again about a folder; the host tells it about edits it sees. Default: the shared one. */
+  repoStates?: RepoStates;
   /** Tests inject one; the Agent SDK's `forkSession` / Codex's `thread/fork` otherwise. */
   forkAgent?: AgentForker;
   /** Where a chat's agent reaches Squeak's tools; null = no tools (the server is not up). */
@@ -348,6 +351,8 @@ export class SessionHost extends EventEmitter {
   private readonly factory: RunnerFactory;
   private readonly idleMs: number;
   private readonly checkpoints = new Checkpointer();
+  /** Folder git state: the host bumps it when a Duck edits, writes or runs a command in a folder. */
+  readonly repoStates: RepoStates;
   /** Per-file locks for Ducks editing a folder Pond directly (no Streams there). */
   private readonly fileLocks: FileLocks;
   /** Clashes already announced this turn (blocked chat|file|holder), so a retrying Duck posts one line. */
@@ -402,8 +407,14 @@ export class SessionHost extends EventEmitter {
   constructor(options: HostOptions) {
     super();
     this.store = options.store;
+    this.repoStates = options.repoStates ?? sharedRepoStates;
     this.timeline = new TimelineRecorder(this.store.timelineLog(), (sessionId, event) => {
       this.emit("event", { type: "timeline", sessionId, event } satisfies HostEvent);
+      // A tool step that finished may have edited a file or run a command in the chat's folder: git reads of that folder
+      // are stale from now (the working tree never touches `.git`).
+      if (event.type === "step.updated" && event.kind === "tool" && event.status !== "running") {
+        this.noteFolderTouched(sessionId);
+      }
       if (event.type === "reply.delta") return;
       let tracker = this.onlyDucklings.get(sessionId);
       if (!tracker) this.onlyDucklings.set(sessionId, (tracker = new DucklingOnlyTracker()));
@@ -624,6 +635,9 @@ export class SessionHost extends EventEmitter {
   async stop(): Promise<void> {
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
+    if (this.fillTimer) clearTimeout(this.fillTimer);
+    this.fillTimer = null;
+    this.fillingTurnFiles = true; // no new fill starts on a stopping host
     const closing: Promise<boolean>[] = [];
     for (const [id, runner] of this.runners) {
       this.runners.delete(id);
@@ -2127,6 +2141,18 @@ export class SessionHost extends EventEmitter {
       this.finishing.delete(id);
       finish();
       if (open) this.store.endTurn(id, open.n, this.store.lastSeq(id), commit);
+      this.noteFolderTouched(id);
+      // The turn's files are worked out now, once, so reading the chat's turns never runs git.
+      if (open?.startCommit && commit) {
+        const work = this.storeTurnFiles(id, open.n, open.startCommit, commit);
+        const pending = this.turnFilesPending.get(id) ?? new Set<Promise<boolean>>();
+        pending.add(work);
+        this.turnFilesPending.set(id, pending);
+        void work.finally(() => {
+          pending.delete(work);
+          if (pending.size === 0 && this.turnFilesPending.get(id) === pending) this.turnFilesPending.delete(id);
+        });
+      }
     };
     if (!open?.startCommit) {
       done(null);
@@ -2146,28 +2172,93 @@ export class SessionHost extends EventEmitter {
     return pondOf(this.store, { workspaceId: null, cwd })?.kind === "folder";
   }
 
+  /** Tells the repository-state cache that this chat's folder changed under git's feet. */
+  private noteFolderTouched(sessionId: string): void {
+    const cwd = this.store.getSession(sessionId)?.cwd;
+    if (cwd) this.repoStates.bump(cwd);
+  }
+
+  /** Works out and stores the files of one turn. A failed read stores nothing (the background fill tries again later). */
+  private async storeTurnFiles(sessionId: string, n: number, from: string, to: string): Promise<boolean> {
+    const cwd = this.store.getSession(sessionId)?.cwd;
+    if (!cwd) return false;
+    try {
+      const files = await this.checkpoints.changesOrNull(cwd, from, to);
+      if (!files) return false;
+      this.store.setTurnFiles(sessionId, n, files);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Turn files being worked out right now, per chat: a read of the chat's turns waits for them (the chat is idle already). */
+  private readonly turnFilesPending = new Map<string, Set<Promise<boolean>>>();
+  private fillingTurnFiles = false;
+  private readonly fillFailed = new Set<string>();
+  private fillTimer: NodeJS.Timeout | null = null;
+
+  /**
+   * Turns from before turn files were stored are filled in here, a few at a time, newest first, in the background: never
+   * in a request. Starts again whenever a read finds turns without files; ends when none are left (or only ones whose
+   * folder cannot be read).
+   */
+  startTurnFilesBackfill(opts: { batch?: number; pauseMs?: number } = {}): void {
+    if (this.fillingTurnFiles) return;
+    this.fillingTurnFiles = true;
+    const batch = opts.batch ?? 2;
+    const pause = opts.pauseMs ?? 100;
+    const step = async (): Promise<void> => {
+      let todo: ReturnType<NativeStore["turnsMissingFiles"]> = [];
+      try {
+        todo = this.store
+          .turnsMissingFiles(batch + this.fillFailed.size)
+          .filter((t) => !this.fillFailed.has(`${t.sessionId}:${t.n}`))
+          .slice(0, batch);
+      } catch {
+        // the store is closing
+      }
+      if (todo.length === 0) {
+        this.fillingTurnFiles = false;
+        return;
+      }
+      await Promise.all(
+        todo.map(async (t) => {
+          if (!(await this.storeTurnFiles(t.sessionId, t.n, t.startCommit, t.endCommit))) {
+            this.fillFailed.add(`${t.sessionId}:${t.n}`);
+          }
+        }),
+      );
+      this.fillTimer = setTimeout(() => void step(), pause);
+      this.fillTimer.unref();
+    };
+    void step();
+  }
+
   async turns(id: string): Promise<TurnInfo[]> {
     const s = this.require(id);
+    const inFlight = this.turnFilesPending.get(id);
+    if (inFlight) await Promise.all([...inFlight]);
     const rows = this.store.listTurns(id);
-    const out: TurnInfo[] = new Array(rows.length);
-    // Each turn's files is one git run the first time (then remembered): a long chat reads them a few at a time, never one after another.
-    let next = 0;
-    const worker = async (): Promise<void> => {
-      for (let i = next++; i < rows.length; i = next++) {
-        const t = rows[i]!;
-        out[i] = {
-          turn: t.n,
-          text: t.text,
-          startSeq: t.startSeq,
-          endSeq: t.endSeq,
-          startCheckpoint: t.startCommit ? { ref: checkpointRef(id, t.n, "start"), commit: t.startCommit } : null,
-          endCheckpoint: t.endCommit ? { ref: checkpointRef(id, t.n, "end"), commit: t.endCommit } : null,
-          files: t.startCommit && t.endCommit ? await this.checkpoints.changes(s.cwd, t.startCommit, t.endCommit) : [],
-          working: t.endSeq === null && isBusyStatus(s.status),
-        };
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(6, rows.length) }, worker));
+    // Each turn's files were stored when it ended: reading them runs no git. A turn from before that has none yet; it is
+    // filled in behind this request (`startTurnFilesBackfill`) and listed with no files until then.
+    const stored = this.store.turnFiles(id);
+    let missing = false;
+    const out = rows.map((t): TurnInfo => {
+      const known = stored.get(t.n);
+      if (!known && t.startCommit && t.endCommit) missing = true;
+      return {
+        turn: t.n,
+        text: t.text,
+        startSeq: t.startSeq,
+        endSeq: t.endSeq,
+        startCheckpoint: t.startCommit ? { ref: checkpointRef(id, t.n, "start"), commit: t.startCommit } : null,
+        endCheckpoint: t.endCommit ? { ref: checkpointRef(id, t.n, "end"), commit: t.endCommit } : null,
+        files: known ?? [],
+        working: t.endSeq === null && isBusyStatus(s.status),
+      };
+    });
+    if (missing) this.startTurnFilesBackfill();
     return out;
   }
 

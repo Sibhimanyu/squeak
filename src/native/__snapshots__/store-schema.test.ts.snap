@@ -1637,6 +1637,32 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
         "type": "TEXT",
       },
     ],
+    "turn_files": [
+      {
+        "cid": 0,
+        "dflt_value": null,
+        "name": "session_id",
+        "notnull": 1,
+        "pk": 1,
+        "type": "TEXT",
+      },
+      {
+        "cid": 1,
+        "dflt_value": null,
+        "name": "n",
+        "notnull": 1,
+        "pk": 2,
+        "type": "INTEGER",
+      },
+      {
+        "cid": 2,
+        "dflt_value": null,
+        "name": "files",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT",
+      },
+    ],
     "turns": [
       {
         "cid": 0,
@@ -2143,6 +2169,15 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
         "unique": 1,
       },
     ],
+    "turn_files": [
+      {
+        "name": "sqlite_autoindex_turn_files_1",
+        "origin": "pk",
+        "partial": 0,
+        "seq": 0,
+        "unique": 1,
+      },
+    ],
     "turns": [
       {
         "name": "sqlite_autoindex_turns_1",
@@ -2390,6 +2425,12 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "name": "sqlite_autoindex_timeline_events_1",
       "sql": null,
       "tbl_name": "timeline_events",
+      "type": "index",
+    },
+    {
+      "name": "sqlite_autoindex_turn_files_1",
+      "sql": null,
+      "tbl_name": "turn_files",
       "type": "index",
     },
     {
@@ -2663,6 +2704,15 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "type": "table",
     },
     {
+      "name": "turn_files",
+      "sql": "CREATE TABLE turn_files (
+    session_id TEXT NOT NULL, n INTEGER NOT NULL, files TEXT NOT NULL,
+    PRIMARY KEY (session_id, n)
+  )",
+      "tbl_name": "turn_files",
+      "type": "table",
+    },
+    {
       "name": "turns",
       "sql": "CREATE TABLE turns (
     session_id TEXT NOT NULL, n INTEGER NOT NULL, text TEXT NOT NULL, start_seq INTEGER NOT NULL,
@@ -2682,7 +2732,7 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "type": "table",
     },
   ],
-  "userVersion": 38,
+  "userVersion": 39,
 }
 `;
 
@@ -4591,6 +4641,32 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
         "type": "TEXT",
       },
     ],
+    "turn_files": [
+      {
+        "cid": 0,
+        "dflt_value": null,
+        "name": "session_id",
+        "notnull": 1,
+        "pk": 1,
+        "type": "TEXT",
+      },
+      {
+        "cid": 1,
+        "dflt_value": null,
+        "name": "n",
+        "notnull": 1,
+        "pk": 2,
+        "type": "INTEGER",
+      },
+      {
+        "cid": 2,
+        "dflt_value": null,
+        "name": "files",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT",
+      },
+    ],
     "turns": [
       {
         "cid": 0,
@@ -5147,6 +5223,15 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
         "unique": 1,
       },
     ],
+    "turn_files": [
+      {
+        "name": "sqlite_autoindex_turn_files_1",
+        "origin": "pk",
+        "partial": 0,
+        "seq": 0,
+        "unique": 1,
+      },
+    ],
     "turns": [
       {
         "name": "sqlite_autoindex_turns_1",
@@ -5430,6 +5515,12 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "name": "sqlite_autoindex_timeline_events_1",
       "sql": null,
       "tbl_name": "timeline_events",
+      "type": "index",
+    },
+    {
+      "name": "sqlite_autoindex_turn_files_1",
+      "sql": null,
+      "tbl_name": "turn_files",
       "type": "index",
     },
     {
@@ -5732,6 +5823,15 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "type": "table",
     },
     {
+      "name": "turn_files",
+      "sql": "CREATE TABLE turn_files (
+    session_id TEXT NOT NULL, n INTEGER NOT NULL, files TEXT NOT NULL,
+    PRIMARY KEY (session_id, n)
+  )",
+      "tbl_name": "turn_files",
+      "type": "table",
+    },
+    {
       "name": "turns",
       "sql": "CREATE TABLE turns (
     session_id TEXT NOT NULL, n INTEGER NOT NULL, text TEXT NOT NULL, start_seq INTEGER NOT NULL,
@@ -5751,6 +5851,6 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "type": "table",
     },
   ],
-  "userVersion": 38,
+  "userVersion": 39,
 }
 `;

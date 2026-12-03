@@ -4,7 +4,8 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { PondChangesReader, POND_CHANGES_TTL_MS } from "./pond-changes.js";
+import { PondChangesReader } from "./pond-changes.js";
+import { RepoStates, SAFETY_REFRESH_MS } from "./repo-state.js";
 import { Room } from "./room.js";
 import { NativeStore } from "./store.js";
 
@@ -29,7 +30,13 @@ function setup() {
     if (args[0] === "diff" && args.includes("--name-status")) return "M\ta.txt\n";
     return "";
   };
-  const reader = new PondChangesReader({ store, room, runGit, now: () => at });
+  const reader = new PondChangesReader({
+    store,
+    room,
+    runGit,
+    now: () => at,
+    repoStates: new RepoStates({ now: () => at }),
+  });
   return {
     reader,
     project,
@@ -52,7 +59,7 @@ describe("PondChangesReader serves the list at once", () => {
   it("answers a stale list at once and refreshes behind it, so the next read is current", async () => {
     const s = setup();
     expect((await s.reader.read(s.project.id))?.main?.files[0]?.added).toBe(1);
-    s.advance(POND_CHANGES_TTL_MS + 1);
+    s.advance(SAFETY_REFRESH_MS + 1);
     s.setNumstat("5\t0\ta.txt\n");
     const release = s.hold();
     const stale = await s.reader.read(s.project.id, { cached: true }); // would hang on the held read if it waited
@@ -75,10 +82,10 @@ describe("PondChangesReader serves the list at once", () => {
     s.done();
   });
 
-  it("reads anew by default, even with a held list", async () => {
+  it("reads anew by default once the safety refresh is due, even with a held list", async () => {
     const s = setup();
     await s.reader.read(s.project.id);
-    s.advance(POND_CHANGES_TTL_MS + 1);
+    s.advance(SAFETY_REFRESH_MS + 1);
     s.setNumstat("9\t0\ta.txt\n");
     expect((await s.reader.read(s.project.id))?.main?.files[0]?.added).toBe(9);
     s.done();

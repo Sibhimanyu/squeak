@@ -60,7 +60,8 @@ final class PondChangesModel {
     @ObservationIgnored private var running: Task<Void, Never>?
 
     func refresh(projectId: String, host: NativeHostClient, force: Bool = false, cached: Bool = false) async {
-        if !force, let lastRead, Date().timeIntervalSince(lastRead) < 10 { return }
+        // 60 s apart on its own (the rail's 10 s loop asks often); the host's repository push forces a read at once.
+        if !force, let lastRead, Date().timeIntervalSince(lastRead) < ChangesPresentation.refreshInterval { return }
         // One read at a time: a second ask waits for the one in flight instead of starting another on the host.
         if let running { await running.value; return }
         lastRead = Date()

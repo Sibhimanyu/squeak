@@ -5,6 +5,7 @@ import {
   mergeProxyEnv,
   parseScutilProxy,
   proxyEnvFor,
+  refreshSystemProxy,
   resetSystemProxyCache,
   withSystemProxyEnv,
 } from "./system-proxy.js";
@@ -99,5 +100,32 @@ describe("applySystemProxyToProcess", () => {
     resetSystemProxyCache();
     applySystemProxyToProcess(own, () => ON);
     expect(own.HTTPS_PROXY).toBe("http://corp:1");
+  });
+});
+
+describe("the real read never blocks the loop", () => {
+  it("answers at once from the last background read, and one refresh serves every caller", async () => {
+    let runs = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const run = async (): Promise<string> => {
+      runs += 1;
+      await gate;
+      return ON;
+    };
+    const a = refreshSystemProxy(run);
+    const b = refreshSystemProxy(run);
+    release();
+    await Promise.all([a, b]);
+    expect(runs).toBe(1);
+    // The default reader finds the cache fresh: no process, no waiting.
+    expect(withSystemProxyEnv({}).HTTPS_PROXY).toBe("http://127.0.0.1:3128");
+  });
+
+  it("a failed read means no proxy, not an error", async () => {
+    await refreshSystemProxy(async () => {
+      throw new Error("scutil failed");
+    });
+    expect(withSystemProxyEnv({ A: "1" })).toEqual({ A: "1" });
   });
 });

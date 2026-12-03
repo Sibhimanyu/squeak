@@ -106,8 +106,10 @@ public enum ChangesPresentation {
 
     public static func fileName(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
 
-    /// How often the inspector asks again: never while hidden; at once when the chat's activity changed.
-    public static let refreshInterval: TimeInterval = 10
+    /// How often the inspector asks again on its own: never while hidden; at once when the chat's activity changed or the
+    /// host's repository stream says git's answer changed (`AppModel.repoSignal`). The 60 s poll is only the fallback for a
+    /// host without the stream; the host answers an unchanged read from its cache, with no git process.
+    public static let refreshInterval: TimeInterval = 60
     public static func shouldRefresh(visible: Bool, activityChanged: Bool, lastRead: Date?, now: Date) -> Bool {
         guard visible else { return false }
         if activityChanged { return true }

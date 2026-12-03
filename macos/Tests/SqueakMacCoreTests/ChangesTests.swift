@@ -49,7 +49,7 @@ struct ChangesTests {
         #expect(!ChangesPresentation.shouldRefresh(visible: false, activityChanged: true, lastRead: nil, now: now))
         #expect(ChangesPresentation.shouldRefresh(visible: true, activityChanged: true, lastRead: now, now: now))
         #expect(!ChangesPresentation.shouldRefresh(visible: true, activityChanged: false, lastRead: now.addingTimeInterval(-3), now: now))
-        #expect(ChangesPresentation.shouldRefresh(visible: true, activityChanged: false, lastRead: now.addingTimeInterval(-10), now: now))
+        #expect(ChangesPresentation.shouldRefresh(visible: true, activityChanged: false, lastRead: now.addingTimeInterval(-60), now: now))
     }
 
     @Test func parsesDiffLinesWithNumbers() {

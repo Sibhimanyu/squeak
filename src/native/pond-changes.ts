@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { DiffReader, type ChangeFile, type ChangeSet } from "../fleet/diff-view.js";
 import { defaultGit, gitFailure } from "../utils/git.js";
+import { repoStates as sharedRepoStates, type RepoStates } from "./repo-state.js";
 import type { Room } from "./room.js";
 import type { NativeStore } from "./store.js";
 
@@ -11,8 +12,8 @@ export const POND_CHANGES_MAX_FILES = 200;
 /** Ducks read per request, most recently active first. */
 export const POND_CHANGES_MAX_DUCKS = 40;
 /**
- * How long a worktree's answer is trusted even when HEAD and the index file are unchanged: an edit to a file the
- * index already tracks touches neither, so the key alone cannot tell.
+ * How long a whole Pond answer is served as is to a reader that asks for the held one (`cached`) before a new read runs
+ * behind it. A new read costs no git process while every worktree's state key is unchanged (`RepoStates`).
  */
 export const POND_CHANGES_TTL_MS = 4_000;
 /** A held answer older than this is not served stale: the reader waits for a new one. */
@@ -82,7 +83,12 @@ const defaultRunGit: RunGit = (dir, args) =>
   gitGate(async () => {
     // `-C dir` (not cwd) as before; a failed run throws with stdout, stderr and code attached.
     const full = ["-C", dir, "-c", "core.quotepath=off", ...args];
-    const r = await defaultGit.run(process.cwd(), full, { maxBuffer: 16 * 1024 * 1024, timeout: 10_000 });
+    // Read only: git must not refresh (rewrite) the index, which is half of the repository's state key.
+    const r = await defaultGit.run(process.cwd(), full, {
+      maxBuffer: 16 * 1024 * 1024,
+      timeout: 10_000,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    });
     if (!r.ok) throw gitFailure(full, r);
     return r.stdout;
   });
@@ -114,7 +120,7 @@ export async function countUntrackedLines(dir: string, rel: string): Promise<{ i
 export class PondChangesReader {
   private readonly reader: DiffReader;
   private readonly runGit: RunGit;
-  private readonly cache = new Map<string, { key: string; at: number; value: Promise<ChangeSet | null> }>();
+  private readonly states: RepoStates;
   private readonly now: () => number;
   private readonly maxFiles: number;
   /** The last whole answer per Pond, served at once while a new one is read behind it. */
@@ -122,8 +128,16 @@ export class PondChangesReader {
   private readonly inflight = new Map<string, Promise<PondChangesReply | null>>();
 
   constructor(
-    private readonly deps: { store: NativeStore; room: Room; runGit?: RunGit; now?: () => number; maxFiles?: number },
+    private readonly deps: {
+      store: NativeStore;
+      room: Room;
+      runGit?: RunGit;
+      now?: () => number;
+      maxFiles?: number;
+      repoStates?: RepoStates;
+    },
   ) {
+    this.states = deps.repoStates ?? sharedRepoStates;
     this.runGit = deps.runGit ?? defaultRunGit;
     // With the real git, new files are counted in-process; a test's injected runGit keeps the git path.
     this.reader = new DiffReader({
@@ -269,35 +283,29 @@ export class PondChangesReader {
     };
   }
 
-  /** The worktree's changes, from the cache while HEAD, the base and the index file are as a moment ago. */
+  /**
+   * The worktree's changes. Answered from the cache, with no git process, while the repository's state key is as a
+   * moment ago (`RepoStates.key`: HEAD, index, refs, edits the host saw, and a safety refresh every minute).
+   */
   private async changeSet(dir: string, targetBranch: string | null): Promise<ChangeSet | null> {
-    let key: string;
-    let base: string | null;
-    try {
-      // Each git call is a process spawn (about 50 ms here): the two that key the cache run side by side.
-      const [heads, mergeBase] = await Promise.all([
-        this.runGit(dir, ["rev-parse", "HEAD", "--git-path", "index"]),
-        targetBranch ? this.mergeBase(dir, targetBranch) : Promise.resolve(null),
-      ]);
-      const [head, indexPath] = heads.trim().split("\n");
-      base = mergeBase;
-      // The mtime alone can repeat (a coarse clock, or a write inside the same tick as the last one), which served a stale
-      // list. Git rewrites the index through a lock file and a rename, so its inode and size move with every write.
-      let stamp = "0";
+    const name = `changes\0${targetBranch ?? ""}`;
+    const value = await this.states.cached(dir, name, async () => {
+      let base: string | null;
       try {
-        const st = fs.statSync(path.resolve(dir, indexPath ?? ""));
-        stamp = `${st.mtimeMs}:${st.ino}:${st.size}`;
+        // Each git call is a process spawn (about 50 ms here): the two that decide whether this is a repository run
+        // side by side.
+        const [, mergeBase] = await Promise.all([
+          this.runGit(dir, ["rev-parse", "HEAD"]),
+          targetBranch ? this.mergeBase(dir, targetBranch) : Promise.resolve(null),
+        ]);
+        base = mergeBase;
       } catch {
-        // no index yet
+        return null; // not a repository, or no commits
       }
-      key = `${head}|${base ?? ""}|${stamp}`;
-    } catch {
-      return null; // not a repository, or no commits
-    }
-    const hit = this.cache.get(dir);
-    if (hit && hit.key === key && this.now() - hit.at < POND_CHANGES_TTL_MS) return hit.value;
-    const value = this.reader.readChanges(dir, base);
-    this.cache.set(dir, { key, at: this.now(), value });
+      return this.reader.readChanges(dir, base);
+    });
+    // A "no answer" is asked again next time, not held until the repository moves.
+    if (value === null) this.states.forget(dir, name);
     return value;
   }
 
@@ -314,13 +322,15 @@ export class PondChangesReader {
     return null;
   }
 
-  private async branchOf(dir: string): Promise<string | null> {
-    try {
-      const b = (await this.runGit(dir, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
-      return b && b !== "HEAD" ? b : null;
-    } catch {
-      return null;
-    }
+  private branchOf(dir: string): Promise<string | null> {
+    return this.states.cached(dir, "branch", async () => {
+      try {
+        const b = (await this.runGit(dir, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+        return b && b !== "HEAD" ? b : null;
+      } catch {
+        return null;
+      }
+    });
   }
 }
 

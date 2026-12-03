@@ -5,6 +5,7 @@ import fs from "node:fs";
 
 import { resolveGhBinary } from "./binaries.js";
 import { pondOf } from "./pond-of.js";
+import { repoStates as sharedRepoStates, type RepoStates } from "./repo-state.js";
 import { agentForModel, fillPrompt } from "./project-settings.js";
 import type { NativeStore } from "./store.js";
 import type { AgentKind, GitAction, MergeMethod, ProjectRow, SessionRow, WorkspaceRow } from "./types.js";
@@ -96,6 +97,17 @@ function exec(file: string, args: string[], cwd: string, timeout: number): Promi
 
 const GH_TIMEOUT_MS = 5000;
 const PR_CACHE_MS = 30_000;
+/** A settled pull request (merged, closed, open with passing checks) is read again this rarely. */
+const PR_STABLE_CACHE_MS = 300_000;
+/** "No pull request" is asked again after this: someone may open one from a terminal. */
+const PR_NONE_CACHE_MS = 120_000;
+
+const prTtl = (v: PrOutcome): number =>
+  !v.pr
+    ? PR_NONE_CACHE_MS
+    : v.pr.state === "open" && (v.pr.checks === "running" || v.pr.mergeable === null)
+      ? PR_CACHE_MS
+      : PR_STABLE_CACHE_MS;
 
 type CheckEntry = { status?: string; conclusion?: string; state?: string };
 
@@ -153,6 +165,8 @@ export interface GitActionsOptions {
   /** Fixed path to `gh`, or null for "not installed"; default resolves it like the agent binaries. */
   ghBin?: string | null;
   ghTimeoutMs?: number;
+  /** What decides when git is asked again; default is the host's shared one. */
+  repoStates?: RepoStates;
   /** Told each time a Stream's pull request was read (its workspace id and the state GitHub gave). Must not throw. */
   onPullRequest?: (workspaceId: string, state: PullRequestInfo["state"]) => void;
 }
@@ -165,7 +179,11 @@ export class GitActions {
   private readonly cache = new Map<string, { at: number; value: PrOutcome }>();
   private readonly inflight = new Map<string, Promise<PrOutcome>>();
 
-  constructor(private readonly options: GitActionsOptions) {}
+  private readonly states: RepoStates;
+
+  constructor(private readonly options: GitActionsOptions) {
+    this.states = options.repoStates ?? sharedRepoStates;
+  }
 
   private gh(): string | null {
     return this.options.ghBin !== undefined ? this.options.ghBin : (resolveGhBinary() ?? null);
@@ -216,7 +234,8 @@ export class GitActions {
     const r = await sharedGit.run(cwd, args, {
       timeout: 10_000,
       maxBuffer: 4 * 1024 * 1024,
-      env: withSystemProxyEnv(),
+      // A status poll must not rewrite the index (the stat refresh does, and the index is half of the repository's state key).
+      env: { ...withSystemProxyEnv(), GIT_OPTIONAL_LOCKS: "0" },
     });
     return r.ok ? r.stdout.trim() : null;
   }
@@ -246,22 +265,20 @@ export class GitActions {
     // Two process spawns, not six (each costs ~50 ms of the host's loop on a Mac with endpoint security): one
     // `status --porcelain=v2 --branch` answers the branch, its upstream and what is dirty; the ahead/behind count asks
     // the first base ref that exists (a missing ref makes `rev-list` fail, the same answer the old verify gave).
-    const parsed = parseStatusV2(
-      (await this.git(cwd, ["status", "--porcelain=v2", "--branch", "--untracked-files=all"])) ?? "",
-    );
-    const { branch, dirty, upstream: tracked } = parsed;
-    let baseRef: string | null = null;
-    let ahead: number | null = null;
-    let behind: number | null = null;
-    for (const ref of [`origin/${base}`, base]) {
-      const counts = await this.git(cwd, ["rev-list", "--left-right", "--count", `${ref}...HEAD`]);
-      const m = counts ? /^(\d+)\s+(\d+)$/.exec(counts) : null;
-      if (!m) continue;
-      baseRef = ref;
-      behind = Number(m[1]);
-      ahead = Number(m[2]);
-      break;
-    }
+    // None of it runs while the repository's state key is unchanged: a commit, checkout, stage or fetch moves the key,
+    // so does an edit the host saw, and a safety refresh runs at most once a minute for edits made outside Squeak.
+    // A failed `status` throws out of the cache (never kept) and reads as an empty answer, as before.
+    const tree = await this.states
+      .cached(cwd, `status\0${base}`, () => this.readTree(cwd, base))
+      .catch(() => ({
+        branch: null,
+        dirty: 0,
+        upstream: null,
+        baseRef: null,
+        ahead: null,
+        behind: null,
+      }));
+    const { branch, dirty, upstream: tracked, baseRef, ahead, behind } = tree;
     // A branch cut from origin/<base> tracks it; that is the base, not a pushed branch.
     const upstream = tracked === `origin/${base}` ? null : tracked;
     const out: GitStatus = { branch, base, baseRef, ahead, behind, dirty, ...(upstream ? { upstream } : {}) };
@@ -291,9 +308,38 @@ export class GitActions {
     return out;
   }
 
+  private async readTree(
+    cwd: string,
+    base: string,
+  ): Promise<{
+    branch: string | null;
+    dirty: number;
+    upstream: string | null;
+    baseRef: string | null;
+    ahead: number | null;
+    behind: number | null;
+  }> {
+    const out = await this.git(cwd, ["status", "--porcelain=v2", "--branch", "--untracked-files=all"]);
+    if (out === null) throw new Error("git status failed");
+    const parsed = parseStatusV2(out);
+    let baseRef: string | null = null;
+    let ahead: number | null = null;
+    let behind: number | null = null;
+    for (const ref of [`origin/${base}`, base]) {
+      const counts = await this.git(cwd, ["rev-list", "--left-right", "--count", `${ref}...HEAD`]);
+      const m = counts ? /^(\d+)\s+(\d+)$/.exec(counts) : null;
+      if (!m) continue;
+      baseRef = ref;
+      behind = Number(m[1]);
+      ahead = Number(m[2]);
+      break;
+    }
+    return { branch: parsed.branch, dirty: parsed.dirty, upstream: parsed.upstream, baseRef, ahead, behind };
+  }
+
   private pullRequest(key: string, fresh: boolean): Promise<PrOutcome> {
     const hit = this.cache.get(key);
-    if (!fresh && hit && Date.now() - hit.at < PR_CACHE_MS) return Promise.resolve(hit.value);
+    if (!fresh && hit && Date.now() - hit.at < prTtl(hit.value)) return Promise.resolve(hit.value);
     const running = this.inflight.get(key);
     if (running) return running;
     const p = this.fetchPr(key).then((value) => {

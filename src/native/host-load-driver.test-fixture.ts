@@ -179,7 +179,22 @@ export interface LoadReport {
   /** Requests the emulated Macs sent, per minute per Mac (scaled back to real time). */
   requestsPerMinutePerMac: number;
   loop: ReturnType<RunningHost["loopDelay"]>;
+  /**
+   * Git processes the host started during the run (`total`), and how many per minute of the Mac's time in the second half of
+   * the run (`steadyPerMinute`: by then every cache is warm and nothing changes, so this is the idle rate). `gh` is counted apart.
+   */
+  spawns: { gitTotal: number; ghTotal: number; gitSteadyPerMinute: number; ghSteadyPerMinute: number };
 }
+
+const countSpawns = (loop: LoopDelay | null): { git: number; gh: number } => {
+  let git = 0;
+  let gh = 0;
+  for (const [key, v] of Object.entries(loop?.spawns ?? {})) {
+    if (/^(async|SYNC) git(\s|$)/.test(key)) git += v.count;
+    else if (/^(async|SYNC) gh(\s|$)/.test(key)) gh += v.count;
+  }
+  return { git, gh };
+};
 
 const pct = (xs: number[], q: number): number => {
   if (!xs.length) return 0;
@@ -196,8 +211,19 @@ const pct = (xs: number[], q: number): number => {
 export async function driveMacs(
   h: RunningHost,
   f: LoadFixture,
-  o: { macs: number; seconds: number; speed: number; extraBurstAtStart?: boolean },
+  o: {
+    macs: number;
+    seconds: number;
+    speed: number;
+    extraBurstAtStart?: boolean;
+    /**
+     * `poll`: the Mac before the repository stream (git, changes and Pond changes every 10 s). `push` (default): the Mac
+     * now: it holds `/native/repo-events/stream` and asks again on a push, with a 60 s fallback poll.
+     */
+    mix?: "poll" | "push";
+  },
 ): Promise<LoadReport> {
+  const gitEvery = o.mix === "poll" ? 10 : 60;
   h.markSteady();
   await new Promise((r) => setTimeout(r, 600));
   const stats = new Map<string, { ms: number[]; errors: number }>();
@@ -240,6 +266,7 @@ export async function driveMacs(
     stopAll.push(hold(h, `/native/projects/${open.projectId}/room/stream`));
     stopAll.push(hold(h, `/native/projects/${open.projectId}/artifacts/stream`));
     stopAll.push(hold(h, `/native/show-requests/stream`));
+    if (o.mix !== "poll") stopAll.push(hold(h, `/native/repo-events/stream`));
     // The cold open: the directory, the Pond list, every Pond's detail, names, then settling.
     if (o.extraBurstAtStart) {
       void (async () => {
@@ -267,14 +294,20 @@ export async function driveMacs(
       },
       jitter,
     );
-    every(10, () => call(`/native/projects/${open.projectId}/changes`), jitter);
+    every(gitEvery, () => call(`/native/projects/${open.projectId}/changes`), jitter);
     every(10, () => call(`/native/projects/${open.projectId}/ducks`), jitter);
-    for (const id of openChats) every(10, () => call(`/native/sessions/${id}/git`), jitter);
+    for (const id of openChats) every(gitEvery, () => call(`/native/sessions/${id}/git`), jitter);
     every(10, () => call(`/native/sessions/${longChat}/turns`), jitter);
     every(10, () => call(`/native/sessions/${longChat}/messages?before=latest&limit=40&skip=system/progress`), jitter);
     every(15, () => call("/native/pond-streams"), jitter);
   }
-  await new Promise((r) => setTimeout(r, o.seconds * 1000));
+  await new Promise((r) => setTimeout(r, (o.seconds * 1000) / 2));
+  await new Promise((r) => setTimeout(r, 700)); // the preload writes its counts every 500 ms
+  const midway = countSpawns(h.loopDelay());
+  await new Promise((r) => setTimeout(r, (o.seconds * 1000) / 2));
+  await new Promise((r) => setTimeout(r, 700));
+  const finish = countSpawns(h.loopDelay());
+  const halfMinutes = ((o.seconds / 2 + 0.7) * o.speed) / 60;
   for (const t of timers) {
     clearTimeout(t);
     clearInterval(t);
@@ -293,6 +326,12 @@ export async function driveMacs(
     routes,
     requestsPerMinutePerMac: requests / o.macs / ((o.seconds * o.speed) / 60),
     loop: h.loopDelay(),
+    spawns: {
+      gitTotal: finish.git,
+      ghTotal: finish.gh,
+      gitSteadyPerMinute: (finish.git - midway.git) / halfMinutes,
+      ghSteadyPerMinute: (finish.gh - midway.gh) / halfMinutes,
+    },
   };
 }
 
@@ -304,6 +343,9 @@ export function formatReport(r: LoadReport): string {
     );
   }
   lines.push(`requests/min/Mac (real time): ${r.requestsPerMinutePerMac.toFixed(1)}`);
+  lines.push(
+    `git spawns: ${r.spawns.gitTotal} in the run, ${r.spawns.gitSteadyPerMinute.toFixed(1)}/min in the second half (idle); gh: ${r.spawns.ghTotal}, ${r.spawns.ghSteadyPerMinute.toFixed(1)}/min`,
+  );
   if (r.loop) {
     lines.push(
       `event loop delay ms: p50 ${r.loop.p50.toFixed(1)} p95 ${r.loop.p95.toFixed(1)} p99 ${r.loop.p99.toFixed(1)} max ${r.loop.max.toFixed(1)}`,
