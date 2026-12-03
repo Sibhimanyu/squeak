@@ -43,13 +43,7 @@ import SqueakMacCore
     }
 
     /// The Pond whose own page is on screen: its Dashboard or Room, or the New duck page opened from it.
-    static func pondPageKey(model: AppModel) -> String? {
-        switch model.baseLocation {
-        case .pondHome(let key): return key
-        case .compose(.newThread, let pond, _): return pond ?? model.selectedSession.flatMap { PondsModel.shared.key(of: $0) }
-        default: return nil
-        }
-    }
+    static func pondPageKey(model: AppModel) -> String? { model.screen.pagePond }
 
     /// A shortcut or menu item for a list tool (Changes, Files): opens its popover on the rail, or closes it when it is the
     /// one open. False when the page has no rail (the caller keeps the old behaviour).

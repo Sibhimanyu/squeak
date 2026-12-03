@@ -7,7 +7,7 @@ import SwiftUI
 extension AppModel {
     /// Tells the host the failure was seen, then refreshes what draws it. `userAction` is Dismiss; otherwise the chat was opened.
     func dismissFailure(_ s: HostSession, userAction: Bool = true) {
-        guard !demoMode, !captureMode, let id = NativeAdapter.nativeId(s), NeedsYou.failureCounts(s) else { return }
+        guard !demoMode, !captureMode, let id = NativeSessionId(session: s), NeedsYou.failureCounts(s) else { return }
         if !userAction, !failuresReported.insert(s.key.stringValue).inserted { return }
         Task { [weak self] in
             guard let self else { return }
@@ -29,7 +29,7 @@ extension AppModel {
     func openNeedsYou(pond key: String, items: [NeedsYouItem]) {
         switch PondNeedsYou.target(items) {
         case .nothing: break
-        case .chat(let chat): openFromPond(chat, pond: key, page: RoomViewPref.shared.mode(for: key))
+        case .chat(let chat): openFromPond(chat, pond: key, page: PondCentreStore.shared.page(of: key))
         case .list:
             PondScopeRequest.shared.ask(.needsYou, pond: key)
             WorkbenchNav.openProject(self, key: key)

@@ -88,8 +88,8 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     public func invalidateRows(hostId: String) { rowCache.invalidate(hostId) }
 
     /// The held rows brought up to the host's newest by asking for only what is after them; nil when nothing is held.
-    private func caughtUpRows(_ id: String) async throws -> (rows: [NativeMessage], exhausted: Bool)? {
-        guard let held = rowCache.get(id), let last = held.rows.last else { return nil }
+    private func caughtUpRows(_ id: NativeSessionId) async throws -> (rows: [NativeMessage], exhausted: Bool)? {
+        guard let held = rowCache.get(id.rawValue), let last = held.rows.last else { return nil }
         var rows = held.rows
         var after = last.seq
         while true {
@@ -99,8 +99,8 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
             after = got.last!.seq
             if got.count < 500 { break }
         }
-        rowCache.put(id, rows: rows, exhausted: held.exhausted)
-        return rowCache.get(id)
+        rowCache.put(id.rawValue, rows: rows, exhausted: held.exhausted)
+        return rowCache.get(id.rawValue)
     }
 
     public init(host: NativeHostClient, daemon: DaemonClient? = nil) {
@@ -112,11 +112,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
 
     static func hostSessionId(_ nativeId: String) -> String { keyPrefix + nativeId }
 
-    public static func nativeId(_ session: HostSession) -> String? {
-        let id = session.key.hostSessionId
-        guard id.hasPrefix(keyPrefix), id.count > keyPrefix.count else { return nil }
-        return String(id.dropFirst(keyPrefix.count))
-    }
+    public static func nativeId(_ session: HostSession) -> String? { NativeSessionId(session: session)?.rawValue }
 
     static func state(for status: String, lastTurnEndedAt: Date?) -> SessionState {
         switch status {
@@ -227,7 +223,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     /// Pages by the host's row seq: each chat message is one row (a text block), so a message's cursor is exact. A page
     /// always starts at a person's message, so a turn (its steps between the two messages) is never split across pages.
     public func transcriptPage(for session: HostSession, limit: Int, before: String?) async throws -> TranscriptPage {
-        guard let id = Self.nativeId(session) else { return TranscriptPage(messages: [], nextBefore: nil) }
+        guard let id = NativeSessionId(session: session) else { return TranscriptPage(messages: [], nextBefore: nil) }
         let chunk = 400
         var cursor: Int? = before.flatMap { Int($0) }
         var rows: [NativeMessage] = []
@@ -260,7 +256,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
             mapped = NativeTranscript.map(rows)
             start = Self.pageStart(mapped.messages, limit: limit, exhausted: exhausted)
         } while start == nil && !exhausted && rounds < 10
-        if before == nil { rowCache.put(id, rows: rows, exhausted: exhausted) }
+        if before == nil { rowCache.put(id.rawValue, rows: rows, exhausted: exhausted) }
         return Self.page(mapped, from: start ?? max(0, mapped.messages.count - limit), exhausted: exhausted, cursor: cursor)
     }
 
@@ -288,7 +284,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     }
 
     public func activityFeed(for session: HostSession) async throws -> NativeActivityFeed {
-        guard let id = Self.nativeId(session) else { return NativeActivityFeed(steps: [], details: [:]) }
+        guard let id = NativeSessionId(session: session) else { return NativeActivityFeed(steps: [], details: [:]) }
         var rows: [NativeMessage] = []
         var cursor: Int?
         if let held = try await caughtUpRows(id), NativeTranscript.currentTurn(held.rows) != nil { rows = held.rows } else {
@@ -317,11 +313,11 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
 
     public func send(_ text: String, to session: HostSession, clientId: UUID, mode: SendMode) async -> SendResult {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return .notSent(reason: "Nothing to send") }
-        guard let id = Self.nativeId(session) else { return .notSent(reason: "Squeak has no way to reply to this session") }
+        guard let id = NativeSessionId(session: session) else { return .notSent(reason: "Squeak has no way to reply to this session") }
         do {
-            let fromRoom = roomSends.take(from: id) != nil
+            let fromRoom = roomSends.take(from: id.rawValue) != nil
             let reply = try await host.sendReply(id: id, text: text, mode: mode, clientNonce: clientId.uuidString, room: fromRoom)
-            if let to = reply.movedTo { moved.record(from: id, to: to) }
+            if let to = reply.movedTo { moved.record(from: id.rawValue, to: to) }
             let queued = reply.queued
             // Claude cannot take text mid-turn: steering it queued instead, and the result says so.
             let note = mode == .steer && queued ? "Queued: this chat can't take a message mid-turn." : nil
@@ -357,7 +353,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     // MARK: NativeChatControls
 
     public func info(for session: HostSession) async throws -> NativeSession {
-        guard let id = Self.nativeId(session) else { throw AdapterError.badResponse("not a native chat") }
+        guard let id = NativeSessionId(session: session) else { throw AdapterError.badResponse("not a native chat") }
         guard let s = try await call({ try await host.session(id: id) }) else { throw AdapterError.http(404) }
         return s
     }
@@ -377,7 +373,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     }
 
     public func handoffDraft(_ session: HostSession) async -> String? {
-        guard let id = Self.nativeId(session) else { return nil }
+        guard let id = NativeSessionId(session: session) else { return nil }
         return try? await host.handoffDraft(id: id)
     }
 
@@ -419,12 +415,12 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     }
 
     public func warm(_ session: HostSession) async {
-        guard let id = Self.nativeId(session) else { return }
+        guard let id = NativeSessionId(session: session) else { return }
         await host.warm(id: id)
     }
 
     public func rules(for session: HostSession) async throws -> [NativeRule]? {
-        guard let id = Self.nativeId(session) else { return nil }
+        guard let id = NativeSessionId(session: session) else { return nil }
         return try await call { try await host.rules(id: id) }
     }
 
@@ -449,7 +445,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     }
 
     public func queue(for session: HostSession) async throws -> [NativeQueueItem] {
-        guard let id = Self.nativeId(session) else { return [] }
+        guard let id = NativeSessionId(session: session) else { return [] }
         return try await call { try await host.queue(id: id) }
     }
 
@@ -466,7 +462,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     }
 
     public func pending(for session: HostSession) async throws -> [NativePendingItem] {
-        guard let id = Self.nativeId(session) else { return [] }
+        guard let id = NativeSessionId(session: session) else { return [] }
         do { return try await call { try await host.pending(id: id) } }
         catch AdapterError.http(404) { return try await queue(for: session).map(NativePendingItem.init) }
     }
@@ -480,7 +476,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     }
 
     public func openRequests(for session: HostSession) async throws -> [NativeRequest] {
-        guard let id = Self.nativeId(session) else { return [] }
+        guard let id = NativeSessionId(session: session) else { return [] }
         return try await call { try await host.openRequests(id: id) }
     }
 
@@ -489,12 +485,12 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
     }
 
     public func events(for session: HostSession, after: Int, timelineAfter: Int?) -> AsyncStream<NativeEvent> {
-        guard let id = Self.nativeId(session) else { return AsyncStream { $0.finish() } }
+        guard let id = NativeSessionId(session: session) else { return AsyncStream { $0.finish() } }
         return host.stream(id: id, after: after, timelineAfter: timelineAfter)
     }
 
     public func timeline(for session: HostSession, since: Int?, turns: Int?, before: Int?) async throws -> TimelinePage {
-        guard let id = Self.nativeId(session) else { throw AdapterError.badResponse("not a native chat") }
+        guard let id = NativeSessionId(session: session) else { throw AdapterError.badResponse("not a native chat") }
         return try await call { try await host.timeline(id: id, since: since, turns: turns, before: before) }
     }
 
@@ -504,8 +500,8 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
         do { return try await body() } catch let e as NativeHostError { throw e.adapterError }
     }
 
-    private func act(_ session: HostSession, forbidden: String? = nil, _ body: (String) async throws -> Void) async -> NativeActionResult {
-        guard let id = Self.nativeId(session) else { return .failed(reason: "This isn't a Squeak chat") }
+    private func act(_ session: HostSession, forbidden: String? = nil, _ body: (NativeSessionId) async throws -> Void) async -> NativeActionResult {
+        guard let id = NativeSessionId(session: session) else { return .failed(reason: "This isn't a Squeak chat") }
         return await act(forbidden: forbidden) { try await body(id) }
     }
 

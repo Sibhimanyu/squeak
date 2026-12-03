@@ -29,6 +29,12 @@ Members work with Ducks on the Owner's Mac. The **Beta** flag `ownDucks` (`SQUEA
 `SQUEAK_POND_OWN_THREADS=on` is a deprecated alias for it) together with the Pond policy `runOwnDucks: members` lets a
 Member of a joined Git Pond run their own Ducks and share their chats. Code moves through Git. Folder Ponds never.
 
+**Who reads code in a Git Pond** (26.1b, #744): one pure answer, `accessOfStanding(standingOf(...), gitRemote)`: the Owner is
+`owner`; anyone whose standing allows `run-own-duck` (flag AND `effectivePolicy(person).runOwnDucks`, so a per-person override
+counts and a Viewer never does) in a Pond with a Git remote is `git`; everyone else is `remote`. `FlotillaService.accessOf`,
+the Owner's diff gate (`ThreadHub`), visibility of a Member's own-Mac threads, and the directory `access` field (carried on
+`DirRecord.access`, so `buildDirectory` reads no flag) all use it. Flag on with the policy off is the same as flag off.
+
 A Member can read, view changes, post in the Room and answer, and message or steer a Duck when the Pond policy lets them (by default they say it in the Room); a Viewer only reads. The Duck's starter
 handles approvals and Stop on the Mac that runs it. A question hold expires 2 minutes after its last renewal.
 Other readers see who is answering.
@@ -783,7 +789,7 @@ Taking a job in another place starts a **fresh session there** carrying its name
 becomes history (still the duck's: its turns carry the duck's `duckId`). Squeak never chats and nothing starts without
 the person's Go or Allow. Host side: `room.ts` (`duckView`, `listDucks`, `createDuck`, `setDuckById`, `setOpenById`,
 ), `store.ts` (`ducks` and `duck_sessions`, created lazily like `room_jobs`, no numbered migration;
-`session_ducks` is only read once, to migrate).
+`session_ducks` is the older table: still created, never read).
 
 ```
 Duck = { id, projectId, name, role?, colourSeed, open: boolean, currentSessionId?, place?: Place,
@@ -889,8 +895,8 @@ Stream` Room lines as compact moment lines (`DuckStreams.swift`, `RailLists.swif
   pull request on main); a remote pond keeps no code chrome. `cardLabel`/`sessionLabel` read "Duck · branch" ("main"
   in the pond's own folder). Flag off, nothing of this is sent or drawn.
 
-- **Migration** (first start, idempotent): every non-archived session in a pond, and every session with an old
-  `session_ducks` row, becomes one duck (its name, role and open or closed state kept). A migrated duck's `colourSeed` is its first
+- **Migration** (first start, idempotent): every non-archived session in a pond becomes one duck (the older
+  `session_ducks` table is no longer read, its rows became ducks by Mac 2.34.6). A migrated duck's `colourSeed` is its first
   session id, so colours do not change; a new duck's is its own id. A chat that appears later gets its duck the first time
   the room sees it. A `name` of null follows the chat title.
 - Routes (token-gated, strict bodies, unknown keys 400): `GET /native/projects/<id>/ducks` -> `{ducks: Duck[]}` (ducks

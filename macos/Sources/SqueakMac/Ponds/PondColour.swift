@@ -36,10 +36,8 @@ enum PondColour {
     // DESIGN.md §3.5, Pond tint: the open pond's accent as a faint wash, from `PondWash` (SqueakMacCore: opacity per role,
     // blend, contrast guard). A surface with no pond gets nothing, so it keeps its neutral.
 
-    /// The pond a surface belongs to: the open pond page's, else the pond of the chat on screen.
-    @MainActor static func openPond(_ session: HostSession?) -> String? {
-        PondsModel.shared.homeProject ?? session.flatMap { PondsModel.shared.key(of: $0) }
-    }
+    /// The pond a surface belongs to: the open pond page's, else the pond of the chat on screen (`Screen.washPond`).
+    @MainActor static func openPond() -> String? { AppModel.shared.screen.washPond }
 
     @MainActor private static func washSeed(_ pondId: String?) -> PondSeed? {
         guard let pondId else { return nil }

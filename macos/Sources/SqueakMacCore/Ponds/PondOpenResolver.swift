@@ -20,8 +20,7 @@ public enum PondOpenResolver {
     /// (`PondThread.sessionId`, the duck roster's `currentSessionId`); comparing the two raw never matched, so a duck the pond
     /// listed opened the pond's thread page instead of its chat tab.
     public static func hostId(of key: SessionKey) -> String {
-        let id = key.hostSessionId
-        return id.hasPrefix(NativeAdapter.keyPrefix) ? String(id.dropFirst(NativeAdapter.keyPrefix.count)) : id
+        NativeSessionId(key: key)?.rawValue ?? key.hostSessionId
     }
 
     /// What opening a target does.

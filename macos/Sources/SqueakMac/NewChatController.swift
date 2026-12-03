@@ -22,7 +22,11 @@ final class NewChatController {
     let branch = NewBranchState()
     let thread = NewThreadState()
 
-    func open(_ route: NewPage, text: String? = nil, error: String? = nil, pondThread: PondThreadContext? = nil, refused: Bool = false) {
+    /// `pondKey` names the Pond the page is for when the caller knows it (the Pond's front door, `openStart`): the page's
+    /// location always carries its Pond, so the focus, the top bar and the switch agree on it (a start that runs on the
+    /// Owner's Mac names no local project).
+    func open(_ route: NewPage, text: String? = nil, error: String? = nil, pondThread: PondThreadContext? = nil, refused: Bool = false,
+              pondKey: String? = nil) {
         let model = AppModel.shared
         // Threads and streams live in a pond: with none yet, the page that makes one opens instead.
         var (route, needsPond) = NewPages.resolve(route, hasPond: model.hasPonds)
@@ -48,7 +52,7 @@ final class NewChatController {
             thread.prepare(model: model, route: route, projectId: projectId, workspaceId: workspaceId, text: text, error: error, pond: pondThread,
                            contextPond: projectId == nil && workspaceId == nil && pondThread == nil)
             thread.refused = refused
-            enter(.newThread, projectId: projectId, workspaceId: workspaceId)
+            enter(.newThread, projectId: projectId, workspaceId: workspaceId, pondKey: pondKey)
         case .hostThread(let workspaceId):
             thread.prepare(model: model, route: route, hostWorkspaceId: workspaceId)
             enter(.newThread, workspaceId: workspaceId)
@@ -75,8 +79,8 @@ final class NewChatController {
     }
 
     /// Shows a creation page aimed at the pond (by its directory key) and workspace it targets.
-    private func enter(_ page: ComposePage, projectId: String? = nil, workspaceId: String? = nil) {
-        AppModel.shared.location = .compose(page, pond: projectId.map { PondsModel.shared.key(forProject: $0) }, workspace: workspaceId)
+    private func enter(_ page: ComposePage, projectId: String? = nil, workspaceId: String? = nil, pondKey: String? = nil) {
+        AppModel.shared.location = .compose(page, pond: pondKey ?? projectId.map { PondsModel.shared.key(forProject: $0) }, workspace: workspaceId)
     }
 
     /// Opens New thread on a branch the host just made (or, with an error, on its pond).
@@ -160,16 +164,23 @@ extension AppModel {
     /// Opens the Duck a Pond start just made: its chat when this Mac lists it, else the Pond's page for the thread. Never
     /// the Pond page it was started from. Returns the local chat's key, when there is one.
     @discardableResult
-    func openStartedPondThread(_ thread: PondThread, pondId: String) -> SessionKey? {
+    func openStartedPondThread(_ thread: PondThread, pondId: String, firstMessage: String?) async -> SessionKey? {
         let ponds = PondsModel.shared
         let key = ponds.ponds.first { $0.id == pondId }.map { ponds.key(forPond: $0) } ?? pondId
         let local = StartedThreadOpen.localKey(of: thread, among: allSessions.map(\.key))
-        switch StartedThreadOpen.destination(thread: thread, pond: key, pondId: pondId, local: local) {
+        // Not listed yet but running on this Mac: adopt the host's row so the Duck opens in its own tab now, the same way
+        // every other start does (`adoptStarted`), never a page outside the tab strip.
+        var started: SessionKey?
+        if local == nil, let id = thread.sessionId.flatMap(NativeSessionId.init(host:)), let s = try? await nativeHost.session(id: id) {
+            started = await adoptStarted(s, firstMessage: firstMessage)
+        }
+        let at = StartedThreadOpen.destination(thread: thread, pond: key, pondId: pondId, local: local, started: started)
+        switch at {
         case .chat(let chat): open(chat)
-        case let at: location = at
+        default: location = at
         }
         showConversationWindow()
-        return local
+        return local ?? started
     }
 
     /// The sidebar's top "Create".
@@ -208,12 +219,12 @@ extension AppModel {
         let opening = PondStartDoor.open(subject, stream: place)
         guard let sentence = opening.refusal else {
             ponds.startRefusals.clear(pondKey)
-            NewChatController.shared.open(opening.page, text: text, error: error, pondThread: opening.context)
+            NewChatController.shared.open(opening.page, text: text, error: error, pondThread: opening.context, pondKey: pondKey)
             return
         }
         switch control {
         case .dashboard: ponds.startRefusals.record(sentence, for: pondKey)
-        case .page: NewChatController.shared.open(opening.page, text: text, error: sentence, pondThread: opening.context, refused: true)
+        case .page: NewChatController.shared.open(opening.page, text: text, error: sentence, pondThread: opening.context, refused: true, pondKey: pondKey)
         }
     }
 

@@ -41,6 +41,9 @@ run a Duck on their own Mac in a joined Git Pond, but only when the Owner has al
 Members for them (docs/ponds.md, spec 26.1); the flag alone changes nothing for a Pond whose policy says off.
 `SQUEAK_POND_OWN_THREADS` and the flag name `pondOwnThreads` (also in `flags.json`) are deprecated aliases that still set
 it; `SQUEAK_OWN_DUCKS` wins when both are set. `GET /control/flags` lists `ownDucks` only.
+Reading code follows the same rule (26.1b, #744): a person's access to a Git Pond's changes is `git` only when this flag,
+`effectivePolicy(person).runOwnDucks` and a Git remote all agree (`accessOfStanding`, `src/flotilla/pond-standing.ts`);
+otherwise it is `remote`, exactly as with the flag off. `ownDucks` is safe to flip once this and 26.3 (the start path) land.
 
 `roomPostThreads` / `SQUEAK_ROOM_POST_THREADS` is on by default (spec 19, slice 19.1). Set `SQUEAK_ROOM_POST_THREADS` to `off`, `0`, `false` or `no` (or `flags.json` to false) to turn it off. With it on, this lets Room posts carry `threadOf`, reactions, `editedAt` and `deletedAt` in the Room's documents. The columns,
 the reaction table and the readers are always there; the flag gates new behaviour only. Slice 19.2 adds: a Duck's Task

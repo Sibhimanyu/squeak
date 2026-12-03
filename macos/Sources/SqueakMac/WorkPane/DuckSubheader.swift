@@ -16,6 +16,7 @@ struct DuckSubheader: View {
     let session: HostSession
     let workspace: PondWorkspace
     @Environment(AppModel.self) private var model
+    @AppStorage(ContextMeter.key) private var contextMeterOn = true
 
     private var pondKey: String { workspace.pond }
     private var branch: String? { session.branch.flatMap { $0.isEmpty ? nil : $0 } }
@@ -30,6 +31,7 @@ struct DuckSubheader: View {
             // Reads the Duck's changes now and then so the rail's badge and review-all stay current; draws nothing.
             HeaderDiffstat(sessionKey: session.key.hostSessionId, activityStamp: model.activity.count).hidden().frame(width: 0)
             Spacer(minLength: Space.m)
+            contextMeter
             if session.source == .squeak, model.focus.access.showsCode, !model.ducksMode || duckChrome.showsCreatePR {
                 GitCluster(session: session, showsBranch: false, ghost: true)
             }
@@ -38,6 +40,21 @@ struct DuckSubheader: View {
         }
         .padding(.horizontal, Space.xl).frame(height: Self.height)
         // No hairline: the row sits on the same quiet surface as the bar, and the chat below fades in under a soft mask.
+    }
+
+    /// How full the Duck's context window is (21.17), in this row with the Duck's other facts, so the chat below has no row of
+    /// its own above the transcript (text then fades in under the top area instead of being cut at that row's edge).
+    @ViewBuilder private var contextMeter: some View {
+        if contextMeterOn, let words = ContextMeter.text(percent: session.contextPercent) {
+            let tint: Color = switch ContextFormat.level(session.contextPercent) {
+            case .danger: Theme.negative
+            case .warning: Theme.warning
+            case .normal: Theme.subtle
+            }
+            Text(verbatim: words).font(Typo.meta).foregroundStyle(tint).lineLimit(1).fixedSize()
+                .help("How much of this chat's context window is used")
+                .accessibilityLabel(words)
+        }
     }
 
     /// The Streams this Duck is in, from the host's roster (join order).

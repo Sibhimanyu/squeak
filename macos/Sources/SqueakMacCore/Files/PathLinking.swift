@@ -213,17 +213,46 @@ public struct ThumbnailKey: Hashable, Sendable {
 import CoreGraphics
 import ImageIO
 
-/// Downsampled images for step rows and image cards, decoded off the main thread and kept (NSCache evicts under pressure).
+/// Where `ThumbnailCache` keeps decoded images. Production uses `NSCacheThumbnailStore` (evicts under memory pressure);
+/// tests pass `KeepingThumbnailStore`, which never evicts, so a decode count does not depend on the machine's load (#542).
+public protocol ThumbnailStore: AnyObject, Sendable {
+    func image(forKey key: String) -> CGImage?
+    func set(_ image: CGImage, forKey key: String)
+}
+
+/// The app's store: an NSCache with a count limit, so the system may drop thumbnails when memory is short.
+public final class NSCacheThumbnailStore: ThumbnailStore, @unchecked Sendable {
+    private final class Box { let image: CGImage; init(_ i: CGImage) { image = i } }
+    private let cache = NSCache<NSString, Box>()
+    public init(countLimit: Int = 120) { cache.countLimit = countLimit }
+    public func image(forKey key: String) -> CGImage? { cache.object(forKey: key as NSString)?.image }
+    public func set(_ image: CGImage, forKey key: String) { cache.setObject(Box(image), forKey: key as NSString) }
+}
+
+/// A store that never evicts: for tests, where an eviction would read as a second decode.
+public final class KeepingThumbnailStore: ThumbnailStore, @unchecked Sendable {
+    private var images: [String: CGImage] = [:]
+    private let lock = NSLock()
+    public init() {}
+    public func image(forKey key: String) -> CGImage? { lock.lock(); defer { lock.unlock() }; return images[key] }
+    public func set(_ image: CGImage, forKey key: String) { lock.lock(); images[key] = image; lock.unlock() }
+}
+
+/// Downsampled images for step rows and image cards, decoded off the main thread and kept in a `ThumbnailStore`.
 public final class ThumbnailCache: @unchecked Sendable {
     public static let shared = ThumbnailCache()
-    private final class Box { let image: CGImage; init(_ i: CGImage) { image = i } }
-    private let cache: NSCache<NSString, Box> = { let c = NSCache<NSString, Box>(); c.countLimit = 120; return c }()
+    private let cache: ThumbnailStore
     /// The newest image seen per path, so a body can draw at once without a stat (the task revalidates it).
-    private let latest: NSCache<NSString, Box> = { let c = NSCache<NSString, Box>(); c.countLimit = 120; return c }()
-    public private(set) var decodes = 0
+    private let latest: ThumbnailStore
+    private var decodeCount = 0
     private let lock = NSLock()
+    public var decodes: Int { lock.lock(); defer { lock.unlock() }; return decodeCount }
 
-    public init() {}
+    /// `makeStore` builds the two stores (decoded by file state, newest per path); the default evicts under pressure.
+    public init(makeStore: () -> ThumbnailStore = { NSCacheThumbnailStore() }) {
+        cache = makeStore()
+        latest = makeStore()
+    }
 
     public func key(for url: URL, maxPixel: Int) -> ThumbnailKey? {
         var st = stat()
@@ -231,24 +260,24 @@ public final class ThumbnailCache: @unchecked Sendable {
         return ThumbnailKey(path: url.path, modified: TimeInterval(st.st_mtimespec.tv_sec), size: Int64(st.st_size), maxPixel: maxPixel)
     }
 
-    public func cached(_ key: ThumbnailKey) -> CGImage? { cache.object(forKey: key.string as NSString)?.image }
+    public func cached(_ key: ThumbnailKey) -> CGImage? { cache.image(forKey: key.string) }
 
     /// The last thumbnail shown for the path at this size, whatever its age.
-    public func latestImage(path: String, maxPixel: Int) -> CGImage? { latest.object(forKey: "\(path)|\(maxPixel)" as NSString)?.image }
+    public func latestImage(path: String, maxPixel: Int) -> CGImage? { latest.image(forKey: "\(path)|\(maxPixel)") }
 
     /// Decodes (or returns) the thumbnail; call from a background task. Nil for a missing or unreadable file.
     public func image(for url: URL, maxPixel: Int) -> CGImage? {
         guard let key = key(for: url, maxPixel: maxPixel) else { return nil }
         if let hit = cached(key) { remember(hit, key); return hit }
         guard let made = Self.decode(url, maxPixel: maxPixel) else { return nil }
-        lock.lock(); decodes += 1; lock.unlock()
-        cache.setObject(Box(made), forKey: key.string as NSString)
+        lock.lock(); decodeCount += 1; lock.unlock()
+        cache.set(made, forKey: key.string)
         remember(made, key)
         return made
     }
 
     private func remember(_ image: CGImage, _ key: ThumbnailKey) {
-        latest.setObject(Box(image), forKey: "\(key.path)|\(key.maxPixel)" as NSString)
+        latest.set(image, forKey: "\(key.path)|\(key.maxPixel)")
     }
 
     static func decode(_ url: URL, maxPixel: Int) -> CGImage? {

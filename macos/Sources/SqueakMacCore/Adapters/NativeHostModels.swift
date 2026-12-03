@@ -654,7 +654,7 @@ public enum NativeHostError: Error, Equatable, Sendable {
     /// The words to show, never a body or a token.
     public var reason: String {
         switch self {
-        case .hostDown: "Squeak's session host isn't running"
+        case .hostDown: ConnectionStatus.hostDownReason
         case .tokenMissing: "Squeak's access token was not found"
         case .tokenRejected: "Squeak rejected the access token"
         case .http(let code, let m): ChatErrorText.hostSentence(status: code, message: m)

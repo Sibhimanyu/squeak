@@ -50,11 +50,12 @@ import Testing
         func duck(_ presence: RoomDuckPresence, _ line: String) -> DuckRowAvatar {
             DuckRowAvatar(id: "a", name: "Ada", colourSeed: "a", presence: presence, presenceLine: line, sessionId: "s")
         }
-        #expect(PondTabStatus.line(for: duck(.working, "Working")) == "Working")
-        #expect(PondTabStatus.line(for: duck(.working, "Working \u{00B7} 3 of 5")) == "Working \u{00B7} 3 of 5")
-        #expect(PondTabStatus.line(for: duck(.working, "Working"), activity: "Editing auth.ts\u{2026}") == "Working \u{00B7} editing auth.ts")
-        #expect(PondTabStatus.line(for: duck(.working, "Working"), activity: "Starting\u{2026}") == "Working")
-        #expect(PondTabStatus.line(for: duck(.waiting, "Waiting on you")) == "Needs you")
+        let working = ChatStatus(working: true, busy: true, recent: true)
+        let needs = ChatStatus(working: false, busy: true, needsYou: .init(reason: .approval), recent: true)
+        #expect(PondTabStatus.line(for: duck(.idle, "Idle"), status: working) == "Working")
+        #expect(PondTabStatus.line(for: duck(.idle, "Idle"), status: working, activity: "Editing auth.ts\u{2026}") == "Working \u{00B7} editing auth.ts")
+        #expect(PondTabStatus.line(for: duck(.idle, "Idle"), status: working, activity: "Starting\u{2026}") == "Working")
+        #expect(PondTabStatus.line(for: duck(.idle, "Idle"), status: needs) == "Needs you")
         #expect(PondTabStatus.line(for: duck(.idle, "Idle \u{00B7} 4m ago")) == "Idle \u{00B7} 4m")
         #expect(PondTabStatus.line(for: duck(.off, "Closed")) == "Closed")
     }
@@ -68,7 +69,8 @@ import Testing
             thread("s-off", title: "Old spike", state: .idle)
         ])
         let strip = PondWorkspaceStrip(roster: roster, place: .chat(sessionId: "s-off", duckId: "off"), items: [], current: nil)
-        let tabs = strip.tabs()
+        let working = ChatStatus(working: true, busy: true, recent: true)
+        let tabs = strip.tabs(status: { $0.id == "a" ? working : nil })
         let pip = tabs.first { $0.item == .duck("a") }
         #expect(pip?.title == "Fix login")
         #expect(pip?.status == "Pip \u{00B7} Working")
@@ -77,7 +79,7 @@ import Testing
         #expect(off?.title == "Old spike")
         #expect(off?.status == "Closed")
         let open = PondWorkspaceStrip(roster: roster, place: .chat(sessionId: "s-a", duckId: "a"), items: [], current: nil)
-        #expect(open.tabs(activity: "Editing auth.ts\u{2026}").first?.status == "Pip \u{00B7} Working \u{00B7} editing auth.ts")
+        #expect(open.tabs(activity: "Editing auth.ts\u{2026}", status: { _ in working }).first?.status == "Pip \u{00B7} Working \u{00B7} editing auth.ts")
     }
 
     @Test func aMissingNameIsNotWornEvenOpen() throws {
@@ -100,7 +102,7 @@ import Testing
             PondDuck(id: "b", name: "Bo", currentSessionId: "s-b", state: .working)
         ])
         let strip = PondWorkspaceStrip(roster: roster, place: .chat(sessionId: "s-a", duckId: "a"), items: [], current: nil)
-        let tabs = strip.tabs(activity: "Running tests\u{2026}")
+        let tabs = strip.tabs(activity: "Running tests\u{2026}", status: { _ in ChatStatus(working: true, busy: true, recent: true) })
         #expect(tabs.first { $0.item == .duck("a") }?.status == "Working \u{00B7} running tests")
         #expect(tabs.first { $0.item == .duck("b") }?.status == "Working")
     }

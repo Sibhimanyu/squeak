@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
+  chatStatusWire,
   classify,
   isBusyStatus,
   isWaitingStatus,
@@ -49,7 +50,8 @@ describe("classify: reasons", () => {
     ["retired error", { status: "error", retired: true }, null],
     ["approval beats looping", { status: "awaiting_approval", looping: {} }, "approval"],
     ["looping beats stalled", { status: "working", looping: {}, stalled: true }, "looping"],
-    ["stalled beats failed", { status: "error", stalled: true }, "stalled"],
+    ["a stall needs the Duck's own turn open", { status: "error", stalled: true }, "failed"],
+    ["finished with a silent Duck-level stall flag is not stalled", { status: "finished", stalled: true }, null],
     ["idle", { status: "idle" }, null],
     ["unknown string", { status: "whatever" }, null],
   ];
@@ -72,10 +74,37 @@ describe("classify: activity, busy, recent", () => {
     expect(classify({ status: "error", errorSeenAt: ago(1) }, ctx).activity).toBe("idle");
     expect(classify({ status: "idle" }, ctx).activity).toBe("idle");
   });
-  it("a running duckling keeps an idle chat working and busy", () => {
-    const c = classify({ status: "finished", ducklingsRunning: 2 }, ctx);
-    expect(c.activity).toBe("working");
+  it("a finished turn with a Duckling running is not working: idle, turn closed, ducklingsRunning 1, still busy", () => {
+    const c = classify({ status: "finished", ducklingsRunning: 1 }, ctx);
+    expect(c.activity).toBe("idle");
+    expect(c.turnOpen).toBe(false);
+    expect(c.ducklingsRunning).toBe(1);
     expect(c.busy).toBe(true);
+    expect(chatStatusWire(c)).toMatchObject({ working: false, turnOpen: false, ducklingsRunning: 1 });
+  });
+  it("an open turn reports turnOpen and working, with or without Ducklings", () => {
+    expect(classify({ status: "working" }, ctx)).toMatchObject({
+      turnOpen: true,
+      activity: "working",
+      ducklingsRunning: 0,
+    });
+    expect(classify({ status: "working", ducklingsRunning: 1 }, ctx)).toMatchObject({
+      turnOpen: true,
+      activity: "working",
+    });
+    expect(chatStatusWire(classify({ status: "idle" }, ctx))).not.toHaveProperty("ducklingsRunning");
+  });
+  it("a silent Duckling is its own stall, never the Duck's", () => {
+    const stalledDuckling = { taskId: "t1", title: "Review", since: ago(200_000) };
+    const c = classify({ status: "finished", ducklingsRunning: 1, stalledDuckling }, ctx);
+    expect(c.needsYou).toBeUndefined();
+    expect(c.activity).toBe("idle");
+    expect(chatStatusWire(c).stalledDuckling).toEqual(stalledDuckling);
+  });
+  it("an open silent turn is the Duck's stall", () => {
+    const c = classify({ status: "working", stalled: true, ducklingsRunning: 1 }, ctx);
+    expect(c.needsYou?.reason).toBe("stalled");
+    expect(c.stalledDuckling).toBeUndefined();
   });
   it("busy follows the native busy set", () => {
     expect(classify({ status: "idle" }, ctx).busy).toBe(false);
@@ -103,13 +132,13 @@ describe("rollup", () => {
     expect(rollup([])).toEqual({ activity: "idle", working: 0, needsYou: 0 });
     expect(rollup([c({ status: "finished" }), c({ status: "idle" })]).activity).toBe("idle");
   });
-  it("counts working and a duckling-held chat as working", () => {
+  it("counts only a chat with its own turn running as working (Ducklings alone do not)", () => {
     const r = rollup([
       c({ status: "working" }),
       c({ status: "finished", ducklingsRunning: 2 }),
       c({ status: "finished" }),
     ]);
-    expect(r).toEqual({ activity: "working", working: 2, needsYou: 0 });
+    expect(r).toEqual({ activity: "working", working: 1, needsYou: 0 });
   });
   it("needs you wins over working and error", () => {
     const r = rollup([

@@ -23,6 +23,7 @@
   "chatStatus": {
     "working": false,
     "busy": false,
+    "turnOpen": false,
     "needsYou": {
       "reason": "failed",
       "since": "2026-12-01T09:00:00.000Z"

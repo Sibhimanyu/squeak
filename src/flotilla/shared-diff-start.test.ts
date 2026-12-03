@@ -201,10 +201,9 @@ describe("a member reads the changes of someone else's thread", () => {
     });
   });
 
-  it("a viewer may read the changes", async () => {
-    const { requestId } = await V.service.requestDiff(pondId, threadId, "src/a.ts");
-    expect(await A.bridge.runCommands(pondId)).toEqual([expect.objectContaining({ ok: true, kind: "diff" })]);
-    expect((await V.service.diffResult(pondId, threadId, requestId))!.patch?.text).toContain("+b");
+  it("a viewer reads no code: a Viewer never runs own Ducks, so the Pond is remote for them (26.1b)", async () => {
+    expect(V.service.accessOf(pondId)).toBe("remote");
+    await expect(V.service.requestDiff(pondId, threadId, "src/a.ts")).rejects.toThrow(/remote pond/);
   });
 
   it("the Owner stops a Duck on a Member's Mac; a Member or Viewer cannot, on the wire or by hand", async () => {

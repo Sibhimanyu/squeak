@@ -18,6 +18,10 @@ export const POND_CHANGES_TTL_MS = 4_000;
 /** A held answer older than this is not served stale: the reader waits for a new one. */
 export const POND_CHANGES_MAX_STALE_MS = 120_000;
 const PARALLEL = 8;
+/** Git processes the Pond list runs at once, across every Pond and worktree: the rest wait their turn. */
+export const POND_CHANGES_GIT_WIDTH = 3;
+/** Bytes read from a new file to count its lines; the list shows a count, not the whole of a huge file. */
+const UNTRACKED_READ_BYTES = 1024 * 1024;
 
 export interface PondChangeGroup {
   files: ChangeFile[];
@@ -51,13 +55,57 @@ export interface PondChangesReply {
 
 export type RunGit = (dir: string, args: string[]) => Promise<string>;
 
-const defaultRunGit: RunGit = async (dir, args) => {
-  // `-C dir` (not cwd) as before; a failed run throws with stdout, stderr and code attached.
-  const full = ["-C", dir, "-c", "core.quotepath=off", ...args];
-  const r = await defaultGit.run(process.cwd(), full, { maxBuffer: 16 * 1024 * 1024, timeout: 10_000 });
-  if (!r.ok) throw gitFailure(full, r);
-  return r.stdout;
-};
+/** Runs at most `width` tasks at once; the rest queue in order. */
+export function createGate(width: number): <T>(task: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  const release = (): void => {
+    active -= 1;
+    waiting.shift()?.();
+  };
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (active >= width) await new Promise<void>((resolve) => waiting.push(resolve));
+    active += 1;
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  };
+}
+
+// One gate for the whole host: a Pond with hundreds of changed files, or many Ponds read at once, used to start
+// dozens of git processes together (45 s for 500 new files), starving every other route of CPU and spawn slots.
+const gitGate = createGate(POND_CHANGES_GIT_WIDTH);
+
+const defaultRunGit: RunGit = (dir, args) =>
+  gitGate(async () => {
+    // `-C dir` (not cwd) as before; a failed run throws with stdout, stderr and code attached.
+    const full = ["-C", dir, "-c", "core.quotepath=off", ...args];
+    const r = await defaultGit.run(process.cwd(), full, { maxBuffer: 16 * 1024 * 1024, timeout: 10_000 });
+    if (!r.ok) throw gitFailure(full, r);
+    return r.stdout;
+  });
+
+/** Line count of one new file read in-process (what `git diff --no-index --numstat` reports, without a process). */
+export async function countUntrackedLines(dir: string, rel: string): Promise<{ insertions: number; binary: boolean }> {
+  const file = path.resolve(dir, rel);
+  const st = await fs.promises.lstat(file);
+  if (!st.isFile()) return { insertions: 0, binary: false };
+  const handle = await fs.promises.open(file, "r");
+  try {
+    const buf = Buffer.alloc(Math.min(st.size, UNTRACKED_READ_BYTES));
+    const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+    const data = buf.subarray(0, bytesRead);
+    if (data.subarray(0, 8000).includes(0)) return { insertions: 0, binary: true };
+    let lines = 0;
+    for (const byte of data) if (byte === 10) lines += 1;
+    if (bytesRead > 0 && data[bytesRead - 1] !== 10) lines += 1;
+    return { insertions: lines, binary: false };
+  } finally {
+    await handle.close();
+  }
+}
 
 /**
  * Every Duck's changed files in a Pond, grouped by Duck and Stream, plus Main's uncommitted changes. It reads through
@@ -77,7 +125,11 @@ export class PondChangesReader {
     private readonly deps: { store: NativeStore; room: Room; runGit?: RunGit; now?: () => number; maxFiles?: number },
   ) {
     this.runGit = deps.runGit ?? defaultRunGit;
-    this.reader = new DiffReader({ runGit: this.runGit });
+    // With the real git, new files are counted in-process; a test's injected runGit keeps the git path.
+    this.reader = new DiffReader({
+      runGit: this.runGit,
+      ...(deps.runGit ? {} : { countUntracked: countUntrackedLines }),
+    });
     this.now = deps.now ?? Date.now;
     this.maxFiles = deps.maxFiles ?? POND_CHANGES_MAX_FILES;
   }

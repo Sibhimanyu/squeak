@@ -96,6 +96,17 @@ const ownDuckVerdict = (flagOn: boolean, local: boolean, role: Role, d: Decision
 export const runsOwnDucks = (standing: PondStanding, ctx: Context = {}): boolean =>
   standing.can("run-own-duck", ctx) === true;
 
+/**
+ * What this person may read of a Pond's code: "owner" for the Owner, "git" for someone whose own Mac runs their Ducks
+ * (`run-own-duck`: the flag AND `effectivePolicy(person).runOwnDucks`) in a Pond with a Git remote, else "remote" (no
+ * changes, files or patches leave the Owner's Mac). One source for `accessOf`, the diff gate, thread visibility and the
+ * directory's `access`; a Viewer, or a Member with `runOwnDucks` off, is always "remote".
+ */
+export const accessOfStanding = (
+  standing: PondStanding,
+  gitRemote: string | null | undefined,
+): "owner" | "remote" | "git" => (standing.owner ? "owner" : gitRemote && runsOwnDucks(standing) ? "git" : "remote");
+
 /** The Beta flag on its own (Pond-wide reads that have no person: the Ponds list). */
 export const ownDucksFlag = (): boolean => flag("ownDucks");
 

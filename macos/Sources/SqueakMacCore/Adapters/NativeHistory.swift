@@ -27,26 +27,26 @@ extension NativeHostClient {
     private struct One: Decodable { var session: NativeSession }
 
     /// The chat's turns with the files each changed; 404 on a host that predates checkpoints.
-    public func turns(sessionId: String) async throws -> [NativeTurn] {
+    public func turns(sessionId: NativeSessionId) async throws -> [NativeTurn] {
         try JSONDecoder.native(Turns.self, try await call(NativeRoutes.sessionTurns, sessionId, timeout: 20)).turns
     }
 
     /// Puts the folder's files back to how a turn found them (`start`) or left them (`end`). The chat is not rewound.
-    public func revertFiles(sessionId: String, turn: Int, to: String = "start") async throws {
+    public func revertFiles(sessionId: NativeSessionId, turn: Int, to: String = "start") async throws {
         _ = try await call(
             NativeRoutes.sessionRevert, sessionId,
             body: .object(["turn": .number(Double(turn)), "to": .string(to), "confirm": .bool(true)]), timeout: 60, maybeSent: true)
     }
 
     /// A copy of the chat through `atTurn` (nil: all of it).
-    public func fork(sessionId: String, atTurn: Int?) async throws -> NativeSession {
+    public func fork(sessionId: NativeSessionId, atTurn: Int?) async throws -> NativeSession {
         var body: [String: NativeJSON] = [:]
         if let atTurn { body["atTurn"] = .number(Double(atTurn)) }
         return try JSONDecoder.native(One.self, try await call(NativeRoutes.sessionFork, sessionId, body: .object(body), timeout: 60, maybeSent: true)).session
     }
 
     /// Edits an earlier message: a fork from the turn before it, with the new text sent there.
-    public func edit(sessionId: String, turn: Int, text: String, revertFiles: Bool) async throws -> NativeSession {
+    public func edit(sessionId: NativeSessionId, turn: Int, text: String, revertFiles: Bool) async throws -> NativeSession {
         let body: NativeJSON = .object(["turn": .number(Double(turn)), "text": .string(text), "revertFiles": .bool(revertFiles)])
         return try JSONDecoder.native(One.self, try await call(NativeRoutes.sessionEdit, sessionId, body: body, timeout: 90, maybeSent: true)).session
     }

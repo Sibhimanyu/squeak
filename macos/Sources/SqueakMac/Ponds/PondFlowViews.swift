@@ -21,44 +21,9 @@ final class PondOrigin {
     func pondOpened(_ key: String) { stack.pondOpened(key) }
 
     static func ducklingTab(_ ref: DucklingRef) -> String { "duckling:\(ref.session.stringValue):\(ref.taskId)" }
-
-    /// Back to the page of the pond a tab was opened from.
-    func goBack(to origin: PondOriginStack.Origin) {
-        RoomViewPref.shared.set(origin.page, for: origin.pond)
-        returning = true
-        AppModel.shared.openPondHome(origin.pond)
-        returning = false
-    }
-    /// True while `goBack` sets the route.
-    private(set) var returning = false
 }
 
 extension AppModel {
-    /// What the pond's centre shows now, read from the live state (the page preference, the open Duck, the selected item tab).
-    func liveCentre(pond: String) -> PondCentre {
-        var duck: String?
-        if let s = selectedSession, WorkPaneActions.isDuckView(s), PondsModel.shared.key(of: s) == pond {
-            duck = PondCentre.liveDuck(selected: s.duckId ?? s.key.stringValue, location: baseLocation, selectedKey: s.key)
-        }
-        let item = PondWorkspace(pond: pond).flatMap { tabStore.currentPondItem($0.project.id) }
-        // The New duck page is its own centre state: it is open when the creation page is, in the pond it was opened from.
-        let composing = focus.composePage == .newThread && (location.pondKey ?? selectedSession.flatMap { PondsModel.shared.key(of: $0) }) == pond
-        return PondCentre(page: RoomViewPref.shared.mode(for: pond), duck: duck, item: item, newDuck: composing)
-    }
-
-    /// The one way the pond's centre changes: the switch, the swipe, Esc and a deep link each hand in an event on
-    /// `PondCentre`, and the difference is carried out here, never by writing the page preference from a view.
-    func applyCentre(pond: String, openDuck: (String) -> Void = { _ in }, _ event: (inout PondCentre) -> Void) {
-        let old = liveCentre(pond: pond)
-        var next = old
-        event(&next)
-        let e = next.effects(from: old)
-        if let page = e.page { RoomViewPref.shared.set(page, for: pond) }
-        if e.deselectItem { leavePondItem(pond: pond) }
-        if let duck = e.openDuck { openDuck(duck) }
-        if e.leaveDuck || e.closeNewDuck { openPondHome(pond) }
-    }
-
     /// Opens a thread as a tab, remembering the pond page it was opened from so closing it comes back.
     func openFromPond(_ key: SessionKey, pond: String?, page: PondPage) {
         if let pond { PondOrigin.shared.opened(tab: key.stringValue, pond: pond, page: page) }
@@ -81,7 +46,7 @@ extension AppModel {
         guard let s = pondDuckSession(target.duck) else { return false }
         if let pond {
             // One source of truth: the deep link is an event on the pond's centre (PondCentre), which opens the Duck's chat.
-            applyCentre(pond: pond, openDuck: { _ in openFromPond(s.key, pond: pond, page: page) }) { $0.deepLink(duck: s.duckId ?? s.key.stringValue) }
+            PondCentreStore.shared.send(.deepLink(duck: s.duckId ?? s.key.stringValue), pond: pond, openDuck: { _ in openFromPond(s.key, pond: pond, page: page) })
         } else {
             openFromPond(s.key, pond: pond, page: page)
         }
@@ -114,8 +79,11 @@ final class PondPanState {
     private(set) var mode = Mode.rest
     /// The strip's position while dragging or gliding.
     private(set) var position = 0.0
-    /// The page the strip rests on while at rest (follows `RoomViewPref` through `reconcile`).
-    private(set) var restPage = PondPage.dashboard
+    /// The Pond whose page the strip rests on: at rest it draws `PondCentreStore`'s page for it, never a copy.
+    let key: String
+    var restPage: PondPage { PondCentreStore.shared.page(of: key) }
+
+    init(key: String) { self.key = key }
     /// The view whose display drives the spring (the swipe monitor sits in the window).
     @ObservationIgnored weak var host: NSView?
     @ObservationIgnored private var spring: SwipeSpring?
@@ -132,11 +100,11 @@ final class PondPanState {
     /// True between the pond page appearing and leaving; while false the state may be stale against the page preference.
     var isMounted = false
 
-    func mount(page: PondPage) { stopSpring(); mode = .rest; restPage = page }
+    func mount() { stopSpring(); mode = .rest }
 
     /// The pond page left the screen (a pond page mounts only while shown, this state outlives it): whatever was in flight
     /// can never finish, so rest on `page`, or the next mount finds the Room slid off screen.
-    func unmount(page: PondPage) { mount(page: page); isMounted = false }
+    func unmount() { mount(); isMounted = false }
 
     /// The fingers moved the strip to `p`: it follows at once, and a spring still in flight stops where it is.
     func track(_ p: Double) {
@@ -155,7 +123,7 @@ final class PondPanState {
     private func run(_ s: SwipeSpring, page: PondPage?, done: (() -> Void)?) {
         stopSpring()
         guard !Motion.reduceMotion, let host, host.window != nil else {
-            mode = .rest; if let page { restPage = page }; done?(); return
+            mode = .rest; done?(); return
         }
         mode = .gliding; position = s.from
         spring = s; springPage = page; springStart = CACurrentMediaTime(); finished = done
@@ -174,7 +142,6 @@ final class PondPanState {
             let page = springPage, done = finished
             stopSpring()
             position = s.target; mode = .rest
-            if let page { restPage = page }
             done?()
         } else {
             position = s.position(at: t)
@@ -194,7 +161,7 @@ final class PondPanState {
 
     /// The page changed from outside the gesture (the switch, the header control, Esc, a deep link, the way back from a tab):
     /// the strip springs to it from where it is drawn, with the speed it already has.
-    func reconcile(page: PondPage) {
+    func glide(to page: PondPage) {
         guard mode != .dragging else { return }
         if mode == .rest, restPage == page { return }
         if mode == .gliding, springPage == page { return }
@@ -220,8 +187,8 @@ final class PondPanStore {
     func state(for key: String) -> PondPanState {
         // The page preference can change while the pond page is not on screen (the switch pressed inside a Duck, Esc, a way
         // back): a state that is not mounted always rests on the preference, never on where it was left (PondCentre.stripPage).
-        if let s = states[key] { if !s.isMounted { s.mount(page: RoomViewPref.shared.mode(for: key)) }; return s }
-        let s = PondPanState(); s.mount(page: RoomViewPref.shared.mode(for: key)); states[key] = s
+        if let s = states[key] { if !s.isMounted { s.mount() }; return s }
+        let s = PondPanState(key: key); s.mount(); states[key] = s
         return s
     }
 }
@@ -275,7 +242,7 @@ struct PondSpace<Dashboard: View>: View {
     }
 
     var body: some View {
-        let page = RoomViewPref.shared.mode(for: key)
+        let page = PondCentreStore.shared.page(of: key)
         GeometryReader { geo in
             let w = geo.size.width
             ZStack {
@@ -294,23 +261,15 @@ struct PondSpace<Dashboard: View>: View {
         }
         .clipped()
         .background(PondSwipeMonitor(
-            current: { RoomViewPref.shared.mode(for: key) }, pan: pan,
+            current: { PondCentreStore.shared.page(of: key) }, pan: pan,
             trackingEnabled: !reduceMotion, update: { if visible { update($0) } }))
-        .onChange(of: page) { _, new in pan.reconcile(page: new) }
-        // However a spring ends (settled, cancelled, interrupted), the strip at rest shows the page the centre holds.
-        .onChange(of: pan.mode) { _, mode in
-            let held = RoomViewPref.shared.mode(for: key)
-            if mode == .rest, pan.restPage != held { pan.reconcile(page: held) }
-        }
-        .onDisappear { pan.unmount(page: RoomViewPref.shared.mode(for: key)) }
-        .onAppear { pan.isMounted = true; pan.reconcile(page: RoomViewPref.shared.mode(for: key)) }
+        .onDisappear { pan.unmount() }
+        .onAppear { pan.isMounted = true }
         .task { await runHint() }
     }
 
-    private func switchTo(_ page: PondPage) { RoomViewPref.shared.set(page, for: key) }
-
     private func update(_ u: PondDrag.Update) {
-        let page = RoomViewPref.shared.mode(for: key)
+        let page = PondCentreStore.shared.page(of: key)
         switch u {
         case .track(let p):
             guard !reduceMotion else { return }
@@ -327,8 +286,8 @@ struct PondSpace<Dashboard: View>: View {
             UserDefaults.standard.set(swipes, forKey: PondHintStore.swipesKey)
             // PondCentre holds the new page first (the switch, Esc, a deep link and a reopen all read it); the strip then springs
             // on from where the fingers left it, at their speed, to the page the centre actually holds, never to a page it refused.
-            AppModel.shared.applyCentre(pond: key) { $0.swipe(to: target) }
-            pan.release(to: RoomViewPref.shared.mode(for: key), from: from, towardPointsPerSecond: v, width: width)
+            PondCentreStore.shared.send(.swipe(to: target), pond: key)
+            pan.release(to: PondCentreStore.shared.page(of: key), from: from, towardPointsPerSecond: v, width: width)
         }
     }
 
@@ -341,7 +300,7 @@ struct PondSpace<Dashboard: View>: View {
         guard PondSwipeHint(visits: n, swipes: swipes).peeks(reduceMotion: reduceMotion) else { return }
         try? await Task.sleep(for: .seconds(PondSwipeHint.peekDelay))
         if Task.isCancelled { return }
-        await pan.peek(page: RoomViewPref.shared.mode(for: key), width: width)
+        await pan.peek(page: PondCentreStore.shared.page(of: key), width: width)
     }
 }
 
@@ -369,7 +328,7 @@ struct PondSwipeMonitor: NSViewRepresentable {
 
     final class Watcher: NSView {
         var current: () -> PondPage = { .dashboard }
-        var pan = PondPanState()
+        var pan = PondPanState(key: "")
         var update: (PondDrag.Update) -> Void = { _ in }
         var trackingEnabled = true
         private var swipe = PondDrag()

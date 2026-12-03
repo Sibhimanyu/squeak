@@ -252,7 +252,7 @@ final class NewThreadState {
                 started = made.ok
                 // The new Duck's page opens (never the Pond page it was started from).
                 if let thread = made.thread, made.ok {
-                    opened = model.openStartedPondThread(thread, pondId: pond.pondId)
+                    opened = await model.openStartedPondThread(thread, pondId: pond.pondId, firstMessage: text)
                     openedThread = (pond.pondId, thread.id)
                 }
                 problem = started ? nil : (ponds.note ?? "That didn\u{2019}t go through")

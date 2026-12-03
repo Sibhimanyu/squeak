@@ -495,7 +495,7 @@ struct PondRoomView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
+        // No ground of its own: the centre column's one ground (`pondWashGround`) shows through, so the wash fades on under the bar.
         // Files dropped anywhere in the room are attached to the next message.
         .dropDestination(for: URL.self) { urls, _ in room.tray.add(urls); return !urls.isEmpty }
         .task(id: projectId) { await room.run(host: model.nativeHost) }
@@ -707,7 +707,7 @@ struct PondRoomView: View {
     // MARK: Unread (19.7)
 
     /// The Room is the shown page of its Pond.
-    private var shown: Bool { key.map { RoomViewPref.shared.mode(for: $0) == .room } ?? true }
+    private var shown: Bool { key.map { PondCentreStore.shared.page(of: $0) == .room } ?? true }
     /// The person can see the Room right now: window visible, nothing laid over it, the Room the shown page.
     private var reading: Bool { workbenchVisible && model.windowVisible && shown }
 

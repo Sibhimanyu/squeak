@@ -37,7 +37,7 @@ import Testing
         _ = d.reduce(slow, now: t0)
         _ = d.reduce(slow, now: t0.addingTimeInterval(10))
         #expect(d.reduce(slow, now: t0.addingTimeInterval(20)).status == .connected)
-        #expect(d.reduce(slow, now: t0.addingTimeInterval(31)).status == .degraded("Squeak is not answering"))
+        #expect(d.reduce(slow, now: t0.addingTimeInterval(91)).status == .degraded("Squeak is not answering"))
     }
 
     @Test func aSuccessInTheMiddleClearsTheCount() {
@@ -70,5 +70,32 @@ import Testing
     @Test func neverConnectedReportsAtOnce() {
         var d = HealthDebounce()
         #expect(d.reduce(h(.daemonDown), now: t0).status == .daemonDown)
+    }
+
+    @Test func aHostStallOfTwentyThenSixteenThenNineSecondsRidesThrough() {
+        var d = HealthDebounce()
+        _ = d.reduce(h(.connected), now: t0)
+        let slow = h(.degraded("Squeak is not answering"))
+        // 8 s timeouts back to back across a 45 s git stall: still connected.
+        for step in stride(from: 0.0, through: 45.0, by: 8.0) {
+            #expect(d.reduce(slow, now: t0.addingTimeInterval(step)).status == .connected)
+        }
+    }
+
+    @Test func hostDownIsReportedAtOnce() {
+        var d = HealthDebounce()
+        _ = d.reduce(h(.connected), now: t0)
+        let down = h(.degraded(ConnectionStatus.hostDownReason))
+        #expect(d.reduce(down, now: t0.addingTimeInterval(1)).status == down.status)
+    }
+
+    @Test func onlyAMissingServiceBlocksReplies() {
+        #expect(!ConnectionStatus.connected.blocksReplies)
+        #expect(!ConnectionStatus.degraded("Squeak is not answering").blocksReplies)
+        #expect(!ConnectionStatus.degraded("Unexpected response (HTTP 500)").blocksReplies)
+        #expect(ConnectionStatus.daemonDown.blocksReplies)
+        #expect(ConnectionStatus.tokenMissing.blocksReplies)
+        #expect(ConnectionStatus.degraded(ConnectionStatus.hostDownReason).blocksReplies)
+        #expect(ConnectionStatus.degraded(ConnectionStatus.tokenRejectedReason).blocksReplies)
     }
 }

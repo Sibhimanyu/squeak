@@ -179,6 +179,27 @@ final class AppModel {
         focusCache = (loc, revision, f)
         return f
     }
+    @ObservationIgnored private var screenCache: (inputs: ScreenInputs, screen: Screen)?
+    /// What the centre shows, resolved once from live state (`Screen`): the Pond on screen, the page, the bar, the wash. Every
+    /// surface reads this and derives nothing from `selectedSession` or the location. Recomputed only when its inputs change.
+    var screen: Screen {
+        let focusPond = focus.pond
+        let chat = selectedSession.map { s in
+            ScreenInputs.Chat(key: s.key, duck: s.duckId ?? s.key.stringValue, pond: PondsModel.shared.key(of: s), isDuckView: WorkPaneActions.isDuckView(s))
+        }
+        let facts = focusPond.map { pond -> ScreenInputs.PondFacts in
+            let workspace = PondWorkspace(pond: pond)
+            return ScreenInputs.PondFacts(
+                hasWorkspace: workspace != nil, hasDuckRow: DuckAvatarRowView.isAvailable(pond: pond, in: PondsModel.shared),
+                page: PondCentreStore.shared.page(of: pond), item: workspace.flatMap { tabStore.currentPondItem($0.project.id) })
+        }
+        let inputs = ScreenInputs(base: baseLocation, artifactLayer: location.isArtifact, focusPond: focusPond, chat: chat,
+                                  newLayout: MacLayoutPreference.shared.isNew, facts: facts)
+        if let c = screenCache, c.inputs == inputs { return c.screen }
+        let s = Screen.resolve(inputs)
+        screenCache = (inputs, s)
+        return s
+    }
     /// Back and forward (⌘[ ⌘]) over locations, pond pages included.
     private(set) var navHistory = NavHistory<WorkbenchLocation>()
     /// The last chat per pond and per workspace: opening a pond returns there.
@@ -417,12 +438,13 @@ final class AppModel {
         select(key)
     }
 
-    /// Opens the tab of the chat the person chose: a Duck closed this run shows again. Nothing is saved (the Open Ducks are the
-    /// tabs); the daemon's flag is not set here (08.3b).
+    /// Opens the tab of the chat the person chose: a Duck closed this run shows again, and a Closed Duck of this Mac's own Pond
+    /// is set Open (`openDuckOnShow`, 08.4). Nothing is saved (the Open Ducks are the tabs).
     private func registerTab(_ key: SessionKey) {
         guard let s = session(key) else { return }
         let pond = tabPond(of: s)
         guard !pond.isEmpty else { if !pendingTabOpens.contains(key) { pendingTabOpens.append(key) }; return }
+        openDuckOnShow(s)
         tabStore.open(.of(s), in: pond)
     }
 
@@ -743,7 +765,7 @@ final class AppModel {
             }
         case .notify(let n):
             guard !captureMode else { return }
-            let displayed = screen.isLookingAt(n.key.stringValue)
+            let displayed = chatLook.isLookingAt(n.key.stringValue)
             // Unread whether or not a banner is shown: the menu's dot is about the update, not the banner.
             if !displayed, let id = n.id { noteUnread(n.key, id: id, at: n.at ?? Date()) }
             guard settings.notificationsEnabled else { return }
@@ -855,13 +877,13 @@ final class AppModel {
     }
 
     func isUnread(_ s: HostSession) -> Bool {
-        if screen.reads(s.key.stringValue) { return false }
+        if chatLook.reads(s.key.stringValue) { return false }
         return seenLog.isUnread(s)
     }
 
     /// What the person is looking at, from the one rule (`ChatLook`): the window's key state, whether the centre is a chat
     /// (not a pond page, not a file or diff tab over the Duck), and whether the thread is near its bottom.
-    private var screen: ChatLook {
+    private var chatLook: ChatLook {
         if captureMode { return ChatLook(centreChat: lastChat?.stringValue, windowKey: true, nearBottom: true) }
         var itemOpen = false
         if let s = selectedSession, let pond = PondsModel.shared.key(of: s), let workspace = PondWorkspace(pond: pond) {
@@ -898,7 +920,7 @@ final class AppModel {
     /// behind what is drawn; a chat left behind keeps the turn it had read, so only a NEW finish makes it unread.
     private func settleSeen() {
         guard !captureMode, !demoMode else { return }
-        let now = screen
+        let now = chatLook
         let s = now.visibleChat.flatMap { SessionKey(stringValue: $0) }.flatMap { session($0) }
         guard readTracker.settle(now, available: s != nil) != nil, let s else { return }
         // Looking at a failed chat is seeing its failure: the host stops counting it under Needs you (the same moment the
@@ -911,7 +933,7 @@ final class AppModel {
 
     private func markSelectedDisplayed() {
         settleSeen()
-        guard let key = lastChat, let loaded = selectedLoadedAt, unread.hasUnread(key), screen.isLookingAt(key.stringValue) else { return }
+        guard let key = lastChat, let loaded = selectedLoadedAt, unread.hasUnread(key), chatLook.isLookingAt(key.stringValue) else { return }
         unread.markRead(key, through: loaded)
         saveUnread()
     }
@@ -963,7 +985,7 @@ final class AppModel {
     /// chat. Resigning active, a pond page or no chat is `nil`.
     private func syncFocus(force: Bool = false) {
         guard !demoMode, !captureMode else { return }
-        let front = screen.visibleChat.flatMap { SessionKey(stringValue: $0) }
+        let front = chatLook.visibleChat.flatMap { SessionKey(stringValue: $0) }
         let id = front.flatMap { $0.provider == "squeak-native" ?$0.hostSessionId : nil }
         // A repeat of `nil` is not worth a request; a repeat of a chat is the heartbeat.
         guard force ? id != nil : id != sentFocus else { return }
@@ -1008,7 +1030,7 @@ final class AppModel {
     func isOffline(for session: HostSession) -> Bool {
         guard session.source == .squeak else { return !isConnected }
         guard let h = adapterHealths["squeak-native"] else { return !isConnected }
-        return h.status != .connected
+        return h.status.blocksReplies
     }
 
     /// The service this chat needs is answering, so a reply can be sent now.
@@ -1254,12 +1276,12 @@ final class AppModel {
     }
 
     /// A pond's page (home, a thread, settings, Archived). Opening a pond's home on its own forgets where a pond opened
-    /// from a thread should return to; `PondOrigin.goBack` is the way back that keeps it.
-    func openPond(_ route: PondRoute) {
+    /// from a thread should return to; a `.goBack` Centre event is the way back that keeps it (`keepOrigin`).
+    func openPond(_ route: PondRoute, keepOrigin: Bool = false) {
         let old = location
         if case .home(let key) = route { leavePondItem(pond: key) }
         location = route.location
-        if case .pondHome = location, location != old, !PondOrigin.shared.returning { PondOrigin.shared.clear() }
+        if case .pondHome = location, location != old, !keepOrigin { PondOrigin.shared.clear() }
     }
 
     func openPondHome(_ key: String) { openPond(.home(project: key)) }
@@ -2058,7 +2080,7 @@ final class AppModel {
         if demoMode { return .notSent(reason: "Demo data: nothing is sent.") }
         lastUsed = key
         defaults.set(key.stringValue, forKey: "lastUsed")
-        if fromRoom { nativeAdapter.roomSends.record(from: key.hostSessionId.replacingOccurrences(of: NativeAdapter.keyPrefix, with: ""), to: "room") }
+        if fromRoom { nativeAdapter.roomSends.record(from: (NativeSessionId(key: key)?.rawValue ?? key.hostSessionId), to: "room") }
         readOnSend(key)
         let clearsDraft = DraftPolicy.clearsDraft(answering: answering, requested: clearsDraft)
         if key == lastChat, clearsDraft { draftTask?.cancel(); draft = "" }
@@ -2099,7 +2121,7 @@ final class AppModel {
             if settled.refreshPending, let s = target { await refreshNativePending(s) }
         }
         // A chat that sat in Main moved to its own branch with this message: open the new chat.
-        if case .accepted = result, let to = nativeAdapter.moved.take(from: key.hostSessionId.replacingOccurrences(of: NativeAdapter.keyPrefix, with: "")) {
+        if case .accepted = result, let to = nativeAdapter.moved.take(from: (NativeSessionId(key: key)?.rawValue ?? key.hostSessionId)) {
             await openMovedChat(from: key, to: to)
         }
         // A send that did not go: the chat is not working after all.
@@ -2702,7 +2724,7 @@ extension AppModel {
     /// What opens under a tool row (its output, an edit's diff) is not in the timeline: it is read from the stored rows for the
     /// newest turns and filed by step id. It decorates steps that exist; it never adds or removes one.
     func scheduleDetails(_ s: HostSession) {
-        guard native.detailsTask == nil, let hid = Self.hostId(s.key) else { return }
+        guard native.detailsTask == nil, let hid = NativeSessionId(key: s.key) else { return }
         native.detailsTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(800))
             guard let self else { return }

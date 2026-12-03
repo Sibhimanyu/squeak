@@ -64,8 +64,18 @@ export interface ChatStatusInput {
   updatedAt?: string | null | undefined;
   /** The caller measured that the turn is hanging. */
   stalled?: boolean | undefined;
-  /** Running background helpers (Ducklings): they keep a chat working. */
+  /** Running background helpers (Ducklings). They never make the Duck itself "working": only its own turn does. */
   ducklingsRunning?: number | undefined;
+  /** A running Duckling has been silent past the stall limit (the caller measured it). It does not stall the Duck. */
+  stalledDuckling?: StalledDuckling | undefined;
+}
+
+/** A Duckling (background helper) that has made no progress past the stall limit; the stall belongs to it, not to its Duck. */
+export interface StalledDuckling {
+  taskId: string;
+  title: string;
+  /** ISO time of the Duckling's last sign of life. */
+  since?: string;
 }
 
 export interface ChatStatusContext {
@@ -76,6 +86,11 @@ export interface ChatClassification {
   /** A turn is in flight or the chat waits on a person (the native busy set), or a Duckling runs. */
   busy: boolean;
   activity: ChatActivity;
+  /** The Duck's own turn is open (running, stopping or waiting on a person). False when only Ducklings run. */
+  turnOpen: boolean;
+  /** Running Ducklings, beside the Duck's own state (0 when none). */
+  ducklingsRunning: number;
+  stalledDuckling?: StalledDuckling;
   needsYou?: { reason: ChatNeedsYouReason; since?: string; urgency?: ChatUrgency };
   /** Last changed within `RECENT_MS` (true when there is no date to judge by). */
   recent: boolean;
@@ -133,7 +148,8 @@ function reasonOf(input: ChatStatusInput, status: string, nowMs: number): ChatNe
   if (status === "awaiting_input" || status === "awaiting_answer") return "question";
   if (status === "finished" && input.asks) return "question";
   if (!input.retired && input.looping && (status === "working" || input.hostState === "working")) return "looping";
-  if (input.stalled) return "stalled";
+  // A stall belongs to what is silent: the Duck's own only while its own turn is open (a silent Duckling is `stalledDuckling`).
+  if (input.stalled && (status === "working" || status === "stopping")) return "stalled";
   if (status === "error" && failureCounts(input, nowMs)) return "failed";
   return null;
 }
@@ -145,14 +161,22 @@ export function classify(input: ChatStatusInput, ctx: ChatStatusContext): ChatCl
   const at = input.updatedAt ? Date.parse(input.updatedAt) : Number.NaN;
   const recent = !Number.isFinite(at) || ctx.nowMs - at <= RECENT_MS;
   const busy = isBusyStatus(status) || status === "awaiting_input" || helpers;
+  // The Duck is working only while its own turn is; Ducklings alone leave it idle with `ducklingsRunning` > 0.
   const activity: ChatActivity = reason
     ? reason === "failed"
       ? "error"
       : "needs_you"
-    : status === "working" || status === "stopping" || helpers
+    : status === "working" || status === "stopping"
       ? "working"
       : "idle";
-  const out: ChatClassification = { busy, activity, recent };
+  const out: ChatClassification = {
+    busy,
+    activity,
+    turnOpen: isBusyStatus(status) || status === "awaiting_input",
+    ducklingsRunning: Math.max(0, input.ducklingsRunning ?? 0),
+    recent,
+  };
+  if (input.stalledDuckling) out.stalledDuckling = input.stalledDuckling;
   if (reason) {
     out.needsYou = {
       reason,
@@ -171,6 +195,8 @@ export function classifyAccessRequest(since?: string | undefined): ChatClassific
   return {
     busy: false,
     activity: "needs_you",
+    turnOpen: false,
+    ducklingsRunning: 0,
     needsYou: since ? { reason: "access", since } : { reason: "access" },
     recent: true,
   };
@@ -180,6 +206,12 @@ export function classifyAccessRequest(since?: string | undefined): ChatClassific
 export interface ChatStatusWire {
   working: boolean;
   busy: boolean;
+  /** The Duck's own turn is open: the step label ("writing") shows only then. */
+  turnOpen: boolean;
+  /** Running Ducklings (omitted when none). With `turnOpen` false the Duck reads Ready with these running. */
+  ducklingsRunning?: number;
+  /** A silent Duckling: its own stall, never the Duck's (omitted when none). */
+  stalledDuckling?: StalledDuckling;
   needsYou?: { reason: ChatNeedsYouReason; since?: string; urgency?: ChatUrgency };
   recent: boolean;
 }
@@ -189,6 +221,9 @@ export function chatStatusWire(c: ChatClassification): ChatStatusWire {
   return {
     working: c.activity === "working",
     busy: c.busy,
+    turnOpen: c.turnOpen,
+    ...(c.ducklingsRunning > 0 ? { ducklingsRunning: c.ducklingsRunning } : {}),
+    ...(c.stalledDuckling ? { stalledDuckling: c.stalledDuckling } : {}),
     ...(c.needsYou ? { needsYou: c.needsYou } : {}),
     recent: c.recent,
   };
