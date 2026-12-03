@@ -83,6 +83,7 @@ export async function startHost(o: {
       SQUEAK_HOST_PORT: String(port),
       SQUEAK_AGENT_SDK_PREFETCH: "off",
       SQUEAK_LOOP_DELAY_FILE: loopFile,
+      SQUEAK_SPAWN_TRACE: "1",
       CLAUDE_CONFIG_DIR: path.join(home, ".claude"),
       CODEX_HOME: path.join(home, ".codex"),
       HTTPS_PROXY: "",
@@ -179,6 +180,8 @@ export interface LoadReport {
   /** Requests the emulated Macs sent, per minute per Mac (scaled back to real time). */
   requestsPerMinutePerMac: number;
   loop: ReturnType<RunningHost["loopDelay"]>;
+  /** Spawns by command and caller in the second half only (the idle part), count per key. */
+  idleSpawns: Record<string, number>;
   /**
    * Git processes the host started during the run (`total`), and how many per minute of the Mac's time in the second half of
    * the run (`steadyPerMinute`: by then every cache is warm and nothing changes, so this is the idle rate). `gh` is counted apart.
@@ -190,6 +193,8 @@ const countSpawns = (loop: LoopDelay | null): { git: number; gh: number } => {
   let git = 0;
   let gh = 0;
   for (const [key, v] of Object.entries(loop?.spawns ?? {})) {
+    // `diff-tree` is the one-time fill of old turns' files (the fixture's turns predate `turn_files`): not an idle cost.
+    if (/^(async|SYNC) git diff-tree(\s|$)/.test(key)) continue;
     if (/^(async|SYNC) git(\s|$)/.test(key)) git += v.count;
     else if (/^(async|SYNC) gh(\s|$)/.test(key)) gh += v.count;
   }
@@ -303,7 +308,8 @@ export async function driveMacs(
   }
   await new Promise((r) => setTimeout(r, (o.seconds * 1000) / 2));
   await new Promise((r) => setTimeout(r, 700)); // the preload writes its counts every 500 ms
-  const midway = countSpawns(h.loopDelay());
+  const midLoop = h.loopDelay();
+  const midway = countSpawns(midLoop);
   await new Promise((r) => setTimeout(r, (o.seconds * 1000) / 2));
   await new Promise((r) => setTimeout(r, 700));
   const finish = countSpawns(h.loopDelay());
@@ -326,6 +332,14 @@ export async function driveMacs(
     routes,
     requestsPerMinutePerMac: requests / o.macs / ((o.seconds * o.speed) / 60),
     loop: h.loopDelay(),
+    idleSpawns: (() => {
+      const out: Record<string, number> = {};
+      for (const [k, v] of Object.entries(h.loopDelay()?.spawns ?? {})) {
+        const n = v.count - (midLoop?.spawns[k]?.count ?? 0);
+        if (n > 0) out[k] = n;
+      }
+      return out;
+    })(),
     spawns: {
       gitTotal: finish.git,
       ghTotal: finish.gh,
@@ -344,7 +358,7 @@ export function formatReport(r: LoadReport): string {
   }
   lines.push(`requests/min/Mac (real time): ${r.requestsPerMinutePerMac.toFixed(1)}`);
   lines.push(
-    `git spawns: ${r.spawns.gitTotal} in the run, ${r.spawns.gitSteadyPerMinute.toFixed(1)}/min in the second half (idle); gh: ${r.spawns.ghTotal}, ${r.spawns.ghSteadyPerMinute.toFixed(1)}/min`,
+    `git spawns: ${r.spawns.gitTotal} in the run, ${r.spawns.gitSteadyPerMinute.toFixed(1)}/min in the second half (idle, one-time turn-file backfill excluded); gh: ${r.spawns.ghTotal}, ${r.spawns.ghSteadyPerMinute.toFixed(1)}/min`,
   );
   if (r.loop) {
     lines.push(
@@ -352,9 +366,14 @@ export function formatReport(r: LoadReport): string {
     );
     if (r.loop.startup)
       lines.push(`start-up loop delay ms: p99 ${r.loop.startup.p99.toFixed(1)} max ${r.loop.startup.max.toFixed(1)}`);
+    lines.push("idle (second half) spawns by command @ caller:");
+    for (const [k, n] of Object.entries(r.idleSpawns)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 20))
+      lines.push(`  ${String(n).padStart(5)}  ${k}`);
     const spawned = Object.entries(r.loop.spawns)
       .sort((a, b) => b[1].ms - a[1].ms)
-      .slice(0, 8);
+      .slice(0, 24);
     lines.push("child processes spawned in the run (count, ms the spawn call held the loop):");
     for (const [k, v] of spawned)
       lines.push(`  ${String(v.count).padStart(5)} ${v.ms.toFixed(0).padStart(6)} ms  ${k}`);

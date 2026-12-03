@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { defaultGit } from "../utils/git.js";
 import { resolveGhBinary } from "./binaries.js";
+import { repoStates } from "./repo-state.js";
 import type { NativeStore } from "./store.js";
 import type { ProjectRow, WorkspaceRow } from "./types.js";
 
@@ -122,6 +123,13 @@ async function runGit(args: string[], timeoutMs: number): Promise<Exec> {
   return { code: r.ok ? 0 : typeof r.code === "number" ? r.code : 1, stdout: r.stdout };
 }
 
+/** `rev-parse --verify --quiet <ref>`: the tip from the ref files when they can say, else git. null when the ref is absent. */
+async function refTip(repo: string, ref: string): Promise<string | null> {
+  const disk = repoStates.refTip(repo, ref);
+  if (disk !== undefined) return disk;
+  return git(repo, ["rev-parse", "--verify", "--quiet", ref]);
+}
+
 async function git(cwd: string, args: string[], timeoutMs = 20_000): Promise<string | null> {
   const r = await runGit(["-C", cwd, ...args], timeoutMs);
   return r.code === 0 ? r.stdout.trim() : null;
@@ -152,7 +160,7 @@ interface Worktree {
 }
 
 async function listWorktrees(repo: string): Promise<Worktree[]> {
-  const out = await git(repo, ["worktree", "list", "--porcelain"]);
+  const out = repoStates.worktreeList(repo) ?? (await git(repo, ["worktree", "list", "--porcelain"]));
   if (!out) return [];
   const list: Worktree[] = [];
   let cur: Worktree | null = null;
@@ -176,7 +184,7 @@ function idOf(...parts: Array<string | null>): string {
 /** The ref a branch must be merged into: the stream's target, else `origin/<default>` when present, else local. */
 async function baseRef(repo: string, base: string): Promise<string | null> {
   for (const ref of [`refs/remotes/origin/${base}`, `refs/heads/${base}`]) {
-    if ((await git(repo, ["rev-parse", "--verify", "--quiet", ref])) !== null) return ref;
+    if ((await refTip(repo, ref)) !== null) return ref;
   }
   return null;
 }
@@ -196,7 +204,7 @@ export async function branchMergeState(
   const repo = project.rootPath;
   const base = target || project.defaultBranch;
   if (!branch || branch === base || branch === project.defaultBranch) return none;
-  const tip = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+  const tip = await refTip(repo, `refs/heads/${branch}`);
   if (!tip) return none;
   const ref = await baseRef(repo, base);
   if (!ref) return { ...none, tip };
@@ -283,7 +291,7 @@ export class DiskCleanup {
     let deleted = del.code === 0;
     if (!deleted && !state.byPullRequest) {
       // `-d` compares with HEAD of the main checkout; history already proved it against the target.
-      const tip = await git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]);
+      const tip = await refTip(repo, `refs/heads/${branch}`);
       if (tip === state.tip && state.merged) {
         const forced = await runGit(["-C", repo, "branch", "-D", "--", branch], 20_000);
         deleted = forced.code === 0;

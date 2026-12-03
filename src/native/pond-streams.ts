@@ -76,6 +76,8 @@ interface PondCache {
   known: KnownCopy[];
   /** Changed lines by folder, for rows and known copies alike. */
   counts: Map<string, { added: number; removed: number }>;
+  /** Per folder: its own state key and when its count was read, so an unchanged folder is not read again. */
+  marks: Map<string, { key: string; at: number }>;
   /** The state key of the Pond's folders when this was read: while it holds, a timer read is skipped. */
   stateKey?: string;
 }
@@ -265,12 +267,16 @@ export class PondStreams {
       }
       if (!fs.existsSync(ws.path)) continue;
       let tip: string | null;
-      try {
-        tip = (
-          await this.runGit(project.rootPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${r.branch}`])
-        ).trim();
-      } catch {
-        tip = null;
+      const onDisk = this.o.runGit ? undefined : this.states.refTip(project.rootPath, `refs/heads/${r.branch}`);
+      if (onDisk !== undefined) tip = onDisk;
+      else {
+        try {
+          tip = (
+            await this.runGit(project.rootPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${r.branch}`])
+          ).trim();
+        } catch {
+          tip = null;
+        }
       }
       if (r.tip === undefined) r.tip = tip;
       else if (r.tip === null || tip !== r.tip) this.retired.delete(id);
@@ -384,7 +390,10 @@ export class PondStreams {
     }
     const stateKey = this.stateKeyOf(pondId) ?? undefined;
     const rows = store.listWorkspaces(pondId);
-    const listed = await this.runGit(project.rootPath, ["worktree", "list", "--porcelain"]);
+    // The working copies are the folders under `.git/worktrees`: read there, no process (an injected runner keeps asking).
+    const listed =
+      (this.o.runGit ? null : this.states.worktreeList(project.rootPath)) ??
+      (await this.runGit(project.rootPath, ["worktree", "list", "--porcelain"]));
     const taken = new Set(rows.map((w) => w.path));
     const rowBranches = new Set(rows.filter((w) => w.state !== "archived").map((w) => w.branch));
     const known: KnownCopy[] = [];
@@ -395,15 +404,39 @@ export class PondStreams {
     }
     const dirs = [...rows.filter((w) => w.state !== "archived").map((w) => w.path), ...known.map((k) => k.path)];
     const counts = new Map<string, { added: number; removed: number }>();
-    for (let i = 0; i < dirs.length; i += DIFF_BATCH) {
+    const before = this.cache.get(pondId);
+    const marks = new Map<string, { key: string; at: number }>();
+    // A folder whose own state is as it was, and whose count is younger than the quiet refresh, keeps its count: one
+    // commit in one Stream reads that Stream, not every folder of the Pond.
+    const stale: string[] = [];
+    for (const dir of dirs) {
+      const key = this.states.stateKey(dir);
+      const mark = before?.marks.get(dir);
+      const kept = before?.counts.get(dir);
+      if (mark && kept && mark.key === key && this.now() - mark.at < POND_QUIET_REFRESH_MS) {
+        counts.set(dir, kept);
+        marks.set(dir, mark);
+      } else stale.push(dir);
+    }
+    for (let i = 0; i < stale.length; i += DIFF_BATCH) {
       await Promise.all(
-        dirs.slice(i, i + DIFF_BATCH).map(async (dir) => {
+        stale.slice(i, i + DIFF_BATCH).map(async (dir) => {
+          const key = this.states.stateKey(dir);
           const c = await readDiffCounts(dir, this.runGit);
-          if (c) counts.set(dir, { added: c.insertions, removed: c.deletions });
+          if (c) {
+            counts.set(dir, { added: c.insertions, removed: c.deletions });
+            marks.set(dir, { key, at: this.now() });
+          }
         }),
       );
     }
-    this.cache.set(pondId, { at: this.now(), known, counts, ...(stateKey !== undefined ? { stateKey } : {}) });
+    this.cache.set(pondId, {
+      at: this.now(),
+      known,
+      counts,
+      marks,
+      ...(stateKey !== undefined ? { stateKey } : {}),
+    });
   }
 
   /** Main first, then the Pond's live Streams by `lastActiveAt` newest first (ties: oldest created first). */

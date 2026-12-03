@@ -96,7 +96,8 @@ function exec(file: string, args: string[], cwd: string, timeout: number): Promi
 }
 
 const GH_TIMEOUT_MS = 5000;
-const PR_CACHE_MS = 30_000;
+/** No pull-request answer, running checks included, is asked of GitHub again sooner than this (unless the branch moved). */
+const PR_CACHE_MS = 60_000;
 /** A settled pull request (merged, closed, open with passing checks) is read again this rarely. */
 const PR_STABLE_CACHE_MS = 300_000;
 /** "No pull request" is asked again after this: someone may open one from a terminal. */
@@ -104,7 +105,9 @@ const PR_NONE_CACHE_MS = 120_000;
 
 const prTtl = (v: PrOutcome): number =>
   !v.pr
-    ? PR_NONE_CACHE_MS
+    ? v.reason === "none"
+      ? PR_NONE_CACHE_MS
+      : PR_CACHE_MS
     : v.pr.state === "open" && (v.pr.checks === "running" || v.pr.mergeable === null)
       ? PR_CACHE_MS
       : PR_STABLE_CACHE_MS;
@@ -176,7 +179,8 @@ export interface GitActionsOptions {
  * (git for the tree, the user's `gh` for the pull request) and runs the one thing it does itself, the merge.
  */
 export class GitActions {
-  private readonly cache = new Map<string, { at: number; value: PrOutcome }>();
+  /** Per folder: the last answer, and the branch and tip it was asked for (a new tip is a new question). */
+  private readonly cache = new Map<string, { at: number; value: PrOutcome; branch: string; tip: string }>();
   private readonly inflight = new Map<string, Promise<PrOutcome>>();
 
   private readonly states: RepoStates;
@@ -339,13 +343,18 @@ export class GitActions {
 
   private pullRequest(key: string, fresh: boolean): Promise<PrOutcome> {
     const hit = this.cache.get(key);
-    if (!fresh && hit && Date.now() - hit.at < prTtl(hit.value)) return Promise.resolve(hit.value);
+    // The branch's tip, from the ref files (no process): a commit or checkout asks GitHub again, nothing else does before
+    // the TTL, and a failed or timed-out answer is kept for it too (a retry every poll would be a `gh` process each).
+    const head = this.states.head(key);
+    const branch = head?.branch ?? "";
+    const tip = head?.sha ?? "";
+    if (!fresh && hit && hit.branch === branch && hit.tip === tip && Date.now() - hit.at < prTtl(hit.value))
+      return Promise.resolve(hit.value);
     const running = this.inflight.get(key);
     if (running) return running;
     const p = this.fetchPr(key).then((value) => {
       this.inflight.delete(key);
-      // A timeout or a gh failure is not worth keeping for 30 s; a real answer is.
-      if (value.pr || value.reason === "none") this.cache.set(key, { at: Date.now(), value });
+      if (value.pr || value.reason !== "gh-missing") this.cache.set(key, { at: Date.now(), value, branch, tip });
       return value;
     });
     this.inflight.set(key, p);
