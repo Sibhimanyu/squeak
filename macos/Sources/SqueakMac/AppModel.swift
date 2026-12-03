@@ -438,12 +438,13 @@ final class AppModel {
         select(key)
     }
 
-    /// Opens the tab of the chat the person chose: a Duck closed this run shows again. Nothing is saved (the Open Ducks are the
-    /// tabs); the daemon's flag is not set here (08.3b).
+    /// Opens the tab of the chat the person chose: a Duck closed this run shows again, and a Closed Duck of this Mac's own Pond
+    /// is set Open (`openDuckOnShow`, 08.4). Nothing is saved (the Open Ducks are the tabs).
     private func registerTab(_ key: SessionKey) {
         guard let s = session(key) else { return }
         let pond = tabPond(of: s)
         guard !pond.isEmpty else { if !pendingTabOpens.contains(key) { pendingTabOpens.append(key) }; return }
+        openDuckOnShow(s)
         tabStore.open(.of(s), in: pond)
     }
 
