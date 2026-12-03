@@ -42,3 +42,7 @@ without a mention wakes no Duck; a direct chat never creates a Task.
 - `start_chat` follows the Pond policy's `startDucks` and posts a line ("Upma started Kiwi to check the tests").
 - Private Ducks leave no Room lines.
 - A direct-chat line names whoever sent the prompt ("…for Asha").
+
+## Amended 2026-12-03
+
+Spec 29 (ADR 0011) replaces RoomTrace's per-turn line: Milestones gather on one Room card per piece of work, in every Pond.

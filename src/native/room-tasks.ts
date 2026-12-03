@@ -894,4 +894,17 @@ export class RoomTasks extends EventEmitter {
     const [hit] = this.turns.activeFor(sessionId);
     return hit ? { projectId: hit[0], task: hit[1] } : null;
   }
+
+  /**
+   * Spec 29: a Milestone of the Duck working this Task (a plan step done, a pull request merged, a release) goes on the
+   * Task's card as one more line in `milestones` (newest last, the latest 20). False when the chat holds no working Task.
+   */
+  addMilestone(sessionId: string, line: string): boolean {
+    const hit = this.workingTaskOf(sessionId);
+    if (!hit) return false;
+    if (!line.trim()) return true;
+    hit.task.milestones = [...(hit.task.milestones ?? []), line].slice(-20);
+    this.save(hit.projectId, hit.task);
+    return true;
+  }
 }

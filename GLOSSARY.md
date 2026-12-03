@@ -15,8 +15,15 @@ One line of work inside a Pond: a branch with its own working copy of the folder
 _Avoid_: Worktree (in user-facing words), workspace
 
 **Room**:
-A Pond's one group chat, where its people and its Ducks talk to each other.
+A Pond's one group chat, where its people and its Ducks talk to each other. It is the Pond's record even when one person
+works alone: every Milestone shows there.
 _Avoid_: Channel, lobby, pond chat
+
+**Milestone**:
+A point in a Duck's work worth the Room's attention: a pull request merged, a release out, a question for a person, or a
+step of its plan done. A Duck's other messages stay in its chat. What its Ducklings do counts as the Duck's. The
+Milestones of one piece of work gather on one card in the Room; only a question for a person gets its own line.
+_Avoid_: Update, status line, progress
 
 **Duck**:
 An AI agent teammate in a Pond that you chat with like a normal session, and that takes up Tasks in the Pond. A Duck is
