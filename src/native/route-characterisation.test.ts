@@ -3494,11 +3494,8 @@ describe("NativeServer canvases, settings, notebook, planner and Stream routes, 
     const base = `/native/projects/${pond.id}/canvases`;
     expect(await json("GET", base)).toMatchObject({ status: 200, body: { canvases: [] } });
     expect(await json("POST", base, {})).toMatchObject({ status: 400, body: { error: "title is required" } });
-    expect(await json("POST", base, { title: "Deck", kind: "nope" })).toMatchObject({
-      status: 400,
-      body: { error: "unknown canvas kind" },
-    });
-    const made = await json("POST", base, { title: "Deck", kind: "deck" });
+    expect(await json("POST", base, { title: "Deck", width: 3 })).toMatchObject({ status: 400 });
+    const made = await json("POST", base, { title: "Deck" });
     expect(made.status).toBe(201);
     plainJson(made.r);
     expect(Object.keys(made.body).sort()).toEqual(["canvas", "detail"]);

@@ -36,15 +36,15 @@ function rig() {
 describe("canvas cards on the done line", () => {
   it("attaches the canvases a Duck made or changed, once, newest first, without the Duck asking", async () => {
     const r = rig();
-    await r.call("canvas_create", { title: "Pitch", kind: "deck" });
-    await r.call("canvas_create", { title: "Logo", kind: "logo" });
+    await r.call("canvas_create", { title: "Pitch" });
+    await r.call("canvas_create", { title: "Logo" });
     await r.call("canvas_add_artboard", { canvas: "pitch", name: "Two", html: "<html><body></body></html>" });
     await r.call("post_to_room", { kind: "done", text: "Finished the deck" });
     const done = r.room.toPosts(r.pid, r.store.roomPosts(r.pid, { limit: 5 }))[0]!;
     expect(done.kind).toBe("done");
-    expect(done.canvases?.map((c) => [c.title, c.kind, c.artboards])).toEqual([
-      ["Pitch", "deck", 2],
-      ["Logo", "logo", 1],
+    expect(done.canvases?.map((c) => [c.title, c.artboards])).toEqual([
+      ["Pitch", 2],
+      ["Logo", 1],
     ]);
     expect(done.canvases![0]!.id).toBe(artifactWireId(path.join(r.dir, "canvases", "pitch.canvas")));
     expect(done.canvases![0]!.path).toBe(path.join(r.dir, "canvases", "pitch.canvas"));
@@ -54,12 +54,12 @@ describe("canvas cards on the done line", () => {
 
   it("carries nothing on other lines, when no canvas was touched, or when the canvas is gone", async () => {
     const r = rig();
-    await r.call("canvas_create", { title: "Gone", kind: "poster" });
+    await r.call("canvas_create", { title: "Gone" });
     fs.rmSync(path.join(r.dir, "canvases"), { recursive: true });
     await r.call("post_to_room", { kind: "done", text: "Done" });
     const rows = r.store.roomPosts(r.pid, { limit: 5 });
     expect(toRoomPost(rows[0]!).canvases).toBeUndefined();
-    await r.call("canvas_create", { title: "Kept", kind: "poster" });
+    await r.call("canvas_create", { title: "Kept" });
     await r.call("post_to_room", { kind: "working", text: "Taking another" });
     expect(toRoomPost(r.store.roomPosts(r.pid, { limit: 5 }).at(-1)!).canvases).toBeUndefined();
     await r.call("post_to_room", { kind: "done", text: "Finished" });

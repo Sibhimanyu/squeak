@@ -42,7 +42,7 @@ export interface RoomPost {
   /** 17.6 (flag `roomCards`, served only with it on): a Duck's post as a card; absent, the post draws as its text. */
   card: RoomCard | null;
   /** Canvases a Duck made: the web names them and says "Open on your Mac". */
-  canvases: { id: string; title: string; kind: string }[];
+  canvases: { id: string; title: string }[];
   replyTo: string | null;
   /** 19.9 (daemon flag `roomPostThreads`): the card or post this one is a reply in; null on a document without it. */
   threadOf: string | null;
@@ -100,7 +100,7 @@ export function readRoomPost(value: unknown, feedSeq: number): RoomPost | null {
     text: doc.text,
     detail: doc.detail ?? null,
     card: doc.card ?? null,
-    canvases: (doc.canvases ?? []).map((c) => ({ id: c.id, title: c.title, kind: c.kind })),
+    canvases: (doc.canvases ?? []).map((c) => ({ id: c.id, title: c.title })),
     replyTo: doc.replyTo ?? null,
     threadOf: doc.threadOf ?? null,
     reactions: doc.reactions ?? {},

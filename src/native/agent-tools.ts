@@ -24,6 +24,7 @@ import {
   readLabels,
   type ProjectPrefs,
 } from "./project-prefs.js";
+import { ExportError, exportCanvas, parseExportRequest, type CanvasRenderer } from "./canvas-export.js";
 import { addArtboard, CanvasError, createCanvas, readCanvas, resolveCanvasDir, updateArtboard } from "./canvases.js";
 import { NOTEBOOK_PER_TASK, NotebookError, PondNotebook } from "./pond-notebook.js";
 import { TaskError, type RoomTasks } from "./room-tasks.js";
@@ -90,6 +91,8 @@ export interface AgentToolDeps {
   }): Promise<SessionRow>;
   /** A duck showed a file in this pond: the Artifacts tab should look again. */
   artifactShown?(projectId: string): void;
+  /** Draws canvas artboards as pictures for `canvas_export`; none until the daemon has a headless renderer. */
+  canvasRenderer?: CanvasRenderer | null;
   /** Asks a Squeak window to open a shown file as a tab and waits for its answer (absent: the tool does not wait). */
   openShown?(req: ShowRequest): Promise<ShowAck>;
   /** Persists and broadcasts a message in a chat (the host's message path). */
@@ -270,9 +273,13 @@ export const TOOLS: ToolDef[] = [
   {
     name: "canvas_create",
     description:
-      "Create a canvas (artboards for slides, a poster, logo sheet or social post) in this chat's folder under canvases/. kind is deck, poster, logo, social or blank; it starts with one artboard (a title slide for a deck). Returns the canvas path. Then add or change artboards with canvas_add_artboard and canvas_update_artboard, and canvas_open to show it.",
+      "Create a canvas in this chat's folder under canvases/. It starts with one blank 1920x1080 artboard (or the width and height you give). Returns the canvas path. Then add or change artboards with canvas_add_artboard and canvas_update_artboard, each at whatever size the work needs, and canvas_open to show it.",
     inputSchema: obj(
-      { title: { type: "string" }, kind: { type: "string", enum: ["deck", "poster", "logo", "social", "blank"] } },
+      {
+        title: { type: "string" },
+        width: { type: "integer", minimum: 16, maximum: 8000 },
+        height: { type: "integer", minimum: 16, maximum: 8000 },
+      },
       ["title"],
     ),
     readOnly: false,
@@ -280,7 +287,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "canvas_add_artboard",
     description:
-      "Add an artboard to a canvas. canvas is the path returned by canvas_create or its short name. html is the whole artboard: self-contained HTML/CSS (inline SVG allowed) whose body is exactly width x height pixels (the canvas's last artboard size when you omit them), text kept as real text, images from the canvas's assets/ folder by relative path, no network assets except web fonts.",
+      "Add an artboard to a canvas. canvas is the path returned by canvas_create or its short name. Give one of: html, the whole artboard as self-contained HTML/CSS (inline SVG allowed) whose body is exactly width x height pixels (the canvas's last artboard size when you omit them), text kept as real text, images from the canvas's assets/ folder by relative path, no network assets except web fonts; or files, a small multi-file web page (an object of relative path to text, with index.html as its entry unless you name entry) shown with scripts on at width x height as its viewport; or liveUrl, a localhost address of a dev server you started in this pond, shown at width x height.",
     inputSchema: obj(
       {
         canvas: { type: "string" },
@@ -288,25 +295,46 @@ export const TOOLS: ToolDef[] = [
         width: { type: "integer", minimum: 16, maximum: 8000 },
         height: { type: "integer", minimum: 16, maximum: 8000 },
         html: { type: "string" },
+        files: { type: "object", additionalProperties: { type: "string" } },
+        entry: { type: "string" },
+        liveUrl: { type: "string" },
       },
-      ["canvas", "name", "html"],
+      ["canvas", "name"],
     ),
     readOnly: false,
   },
   {
     name: "canvas_update_artboard",
     description:
-      "Change an artboard of a canvas: its html (the whole file again, same rules as canvas_add_artboard) and/or its name and size. id is the artboard id from canvas_add_artboard or the canvas's canvas.json. The open canvas redraws that artboard by itself.",
+      "Change an artboard of a canvas: its html (the whole file again, same rules as canvas_add_artboard), or for a page artboard its files (they replace same-named files) or for a live one its liveUrl, and/or its name and size. id is the artboard id from canvas_add_artboard or the canvas's canvas.json. The open canvas redraws that artboard by itself.",
     inputSchema: obj(
       {
         canvas: { type: "string" },
         id: { type: "string" },
         html: { type: "string" },
+        files: { type: "object", additionalProperties: { type: "string" } },
+        entry: { type: "string" },
+        liveUrl: { type: "string" },
         name: { type: "string" },
         width: { type: "integer", minimum: 16, maximum: 8000 },
         height: { type: "integer", minimum: 16, maximum: 8000 },
       },
       ["canvas", "id"],
+    ),
+    readOnly: false,
+  },
+  {
+    name: "canvas_export",
+    description:
+      "Export a canvas as files for the person: html or zip (the whole canvas as a standalone site), or png, jpg, webp, svg or pdf pictures when the renderer is available. artboards is a list of artboard ids (all when omitted); scale is 1 to 4 for pictures. The files land under exports/ in the pond and show up as artifacts. Returns their paths.",
+    inputSchema: obj(
+      {
+        canvas: { type: "string" },
+        format: { type: "string", enum: ["png", "jpg", "webp", "svg", "pdf", "html", "zip"] },
+        artboards: { type: "array", items: { type: "string" } },
+        scale: { type: "integer", minimum: 1, maximum: 4 },
+      },
+      ["canvas", "format"],
     ),
     readOnly: false,
   },
@@ -632,6 +660,23 @@ const textOf = (payload: unknown): string | null => {
 };
 
 /** The listed numeric args that were given as numbers. */
+/** The artboard source a canvas tool call names: html (design), files and entry (page) or liveUrl (live). */
+function sourceArgs(args: Record<string, unknown>): {
+  html?: string;
+  files?: Record<string, unknown>;
+  entry?: string;
+  liveUrl?: string;
+} {
+  const out: { html?: string; files?: Record<string, unknown>; entry?: string; liveUrl?: string } = {};
+  if (typeof args.html === "string") out.html = args.html;
+  if (typeof args.files === "object" && args.files !== null && !Array.isArray(args.files)) {
+    out.files = args.files as Record<string, unknown>;
+  }
+  if (typeof args.entry === "string") out.entry = args.entry;
+  if (typeof args.liveUrl === "string") out.liveUrl = args.liveUrl;
+  return out;
+}
+
 function numberArgs<K extends string>(args: Record<string, unknown>, keys: K[]): Partial<Record<K, number>> {
   const out: Partial<Record<K, number>> = {};
   for (const k of keys) if (typeof args[k] === "number") out[k] = args[k] as number;
@@ -811,16 +856,17 @@ export class AgentTools {
       case "canvas_create": {
         const title = str("title")?.trim();
         if (!title) throw new ToolError("title is required.");
-        const made = this.canvasOp(() => createCanvas(s.cwd, title, str("kind")));
+        const made = this.canvasOp(() => createCanvas(s.cwd, title, numberArgs(args, ["width", "height"])));
         this.noteCanvasChanged(s, made.path);
-        return `Created canvas "${made.canvas.title}" (${made.canvas.kind}) at ${made.path}. Its artboard ids: ${made.artboards.map((a) => a.id).join(", ")}. Files: artboards/<id>.html. Open it with canvas_open.`;
+        return `Created canvas "${made.canvas.title}" at ${made.path}. Its artboard ids: ${made.artboards.map((a) => a.id).join(", ")}. Files: artboards/<id>.html. Open it with canvas_open.`;
       }
       case "canvas_add_artboard": {
         const dir = this.canvasDirOf(s, str("canvas"));
         const name = str("name");
-        const html = str("html");
-        if (!name || html === undefined) throw new ToolError("name and html are required.");
-        const board = this.canvasOp(() => addArtboard(dir, { name, html, ...numberArgs(args, ["width", "height"]) }));
+        if (!name) throw new ToolError("name is required.");
+        const board = this.canvasOp(() =>
+          addArtboard(dir, { name, ...sourceArgs(args), ...numberArgs(args, ["width", "height"]) }),
+        );
         this.noteCanvasChanged(s, dir);
         return `Added artboard ${board.id} (${board.width}x${board.height}) to the canvas.`;
       }
@@ -828,17 +874,29 @@ export class AgentTools {
         const dir = this.canvasDirOf(s, str("canvas"));
         const id = str("id");
         if (!id) throw new ToolError("id is required.");
-        const html = str("html");
         const name = str("name");
         const board = this.canvasOp(() =>
           updateArtboard(dir, id, {
-            ...(html !== undefined ? { html } : {}),
+            ...sourceArgs(args),
             ...(name !== undefined ? { name } : {}),
             ...numberArgs(args, ["width", "height"]),
           }),
         );
         this.noteCanvasChanged(s, dir);
         return `Updated artboard ${board.id} (${board.width}x${board.height}).`;
+      }
+      case "canvas_export": {
+        const dir = this.canvasDirOf(s, str("canvas"));
+        let result;
+        try {
+          result = await exportCanvas(dir, parseExportRequest(args), { renderer: this.deps.canvasRenderer });
+        } catch (err) {
+          if (err instanceof ExportError) throw new ToolError(err.message);
+          throw err;
+        }
+        const pond = pondOf(this.deps.store, s, { lenient: true });
+        if (pond) this.deps.artifactShown?.(pond.id);
+        return `Exported ${result.files.length} file${result.files.length === 1 ? "" : "s"}:\n${result.files.map((f) => f.path).join("\n")}`;
       }
       case "canvas_open": {
         const dir = this.canvasDirOf(s, str("canvas"));

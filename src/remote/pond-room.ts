@@ -337,10 +337,8 @@ function canvasCards(v: unknown): PondRoomCanvas[] {
     const id = str(c.id);
     const title = clip(str(c.title), 120);
     if (!id || !title) continue;
-    const kind = str(c.kind);
-    const name = kind ? kind.charAt(0).toUpperCase() + kind.slice(1) : "Canvas";
     const boards = Math.max(0, num(c.artboards));
-    out.push({ id, title, subtitle: `${name} \u00B7 ${boards} ${boards === 1 ? "artboard" : "artboards"}` });
+    out.push({ id, title, subtitle: `Canvas \u00B7 ${boards} ${boards === 1 ? "artboard" : "artboards"}` });
     if (out.length >= CANVAS_CARDS_MAX) break;
   }
   return out;

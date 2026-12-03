@@ -563,7 +563,6 @@ describe("Members see the whole Room: detail, plan cards, canvas cards, comments
           path: "/Users/owner/secret/canvas",
           slug: "footer",
           title: "Footer deck",
-          kind: "deck",
           artboards: 3,
         },
       ],
@@ -577,9 +576,7 @@ describe("Members see the whole Room: detail, plan cards, canvas cards, comments
         detail: "Spec: links.\nPlan: 1. fix hrefs",
       });
       expect(said(page.posts)[1]!.detail).toBe("Which footer layout?");
-      expect(said(page.posts)[2]!.canvases).toEqual([
-        { id: "abc123", title: "Footer deck", kind: "deck", artboards: 3 },
-      ]);
+      expect(said(page.posts)[2]!.canvases).toEqual([{ id: "abc123", title: "Footer deck", artboards: 3 }]);
     }
     expect(JSON.stringify((await bSync.page(pondId)).posts)).not.toContain("/Users/owner");
     // Plain posts stay as thin as before.
@@ -828,7 +825,7 @@ describe("a Member's Room documents", () => {
       ...post,
       detail: "body",
       replyTo: "p0",
-      canvases: [{ id: "c1", title: "Deck", kind: "deck", artboards: 2 }],
+      canvases: [{ id: "c1", title: "Deck", artboards: 2 }],
     };
     expect(readRoomDoc(full)).toEqual(full);
     expect(readRoomDoc({ ...full, detail: 7, replyTo: "bad id", canvases: [{ id: 1 }, full.canvases[0]] })).toEqual({

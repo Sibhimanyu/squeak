@@ -54,7 +54,7 @@ import { authorOfPost } from "./chat-author.js";
  */
 
 import { artifactWireId } from "./artifacts.js";
-import { summarize as summarizeCanvas, type CanvasKind } from "./canvases.js";
+import { summarize as summarizeCanvas } from "./canvases.js";
 import {
   bodyOf,
   cleanHandoffSummary,
@@ -141,7 +141,6 @@ export interface RoomCanvasCard {
   path: string;
   slug: string;
   title: string;
-  kind: CanvasKind;
   artboards: number;
 }
 
@@ -1046,7 +1045,6 @@ export class Room extends EventEmitter {
           path: sum.path,
           slug: sum.slug,
           title: sum.title,
-          kind: sum.kind,
           artboards: sum.artboards,
         });
       }

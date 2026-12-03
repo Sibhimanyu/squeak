@@ -91,8 +91,8 @@ describe("buildPondRoom", () => {
             ...post(2, "d", "Done: icons", duck),
             kind: "done",
             canvases: [
-              { id: "c1", title: "Icon deck", kind: "deck", artboards: 3 },
-              { id: "c2", title: "Mark", kind: "logo", artboards: 1 },
+              { id: "c1", title: "Icon deck", artboards: 3 },
+              { id: "c2", title: "Mark", artboards: 1 },
               { title: "no id" },
             ],
           },
@@ -103,8 +103,8 @@ describe("buildPondRoom", () => {
     expect(doc.items[1]).toMatchObject({
       t: "duck",
       canvases: [
-        { id: "c1", title: "Icon deck", subtitle: "Deck \u00B7 3 artboards" },
-        { id: "c2", title: "Mark", subtitle: "Logo \u00B7 1 artboard" },
+        { id: "c1", title: "Icon deck", subtitle: "Canvas \u00B7 3 artboards" },
+        { id: "c2", title: "Mark", subtitle: "Canvas \u00B7 1 artboard" },
       ],
     });
     expect(JSON.stringify(doc)).not.toContain("path");

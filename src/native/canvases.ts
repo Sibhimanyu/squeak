@@ -2,6 +2,17 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { writeJsonAtomic, writeTextAtomic } from "../utils/json-file.js";
+import {
+  SourceError,
+  checkLiveUrl,
+  pageFilePath,
+  pageRoot,
+  parseSource,
+  relayable,
+  removePage,
+  writePageFiles,
+  type ArtboardSource,
+} from "./canvas-sources.js";
 
 /**
  * Canvases: a folder `<slug>.canvas/` in a pond (under `canvases/`) holding `canvas.json` and one self-contained HTML
@@ -9,21 +20,19 @@ import { writeJsonAtomic, writeTextAtomic } from "../utils/json-file.js";
  * them unchanged. Everything here keeps to the canvas folder: no `..`, no absolute names, no symlinks out.
  */
 
-export type CanvasKind = "deck" | "poster" | "logo" | "social" | "blank";
-export const CANVAS_KINDS: readonly CanvasKind[] = ["deck", "poster", "logo", "social", "blank"];
-
 export interface CanvasArtboard {
   id: string;
   name: string;
   width: number;
   height: number;
   background?: string;
+  /** Where the picture comes from; absent means a design (one HTML file, scripts off). See canvas-sources.ts. */
+  source?: ArtboardSource;
 }
 
 export interface CanvasDoc {
   version: 1;
   title: string;
-  kind: CanvasKind;
   artboards: CanvasArtboard[];
 }
 
@@ -32,7 +41,6 @@ export interface CanvasSummary {
   path: string;
   slug: string;
   title: string;
-  kind: CanvasKind;
   artboards: number;
   modifiedAt: number;
   duckId?: string;
@@ -64,18 +72,8 @@ export const CANVAS_MIN_SIDE = 16;
 export const CANVAS_MAX_SIDE = 8000;
 export const CANVAS_WATCH_DEBOUNCE_MS = 300;
 
-/** Starting size of an artboard per kind. */
-export const KIND_SIZES: Record<CanvasKind, { width: number; height: number }> = {
-  deck: { width: 1920, height: 1080 },
-  poster: { width: 1080, height: 1350 },
-  logo: { width: 1024, height: 1024 },
-  social: { width: 1080, height: 1080 },
-  blank: { width: 1080, height: 1080 },
-};
-
-export function isCanvasKind(v: unknown): v is CanvasKind {
-  return typeof v === "string" && (CANVAS_KINDS as readonly string[]).includes(v);
-}
+/** Size of a new canvas's first artboard and of an added one when nothing else says; any artboard may be any size. */
+export const DEFAULT_ARTBOARD_SIZE = { width: 1920, height: 1080 } as const;
 
 /** A folder-safe name from a title: lowercase letters, digits and dashes; never empty. */
 export function slugify(title: string): string {
@@ -112,7 +110,6 @@ export function validateCanvas(raw: unknown): CanvasDoc {
   const r = raw as Record<string, unknown>;
   if (r.version !== 1) throw new CanvasError("Unsupported canvas version.");
   const title = cleanName(r.title, "title");
-  const kind = isCanvasKind(r.kind) ? r.kind : "blank";
   if (!Array.isArray(r.artboards)) throw new CanvasError("artboards must be a list.");
   if (r.artboards.length > CANVAS_MAX_ARTBOARDS) throw new CanvasError("Too many artboards.");
   const seen = new Set<string>();
@@ -128,19 +125,23 @@ export function validateCanvas(raw: unknown): CanvasDoc {
     }
     const background =
       typeof b.background === "string" && b.background.trim() ? b.background.trim().slice(0, 80) : undefined;
+    let source: ArtboardSource;
+    try {
+      source = parseSource(b.source);
+    } catch (e) {
+      throw new CanvasError(`Artboard ${b.id}: ${(e as Error).message}`);
+    }
     return {
       id: b.id,
       name: cleanName(b.name, "artboard name"),
       width: Math.round(b.width),
       height: Math.round(b.height),
       ...(background ? { background } : {}),
+      ...(source.type !== "design" ? { source } : {}),
     };
   });
-  return { version: 1, title, kind, artboards };
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  // A `kind` written by an older version is dropped here; the artboards are kept.
+  return { version: 1, title, artboards };
 }
 
 /** The HTML skeleton of an artboard: body exactly width x height px. */
@@ -159,41 +160,6 @@ ${body}
 </body>
 </html>
 `;
-}
-
-/** What a new canvas starts with: its artboards and their HTML. */
-export function templateFor(
-  kind: CanvasKind,
-  title: string,
-): { artboards: CanvasArtboard[]; html: Record<string, string> } {
-  const { width, height } = KIND_SIZES[kind];
-  const t = escapeHtml(title);
-  const name =
-    kind === "deck"
-      ? "Title"
-      : kind === "poster"
-        ? "Poster"
-        : kind === "logo"
-          ? "Logo"
-          : kind === "social"
-            ? "Post"
-            : "Artboard 1";
-  const id = kind === "deck" ? "title" : kind === "blank" ? "artboard-1" : kind;
-  const bg = kind === "logo" ? "#ffffff" : "#ffffff";
-  let body = "";
-  if (kind === "deck") {
-    body = `<h1 style="position:absolute;left:160px;top:380px;width:1600px;margin:0;font-size:120px;line-height:1.1;font-weight:700">${t}</h1>\n<p style="position:absolute;left:160px;top:640px;width:1600px;margin:0;font-size:48px;color:#555">Subtitle</p>`;
-  } else if (kind === "poster") {
-    body = `<h1 style="position:absolute;left:90px;top:120px;width:900px;margin:0;font-size:120px;line-height:1.05;font-weight:800">${t}</h1>`;
-  } else if (kind === "social") {
-    body = `<h1 style="position:absolute;left:90px;top:400px;width:900px;margin:0;font-size:100px;line-height:1.1;font-weight:800">${t}</h1>`;
-  } else if (kind === "logo") {
-    body = `<svg viewBox="0 0 1024 1024" width="1024" height="1024" xmlns="http://www.w3.org/2000/svg" style="position:absolute;left:0;top:0"><circle cx="512" cy="512" r="300" fill="#111"/></svg>`;
-  }
-  return {
-    artboards: [{ id, name, width, height, background: bg }],
-    html: { [id]: artboardHtml(width, height, body, bg) },
-  };
 }
 
 // ---------------------------------------------------------------------------------------------------- paths
@@ -299,7 +265,7 @@ function writeHtml(dir: string, id: string, html: string): void {
 export function readCanvas(dir: string): CanvasDetail {
   const canvas = readCanvasDoc(dir);
   const artboards = canvas.artboards.map((a) => {
-    const file = artboardPath(dir, a.id);
+    const file = a.source?.type === "page" ? pageFilePath(dir, a.id, a.source.entry) : artboardPath(dir, a.id);
     return { ...a, file, modifiedAt: mtime(file) };
   });
   return { path: dir, canvas, artboards, assetsModifiedAt: assetsModified(dir) };
@@ -319,7 +285,6 @@ export function summarize(
     path: dir,
     slug: path.basename(dir, CANVAS_SUFFIX),
     title: doc.title,
-    kind: doc.kind,
     artboards: doc.artboards.length,
     modifiedAt: canvasModified(dir),
     ...(extra.duckId ? { duckId: extra.duckId } : {}),
@@ -351,20 +316,25 @@ export function listCanvasesIn(
 
 // ---------------------------------------------------------------------------------------------------- edits
 
-/** Creates `<root>/canvases/<slug>.canvas` from a kind's template; a taken slug gets `-2`, `-3`, ... */
-export function createCanvas(root: string, titleIn: string, kindIn: unknown): CanvasDetail {
+/** Creates a blank `<root>/canvases/<slug>.canvas` with one artboard; a taken slug gets `-2`, `-3`, ... */
+export function createCanvas(
+  root: string,
+  titleIn: string,
+  size: { width?: unknown; height?: unknown } = {},
+): CanvasDetail {
   const title = cleanName(titleIn, "title");
-  const kind: CanvasKind = isCanvasKind(kindIn) ? kindIn : "blank";
+  const width = sideOrDefault(size.width, DEFAULT_ARTBOARD_SIZE.width, "width");
+  const height = sideOrDefault(size.height, DEFAULT_ARTBOARD_SIZE.height, "height");
   const base = path.join(root, CANVAS_DIR);
   fs.mkdirSync(base, { recursive: true });
   const slug = slugify(title);
   let dir = path.join(base, slug + CANVAS_SUFFIX);
   for (let n = 2; fs.existsSync(dir); n++) dir = path.join(base, `${slug}-${n}${CANVAS_SUFFIX}`);
-  const { artboards, html } = templateFor(kind, title);
+  const artboards: CanvasArtboard[] = [{ id: "artboard-1", name: "Artboard 1", width, height, background: "#ffffff" }];
   fs.mkdirSync(path.join(dir, "artboards"), { recursive: true });
   fs.mkdirSync(path.join(dir, "assets"), { recursive: true });
-  for (const a of artboards) writeHtml(dir, a.id, html[a.id]!);
-  writeDoc(dir, { version: 1, title, kind, artboards });
+  writeHtml(dir, "artboard-1", artboardHtml(width, height, "", "#ffffff"));
+  writeDoc(dir, { version: 1, title, artboards });
   return readCanvas(dir);
 }
 
@@ -384,15 +354,26 @@ function freshId(doc: CanvasDoc, name: string): string {
   }
 }
 
-/** Adds an artboard at the end (or at `index`); its size defaults to the previous artboard's (else the kind's). */
+/** Adds an artboard at the end (or at `index`); its size defaults to the previous artboard's (else the default size). */
 export function addArtboard(
   dir: string,
-  input: { name: string; width?: number; height?: number; html: string; background?: string; index?: number },
+  input: {
+    name: string;
+    width?: number;
+    height?: number;
+    /** A design artboard's HTML. Give this, or `files` (a page), or `liveUrl`. */
+    html?: string;
+    files?: Record<string, unknown>;
+    entry?: string;
+    liveUrl?: string;
+    background?: string;
+    index?: number;
+  },
 ): CanvasArtboard {
   const doc = readCanvasDoc(dir);
   if (doc.artboards.length >= CANVAS_MAX_ARTBOARDS) throw new CanvasError("Too many artboards.");
   const last = doc.artboards[doc.artboards.length - 1];
-  const dflt = last ?? KIND_SIZES[doc.kind];
+  const dflt = last ?? DEFAULT_ARTBOARD_SIZE;
   const board: CanvasArtboard = {
     id: freshId(doc, cleanName(input.name, "name")),
     name: cleanName(input.name, "name"),
@@ -400,7 +381,16 @@ export function addArtboard(
     height: sideOrDefault(input.height, dflt.height, "height"),
     ...(input.background ? { background: input.background.slice(0, 80) } : {}),
   };
-  writeHtml(dir, board.id, input.html);
+  sourceOp(() => {
+    if (input.files !== undefined) {
+      board.source = { type: "page", entry: writePageFiles(dir, board.id, input.files, input.entry) };
+    } else if (input.liveUrl !== undefined) {
+      board.source = { type: "live", url: checkLiveUrl(input.liveUrl) };
+    } else {
+      if (input.html === undefined) throw new CanvasError("html (a design), files (a page) or liveUrl is required.");
+      writeHtml(dir, board.id, input.html);
+    }
+  });
   const at =
     typeof input.index === "number"
       ? Math.max(0, Math.min(doc.artboards.length, Math.floor(input.index)))
@@ -410,11 +400,29 @@ export function addArtboard(
   return board;
 }
 
-/** Changes an artboard's html and/or name/size/background. */
+function sourceOp<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    if (e instanceof SourceError) throw new CanvasError(e.message);
+    throw e;
+  }
+}
+
+/** Changes an artboard's html (design), files (page) or liveUrl, and/or name/size/background. */
 export function updateArtboard(
   dir: string,
   id: string,
-  patch: { html?: string; name?: string; width?: number; height?: number; background?: string | null },
+  patch: {
+    html?: string;
+    files?: Record<string, unknown>;
+    entry?: string;
+    liveUrl?: string;
+    name?: string;
+    width?: number;
+    height?: number;
+    background?: string | null;
+  },
 ): CanvasArtboard {
   const doc = readCanvasDoc(dir);
   const at = doc.artboards.findIndex((a) => a.id === id);
@@ -428,7 +436,26 @@ export function updateArtboard(
   };
   if (patch.background === null) delete next.background;
   else if (typeof patch.background === "string") next.background = patch.background.trim().slice(0, 80);
-  if (patch.html !== undefined) writeHtml(dir, id, patch.html);
+  sourceOp(() => {
+    if (patch.files !== undefined) {
+      next.source = {
+        type: "page",
+        entry: writePageFiles(
+          dir,
+          id,
+          patch.files,
+          patch.entry ?? (cur.source?.type === "page" ? cur.source.entry : undefined),
+        ),
+      };
+    } else if (patch.liveUrl !== undefined) {
+      next.source = { type: "live", url: checkLiveUrl(patch.liveUrl) };
+      removePage(dir, id);
+    } else if (patch.html !== undefined) {
+      if (cur.source?.type === "page") throw new CanvasError("This artboard is a page: change it with files.");
+      if (cur.source?.type === "live") throw new CanvasError("This artboard is live: change it with liveUrl.");
+      writeHtml(dir, id, patch.html);
+    }
+  });
   doc.artboards[at] = next;
   writeDoc(dir, doc);
   return next;
@@ -441,6 +468,7 @@ export function deleteArtboard(dir: string, id: string): void {
   writeDoc(dir, doc);
   try {
     fs.rmSync(artboardPath(dir, id), { force: true });
+    removePage(dir, id);
   } catch {
     /* the list is already right */
   }
@@ -480,7 +508,8 @@ export function duplicateArtboard(dir: string, id: string): CanvasArtboard {
   }
   const name = `${cur.name} copy`.slice(0, 120);
   const copy: CanvasArtboard = { ...cur, id: freshId(doc, name), name };
-  writeHtml(dir, copy.id, html);
+  if (cur.source?.type === "page") fs.cpSync(pageRoot(dir, id), pageRoot(dir, copy.id), { recursive: true });
+  else if (cur.source?.type !== "live") writeHtml(dir, copy.id, html);
   doc.artboards.splice(at + 1, 0, copy);
   writeDoc(dir, doc);
   return copy;
@@ -503,8 +532,8 @@ export function applyCanvasOp(dir: string, raw: Record<string, unknown>): Canvas
       const name =
         typeof raw.name === "string" && raw.name.trim() ? raw.name.trim() : `Artboard ${doc.artboards.length + 1}`;
       const last = doc.artboards[doc.artboards.length - 1];
-      const w = sideOrDefault(raw.width, last?.width ?? KIND_SIZES[doc.kind].width, "width");
-      const h = sideOrDefault(raw.height, last?.height ?? KIND_SIZES[doc.kind].height, "height");
+      const w = sideOrDefault(raw.width, last?.width ?? DEFAULT_ARTBOARD_SIZE.width, "width");
+      const h = sideOrDefault(raw.height, last?.height ?? DEFAULT_ARTBOARD_SIZE.height, "height");
       addArtboard(dir, { name, width: w, height: h, html: artboardHtml(w, h, "") });
       break;
     }
@@ -578,7 +607,14 @@ export function packCanvasBundle(dir: string, maxBytes = CANVAS_BUNDLE_MAX_BYTES
     }
   };
   walk("", 0);
-  return Buffer.from(JSON.stringify({ format: CANVAS_BUNDLE_FORMAT, version: 1, canvas, artboards, assets }));
+  // A live artboard points at a localhost server: it never leaves this Mac, so the copy keeps it as a blank design.
+  const shared = {
+    ...canvas,
+    artboards: canvas.artboards.map(({ source, ...a }) =>
+      relayable(source) ? { ...a, ...(source ? { source } : {}) } : a,
+    ),
+  };
+  return Buffer.from(JSON.stringify({ format: CANVAS_BUNDLE_FORMAT, version: 1, canvas: shared, artboards, assets }));
 }
 
 // ---------------------------------------------------------------------------------------------------- watching

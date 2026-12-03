@@ -84,7 +84,6 @@ export function readBlobRefs(v: unknown): BlobRef[] {
 export interface RoomCanvasDoc {
   id: string;
   title: string;
-  kind: string;
   artboards: number;
 }
 
@@ -264,9 +263,9 @@ function readCanvasDocs(v: unknown): RoomCanvasDoc[] {
   if (!Array.isArray(v)) return [];
   const out: RoomCanvasDoc[] = [];
   for (const c of v) {
-    if (!rec(c) || !str(c.id, 80) || !c.id || !str(c.title, 200) || !str(c.kind, 40)) continue;
+    if (!rec(c) || !str(c.id, 80) || !c.id || !str(c.title, 200)) continue;
     if (!num(c.artboards) || !Number.isInteger(c.artboards) || c.artboards < 0) continue;
-    out.push({ id: c.id, title: c.title, kind: c.kind, artboards: c.artboards });
+    out.push({ id: c.id, title: c.title, artboards: c.artboards });
     if (out.length >= ROOM_CANVAS_CARDS_MAX) break;
   }
   return out;
