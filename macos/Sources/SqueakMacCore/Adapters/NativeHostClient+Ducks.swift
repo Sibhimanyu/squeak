@@ -5,14 +5,14 @@ import Foundation
 
 extension NativeHostClient {
     /// One duckling of a chat, for the side panel. nil when the host predates the route or no longer has the task (404).
-    public func duckling(sessionId: String, taskId: String) async throws -> DucklingDetail? {
+    public func duckling(sessionId: NativeSessionId, taskId: String) async throws -> DucklingDetail? {
         guard SubagentFeedPresentation.isValidTaskId(taskId) else { return nil }
         do { return try await decode(DucklingDetail.self, try await call(NativeRoutes.ducklingOne, sessionId, taskId)) }
         catch NativeHostError.http(404, _) { return nil }
     }
 
     /// Cancels one background helper (a Duck's own wait): the host stops that task and its notification ends the entry.
-    public func stopDuckling(sessionId: String, taskId: String) async throws {
+    public func stopDuckling(sessionId: NativeSessionId, taskId: String) async throws {
         guard SubagentFeedPresentation.isValidTaskId(taskId) else { return }
         _ = try await call(NativeRoutes.ducklingStop, sessionId, taskId, body: .object([:]))
     }

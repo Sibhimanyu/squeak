@@ -66,7 +66,7 @@ extension AppModel {
     /// Reads the chat's git state when the policy says so, never twice at once. A chat with no Squeak workspace (the
     /// host answers 400) has no cluster and no PR tab content.
     func refreshGit(_ s: HostSession, visible: Bool, activityChanged: Bool = false, stream: TabStream? = nil) async {
-        guard !demoMode, !captureMode, pollGate.presence != .hidden || activityChanged, hostId(s) != nil, let id = gitKey(s, stream: stream),
+        guard !demoMode, !captureMode, pollGate.presence != .hidden || activityChanged, let sid = hostId(s).flatMap(NativeSessionId.init(host:)), let id = gitKey(s, stream: stream),
               !git.reading.contains(id),
               GitPresentation.shouldRefresh(visible: visible, activityChanged: activityChanged, lastRead: git.lastRead[id], now: Date())
         else { return }
@@ -74,7 +74,7 @@ extension AppModel {
         defer { git.reading.remove(id) }
         let read: NativeGitStatus?
         if let stream, !stream.workspaceId.isEmpty { read = try? await nativeHost.streamGitStatus(workspaceId: stream.workspaceId) }
-        else { read = try? await nativeHost.gitStatus(sessionId: id) }
+        else { read = try? await nativeHost.gitStatus(sessionId: sid) }
         git.lastRead[id] = Date()
         git.set(id, read)
     }
@@ -109,7 +109,7 @@ extension AppModel {
 
     /// Sends the action's prompt to the chat; it shows as the person's own message, like any send. Merge asks first.
     func runGitAction(_ s: HostSession, _ kind: GitActionKind, stream: TabStream? = nil) {
-        guard let id = hostId(s), let key = gitKey(s, stream: stream), git.busy == nil else { return }
+        guard let id = hostId(s), let sid = NativeSessionId(host: id), let key = gitKey(s, stream: stream), git.busy == nil else { return }
         if kind == .merge { askMerge(s, stream: stream); return }
         if demoMode { native.note = "Demo data: nothing is sent."; return }
         git.busy = kind
@@ -123,7 +123,7 @@ extension AppModel {
                 if let stream, !stream.workspaceId.isEmpty {
                     r = try await nativeHost.streamGitAction(workspaceId: stream.workspaceId, sessionId: id, action: kind)
                 } else {
-                    r = try await nativeHost.gitAction(sessionId: id, action: kind)
+                    r = try await nativeHost.gitAction(sessionId: sid, action: kind)
                 }
                 AppLog.info("native git action sent")
                 await broker.refreshTranscript()
@@ -164,7 +164,7 @@ extension AppModel {
             do {
                 // Merge acts on the Stream's branch when the tab is a Stream's, never on the Pond's folder.
                 if let workspaceId = confirm.workspaceId { _ = try await nativeHost.streamMerge(workspaceId: workspaceId) }
-                else { _ = try await nativeHost.merge(sessionId: confirm.hostId) }
+                else if let sid = NativeSessionId(host: confirm.hostId) { _ = try await nativeHost.merge(sessionId: sid) }
                 AppLog.info("native pull request merged")
                 git.mergeConfirm = nil
                 let key = confirm.workspaceId.map { "stream:\($0)" } ?? confirm.hostId

@@ -26,7 +26,7 @@ extension AppModel {
     func openMovedChat(from old: SessionKey, to sid: String) async {
         let agent = session(old)?.agent ?? "claude"
         let key = SessionKey(provider: "\(agent)-squeak", workspaceId: nil, hostSessionId: NativeAdapter.keyPrefix + sid)
-        if let made = try? await nativeHost.session(id: sid) {
+        if let nid = NativeSessionId(host: sid), let made = try? await nativeHost.session(id: nid) {
             let stand = NativeAdapter.started(made)
             rememberStarted(stand)
             await broker.adopt(stand, adapterId: nativeAdapter.id)
@@ -45,7 +45,7 @@ extension AppModel {
             do {
                 let sid = try await nativeHost.placeDuck(id: duckId, place: place)
                 let key = SessionKey(provider: "\(agent)-squeak", workspaceId: nil, hostSessionId: NativeAdapter.keyPrefix + sid)
-                if let made = try? await nativeHost.session(id: sid) {
+                if let nid = NativeSessionId(host: sid), let made = try? await nativeHost.session(id: nid) {
                     let stand = NativeAdapter.started(made)
                     rememberStarted(stand)
                     await broker.adopt(stand, adapterId: nativeAdapter.id)

@@ -28,16 +28,16 @@ extension AppModel {
     var history: HistoryModel { HistoryModel.shared }
 
     func loadTurns(_ s: HostSession) async {
-        guard !demoMode, !captureMode, let id = hostId(s) else { return }
+        guard !demoMode, !captureMode, let id = hostId(s), let sid = NativeSessionId(host: id) else { return }
         if HistoryRules.switchesHost(current: history.hostId, new: id) { history.hostId = id; history.turns = []; history.cancelEdit() }
         // A host that predates checkpoints answers 404: no actions, nothing said.
-        let read = (try? await nativeHost.turns(sessionId: id)) ?? []
+        let read = (try? await nativeHost.turns(sessionId: sid)) ?? []
         if HistoryRules.applies(read: read, for: id, hostId: history.hostId, held: history.turns) { history.turns = read }
     }
 
     /// Fork the chat at a turn (nil: its latest) and open the copy.
     func forkChat(_ s: HostSession, atTurn: Int? = nil) {
-        guard let id = hostId(s), HistoryRules.canStart(hostId: id, busy: history.busy) else { return }
+        guard let id = hostId(s), let sid = NativeSessionId(host: id), HistoryRules.canStart(hostId: id, busy: history.busy) else { return }
         if demoMode { native.note = "Demo data: nothing is forked."; return }
         if let why = NativeHistory.disabledReason(working: s.isTurnInFlight) { native.note = why; return }
         history.busy = true
@@ -46,7 +46,7 @@ extension AppModel {
             guard let self else { return }
             defer { history.busy = false }
             do {
-                let fork = try await nativeHost.fork(sessionId: id, atTurn: atTurn)
+                let fork = try await nativeHost.fork(sessionId: sid, atTurn: atTurn)
                 AppLog.info("native chat forked")
                 await openNativeSession(fork)
             } catch let e as NativeHostError {
@@ -58,7 +58,7 @@ extension AppModel {
     }
 
     func submitEdit(_ s: HostSession, turn: Int) {
-        guard let id = hostId(s), !history.busy, let text = NativeHistory.trimmedEdit(history.editText) else { return }
+        guard let id = hostId(s), let sid = NativeSessionId(host: id), !history.busy, let text = NativeHistory.trimmedEdit(history.editText) else { return }
         if demoMode { native.note = "Demo data: nothing is sent."; return }
         let revert = history.alsoRestore
         history.busy = true
@@ -67,7 +67,7 @@ extension AppModel {
             guard let self else { return }
             defer { history.busy = false }
             do {
-                let fork = try await nativeHost.edit(sessionId: id, turn: turn, text: text, revertFiles: revert)
+                let fork = try await nativeHost.edit(sessionId: sid, turn: turn, text: text, revertFiles: revert)
                 AppLog.info("native message edited")
                 history.cancelEdit()
                 await openNativeSession(fork)
@@ -81,7 +81,7 @@ extension AppModel {
     }
 
     func restoreFiles(_ ask: RestoreAsk) {
-        guard !history.busy else { return }
+        guard !history.busy, let sid = NativeSessionId(host: ask.hostId) else { return }
         if demoMode { history.restoreAsk = nil; native.note = "Demo data: nothing is restored."; return }
         history.busy = true
         history.restoreError = nil
@@ -89,7 +89,7 @@ extension AppModel {
             guard let self else { return }
             defer { history.busy = false }
             do {
-                try await nativeHost.revertFiles(sessionId: ask.hostId, turn: ask.turn.turn, to: "start")
+                try await nativeHost.revertFiles(sessionId: sid, turn: ask.turn.turn, to: "start")
                 AppLog.info("native files restored")
                 history.restoreAsk = nil
                 native.note = "Files restored to before message \(ask.turn.turn)."

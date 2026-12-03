@@ -252,14 +252,14 @@ public struct NativeProjectSettings: Sendable, Equatable, Decodable {
 extension NativeHostClient {
     private struct Archived: Decodable { var workspace: NativeWorkspace }
 
-    public func gitStatus(sessionId: String) async throws -> NativeGitStatus {
+    public func gitStatus(sessionId: NativeSessionId) async throws -> NativeGitStatus {
         try JSONDecoder.native(NativeGitStatus.self, try await call(NativeRoutes.sessionGit, sessionId, timeout: 15))
     }
 
     /// Sends the action's prompt to the chat as an ordinary message (the host fills in the project's wording).
     /// `queued` when the chat was working. Never retried: a timeout is `uncertain`, like any send.
     /// `sessionId` is set when the action started a new chat (Review on a project with a review model).
-    public func gitAction(sessionId: String, action: GitActionKind) async throws -> (queued: Bool, prompt: String, sessionId: String?) {
+    public func gitAction(sessionId: NativeSessionId, action: GitActionKind) async throws -> (queued: Bool, prompt: String, sessionId: String?) {
         precondition(action != .merge, "merge has its own call")
         let r = try await call(NativeRoutes.sessionAction, sessionId, action.rawValue, body: .object([:]), timeout: 20, maybeSent: true)
         let j = try? JSONDecoder().decode(NativeJSON.self, from: r)
@@ -267,7 +267,7 @@ extension NativeHostClient {
     }
 
     /// `gh pr merge` with the project's method; the host refuses (409) a draft, a conflict, failing or unfinished checks.
-    public func merge(sessionId: String) async throws -> String {
+    public func merge(sessionId: NativeSessionId) async throws -> String {
         let r = try await call(NativeRoutes.sessionMerge, sessionId, body: .object(["confirm": .bool(true)]), timeout: 90, maybeSent: true)
         return (try? JSONDecoder().decode(NativeJSON.self, from: r))?["method"]?.string ?? "squash"
     }

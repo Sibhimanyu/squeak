@@ -171,7 +171,7 @@ extension AppModel {
         // Not listed yet but running on this Mac: adopt the host's row so the Duck opens in its own tab now, the same way
         // every other start does (`adoptStarted`), never a page outside the tab strip.
         var started: SessionKey?
-        if local == nil, let id = thread.sessionId, let s = try? await nativeHost.session(id: id) {
+        if local == nil, let id = thread.sessionId.flatMap(NativeSessionId.init(host:)), let s = try? await nativeHost.session(id: id) {
             started = await adoptStarted(s, firstMessage: firstMessage)
         }
         let at = StartedThreadOpen.destination(thread: thread, pond: key, pondId: pondId, local: local, started: started)
