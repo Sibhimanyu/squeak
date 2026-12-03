@@ -127,8 +127,7 @@ struct PondWorkspaceTabStrip: View {
     private func close(_ tab: PondStripTab) {
         guard tab.closable else { return }
         if tab.duck == nil { model.closePondItem(tab.item); return }
-        RoomViewPref.shared.set(.room, for: workspace.pond)
-        model.openPondHome(workspace.pond)
+        PondCentreStore.shared.send(.tabClosed(backTo: .room), pond: workspace.pond)
     }
 
     private func select(_ tab: TabItem) {

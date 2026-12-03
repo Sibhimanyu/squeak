@@ -123,7 +123,7 @@ struct PondPanel: View {
     }
 
     private func open(_ r: PondGlance.NowRow, key: String) {
-        if let k = r.localKey { model.openFromPond(k, pond: key, page: RoomViewPref.shared.mode(for: key)); return }
+        if let k = r.localKey { model.openFromPond(k, pond: key, page: PondCentreStore.shared.page(of: key)); return }
         if let id = r.threadId, let pond = pondsModel.pond(key: key) {
             AppModel.shared.openPond(.thread(project: key, pondId: pond.id, threadId: id))
         }
@@ -161,7 +161,7 @@ struct PondPanel: View {
             } else {
                 VStack(spacing: 2) {
                     ForEach(rows) { r in
-                        Button { model.openFromPond(r.key, pond: key, page: RoomViewPref.shared.mode(for: key)) } label: {
+                        Button { model.openFromPond(r.key, pond: key, page: PondCentreStore.shared.page(of: key)) } label: {
                             HStack(spacing: 6) {
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(verbatim: r.title).font(Typo.body).foregroundStyle(Theme.ink).lineLimit(1)

@@ -61,7 +61,7 @@ import Testing
             ("WorkPane/WorkPaneActions.swift", "static func pondPageKey("),
             ("WorkbenchCentre.swift", "private func barContext("),
             ("ConversationWindow.swift", "private var roomContext:"),
-            ("Ponds/PondFlowViews.swift", "func liveCentre(pond: String)"),
+            ("Ponds/PondCentreStore.swift", "func centre(pond: String)"),
             ("Ponds/PondColour.swift", "static func openPond()"),
             ("Ponds/PondsModel.swift", "var homeProject:"),
             ("WindowEscape.swift", "private static func handle("),
@@ -84,6 +84,37 @@ import Testing
                     Issue.record("\(file):\(n) derives the Pond with `\(token)`; read AppModel.screen instead")
                 }
             }
+        }
+    }
+
+    /// 2026-12-03 (Centre): the remembered page is written only by `PondCentreStore.send`. `RoomViewPref` is gone, nothing
+    /// writes a page elsewhere, nothing applies an event outside the store, and the strip's state keeps no copy of the page.
+    @Test func thePageIsWrittenOnlyByTheCentreStore() throws {
+        let e = FileManager.default.enumerator(at: Self.root, includingPropertiesForKeys: nil)
+        let files = (e?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" }
+        for f in files {
+            let name = f.lastPathComponent
+            let lines = Self.code(try String(contentsOf: f, encoding: .utf8))
+            for (n, line) in lines {
+                #expect(!line.contains("RoomViewPref"), "\(name):\(n) uses RoomViewPref; read PondCentreStore.page(of:)")
+                #expect(!line.contains("applyCentre("), "\(name):\(n) applies a centre change outside the store")
+                #expect(!line.contains(".returning"), "\(name):\(n) uses a returning flag; go back is a Centre event")
+                if name != "PondCentreStore.swift" {
+                    #expect(!line.contains("pages["), "\(name):\(n) writes the page outside the store")
+                    #expect(!line.contains(".glide(to:"), "\(name):\(n) moves the strip outside the store's send")
+                }
+            }
+        }
+    }
+
+    @Test func theStripStateKeepsNoPageCopy() throws {
+        let text = try String(contentsOf: Self.root.appendingPathComponent("Ponds/PondFlowViews.swift"), encoding: .utf8)
+        let lines = Self.code(text)
+        let start = try #require(lines.firstIndex { $0.1.hasPrefix("final class PondPanState") })
+        let end = try #require(lines[start...].firstIndex { $0.1 == "}" })
+        for (n, line) in lines[start...end] {
+            #expect(!(line.contains("restPage =") || line.contains("var restPage = ") || line.contains("var page = ")), "PondFlowViews.swift:\(n) stores a page")
+            #expect(!line.contains("reconcile"), "PondFlowViews.swift:\(n) keeps a reconcile hook")
         }
     }
 

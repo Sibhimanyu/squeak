@@ -283,7 +283,7 @@ struct PondHomeView: View {
     /// Open goes to the Duck, or for a Task to the Room, where its card is.
     private func openNeeds(_ item: PondDashboardNeedsYouItem, ducks: PondDuckSections) {
         if case .duck(let rowId) = item.kind, let row = (ducks.open + ducks.closed).first(where: { $0.id == rowId }) { open(row); return }
-        model.applyCentre(pond: key) { $0.switchTo(.room) }
+        PondCentreStore.shared.send(.switchTo(.room), pond: key)
     }
 
     private func act(_ action: RoomTaskAction, on item: PondDashboardNeedsYouItem) {
@@ -353,9 +353,9 @@ struct PondHomeView: View {
             HStack(alignment: .firstTextBaseline) {
                 Text("Latest in the Room").font(Typo.heading).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Button("Open the Room") { model.applyCentre(pond: key) { $0.switchTo(.room) } }.buttonStyle(.borderless).font(Typo.footnote)
+                Button("Open the Room") { PondCentreStore.shared.send(.switchTo(.room), pond: key) }.buttonStyle(.borderless).font(Typo.footnote)
             }
-            Button { model.applyCentre(pond: key) { $0.switchTo(.room) } } label: {
+            Button { PondCentreStore.shared.send(.switchTo(.room), pond: key) } label: {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(lines) { l in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
