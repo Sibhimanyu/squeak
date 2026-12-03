@@ -16,7 +16,17 @@ import { countedNeedsYou, duckGroups, firstName, roomItems, taskLine, type Needs
 import { mentionParts, mentionTargets } from "../pond/mentions.js";
 import { memoryEmptyLine, memoryEntries, memoryLine } from "../pond/memory-format.js";
 import { canMakeTask, EARLIER_LINE, roomPostIdOf } from "../pond/room-format.js";
-import { DELETED_LINE, NOT_SENT, RETRY, SENDING, SENT, taskWords, waitingForMac } from "../pond/room-copy.js";
+import {
+  DELETED_LINE,
+  NOT_SENT,
+  RETRY,
+  SENDING,
+  SENT,
+  taskFailureLine,
+  taskFilesLine,
+  taskWords,
+  waitingForMac,
+} from "../pond/room-copy.js";
 import { reactionChips, replyIds, threadSummary } from "../pond/threads.js";
 import { browserStore, firstUnreadId, mentionsToNotify, readSeen, startingSeen, writeSeen } from "../pond/unread.js";
 import type { Duck } from "../pond/duck-format.js";
@@ -512,7 +522,13 @@ function RoomTab(props: {
           <h2>Tasks</h2>
           <ul>
             {data.tasks.map((t) => (
-              <li key={t.id}>{taskLine(t)}</li>
+              <li key={t.id}>
+                {taskLine(t)}
+                {taskFailureLine(t) ? (
+                  <span class={`task-note${t.needsYou ? " needs" : ""}`}>{taskFailureLine(t)}</span>
+                ) : null}
+                {taskFilesLine(t.files) ? <span class="task-note">{taskFilesLine(t.files)}</span> : null}
+              </li>
             ))}
           </ul>
         </section>
@@ -637,6 +653,8 @@ const taskWordsOf = (t: RoomTask): string =>
     state: t.state,
     approver: t.approver ? firstName(t.approver) : null,
     stoppedBy: t.stoppedBy ? firstName(t.stoppedBy) : null,
+    paused: t.paused,
+    planReady: t.planState === "proposed",
   });
 
 function DuckRow({ duck, now, pond }: { duck: Duck; now: number; pond: string }) {

@@ -42,10 +42,16 @@ export interface TaskWordsInput {
   approver?: string | null | undefined;
   /** Who stopped the Duck holding it. */
   stoppedBy?: string | null | undefined;
+  /** 19.18: a person paused it (held until Resume). */
+  paused?: boolean | undefined;
+  /** 21.15: the Duck's plan waits for approval. */
+  planReady?: boolean | undefined;
 }
 
 /** A Task's state as a person reads it (sentence case). */
 export function taskWords(t: TaskWordsInput): string {
+  if (t.paused && (t.state === "waiting" || t.state === "working")) return "Paused";
+  if (t.planReady && t.state === "working") return "Plan ready";
   if (t.state === "waiting") return t.approver ? `Waiting for ${t.approver} to approve` : "Waiting to start";
   if (t.state === "working") {
     if (t.stoppedBy) return `Stopped by ${t.stoppedBy}`;
@@ -74,4 +80,19 @@ export const NO_REPLIES_YET = "No replies yet";
 export function threadLine(count: number, names: readonly string[]): string {
   const base = count === 1 ? "1 reply" : `${count} replies`;
   return names.length > 0 ? `${base} · ${names.join(", ")}` : base;
+}
+
+/** "Failed once", "Failed twice", or the host's reason once three in a row need a person; null with no failure (same words as the Mac card). */
+export function taskFailureLine(t: { state: TaskState; failures: number; needsYou: string | null }): string | null {
+  if (t.state === "done" || t.state === "dropped") return null;
+  if (t.needsYou) return t.needsYou;
+  if (t.failures < 1) return null;
+  return t.failures === 1 ? "Failed once" : t.failures === 2 ? "Failed twice" : `Failed ${t.failures} times`;
+}
+
+/** "3 files: a.md, b.md, c.md" (at most three names, then "and 2 more"); null with none. */
+export function taskFilesLine(names: readonly string[]): string | null {
+  if (names.length === 0) return null;
+  const more = names.length > 3 ? ` and ${names.length - 3} more` : "";
+  return `${names.length === 1 ? "1 file" : `${names.length} files`}: ${names.slice(0, 3).join(", ")}${more}`;
 }

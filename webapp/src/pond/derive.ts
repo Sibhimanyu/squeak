@@ -261,7 +261,7 @@ export function roomItems(data: PondData, selfId: string, selfName: string): Roo
 
 /** One Task in the Tasks list: its title, then its state in words (`taskWords`, sentence case, never the raw state). */
 export const taskLine = (t: RoomTask): string =>
-  `${t.title} · ${taskWords({ state: t.state, approver: t.approver ? firstName(t.approver) : null, stoppedBy: t.stoppedBy ? firstName(t.stoppedBy) : null })}`;
+  `${t.title} · ${taskWords({ state: t.state, approver: t.approver ? firstName(t.approver) : null, stoppedBy: t.stoppedBy ? firstName(t.stoppedBy) : null, paused: t.paused, planReady: t.planState === "proposed" })}`;
 
 // ---- A Duck's conversation ----
 
