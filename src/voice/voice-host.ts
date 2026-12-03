@@ -42,6 +42,7 @@ import {
   OLD_GATEWAY_CLIPS_BUDGET_MS,
 } from "./natural-voice.js";
 import type { VoiceLine } from "./relay-line.js";
+import { setupReadiness, type SetupFacts } from "./setup-readiness.js";
 import { ensureReferenceClips, NaturalInstaller } from "./natural-setup.js";
 import { engineHasVoice, ENGINE_IDS, isEngineId } from "./voice-engines.js";
 import { TEST_SCRIPT } from "./test-script.js";
@@ -622,7 +623,31 @@ export class VoiceHost {
       ...(mode === "gateway" ? { gateway: this.gateway.gatewayView() } : {}),
       // Absent until a test has been asked for.
       ...(this.voiceTest ? { lastTest: this.voiceTest } : {}),
+      // Which setup steps are done and whether calls are ready (05.25); the Mac words and draws them.
+      setup: this.setupView(mode),
     };
+  }
+
+  private setupView(mode: "gateway" | "direct" | "off") {
+    let gateway: SetupFacts["gateway"] = null;
+    if (mode !== "direct") {
+      try {
+        const g = this.gateway.gatewayView();
+        gateway = { state: g.state, updateAvailable: g.updateAvailable };
+      } catch {
+        gateway = null;
+      }
+    }
+    const natural = naturalView(this.naturalSettings, this.config.supportDir);
+    return setupReadiness({
+      mode,
+      gateway,
+      callee: this.voiceSettings.settings.callee ?? null,
+      defaultCallee: this.config.voice?.callee ?? null,
+      pin: this.pin.voicePinState(),
+      naturalInstalled: typeof natural.installed === "boolean" ? natural.installed : null,
+      ...(this.voiceTest ? { lastTestStatus: this.voiceTest.status } : {}),
+    });
   }
 
   private readinessView(): { readiness?: NonNullable<VoiceReadinessTracker["state"]> } {

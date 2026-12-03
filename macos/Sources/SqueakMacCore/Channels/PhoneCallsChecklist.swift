@@ -109,9 +109,24 @@ public struct PhoneCallsChecklist: Sendable, Equatable {
         guard f.daemonReachable, let v = f.voice else {
             steps = Self.build(unknownOf: f); summary = .unavailable; return
         }
-        steps = Self.build(f, v)
+        steps = Self.build(f, v).map { step in
+            // The daemon decides each step's state; only a step the Mac itself is running (an install) keeps its own.
+            guard step.state != .working, let word = v.setup?.steps.first(where: { $0.id == step.id.rawValue })?.state,
+                  let state = Self.state(word) else { return step }
+            var s = step; s.state = state; return s
+        }
         let left = steps.filter(\.isOutstanding).count
         summary = left == 0 ? .ready : .left(left)
+    }
+
+    private static func state(_ word: String) -> PhoneCallsStep.State? {
+        switch word {
+        case "done": .done
+        case "todo": .todo
+        case "blocked": .blocked
+        case "working": .working
+        default: nil
+        }
     }
 
     // MARK: Steps

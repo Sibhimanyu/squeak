@@ -164,8 +164,10 @@ describe("a Mac with no voice set up", () => {
       "pause",
       "persona",
       "pin",
+      "setup",
       "workspaces",
     ]);
+    expect(view.setup).toMatchObject({ ready: false, left: expect.any(Number) });
   });
 
   it("refuses a test call and a pin change, and reports no call in progress", async () => {

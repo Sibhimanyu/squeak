@@ -252,21 +252,6 @@ public struct RoomFeed: Sendable, Equatable {
         if let i = rows.firstIndex(where: { $0.id == pendingId }) { rows[i].failed = false }
     }
 
-    /// Retry is idempotent without a client id: before resending, look for the host's own copy of the message (same words, from a
-    /// person, posted after it was typed). If it is there the first send did arrive: the failed row goes and nothing is resent.
-    /// Returns true when the message had already arrived.
-    @discardableResult
-    public mutating func adoptArrived(pendingId: String) -> Bool {
-        guard let i = rows.firstIndex(where: { $0.id == pendingId }), rows[i].pending else { return false }
-        let p = rows[i].post
-        let arrived = rows.contains { r in
-            !r.pending && r.post.seq > 0 && r.post.author.kind == .person && r.post.text == p.text
-                && r.post.attachments.count == p.attachments.count && r.post.at >= p.at - 5_000
-        }
-        if arrived { rows.remove(at: i) }
-        return arrived
-    }
-
     public func pendingRow(_ id: String) -> RoomRow? { rows.first { $0.id == id } }
 }
 

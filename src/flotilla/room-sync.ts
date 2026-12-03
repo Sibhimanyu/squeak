@@ -9,6 +9,7 @@ import { blobView, type BlobRef } from "./blobs.js";
 import { TaskError, type RoomTasks, type TaskOrigin } from "../native/room-tasks.js";
 import type { NativeStore } from "../native/store.js";
 import { randomId, newKey } from "./crypto.js";
+import { readKey } from "../shared/pond-wire.js";
 import type { Action, Context, Decision } from "./permissions.js";
 import { DOC_ID, FlotillaError, type Role } from "./types.js";
 import { Quota } from "../utils/quota.js";
@@ -770,6 +771,8 @@ export class RoomSync extends EventEmitter {
     replyTo?: unknown,
     /** Pictures and files as the Mac sends them (`{name, data}` base64, as the Owner's Room takes): sealed here, kept in the cloud as blobs. */
     attachments?: unknown,
+    /** The client's id for this message, the same on a Retry (18.4b); the Owner's Mac posts it once. Absent or invalid: a fresh one. */
+    clientKey?: unknown,
   ): Promise<{ id: string; offline: boolean; line?: string }> {
     const port = this.o.service.roomPort(pondId);
     if (port.role === "owner") throw new FlotillaError("That is your own Room: post from the pond.", 400);
@@ -801,7 +804,7 @@ export class RoomSync extends EventEmitter {
       id,
       text: clean,
       at,
-      key: newKey(),
+      key: readKey(clientKey) ?? newKey(),
       ...(replyTo ? { replyTo } : {}),
       ...(blobs.length > 0 ? { blobs } : {}),
     };
