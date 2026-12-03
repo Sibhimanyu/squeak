@@ -38,7 +38,7 @@ import {
   useRoomSignals,
   type RoomSignalsState,
 } from "./room-signals.js";
-import { PostWords, Reactions, ThreadLine, ThreadPanel } from "./room-thread.js";
+import { PostActions, PostWords, Reactions, ThreadLine, ThreadPanel } from "./room-thread.js";
 
 type PondRoute = Extract<Route, { name: "pond" }>;
 
@@ -367,16 +367,44 @@ function RoomTab(props: {
       {taskOf.has(item.id) ? <span class="asked"> · {taskWordsOf(taskOf.get(item.id)!)}</span> : null}
     </span>
   );
-  // Reactions and the "n replies" line under a row (nothing when the document carries none).
+  // 19.5b: reacting, and editing or deleting your own post, are acts the Owner's Mac applies; what lands is drawn from the documents.
+  const canReact = can.postRoom === true;
+  const toggle = (post: RoomPost, emoji: string, on: boolean): void => void session.react(post.id, emoji, on);
+  const actions = (post: RoomPost) => {
+    if (!canReact || post.deletedAt) return null;
+    const mine = post.author.kind === "person" && post.author.id !== null && selfIds.includes(post.author.id);
+    return (
+      <PostActions
+        post={post}
+        mineEmoji={new Set(reactionChips(data, post, selfIds).flatMap((c) => (c.mine ? [c.emoji] : [])))}
+        onReact={(emoji, on) => toggle(post, emoji, on)}
+        own={
+          mine
+            ? {
+                onEdit: (text) => void session.editPost(post.id, text),
+                onDelete: () => void session.deletePost(post.id),
+              }
+            : undefined
+        }
+      />
+    );
+  };
+  // Reactions and the "n replies" line under a row (nothing when the document carries none), then the reaction and ⋯ buttons.
   const extras = (id: string, post: RoomPost) => {
     const chips = reactionChips(data, post, selfIds);
     const summary = threadSummary(data, id);
-    if (chips.length === 0 && !summary) return null;
     return (
-      <div class="post-extras">
-        <Reactions chips={chips} />
-        {summary ? <ThreadLine count={summary.count} names={summary.names} onOpen={() => setOpenThread(id)} /> : null}
-      </div>
+      <>
+        {chips.length === 0 && !summary ? null : (
+          <div class="post-extras">
+            <Reactions chips={chips} onToggle={canReact ? (e, on) => toggle(post, e, on) : undefined} />
+            {summary ? (
+              <ThreadLine count={summary.count} names={summary.names} onOpen={() => setOpenThread(id)} />
+            ) : null}
+          </div>
+        )}
+        {actions(post)}
+      </>
     );
   };
   const rowCount = items.length + waiting.length;
@@ -450,7 +478,7 @@ function RoomTab(props: {
     // A failure stays in the list under its own words, with Try again; the box clears either way.
     return "sent";
   };
-  // A reply in a thread: the Owner's Mac takes `replyTo` on a Task's card and a plan card, so those threads (and no other) get a box.
+  // A reply in a thread: `replyTo` the thread's root; the Owner's Mac makes it a thread reply (any post, not only a Task or plan card).
   const replyIn =
     (rootId: string) =>
     async (text: string): Promise<SendResult> => {
@@ -591,7 +619,9 @@ function RoomTab(props: {
           owner={owner}
           mentionNames={mentionNames}
           mentions={people}
-          reply={taskOf.has(root.id) || root.kind === "plan" ? replyIn(root.id) : null}
+          reply={canReact && !root.deletedAt ? replyIn(root.id) : null}
+          actions={actions}
+          onToggle={canReact ? toggle : undefined}
           pending={props.pending
             .filter((p) => p.replyTo === root.id && !landed.has(p.postId))
             .map((p) => ({ id: p.postId, text: p.text, failed: p.status === "failed" }))}

@@ -129,14 +129,79 @@ describe("threads (19.9)", () => {
     expect(q('[data-panel="thread"] .pending')!.textContent).toContain("thanks");
   });
 
-  it("a plain post has no reply box (the Owner's Mac takes replies only on a Task or plan card)", async () => {
-    await open((s) => {
-      post(s.mac, 1, "a1", "hello");
-      post(s.mac, 2, "r1", "hi back", { threadOf: "a1" });
+  it("a plain post's thread has a reply box too: the reply is written with replyTo (19.5b)", async () => {
+    const s = await open((x) => {
+      post(x.mac, 1, "a1", "hello");
+      post(x.mac, 2, "r1", "hi back", { threadOf: "a1" });
     });
     act(() => q<HTMLButtonElement>('[data-post="a1"] [data-thread-open]')!.click());
-    expect(q('[data-panel="thread"] textarea')).toBeNull();
     expect(q('[data-panel="thread"] [data-reply="r1"]')).not.toBeNull();
+    const box = q<HTMLTextAreaElement>('[data-panel="thread"] textarea')!;
+    act(() => {
+      box.value = "me too";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => q<HTMLButtonElement>('[data-panel="thread"] .composer button.primary')!.click());
+    await until(() => s.mac.pond.writes.length === 1, "the reply");
+    expect(written(s, 0)).toMatchObject({ text: "me too", replyTo: "a1" });
+  });
+});
+
+const written = (s: Setup, i: number): Record<string, unknown> => {
+  const w = s.mac.pond.writes[i]!;
+  return openAt<Record<string, unknown>>(s.mac.keys.get(1)!, w.path, w.doc.box.slice(2));
+};
+
+describe("a Member reacts, edits and deletes (19.5b)", () => {
+  it("a chip is a button: clicking yours takes it back, clicking another's adds yours; each is one keyed react act", async () => {
+    const s = await open((x) => {
+      post(x.mac, 1, "a1", "ship it", { reactions: { "👀": ["d1"], "✅": [x.asha!.id] } });
+    });
+    act(() => q<HTMLButtonElement>('[data-post="a1"] [data-emoji="👀"] button')!.click());
+    await until(() => s.mac.pond.writes.length === 1, "the add");
+    expect(written(s, 0)).toMatchObject({ react: { postId: "a1", emoji: "👀", on: true } });
+    expect(written(s, 0)["key"]).toMatch(/^[A-Za-z0-9_-]{8,}$/);
+    act(() => q<HTMLButtonElement>('[data-post="a1"] [data-emoji="✅"] button')!.click());
+    await until(() => s.mac.pond.writes.length === 2, "the take back");
+    expect(written(s, 1)).toMatchObject({ react: { postId: "a1", emoji: "✅", on: false } });
+  });
+
+  it("the add-reaction button offers six emoji and writes the pick", async () => {
+    const s = await open((x) => post(x.mac, 1, "a1", "plain"));
+    act(() => q<HTMLButtonElement>('[data-post="a1"] .add-reaction')!.click());
+    expect(qa(".react-picker [data-pick]").map((e) => e.getAttribute("data-pick"))).toEqual([
+      "👍",
+      "❤️",
+      "😂",
+      "🎉",
+      "👀",
+      "✅",
+    ]);
+    act(() => q<HTMLButtonElement>('.react-picker [data-pick="🎉"]')!.click());
+    await until(() => s.mac.pond.writes.length === 1, "the reaction");
+    expect(written(s, 0)).toMatchObject({ react: { postId: "a1", emoji: "🎉", on: true } });
+  });
+
+  it("only your own post has Edit and Delete in its menu, and each writes one act", async () => {
+    const s = await open((x) => {
+      post(x.mac, 1, "a1", "someone else's");
+      post(x.mac, 2, "a2", "my words", { author: { kind: "person", id: x.asha!.id, name: "Asha" } });
+    });
+    expect(q('[data-post="a1"] .post-menu')).toBeNull();
+    act(() => q<HTMLButtonElement>('[data-post="a2"] .post-menu')!.click());
+    act(() => q<HTMLButtonElement>('[data-post="a2"] [data-edit]')!.click());
+    const box = q<HTMLTextAreaElement>('[data-post="a2"] .post-edit textarea')!;
+    act(() => {
+      box.value = "better words";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => q<HTMLButtonElement>('[data-post="a2"] .post-edit button[type="submit"]')!.click());
+    await until(() => s.mac.pond.writes.length === 1, "the edit");
+    expect(written(s, 0)).toMatchObject({ editPost: { postId: "a2", text: "better words" } });
+    act(() => q<HTMLButtonElement>('[data-post="a2"] .post-menu')!.click());
+    act(() => q<HTMLButtonElement>('[data-post="a2"] [data-delete]')!.click());
+    await until(() => s.mac.pond.writes.length === 2, "the delete");
+    expect(written(s, 1)).toMatchObject({ deletePost: { postId: "a2" } });
   });
 });
 
