@@ -46,6 +46,7 @@ import { ChatStarter } from "./chat-starter.js";
 import { createSharedTools } from "./shared-tools.js";
 import { startTaskFolderSweep, TaskFolders } from "./room-task-folder.js";
 import { WorkspaceSources } from "./workspace-sources.js";
+import { startLoopMonitor } from "./loop-monitor.js";
 
 /** `squeak host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */
 /** The host is its own process: it must read `<supportDir>/flags.json` itself, as the daemon's config load does, or a
@@ -200,7 +201,6 @@ export async function runHost(supportDir: string): Promise<void> {
     },
   }).attach(host);
   workspaces.recover();
-  for (const project of store.listProjects()) workspaces.reconcileGone(project.id);
   host.start();
   // One-time, capped, in the background: old Duck-to-Duck posts get a summary line (resumes at the next start if capped).
   setTimeout(() => {
@@ -302,7 +302,18 @@ export async function runHost(supportDir: string): Promise<void> {
   });
   await server.start();
   logger.info("squeak host listening", { port });
+  // Streams whose folder and branch are both gone are archived. One `git show-ref` each, run as children the loop does
+  // not wait on and after the host answers: the sync walk froze a host with ~120 streams for ~14 s on every start.
+  void (async () => {
+    for (const project of store.listProjects()) {
+      await workspaces.reconcileGoneAsync(project.id).catch((error) => {
+        logger.warn("squeak host could not check streams", { project: project.id, error: String(error) });
+      });
+    }
+  })();
+  const stopLoopMonitor = startLoopMonitor({ warn: (message, data) => logger.warn(message, data) });
   const shutdown = (): void => {
+    stopLoopMonitor();
     void (async () => {
       flotilla?.stop();
       stopFolderSweep();

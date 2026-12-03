@@ -243,30 +243,25 @@ export class GitActions {
     }
     const { ws, project, path: cwd } = this.place(sessionId, workspaceId);
     const base = (ws ? this.options.store.getTargetBranch(ws.id) : null) ?? project.defaultBranch;
-    // Independent reads run side by side (each is a process spawn); only the ahead/behind count needs the base ref first.
-    const [branch, baseRef, porcelainRaw, tracked] = await Promise.all([
-      this.git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
-      (async (): Promise<string | null> => {
-        for (const ref of [`origin/${base}`, base]) {
-          if ((await this.git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])) !== null) return ref;
-        }
-        return null;
-      })(),
-      this.git(cwd, ["status", "--porcelain", "--untracked-files=all"]),
-      this.git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
-    ]);
+    // Two process spawns, not six (each costs ~50 ms of the host's loop on a Mac with endpoint security): one
+    // `status --porcelain=v2 --branch` answers the branch, its upstream and what is dirty; the ahead/behind count asks
+    // the first base ref that exists (a missing ref makes `rev-list` fail, the same answer the old verify gave).
+    const parsed = parseStatusV2(
+      (await this.git(cwd, ["status", "--porcelain=v2", "--branch", "--untracked-files=all"])) ?? "",
+    );
+    const { branch, dirty, upstream: tracked } = parsed;
+    let baseRef: string | null = null;
     let ahead: number | null = null;
     let behind: number | null = null;
-    if (baseRef) {
-      const counts = await this.git(cwd, ["rev-list", "--left-right", "--count", `${baseRef}...HEAD`]);
+    for (const ref of [`origin/${base}`, base]) {
+      const counts = await this.git(cwd, ["rev-list", "--left-right", "--count", `${ref}...HEAD`]);
       const m = counts ? /^(\d+)\s+(\d+)$/.exec(counts) : null;
-      if (m) {
-        behind = Number(m[1]);
-        ahead = Number(m[2]);
-      }
+      if (!m) continue;
+      baseRef = ref;
+      behind = Number(m[1]);
+      ahead = Number(m[2]);
+      break;
     }
-    const porcelain = porcelainRaw ?? "";
-    const dirty = porcelain.split("\n").filter((l) => l && !l.slice(3).startsWith(".context/")).length;
     // A branch cut from origin/<base> tracks it; that is the base, not a pushed branch.
     const upstream = tracked === `origin/${base}` ? null : tracked;
     const out: GitStatus = { branch, base, baseRef, ahead, behind, dirty, ...(upstream ? { upstream } : {}) };
@@ -420,3 +415,34 @@ export class GitActions {
 type PrOutcome =
   | { pr: PullRequestInfo; reason?: undefined; message?: undefined }
   | { pr?: undefined; reason: "gh-missing" | "none" | "unavailable"; message?: string };
+
+/**
+ * `status --porcelain=v2 --branch --untracked-files=all`: the branch ("HEAD" when detached, null before the first commit),
+ * its upstream's short name, and how many paths are changed (Squeak's own `.context/` notes do not count).
+ */
+export function parseStatusV2(out: string): { branch: string | null; upstream: string | null; dirty: number } {
+  let branch: string | null = null;
+  let upstream: string | null = null;
+  let unborn = false;
+  let dirty = 0;
+  for (const line of out.split("\n")) {
+    if (!line) continue;
+    if (line.startsWith("# ")) {
+      if (line.startsWith("# branch.oid ")) unborn = line.slice(13).trim() === "(initial)";
+      else if (line.startsWith("# branch.head ")) {
+        const head = line.slice(14).trim();
+        branch = head === "(detached)" ? "HEAD" : head;
+      } else if (line.startsWith("# branch.upstream ")) upstream = line.slice(18).trim();
+      continue;
+    }
+    // `1 XY sub mH mI mW hH hI path`, `2 XY sub mH mI mW hH hI Xscore path<TAB>orig`, `u XY sub m1 m2 m3 mW h1 h2 h3 path`,
+    // `? path`, `! path`.
+    const kind = line[0];
+    if (kind === "!") continue;
+    const skip = kind === "1" ? 8 : kind === "2" ? 9 : kind === "u" ? 10 : 1;
+    const path = line.split(" ").slice(skip).join(" ").split("\t")[0] ?? "";
+    if (path.startsWith(".context/")) continue;
+    dirty += 1;
+  }
+  return { branch: unborn ? null : branch, upstream, dirty };
+}
