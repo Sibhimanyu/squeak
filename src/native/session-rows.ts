@@ -3,7 +3,7 @@
 import { helpersKeepWorking } from "../fleet/ducklings.js";
 import { needsYouReason } from "../fleet/needs-you.js";
 import { toFleetState } from "../fleet/observers/squeak-native.js";
-import { chatStatusWire, classify, isBusyStatus } from "../shared/chat-status.js";
+import { chatStatusWire, classify, isBusyStatus, type StalledDuckling } from "../shared/chat-status.js";
 import type { ChatSize } from "./api-wait.js";
 import type { ContextUsage } from "./context-usage.js";
 import type { Ducklings } from "./ducklings.js";
@@ -30,6 +30,8 @@ export interface ListRowInputs {
   failureText: () => string | null;
   /** The one stall clock (`stalledOf`), already decided for this chat. */
   stalled: boolean;
+  /** A running Duckling silent past the limit while the Duck's own turn is not running (its own stall). */
+  stalledDuckling?: StalledDuckling;
 }
 
 export function listRowOf(s: SessionRow, i: ListRowInputs): SessionRow {
@@ -65,6 +67,7 @@ export function listRowOf(s: SessionRow, i: ListRowInputs): SessionRow {
       updatedAt: s.updatedAt,
       ducklingsRunning: helpers,
       stalled: i.stalled,
+      stalledDuckling: i.stalledDuckling,
     },
     { nowMs: i.now },
   );

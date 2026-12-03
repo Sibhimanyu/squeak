@@ -189,7 +189,12 @@ describe("/state chatStatus (01.4)", () => {
     try {
       const s = stateOf([row("old", { lastActivityAt: hours(25) }), row("new", {})]);
       expect(s.active.find((r) => r.key === "old")!.chatStatus.recent).toBe(false);
-      expect(s.active.find((r) => r.key === "new")!.chatStatus).toEqual({ working: false, busy: false, recent: true });
+      expect(s.active.find((r) => r.key === "new")!.chatStatus).toEqual({
+        working: false,
+        busy: false,
+        turnOpen: false,
+        recent: true,
+      });
     } finally {
       vi.useRealTimers();
     }
@@ -207,7 +212,8 @@ describe("/state chatStatus (01.4)", () => {
       const by = (k: string) => s.active.find((r) => r.key === k)!;
       expect(by("w").chatStatus).toMatchObject({ working: true, busy: true });
       expect(by("a").chatStatus.needsYou).toMatchObject({ reason: "approval" });
-      expect(by("d").chatStatus).toMatchObject({ working: true, busy: true });
+      // Ducklings alone leave the Duck itself not working: Ready, with the Duckling counted beside it.
+      expect(by("d").chatStatus).toMatchObject({ working: false, busy: true, turnOpen: false, ducklingsRunning: 1 });
       expect(by("q").chatStatus.needsYou).toMatchObject({ reason: "question" });
       expect(by("w").state).toBe("working");
     } finally {

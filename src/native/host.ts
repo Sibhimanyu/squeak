@@ -71,7 +71,7 @@ import {
 import { compactRequest } from "./slash-commands.js";
 import { DEFAULT_PAGE_TURNS, TimelineRecorder } from "./timeline-log.js";
 import type { ReplyDelta, TimelineEvent } from "./timeline.js";
-import { isBusyStatus, isWaitingStatus, stallOf } from "../shared/chat-status.js";
+import { isBusyStatus, isWaitingStatus, stallOf, type StalledDuckling } from "../shared/chat-status.js";
 import type { NativeStore } from "./store.js";
 import { PendingInput } from "./pending-input.js";
 import { routeIncoming } from "./route-incoming.js";
@@ -837,15 +837,31 @@ export class SessionHost extends EventEmitter {
       context: ctx,
       runnerBusy: this.runners.get(s.id)?.activity?.().busy === true,
       failureText: () => this.store.latestErrorText(s.id),
-      stalled: this.stalledOf(s.id, s.status, helpers > 0, ducklings, this.runners.get(s.id)?.activity?.(), nowMs),
+      ...this.stallInputs(s, helpers > 0, ducklings, nowMs),
     });
   }
 
+  private stallInputs(
+    s: SessionRow,
+    helpersRunning: boolean,
+    ducklings: Ducklings | undefined | null,
+    nowMs: number,
+  ): { stalled: boolean; stalledDuckling?: StalledDuckling } {
+    const r = this.stalledOf(s.id, s.status, helpersRunning, ducklings, this.runners.get(s.id)?.activity?.(), nowMs);
+    return { stalled: r.stalled, ...(r.duckling ? { stalledDuckling: r.duckling } : {}) };
+  }
+
   /**
-   * The one stall rule for a native chat (01.10a): a turn runs, or a helper works, and no event of any kind arrived
-   * for 3 min (10 min while a tool call is open). The clock is the latest of the runner's last event (`lastAt`: output,
-   * progress, tool result) and a running Duckling's `lastSeenAt`, which `system/task_progress` rows advance. A chat
-   * that waits on a person is not stalled. A running shell counts as an open tool.
+   * The one stall rule for a native chat (01.10a), owned by what is silent. No event of any kind for 3 min (10 while
+   * a tool call is open) stalls
+   *
+   * - the Duck, only while its own turn runs (`status` working). Its clock is the latest of the runner's last event and
+   *   a running Duckling's `lastSeenAt` (`system/task_progress` rows advance it): a Duck waiting on a Duckling that
+   *   still reports progress is not stuck;
+   * - a Duckling, only while the Duck's turn is not running: the silent Duckling itself is named (`duckling`), the Duck
+   *   stays Ready.
+   *
+   * A chat that waits on a person is not stalled. A running shell counts as an open tool. "Keep waiting" snoozes both.
    */
   private stalledOf(
     sessionId: string,
@@ -854,28 +870,40 @@ export class SessionHost extends EventEmitter {
     ducklings: Ducklings | undefined | null,
     act: { lastAt: number; toolOpen?: boolean } | undefined,
     nowMs: number,
-  ): boolean {
+  ): { stalled: boolean; duckling?: StalledDuckling } {
     const snoozed = this.snoozedAt.get(sessionId);
-    if (status !== "working" && !helpersRunning) {
+    const turnRuns = status === "working";
+    if (!turnRuns && !helpersRunning) {
       if (snoozed !== undefined) this.snoozedAt.delete(sessionId);
-      return false;
+      return { stalled: false };
     }
-    let lastEventAt = act?.lastAt ?? 0;
-    let toolOpen = act?.toolOpen === true;
-    if (helpersRunning) {
-      for (const d of ducklings?.items ?? []) {
-        if (d.status !== "running" || d.wait) continue;
-        lastEventAt = Math.max(lastEventAt, Date.parse(d.lastSeenAt ?? d.startedAt) || 0);
-        if (d.kind === "shell") toolOpen = true;
-      }
-    }
+    const running = helpersRunning ? (ducklings?.items ?? []).filter((d) => d.status === "running" && !d.wait) : [];
+    const clockOf = (d: (typeof running)[number]): number => Date.parse(d.lastSeenAt ?? d.startedAt) || 0;
     // Keep waiting: the snooze counts as the last event. A real event after it overtakes it and clears it, so it
     // never hides a later stall.
-    if (snoozed !== undefined) {
-      if (lastEventAt > snoozed) this.snoozedAt.delete(sessionId);
-      else lastEventAt = snoozed;
+    let newest = turnRuns ? (act?.lastAt ?? 0) : 0;
+    for (const d of running) newest = Math.max(newest, clockOf(d));
+    if (snoozed !== undefined && newest > snoozed) this.snoozedAt.delete(sessionId);
+    const snooze = this.snoozedAt.get(sessionId) ?? 0;
+    if (turnRuns) {
+      let lastEventAt = act?.lastAt ?? 0;
+      let toolOpen = act?.toolOpen === true;
+      for (const d of running) {
+        lastEventAt = Math.max(lastEventAt, clockOf(d));
+        if (d.kind === "shell") toolOpen = true;
+      }
+      return { stalled: stallOf({ lastEventAt: Math.max(lastEventAt, snooze), toolOpen, nowMs }) };
     }
-    return stallOf({ lastEventAt, toolOpen, nowMs });
+    for (const d of running) {
+      const at = clockOf(d);
+      if (stallOf({ lastEventAt: Math.max(at, snooze), toolOpen: d.kind === "shell", nowMs })) {
+        return {
+          stalled: false,
+          duckling: { taskId: d.id, title: d.title, ...(at > 0 ? { since: new Date(at).toISOString() } : {}) },
+        };
+      }
+    }
+    return { stalled: false };
   }
 
   /** "Keep waiting" on a stalled chat (01.10b): restart its stall clock now. False for an unknown session. */

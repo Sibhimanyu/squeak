@@ -73,7 +73,7 @@ struct PondWorkspaceTabStrip: View {
                   let record = model.ducklings(for: parent)?.items.first(where: { $0.id == source.task }) else { continue }
             records[item] = record
         }
-        return strip.tabs(activity: working, ducklings: records)
+        return strip.tabs(activity: working, ducklings: records, status: { $0.sessionId.flatMap(model.pondDuckSession)?.chatStatus })
     }
 
     private var selected: TabItem? { strip.currentItem ?? strip.row.selectedDuck.map(TabItem.duck) }

@@ -9,9 +9,9 @@ describe("rollupStatus", () => {
     expect(rollupStatus([])).toEqual({ activity: "idle", working: 0, needsYou: 0 });
     expect(rollupStatus([s("finished"), s("idle")]).activity).toBe("idle");
   });
-  it("counts working and a duckling-held finished chat as working", () => {
+  it("counts only a chat with its own turn as working, not one held by a Duckling", () => {
     const r = rollupStatus([s("working"), s("finished", { ducklings: { running: 2, items: [] } }), s("finished")]);
-    expect(r).toEqual({ activity: "working", working: 2, needsYou: 0 });
+    expect(r).toEqual({ activity: "working", working: 1, needsYou: 0 });
   });
   it("needs you wins over working and error", () => {
     const r = rollupStatus([s("working"), s("error"), s("awaiting_approval"), s("finished", { asks: "q?" })]);

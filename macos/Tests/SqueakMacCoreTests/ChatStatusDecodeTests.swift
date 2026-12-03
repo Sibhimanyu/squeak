@@ -22,9 +22,15 @@ private func host(_ name: String) throws -> HostSession {
         #expect(s.needsYou?.since == "2026-12-01T09:00:00.000Z")
     }
 
-    @Test func ducklingOnlyIsWorkingWithoutNeedingYou() throws {
+    @Test func ducklingOnlyIsReadyWithADucklingRunning() throws {
         let s = try #require(try host("duckling-only-working").chatStatus)
-        #expect(s == ChatStatus(working: true, busy: true, needsYou: nil, recent: true))
+        #expect(s == ChatStatus(working: false, busy: true, needsYou: nil, recent: true, turnOpen: false, ducklingsRunning: 1))
+    }
+
+    @Test func aSilentDucklingIsItsOwnStallNotTheDucks() throws {
+        let s = try #require(try host("duckling-stalled").chatStatus)
+        #expect(s.needsYou == nil && s.working == false && s.turnOpen == false)
+        #expect(s.stalledDuckling == .init(taskId: "toolu_1", title: "Editor page", since: "2026-12-01T09:00:00.000Z"))
     }
 
     @Test func failedUnseenNeedsYouForAFailure() throws {
@@ -41,7 +47,7 @@ private func host(_ name: String) throws -> HostSession {
 
     @Test func idleOldIsNotRecent() throws {
         let s = try #require(try host("idle-old").chatStatus)
-        #expect(s == ChatStatus(working: false, busy: false, needsYou: nil, recent: false))
+        #expect(s == ChatStatus(working: false, busy: false, needsYou: nil, recent: false, turnOpen: false))
     }
 
     @Test func aCreatedRowWithoutChatStatusIsUnruled() throws {

@@ -257,7 +257,7 @@ final class ChatScreen: @unchecked Sendable {
 
     var dock: ChatDock.Resolved {
         ChatDock.resolve(
-            liveState: liveState, messages: shownMessages, awaitingApproval: session.awaitingApproval == true || card?.kind == .approval,
+            drawnState: liveState, messages: shownMessages, awaitingApproval: session.awaitingApproval == true || card?.kind == .approval,
             backgroundCount: session.backgroundCount ?? 0, backgroundWaiting: session.backgroundWaiting == true,
             hostStatus: info?.status, hostBackgroundCount: info?.backgroundCount, optimistic: optimistic?.isStarted == true,
             hostOwnsState: true, hasStopRoute: true, activity: activity, model: nil,

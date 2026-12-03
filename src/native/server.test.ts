@@ -811,7 +811,7 @@ describe("host server errors", () => {
 });
 
 describe("GET /native/sessions chatStatus (01.4)", () => {
-  it("a row with only a Duckling running is working", async () => {
+  it("a row with only a Duckling running is Ready with the Duckling counted", async () => {
     const h = await start();
     const made = await call(h, "POST", "/native/sessions", {
       cwd: "/tmp",
@@ -851,7 +851,13 @@ describe("GET /native/sessions chatStatus (01.4)", () => {
     await idle;
     const row = (await call(h, "GET", "/native/sessions")).json.sessions.find((s: { id: string }) => s.id === id);
     expect(row.status).toBe("idle");
-    expect(row.chatStatus).toEqual({ working: true, busy: true, recent: true });
+    expect(row.chatStatus).toEqual({
+      working: false,
+      busy: true,
+      turnOpen: false,
+      ducklingsRunning: 1,
+      recent: true,
+    });
   });
 });
 
