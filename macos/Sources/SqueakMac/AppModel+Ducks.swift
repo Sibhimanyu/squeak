@@ -145,6 +145,16 @@ extension AppModel {
         }
     }
 
+    /// Opening a Duck's chat from anywhere opens the Duck (08.4, `DuckTabPolicy.opensOnShow`): run by `select`, the one way a
+    /// chat reaches the screen. A Closed Duck of this Mac's own Pond is set Open and its tab shows once the roster says so; a
+    /// joined Pond stays as its Owner has it.
+    func openDuckOnShow(_ s: HostSession) {
+        let ref = duckHostRef(s)
+        let isOpen = ref.flatMap { r in RoomRosterStore.shared.model(for: r.project).ducks?.first { $0.id == s.duckId }?.isOpen }
+        guard DuckTabPolicy.opensOnShow(duckId: s.duckId, isOpen: isOpen, isHostMac: ref != nil) else { return }
+        setOpen(s, open: true)
+    }
+
     /// "Delete Duck\u{2026}": asks once, then removes the duck for good and closes its tab.
     func confirmDeleteDuck(_ s: HostSession) {
         guard let r = duckHostRef(s), let duckId = s.duckId else { return }

@@ -53,4 +53,33 @@ private actor Spy: DuckOpenSetting {
         s.showDuck("A")
         #expect(s.duckTabs(openIds: ["A", "B"]) == ["A", "B"])
     }
+
+    // 08.4: opening a Duck's chat from anywhere sets it Open.
+    @Test func openingAClosedOwnDucksChatOpensIt() {
+        #expect(DuckTabPolicy.opensOnShow(duckId: "A", isOpen: false, isHostMac: true))
+    }
+
+    @Test func openingAnOpenDuckSendsNothing() {
+        #expect(!DuckTabPolicy.opensOnShow(duckId: "A", isOpen: true, isHostMac: true))
+    }
+
+    @Test func aJoinedPondStaysAsItsOwnerHasIt() {
+        #expect(!DuckTabPolicy.opensOnShow(duckId: "A", isOpen: false, isHostMac: false))
+    }
+
+    @Test func noDuckOrNoRosterYetSendsNothing() {
+        #expect(!DuckTabPolicy.opensOnShow(duckId: nil, isOpen: false, isHostMac: true))
+        #expect(!DuckTabPolicy.opensOnShow(duckId: "", isOpen: false, isHostMac: true))
+        #expect(!DuckTabPolicy.opensOnShow(duckId: "A", isOpen: nil, isHostMac: true))
+    }
+
+    /// Search, notifications, the closed list and the strip all end in `AppModel.select`; nothing else may put a chat on screen.
+    @Test func selectIsTheOnlyWayAChatReachesTheScreen() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/SqueakMac").standardized
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).filter { $0.pathExtension == "swift" }
+        #expect(!files.isEmpty)
+        var setters: [String] = []
+        for f in files where try String(contentsOf: f, encoding: .utf8).contains("location = .chat(") { setters.append(f.lastPathComponent) }
+        #expect(setters == ["AppModel.swift"])
+    }
 }

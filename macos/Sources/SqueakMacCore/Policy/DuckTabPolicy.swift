@@ -23,4 +23,12 @@ public enum DuckTabPolicy {
         guard isHostMac, let duckId, !duckId.isEmpty else { return .localOnly }
         do { try await client.setDuckOpen(duckId, open: open); return .sent } catch { return .failed }
     }
+
+    /// Opening a Duck's chat from anywhere (search, a notification, the closed list, the tab strip, the Room, Back) opens the
+    /// Duck (08.4): a Closed Duck of this Mac's own Pond is set Open, so it gets its tab. An Open Duck, a chat no Duck owns, a
+    /// roster not yet read (`isOpen` nil) and a joined Pond (the Owner decides there) send nothing.
+    public static func opensOnShow(duckId: String?, isOpen: Bool?, isHostMac: Bool) -> Bool {
+        guard isHostMac, let duckId, !duckId.isEmpty, let isOpen else { return false }
+        return !isOpen
+    }
 }
