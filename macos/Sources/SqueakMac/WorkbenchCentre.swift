@@ -31,7 +31,7 @@ struct WorkbenchCentre: View {
         let held = artifact.flatMap { model.artifactContext(pond: $0.pond) } != nil
         let layer = artifact != nil && !held
         let pondPage = held ? nil : PondRoute(model.baseLocation)
-        let bar = barContext(pondPage: pondPage, newDuck: newDuck && !layer, composing: model.focus.composePage == .newThread)
+        let bar = barContext(pondPage: pondPage, newDuck: newDuck && !layer, composing: !layer && model.focus.composePage == .newThread)
         // New layout: the one top bar is hosted here, above every page, so it keeps its identity (never moves or rebuilds)
         // between the Dashboard, the Room, items and a Duck.
         VStack(spacing: 0) {
@@ -78,11 +78,21 @@ struct WorkbenchCentre: View {
             let strip = workspace.strip(place: PondPageChrome.rowPlace(page: RoomViewPref.shared.mode(for: key)), store: model.tabStore)
             return BarContext(workspace: workspace, strip: strip, member: room.member, itemShowing: strip.currentItem != nil)
         }
+        // The New duck page belongs to the Pond the focus names (WorkbenchFocus.pond, the one answer every surface reads),
+        // never the Pond of the chat selected before it: the switch drawn here then acts on that same Pond (`liveCentre`).
+        if composing {
+            guard MacLayoutPreference.shared.isNew, let key = model.focus.pond, DuckAvatarRowView.isAvailable(pond: key, in: pondsModel),
+                  let workspace = PondWorkspace(pond: key) else { return nil }
+            let shell = model.selectedSession.flatMap { pondsModel.key(of: $0) == key ? $0 : nil }
+            let place = shell.map(AppModel.duckRowPlace) ?? PondPageChrome.rowPlace(page: RoomViewPref.shared.mode(for: key))
+            // No Duck is selected and no subheader follows.
+            let strip = workspace.strip(place: place, store: model.tabStore, newDuck: true)
+            return BarContext(workspace: workspace, strip: strip, itemShowing: strip.currentItem != nil, newDuck: true)
+        }
         guard newDuck, let shell = model.selectedSession, let key = pondsModel.key(of: shell),
               let workspace = PondWorkspace(pond: key) else { return nil }
-        // The New duck page is not the Duck that was open before it: no Duck is selected and no subheader follows.
-        let strip = workspace.strip(place: AppModel.duckRowPlace(shell), store: model.tabStore, newDuck: composing)
-        return BarContext(workspace: workspace, strip: strip, itemShowing: strip.currentItem != nil, inDuck: !composing, newDuck: composing)
+        let strip = workspace.strip(place: AppModel.duckRowPlace(shell), store: model.tabStore)
+        return BarContext(workspace: workspace, strip: strip, itemShowing: strip.currentItem != nil, inDuck: true)
     }
 
     @ViewBuilder private var workbench: some View {

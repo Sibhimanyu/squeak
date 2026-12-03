@@ -56,9 +56,18 @@ import Testing
         let local = StartedThreadOpen.localKey(of: t, among: [chat])
         #expect(local == chat)
         #expect(StartedThreadOpen.destination(thread: t, pond: pond, pondId: "p-id", local: local) == .chat(chat))
-        // Not listed yet: still the thread's own page.
-        #expect(StartedThreadOpen.destination(thread: t, pond: pond, pondId: "p-id", local: StartedThreadOpen.localKey(of: t, among: []))
-                == .pondThread(pond: pond, pondId: "p-id", threadId: "t1"))
+    }
+
+    /// 2026-12-03 bug: a Duck started on this Mac opened a page outside the tab strip until the catalog listed it, and
+    /// nothing worked there. Not listed yet, its stand-in key still opens its own chat tab.
+    @Test func aStartedThreadThisMacRunsOpensItsChatBeforeItIsListed() {
+        let t = thread(sessionId: "s1")
+        let notYet = StartedThreadOpen.localKey(of: t, among: [])
+        #expect(notYet == nil)
+        #expect(StartedThreadOpen.destination(thread: t, pond: pond, pondId: "p-id", local: notYet, started: chat) == .chat(chat))
+        // The listed key wins over the stand-in.
+        let listed = SessionKey(provider: "claude-squeak", workspaceId: nil, hostSessionId: "squeak-native:s1-listed")
+        #expect(StartedThreadOpen.destination(thread: t, pond: pond, pondId: "p-id", local: listed, started: chat) == .chat(listed))
     }
 
     // MARK: Starting… and held messages

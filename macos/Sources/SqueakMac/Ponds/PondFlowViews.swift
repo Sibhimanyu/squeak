@@ -41,8 +41,10 @@ extension AppModel {
             duck = PondCentre.liveDuck(selected: s.duckId ?? s.key.stringValue, location: baseLocation, selectedKey: s.key)
         }
         let item = PondWorkspace(pond: pond).flatMap { tabStore.currentPondItem($0.project.id) }
-        // The New duck page is its own centre state: it is open when the creation page is, in the pond it was opened from.
-        let composing = focus.composePage == .newThread && (location.pondKey ?? selectedSession.flatMap { PondsModel.shared.key(of: $0) }) == pond
+        // The New duck page is its own centre state: it is open when the creation page is, in the Pond the focus names. The
+        // focus is the one answer to "which Pond is on screen" (WorkbenchFocus); the top bar reads the same value, so the
+        // switch it draws always acts on the page below it.
+        let composing = focus.composePage == .newThread && focus.pond == pond
         return PondCentre(page: RoomViewPref.shared.mode(for: pond), duck: duck, item: item, newDuck: composing)
     }
 

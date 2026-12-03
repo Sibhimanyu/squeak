@@ -59,9 +59,13 @@ public struct DuckStart: Equatable, Sendable {
 
 /// Where a Pond thread the host just started opens: its Duck's page, never the Pond page it was started from.
 public enum StartedThreadOpen {
-    /// The Duck's chat when this Mac already lists it, else the Pond's page for the thread. Both are a Duck's page.
-    public static func destination(thread: PondThread, pond: String, pondId: String, local: SessionKey?) -> WorkbenchLocation {
-        if let local { return .chat(local) }
+    /// Where a started Duck opens: its chat tab whenever this Mac runs it, listed yet or not. `local` is the catalog's key
+    /// once listed; `started` is the stand-in key for a chat this Mac just started and adopted (`StartedChats`), so the
+    /// tab opens at once instead of a page outside the tab strip. Only a Duck running on another Mac (nothing local)
+    /// opens the Pond's page for the thread.
+    public static func destination(thread: PondThread, pond: String, pondId: String, local: SessionKey?,
+                                   started: SessionKey? = nil) -> WorkbenchLocation {
+        if let key = local ?? started { return .chat(key) }
         return .pondThread(pond: pond, pondId: pondId, threadId: thread.id)
     }
 

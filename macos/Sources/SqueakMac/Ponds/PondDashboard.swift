@@ -84,7 +84,8 @@ struct PondHomeView: View {
             }
             .scrollIndicators(.hidden)   // no scroll bar riding along in the Dashboard/Room slide
         }
-        .background(Theme.bg)
+        // No ground of its own: the centre column's one ground (`pondWashGround`, from the window's top) shows through, so the
+        // Pond's wash fades on under the top bar instead of ending in a hard edge where this page began (2026-12-03).
         .onAppear { ponds.note = nil; _ = PondScopeRequest.shared.take(pond: key) }
         // A pond's mark clicked while this page is already open: Needs you is the first block, so there is nothing to scroll to.
         .onChange(of: PondScopeRequest.shared.pending[key]) { _, asked in if asked != nil { _ = PondScopeRequest.shared.take(pond: key) } }
