@@ -740,7 +740,7 @@ public actor Broker {
         switch error as? AdapterError {
         case .daemonDown: .daemonDown
         case .tokenMissing: .tokenMissing
-        case .tokenRejected: .degraded("Squeak rejected the access token")
+        case .tokenRejected: .degraded(ConnectionStatus.tokenRejectedReason)
         case .timedOut: .degraded("Squeak is not answering")
         case .http(let c): .degraded("Unexpected response (HTTP \(c))")
         case .badResponse(let m): .degraded(m)

@@ -6,11 +6,12 @@ import Foundation
 /// elapsed, and a service that is up but slow (`degraded`: a timeout, an odd response) gets the longer
 /// `slowGrace`, because a busy session host can miss several answers and then recover. One slow or
 /// timed-out request never flips the app to "Trouble connecting" / offline composer.
+/// (A host stall of 20 s, then 16 s, then 9 s, as git work once caused, must ride through: hence 90 s.)
 /// Meanwhile the last good report stands. Recovery is immediate, and failures that will not heal
 /// by themselves (a missing or rejected token) are never held back.
 public struct HealthDebounce: Sendable {
     public static let defaultGrace: TimeInterval = 15
-    public static let defaultSlowGrace: TimeInterval = 30
+    public static let defaultSlowGrace: TimeInterval = 90
     public static let defaultMinFailures = 3
 
     private let grace: TimeInterval
@@ -39,7 +40,8 @@ public struct HealthDebounce: Sendable {
             lastGood[id] = raw
             return raw
         }
-        if immediate || raw.status == .tokenMissing { return raw }
+        // Nothing listening (host down) will not heal by itself within a poll: report it at once.
+        if immediate || raw.status == .tokenMissing || raw.status == .degraded(ConnectionStatus.hostDownReason) { return raw }
         let since = failingSince[id] ?? now
         failingSince[id] = since
         let count = (failures[id] ?? 0) + 1

@@ -1029,7 +1029,7 @@ final class AppModel {
     func isOffline(for session: HostSession) -> Bool {
         guard session.source == .squeak else { return !isConnected }
         guard let h = adapterHealths["squeak-native"] else { return !isConnected }
-        return h.status != .connected
+        return h.status.blocksReplies
     }
 
     /// The service this chat needs is answering, so a reply can be sent now.
