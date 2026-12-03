@@ -46,7 +46,8 @@ import SqueakMacCore
     static func pondPageKey(model: AppModel) -> String? {
         switch model.baseLocation {
         case .pondHome(let key): return key
-        case .compose(.newThread, let pond, _): return pond ?? model.selectedSession.flatMap { PondsModel.shared.key(of: $0) }
+        // The New duck page's Pond is the focus's (its location always names it), never the last selected chat's.
+        case .compose(.newThread, _, _): return model.focus.pond
         default: return nil
         }
     }

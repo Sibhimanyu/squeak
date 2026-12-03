@@ -764,19 +764,25 @@ extension AppModel {
         }
     }
 
+    /// The one way a chat this Mac just started joins the window, whichever control started it (the New duck page's
+    /// Stream or Main start, or a Pond start): the host's own row stands in (`startedChats`) until the catalog lists it,
+    /// it joins the broker's catalog now (a refresh already running when the host made it never lists it) so its
+    /// transcript is read and the sidebar and tabs show it, and the person's first message shows at once.
+    func adoptStarted(_ s: NativeSession, firstMessage: String?) async -> SessionKey {
+        let stand = NativeAdapter.started(s)
+        rememberStarted(stand)
+        await broker.adopt(stand, adapterId: nativeAdapter.id)
+        await broker.echo(firstMessage ?? "", to: stand.key)
+        await broker.refresh()
+        return stand.key
+    }
+
     func startNativeChat(_ spec: NativeNewSession) async -> (SessionKey?, String?) {
         if demoMode { return (nil, "Demo data: nothing is started.") }
         do {
             let s = try await nativeHost.createSession(spec)
-            let key = SessionKey(provider: "\(s.agent)-squeak", workspaceId: nil, hostSessionId: NativeAdapter.keyPrefix + s.id)
             AppLog.info("native chat started")
-            let stand = NativeAdapter.started(s)
-            rememberStarted(stand)
-            // The chat joins the broker's catalog now (a refresh already running when the host made it never lists it),
-            // so its transcript is read and the sidebar and tabs show it; the person's first message shows at once.
-            await broker.adopt(stand, adapterId: nativeAdapter.id)
-            await broker.echo(spec.text ?? "", to: key)
-            await broker.refresh()
+            let key = await adoptStarted(s, firstMessage: spec.text)
             // Open it now: the host's own row stands in (`startedChats`) until the catalog lists it, and its tab joins
             // the strip at once, so the strip never shows the old set without it.
             open(key)

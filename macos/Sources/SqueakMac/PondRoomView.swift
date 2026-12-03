@@ -495,7 +495,7 @@ struct PondRoomView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Theme.bg)
+        // No ground of its own: the centre column's one ground (`pondWashGround`) shows through, so the wash fades on under the bar.
         // Files dropped anywhere in the room are attached to the next message.
         .dropDestination(for: URL.self) { urls, _ in room.tray.add(urls); return !urls.isEmpty }
         .task(id: projectId) { await room.run(host: model.nativeHost) }
