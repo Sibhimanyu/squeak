@@ -1,8 +1,16 @@
 import AppKit
 import Observation
+import SqueakMacCore
 import SwiftUI
 
-/// A small, native AppKit panel that can follow the user between Spaces without taking focus.
+/// A panel that can never take keyboard focus: not key, not main, so typing stays in the app the owner is using.
+private final class FloatingDuckPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+/// A small, native AppKit panel that follows the user across Spaces without taking focus. It hides while a
+/// full-screen app is frontmost unless something needs the owner (`DuckVisibility`); ⌃⌥H shows or hides it.
 @MainActor
 @Observable
 final class FloatingDuckController: NSObject {
@@ -14,23 +22,98 @@ final class FloatingDuckController: NSObject {
     private let enabledKey = "floatingDuckEnabled"
     private let positionKey = "floatingDuckPosition"
     private(set) var isEnabled = UserDefaults.standard.object(forKey: "floatingDuckEnabled") as? Bool ?? false
+    /// ⌃⌥H pressed while a full-screen app hides the duck: show it until the front app or Space changes.
+    private var peeking = false
+    private var observers: [NSObjectProtocol] = []
 
     func start(model: AppModel) {
         guard !model.demoMode, !model.captureMode else { return }
         self.model = model
         HotKeyCenter.shared.onDuckFire = { [weak self] in self?.toggleFromShortcut() }
         HotKeyCenter.shared.registerDuckShortcut()
-        if isEnabled { show() }
+        observeDesk()
+        refreshVisibility()
     }
 
     func setEnabled(_ enabled: Bool) {
         defaults.set(enabled, forKey: enabledKey)
         isEnabled = enabled
-        if enabled { show() } else { hide() }
+        peeking = false
+        refreshVisibility()
     }
 
     func toggle() { setEnabled(!isEnabled) }
-    func toggleFromShortcut() { setEnabled(panel?.isVisible != true) }
+
+    func toggleFromShortcut() {
+        if panel?.isVisible == true { setEnabled(false) }
+        else if !isEnabled { setEnabled(true) }
+        else { peeking = true; refreshVisibility() }
+    }
+
+    /// The one place the panel is shown or hidden: the pure rule decides, this only applies it.
+    func refreshVisibility() {
+        guard let model, !model.demoMode, !model.captureMode else { return }
+        let visible = DuckVisibility.isVisible(
+            fullScreenFront: peeking ? false : Self.frontmostIsFullScreen(),
+            needsYou: model.attentionCount > 0, userHidden: !isEnabled)
+        if visible { show() } else { hide() }
+    }
+
+    private func observeDesk() {
+        guard observers.isEmpty, let model else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.didActivateApplicationNotification, NSWorkspace.activeSpaceDidChangeNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.deskChanged() }
+            })
+        }
+        observers.append(NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.deskChanged() } })
+        track(model: model)
+    }
+
+    private func deskChanged() {
+        peeking = false
+        refreshVisibility()
+        // Entering or leaving full screen animates; the window list settles shortly after the notification.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(700))
+            self?.refreshVisibility()
+        }
+    }
+
+    private func track(model: AppModel) {
+        withObservationTracking {
+            _ = model.attentionCount
+        } onChange: { [weak self, weak model] in
+            Task { @MainActor in
+                guard let self, let model else { return }
+                self.refreshVisibility()
+                self.track(model: model)
+            }
+        }
+    }
+
+    /// Full screen is read from the window server: the frontmost app owns a normal-layer window that covers a whole
+    /// display, menu bar strip included. Bounds and owner need no Screen Recording permission.
+    private static func frontmostIsFullScreen() -> Bool {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              pid != ProcessInfo.processInfo.processIdentifier,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        let windows: [DuckVisibility.WindowInfo] = list.compactMap { info in
+            guard let owner = info[kCGWindowOwnerPID as String] as? Int32,
+                  let layer = info[kCGWindowLayer as String] as? Int,
+                  let dict = info[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict) else { return nil }
+            return .init(ownerPID: owner, layer: layer, bounds: bounds)
+        }
+        // Window bounds are top-left origin; NSScreen frames are bottom-left, so flip against the primary display.
+        let top = NSScreen.screens.first?.frame.maxY ?? 0
+        let screens = NSScreen.screens.map { CGRect(x: $0.frame.minX, y: top - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height) }
+        return DuckVisibility.isFullScreen(frontmostPID: pid, windows: windows, screens: screens)
+    }
 
     func show() {
         guard let model, !model.demoMode, !model.captureMode else { return }
@@ -43,7 +126,7 @@ final class FloatingDuckController: NSObject {
     func hide() { panel?.orderOut(nil) }
 
     private func makePanel(model: AppModel) -> NSPanel {
-        let p = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 104, height: 104),
+        let p = FloatingDuckPanel(contentRect: NSRect(x: 0, y: 0, width: 104, height: 104),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         p.isOpaque = false
         p.backgroundColor = .clear
@@ -52,6 +135,7 @@ final class FloatingDuckController: NSObject {
         p.hidesOnDeactivate = false
         p.isReleasedWhenClosed = false
         p.isMovableByWindowBackground = false
+        p.becomesKeyOnlyIfNeeded = true
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.setAccessibilityLabel("Squeak floating duck")
         let content = FloatingDuckHostingView(rootView: FloatingDuckView(controller: self).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
