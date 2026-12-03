@@ -5,8 +5,8 @@ import SwiftUI
 
 // The canvas viewer: a canvas opened as a tab of its pond's chat strip (an artifact of kind canvas). Left, a slim list
 // of the artboards; right, the pasteboard (the artifact canvas viewer's scroll view, so pan and zoom are the same);
-// above, one compact line with the tools. Clicking a board makes it live for hand editing (`CanvasEditor`); ducks change
-// the same files and the open canvas redraws. A remote pond's canvas is the owner's copy, unpacked here: view and export only.
+// above, one compact line with the tools. There is no hand editing: people change a canvas by asking a duck, which
+// changes the same files and the open canvas redraws. A remote pond's canvas is the owner's copy, unpacked here: view and export only.
 
 struct CanvasViewerPage: View {
     @Environment(PondsModel.self) private var pondsModel
@@ -64,8 +64,8 @@ struct CanvasViewerPage: View {
     }
 
     private var meta: String {
-        guard let d = canvas?.detail else { return "Canvas" }
-        return [d.kind.menuTitle, CanvasBoards.countText(d.artboards.count)].joined(separator: " \u{00B7} ")
+        guard let d = canvas?.detail else { return CanvasWords.name }
+        return [CanvasWords.name, CanvasBoards.countText(d.artboards.count)].joined(separator: " \u{00B7} ")
     }
 
     // MARK: Toolbar
@@ -74,11 +74,9 @@ struct CanvasViewerPage: View {
         let board = canvas?.pasteboard
         let url = URL(fileURLWithPath: path)
         return HStack(spacing: Space.s) {
-            // No previous/next here: the artboard list beside the pasteboard is always shown and does the same.
-            if let canvas, !canvas.readOnly { EditTools(editor: canvas.editor, pickImage: pickImage) }
+            // No previous/next here: the Pad list beside the pasteboard is always shown and does the same.
             if canvas?.readOnly == true { Text("View only").font(Typo.meta).foregroundStyle(Theme.subtle) }
             if embedded { Text(verbatim: meta).font(Typo.meta).foregroundStyle(Theme.subtle).lineLimit(1).truncationMode(.tail).layoutPriority(-1) }
-            if let canvas, !canvas.readOnly { EditNote(editor: canvas.editor) }
             exportStatus
             Spacer(minLength: 0)
             if let board, let z = board.zoomLevel {
@@ -101,8 +99,7 @@ struct CanvasViewerPage: View {
         .padding(.horizontal, Space.m).frame(height: 36)
     }
 
-    /// The tab's one header. The edit tools stay (a canvas is edited by hand, see `CanvasEditor`); Ask a duck stays (the
-    /// flow: change this canvas without leaving it). Zoom, Fit, folder and Copy are gone: zoom is Cmd+=, Cmd+-, Cmd+0.
+    /// The tab's one header. Ask a duck is the way to change the canvas (the flow: change it without leaving it). Zoom, Fit, folder and Copy are gone: zoom is Cmd+=, Cmd+-, Cmd+0.
     private var tabHeader: some View {
         let board = canvas?.pasteboard
         let item = ArtifactViewerPage.item(pond: pond, path: path, remote: fixed != nil, in: pondsModel, artifacts: artifacts)
@@ -112,9 +109,7 @@ struct CanvasViewerPage: View {
         return ArtifactTabHeader(
             name: title, duck: ArtifactTabMenu.duckLabel(item), kind: .canvas, zoom: zoom,
             leading: {
-                if let canvas, !canvas.readOnly { EditTools(editor: canvas.editor, pickImage: pickImage) }
                 if canvas?.readOnly == true { Text("View only").font(Typo.meta).foregroundStyle(Theme.subtle).fixedSize() }
-                if let canvas, !canvas.readOnly { EditNote(editor: canvas.editor) }
                 exportStatus
             },
             trailing: {
@@ -143,30 +138,16 @@ struct CanvasViewerPage: View {
         }
     }
 
-    private func pickImage() {
-        guard let editor = canvas?.editor else { return }
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.image]
-        panel.allowsMultipleSelection = false
-        panel.canChooseDirectories = false
-        panel.title = "Add a picture"
-        panel.prompt = "Add"
-        panel.begin { response in
-            guard response == .OK, let url = panel.url else { return }
-            Task { @MainActor in editor.insertImage(url) }
-        }
-    }
-
     private var exportMenu: some View {
         let busy: Bool = { if case .running = canvas?.export { true } else { false } }()
         let empty = canvas?.detail?.artboards.isEmpty ?? true
         return Menu {
-            Button("PDF, all artboards\u{2026}") { canvas?.exportPDF() }
+            Button("PDF, all Pads\u{2026}") { canvas?.exportPDF() }
             Divider()
-            Button("This artboard as PNG at 1x\u{2026}") { canvas?.exportPNG(scale: .one, all: false) }
-            Button("This artboard as PNG at 2x\u{2026}") { canvas?.exportPNG(scale: .two, all: false) }
-            Button("All artboards as PNG at 1x\u{2026}") { canvas?.exportPNG(scale: .one, all: true) }
-            Button("All artboards as PNG at 2x\u{2026}") { canvas?.exportPNG(scale: .two, all: true) }
+            Button("This Pad as PNG at 1x\u{2026}") { canvas?.exportPNG(scale: .one, all: false) }
+            Button("This Pad as PNG at 2x\u{2026}") { canvas?.exportPNG(scale: .two, all: false) }
+            Button("All Pads as PNG at 1x\u{2026}") { canvas?.exportPNG(scale: .one, all: true) }
+            Button("All Pads as PNG at 2x\u{2026}") { canvas?.exportPNG(scale: .two, all: true) }
         } label: {
             HStack(spacing: 4) { Text("Export"); Lucide(.chevronDown, size: 11, color: Theme.ink) }
         }
@@ -201,16 +182,22 @@ struct CanvasViewerPage: View {
                 message(why)
             } else if let d = canvas.detail, d.artboards.isEmpty {
                 VStack(spacing: Space.s) {
-                    message(canvas.readOnly ? "This canvas has no artboards." : "This canvas has no artboards yet. Add one, or ask a duck.")
+                    message(canvas.readOnly ? "This canvas has no Pads." : "This canvas has no Pads yet. Add one, or ask a duck.")
                     if !canvas.readOnly {
-                        Button("Add artboard") { Task { await canvas.manage(.add(name: nil, width: nil, height: nil)) } }.buttonStyle(SecondaryButtonStyle())
+                        Button("Add a Pad") { Task { await canvas.manage(.add(name: nil, width: nil, height: nil)) } }.buttonStyle(SecondaryButtonStyle())
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                HStack(spacing: 0) {
-                    if let d = canvas.detail, d.artboards.count > 0 { ArtboardList(canvas: canvas, boards: d.artboards) }
-                    CanvasPasteboardHost(view: canvas.pasteboard.view)
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        if let d = canvas.detail, d.artboards.count > 0 { ArtboardList(canvas: canvas, boards: d.artboards) }
+                        CanvasPasteboardHost(view: canvas.pasteboard.view)
+                    }
+                    // A blank canvas: its one Pad takes a size from a shortcut (the canvas keeps no kind).
+                    if !canvas.readOnly, let only = canvas.detail?.artboards.first, canvas.detail?.artboards.count == 1 {
+                        PadSizeChips(canvas: canvas, board: only)
+                    }
                 }
             }
         } else {
@@ -293,62 +280,34 @@ private struct CanvasPasteboardHost: NSViewRepresentable {
     func updateNSView(_ v: CanvasScrollView, context: Context) {}
 }
 
-/// The tools line: Select, Text, Rectangle, Image, then Undo and Redo for the board being edited.
-private struct EditTools: View {
-    let editor: CanvasEditor
-    let pickImage: () -> Void
+/// Size shortcuts under a canvas with one Pad: a chip fills the Pad's width and height, nothing else.
+private struct PadSizeChips: View {
+    let canvas: CanvasModel
+    let board: CanvasArtboardInfo
 
     var body: some View {
-        HStack(spacing: Space.xs) {
-            ToolToggle(symbol: "cursorarrow", help: "Select (Esc)", on: editor.tool == .select && editor.boardID != nil) { editor.setTool(.select) }
-            ToolToggle(symbol: "textformat", help: "Text: click the artboard to add some", on: editor.tool == .text) { editor.setTool(.text) }
-            ToolToggle(symbol: "rectangle", help: "Rectangle: click or drag on the artboard", on: editor.tool == .rect) { editor.setTool(.rect) }
-            ToolToggle(symbol: "photo", help: "Picture\u{2026}", on: false, action: pickImage)
-            Rectangle().fill(Theme.line).frame(width: 1, height: 14).padding(.horizontal, 2)
-            ToolToggle(symbol: "arrow.uturn.backward", help: "Undo (\u{2318}Z)", on: false) { editor.undo() }.disabled(!editor.canUndo)
-            ToolToggle(symbol: "arrow.uturn.forward", help: "Redo (\u{21E7}\u{2318}Z)", on: false) { editor.redo() }.disabled(!editor.canRedo)
-        }
-    }
-}
-
-private struct ToolToggle: View {
-    let symbol: String
-    let help: String
-    let on: Bool
-    let action: () -> Void
-    @Environment(\.isEnabled) private var isEnabled
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).frame(width: 24, height: 24)
-                .background(on ? Theme.selectedStrong : Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.control))
-                .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
-                .opacity(isEnabled ? 1 : 0.5)
-        }
-        .buttonStyle(.squeakPlain).help(help).accessibilityLabel(help).accessibilityAddTraits(on ? .isSelected : [])
-    }
-}
-
-/// What the person should know about the live board: a duck changed it while they edited, or a save failed.
-private struct EditNote: View {
-    let editor: CanvasEditor
-
-    var body: some View {
-        if let note = editor.note {
-            HStack(spacing: Space.xs) {
-                Text(verbatim: note + " \u{00B7}").font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1)
-                Button("Reload") { editor.reloadFromDuck() }.buttonStyle(QuietButtonStyle()).help("Show the duck\u{2019}s version; Undo brings yours back")
-                Button { editor.dismissNote() } label: { Image(systemName: "xmark").font(.system(size: 9)).foregroundStyle(Theme.subtle) }
-                    .buttonStyle(.squeakPlain).accessibilityLabel("Dismiss")
+        HStack(spacing: Space.s) {
+            Text("Size").font(Typo.meta).foregroundStyle(Theme.subtle)
+            ForEach(ArtboardPresets.all) { p in
+                let current = Int(board.width) == Int(p.width) && Int(board.height) == Int(p.height)
+                Button { Task { await canvas.manage(.resize(id: board.id, width: p.width, height: p.height)) } } label: {
+                    Text(verbatim: p.name).font(Typo.meta).foregroundStyle(Theme.ink)
+                        .padding(.horizontal, Space.s).padding(.vertical, 3)
+                        .background(current ? Theme.selectedStrong : Theme.surface, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Theme.line))
+                }
+                .buttonStyle(.squeakPlain).help(p.detail).accessibilityLabel("\(p.name), \(p.detail)")
+                .accessibilityAddTraits(current ? .isSelected : [])
             }
-        } else if editor.saveFailed {
-            Text("Couldn\u{2019}t save. Squeak will try again with your next change.").font(Typo.meta).foregroundStyle(Theme.negative).lineLimit(1)
+            Spacer(minLength: 0)
         }
+        .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }
 
-/// The slim artboard list: a thumbnail and a name per artboard; a click scrolls the pasteboard to it. Rows drag to
-/// reorder, "+" adds an artboard at one of the canvas kind's sizes, a right-click renames, duplicates or deletes.
+/// The slim Pad list: a thumbnail and a name per Pad; a click scrolls the pasteboard to it. Rows drag to reorder, "+"
+/// adds a Pad (the sizes are only shortcuts), a right-click renames, moves, resizes, duplicates or deletes.
 private struct ArtboardList: View {
     let canvas: CanvasModel
     let boards: [CanvasArtboardInfo]
@@ -383,7 +342,7 @@ private struct ArtboardList: View {
             Rectangle().fill(Theme.line).frame(width: 1)
         }
         .background(Theme.bg)
-        .alert("Rename artboard", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+        .alert("Rename Pad", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Name", text: $newName)
             Button("Rename") {
                 if let b = renaming, !newName.trimmingCharacters(in: .whitespaces).isEmpty { Task { await canvas.manage(.rename(id: b.id, name: newName)) } }
@@ -395,14 +354,14 @@ private struct ArtboardList: View {
 
     private var header: some View {
         HStack {
-            Text("Artboards").font(Typo.meta).foregroundStyle(Theme.subtle)
+            Text("Pads").font(Typo.meta).foregroundStyle(Theme.subtle)
             Spacer(minLength: 0)
             Menu {
-                ForEach(ArtboardPresets.presets(for: canvas.detail?.kind ?? .blank)) { p in
+                ForEach(ArtboardPresets.all) { p in
                     Button("\(p.name)  \u{00B7}  \(p.detail)") { add(p) }
                 }
             } label: { Image(systemName: "plus").font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.muted).frame(width: 22, height: 22).contentShape(Rectangle()) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Add an artboard").accessibilityLabel("Add an artboard")
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("Add a Pad").accessibilityLabel("Add a Pad")
         }
         .padding(.horizontal, Space.s).padding(.top, Space.xs).frame(height: 28)
     }
@@ -418,7 +377,7 @@ private struct ArtboardList: View {
     @ViewBuilder private func rowButton(_ b: CanvasArtboardInfo, index i: Int, selected: Bool) -> some View {
         let button = Button { canvas.pasteboard.go(to: i) } label: { row(b, index: i, selected: selected) }
             .buttonStyle(.squeakPlain).id(b.id)
-            .accessibilityLabel("Artboard \(i + 1), \(b.name)")
+            .accessibilityLabel("Pad \(i + 1), \(b.name)")
         if canvas.readOnly {
             button
         } else {
@@ -447,6 +406,13 @@ private struct ArtboardList: View {
                 .contextMenu {
                     Button(ArtboardMenu.rename) { newName = b.name; renaming = b }
                     Button(ArtboardMenu.duplicate) { Task { await canvas.manage(.duplicate(id: b.id)) } }
+                    Button(ArtboardMenu.moveEarlier) { canvas.reorder(CanvasOrder.shifted(boards.map(\.id), id: b.id, by: -1)) }.disabled(i == 0)
+                    Button(ArtboardMenu.moveLater) { canvas.reorder(CanvasOrder.shifted(boards.map(\.id), id: b.id, by: 1)) }.disabled(i == boards.count - 1)
+                    Menu("Size") {
+                        ForEach(ArtboardPresets.all) { p in
+                            Button("\(p.name)  \u{00B7}  \(p.detail)") { Task { await canvas.manage(.resize(id: b.id, width: p.width, height: p.height)) } }
+                        }
+                    }
                     Divider()
                     Button(ArtboardMenu.delete, role: .destructive) { Task { await canvas.manage(.delete(id: b.id)) } }
                         .disabled(!ArtboardMenu.canDelete(count: boards.count))

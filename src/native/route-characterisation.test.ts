@@ -119,7 +119,6 @@ const PROBES: Probe[] = [
   ["GET", "/native/projects/{id}/canvases", false, 404],
   ["POST", "/native/projects/{id}/canvases", true, 404],
   ["GET", "/native/canvases/stream", false, 400],
-  ["PUT", "/native/canvases/artboard", true, 400],
   ["POST", "/native/canvases/manage", true, 400],
   ["GET", "/native/canvases", false, 400],
   ["GET", "/native/projects/{id}/workspaces", false, 200],
@@ -2817,7 +2816,7 @@ const EXPECTED_REST: Record<string, string[][]> = {
     [
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
-      '400 {"error":"path is required"}',
+      '404 {"error":"not found"}',
       '404 {"error":"not found"}',
       '404 {"error":"not found"}',
       "404",
@@ -3515,22 +3514,14 @@ describe("NativeServer canvases, settings, notebook, planner and Stream routes, 
       status: 400,
       body: { error: "path is required" },
     });
-    const saved = await json("PUT", `/native/canvases/artboard?${q}&id=${first}`, { html: "<p>hi</p>" });
-    expect(saved).toMatchObject({ status: 200, body: { ok: true } });
-    expect(typeof saved.body.modifiedAt).toBe("number");
-    expect(await json("PUT", `/native/canvases/artboard?${q}&id=${first}`, { html: 5 })).toMatchObject({ status: 400 });
-    expect(await json("PUT", `/native/canvases/artboard?${q}&id=..%2Fx`, { html: "x" })).toMatchObject({ status: 400 });
-    // The artboard's own cap (twice the HTML cap) is wider than the ladder's 1 MiB; the other canvas routes keep 1 MiB.
-    const wide = await send("PUT", `/native/canvases/artboard?${q}&id=${first}`, {
-      body: JSON.stringify({ html: "x".repeat(1024 * 1024 + 10) }),
+    // The whole-HTML save route is gone (25.4): a PUT there is an unknown route.
+    expect(await json("PUT", `/native/canvases/artboard?${q}&id=${first}`, { html: "<p>hi</p>" })).toMatchObject({
+      status: 404,
     });
-    expect(wide.status).toBe(400);
     const tooBig = await send("POST", `/native/canvases/manage?${q}`, {
       body: JSON.stringify({ op: "add", name: "x".repeat(1024 * 1024 + 10) }),
     });
     expect([tooBig.status, JSON.parse(tooBig.text)]).toEqual([413, { error: "body too large" }]);
-    const plain = await send("PUT", `/native/canvases/artboard?${q}&id=${first}`, { body: "{}", type: "text/plain" });
-    expect([plain.status, JSON.parse(plain.text)]).toEqual([415, { error: "JSON only" }]);
     expect((await json("GET", base)).body.canvases[0].artboards).toBe(2);
   });
 

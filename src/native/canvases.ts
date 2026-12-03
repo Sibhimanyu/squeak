@@ -485,14 +485,6 @@ export function reorderArtboards(dir: string, order: string[]): CanvasArtboard[]
   return doc.artboards;
 }
 
-/** Writes one artboard's HTML only (a hand edit); canvas.json is untouched. Returns the file's new mtime (ms). */
-export function saveArtboardHtml(dir: string, id: string, html: unknown): number {
-  const doc = readCanvasDoc(dir);
-  if (!doc.artboards.some((a) => a.id === id)) throw new CanvasError(`No artboard ${id} in this canvas.`);
-  writeHtml(dir, id, html as string);
-  return mtime(artboardPath(dir, id));
-}
-
 /** A copy of an artboard right after it, named "<name> copy"; returns the new artboard. */
 export function duplicateArtboard(dir: string, id: string): CanvasArtboard {
   const doc = readCanvasDoc(dir);

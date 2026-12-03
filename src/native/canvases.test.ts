@@ -24,7 +24,6 @@ import {
   readCanvas,
   reorderArtboards,
   resolveCanvasDir,
-  saveArtboardHtml,
   slugify,
   updateArtboard,
   validateCanvas,
@@ -180,26 +179,11 @@ describe("canvas files", () => {
   });
 });
 
-describe("canvas hand edits and structure", () => {
-  it("saves one artboard's HTML without touching canvas.json, and refuses what is not an artboard", () => {
-    const root = tmp("canvas-save-");
-    const { path: dir } = createCanvas(root, "Deck");
-    const before = fs.readFileSync(path.join(dir, "canvas.json"), "utf8");
-    const at = saveArtboardHtml(dir, "artboard-1", "<p data-sq-id='a'>hi</p>");
-    expect(at).toBeGreaterThan(0);
-    expect(fs.readFileSync(artboardPath(dir, "artboard-1"), "utf8")).toBe("<p data-sq-id='a'>hi</p>");
-    expect(fs.readFileSync(path.join(dir, "canvas.json"), "utf8")).toBe(before);
-    expect(fs.readdirSync(path.join(dir, "artboards")).filter((f) => f.endsWith(".tmp"))).toEqual([]);
-    expect(() => saveArtboardHtml(dir, "ghost", "x")).toThrow(/No artboard/);
-    expect(() => saveArtboardHtml(dir, "../x", "x")).toThrow(CanvasError);
-    expect(() => saveArtboardHtml(dir, "artboard-1", 5)).toThrow(/html/);
-    expect(() => saveArtboardHtml(dir, "artboard-1", "x".repeat(1024 * 1024 + 1))).toThrow(/1 MB/);
-  });
-
+describe("canvas structure", () => {
   it("duplicates an artboard right after itself with its HTML", () => {
     const root = tmp("canvas-dup-");
     const { path: dir } = createCanvas(root, "Deck");
-    saveArtboardHtml(dir, "artboard-1", "<p>one</p>");
+    updateArtboard(dir, "artboard-1", { html: "<p>one</p>" });
     const copy = duplicateArtboard(dir, "artboard-1");
     expect(copy).toMatchObject({ id: "artboard-1-copy", name: "Artboard 1 copy", width: 1920 });
     expect(fs.readFileSync(artboardPath(dir, copy.id), "utf8")).toBe("<p>one</p>");
@@ -238,7 +222,7 @@ describe("canvas hand edits and structure", () => {
   it("packs a canvas into one bundle: artboards and images, never links, dot files or past the cap", () => {
     const root = tmp("canvas-bundle-");
     const { path: dir } = createCanvas(root, "Deck");
-    saveArtboardHtml(dir, "artboard-1", "<img src='../assets/a.png'>");
+    updateArtboard(dir, "artboard-1", { html: "<img src='../assets/a.png'>" });
     fs.writeFileSync(path.join(dir, "assets", "a.png"), Buffer.from([1, 2, 3]));
     fs.writeFileSync(path.join(dir, "assets", ".secret"), "no");
     const outside = tmp("canvas-bundle-out-");
@@ -459,30 +443,13 @@ describe("canvas routes", () => {
     expect(ok.headers.get("access-control-allow-origin")).toBeNull();
   });
 
-  it("saves an artboard by PUT and applies list operations by POST; token-gated, no CORS, inside ponds only", async () => {
+  it("applies list operations by POST (no whole-HTML save route); token-gated, no CORS, inside ponds only", async () => {
     const h = await start();
     const { project } = pond(h);
     const made = await call(h, "POST", `/native/projects/${project.id}/canvases`, { title: "Edit" });
     const dir = made.json.canvas.path as string;
     const q = (extra = "") => `?path=${encodeURIComponent(dir)}${extra}`;
-    const put = `/native/canvases/artboard${q("&id=artboard-1")}`;
-    expect((await call(h, "PUT", put, { html: "<p>x</p>" }, null)).status).toBe(401);
-    const saved = await call(h, "PUT", put, { html: "<p>by hand</p>" });
-    expect(saved.status).toBe(200);
-    expect(saved.json.modifiedAt).toBeGreaterThan(0);
-    expect(saved.headers.get("access-control-allow-origin")).toBeNull();
-    expect(fs.readFileSync(path.join(dir, "artboards", "artboard-1.html"), "utf8")).toBe("<p>by hand</p>");
-    expect((await call(h, "PUT", `/native/canvases/artboard${q("&id=ghost")}`, { html: "x" })).status).toBe(400);
-    expect((await call(h, "PUT", `/native/canvases/artboard${q("&id=..%2Fx")}`, { html: "x" })).status).toBe(400);
-    expect((await call(h, "PUT", put, { html: "x".repeat(1024 * 1024 + 1) })).status).toBe(400);
-    const stray = createCanvas(tmp("canvas-stray-"), "Stray");
-    expect(
-      (
-        await call(h, "PUT", `/native/canvases/artboard?path=${encodeURIComponent(stray.path)}&id=artboard-1`, {
-          html: "x",
-        })
-      ).status,
-    ).toBe(404);
+    expect((await call(h, "PUT", `/native/canvases/artboard${q("&id=artboard-1")}`, { html: "x" })).status).toBe(404);
     const added = await call(h, "POST", `/native/canvases/manage${q()}`, { op: "add", name: "Two" });
     expect(added.status).toBe(200);
     expect(added.json.canvas.artboards.map((a: any) => a.id)).toEqual(["artboard-1", "two"]);
@@ -521,10 +488,11 @@ describe("canvas routes", () => {
 });
 
 describe("canvas tools", () => {
-  it("lists the four tools", () => {
-    for (const n of ["canvas_create", "canvas_add_artboard", "canvas_update_artboard", "canvas_open"]) {
+  it("lists the canvas tools; canvas_open is folded into show", () => {
+    for (const n of ["canvas_create", "canvas_add_artboard", "canvas_update_artboard"]) {
       expect(TOOLS.find((t) => t.name === n)).toBeTruthy();
     }
+    expect(TOOLS.find((t) => t.name === "canvas_open")).toBeUndefined();
   });
 
   it("creates, adds, updates and opens a canvas in the chat's folder", async () => {
@@ -551,11 +519,13 @@ describe("canvas tools", () => {
     });
     expect(upd.content[0]!.text).toMatch(/1280x720/);
     expect(fs.readFileSync(artboardPath(dir, "agenda"), "utf8")).toBe("<h1>2</h1>");
-    const opened = await mcp(h, s.id, "canvas_open", { canvas: dir });
+    const opened = await mcp(h, s.id, "show", { path: dir });
     expect(opened.isError).toBeFalsy();
     const ev = h.store.messagesAfter(s.id).find((m) => m.kind === "squeak/show");
     expect((ev!.payload as any).relative).toBe(path.join("canvases", "pitch.canvas"));
     expect((ev!.payload as any).title).toBe("Pitch");
+    // A short name works too, with no file path.
+    expect((await mcp(h, s.id, "show", { path: "pitch" })).isError).toBeFalsy();
   });
 
   it("exports a canvas as a zip into the pond's exports folder, and says picture formats need the renderer", async () => {
@@ -590,10 +560,10 @@ describe("canvas tools", () => {
     expect((await mcp(h, s.id, "canvas_create", {})).isError).toBe(true);
     expect((await mcp(h, s.id, "canvas_add_artboard", { name: "x", html: "x" })).isError).toBe(true);
     expect((await mcp(h, s.id, "canvas_add_artboard", { canvas: "ghost", name: "x", html: "x" })).isError).toBe(true);
-    expect((await mcp(h, s.id, "canvas_open", { canvas: other.path })).content[0]!.text).toMatch(/outside/);
+    expect((await mcp(h, s.id, "show", { path: other.path })).content[0]!.text).toMatch(/outside/);
     expect(
       (await mcp(h, s.id, "canvas_update_artboard", { canvas: other.path, id: "artboard-1", html: "x" })).isError,
     ).toBe(true);
-    expect((await mcp(h, s.id, "canvas_open", { canvas: "../../etc/x.canvas" })).isError).toBe(true);
+    expect((await mcp(h, s.id, "show", { path: "../../etc/x.canvas" })).isError).toBe(true);
   });
 });

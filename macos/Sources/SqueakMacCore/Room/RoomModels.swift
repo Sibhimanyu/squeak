@@ -30,29 +30,24 @@ public struct RoomCanvasCard: Sendable, Equatable, Decodable, Identifiable {
     /// The canvas folder on the Owner's Mac.
     public var path: String
     public var title: String
-    public var kind: String
     public var artboards: Int
 
-    public init(id: String, path: String = "", title: String, kind: String, artboards: Int) {
-        self.id = id; self.path = path; self.title = title; self.kind = kind; self.artboards = artboards
+    public init(id: String, path: String = "", title: String, artboards: Int) {
+        self.id = id; self.path = path; self.title = title; self.artboards = artboards
     }
 
-    private enum CodingKeys: String, CodingKey { case id, path, title, kind, artboards }
+    private enum CodingKeys: String, CodingKey { case id, path, title, artboards }
     /// A Member's card has no folder (it stays on the Owner's Mac): `path` is empty and the card opens by `id`.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
         path = (try? c.decode(String.self, forKey: .path)) ?? ""
         title = try c.decode(String.self, forKey: .title)
-        kind = (try? c.decode(String.self, forKey: .kind)) ?? ""
         artboards = (try? c.decode(Int.self, forKey: .artboards)) ?? 0
     }
 
-    /// "Deck \u{00B7} 3 artboards".
-    public var subtitle: String {
-        let name = kind.isEmpty ? "Canvas" : kind.prefix(1).uppercased() + kind.dropFirst()
-        return "\(name) \u{00B7} \(artboards) \(artboards == 1 ? "artboard" : "artboards")"
-    }
+    /// "Canvas \u{00B7} Beta \u{00B7} 3 Pads": a canvas has no kind.
+    public var subtitle: String { "\(CanvasWords.name) \u{00B7} \(CanvasWords.padCount(artboards))" }
 
     /// What the canvas opens by: the Owner's own folder, or (for a Member) the id of the Owner's view-only bundle.
     public func openPath(memberView: Bool) -> String { memberView ? id : path }

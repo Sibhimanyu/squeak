@@ -571,7 +571,7 @@ extension EnvironmentValues {
     @Entry var roomOpenCanvas: (RoomCanvasCard) -> Void = { _ in }
 }
 
-/// A canvas the Task made, under the done line: title, kind and artboard count; a tap opens it.
+/// A canvas the Task made, under the done line: title, "Canvas \u{00B7} Beta" and Pad count; a tap opens it.
 struct RoomCanvasCardView: View {
     let card: RoomCanvasCard
     let memberView: Bool

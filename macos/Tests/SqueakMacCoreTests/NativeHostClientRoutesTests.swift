@@ -273,9 +273,8 @@ private let cases: [Case] = [
     Case(name: "search in a project", reply: #"{"results":[]}"#, expect: "GET /native/search?q=x&limit=5&project=p%201 t=10 body=-") { _ = try await $0.search(query: "x", projectId: "p 1", limit: 5) },
     // Canvases, artifacts, a pond's changes, show requests
     Case(name: "canvases", reply: #"{"canvases":[]}"#, expect: "GET /native/projects/p1/canvases t=15 body=-") { _ = try await $0.canvases(projectId: "p1") },
-    Case(name: "createCanvas", reply: "{}", expect: #"POST /native/projects/p1/canvases t=15 body={"kind":"deck","title":"T"}"#) { _ = try? await $0.createCanvas(projectId: "p1", title: "T", kind: .deck) },
+    Case(name: "createCanvas", reply: "{}", expect: #"POST /native/projects/p1/canvases t=15 body={"title":"T"}"#) { _ = try? await $0.createCanvas(projectId: "p1", title: "T") },
     Case(name: "canvasDetail", reply: "{}", expect: "GET /native/canvases?path=%2Fa%20b.html t=15 body=-") { _ = try? await $0.canvasDetail(path: "/a b.html") },
-    Case(name: "saveArtboard", reply: "{}", expect: #"PUT /native/canvases/artboard?path=%2Fa&id=i%201 t=20 body={"html":"<p>"}"#) { _ = try await $0.saveArtboard(path: "/a", id: "i 1", html: "<p>") },
     Case(name: "manageCanvas", reply: "{}", expect: #"POST /native/canvases/manage?path=%2Fa t=15 body={"op":"reorder","order":["a","b"]}"#) { _ = try? await $0.manageCanvas(path: "/a", .reorder(["a", "b"])) },
     Case(name: "artifacts", reply: #"{"artifacts":[]}"#, expect: "GET /native/projects/p1/artifacts t=15 body=-") { _ = try await $0.artifacts(projectId: "p1") },
     Case(name: "pondChanges", reply: "{}", expect: "GET /native/projects/p1/changes t=20 body=-") { _ = try? await $0.pondChanges(projectId: "p1") },

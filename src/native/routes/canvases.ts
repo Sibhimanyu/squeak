@@ -3,16 +3,7 @@
 // The canvas change stream (SSE) and the artifacts stream stay in the ladder.
 import { HttpError, json } from "../../shared/router.js";
 import type { Artifacts } from "../artifacts.js";
-import {
-  applyCanvasOp,
-  CANVAS_MAX_HTML_BYTES,
-  CanvasError,
-  createCanvas,
-  readCanvas,
-  saveArtboardHtml,
-  summarize,
-  type CanvasSummary,
-} from "../canvases.js";
+import { applyCanvasOp, CanvasError, createCanvas, readCanvas, summarize, type CanvasSummary } from "../canvases.js";
 import { ExportError, exportCanvas, parseExportRequest, type CanvasRenderer } from "../canvas-export.js";
 import type { NativeStore } from "../store.js";
 import { str, type NativeRoutes } from "./http-adapter.js";
@@ -71,13 +62,6 @@ export function registerCanvasRoutes(routes: NativeRoutes, d: CanvasRouteDeps): 
   routes.route("GET", "/native/canvases", (c) => {
     const dir = d.canvasDir(c.query.get("path"));
     return asBadRequest(() => json(readCanvas(dir)));
-  });
-  routes.route("PUT", "/native/canvases/artboard", async (c) => {
-    // A hand edit: the whole artboard HTML, written atomically (the JSON wrapper is a little over the HTML's own cap).
-    const dir = d.canvasDir(c.query.get("path"));
-    const board = c.query.get("id") ?? "";
-    const body = await c.body(CANVAS_MAX_HTML_BYTES * 2 + 4096);
-    return asBadRequest(() => json({ ok: true, modifiedAt: saveArtboardHtml(dir, board, body.html) }));
   });
   routes.route("POST", "/native/canvases/export", async (c) => {
     // Export one Pad, a selection or all as a file format; results are files under <pond>/exports/ (artifacts).

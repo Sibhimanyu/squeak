@@ -25,7 +25,7 @@ private let filesOf: [NativeRoute.Family: [String]] = [
     .events: ["Adapters/NativeHostClient+Events.swift"],
     .git: ["Adapters/NativeGit.swift", "Adapters/NativeDiskCleanup.swift"], .notebook: ["Adapters/NativeNotebook.swift"],
     .history: ["Adapters/NativeHistory.swift"], .search: ["Policy/ChatHistory.swift"],
-    .ponds: ["Ponds/Canvases.swift", "Ponds/CanvasEdit.swift", "Ponds/Artifacts.swift", "Ponds/HostPondChanges.swift", "Ponds/ShowRequests.swift"],
+    .ponds: ["Ponds/Canvases.swift", "Ponds/CanvasArtboardOps.swift", "Ponds/Artifacts.swift", "Ponds/HostPondChanges.swift", "Ponds/ShowRequests.swift"],
 ]
 
 private func read(_ relative: String) throws -> String {
