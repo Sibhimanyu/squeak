@@ -18,8 +18,8 @@ struct StreamSidebarRows: View {
     let onTogglePin: (String) -> Void
     @Environment(AppModel.self) private var model
     @State private var streams: [String: [PondStream]] = [:]
-    /// The Stream whose "Which Duck?" popout is open (one at a time).
-    @State private var popoutFor: String?
+    /// The Streams the person unfolded to their chats (kept across launches; a Stream starts folded).
+    @AppStorage("sidebarOpenStreams") private var openStreamsRaw = ""
 
     var body: some View {
         let mine = StreamLookup.streams(in: streams, projectId: projectId)
@@ -27,14 +27,17 @@ struct StreamSidebarRows: View {
         let pinned = StreamClick.pinnedIds(rows, in: workspaces, pins: pins)
         let roster = projectId.map { RoomRosterStore.shared.model(for: $0) }
         ForEach(rows) { row in
-            let ducks = duckChoices(row, in: mine, roster: roster)
+            let streamKey = SidebarOpenSet.streamKey(project: projectId, stream: row.id)
+            let open = SidebarOpenSet.isOpen(streamKey, in: openStreamsRaw) && !isPlainFolder
             StreamRowView(row: row, pinned: pinned.contains(row.id), workspace: StreamClick.workspace(for: row, in: workspaces),
                           nativeWorkspace: model.git.workspaces.first { $0.id == row.id },
-                          onClick: { click(row, ducks: ducks, rosterKnown: roster?.ducks != nil) }, onTogglePin: { onTogglePin($0) })
-                .popover(isPresented: Binding(get: { popoutFor == row.id }, set: { if !$0, popoutFor == row.id { popoutFor = nil } }), arrowEdge: .trailing) {
-                    StreamDuckPopout(ducks: ducks, onOpen: { duck in popoutFor = nil; open(duck, row: row) },
-                                     onNewDuck: { popoutFor = nil; newDuck(row) })
+                          onClick: { click(row, rosterKnown: roster?.ducks != nil, key: streamKey) }, onTogglePin: { onTogglePin($0) })
+            if open, let stream = mine.first(where: { $0.id == row.id }) {
+                ForEach(StreamChats.rows(of: stream, sessions: model.sessions, roster: roster?.list ?? [])) { chat in
+                    StreamChatRowView(chat: chat, selected: model.focus.chat == chat.key) { model.select(chat.key) }
                 }
+                StreamNewDuckRow { newDuck(row) }
+            }
         }
         // The roster is the host's list, read through its one shared model (one poll per Pond).
         .task(id: projectId) { roster?.keepFresh(host: model.nativeHost) }
@@ -47,25 +50,15 @@ struct StreamSidebarRows: View {
         }
     }
 
-    private func duckChoices(_ row: StreamRow, in mine: [PondStream], roster: RoomRosterModel?) -> [StreamDuck] {
-        guard let stream = mine.first(where: { $0.id == row.id }), let roster else { return [] }
-        return StreamDuckChoice.ducks(of: stream, roster: roster.list)
-    }
-
-    /// Core decides (`StreamDuckChoice`): one Duck opens, several ask, none offers a new one, no Git opens the Room. Until the
-    /// roster has answered, or when a Duck has no chat here, the click does what 11.4a did.
-    private func click(_ row: StreamRow, ducks: [StreamDuck], rosterKnown: Bool) {
+    /// A click on a Stream unfolds or folds its chats inline (a plain folder has none: its Room opens). Until the roster has
+    /// answered nothing can be listed, so the click does what 11.4a did.
+    private func click(_ row: StreamRow, rosterKnown: Bool, key: String) {
         guard StreamClick.isClickable(row) else { return }
-        switch StreamDuckChoice.decide(ducks, isPlainFolder: isPlainFolder) {
-        case .room: if let projectId { WorkbenchNav.openProject(model, key: pondsModel.key(forProject: projectId)) }
-        case .newDuck: if rosterKnown { popoutFor = row.id } else { classicClick(row) }
-        case .open(let duck): open(duck, row: row)
-        case .popout: popoutFor = row.id
-        }
-    }
-
-    private func open(_ duck: StreamDuck, row: StreamRow) {
-        if let key = StreamDuckChoice.chat(of: duck, in: model.sessions) { model.select(key) } else { classicClick(row) }
+        if isPlainFolder {
+            if let projectId { WorkbenchNav.openProject(model, key: pondsModel.key(forProject: projectId)) }
+        } else if rosterKnown {
+            withAnimation(Motion.standard) { openStreamsRaw = SidebarOpenSet.toggled(key, in: openStreamsRaw) }
+        } else { classicClick(row) }
     }
 
     /// "New Duck in this Stream": the one front door with the Stream named, which carries the role chip (22.8).
