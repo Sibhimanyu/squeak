@@ -10,7 +10,7 @@ import type {
   SessionStatus,
   LegacySessionStatus,
 } from "../native/types.js";
-import { QUEUED_NOT_YOURS } from "../shared/pond-policy.js";
+import { type Actor, decide, QUEUED_NOT_YOURS } from "../shared/pond-policy.js";
 import { ASK_DEFAULT_URGENCY, type AskUrgency } from "../shared/pond-wire.js";
 import { Normalizer } from "./normalize.js";
 import {
@@ -675,8 +675,16 @@ export class FlotillaBridge {
       throw new FlotillaError("this Mac cannot change a queued message");
     const row = host.queue(sessionId).find((q) => q.id === cmd.queuedId);
     if (!row) throw new FlotillaError(QUEUED_GONE);
-    const owner = from.role === "owner";
-    if (!owner && row.author?.id !== from.id) throw new FlotillaError(QUEUED_NOT_YOURS);
+    const actor: Actor = {
+      kind: "human",
+      memberId: from.id,
+      role: from.role === "owner" || from.role === "viewer" ? from.role : "member",
+    };
+    const ctx = { thread: { starter: "", private: false }, mine: row.author?.id === from.id };
+    const verdict = decide(actor, "change-queued", ctx);
+    if (!verdict.ok) throw new FlotillaError(verdict.reason);
+    // The Owner's own say-so (any message) rather than a sender's: what the host records as who changed it.
+    const owner = decide(actor, "change-queued", { ...ctx, mine: false }).ok;
     const by: QueuedBy = { id: from.id, name: from.name, kind: owner ? "owner" : "person" };
     try {
       if (cmd.kind === "withdraw") host.removeQueued(sessionId, cmd.queuedId, by);
