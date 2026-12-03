@@ -75,25 +75,4 @@ import Testing
         #expect(feed.pendingRow(id)?.pending == false)
         #expect(feed.rows.count == 1)
     }
-
-    @Test func adoptArrivedDropsAFailedRowWhoseCopyIsAlreadyThere() {
-        var feed = RoomFeed(); feed.apply(page: RoomPage(posts: [], latestSeq: 0))
-        _ = feed.receive(person(1, "hello", at: 10_500))
-        let id = feed.addPending(text: "hello", level: .room, author: RoomAuthor(kind: .person, name: "You"), at: 10_000)
-        feed.markFailed(pendingId: id)
-        let adopted = feed.adoptArrived(pendingId: id)
-        #expect(adopted)
-        #expect(feed.rows.count == 1)
-    }
-
-    @Test func adoptArrivedLeavesAGenuinelyFailedRowForRetry() {
-        var feed = RoomFeed(); feed.apply(page: RoomPage(posts: [], latestSeq: 0))
-        _ = feed.receive(person(1, "something else", at: 10_500))
-        _ = feed.receive(person(2, "hello", at: 1_000))  // older than the pending one: a different message
-        let id = feed.addPending(text: "hello", level: .room, author: RoomAuthor(kind: .person, name: "You"), at: 10_000)
-        feed.markFailed(pendingId: id)
-        let adopted = feed.adoptArrived(pendingId: id)
-        #expect(!adopted)
-        #expect(feed.pendingRow(id)?.failed == true)
-    }
 }

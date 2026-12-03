@@ -327,8 +327,7 @@ final class PondRoomModel {
 
     func retry(_ id: String, host: NativeHostClient) async {
         guard let row = feed.pendingRow(id), row.failed else { return }
-        // The first send may have arrived after all (the answer was lost): then there is nothing to send again.
-        if feed.adoptArrived(pendingId: id) { outgoing[id] = nil; return }
+        // The send below carries the first attempt's key (`NativeHostClient.keyed`), so a copy that did arrive is not posted twice.
         feed.retry(pendingId: id)
         await deliver(pendingId: id, text: row.post.text, level: row.post.level, host: host)
     }

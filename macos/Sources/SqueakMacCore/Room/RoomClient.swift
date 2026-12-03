@@ -71,7 +71,13 @@ public struct RoomClient: Sendable {
     public func queue(pond: String, text: String, replyTo: String? = nil) async throws -> RoomQueued {
         var fields: [String: NativeJSON] = ["text": .string(text)]
         if let replyTo { fields["replyTo"] = .string(replyTo) }
-        let data = try await host.call("POST", path(pond), body: .object(fields), timeout: 20, maybeSent: true)
+        // The same words sent again after an uncertain failure carry the same key, so the Owner's Mac posts them once (18.4b).
+        let scope = "room-queue|\(path(pond))|\(replyTo ?? "")|\(text)"
+        let data = try await host.keyed(scope) { key in
+            var body = fields
+            body["key"] = .string(key)
+            return try await host.call("POST", path(pond), body: .object(body), timeout: 20, maybeSent: true)
+        }
         guard let j = NativeJSON.parse(String(decoding: data, as: UTF8.self)), let id = j["id"]?.string else { throw NativeHostError.badResponse }
         return RoomQueued(id: id, offline: j["offline"]?.bool ?? false, line: j["line"]?.string)
     }

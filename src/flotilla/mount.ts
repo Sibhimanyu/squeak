@@ -686,10 +686,10 @@ export class FlotillaRoutes {
     }
     if (parts.length === 3 && method === "POST") {
       const body = await ctx.body();
-      exact(body, ["text", "replyTo", "attachments"]);
+      exact(body, ["text", "replyTo", "attachments", "key"]);
       if (typeof body.text !== "string") throw new FlotillaError("text must be text");
       // 202: it is in the cloud; it is in the Room when the Owner's Mac has applied it.
-      ctx.json(202, { queued: true, ...(await sync.post(pondId, body.text, body.replyTo, body.attachments)) });
+      ctx.json(202, { queued: true, ...(await sync.post(pondId, body.text, body.replyTo, body.attachments, body.key)) });
       return true;
     }
     if (parts.length === 5 && parts[3] === "blobs" && method === "GET") {

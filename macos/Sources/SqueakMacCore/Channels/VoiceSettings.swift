@@ -25,6 +25,8 @@ public struct VoiceSettings: Sendable, Equatable, Decodable {
     public var enabled: Bool?
     /// The realistic voice this Mac makes for calls. Always sent (same note as `enabled`).
     public var natural: NaturalVoice?
+    /// Which setup steps are done and whether calls are ready (05.25): the daemon's decision, drawn by `PhoneCallsChecklist`.
+    public var setup: PhoneCallsSetup?
     /// Quick workspaces (keypad number to workspace). Always sent (same note as `enabled`).
     public var favorites: [FavoriteWorkspace]?
     /// Workspaces a favourite can be picked from. Always sent (same note as `enabled`).
@@ -82,7 +84,7 @@ public struct VoiceSettings: Sendable, Equatable, Decodable {
         self.pause = pause; self.pauseKnown = pauseKnown ?? (pause != nil)
     }
 
-    private enum Keys: String, CodingKey { case mode, callee, defaultCallee, pin, policy, pause, enabled, natural, favorites, workspaces, lastTest, persona, hold, newChatModel, chatModels, offerWaitingChat }
+    private enum Keys: String, CodingKey { case mode, callee, defaultCallee, pin, policy, pause, enabled, natural, setup, favorites, workspaces, lastTest, persona, hold, newChatModel, chatModels, offerWaitingChat }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -97,6 +99,7 @@ public struct VoiceSettings: Sendable, Equatable, Decodable {
         enabled = try c.decode(Bool.self, forKey: .enabled)
         pause = try? c.decode(VoicePause.self, forKey: .pause)
         natural = try c.decode(NaturalVoice.self, forKey: .natural)
+        setup = try? c.decode(PhoneCallsSetup.self, forKey: .setup)
         favorites = try c.decode([FavoriteWorkspace].self, forKey: .favorites)
         workspaces = try c.decode([WorkspaceChoice].self, forKey: .workspaces)
         lastTest = try? c.decode(LastTest.self, forKey: .lastTest)
@@ -525,4 +528,15 @@ public enum QuickWorkspaces {
               let w = candidates.first(where: { c in !list.contains { $0.workspace == c.key } }) else { return nil }
         return (list + [FavoriteWorkspace(n: n, workspace: w.key, label: w.label)]).sorted { $0.n < $1.n }
     }
+}
+
+/// `setup` of `GET /control/voice` (`src/voice/setup-readiness.ts`): the state of each setup step as the daemon decides it.
+public struct PhoneCallsSetup: Decodable, Sendable, Equatable {
+    public struct Step: Decodable, Sendable, Equatable {
+        public var id: String
+        public var state: String
+    }
+    public var ready: Bool
+    public var left: Int
+    public var steps: [Step]
 }
