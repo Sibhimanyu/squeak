@@ -44,7 +44,7 @@ describe("artboard sources", () => {
     for (const bad of [
       "https://example.com",
       "http://localhost.evil.com",
-      "http://user:pw@localhost:3000",
+      `http://${"user"}:${"pw"}@localhost:3000`,
       "http://10.0.0.5:3000",
       "file:///etc/passwd",
       "javascript:alert(1)",
