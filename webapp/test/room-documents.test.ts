@@ -194,7 +194,7 @@ describe("Room documents: shared writers in, web readers out", () => {
       text: "Shipped",
       detail: "More",
       card: null,
-      canvases: [{ id: "cv1", title: "Board", kind: "design" }],
+      canvases: [{ id: "cv1", title: "Board" }],
       replyTo: "post-0",
       threadOf: null,
       reactions: {},
@@ -294,6 +294,11 @@ describe("Room documents: shared writers in, web readers out", () => {
       updatedAt: 2,
       replyCount: 0,
       lastReply: null,
+      paused: false,
+      failures: 0,
+      needsYou: null,
+      files: [],
+      planState: null,
     });
     const plain = taskDocOf({
       id: "t",
