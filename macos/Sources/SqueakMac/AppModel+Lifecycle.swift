@@ -41,6 +41,7 @@ extension AppModel {
         loopTasks.append(Task { [weak self] in await self?.pollNativeWorkspaces() })
         guard !demoMode else { return }
         loopTasks.append(Task { [weak self] in await self?.pollNativeProjects() })
+        loopTasks.append(Task { [weak self] in await self?.pollPondStreams() })
         loopTasks.append(Task { [weak self] in
             guard let self else { return }
             await PondOrderStore.shared.load(host: nativeHost)

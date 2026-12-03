@@ -95,3 +95,21 @@ import Testing
         }
     }
 }
+
+/// Regression: opening a Pond showed no Streams because the rows came from view-local state filled by a task on the (empty)
+/// ForEach. The rows are now a pure function of the daemon's `pondStreams` (held by the AppModel), keyed by project id.
+@Suite struct SidebarStreamRowsFromStateTests {
+    @Test func aPondWithOnlyMainHasItsMainRow() throws {
+        let state = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[],"others":[],"pondStreams":{"proj-1":[{"id":"main","main":true,"ducks":[]}]}}"#.utf8))
+        let rows = StreamLookup.rows(in: state.pondStreams, projectId: "proj-1")
+        #expect(rows.map(\.id) == ["main"] && rows[0].isMain)
+    }
+
+    @Test func mainThenTheStreamsOfThatProjectOnly() throws {
+        let state = try JSONDecoder().decode(DaemonState.self, from: Data(#"{"active":[],"others":[],"pondStreams":{"proj-1":[{"id":"main","main":true,"ducks":["d1"]},{"id":"w1","name":"fix","ducks":["d1"]},{"id":"w2","name":"more","ducks":[]}],"proj-2":[{"id":"main","main":true,"ducks":[]}]}}"#.utf8))
+        #expect(StreamLookup.rows(in: state.pondStreams, projectId: "proj-1").map(\.id) == ["main", "w1", "w2"])
+        #expect(StreamLookup.rows(in: state.pondStreams, projectId: "proj-2").map(\.id) == ["main"])
+        #expect(StreamLookup.rows(in: state.pondStreams, projectId: "proj-3").isEmpty)
+        #expect(StreamLookup.rows(in: state.pondStreams, projectId: nil).isEmpty)
+    }
+}

@@ -416,6 +416,11 @@ struct WorkbenchSidebar: View {
                 if gapSlot == index { Capsule().fill(PondColour.accent).frame(height: 2).padding(.horizontal, 6).padding(.top, 10).transition(.opacity) }
             }
             .opacity(draggingPond == key ? 0.35 : 1)
+            // The Stream rows' Duck roster: kept on the Pond's header row, which always exists (a task on the rows would never
+            // run while a folded or empty Pond has none).
+            .task(id: native?.id) {
+                if sidebarStreams, let id = native?.id { RoomRosterStore.shared.model(for: id).keepFresh(host: model.nativeHost) }
+            }
             .onDrag {
                 draggingPond = key
                 watchPondDrag()
