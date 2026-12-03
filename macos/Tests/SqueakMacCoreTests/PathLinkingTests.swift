@@ -102,7 +102,10 @@ struct PathLinkingTests {
         // A 1x1 PNG.
         let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")!
         try png.write(to: URL(fileURLWithPath: path))
-        let cache = ThumbnailCache()
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        // Its own instance with a store that never evicts: NSCache dropped the entry under load and read as a second
+        // decode (#542).
+        let cache = ThumbnailCache(makeStore: { KeepingThumbnailStore() })
         let url = URL(fileURLWithPath: path)
         #expect(cache.latestImage(path: path, maxPixel: 96) == nil)
         #expect(cache.image(for: url, maxPixel: 96) != nil)
