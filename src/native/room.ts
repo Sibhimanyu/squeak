@@ -1527,14 +1527,25 @@ export class Room extends EventEmitter {
     };
   }
 
-  /** The Streams a Duck has joined (usable working copies only), in the order it joined them. */
+  /**
+   * The Streams a Duck is in now (the one list every surface reads): joined and not left, the working copy not archived,
+   * the branch not merged (merging or archiving removes the Duck's row, see `PondStreams.onMergedOrRemoved` and
+   * `setWorkspaceState`), and a Stream only its chat moved into is gone once the chat moves on. Order: the Stream the
+   * Duck's chat is in now first, then the most recently joined.
+   */
   streamsOf(duckId: string | undefined): DuckStream[] {
     if (!duckId) return [];
-    return this.store.duckStreams(duckId).map((w) => ({
-      workspaceId: w.id,
-      branch: w.branch,
-      ...(w.title ? { title: w.title } : {}),
-    }));
+    const here = this.store.duckRow(duckId)?.workspaceId ?? null;
+    const joined = this.store.duckStreams(duckId).reverse(); // newest join first
+    const rank = (w: { id: string }): number => (w.id === here ? 0 : 1);
+    return joined
+      .map((w, i) => ({ w, i }))
+      .sort((a, b) => rank(a.w) - rank(b.w) || a.i - b.i)
+      .map(({ w }) => ({
+        workspaceId: w.id,
+        branch: w.branch,
+        ...(w.title ? { title: w.title } : {}),
+      }));
   }
 
   /** The duck's view for GET .../ducks. */
