@@ -78,11 +78,11 @@ struct WorkbenchCentre: View {
         case .none: return nil
         case .pond:
             guard let room = PondRouteView.roomProject(key, in: pondsModel) else { return nil }
-            let strip = workspace.strip(place: PondPageChrome.rowPlace(page: RoomViewPref.shared.mode(for: key)), store: model.tabStore)
+            let strip = workspace.strip(place: PondPageChrome.rowPlace(page: PondCentreStore.shared.page(of: key)), store: model.tabStore)
             return BarContext(workspace: workspace, strip: strip, member: room.member, itemShowing: strip.currentItem != nil)
         case .newDuck:
             let shell = screen.shellChat.flatMap { model.session($0) }
-            let place = shell.map(AppModel.duckRowPlace) ?? PondPageChrome.rowPlace(page: RoomViewPref.shared.mode(for: key))
+            let place = shell.map(AppModel.duckRowPlace) ?? PondPageChrome.rowPlace(page: PondCentreStore.shared.page(of: key))
             // No Duck is selected and no subheader follows.
             let strip = workspace.strip(place: place, store: model.tabStore, newDuck: true)
             return BarContext(workspace: workspace, strip: strip, itemShowing: strip.currentItem != nil, newDuck: true)
@@ -712,7 +712,7 @@ private struct WorkbenchTabs: View {
         back = PondOrigin.shared.closed(tab: s.key.stringValue) ?? back
         if s.duckId == nil { WorkbenchPrefs.shared.closeTab(s.key, in: workspace.id) }
         let next = model.closeDuckTab(s, in: workspace)
-        if let back, wasOpen { PondOrigin.shared.goBack(to: back); return }
+        if let back, wasOpen { PondCentreStore.shared.goBack(to: back); return }
         if shown.count == 1 {
             if ChatTabs.afterClosingLast(fileTabOpen: fileShowing) == .pondPage, let pond = pondsModel.key(of: s) {
                 WorkbenchNav.openProject(model, key: pond, resuming: false)

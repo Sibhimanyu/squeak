@@ -51,7 +51,7 @@ enum WindowEscape {
         if let pond = screen.pond {
             switch step {
             case .nothing: break
-            case .toRoom, .toDashboard: model.applyCentre(pond: pond) { $0.escape() }
+            case .toRoom, .toDashboard: PondCentreStore.shared.send(.escape, pond: pond)
             }
         }
         return true

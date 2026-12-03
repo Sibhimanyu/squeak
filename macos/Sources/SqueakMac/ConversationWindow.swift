@@ -141,7 +141,7 @@ struct ConversationView: View {
         // The Dashboard has no side panel: its content (who is here, Tasks, Notebook) is in the page. Only the Room has one.
         // The new layout has no panel in the Room either: its rail and work pane are Pond-scoped (below). Only the classic
         // layout keeps the Room's right column.
-        let roomPanel = !MacLayoutPreference.shared.isNew && (roomCtx.map { RoomViewPref.shared.mode(for: $0.key) == .room } ?? false)
+        let roomPanel = !MacLayoutPreference.shared.isNew && (roomCtx.map { PondCentreStore.shared.page(of: $0.key) == .room } ?? false)
         let showingSettings = focus.isSettings
         // The right zone belongs to the page: a chat's dock column, or a pond home's room inspector.
         let chatOpen = focus.page == .chat && model.selectedSession != nil

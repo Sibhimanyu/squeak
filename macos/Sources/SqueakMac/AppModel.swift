@@ -191,7 +191,7 @@ final class AppModel {
             let workspace = PondWorkspace(pond: pond)
             return ScreenInputs.PondFacts(
                 hasWorkspace: workspace != nil, hasDuckRow: DuckAvatarRowView.isAvailable(pond: pond, in: PondsModel.shared),
-                page: RoomViewPref.shared.mode(for: pond), item: workspace.flatMap { tabStore.currentPondItem($0.project.id) })
+                page: PondCentreStore.shared.page(of: pond), item: workspace.flatMap { tabStore.currentPondItem($0.project.id) })
         }
         let inputs = ScreenInputs(base: baseLocation, artifactLayer: location.isArtifact, focusPond: focusPond, chat: chat,
                                   newLayout: MacLayoutPreference.shared.isNew, facts: facts)
@@ -1275,12 +1275,12 @@ final class AppModel {
     }
 
     /// A pond's page (home, a thread, settings, Archived). Opening a pond's home on its own forgets where a pond opened
-    /// from a thread should return to; `PondOrigin.goBack` is the way back that keeps it.
-    func openPond(_ route: PondRoute) {
+    /// from a thread should return to; a `.goBack` Centre event is the way back that keeps it (`keepOrigin`).
+    func openPond(_ route: PondRoute, keepOrigin: Bool = false) {
         let old = location
         if case .home(let key) = route { leavePondItem(pond: key) }
         location = route.location
-        if case .pondHome = location, location != old, !PondOrigin.shared.returning { PondOrigin.shared.clear() }
+        if case .pondHome = location, location != old, !keepOrigin { PondOrigin.shared.clear() }
     }
 
     func openPondHome(_ key: String) { openPond(.home(project: key)) }

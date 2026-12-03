@@ -5,23 +5,6 @@ import SwiftUI
 // The room's chrome: the header (pond icon and name, member avatars, a state summary built from marks, the Room |
 // Dashboard switch) and the segmented control both it and the Ripples filters use. Colour only on marks.
 
-/// Which of the pond's two pages is showing, remembered per pond for the session only: a pond opens on its Dashboard,
-/// and what the person last picked holds until the app quits.
-@MainActor @Observable
-final class RoomViewPref {
-    static let shared = RoomViewPref()
-    typealias Mode = PondPage
-    private(set) var modes: [String: PondPage] = [:]
-
-    func mode(for key: String) -> Mode { modes[key] ?? .dashboard }
-    /// Every writer lands here (the switch, a swipe, Esc, a deep link, the way back from a tab), so the strip is sent to the
-    /// page in the same step: the pill and the pages never wait a frame on each other.
-    func set(_ mode: Mode, for key: String) {
-        modes[key] = mode
-        PondPanStore.shared.state(for: key).reconcile(page: mode)
-    }
-}
-
 /// A small segmented control: a `surface` track, the selected item raised.
 struct RoomSegmented<T: Hashable>: View {
     let items: [T]
@@ -121,8 +104,8 @@ struct RoomModeSwitch: View {
     let key: String
     var body: some View {
         RoomSegmented(
-            items: RoomViewPref.Mode.allCases,
-            selection: Binding(get: { RoomViewPref.shared.mode(for: key) }, set: { RoomViewPref.shared.set($0, for: key) }),
+            items: PondPage.allCases,
+            selection: Binding(get: { PondCentreStore.shared.page(of: key) }, set: { PondCentreStore.shared.send(.switchTo($0), pond: key) }),
             title: \.title, height: 28)
             .accessibilityLabel("Pond view")
     }

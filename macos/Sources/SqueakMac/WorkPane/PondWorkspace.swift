@@ -31,7 +31,7 @@ extension AppModel {
     var pondWorkspaceStrip: PondWorkspaceStrip? {
         guard let workspace = pondWorkspace else { return nil }
         let place = location.chatKey.flatMap { session($0) }.map(Self.duckRowPlace)
-            ?? PondPageChrome.rowPlace(page: RoomViewPref.shared.mode(for: workspace.pond))
+            ?? PondPageChrome.rowPlace(page: PondCentreStore.shared.page(of: workspace.pond))
         return workspace.strip(place: place, store: tabStore)
     }
 
@@ -62,7 +62,7 @@ extension AppModel {
     /// Closing a Duckling's tab shows its parent Duck's chat again.
     private func returnToParent(of item: TabItem, pond: String) {
         guard let source = item.ducklingSource, let key = SessionKey(stringValue: source.session), session(key) != nil else { return }
-        openFromPond(key, pond: pond, page: RoomViewPref.shared.mode(for: pond))
+        openFromPond(key, pond: pond, page: PondCentreStore.shared.page(of: pond))
     }
 
     /// Opens a Duckling as a tab right after its parent Duck's, over the parent's chat. False when the new layout has no Pond
@@ -71,11 +71,15 @@ extension AppModel {
     func openDuckling(_ ref: DucklingRef) -> Bool {
         guard let parent = session(ref.session), let pond = PondsModel.shared.key(of: parent), let workspace = PondWorkspace(pond: pond),
               WorkPaneActions.isDuckView(parent) else { return false }
-        let page = RoomViewPref.shared.mode(for: pond)
+        let page = PondCentreStore.shared.page(of: pond)
         let tab = TabItem.duckling(session: ref.session.stringValue, task: ref.taskId, parentDuck: parent.duckId ?? parent.key.stringValue)
-        // The parent's chat first (the one source of truth for what the centre shows is PondCentre), then the pill over it.
-        applyCentre(pond: pond, openDuck: { _ in openFromPond(ref.session, pond: pond, page: page) }) { $0.deepLink(duck: tab.parentDuck ?? "") }
-        if selectedSession?.key != ref.session { openFromPond(ref.session, pond: pond, page: page) }
+        // The parent's chat first (the Centre event opens it), then the pill over it; the chat is opened once, by whichever applies.
+        var opened = false
+        PondCentreStore.shared.send(.deepLink(duck: tab.parentDuck ?? ""), pond: pond, openDuck: { _ in
+            opened = true
+            openFromPond(ref.session, pond: pond, page: page)
+        })
+        if !opened, selectedSession?.key != ref.session { openFromPond(ref.session, pond: pond, page: page) }
         updatePondItems(in: workspace.project.id) { $0.openPondItem(tab, in: workspace.project.id) }
         RailPopoverState.shared.close()
         return true
@@ -96,9 +100,9 @@ extension AppModel {
     /// Esc on a Duckling's tab: back to the chat of the Duck that started it.
     func escapeCentre(pond: String) {
         let item = PondWorkspace(pond: pond).flatMap { tabStore.currentPondItem($0.project.id) }
-        applyCentre(pond: pond, openDuck: { _ in
+        PondCentreStore.shared.send(.escape, pond: pond, openDuck: { _ in
             if let item { returnToParent(of: item, pond: pond) }
-        }) { $0.escape() }
+        })
     }
 
     /// Return to the Pond page or Duck underneath and keep the item open.
@@ -118,7 +122,7 @@ extension AppModel {
     func selectPondTab(_ tab: TabItem, in workspace: PondWorkspace, strip: PondWorkspaceStrip) {
         if tab.kind == .duck {
             guard let duck = strip.row.ducks.first(where: { $0.id == tab.id }), let sessionId = duck.sessionId else { return }
-            openFromPond(.duck(sessionId), pond: workspace.pond, page: RoomViewPref.shared.mode(for: workspace.pond))
+            openFromPond(.duck(sessionId), pond: workspace.pond, page: PondCentreStore.shared.page(of: workspace.pond))
         } else {
             openPondItem(tab)
         }

@@ -44,7 +44,7 @@ struct PondRouteView: View {
             // Never an empty owner pond: the location is pruned to the Dashboard; nothing draws meanwhile.
             Color.clear.onAppear { AppModel.shared.prunePonds(live: pondsModel.liveKeys) }
         } else if case .home(let project) = route, let room = roomProject(project) {
-            let page = RoomViewPref.shared.mode(for: project)
+            let page = PondCentreStore.shared.page(of: project)
             if let workspace = PondWorkspace(pond: project) {
                 let strip = workspace.strip(place: PondPageChrome.rowPlace(page: page), store: model.tabStore)
                 let inset = PondPageChrome.headerInset(sidebarClearance: Double(sidebarClearance))
@@ -398,7 +398,7 @@ struct PondSharedHeader: View {
         let name = pondsModel.name(key: key)
         let people = pondsModel.detail(key: key)?.members.count ?? 1
         let subtitle = RoomDucks.subtitle(people: people, counts: pondsModel.native(key: key).flatMap { RoomRosterStore.shared.model(for: $0.id).counts })
-        let centre = PondCentre(page: RoomViewPref.shared.mode(for: key), duck: inDuck ? (strip?.row.selectedDuck ?? "") : nil,
+        let centre = PondCentre(page: PondCentreStore.shared.page(of: key), duck: inDuck ? (strip?.row.selectedDuck ?? "") : nil,
                                 item: itemShowing ? (strip?.currentItem ?? TabItem(.notebook, "")) : nil, newDuck: newDuck)
         PondTopBar(
             name: name, subtitle: subtitle, leadingInset: leadingInset,
@@ -406,7 +406,7 @@ struct PondSharedHeader: View {
             strip: PondPanStore.shared.state(for: key),
             // One source of truth for what the centre shows (PondCentre): the switch writes it, the page reads it.
             // Flow: from inside a Duck, the switch goes to that page of the Pond.
-            pick: { page in model.applyCentre(pond: key) { $0.switchTo(page) } },
+            pick: { page in PondCentreStore.shared.send(.switchTo(page), pond: key) },
             hasTabs: !(strip?.isEmpty ?? true),
             // The name and tile live in the Dashboard's header: the bar keeps the switch (and the tabs).
             showsName: false,
