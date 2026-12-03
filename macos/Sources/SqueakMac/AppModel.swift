@@ -2731,8 +2731,10 @@ extension AppModel {
             defer { native.detailsTask = nil }
             guard native.key == s.key else { return }
             let from = native.timeline.turns.suffix(6).compactMap { $0.promptMessageId.flatMap { Int($0.dropFirst("native-".count)) } }.first
-            guard let from, let rows = try? await nativeHost.messages(id: hid, after: max(0, from - 1), limit: 3000), native.key == s.key else { return }
-            let mapped = NativeTranscript.map(rows)
+            guard let from, let rows = try? await nativeHost.messages(id: hid, after: max(0, from - 1), limit: 3000, skipping: NativeTranscript.unreadKinds), native.key == s.key else { return }
+            // Mapping thousands of rows is not main-thread work: it ran here, in the middle of opening a chat and of every step.
+            let mapped = await Task.detached(priority: .userInitiated) { NativeTranscript.map(rows) }.value
+            guard native.key == s.key else { return }
             if mapped.details != native.details.filter({ mapped.details[$0.key] != nil }) || mapped.details.count != native.details.count {
                 native.details.merge(mapped.details) { _, new in new }
                 showTimeline(s.key)

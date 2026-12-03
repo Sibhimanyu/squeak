@@ -88,8 +88,10 @@ extension NativeHostClient {
     }
 
     /// `limit` rows after `after`, oldest first.
-    public func messages(id: NativeSessionId, after: Int = 0, limit: Int = 500) async throws -> [NativeMessage] {
-        try await decode(Messages.self, try await call(NativeRoutes.sessionMessages, id, query: "?after=\(after)&limit=\(limit)")).messages
+    public func messages(id: NativeSessionId, after: Int = 0, limit: Int = 500, skipping kinds: [String] = []) async throws -> [NativeMessage] {
+        // The host leaves these kinds out (a host that does not know the word sends them, which is harmless).
+        let skip = kinds.isEmpty ? "" : "&skip=" + kinds.joined(separator: ",")
+        return try await decode(Messages.self, try await call(NativeRoutes.sessionMessages, id, query: "?after=\(after)&limit=\(limit)\(skip)")).messages
     }
 
     /// The newest `limit` rows before `before` (nil: before everything), still oldest first.

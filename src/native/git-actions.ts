@@ -221,22 +221,40 @@ export class GitActions {
     return r.ok ? r.stdout.trim() : null;
   }
 
-  /** `workspaceId`: read that Stream's folder (the chat is then only the Duck that works there, or absent). */
-  async status(sessionId: string, workspaceId?: string): Promise<GitStatus> {
+  private readonly statusInflight = new Map<string, Promise<GitStatus>>();
+
+  /**
+   * `workspaceId`: read that Stream's folder (the chat is then only the Duck that works there, or absent). The same
+   * read asked while one is running shares it: every open window polls this, and each read is several git runs.
+   */
+  status(sessionId: string, workspaceId?: string): Promise<GitStatus> {
+    const key = `${sessionId}\0${workspaceId ?? ""}`;
+    const running = this.statusInflight.get(key);
+    if (running) return running;
+    const p = this.readStatus(sessionId, workspaceId).finally(() => this.statusInflight.delete(key));
+    this.statusInflight.set(key, p);
+    return p;
+  }
+
+  private async readStatus(sessionId: string, workspaceId?: string): Promise<GitStatus> {
     const session = workspaceId ? null : this.options.store.getSession(sessionId);
     if (session && this.inFolderPond(session)) {
       return { branch: null, base: "", baseRef: null, ahead: null, behind: null, dirty: 0, noHistory: NO_CHANGES };
     }
     const { ws, project, path: cwd } = this.place(sessionId, workspaceId);
     const base = (ws ? this.options.store.getTargetBranch(ws.id) : null) ?? project.defaultBranch;
-    const branch = await this.git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
-    let baseRef: string | null = null;
-    for (const ref of [`origin/${base}`, base]) {
-      if ((await this.git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])) !== null) {
-        baseRef = ref;
-        break;
-      }
-    }
+    // Independent reads run side by side (each is a process spawn); only the ahead/behind count needs the base ref first.
+    const [branch, baseRef, porcelainRaw, tracked] = await Promise.all([
+      this.git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]),
+      (async (): Promise<string | null> => {
+        for (const ref of [`origin/${base}`, base]) {
+          if ((await this.git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])) !== null) return ref;
+        }
+        return null;
+      })(),
+      this.git(cwd, ["status", "--porcelain", "--untracked-files=all"]),
+      this.git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]),
+    ]);
     let ahead: number | null = null;
     let behind: number | null = null;
     if (baseRef) {
@@ -247,10 +265,9 @@ export class GitActions {
         ahead = Number(m[2]);
       }
     }
-    const porcelain = (await this.git(cwd, ["status", "--porcelain", "--untracked-files=all"])) ?? "";
+    const porcelain = porcelainRaw ?? "";
     const dirty = porcelain.split("\n").filter((l) => l && !l.slice(3).startsWith(".context/")).length;
     // A branch cut from origin/<base> tracks it; that is the base, not a pushed branch.
-    const tracked = await this.git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
     const upstream = tracked === `origin/${base}` ? null : tracked;
     const out: GitStatus = { branch, base, baseRef, ahead, behind, dirty, ...(upstream ? { upstream } : {}) };
     if (!ws) {

@@ -76,6 +76,45 @@ describe("NativeStore", () => {
     store.close();
   });
 
+  it("reads a long chat's tail from the index, whatever the chat's length (perf)", () => {
+    const store = new NativeStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db"));
+    const other = store.createSession({ cwd: "/x", agent: "claude", model: "m", permissionMode: "default" });
+    const s = store.createSession({ cwd: "/x", agent: "claude", model: "m", permissionMode: "default" });
+    const body = "x".repeat(2000);
+    rawDbForTests(store).exec("BEGIN");
+    for (let i = 0; i < 6000; i++) {
+      store.appendMessage(i % 2 ? s.id : other.id, "agent", "assistant", {
+        message: { content: [{ type: "text", text: body }] },
+      });
+    }
+    store.appendMessage(s.id, "user", "user", { big: "y".repeat(600_000) });
+    rawDbForTests(store).exec("COMMIT");
+    const started = performance.now();
+    const tail = store.messagesBefore(s.id, null, 500);
+    const took = performance.now() - started;
+    expect(tail).toHaveLength(500);
+    expect(tail.at(-1)!.kind).toBe("user");
+    expect(took).toBeLessThan(1500);
+    const plan = rawDbForTests(store)
+      .prepare(
+        "EXPLAIN QUERY PLAN SELECT * FROM messages WHERE session_id=? AND seq<? AND hidden=0 ORDER BY seq DESC LIMIT ?",
+      )
+      .all(s.id, 1e9, 500) as { detail: string }[];
+    expect(plan.map((p) => p.detail).join(" ")).toMatch(/USING (COVERING )?INDEX messages_session/);
+  });
+
+  it("leaves out the kinds a reader asks to skip, and counts the limit over what is kept", () => {
+    const store = new NativeStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db"));
+    const s = store.createSession({ cwd: "/x", agent: "claude", model: "m", permissionMode: "default" });
+    for (let i = 0; i < 30; i++) store.appendMessage(s.id, "agent", "system/task_progress", { n: i });
+    store.appendMessage(s.id, "agent", "assistant", { a: 1 });
+    store.appendMessage(s.id, "agent", "system/init", { big: "z".repeat(27_000) });
+    store.appendMessage(s.id, "user", "user", { b: 2 });
+    const lean = store.messagesAfter(s.id, 0, 2, ["system/task_progress", "system/init"]);
+    expect(lean.map((m) => m.kind)).toEqual(["assistant", "user"]);
+    expect(store.messagesAfter(s.id, 0, 500)).toHaveLength(33);
+  });
+
   it("helperRows reads a chat's last day through the created_at index, skips an idle chat, and keeps the author", () => {
     const store = new NativeStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), "native-store-")), "native.db"));
     const s = store.createSession({ cwd: "/x", agent: "claude", model: "m", permissionMode: "default" });

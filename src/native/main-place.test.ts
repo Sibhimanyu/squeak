@@ -247,6 +247,16 @@ describe("Main, a git pond's own folder", () => {
     expect(status.json.prMessage).toMatch(/default branch/);
   });
 
+  it("answers polls that overlap with the same reading (each is several git runs)", async () => {
+    const h = await start();
+    const made = await h.main();
+    const id = made.json.session.id;
+    const [a, b, c] = await Promise.all([1, 2, 3].map(() => h.call("GET", `/native/sessions/${id}/git`)));
+    expect(a!.json).toEqual(b!.json);
+    expect(b!.json).toEqual(c!.json);
+    expect(a!.json).toMatchObject({ branch: "main", dirty: 0 });
+  });
+
   it("refuses Create PR on the default branch, allows it on another, and has no merge target", async () => {
     const h = await start();
     const made = await h.main();

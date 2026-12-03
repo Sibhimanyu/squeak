@@ -80,6 +80,40 @@ describe("Checkpointer", () => {
     ]);
   });
 
+  it("reads a pair of snapshots' files once: a long chat listing every turn again runs no git (perf)", async () => {
+    const dir = tempRepo();
+    const c = new Checkpointer();
+    const snaps: string[] = [(await c.snapshot(dir, null))!];
+    for (let i = 0; i < 12; i++) {
+      write(dir, `f${i}.txt`, `${i}\n`);
+      snaps.push((await c.snapshot(dir, null))!);
+    }
+    const pairs = snaps.slice(1).map((to, i) => [snaps[i]!, to] as const);
+    const first = await Promise.all(pairs.map(([a, b]) => c.changes(dir, a, b)));
+    // The same pair asked at once, while its read runs, shares it.
+    await Promise.all([c.changes(dir, snaps[0]!, snaps[1]!), c.changes(dir, snaps[0]!, snaps[1]!)]);
+    expect(c.changeRuns).toBe(12);
+    const started = performance.now();
+    const again = await Promise.all(pairs.map(([a, b]) => c.changes(dir, a, b)));
+    expect(performance.now() - started).toBeLessThan(250);
+    expect(c.changeRuns).toBe(12);
+    expect(again).toEqual(first);
+    expect(first[3]).toEqual([{ path: "f3.txt", status: "A" }]);
+    // A caller changing its copy cannot change what is remembered.
+    again[3]!.length = 0;
+    expect(await c.changes(dir, pairs[3]![0], pairs[3]![1])).toEqual([{ path: "f3.txt", status: "A" }]);
+  });
+
+  it("does not remember an answer from a folder that is no repository", async () => {
+    const c = new Checkpointer();
+    const gone = fs.mkdtempSync(path.join(os.tmpdir(), "nogit-"));
+    dirs.push(gone);
+    expect(await c.changes(gone, "a", "b")).toEqual([]);
+    await Promise.resolve();
+    expect(await c.changes(gone, "a", "b")).toEqual([]);
+    expect(c.changeRuns).toBe(0);
+  });
+
   it("restores files, removes only untracked non-ignored newcomers, and can be undone", async () => {
     const dir = tempRepo();
     const c = new Checkpointer();
