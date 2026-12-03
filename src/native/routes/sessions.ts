@@ -97,7 +97,8 @@ export function registerSessionRoutes(routes: NativeRoutes, d: SessionRouteDeps)
       return json({ messages: store.messagesBefore(id, before, limit) });
     }
     const after = Number(c.query.get("after") ?? 0) || 0;
-    return json({ messages: store.messagesAfter(id, after, limit) });
+    const skip = (c.query.get("skip") ?? "").split(",").filter((k) => /^[A-Za-z0-9_/.-]{1,64}$/.test(k));
+    return json({ messages: store.messagesAfter(id, after, limit, skip) });
   });
   routes.route("POST", "/native/sessions/:id/messages", async (c) => {
     const id = c.params.id!;

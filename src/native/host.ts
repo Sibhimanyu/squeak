@@ -2148,19 +2148,26 @@ export class SessionHost extends EventEmitter {
 
   async turns(id: string): Promise<TurnInfo[]> {
     const s = this.require(id);
-    const out: TurnInfo[] = [];
-    for (const t of this.store.listTurns(id)) {
-      out.push({
-        turn: t.n,
-        text: t.text,
-        startSeq: t.startSeq,
-        endSeq: t.endSeq,
-        startCheckpoint: t.startCommit ? { ref: checkpointRef(id, t.n, "start"), commit: t.startCommit } : null,
-        endCheckpoint: t.endCommit ? { ref: checkpointRef(id, t.n, "end"), commit: t.endCommit } : null,
-        files: t.startCommit && t.endCommit ? await this.checkpoints.changes(s.cwd, t.startCommit, t.endCommit) : [],
-        working: t.endSeq === null && isBusyStatus(s.status),
-      });
-    }
+    const rows = this.store.listTurns(id);
+    const out: TurnInfo[] = new Array(rows.length);
+    // Each turn's files is one git run the first time (then remembered): a long chat reads them a few at a time, never one after another.
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      for (let i = next++; i < rows.length; i = next++) {
+        const t = rows[i]!;
+        out[i] = {
+          turn: t.n,
+          text: t.text,
+          startSeq: t.startSeq,
+          endSeq: t.endSeq,
+          startCheckpoint: t.startCommit ? { ref: checkpointRef(id, t.n, "start"), commit: t.startCommit } : null,
+          endCheckpoint: t.endCommit ? { ref: checkpointRef(id, t.n, "end"), commit: t.endCommit } : null,
+          files: t.startCommit && t.endCommit ? await this.checkpoints.changes(s.cwd, t.startCommit, t.endCommit) : [],
+          working: t.endSeq === null && isBusyStatus(s.status),
+        };
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(6, rows.length) }, worker));
     return out;
   }
 

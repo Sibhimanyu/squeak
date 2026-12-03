@@ -105,16 +105,38 @@ export class Checkpointer {
     }
   }
 
-  /** Files that differ between two snapshots. */
+  /** Files between two snapshots, by (folder, from, to). Snapshots are commit ids: what lies between two never changes. */
+  private readonly changeCache = new Map<string, Promise<FileChange[] | null>>();
+  /** `git diff-tree` runs made, for the perf test. */
+  changeRuns = 0;
+
+  /** Files that differ between two snapshots. Remembered (and shared while in flight): an old chat lists every turn each time it opens. */
   async changes(cwd: string, from: string, to: string): Promise<FileChange[]> {
+    const key = `${cwd}\0${from}\0${to}`;
+    let pending = this.changeCache.get(key);
+    if (!pending) {
+      pending = this.readChanges(cwd, from, to);
+      this.changeCache.set(key, pending);
+      if (this.changeCache.size > 4000) this.changeCache.delete(this.changeCache.keys().next().value!);
+      // No repository, or a failed run, may answer later: only a real answer is kept.
+      const mine = pending;
+      void mine.then((r) => {
+        if (r === null && this.changeCache.get(key) === mine) this.changeCache.delete(key);
+      });
+    }
+    return [...((await pending) ?? [])];
+  }
+
+  private async readChanges(cwd: string, from: string, to: string): Promise<FileChange[] | null> {
     const root = await this.root(cwd);
-    if (!root) return [];
+    if (!root) return null;
     try {
+      this.changeRuns += 1;
       return parseNameStatus(
         await this.git(root, ["diff-tree", "-r", "--no-renames", "--name-status", "-z", from, to]),
       );
     } catch {
-      return [];
+      return null;
     }
   }
 

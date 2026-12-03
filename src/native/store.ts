@@ -1255,11 +1255,17 @@ export class NativeStore {
       ...(author ? { author } : {}),
     };
   }
-  messagesAfter(sessionId: string, after = 0, limit = 500): MessageRow[] {
+  /**
+   * `skipKinds`: row kinds left out. A reader that draws no init, progress or rate-limit rows asks not to carry their
+   * payloads: a chat's `system/init` rows are 27 KB each and its task progress rows number in the thousands.
+   */
+  messagesAfter(sessionId: string, after = 0, limit = 500, skipKinds: readonly string[] = []): MessageRow[] {
+    const skip = skipKinds.slice(0, 24);
+    const not = skip.length > 0 ? ` AND kind NOT IN (${skip.map(() => "?").join(",")})` : "";
     return (
       this.db
-        .prepare("SELECT * FROM messages WHERE session_id=? AND seq>? AND hidden=0 ORDER BY seq LIMIT ?")
-        .all(sessionId, after, Math.max(1, Math.min(limit, 5000))) as Row[]
+        .prepare(`SELECT * FROM messages WHERE session_id=? AND seq>? AND hidden=0${not} ORDER BY seq LIMIT ?`)
+        .all(sessionId, after, ...skip, Math.max(1, Math.min(limit, 5000))) as Row[]
     ).map((r) => ({
       seq: r.seq as number,
       sessionId: r.session_id as string,
