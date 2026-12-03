@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.39.1
+
+**One status per Duck, Streams you can open, and a host that keeps up.**
+
+- The Dashboard | Room switch works on the New duck page, and a Duck you start opens in its own tab.
+- The Pond colour fades under the top bar, and chat text fades under the top row instead of being cut off.
+- The context meter sits in the Duck's top row.
+- Each Duck shows one status: a finished Duck with a duckling still working reads Ready, and a duckling that has gone quiet gets its own "no progress" line whose Stop stops the duckling.
+- Keep waiting works.
+- Double-click a Pond to unfold its Streams, and click a Stream to see the chats using it.
+- Opening a Duck's chat from anywhere marks it Open.
+- Old Room history shows as cards, and old Stream set-up and leave lines are hidden.
+- Related steps gather on one Room card: a plan step finished, a pull request merged, a push or a release, even in a Pond with only you.
+- In a Git Pond, only people allowed to run their own Ducks can read the code changes.
+- A slow host no longer shows "Trouble connecting" or blocks sending, and a Pond with many new files no longer slows the whole host.
+
 ## 2.39.0
 
 **Threads, plans you approve, and a Room that keeps up.**
