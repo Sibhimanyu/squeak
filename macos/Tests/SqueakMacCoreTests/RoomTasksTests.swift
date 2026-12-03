@@ -141,11 +141,11 @@ struct RoomTasksTests {
 
     @Test func theChipSaysWhereTheWorkGoes() {
         let stream = RoomTaskPlace.stream(workspaceId: "w1", branch: "feat/handles")
-        #expect(RoomPlaces.chip(for: placed(stream), chosen: nil)?.text == "\u{2192} on feat/handles")
-        #expect(RoomPlaces.chip(for: placed(.new(branch: "fix-handles")), chosen: nil)?.text == "\u{2192} new stream fix-handles")
+        #expect(RoomPlaces.chip(for: placed(stream), chosen: nil)?.text == "Works in feat/handles")
+        #expect(RoomPlaces.chip(for: placed(.new(branch: "fix-handles")), chosen: nil)?.text == "Works in new stream fix-handles")
         #expect(RoomPlaces.chip(for: placed(nil), chosen: nil) == nil)  // a folder pond: no chip
         let c = RoomPlaces.chip(for: placed(stream), chosen: .new(branch: "x"))
-        #expect(c?.text == "\u{2192} new stream x" && c?.changed == true)
+        #expect(c?.text == "Works in new stream x" && c?.changed == true)
         #expect(RoomPlaces.chip(for: placed(stream), chosen: stream)?.changed == false)
     }
 
@@ -167,7 +167,7 @@ struct RoomTasksTests {
         for bad in ["", "  ", "a b", "a..b", "/a", "a/", "a.", "a//b", "a~b", "a^b", "a:b", "a?b", "a*b", "a[b", "a\\b", "@", "a@{b", ".hidden", "x/.y", "topic.lock", "a\u{7f}b"] {
             #expect(RoomPlaces.branchProblem(bad, taken: taken) != nil, "\(bad)")
         }
-        #expect(RoomPlaces.branchProblem("feat/x", taken: taken) == "A stream is already on feat/x.")
+        #expect(RoomPlaces.branchProblem("feat/x", taken: taken) == "A stream named feat/x already exists.")
     }
 
     @Test func goAllowAndNewCarryThePlaceAndNothingElseDoes() {
@@ -192,7 +192,7 @@ struct RoomTasksTests {
         #expect(f.placeToSend(jobId: "job:1", action: .drop) == nil)
         let offer = RoomMessages.offerMessage(j, target: j.suggestion!, local: nil, threads: [:], at: 1, place: RoomPlaces.chip(for: j, chosen: f.jobPlace["job:1"]))
         guard case .offer(let o) = offer.parts[0] else { Issue.record("no offer"); return }
-        #expect(o.place?.text == "\u{2192} on main-ish" && o.place?.changed == true)
+        #expect(o.place?.text == "Works in main-ish" && o.place?.changed == true)
     }
 
     // MARK: Tasks
@@ -293,7 +293,7 @@ struct RoomTasksTests {
         """
         let t = try JSONDecoder().decode(RoomTask.self, from: Data(json.utf8))
         let line = try #require(RoomTasks.routingLine(for: t))
-        #expect(line.text == "\u{2192} given to Pixel (related to icon work)")
+        #expect(line.text == "Pixel will take it \u{00B7} related to icon work")
         #expect(line.choices.map(\.name) == ["Pip", "A new duck"])
         #expect(line.choices.map(\.duckId) == ["d2", nil])
         // Under way: the line stays, the tap goes.
@@ -301,7 +301,7 @@ struct RoomTasksTests {
         #expect(RoomTasks.routingLine(for: going)?.choices == [])
         // A new duck reads as one and offers no "new duck" choice.
         let hatch = RoomTask(id: "j", messageId: "p", routing: RoomTaskRouting(kind: "hatch", reason: "nothing here is related"))
-        #expect(RoomTasks.routingLine(for: hatch)?.text == "\u{2192} new duck (nothing here is related)")
+        #expect(RoomTasks.routingLine(for: hatch)?.text == "A new duck will take it \u{00B7} nothing here is related")
         #expect(RoomTasks.routingLine(for: hatch)?.choices.contains { $0.duckId == nil } == false)
         #expect(RoomTasks.routingLine(for: job()) == nil)
         #expect(RoomTaskAction.reroute(duckId: "d2").body == .object(["action": .string("reroute"), "duckId": .string("d2")]))

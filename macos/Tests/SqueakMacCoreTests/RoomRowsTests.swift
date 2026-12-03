@@ -383,10 +383,11 @@ import Testing
     @Test func voiceOverLabelHasSenderFullTimeAndText() {
         var cal = Calendar(identifier: .gregorian); cal.timeZone = TimeZone(identifier: "UTC")!
         let at: Int64 = 1_700_000_000_000 // 2023-11-14 22:13 UTC
+        let gb = Locale(identifier: "en_GB")
         let now = Date(timeIntervalSince1970: 1_700_000_000)
-        #expect(RoomRowPlan.voiceOverLabel(name: "Anya", at: at, text: " Ship it ", now: now, calendar: cal) == "Anya, Today 22:13: Ship it")
-        #expect(RoomRowPlan.voiceOverLabel(name: "Anya", at: at, text: "", now: now, calendar: cal) == "Anya, Today 22:13")
+        #expect(RoomRowPlan.voiceOverLabel(name: "Anya", at: at, text: " Ship it ", now: now, calendar: cal, locale: gb) == "Anya, Today 22:13: Ship it")
+        #expect(RoomRowPlan.voiceOverLabel(name: "Anya", at: at, text: "", now: now, calendar: cal, locale: gb) == "Anya, Today 22:13")
         let later = Date(timeIntervalSince1970: 1_700_000_000 + 3 * 86_400)
-        #expect(RoomRowPlan.fullTime(at, now: later, calendar: cal) == "Tue 14 Nov 22:13")
+        #expect(RoomRowPlan.fullTime(at, now: later, calendar: cal, locale: gb) == "Tue 14 Nov 22:13")
     }
 }

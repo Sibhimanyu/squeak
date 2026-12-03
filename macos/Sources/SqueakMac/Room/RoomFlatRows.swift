@@ -181,7 +181,8 @@ private struct RoomHoverButton: View {
 }
 
 /// The words of a row, in full as Markdown (lists and code blocks laid out by the same reader the chat uses). An unusually long
-/// one ends after about twelve lines with "Open in <name>'s chat". The cut is computed from the text (`RoomRowPlan.clip`),
+/// one ends after about twelve lines with "Open in <name>'s chat" (a Duck's) or an inline "Show more" (a person's, which has no chat to
+/// open; `RoomRowPlan.shown`). The cut is computed from the text (`RoomRowPlan.clip`),
 /// never measured, so a row is the same height from its first draw.
 struct RoomRowBody: View {
     let text: String
@@ -189,9 +190,10 @@ struct RoomRowBody: View {
     var muted = false
     var open: (() -> Void)?
     @State private var hover = false
+    @State private var expanded = false
 
     var body: some View {
-        let clip = RoomRowPlan.clip(text)
+        let clip = RoomRowPlan.shown(text, expanded: expanded)
         VStack(alignment: .leading, spacing: 6) {
             MessageText(markdown: clip.shown, style: muted ? Self.mutedStyle : .reading)
                 .textSelection(.enabled)
@@ -206,6 +208,12 @@ struct RoomRowBody: View {
                 }
                 .buttonStyle(.squeakPlain).onHover { hover = $0 }
                 .accessibilityLabel(RoomRowPlan.openLabel(name: name))
+            } else if RoomRowPlan.isLong(text.trimmingCharacters(in: .whitespacesAndNewlines)), open == nil {
+                Button { expanded.toggle() } label: {
+                    Text(verbatim: RoomRowPlan.expandLabel(expanded: expanded)).font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(hover ? Theme.ink : Theme.muted).frame(minHeight: 22).contentShape(Rectangle())
+                }
+                .buttonStyle(.squeakPlain).onHover { hover = $0 }
             }
         }
     }
@@ -280,7 +288,7 @@ struct RoomGroupView: View {
     let ducks: [RoomThread]
     let open: (String) -> Void
     let openTarget: (PondOpenTarget) -> Void
-    let answer: (String, String) -> Void
+    let answer: (String, String) async -> String?
     let retry: (String) -> Void
     let makeJob: (String) -> Void
     let reply: ((RoomReply) -> Void)?

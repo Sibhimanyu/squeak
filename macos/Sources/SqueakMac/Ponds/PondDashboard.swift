@@ -270,8 +270,8 @@ struct PondHomeView: View {
                         }
                     default:
                         PondNeedsYouRow(item: item, open: { openNeeds(item, ducks: ducks) }, act: { act($0, on: item) }, answer: { text in
-                            guard let sid = item.sessionId else { return }
-                            model.answerAsk(sessionId: sid, text, threads: room?.feed.threads ?? [])
+                            guard let sid = item.sessionId else { return nil }
+                            return await model.answerAsk(sessionId: sid, text, threads: room?.feed.threads ?? [])
                         })
                     }
                 }
@@ -390,8 +390,10 @@ private struct PondNeedsYouRow: View {
     let item: PondDashboardNeedsYouItem
     let open: () -> Void
     let act: (RoomTaskAction) -> Void
-    let answer: (String) -> Void
-    @State private var sent = false
+    let answer: (String) async -> String?
+    @State private var state = RoomAskAnswerState.ready
+    private var sent: Bool { state.isLocked }
+    private var isSent: Bool { if case .sent = state { true } else { false } }
     @State private var text = ""
 
     private var actions: [RoomAskAction] { item.ask.map(RoomAskPlan.actions) ?? [] }
@@ -407,14 +409,19 @@ private struct PondNeedsYouRow: View {
                     if item.isQuiet { Text("Whenever").font(Typo.meta).foregroundStyle(Theme.muted) }
                 }
                 Text(verbatim: item.line).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(2)
-                if !actions.isEmpty {
+                if case .sent(let choice) = state {
+                    Text(verbatim: "\(choice) \u{00B7} \(RoomAskAnswer.sentLine(name: item.title))").font(Typo.meta).foregroundStyle(Theme.muted).padding(.top, 8)
+                } else if case .failed(let why) = state {
+                    Text(verbatim: why).font(Typo.meta).foregroundStyle(Theme.negative).padding(.top, 8)
+                }
+                if !actions.isEmpty, !isSent {
                     HStack(spacing: 6) {
                         ForEach(actions) { a in
-                            Button(a.title) { guard !sent else { return }; sent = true; answer(a.letter) }
+                            Button(a.title) { submit(a.letter, shown: a.title) }
                                 .buttonStyle(SmallButtonStyle(role: a.isPrimary && !item.isQuiet ? .primary : .secondary)).disabled(sent)
                         }
                     }.padding(.top, 8)
-                } else if replyBox {
+                } else if replyBox, !isSent {
                     HStack(spacing: 8) {
                         TextField("Tell \(item.title)\u{2026}", text: $text).textFieldStyle(.plain).font(Typo.body).onSubmit(sendText).disabled(sent)
                         if !text.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -438,14 +445,23 @@ private struct PondNeedsYouRow: View {
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))
         .overlay(alignment: .leading) { if item.needsDecision { Rectangle().fill(Theme.warning).frame(width: 3) } }
         .clipShape(RoundedRectangle(cornerRadius: Radius.card))
-        .opacity(sent ? 0.6 : (item.isQuiet ? 0.85 : 1))
+        .opacity(item.isQuiet ? 0.85 : 1)
         .accessibilityElement(children: .contain)
     }
 
     private func sendText() {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty, !sent else { return }
-        sent = true; answer(clean)
+        guard !clean.isEmpty else { return }
+        submit(clean, shown: clean)
+    }
+
+    /// The row dims only while the answer is on its way, then says "Sent to <Duck>"; a failure brings the buttons back with a sentence.
+    private func submit(_ s: String, shown: String) {
+        guard !sent else { return }
+        state = .sending(choice: shown)
+        Task { @MainActor in
+            if let why = await answer(s) { state = .failed(why) } else { state = .sent(choice: shown) }
+        }
     }
 }
 

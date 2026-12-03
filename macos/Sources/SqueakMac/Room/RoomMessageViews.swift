@@ -59,7 +59,7 @@ struct RoomItemView: View {
     let ledger: RoomFadeLedger
     let open: (String) -> Void
     let openTarget: (PondOpenTarget) -> Void
-    let answer: (String, String) -> Void
+    let answer: (String, String) async -> String?
     let retry: (String) -> Void
     let makeJob: (String) -> Void
     let reply: ((RoomReply) -> Void)?
@@ -217,10 +217,12 @@ struct DucklingsDisclosure: View {
 /// The duck's question, the "needs you" state: an amber triangle and label, a 3 pt amber edge, lettered options, a field for the person's own words.
 struct AskCardView: View {
     let card: RoomAskCard
-    let answer: (String, String) -> Void
+    let answer: (String, String) async -> String?
     let open: (String) -> Void
     @State private var text = ""
-    @State private var sent = false
+    /// What the card shows after an answer: the choice and "Sent to <Duck>", or the card back with a sentence (finding 15).
+    @State private var state = RoomAskAnswerState.ready
+    private var sent: Bool { state.isLocked }
     private var ask: RoomAsk { RoomAsk(question: card.question, options: card.options, format: card.format, urgency: card.urgency) }
     private var actions: [RoomAskAction] { RoomAskPlan.actions(ask) }
     private var quiet: Bool { RoomAskPlan.isQuiet(ask) }
@@ -234,6 +236,12 @@ struct AskCardView: View {
             }
             .padding(.bottom, 6)
             Text(verbatim: card.question).font(.system(size: 14)).lineSpacing(3).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            if case .sending(let choice) = state { answered(choice, line: nil) }
+            else if case .sent(let choice) = state { answered(choice, line: RoomAskAnswer.sentLine(name: card.name)) }
+            else {
+            if case .failed(let why) = state {
+                Text(verbatim: why).font(.system(size: 12)).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true).padding(.top, 8)
+            }
             if !actions.isEmpty {
                 // One tap answers, in the order the host sent (13.8a). Yes/No is two buttons; the recommended one is filled.
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 6, alignment: .leading)], alignment: .leading, spacing: 6) {
@@ -265,17 +273,33 @@ struct AskCardView: View {
             .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.lineStrong))
             .padding(.top, 8)
             }
+            }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(maxWidth: CGFloat(RoomRowPlan.cardWidth), alignment: .leading)
         .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .overlay(alignment: .leading) { Rectangle().fill(quiet ? Theme.line : Theme.warning).frame(width: 3) }
         .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        .opacity(sent ? 0.6 : 1)
         .accessibilityElement(children: .contain).accessibilityLabel("\(card.name) asks. \(card.question)")
     }
 
-    private func send(_ s: String) { guard !sent else { return }; sent = true; answer(card.sessionId, s) }
+    /// The person's choice, then "Sent to <Duck>" once the host took it (nothing while it is still going).
+    private func answered(_ choice: String, line: String?) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: choice).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            if let line { Text(verbatim: line).font(.system(size: 12)).foregroundStyle(Theme.muted) }
+        }
+        .padding(.top, 10).accessibilityElement(children: .combine)
+    }
+
+    private func send(_ s: String) {
+        guard !sent else { return }
+        let choice = RoomAskAnswer.choice(ask, answer: s)
+        state = .sending(choice: choice)
+        Task { @MainActor in
+            if let why = await answer(card.sessionId, s) { state = .failed(why) } else { state = .sent(choice: choice) }
+        }
+    }
     private func sendText() {
         let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !clean.isEmpty { send(clean) }
@@ -659,6 +683,7 @@ extension RoomStatusLineView {
                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
                 .onSubmit { submit(card) }
+                .onChange(of: draft) { _, new in if RoomCommentSent.resets(on: new) { sent = false } }
             Button(sent ? "Sent" : "Comment") { submit(card) }
                 .buttonStyle(SmallButtonStyle(role: .secondary))
                 .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

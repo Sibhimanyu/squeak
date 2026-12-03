@@ -51,21 +51,21 @@ public enum RoomRipples {
         return "\(m / 60) h \(m % 60) min"
     }
 
-    public static func dayLabel(_ at: Int64, now: Date, calendar: Calendar) -> String {
+    public static func dayLabel(_ at: Int64, now: Date, calendar: Calendar, locale: Locale = .current) -> String {
         let d = Date(timeIntervalSince1970: Double(at) / 1000)
         if calendar.isDate(d, inSameDayAs: now) { return "Today" }
         if let y = calendar.date(byAdding: .day, value: -1, to: now), calendar.isDate(d, inSameDayAs: y) { return "Yesterday" }
         let f = DateFormatter()
-        f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "EEE d MMM"
+        f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = locale
+        f.setLocalizedDateFormatFromTemplate("EEEdMMM")
         return f.string(from: d)
     }
 
-    /// "15:02" in the calendar's time zone.
-    public static func clock(_ at: Int64, calendar: Calendar = .current) -> String {
+    /// The time in the person's own style ("3:02 PM" or "15:02"), in the calendar's time zone.
+    public static func clock(_ at: Int64, calendar: Calendar = .current, locale: Locale = .current) -> String {
         let f = DateFormatter()
-        f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "HH:mm"
+        f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = locale
+        f.dateStyle = .none; f.timeStyle = .short
         return f.string(from: Date(timeIntervalSince1970: Double(at) / 1000))
     }
 }

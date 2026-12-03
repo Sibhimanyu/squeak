@@ -273,6 +273,9 @@ private struct RoomPicture: View {
     let open: () -> Void
     @Environment(AppModel.self) private var model
     @State private var image: NSImage?
+    /// The fetch came back empty: the tile offers Retry instead of staying grey.
+    @State private var failed = false
+    @State private var attempt = 0
 
     init(attachment: RoomAttachment, size: CGSize, pending: Bool, open: @escaping () -> Void) {
         self.attachment = attachment; self.size = size; self.pending = pending; self.open = open
@@ -280,11 +283,17 @@ private struct RoomPicture: View {
     }
 
     var body: some View {
-        Button(action: open) {
+        Button(action: { if failed && image == nil { failed = false; attempt += 1 } else { open() } }) {
             ZStack {
                 Theme.surface
                 if let image { Image(nsImage: image).resizable().aspectRatio(contentMode: .fill) }
-                else if pending { ProgressView().controlSize(.small) }
+                else if failed {
+                    VStack(spacing: 4) {
+                        Image(systemName: "arrow.clockwise").font(.system(size: 14, weight: .medium))
+                        Text(RoomPictureWords.retry).font(.system(size: 12, weight: .medium))
+                    }.foregroundStyle(Theme.muted)
+                }
+                else if pending || !attachment.isLocal { ProgressView().controlSize(.small) }
             }
             .frame(width: size.width, height: size.height)
             .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
@@ -293,11 +302,12 @@ private struct RoomPicture: View {
         }
         .buttonStyle(.squeakPlain).disabled(attachment.isLocal)
         .help("Open \(attachment.name)")
-        .accessibilityLabel(RoomAttachmentText.label(attachment))
-        .accessibilityHint("Opens a preview")
-        .task(id: attachment.id) {
+        .accessibilityLabel(failed && image == nil ? RoomPictureWords.failedLabel(attachment) : RoomAttachmentText.label(attachment))
+        .accessibilityHint(failed && image == nil ? "Tries to load it again" : "Opens a preview")
+        .task(id: "\(attachment.id)#\(attempt)") {
             guard image == nil, !attachment.isLocal else { return }
             image = await RoomAttachmentStore.shared.image(for: attachment, host: model.nativeHost)
+            failed = image == nil
         }
     }
 }
