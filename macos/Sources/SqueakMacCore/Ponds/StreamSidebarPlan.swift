@@ -18,6 +18,12 @@ public enum StreamLookup {
     public static func streams(in byPond: [String: [PondStream]], projectId: String?) -> [PondStream] {
         projectId.flatMap { byPond[$0] } ?? []
     }
+
+    /// The sidebar rows of one Pond, straight from the daemon's `pondStreams` (the daemon sends Main first): Main, then the
+    /// Streams, pinned ones lifted. Pure, so the view holds no state of its own and an empty section still fills.
+    public static func rows(in byPond: [String: [PondStream]], projectId: String?, workspaces: [SidebarWorkspace] = [], pins: Set<String> = []) -> [StreamRow] {
+        StreamClick.pinnedFirst(SidebarStreams.rows(streams(in: byPond, projectId: projectId)), in: workspaces, pins: pins)
+    }
 }
 
 public enum StreamClick: Equatable, Sendable {

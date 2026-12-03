@@ -1697,6 +1697,16 @@ final class AppModel {
     }
     /// Entries Ducks added to each Pond's Memory since this person last opened it, by project id (`/state.pondMemory`).
     private(set) var pondMemoryUnseen: [String: Int] = [:]
+    /// Each Pond's Streams by NATIVE project id (`/state.pondStreams`), read by `pollPondStreams`; the sidebar only draws it.
+    private(set) var pondStreams: [String: [PondStream]] = [:]
+
+    /// Reads the daemon's Streams every 3 s for as long as the app runs (the answer is cached by ETag, so a tick is cheap).
+    func pollPondStreams() async {
+        while !Task.isCancelled {
+            if let state = try? await client.state(), state.pondStreams != pondStreams { pondStreams = state.pondStreams }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
 
     /// The person opened a Pond's Memory: its dot clears now, ahead of the next read of `/state`.
     func memorySeenHere(projectId: String) {

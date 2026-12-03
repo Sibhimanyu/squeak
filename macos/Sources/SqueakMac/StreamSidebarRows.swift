@@ -17,13 +17,13 @@ struct StreamSidebarRows: View {
     let onOpen: (SidebarWorkspace) -> Void
     let onTogglePin: (String) -> Void
     @Environment(AppModel.self) private var model
-    @State private var streams: [String: [PondStream]] = [:]
     /// The Streams the person unfolded to their chats (kept across launches; a Stream starts folded).
     @AppStorage("sidebarOpenStreams") private var openStreamsRaw = ""
 
     var body: some View {
-        let mine = StreamLookup.streams(in: streams, projectId: projectId)
-        let rows = StreamClick.pinnedFirst(SidebarStreams.rows(mine), in: workspaces, pins: pins)
+        // The Streams are the daemon's `/state.pondStreams`, held by the AppModel (read there on its own tick), never fetched here.
+        let mine = StreamLookup.streams(in: model.pondStreams, projectId: projectId)
+        let rows = StreamLookup.rows(in: model.pondStreams, projectId: projectId, workspaces: workspaces, pins: pins)
         let pinned = StreamClick.pinnedIds(rows, in: workspaces, pins: pins)
         let roster = projectId.map { RoomRosterStore.shared.model(for: $0) }
         ForEach(rows) { row in
@@ -37,15 +37,6 @@ struct StreamSidebarRows: View {
                     StreamChatRowView(chat: chat, selected: model.focus.chat == chat.key) { model.select(chat.key) }
                 }
                 StreamNewDuckRow { newDuck(row) }
-            }
-        }
-        // The roster is the host's list, read through its one shared model (one poll per Pond).
-        .task(id: projectId) { roster?.keepFresh(host: model.nativeHost) }
-        // The state is the daemon's, read on its own tick (the answer is cached by ETag, so a tick is cheap).
-        .task {
-            while !Task.isCancelled {
-                if let state = try? await model.client.state(), state.pondStreams != streams { streams = state.pondStreams }
-                try? await Task.sleep(for: .seconds(3))
             }
         }
     }
