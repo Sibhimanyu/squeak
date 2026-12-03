@@ -359,6 +359,7 @@ struct RoomGroupView: View {
                 }
                 if own, m.pending || m.failed { RoomSendLine(message: m, retry: retry).padding(.top, 2) }
             })
+        .roomSearchMark(m.id)
         .opacity(m.pending ? 0.6 : 1)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(RoomRowPlan.voiceOverLabel(name: displayName, at: m.at, text: text, mentionsYou: m.mentionsYou))
