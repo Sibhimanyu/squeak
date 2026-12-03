@@ -440,6 +440,18 @@ final class PondRoomStore {
 
 // MARK: - View
 
+/// Reports when the Room becomes the shown page of its Pond, or stops being it. It is the only reader of the page that draws, so
+/// a Dashboard/Room switch re-runs this empty body and not `PondRoomView.body` (which folds the whole feed into rows).
+struct RoomShownProbe: View {
+    let key: String?
+    let changed: (Bool) -> Void
+
+    var body: some View {
+        let shown = key.map { PondCentreStore.shared.page(of: $0) == .room } ?? true
+        Color.clear.frame(width: 0, height: 0).allowsHitTesting(false).onChange(of: shown) { _, now in changed(now) }
+    }
+}
+
 /// The pond's room (draft A): header, one conversation, the ducks working, composer. The right zone holds the roster
 /// (`RoomRightColumn`).
 struct PondRoomView: View {
@@ -671,12 +683,14 @@ struct PondRoomView: View {
                 Task { await room.flushRead(host: model.nativeHost) }
             }
             // 19.7: reading to the newest end advances `readUpTo`; a page switch or a hidden window stops it and writes what waits.
-            .onChange(of: RoomReadTick(atBottom: atBottom, reading: reading, latest: room.feed.latestSeq, unread: hasDivider(items))) { _, _ in readTick(room, proxy, items) }
-            .onChange(of: shown) { _, now in
+            .onChange(of: RoomReadTick(atBottom: atBottom, reading: workbenchVisible && model.windowVisible, latest: room.feed.latestSeq, unread: hasDivider(items))) { _, _ in readTick(room, proxy, items) }
+            // The page is read by this probe's own body, never by the Room's: a Dashboard/Room switch must not re-fold the whole feed.
+            .background(RoomShownProbe(key: key) { now in
+                readTick(room, proxy, items)
                 guard now else { return }
                 scrolledToNew = false
                 if room.readServed { room.beginReadVisit(); Task { await room.loadReadState(host: model.nativeHost); readTick(room, proxy, items) } }
-            }
+            })
             .onChange(of: count) { old, new in
                 if atBottom { room.markSeen(items) }
                 guard new > old else { return }
@@ -706,7 +720,7 @@ struct PondRoomView: View {
 
     // MARK: Unread (19.7)
 
-    /// The Room is the shown page of its Pond.
+    /// The Room is the shown page of its Pond. Read live (in actions), never from `body`: see `RoomShownProbe`.
     private var shown: Bool { key.map { PondCentreStore.shared.page(of: $0) == .room } ?? true }
     /// The person can see the Room right now: window visible, nothing laid over it, the Room the shown page.
     private var reading: Bool { workbenchVisible && model.windowVisible && shown }
