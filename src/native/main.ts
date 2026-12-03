@@ -144,6 +144,12 @@ export async function runHost(supportDir: string): Promise<void> {
   const artifacts = new Artifacts({ store });
   const showRelay = new ShowRelay();
   const taskFolders = new TaskFolders(supportDir);
+  // The same model ports word the Room's finish lines and its Milestone cards (on-device, else Haiku).
+  const finishWriters = createFinishWriters({
+    setting: () => agentSettings.get().deciderModel,
+    helper: () => resolveDeciderHelper({ dirs: deciderHelperDirs(supportDir) }),
+    haiku: haikuFinishWriter(() => (titleCall ??= defaultTitleCall())),
+  });
   const tasks = new RoomTasks({
     store,
     room,
@@ -160,11 +166,7 @@ export async function runHost(supportDir: string): Promise<void> {
     decider,
     onTaskDone: (id) => host.titleTaskDone(id),
     // A Duck that finishes a Task without posting gets its Room message written: on-device, else Haiku.
-    finishWriters: createFinishWriters({
-      setting: () => agentSettings.get().deciderModel,
-      helper: () => resolveDeciderHelper({ dirs: deciderHelperDirs(supportDir) }),
-      haiku: haikuFinishWriter(() => (titleCall ??= defaultTitleCall())),
-    }),
+    finishWriters,
     contextPercent: (s) => host.contextOf(s)?.percent ?? null,
     beforeHandOff: (sessionId) => {
       handover.write(sessionId, "handoff");
@@ -189,6 +191,8 @@ export async function runHost(supportDir: string): Promise<void> {
     store,
     room,
     isPrivate: (sessionId, projectId) => flotilla?.service?.isPrivateDuck(projectId, sessionId) ?? false,
+    // Models word each Milestone (RoomVoice-checked); the fixed wording is the fallback.
+    writers: () => finishWriters,
     // A Task's Milestones go on its Task card (spec 29).
     task: {
       has: (sessionId) => tasks.workingTaskOf(sessionId) !== null,

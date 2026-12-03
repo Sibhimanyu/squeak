@@ -335,8 +335,15 @@ export class RoomTrace {
   private async word(fixed: string): Promise<string> {
     if (!this.o.writers) return fixed;
     const timeoutMs = this.o.timeoutMs ?? 5_000;
-    const written = await writeFinish(this.o.writers(fixed), { task: "", reply: fixed }, timeoutMs, (error) =>
-      logger.warn("room milestone wording failed", { error: error instanceof Error ? error.message : String(error) }),
+    const written = await writeFinish(
+      this.o.writers(fixed),
+      {
+        task: `Say this milestone as one short plain line of at most 80 characters, not in the first person: ${fixed}`,
+        reply: fixed,
+      },
+      timeoutMs,
+      (error) =>
+        logger.warn("room milestone wording failed", { error: error instanceof Error ? error.message : String(error) }),
     );
     return usableLine(written) ?? fixed;
   }
