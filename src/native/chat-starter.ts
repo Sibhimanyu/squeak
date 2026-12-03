@@ -164,7 +164,7 @@ export class ChatStarter {
     const done = spec.duckId ? session : this.withDuck(session);
     if (ducksOwnBranch() && done.workspaceId) {
       const duck = this.o.store.duckBySession(done.id);
-      if (duck) this.o.store.joinDuckStream(duck.id, done.workspaceId);
+      if (duck) this.o.store.joinDuckStream(duck.id, done.workspaceId, "place");
     }
     return done;
   }

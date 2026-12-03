@@ -876,7 +876,7 @@ applies.
   the per-file lock (`file-locks.ts`, one lock per absolute file, so per Stream) for the ones it has.
 - **Room.** Creating, joining or leaving posts one line from Squeak under the Duck's name: `created Stream <title>`,
   `joined Stream <title>`, `left Stream <title>`. Opening a Stream the Duck is already in posts nothing.
-- **State.** `DuckView` and `RoomThread` carry `streams?: {workspaceId, branch, title?}[]` (join order; absent when none).
+- **State.** `DuckView` and `RoomThread` carry `streams?: {workspaceId, branch, title?}[]` (the Streams the Duck is in now, absent when none: the Stream its chat is in first, then the most recently joined; a Stream leaves the list when its branch merges into the default branch or it is archived, and one joined only because the chat moved there (`duck_streams.via='place'`, as opposed to `open_stream`'s `'open'`, the default for rows from before the column) is left when the chat's place moves on; the daemon decides, surfaces never filter; the Mac subheader fits as many chips as the width holds and puts the rest behind a "+N" menu, `StreamChipFit`).
   A `thread` frame is sent on join and leave. `GET /native/projects/<id>/changes` lists a Duck once per Stream it is in
   (join order). The Mac draws one chip per Stream in the Duck's top bar ("Pond" when none; a click opens Changes narrowed
   to it), lists the Streams in the Duck circle's tooltip, groups Changes per Stream, and shows Squeak's `created/joined/left

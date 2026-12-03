@@ -407,8 +407,8 @@ describe("agent tools: streams, open_stream, leave_stream", () => {
       streams?: { branch: string }[];
     }[];
     expect(ducks[0]!.streams!.map((s) => s.branch)).toEqual([
+      expect.stringMatching(/billing/), // most recently joined first
       expect.stringMatching(/login/),
-      expect.stringMatching(/billing/),
     ]);
   });
 

@@ -834,6 +834,11 @@ export class NativeStore {
   }
   setWorkspaceState(id: string, state: WorkspaceState): void {
     this.db.prepare("UPDATE workspaces SET state=? WHERE id=?").run(state, id);
+    // An archived Stream is one no Duck is in any more.
+    if (state === "archived") {
+      this.ducksTable();
+      this.db.prepare("DELETE FROM duck_streams WHERE workspace_id=?").run(id);
+    }
   }
   workspacesInState(state: WorkspaceState): WorkspaceRow[] {
     return (this.db.prepare("SELECT * FROM workspaces WHERE state=? ORDER BY created_at, id").all(state) as Row[]).map(
@@ -1078,8 +1083,9 @@ export class NativeStore {
       this.db.prepare("UPDATE ducks SET branch=? WHERE current_session_id=?").run(duckBranch, id);
       if (place.workspaceId) {
         const duck = this.db.prepare("SELECT id FROM ducks WHERE current_session_id=?").get(id) as Row | undefined;
-        if (duck) this.joinDuckStream(duck.id as string, place.workspaceId);
+        if (duck) this.joinDuckStream(duck.id as string, place.workspaceId, "place");
       }
+      this.leavePlaceStreams(id, place.workspaceId);
     })();
   }
 
@@ -2072,6 +2078,11 @@ export class NativeStore {
     if (!(this.db.prepare("PRAGMA table_info(ducks)").all() as Row[]).some((c) => c.name === "last_name")) {
       this.db.exec("ALTER TABLE ducks ADD COLUMN last_name TEXT");
     }
+    // How a Duck came to be in a Stream: 'open' (it opened or joined it on purpose, or we cannot tell: rows from before this
+    // column) or 'place' (only its chat moved there; it ends when the chat's place moves on).
+    if (!(this.db.prepare("PRAGMA table_info(duck_streams)").all() as Row[]).some((c) => c.name === "via")) {
+      this.db.exec("ALTER TABLE duck_streams ADD COLUMN via TEXT NOT NULL DEFAULT 'open'");
+    }
     this.ducksReady = true;
   }
 
@@ -2162,7 +2173,7 @@ export class NativeStore {
         input.state ?? "open",
         at?.branch ?? null,
       );
-    if (at?.workspaceId) this.joinDuckStream(id, at.workspaceId);
+    if (at?.workspaceId) this.joinDuckStream(id, at.workspaceId, "place");
     return this.duckRow(id)!;
   }
 
@@ -2336,17 +2347,37 @@ export class NativeStore {
       .run(duckId);
     const at = this.duckRow(duckId)?.currentSessionId;
     const ws = at ? this.getSession(at)?.workspaceId : null;
-    if (ws) this.joinDuckStream(duckId, ws);
+    if (ws) this.joinDuckStream(duckId, ws, "place");
+    if (at) this.leavePlaceStreams(at, ws ?? null);
   }
 
-  /** The Duck joins a Stream (a working copy). True when it was not in it yet. */
-  joinDuckStream(duckId: string, workspaceId: string): boolean {
+  /**
+   * The Duck joins a Stream (a working copy). True when it was not in it yet. `via` 'open' is a Duck's own choice
+   * (open_stream); 'place' is only its chat running there, which `leavePlaceStreams` ends when the chat moves on. A
+   * later 'open' of a Stream held by 'place' makes it the Duck's own; 'place' never downgrades an 'open'.
+   */
+  joinDuckStream(duckId: string, workspaceId: string, via: "open" | "place" = "open"): boolean {
     this.ducksTable();
-    return (
+    const added =
       this.db
-        .prepare("INSERT OR IGNORE INTO duck_streams (duck_id, workspace_id, joined_at) VALUES (?,?,?)")
-        .run(duckId, workspaceId, nowIso()).changes > 0
-    );
+        .prepare("INSERT OR IGNORE INTO duck_streams (duck_id, workspace_id, joined_at, via) VALUES (?,?,?,?)")
+        .run(duckId, workspaceId, nowIso(), via).changes > 0;
+    if (!added && via === "open") {
+      this.db.prepare("UPDATE duck_streams SET via='open' WHERE duck_id=? AND workspace_id=?").run(duckId, workspaceId);
+    }
+    return added;
+  }
+
+  /**
+   * The Duck whose current chat is `sessionId` leaves every Stream it only joined by place (not by open_stream) other
+   * than the one the chat is in now (`keep`; null = in Main, keep none).
+   */
+  private leavePlaceStreams(sessionId: string, keep: string | null): void {
+    const duck = this.db.prepare("SELECT id FROM ducks WHERE current_session_id=?").get(sessionId) as Row | undefined;
+    if (!duck) return;
+    this.db
+      .prepare("DELETE FROM duck_streams WHERE duck_id=? AND via='place' AND workspace_id IS NOT ?")
+      .run(duck.id, keep);
   }
 
   /** The Duck leaves a Stream. True when it was in it. */
@@ -2393,7 +2424,8 @@ export class NativeStore {
       this.db
         .prepare("UPDATE ducks SET current_session_id=?, branch=? WHERE id=?")
         .run(sessionId, at?.branch ?? null, duckId);
-      if (at?.workspaceId) this.joinDuckStream(duckId, at.workspaceId);
+      if (at?.workspaceId) this.joinDuckStream(duckId, at.workspaceId, "place");
+      this.leavePlaceStreams(sessionId, at?.workspaceId ?? null);
     })();
   }
 
