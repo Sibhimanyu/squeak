@@ -487,6 +487,8 @@ export interface MemberView {
   policy?: MemberPolicyView;
   /** What the policy lets this person do here: action to true, or the sentence that says why not. */
   can?: CanMap;
+  /** The Pond's Owner row: its role cannot be changed and it cannot be removed. The daemon decides; surfaces draw it. */
+  fixed?: boolean;
   /** Presence heartbeat younger than 45 s. */
   online: boolean;
   /** Not sent any more (no device appears in a pond); kept so an older client's shape still type-checks. */

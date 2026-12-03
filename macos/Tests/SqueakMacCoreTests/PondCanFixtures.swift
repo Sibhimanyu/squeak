@@ -24,5 +24,5 @@ extension PondCan {
 
 extension PondDashboardHeader.Facts {
     /// The same facts with the verdicts the daemon writes for this role.
-    func asDaemon() -> Self { var f = self; f.can = .daemon(role); return f }
+    func asDaemon() -> Self { var f = self; f.can = .daemon(role); f.owns = role == .owner; return f }
 }

@@ -26,21 +26,21 @@ public enum PondConnection: Sendable, Equatable {
     /// What the page draws. The daemon's connection is the word whenever it sent one (it alone knows the live stream and the
     /// Owner's presence); only this app's own trouble reaching the daemon overrides it, and a Pond with no connection (only on this Mac, or
     /// not read yet) falls back to the freshness reading below.
-    public static func resolve(_ daemon: PondConnectionInfo?, freshness: PondFreshness, role: PondRole) -> PondConnection {
+    public static func resolve(_ daemon: PondConnectionInfo?, freshness: PondFreshness, owner: Bool) -> PondConnection {
         // Too old for shared Ponds beats every other word: the reads fail for that reason, and Reconnecting would be a lie.
         if daemon?.state == .updateRequired { return .updateRequired }
         switch freshness {
         case .couldntRead, .stale, .engineUpdating: return .reconnecting
         default: break
         }
-        return daemon?.state ?? of(freshness, role: role)
+        return daemon?.state ?? of(freshness, owner: owner)
     }
 
     /// From the one freshness value the page already holds (a Pond only on this Mac has no connection word). The Owner's own Mac is never "offline" to the Owner.
-    public static func of(_ freshness: PondFreshness, role: PondRole) -> PondConnection {
+    public static func of(_ freshness: PondFreshness, owner: Bool) -> PondConnection {
         switch freshness {
         case .live, .reading, .refreshing: .live
-        case .offline: role == .owner ? .reconnecting : .ownerOffline
+        case .offline: owner ? .reconnecting : .ownerOffline
         case .couldntRead, .stale, .engineUpdating: .reconnecting
         }
     }
@@ -49,7 +49,10 @@ public enum PondConnection: Sendable, Equatable {
 /// What the Dashboard header says and offers, for one person in one Pond.
 public struct PondDashboardHeader: Sendable, Equatable {
     public struct Facts: Sendable, Equatable {
+        /// Drawn in the state line only ("Member"); no decision reads it.
         public var role: PondRole
+        /// The daemon's end offer says this is the person's own Pond (`PondChrome.ownsPond`); with `isRemote` it decides the line and the menu.
+        public var owns: Bool
         /// What the daemon says this person may do; `PondCan` has no verdicts until the Pond page is read.
         public var can: PondCan
         /// The daemon's sentence for why a Duck cannot be started here.
@@ -80,7 +83,7 @@ public struct PondDashboardHeader: Sendable, Equatable {
         public var connectionInfo: PondConnectionInfo?
 
         public init(
-            role: PondRole, hasPond: Bool = true, isLocal: Bool = false, plainFolder: Bool = false, isRemote: Bool = false,
+            role: PondRole, owns: Bool = false, hasPond: Bool = true, isLocal: Bool = false, plainFolder: Bool = false, isRemote: Bool = false,
             ownerName: String? = nil, people: Int = 1, connection: PondConnection = .live, connectionLine: String? = nil, start: PondChrome.Start = .own,
             canWrite: Bool = true, can: PondCan? = nil, startReason: String? = nil, checkWorkLine: String? = nil,
             requests: [AccessRequestRow] = [], connectionInfo: PondConnectionInfo? = nil
@@ -88,7 +91,7 @@ public struct PondDashboardHeader: Sendable, Equatable {
             self.requests = requests; self.connectionInfo = connectionInfo
             self.checkWorkLine = checkWorkLine
             self.can = can ?? PondCan(); self.startReason = startReason
-            self.role = role; self.hasPond = hasPond; self.isLocal = isLocal; self.plainFolder = plainFolder; self.isRemote = isRemote
+            self.role = role; self.owns = owns; self.hasPond = hasPond; self.isLocal = isLocal; self.plainFolder = plainFolder; self.isRemote = isRemote
             self.ownerName = ownerName; self.people = people; self.connection = connection; self.connectionLine = connectionLine; self.start = start
             self.canWrite = canWrite
         }
@@ -130,8 +133,9 @@ public struct PondDashboardHeader: Sendable, Equatable {
         }
         let connection = f.connectionLine.flatMap { $0.isEmpty ? nil : $0 } ?? words
 
+        let owns = f.owns && !f.isRemote
         let line: String
-        if f.role == .owner && !f.isRemote {
+        if owns {
             if f.isLocal { line = "Only on this Mac" }
             else { line = "Shared with \(people(f.people)) \u{00B7} \(connection)" }
         } else {
@@ -158,10 +162,9 @@ public struct PondDashboardHeader: Sendable, Equatable {
         }
         if case .closed(let reason) = start { closedLine = reason }
 
-        let owns = f.role == .owner && !f.isRemote
         var menu: [MenuItem] = [.settings, .notebook]
         if owns { if f.hasPond { if f.can.allows(.renamePond) { menu.append(.rename) }; if f.can.allows(.deletePond) { menu.append(.delete) } } }
-        else if f.isRemote || f.role != .owner { menu.append(.leave) }
+        else { menu.append(.leave) }
 
         return PondDashboardHeader(
             stateLine: line, start: start,

@@ -176,7 +176,7 @@ export function DuckScreen(props: DuckScreenProps) {
       </div>
       <QueuedCards
         items={conv.queue}
-        canChange={(item) => pond.role === "owner" || item.mine}
+        canChange={(item) => can.changeQueued(item.mine) === true}
         act={(act: QueuedAct, item, text) =>
           session.command(
             act === "edit-queued"
@@ -199,7 +199,7 @@ export function DuckScreen(props: DuckScreenProps) {
         />
       ) : null}
       <Composer
-        role={pond.role}
+        readOnly={can.postRoom !== true}
         owner={owner}
         label={`Reply to ${duck.title}`}
         placeholder="Reply"
@@ -241,7 +241,7 @@ function Decision(props: {
         />
       ) : null}
       {props.canAnswer && question.options.length === 0 ? (
-        <Composer role="member" owner="" label="Your answer" placeholder="Your answer" send={props.answer} />
+        <Composer readOnly={false} owner="" label="Your answer" placeholder="Your answer" send={props.answer} />
       ) : null}
     </section>
   );

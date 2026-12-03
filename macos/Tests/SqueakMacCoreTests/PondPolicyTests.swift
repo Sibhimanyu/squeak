@@ -92,7 +92,7 @@ struct PondPolicyTests {
 
     @Test func ownerOnlyMenuItemsReadCan() {
         let refuse = PondCan(PondVerdicts(map: ["rename-pond": .refused(nil), "delete-pond": .allowed, "invite": .refused(nil)]))
-        let h = PondDashboardHeader.make(.init(role: .owner, can: refuse))
+        let h = PondDashboardHeader.make(.init(role: .owner, owns: true, can: refuse))
         #expect(!h.menu.contains(.rename) && h.menu.contains(.delete) && !h.showsInvite)
     }
 
@@ -108,11 +108,13 @@ struct PondPolicyTests {
 
     @Test func personMenuIsForTheOwnerOnOthersAndCustomLineShows() {
         let owner = PondCan(PondVerdicts(map: ["change-role": .allowed, "set-policy": .allowed]))
-        #expect(PondPermissions.personMenu(owner: owner, you: false, connecting: false, currentRole: .member)?.offersPolicy == true)
-        #expect(PondPermissions.personMenu(owner: owner, you: true, connecting: false, currentRole: .owner) == nil)
-        #expect(PondPermissions.personMenu(owner: owner, you: false, connecting: true, currentRole: .member) == nil)
+        #expect(PondPermissions.personMenu(owner: owner, you: false, connecting: false, fixed: false)?.offersPolicy == true)
+        #expect(PondPermissions.personMenu(owner: owner, you: true, connecting: false, fixed: true) == nil)
+        #expect(PondPermissions.personMenu(owner: owner, you: false, connecting: true, fixed: false) == nil)
+        // The Owner's row is fixed (the daemon's `fixed`), whoever looks.
+        #expect(PondPermissions.personMenu(owner: owner, you: false, connecting: false, fixed: true) == nil)
         let member = PondCan(PondVerdicts(map: ["change-role": .refused(nil), "set-policy": .refused(nil)]))
-        #expect(PondPermissions.personMenu(owner: member, you: false, connecting: false, currentRole: .member) == nil)
+        #expect(PondPermissions.personMenu(owner: member, you: false, connecting: false, fixed: false) == nil)
         #expect(PondPermissions.customLine(PondEffectivePolicy(reachDucks: .direct, customReach: true)) == "Can message Ducks directly")
         #expect(PondPermissions.customLine(PondEffectivePolicy()) == nil)
     }

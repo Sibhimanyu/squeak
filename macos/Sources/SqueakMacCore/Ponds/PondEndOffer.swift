@@ -29,6 +29,8 @@ public struct PondEndOffer: Sendable, Equatable, Decodable {
     /// The default of a hand-built `PondSummary` (tests); the daemon always sends a real offer.
     public static let placeholder = PondEndOffer(primary: .leave, words: PondEndWords(menu: "", title: "", message: "", button: ""))
 
+    public static let placeholderOwner = PondEndOffer(primary: .delete, words: PondEndWords(menu: "", title: "", message: "", button: ""))
+
     public init(primary: PondEndKind, words: PondEndWords, blockedBy: String? = nil) {
         self.primary = primary; self.words = words; self.blockedBy = blockedBy
     }

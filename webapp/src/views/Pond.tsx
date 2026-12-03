@@ -615,7 +615,7 @@ function RoomTab(props: {
       </div>
       <TypingLine people={typingPeople} />
       <Composer
-        role={pond.role}
+        readOnly={can.postRoom !== true}
         owner={owner}
         label="Message the Room"
         onType={signals ? () => signals.sendTyping() : undefined}
@@ -631,7 +631,7 @@ function RoomTab(props: {
           data={data}
           selfIds={selfIds}
           now={now}
-          role={pond.role}
+          readOnly={can.postRoom !== true}
           owner={owner}
           mentionNames={mentionNames}
           mentions={people}
@@ -741,7 +741,7 @@ function DucksTab(props: {
     <div class="ducks" data-tab="ducks">
       {can.postRoom !== true ? null : starting ? (
         <Composer
-          role={pond.role}
+          readOnly={can.postRoom !== true}
           owner={owner}
           label="First message for the new Duck"
           placeholder="What should the Duck do?"

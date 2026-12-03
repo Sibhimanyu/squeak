@@ -10,6 +10,7 @@ import type {
   SessionStatus,
   LegacySessionStatus,
 } from "../native/types.js";
+import { QUEUED_NOT_YOURS } from "../shared/pond-policy.js";
 import { ASK_DEFAULT_URGENCY, type AskUrgency } from "../shared/pond-wire.js";
 import { Normalizer } from "./normalize.js";
 import {
@@ -80,7 +81,7 @@ export interface QueuedBy {
 }
 
 /** Said when a Member changes a queued message that is not theirs. */
-export const QUEUED_NOT_YOURS = "Only the sender or the Owner can change a queued message.";
+export { QUEUED_NOT_YOURS };
 /** Said when the queued message is not waiting any more (it started, was withdrawn, or never was). */
 export const QUEUED_GONE = "That message is no longer waiting.";
 

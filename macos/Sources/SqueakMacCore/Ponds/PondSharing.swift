@@ -42,14 +42,14 @@ public enum PondSharing {
     /// True for a pond someone else owns and this person has joined: an active pond, not local, and not owned by them. A
     /// waiting, declined or ended join is not shared yet, and a pond with no pond data (a plain project) is mine.
     public static func isSharedWithMe(_ pond: PondSummary?) -> Bool {
-        guard let pond, !pond.local else { return false }
-        return pond.state == .active && pond.role != .owner
+        guard let pond, pond.sharingState != .local else { return false }
+        return pond.state == .active && pond.endOffer.primary == .leave
     }
 
     /// Shared out: an active Pond this person owns that other people have joined (more than the Owner alone).
     public static func isSharedOut(_ pond: PondSummary?) -> Bool {
-        guard let pond, !pond.local else { return false }
-        return pond.state == .active && pond.role == .owner && pond.memberCount > 1
+        guard let pond, pond.sharingState != .local else { return false }
+        return pond.state == .active && pond.endOffer.primary == .delete && pond.memberCount > 1
     }
 
     /// The Pond list's "Shared": shared out or shared with me. A local or plain-project Pond is Not shared.

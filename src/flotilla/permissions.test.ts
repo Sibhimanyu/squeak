@@ -115,6 +115,18 @@ describe("thread authority: role x action x starter x private", () => {
       expect(ok(viewer, action, thread("M")), `viewer ${action}`).toBe(false);
     }
   });
+  it("a queued message: the Owner changes any, a Member the ones they sent, a Viewer none", () => {
+    const mine = { ...thread("M"), mine: true };
+    const theirs = { ...thread("M"), mine: false };
+    expect([ok(owner, "change-queued", theirs), ok(owner, "change-queued", mine)]).toEqual([true, true]);
+    expect([ok(member, "change-queued", mine), ok(member, "change-queued", theirs)]).toEqual([true, false]);
+    expect(ok(viewer, "change-queued", mine)).toBe(false);
+    expect(can(member, "change-queued", theirs)).toEqual({
+      ok: false,
+      reason: "Only the sender or the Owner can change a queued message.",
+    });
+    expect(can(viewer, "change-queued", mine)).toEqual({ ok: false, reason: "viewers only watch" });
+  });
   it("an agent never approves, pushes or stops, even for its starter", () => {
     const agent: Actor = { kind: "agent", memberId: "M", role: "member" };
     for (const a of ["approve-edit", "approve-shell", "approve-destructive", "push-git", "stop"] as const) {

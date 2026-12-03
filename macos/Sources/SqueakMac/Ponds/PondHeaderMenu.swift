@@ -42,7 +42,7 @@ struct PondHeaderMenu: View {
                 case .rename: Button("Rename\u{2026}") { newName = name; renaming = true }.disabled(!ponds.freshness(pond).canWrite)
                 case .leave, .delete:
                     // One item for both: the daemon says which it is (Delete Pond… or Leave Pond…) and in what words.
-                    if let pond { Button(pond.endOffer.words.menu, role: .destructive) { ending = key }.disabled(!ponds.freshness(pond).canWrite && !pond.local) }
+                    if let pond { Button(pond.endOffer.words.menu, role: .destructive) { ending = key }.disabled(!ponds.freshness(pond).canWrite && pond.sharingState != .local) }
                 }
             }
         } label: {
