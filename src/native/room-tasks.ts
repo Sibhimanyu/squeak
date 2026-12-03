@@ -46,6 +46,7 @@ import { taskDocuments } from "./room-task-documents.js";
 import type { TaskFolders } from "./room-task-folder.js";
 import { TaskTurns } from "./room-task-turns.js";
 import { firstSentence } from "./room-turns.js";
+import { taskMilestoneCard } from "./room-milestones.js";
 import type { DirectMessage, HostEvent } from "./host.js";
 import { pondOf } from "./pond-of.js";
 import type { DuckRow, RoomPostRow } from "./store.js";
@@ -189,7 +190,12 @@ export class RoomTasks extends EventEmitter {
   /** The feed item of a Task: the Task, its owner Duck by its current name, where to open it, and on done its summary. */
   item(task: RoomTask): RoomTaskItem {
     const to = task.handedTo;
-    const thread = this.threadFields(task);
+    // Spec 29: the card's Milestones are decided here, so the Mac and the web only draw them. "Next" shows only while it works.
+    const milestoneCard = taskMilestoneCard(
+      task.milestones ?? [],
+      task.state === "working" ? task.nextStep : undefined,
+    );
+    const thread = { ...this.threadFields(task), ...(milestoneCard ? { milestoneCard } : {}) };
     if (!to) return { ...task, ...thread };
     const documents = this.documentsOf(task);
     const files = flag("taskFolder") ? (this.folders?.list(task.id) ?? []) : [];
@@ -904,6 +910,17 @@ export class RoomTasks extends EventEmitter {
     if (!hit) return false;
     if (!line.trim()) return true;
     hit.task.milestones = [...(hit.task.milestones ?? []), line].slice(-20);
+    this.save(hit.projectId, hit.task);
+    return true;
+  }
+
+  /** Spec 29: the plan step still open on the working Task (its "Next: ..." line), or null when none is. False when no Task is held. */
+  setNextStep(sessionId: string, line: string | null): boolean {
+    const hit = this.workingTaskOf(sessionId);
+    if (!hit) return false;
+    if ((hit.task.nextStep ?? null) === line) return true;
+    if (line) hit.task.nextStep = line;
+    else delete hit.task.nextStep;
     this.save(hit.projectId, hit.task);
     return true;
   }

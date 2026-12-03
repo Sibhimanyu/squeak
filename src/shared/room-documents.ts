@@ -7,6 +7,7 @@ import {
   readEmoji,
   readMemberAct,
   readRoomCard,
+  ROOM_CARD_LIMITS,
   type MemberAct,
   type RoomCard,
 } from "./pond-documents.js";
@@ -160,6 +161,11 @@ export interface TaskDocumentRef {
   title: string;
   updatedAt: number;
 }
+/** Spec 29: a Task card's Milestones as drawn: at most `ROOM_CARD_LIMITS.points` points (newest last, "Next: ..." last), older ones behind Details. */
+export interface TaskMilestoneCard {
+  points: string[];
+  details?: string;
+}
 export const TASK_DOCUMENT_KINDS: readonly string[] = ["plan", "notes", "pad", "changes"];
 export const TASK_DOCUMENTS_MAX = 20;
 
@@ -191,6 +197,8 @@ export interface RoomTaskDoc {
   planMode?: { first: boolean; by: "decider" | "person"; reason: string };
   parentTaskId?: string;
   result?: string;
+  /** Spec 29 (additive; absent with no Milestones). */
+  milestoneCard?: TaskMilestoneCard;
   createdAt: number;
   updatedAt: number;
 }
@@ -370,6 +378,7 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
     str(pm.reason, TASK_TEXT_MAX)
       ? { first: pm.first, by: pm.by, reason: pm.reason }
       : null;
+  const milestoneCard = readTaskMilestoneCard(v.milestoneCard);
   return {
     v: 1,
     id: v.id,
@@ -389,6 +398,7 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
     ...(planMode ? { planMode } : {}),
     ...(typeof v.parentTaskId === "string" && v.parentTaskId ? { parentTaskId: v.parentTaskId } : {}),
     ...(typeof v.result === "string" && v.result ? { result: v.result } : {}),
+    ...(milestoneCard ? { milestoneCard } : {}),
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
   };
@@ -575,8 +585,24 @@ export interface RoomTaskSource {
   /** `priorMode` is the chat's own and is never copied. */
   plan?: { state: "proposed" | "approved"; priorMode?: string };
   planMode?: { first: boolean; by: "decider" | "person"; reason: string };
+  milestoneCard?: TaskMilestoneCard;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Strict: up to `ROOM_CARD_LIMITS.points` non-empty points within the point limit; details within the details limit. Else null (the Task still reads). */
+export function readTaskMilestoneCard(v: unknown): TaskMilestoneCard | null {
+  if (!rec(v) || !Array.isArray(v.points) || v.points.length === 0 || v.points.length > ROOM_CARD_LIMITS.points) {
+    return null;
+  }
+  const points: string[] = [];
+  for (const p of v.points) {
+    if (!str(p, ROOM_CARD_LIMITS.point) || !p.trim()) return null;
+    points.push(p.trim());
+  }
+  if (v.details !== undefined && !str(v.details, ROOM_CARD_LIMITS.details)) return null;
+  const details = typeof v.details === "string" && v.details.trim() ? v.details.trim() : undefined;
+  return { points, ...(details ? { details } : {}) };
 }
 
 export function taskDocOf(t: RoomTaskSource): RoomTaskDoc | null {
@@ -624,6 +650,7 @@ export function taskDocOf(t: RoomTaskSource): RoomTaskDoc | null {
       : {}),
     ...(t.parentTaskId ? { parentTaskId: t.parentTaskId.slice(0, 80) } : {}),
     ...(t.result ? { result: t.result.slice(0, 1000) } : {}),
+    ...(readTaskMilestoneCard(t.milestoneCard) ? { milestoneCard: readTaskMilestoneCard(t.milestoneCard)! } : {}),
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
   };

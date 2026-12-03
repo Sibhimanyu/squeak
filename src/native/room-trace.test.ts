@@ -26,7 +26,11 @@ function rig(
   opts: {
     isPrivate?: (sessionId: string, projectId: string) => boolean;
     writers?: (line: string) => FinishWriterPort[];
-    task?: { has(sessionId: string): boolean; add(sessionId: string, line: string): boolean };
+    task?: {
+      has(sessionId: string): boolean;
+      add(sessionId: string, line: string): boolean;
+      next?(sessionId: string, line: string | null): boolean;
+    };
   } = {},
 ) {
   const store = new NativeStore(":memory:");
@@ -366,6 +370,20 @@ describe("Milestones gather on one Room card (spec 29)", () => {
     await r.trace.idle();
     expect(lines).toEqual(["Done: One", "Pull request #4 is merged"]);
     expect(r.lines()).toEqual([]);
+  });
+
+  it("a Task's open plan step goes on its card as Next, and is cleared when the plan completes", async () => {
+    const next: Array<string | null> = [];
+    const r = rig(0, {
+      task: { has: () => true, add: () => true, next: (_id, line) => (next.push(line), true) },
+    });
+    const s = r.chat("Cleo");
+    r.turnStart(s.id, "t1");
+    r.progress(s.id, "t1", ["One", "Two"], 1);
+    r.progress(s.id, "t1", ["One", "Two"], 1, 100);
+    await r.trace.idle();
+    expect(next[0]).toBe("Next: Two");
+    expect(next.at(-1)).toBeNull();
   });
 
   it("chatter lines are still quiet in a solo Pond while the Milestone card is not", async () => {

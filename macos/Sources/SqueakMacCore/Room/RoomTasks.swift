@@ -233,6 +233,10 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     public var planState: String?
     /// 21.15: how the Task starts (plan first or straight), who chose, and why. nil from a host without plan-first.
     public var planMode: RoomTaskPlanMode?
+    /// 29.1: the Milestones as the host decided them (newest last, at most 4, "Next: ..." last while a step is open); empty with none.
+    public var milestonePoints: [String] = []
+    /// 29.1: the older Milestones folded behind Details; nil when none were.
+    public var milestoneDetails: String?
 
     public init(
         id: String, messageId: String, text: String = "", title: String? = nil, state: RoomTaskState = .waiting, proposed: Bool = false,
@@ -253,7 +257,9 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, messageId, text, title, state, proposed, parentTaskId, discussion, suggestion, candidates, routing, place, claim, handedTo, result
         case createdAt, updatedAt, approval, needsApproval, stopped, replyCount, paused, failures, needsYou, files, plan, planMode
+        case milestoneCard
     }
+    private struct MilestoneCard: Decodable { var points: [String]; var details: String? }
     private struct Approver: Decodable { var name: String }
     private struct Stopper: Decodable { var by: String }
     public init(from decoder: Decoder) throws {
@@ -287,6 +293,10 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
         files = ((try? c.decode([Failable<RoomTaskFile>].self, forKey: .files)) ?? []).compactMap(\.value)
         planState = (try? c.decode(RoomTaskPlanState.self, forKey: .plan)).map(\.state).flatMap { ["proposed", "approved"].contains($0) ? $0 : nil }
         planMode = try? c.decode(RoomTaskPlanMode.self, forKey: .planMode)
+        if let m = try? c.decode(MilestoneCard.self, forKey: .milestoneCard) {
+            milestonePoints = m.points.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+            milestoneDetails = m.details.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
+        }
         createdAt = c.ms(.createdAt) ?? 0
         updatedAt = c.ms(.updatedAt) ?? createdAt
     }
@@ -721,6 +731,9 @@ public struct RoomTaskCard: Sendable, Equatable, Identifiable {
     /// 21.15: the plan-first switch (waiting Tasks of a host that sends planMode): its value and the one line saying who chose.
     public var planSwitch: Bool? = nil
     public var planNote: String? = nil
+    /// 29.1: the Task's Milestones as its points (the host's own, drawn as they come) and the older ones behind Details.
+    public var milestonePoints: [String] = []
+    public var milestoneDetails: String? = nil
 
     public var trimmable: Bool { !discussion.isEmpty }
     /// "3 of 5 messages".
@@ -771,6 +784,8 @@ extension RoomTasks {
         card.failureLine = failureLine(for: task)
         card.needsYou = task.needsYouReason != nil && task.state != .done && task.state != .dropped
         card.filesLine = filesLine(for: task)
+        card.milestonePoints = task.milestonePoints
+        card.milestoneDetails = task.milestoneDetails
         if task.state == .waiting, !task.proposed, approval == nil, let m = task.planMode, !memberView {
             card.planSwitch = m.first
             if m.first { card.planNote = m.reason.isEmpty ? "Plans first" : "Plans first (\(m.reason))" }
