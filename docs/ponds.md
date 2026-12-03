@@ -966,16 +966,18 @@ taskTitle?}, createdAt, lastUsedAt, pinned}], maxEntries, maxChars}` (`src/share
 ## Canvas
 
 A canvas is a folder `canvases/<slug>.canvas/` in a pond (Main or a duck's working copy, so git and branches carry it):
-`canvas.json` (`{version: 1, title, kind: deck|poster|logo|social|blank, artboards: [{id, name, width, height,
+`canvas.json` (`{version: 1, title, artboards: [{id, name, width, height,
 background?}]}` in order), `artboards/<id>.html` (self-contained HTML/CSS, inline SVG ok, body exactly width x height px)
-and `assets/` (images, by relative path). Starting sizes: deck 1920x1080, poster 1080x1350, logo 1024x1024, social
-1080x1080. System and web-safe fonts only.
+and `assets/` (images, by relative path). A canvas has no kinds: a new one is blank with one 1920x1080 artboard (or the
+width and height given), and every artboard may be any size (an old `kind` in `canvas.json` is dropped on read). System and
+web-safe fonts only.
 
 - Host: `src/native/canvases.ts` (format, templates, path safety, watcher). Routes (token-gated, no CORS):
-  `GET /native/projects/<id>/canvases`, `POST /native/projects/<id>/canvases {title, kind}`,
+  `GET /native/projects/<id>/canvases`, `POST /native/projects/<id>/canvases {title, width?, height?}` (a `kind` from an older client is ignored),
   `GET /native/canvases?path=` and an SSE `GET /native/canvases/stream?path=` (`hello`, then `changed`, debounced 300 ms).
   A canvas also lists in Artifacts as kind `canvas`.
-- Agent tools: `canvas_create`, `canvas_add_artboard`, `canvas_update_artboard`, `canvas_open`; the format note is
+- Artboard sources (`canvas-sources.ts`): design (default, one HTML file, scripts off), page (`files` under `pages/<id>/`, scripts on, size is the viewport, reads only its folder) or live (`liveUrl`, localhost only, never in a bundle). Export (`canvas-export.ts`, `POST /native/canvases/export?path=` `{format, artboards?, scale?}`): html folder and zip work; png/jpg/webp/svg/pdf need a `CanvasRenderer` (none wired yet); files land in `<pond>/exports/<slug>/`.
+- Agent tools: `canvas_create`, `canvas_add_artboard`, `canvas_update_artboard`, `canvas_open`, `canvas_export`; the format note is
   `CANVAS_LINE` in `src/native/thread-context.ts`.
 - Hand editing (Mac, phase 2): clicking a board swaps it from its picture to a live WKWebView over it on the pasteboard
   (scaled with the zoom, scroll and pinch handed to the pasteboard); Esc or a click outside draws it back into a picture.
@@ -988,11 +990,11 @@ and `assets/` (images, by relative path). Starting sizes: deck 1920x1080, poster
   The Design tab of the right zone (`CanvasDesignView.swift`) edits position, size, rotation, opacity, text, fill, radius
   and border. Routes: `PUT /native/canvases/artboard?path=&id=` `{html}` (atomic write, answers `{modifiedAt}`) and
   `POST /native/canvases/manage?path=` `{op: add|rename|duplicate|delete|reorder|resize, ...}` (canvas.json only). The
-  artboard list drags to reorder, "+" adds at the kind's size presets, right-click renames, duplicates, deletes.
+  artboard list drags to reorder, "+" adds at size presets, right-click renames, duplicates, deletes.
 - Remote ponds: a canvas is an output (`SHAREABLE_KINDS` has `canvas`); the owner's Mac sends the folder as one
   `<slug>.canvasbundle` (`packCanvasBundle`: canvas.json, artboard HTML, assets as base64, 25 MB at most, no links), the
   member's Mac unpacks it (`CanvasBundle.unpack`, every name checked) and draws it view-only with PDF/PNG export. No remote editing.
 - Room cards: the host remembers which canvases a chat's canvas tools made or changed (`Room.noteCanvasTouched`); the next
-  `done` post of that chat in the room carries them as `canvases: [{id, path, slug, title, kind, artboards}]` (stored in
+  `done` post of that chat in the room carries them as `canvases: [{id, path, slug, title, artboards}]` (stored in
   `room_posts.canvases`; the Duck never writes it, a request body cannot set it). The Mac draws a card under the done line:
   the Owner's tap opens `path` like the Canvases list, a Member's opens the view-only bundle by `id` (the artifact wire id).

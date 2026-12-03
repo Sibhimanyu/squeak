@@ -49,7 +49,7 @@ describe("room documents: one definition the daemon and the web read", () => {
       { standing: () => "left" },
     );
     expect(doc).not.toBeNull();
-    expect(doc!.canvases).toEqual([{ id: "c1", title: "Board", kind: "design", artboards: 2 }]);
+    expect(doc!.canvases).toEqual([{ id: "c1", title: "Board", artboards: 2 }]);
     expect(readRoomDoc(wire(doc))).toEqual(doc);
   });
 

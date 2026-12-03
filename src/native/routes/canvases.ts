@@ -8,12 +8,12 @@ import {
   CANVAS_MAX_HTML_BYTES,
   CanvasError,
   createCanvas,
-  isCanvasKind,
   readCanvas,
   saveArtboardHtml,
   summarize,
   type CanvasSummary,
 } from "../canvases.js";
+import { ExportError, exportCanvas, parseExportRequest, type CanvasRenderer } from "../canvas-export.js";
 import type { NativeStore } from "../store.js";
 import { str, type NativeRoutes } from "./http-adapter.js";
 
@@ -24,6 +24,8 @@ export interface CanvasRouteDeps {
   canvasesOf(projectId: string): CanvasSummary[];
   /** The canvas folder a `path` query names, if it is inside a pond (400 without one, 404 outside). */
   canvasDir(candidate: string | null): string;
+  /** Draws artboards as pictures for export; none until the daemon has a headless renderer. */
+  renderer?: CanvasRenderer | null;
 }
 
 /** A canvas error is the person's to read: 400 with its sentence. */
@@ -59,8 +61,8 @@ export function registerCanvasRoutes(routes: NativeRoutes, d: CanvasRouteDeps): 
     return asBadRequest(() => {
       const title = str(body.title);
       if (!title) throw new HttpError(400, "title is required");
-      if (body.kind !== undefined && !isCanvasKind(body.kind)) throw new HttpError(400, "unknown canvas kind");
-      const made = createCanvas(project.rootPath, title, body.kind);
+      // A `kind` from an older client is ignored: a canvas has no kinds.
+      const made = createCanvas(project.rootPath, title, { width: body.width, height: body.height });
       artifacts.changed(id);
       return json({ canvas: summarize(made.path), detail: made }, 201);
     });
@@ -76,6 +78,19 @@ export function registerCanvasRoutes(routes: NativeRoutes, d: CanvasRouteDeps): 
     const board = c.query.get("id") ?? "";
     const body = await c.body(CANVAS_MAX_HTML_BYTES * 2 + 4096);
     return asBadRequest(() => json({ ok: true, modifiedAt: saveArtboardHtml(dir, board, body.html) }));
+  });
+  routes.route("POST", "/native/canvases/export", async (c) => {
+    // Export one Pad, a selection or all as a file format; results are files under <pond>/exports/ (artifacts).
+    const dir = d.canvasDir(c.query.get("path"));
+    const body = await c.body();
+    try {
+      const result = await exportCanvas(dir, parseExportRequest(body), { renderer: d.renderer });
+      for (const p of store.listProjects()) if (dir.startsWith(p.rootPath + "/")) artifacts.changed(p.id);
+      return json(result);
+    } catch (err) {
+      if (err instanceof ExportError || err instanceof CanvasError) throw new HttpError(400, err.message);
+      throw err;
+    }
   });
   routes.route("POST", "/native/canvases/manage", async (c) => {
     // The artboard list's edits (add, rename, duplicate, delete, reorder, resize): canvas.json only.

@@ -95,6 +95,7 @@ export const NATIVE_ROUTES: ListedRoute[] = [
   router("GET /native/canvases"),
   router("PUT /native/canvases/artboard"),
   router("POST /native/canvases/manage"),
+  router("POST /native/canvases/export"),
   router("GET /native/projects/:id/roles"),
   router("GET /native/projects/:id/notebook"),
   router("PUT /native/projects/:id/notebook"),
