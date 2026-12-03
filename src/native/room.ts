@@ -472,20 +472,15 @@ export class Room extends EventEmitter {
       this.store.recordImpliedDuckStreams();
       this.store.backfillPostThreads();
       this.store.backfillAuthorKinds();
-      this.migrateDucks();
+      this.duckEveryPondChat();
     } catch (error) {
       logger.warn("duck migration failed", { error: String(error) });
     }
   }
 
-  /** Every session in a pond, and every one with an older duck row, becomes a duck once (idempotent). */
-  private migrateDucks(): void {
+  /** Every session in a pond becomes a duck once (idempotent). */
+  private duckEveryPondChat(): void {
     for (const p of this.store.listProjects()) this.sessionsOf(p.id);
-    for (const id of this.store.legacyDuckSessionIds()) {
-      const s = this.store.getSession(id);
-      const pond = s ? pondOf(this.store, s, { lenient: true }) : null;
-      if (s && pond) this.store.duckForSession(s.id, pond.id);
-    }
   }
 
   /** The duck a chat belongs to, made when it has none. */

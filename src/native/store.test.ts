@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { MessageRow } from "./types.js";
 import { Room } from "./room.js";
@@ -47,6 +47,33 @@ describe("NativeStore", () => {
     const again = new NativeStore(file);
     new Room({ store: again, ownerName: () => "Sam" });
     expect(migrationRows(again).filter((r) => REMOVED.includes(r.name))).toEqual(before);
+  });
+
+  it("opens a DB with session_ducks rows: no throw, the table is kept, and nothing reads it", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "native-store-"));
+    const file = path.join(dir, "native.db");
+    const first = new NativeStore(file);
+    first.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
+    const s = first.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title: "Old" });
+    rawDbForTests(first)
+      .prepare("INSERT INTO session_ducks (session_id, name, role, state) VALUES (?,?,?,?)")
+      .run(s.id, "Pip", "layout", "closed");
+    first.close();
+
+    const store = new NativeStore(file);
+    const db = rawDbForTests(store);
+    const prepare = vi.spyOn(db, "prepare");
+    new Room({ store, ownerName: () => "Sam" });
+    const duck = store.duckBySession(s.id)!;
+    expect(duck).toMatchObject({ role: null, state: "open", colourSeed: s.id, currentSessionId: s.id });
+    expect(duck.name).not.toBe("Pip");
+    expect(prepare.mock.calls.map(([sql]) => String(sql)).filter((sql) => /session_ducks/.test(sql))).toEqual([]);
+    prepare.mockRestore();
+    expect(db.prepare("SELECT name, state FROM session_ducks WHERE session_id=?").get(s.id)).toEqual({
+      name: "Pip",
+      state: "closed",
+    });
+    store.close();
   });
 
   it("helperRows reads a chat's last day through the created_at index, skips an idle chat, and keeps the author", () => {
