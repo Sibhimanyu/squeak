@@ -2,7 +2,7 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-// The pond page's "Canvases" section: the pond's canvases newest first, and "+ New canvas" with the kinds. The list is
+// The pond page's "Canvases" section: the pond's canvases newest first, and "+ New" making a blank "Canvas \u{00B7} Beta". The list is
 // the host's (`GET /native/projects/<id>/canvases`) and follows the pond's artifacts stream, which also fires when a
 // duck makes or changes a canvas.
 
@@ -31,9 +31,9 @@ final class CanvasesModel {
     }
 
     /// Makes a canvas and returns it (nil, with a note, when the host refused).
-    func create(_ kind: CanvasKind, in id: String, host: NativeHostClient) async -> CanvasSummary? {
+    func create(in id: String, host: NativeHostClient) async -> CanvasSummary? {
         do {
-            let made = try await host.createCanvas(projectId: id, title: kind.defaultTitle, kind: kind)
+            let made = try await host.createCanvas(projectId: id)
             note = nil
             await read(id, host)
             return made
@@ -56,15 +56,13 @@ struct CanvasesSection: View {
                 Text("Canvases").font(Typo.heading).foregroundStyle(Theme.ink).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Menu {
-                    ForEach(CanvasKind.allCases, id: \.self) { kind in
-                        Button(kind.menuTitle) { make(kind) }
-                    }
-                } label: { Label("New canvas", systemImage: "plus") }
+                    Button(CanvasWords.name) { make() }
+                } label: { Label("New", systemImage: "plus") }
                     .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                    .font(Typo.footnote).foregroundStyle(Theme.ink).accessibilityLabel("New canvas")
+                    .font(Typo.footnote).foregroundStyle(Theme.ink).accessibilityLabel("New")
             }
             if canvases.items.isEmpty {
-                Text(canvases.loaded ? "Decks, posters, logo sheets and social posts that ducks draw for you. Make one, or ask a duck." : "")
+                Text(canvases.loaded ? "Pads of any size that ducks lay out for you. Make a blank canvas, or ask a duck." : "")
                     .font(Typo.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             } else {
                 VStack(spacing: 2) {
@@ -78,9 +76,9 @@ struct CanvasesSection: View {
         .task(id: projectId) { await canvases.follow(projectId, host: model.nativeHost) }
     }
 
-    private func make(_ kind: CanvasKind) {
+    private func make() {
         Task {
-            if let made = await canvases.create(kind, in: projectId, host: model.nativeHost) {
+            if let made = await canvases.create(in: projectId, host: model.nativeHost) {
                 model.openCanvas(pond: pondKey, path: made.path, pin: true)
             }
         }

@@ -6,8 +6,7 @@ import WebKit
 // Draws a canvas's artboards. Each artboard is a self-contained HTML file; a small pool of web views that are never on
 // screen (two, one shared configuration, read access to the canvas folder only, page scripts off) loads it and hands
 // back a picture or a PDF page. A slot is taken for one artboard, then blanked and given back, so memory stays flat
-// however many artboards a canvas has: there is never a web view per artboard. The live editing page (CanvasEditor) is
-// its own, single web view and is not part of the pool.
+// however many artboards a canvas has: there is never a web view per artboard.
 
 enum CanvasRenderError: Error {
     case loadFailed

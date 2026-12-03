@@ -20,15 +20,14 @@ import Testing
         #expect(post.canvases.isEmpty)
     }
 
-    @Test func subtitleNamesKindAndArtboards() {
-        let one = RoomCanvasCard(id: "i", path: "/p", title: "Logo", kind: "logo", artboards: 1)
-        #expect(one.subtitle == "Logo \u{00B7} 1 artboard")
-        let many = RoomCanvasCard(id: "i", path: "/p", title: "Pitch", kind: "deck", artboards: 3)
-        #expect(many.subtitle == "Deck \u{00B7} 3 artboards")
+    @Test func subtitleIsBetaAndPadsNeverAKind() {
+        let old = RoomCanvasCard(id: "i", path: "/p", title: "Pitch", artboards: 3)
+        #expect(old.subtitle == "Canvas \u{00B7} Beta \u{00B7} 3 Pads")
+        #expect(RoomCanvasCard(id: "i", title: "Logo", artboards: 1).subtitle == "Canvas \u{00B7} Beta \u{00B7} 1 Pad")
     }
 
     @Test func ownerOpensTheFolderAndMemberTheViewOnlyBundle() {
-        let c = RoomCanvasCard(id: "abc123", path: "/Users/sam/app/canvases/pitch.canvas", title: "Pitch", kind: "deck", artboards: 3)
+        let c = RoomCanvasCard(id: "abc123", path: "/Users/sam/app/canvases/pitch.canvas", title: "Pitch", artboards: 3)
         #expect(c.openPath(memberView: false) == "/Users/sam/app/canvases/pitch.canvas")
         #expect(c.openPath(memberView: true) == "abc123")
     }

@@ -15,7 +15,7 @@ struct ArtifactTab: View {
     }
 }
 
-/// The tab's one header row. `leading` holds what a canvas needs to be edited by hand (its tools); `menu` is the
+/// The tab's one header row. `leading` holds a viewer's own status (a canvas's export progress); `menu` is the
 /// Export menu's content. Flows: the name and Duck say what this is and who made it; Export saves it elsewhere or
 /// reveals it in Finder; zoom is Cmd+=, Cmd+-, Cmd+0 (and pinch), so there are no zoom buttons.
 struct ArtifactTabHeader<Leading: View, Trailing: View, MenuContent: View>: View {
@@ -33,6 +33,9 @@ struct ArtifactTabHeader<Leading: View, Trailing: View, MenuContent: View>: View
             Lucide(kind.lucide, size: 15, color: Theme.muted)
             Text(verbatim: name).font(Typo.heading).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
                 .layoutPriority(-1)
+            if kind == .canvas {
+                Text(verbatim: CanvasWords.name).font(Typo.meta).foregroundStyle(Theme.subtle).lineLimit(1).fixedSize()
+            }
             if let duck {
                 Text(verbatim: duck).font(Typo.meta).foregroundStyle(Theme.subtle).lineLimit(1).fixedSize()
             }

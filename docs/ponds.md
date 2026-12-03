@@ -983,20 +983,12 @@ web-safe fonts only.
   `GET /native/canvases?path=` and an SSE `GET /native/canvases/stream?path=` (`hello`, then `changed`, debounced 300 ms).
   A canvas also lists in Artifacts as kind `canvas`.
 - Artboard sources (`canvas-sources.ts`): design (default, one HTML file, scripts off), page (`files` under `pages/<id>/`, scripts on, size is the viewport, reads only its folder) or live (`liveUrl`, localhost only, never in a bundle). Export (`canvas-export.ts`, `POST /native/canvases/export?path=` `{format, artboards?, scale?}`): html folder and zip work; png/jpg/webp/svg/pdf need a `CanvasRenderer` (none wired yet); files land in `<pond>/exports/<slug>/`.
-- Agent tools: `canvas_create`, `canvas_add_artboard`, `canvas_update_artboard`, `canvas_open`, `canvas_export`; the format note is
+- Agent tools: `canvas_create`, `canvas_add_artboard`, `canvas_update_artboard`, `canvas_export`; a Duck opens a canvas with `show` (`canvas_open` folded into it); the format note is
   `CANVAS_LINE` in `src/native/thread-context.ts`.
-- Hand editing (Mac, phase 2): clicking a board swaps it from its picture to a live WKWebView over it on the pasteboard
-  (scaled with the zoom, scroll and pinch handed to the pasteboard); Esc or a click outside draws it back into a picture.
-  The editing script is `macos/Sources/SqueakMac/Resources/canvas-edit.js` (no network; page scripts stay off, it runs in
-  its own content world; the build scripts copy it into the app; `src/native/canvas-edit.test.ts` runs it under jsdom).
-  It gives elements stable `data-sq-id` attributes, selects, moves, resizes, rotates, edits text in place, snaps to artboard
-  and sibling edges and centres, and reports each change as the artboard's whole HTML. `CanvasEditor.swift` keeps the undo
-  history per artboard (`EditHistory`, ⌘Z / ⇧⌘Z), saves 400 ms after a change, and merges a duck's write by element id
-  (`EditMerge`; the same element changed by both keeps the person's and shows "A duck changed this artboard", Reload).
-  The Design tab of the right zone (`CanvasDesignView.swift`) edits position, size, rotation, opacity, text, fill, radius
-  and border. Routes: `PUT /native/canvases/artboard?path=&id=` `{html}` (atomic write, answers `{modifiedAt}`) and
-  `POST /native/canvases/manage?path=` `{op: add|rename|duplicate|delete|reorder|resize, ...}` (canvas.json only). The
-  artboard list drags to reorder, "+" adds at size presets, right-click renames, duplicates, deletes.
+- No hand editing (25.4): people change a canvas by asking a Duck. The Mac shows Pads (artboards) in a list beside the
+  pasteboard: drag to reorder, "+" adds a Pad (sizes are only shortcuts), right-click renames, moves, resizes, duplicates,
+  deletes; a blank canvas shows size chips. Route: `POST /native/canvases/manage?path=` `{op: add|rename|duplicate|delete|reorder|resize, ...}`
+  (canvas.json only). The screen says "Canvas · Beta" and "Pads"; code keeps `canvas` and `artboard`.
 - Remote ponds: a canvas is an output (`SHAREABLE_KINDS` has `canvas`); the owner's Mac sends the folder as one
   `<slug>.canvasbundle` (`packCanvasBundle`: canvas.json, artboard HTML, assets as base64, 25 MB at most, no links), the
   member's Mac unpacks it (`CanvasBundle.unpack`, every name checked) and draws it view-only with PDF/PNG export. No remote editing.

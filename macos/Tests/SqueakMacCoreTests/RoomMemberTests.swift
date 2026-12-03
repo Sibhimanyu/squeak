@@ -199,7 +199,7 @@ struct RoomMemberTests {
         let done = try #require(page.posts.first { $0.kind == .done })
         let card = try #require(done.canvases.first)
         #expect(done.canvases.count == 1 && card.id == "c0ffee" && card.title == "Timer sketch" && card.path.isEmpty)
-        #expect(card.subtitle == "Deck \u{00B7} 3 artboards" && card.openPath(memberView: true) == "c0ffee")
+        #expect(card.subtitle == "Canvas \u{00B7} Beta \u{00B7} 3 Pads" && card.openPath(memberView: true) == "c0ffee")
         let reply = try #require(page.posts.first { $0.replyTo != nil })
         #expect(reply.replyTo == plan.id && reply.author.name == "Aarav")
     }

@@ -6,14 +6,13 @@ final class CanvasesTests: XCTestCase {
         CanvasArtboardInfo(id: id, name: id.capitalized, width: w, height: h, background: bg, file: "/c/\(id).html", modifiedAt: at)
     }
 
-    func testKindsDecodeAndNameThemselves() {
-        XCTAssertEqual(CanvasKind.allCases.map(\.menuTitle), ["Deck", "Poster", "Logo sheet", "Social post", "Blank"])
-        XCTAssertEqual(CanvasKind(wire: "logo"), .logo)
-        XCTAssertEqual(CanvasKind(wire: "mystery"), .blank)
-        XCTAssertEqual(CanvasKind(wire: nil), .blank)
+    func testArtifactKindsAndPadWords() {
         XCTAssertEqual(ArtifactKind(path: "/p/canvases/x.canvas"), .canvas)
         XCTAssertEqual(ArtifactKind(wire: "canvas"), .canvas)
         XCTAssertEqual(ArtifactPreview.kind(for: "/p/x.canvas"), .canvas)
+        XCTAssertEqual(CanvasWords.name, "Canvas \u{00B7} Beta")
+        XCTAssertEqual(CanvasWords.padCount(1), "1 Pad")
+        XCTAssertEqual(CanvasWords.padCount(3), "3 Pads")
     }
 
     func testSummaryDecodesHostRow() throws {
@@ -22,8 +21,7 @@ final class CanvasesTests: XCTestCase {
         let rows = try JSONDecoder().decode(L.self, from: Data(json.utf8)).canvases.compactMap(\.value)
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(rows[0].title, "Pitch")
-        XCTAssertEqual(rows[0].kind, .deck)
-        XCTAssertEqual(rows[0].artboards, 6)
+                XCTAssertEqual(rows[0].artboards, 6)
         XCTAssertEqual(rows[0].duckName, "Pip")
         XCTAssertEqual(rows[0].modifiedAt, Date(timeIntervalSince1970: 1_700_000_000))
     }
@@ -32,8 +30,7 @@ final class CanvasesTests: XCTestCase {
         let json = #"{"path":"/p/a.canvas","canvas":{"version":1,"title":"Pitch","kind":"poster","artboards":[]},"artboards":[{"id":"title","name":"Title","width":1080,"height":1350,"file":"/p/a.canvas/artboards/title.html","modifiedAt":42}],"assetsModifiedAt":7}"#
         let d = try JSONDecoder().decode(CanvasDetail.self, from: Data(json.utf8))
         XCTAssertEqual(d.title, "Pitch")
-        XCTAssertEqual(d.kind, .poster)
-        XCTAssertEqual(d.artboards.first?.size, CGSize(width: 1080, height: 1350))
+                XCTAssertEqual(d.artboards.first?.size, CGSize(width: 1080, height: 1350))
         XCTAssertEqual(d.artboards.first?.modifiedAt, 42)
         XCTAssertEqual(d.assetsModifiedAt, 7)
     }
@@ -65,11 +62,9 @@ final class CanvasesTests: XCTestCase {
     }
 
     func testPondPageWords() {
-        XCTAssertEqual(CanvasBoards.countText(1), "1 artboard")
-        XCTAssertEqual(CanvasBoards.countText(6), "6 artboards")
-        let now = Date()
-        let c = CanvasSummary(path: "/p", title: "Pitch", kind: .deck, artboards: 6, modifiedAt: now.addingTimeInterval(-7200))
-        XCTAssertEqual(CanvasBoards.meta(c, now: now), "Deck \u{00B7} 6 artboards \u{00B7} " + PickerRows.age(c.modifiedAt, now: now))
+                let now = Date()
+        let c = CanvasSummary(path: "/p", title: "Pitch", artboards: 6, modifiedAt: now.addingTimeInterval(-7200))
+        XCTAssertEqual(CanvasBoards.meta(c, now: now), "6 Pads \u{00B7} " + PickerRows.age(c.modifiedAt, now: now))
         XCTAssertEqual(CanvasBoards.askPrefill(title: "Pitch"), "In canvas Pitch, ")
         XCTAssertNil(CanvasBoards.frame(at: 3, in: [.zero]))
         XCTAssertNotNil(CanvasBoards.frame(at: 0, in: [.zero]))
