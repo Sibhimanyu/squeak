@@ -609,7 +609,8 @@ describe("Members see the whole Room: detail, plan cards, canvas cards, comments
     await apply();
     expect(delivered).toEqual([]);
     expect(host.store.roomPostById("m-000000001-viewer")).toBeNull();
-    expect(host.store.roomPostById("m-000000002-notplan")).toBeNull();
+    // A reply to a post that is not a plan is a thread reply now (roomPostThreads is on): it lands in the Room but reaches no Duck.
+    expect(host.store.roomPostById("m-000000002-notplan")).toMatchObject({ threadOf: note.id, replyTo: note.id });
     await A.service.changeRole(pondId, B.service.me.id, "viewer");
     await B.service.refresh(pondId);
     await rpost(B, "000000003-muted", { v: 1, id: "000000003-muted", text: "hm", at, replyTo: planId });
@@ -792,7 +793,7 @@ describe("a Member reacts, edits, deletes and replies in threads (19.5b)", () =>
   it("with the flag off, a Member's react changes nothing and a reply to a normal post is dropped", async () => {
     const note = host.room.personPost(host.project.id, "Flag off");
     await apply();
-    delete process.env.SQUEAK_ROOM_POST_THREADS;
+    process.env.SQUEAK_ROOM_POST_THREADS = "off";
     try {
       await B.service.queueForOwner(pondId, {
         key: "react-key-0020",
@@ -803,7 +804,7 @@ describe("a Member reacts, edits, deletes and replies in threads (19.5b)", () =>
       expect(host.store.postReactions([note.id]).size).toBe(0);
       expect(host.store.roomPostById(`m-${sent.id}`)).toBeNull();
     } finally {
-      process.env.SQUEAK_ROOM_POST_THREADS = "on";
+      delete process.env.SQUEAK_ROOM_POST_THREADS;
     }
   });
 });
