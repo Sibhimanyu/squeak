@@ -118,7 +118,8 @@ struct ConversationView: View {
     /// The pond page on screen (Dashboard or Room), if any: its project id and the pond's directory key.
     private var roomContext: (projectId: String, key: String)? {
         guard InspectorStash.roomEnabled else { return nil }
-        guard case .pondHome(let key) = model.baseLocation else { return nil }
+        let screen = model.screen
+        guard let key = screen.pagePond, screen.shows != .newDuck else { return nil }
         if let waiting = pondsModel.pond(key: key), PondStates.isGreyedRow(waiting) { return nil }
         return pondsModel.native(key: key).map { ($0.id, key) }
     }
@@ -237,7 +238,7 @@ struct ConversationView: View {
                     Color.clear.onAppear { columnHeight = g.size.height }.onChange(of: g.size.height) { _, h in columnHeight = h }
                 })
                 // Every column draws the same wash from the window's very top (`pondWashGround`), so they read as one surface.
-                .environment(\.pondWashKey, paneOpen ? PondColour.openPond(model.selectedSession) : nil)
+                .environment(\.pondWashKey, paneOpen ? model.screen.washPond : nil)
                 // Thin strips at the edges that have no zone, while a panel is being dragged.
                 .overlay(alignment: .trailing) {
                     if chatOpen, dock.dragging != nil, !showsInspector { DockEdgeStrip(zone: .right) }

@@ -232,7 +232,7 @@ struct StripTab<Icon: View, Title: View>: View {
                height: height, alignment: .leading)
         .onHover { inside in hovering = inside; onHover(inside) }
         .overlay(alignment: .bottom) {
-            if selected { Rectangle().fill(PondColour.tabIndicator(PondColour.openPond(model.selectedSession))).frame(height: 2).matchedGeometryEffect(id: "tabIndicator", in: indicator) }
+            if selected { Rectangle().fill(PondColour.tabIndicator(PondColour.openPond())).frame(height: 2).matchedGeometryEffect(id: "tabIndicator", in: indicator) }
         }
         .contentShape(Rectangle())
     }

@@ -274,7 +274,7 @@ final class PondsModel {
     }
 
     /// The pond key the open page is for (`WorkbenchFocus.pond`): its home, a thread, a creation page aimed at it, or a chat in it.
-    var homeProject: String? { AppModel.shared.focus.pond }
+    var homeProject: String? { AppModel.shared.screen.pond }
 
     // MARK: Loop
 

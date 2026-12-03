@@ -33,30 +33,26 @@ enum WindowEscape {
         guard window.styleMask.contains(.titled), !(window is NSPanel), window.sheetParent == nil, !name.contains("Popover") else { return false }
         let model = AppModel.shared
         let isNew = MacLayoutPreference.shared.isNew
+        // `Screen` is the one answer to which Pond and page are on screen; Settings and other pages are `.other`.
+        let screen = model.screen
         var page = EscapeRule.Page.other
-        if !model.focus.isSettings {
-            if case .pondHome(let key) = model.baseLocation, PondsModel.shared.native(key: key) != nil {
-                page = RoomViewPref.shared.mode(for: key) == .room ? .room : .dashboard
-            } else if model.focus.page == .chat, WorkPaneActions.isDuckView(model.selectedSession) {
-                page = .duckChat
-            }
+        switch screen.shows {
+        case .pondPage(let p) where screen.pagePond != nil: page = p == .room ? .room : .dashboard
+        case .duck: page = .duckChat
+        default: break
         }
         let step = EscapeRule.step(
             isNewLayout: isNew, overlayOpen: window.attachedSheet != nil,
             page: page, turnRunning: false)
-        if window.attachedSheet == nil, let workspace = model.pondWorkspace,
-           PondCentre(page: RoomViewPref.shared.mode(for: workspace.pond), item: model.tabStore.currentPondItem(workspace.project.id)).item != nil {
-            model.escapeCentre(pond: workspace.pond)
+        if window.attachedSheet == nil, case .item = screen.shows, let pond = screen.workspacePond {
+            model.escapeCentre(pond: pond)
             return true
         }
-        switch step {
-        case .nothing: break
-        case .toRoom:
-            if let session = model.selectedSession, let pond = PondsModel.shared.key(of: session) {
-                model.applyCentre(pond: pond) { $0.escape() }
+        if let pond = screen.pond {
+            switch step {
+            case .nothing: break
+            case .toRoom, .toDashboard: model.applyCentre(pond: pond) { $0.escape() }
             }
-        case .toDashboard:
-            if case .pondHome(let key) = model.baseLocation { model.applyCentre(pond: key) { $0.escape() } }
         }
         return true
     }
