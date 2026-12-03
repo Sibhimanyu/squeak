@@ -7,6 +7,7 @@
 - Reply in a thread: a side panel opens from any post, a "3 replies" line shows under it, and you can react with six emoji or the picker. Your own posts can be edited and deleted.
 - Unread works: a "New" divider and count where you stopped reading, an unread count on each Pond in the sidebar, and mentions of you stand out.
 - See who is in the Room and who is typing.
+- ⌘F searches the Room's messages and Tasks; days get date dividers, and attachments show as chips.
 - Ducks post to the Room as cards, and a Task's updates go into its thread instead of the main Room.
 - Big or risky Tasks start with a plan: the Duck posts it and waits until you tap Approve plan.
 - A Task that fails three times in a row comes to Needs you with the reason; any Task can be paused and resumed. Each Task has a folder of files its Ducks read and add to.
