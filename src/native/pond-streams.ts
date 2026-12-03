@@ -14,6 +14,7 @@ import { classify, rollup, type ChatClassification, type ChatRollup } from "../s
 import { resolveGhBinary } from "./binaries.js";
 import { branchMergeState, type BranchState } from "./disk-cleanup.js";
 import type { OpenedStream, OpenStreamRequest, Placement } from "./placement.js";
+import { repoStates as sharedRepoStates, type RepoStates } from "./repo-state.js";
 import { PlacementError } from "./placement.js";
 import type { DuckRow, NativeStore } from "./store.js";
 import type { ProjectRow, WorkspaceRow } from "./types.js";
@@ -51,6 +52,8 @@ export interface PondStreamsOptions {
   runGit?: (dir: string, args: string[]) => Promise<string>;
   /** How long `refreshIfStale` trusts the cache (ms). */
   ttlMs?: number;
+  /** What says whether a folder changed since the last read; default is the host's shared one. */
+  repoStates?: RepoStates;
   /** Turns on `watch` (file watchers on each Pond repository). Off by default: only the live host asks for it. */
   watch?: boolean;
   /** Quiet time after the last file event before the check runs (ms). Default 500. */
@@ -73,7 +76,12 @@ interface PondCache {
   known: KnownCopy[];
   /** Changed lines by folder, for rows and known copies alike. */
   counts: Map<string, { added: number; removed: number }>;
+  /** The state key of the Pond's folders when this was read: while it holds, a timer read is skipped. */
+  stateKey?: string;
 }
+
+/** A Pond whose folders did not change is read again after this long anyway (edits made outside Squeak touch no key). */
+export const POND_QUIET_REFRESH_MS = 300_000;
 
 const DIFF_BATCH = 3;
 const GIT_ID = "git:";
@@ -98,6 +106,7 @@ export class PondStreams {
   private readonly now: () => number;
   private readonly runGit: (dir: string, args: string[]) => Promise<string>;
   private readonly ttlMs: number;
+  private readonly states: RepoStates;
   private readonly cache = new Map<string, PondCache>();
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly retired = new Map<string, Retired>();
@@ -115,6 +124,21 @@ export class PondStreams {
     this.now = o.now ?? Date.now;
     this.runGit = o.runGit ?? defaultRunGit;
     this.ttlMs = o.ttlMs ?? 30_000;
+    this.states = o.repoStates ?? sharedRepoStates;
+  }
+
+  /** The Pond's folders (Main and its live Streams) as one key; changes when any of them committed, staged or was edited by a Duck. */
+  private stateKeyOf(pondId: string): string | null {
+    const project = this.o.store.getProject(pondId);
+    if (!project || project.kind === "folder") return null;
+    const dirs = [
+      project.rootPath,
+      ...this.o.store
+        .listWorkspaces(pondId)
+        .filter((w) => w.state !== "archived")
+        .map((w) => w.path),
+    ];
+    return dirs.map((d) => `${d}=${this.states.stateKey(d)}`).join("\n");
   }
 
   /** `cb(pondId)` runs whenever a Pond's Streams changed outside a request (merge, removal, a new working copy). */
@@ -341,8 +365,14 @@ export class PondStreams {
 
   /** `refresh` unless the cache is younger than the TTL. Callers off the `/state` path (a timer) use this. */
   refreshIfStale(pondId: string): Promise<void> {
-    const at = this.cache.get(pondId)?.at;
-    return at !== undefined && this.now() - at < this.ttlMs ? Promise.resolve() : this.refresh(pondId);
+    const held = this.cache.get(pondId);
+    if (held && this.now() - held.at < this.ttlMs) return Promise.resolve();
+    // Past the TTL, nothing to read while no folder of the Pond committed, staged or was edited by a Duck: the answer is
+    // the same, so the git processes are not started (a slow quiet refresh still covers edits made outside Squeak).
+    if (held?.stateKey !== undefined && this.now() - held.at < POND_QUIET_REFRESH_MS) {
+      if (this.stateKeyOf(pondId) === held.stateKey) return Promise.resolve();
+    }
+    return this.refresh(pondId);
   }
 
   private async readGit(pondId: string): Promise<void> {
@@ -352,6 +382,7 @@ export class PondStreams {
       this.cache.delete(pondId);
       return;
     }
+    const stateKey = this.stateKeyOf(pondId) ?? undefined;
     const rows = store.listWorkspaces(pondId);
     const listed = await this.runGit(project.rootPath, ["worktree", "list", "--porcelain"]);
     const taken = new Set(rows.map((w) => w.path));
@@ -372,7 +403,7 @@ export class PondStreams {
         }),
       );
     }
-    this.cache.set(pondId, { at: this.now(), known, counts });
+    this.cache.set(pondId, { at: this.now(), known, counts, ...(stateKey !== undefined ? { stateKey } : {}) });
   }
 
   /** Main first, then the Pond's live Streams by `lastActiveAt` newest first (ties: oldest created first). */

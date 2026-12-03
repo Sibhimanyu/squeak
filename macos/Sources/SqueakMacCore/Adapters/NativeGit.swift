@@ -432,7 +432,7 @@ public enum GitPrimary: Equatable, Sendable {
 }
 
 public enum GitPresentation {
-    /// The PR tab and the header refresh like Changes: every 10 s while on screen, at once when activity changed.
+    /// The PR tab and the header refresh like Changes: when the host says git's answer changed or activity changed, and every 60 s while on screen as a fallback.
     public static let refreshInterval: TimeInterval = ChangesPresentation.refreshInterval
 
     public static func shouldRefresh(visible: Bool, activityChanged: Bool, lastRead: Date?, now: Date) -> Bool {

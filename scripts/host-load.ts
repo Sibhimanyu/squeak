@@ -1,6 +1,6 @@
 // Profile the session host under the Mac's poll mix, on a fixture shaped like the owner's store. Never touches the live
 // host, ports or home: everything is in a temp dir.
-//   npx tsx scripts/host-load.ts [--seconds 60] [--speed 4] [--macs 1] [--profile] [--small] [--keep dir]
+//   npx tsx scripts/host-load.ts [--seconds 60] [--speed 4] [--macs 1] [--mix push|poll] [--profile] [--small] [--keep dir]
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -32,6 +32,7 @@ try {
     seconds: Number(arg("seconds", "60")),
     speed: Number(arg("speed", "4")),
     extraBurstAtStart: !flag("no-burst"),
+    mix: arg("mix", "push") === "poll" ? "poll" : "push",
   });
   console.log(formatReport(report));
 } finally {

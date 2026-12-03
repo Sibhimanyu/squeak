@@ -315,6 +315,15 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
     );
     if (!have.has("card")) db.exec("ALTER TABLE room_posts ADD COLUMN card TEXT");
   },
+  // Files a turn changed (`turn_files`, JSON `FileChange[]`): worked out once when the turn ends (or lazily for older
+  // turns), so `GET /native/sessions/:id/turns` reads rows instead of running git per turn. Additive; a missing row means
+  // "not computed yet", never "no files". Rebuildable from the checkpoint commits, so no backup of its own.
+  `
+  CREATE TABLE IF NOT EXISTS turn_files (
+    session_id TEXT NOT NULL, n INTEGER NOT NULL, files TEXT NOT NULL,
+    PRIMARY KEY (session_id, n)
+  );
+  `,
 ];
 
 /**
@@ -322,10 +331,10 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
  * once). Never two untested migrations in one release.
  */
 const BACKUP_BEFORE: ReadonlyMap<number, string> = new Map([
-  [MIGRATIONS.length - 5, "backup-before-idempotency-keys"],
-  [MIGRATIONS.length - 4, "backup-before-memory-entries"],
-  [MIGRATIONS.length - 2, "backup-before-chat-item-author"],
-  [MIGRATIONS.length - 1, "backup-before-room-post-card"],
+  [MIGRATIONS.length - 6, "backup-before-idempotency-keys"],
+  [MIGRATIONS.length - 5, "backup-before-memory-entries"],
+  [MIGRATIONS.length - 3, "backup-before-chat-item-author"],
+  [MIGRATIONS.length - 2, "backup-before-room-post-card"],
 ]);
 
 /** True once a one-time host migration has been recorded. */

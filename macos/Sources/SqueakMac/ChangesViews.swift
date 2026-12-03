@@ -35,6 +35,9 @@ struct HeaderDiffstat: View {
         .onChange(of: activityStamp) {
             Task { await store.refresh(sessionKey: sessionKey, visible: scenePhase != .background, activityChanged: true) }
         }
+        .onChange(of: model.repoSignal) {
+            Task { await store.refresh(sessionKey: sessionKey, visible: scenePhase != .background && model.windowVisible, activityChanged: true) }
+        }
     }
 }
 

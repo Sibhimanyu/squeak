@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 
 import { logger } from "../utils/logger.js";
 
@@ -103,33 +103,73 @@ export function mergeProxyEnv(env: NodeJS.ProcessEnv, proxy: SystemProxy): NodeJ
 
 export type ScutilRead = () => string;
 
-const readScutil: ScutilRead = () =>
-  execFileSync("/usr/sbin/scutil", ["--proxy"], {
-    encoding: "utf8",
-    timeout: 2_000,
-    stdio: ["ignore", "pipe", "ignore"],
+/** The real read, which `currentSystemProxy` never runs on the event loop: it is the marker for "use the async refresh". */
+const readScutil: ScutilRead = () => {
+  throw new Error("scutil is read asynchronously");
+};
+
+/** `scutil --proxy` without blocking the loop (a synchronous spawn held the host for ~60 ms every 30 s). */
+function runScutil(): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile("/usr/sbin/scutil", ["--proxy"], { encoding: "utf8", timeout: 2_000 }, (error, stdout) =>
+      error ? reject(error) : resolve(stdout),
+    );
   });
+}
+
+let refreshing: Promise<void> | null = null;
+
+/**
+ * Reads the system proxy in the background and caches it. Resolves when the cache is fresh; never rejects. Concurrent
+ * callers share one `scutil` run.
+ */
+export function refreshSystemProxy(run: () => Promise<string> = runScutil): Promise<void> {
+  if (process.platform !== "darwin" && run === runScutil) {
+    cache = { at: Date.now(), proxy: { ...OFF } };
+    return Promise.resolve();
+  }
+  refreshing ??= run()
+    .then((text) => parseScutilProxy(text))
+    .catch(() => ({ ...OFF }))
+    .then((proxy) => {
+      noteProxy(proxy);
+      cache = { at: Date.now(), proxy };
+    })
+    .finally(() => {
+      refreshing = null;
+    });
+  return refreshing;
+}
 
 const CACHE_MS = 30_000;
 let cache: { at: number; proxy: SystemProxy } | null = null;
 let pacLogged = false;
 
-/** The current system proxy, cached ~30 s, so a changed network is seen without a restart. Never throws. */
-export function currentSystemProxy(read: ScutilRead = readScutil, now = Date.now()): SystemProxy {
-  if (cache && now - cache.at < CACHE_MS) return cache.proxy;
-  let proxy: SystemProxy;
-  if (process.platform !== "darwin" && read === readScutil) proxy = { ...OFF };
-  else {
-    try {
-      proxy = parseScutilProxy(read());
-    } catch {
-      proxy = { ...OFF };
-    }
-  }
+function noteProxy(proxy: SystemProxy): void {
   if (proxy.pac && !pacLogged) {
     pacLogged = true;
     logger.warn("system proxy uses a PAC script; Squeak does not support PAC, so no proxy is set for agents");
   }
+}
+
+/**
+ * The current system proxy, cached ~30 s, so a changed network is seen without a restart. Never throws and never blocks:
+ * with the real reader a stale (or missing) cache is refreshed in the background and the last answer is returned now
+ * (none yet: no proxy, until the first background read lands). An injected `read` runs synchronously, as tests do.
+ */
+export function currentSystemProxy(read: ScutilRead = readScutil, now = Date.now()): SystemProxy {
+  if (cache && now - cache.at < CACHE_MS) return cache.proxy;
+  if (read === readScutil) {
+    void refreshSystemProxy();
+    return cache?.proxy ?? { ...OFF };
+  }
+  let proxy: SystemProxy;
+  try {
+    proxy = parseScutilProxy(read());
+  } catch {
+    proxy = { ...OFF };
+  }
+  noteProxy(proxy);
   cache = { at: now, proxy };
   return proxy;
 }
@@ -145,6 +185,7 @@ export function withSystemProxyEnv(env: NodeJS.ProcessEnv = process.env, read?: 
 
 export function resetSystemProxyCache(): void {
   cache = null;
+  refreshing = null;
   pacLogged = false;
 }
 
@@ -206,8 +247,9 @@ export function startSystemProxy(hooks: FetchHooks = { install: installFetchProx
       // never break startup over a proxy
     }
   };
-  tick();
-  timer = setInterval(tick, CACHE_MS);
+  // The first read finishes before the first apply (agents started in the meantime get no proxy, as before the read).
+  void refreshSystemProxy().then(tick);
+  timer = setInterval(() => void refreshSystemProxy().then(tick), CACHE_MS);
   timer.unref();
 }
 

@@ -18,20 +18,21 @@ final class PondLiveTabsModel {
         ponds[pond] = live
     }
 
-    func refresh(workspace: PondWorkspace, model: AppModel) async {
+    /// `force`: the host said git's answer changed, so each source is read now instead of when its own interval is due.
+    func refresh(workspace: PondWorkspace, model: AppModel, force: Bool = false) async {
         let pond = workspace.project.id
         let items = model.tabStore.pondItems(pond).filter { [.diff, .reviewAll, .file, .artifact].contains($0.kind) }
         let current = model.tabStore.currentPondItem(pond)
         var live = ponds[pond] ?? PondLiveTabs()
         live.retain(items)
         for item in items {
-            let source = await read(item, workspace: workspace, model: model)
+            let source = await read(item, workspace: workspace, model: model, force: force)
             live.observe(item, source, viewing: item == current)
         }
         if live != ponds[pond] { ponds[pond] = live }
     }
 
-    private func read(_ item: TabItem, workspace: PondWorkspace, model: AppModel) async -> PondTabSource {
+    private func read(_ item: TabItem, workspace: PondWorkspace, model: AppModel, force: Bool) async -> PondTabSource {
         switch item.kind {
         case .diff, .reviewAll:
             guard let source = item.diffSource, let key = SessionKey(stringValue: source.session) else { return .unknown }
@@ -39,7 +40,7 @@ final class PondLiveTabsModel {
             guard let session else { return PondTabSources.diff(duckExists: false, merged: false, changes: nil, path: source.path) }
             // The Stream's own store and git state: the Duck's chat folder is the Pond's, not where the diff lives.
             let store = model.changesStore(for: key.hostSessionId, route: DiffRoute(session: source.session, stream: source.stream))
-            await store.refresh(sessionKey: key.hostSessionId, visible: true)
+            await store.refresh(sessionKey: key.hostSessionId, visible: true, activityChanged: force)
             return PondTabSources.diff(
                 duckExists: true, merged: model.gitStatus(session, stream: source.stream)?.pr?.state == .merged,
                 changes: store.changes?.files, path: source.path)

@@ -1,3 +1,4 @@
+/* global process, console */
 // Top self-time frames of a `node --cpu-prof` profile: node scripts/cpuprof-top.mjs file.cpuprofile [rows]
 import fs from "node:fs";
 
@@ -40,5 +41,6 @@ if (wanted) {
     stacks.set(key, (stacks.get(key) || 0) + t);
   }
   console.log(`\nstacks for ${wanted}`);
-  for (const [key, t] of [...stacks].sort((a, b) => b[1] - a[1]).slice(0, 10)) console.log(`${(t / 1000).toFixed(0).padStart(7)} ms  ${key}`);
+  for (const [key, t] of [...stacks].sort((a, b) => b[1] - a[1]).slice(0, 10))
+    console.log(`${(t / 1000).toFixed(0).padStart(7)} ms  ${key}`);
 }

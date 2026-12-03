@@ -312,6 +312,10 @@ final class AppModel {
     /// One file browser and its open files per workspace folder (`FilesModel.swift`).
     @ObservationIgnored var filesModels: [String: FilesModel] = [:]
     @ObservationIgnored private var shownFilesTask: Task<Void, Never>?
+    /// Counts the host's "git's answer may have changed" pushes (`GET /native/repo-events/stream`). Views that show git state
+    /// or changes read again when it moves; the 60 s poll beside it is only the fallback.
+    private(set) var repoSignal = 0
+    @ObservationIgnored private var repoEventsTask: Task<Void, Never>?
     /// Git, pull request, workspace lifecycle and project settings of the Squeak-run chats (`AppModel+Git.swift`).
     let git = GitModel()
     /// What a send to a working chat does by default (the daemon's `/control/send-default`); nil until read.
@@ -651,7 +655,7 @@ final class AppModel {
         native.onProjectsChanged = { [weak self] in self?.nativeProjectsChanged() }
         startLoops()
         if !demoMode, !captureMode, Bundled.isApp { Task { [weak self] in await self?.watchRoomUnread() } }
-        if !demoMode, !captureMode, Bundled.isApp { watchShownFiles() }
+        if !demoMode, !captureMode, Bundled.isApp { watchShownFiles(); watchRepoEvents() }
         // The sidebar card is the update UI: make sure the conversation window (which holds it) is on screen.
         updates.updater.onNeedsAttention = { [weak self] in self?.showUpdateWhereThePersonIs() }
         if demoMode, let v = ProcessInfo.processInfo.environment["SQUEAK_MAC_DEMO_UPDATE"], !v.isEmpty {
@@ -1350,6 +1354,23 @@ final class AppModel {
 
     /// Opens every file a duck shows as a tab, whatever the window is on (another chat, a pond page, the Dashboard, or
     /// nothing open at all), and tells the host whether it did, so the duck never claims a tab that is not there.
+    /// Follows the host's repository stream: each push bumps `repoSignal` (every visible git and changes view asks again; the
+    /// host answers an unchanged folder from its cache) and reads the Pond's grouped changes list when one is kept warm.
+    func watchRepoEvents() {
+        repoEventsTask?.cancel()
+        let host = nativeHost
+        repoEventsTask = Task { [weak self] in
+            for await event in host.repoEvents() {
+                guard !Task.isCancelled, let self else { return }
+                self.repoSignal &+= 1
+                if case .changed(let projectId, _) = event {
+                    let pond = PondChangesStore.shared.model(for: projectId)
+                    if pond.loaded { Task { await pond.refresh(projectId: projectId, host: host, force: true) } }
+                }
+            }
+        }
+    }
+
     func watchShownFiles() {
         shownFilesTask?.cancel()
         let host = nativeHost

@@ -116,11 +116,11 @@ struct GitWordsTests {
 
     @Test func refreshPolicyMirrorsChanges() {
         let now = Date()
-        #expect(GitPresentation.refreshInterval == 10)
+        #expect(GitPresentation.refreshInterval == 60)
         #expect(!GitPresentation.shouldRefresh(visible: false, activityChanged: true, lastRead: nil, now: now))
         #expect(GitPresentation.shouldRefresh(visible: true, activityChanged: true, lastRead: now, now: now))
-        #expect(!GitPresentation.shouldRefresh(visible: true, activityChanged: false, lastRead: now.addingTimeInterval(-9), now: now))
-        #expect(GitPresentation.shouldRefresh(visible: true, activityChanged: false, lastRead: now.addingTimeInterval(-10), now: now))
+        #expect(!GitPresentation.shouldRefresh(visible: true, activityChanged: false, lastRead: now.addingTimeInterval(-59), now: now))
+        #expect(GitPresentation.shouldRefresh(visible: true, activityChanged: false, lastRead: now.addingTimeInterval(-60), now: now))
     }
 }
 

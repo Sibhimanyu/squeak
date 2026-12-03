@@ -311,9 +311,14 @@ export async function runHost(supportDir: string): Promise<void> {
       });
     }
   })();
+  // Git is asked about a folder only when something changed (`repo-state.ts`): watch the repositories from now on, and
+  // work through the turns that predate stored turn files a little after start, away from the first reads.
+  host.repoStates.enableWatching();
+  setTimeout(() => host.startTurnFilesBackfill(), 3_000).unref();
   const stopLoopMonitor = startLoopMonitor({ warn: (message, data) => logger.warn(message, data) });
   const shutdown = (): void => {
     stopLoopMonitor();
+    host.repoStates.close();
     void (async () => {
       flotilla?.stop();
       stopFolderSweep();

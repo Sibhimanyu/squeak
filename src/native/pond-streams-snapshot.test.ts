@@ -5,7 +5,8 @@ import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import { Placement } from "./placement.js";
-import { PondStreams } from "./pond-streams.js";
+import { PondStreams, POND_QUIET_REFRESH_MS } from "./pond-streams.js";
+import { RepoStates } from "./repo-state.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { NativeStore } from "./store.js";
 import { WorkspaceManager } from "./workspaces.js";
@@ -123,5 +124,50 @@ describe("PondStreamsSnapshot Git driver", () => {
     const stop = vi.spyOn(r.streams, "stop");
     snap.stop();
     expect(stop).toHaveBeenCalledOnce();
+  });
+});
+
+describe("PondStreams reads from the repository only when a folder of the Pond changed", () => {
+  it("skips the timer read while nothing moved, reads again after a bump, and after the quiet limit", async () => {
+    let at = 1_000;
+    const states = new RepoStates({ now: () => at });
+    const calls: string[][] = [];
+    const run = async (_dir: string, args: string[]) => {
+      calls.push(args);
+      return args[0] === "worktree" ? "worktree /x\nHEAD abc\nbranch refs/heads/main\n\n" : "";
+    };
+    const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "pond-quiet-")));
+    const store = new NativeStore(":memory:");
+    const root = path.join(base, "pond");
+    fs.mkdirSync(path.join(root, ".git"), { recursive: true });
+    const project = store.createProject({ name: "pond", rootPath: root, defaultBranch: "main", kind: "git" });
+    const placement = new Placement({ store, workspaces: new WorkspaceManager({ store, workspacesRoot: base }) });
+    const streams = new PondStreams({
+      store,
+      placement,
+      runGit: run,
+      ttlMs: 30_000,
+      now: () => at,
+      repoStates: states,
+    });
+
+    await streams.refreshIfStale(project.id);
+    const first = calls.length;
+    expect(first).toBeGreaterThan(0);
+
+    at += 31_000; // past the TTL, nothing changed: no process
+    await streams.refreshIfStale(project.id);
+    expect(calls.length).toBe(first);
+
+    states.bump(root); // a Duck edited in the Pond's folder
+    await streams.refreshIfStale(project.id);
+    expect(calls.length).toBeGreaterThan(first);
+
+    const second = calls.length;
+    at += POND_QUIET_REFRESH_MS + 1; // the slow refresh for edits made outside Squeak
+    await streams.refreshIfStale(project.id);
+    expect(calls.length).toBeGreaterThan(second);
+    fs.rmSync(base, { recursive: true, force: true });
+    store.close();
   });
 });

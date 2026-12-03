@@ -2,6 +2,8 @@
 // output or decide what a failure means: each caller keeps its own null/throw/trim contract in a small adapter.
 import { execFile, spawnSync } from "node:child_process";
 
+import { gitSpawnQueue } from "./spawn-queue.js";
+
 export interface GitResult {
   ok: boolean;
   stdout: string;
@@ -33,7 +35,7 @@ export type GitRunner = (
 
 export const DEFAULT_GIT_TIMEOUT_MS = 15_000;
 
-export const execFileRunner: GitRunner = (file, args, opts) =>
+const spawnOnce: GitRunner = (file, args, opts) =>
   new Promise((resolve) => {
     execFile(
       file,
@@ -44,7 +46,10 @@ export const execFileRunner: GitRunner = (file, args, opts) =>
         encoding: "utf8",
         // Left out when unset: an explicit undefined would switch Node's default buffer limit off.
         ...(opts.maxBuffer !== undefined ? { maxBuffer: opts.maxBuffer } : {}),
-        ...(opts.env ? { env: opts.env } : {}),
+        // No optional locks: `git status` and `git diff` otherwise rewrite the index to refresh its stat cache, which moves the
+        // index file that the repository-state key and the Pond watchers read as "something changed" (a self-made change loop).
+        // Writes that need a lock (commit, add) still take it.
+        env: { ...(opts.env ?? process.env), GIT_OPTIONAL_LOCKS: "0" },
       },
       (error, stdout, stderr) => {
         if (!error) return resolve({ code: 0, stdout, stderr, killed: false });
@@ -58,6 +63,9 @@ export const execFileRunner: GitRunner = (file, args, opts) =>
       },
     );
   });
+
+/** Every spawn goes through the host-wide queue (`GIT_SPAWN_CAP` at once). */
+export const execFileRunner: GitRunner = (file, args, opts) => gitSpawnQueue.run(() => spawnOnce(file, args, opts));
 
 export class Git {
   constructor(private readonly runner: GitRunner = execFileRunner) {}

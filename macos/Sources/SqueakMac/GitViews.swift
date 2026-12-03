@@ -6,7 +6,8 @@ import SwiftUI
 // state, a menu with all of them), the inspector's PR tab, the merge confirm sheet and the ⌘⇧ shortcuts. The host
 // reads the state and does the work; the primary choice is `GitPresentation.primary`.
 
-/// Keeps one chat's git state fresh while the window shows it: every 10 s, and at once when its activity changed.
+/// Keeps one chat's git state fresh while the window shows it: when the host says it changed or the chat's activity changed,
+/// and every 60 s as a fallback.
 private struct GitRefresher: ViewModifier {
     let session: HostSession
     var stream: TabStream?
@@ -22,6 +23,11 @@ private struct GitRefresher: ViewModifier {
                 }
             }
             .onChange(of: model.activity.count) {
+                Task { await model.refreshGit(session, visible: scenePhase != .background, activityChanged: true, stream: stream) }
+            }
+            // The host says git's answer changed (a commit, a stage, an edit it saw): ask again now; an unchanged folder is
+            // answered from the host's cache with no git process.
+            .onChange(of: model.repoSignal) {
                 Task { await model.refreshGit(session, visible: scenePhase != .background, activityChanged: true, stream: stream) }
             }
     }

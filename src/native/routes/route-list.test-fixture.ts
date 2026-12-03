@@ -155,6 +155,7 @@ export const NATIVE_ROUTES: ListedRoute[] = [
   ladder("GET /native/projects/:id/room/attachments/:attachment token", "writes the stored file's bytes and headers"),
   ladder("GET /native/projects/:id/room/stream token", "SSE stream"),
   ladder("GET /native/show-requests/stream token", "SSE stream"),
+  ladder("GET /native/repo-events/stream token", "SSE stream"),
   ladder("GET /native/projects/:id/artifacts/stream token", "SSE stream"),
   ladder("GET /native/canvases/stream token", "SSE stream"),
   ladder("GET /native/projects/:id/workspaces/** token", "answers any number of extra segments"),
