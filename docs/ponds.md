@@ -29,6 +29,12 @@ Members work with Ducks on the Owner's Mac. The **Beta** flag `ownDucks` (`SQUEA
 `SQUEAK_POND_OWN_THREADS=on` is a deprecated alias for it) together with the Pond policy `runOwnDucks: members` lets a
 Member of a joined Git Pond run their own Ducks and share their chats. Code moves through Git. Folder Ponds never.
 
+**Who reads code in a Git Pond** (26.1b, #744): one pure answer, `accessOfStanding(standingOf(...), gitRemote)`: the Owner is
+`owner`; anyone whose standing allows `run-own-duck` (flag AND `effectivePolicy(person).runOwnDucks`, so a per-person override
+counts and a Viewer never does) in a Pond with a Git remote is `git`; everyone else is `remote`. `FlotillaService.accessOf`,
+the Owner's diff gate (`ThreadHub`), visibility of a Member's own-Mac threads, and the directory `access` field (carried on
+`DirRecord.access`, so `buildDirectory` reads no flag) all use it. Flag on with the policy off is the same as flag off.
+
 A Member can read, view changes, post in the Room and answer, and message or steer a Duck when the Pond policy lets them (by default they say it in the Room); a Viewer only reads. The Duck's starter
 handles approvals and Stop on the Mac that runs it. A question hold expires 2 minutes after its last renewal.
 Other readers see who is answering.

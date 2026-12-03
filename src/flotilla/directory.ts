@@ -40,8 +40,10 @@ export interface DirRecord {
   kind?: "joined";
   memberCount?: number;
   members?: Array<{ name: string; online: boolean }>;
-  /** The pond's Git remote (its meta); decides "git" over "remote" for a joined pond when own threads are on. */
+  /** The pond's Git remote (its meta). */
   gitRemote?: string;
+  /** What this person may read here, decided once by `accessOfStanding` (`FlotillaService.accessOf`). Absent: "remote". */
+  access?: "owner" | "remote" | "git";
 }
 
 export interface DirPrefs {
@@ -111,17 +113,12 @@ export interface DirPond {
    * What this person may do here, said by the daemon (surfaces decide nothing). "owner": a pond this Mac owns or
    * follows a project of. "remote": someone else's pond, you talk to their agents on their Mac (no code: no changes,
    * files, terminals, branches, Create PR, agent or model pickers). "git": your own agents on your own Mac, code
-   * moves through Git (only with `pondOwnThreads` on and a Git remote). Absent from an older daemon: treat as "owner".
+   * moves through Git (only when this person's `run-own-duck` is allowed (flag + `runOwnDucks`) and the Pond has a Git remote). Absent from an older daemon: treat as "owner".
    */
   access?: "owner" | "remote" | "git";
 }
 
 export type PondAccess = NonNullable<DirPond["access"]>;
-
-/** The level of a joined pond: "git" only with the stashed own-threads flag on and a Git remote, else "remote". */
-export function joinedAccess(ownThreads: boolean | undefined, gitRemote: string | null | undefined): PondAccess {
-  return ownThreads && gitRemote ? "git" : "remote";
-}
 
 export interface PondDirectory {
   schema: 1;
@@ -144,8 +141,6 @@ export interface DirectoryInput {
   order: { mode: "recent" | "newest" | "manual"; ids: string[] };
   sessions: DirSession[];
   repos?: MainRepoFinder;
-  /** The `pondOwnThreads` flag (stashed, off): with it and a Git remote a joined pond is "git", else "remote". */
-  ownThreads?: boolean;
   /** The ducks of a project's pond as flags; with it each project row carries `duckCounts`. */
   ducks?: (projectId: string) => readonly DuckFlags[];
   /** What the project's folder offers for checking work (cached by the caller; this module reads no file). */
@@ -315,7 +310,7 @@ export function buildDirectory(input: DirectoryInput): PondDirectory {
       name: record.name,
       pondId: record.id,
       shared,
-      access: record.role === "owner" ? "owner" : joinedAccess(input.ownThreads, record.gitRemote),
+      access: record.role === "owner" ? "owner" : (record.access ?? "remote"),
       members: shared ? (record.members ?? []) : [],
       ...(prefs?.hidden ? { hidden: true } : {}),
       ...(prefs?.colour ? { colour: prefs.colour } : {}),

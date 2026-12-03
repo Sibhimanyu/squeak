@@ -168,29 +168,36 @@ describe("the pond directory", () => {
     expect(d.ponds.find((p) => p.id === "j1")?.members).toEqual([{ name: "Asha", online: true }]);
   });
 
-  it("says the access level: owner for projects, remote for a joined pond, git only with the flag and a Git remote", () => {
-    const input = (ownThreads?: boolean) => ({
+  it("says the access level: owner for projects, the record's decided access for a joined pond, remote when none", () => {
+    const input = (gitAccess?: "git" | "remote") => ({
       projects: [{ id: "p", name: "Mine", rootPath: "/p" }],
       workspaces: [],
       records: [
         { id: "j1", name: "NoGit", role: "member", status: "active" },
-        { id: "j2", name: "WithGit", role: "member", status: "active", gitRemote: "git@github.com:a/b.git" },
+        {
+          id: "j2",
+          name: "WithGit",
+          role: "member",
+          status: "active",
+          gitRemote: "git@github.com:a/b.git",
+          ...(gitAccess ? { access: gitAccess } : {}),
+        },
         { id: "k1", name: "Kept", role: "owner", status: "active", kind: "joined" as const },
       ],
       prefs: () => undefined,
       order: { mode: "newest" as const, ids: [] },
       sessions: [],
-      ...(ownThreads === undefined ? {} : { ownThreads }),
     });
     const access = (d: ReturnType<typeof buildDirectory>) => Object.fromEntries(d.ponds.map((p) => [p.name, p.access]));
+    // The directory reads no flag: a Git remote alone is remote until `FlotillaService` decided "git" (26.1b).
     expect(access(buildDirectory(input()))).toEqual({
       Mine: "owner",
       NoGit: "remote",
       WithGit: "remote",
       Kept: "owner",
     });
-    expect(access(buildDirectory(input(false)))).toMatchObject({ WithGit: "remote" });
-    expect(access(buildDirectory(input(true)))).toEqual({
+    expect(access(buildDirectory(input("remote")))).toMatchObject({ WithGit: "remote" });
+    expect(access(buildDirectory(input("git")))).toEqual({
       Mine: "owner",
       NoGit: "remote",
       WithGit: "git",
