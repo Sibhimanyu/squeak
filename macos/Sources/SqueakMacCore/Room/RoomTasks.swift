@@ -157,6 +157,41 @@ public enum RoomTaskPlace: Sendable, Equatable, Decodable {
     }
 }
 
+private struct RoomTaskStamp: Decodable { var at: Double }
+private struct RoomTaskReason: Decodable { var reason: String }
+private struct RoomTaskPlanState: Decodable { var state: String }
+
+/// 19.18: one file of a Task's folder, by name (no body).
+public struct RoomTaskFile: Sendable, Equatable, Decodable, Identifiable {
+    public var id: String { name }
+    public var name: String
+    public var bytes: Int
+    public var by: String
+    public init(name: String, bytes: Int = 0, by: String = "") { self.name = name; self.bytes = bytes; self.by = by }
+    private enum CodingKeys: String, CodingKey { case name, bytes, by }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        bytes = max(0, (try? c.decode(Int.self, forKey: .bytes)) ?? 0)
+        by = (try? c.decode(String.self, forKey: .by)) ?? ""
+    }
+}
+
+/// 21.15: how a Task starts: `first` posts a plan and waits for approval; `by` is "decider" or "person".
+public struct RoomTaskPlanMode: Sendable, Equatable, Decodable {
+    public var first: Bool
+    public var byPerson: Bool
+    public var reason: String
+    public init(first: Bool, byPerson: Bool = false, reason: String = "") { self.first = first; self.byPerson = byPerson; self.reason = reason }
+    private enum CodingKeys: String, CodingKey { case first, by, reason }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        first = try c.decode(Bool.self, forKey: .first)
+        byPerson = ((try? c.decode(String.self, forKey: .by)) ?? "") == "person"
+        reason = (try? c.decode(String.self, forKey: .reason)) ?? ""
+    }
+}
+
 public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     public var id: String
     public var messageId: String
@@ -187,6 +222,17 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     public var updatedAt: Int64
     /// 19.5: how many replies the Task's thread holds, as the host counted them (0 from a host that sends none).
     public var replyCount: Int = 0
+    /// 19.18: a person paused it (it keeps its state, held until Resume). Absent from a host without the flag.
+    public var paused: Bool = false
+    /// 19.18: failures in a row (0 when none), and the plain-words reason once it needs a person (3 in a row).
+    public var failures: Int = 0
+    public var needsYouReason: String?
+    /// 19.18: the Task folder's files by name.
+    public var files: [RoomTaskFile] = []
+    /// 21.15: `proposed` while the Duck's plan waits for approval, `approved` after; nil for a Task that is not plan-first.
+    public var planState: String?
+    /// 21.15: how the Task starts (plan first or straight), who chose, and why. nil from a host without plan-first.
+    public var planMode: RoomTaskPlanMode?
 
     public init(
         id: String, messageId: String, text: String = "", title: String? = nil, state: RoomTaskState = .waiting, proposed: Bool = false,
@@ -206,7 +252,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case id, messageId, text, title, state, proposed, parentTaskId, discussion, suggestion, candidates, routing, place, claim, handedTo, result
-        case createdAt, updatedAt, approval, needsApproval, stopped, replyCount
+        case createdAt, updatedAt, approval, needsApproval, stopped, replyCount, paused, failures, needsYou, files, plan, planMode
     }
     private struct Approver: Decodable { var name: String }
     private struct Stopper: Decodable { var by: String }
@@ -235,6 +281,12 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
         approvalName = approver.map { $0.name.trimmingCharacters(in: .whitespaces).isEmpty ? "A Member" : $0.name }
         stoppedBy = (try? c.decode(Stopper.self, forKey: .stopped)).flatMap { $0.by.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0.by }
         replyCount = max(0, (try? c.decode(Int.self, forKey: .replyCount)) ?? 0)
+        paused = (try? c.decode(RoomTaskStamp.self, forKey: .paused)) != nil
+        failures = max(0, (try? c.decode(Int.self, forKey: .failures)) ?? 0)
+        needsYouReason = (try? c.decode(RoomTaskReason.self, forKey: .needsYou)).flatMap { $0.reason.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0.reason }
+        files = ((try? c.decode([Failable<RoomTaskFile>].self, forKey: .files)) ?? []).compactMap(\.value)
+        planState = (try? c.decode(RoomTaskPlanState.self, forKey: .plan)).map(\.state).flatMap { ["proposed", "approved"].contains($0) ? $0 : nil }
+        planMode = try? c.decode(RoomTaskPlanMode.self, forKey: .planMode)
         createdAt = c.ms(.createdAt) ?? 0
         updatedAt = c.ms(.updatedAt) ?? createdAt
     }
@@ -262,6 +314,13 @@ public enum RoomTaskAction: Sendable, Equatable {
     case approve
     /// Carry on with a Task a person stopped.
     case continueTask
+    /// 19.17: hold a Task until Resume; Resume lifts the hold (and clears a three-failure stop).
+    case pause
+    case resume
+    /// 21.14: the Owner approves the Duck's plan.
+    case approvePlan
+    /// 21.14: set whether a waiting Task starts with a plan.
+    case planMode(first: Bool)
 
     public var body: NativeJSON { body(place: nil) }
 
@@ -283,6 +342,10 @@ public enum RoomTaskAction: Sendable, Equatable {
             return .object(r)
         case .approve: return .object(["action": .string("approve")])
         case .continueTask: return .object(["action": .string("continue")])
+        case .pause: return .object(["action": .string("pause")])
+        case .resume: return .object(["action": .string("resume")])
+        case .approvePlan: return .object(["action": .string("approve-plan")])
+        case .planMode(let first): return .object(["action": .string("plan-mode"), "planFirst": .bool(first)])
         }
         if let place { o["place"] = place.json }
         if let include { o["messageIds"] = .array(include.map { .string($0) }) }
@@ -400,7 +463,7 @@ extension RoomTasks {
                 l.targetTitle = local?.pendingTitle ?? job.suggestion?.title
                 return l
             case .newThread: return base(.handing, mark: .working, lead: "Starting a new duck")
-            case .allow, .deny, .reroute, .approve, .continueTask: break  // a claim's answer shows on the claim card; the line keeps its words
+            case .allow, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode: break  // a claim's answer shows on the claim card; the line keeps its words
             }
         }
         switch job.state {
@@ -644,12 +707,20 @@ public struct RoomTaskCard: Sendable, Equatable, Identifiable {
     public var status: String { stateLabel }
     /// The buttons the card offers, in order: a stopped Task offers Continue first.
     public var actions: [Action] = []
-    public enum Action: Sendable, Equatable { case `continue`, drop }
+    public enum Action: Sendable, Equatable { case `continue`, drop, pause, resume, approvePlan }
     public var error: String?
     /// The one quiet routing line ("\u{2192} given to Pixel (related to icon work)"); nil until the decider has chosen.
     public var routing: RoomRoutingLine? = nil
     /// Waiting for the Owner's approval: who asked. The label says whose turn it is.
     public var approvalName: String? = nil
+    /// 19.18: the failure line ("Failed twice", or the host's reason once it needs a person) and whether it needs one.
+    public var failureLine: String? = nil
+    public var needsYou: Bool = false
+    /// 19.18: "3 files: a.md, b.md" (names only; never a body).
+    public var filesLine: String? = nil
+    /// 21.15: the plan-first switch (waiting Tasks of a host that sends planMode): its value and the one line saying who chose.
+    public var planSwitch: Bool? = nil
+    public var planNote: String? = nil
 
     public var trimmable: Bool { !discussion.isEmpty }
     /// "3 of 5 messages".
@@ -674,16 +745,58 @@ extension RoomTasks {
         // Only a working Task is held by a stop (the daemon clears it when the Task ends).
         let stopper = task.state == .working ? task.stoppedBy : nil
         let canDrop = task.state != .done
-        return RoomTaskCard(
+        let planReady = task.state == .working && task.planState == "proposed"
+        let held = task.paused && (task.state == .waiting || task.state == .working)
+        // A three-failure stop is resumed from the card; so is a pause.
+        let stuck = task.state == .blocked && task.handedTo != nil && task.needsYouReason != nil
+        var label = stopper.map { "Stopped by \($0)" } ?? (approval != nil ? approvalLabel(memberView: memberView) : task.proposed && task.state == .waiting ? "Suggested" : task.state.label)
+        if held { label = "Paused" } else if planReady { label = "Plan ready" }
+        var actions: [RoomTaskCard.Action] = []
+        if local?.pending == nil {
+            if planReady && !memberView { actions.append(.approvePlan) }
+            if stopper != nil { actions.append(.continue) }
+            if held || stuck { actions.append(.resume) } else if (task.state == .waiting || task.state == .working) && !task.proposed && approval == nil && stopper == nil { actions.append(.pause) }
+            if canDrop { actions.append(.drop) }
+        }
+        var card = RoomTaskCard(
             taskId: task.id, title: task.title, state: task.state,
-            stateLabel: stopper.map { "Stopped by \($0)" } ?? (approval != nil ? approvalLabel(memberView: memberView) : task.proposed && task.state == .waiting ? "Suggested" : task.state.label),
+            stateLabel: label,
             parentTitle: task.parentTaskId.flatMap { p in tasks.first { $0.id == p }?.title },
             result: task.state == .done ? task.result : nil,
             opens: task.handedTo?.sessionId,
             opensTurn: task.handedTo.flatMap { h in h.turnId.map { RoomTurnId.bare($0, session: h.sessionId) } },
             discussion: carried, excluded: excluded.intersection(carried.map(\.id)),
             canDrop: canDrop,
-            actions: local?.pending == .continueTask ? [] : (stopper != nil ? [.continue] : []) + (canDrop ? [.drop] : []), error: local?.error, routing: routingLine(for: task), approvalName: approval)
+            actions: actions, error: local?.error, routing: routingLine(for: task), approvalName: approval)
+        card.failureLine = failureLine(for: task)
+        card.needsYou = task.needsYouReason != nil && task.state != .done && task.state != .dropped
+        card.filesLine = filesLine(for: task)
+        if task.state == .waiting, !task.proposed, approval == nil, let m = task.planMode, !memberView {
+            card.planSwitch = m.first
+            if m.first { card.planNote = m.reason.isEmpty ? "Plans first" : "Plans first (\(m.reason))" }
+        }
+        return card
+    }
+
+    /// "Failed once", "Failed twice", or the host's reason once three in a row need a person; nil with no failure.
+    public static func failureLine(for task: RoomTask) -> String? {
+        guard task.state != .done, task.state != .dropped else { return nil }
+        if let r = task.needsYouReason { return r }
+        switch task.failures {
+        case ..<1: return nil
+        case 1: return "Failed once"
+        case 2: return "Failed twice"
+        default: return "Failed \(task.failures) times"
+        }
+    }
+
+    /// "3 files: a.md, b.md, c.md" (at most three names, then "and 2 more"); nil with none.
+    public static func filesLine(for task: RoomTask) -> String? {
+        let names = task.files.map(\.name)
+        guard !names.isEmpty else { return nil }
+        let head = names.prefix(3).joined(separator: ", ")
+        let more = names.count > 3 ? " and \(names.count - 3) more" : ""
+        return "\(names.count == 1 ? "1 file" : "\(names.count) files"): \(head)\(more)"
     }
 
     /// "\u{2192} given to Pixel (related to icon work)"; a new Duck and a wait read the same way.

@@ -210,7 +210,7 @@ struct RoomTasksTests {
         // A Task with no `stopped`: a working Task reads as before; a garbled one is ignored.
         let plain = try JSONDecoder().decode(RoomTask.self, from: Data(#"{"id":"job:2","messageId":"p1","state":"working"}"#.utf8))
         let plainCard = try #require(RoomTasks.card(for: plain, among: [plain]))
-        #expect(plainCard.status == "Working" && plainCard.actions == [.drop])
+        #expect(plainCard.status == "Working" && plainCard.actions == [.pause, .drop])
         let bad = try JSONDecoder().decode(RoomTask.self, from: Data(#"{"id":"job:3","messageId":"p1","state":"working","stopped":{"by":7}}"#.utf8))
         #expect(bad.stoppedBy == nil)
         // A stopped mark means nothing once the Task is no longer working.
@@ -307,5 +307,39 @@ struct RoomTasksTests {
         #expect(RoomTaskAction.reroute(duckId: "d2").body == .object(["action": .string("reroute"), "duckId": .string("d2")]))
         #expect(RoomTaskAction.reroute(duckId: nil).body == .object(["action": .string("reroute")]))
         #expect(RoomTasks.card(for: t, among: [t])?.routing == line)
+    }
+
+    private func decoded(_ extra: String, state: String = "working") throws -> RoomTask {
+        let json = #"{"id":"job:1","messageId":"p1","text":"Fix it","state":"\#(state)",\#(extra)"createdAt":1,"updatedAt":1}"#
+        return try JSONDecoder().decode(RoomTask.self, from: Data(json.utf8))
+    }
+
+    @Test func cardDrawsPauseResumeFailureAndFiles() throws {
+        let plain = try decoded("")
+        #expect(RoomTasks.card(for: plain, among: [plain])?.actions == [.pause, .drop])
+        let paused = try decoded(#""paused":{"at":5},"#)
+        let c = try #require(RoomTasks.card(for: paused, among: [paused]))
+        #expect(c.stateLabel == "Paused" && c.actions == [.resume, .drop])
+        let two = try decoded(#""failures":2,"files":[{"name":"a.md","bytes":3,"by":"x"},{"bad":1}],"#, state: "blocked")
+        let c2 = try #require(RoomTasks.card(for: two, among: [two]))
+        #expect(c2.failureLine == "Failed twice" && !c2.needsYou && c2.filesLine == "1 file: a.md")
+        let stuck = try JSONDecoder().decode(RoomTask.self, from: Data(#"{"id":"j","messageId":"p","state":"blocked","handedTo":{"sessionId":"s"},"failures":3,"needsYou":{"reason":"Pixel failed 3 times on this Task","at":1}}"#.utf8))
+        let c3 = try #require(RoomTasks.card(for: stuck, among: [stuck]))
+        #expect(c3.needsYou && c3.failureLine == "Pixel failed 3 times on this Task" && c3.actions == [.resume, .drop])
+    }
+
+    @Test func cardDrawsPlanAndModeSwitch() throws {
+        let plan = try decoded(#""plan":{"state":"proposed"},"#)
+        let c = try #require(RoomTasks.card(for: plan, among: [plan]))
+        #expect(c.stateLabel == "Plan ready" && c.actions.first == .approvePlan)
+        #expect(RoomTasks.card(for: plan, among: [plan], memberView: true)?.actions.contains(.approvePlan) == false)
+        let waiting = try decoded(#""planMode":{"first":true,"by":"decider","reason":"big change"},"#, state: "waiting")
+        let w = try #require(RoomTasks.card(for: waiting, among: [waiting]))
+        #expect(w.planSwitch == true && w.planNote == "Plans first (big change)")
+        let none = try decoded("", state: "waiting")
+        #expect(RoomTasks.card(for: none, among: [none])?.planSwitch == nil)
+        #expect(RoomTaskAction.approvePlan.body == .object(["action": .string("approve-plan")]))
+        #expect(RoomTaskAction.planMode(first: false).body == .object(["action": .string("plan-mode"), "planFirst": .bool(false)]))
+        #expect(RoomTaskAction.pause.body == .object(["action": .string("pause")]))
     }
 }
