@@ -144,6 +144,12 @@ export async function runHost(supportDir: string): Promise<void> {
   const artifacts = new Artifacts({ store });
   const showRelay = new ShowRelay();
   const taskFolders = new TaskFolders(supportDir);
+  // The same model ports word the Room's finish lines and its Milestone cards (on-device, else Haiku).
+  const finishWriters = createFinishWriters({
+    setting: () => agentSettings.get().deciderModel,
+    helper: () => resolveDeciderHelper({ dirs: deciderHelperDirs(supportDir) }),
+    haiku: haikuFinishWriter(() => (titleCall ??= defaultTitleCall())),
+  });
   const tasks = new RoomTasks({
     store,
     room,
@@ -160,11 +166,7 @@ export async function runHost(supportDir: string): Promise<void> {
     decider,
     onTaskDone: (id) => host.titleTaskDone(id),
     // A Duck that finishes a Task without posting gets its Room message written: on-device, else Haiku.
-    finishWriters: createFinishWriters({
-      setting: () => agentSettings.get().deciderModel,
-      helper: () => resolveDeciderHelper({ dirs: deciderHelperDirs(supportDir) }),
-      haiku: haikuFinishWriter(() => (titleCall ??= defaultTitleCall())),
-    }),
+    finishWriters,
     contextPercent: (s) => host.contextOf(s)?.percent ?? null,
     beforeHandOff: (sessionId) => {
       handover.write(sessionId, "handoff");
@@ -184,11 +186,18 @@ export async function runHost(supportDir: string): Promise<void> {
   // 21.18 (same flag): at those two points a Duck also saves up to two lasting lessons to Memory, as `remember` would.
   const lessons = new MemoryLessons({ store, room, notebook, workingTaskOf: (id) => tasks.workingTaskOf(id) });
   lessons.attach(host);
-  // A private Duck leaves no trace line: the Pond's private flag lives in Flotilla, reached through this one question.
+  // The Milestone card (spec 29). A private Duck leaves nothing: the Pond's private flag lives in Flotilla, reached through this one question.
   new RoomTrace({
     store,
     room,
     isPrivate: (sessionId, projectId) => flotilla?.service?.isPrivateDuck(projectId, sessionId) ?? false,
+    // Models word each Milestone (RoomVoice-checked); the fixed wording is the fallback.
+    writers: () => finishWriters,
+    // A Task's Milestones go on its Task card (spec 29).
+    task: {
+      has: (sessionId) => tasks.workingTaskOf(sessionId) !== null,
+      add: (sessionId, line) => tasks.addMilestone(sessionId, line),
+    },
   }).attach(host);
   workspaces.recover();
   for (const project of store.listProjects()) workspaces.reconcileGone(project.id);

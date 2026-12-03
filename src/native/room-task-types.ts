@@ -136,6 +136,8 @@ export interface RoomTask {
    * `approved` after a person approved. `priorMode` is the chat's permission mode to give back on approval. Additive.
    */
   plan?: { state: "proposed" | "approved"; priorMode?: string };
+  /** Spec 29: the Milestones its Duck reached on this Task (plan steps done, pull requests merged, releases), newest last. Additive. */
+  milestones?: string[];
   /** Set by Continue: the next turn the chat starts is this Task's, whatever its words. Never sent anywhere. */
   resumedAt?: number;
   createdAt: number;
