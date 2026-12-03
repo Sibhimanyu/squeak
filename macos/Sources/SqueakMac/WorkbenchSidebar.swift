@@ -51,6 +51,18 @@ struct WorkbenchSidebar: View {
         model.demoMode ? demoFolded : Set(foldedRaw.split(separator: "\n").map(String.init))
     }
 
+    /// Ponds with Streams start FOLDED: the ones the person opened (a double-click or the chevron), kept across launches.
+    @AppStorage("sidebarOpenPonds") private var openPondsRaw = ""
+
+    /// Whether the Pond's section is folded: a Pond with Streams is folded unless opened; the rest keep the old folded set.
+    private func isFolded(_ key: String, streams: Bool) -> Bool {
+        streams ? !SidebarOpenSet.isOpen(key, in: openPondsRaw) : folded.contains(key)
+    }
+
+    private func toggleOpenPond(_ key: String) {
+        withAnimation(Motion.standard) { openPondsRaw = SidebarOpenSet.toggled(key, in: openPondsRaw) }
+    }
+
     private func toggleFold(_ id: String) {
         var set = folded
         if !set.insert(id).inserted { set.remove(id) }
@@ -372,7 +384,8 @@ struct WorkbenchSidebar: View {
             let emptyWorkspaces = model.git.workspaces.filter { w in
                 w.projectId == native?.id && w.state != "archived" && !workspaces.contains { ws in ws.chats.contains { $0.cwd == w.path } }
             }
-            let projectFolded = folded.contains(key)
+            let streamFold = sidebarStreams && StreamDuckChoice.expands(native) && !model.demoMode
+            let projectFolded = isFolded(key, streams: streamFold)
             let listed = model.ducksMode ? model.duckRows(pond: key).count : MainSidebar.streams(workspaces).count + emptyWorkspaces.count + (model.mainPlace(key: key) != nil ? 1 : 0)
             FoldRow(
                 title: name, depth: 0, glyph: String(name.prefix(1)).uppercased(), icon: PondIcons.shared.icon(projectId: entry?.projectId, name: name),
@@ -390,7 +403,7 @@ struct WorkbenchSidebar: View {
                 rollup: pondRollup(workspaces),
                 needsItems: model.needsYouItems(workspaces.flatMap(\.chats)),
                 onNeeds: { model.openNeedsYou(pond: key, items: model.needsYouItems(workspaces.flatMap(\.chats))) },
-                onDisclose: { sidebarStreams && !StreamDuckChoice.expands(native) ? openHome(key) : toggleFold(key) },
+                onDisclose: { sidebarStreams && !StreamDuckChoice.expands(native) ? openHome(key) : (streamFold ? toggleOpenPond(key) : toggleFold(key)) },
                 folded: projectFolded,
                 badge: pondsModel.chrome(key: key).badge,
                 roomMark: RoomUnreadStore.shared.mark(projectId: entry?.projectId),
@@ -674,6 +687,7 @@ private struct FoldRow: View {
     let action: () -> Void
     @State private var hovering = false
     @FocusState private var focused: Bool
+    private static let clicks = DoubleClickDetector()
 
     /// The count's slot, 24pt wide for the glyphs so a row never changes size: needs-you badge wins, then the working
     /// glyph, then the error mark; idle (or no rollup) is the count.
@@ -833,7 +847,11 @@ private struct FoldRow: View {
             rowContent
                 .clickable {
                     focused = true
-                    if (NSApp.currentEvent?.clickCount ?? 1) >= 2 { onDisclose?() } else { action() }
+                    // Two readings of "double": the event's count, or the same row clicked twice within the system interval
+                    // (a detector outside the view, so the first click's re-render cannot swallow the second).
+                    let counted = (NSApp.currentEvent?.clickCount ?? 1) >= 2
+                    let timed = Self.clicks.register(title, at: ProcessInfo.processInfo.systemUptime, interval: NSEvent.doubleClickInterval)
+                    if counted || timed { onDisclose?() } else { action() }
                 }
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { focused = true; action() }
