@@ -23,6 +23,11 @@ export interface DiffReaderOptions {
   maxFiles?: number;
   maxPatchChars?: number;
   runGit?: (dir: string, args: string[]) => Promise<string>;
+  /**
+   * Counts one untracked file's lines without a git process. When set, `readChanges` uses it instead of spawning
+   * `git diff --no-index` per new file (about 50 ms each, and a few hundred of them saturate the machine).
+   */
+  countUntracked?: (dir: string, path: string) => Promise<{ insertions: number; binary: boolean }>;
 }
 
 export interface ChangeFile {
@@ -63,8 +68,10 @@ export class DiffReader {
   private readonly maxFiles: number;
   private readonly maxPatchChars: number;
   private readonly runGit: (dir: string, args: string[]) => Promise<string>;
+  private readonly countUntracked: DiffReaderOptions["countUntracked"];
 
   constructor(options: DiffReaderOptions = {}) {
+    this.countUntracked = options.countUntracked;
     this.maxFiles = options.maxFiles ?? DEFAULT_MAX_FILES;
     this.maxPatchChars = options.maxPatchChars ?? DEFAULT_MAX_PATCH_CHARS;
     this.runGit = options.runGit ?? defaultRunGit;
@@ -228,8 +235,9 @@ export class DiffReader {
         const path = paths[slot]!;
         // `--no-index` exits non-zero whenever the files differ, which for a new
         // file is always, so the output matters and the status does not.
-        const numstat = await this.tryGit(dir, ["diff", "--no-index", "--numstat", "--", "/dev/null", path]);
-        const entry = (numstat ? parseNumstat(numstat) : [])[0];
+        const entry = this.countUntracked
+          ? await this.countUntracked(dir, path).catch(() => undefined)
+          : (await this.countWithGit(dir, path))[0];
         files[slot] = {
           path,
           insertions: entry?.insertions ?? 0,
@@ -241,6 +249,11 @@ export class DiffReader {
     };
     await Promise.all(Array.from({ length: Math.min(UNTRACKED_PARALLEL, paths.length) }, worker));
     return files;
+  }
+
+  private async countWithGit(dir: string, path: string): Promise<Array<{ insertions: number; binary: boolean }>> {
+    const numstat = await this.tryGit(dir, ["diff", "--no-index", "--numstat", "--", "/dev/null", path]);
+    return numstat ? parseNumstat(numstat) : [];
   }
 
   private async tryGit(dir: string, args: string[]): Promise<string | null> {
