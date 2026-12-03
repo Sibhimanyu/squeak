@@ -783,7 +783,7 @@ Taking a job in another place starts a **fresh session there** carrying its name
 becomes history (still the duck's: its turns carry the duck's `duckId`). Squeak never chats and nothing starts without
 the person's Go or Allow. Host side: `room.ts` (`duckView`, `listDucks`, `createDuck`, `setDuckById`, `setOpenById`,
 ), `store.ts` (`ducks` and `duck_sessions`, created lazily like `room_jobs`, no numbered migration;
-`session_ducks` is only read once, to migrate).
+`session_ducks` is the older table: still created, never read).
 
 ```
 Duck = { id, projectId, name, role?, colourSeed, open: boolean, currentSessionId?, place?: Place,
@@ -889,8 +889,8 @@ Stream` Room lines as compact moment lines (`DuckStreams.swift`, `RailLists.swif
   pull request on main); a remote pond keeps no code chrome. `cardLabel`/`sessionLabel` read "Duck · branch" ("main"
   in the pond's own folder). Flag off, nothing of this is sent or drawn.
 
-- **Migration** (first start, idempotent): every non-archived session in a pond, and every session with an old
-  `session_ducks` row, becomes one duck (its name, role and open or closed state kept). A migrated duck's `colourSeed` is its first
+- **Migration** (first start, idempotent): every non-archived session in a pond becomes one duck (the older
+  `session_ducks` table is no longer read, its rows became ducks by Mac 2.34.6). A migrated duck's `colourSeed` is its first
   session id, so colours do not change; a new duck's is its own id. A chat that appears later gets its duck the first time
   the room sees it. A `name` of null follows the chat title.
 - Routes (token-gated, strict bodies, unknown keys 400): `GET /native/projects/<id>/ducks` -> `{ducks: Duck[]}` (ducks
