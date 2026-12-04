@@ -155,6 +155,24 @@ export function get(
   });
 }
 
+/**
+ * A keep-alive socket the server closed (Node's 5 s idle timeout) just as we reused it resets: the one race every HTTP
+ * client retries, URLSession included. A stalled shared CI runner hits it; the route itself never failed. One retry on
+ * a connection reset only: a 5xx, a timeout or a refused connection still count as errors.
+ */
+export async function getRetryingStaleSocket(
+  h: { port: number; token: string },
+  p: string,
+): Promise<{ status: number; ms: number; bytes: number }> {
+  try {
+    return await get(h, p);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code !== "ECONNRESET" && code !== "EPIPE") throw err;
+    return get(h, p);
+  }
+}
+
 /** Opens a long-lived stream and holds it (the Mac keeps five of these open); returns a closer. */
 function hold(h: { port: number; token: string }, p: string): () => void {
   const req = http.request(
@@ -241,11 +259,12 @@ export async function driveMacs(
     const e = stats.get(key) ?? { ms: [], errors: 0 };
     stats.set(key, e);
     try {
-      const r = await get(h, p);
+      const r = await getRetryingStaleSocket(h, p);
       e.ms.push(r.ms);
       if (r.status >= 500) e.errors += 1;
-    } catch {
+    } catch (err) {
       e.errors += 1;
+      console.log(`host-load: ${key} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
   const open = f.ponds[0]!;
