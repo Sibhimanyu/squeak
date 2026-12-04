@@ -25,6 +25,16 @@ describe("NativeHostClient", () => {
     expect((calls[0]!.init.headers as Record<string, string>)["x-squeak-token"]).toBe("tok");
   });
 
+  it("reads each Pond's unread and mention counts for the desk glance, dropping what is malformed", async () => {
+    const { host, calls } = client(() =>
+      json(200, {
+        ponds: [{ projectId: "p1", unread: 3, mentions: 1 }, { projectId: "p2", unread: -1 }, { unread: 9 }],
+      }),
+    );
+    expect(await host.roomUnread()).toEqual({ p1: { unread: 3, mentions: 1 }, p2: { unread: 0, mentions: 0 } });
+    expect(calls[0]!.url).toBe("http://h/native/room/unread");
+  });
+
   it("sends a message, an interrupt and an answer to the right routes", async () => {
     const { host, calls } = client(() => json(200, { queued: true, ok: true }));
     expect(await host.send("s1", "hi", "queue")).toEqual({ queued: true });

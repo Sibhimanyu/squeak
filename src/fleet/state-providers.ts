@@ -1,6 +1,7 @@
 import { isUnclaimedHeadless } from "./active.js";
 import { isLooping, isStalled } from "./attention.js";
 import type { ClaudeLimits } from "./claude-limits.js";
+import { deskGlanceOf, type RoomUnreadByPond } from "./desk-glance.js";
 import { deriveDuckState } from "./duck-mood.js";
 import { ducklingsRunning } from "./ducklings.js";
 import type { FleetMonitor } from "./fleet-monitor.js";
@@ -31,6 +32,8 @@ export interface FleetStateSources {
   stateFields?: (() => Record<string, unknown>) | undefined;
   pondStreams?: (() => Record<string, PondStreamWire[]>) | undefined;
   pondMemory?: (() => Record<string, PondMemoryWire>) | undefined;
+  roomUnread?: (() => RoomUnreadByPond) | undefined;
+  hostReachable?: (() => boolean) | undefined;
   cloudHosted?: (() => unknown) | undefined;
   projects?: ProjectInference | null | undefined;
   pondIdOf?: ((session: FleetSession) => string | null) | null | undefined;
@@ -47,6 +50,7 @@ export function fleetStateProviders(sources: FleetStateSources): StateProvider[]
     usageProvider(sources),
     machineProvider(sources),
     chatsProvider(sources),
+    deskGlanceProvider(sources),
   ];
 }
 
@@ -188,6 +192,23 @@ function chatsProvider({ monitor, canReply, projects, pondIdOf }: FleetStateSour
         })),
       };
     },
+  };
+}
+
+/** The menu bar popout's and the floating duck's data: needs you, working by Pond, Rooms, the mood (desk-glance.ts). */
+function deskGlanceProvider({ monitor, pondIdOf, roomUnread, hostReachable }: FleetStateSources): StateProvider {
+  return {
+    name: "deskGlance",
+    provide: () => ({
+      deskGlance: deskGlanceOf({
+        active: monitor.snapshot.active,
+        attention: monitor.snapshot.attention,
+        nowMs: Date.now(),
+        pondIdOf,
+        rooms: roomUnread?.() ?? {},
+        hostReachable: hostReachable?.() ?? true,
+      }),
+    }),
   };
 }
 

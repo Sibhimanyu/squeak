@@ -132,6 +132,10 @@ export class SqueakApp {
   private readonly memoryUnseenFeed = new PondStreamsFeed<Record<string, PondMemoryWire>>({
     fetch: () => this.nativeHost.memoryUnseen(),
   });
+  /** Each Pond's unread and mentions for `/state.deskGlance.rooms` (27.1), read the same way. */
+  private readonly roomUnreadFeed = new PondStreamsFeed<Record<string, { unread: number; mentions: number }>>({
+    fetch: () => this.nativeHost.roomUnread(),
+  });
   private readonly remote: RemoteBridge | null;
   /** The phone channel's store, behind a switch so a move to Catalyst (or back) needs no restart; null when none is set up. */
   private readonly cloud: SwitchableStore | null;
@@ -249,6 +253,9 @@ export class SqueakApp {
       // Each Pond's Streams (11.3a): the last copy of the host's cached snapshot, refreshed off the `/state` read.
       pondStreams: () => this.pondStreamsFeed.read(),
       pondMemory: () => this.memoryUnseenFeed.read(),
+      roomUnread: () => this.roomUnreadFeed.read(),
+      // The Streams route is always on, so its feed says whether the session host answers (the duck's offline mood).
+      hostReachable: () => this.pondStreamsFeed.reachable(),
       cloudHosted: () => this.hosted.view(),
       // Read-only; a missing file (host never run) is simply no native chats.
       nativeDbPath: path.join(config.supportDir, "native.db"),
