@@ -106,6 +106,7 @@ async function open(role: "owner" | "member" | "viewer", hash: string, fill: (s:
 describe("the web is a device like any other", () => {
   it("registers a web device, asks the Owner's Mac, and says Connecting until the key arrives", async () => {
     const setup = await open("member", "#/ponds/p-green/room", (s) => post(s.mac, 1, "a1", SECRET), false);
+    expect(q('a[aria-label="All Ponds"]')?.getAttribute("href")).toBe("#/ponds");
     expect(app!.text('[data-state="connecting"]')).toBe("Connecting: waiting for Sibhi's Mac");
     expect(q("textarea")).toBeNull();
     const registered = world.state.devices[TOKEN]!;
