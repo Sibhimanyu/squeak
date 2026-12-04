@@ -916,7 +916,7 @@ final class AppModel {
             itemOpen = Navigator.shared.item(of: pond) != nil
         }
         return ChatLook.make(
-            locationChat: location.chatKey?.stringValue, loadedChat: lastChat?.stringValue, centreItemOpen: itemOpen,
+            locationChat: (location.chatKey ?? roomZoomChat)?.stringValue, loadedChat: lastChat?.stringValue, centreItemOpen: itemOpen,
             windowOnScreen: conversationOnScreen, windowKey: conversationWindow?.isKeyWindow ?? false, nearBottom: viewingBottom)
     }
 
@@ -1548,6 +1548,23 @@ final class AppModel {
         if let pond = session(key).flatMap({ PondsModel.shared.key(of: $0) }) { leavePondItem(pond: pond) }
         registerTab(key)
         location = .chat(key)
+    }
+
+    /// Room v3 zoom: the chat a layer above the Room is showing (`RoomZoomLayer`). The location stays the Room, so the page stays
+    /// the visible page; the chat's state (transcript, draft, composer) is loaded as if it were open, and read as looked at.
+    private(set) var roomZoomChat: SessionKey?
+
+    /// Loads `key` for the zoom layer. No tab is opened and nothing navigates.
+    func beginRoomZoomChat(_ key: SessionKey) {
+        roomZoomChat = key
+        loadChat(key)
+    }
+
+    /// The zoom is over. `restore` (the chat that was loaded under the Room before) is loaded again unless something else already
+    /// took the page (a tab opened, another chat chosen): then `reload` is false and the new location's chat stays.
+    func endRoomZoomChat(restore: SessionKey?, reload: Bool) {
+        roomZoomChat = nil
+        if reload { loadChat(restore) }
     }
 
     /// Loads `key`'s transcript state (and drops the previous chat's): run when the location puts a chat on screen or

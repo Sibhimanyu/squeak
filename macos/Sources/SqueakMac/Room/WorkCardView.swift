@@ -13,6 +13,12 @@ struct RoomWorkContext {
     var openChat: (String) -> Void = { _ in }
     /// The card being pointed at ("jump to"): its row flashes once.
     var flash: String?
+    /// Room v3 zoom: a press or pinch on a card zooms into its Duck's chat (`RoomZoomLayer`).
+    var zoom: (WorkCard) -> Void = { _ in }
+    /// The zoomed card's presence in the feed (its row keeps its place and height either way).
+    var zoomPresence: (String) -> RoomZoom.CardPresence = { _ in .shown }
+    /// A chip on a result card: opens the artifact in the existing artifact tab (never inside the card or the zoom).
+    var openArtifact: (WorkArtifact) -> Void = { _ in }
 }
 
 extension EnvironmentValues {
@@ -24,21 +30,36 @@ extension EnvironmentValues {
 struct RoomWorkRowView: View {
     let row: RoomWorkRow
     @Environment(\.roomWork) private var work
+    @Environment(\.roomZoomNamespace) private var zoomNamespace
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The person opened a folded line; local to the row, never sent anywhere.
     @State private var expanded = false
+    /// The card's last drawn height: the row keeps it while the zoom layer stands in for the card, so the feed never shifts.
+    @State private var cardHeight: CGFloat = 0
 
     var body: some View {
         let showsLine = row.folded && !expanded
+        let zoomState = work.zoomPresence(row.card.id)
         Group {
             if showsLine {
                 WorkFoldLine(card: row.card) { withAnimation(reduceMotion ? nil : Motion.standard) { expanded = true } }
+            } else if zoomState == .placeholder {
+                Color.clear.frame(height: cardHeight)
             } else {
                 WorkCardView(card: row.card, local: row.local)
+                    .modifier(RoomZoomSource(cardId: row.card.id, namespace: zoomNamespace, isSource: true))
+                    .opacity(zoomState == .landing ? 0 : 1)
+                    .onGeometryChangeCompat { if $0 > 0 { cardHeight = $0 } }
+                    .gesture(MagnifyGesture().onEnded { value in
+                        if RoomZoom.pinch(scale: Double(value.magnification), onCard: true) == .zoomIn { work.zoom(row.card) }
+                    })
+                    .accessibilityAction(named: "Open \(row.card.duck.name)\u{2019}s chat") { work.zoom(row.card) }
             }
         }
         .roomSideInsets()
         .padding(.vertical, showsLine ? 0 : 8)
+        // The card shrinking home is drawn over its neighbours until the layer has landed.
+        .zIndex(zoomState == .landing ? 1 : 0)
         .background {
             RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
                 .fill(Theme.info.opacity(work.flash == row.card.id ? 0.16 : 0))
@@ -115,6 +136,13 @@ struct WorkCardView: View {
     // MARK: Header
 
     private func header(_ p: WorkCardPresentation) -> some View {
+        // A press on the card's top opens its Duck's chat in place (the zoom); the buttons and fields below act on their own.
+        Button { work.zoom(card) } label: { headerContent(p) }
+            .buttonStyle(.squeakPlain)
+            .accessibilityLabel("Open \(card.duck.name)\u{2019}s chat").accessibilityHint(p.spoken)
+    }
+
+    private func headerContent(_ p: WorkCardPresentation) -> some View {
         HStack(alignment: .center, spacing: 12) {
             DuckAvatar(sessionId: card.duck.sessionId, size: 28)
             VStack(alignment: .leading, spacing: 1) {
@@ -262,10 +290,30 @@ struct WorkCardView: View {
                 .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
             }
+            if !r.artifacts.isEmpty {
+                FlowLayout(spacing: 8) { ForEach(r.artifacts) { artifactChip($0) } }
+            }
             if !r.buttons.isEmpty { HStack(spacing: 8) { ForEach(r.buttons) { actionButton($0) } } }
             if changesOpen { changesField }
             if let s = r.stamp { stampView(s) }
         }
+    }
+
+    /// A canvas, screenshot or design the Duck made: a small picture (or the kind's icon) and its name. A click opens the artifact tab in
+    /// the top strip; the artifact is never drawn here.
+    private func artifactChip(_ a: WorkArtifact) -> some View {
+        Button { work.openArtifact(a) } label: {
+            HStack(spacing: 8) {
+                ArtifactThumb(artifact: a)
+                Text(verbatim: a.label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
+            }
+            .padding(.leading, 3).padding(.trailing, 10).frame(height: 32)
+            .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.squeakPlain).pointerHand()
+        .accessibilityLabel("\(a.kind.rawValue.capitalized), \(a.label)").accessibilityHint("Opens it in a tab")
     }
 
     private func prBox(_ r: WorkCardPresentation.Result) -> some View {
@@ -366,5 +414,25 @@ struct WorkButtonStyle: ButtonStyle {
             .overlay { if !primary { RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.lineStrong) } }
             .opacity(isEnabled ? 1 : 0.6)
             .pointerHand(isEnabled)
+    }
+}
+
+/// An artifact chip's picture: the served thumbnail when it is a web URL, else the kind's icon on a quiet tile.
+struct ArtifactThumb: View {
+    let artifact: WorkArtifact
+
+    var body: some View {
+        let icon = Lucide(LucideName(rawValue: artifact.iconName) ?? .image, size: 14, color: Theme.muted)
+        ZStack {
+            Theme.selected
+            if let t = artifact.thumb, let url = URL(string: t), url.scheme == "https" || url.scheme == "http" {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { icon }
+                }
+            } else { icon }
+        }
+        .frame(width: 26, height: 26)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
+        .accessibilityHidden(true)
     }
 }

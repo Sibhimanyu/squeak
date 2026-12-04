@@ -66,6 +66,49 @@ public struct WorkDecision: Sendable, Equatable, Decodable {
     }
 }
 
+/// A canvas, screenshot or design a Duck made on a Task (`moment.result.artifacts`, additive: absent is none). `openPath` is what the
+/// existing artifact tab opens (`AppModel.openCanvas(pond:path:)`); the card never draws the artifact itself.
+public struct WorkArtifact: Sendable, Equatable, Decodable, Identifiable {
+    public enum Kind: String, Sendable, Equatable { case canvas, screenshot, design }
+    /// The Lucide icon a chip without a picture shows.
+    public var iconName: String {
+        switch kind {
+        case .canvas: "layoutDashboard"
+        case .screenshot: "image"
+        case .design: "penTool"
+        }
+    }
+    public var id: String
+    public var kind: Kind
+    public var title: String
+    /// A web URL for a small picture; nil draws the kind's icon.
+    public var thumb: String?
+    public var openPath: String
+
+    public init(id: String, kind: Kind, title: String, thumb: String? = nil, openPath: String) {
+        self.id = id; self.kind = kind; self.title = title; self.thumb = thumb; self.openPath = openPath
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, kind, title, thumb, openPath }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        guard let k = (try? c.decode(String.self, forKey: .kind)).flatMap(Kind.init(rawValue:)) else {
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "artifact kind")
+        }
+        kind = k
+        let path = try c.decode(String.self, forKey: .openPath)
+        guard !path.isEmpty else { throw DecodingError.dataCorruptedError(forKey: .openPath, in: c, debugDescription: "empty openPath") }
+        openPath = path
+        title = (try? c.decode(String.self, forKey: .title)).flatMap { $0.isEmpty ? nil : $0 } ?? ""
+        thumb = (try? c.decode(String.self, forKey: .thumb)).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// The chip's words: its title, else the kind.
+    public var label: String { title.isEmpty ? kind.rawValue.capitalized : title }
+}
+
 public enum WorkMoment: Sendable, Equatable, Decodable {
     public struct PR: Sendable, Equatable {
         public enum State: String, Sendable, Equatable { case open, merged, closed }
@@ -200,15 +243,17 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
     public var decisions: [WorkDecision]
     public var outcome: String?
     public var version: Int
+    /// What the Duck made, from the result moment (empty otherwise, and from a host that does not send it).
+    public var artifacts: [WorkArtifact]
 
     public init(
         id: String, postId: String, title: String, askedBy: WorkPerson, duck: WorkDuck, status: WorkCardStatus, stepCount: Int = 0,
         currentStep: String? = nil, files: [WorkFile] = [], startedAt: Int64 = 0, endedAt: Int64? = nil, moment: WorkMoment? = nil,
-        decisions: [WorkDecision] = [], outcome: String? = nil, version: Int = 1
+        decisions: [WorkDecision] = [], outcome: String? = nil, version: Int = 1, artifacts: [WorkArtifact] = []
     ) {
         self.id = id; self.postId = postId; self.title = title; self.askedBy = askedBy; self.duck = duck; self.status = status
         self.stepCount = stepCount; self.currentStep = currentStep; self.files = files; self.startedAt = startedAt; self.endedAt = endedAt
-        self.moment = moment; self.decisions = decisions; self.outcome = outcome; self.version = version
+        self.moment = moment; self.decisions = decisions; self.outcome = outcome; self.version = version; self.artifacts = artifacts
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -232,5 +277,13 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
         decisions = ((try? c.decode([WorkWire.Lenient<WorkDecision>].self, forKey: .decisions)) ?? []).compactMap(\.value)
         outcome = (try? c.decode(String.self, forKey: .outcome)).flatMap { $0.isEmpty ? nil : $0 }
         version = (try? c.decode(Int.self, forKey: .version)) ?? 0
+        // `moment.artifacts` of a result: read apart from the moment so its cases stay as they were; each bad entry is skipped.
+        if case .result? = moment, let m = try? c.nestedContainer(keyedBy: ArtifactKeys.self, forKey: .moment) {
+            artifacts = ((try? m.decode([WorkWire.Lenient<WorkArtifact>].self, forKey: .artifacts)) ?? []).compactMap(\.value)
+        } else {
+            artifacts = []
+        }
     }
+
+    private enum ArtifactKeys: String, CodingKey { case artifacts }
 }

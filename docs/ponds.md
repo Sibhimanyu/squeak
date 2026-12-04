@@ -1027,3 +1027,11 @@ web-safe fonts only.
   `done` post of that chat in the room carries them as `canvases: [{id, path, slug, title, artboards}]` (stored in
   `room_posts.canvases`; the Duck never writes it, a request body cannot set it). The Mac draws a card under the done line:
   the Owner's tap opens `path` like the Canvases list, a Member's opens the view-only bundle by `id` (the artifact wire id).
+
+### Room v3 on the Mac: zoom and artifacts
+
+A card's top opens its Duck's real chat in place (a layer above the feed that grows out of the card); Esc, the back button or a
+pinch out returns to the card. The feed keeps its scroll and rows underneath. While zoomed the right rail is that Duck's (Changes,
+Files, Review, Terminal) and "Open as tab" pins the chat as a tab. With the Room showing, a Duck clicked in the sidebar zooms its
+current card (open work first), else opens its tab. A result card may carry `moment.result.artifacts`
+(`{id, kind: canvas|screenshot|design, title, thumb?, openPath}`); the Mac shows them as chips that open the artifact tab.

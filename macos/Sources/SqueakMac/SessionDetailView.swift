@@ -790,7 +790,8 @@ struct SessionDetail: View {
         }
         .onChange(of: decisionPending) { _, pending in if !pending { composerExpanded = false } }
         .padding(.horizontal, Metrics.readingInset)
-        .frame(maxWidth: Metrics.readingColumn + 2 * Metrics.readingInset)
+        // The same column as the transcript above (`ContentColumn`): 780 centred, shrinking to fit beside a rail.
+        .frame(maxWidth: CGFloat(ContentColumn.frameMax(available: Double(viewportWidth))))
         .padding(.top, 8)
         .padding(.bottom, 8)
         .frame(maxWidth: .infinity)
