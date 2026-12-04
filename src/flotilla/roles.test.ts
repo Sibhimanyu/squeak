@@ -231,7 +231,8 @@ describe("Viewer, Member and the Owner", () => {
     expect((await A.service.view(pondId)).starts).toHaveLength(1);
     await A.service.changeRole(pondId, B.service.me.id, "viewer");
     expect((await A.service.view(pondId)).starts).toBeUndefined();
-    await expect(A.bridge.approveStart(pondId, "held3")).rejects.toThrow(/no longer a member/);
+    // D4: a Viewer is told the Viewers' sentence (409 stays), not "no longer a member".
+    await expect(A.bridge.approveStart(pondId, "held3")).rejects.toThrow(/Viewers can’t start Ducks/);
     await A.service.changeRole(pondId, B.service.me.id, "member");
     expect(startedChats).toHaveLength(1);
   });

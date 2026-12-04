@@ -7,7 +7,6 @@ import { decideStart, NO_PROJECT_HERE, planStart, type StartInput, type StartPat
 // The one start rule, every path. The expectations below are written out per path and never read from `decideStart`;
 // a change to any answer (D1 to D4 included) is a visible change in this file.
 
-const WATCH = "viewers only watch";
 const defaults = { agent: "claude" as const, model: "m" };
 
 const base = (over: Partial<StartInput>): StartInput => ({
@@ -115,14 +114,13 @@ describe("decideStart: named cells", () => {
     expect(agent({ policy: policyOf("room") }).refusal).toEqual({ reason: "policy", sentence: START_FROM_ROOM });
   });
 
-  it("D4: a Viewer's sentence by path, and which paths ask whether the project is held", () => {
-    const viewer = (path: StartPath) => decideStart(base({ path, role: "viewer", heldHere: false })).refusal;
-    expect(viewer("person")).toEqual({ reason: "viewer", sentence: VIEWERS_CANT_START });
-    expect(viewer("agent")).toEqual({ reason: "viewer", sentence: VIEWERS_CANT_START });
-    expect(viewer("request")).toEqual({ reason: "viewer", sentence: VIEWERS_CANT_START });
-    expect(viewer("replay")).toEqual({ reason: "viewer", sentence: WATCH });
-    expect(viewer("publish")).toEqual({ reason: "own-mac", sentence: OWN_THREADS_OFF });
-    // Only person and agent ask about the project: request and replay are the policy alone.
+  it("D4: a Viewer or unknown role is told VIEWERS_CANT_START on every path; only person and agent ask about held", () => {
+    for (const role of ["viewer", "admin", undefined])
+      for (const path of ["person", "agent", "request", "replay", "publish"] as const)
+        expect(decideStart(base({ path, role, heldHere: false, granted: true })).refusal, `${path} ${role}`).toEqual({
+          reason: "viewer",
+          sentence: VIEWERS_CANT_START,
+        });
     const unheld = (path: StartPath) => decideStart(base({ path, role: "owner", heldHere: false })).may;
     expect(["person", "agent", "request", "replay", "publish"].map((p) => unheld(p as StartPath))).toEqual([
       false,
@@ -131,6 +129,14 @@ describe("decideStart: named cells", () => {
       true,
       true,
     ]);
+  });
+
+  it("D4: request keeps the policy's own sentence only when it is the Room's, else the Viewers' sentence", () => {
+    expect(decideStart(base({ path: "request", policy: policyOf("room") })).refusal).toEqual({
+      reason: "policy",
+      sentence: START_FROM_ROOM,
+    });
+    expect(decideStart(base({ path: "request", role: "viewer" })).refusal?.sentence).toBe(VIEWERS_CANT_START);
   });
 
   it("request: the policy only; a Member under room is told the Room sentence and may ask", () => {
@@ -150,7 +156,7 @@ describe("decideStart: named cells", () => {
     expect(decideStart({ ...room, granted: true })).toMatchObject({ may: true, runsOn: "owner", where: "pond" });
     expect(decideStart({ ...room, granted: true, role: "viewer" })).toMatchObject({
       may: false,
-      refusal: { reason: "viewer", sentence: WATCH },
+      refusal: { reason: "viewer", sentence: VIEWERS_CANT_START },
     });
   });
 
@@ -191,9 +197,10 @@ describe("decideStart: the whole table", () => {
         if (role === "viewer") return no(VIEWERS_CANT_START);
         return role === "member" && room ? no(START_FROM_ROOM, true) : yes("owner");
       case "replay":
-        if (role === "viewer") return no(WATCH);
+        if (role === "viewer") return no(VIEWERS_CANT_START);
         return role === "member" && room && !granted ? no(START_FROM_ROOM, true) : yes("owner");
       case "publish":
+        if (role === "viewer") return no(VIEWERS_CANT_START);
         return role === "owner" || f.ownThreads ? yes("here") : no(OWN_THREADS_OFF);
     }
   }

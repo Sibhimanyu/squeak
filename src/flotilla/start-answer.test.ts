@@ -134,6 +134,62 @@ describe("one start answer", () => {
     expect(inside(A).pond(created.id).requests ?? []).toEqual([]);
   });
 
+  describe("D4: a Viewer is told VIEWERS_CANT_START on every start path", () => {
+    async function viewerPond() {
+      const A = mac("Sibhi");
+      const B = mac("Aarav");
+      const created = await A.createPond({ name: "Site", projectId: "p1", gitRemote: "git@github.com:a/s.git" });
+      await admitMember(A, B, created.id, "member");
+      await A.changeRole(created.id, B.me.id, "viewer");
+      await B.refresh(created.id);
+      return { A, B, id: created.id };
+    }
+
+    it("asking the Owner for a Duck (request and ask) says the Viewers' sentence", async () => {
+      const { B, id } = await viewerPond();
+      await expect(B.requestStart(id, { text: "go", agent: "claude", model: "m" })).rejects.toMatchObject({
+        status: 403,
+        message: VIEWERS_CANT_START,
+      });
+      await expect(
+        B.askOwner(id, { action: "start-duck", text: "go", agent: "claude", model: "m" }),
+      ).rejects.toMatchObject({ status: 403, message: VIEWERS_CANT_START });
+    });
+
+    it("the replay of an allowed request keeps its 409 and says the Viewers' sentence for a Viewer", async () => {
+      const { A, B, id } = await viewerPond();
+      const held = {
+        key: "req-viewer-0001",
+        requestId: "req-viewer-0001",
+        memberId: B.me.id,
+        name: "Aarav",
+        action: "start-duck",
+        agent: "claude",
+        model: "m",
+        text: "go",
+        at: Date.now(),
+        state: "allowed",
+      };
+      inside(A).pond(id).requests = [held] as never;
+      await expect(A.replayRequest(id, held.key)).rejects.toMatchObject({ status: 409, message: VIEWERS_CANT_START });
+      // Someone no longer in the Pond at all keeps the older sentence.
+      inside(A).pond(id).requests = [{ ...held, key: "req-gone-0001", memberId: "nobody" }] as never;
+      await expect(A.replayRequest(id, "req-gone-0001")).rejects.toMatchObject({
+        status: 409,
+        message: expect.stringContaining("no longer a member"),
+      });
+    });
+
+    it("the command path says it too, and a queued start from a Viewer is dropped without an answer", async () => {
+      const { A, B, id } = await viewerPond();
+      const from = { id: B.me.id, name: "Aarav", role: "viewer" as const };
+      expect(A.startAnswer(id, from, { ask: true })).toMatchObject({ where: "refuse", reason: VIEWERS_CANT_START });
+      expect(inside(A).threadHub.commandRefusal("start", A.startAnswer(id, from, { ask: true }).reason!)).toBe(
+        VIEWERS_CANT_START,
+      );
+    });
+  });
+
   it("the Owner's own device starts at once only when the answer is this-mac", async () => {
     const A = mac("Sibhi");
     const created = await A.createPond({ name: "Site", projectId: "p1", gitRemote: "git@github.com:a/s.git" });

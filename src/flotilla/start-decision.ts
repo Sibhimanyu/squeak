@@ -1,6 +1,8 @@
 import {
   decide,
   DEFAULT_POLICY,
+  START_FROM_ROOM,
+  TALK_IN_ROOM,
   VIEWERS_CANT_START,
   type Actor,
   type Decision,
@@ -23,12 +25,10 @@ import { OWN_THREADS_OFF } from "./sentences.js";
  *  - `publish` `ThreadHub.publishThread`, a Member's own-Mac thread being shared.
  *
  * Policy never lives here: every allow or deny comes from `decide` (src/shared/pond-policy.ts, docs/adr/0006). What this
- * module adds is the Mac side of the question (is the project held, can it be cloned, which Mac runs it) and the
- * differences between the paths, each pinned in `start-decision.test.ts`:
- *
- *  - D4: a Viewer or unknown role is refused on every path, but the sentence and the checks that come first differ:
- *    `person`/`agent`/`request` say VIEWERS_CANT_START, `replay` says the policy's own sentence; only `person`
- *    asks whether the project is held.
+ * module adds is the Mac side of the question (is the project held, can it be cloned, which Mac runs it). The paths
+ * share one wording: a Viewer or unknown role is told VIEWERS_CANT_START on every path, and the Room-first refusal keeps
+ * the policy's own sentence. Only `person` (and so `agent`) asks whether the project is held; `request` and `replay` are
+ * the policy alone. Pinned in `start-decision.test.ts`.
  *
  * Pure: it reads its input and calls `decide`. This module never reads a Pond.
  */
@@ -144,13 +144,14 @@ export function decideStart(input: StartInput): StartVerdict {
     case "agent":
       return person(input, actor, policy, role, defaults);
     case "request": {
-      // Disagreement D4 kept: a Member's ask to the Owner's Mac checks the policy only (no held, local or own-Mac facts).
+      // The policy only (no held, local or own-Mac facts). A refusal keeps the policy's own sentence when it is the Room's;
+      // anything else (a Viewer) says VIEWERS_CANT_START.
       const verdict = decide(actor, "start-duck", direct, policy);
       if (verdict.ok) return allowed("owner", null);
-      return verdict.askable === true ? fromDecision(verdict) : refused("viewer", VIEWERS_CANT_START);
+      const room = verdict.reason === START_FROM_ROOM || verdict.reason === TALK_IN_ROOM;
+      return room ? fromDecision(verdict) : refused("viewer", VIEWERS_CANT_START);
     }
     case "replay": {
-      // Disagreement D4 kept: the replay says the policy's own sentence for a Viewer too (no VIEWERS_CANT_START).
       const verdict = decide(
         actor,
         "start-duck",
@@ -158,13 +159,11 @@ export function decideStart(input: StartInput): StartVerdict {
         policy,
       );
       if (verdict.ok) return allowed("owner", null);
-      return {
-        ...fromDecision(verdict),
-        refusal: { reason: role === "viewer" ? "viewer" : "policy", sentence: verdict.reason },
-      };
+      return role === "viewer" ? refused("viewer", VIEWERS_CANT_START) : fromDecision(verdict);
     }
     case "publish": {
       // A Member's own-Mac thread is shared only by the Owner, or where their own Ducks run on their Mac (Git Pond, Beta).
+      if (role === "viewer") return refused("viewer", VIEWERS_CANT_START);
       if (role === "owner" || input.ownThreads === true) return allowed("here", null);
       return refused("own-mac", OWN_THREADS_OFF);
     }

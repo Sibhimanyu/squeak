@@ -6,9 +6,9 @@ import { type AnswerChoice, type AskableAction, DECLINE_REASON_MAX, type MemberA
 import { newKey, randomId, memberIdOf } from "./crypto.js";
 import { grantedLine } from "../native/room-voice.js";
 import type { IdempotencyLedger } from "./idempotency.js";
-import { type Action, type Context, type PondPolicy } from "./permissions.js";
+import { type Action, type Context, type PondPolicy, VIEWERS_CANT_START } from "./permissions.js";
 import type { StartPath, StartVerdict } from "./start-decision.js";
-import { isOwnerMember, isPlainMember, type PondStanding } from "./pond-standing.js";
+import { isOwnerMember, isPlainMember, isViewerMember, type PondStanding } from "./pond-standing.js";
 import type { PondRegistry } from "./pond-registry.js";
 import type {
   AccessRequest,
@@ -45,6 +45,9 @@ const PENDING_STARTS_PER_MEMBER = 10;
 const PENDING_START_LIFE_MS = 24 * 60 * 60_000;
 /** A decline blocks asking the same action again for this long (docs/ponds.md, "Access requests"). */
 const DECLINE_BLOCK_MS = 24 * 60 * 60_000;
+/** A held start whose person is a Viewer now says the Viewers' sentence; one who is gone says the older `fallback`. */
+const heldSentence = (from: { role?: unknown } | undefined, action: AskableAction, fallback: string): string =>
+  from && action === "start-duck" && isViewerMember(from) ? VIEWERS_CANT_START : fallback;
 /** What `decide` needs to judge an ask: where a Duck is asked from, or a thread nobody in particular started. */
 const askContext = (action: AskableAction): Context =>
   action === "start-duck" ? { via: "direct" } : { thread: { starter: "", private: false } };
@@ -175,7 +178,11 @@ export class StartQueue {
     const ctx = askContext(input.action);
     const refusal = this.host.standing(pond).can(input.action, ctx);
     if (refusal === true) throw new FlotillaError("You can do that without asking.", 400);
-    if (!this.host.standing(pond).askable(input.action, ctx)) throw new FlotillaError(refusal, 403);
+    if (!this.host.standing(pond).askable(input.action, ctx)) {
+      // A Duck is refused with the start rule's own sentence (a Viewer is told so), never the bare policy reason.
+      const start = input.action === "start-duck" ? this.host.startDecision(pondId, { path: "request" }) : null;
+      throw new FlotillaError(start?.refusal?.sentence ?? refusal, 403);
+    }
     const owner = members.get(memberIdOf(pond.ownerKey));
     if (!owner) throw new FlotillaError("Can't reach Squeak's cloud.", 503);
     const text = input.text.trim();
@@ -586,7 +593,10 @@ export class StartQueue {
     this.host.save();
     this.host.changed(pondId);
     if (!from || !isPlainMember(from)) {
-      throw new FlotillaError(`${found.name} is no longer a member, so that duck was dropped.`, 409);
+      throw new FlotillaError(
+        heldSentence(from, found.action, `${found.name} is no longer a member, so that duck was dropped.`),
+        409,
+      );
     }
     return { ...found, name: this.host.shownName(pond, from), state: "allowed" };
   }
@@ -675,7 +685,10 @@ export class StartQueue {
       pond.requests = (pond.requests ?? []).filter((r) => r !== found);
       this.host.save();
       this.host.changed(pondId);
-      throw new FlotillaError(`${found.name} is no longer a member, so that request was dropped.`, 409);
+      throw new FlotillaError(
+        heldSentence(from, found.action, `${found.name} is no longer a member, so that request was dropped.`),
+        409,
+      );
     }
     // Settled before anything is awaited: a second answer to the same request sees it answered.
     found.state = "allowed";
@@ -743,7 +756,8 @@ export class StartQueue {
     if (!found) throw new FlotillaError("That request is no longer waiting.", 404);
     if (found.state !== "allowed" || found.replayed) throw new FlotillaError("That request already ran.", 409);
     const from = members.get(found.memberId);
-    if (!from || !isPlainMember(from)) throw new FlotillaError(`${found.name} is no longer a member.`, 409);
+    if (!from || !isPlainMember(from))
+      throw new FlotillaError(heldSentence(from, found.action, `${found.name} is no longer a member.`), 409);
     const replayer = this.replayer;
     if (!replayer) throw new FlotillaError("This Mac can't run that right now.", 503);
     if (found.action === "start-duck" && (!found.agent || !found.model))
