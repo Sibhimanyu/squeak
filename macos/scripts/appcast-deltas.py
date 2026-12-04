@@ -67,7 +67,7 @@ def generate(directory, version, build):
     full = directory / f"Squeak-{version}.dmg"
     with tempfile.TemporaryDirectory(prefix="deltas-", dir=directory) as temp:
         # One generator run per baseline, all at once: Sparkle makes its patches one after another (~70 s each), so five in
-        # one run took ~6 min. Each stage holds only the new ZIP and one older one. The DMG also contains the uninstaller
+        # one run took ~6 min; the newest goes first (see below). Each stage holds only the new ZIP and one older one. The DMG also contains the uninstaller
         # app; Sparkle's generator needs the single-app ZIPs, and only its delta enclosures are merged into our DMG feed.
         def one(index_and_archive):
             index, archive = index_and_archive
@@ -77,13 +77,20 @@ def generate(directory, version, build):
                 os.link(a, stage / a.name)
             subprocess.run([str(tool), "--ed-key-file", str(key), "--download-url-prefix", PREFIX,
                             "--versions", build, "--maximum-deltas", "1", str(stage)], check=True)
-            item = next(i for i in ET.parse(stage / "appcast.xml").getroot().findall("./channel/item")
-                        if i.findtext(S + "version") == build)
+            item = next((i for i in ET.parse(stage / "appcast.xml").getroot().findall("./channel/item")
+                         if i.findtext(S + "version") == build), None)
+            if item is None:
+                raise RuntimeError(f"Sparkle wrote no {build} item for the patch from {archive.name}")
             found = item.find(S + "deltas")
             return [(stage, e) for e in ([] if found is None else found.findall("enclosure"))]
 
-        with ThreadPoolExecutor(max_workers=len(previous)) as pool:
-            made = [pair for result in pool.map(one, enumerate(previous)) for pair in result]
+        # Sparkle unpacks the new archive into one shared cache folder (~/Library/Caches/Sparkle_generate_appcast, no
+        # option to move it); parallel first runs raced on it and one wrote no item. The newest baseline goes first and
+        # fills that cache; the others then only unpack their own archives.
+        jobs = list(enumerate(previous))
+        made = one(jobs[0])
+        with ThreadPoolExecutor(max_workers=max(1, len(jobs) - 1)) as pool:
+            made += [pair for result in pool.map(one, jobs[1:]) for pair in result]
         if not made:
             print("delta updates: Sparkle found no suitable smaller patches; keeping the full download")
             return
