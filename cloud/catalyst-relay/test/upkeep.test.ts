@@ -277,6 +277,25 @@ describe("per-Pond and per-Mac jobs (daily)", () => {
     });
   });
 
+  it("a feed with a gap and no floor pages normally; reset needs a floor and a cursor below it", async () => {
+    const w = world();
+    const feed = createFeed(w.store);
+    const row = (n: number) => JSON.stringify({ seq: n, kind: "pond", id: "p", doc: {}, at: 1 });
+    // Seq 2 was taken but its row never written.
+    for (const n of [1, 3, 4]) await w.store.put(`feed/${pond(1)}`, String(n).padStart(12, "0"), row(n));
+    const gap = await feed.changes(pond(1), 1, 100);
+    expect(gap.reset).toBeUndefined();
+    expect(gap.changes.map((c: { seq: number }) => c.seq)).toEqual([3, 4]);
+    // Pruned: floor is the highest deleted seq.
+    for (const n of [5, 6]) await w.store.put(`feed/${pond(1)}`, String(n).padStart(12, "0"), row(n));
+    expect(await feed.prune(pond(1), 10, 2)).toBe(2);
+    expect(await w.store.get("feedfloor", pond(1))).toBe("3");
+    expect(await feed.changes(pond(1), 2, 100)).toMatchObject({ reset: true, next: 6 });
+    const atFloor = await feed.changes(pond(1), 3, 100);
+    expect(atFloor.reset).toBeUndefined();
+    expect(atFloor.changes.map((c: { seq: number }) => c.seq)).toEqual([4, 5, 6]);
+  });
+
   it("the hourly run leaves the Pond and Mac walks to the daily one", async () => {
     const w = world();
     const r = await w.run({ job: "hourly" });

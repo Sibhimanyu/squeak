@@ -4,6 +4,7 @@ module.exports = {
   // Partitions of the squeak_docs store.
   FEED_PK: "feed",
   HEAD_PK: "feedhead",
+  FLOOR_PK: "feedfloor",
   ACCT_PONDS_PK: "acctponds",
   AVATAR_PK: "avatars",
   NAMES_PK: "names",

@@ -238,6 +238,7 @@ describe("the relay: a channel write is stamped and announced", () => {
     // The retention job (upkeep.js) removed seqs 1 and 2.
     store.rows.delete(`feed/${MAC}\u0000000000000001`);
     store.rows.delete(`feed/${MAC}\u0000000000000002`);
+    store.rows.set(`feedfloor\u0000${MAC}`, "2");
     const behind = await call(relay, "GET", `/changes?pond=${MAC}&since=1`);
     expect(behind.status).toBe(200);
     expect(behind.json).toEqual({ reset: true, changes: [], next: 4, more: false });
