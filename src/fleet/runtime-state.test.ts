@@ -383,6 +383,23 @@ describe("/state pondMemory (10.3)", () => {
   });
 });
 
+describe("/state deskGlance (27.1)", () => {
+  type Glance = { mood: string; rooms: Array<{ pondId: string; unread: number; mentions: number }> };
+
+  it("is always present, carries the Rooms the host reported, and reads asleep on an empty fleet", () => {
+    const state = buildState(monitor, { roomUnread: () => ({ p1: { unread: 2, mentions: 1 } }) }) as {
+      deskGlance: Glance;
+    };
+    expect(state.deskGlance.rooms).toEqual([{ pondId: "p1", unread: 2, mentions: 1 }]);
+    expect(buildState(monitor)).toHaveProperty("deskGlance.rooms", []);
+  });
+
+  it("reads offline when the host does not answer", () => {
+    const state = buildState(monitor, { hostReachable: () => false }) as { deskGlance: Glance };
+    expect(state.deskGlance.mood).toBe("offline");
+  });
+});
+
 describe("PondStreamsFeed", () => {
   const wire = (id: string): PondStreamWire => ({
     id,

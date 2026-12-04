@@ -7,6 +7,7 @@ import { updateGate } from "../cloud/client-version.js";
 import { activeLocation, createCloudStore, readCloudConfig } from "../cloud/config.js";
 import type { CloudLocation } from "../cloud/location.js";
 import { Artifacts } from "../native/artifacts.js";
+import { repoStates } from "../native/repo-state.js";
 import type { HostEvent } from "../native/host.js";
 import type { SessionHost } from "../native/host.js";
 import type { ChatStarter } from "../native/chat-starter.js";
@@ -262,6 +263,8 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
     remoteOf: async (projectId, rootPath) => {
       const root = (projectId ? deps.store.getProject(projectId)?.rootPath : null) ?? rootPath;
       if (!root) return null;
+      const onDisk = repoStates.remoteUrl(root);
+      if (onDisk !== undefined) return onDisk || null;
       try {
         return (await git(root, ["remote", "get-url", "origin"])).trim() || null;
       } catch {
@@ -274,7 +277,8 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
       let project = null as ReturnType<NativeStore["listProjects"]>[number] | null;
       for (const p of deps.store.listProjects()) {
         try {
-          if (normalizeRemote(await git(p.rootPath, ["remote", "get-url", "origin"])) === want) {
+          const onDisk = repoStates.remoteUrl(p.rootPath);
+          if (normalizeRemote(onDisk ?? (await git(p.rootPath, ["remote", "get-url", "origin"]))) === want) {
             project = p;
             break;
           }

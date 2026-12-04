@@ -18,14 +18,14 @@ private let noRoute: [String: String] = [
 
 /// The files of each family, relative to `Sources/SqueakMacCore`. The first nine are `NativeHostClient+<family>.swift`.
 private let filesOf: [NativeRoute.Family: [String]] = [
-    .sessions: ["Adapters/NativeHostClient+Sessions.swift"], .ducks: ["Adapters/NativeHostClient+Ducks.swift"],
+    .sessions: ["Adapters/NativeHostClient+Sessions.swift", "Adapters/NativeSessionId.swift"], .ducks: ["Adapters/NativeHostClient+Ducks.swift"],
     .review: ["Adapters/NativeHostClient+Review.swift"], .queue: ["Adapters/NativeHostClient+Queue.swift"],
     .projects: ["Adapters/NativeHostClient+Projects.swift"], .workspaces: ["Adapters/NativeHostClient+Workspaces.swift"],
     .backlog: ["Adapters/NativeHostClient+Backlog.swift"], .memory: ["Adapters/NativeHostClient+Memory.swift"], .settings: ["Adapters/NativeHostClient+Settings.swift"],
     .events: ["Adapters/NativeHostClient+Events.swift"],
     .git: ["Adapters/NativeGit.swift", "Adapters/NativeDiskCleanup.swift"], .notebook: ["Adapters/NativeNotebook.swift"],
     .history: ["Adapters/NativeHistory.swift"], .search: ["Policy/ChatHistory.swift"],
-    .ponds: ["Ponds/Canvases.swift", "Ponds/CanvasEdit.swift", "Ponds/Artifacts.swift", "Ponds/HostPondChanges.swift", "Ponds/ShowRequests.swift"],
+    .ponds: ["Ponds/Canvases.swift", "Ponds/CanvasEdit.swift", "Ponds/Artifacts.swift", "Ponds/HostPondChanges.swift", "Ponds/ShowRequests.swift", "Ponds/RepoEvents.swift"],
 ]
 
 private func read(_ relative: String) throws -> String {

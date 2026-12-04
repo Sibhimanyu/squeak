@@ -73,12 +73,12 @@ import Testing
         #expect(back.text(for: a) == "hello")
         #expect(back.text(for: nil) == "before any chat")
     }
-    @Test func sentClearsTheSavedEntry() {
+    @Test func clearingTheTextClearsTheSavedEntry() {
         let a = SessionKey(provider: "squeak", hostSessionId: "squeak-native:a")
         var drafts = ComposerDrafts()
         drafts.stash("hi", for: a)
         let before = drafts.entries
-        drafts.sent("hi", to: a)
+        drafts.stash("", for: a)
         let change = DraftSync.changes(old: before, new: drafts.entries)
         #expect(change.clear == [a])
         #expect(change.save.isEmpty)

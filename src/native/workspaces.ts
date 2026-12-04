@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { cloneFiles, cloneFolders, planClones, startsWithNpmCi, type CloneOptions } from "./clone-deps.js";
 import { resolveSettings, type ResolvedSettings } from "./project-settings.js";
+import { repoStates } from "./repo-state.js";
 import { freePortBlock, LogBuffer, nextPortBlock, runScript, scriptEnv, type RunningScript } from "./scripts.js";
 import type { SetUpCopies } from "./set-up-copies.js";
 import type { NativeStore } from "./store.js";
@@ -209,10 +210,14 @@ export class WorkspaceManager extends EventEmitter {
       const project = this.store.getProject(ws.projectId);
       let status: StreamGit = "ok";
       if (project && project.kind === "git" && fs.existsSync(project.rootPath)) {
+        // The ref files answer without a process; git is asked only when they cannot (the reftable format).
+        const have = ws.branch ? repoStates.hasBranch(project.rootPath, ws.branch) : true;
         const branchGone =
           !!ws.branch &&
-          (await tryGitAsync(project.rootPath, ["show-ref", "--verify", "--quiet", `refs/heads/${ws.branch}`])) ===
-            null;
+          (have !== null
+            ? !have
+            : (await tryGitAsync(project.rootPath, ["show-ref", "--verify", "--quiet", `refs/heads/${ws.branch}`])) ===
+              null);
         const folderGone = !fs.existsSync(ws.path);
         if (branchGone && folderGone) status = "gone";
         else if (branchGone) status = "branch-deleted";

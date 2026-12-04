@@ -161,12 +161,12 @@ public enum PondMembers {
     /// The roles an owner may change someone to (not the owner's own).
     public static func rolesToChangeTo(_ m: FlockMember, can: PondCan? = nil) -> [PondRole] {
         guard (can ?? PondCan()).allows(.changeRole) else { return [] }
-        return m.role == .owner || m.you ? [] : [PondRole.member, .viewer].filter { $0 != m.role }
+        return m.fixed || m.you ? [] : [PondRole.member, .viewer].filter { $0 != m.role }
     }
 
     /// The per-person menu for one member (role and the two overrides), from what the daemon says the signed-in person may do.
     public static func menu(for m: FlockMember, owner: PondCan) -> PondPermissions.PersonMenu? {
-        PondPermissions.personMenu(owner: owner, you: m.you, connecting: false, currentRole: m.role)
+        PondPermissions.personMenu(owner: owner, you: m.you, connecting: false, fixed: m.fixed)
     }
 
     /// Which machine a member is on: "Aarav\u{2019}s MacBook", "Web", or nil.
@@ -363,7 +363,7 @@ public enum PondSidebar {
     public static func joinedNames(_ ponds: [PondSummary], existing: [String]) -> [String] {
         let have = Set(existing.map { $0.lowercased() })
         var seen = Set<String>()
-        return ponds.filter { $0.state == .active && $0.projectId == nil && !$0.local }
+        return ponds.filter { $0.state == .active && $0.projectId == nil && $0.sharingState != .local }
             .map(\.name).filter { !have.contains($0.lowercased()) && seen.insert($0.lowercased()).inserted }
     }
 

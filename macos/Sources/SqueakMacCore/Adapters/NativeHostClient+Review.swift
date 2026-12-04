@@ -37,35 +37,35 @@ extension NativeHostClient {
     }
 
     /// The chat's allow rules, oldest first; nil when the host does not have the route (404).
-    public func rules(id: String) async throws -> [NativeRule]? {
+    public func rules(id: NativeSessionId) async throws -> [NativeRule]? {
         do { return try await decode(Rules.self, try await call(NativeRoutes.ruleList, id)).rules }
         catch NativeHostError.http(404, _) { return nil }
     }
 
-    public func removeRule(id: String, ruleId: String) async throws {
+    public func removeRule(id: NativeSessionId, ruleId: String) async throws {
         _ = try await call(NativeRoutes.ruleRemove, id, ruleId)
     }
 
-    public func openRequests(id: String) async throws -> [NativeRequest] {
+    public func openRequests(id: NativeSessionId) async throws -> [NativeRequest] {
         try await decode(Requests.self, try await call(NativeRoutes.requestList, id)).requests
     }
 
     /// The chat's open review comments (optionally one file's), in file and line order.
-    public func comments(id: String, file: String? = nil) async throws -> [NativeComment] {
+    public func comments(id: NativeSessionId, file: String? = nil) async throws -> [NativeComment] {
         var query = ""
         if let file, let q = file.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) { query = "?file=\(q)" }
         return try await decode(Comments.self, try await call(NativeRoutes.commentList, id, query: query)).comments
     }
 
     @discardableResult
-    public func addComment(id: String, file: String, line: Int, body: String) async throws -> NativeComment {
+    public func addComment(id: NativeSessionId, file: String, line: Int, body: String) async throws -> NativeComment {
         let data = try await call(
             NativeRoutes.commentAdd, id,
             body: .object(["file": .string(file), "line": .number(Double(line)), "body": .string(body)]))
         return try decode(OneComment.self, data).comment
     }
 
-    public func resolveComment(id: String, commentId: String) async throws {
+    public func resolveComment(id: NativeSessionId, commentId: String) async throws {
         _ = try await call(NativeRoutes.commentResolve, id, commentId, body: .object([:]))
     }
 }

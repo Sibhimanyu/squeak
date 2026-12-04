@@ -17,6 +17,8 @@ export interface PeopleMember {
   online: boolean;
   lastSeenAt: number | null;
   you: boolean;
+  /** The Owner's row: its role cannot be changed and it cannot be removed. Decided here; surfaces draw it. */
+  fixed: boolean;
   connecting?: true;
 }
 
@@ -41,6 +43,7 @@ export function buildPeople(members: MemberView[], invites: InviteRecord[]): Peo
     online: m.online,
     lastSeenAt: m.lastSeenAt ?? null,
     you: m.you,
+    fixed: m.fixed ?? m.role === "owner",
   }));
   const known = new Set(members.map((m) => m.email?.toLowerCase()).filter((e): e is string => !!e));
   for (const i of invites) {
@@ -53,6 +56,7 @@ export function buildPeople(members: MemberView[], invites: InviteRecord[]): Peo
       online: false,
       lastSeenAt: null,
       you: false,
+      fixed: false,
       connecting: true,
     });
   }

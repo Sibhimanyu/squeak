@@ -1,9 +1,16 @@
 name: CI
 
 on:
-  # Every branch: a break shows on push, not when ship.sh runs CI on the live checkout.
+  # master pushes: ship.sh runs on master, so a break shows here first. Branches are covered by their pull request;
+  # running both on every commit doubled the macOS queue and the "run failed" emails.
   push:
+    branches: [master]
   pull_request:
+
+# A newer commit on a PR cancels the older run. Master pushes always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ci:

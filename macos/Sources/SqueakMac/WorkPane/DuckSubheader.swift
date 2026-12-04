@@ -66,10 +66,8 @@ struct DuckSubheader: View {
         if !model.focus.access.showsCode {
             EmptyView() // a remote Pond keeps no code chrome
         } else {
-            HStack(spacing: Space.xs) {
-                ForEach(DuckStreams.chips(streams)) { chip in StreamChip(chip: chip) }
-            }
-            .fixedSize().layoutPriority(-1)
+            // Takes the width the rest of the row leaves; chips that do not fit go behind "+N" (never clipped, never scrolled).
+            StreamChipRow(chips: DuckStreams.chips(streams)).layoutPriority(-1)
         }
     }
 
@@ -116,6 +114,87 @@ struct DuckSubheader: View {
     }
 }
 
+private enum StreamChipWidths: PreferenceKey {
+    static let defaultValue: [String: CGFloat] = [:]
+    static func reduce(value: inout [String: CGFloat], nextValue: () -> [String: CGFloat]) { value.merge(nextValue()) { $1 } }
+}
+
+private struct StreamRowWidth: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// The Duck's Stream chips on one row that never clips. Flow: the person reads which Streams the Duck is in now; when the width
+/// cannot hold them all, the rest sit behind a "+N" chip whose menu opens the same Changes as a chip (DESIGN.md 8.12). The
+/// fitting is `StreamChipFit` (SqueakMacCore); this view only measures the chips (hidden, offscreen of layout) and draws.
+private struct StreamChipRow: View {
+    let chips: [DuckStreamChip]
+    @Environment(AppModel.self) private var model
+    @State private var widths: [String: CGFloat] = [:]
+    @State private var available: CGFloat = 0
+    private static let plusId = "+"
+
+    private var shown: Int {
+        let measured = chips.map { Double(widths[$0.id] ?? 0) }
+        return StreamChipFit.visibleCount(
+            widths: measured, overflowWidth: Double(widths[Self.plusId] ?? 0), spacing: Double(Space.xs), available: Double(available))
+    }
+
+    var body: some View {
+        let n = shown
+        HStack(spacing: Space.xs) {
+            ForEach(chips.prefix(n)) { chip in StreamChip(chip: chip) }
+            if n < chips.count { overflow(Array(chips.dropFirst(n))) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GeometryReader { g in Color.clear.preference(key: StreamRowWidth.self, value: g.size.width) })
+        .onPreferenceChange(StreamRowWidth.self) { available = $0 }
+        .background(alignment: .leading) {
+            // Every chip and the widest "+N" at their natural width, for measuring only.
+            HStack(spacing: Space.xs) {
+                ForEach(chips) { chip in
+                    StreamChip(chip: chip).background(GeometryReader { g in Color.clear.preference(key: StreamChipWidths.self, value: [chip.id: g.size.width]) })
+                }
+                StreamPlusLabel(text: StreamChipFit.overflowLabel(hidden: chips.count))
+                    .background(GeometryReader { g in Color.clear.preference(key: StreamChipWidths.self, value: [Self.plusId: g.size.width]) })
+            }
+            .fixedSize().hidden().allowsHitTesting(false).accessibilityHidden(true)
+        }
+        .onPreferenceChange(StreamChipWidths.self) { widths = $0 }
+    }
+
+    /// "+N": a menu of the Streams that did not fit. Picking one is the same as tapping its chip.
+    private func overflow(_ rest: [DuckStreamChip]) -> some View {
+        SqueakMenu {
+            ForEach(rest) { chip in
+                Button {
+                    StreamChip.openChanges(chip, model: model)
+                } label: {
+                    HStack(spacing: 6) {
+                        Lucide(.gitBranch, size: 11, color: Theme.muted)
+                        Text(verbatim: chip.label).font(Typo.code)
+                    }
+                }
+            }
+        } label: {
+            StreamPlusLabel(text: StreamChipFit.overflowLabel(hidden: rest.count))
+        }
+        .help("\(rest.count) more \(rest.count == 1 ? "Stream" : "Streams"): " + rest.map(\.label).joined(separator: ", "))
+        .accessibilityLabel("\(rest.count) more \(rest.count == 1 ? "Stream" : "Streams")")
+    }
+}
+
+/// The "+N" chip's face: the Stream chips' ghost shape (26pt capsule, `Typo.code`, `muted`), a light fill so it reads as a control.
+private struct StreamPlusLabel: View {
+    let text: String
+    var body: some View {
+        Text(verbatim: text).font(Typo.code).foregroundStyle(Theme.muted).fixedSize()
+            .padding(.horizontal, 10).frame(height: 26)
+            .background(Theme.selected.opacity(0.6), in: Capsule())
+            .contentShape(Capsule())
+    }
+}
+
 /// One Stream chip in a Duck's subheader. Flow: the person sees which Stream the Duck works in and clicks the chip to read what
 /// changed there: the rail's Changes list opens narrowed to that Stream ("Pond": the Pond's own folder). The label is never cut.
 private struct StreamChip: View {
@@ -123,11 +202,15 @@ private struct StreamChip: View {
     @Environment(AppModel.self) private var model
     @State private var hovering = false
 
+    static func openChanges(_ chip: DuckStreamChip, model: AppModel) {
+        if WorkPaneActions.showRail(.changes, model: model) {
+            RailPopoverState.shared.showChanges(chip.workspaceId.map(RailChangeFilter.stream) ?? .pond)
+        }
+    }
+
     var body: some View {
         Button {
-            if WorkPaneActions.showRail(.changes, model: model) {
-                RailPopoverState.shared.showChanges(chip.workspaceId.map(RailChangeFilter.stream) ?? .pond)
-            }
+            Self.openChanges(chip, model: model)
         } label: {
             HStack(spacing: 4) {
                 if !chip.isPond { Lucide(.gitBranch, size: 11, color: Theme.muted) }

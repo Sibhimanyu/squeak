@@ -78,23 +78,6 @@ struct NotificationTests {
 
     private func key(_ id: String) -> SessionKey { makeSession(id, state: .working).key }
 
-    @Test func aClickedNotificationsChatBeatsLastUsedAndNeedsYou() {
-        let target = ComposerRouting.target(explicit: key("n"), lastUsed: key("l"), needsYou: [key("y")], canSend: { _ in true })
-        #expect(target == key("n"))
-    }
-
-    @Test func aStaleNotificationTargetIsKeptNotReplaced() {
-        let target = ComposerRouting.target(explicit: key("gone"), lastUsed: key("l"), needsYou: [key("y")], canSend: { $0 != key("gone") })
-        #expect(target == key("gone"))
-    }
-
-    @Test func withoutAnExplicitTargetLastUsedThenNeedsYou() {
-        #expect(ComposerRouting.target(explicit: nil, lastUsed: key("l"), needsYou: [key("y")], canSend: { _ in true }) == key("l"))
-        let skip = ComposerRouting.target(explicit: nil, lastUsed: key("l"), needsYou: [key("x"), key("y")], canSend: { $0 == key("y") })
-        #expect(skip == key("y"))
-        #expect(ComposerRouting.target(explicit: nil, lastUsed: nil, needsYou: [], canSend: { _ in true }) == nil)
-    }
-
     @Test func draftsStayWithTheirChat() {
         var drafts = ComposerDrafts()
         drafts.stash("for a", for: key("a"))
@@ -105,58 +88,12 @@ struct NotificationTests {
         #expect(drafts.text(for: key("a")).isEmpty)
     }
 
-    @Test func aSentDraftIsForgottenButANewerOneSurvives() {
-        var drafts = ComposerDrafts()
-        drafts.stash("hello", for: key("a"))
-        drafts.sent("hello", to: key("a"))
-        #expect(drafts.text(for: key("a")).isEmpty)
-        drafts.stash("hello again", for: key("a"))
-        drafts.sent("hello", to: key("a"))
-        #expect(drafts.text(for: key("a")) == "hello again")
-    }
-
-    @Test func textTypedBeforeAnyChatSurvivesHidingAndGoesToTheFirstChatChosen() {
+    @Test func textWithNoChatKeepsItsOwnSlot() {
         var drafts = ComposerDrafts()
         drafts.stash("typed early", for: nil)
         #expect(drafts.text(for: nil) == "typed early")
         #expect(drafts.text(for: key("a")).isEmpty)
-        #expect(drafts.choose(key("a"), from: nil, current: "typed early") == "typed early")
-        #expect(drafts.text(for: nil).isEmpty) // moved, not copied
-    }
-
-    @Test func choosingAChatKeepsBothTheCarriedTextAndItsOwnDraft() {
-        var drafts = ComposerDrafts()
-        drafts.stash("old draft", for: key("a"))
-        #expect(drafts.choose(key("a"), from: nil, current: "new") == "old draft\n\nnew")
-        #expect(drafts.choose(key("b"), from: nil, current: "  ").isEmpty)
-    }
-
-    @Test func switchingChatsSwapsDraftsAndKeepsEachSeparate() {
-        var drafts = ComposerDrafts()
-        drafts.stash("for b", for: key("b"))
-        #expect(drafts.choose(key("b"), from: key("a"), current: "for a") == "for b")
-        #expect(drafts.text(for: key("a")) == "for a")
-        #expect(drafts.choose(key("b"), from: key("b"), current: "same") == "same")
-    }
-
-    @Test func aLateAcceptedSendClearsTheSameTextRestoredInTheSameChatOnly() {
-        func settle(target: SessionKey?, text: String, accepted: Bool, started: Int = 1, current: Int = 3) -> ComposerDrafts.Settlement {
-            ComposerDrafts.settlement(sent: "hi", to: key("a"), startedEpoch: started, currentEpoch: current, target: target, text: text, accepted: accepted)
-        }
-        #expect(settle(target: key("a"), text: "hi", accepted: true).clearText)
-        #expect(!settle(target: key("a"), text: "hi", accepted: true).adoptResult) // never closes or reports for a reopened composer
-        #expect(!settle(target: key("a"), text: "hi edited", accepted: true).clearText)
-        #expect(!settle(target: key("b"), text: "hi", accepted: true).clearText)
-        #expect(settle(target: key("a"), text: "hi", accepted: true, started: 3).adoptResult)
-    }
-
-    @Test func aLateFailureOnlyInformsTheSameRestoredText() {
-        func adopt(target: SessionKey?, text: String) -> Bool {
-            ComposerDrafts.settlement(sent: "hi", to: key("a"), startedEpoch: 1, currentEpoch: 2, target: target, text: text, accepted: false).adoptResult
-        }
-        #expect(adopt(target: key("a"), text: "hi"))
-        #expect(!adopt(target: key("b"), text: "hi"))
-        #expect(!adopt(target: key("a"), text: "other"))
+        #expect(ComposerDrafts(entries: drafts.entries).text(for: nil) == "typed early")
     }
 
     @Test func aNotificationResponseOpensItsChatUnlessDismissedOrMalformed() {

@@ -2,7 +2,15 @@
 // writers the Owner's Mac uses, Node-free so the daemon and the web read the same bytes. Must not import node:*,
 // src/flotilla, src/native or src/remote; only src/shared. `flotilla/room-sync.ts` re-exports these.
 
-import { readEmoji, readMemberAct, readRoomCard, type MemberAct, type RoomCard } from "./pond-documents.js";
+import {
+  legacyRoomCard,
+  readEmoji,
+  readMemberAct,
+  readRoomCard,
+  ROOM_CARD_LIMITS,
+  type MemberAct,
+  type RoomCard,
+} from "./pond-documents.js";
 import { DOC_ID, readKey, TASK_STATES, type TaskState } from "./pond-wire.js";
 
 export type RoomPostKind = "working" | "done" | "needs" | "message" | "handoff" | "plan";
@@ -153,6 +161,11 @@ export interface TaskDocumentRef {
   title: string;
   updatedAt: number;
 }
+/** Spec 29: a Task card's Milestones as drawn: at most `ROOM_CARD_LIMITS.points` points (newest last, "Next: ..." last), older ones behind Details. */
+export interface TaskMilestoneCard {
+  points: string[];
+  details?: string;
+}
 export const TASK_DOCUMENT_KINDS: readonly string[] = ["plan", "notes", "pad", "changes"];
 export const TASK_DOCUMENTS_MAX = 20;
 
@@ -184,6 +197,8 @@ export interface RoomTaskDoc {
   planMode?: { first: boolean; by: "decider" | "person"; reason: string };
   parentTaskId?: string;
   result?: string;
+  /** Spec 29 (additive; absent with no Milestones). */
+  milestoneCard?: TaskMilestoneCard;
   createdAt: number;
   updatedAt: number;
 }
@@ -363,6 +378,7 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
     str(pm.reason, TASK_TEXT_MAX)
       ? { first: pm.first, by: pm.by, reason: pm.reason }
       : null;
+  const milestoneCard = readTaskMilestoneCard(v.milestoneCard);
   return {
     v: 1,
     id: v.id,
@@ -382,6 +398,7 @@ export function readRoomTaskDoc(v: unknown): RoomTaskDoc | null {
     ...(planMode ? { planMode } : {}),
     ...(typeof v.parentTaskId === "string" && v.parentTaskId ? { parentTaskId: v.parentTaskId } : {}),
     ...(typeof v.result === "string" && v.result ? { result: v.result } : {}),
+    ...(milestoneCard ? { milestoneCard } : {}),
     createdAt: v.createdAt,
     updatedAt: v.updatedAt,
   };
@@ -413,6 +430,26 @@ function hash53(text: string, seed: number): number {
  */
 export function traceDocId(id: string): string {
   return `t-${hash53(id, 1).toString(36)}${hash53(id, 2).toString(36)}`;
+}
+
+/**
+ * 17.7: the lines Squeak used to post when a Duck set up, joined or left a Stream ("set up a separate place to work: X",
+ * "joined the separate work on X", "left the separate work on X"; older: "created Stream X"). They no longer leave the host
+ * (17.4); the ones already stored stay out of the Room, whoever they were stored as.
+ */
+export function isStreamSetupLine(row: { authorKind: string; kind: string; text: string }): boolean {
+  if (row.kind !== "message" || (row.authorKind !== "squeak" && row.authorKind !== "agent")) return false;
+  const text = row.text.trim();
+  if (
+    ["set up a separate place to work: ", "joined the separate work on ", "left the separate work on "].some(
+      (p) => text.startsWith(p) && text.length > p.length,
+    )
+  )
+    return true;
+  return (
+    row.authorKind === "squeak" &&
+    ["created Stream ", "joined Stream ", "left Stream "].some((p) => text.startsWith(p) && text.length > p.length)
+  );
 }
 
 /** The Owner's Mac: a Room post as a document, or null for one Members do not see (Squeak's own lines, Duck-to-Duck talk). */
@@ -457,6 +494,7 @@ export function roomDocOf(
 ): RoomDoc | null {
   // A line Squeak says about the Pond (someone joined, left, was removed) travels as a message from Squeak.
   const line = row.authorKind === "squeak" && row.id.startsWith("ln-");
+  if (isStreamSetupLine(row)) return null;
   if (row.level !== "room" || (row.authorKind !== "person" && row.authorKind !== "agent" && !line)) return null;
   const tombstone = opts.threads === true && stamp(row.deletedAt) !== undefined;
   const blobs = tombstone ? [] : (opts.blobs ?? []);
@@ -467,7 +505,7 @@ export function roomDocOf(
   const reactions = opts.threads === true && !gone ? readReactions(opts.reactions) : {};
   const threadOf = opts.threads === true && row.threadOf && DOC_ID.test(row.threadOf) ? row.threadOf : "";
   const editedAt = opts.threads === true && !gone ? stamp(row.editedAt) : undefined;
-  const card = opts.cards === true && !gone ? cardOfJson(row.card) : null;
+  const card = opts.cards === true && !gone ? (cardOfJson(row.card) ?? legacyRoomCard(row)) : null;
   return {
     v: 1,
     seq: row.seq,
@@ -547,8 +585,24 @@ export interface RoomTaskSource {
   /** `priorMode` is the chat's own and is never copied. */
   plan?: { state: "proposed" | "approved"; priorMode?: string };
   planMode?: { first: boolean; by: "decider" | "person"; reason: string };
+  milestoneCard?: TaskMilestoneCard;
   createdAt: number;
   updatedAt: number;
+}
+
+/** Strict: up to `ROOM_CARD_LIMITS.points` non-empty points within the point limit; details within the details limit. Else null (the Task still reads). */
+export function readTaskMilestoneCard(v: unknown): TaskMilestoneCard | null {
+  if (!rec(v) || !Array.isArray(v.points) || v.points.length === 0 || v.points.length > ROOM_CARD_LIMITS.points) {
+    return null;
+  }
+  const points: string[] = [];
+  for (const p of v.points) {
+    if (!str(p, ROOM_CARD_LIMITS.point) || !p.trim()) return null;
+    points.push(p.trim());
+  }
+  if (v.details !== undefined && !str(v.details, ROOM_CARD_LIMITS.details)) return null;
+  const details = typeof v.details === "string" && v.details.trim() ? v.details.trim() : undefined;
+  return { points, ...(details ? { details } : {}) };
 }
 
 export function taskDocOf(t: RoomTaskSource): RoomTaskDoc | null {
@@ -596,6 +650,7 @@ export function taskDocOf(t: RoomTaskSource): RoomTaskDoc | null {
       : {}),
     ...(t.parentTaskId ? { parentTaskId: t.parentTaskId.slice(0, 80) } : {}),
     ...(t.result ? { result: t.result.slice(0, 1000) } : {}),
+    ...(readTaskMilestoneCard(t.milestoneCard) ? { milestoneCard: readTaskMilestoneCard(t.milestoneCard)! } : {}),
     createdAt: t.createdAt,
     updatedAt: t.updatedAt,
   };

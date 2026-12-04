@@ -5,6 +5,7 @@ import fs from "node:fs";
 
 import { resolveGhBinary } from "./binaries.js";
 import { pondOf } from "./pond-of.js";
+import { repoStates as sharedRepoStates, type RepoStates } from "./repo-state.js";
 import { agentForModel, fillPrompt } from "./project-settings.js";
 import type { NativeStore } from "./store.js";
 import type { AgentKind, GitAction, MergeMethod, ProjectRow, SessionRow, WorkspaceRow } from "./types.js";
@@ -95,7 +96,21 @@ function exec(file: string, args: string[], cwd: string, timeout: number): Promi
 }
 
 const GH_TIMEOUT_MS = 5000;
-const PR_CACHE_MS = 30_000;
+/** No pull-request answer, running checks included, is asked of GitHub again sooner than this (unless the branch moved). */
+const PR_CACHE_MS = 60_000;
+/** A settled pull request (merged, closed, open with passing checks) is read again this rarely. */
+const PR_STABLE_CACHE_MS = 300_000;
+/** "No pull request" is asked again after this: someone may open one from a terminal. */
+const PR_NONE_CACHE_MS = 120_000;
+
+const prTtl = (v: PrOutcome): number =>
+  !v.pr
+    ? v.reason === "none"
+      ? PR_NONE_CACHE_MS
+      : PR_CACHE_MS
+    : v.pr.state === "open" && (v.pr.checks === "running" || v.pr.mergeable === null)
+      ? PR_CACHE_MS
+      : PR_STABLE_CACHE_MS;
 
 type CheckEntry = { status?: string; conclusion?: string; state?: string };
 
@@ -153,6 +168,8 @@ export interface GitActionsOptions {
   /** Fixed path to `gh`, or null for "not installed"; default resolves it like the agent binaries. */
   ghBin?: string | null;
   ghTimeoutMs?: number;
+  /** What decides when git is asked again; default is the host's shared one. */
+  repoStates?: RepoStates;
   /** Told each time a Stream's pull request was read (its workspace id and the state GitHub gave). Must not throw. */
   onPullRequest?: (workspaceId: string, state: PullRequestInfo["state"]) => void;
 }
@@ -162,10 +179,15 @@ export interface GitActionsOptions {
  * (git for the tree, the user's `gh` for the pull request) and runs the one thing it does itself, the merge.
  */
 export class GitActions {
-  private readonly cache = new Map<string, { at: number; value: PrOutcome }>();
+  /** Per folder: the last answer, and the branch and tip it was asked for (a new tip is a new question). */
+  private readonly cache = new Map<string, { at: number; value: PrOutcome; branch: string; tip: string }>();
   private readonly inflight = new Map<string, Promise<PrOutcome>>();
 
-  constructor(private readonly options: GitActionsOptions) {}
+  private readonly states: RepoStates;
+
+  constructor(private readonly options: GitActionsOptions) {
+    this.states = options.repoStates ?? sharedRepoStates;
+  }
 
   private gh(): string | null {
     return this.options.ghBin !== undefined ? this.options.ghBin : (resolveGhBinary() ?? null);
@@ -216,41 +238,52 @@ export class GitActions {
     const r = await sharedGit.run(cwd, args, {
       timeout: 10_000,
       maxBuffer: 4 * 1024 * 1024,
-      env: withSystemProxyEnv(),
+      // A status poll must not rewrite the index (the stat refresh does, and the index is half of the repository's state key).
+      env: { ...withSystemProxyEnv(), GIT_OPTIONAL_LOCKS: "0" },
     });
     return r.ok ? r.stdout.trim() : null;
   }
 
-  /** `workspaceId`: read that Stream's folder (the chat is then only the Duck that works there, or absent). */
-  async status(sessionId: string, workspaceId?: string): Promise<GitStatus> {
+  private readonly statusInflight = new Map<string, Promise<GitStatus>>();
+
+  /**
+   * `workspaceId`: read that Stream's folder (the chat is then only the Duck that works there, or absent). The same
+   * read asked while one is running shares it: every open window polls this, and each read is several git runs.
+   */
+  status(sessionId: string, workspaceId?: string): Promise<GitStatus> {
+    const key = `${sessionId}\0${workspaceId ?? ""}`;
+    const running = this.statusInflight.get(key);
+    if (running) return running;
+    const p = this.readStatus(sessionId, workspaceId).finally(() => this.statusInflight.delete(key));
+    this.statusInflight.set(key, p);
+    return p;
+  }
+
+  private async readStatus(sessionId: string, workspaceId?: string): Promise<GitStatus> {
     const session = workspaceId ? null : this.options.store.getSession(sessionId);
     if (session && this.inFolderPond(session)) {
       return { branch: null, base: "", baseRef: null, ahead: null, behind: null, dirty: 0, noHistory: NO_CHANGES };
     }
     const { ws, project, path: cwd } = this.place(sessionId, workspaceId);
     const base = (ws ? this.options.store.getTargetBranch(ws.id) : null) ?? project.defaultBranch;
-    const branch = await this.git(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
-    let baseRef: string | null = null;
-    for (const ref of [`origin/${base}`, base]) {
-      if ((await this.git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])) !== null) {
-        baseRef = ref;
-        break;
-      }
-    }
-    let ahead: number | null = null;
-    let behind: number | null = null;
-    if (baseRef) {
-      const counts = await this.git(cwd, ["rev-list", "--left-right", "--count", `${baseRef}...HEAD`]);
-      const m = counts ? /^(\d+)\s+(\d+)$/.exec(counts) : null;
-      if (m) {
-        behind = Number(m[1]);
-        ahead = Number(m[2]);
-      }
-    }
-    const porcelain = (await this.git(cwd, ["status", "--porcelain", "--untracked-files=all"])) ?? "";
-    const dirty = porcelain.split("\n").filter((l) => l && !l.slice(3).startsWith(".context/")).length;
+    // Two process spawns, not six (each costs ~50 ms of the host's loop on a Mac with endpoint security): one
+    // `status --porcelain=v2 --branch` answers the branch, its upstream and what is dirty; the ahead/behind count asks
+    // the first base ref that exists (a missing ref makes `rev-list` fail, the same answer the old verify gave).
+    // None of it runs while the repository's state key is unchanged: a commit, checkout, stage or fetch moves the key,
+    // so does an edit the host saw, and a safety refresh runs at most once a minute for edits made outside Squeak.
+    // A failed `status` throws out of the cache (never kept) and reads as an empty answer, as before.
+    const tree = await this.states
+      .cached(cwd, `status\0${base}`, () => this.readTree(cwd, base))
+      .catch(() => ({
+        branch: null,
+        dirty: 0,
+        upstream: null,
+        baseRef: null,
+        ahead: null,
+        behind: null,
+      }));
+    const { branch, dirty, upstream: tracked, baseRef, ahead, behind } = tree;
     // A branch cut from origin/<base> tracks it; that is the base, not a pushed branch.
-    const tracked = await this.git(cwd, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"]);
     const upstream = tracked === `origin/${base}` ? null : tracked;
     const out: GitStatus = { branch, base, baseRef, ahead, behind, dirty, ...(upstream ? { upstream } : {}) };
     if (!ws) {
@@ -295,15 +328,49 @@ export class GitActions {
     return found.pr ?? null;
   }
 
+  private async readTree(
+    cwd: string,
+    base: string,
+  ): Promise<{
+    branch: string | null;
+    dirty: number;
+    upstream: string | null;
+    baseRef: string | null;
+    ahead: number | null;
+    behind: number | null;
+  }> {
+    const out = await this.git(cwd, ["status", "--porcelain=v2", "--branch", "--untracked-files=all"]);
+    if (out === null) throw new Error("git status failed");
+    const parsed = parseStatusV2(out);
+    let baseRef: string | null = null;
+    let ahead: number | null = null;
+    let behind: number | null = null;
+    for (const ref of [`origin/${base}`, base]) {
+      const counts = await this.git(cwd, ["rev-list", "--left-right", "--count", `${ref}...HEAD`]);
+      const m = counts ? /^(\d+)\s+(\d+)$/.exec(counts) : null;
+      if (!m) continue;
+      baseRef = ref;
+      behind = Number(m[1]);
+      ahead = Number(m[2]);
+      break;
+    }
+    return { branch: parsed.branch, dirty: parsed.dirty, upstream: parsed.upstream, baseRef, ahead, behind };
+  }
+
   private pullRequest(key: string, fresh: boolean): Promise<PrOutcome> {
     const hit = this.cache.get(key);
-    if (!fresh && hit && Date.now() - hit.at < PR_CACHE_MS) return Promise.resolve(hit.value);
+    // The branch's tip, from the ref files (no process): a commit or checkout asks GitHub again, nothing else does before
+    // the TTL, and a failed or timed-out answer is kept for it too (a retry every poll would be a `gh` process each).
+    const head = this.states.head(key);
+    const branch = head?.branch ?? "";
+    const tip = head?.sha ?? "";
+    if (!fresh && hit && hit.branch === branch && hit.tip === tip && Date.now() - hit.at < prTtl(hit.value))
+      return Promise.resolve(hit.value);
     const running = this.inflight.get(key);
     if (running) return running;
     const p = this.fetchPr(key).then((value) => {
       this.inflight.delete(key);
-      // A timeout or a gh failure is not worth keeping for 30 s; a real answer is.
-      if (value.pr || value.reason === "none") this.cache.set(key, { at: Date.now(), value });
+      if (value.pr || value.reason !== "gh-missing") this.cache.set(key, { at: Date.now(), value, branch, tip });
       return value;
     });
     this.inflight.set(key, p);
@@ -419,3 +486,34 @@ export class GitActions {
 type PrOutcome =
   | { pr: PullRequestInfo; reason?: undefined; message?: undefined }
   | { pr?: undefined; reason: "gh-missing" | "none" | "unavailable"; message?: string };
+
+/**
+ * `status --porcelain=v2 --branch --untracked-files=all`: the branch ("HEAD" when detached, null before the first commit),
+ * its upstream's short name, and how many paths are changed (Squeak's own `.context/` notes do not count).
+ */
+export function parseStatusV2(out: string): { branch: string | null; upstream: string | null; dirty: number } {
+  let branch: string | null = null;
+  let upstream: string | null = null;
+  let unborn = false;
+  let dirty = 0;
+  for (const line of out.split("\n")) {
+    if (!line) continue;
+    if (line.startsWith("# ")) {
+      if (line.startsWith("# branch.oid ")) unborn = line.slice(13).trim() === "(initial)";
+      else if (line.startsWith("# branch.head ")) {
+        const head = line.slice(14).trim();
+        branch = head === "(detached)" ? "HEAD" : head;
+      } else if (line.startsWith("# branch.upstream ")) upstream = line.slice(18).trim();
+      continue;
+    }
+    // `1 XY sub mH mI mW hH hI path`, `2 XY sub mH mI mW hH hI Xscore path<TAB>orig`, `u XY sub m1 m2 m3 mW h1 h2 h3 path`,
+    // `? path`, `! path`.
+    const kind = line[0];
+    if (kind === "!") continue;
+    const skip = kind === "1" ? 8 : kind === "2" ? 9 : kind === "u" ? 10 : 1;
+    const path = line.split(" ").slice(skip).join(" ").split("\t")[0] ?? "";
+    if (path.startsWith(".context/")) continue;
+    dirty += 1;
+  }
+  return { branch: unborn ? null : branch, upstream, dirty };
+}

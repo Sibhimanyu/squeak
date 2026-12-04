@@ -210,6 +210,7 @@ enum NativeRoutes {
     static let artifactStream = NativeRoute(.ponds, "GET", "/native/projects/{id}/artifacts/stream", clients: ["artifactEvents"])
     static let pondChanges = NativeRoute(.ponds, "GET", "/native/projects/{id}/changes", clients: ["pondChanges"])
     static let showStream = NativeRoute(.ponds, "GET", "/native/show-requests/stream", clients: ["showRequests"])
+    static let repoStream = NativeRoute(.ponds, "GET", "/native/repo-events/stream", clients: ["repoEvents"])
     static let showAck = NativeRoute(.ponds, "POST", "/native/show-requests/{id}/ack", clients: ["ackShow"])
 
     /// The whole table, in family order.
@@ -232,6 +233,6 @@ enum NativeRoutes {
         notebookGet, notebookSave,
         sessionTurns, sessionRevert, sessionFork, sessionEdit,
         chatSearch,
-        canvasList, canvasCreate, canvasDetail, canvasStream, canvasArtboard, canvasManage, artifactList, artifactStream, pondChanges, showStream, showAck,
+        canvasList, canvasCreate, canvasDetail, canvasStream, canvasArtboard, canvasManage, artifactList, artifactStream, pondChanges, showStream, repoStream, showAck,
     ]
 }

@@ -42,6 +42,7 @@ import { pondOf } from "./pond-of.js";
 import { postStreamRef, type PostStreamRef } from "./post-stream-ref.js";
 import type { SessionRow } from "./types.js";
 import { PondStreams } from "./pond-streams.js";
+import type { RepoChange } from "./repo-state.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { logger } from "../utils/logger.js";
 import { registerDuckRoutes } from "./routes/ducks.js";
@@ -695,7 +696,6 @@ export class NativeServer {
       prefs: (id) => this.prefs?.get(id),
       order: { mode: order.mode === "manual" ? "manual" : "newest", ids: order.order },
       sessions,
-      ownThreads: flag("pondOwnThreads"),
       checkWork: (project) => {
         // The Pond's own run script is read every time (sqlite); conductor.json only when the folder is rescanned.
         return this.checkWork.get(
@@ -887,6 +887,9 @@ export class NativeServer {
     if (area === "show-requests" && id === "stream" && parts.length === 3 && method === "GET") {
       return this.showStream(req, res);
     }
+    if (area === "repo-events" && id === "stream" && parts.length === 3 && method === "GET") {
+      return this.repoEventsStream(req, res);
+    }
     if (
       area === "projects" &&
       id &&
@@ -1040,6 +1043,31 @@ export class NativeServer {
       clearInterval(beat);
       this.showRelay.off("open", onOpen);
       this.showRelay.setListening(false);
+    });
+  }
+
+  /**
+   * `event: hello`, then `event: repo` (`{ projectId, workspaceId? }`) whenever git's answer about a folder may have
+   * changed: a commit, checkout, stage or fetch, or an edit or command the host saw a Duck make there. The Mac asks
+   * `git` and `changes` again only then (plus a slow fallback); a read after an unchanged state costs no git process.
+   * A ping every 25 s.
+   */
+  private repoEventsStream(req: http.IncomingMessage, res: http.ServerResponse): void {
+    const { store, host } = this.options;
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", connection: "keep-alive" });
+    const onChange = ({ dir }: RepoChange): void => {
+      const ws = store.workspaceByPath(dir);
+      const projectId = ws?.projectId ?? store.getProjectByRoot(dir)?.id;
+      if (!projectId) return;
+      res.write(`event: repo\ndata: ${JSON.stringify({ projectId, ...(ws ? { workspaceId: ws.id } : {}) })}\n\n`);
+    };
+    host.repoStates.on("change", onChange);
+    res.write(`event: hello\ndata: {}\n\n`);
+    const beat = setInterval(() => res.write(": ping\n\n"), this.options.heartbeatMs ?? 25_000);
+    beat.unref();
+    req.on("close", () => {
+      clearInterval(beat);
+      host.repoStates.off("change", onChange);
     });
   }
 

@@ -129,16 +129,22 @@ export class FlotillaRoutes {
 
     if (parts.length === 1 && method === "GET") {
       // Every project is a pond: make the local one of any project that has none yet (nothing leaves the Mac).
-      for (const project of this.deps.projects?.() ?? []) {
-        if (project.name.trim() && !service.hasPondForProject({ projectId: project.id })) {
-          const remote = await this.deps.remoteOf(project.id, project.rootPath).catch(() => null);
-          service.ensureLocalPond({
-            name: project.name,
-            projectId: project.id,
-            ...(remote ? { gitRemote: remote } : {}),
-          });
-        }
-      }
+      // The remotes are read side by side (the shared queue paces them): a Mac with many projects and no ponds yet used to
+      // wait for one spawned process per project, one after the other.
+      const without = (this.deps.projects?.() ?? []).filter(
+        (project) => project.name.trim() && !service.hasPondForProject({ projectId: project.id }),
+      );
+      const remotes = await Promise.all(
+        without.map((project) => this.deps.remoteOf(project.id, project.rootPath).catch(() => null)),
+      );
+      without.forEach((project, i) => {
+        const remote = remotes[i];
+        service.ensureLocalPond({
+          name: project.name,
+          projectId: project.id,
+          ...(remote ? { gitRemote: remote } : {}),
+        });
+      });
       // The host decides whether "Start a thread" is offered: this Mac holds the pond's project, or the pond has a remote.
       const held = new Map((this.deps.projects?.() ?? []).map((p) => [p.id, p]));
       const rows = await service.list();

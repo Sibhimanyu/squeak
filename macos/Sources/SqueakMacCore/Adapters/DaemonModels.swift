@@ -538,9 +538,12 @@ public struct DaemonState: Decodable, Sendable, Equatable {
     public var pondStreams: [String: [PondStream]] = [:]
     /// Each Pond's Memory entries added by Ducks since this person last opened it, keyed by pond id; empty from a daemon without them.
     public var pondMemory: [String: Int] = [:]
+    /// What the menu bar popout and the floating duck draw (27.1): Needs you, Ducks working by Pond, Rooms with unread, and
+    /// the duck's mood. Nil from a daemon older than 27.1.
+    public var deskGlance: DeskGlanceState?
 
     enum CodingKeys: String, CodingKey {
-        case pondStreams, pondMemory
+        case pondStreams, pondMemory, deskGlance
         case generatedAt, notices, active, others, archived, claudeLimits, codexUsage, awake, keepAwake, awakeLidReady, hotspot, heat, power
         case awakeLidActions, awakeOpenActions, awakeLidClosedNow, awakeLastEnd, awakeSleepProblem, awakeRules, hostWorkspaces, ducklingsRunning
         case oldWorkspaces = "conductorWorkspaces"
@@ -586,6 +589,7 @@ public struct DaemonState: Decodable, Sendable, Equatable {
         struct Unseen: Decodable { var unseen: Int? }
         let rawMemory = c.lenient([String: Failable<Unseen>].self, .pondMemory) ?? [:]
         pondMemory = rawMemory.compactMapValues { $0.value?.unseen }
+        deskGlance = c.lenient(DeskGlanceState.self, .deskGlance)
     }
 
     public init(generatedAt: Date? = nil, sessions: [DaemonSession], claudeUsage: ProviderUsage? = nil, codexUsage: ProviderUsage? = nil) {

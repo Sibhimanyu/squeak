@@ -198,3 +198,67 @@ export interface StreamPrWire {
   state: "open" | "merged" | "closed";
   checks: "passing" | "failing" | "running" | "none";
 }
+
+/**
+ * What the desk's duck is doing (spec 27, slice 27.1): the one mood value `/state.deskGlance.mood` carries. `offline`
+ * is the daemon's own session host being unreachable; `idle` is awake with nothing running, `asleep` nothing open at all; a Mac that cannot reach the daemon at all draws offline itself.
+ */
+export type DeskMood = "asleep" | "idle" | "working" | "needs_you" | "offline" | "finished";
+
+/** One Duck waiting on the person, in the daemon's Needs-you order (`needsYouOrder`). */
+export interface DeskNeedsYouWire {
+  /** The chat's key, to open it. */
+  key: string;
+  title: string | null;
+  duckName: string | null;
+  /** The directory's Pond id; null for a chat in no Pond. */
+  pondId: string | null;
+  reason: "approval" | "question" | "plan" | "looping" | "stalled" | "failed" | "access";
+  urgency: "now" | "whenever";
+  since: string | null;
+  /** The question the chat closes on, when it asked one. */
+  ask: string | null;
+}
+
+/** One Duck working now. */
+export interface DeskWorkingDuckWire {
+  key: string;
+  title: string | null;
+  duckName: string | null;
+  /** The one-line status the row already carries. */
+  line: string | null;
+}
+
+/** The Ducks working in one Pond, newest first; `pondId` null groups chats in no Pond. */
+export interface DeskWorkingPondWire {
+  pondId: string | null;
+  ducks: DeskWorkingDuckWire[];
+}
+
+/** A Pond's Room with something unread; Ponds with nothing unread are not listed. */
+export interface DeskRoomWire {
+  pondId: string;
+  unread: number;
+  mentions: number;
+}
+
+/** A Duck's reply that just landed: the floating duck's bubble shows it when it follows a Quick message (27.11). */
+export interface DeskReplyWire {
+  key: string;
+  title: string | null;
+  duckName: string | null;
+  /** The reply's own words, clipped; the daemon decides what to show. */
+  text: string;
+  /** When the turn ended. */
+  at: string;
+}
+
+/** `/state.deskGlance`: everything the menu bar popout and the floating duck draw. Surfaces group and sort nothing. */
+export interface DeskGlanceWire {
+  mood: DeskMood;
+  needsYou: DeskNeedsYouWire[];
+  working: DeskWorkingPondWire[];
+  rooms: DeskRoomWire[];
+  /** Replies that landed in the last minute, newest first; the Mac matches one to the Quick message it just sent. */
+  replies: DeskReplyWire[];
+}

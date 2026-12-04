@@ -1,0 +1,79 @@
+{
+  "deskGlance": {
+    "mood": "needs_you",
+    "needsYou": [
+      {
+        "key": "d",
+        "title": "Chat d",
+        "duckName": "Moss",
+        "pondId": "p-stutalk",
+        "reason": "question",
+        "urgency": "now",
+        "since": "2026-12-03T11:40:00.000Z",
+        "ask": "Want me to open a PR?"
+      }
+    ],
+    "working": [
+      {
+        "pondId": "p-stutalk",
+        "ducks": [
+          {
+            "key": "a",
+            "title": "Chat a",
+            "duckName": "Poppy",
+            "line": "Editing the router"
+          },
+          {
+            "key": "b",
+            "title": "Chat b",
+            "duckName": "Dash",
+            "line": null
+          }
+        ]
+      },
+      {
+        "pondId": null,
+        "ducks": [
+          {
+            "key": "e",
+            "title": "No pond",
+            "duckName": null,
+            "line": null
+          }
+        ]
+      },
+      {
+        "pondId": "p-other",
+        "ducks": [
+          {
+            "key": "c",
+            "title": "Lint pass",
+            "duckName": null,
+            "line": null
+          }
+        ]
+      }
+    ],
+    "rooms": [
+      {
+        "pondId": "p-stutalk",
+        "unread": 3,
+        "mentions": 1
+      },
+      {
+        "pondId": "p-quiet",
+        "unread": 2,
+        "mentions": 0
+      }
+    ],
+    "replies": [
+      {
+        "key": "f",
+        "title": "Chat f",
+        "duckName": "Tilly",
+        "text": "Sunrise it is. Updated the card.",
+        "at": "2026-12-03T11:59:50.000Z"
+      }
+    ]
+  }
+}

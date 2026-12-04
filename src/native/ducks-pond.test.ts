@@ -148,38 +148,6 @@ function rig(mode: "routing" | "folder" | "git" = "routing") {
   return { store, srv, room, tasks, project, call, stream, chatIn, turn, task, act, code, started, sent, log };
 }
 
-describe("duck migration", () => {
-  it("makes one duck per session, keeps the colour seed and the old name, and is idempotent", async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ducks-mig-"));
-    const store = new NativeStore(":memory:");
-    const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
-    const mk = (title: string) =>
-      store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title });
-    const a = mk("Layout builder");
-    const b = mk("Other");
-    store.duckOf(a.id); // creates the tables
-    rawDbForTests(store)
-      .prepare("INSERT INTO session_ducks (session_id, name, role, state) VALUES (?,?,?,?)")
-      .run(a.id, "Pip", "layout", "closed");
-    new Room({ store });
-    new Room({ store });
-    const ducks = store.listDucks(project.id);
-    expect(ducks).toHaveLength(2);
-    const da = store.duckBySession(a.id)!;
-    // Closed keeps its name (ADR 0007).
-    expect(da).toMatchObject({
-      name: "Pip",
-      role: "layout",
-      state: "closed",
-      colourSeed: a.id,
-      currentSessionId: a.id,
-    });
-    expect(store.duckBySession(b.id)).toMatchObject({ name: expect.any(String), colourSeed: b.id });
-    expect(store.duckOf(a.id)).toEqual({ name: "Pip", role: "layout", state: "closed" });
-    expect(store.closedIds().has(a.id)).toBe(true);
-  });
-});
-
 describe("nothing closes on a timer", () => {
   it("an Open Duck idle for 2 hours is still open after the host's timers run", () => {
     vi.useFakeTimers();

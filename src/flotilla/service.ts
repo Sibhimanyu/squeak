@@ -1,4 +1,4 @@
-import { joinedAccess, type DirRecord } from "./directory.js";
+import { type DirRecord } from "./directory.js";
 
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
@@ -9,7 +9,15 @@ import { newBlobId, openBlob, sealBlob } from "./blobs.js";
 import { logger } from "../utils/logger.js";
 import { Quota } from "../utils/quota.js";
 import { flag } from "../squeak/flags.js";
-import { hasRole, isOwnerMember, isOwnerRole, type PondStanding, runsOwnDucks, standingOf } from "./pond-standing.js";
+import {
+  accessOfStanding,
+  hasRole,
+  isOwnerMember,
+  isOwnerRole,
+  type PondStanding,
+  runsOwnDucks,
+  standingOf,
+} from "./pond-standing.js";
 import type { ChannelDoc } from "../cloud/store.js";
 import { type CloudLocation } from "../cloud/location.js";
 import { type AskUrgency } from "../shared/pond-wire.js";
@@ -486,6 +494,8 @@ export interface MemberView {
   policy?: MemberPolicyView;
   /** What the policy lets this person do here: action to true, or the sentence that says why not. */
   can?: CanMap;
+  /** The Pond's Owner row: its role cannot be changed and it cannot be removed. The daemon decides; surfaces draw it. */
+  fixed?: boolean;
   /** Presence heartbeat younger than 45 s. */
   online: boolean;
   /** Not sent any more (no device appears in a pond); kept so an older client's shape still type-checks. */
@@ -1035,6 +1045,7 @@ export class FlotillaService extends EventEmitter {
         ...(summary.local ? { local: true } : {}),
         ...(stored?.kind ? { kind: stored.kind } : {}),
         ...(stored?.gitRemote ? { gitRemote: stored.gitRemote } : {}),
+        ...(stored ? { access: this.accessOf(stored.id) } : {}),
         memberCount: summary.memberCount,
         ...(members ? { members } : {}),
       };
@@ -1051,10 +1062,10 @@ export class FlotillaService extends EventEmitter {
     return this.pond(pondId).projectId ?? null;
   }
 
-  /** What this Mac's person may do in the pond: the same answer the directory gives (`joinedAccess`). */
+  /** What this Mac's person may do in the pond: the same answer the directory gives (`accessOfStanding`). */
   accessOf(pondId: string): "owner" | "remote" | "git" {
     const pond = this.pond(pondId);
-    return this.standing(pond).owner ? "owner" : joinedAccess(flag("pondOwnThreads"), pond.gitRemote);
+    return accessOfStanding(this.standing(pond), pond.gitRemote);
   }
 
   /** Whether this Mac starts the person's own Ducks for the pond (the Owner's Mac, a local pond, or the stashed own-Mac mode). */

@@ -39,12 +39,12 @@ final class ChangesStore {
     @ObservationIgnored private let demo: Bool
     @ObservationIgnored private let host: NativeHostClient?
     /// The host's id for this chat; nil unless it is a Squeak chat.
-    @ObservationIgnored private let hostId: String?
+    @ObservationIgnored private let hostId: NativeSessionId?
     /// The Stream (host workspace id) this store reads: its files are not in the Duck's chat folder (the Pond's), so the
     /// list and every patch come from the Stream's own folder. nil: the chat's folder, as before Streams.
     @ObservationIgnored private let stream: String?
 
-    init(client: DaemonClient, demo: Bool, host: NativeHostClient? = nil, hostId: String? = nil, stream: String? = nil) {
+    init(client: DaemonClient, demo: Bool, host: NativeHostClient? = nil, hostId: NativeSessionId? = nil, stream: String? = nil) {
         self.client = client; self.demo = demo; self.host = host; self.hostId = hostId; self.stream = stream
     }
 
@@ -171,7 +171,7 @@ extension AppModel {
     func changesStore(for sessionKey: String, route: DiffRoute) -> ChangesStore {
         let cacheKey = route.cacheKey
         if let existing = changesStores[cacheKey] { return existing }
-        let nativeId = sessionKey.hasPrefix(NativeAdapter.keyPrefix) ? String(sessionKey.dropFirst(NativeAdapter.keyPrefix.count)) : nil
+        let nativeId = NativeSessionId(hostSessionId: sessionKey)
         var stream: String?
         if case .stream(let id) = route { stream = id }
         let store = ChangesStore(client: client, demo: demoMode || captureMode, host: nativeId == nil && stream == nil ? nil : nativeHost,

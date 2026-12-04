@@ -14,6 +14,7 @@ import { classify, rollup, type ChatClassification, type ChatRollup } from "../s
 import { resolveGhBinary } from "./binaries.js";
 import { branchMergeState, type BranchState } from "./disk-cleanup.js";
 import type { OpenedStream, OpenStreamRequest, Placement } from "./placement.js";
+import { repoStates as sharedRepoStates, type RepoStates } from "./repo-state.js";
 import { PlacementError } from "./placement.js";
 import type { DuckRow, NativeStore } from "./store.js";
 import type { ProjectRow, WorkspaceRow } from "./types.js";
@@ -81,6 +82,8 @@ export interface PondStreamsOptions {
   runGit?: (dir: string, args: string[]) => Promise<string>;
   /** How long `refreshIfStale` trusts the cache (ms). */
   ttlMs?: number;
+  /** What says whether a folder changed since the last read; default is the host's shared one. */
+  repoStates?: RepoStates;
   /** Turns on `watch` (file watchers on each Pond repository). Off by default: only the live host asks for it. */
   watch?: boolean;
   /** Quiet time after the last file event before the check runs (ms). Default 500. */
@@ -110,13 +113,22 @@ interface PondCache {
   counts: Map<string, { added: number; removed: number }>;
   /** Per folder (Main's included): ahead/behind, dirty files, pull request. */
   facts: Map<string, FolderFacts>;
+  /** When each folder's facts were read and under which state key (as `marks` for the counts). */
+  factMarks?: Map<string, { key: string; at: number }>;
   /** The copies `dropLanded` hid, so the Dashboard can offer to remove them. */
   landed: KnownCopy[];
+  /** Per folder: its own state key and when its count was read, so an unchanged folder is not read again. */
+  marks: Map<string, { key: string; at: number }>;
+  /** The state key of the Pond's folders when this was read: while it holds, a timer read is skipped. */
+  stateKey?: string;
 }
 
 /** A pull request answer is asked of GitHub again after this when it may still change, and after `PR_SETTLED_MS` when settled. */
 const PR_FRESH_MS = 60_000;
 const PR_SETTLED_MS = 300_000;
+
+/** A Pond whose folders did not change is read again after this long anyway (edits made outside Squeak touch no key). */
+export const POND_QUIET_REFRESH_MS = 300_000;
 
 const DIFF_BATCH = 3;
 const GIT_ID = "git:";
@@ -143,6 +155,7 @@ export class PondStreams {
   private readonly now: () => number;
   private readonly runGit: (dir: string, args: string[]) => Promise<string>;
   private readonly ttlMs: number;
+  private readonly states: RepoStates;
   private readonly cache = new Map<string, PondCache>();
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly retired = new Map<string, Retired>();
@@ -167,11 +180,26 @@ export class PondStreams {
     this.runGit = o.runGit ?? defaultRunGit;
     this.ttlMs = o.ttlMs ?? 30_000;
     this.pullRequestReader = o.pullRequest;
+    this.states = o.repoStates ?? sharedRepoStates;
   }
 
   /** Late binding: the Git actions are built after this (their pull-request callback needs the snapshot). */
   setPullRequestReader(read: PullRequestReader): void {
     this.pullRequestReader = read;
+  }
+
+  /** The Pond's folders (Main and its live Streams) as one key; changes when any of them committed, staged or was edited by a Duck. */
+  private stateKeyOf(pondId: string): string | null {
+    const project = this.o.store.getProject(pondId);
+    if (!project || project.kind === "folder") return null;
+    const dirs = [
+      project.rootPath,
+      ...this.o.store
+        .listWorkspaces(pondId)
+        .filter((w) => w.state !== "archived")
+        .map((w) => w.path),
+    ];
+    return dirs.map((d) => `${d}=${this.states.stateKey(d)}`).join("\n");
   }
 
   /** `cb(pondId)` runs whenever a Pond's Streams changed outside a request (merge, removal, a new working copy). */
@@ -298,12 +326,16 @@ export class PondStreams {
       }
       if (!fs.existsSync(ws.path)) continue;
       let tip: string | null;
-      try {
-        tip = (
-          await this.runGit(project.rootPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${r.branch}`])
-        ).trim();
-      } catch {
-        tip = null;
+      const onDisk = this.o.runGit ? undefined : this.states.refTip(project.rootPath, `refs/heads/${r.branch}`);
+      if (onDisk !== undefined) tip = onDisk;
+      else {
+        try {
+          tip = (
+            await this.runGit(project.rootPath, ["rev-parse", "--verify", "--quiet", `refs/heads/${r.branch}`])
+          ).trim();
+        } catch {
+          tip = null;
+        }
       }
       if (r.tip === undefined) r.tip = tip;
       else if (r.tip === null || tip !== r.tip) this.retired.delete(id);
@@ -398,8 +430,14 @@ export class PondStreams {
 
   /** `refresh` unless the cache is younger than the TTL. Callers off the `/state` path (a timer) use this. */
   refreshIfStale(pondId: string): Promise<void> {
-    const at = this.cache.get(pondId)?.at;
-    return at !== undefined && this.now() - at < this.ttlMs ? Promise.resolve() : this.refresh(pondId);
+    const held = this.cache.get(pondId);
+    if (held && this.now() - held.at < this.ttlMs) return Promise.resolve();
+    // Past the TTL, nothing to read while no folder of the Pond committed, staged or was edited by a Duck: the answer is
+    // the same, so the git processes are not started (a slow quiet refresh still covers edits made outside Squeak).
+    if (held?.stateKey !== undefined && this.now() - held.at < POND_QUIET_REFRESH_MS) {
+      if (this.stateKeyOf(pondId) === held.stateKey) return Promise.resolve();
+    }
+    return this.refresh(pondId);
   }
 
   private async readGit(pondId: string): Promise<void> {
@@ -409,8 +447,12 @@ export class PondStreams {
       this.cache.delete(pondId);
       return;
     }
+    const stateKey = this.stateKeyOf(pondId) ?? undefined;
     const rows = store.listWorkspaces(pondId);
-    const listed = await this.runGit(project.rootPath, ["worktree", "list", "--porcelain"]);
+    // The working copies are the folders under `.git/worktrees`: read there, no process (an injected runner keeps asking).
+    const listed =
+      (this.o.runGit ? null : this.states.worktreeList(project.rootPath)) ??
+      (await this.runGit(project.rootPath, ["worktree", "list", "--porcelain"]));
     const taken = new Set(rows.map((w) => w.path));
     const rowBranches = new Set(rows.filter((w) => w.state !== "archived").map((w) => w.branch));
     const known: KnownCopy[] = [];
@@ -423,11 +465,29 @@ export class PondStreams {
     const live = rows.filter((w) => w.state !== "archived");
     const dirs = [...live.map((w) => w.path), ...known.map((k) => k.path)];
     const counts = new Map<string, { added: number; removed: number }>();
-    for (let i = 0; i < dirs.length; i += DIFF_BATCH) {
+    const before = this.cache.get(pondId);
+    const marks = new Map<string, { key: string; at: number }>();
+    // A folder whose own state is as it was, and whose count is younger than the quiet refresh, keeps its count: one
+    // commit in one Stream reads that Stream, not every folder of the Pond.
+    const stale: string[] = [];
+    for (const dir of dirs) {
+      const key = this.states.stateKey(dir);
+      const mark = before?.marks.get(dir);
+      const kept = before?.counts.get(dir);
+      if (mark && kept && mark.key === key && this.now() - mark.at < POND_QUIET_REFRESH_MS) {
+        counts.set(dir, kept);
+        marks.set(dir, mark);
+      } else stale.push(dir);
+    }
+    for (let i = 0; i < stale.length; i += DIFF_BATCH) {
       await Promise.all(
-        dirs.slice(i, i + DIFF_BATCH).map(async (dir) => {
+        stale.slice(i, i + DIFF_BATCH).map(async (dir) => {
+          const key = this.states.stateKey(dir);
           const c = await readDiffCounts(dir, this.runGit);
-          if (c) counts.set(dir, { added: c.insertions, removed: c.deletions });
+          if (c) {
+            counts.set(dir, { added: c.insertions, removed: c.deletions });
+            marks.set(dir, { key, at: this.now() });
+          }
         }),
       );
     }
@@ -438,15 +498,45 @@ export class PondStreams {
       ...live.map((w) => ({ dir: w.path, workspaceId: w.id })),
       ...known.map((k) => ({ dir: k.path })),
     ];
-    for (let i = 0; i < targets.length; i += DIFF_BATCH) {
+    // Like the counts: a folder whose state key is as it was, read within the quiet refresh, keeps its facts (no git).
+    const factMarks = new Map<string, { key: string; at: number }>();
+    const toRead: typeof targets = [];
+    for (const t of targets) {
+      const key = this.states.stateKey(t.dir);
+      const mark = before?.factMarks?.get(t.dir);
+      const kept = before?.facts.get(t.dir);
+      if (mark && kept && mark.key === key && this.now() - mark.at < POND_QUIET_REFRESH_MS) {
+        // Same tip (the key holds), so the pull request is asked again on its own clock without git.
+        const pr = (kept.ahead ?? 0) > 0 ? await this.heldPullRequest(t.dir, t.workspaceId) : undefined;
+        const next: FolderFacts = { ...kept };
+        if (pr) next.pr = pr;
+        else if (pr === null) delete next.pr;
+        facts.set(t.dir, next);
+        factMarks.set(t.dir, mark);
+      } else toRead.push(t);
+    }
+    for (let i = 0; i < toRead.length; i += DIFF_BATCH) {
       await Promise.all(
-        targets.slice(i, i + DIFF_BATCH).map(async (t) => {
+        toRead.slice(i, i + DIFF_BATCH).map(async (t) => {
+          const key = this.states.stateKey(t.dir);
           const f = await this.readFacts(project, t.dir, t.workspaceId, t.main === true);
-          if (f) facts.set(t.dir, f);
+          if (f) {
+            facts.set(t.dir, f);
+            factMarks.set(t.dir, { key, at: this.now() });
+          }
         }),
       );
     }
-    this.cache.set(pondId, { at: this.now(), known, counts, facts, landed });
+    this.cache.set(pondId, {
+      at: this.now(),
+      known,
+      counts,
+      facts,
+      factMarks,
+      landed,
+      marks,
+      ...(stateKey !== undefined ? { stateKey } : {}),
+    });
   }
 
   /** Ahead/behind `origin/<default>`, dirty files and the pull request of one folder. null when git cannot read it. */
@@ -500,6 +590,25 @@ export class PondStreams {
   }
 
   /** The folder's pull request, asked of GitHub (through `GitActions`' cache) again only when its answer may have moved: the tip changed or the memo aged out. */
+  /**
+   * The pull request of a folder whose tip has not moved: the held answer while it is fresh, else GitHub is asked again for
+   * the same tip. No git. undefined when nothing is held (the next full read asks).
+   */
+  private async heldPullRequest(dir: string, workspaceId: string | undefined): Promise<StreamPr | null | undefined> {
+    const held = this.prMemo.get(dir);
+    if (!held || !this.pullRequestReader) return undefined;
+    const settled = held.pr !== null && !(held.pr.state === "open" && held.pr.checks === "running");
+    if (this.now() - held.at < (settled ? PR_SETTLED_MS : PR_FRESH_MS)) return held.pr;
+    let pr: StreamPr | null;
+    try {
+      pr = await this.pullRequestReader(dir, workspaceId);
+    } catch {
+      pr = null;
+    }
+    this.prMemo.set(dir, { at: this.now(), tip: held.tip, pr });
+    return pr;
+  }
+
   private async pullRequestOf(dir: string, workspaceId: string | undefined): Promise<StreamPr | null> {
     let tip: string;
     try {

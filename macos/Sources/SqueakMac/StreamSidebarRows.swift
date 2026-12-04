@@ -31,6 +31,9 @@ struct StreamSidebarRows: View {
             StreamRowView(row: row, pinned: pinned.contains(row.id), workspace: StreamClick.workspace(for: row, in: workspaces),
                           nativeWorkspace: model.git.workspaces.first { $0.id == row.id },
                           onClick: { click(row, rosterKnown: roster?.ducks != nil, key: streamKey) }, onTogglePin: { onTogglePin($0) })
+                // The roster is the host's list, read through its one shared model (one poll per Pond; extra calls do nothing).
+                // On the row, not the ForEach: a loader on a ForEach never runs while it is empty.
+                .task(id: projectId) { roster?.keepFresh(host: model.nativeHost) }
             if open, let stream = mine.first(where: { $0.id == row.id }) {
                 // One row per Duck (not per chat): needs you first, then working, then most recent; a click opens its current chat.
                 ForEach(StreamDucks.rows(stream: stream, sessions: model.sessions, roster: roster?.list ?? [])) { duck in
@@ -39,9 +42,6 @@ struct StreamSidebarRows: View {
                 StreamNewDuckRow { newDuck(row) }
             }
         }
-        // The roster is the host's list, read through its one shared model (one poll per Pond).
-        .task(id: projectId) { roster?.keepFresh(host: model.nativeHost) }
-        .task { model.keepPondStreamsFresh() }
     }
 
     /// A click on a Stream unfolds or folds its Ducks inline (a plain folder has none: its Room opens). Until the roster has

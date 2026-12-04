@@ -315,6 +315,15 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
     );
     if (!have.has("card")) db.exec("ALTER TABLE room_posts ADD COLUMN card TEXT");
   },
+  // Files a turn changed (`turn_files`, JSON `FileChange[]`): worked out once when the turn ends (or lazily for older
+  // turns), so `GET /native/sessions/:id/turns` reads rows instead of running git per turn. Additive; a missing row means
+  // "not computed yet", never "no files". Rebuildable from the checkpoint commits, so no backup of its own.
+  `
+  CREATE TABLE IF NOT EXISTS turn_files (
+    session_id TEXT NOT NULL, n INTEGER NOT NULL, files TEXT NOT NULL,
+    PRIMARY KEY (session_id, n)
+  );
+  `,
   // Done post -> Stream/PR (Pond Dashboard): the Stream a Duck's Room-level done post was written from, JSON
   // `{streamId, branch, pr?}` (the Stream's workspace id or "main", its branch, the pull request number when the branch
   // had one). Additive and nullable; old rows stay NULL. A new nullable column loses nothing, so no backup of its own.
@@ -330,11 +339,18 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
  * Migrations that copy `native.db` first: the index of the step, and its own `host_migrations` key (so the copy is made
  * once). Never two untested migrations in one release.
  */
+/** The index of the one migration whose source contains `marker`: found by content, so appending a migration never moves it. */
+function migrationIndexOf(marker: string): number {
+  const hits = MIGRATIONS.flatMap((m, i) => ((typeof m === "string" ? m : m.toString()).includes(marker) ? [i] : []));
+  if (hits.length !== 1) throw new Error(`BACKUP_BEFORE: ${hits.length} migrations match ${marker}`);
+  return hits[0]!;
+}
+
 const BACKUP_BEFORE: ReadonlyMap<number, string> = new Map([
-  [MIGRATIONS.length - 6, "backup-before-idempotency-keys"],
-  [MIGRATIONS.length - 5, "backup-before-memory-entries"],
-  [MIGRATIONS.length - 3, "backup-before-chat-item-author"],
-  [MIGRATIONS.length - 2, "backup-before-room-post-card"],
+  [migrationIndexOf("CREATE TABLE IF NOT EXISTS idempotency_keys"), "backup-before-idempotency-keys"],
+  [migrationIndexOf("ADD COLUMN by_name"), "backup-before-memory-entries"],
+  [migrationIndexOf("ADD COLUMN author_kind"), "backup-before-chat-item-author"],
+  [migrationIndexOf("ADD COLUMN card TEXT"), "backup-before-room-post-card"],
 ]);
 
 /** True once a one-time host migration has been recorded. */

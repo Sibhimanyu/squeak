@@ -20,7 +20,7 @@ import Testing
     @Test func anOldAppSaysUpdateSqueakPlainlyEvenWhenReadsFail() throws {
         let p = try summary(#"{"id":"p","connection":{"state":"update-required","line":"Update Squeak to keep using shared Ponds"}}"#)
         #expect(p.connection?.state == .updateRequired)
-        let c = PondConnection.resolve(p.connection, freshness: .couldntRead, role: .owner)
+        let c = PondConnection.resolve(p.connection, freshness: .couldntRead, owner: true)
         #expect(c == .updateRequired)
         let h = PondDashboardHeader.make(.init(role: .owner, connection: c, connectionLine: p.connection?.line).asDaemon())
         #expect(h.stateLine.hasSuffix("Update Squeak to keep using shared Ponds"))
@@ -30,23 +30,23 @@ import Testing
         // Freshness (an old offline read) and the role no longer decide it when the daemon sent a word.
         let offline = PondFreshness.offline(line: "x", asOf: nil)
         let owner = PondConnectionInfo(state: .live, line: "Live")
-        #expect(PondConnection.resolve(owner, freshness: offline, role: .member) == .live)
+        #expect(PondConnection.resolve(owner, freshness: offline, owner: false) == .live)
         let away = PondConnectionInfo(state: .ownerOffline, line: "Sibhi\u{2019}s Mac offline")
-        let c = PondConnection.resolve(away, freshness: .live, role: .member)
+        let c = PondConnection.resolve(away, freshness: .live, owner: false)
         let h = PondDashboardHeader.make(.init(role: .member, isRemote: true, ownerName: "Sibhi", connection: c, connectionLine: away.line).asDaemon())
         #expect(h.stateLine == "Sibhi\u{2019}s Pond \u{00B7} Member \u{00B7} Sibhi\u{2019}s Mac offline")
     }
 
     @Test func thisMacsOwnTroubleReachingTheDaemonIsReconnecting() {
         let live = PondConnectionInfo(state: .live, line: "Live")
-        #expect(PondConnection.resolve(live, freshness: .stale, role: .owner) == .reconnecting)
-        #expect(PondConnection.resolve(live, freshness: .couldntRead, role: .member) == .reconnecting)
+        #expect(PondConnection.resolve(live, freshness: .stale, owner: true) == .reconnecting)
+        #expect(PondConnection.resolve(live, freshness: .couldntRead, owner: false) == .reconnecting)
     }
 
     @Test func anOlderDaemonFallsBackToTheFreshnessReading() {
-        #expect(PondConnection.resolve(nil, freshness: .offline(line: "x", asOf: nil), role: .member) == .ownerOffline)
-        #expect(PondConnection.resolve(nil, freshness: .offline(line: "x", asOf: nil), role: .owner) == .reconnecting)
-        #expect(PondConnection.resolve(nil, freshness: .live, role: .owner) == .live)
+        #expect(PondConnection.resolve(nil, freshness: .offline(line: "x", asOf: nil), owner: false) == .ownerOffline)
+        #expect(PondConnection.resolve(nil, freshness: .offline(line: "x", asOf: nil), owner: true) == .reconnecting)
+        #expect(PondConnection.resolve(nil, freshness: .live, owner: true) == .live)
     }
 
     @Test func theOwnerSeesTheDaemonsSentenceInTheSharedLine() {

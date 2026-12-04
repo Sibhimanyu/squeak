@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "id": "task:ms-1",
+  "messageId": "m-ms-1",
+  "title": "Ship the new icons",
+  "text": "Ship the new icons",
+  "state": "working",
+  "milestoneCard": {
+    "points": [
+      "Done: draw the icons",
+      "Pull request #41 is merged",
+      "Version 2.4.0 is released",
+      "Next: update the website"
+    ],
+    "details": "Done: sketch the set\nDone: draw the icons\nPull request #41 is merged\nVersion 2.4.0 is released"
+  },
+  "createdAt": 1000,
+  "updatedAt": 2000
+}

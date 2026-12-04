@@ -12,6 +12,7 @@ import { ChoiceButtons } from "./choices.js";
 import { canOf } from "../pond/can.js";
 import { RoomCardView } from "./room-card.js";
 import { FoldedLine } from "./room-folded.js";
+import { TaskMilestones } from "./task-milestones.js";
 import { countedNeedsYou, duckGroups, firstName, roomItems, taskLine, type NeedsYouItem } from "../pond/derive.js";
 import { mentionParts, mentionTargets } from "../pond/mentions.js";
 import { memoryEmptyLine, memoryEntries, memoryLine } from "../pond/memory-format.js";
@@ -528,6 +529,7 @@ function RoomTab(props: {
                   <span class={`task-note${t.needsYou ? " needs" : ""}`}>{taskFailureLine(t)}</span>
                 ) : null}
                 {taskFilesLine(t.files) ? <span class="task-note">{taskFilesLine(t.files)}</span> : null}
+                <TaskMilestones milestones={t.milestones} />
               </li>
             ))}
           </ul>
@@ -615,7 +617,7 @@ function RoomTab(props: {
       </div>
       <TypingLine people={typingPeople} />
       <Composer
-        role={pond.role}
+        readOnly={can.postRoom !== true}
         owner={owner}
         label="Message the Room"
         onType={signals ? () => signals.sendTyping() : undefined}
@@ -631,7 +633,7 @@ function RoomTab(props: {
           data={data}
           selfIds={selfIds}
           now={now}
-          role={pond.role}
+          readOnly={can.postRoom !== true}
           owner={owner}
           mentionNames={mentionNames}
           mentions={people}
@@ -741,7 +743,7 @@ function DucksTab(props: {
     <div class="ducks" data-tab="ducks">
       {can.postRoom !== true ? null : starting ? (
         <Composer
-          role={pond.role}
+          readOnly={can.postRoom !== true}
           owner={owner}
           label="First message for the new Duck"
           placeholder="What should the Duck do?"

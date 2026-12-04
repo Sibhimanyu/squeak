@@ -25,6 +25,10 @@ public enum NativeTranscript {
     /// Lines of a command's output kept for the row (the end of it: that is where the failure is).
     public static let outputTailLines = 40
 
+    /// Row kinds `map` never reads. A read made only to fill in tool details asks the host to leave them out: a chat's
+    /// `system/init` rows are 27 KB each and its task progress rows number in the thousands.
+    public static let unreadKinds = ["system/init", "system/task_progress", "system/task_updated", "tool_progress", "rate_limit_event", "command_lifecycle", "system/vcs_state_changed"]
+
     public static func map(_ rows: [NativeMessage]) -> Mapped {
         var out = Mapped()
         var turn: String?

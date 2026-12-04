@@ -13,3 +13,5 @@ gets no such lines.
 
 Addendum 2026-11-30: Ducks waking each other with no person in between are capped at 8 in a row; then they pause and
 the Room shows "Ducks paused, waiting for a person".
+
+Amended 2026-12-03 by ADR 0011: Milestones gather on one Room card per piece of work, in every Pond; the per-turn line goes and the quiet rule no longer hides Milestones.

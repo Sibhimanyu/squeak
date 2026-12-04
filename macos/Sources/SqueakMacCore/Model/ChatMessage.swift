@@ -124,6 +124,23 @@ public enum ConnectionStatus: Hashable, Sendable {
     case degraded(String)
 }
 
+extension ConnectionStatus {
+    /// The reasons that mean "will not heal by itself / nothing is listening", as `degraded` reasons.
+    public static let hostDownReason = "Squeak's session host isn't running"
+    public static let tokenRejectedReason = "Squeak rejected the access token"
+
+    /// Whether a chat on this service must read as offline (composer parked, replies held). A service that is up but
+    /// slow or answering oddly (a timeout while the host is busy with git) is `degraded` and stays usable: the send
+    /// itself reports a real failure. Only a missing service, token or access blocks.
+    public var blocksReplies: Bool {
+        switch self {
+        case .connected: false
+        case .daemonDown, .tokenMissing: true
+        case .degraded(let reason): reason == Self.hostDownReason || reason == Self.tokenRejectedReason
+        }
+    }
+}
+
 public struct AdapterHealth: Hashable, Sendable {
     public var adapterId: String
     public var status: ConnectionStatus

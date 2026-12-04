@@ -46,6 +46,7 @@ import { ChatStarter } from "./chat-starter.js";
 import { createSharedTools } from "./shared-tools.js";
 import { startTaskFolderSweep, TaskFolders } from "./room-task-folder.js";
 import { WorkspaceSources } from "./workspace-sources.js";
+import { startLoopMonitor } from "./loop-monitor.js";
 
 /** `squeak host`: Squeak's own session host. `native.db` (not `squeak.db`, which the daemon's bridge already owns). */
 /** The host is its own process: it must read `<supportDir>/flags.json` itself, as the daemon's config load does, or a
@@ -145,6 +146,12 @@ export async function runHost(supportDir: string): Promise<void> {
   const artifacts = new Artifacts({ store });
   const showRelay = new ShowRelay();
   const taskFolders = new TaskFolders(supportDir);
+  // The same model ports word the Room's finish lines and its Milestone cards (on-device, else Haiku).
+  const finishWriters = createFinishWriters({
+    setting: () => agentSettings.get().deciderModel,
+    helper: () => resolveDeciderHelper({ dirs: deciderHelperDirs(supportDir) }),
+    haiku: haikuFinishWriter(() => (titleCall ??= defaultTitleCall())),
+  });
   const tasks = new RoomTasks({
     store,
     room,
@@ -161,11 +168,7 @@ export async function runHost(supportDir: string): Promise<void> {
     decider,
     onTaskDone: (id) => host.titleTaskDone(id),
     // A Duck that finishes a Task without posting gets its Room message written: on-device, else Haiku.
-    finishWriters: createFinishWriters({
-      setting: () => agentSettings.get().deciderModel,
-      helper: () => resolveDeciderHelper({ dirs: deciderHelperDirs(supportDir) }),
-      haiku: haikuFinishWriter(() => (titleCall ??= defaultTitleCall())),
-    }),
+    finishWriters,
     contextPercent: (s) => host.contextOf(s)?.percent ?? null,
     beforeHandOff: (sessionId) => {
       handover.write(sessionId, "handoff");
@@ -185,14 +188,21 @@ export async function runHost(supportDir: string): Promise<void> {
   // 21.18 (same flag): at those two points a Duck also saves up to two lasting lessons to Memory, as `remember` would.
   const lessons = new MemoryLessons({ store, room, notebook, workingTaskOf: (id) => tasks.workingTaskOf(id) });
   lessons.attach(host);
-  // A private Duck leaves no trace line: the Pond's private flag lives in Flotilla, reached through this one question.
+  // The Milestone card (spec 29). A private Duck leaves nothing: the Pond's private flag lives in Flotilla, reached through this one question.
   new RoomTrace({
     store,
     room,
     isPrivate: (sessionId, projectId) => flotilla?.service?.isPrivateDuck(projectId, sessionId) ?? false,
+    // Models word each Milestone (RoomVoice-checked); the fixed wording is the fallback.
+    writers: () => finishWriters,
+    // A Task's Milestones go on its Task card (spec 29).
+    task: {
+      has: (sessionId) => tasks.workingTaskOf(sessionId) !== null,
+      add: (sessionId, line) => tasks.addMilestone(sessionId, line),
+      next: (sessionId, line) => tasks.setNextStep(sessionId, line),
+    },
   }).attach(host);
   workspaces.recover();
-  for (const project of store.listProjects()) workspaces.reconcileGone(project.id);
   host.start();
   // One-time, capped, in the background: old Duck-to-Duck posts get a summary line (resumes at the next start if capped).
   setTimeout(() => {
@@ -294,7 +304,23 @@ export async function runHost(supportDir: string): Promise<void> {
   });
   await server.start();
   logger.info("squeak host listening", { port });
+  // Streams whose folder and branch are both gone are archived. One `git show-ref` each, run as children the loop does
+  // not wait on and after the host answers: the sync walk froze a host with ~120 streams for ~14 s on every start.
+  void (async () => {
+    for (const project of store.listProjects()) {
+      await workspaces.reconcileGoneAsync(project.id).catch((error) => {
+        logger.warn("squeak host could not check streams", { project: project.id, error: String(error) });
+      });
+    }
+  })();
+  // Git is asked about a folder only when something changed (`repo-state.ts`): watch the repositories from now on, and
+  // work through the turns that predate stored turn files a little after start, away from the first reads.
+  host.repoStates.enableWatching();
+  setTimeout(() => host.startTurnFilesBackfill(), 3_000).unref();
+  const stopLoopMonitor = startLoopMonitor({ warn: (message, data) => logger.warn(message, data) });
   const shutdown = (): void => {
+    stopLoopMonitor();
+    host.repoStates.close();
     void (async () => {
       flotilla?.stop();
       stopFolderSweep();

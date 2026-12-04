@@ -2,7 +2,7 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-/// New thread's state, shared by the desktop page, the quick panel and the menu-bar popup (each owns its own).
+/// New thread's state, shared by the desktop page and the quick panel (each owns its own).
 @MainActor @Observable
 final class NewThreadState {
     var form = NativeNewChatForm()
@@ -856,59 +856,5 @@ private struct CentredBlock: Layout {
         let h = view.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height
         view.place(at: CGPoint(x: bounds.minX, y: bounds.minY + NewDuckLayout.top(viewport: viewport, content: h)),
                    anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: h))
-    }
-}
-
-/// The quick panel's page: a back arrow, then the component with its compact picker.
-struct QuickNewThreadView: View {
-    var back: () -> Void
-    var complete: () -> Void
-    var state: NewThreadState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Button(action: back) {
-                    Lucide(.chevronLeft, size: 17, color: Theme.ink).frame(width: 30, height: 30)
-                        .background(Theme.surfaceRaised.opacity(0.6), in: Circle())
-                }
-                .buttonStyle(.squeakPlain).accessibilityLabel("Back to quick message")
-                Text("New duck").font(.system(size: 17, weight: .semibold))
-                Spacer()
-                Text("Quick message").font(.system(size: 12)).foregroundStyle(Theme.muted)
-            }
-            .padding(.horizontal, 20).padding(.vertical, 14)
-            NCHairline()
-            ScrollView {
-                NewThreadComposer(state: state, compact: true, onEscape: back, onStarted: complete, openInWindow: false).padding(20)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .modifier(GlassPanel(radius: 26))
-        .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
-        .onExitCommand(perform: back)
-    }
-}
-
-/// The menu-bar popup's New thread: top bar and band (no footer; Start sits in the chip row).
-struct PopupNewThreadTop: View {
-    var body: some View {
-        HStack(spacing: 14) {
-            PopupBackButton { PopupNav.shared.back() }
-            Text("New duck").font(.popup(15, .semibold)).foregroundStyle(Theme.ink)
-            Spacer(minLength: 0)
-        }
-        .padding(.top, 14).padding(.bottom, 10)
-    }
-}
-
-struct PopupNewThreadBand: View {
-    let state = PopupNav.shared.newChat
-
-    var body: some View {
-        NewThreadComposer(state: state, compact: true, onEscape: { PopupNav.shared.back() },
-                          onStarted: { PopupNav.shared.show(.home) }, openInWindow: false)
-            .padding(.vertical, 12)
     }
 }

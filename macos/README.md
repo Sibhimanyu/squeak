@@ -87,6 +87,14 @@ published appcast (see Updates).
 The release is signed with the Apple Development identity (not notarized), so macOS keeps its
 permission grants across updates.
 
+**Quick message panel (spec 27.8-27.10).** The shared `ItemComposer` (`host: .floating`, chromeless) on desk glass
+(`DeskGlass.swift`), "To Poppy · StuTalk" across every Pond; typing `@` opens the Duck list. The front app's selected
+text and window title or address (read through Accessibility only when already allowed, never prompting) and a
+screenshot (the system's `screencapture -i`, after the panel steps aside) are offered as dashed chips and attached only
+by a click. After a send the panel says "Sent to Poppy · working…" for two seconds, then closes; ⌘↩ sends and opens the
+Duck's chat. One ring in the Pond's accent goes round the glass and moves gently only while dictating. Logic is
+`SqueakMacCore/Room/QuickMessage.swift`; the notification's reply context (`QuickContext.swift`) still shows above the field.
+
 **Quick message shortcut.** Settings, General: Double-tap Control (default), Double-tap Option,
 ⌃⇧ Space, ⌥ Space, or None. A double-tap is the modifier pressed and released alone twice
 (each press under 250 ms, the second starting within 350 ms of the first release; left and right
@@ -120,7 +128,7 @@ macos/Sources/
     Broker/        Broker actor + BrokerClock
     Storage/       KeyStore (FileKeyStore), EncryptedCache, DraftStore
     Policy/        SessionOrdering, SearchIndex, NotificationPolicy
-  SqueakMac/       App, AppModel, PopoverView, ConversationWindow,
+  SqueakMac/       App, AppModel, DeskGlance (menu bar popout), ConversationWindow,
                    QuickComposer, ComposerField, SettingsView, Onboarding,
                    HotKey (Carbon), Theme, Components, System, Capture, Updater (Sparkle),
                    ActivationPolicy (Dock icon while a window is open),

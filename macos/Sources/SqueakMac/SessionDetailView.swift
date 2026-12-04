@@ -747,6 +747,13 @@ struct SessionDetail: View {
                 NativeQueueStack(session: session, transcriptHoldsQueue: usesTimelineView,
                                  inTranscript: Set(model.timeline(for: session.key).turns.compactMap { $0.turnId == nil && $0.state == .queued ? $0.queuedId : nil }))
             }
+            // 27.12: a Needs-you row opened this chat; its question stays in view until the chat stops waiting.
+            if let pinned = NeedsYouPin.visibleText(
+                pinned: model.openedAsks[session.key.hostSessionId],
+                hasLiveCard: nativeCard != nil || model.askCardDisplay(for: session.key)?.phase == .live,
+                stillWaiting: model.deskGlance?.needsYou.contains { $0.key == session.key.hostSessionId && $0.ask?.trimmingCharacters(in: .whitespacesAndNewlines) == model.openedAsks[session.key.hostSessionId] } == true) {
+                PinnedQuestionStrip(text: pinned)
+            }
             if let card = nativeCard, !ThreadArchive.composerReplaced(session) { pinnedCard(card) }
             if ThreadArchive.composerReplaced(session) {
                 // An archived thread is read-only: Unarchive stands where the composer was.
@@ -943,12 +950,12 @@ struct SessionDetail: View {
     /// own list; a chat whose host has no such list (404), and add-on chats, get the folder's list.
     private var pickerSource: ComposerPickerSource? {
         guard let cwd = session.cwd, !cwd.isEmpty else { return nil }
-        let host = model.nativeHost, hostId = session.key.hostSessionId
+        let host = model.nativeHost, hostId = NativeSessionId(session: session)
         let native = isNative
         return ComposerPickerSource(
             folder: cwd,
             commands: {
-                if native, let list = try? await host.commands(sessionId: hostId) { return list }
+                if native, let hostId, let list = try? await host.commands(sessionId: hostId) { return list }
                 return (try? await host.commands(cwd: cwd)) ?? []
             },
             identity: session.key.hostSessionId + "|" + cwd)
@@ -1006,5 +1013,30 @@ private struct TurnJumpDriver: View {
                 }
         }
         .allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+/// The question a Needs-you row opened this chat for, pinned above the composer (spec 27.12). Same anatomy as the cards that
+/// need you (DESIGN.md §8.10): a 3pt `subtle` edge, the question in `ink`, a quiet label above it.
+private struct PinnedQuestionStrip: View {
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 6) {
+                Lucide(.pin, size: 12, color: Theme.muted)
+                Text("Waiting on you").font(Typo.meta).foregroundStyle(Theme.muted)
+            }
+            Text(verbatim: text).font(Typo.body).foregroundStyle(Theme.ink)
+                .lineLimit(4).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.control))
+        .overlay(alignment: .leading) { Rectangle().fill(Theme.subtle).frame(width: 3) }
+        .clipShape(RoundedRectangle(cornerRadius: Radius.control))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.line))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Waiting on you: \(text)")
     }
 }

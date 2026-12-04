@@ -808,6 +808,18 @@ button:disabled {
 .tasks .task-note.needs {
   color: var(--negative);
 }
+.task-milestones ul {
+  margin: 4px 0 4px 18px;
+  padding: 0;
+  font-size: 13px;
+  line-height: 20px;
+}
+.task-milestones li::marker {
+  color: var(--subtle);
+}
+.task-milestones .rc-details {
+  font-size: 12px;
+}
 
 /* The composer: one rounded field with Make task on the left and Send, in the Pond's colour, on the right. */
 .composer {

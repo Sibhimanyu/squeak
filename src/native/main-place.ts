@@ -1,4 +1,5 @@
 import { defaultGit } from "../utils/git.js";
+import { repoStates } from "./repo-state.js";
 
 /**
  * Main: a git pond's own folder as a place chats run in. A Main chat has `cwd` = the project's root and no workspace
@@ -51,6 +52,11 @@ export async function mainBranchSoon(
   rootPath: string,
   options: { budgetMs?: number; run?: GitRunner; now?: number } = {},
 ): Promise<string | null> {
+  // The branch is in `HEAD` and the ref files: read there, no process (an injected runner keeps asking, for tests).
+  if (!options.run) {
+    const h = repoStates.head(rootPath);
+    if (h) return h.branch ? (h.sha ? h.branch : null) : h.sha ? h.sha.slice(0, 7) : null;
+  }
   const run = options.run ?? git;
   const hit = cache.get(rootPath);
   if (hit) {

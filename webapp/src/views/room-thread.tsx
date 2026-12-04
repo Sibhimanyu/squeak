@@ -22,7 +22,6 @@ import { Avatar } from "./marks.js";
 import { Composer } from "./parts.js";
 import { MentionText } from "./room-parts.js";
 import type { MentionTarget } from "../pond/mentions.js";
-import type { PondRole } from "../../../src/shared/shapes.js";
 import type { SendResult } from "../pond/session.js";
 
 /** A post's words, or "Message deleted" for a tombstone; an edited one carries "(edited)". */
@@ -254,7 +253,8 @@ export interface ThreadPanelProps {
   data: PondData;
   selfIds: readonly string[];
   now: number;
-  role: PondRole;
+  /** This person may not write here (`can.postRoom` is refused). */
+  readOnly: boolean;
   owner: string;
   mentionNames: readonly string[];
   mentions: MentionTarget[];
@@ -320,7 +320,7 @@ export function ThreadPanel(p: ThreadPanelProps) {
       </div>
       {p.reply ? (
         <Composer
-          role={p.role}
+          readOnly={p.readOnly}
           owner={p.owner}
           label={REPLY_IN_THREAD}
           placeholder={REPLY_IN_THREAD}

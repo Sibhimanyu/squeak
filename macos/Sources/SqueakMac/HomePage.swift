@@ -25,10 +25,19 @@ struct DashboardPage: View {
     private var ducklingTotals: (running: Int, threads: Int) { DashboardBoard.ducklingTotals(columns) }
 
     var body: some View {
-        if !model.hasPonds && !model.pondsLoading {
-            firstPond
-        } else {
-            board
+        Group {
+            if !model.hasPonds && !model.pondsLoading {
+                firstPond
+            } else {
+                board
+            }
+        }
+        // The cards' reply previews: read while the Dashboard is on screen (the menu-bar panel used to read them).
+        .task {
+            while !Task.isCancelled {
+                await model.refreshMenuPreviews()
+                try? await Task.sleep(for: .seconds(5))
+            }
         }
     }
 

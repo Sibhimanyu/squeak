@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { callerTag, SPAWN_TRACE } from "../utils/git.js";
+import { gitSpawnQueue } from "../utils/spawn-queue.js";
+
 const run = promisify(execFile);
 
 export const CHECKPOINT_NS = "refs/squeak-checkpoints";
@@ -40,25 +43,34 @@ export class Checkpointer {
   };
 
   private async git(root: string, args: string[], extra: Record<string, string> = {}, input?: string): Promise<string> {
-    const child = run("git", ["-C", root, ...args], {
-      env: { ...this.env, ...extra },
-      maxBuffer: 256 * 1024 * 1024,
-      encoding: "utf8",
+    const caller = SPAWN_TRACE ? callerTag() : "";
+    return gitSpawnQueue.run(async () => {
+      const child = run("git", ["-C", root, ...args], {
+        env: { ...this.env, ...extra, ...(SPAWN_TRACE ? { SQUEAK_GIT_CALLER: caller } : {}) },
+        maxBuffer: 256 * 1024 * 1024,
+        encoding: "utf8",
+      });
+      if (input !== undefined) child.child.stdin?.end(input);
+      return (await child).stdout;
     });
-    if (input !== undefined) child.child.stdin?.end(input);
-    return (await child).stdout;
   }
 
   /** The repository's top directory, or null when `cwd` is not inside a git worktree. */
   async root(cwd: string): Promise<string | null> {
     try {
       if (!fs.existsSync(cwd)) return null;
+      // A folder's top directory does not move while the folder exists: one process per folder, not one per call.
+      const known = this.roots.get(cwd);
+      if (known) return known;
       const out = (await this.git(cwd, ["rev-parse", "--show-toplevel"])).trim();
+      if (out) this.roots.set(cwd, out);
       return out || null;
     } catch {
       return null;
     }
   }
+
+  private readonly roots = new Map<string, string>();
 
   private async withTempIndex<T>(root: string, fn: (indexFile: string) => Promise<T>): Promise<T> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "squeak-ckpt-"));
@@ -105,16 +117,44 @@ export class Checkpointer {
     }
   }
 
-  /** Files that differ between two snapshots. */
+  /** Files between two snapshots, by (folder, from, to). Snapshots are commit ids: what lies between two never changes. */
+  private readonly changeCache = new Map<string, Promise<FileChange[] | null>>();
+  /** `git diff-tree` runs made, for the perf test. */
+  changeRuns = 0;
+
+  /** Files that differ between two snapshots. Remembered (and shared while in flight): an old chat lists every turn each time it opens. */
   async changes(cwd: string, from: string, to: string): Promise<FileChange[]> {
+    return (await this.changesOrNull(cwd, from, to)) ?? [];
+  }
+
+  /** Like `changes`, but null when git could not tell (no repository, a failed run), so a caller can tell that from "no files". */
+  async changesOrNull(cwd: string, from: string, to: string): Promise<FileChange[] | null> {
+    const key = `${cwd}\0${from}\0${to}`;
+    let pending = this.changeCache.get(key);
+    if (!pending) {
+      pending = this.readChanges(cwd, from, to);
+      this.changeCache.set(key, pending);
+      if (this.changeCache.size > 4000) this.changeCache.delete(this.changeCache.keys().next().value!);
+      // No repository, or a failed run, may answer later: only a real answer is kept.
+      const mine = pending;
+      void mine.then((r) => {
+        if (r === null && this.changeCache.get(key) === mine) this.changeCache.delete(key);
+      });
+    }
+    const files = await pending;
+    return files ? [...files] : null;
+  }
+
+  private async readChanges(cwd: string, from: string, to: string): Promise<FileChange[] | null> {
     const root = await this.root(cwd);
-    if (!root) return [];
+    if (!root) return null;
     try {
+      this.changeRuns += 1;
       return parseNameStatus(
         await this.git(root, ["diff-tree", "-r", "--no-renames", "--name-status", "-z", from, to]),
       );
     } catch {
-      return [];
+      return null;
     }
   }
 

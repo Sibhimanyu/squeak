@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { DiffReader, type ChangeFile, type ChangeSet } from "../fleet/diff-view.js";
 import { defaultGit, gitFailure } from "../utils/git.js";
+import { repoStates as sharedRepoStates, type RepoStates } from "./repo-state.js";
 import type { Room } from "./room.js";
 import type { NativeStore } from "./store.js";
 
@@ -11,13 +12,17 @@ export const POND_CHANGES_MAX_FILES = 200;
 /** Ducks read per request, most recently active first. */
 export const POND_CHANGES_MAX_DUCKS = 40;
 /**
- * How long a worktree's answer is trusted even when HEAD and the index file are unchanged: an edit to a file the
- * index already tracks touches neither, so the key alone cannot tell.
+ * How long a whole Pond answer is served as is to a reader that asks for the held one (`cached`) before a new read runs
+ * behind it. A new read costs no git process while every worktree's state key is unchanged (`RepoStates`).
  */
 export const POND_CHANGES_TTL_MS = 4_000;
 /** A held answer older than this is not served stale: the reader waits for a new one. */
 export const POND_CHANGES_MAX_STALE_MS = 120_000;
 const PARALLEL = 8;
+/** Git processes the Pond list runs at once, across every Pond and worktree: the rest wait their turn. */
+export const POND_CHANGES_GIT_WIDTH = 3;
+/** Bytes read from a new file to count its lines; the list shows a count, not the whole of a huge file. */
+const UNTRACKED_READ_BYTES = 1024 * 1024;
 
 export interface PondChangeGroup {
   files: ChangeFile[];
@@ -51,13 +56,62 @@ export interface PondChangesReply {
 
 export type RunGit = (dir: string, args: string[]) => Promise<string>;
 
-const defaultRunGit: RunGit = async (dir, args) => {
-  // `-C dir` (not cwd) as before; a failed run throws with stdout, stderr and code attached.
-  const full = ["-C", dir, "-c", "core.quotepath=off", ...args];
-  const r = await defaultGit.run(process.cwd(), full, { maxBuffer: 16 * 1024 * 1024, timeout: 10_000 });
-  if (!r.ok) throw gitFailure(full, r);
-  return r.stdout;
-};
+/** Runs at most `width` tasks at once; the rest queue in order. */
+export function createGate(width: number): <T>(task: () => Promise<T>) => Promise<T> {
+  let active = 0;
+  const waiting: Array<() => void> = [];
+  const release = (): void => {
+    active -= 1;
+    waiting.shift()?.();
+  };
+  return async <T>(task: () => Promise<T>): Promise<T> => {
+    if (active >= width) await new Promise<void>((resolve) => waiting.push(resolve));
+    active += 1;
+    try {
+      return await task();
+    } finally {
+      release();
+    }
+  };
+}
+
+// One gate for the whole host: a Pond with hundreds of changed files, or many Ponds read at once, used to start
+// dozens of git processes together (45 s for 500 new files), starving every other route of CPU and spawn slots.
+const gitGate = createGate(POND_CHANGES_GIT_WIDTH);
+
+const defaultRunGit: RunGit = (dir, args) =>
+  gitGate(async () => {
+    // `-C dir` (not cwd) as before; a failed run throws with stdout, stderr and code attached.
+    const full = ["-C", dir, "-c", "core.quotepath=off", ...args];
+    // Read only: git must not refresh (rewrite) the index, which is half of the repository's state key.
+    const r = await defaultGit.run(process.cwd(), full, {
+      maxBuffer: 16 * 1024 * 1024,
+      timeout: 10_000,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+    });
+    if (!r.ok) throw gitFailure(full, r);
+    return r.stdout;
+  });
+
+/** Line count of one new file read in-process (what `git diff --no-index --numstat` reports, without a process). */
+export async function countUntrackedLines(dir: string, rel: string): Promise<{ insertions: number; binary: boolean }> {
+  const file = path.resolve(dir, rel);
+  const st = await fs.promises.lstat(file);
+  if (!st.isFile()) return { insertions: 0, binary: false };
+  const handle = await fs.promises.open(file, "r");
+  try {
+    const buf = Buffer.alloc(Math.min(st.size, UNTRACKED_READ_BYTES));
+    const { bytesRead } = await handle.read(buf, 0, buf.length, 0);
+    const data = buf.subarray(0, bytesRead);
+    if (data.subarray(0, 8000).includes(0)) return { insertions: 0, binary: true };
+    let lines = 0;
+    for (const byte of data) if (byte === 10) lines += 1;
+    if (bytesRead > 0 && data[bytesRead - 1] !== 10) lines += 1;
+    return { insertions: lines, binary: false };
+  } finally {
+    await handle.close();
+  }
+}
 
 /**
  * Every Duck's changed files in a Pond, grouped by Duck and Stream, plus Main's uncommitted changes. It reads through
@@ -66,7 +120,7 @@ const defaultRunGit: RunGit = async (dir, args) => {
 export class PondChangesReader {
   private readonly reader: DiffReader;
   private readonly runGit: RunGit;
-  private readonly cache = new Map<string, { key: string; at: number; value: Promise<ChangeSet | null> }>();
+  private readonly states: RepoStates;
   private readonly now: () => number;
   private readonly maxFiles: number;
   /** The last whole answer per Pond, served at once while a new one is read behind it. */
@@ -74,10 +128,22 @@ export class PondChangesReader {
   private readonly inflight = new Map<string, Promise<PondChangesReply | null>>();
 
   constructor(
-    private readonly deps: { store: NativeStore; room: Room; runGit?: RunGit; now?: () => number; maxFiles?: number },
+    private readonly deps: {
+      store: NativeStore;
+      room: Room;
+      runGit?: RunGit;
+      now?: () => number;
+      maxFiles?: number;
+      repoStates?: RepoStates;
+    },
   ) {
+    this.states = deps.repoStates ?? sharedRepoStates;
     this.runGit = deps.runGit ?? defaultRunGit;
-    this.reader = new DiffReader({ runGit: this.runGit });
+    // With the real git, new files are counted in-process; a test's injected runGit keeps the git path.
+    this.reader = new DiffReader({
+      runGit: this.runGit,
+      ...(deps.runGit ? {} : { countUntracked: countUntrackedLines }),
+    });
     this.now = deps.now ?? Date.now;
     this.maxFiles = deps.maxFiles ?? POND_CHANGES_MAX_FILES;
   }
@@ -217,35 +283,32 @@ export class PondChangesReader {
     };
   }
 
-  /** The worktree's changes, from the cache while HEAD, the base and the index file are as a moment ago. */
+  /**
+   * The worktree's changes. Answered from the cache, with no git process, while the repository's state key is as a
+   * moment ago (`RepoStates.key`: HEAD, index, refs, edits the host saw, and a safety refresh every minute).
+   */
   private async changeSet(dir: string, targetBranch: string | null): Promise<ChangeSet | null> {
-    let key: string;
-    let base: string | null;
-    try {
-      // Each git call is a process spawn (about 50 ms here): the two that key the cache run side by side.
-      const [heads, mergeBase] = await Promise.all([
-        this.runGit(dir, ["rev-parse", "HEAD", "--git-path", "index"]),
-        targetBranch ? this.mergeBase(dir, targetBranch) : Promise.resolve(null),
-      ]);
-      const [head, indexPath] = heads.trim().split("\n");
-      base = mergeBase;
-      // The mtime alone can repeat (a coarse clock, or a write inside the same tick as the last one), which served a stale
-      // list. Git rewrites the index through a lock file and a rename, so its inode and size move with every write.
-      let stamp = "0";
+    const name = `changes\0${targetBranch ?? ""}`;
+    const value = await this.states.cached(dir, name, async () => {
+      let base: string | null;
       try {
-        const st = fs.statSync(path.resolve(dir, indexPath ?? ""));
-        stamp = `${st.mtimeMs}:${st.ino}:${st.size}`;
+        // Each git call is a process spawn (about 50 ms here): the two that decide whether this is a repository run
+        // side by side.
+        // The ref files say whether HEAD is a commit (a repository with history) with no process at all.
+        const head = this.deps.runGit ? undefined : this.states.head(dir);
+        if (head && !head.sha) return null;
+        const [, mergeBase] = await Promise.all([
+          head ? Promise.resolve("") : this.runGit(dir, ["rev-parse", "HEAD"]),
+          targetBranch ? this.mergeBase(dir, targetBranch) : Promise.resolve(null),
+        ]);
+        base = mergeBase;
       } catch {
-        // no index yet
+        return null; // not a repository, or no commits
       }
-      key = `${head}|${base ?? ""}|${stamp}`;
-    } catch {
-      return null; // not a repository, or no commits
-    }
-    const hit = this.cache.get(dir);
-    if (hit && hit.key === key && this.now() - hit.at < POND_CHANGES_TTL_MS) return hit.value;
-    const value = this.reader.readChanges(dir, base);
-    this.cache.set(dir, { key, at: this.now(), value });
+      return this.reader.readChanges(dir, base);
+    });
+    // A "no answer" is asked again next time, not held until the repository moves.
+    if (value === null) this.states.forget(dir, name);
     return value;
   }
 
@@ -262,13 +325,17 @@ export class PondChangesReader {
     return null;
   }
 
-  private async branchOf(dir: string): Promise<string | null> {
-    try {
-      const b = (await this.runGit(dir, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
-      return b && b !== "HEAD" ? b : null;
-    } catch {
-      return null;
-    }
+  private branchOf(dir: string): Promise<string | null> {
+    return this.states.cached(dir, "branch", async () => {
+      const head = this.deps.runGit ? undefined : this.states.head(dir);
+      if (head) return head.branch && head.sha ? head.branch : null;
+      try {
+        const b = (await this.runGit(dir, ["rev-parse", "--abbrev-ref", "HEAD"])).trim();
+        return b && b !== "HEAD" ? b : null;
+      } catch {
+        return null;
+      }
+    });
   }
 }
 

@@ -319,21 +319,3 @@ export function humanFile(name: string): string {
     .trim()
     .toLowerCase();
 }
-
-/** What a direct turn did, for its one Room line (16.2a). */
-export interface TraceChange {
-  files: string[];
-  pushed: boolean;
-  shown: boolean;
-}
-
-/** "Upma changed the login page for Sibhi": the one plain-words line a changing direct turn leaves in the Room. */
-export function traceLine(duck: string, person: string, c: TraceChange): string {
-  const parts: string[] = [];
-  if (c.files.length === 1) parts.push(`changed the ${humanFile(c.files[0]!) || "file"}`);
-  else if (c.files.length > 1) parts.push(`changed ${c.files.length} files`);
-  if (c.pushed) parts.push("pushed the changes");
-  if (c.shown) parts.push("showed something new");
-  const did = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : (parts[0] ?? "");
-  return `${duck} ${did} for ${person}`;
-}

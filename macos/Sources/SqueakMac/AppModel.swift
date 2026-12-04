@@ -312,6 +312,10 @@ final class AppModel {
     /// One file browser and its open files per workspace folder (`FilesModel.swift`).
     @ObservationIgnored var filesModels: [String: FilesModel] = [:]
     @ObservationIgnored private var shownFilesTask: Task<Void, Never>?
+    /// Counts the host's "git's answer may have changed" pushes (`GET /native/repo-events/stream`). Views that show git state
+    /// or changes read again when it moves; the 60 s poll beside it is only the fallback.
+    private(set) var repoSignal = 0
+    @ObservationIgnored private var repoEventsTask: Task<Void, Never>?
     /// Git, pull request, workspace lifecycle and project settings of the Squeak-run chats (`AppModel+Git.swift`).
     let git = GitModel()
     /// What a send to a working chat does by default (the daemon's `/control/send-default`); nil until read.
@@ -438,12 +442,13 @@ final class AppModel {
         select(key)
     }
 
-    /// Opens the tab of the chat the person chose: a Duck closed this run shows again. Nothing is saved (the Open Ducks are the
-    /// tabs); the daemon's flag is not set here (08.3b).
+    /// Opens the tab of the chat the person chose: a Duck closed this run shows again, and a Closed Duck of this Mac's own Pond
+    /// is set Open (`openDuckOnShow`, 08.4). Nothing is saved (the Open Ducks are the tabs).
     private func registerTab(_ key: SessionKey) {
         guard let s = session(key) else { return }
         let pond = tabPond(of: s)
         guard !pond.isEmpty else { if !pendingTabOpens.contains(key) { pendingTabOpens.append(key) }; return }
+        openDuckOnShow(s)
         tabStore.open(.of(s), in: pond)
     }
 
@@ -650,7 +655,7 @@ final class AppModel {
         native.onProjectsChanged = { [weak self] in self?.nativeProjectsChanged() }
         startLoops()
         if !demoMode, !captureMode, Bundled.isApp { Task { [weak self] in await self?.watchRoomUnread() } }
-        if !demoMode, !captureMode, Bundled.isApp { watchShownFiles() }
+        if !demoMode, !captureMode, Bundled.isApp { watchShownFiles(); watchRepoEvents() }
         // The sidebar card is the update UI: make sure the conversation window (which holds it) is on screen.
         updates.updater.onNeedsAttention = { [weak self] in self?.showUpdateWhereThePersonIs() }
         if demoMode, let v = ProcessInfo.processInfo.environment["SQUEAK_MAC_DEMO_UPDATE"], !v.isEmpty {
@@ -1029,7 +1034,7 @@ final class AppModel {
     func isOffline(for session: HostSession) -> Bool {
         guard session.source == .squeak else { return !isConnected }
         guard let h = adapterHealths["squeak-native"] else { return !isConnected }
-        return h.status != .connected
+        return h.status.blocksReplies
     }
 
     /// The service this chat needs is answering, so a reply can be sent now.
@@ -1254,8 +1259,6 @@ final class AppModel {
         Task { await broker.refresh() }
     }
 
-    var sendableSessions: [HostSession] { ordered.flattened.filter(canSend) }
-
     // MARK: Location
 
     private func locationChanged(from old: WorkbenchLocation) {
@@ -1349,6 +1352,23 @@ final class AppModel {
 
     /// Opens every file a duck shows as a tab, whatever the window is on (another chat, a pond page, the Dashboard, or
     /// nothing open at all), and tells the host whether it did, so the duck never claims a tab that is not there.
+    /// Follows the host's repository stream: each push bumps `repoSignal` (every visible git and changes view asks again; the
+    /// host answers an unchanged folder from its cache) and reads the Pond's grouped changes list when one is kept warm.
+    func watchRepoEvents() {
+        repoEventsTask?.cancel()
+        let host = nativeHost
+        repoEventsTask = Task { [weak self] in
+            for await event in host.repoEvents() {
+                guard !Task.isCancelled, let self else { return }
+                self.repoSignal &+= 1
+                if case .changed(let projectId, _) = event {
+                    let pond = PondChangesStore.shared.model(for: projectId)
+                    if pond.loaded { Task { await pond.refresh(projectId: projectId, host: host, force: true) } }
+                }
+            }
+        }
+    }
+
     func watchShownFiles() {
         shownFilesTask?.cancel()
         let host = nativeHost
@@ -1675,20 +1695,23 @@ final class AppModel {
     }
     /// Entries Ducks added to each Pond's Memory since this person last opened it, by project id (`/state.pondMemory`).
     private(set) var pondMemoryUnseen: [String: Int] = [:]
-
-    /// Each Pond's Streams by NATIVE project id (`/state.pondStreams`); the sidebar and the Dashboard only draw it.
+    /// Each Pond's Streams by NATIVE project id (`/state.pondStreams`), read by `pollPondStreams`; the sidebar only draws it.
     private(set) var pondStreams: [String: [PondStream]] = [:]
-    private var pondStreamsTask: Task<Void, Never>?
+    /// `/state.deskGlance` (spec 27): the daemon's mood word and needs-you list the floating duck draws; read in the same
+    /// tick as the Streams. Kept across a failed read (`isConnected` tells the duck when the daemon is gone).
+    private(set) var deskGlance: DeskGlanceState?
+    /// 27.12: the question a Needs-you row carried when it opened a Duck's chat, by the chat's daemon key; the chat pins it above
+    /// the composer while the chat still waits. Cleared when the chat stops needing the person.
+    var openedAsks: [String: String] = [:]
 
-    /// Starts the one 3 s read of the daemon's Streams (answer cached by ETag, so a tick is cheap); further calls do nothing.
-    func keepPondStreamsFresh() {
-        guard pondStreamsTask == nil else { return }
-        pondStreamsTask = Task { [weak self] in
-            while !Task.isCancelled {
-                guard let self else { return }
-                if let state = try? await self.client.state(), state.pondStreams != self.pondStreams { self.pondStreams = state.pondStreams }
-                try? await Task.sleep(for: .seconds(3))
+    /// Reads the daemon's Streams every 3 s for as long as the app runs (the answer is cached by ETag, so a tick is cheap).
+    func pollPondStreams() async {
+        while !Task.isCancelled {
+            if let state = try? await client.state() {
+                if state.pondStreams != pondStreams { pondStreams = state.pondStreams }
+                if state.deskGlance != deskGlance { deskGlance = state.deskGlance }
             }
+            try? await Task.sleep(for: .seconds(3))
         }
     }
 
@@ -2100,7 +2123,7 @@ final class AppModel {
         if demoMode { return .notSent(reason: "Demo data: nothing is sent.") }
         lastUsed = key
         defaults.set(key.stringValue, forKey: "lastUsed")
-        if fromRoom { nativeAdapter.roomSends.record(from: key.hostSessionId.replacingOccurrences(of: NativeAdapter.keyPrefix, with: ""), to: "room") }
+        if fromRoom { nativeAdapter.roomSends.record(from: (NativeSessionId(key: key)?.rawValue ?? key.hostSessionId), to: "room") }
         readOnSend(key)
         let clearsDraft = DraftPolicy.clearsDraft(answering: answering, requested: clearsDraft)
         if key == lastChat, clearsDraft { draftTask?.cancel(); draft = "" }
@@ -2141,7 +2164,7 @@ final class AppModel {
             if settled.refreshPending, let s = target { await refreshNativePending(s) }
         }
         // A chat that sat in Main moved to its own branch with this message: open the new chat.
-        if case .accepted = result, let to = nativeAdapter.moved.take(from: key.hostSessionId.replacingOccurrences(of: NativeAdapter.keyPrefix, with: "")) {
+        if case .accepted = result, let to = nativeAdapter.moved.take(from: (NativeSessionId(key: key)?.rawValue ?? key.hostSessionId)) {
             await openMovedChat(from: key, to: to)
         }
         // A send that did not go: the chat is not working after all.
@@ -2744,15 +2767,17 @@ extension AppModel {
     /// What opens under a tool row (its output, an edit's diff) is not in the timeline: it is read from the stored rows for the
     /// newest turns and filed by step id. It decorates steps that exist; it never adds or removes one.
     func scheduleDetails(_ s: HostSession) {
-        guard native.detailsTask == nil, let hid = Self.hostId(s.key) else { return }
+        guard native.detailsTask == nil, let hid = NativeSessionId(key: s.key) else { return }
         native.detailsTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(800))
             guard let self else { return }
             defer { native.detailsTask = nil }
             guard native.key == s.key else { return }
             let from = native.timeline.turns.suffix(6).compactMap { $0.promptMessageId.flatMap { Int($0.dropFirst("native-".count)) } }.first
-            guard let from, let rows = try? await nativeHost.messages(id: hid, after: max(0, from - 1), limit: 3000), native.key == s.key else { return }
-            let mapped = NativeTranscript.map(rows)
+            guard let from, let rows = try? await nativeHost.messages(id: hid, after: max(0, from - 1), limit: 3000, skipping: NativeTranscript.unreadKinds), native.key == s.key else { return }
+            // Mapping thousands of rows is not main-thread work: it ran here, in the middle of opening a chat and of every step.
+            let mapped = await Task.detached(priority: .userInitiated) { NativeTranscript.map(rows) }.value
+            guard native.key == s.key else { return }
             if mapped.details != native.details.filter({ mapped.details[$0.key] != nil }) || mapped.details.count != native.details.count {
                 native.details.merge(mapped.details) { _, new in new }
                 showTimeline(s.key)

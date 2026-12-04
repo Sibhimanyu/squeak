@@ -28,10 +28,10 @@ final class RoomAttachmentTray {
     }
 
     /// Pictures from the pasteboard (⌘V with an image) or the field's own drops.
-    func addImages(_ sources: [ImageSource]) {
+    func addImages(_ sources: [ImageSource], name: String? = nil) {
         for source in sources {
             switch source {
-            case .data: addImage(source, name: "Pasted image")
+            case .data: addImage(source, name: name ?? "Pasted image")
             case .file(let url): addImage(source, name: url.lastPathComponent)
             }
         }

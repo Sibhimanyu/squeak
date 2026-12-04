@@ -1,3 +1,4 @@
+import type { FileChange } from "./checkpoints.js";
 import { pickDuckName } from "./duck-names.js";
 import type { RoomCard } from "../shared/pond-documents.js";
 import { prettifyName } from "./stream-names.js";
@@ -838,6 +839,11 @@ export class NativeStore {
   }
   setWorkspaceState(id: string, state: WorkspaceState): void {
     this.db.prepare("UPDATE workspaces SET state=? WHERE id=?").run(state, id);
+    // An archived Stream is one no Duck is in any more.
+    if (state === "archived") {
+      this.ducksTable();
+      this.db.prepare("DELETE FROM duck_streams WHERE workspace_id=?").run(id);
+    }
   }
   workspacesInState(state: WorkspaceState): WorkspaceRow[] {
     return (this.db.prepare("SELECT * FROM workspaces WHERE state=? ORDER BY created_at, id").all(state) as Row[]).map(
@@ -1082,8 +1088,9 @@ export class NativeStore {
       this.db.prepare("UPDATE ducks SET branch=? WHERE current_session_id=?").run(duckBranch, id);
       if (place.workspaceId) {
         const duck = this.db.prepare("SELECT id FROM ducks WHERE current_session_id=?").get(id) as Row | undefined;
-        if (duck) this.joinDuckStream(duck.id as string, place.workspaceId);
+        if (duck) this.joinDuckStream(duck.id as string, place.workspaceId, "place");
       }
+      this.leavePlaceStreams(id, place.workspaceId);
     })();
   }
 
@@ -1253,11 +1260,17 @@ export class NativeStore {
       ...(author ? { author } : {}),
     };
   }
-  messagesAfter(sessionId: string, after = 0, limit = 500): MessageRow[] {
+  /**
+   * `skipKinds`: row kinds left out. A reader that draws no init, progress or rate-limit rows asks not to carry their
+   * payloads: a chat's `system/init` rows are 27 KB each and its task progress rows number in the thousands.
+   */
+  messagesAfter(sessionId: string, after = 0, limit = 500, skipKinds: readonly string[] = []): MessageRow[] {
+    const skip = skipKinds.slice(0, 24);
+    const not = skip.length > 0 ? ` AND kind NOT IN (${skip.map(() => "?").join(",")})` : "";
     return (
       this.db
-        .prepare("SELECT * FROM messages WHERE session_id=? AND seq>? AND hidden=0 ORDER BY seq LIMIT ?")
-        .all(sessionId, after, Math.max(1, Math.min(limit, 5000))) as Row[]
+        .prepare(`SELECT * FROM messages WHERE session_id=? AND seq>? AND hidden=0${not} ORDER BY seq LIMIT ?`)
+        .all(sessionId, after, ...skip, Math.max(1, Math.min(limit, 5000))) as Row[]
     ).map((r) => ({
       seq: r.seq as number,
       sessionId: r.session_id as string,
@@ -1380,6 +1393,43 @@ export class NativeStore {
   }
   clearTurnCommits(sessionId: string): void {
     this.db.prepare("UPDATE turns SET start_commit=NULL, end_commit=NULL WHERE session_id=?").run(sessionId);
+    this.db.prepare("DELETE FROM turn_files WHERE session_id=?").run(sessionId);
+  }
+  /** The files a turn changed, stored once the turn's checkpoints exist. */
+  setTurnFiles(sessionId: string, n: number, files: FileChange[]): void {
+    this.db
+      .prepare("INSERT OR REPLACE INTO turn_files (session_id, n, files) VALUES (?,?,?)")
+      .run(sessionId, n, JSON.stringify(files));
+  }
+  /** Stored files per turn number; a turn with no entry has not been worked out yet. */
+  turnFiles(sessionId: string): Map<number, FileChange[]> {
+    const out = new Map<number, FileChange[]>();
+    for (const r of this.db.prepare("SELECT n, files FROM turn_files WHERE session_id=?").all(sessionId) as Row[]) {
+      try {
+        out.set(r.n as number, JSON.parse(r.files as string) as FileChange[]);
+      } catch {
+        // an unreadable row reads as not computed: the backfill writes it again
+      }
+    }
+    return out;
+  }
+  /** Turns with both checkpoints and no stored files, newest first: what the background fill works through. */
+  turnsMissingFiles(limit: number): Array<{ sessionId: string; n: number; startCommit: string; endCommit: string }> {
+    return (
+      this.db
+        .prepare(
+          `SELECT t.session_id, t.n, t.start_commit, t.end_commit FROM turns t
+           LEFT JOIN turn_files f ON f.session_id=t.session_id AND f.n=t.n
+           WHERE t.start_commit IS NOT NULL AND t.end_commit IS NOT NULL AND f.n IS NULL
+           ORDER BY t.created_at DESC LIMIT ?`,
+        )
+        .all(limit) as Row[]
+    ).map((r) => ({
+      sessionId: r.session_id as string,
+      n: r.n as number,
+      startCommit: r.start_commit as string,
+      endCommit: r.end_commit as string,
+    }));
   }
   /** A fork's copy of an earlier chat's turn: same text and range (already remapped), no checkpoints. */
   copyTurn(sessionId: string, t: { n: number; text: string; startSeq: number; endSeq: number | null }): void {
@@ -2075,13 +2125,11 @@ export class NativeStore {
     if (this.ducksReady) return;
     // Created here, not as a migration (like room_jobs): a duck is the pond's own person-like identity (name, role,
     // notebook) that moves between streams, so it lives beside the room, not in the session schema.
-    // `session_ducks` is the older per-session table; it is only read once, to turn its rows into ducks.
+    // `session_ducks` is the older per-session table: still created, never read (its rows became ducks by Mac 2.34.6).
     this.db.exec(DUCKS_DDL);
     if (!(this.db.prepare("PRAGMA table_info(ducks)").all() as Row[]).some((c) => c.name === "last_name")) {
       this.db.exec("ALTER TABLE ducks ADD COLUMN last_name TEXT");
     }
-    this.migrateLegacyStateColumn("ducks");
-    this.migrateLegacyStateColumn("session_ducks");
     // When the Duck last became Open (the tab strip's order). Rows from before it keep their creation time.
     if (!(this.db.prepare("PRAGMA table_info(ducks)").all() as Row[]).some((c) => c.name === "opened_at")) {
       this.db.exec("ALTER TABLE ducks ADD COLUMN opened_at TEXT");
@@ -2093,20 +2141,6 @@ export class NativeStore {
       this.db.exec("ALTER TABLE duck_streams ADD COLUMN via TEXT NOT NULL DEFAULT 'open'");
     }
     this.ducksReady = true;
-  }
-
-  /**
-   * Once per table, idempotent: an older native.db keeps a `duty` column holding 'on' / 'off'. It becomes `state`
-   * holding 'open' / 'closed' (rename, then rewrite the values in the same transaction), so no row is lost and a
-   * second run finds nothing to do. A table that already has `state` is left alone.
-   */
-  private migrateLegacyStateColumn(table: "ducks" | "session_ducks"): void {
-    const cols = (this.db.prepare(`PRAGMA table_info(${table})`).all() as Row[]).map((c) => c.name as string);
-    if (!cols.includes("duty") || cols.includes("state")) return;
-    this.db.transaction(() => {
-      this.db.exec(`ALTER TABLE ${table} RENAME COLUMN duty TO state`);
-      this.db.exec(`UPDATE ${table} SET state = CASE state WHEN 'off' THEN 'closed' ELSE 'open' END`);
-    })();
   }
 
   /** A chat's duck settings: its duck's name and role (null = none) and state (default open). */
@@ -2198,7 +2232,7 @@ export class NativeStore {
         input.state ?? "open",
         at?.branch ?? null,
       );
-    if (at?.workspaceId) this.joinDuckStream(id, at.workspaceId);
+    if (at?.workspaceId) this.joinDuckStream(id, at.workspaceId, "place");
     return this.duckRow(id)!;
   }
 
@@ -2374,17 +2408,37 @@ export class NativeStore {
       .run(duckId);
     const at = this.duckRow(duckId)?.currentSessionId;
     const ws = at ? this.getSession(at)?.workspaceId : null;
-    if (ws) this.joinDuckStream(duckId, ws);
+    if (ws) this.joinDuckStream(duckId, ws, "place");
+    if (at) this.leavePlaceStreams(at, ws ?? null);
   }
 
-  /** The Duck joins a Stream (a working copy). True when it was not in it yet. */
-  joinDuckStream(duckId: string, workspaceId: string): boolean {
+  /**
+   * The Duck joins a Stream (a working copy). True when it was not in it yet. `via` 'open' is a Duck's own choice
+   * (open_stream); 'place' is only its chat running there, which `leavePlaceStreams` ends when the chat moves on. A
+   * later 'open' of a Stream held by 'place' makes it the Duck's own; 'place' never downgrades an 'open'.
+   */
+  joinDuckStream(duckId: string, workspaceId: string, via: "open" | "place" = "open"): boolean {
     this.ducksTable();
-    return (
+    const added =
       this.db
-        .prepare("INSERT OR IGNORE INTO duck_streams (duck_id, workspace_id, joined_at) VALUES (?,?,?)")
-        .run(duckId, workspaceId, nowIso()).changes > 0
-    );
+        .prepare("INSERT OR IGNORE INTO duck_streams (duck_id, workspace_id, joined_at, via) VALUES (?,?,?,?)")
+        .run(duckId, workspaceId, nowIso(), via).changes > 0;
+    if (!added && via === "open") {
+      this.db.prepare("UPDATE duck_streams SET via='open' WHERE duck_id=? AND workspace_id=?").run(duckId, workspaceId);
+    }
+    return added;
+  }
+
+  /**
+   * The Duck whose current chat is `sessionId` leaves every Stream it only joined by place (not by open_stream) other
+   * than the one the chat is in now (`keep`; null = in Main, keep none).
+   */
+  private leavePlaceStreams(sessionId: string, keep: string | null): void {
+    const duck = this.db.prepare("SELECT id FROM ducks WHERE current_session_id=?").get(sessionId) as Row | undefined;
+    if (!duck) return;
+    this.db
+      .prepare("DELETE FROM duck_streams WHERE duck_id=? AND via='place' AND workspace_id IS NOT ?")
+      .run(duck.id, keep);
   }
 
   /** The Duck leaves a Stream. True when it was in it. */
@@ -2414,7 +2468,7 @@ export class NativeStore {
       this.db
         .prepare(
           `SELECT d.*, (SELECT s.workspace_id FROM sessions s WHERE s.id = d.current_session_id) AS chat_workspace_id FROM ducks d
-            WHERE d.id IN (SELECT duck_id FROM duck_streams WHERE workspace_id=?) ORDER BY d.created_at, d.id`,
+            WHERE d.id IN (SELECT duck_id FROM duck_streams WHERE workspace_id=?) ORDER BY d.created_at, d.rowid`,
         )
         .all(workspaceId) as Row[]
     ).map(duckRow);
@@ -2431,13 +2485,14 @@ export class NativeStore {
       this.db
         .prepare("UPDATE ducks SET current_session_id=?, branch=? WHERE id=?")
         .run(sessionId, at?.branch ?? null, duckId);
-      if (at?.workspaceId) this.joinDuckStream(duckId, at.workspaceId);
+      if (at?.workspaceId) this.joinDuckStream(duckId, at.workspaceId, "place");
+      this.leavePlaceStreams(sessionId, at?.workspaceId ?? null);
     })();
   }
 
   /**
-   * One duck per session that has none: the session's own pond, its first session id as the colour seed, and the
-   * older `session_ducks` row's name, role and state when it has one. Idempotent. Returns the duck.
+   * One duck per session that has none: the session's own pond and its first session id as the colour seed.
+   * Idempotent. Returns the duck.
    */
   duckForSession(sessionId: string, projectId: string): DuckRow | null {
     const had = this.duckBySession(sessionId);
@@ -2447,14 +2502,10 @@ export class NativeStore {
     }
     const s = this.getSession(sessionId);
     if (!s) return null;
-    const old = this.db.prepare("SELECT * FROM session_ducks WHERE session_id=?").get(sessionId) as Row | undefined;
     const duck = this.createDuck({
       projectId,
-      name: (old?.name as string | null | undefined) ?? null,
-      role: (old?.role as string | null | undefined) ?? null,
       colourSeed: sessionId,
       currentSessionId: sessionId,
-      state: old?.state === "closed" ? "closed" : "open",
       createdAt: s.createdAt,
     });
     this.db
@@ -2472,12 +2523,6 @@ export class NativeStore {
   setOpen(sessionId: string, on: boolean): void {
     const d = this.duckForSession(sessionId, "");
     if (d) this.updateDuck(d.id, { state: on ? "open" : "closed" });
-  }
-
-  /** Sessions the older per-session duck table has a row for (read once, to migrate them). */
-  legacyDuckSessionIds(): string[] {
-    this.ducksTable();
-    return (this.db.prepare("SELECT session_id FROM session_ducks").all() as Row[]).map((r) => r.session_id as string);
   }
 
   /** Every session of a closed duck. */

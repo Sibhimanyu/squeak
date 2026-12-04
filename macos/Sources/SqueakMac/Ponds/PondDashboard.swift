@@ -16,9 +16,9 @@ extension PondsModel {
         let role = chrome.role, can = chrome.can
         let freshness = self.freshness(pond)
         return PondDashboardHeader.make(.init(
-            role: role, hasPond: pond != nil, isLocal: pond.map { $0.sharingState != .shared } ?? true, plainFolder: native(key: key)?.isPlainFolder == true,
+            role: role, owns: chrome.ownsPond, hasPond: pond != nil, isLocal: pond.map { $0.sharingState != .shared } ?? true, plainFolder: native(key: key)?.isPlainFolder == true,
             isRemote: chrome.isRemote, ownerName: pond?.ownerName, people: detail(key: key)?.members.count ?? pond?.memberCount ?? 1,
-            connection: PondConnection.resolve(pond?.connection, freshness: freshness, role: role), connectionLine: pond?.connection?.line, start: chrome.start, canWrite: freshness.canWrite,
+            connection: PondConnection.resolve(pond?.connection, freshness: freshness, owner: chrome.ownsPond), connectionLine: pond?.connection?.line, start: chrome.start, canWrite: freshness.canWrite,
             can: can, startReason: chrome.startReason, checkWorkLine: entry(key)?.checkWork?.line,
             requests: detail(key: key)?.requests ?? [], connectionInfo: pond?.connection, endOffer: pond?.endOffer, hidden: entry(key)?.hidden))
     }
@@ -137,7 +137,6 @@ struct PondHomeView: View {
         .pondHeartbeat(pond: pond?.id)
         .task(id: pond?.id) { if let id = pond?.id { await ponds.loadPeople(id) } }
         .task(id: native?.id) { roster?.keepFresh(host: model.nativeHost) }
-        .task { model.keepPondStreamsFresh() }
         // The Recently done block reads the Room even while the Room page is not open (a quiet catch-up, never a second stream).
         .task(id: room?.projectId) { if let room { await room.warm(host: model.nativeHost) } }
     }
@@ -397,7 +396,12 @@ struct PondHomeView: View {
 
     /// Open goes to the Duck, or for a Task to the Room, where its card is.
     private func openNeeds(_ item: PondDashboardNeedsYouItem, ducks: PondDuckSections) {
-        if case .duck(let rowId) = item.kind, let row = (ducks.open + ducks.closed).first(where: { $0.id == rowId }) { open(row); return }
+        if case .duck(let rowId) = item.kind, let row = (ducks.open + ducks.closed).first(where: { $0.id == rowId }) {
+            // 27.12: the Duck's chat opens with the question it is waiting on pinned.
+            if let chat = row.local { model.pinNeedsYouQuestion(chat.hostSessionId) }
+            open(row)
+            return
+        }
         PondCentreStore.shared.send(.switchTo(.room), pond: key)
     }
 

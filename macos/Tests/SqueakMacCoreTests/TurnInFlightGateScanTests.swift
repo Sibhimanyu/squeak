@@ -7,7 +7,7 @@ import Testing
 /// This scans the gate-bearing view files; every remaining read is an explicit drawing line below.
 @Suite struct TurnInFlightGateScanTests {
     static let gateFiles = [
-        "QuickComposer.swift", "ChatExtrasViews.swift", "WorkbenchCentre.swift", "HistoryViews.swift", "PopupSession.swift",
+        "QuickComposer.swift", "ChatExtrasViews.swift", "WorkbenchCentre.swift", "HistoryViews.swift",
         "CommandPaletteView.swift", "SessionDetailView.swift", "WorkbenchSidebar.swift",
     ]
 

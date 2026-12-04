@@ -43,6 +43,10 @@ struct PondWorkspaceTabStrip: View {
                 try? await Task.sleep(for: .seconds(3))
             }
         }
+        .onChange(of: model.repoSignal) {
+            guard visible else { return }
+            Task { await PondLiveTabsModel.shared.refresh(workspace: workspace, model: model, force: true) }
+        }
     }
 
     private var stripRow: some View {
