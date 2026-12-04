@@ -179,18 +179,12 @@ final class PondPanState {
     }
 }
 
-/// One state per pond, so the inspector (another part of the window) can follow the same gesture.
+/// One state per pond, so the inspector (another part of the window) can follow the same gesture. A lookup never mutates a
+/// state (it is called from view bodies); the pond page mounts and unmounts its own state when it appears and leaves.
 @MainActor
-final class PondPanStore {
-    static let shared = PondPanStore()
-    private var states: [String: PondPanState] = [:]
-    func state(for key: String) -> PondPanState {
-        // The page preference can change while the pond page is not on screen (the switch pressed inside a Duck, Esc, a way
-        // back): a state that is not mounted always rests on the preference, never on where it was left (PondCentre.stripPage).
-        if let s = states[key] { if !s.isMounted { s.mount() }; return s }
-        let s = PondPanState(key: key); s.mount(); states[key] = s
-        return s
-    }
+enum PondPanStore {
+    private static let states = PondKeyed { PondPanState(key: $0) }
+    static func state(for key: String) -> PondPanState { states.value(for: key) }
 }
 
 /// Places one page on the strip. It alone reads the position, so a scroll tick re-runs this small body and not the page.
@@ -230,7 +224,8 @@ struct PondSpace<Dashboard: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var activeState
     @Environment(\.workbenchVisible) private var visible
-    @State private var pan: PondPanState
+    /// Looked up by the pond's key on every build, never cached: a cached strip outlived a switch to another pond.
+    private var pan: PondPanState { PondPanStore.state(for: key) }
     @State private var swipes = UserDefaults.standard.integer(forKey: PondHintStore.swipesKey)
     @State private var visits = 0
     @State private var width = 0.0
@@ -238,7 +233,6 @@ struct PondSpace<Dashboard: View>: View {
 
     init(key: String, projectId: String, member: Bool = false, leadingInset: CGFloat = 0, showsHeader: Bool = true, @ViewBuilder dashboard: @escaping () -> Dashboard) {
         self.key = key; self.projectId = projectId; self.member = member; self.leadingInset = leadingInset; self.showsHeader = showsHeader; self.dashboard = dashboard
-        _pan = State(initialValue: PondPanStore.shared.state(for: key))
     }
 
     var body: some View {
@@ -264,7 +258,7 @@ struct PondSpace<Dashboard: View>: View {
             current: { PondCentreStore.shared.page(of: key) }, pan: pan,
             trackingEnabled: !reduceMotion, update: { if visible { update($0) } }))
         .onDisappear { pan.unmount() }
-        .onAppear { pan.isMounted = true }
+        .onAppear { pan.mount(); pan.isMounted = true }
         .task { await runHint() }
     }
 
