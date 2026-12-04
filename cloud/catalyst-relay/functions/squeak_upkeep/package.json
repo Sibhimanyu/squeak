@@ -1,0 +1,14 @@
+{
+  "name": "squeak_upkeep",
+  "version": "0.1.0",
+  "private": true,
+  "main": "index.js",
+  "dependencies": {
+    "@zcatalyst/auth": "1.0.0",
+    "@zcatalyst/datastore": "1.0.0",
+    "@zcatalyst/datastreams": "1.0.1",
+    "@zcatalyst/mail": "1.0.0",
+    "@zcatalyst/nosql": "1.0.0",
+    "@zcatalyst/stratus": "1.1.0"
+  }
+}

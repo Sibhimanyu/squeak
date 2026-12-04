@@ -56,8 +56,10 @@ export const normEmail = (e: unknown): string =>
  * iPhone's, the voice add-on's or history). `write-scope`: a guest's token may write it. `relay-owned`: no Pond token
  * may touch it. `room-content`: the Room's posts (blob references and the Room byte cap count these). `no-key-put`: the
  * relay key itself never PUTs it.
+ * `channel-feed`: a write in the Mac's own channel is stamped with the channel's seq (metadata only, never the document) and
+ * announced on `squeak-live` as `{channel, seq, kind}` (ADR 0012, "What moves" 1).
  */
-export type KindTag = "feed" | "pond" | "write-scope" | "relay-owned" | "room-content" | "no-key-put";
+export type KindTag = "feed" | "pond" | "write-scope" | "relay-owned" | "room-content" | "no-key-put" | "channel-feed";
 
 /**
  * Every relay document kind, in kinds.json order (the generated file keeps this order byte for byte).
@@ -66,10 +68,10 @@ export type KindTag = "feed" | "pond" | "write-scope" | "relay-owned" | "room-co
  * a document `key` and `author` field (who wrote it), and the Task state `paused`.
  */
 export const RELAY_KINDS: ReadonlyArray<{ kind: string; tags: readonly KindTag[] }> = [
-  { kind: "state", tags: [] },
-  { kind: "commands", tags: [] },
-  { kind: "results", tags: [] },
-  { kind: "live", tags: [] },
+  { kind: "state", tags: ["channel-feed"] },
+  { kind: "commands", tags: ["channel-feed"] },
+  { kind: "results", tags: ["channel-feed"] },
+  { kind: "live", tags: ["channel-feed"] },
   { kind: "media", tags: [] },
   { kind: "voice", tags: [] },
   { kind: "voiceresult", tags: [] },
@@ -93,7 +95,7 @@ export const RELAY_KINDS: ReadonlyArray<{ kind: string; tags: readonly KindTag[]
   { kind: "devreqs", tags: ["relay-owned", "no-key-put"] },
   { kind: "devresults", tags: ["relay-owned"] },
   { kind: "cliq", tags: [] },
-  { kind: "hist", tags: [] },
+  { kind: "hist", tags: ["channel-feed"] },
 ];
 
 export const kindsWith = (tag: KindTag): string[] => RELAY_KINDS.filter((k) => k.tags.includes(tag)).map((k) => k.kind);

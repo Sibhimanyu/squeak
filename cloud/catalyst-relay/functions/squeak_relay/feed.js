@@ -16,7 +16,7 @@
 // The store port (index.js, tests): claim(pk, doc, json) -> true, or false when the row exists (insert only, never an
 // overwrite); range(pk, afterDoc|null, limit) -> [{doc, json}] strictly after afterDoc, ascending by doc. A store without
 // both has no feed: writes go unstamped and /changes answers 404, so every older deployment behaves as before.
-const { FEED_PK, HEAD_PK } = require("./relay-keys");
+const { FEED_PK, HEAD_PK, FLOOR_PK } = require("./relay-keys");
 const PAD = 12;
 const HINT_EVERY = 8;
 const PAGE = 100;
@@ -65,6 +65,14 @@ function createFeed(store) {
     if (since === "head") return { changes: [], next: await head(pondId), more: false };
     const take = Math.min(Math.max(Math.floor(limit) || PAGE, 1), PAGE);
     const rows = await store.range(pk(pondId), since === 0 ? null : pad(since), take + 1);
+    // A first row past `since + 1` is a gap. A gap alone proves nothing (a seq can be taken and its row never written), so only
+    // a feed that was pruned (prune below records `feedfloor/<id>` = the highest deleted seq) answers reset, and only to a
+    // cursor below that floor: it missed deleted rows, re-reads everything and takes `next` (the end) as its cursor. A feed never
+    // pruned has no floor and pages exactly as before; the floor is read only when there is a gap.
+    if (rows.length && Number(rows[0].doc) > since + 1) {
+      const floor = Number(await store.get(FLOOR_PK, pondId)) || 0;
+      if (since < floor) return { reset: true, changes: [], next: await head(pondId), more: false };
+    }
     const page = rows.slice(0, take).map((r) => {
       const c = JSON.parse(r.json);
       return { seq: c.seq, kind: c.kind, id: c.id, doc: c.doc };
@@ -87,7 +95,36 @@ function createFeed(store) {
     return { seq, at };
   }
 
-  return { enabled, append, changes, head, newest };
+  /**
+   * Retention (upkeep.js): deletes up to `max` of the oldest rows of one feed that were written at or before `before` (epoch ms),
+   * and never the newest row, so the end of the log stays readable and a cursor can still tell where the head is. Rows are in
+   * time order, so it stops at the first one that is young enough. Returns how many it deleted; a second call finds nothing.
+   */
+  async function prune(pondId, before, max) {
+    if (!enabled || max < 1) return 0;
+    const rows = await store.range(pk(pondId), null, max + 1);
+    // A short read ends at the newest row: keep it. A full read has the newest further on.
+    const candidates = rows.length <= max ? rows.slice(0, -1) : rows.slice(0, max);
+    const doomed = [];
+    for (const r of candidates) {
+      let at = null;
+      try {
+        at = Number(JSON.parse(r.json).at);
+      } catch {
+        at = null;
+      }
+      if (Number.isFinite(at) && at > before) break;
+      doomed.push(r.doc);
+    }
+    if (!doomed.length) return 0;
+    // The floor goes down first: a reader never sees the gap without it.
+    await store.put(FLOOR_PK, pondId, String(Number(doomed[doomed.length - 1])));
+    for (const doc of doomed) await store.del(pk(pondId), doc);
+    const deleted = doomed.length;
+    return deleted;
+  }
+
+  return { enabled, append, changes, head, newest, prune };
 }
 
-module.exports = { createFeed, FEED_KINDS, FEED_PK, HEAD_PK };
+module.exports = { createFeed, FEED_KINDS, FEED_PK, HEAD_PK, FLOOR_PK };

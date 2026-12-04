@@ -60,7 +60,7 @@ export interface SeenSignatures {
 
 /**
  * The Mac's side of the Cliq relay. On Catalyst the handlers PUT `{box, sig, at}` to the relay's `cliq` kind and this
- * lists, watches (Data Streams) and deletes it through the daemon's cloud store; the rest of this comment is the
+ * lists, watches (live notice or poll) and deletes it through the daemon's cloud store; the rest of this comment is the
  * original Realtime Database design, which is kept while a Mac is still on it.
  * Zoho would not let the Mac read Cliq
  * (`oauth_app_blocked` for a Self Client on a managed org), but Cliq's

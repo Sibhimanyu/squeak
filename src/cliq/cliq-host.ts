@@ -90,7 +90,7 @@ export function createCliqChannel(deps: CliqHostDeps): CliqChannel | null {
         ? {
             inbox: logCliqInbox(
               new CliqRelayInbox({
-                // On Catalyst: the relay's `cliq` kind, watched by Data Streams. Otherwise streamed from the
+                // On Catalyst: the relay's `cliq` kind, watched through the store. Otherwise streamed from the
                 // Realtime Database.
                 ...cliqInboxStores(deps, twoWay.projectId),
                 relayId: twoWay.relayId,

@@ -151,7 +151,12 @@ describe("the sequence number", () => {
   it("is not given to kinds that are not Pond content, and a store without a feed works as before", async () => {
     const a = world();
     await call(a.deps, "PUT", `/doc?path=channels/${POND}/state/snapshot`, op, { doc: SEALED("s") });
-    expect((await changes(a.deps, `pond=${POND}&since=0`)).json.changes).toEqual([]);
+    // The Mac's own channel kinds are stamped too, as metadata only (docs/cloud-layer.md, "Live notices"; channel-live.test.ts).
+    expect((await changes(a.deps, `pond=${POND}&since=0`)).json.changes).toEqual([
+      { seq: 1, kind: "state", id: "snapshot", doc: null },
+    ]);
+    await call(a.deps, "PUT", `/doc?path=channels/${POND}/media/m1`, op, { doc: SEALED("m") });
+    expect((await changes(a.deps, `pond=${POND}&since=0`)).json.next).toBe(1);
     for (const kind of FEED_KINDS) expect(KINDS.has(kind)).toBe(true);
     for (const kind of ["joinids", "devreqs", "devresults", "hist", "cliq", "state", "live"])
       expect(FEED_KINDS.has(kind)).toBe(false);

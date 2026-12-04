@@ -4,7 +4,7 @@ import { defaultGit } from "../utils/git.js";
 const NEW_THREAD_MODE = "bypassPermissions";
 import { CatalystStore } from "../cloud/catalyst-store.js";
 import { updateGate } from "../cloud/client-version.js";
-import { activeLocation, createCloudStore, readCloudConfig } from "../cloud/config.js";
+import { activeLocation, createCloudStore, liveOptionsFor, readCloudConfig } from "../cloud/config.js";
 import type { CloudLocation } from "../cloud/location.js";
 import { Artifacts } from "../native/artifacts.js";
 import { repoStates } from "../native/repo-state.js";
@@ -203,7 +203,11 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
       : {}),
     storeFor: (loc, pondToken) => {
       const at = loc as CloudLocation | { provider: "catalyst"; relayUrl: string };
-      if (at.provider === "catalyst" && pondToken) return new CatalystStore({ baseUrl: at.relayUrl, pondToken });
+      if (at.provider === "catalyst" && pondToken) {
+        // A hosted Mac's member store takes its notices from squeak-live, signed in with this Mac's key.
+        const live = where ? liveOptionsFor(where, {}, `pond:${pondToken.slice(-12)}`) : undefined;
+        return new CatalystStore({ baseUrl: at.relayUrl, pondToken, ...(live ? { live } : {}) });
+      }
       if (at.provider === "catalyst" && !("relayKey" in at))
         throw new Error("This pond has no access on this Mac yet.");
       return createCloudStore(at as CloudLocation);

@@ -115,6 +115,10 @@ function createBlobs({ store, bucket, capBytes = POND_CAP_BYTES, maxBytes = MAX_
       return bucket.get(objectKey(pond, id));
     },
     delete: remove,
+    /** Scheduled upkeep: the orphan sweep for one Pond on its own (not only when a put meets the cap); returns the bytes freed. */
+    async sweep(pond) {
+      return sweepOrphans(pond, await rows(pond));
+    },
     /** A document that carried blobs is gone (paged out, deleted): its blobs go with it. Returns how many. */
     async dropFor(pond, kind, doc) {
       let n = 0;

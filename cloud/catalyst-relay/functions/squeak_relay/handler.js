@@ -78,9 +78,11 @@ const crypto = require("node:crypto");
 const { CHANNEL, DOC, MAX_BODY, NAME, parseDocPath, parseKindPath, validDoc } = require("./rules");
 const scoped = require("./scoped");
 const { createFeed, FEED_KINDS } = require("./feed");
+const { CHANNEL_FEED_KINDS } = require("./kinds");
 const { createLiveNotices } = require("./live-notice");
 const { createRoomCloud } = require("./room-cloud");
 const { createBlobs, BLOB_ID } = require("./blobs");
+const { withShortLived } = require("./short-lived");
 const mailing = require("./mail");
 const { createTenants, HEADER: MAC_HEADER } = require("./tenants");
 const { createClientGate, UPDATE_MESSAGE } = require("./client-gate");
@@ -261,7 +263,11 @@ const readJson = async (req, max) => {
  */
 const STATE_NOTICE_KINDS = new Set(["snapshot", "alive", "recent", "presence"]);
 
-function createRelay(deps) {
+function createRelay(rawDeps) {
+  // With deps.cache wired, short-lived pks (the Mac's seenAt) go to Cache and fall back to NoSQL (short-lived.js).
+  const deps = rawDeps?.cache
+    ? { ...rawDeps, store: withShortLived(rawDeps.store, rawDeps.cache, { ...rawDeps, floorSeen: rawDeps.seenFloor }) }
+    : rawDeps;
   // The people tables are always on (02.9a): a relay without them is not constructible.
   if (!deps || !deps.people) throw new Error("createRelay needs deps.people (the people tables are always on)");
   const log = deps.log || (() => {});
@@ -367,6 +373,24 @@ function createRelay(deps) {
     // The seq's row is written, so a device told "seq n" can already read it: one short notice to the live service (live-notice.js).
     if (seq !== null) await live.notice(parsed.channel, seq, parsed.kind);
     return doc && seq !== null ? { ...doc, seq } : doc;
+  }
+
+  /**
+   * A write in the Mac's own channel has landed (kinds with the `channel-feed` tag; for history only the index). It takes the
+   * channel's next seq in the same feed as a Pond's (feed.js), as metadata only: the row names the kind and document id, never
+   * the sealed document, so a live turn rewritten every few seconds adds a few bytes and no copy. Then one short notice goes to
+   * the live service. After the store write, so a device told "seq n" re-reads a document that is already there. Best effort:
+   * a failure costs the watchers their poll, never the write.
+   */
+  async function channelWrote(parsed) {
+    if (!feed.enabled || !CHANNEL_FEED_KINDS.has(parsed.kind)) return;
+    if (parsed.kind === "hist" && parsed.doc !== "idx") return;
+    try {
+      const seq = await feed.append(parsed.channel, { kind: parsed.kind, id: parsed.doc, doc: null });
+      if (seq !== null) await live.channel(parsed.channel, seq, parsed.kind);
+    } catch {
+      log("channel change not stamped");
+    }
   }
 
   /**
@@ -1922,6 +1946,7 @@ function createRelay(deps) {
     roomCloud,
     publishNotice,
     stamp,
+    channelWrote,
     sendChanges,
     namesOf,
     avatarOf,

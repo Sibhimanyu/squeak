@@ -18,7 +18,7 @@ Database implementation for older installs (see "What is still on Firebase").
 - Channel documents use `channels/<channelId>/<kind>/<doc>`. The relay validates paths and sizes.
   The NoSQL table `squeak_docs` uses `channels/<channelId>/<kind>` as its partition key and the document ID as
   its sort key. Channel payloads are sealed by the devices.
-- Data Streams wakes watchers after writes. Clients read through the store and poll as a fallback.
+- Wake-ups reach the daemon from `squeak-live` (hosted Macs) or the safety poll; the relay's Data Streams still serve old Macs and the iPhone. Clients read through the store.
 - Kind sets come from `kinds.json` plus the generated `kind-tags.json`, read by `squeak_relay/kinds.js` (`FEED_KINDS`,
   `POND_KINDS`, `WRITE_SCOPE_KINDS`, `RELAY_OWNED_KINDS`, `ROOM_KINDS`, `NO_KEY_PUT_KINDS`). Never write a kind list by hand in
   another relay file. The Pond id and email shapes and `normEmail` come from the generated `ids.js`; partition and table
@@ -210,6 +210,87 @@ size, width?, height?}]` inside its sealed box; the bytes are never in a NoSQL d
    whose bytes are not an image (they begin `1.`), and a Member's Mac opens it. Delete the post and the object goes.
 5. Rollback: unset `SQUEAK_BLOB_BUCKET` (Macs keep their pictures; new posts go without them); delete the bucket to free it.
 
+## Scheduled upkeep (`squeak_upkeep`, issue #841, ADR 0012)
+
+Keyless server upkeep runs on a schedule in one Catalyst Cron function, `functions/squeak_upkeep`, instead of only when someone
+calls the relay. It builds the relay's own modules (the store, people tables, blobs and Room of `functions/squeak_relay`) and calls
+`runUpkeep` (`squeak_relay/upkeep.js`); nothing is copied. It never reads a sealed body: it looks at row ages, sizes, seqs and
+partition names. The sweeps the relay does on writes stay as they are (they cost one read and keep a busy Pond tidy between runs).
+
+What stays where it was, because it needs a key: the 30-day window for what Members see of a Duck's words (`thread-hub.ts` on the
+Owner's Mac, which knows the event batches), the Task folder sweep and the Cliq card sweep (the Mac's own disk), and anything that
+opens a sealed document.
+
+Hourly (the light jobs, no walk over Ponds):
+
+- Invites: pending ones past their expiry become Expired and give their slot back; finished ones clear a week after they were
+  reached (`people.sweepInvites`, the same two rules `expireStale` and `listForPond` apply to one Pond on a read).
+- Idempotency rows (`idem`) past 24 h.
+- Rate counters (`devreq-rate`, `ponddev-rate`, `avatar-writes`, `invite-mail`) older than two days, and one-time Zoho photo rows
+  (`zoho-photo`) older than a day.
+
+Daily (everything above, plus a slice of Ponds and of Macs):
+
+- Per Pond: the blob orphan sweep (`blobs.sweep`: a blob whose post never arrived, over an hour old), the Room measured exactly and
+  paged out past the 25 MB cap (`roomCloud.sweep`, which also repairs the byte counter), and stale `devreqs` / `devresults`.
+- Per linked Mac (`maclinks`): stale `devreqs` / `devresults`. A request lives 10 minutes and is dropped on read; the schedule drops
+  what nobody read after a day.
+- Per linked Mac: own-channel feed rows (`feed/<macId>`, metadata only) older than `CHANNEL_FEED_RETENTION_MS` (24 h) are deleted,
+  oldest first, never the newest row (the head stays readable). A client behind by more than that is told `reset` by `/changes`
+  and re-reads. Pond feeds (`feed/<pondId>`) are not pruned: their rows carry the documents and the Pond clients (`FeedMirror`,
+  the iPhone) have no reset handling, so pruning them would lose changes silently. They grow with Pond writes only (no live-turn
+  rewrites), and the Room cap already trims content; a Pond retention needs reset support in those clients first.
+
+Bounds, all in `LIMITS` (`upkeep.js`): 200 feed rows deleted per Mac, 200 rows scanned and 100 deleted per short-lived-row partition, 200 invite rows, 20 Ponds, 50
+Macs, and a 10 minute time budget (a job not started in time reports `skipped: "budget"`). A job with more to walk keeps its place in
+the store row `upkeep/<job>` and the next run goes on from there; reaching the end clears it. Each job is idempotent: a second run
+finds nothing to do and changes no row but that cursor. A job that throws is listed in `errors` and the others still run; the run then
+closes with failure so the console shows it.
+
+Deploy, for later (do not deploy from a worktree):
+
+1. `cloud/catalyst-relay/scripts/stage-upkeep.sh` copies the relay's modules into `functions/squeak_upkeep/relay` (git-ignored).
+2. Set `SQUEAK_BLOB_BUCKET` in the function's environment to the same value as the relay's (unset: the blob sweep does nothing).
+   Add `squeak_upkeep` to `catalyst.json` `functions.targets`, then `catalyst deploy --only functions:squeak_upkeep` (Development first).
+3. Console, Cloud Scale > Cron: two jobs on the function `squeak_upkeep`, each with a `job` parameter. One hourly with `job=hourly`; one
+   daily (a quiet hour) with `job=daily`. Cron functions have a 15 minute limit.
+4. Unmeasured until then: the admin app from the cron's context (`zcAuth.init(context, {scope: "admin"})` in `squeak_upkeep/index.js`), the
+   `getCronParam("job")` read, and that NoSQL `range` returns ascending keys (the same assumption the change feed makes). Run it once from
+   the console and read the logs line `upkeep hourly: {...}` before trusting the schedule.
+5. Rollback: disable the two cron jobs; every sweep the relay does on a write is still there.
+
+## Short-lived state in Cache (issue #840, ADR 0012)
+
+Code: `functions/squeak_relay/short-lived.js` (wraps the store port), `cache-catalyst.js` and `cache-memory.js` (the two caches),
+`cacheFor` in `index.js`, `deps.cache` in `handler.js`. Tests: `test/short-lived.test.ts`.
+
+- **What moved: the Mac's `seenAt`.** `stampSeen` writes `macseen/<macId>` = `{at}` at most once a minute per Mac. With `deps.cache` wired
+  the write goes to Cache (key `macseen:<macId>`, TTL 48 h) and NoSQL gets a floor copy at most once per six hours per instance. `GET
+/account/macs` reads Cache first and NoSQL on a miss or error, so online (under 3 min), asleep (under 12 h) and offline are unchanged,
+  and a Mac gone more than 48 h still says offline with its `seenAt`. A Cache error on a write writes NoSQL as before; unlink deletes both.
+- **What did not move.** `channels/<c>/live`: a sealed turn is at most 50 steps of 4,000 characters plus history, about 300 KB, which fits
+  Cache's 5 MB, and the relay's body cap is 1 MB; but readers list the kind (`GET /list`, the phone's watch) and Cache has no list or
+  range, and the kind also carries the Pond thread, Room and flock documents (`watchers.ts`) that must outlive a turn. It would need an
+  index document, which is a NoSQL write again. `lastseen/<user>` (`squeak-live`): written once when a user's last device lapses, not
+  rewritten, and "last seen" has to outlive Cache's 48 h ceiling, so Cache would only add a read. Both stay in NoSQL; `short-lived.js`
+  `RULES` is where a pk would be added.
+- **Documented limits used.** Value at most 5 MB; TTL in hours, 1 to 48; values are strings; `segment.update` without a TTL resets it to
+  48 h (the adapter always passes it); `segment.delete` leaves a null value (a null read is a miss).
+- **Unmeasured live** (the issue asks for dev-project numbers; none were taken, nothing was deployed): the real value-size ceiling against
+  a largest live turn, read latency from the function and from AppSail, whether `put` on an existing key errors (the adapter then
+  `update`s), what a missing key returns (the adapter treats a 404 or null as a miss), and the segment's per-project limits.
+
+**Owner steps for Cache (nothing is created by code; Development environment first).**
+
+1. Console: **Cloud Scale > Cache > Create segment**, name `squeak-short-lived`. Copy its segment id.
+2. Set `SQUEAK_CACHE_SEGMENT=<segment id>` in the relay function's environment variables (and the AppSail relay's, if it runs there). Unset,
+   everything stays in NoSQL and nothing else changes.
+3. Make sure the function's and AppSail's role may use Cache, then deploy the relay (`deploy-hosted.sh`); its `package.json` now depends on
+   `@zcatalyst/cache` 1.0.0.
+4. Measure on that project: put a 300 KB value, read it from the function and from AppSail and note the latency; link a Mac and check
+   **Your Macs** shows online, then that the segment holds `macseen:<macId>`.
+5. Rollback: unset `SQUEAK_CACHE_SEGMENT`; the NoSQL floor copy is at most six hours old.
+
 ## Live notices (`squeak-live`, issue #121)
 
 A device keeps one live connection and is told, in a few bytes, that something it watches changed; it then reads the change
@@ -244,12 +325,39 @@ Code: `cloud/catalyst-relay/live/` (own folder, shares only the relay's modules)
   each Pond once. Live again: no poll. The old shared `squeak_notice` channel and `/token` are unchanged for the iPhone app.
 - **Wired (issue #130).** A hosted Mac's `CatalystStore` starts one `LiveClient` with its first watcher when `SQUEAK_LIVE_URL`
   names `squeak-live` (https, or http on this machine). It takes `FeedMirror.cursors`; a notice reads `/changes` and wakes the
-  watchers of that Pond, which list through the mirror as before. With it set, the store's own Data Streams socket stays
-  closed; unset, the old notice path runs unchanged. The daemon computes one connection state per Pond and overall
+  watchers of that Pond, which list through the mirror as before. The store has no Data Streams socket, `StreamHub`, `token()` or `socket` option any more (#839). The daemon computes one connection state per Pond and overall
   (`src/flotilla/connection.ts`): `live`, `reconnecting` (stream down or cloud unreadable) or `owner-offline` (Owner's presence,
   never shown to the Owner; it also carries `waiting`, "<Owner> will see this when their Mac is back", for a Member's ask, which waits durably in the relay's `rposts` with no expiry, tested at 25 h in `room-cloud.test.ts`), on `PondSummary.connection` and `PondView.connection`, and `connection` beside `ponds` in
   `GET /ponds`. The Mac draws it (Dashboard state line, Room header) and works out nothing. Leave is done only when the cloud
   confirms the account-level leave (503 with a sentence otherwise); remove and delete already answer after their cloud writes.
+- **The Mac's own channel (issue #838, ADR 0012).** The same stream can also name channels: `GET /live?channel=<id>` (it
+  combines with `pond=`). The own-Mac kinds tagged `channel-feed` (`state`, `commands`, `results`, `live`, and the `hist`
+  index) get a per-channel seq in the Pond's feed module (`feed.js`, `channelWrote` in `handler.js`), after the store write,
+  as metadata only: the row names the kind and document id and carries `doc: null`, so a live turn rewritten every few
+  seconds adds a few bytes, not a copy; the stored document is unchanged. Then one `{t:"cn", channel, seq, kind}` goes on the
+  internal bus and the service sends `event: notice {channel, seq, kind}`. Allowed for the account the Mac is linked to
+  (`maclinks`, or a channel one of its Macs claimed in `channel-owners`) and for that Mac's own key; anything else is listed in
+  `hello.refused`, subscribed to nothing (a successful `hello` also carries `channels`). Checks are cached 2 min like Pond
+  membership, so an unlink bites within that. The web side is `watchChannelLive` (`webapp/src/relay/channel-live.ts`, tested in `webapp/test/channel-live.test.ts`): it
+  opens the stream for the channels it is given, answers each notice with one `GET /changes?pond=<channel>&since=<cursor>`,
+  drops a seq at or below its cursor (the handover's second stream), and then wakes whoever re-reads what it shows; a feed it
+  cannot read still wakes them, and with no stream it wakes them on the old poll. The webapp has no own-Mac screen yet, so
+  nothing calls it; the legacy guest client under `cloud/catalyst-relay/client/js` is untracked (#133) and not wired. The daemon
+  no longer opens a Data Streams socket at all (ADR 0012, #839; the iPhone and old builds still use `/token` and `squeak_notice`, which stay).
+- **A daemon store without live (#839).** Three cases: `SQUEAK_LIVE_URL=off` or an unusable URL on a hosted Mac, a relay-key store
+  (a self-hosted or other non-hosted Catalyst relay, which has no `squeak-live` and no hosted keys), and a pond-scoped store
+  with no `live.macKey`. `squeak-live` is used exactly when the location is Squeak's hosted relay (its key is the Mac key
+  `squeak-live` takes); every other store is woken by the safety poll alone (60 s, `watch`'s `pollMs`), with no Data Streams
+  socket and no token call. A Mac that turns live off is therefore slower, never stale.
+- **Per-instance budget (estimate, not measured).** The channel rides the device's one stream, so it adds no stream for a
+  device that already opens one; a web tab that watches only its own Mac is a new stream. A stream is open about 40 s of a
+  35 s cycle, so a device averages 1.15 streams and peaks at 2. With 100 concurrent requests per instance and some headroom
+  for `/typing`, `/here` and `/presence`, plan for about 80 devices per instance (about 400 on five), fewer if handovers
+  cluster. Same-account web tabs and Macs add one each. Measure on Development before relying on it (ADR 0012, "Verify
+  before building"). Channel feed rows are pruned by the daily upkeep (24 h, below); one feed append (about three store calls) per
+  own-channel write remains. A client behind the oldest kept row gets `{reset: true, changes: [], next: <head>}` from `/changes`
+  (feed.js: only after a prune, which records `feedfloor/<id>` = the highest deleted seq, and only to a cursor below that floor; a gap alone never resets): it re-reads its documents and
+  continues from `next`. `webapp/src/relay/channel-live.ts` does not read `reset` yet (nothing calls it), so the own-Mac screen must.
 
 Owner steps (nothing here is deployed; Development environment first):
 
