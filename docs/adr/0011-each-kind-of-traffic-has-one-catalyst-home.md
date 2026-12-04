@@ -43,3 +43,12 @@ Ducks and big outputs stay on the Mac, and every surface says so ("Available whe
 
 Verify before building: Cache's value size and TTL limits against a live turn document, and that one SSE stream per device
 still fits `squeak-live`'s 100 concurrent requests per instance once the own-Mac channel joins it.
+
+
+Checked for issue #840 against Cache's documented limits (5 MB a value, TTL 1 to 48 hours, string values, no list or range;
+numbers are from the docs, not yet measured on a project, see `docs/cloud-layer.md`, "Short-lived state in Cache"). Moved:
+the Mac's `seenAt` stamp (a few bytes; online and asleep need at most 12 hours; a NoSQL floor copy every six hours keeps
+"offline" for a Mac gone past 48 hours). Not moved: `channels/<c>/live` documents fit the size (at most about 300 KB, relay
+body cap 1 MB) but readers list the kind and Cache cannot list, and the same kind also holds the Pond thread, Room and flock
+documents that are not short-lived; `lastseen/<user>` is written once when a user lapses, not rewritten, and "last seen"
+must outlive 48 hours, so Cache would add a read and save no write.

@@ -210,6 +210,38 @@ size, width?, height?}]` inside its sealed box; the bytes are never in a NoSQL d
    whose bytes are not an image (they begin `1.`), and a Member's Mac opens it. Delete the post and the object goes.
 5. Rollback: unset `SQUEAK_BLOB_BUCKET` (Macs keep their pictures; new posts go without them); delete the bucket to free it.
 
+## Short-lived state in Cache (issue #840, ADR 0011)
+
+Code: `functions/squeak_relay/short-lived.js` (wraps the store port), `cache-catalyst.js` and `cache-memory.js` (the two caches),
+`cacheFor` in `index.js`, `deps.cache` in `handler.js`. Tests: `test/short-lived.test.ts`.
+
+- **What moved: the Mac's `seenAt`.** `stampSeen` writes `macseen/<macId>` = `{at}` at most once a minute per Mac. With `deps.cache` wired
+  the write goes to Cache (key `macseen:<macId>`, TTL 48 h) and NoSQL gets a floor copy at most once per six hours per instance. `GET
+/account/macs` reads Cache first and NoSQL on a miss or error, so online (under 3 min), asleep (under 12 h) and offline are unchanged,
+  and a Mac gone more than 48 h still says offline with its `seenAt`. A Cache error on a write writes NoSQL as before; unlink deletes both.
+- **What did not move.** `channels/<c>/live`: a sealed turn is at most 50 steps of 4,000 characters plus history, about 300 KB, which fits
+  Cache's 5 MB, and the relay's body cap is 1 MB; but readers list the kind (`GET /list`, the phone's watch) and Cache has no list or
+  range, and the kind also carries the Pond thread, Room and flock documents (`watchers.ts`) that must outlive a turn. It would need an
+  index document, which is a NoSQL write again. `lastseen/<user>` (`squeak-live`): written once when a user's last device lapses, not
+  rewritten, and "last seen" has to outlive Cache's 48 h ceiling, so Cache would only add a read. Both stay in NoSQL; `short-lived.js`
+  `RULES` is where a pk would be added.
+- **Documented limits used.** Value at most 5 MB; TTL in hours, 1 to 48; values are strings; `segment.update` without a TTL resets it to
+  48 h (the adapter always passes it); `segment.delete` leaves a null value (a null read is a miss).
+- **Unmeasured live** (the issue asks for dev-project numbers; none were taken, nothing was deployed): the real value-size ceiling against
+  a largest live turn, read latency from the function and from AppSail, whether `put` on an existing key errors (the adapter then
+  `update`s), what a missing key returns (the adapter treats a 404 or null as a miss), and the segment's per-project limits.
+
+**Owner steps for Cache (nothing is created by code; Development environment first).**
+
+1. Console: **Cloud Scale > Cache > Create segment**, name `squeak-short-lived`. Copy its segment id.
+2. Set `SQUEAK_CACHE_SEGMENT=<segment id>` in the relay function's environment variables (and the AppSail relay's, if it runs there). Unset,
+   everything stays in NoSQL and nothing else changes.
+3. Make sure the function's and AppSail's role may use Cache, then deploy the relay (`deploy-hosted.sh`); its `package.json` now depends on
+   `@zcatalyst/cache` 1.0.0.
+4. Measure on that project: put a 300 KB value, read it from the function and from AppSail and note the latency; link a Mac and check
+   **Your Macs** shows online, then that the segment holds `macseen:<macId>`.
+5. Rollback: unset `SQUEAK_CACHE_SEGMENT`; the NoSQL floor copy is at most six hours old.
+
 ## Live notices (`squeak-live`, issue #121)
 
 A device keeps one live connection and is told, in a few bytes, that something it watches changed; it then reads the change

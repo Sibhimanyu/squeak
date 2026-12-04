@@ -48,7 +48,17 @@ class Stratus {
     return { putObject: async (key: string) => `${name}/${key}` };
   }
 }
+class Cache {
+  constructor(app: any) {
+    rejectsForeignApp("cache")(app);
+    built.push(`cache:${app.scope}`);
+  }
+  segment(id: string) {
+    return { getValue: async () => `${id}:value`, put: async () => undefined };
+  }
+}
 const fakes: Record<string, any> = {
+  "@zcatalyst/cache": { Cache },
   "@zcatalyst/auth": { zcAuth: {}, UserManagement: class {} },
   "@zcatalyst/datastreams": { DataStreams: class {} },
   "@zcatalyst/nosql": {
@@ -133,6 +143,22 @@ describe("the blob bucket", () => {
   it("does not exist without a bucket name", () => {
     delete process.env.SQUEAK_BLOB_BUCKET;
     expect(wiring.blobBucketFor(new FakeApp("admin"))).toBeUndefined();
+  });
+});
+
+describe("the Cache segment", () => {
+  it("is built at the first call, from an app that is still good", async () => {
+    process.env.SQUEAK_CACHE_SEGMENT = "12345";
+    built.length = 0;
+    const cache = wiring.cacheFor(new FakeApp("admin"));
+    expect(built).toEqual([]);
+    expect(await cache.get("k")).toBe("12345:value");
+    expect(built).toEqual(["cache:admin"]);
+  });
+
+  it("does not exist without a segment id", () => {
+    delete process.env.SQUEAK_CACHE_SEGMENT;
+    expect(wiring.cacheFor(new FakeApp("admin"))).toBeUndefined();
   });
 });
 

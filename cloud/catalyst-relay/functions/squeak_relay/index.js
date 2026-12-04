@@ -9,6 +9,8 @@ const { createRelay } = require("./handler");
 const { createChannelsCache } = require("./channels-cache");
 const { Datastore } = require("@zcatalyst/datastore");
 const { Stratus } = require("@zcatalyst/stratus");
+const { Cache } = require("@zcatalyst/cache");
+const { createCatalystCache } = require("./cache-catalyst");
 const { createPeople } = require("./people");
 const { createStratusBucket } = require("./blob-stratus");
 const { appGetter, adminAppOf } = require("./app-access");
@@ -22,6 +24,8 @@ const CHANNEL_NAME = "squeak_notice";
 /** Warm-instance caches for the hosted relay's usage counters and channel owners (handler.js, tenants.js). */
 const usageCache = new Map();
 const ownerCache = new Map();
+/** When each Mac's seenAt last reached NoSQL from this instance (short-lived.js). */
+const seenFloor = new Map();
 const posInt = (v) => (Number(v) > 0 ? Math.floor(Number(v)) : undefined);
 
 const keysOf = (pk, doc) => new NoSQLItem().addString("pk", pk).addString("doc", doc);
@@ -279,6 +283,28 @@ const blobBucketFor = (appOrGetter) => {
   );
 };
 
+/**
+ * The Cache segment for short-lived state (short-lived.js): wired only when SQUEAK_CACHE_SEGMENT names a segment id, so a relay
+ * deployed before the owner made it keeps everything in NoSQL. UNMEASURED live: `new Cache(app).segment(id)` per the typings.
+ */
+const cacheFor = (appOrGetter) => {
+  const id = process.env.SQUEAK_CACHE_SEGMENT;
+  if (!id) return undefined;
+  const getApp = appGetter(appOrGetter);
+  const segment = () => new Cache(getApp()).segment(id);
+  return createCatalystCache(
+    new Proxy(
+      {},
+      {
+        get:
+          (_, method) =>
+          (...args) =>
+            segment()[method](...args),
+      },
+    ),
+  );
+};
+
 /** An env value that was really provided: the committed placeholder counts as unset. */
 const set = (v) => (v && v !== "REPLACED_AT_DEPLOY" ? v : undefined);
 
@@ -294,6 +320,8 @@ module.exports = async (req, res) => {
     mail: mailerFor(app),
     people: peopleFor(admin),
     blobBucket: blobBucketFor(admin),
+    cache: cacheFor(admin),
+    seenFloor,
     minMacVersion: process.env.SQUEAK_MIN_MAC_VERSION,
     // AppSail: no Catalyst user, ever (signing in is the function's job); the account-token routes still verify their own signature.
     currentUser: process.env.SQUEAK_NO_CATALYST_USER === "1" ? async () => null : currentUserOf(req, app),
@@ -322,3 +350,4 @@ module.exports = async (req, res) => {
 module.exports.storeFor = storeFor;
 module.exports.peopleFor = peopleFor;
 module.exports.blobBucketFor = blobBucketFor;
+module.exports.cacheFor = cacheFor;
