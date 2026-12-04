@@ -49,7 +49,7 @@ Rules:
   three 66 MB DMGs made a ~208 MB deploy that timed out at "syncing_files"; `--prune-dmgs` is a one-time, manual
   cleanup of old Pages DMGs), waits until the live appcast on Pages and the DMG at the release URL both answer
   (`--finish` copes with a release made the old way, DMG on Pages), updates
-  `website/release.json` and pushes the version commit. One at a time (`/tmp/squeak-mac-release.lock`). The uplink is
+  `website/release.json` and pushes the version commit. One at a time (`/tmp/squeak-mac-release.lock`). It skips `swift test` when CI's `mac` job passed on that exact commit, and makes the five delta patches in parallel (one Sparkle run per baseline). The uplink is
   the floor (~1 MB/s: a 50 MB DMG is ~1.5 min), so the DMG is uploaded once. The iPhone app has its own
   `ios/scripts/release.sh`; the daemon ships with `scripts/ship.sh`.
 
