@@ -146,7 +146,6 @@ private struct PondItemComposer: View {
     @State private var composer = ItemComposerModel()
 
     private var pondName: String { pondsModel.name(key: workspace.pond) }
-    private var room: PondRoomModel { rooms.model(for: workspace.project.id) }
 
     private func session(of duck: PondDuck) -> HostSession? {
         model.allSessions.first { $0.duckId == duck.id || NativeAdapter.nativeId($0) == duck.currentSessionId }
@@ -185,41 +184,7 @@ private struct PondItemComposer: View {
         }
     }
 
-    private func send(_ message: ItemComposerSend) -> String? {
-        guard let sessionId = message.target.sessionId else { return "\(message.target.name) has no chat yet." }
-        switch message.route {
-        case .direct:
-            // Straight into the Duck's chat, as typing in its own composer does .
-            guard let session = duckSession(message.target) else { return "\(message.target.name)\u{2019}s chat isn\u{2019}t available." }
-            // Pictures go the way the chat composer's do: saved in the chat's folder, named in the message (`ImageAttachments`).
-            var text = message.text
-            if !message.attachments.isEmpty {
-                let images = message.attachments.compactMap { a in ImageAttachments.kind(of: a.data).map { PreparedImage(data: a.data, ext: $0) } }
-                do {
-                    let refs = try ImageAttachments.save(images, into: session.cwd ?? "")
-                    text = ImageAttachments.compose(text, refs: refs)
-                } catch { return (error as? ImageAttachmentError)?.errorDescription ?? "Squeak couldn\u{2019}t save the image." }
-            }
-            Task { _ = await model.send(text, to: session.key) }
-        case .room, .none:
-            // A Member's message is words only for now (the Room's rule): pictures and files stay on the Mac they were attached on.
-            if room.member, !message.attachments.isEmpty { return "Pictures and files aren\u{2019}t shared with the Owner\u{2019}s Mac yet." }
-            let text = RoomMention.roomText(message.text, to: .thread(sessionId: sessionId, title: message.target.name))
-            let attachments = message.attachments
-            let host = model.nativeHost
-            let room = room
-            Task { await room.send(text, attachments: attachments, host: host) }
-        }
-        if message.opensChat { openChat(message.target) }
-        return nil
-    }
+    private func send(_ message: ItemComposerSend) -> String? { ItemComposerDelivery.send(message, model: model, rooms: rooms) }
 
-    private func duckSession(_ duck: ItemComposerDuck) -> HostSession? {
-        model.allSessions.first { $0.duckId == duck.id || NativeAdapter.nativeId($0) == duck.sessionId }
-    }
-
-    private func openChat(_ duck: ItemComposerDuck) {
-        guard let session = duckSession(duck) else { return }
-        model.open(session.key)
-    }
+    private func openChat(_ duck: ItemComposerDuck) { ItemComposerDelivery.openChat(duck, model: model) }
 }

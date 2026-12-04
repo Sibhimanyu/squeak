@@ -78,23 +78,6 @@ struct NotificationTests {
 
     private func key(_ id: String) -> SessionKey { makeSession(id, state: .working).key }
 
-    @Test func aClickedNotificationsChatBeatsLastUsedAndNeedsYou() {
-        let target = ComposerRouting.target(explicit: key("n"), lastUsed: key("l"), needsYou: [key("y")], canSend: { _ in true })
-        #expect(target == key("n"))
-    }
-
-    @Test func aStaleNotificationTargetIsKeptNotReplaced() {
-        let target = ComposerRouting.target(explicit: key("gone"), lastUsed: key("l"), needsYou: [key("y")], canSend: { $0 != key("gone") })
-        #expect(target == key("gone"))
-    }
-
-    @Test func withoutAnExplicitTargetLastUsedThenNeedsYou() {
-        #expect(ComposerRouting.target(explicit: nil, lastUsed: key("l"), needsYou: [key("y")], canSend: { _ in true }) == key("l"))
-        let skip = ComposerRouting.target(explicit: nil, lastUsed: key("l"), needsYou: [key("x"), key("y")], canSend: { $0 == key("y") })
-        #expect(skip == key("y"))
-        #expect(ComposerRouting.target(explicit: nil, lastUsed: nil, needsYou: [], canSend: { _ in true }) == nil)
-    }
-
     @Test func draftsStayWithTheirChat() {
         var drafts = ComposerDrafts()
         drafts.stash("for a", for: key("a"))

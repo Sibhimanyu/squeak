@@ -13,6 +13,14 @@ public enum ItemComposerHost: Sendable, Equatable {
     case docked
     /// The floating glass Quick message panel (27.8): "To Poppy \u{00B7} StuTalk", the Pond muted after the Duck.
     case floating
+
+    /// The keys under the field, inside the panel (27.10); the docked composer draws none.
+    public var hint: String? {
+        switch self {
+        case .docked: nil
+        case .floating: "\u{21A9} send \u{00B7} \u{2318}\u{21A9} send and open chat \u{00B7} esc close"
+        }
+    }
 }
 
 /// How a message reaches the Duck, decided by the daemon's verdicts for this person in this Pond (`me.can`, ADR 0006), never by a
@@ -81,11 +89,27 @@ public enum ItemComposerTarget: Sendable, Equatable {
 
     public var duck: ItemComposerDuck? { if case .duck(let d) = self { d } else { nil } }
 
+    /// The Pond the message lands in.
+    public var pondId: String {
+        switch self {
+        case .duck(let d): d.pondId
+        case .newDuck(let id, _): id
+        }
+    }
+
     /// "To Upma" docked; "To Poppy \u{00B7} StuTalk" floating (the Pond follows, muted by the view). Never an agent tag.
     public func line(host: ItemComposerHost) -> String {
         switch self {
         case .duck(let d): host == .floating ? "To \(d.name) \u{00B7} \(d.pondName)" : "To \(d.name)"
         case .newDuck(_, let pond): "New Duck in \(pond)"
+        }
+    }
+
+    /// The one placeholder line of the field: the Duck, said once.
+    public func placeholder(host: ItemComposerHost) -> String {
+        switch self {
+        case .duck(let d): host == .floating ? "Message \(d.name)\u{2026}" : "Ask \(d.name) about this\u{2026}"
+        case .newDuck(_, let pond): "No Duck in \(pond) yet"
         }
     }
 
@@ -137,9 +161,12 @@ public struct ItemContextChip: Sendable, Equatable, Identifiable {
     public var kind: Kind
     /// The chip's words: "Landing page \u{00B7} Hero, Footer", "Sidebar.swift \u{00B7} lines 12\u{2013}30".
     public var label: String
+    /// What the label stands for when it is too long to draw whole: the selected text, a page's address. The Duck reads it
+    /// under the label as a quote; the chip only draws the label.
+    public var detail: String?
 
-    public init(id: String? = nil, kind: Kind, label: String) {
-        self.kind = kind; self.label = label; self.id = id ?? "\(kind.rawValue):\(label)"
+    public init(id: String? = nil, kind: Kind, label: String, detail: String? = nil) {
+        self.kind = kind; self.label = label; self.detail = detail; self.id = id ?? "\(kind.rawValue):\(label)"
     }
 }
 
@@ -239,7 +266,13 @@ public enum ItemComposerMessage {
     public static func body(_ text: String, context: [ItemContextChip]) -> String {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !context.isEmpty else { return typed }
-        let lines = context.map { "Looking at: \($0.label)" }.joined(separator: "\n")
+        let lines = context.map { chip in
+            var line = "Looking at: \(chip.label)"
+            if let detail = chip.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
+                line += "\n" + detail.split(separator: "\n", omittingEmptySubsequences: false).map { "> \($0)" }.joined(separator: "\n")
+            }
+            return line
+        }.joined(separator: "\n")
         return typed.isEmpty ? lines : lines + "\n\n" + typed
     }
 }
@@ -276,6 +309,16 @@ public struct ItemComposerProgress: Sendable, Equatable {
             if said.isEmpty { return ItemComposerProgress(phase: .sending, text: "Sent to \(duck.name)", offersOpenChat: false, hidesAfter: 2) }
             return ItemComposerProgress(phase: .replied, text: said, offersOpenChat: true, hidesAfter: nil)
         }
+    }
+}
+
+extension ItemComposerProgress {
+    /// The Quick message's line after a send (27.10): "Sent to Poppy \u{00B7} working\u{2026}", gone after two seconds. The panel
+    /// is not a place to watch a Duck: \u{2318}\u{21A9} opens its chat.
+    public static func quickSent(duck: ItemComposerDuck?, sentTo: String?) -> ItemComposerProgress? {
+        guard let duck, sentTo == duck.id else { return nil }
+        let working = duck.activity == .working ? " \u{00B7} working\u{2026}" : ""
+        return ItemComposerProgress(phase: .sending, text: "Sent to \(duck.name)\(working)", offersOpenChat: false, hidesAfter: 2)
     }
 }
 
