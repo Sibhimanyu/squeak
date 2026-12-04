@@ -83,7 +83,7 @@ import Testing
         let sync = rig.sync()
         #expect(texts(sync) == ["question 1", "answer 1"])
         #expect(sync.ready == false)
-        #expect(await sync.open())
+        await sync.open()
         await sync.settled()
         #expect(sync.ready)
         #expect(texts(sync) == ["question 1", "answer 1", "question 2", "answer 2"])
@@ -114,7 +114,7 @@ import Testing
         rig.host.setTimeline("c1", events: Wire.turns(1))
         rig.host.failNextTimelineReads = 3
         let sync = rig.sync()
-        #expect(await sync.open())  // true: the chat stays on the timeline path while it retries
+        await sync.open()
         #expect(sync.ready == false)
         await sync.settled()
         #expect(sync.ready)
@@ -128,7 +128,7 @@ import Testing
         rig.host.setTimeline("c1", events: Wire.turns(1))
         rig.host.failNextTimelineReads = 100
         let sync = rig.sync()
-        #expect(await sync.open())
+        await sync.open()
         await sync.settled()
         #expect(sync.ready == false)
         #expect(rig.clock.recordedSleeps == [1.5, 3, 4.5, 6, 7.5].map { .seconds($0) })
@@ -143,13 +143,16 @@ import Testing
         #expect(texts(sync) == ["question 1", "answer 1"])
     }
 
-    @Test func aHostWithoutTheRouteReturnsFalseAndSaysSo() async {
-        let rig = Rig()  // the chat has no timeline log: 404
+    /// A 404 is a failed read like any other: the chat stays blank-free and keeps reading until the route answers.
+    @Test func aRouteThatAnswers404IsRetriedUntilItAnswers() async {
+        let rig = Rig()  // the chat has no timeline log yet: 404
         let sync = rig.sync()
-        #expect(await sync.open() == false)
-        #expect(sync.hostLacksTimeline)
-        #expect(rig.changes == [.hostLacksTimeline])
+        await sync.open()
         #expect(sync.ready == false)
+        rig.host.setTimeline("c1", events: Wire.turns(1))
+        await sync.settled()
+        #expect(sync.ready)
+        #expect(texts(sync) == ["question 1", "answer 1"])
     }
 
     // MARK: Resuming
@@ -158,7 +161,7 @@ import Testing
         let rig = Rig()
         rig.host.setTimeline("c1", events: Wire.turns(3))
         let sync = rig.sync()
-        #expect(await sync.open())
+        await sync.open()
         #expect(texts(sync).count == 6)
         // The host's database was reset: a shorter log with other words.
         rig.host.setTimeline("c1", events: [Wire.start(1, "n1", "fresh start"), Wire.reply(2, "n1", "nm1", "fresh answer"), Wire.end(3, "n1")])
@@ -321,7 +324,7 @@ import Testing
         let sync = rig.sync(useCache: false)
         sync.sendPressed(nonce: nonce, text: "next one")
         #expect(texts(sync) == ["next one"])
-        #expect(await sync.open())
+        await sync.open()
         await sync.settled()
         #expect(texts(sync) == ["question 1", "answer 1", "next one"])
         #expect(sync.timeline.turns.filter { $0.clientNonce == nonce.uuidString || $0.turnId == "t2" }.count == 1)

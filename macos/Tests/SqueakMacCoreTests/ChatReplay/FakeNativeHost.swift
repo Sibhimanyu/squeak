@@ -22,6 +22,25 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
         var timelineEvents: [[String: Any]]?
         /// What the host reports as the log's newest seq when it is not the last event's (a log that was reset).
         var timelineLastSeq: Int?
+        /// The host writes the timeline itself as rows and statuses are added (see `projectTimeline`), and streams every frame.
+        var projecting = false
+        var sim = TimelineSim()
+        /// The nonce of the send being handled (the POST's `clientNonce`), taken by the first event that send writes.
+        var nonce: String?
+    }
+
+    /// What the host's `TimelineProjector` (src/native/timeline.ts) keeps of the open turn.
+    struct TimelineSim {
+        var turn: String?
+        var lastText: String?
+        var tools: [String: String] = [:]
+        var blocks: [String: Int] = [:]
+        var stopped = false
+        var failure: String?
+        /// Queued prompts the host holds, by pending id: the text a later `turn.started` starts from.
+        var queued: Set<String> = []
+        var startsFromQueued: String?
+        var steerLabels: [Int: (text: String, nonce: String?)] = [:]
     }
 
     private let lock = NSLock()
@@ -32,13 +51,14 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
     private var _outbox: [NativeEvent] = []
     private var _log: [String] = []
     private var _timelineFailures = 0
-    private let clock: FakeClock
+    private var _streamed: [NativeEvent] = []
+    private let clock: any BrokerClock
     /// What a POST /messages does; the default is an idle chat taking the message and starting to work.
     var onSend: @Sendable (FakeNativeHost, String, String, SendMode) -> Bool = { host, id, text, mode in
         host.defaultSend(id, text, mode)
     }
 
-    init(clock: FakeClock) { self.clock = clock }
+    init(clock: any BrokerClock) { self.clock = clock }
 
     var down: Bool {
         get { lock.withLock { _down } }
@@ -65,6 +85,11 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
     /// stream delivers these; a test's own `deliver` passes the ones it scripts itself.
     func takeOutbox() -> [NativeEvent] { lock.withLock { defer { _outbox = [] }; return _outbox } }
 
+    /// A frame the host streams for a chat whose timeline it writes.
+    private func stream(_ id: String, _ e: NativeEvent) {
+        lock.withLock { if chats[id]?.projecting == true { _streamed.append(e) } }
+    }
+
     private func record(_ e: NativeEvent) -> NativeEvent {
         lock.withLock { if _recording { _outbox.append(e) } }
         return e
@@ -86,6 +111,193 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
 
     /// Appends events to the chat's log, as the host writes them.
     func appendTimeline(_ id: String, _ events: [[String: Any]]) { modify(id) { $0.timelineEvents = ($0.timelineEvents ?? []) + events } }
+
+    /// The host writes this chat's timeline log as rows, statuses and pending items are added, in the shapes of
+    /// `TimelineProjector` (a prompt starts a turn, a steer is a step of the running turn, a queued prompt waits, a reply
+    /// is `reply.done`, a status that ends the turn writes `turn.ended`), and every frame it would stream is kept for
+    /// `takeStreamed`.
+    func projectTimeline(_ id: String) {
+        modify(id) { $0.timelineEvents = $0.timelineEvents ?? []; $0.projecting = true }
+    }
+
+    /// Every frame the host streamed since the last call, in the order it wrote them: a row's message frame, then the
+    /// timeline frames it produced.
+    func takeStreamed() -> [NativeEvent] { lock.withLock { defer { _streamed = [] }; return _streamed } }
+
+    /// What a stream opened `after` message seq and `timelineAfter` timeline seq sends first (`stream` in src/native/server.ts):
+    /// the rows after `after`, the status, the open requests, then the timeline events after `timelineAfter`.
+    func replayFrames(_ id: String, after: Int, timelineAfter: Int?) -> [NativeEvent] {
+        let c = chat(id)
+        var out: [NativeEvent] = []
+        for row in c.rows where (row["seq"] as! Int) > after {
+            out.append(.message(try! JSONDecoder().decode(NativeMessage.self, from: JSONSerialization.data(withJSONObject: row))))
+        }
+        out.append(.status(c.status))
+        for r in c.requests { out.append(.request(try! JSONDecoder().decode(NativeRequest.self, from: JSONSerialization.data(withJSONObject: r)))) }
+        if let timelineAfter {
+            for e in c.timelineEvents ?? [] where (e["seq"] as! Int) > timelineAfter {
+                out.append(.timeline(try! JSONDecoder().decode(TimelineEvent.self, from: JSONSerialization.data(withJSONObject: e))))
+            }
+        }
+        return out
+    }
+
+    // MARK: Projection
+
+    private enum Projected {
+        case row(seq: Int, role: String, kind: String, payload: [String: Any])
+        case status(String, turnEnded: Bool)
+        case pendingAdded([String: Any])
+        case pendingRemoved(id: String, consumed: Bool, seq: Int?)
+    }
+
+    private static func clip(_ s: String, _ n: Int) -> String { s.count <= n ? s : String(s.prefix(n - 1)) + "…" }
+
+    /// `describeClaudeTool` (src/fleet/activity.ts) for the tools the replays use.
+    private static func describe(_ name: String, _ input: [String: Any]) -> String {
+        let base = (input["file_path"] as? String).map { ($0 as NSString).lastPathComponent }
+        switch name {
+        case "Bash":
+            let command = (input["command"] as? String ?? "").split(separator: "\n").first.map(String.init) ?? ""
+            let label = (input["description"] as? String) ?? (command.isEmpty ? "Run a command" : "Run \(command)")
+            return clip(input["run_in_background"] as? Bool == true ? "\(label) (in the background)" : label, 120)
+        case "Read": return base.map { "Read \($0)" } ?? "Read a file"
+        case "Edit", "MultiEdit": return base.map { "Edit \($0)" } ?? "Edit a file"
+        case "Write": return base.map { "Write \($0)" } ?? "Write a file"
+        case "Agent", "Task":
+            return clip("Start \(input["description"] as? String ?? "a duckling")\(input["run_in_background"] as? Bool == true ? " in the background" : "")", 120)
+        default: return clip("Use \(name)", 120)
+        }
+    }
+
+    /// Writes the timeline events a row, status or pending change produces, and streams them after the frame itself.
+    private func project(_ id: String, _ what: Projected) {
+        let at = Self.iso(clock.now())
+        lock.withLock {
+            guard chats[id]!.projecting else { return }
+            var out: [NativeEvent] = []
+            func write(_ c: inout Chat, _ body: [String: Any]) {
+                var e = body
+                e["seq"] = (c.timelineEvents?.last?["seq"] as? Int ?? 0) + 1
+                e["at"] = at
+                c.timelineEvents = (c.timelineEvents ?? []) + [e]
+                out.append(.timeline(try! JSONDecoder().decode(TimelineEvent.self, from: JSONSerialization.data(withJSONObject: e))))
+            }
+            func begin(_ c: inout Chat, seq: Int, text: String, auto: Bool) {
+                if let open = c.sim.turn { end(&c, open: open, stopped: true) }
+                let turn = auto ? "a\(seq)" : "t\(seq)"
+                c.sim.turn = turn; c.sim.lastText = nil; c.sim.tools = [:]; c.sim.blocks = [:]; c.sim.stopped = false; c.sim.failure = nil
+                var e: [String: Any] = ["type": "turn.started", "turnId": turn, "promptMessageId": auto ? "auto-\(seq)" : "native-\(seq)", "text": text]
+                if auto { e["auto"] = true }
+                if !auto, let n = c.nonce { e["clientNonce"] = n; c.nonce = nil }
+                if let q = c.sim.startsFromQueued { e["queuedId"] = q; c.sim.startsFromQueued = nil }
+                write(&c, e)
+            }
+            func end(_ c: inout Chat, open: String, stopped: Bool) {
+                var e: [String: Any] = ["type": "turn.ended", "turnId": open, "outcome": (stopped || c.sim.stopped) ? "stopped" : "done"]
+                if let f = c.sim.failure { e["error"] = f }
+                if let r = c.sim.lastText { e["replyMessageId"] = r }
+                c.sim.turn = nil
+                write(&c, e)
+            }
+            func ensureTurn(_ c: inout Chat, seq: Int) -> String {
+                if c.sim.turn == nil { begin(&c, seq: seq, text: "", auto: true) }
+                return c.sim.turn!
+            }
+            func step(_ c: inout Chat, _ turn: String, _ stepId: String, _ kind: String, _ label: String, _ status: String, detail: [String: Any]? = nil) {
+                var e: [String: Any] = ["type": "step.updated", "turnId": turn, "stepId": stepId, "kind": kind, "label": label, "status": status]
+                if let detail { e["detail"] = detail }
+                write(&c, e)
+            }
+            func steerStep(_ c: inout Chat, _ turn: String, seq: Int, status: String) {
+                guard let held = c.sim.steerLabels[seq] else { return }
+                var detail: [String: Any] = ["text": held.text, "messageId": "native-\(seq)"]
+                if let n = held.nonce { detail["clientNonce"] = n }
+                step(&c, turn, "steer-\(seq)", "steer", Self.clip(held.text, 400), status, detail: detail)
+            }
+            func content(_ payload: [String: Any]) -> [[String: Any]] {
+                ((payload["message"] as? [String: Any])?["content"] as? [[String: Any]]) ?? []
+            }
+
+            switch what {
+            case .row(let seq, let role, let kind, let payload):
+                var c = chats[id]!
+                defer { chats[id] = c }
+                switch (role, kind) {
+                case (_, "user/text"):
+                    let text = payload["text"] as? String ?? ""
+                    if let turn = c.sim.turn {
+                        c.sim.steerLabels[seq] = (text, c.nonce); c.nonce = nil
+                        steerStep(&c, turn, seq: seq, status: "done")
+                    } else { begin(&c, seq: seq, text: text, auto: false) }
+                case (_, "assistant"):
+                    let turn = ensureTurn(&c, seq: seq)
+                    let msgId = "row-\(seq)"
+                    var textBlocks = 0
+                    for block in content(payload) {
+                        let n = c.sim.blocks[msgId] ?? 0
+                        c.sim.blocks[msgId] = n + 1
+                        let key = "\(msgId):\(n)"
+                        switch block["type"] as? String {
+                        case "text":
+                            let text = block["text"] as? String ?? ""
+                            let mid = textBlocks == 0 ? "native-\(seq)" : "native-\(seq)-\(textBlocks)"
+                            textBlocks += 1
+                            guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+                            c.sim.lastText = mid
+                            write(&c, ["type": "reply.done", "turnId": turn, "messageId": mid, "blockKey": key, "text": text])
+                        case "thinking":
+                            let text = (block["thinking"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                            step(&c, turn, key, "thinking", text.isEmpty ? "Thinking…" : Self.clip(text, 200), "done", detail: text.isEmpty ? nil : ["text": text])
+                        case "tool_use":
+                            guard let tid = block["id"] as? String, let name = block["name"] as? String else { continue }
+                            let label = Self.describe(name, block["input"] as? [String: Any] ?? [:])
+                            c.sim.tools[tid] = label
+                            step(&c, turn, tid, "tool", label, "running")
+                        default: break
+                        }
+                    }
+                case ("user", "user"):
+                    guard let turn = c.sim.turn else { break }
+                    for block in content(payload) where block["type"] as? String == "tool_result" {
+                        guard let tid = block["tool_use_id"] as? String, let label = c.sim.tools[tid] else { continue }
+                        step(&c, turn, tid, "tool", label, block["is_error"] as? Bool == true ? "failed" : "done")
+                    }
+                case (_, "system/error"):
+                    let text = payload["text"] as? String ?? ""
+                    if text.lowercased().contains("aborted by user") { c.sim.stopped = true } else { c.sim.failure = Self.clip(text, 400) }
+                default: break
+                }
+            case .status(_, let turnEnded):
+                var c = chats[id]!
+                defer { chats[id] = c }
+                if turnEnded, let open = c.sim.turn { end(&c, open: open, stopped: false) }
+            case .pendingAdded(let item):
+                var c = chats[id]!
+                defer { chats[id] = c }
+                let pid = item["id"] as? String ?? ""
+                switch item["state"] as? String {
+                case "queued":
+                    c.sim.queued.insert(pid)
+                    var e: [String: Any] = ["type": "prompt.queued", "queuedId": pid, "text": item["text"] as? String ?? ""]
+                    if let n = c.nonce { e["clientNonce"] = n; c.nonce = nil }
+                    write(&c, e)
+                case "steering":
+                    if let seq = item["seq"] as? Int, let turn = c.sim.turn { steerStep(&c, turn, seq: seq, status: "running") }
+                default: break
+                }
+            case .pendingRemoved(let pid, let consumed, let seq):
+                var c = chats[id]!
+                defer { chats[id] = c }
+                if c.sim.queued.remove(pid) != nil {
+                    if consumed { c.sim.startsFromQueued = pid } else { write(&c, ["type": "prompt.dequeued", "queuedId": pid]) }
+                } else if consumed, let seq, let turn = c.sim.turn {
+                    steerStep(&c, turn, seq: seq, status: "done")
+                }
+            }
+            _streamed += out
+        }
+    }
 
     /// `GET /native/sessions/:id/timeline`, in the shapes of `timelinePage` (`since`, or `turns` / `before`).
     private func timelinePage(_ id: String, _ q: [String: String]) -> [String: Any] {
@@ -123,9 +335,11 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
             chats[id]!.updatedAt = now
             return (seq, row)
         }
-        _ = seq
         let data = try! JSONSerialization.data(withJSONObject: json)
-        return record(.message(try! JSONDecoder().decode(NativeMessage.self, from: data)))
+        let event = record(.message(try! JSONDecoder().decode(NativeMessage.self, from: data)))
+        stream(id, event)
+        project(id, .row(seq: seq, role: role, kind: kind, payload: payload))
+        return event
     }
 
     @discardableResult func user(_ id: String, _ text: String, steered: Bool = false) -> NativeEvent {
@@ -165,7 +379,10 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
             if turnEnded { chats[id]!.lastTurnEndedAt = now }
             chats[id]!.updatedAt = now
         }
-        return record(.status(status))
+        let event = record(.status(status))
+        stream(id, event)
+        project(id, .status(status, turnEnded: turnEnded))
+        return event
     }
 
     /// A message waiting beside the running turn (`state`: queued or steering; a steer's `seq` is its transcript row).
@@ -176,13 +393,19 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
         if let waitingFor { j["waitingFor"] = waitingFor }
         lock.withLock { chats[id]!.pending.append(j) }
         let data = try! JSONSerialization.data(withJSONObject: j)
-        return record(.pending(.add(try! JSONDecoder().decode(NativePendingItem.self, from: data))))
+        let event = record(.pending(.add(try! JSONDecoder().decode(NativePendingItem.self, from: data))))
+        stream(id, event)
+        project(id, .pendingAdded(j))
+        return event
     }
 
     @discardableResult
     func removePending(_ id: String, _ pid: String, consumed: Bool, seq: Int? = nil) -> NativeEvent {
         lock.withLock { chats[id]!.pending.removeAll { $0["id"] as? String == pid } }
-        return record(.pending(.remove(id: pid, consumed: consumed, seq: seq)))
+        let event = record(.pending(.remove(id: pid, consumed: consumed, seq: seq)))
+        stream(id, event)
+        project(id, .pendingRemoved(id: pid, consumed: consumed, seq: seq))
+        return event
     }
 
     /// An open AskUserQuestion: the host streams a `request` frame and lists it under /requests.
@@ -199,10 +422,17 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
         ]
         lock.withLock { chats[id]!.requests.append(j) }
         let data = try! JSONSerialization.data(withJSONObject: j)
-        return .request(try! JSONDecoder().decode(NativeRequest.self, from: data))
+        let event = NativeEvent.request(try! JSONDecoder().decode(NativeRequest.self, from: data))
+        stream(id, event)
+        return event
     }
 
-    func requestResolvedEvent(_ rid: String) -> NativeEvent { .requestResolved(rid) }
+    @discardableResult
+    func requestResolvedEvent(_ rid: String, chat id: String = "c1") -> NativeEvent {
+        let event = NativeEvent.requestResolved(rid)
+        stream(id, event)
+        return event
+    }
 
     // MARK: Routes
 
@@ -283,9 +513,9 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
             }
             if refuse { throw TransportError.connectionRefused }
             let body = (try? JSONSerialization.jsonObject(with: request.body ?? Data())) as? [String: Any] ?? [:]
-            lock.withLock { _recording = true }
+            lock.withLock { _recording = true; chats[id]!.nonce = body["clientNonce"] as? String }
             let queued = onSend(self, id, body["text"] as? String ?? "", SendMode(rawValue: body["mode"] as? String ?? "queue") ?? .queue)
-            lock.withLock { _recording = false }
+            lock.withLock { _recording = false; chats[id]!.nonce = nil }
             return ok(["queued": queued])
         case ("GET", "ducklings"):
             guard parts.count == 5, let detail = lock.withLock({ chats[id]!.ducklingDetails[parts[4]] }) else { return HTTPResponse(status: 404) }

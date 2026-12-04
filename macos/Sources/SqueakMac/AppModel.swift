@@ -1590,8 +1590,7 @@ final class AppModel {
     /// is empty, failed or older than the screen never removes a row (`ActivityFeedMerge`). `incoming` nil = no new read.
     private func mergedActivity(incoming: [ActivityStep]?) -> [ActivityStep] {
         let working = selectedSession.map { effectiveTurnInFlight($0) } ?? false
-        let live = native.key == lastChat ? native.liveStep : nil
-        let r = activityFeed.apply(incoming: incoming, live: live, working: working, turn: openTurnId)
+        let r = activityFeed.apply(incoming: incoming, live: nil, working: working, turn: openTurnId)
         return r.steps
     }
 
@@ -1599,12 +1598,6 @@ final class AppModel {
     private var openTurnId: String? {
         for m in displayMessages.reversed() { if let t = m.turnId { return t } }
         return displayMessages.last(where: { $0.role == .user })?.id
-    }
-
-    /// The open Squeak chat's feed with the stream's live step after the transcript's own (a long think writes no row).
-    func showLiveStep() {
-        let shown = mergedActivity(incoming: nil)
-        if shown != activity { activity = shown }
     }
 
     func refreshActivity() async {
@@ -2132,9 +2125,7 @@ final class AppModel {
         // The watchdog and the timings start at the press, not once the POST has come back.
         let sentAtPress = ContinuousClock.now
         if target?.source == .squeak, native.key == key {
-            native.watchdog.noteSend(at: Date())
-            native.sendStart = sentAtPress
-            native.firstEventLogged = false
+            native.live?.sendPressed(at: sentAtPress)
             AppLog.timing("send pressed")
         }
         // What this press draws is decided in the core (PressLedger): a timeline row, a local card or an add-on's queue
@@ -2147,7 +2138,7 @@ final class AppModel {
                 onTimeline: onTimeline, addonHostWorking: addonWorking, clearsDraft: clearsDraft))
         let clientId = plan.nonce
         let localCard: String? = plan.localCard ? UUID().uuidString : nil
-        if let localCard { native.pending.beginLocal(id: localCard, text: trimmed, steer: mode == .steer, at: Date()) }
+        if let localCard { native.updatePending { $0.beginLocal(id: localCard, text: trimmed, steer: mode == .steer, at: Date()) } }
         var card: (store: QueueStore, id: String)?
         if plan.queueCard {
             let store = queueStore(for: key.hostSessionId)
@@ -2157,7 +2148,7 @@ final class AppModel {
         let result = await broker.send(trimmed, to: key, clientId: clientId, mode: mode, answersTurn: turn, echoes: plan.echoes, keepsDraft: !clearsDraft)
         let settled = pressLedger.settle(clientId, result)
         if let localCard, case .settle(let accepted, let queued) = settled.localCard {
-            native.pending.settleLocal(id: localCard, accepted: accepted, queued: queued)
+            native.updatePending { $0.settleLocal(id: localCard, accepted: accepted, queued: queued) }
             if settled.refreshPending, let s = target { await refreshNativePending(s) }
         }
         // A chat that sat in Main moved to its own branch with this message: open the new chat.
@@ -2591,10 +2582,9 @@ final class AppModel {
 // MARK: Native timeline
 
 extension AppModel {
-    /// Whether a chat's feed is the host's timeline: a Squeak chat, on a host that has one. Every other source, and a
-    /// host without the route, keeps the transcript and activity reads.
+    /// Whether a chat's feed is the host's timeline: a Squeak chat. Every other source keeps the transcript and activity reads.
     func usesTimeline(_ key: SessionKey?) -> Bool {
-        guard let key, !demoMode, !native.hostLacksTimeline else { return false }
+        guard let key, !demoMode else { return false }
         return session(key)?.source == .squeak
     }
 
@@ -2627,65 +2617,38 @@ extension AppModel {
         }
     }
 
-    /// The chat's `ChatSync`, made on first use and wired to this model: every change it reports is published from here.
-    private func timelineSync(_ s: HostSession) -> ChatSync {
-        if let sync = native.sync, sync.key == s.key { return sync }
-        let sync = ChatSync(
-            key: s.key, source: NativeChatSyncSource(adapter: nativeAdapter, host: nativeHost, session: s), cache: native.timelineCache)
-        sync.onChange = { [weak self, weak sync] change in
-            guard let self, let sync, native.sync === sync else { return }
-            switch change {
-            case .hostLacksTimeline: native.hostLacksTimeline = true
-            case .delta: native.stream.push(sync.streamingText)
-            case .timeline, .event:
-                native.timeline = sync.timeline
-                if native.details != sync.details { native.details = sync.details }
-                if change == .event { native.stream.push(sync.streamingText, force: true) }
-                showTimeline(sync.key)
-            }
+    /// What the open chat's `ChatSync` changed, published where the screens read it.
+    func publishTimeline(_ change: ChatSync.Change, of sync: ChatSync) {
+        switch change {
+        case .delta: native.stream.push(sync.streamingText)
+        case .timeline, .event:
+            native.timeline = sync.timeline
+            if native.details != sync.details { native.details = sync.details }
+            if change == .event { native.stream.push(sync.streamingText, force: true) }
+            showTimeline(sync.key)
         }
-        native.sync = sync
-        return sync
-    }
-
-    /// The first read of the chat's log; false when the host has no timeline (an older one), which sends the chat down the old path.
-    func startNativeTimeline(_ s: HostSession) async -> Bool { await timelineSync(s).open() }
-
-    func resyncTimeline(_ s: HostSession) async {
-        guard native.key == s.key else { return }
-        await timelineSync(s).resync()
-    }
-
-    func applyTimelineEvent(_ e: TimelineEvent, _ s: HostSession) async {
-        guard native.key == s.key else { return }
-        await timelineSync(s).apply(e)
-    }
-
-    func applyReplyDelta(_ d: ReplyDelta, _ s: HostSession) {
-        guard native.key == s.key else { return }
-        timelineSync(s).apply(d)
     }
 
     /// A press of Send on an idle chat: its row exists before anything is sent.
     func timelineSendPressed(_ key: SessionKey, nonce: UUID, text: String, midTurn: Bool = false, steer: Bool = false) {
-        guard usesTimeline(key), native.key == key, let s = session(key) else { return }
-        timelineSync(s).sendPressed(nonce: nonce, text: text, midTurn: midTurn, steer: steer)
+        guard usesTimeline(key), native.key == key else { return }
+        native.sync?.sendPressed(nonce: nonce, text: text, midTurn: midTurn, steer: steer)
     }
 
     func timelineSendFailed(_ key: SessionKey, nonce: UUID, reason: String) {
-        guard native.key == key, let s = session(key) else { return }
-        timelineSync(s).sendFailed(nonce: nonce, reason: reason)
+        guard native.key == key else { return }
+        native.sync?.sendFailed(nonce: nonce, reason: reason)
     }
 
     func timelineDiscard(_ key: SessionKey, id: String) {
-        guard native.key == key, let s = session(key) else { return }
-        timelineSync(s).discard(id: id)
+        guard native.key == key else { return }
+        native.sync?.discard(id: id)
     }
 
     /// The next older page of turns, placed above without moving what is shown.
     func loadEarlierTurns(_ key: SessionKey) {
-        guard native.key == key, let s = session(key) else { return }
-        timelineSync(s).loadEarlier()
+        guard native.key == key else { return }
+        native.sync?.loadEarlier()
     }
 }
 

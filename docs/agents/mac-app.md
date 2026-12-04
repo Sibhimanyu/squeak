@@ -13,7 +13,13 @@ Read before touching `macos/`, the session timeline or control routes. Full deta
   with `since`, rows only grow, ended turns immutable, a press is a row reconciled by nonce); `TimelinePresentation`
   makes everything the screens read. Pond members get the same events as `timeline` thread events (host `seq`
   inside) and reduce them with `PondReplica`. Do not add another source of "the current turn" for these chats:
-  the activity route and transcript reads are only for other sources and hosts without the route.
+  the activity route and transcript reads are only for other sources (Claude Code, Codex and Conductor add-ons) and demo runs.
+  `ChatLive` (SqueakMacCore/Timeline) follows the open chat while its view is up: the first reads, the stream with its
+  reconnects, the watchdog (silence after a send reconnects, the poll resyncs), the host's record, the request card and
+  the queue stack; it drives the chat's `ChatSync` and tells `AppModel` what changed through one `onChange`. A 404 or any
+  other failure on the timeline route is retried (the daemon ships inside the app, so there is no legacy path). The
+  replay tests (`Tests/SqueakMacCoreTests/ChatReplay`) drive the real `ChatLive` + `ChatSync` over `FakeNativeHost`, which
+  writes the timeline as the host does; only the press of Send (`AppModel.send`) is mirrored in `ChatScreen`.
 - **A running Duckling row shows live progress.** `DucklingTracker` (`src/native/ducklings.ts`) adds optional
   `currentStep` (a plain label, never raw tool input), `stepCount` and `lastUpdateAt` to a running subagent's
   `ducklings.items[]`, from the helper's own tool calls and `task_updated` descriptions; absent when the host sends none and once
