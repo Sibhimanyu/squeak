@@ -490,6 +490,11 @@ export class PondStreams {
     return out;
   }
 
+  /** The pull request last read for a folder (no git, no network): what a done post records. null when none is known. */
+  cachedPullRequest(folder: string): StreamPr | null {
+    return this.prMemo.get(folder)?.pr ?? null;
+  }
+
   private baseOf(workspaceId: string | undefined): string | null {
     return workspaceId ? this.o.store.getTargetBranch(workspaceId) : null;
   }

@@ -109,6 +109,9 @@ describe("per-Stream Git facts", () => {
       r.store.createWorkspace({ projectId: r.project.id, name: "feat", path: dir, branch: "feat" });
       const feat = await r.view((v) => v.branch === "feat");
       expect(feat.pr).toEqual({ number: 7, state: "open", checks: "running" });
+      // What a done post records is read from the same memo, with no git and no network.
+      expect(r.streams.cachedPullRequest(dir)).toEqual({ number: 7, state: "open", checks: "running" });
+      expect(r.streams.cachedPullRequest(r.root)).toBeNull();
       // Main is not ahead of origin/main: GitHub is not asked about it.
       expect(pullRequest).toHaveBeenCalledTimes(1);
       expect(pullRequest).toHaveBeenCalledWith(dir, expect.any(String));

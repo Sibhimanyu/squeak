@@ -34,6 +34,7 @@ import {
   TurnReader,
 } from "./room-turns.js";
 import { FINISH_ID_PREFIX } from "./room-finish.js";
+import { readStreamRef, type PostStreamRef } from "./post-stream-ref.js";
 import {
   check as checkVoice,
   DUCKS_PAUSED_LINE,
@@ -129,6 +130,10 @@ export interface RoomPost {
   threadOf?: string;
   /** 19.5 (flag `roomPostThreads`): who reacted with what, `{ emoji: [actor id] }`, earliest first. Absent with none. */
   reactions?: Record<string, string[]>;
+  /** A Duck's Room-level `done` post: the Stream it was written from (its workspace id, or "main"), that Stream's branch, and its pull request number when one was known at post time. */
+  streamId?: string;
+  branch?: string;
+  pr?: number;
   /** 19.4 (flag `roomPostThreads`): when the post was deleted; `text` is then empty ("Message deleted" is the client's wording). */
   deletedAt?: number;
   at: number;
@@ -344,6 +349,7 @@ export function cardOfRow(raw: string | null): RoomCard | null {
 export function toRoomPost(r: RoomPostRow): RoomPost {
   const gone = flag("roomPostThreads") && r.deletedAt !== null;
   const card = flag("roomCards") ? cardOfRow(r.card) : null;
+  const streamRef = readStreamRef(r.streamRef);
   return {
     seq: r.seq,
     id: r.id,
@@ -368,6 +374,9 @@ export function toRoomPost(r: RoomPostRow): RoomPost {
     ...(r.id.startsWith(FINISH_ID_PREFIX) ? { onBehalf: true as const } : {}),
     ...(flag("roomPostThreads") && r.editedAt && !gone ? { editedAt: r.editedAt } : {}),
     ...(gone ? { deletedAt: r.deletedAt! } : {}),
+    ...(streamRef && !gone
+      ? { streamId: streamRef.streamId, branch: streamRef.branch, ...(streamRef.pr ? { pr: streamRef.pr } : {}) }
+      : {}),
     at: r.at,
   };
 }
@@ -392,6 +401,8 @@ export interface NewRoomPost {
   attachments?: unknown;
   /** Host-set only (a done line's canvas cards); never read from a request. */
   canvases?: RoomCanvasCard[];
+  /** Host-set only (a Duck's done line: its Stream and pull request); never read from a request. */
+  streamRef?: PostStreamRef;
   /** Squeak's own start/end lines: a fixed id makes a replayed event a no-op. */
   id?: string;
   at?: number;
@@ -439,6 +450,8 @@ export interface RoomOptions {
   helpers?: (sessionId: string) => DuckHelpers | null;
   /** The pond's open Member access requests (the Owner's Mac; a Member's own asks, `mine`, are ignored). */
   accessRequests?: (projectId: string) => OpenAccessRequest[];
+  /** The Stream and known pull request of a chat, recorded on its Room-level done post (`postStreamRef`). Absent: none. */
+  streamOf?: (session: SessionRow) => PostStreamRef | null;
 }
 
 /** Emits `post` (a `RoomPostRow`) for every new post. */
@@ -578,6 +591,7 @@ export class Room extends EventEmitter {
       card: roomCard ? JSON.stringify(roomCard) : null,
       replyTo: replyTo?.id ?? inThread?.id ?? null,
       canvases: input.canvases?.length ? JSON.stringify(input.canvases.slice(0, ROOM_CANVAS_CARDS_MAX)) : null,
+      streamRef: input.streamRef ? JSON.stringify(input.streamRef) : null,
       at: input.at ?? this.now(),
     });
     if (checked.length > 0) {
@@ -1005,18 +1019,29 @@ export class Room extends EventEmitter {
     }
     const cards = input.kind === "done" && (input.level ?? "room") === "room" ? this.touchedCanvasCards(s.id) : [];
     const { ask: typed, ...rest } = input;
+    const streamRef = input.kind === "done" && (input.level ?? "room") === "room" ? this.streamRefOf(s) : null;
     const row = this.post({
       projectId: pond.id,
       author: { kind: "agent", id: s.id, name: this.maskOf(s) },
       sessionId: s.id,
       ...rest,
       ...(cards.length > 0 ? { canvases: cards } : {}),
+      ...(streamRef ? { streamRef } : {}),
     });
     if (cards.length > 0) this.touched.delete(s.id);
     if (typed && input.kind === "needs") this.typedAsks.set(s.id, { question: row.text, at: row.at, ...typed });
     recent.push(this.now());
     this.sent.set(s.id, recent);
     return row;
+  }
+
+  /** The chat's Stream for its done post; a lookup that fails records none, it never stops the post. */
+  private streamRefOf(s: SessionRow): PostStreamRef | null {
+    try {
+      return this.options.streamOf?.(s) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /** The latest typed `needs` ask each chat posted (13.7a); in memory, gone once the chat's next turn starts. */

@@ -148,6 +148,8 @@ export interface RoomPostRow {
   /** 19.1: when the author edited the text, or deleted the post (the row stays as a tombstone); null otherwise. */
   editedAt: number | null;
   deletedAt: number | null;
+  /** A Room-level done post: the Stream it was written from, JSON `{streamId, branch, pr?}`; null on any other post. */
+  streamRef: string | null;
   at: number;
 }
 
@@ -1526,6 +1528,7 @@ export class NativeStore {
       | "threadOf"
       | "editedAt"
       | "deletedAt"
+      | "streamRef"
     > & {
       threadOf?: string | null;
       id?: string;
@@ -1535,6 +1538,7 @@ export class NativeStore {
       summary?: string | null;
       fullBody?: string | null;
       card?: string | null;
+      streamRef?: string | null;
     },
   ): RoomPostRow {
     const id = input.id ?? randomUUID();
@@ -1543,8 +1547,8 @@ export class NativeStore {
       input.threadOf ?? (flag("roomPostThreads") && input.replyTo ? this.threadRootOf(input.replyTo) : null);
     const info = this.db
       .prepare(
-        `INSERT INTO room_posts (id, project_id, author_kind, author_id, author_name, session_id, kind, level, text, to_session_id, detail, reply_to, canvases, summary, full_body, card, thread_of, at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO room_posts (id, project_id, author_kind, author_id, author_name, session_id, kind, level, text, to_session_id, detail, reply_to, canvases, summary, full_body, card, thread_of, stream_ref, at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         id,
@@ -1564,6 +1568,7 @@ export class NativeStore {
         input.fullBody ?? null,
         input.card ?? null,
         threadOf,
+        input.streamRef ?? null,
         input.at,
       );
     const seq = Number(info.lastInsertRowid);
@@ -1587,6 +1592,7 @@ export class NativeStore {
       summary: input.summary ?? null,
       fullBody: input.fullBody ?? null,
       card: input.card ?? null,
+      streamRef: input.streamRef ?? null,
     };
   }
 
@@ -2535,6 +2541,16 @@ export class NativeStore {
     })();
   }
 
+  /** When this author last wrote a post in the pond (ms), not counting deleted ones; null when they never did. */
+  lastPostAtBy(projectId: string, authorId: string): number | null {
+    const r = this.db
+      .prepare(
+        "SELECT MAX(at) AS m FROM room_posts WHERE project_id=? AND author_id=? AND author_kind='person' AND deleted_at IS NULL",
+      )
+      .get(projectId, authorId) as Row;
+    return (r.m as number | null) ?? null;
+  }
+
   latestRoomSeq(projectId: string): number {
     const r = this.db.prepare("SELECT MAX(seq) AS m FROM room_posts WHERE project_id=?").get(projectId) as Row;
     return (r.m as number | null) ?? 0;
@@ -2588,6 +2604,7 @@ function roomPostRow(r: Row): RoomPostRow {
     threadOf: (r.thread_of as string | null) ?? null,
     editedAt: (r.edited_at as number | null) ?? null,
     deletedAt: (r.deleted_at as number | null) ?? null,
+    streamRef: (r.stream_ref as string | null) ?? null,
     at: r.at as number,
   };
 }

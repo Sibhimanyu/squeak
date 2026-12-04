@@ -1044,6 +1044,14 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
         "pk": 0,
         "type": "TEXT",
       },
+      {
+        "cid": 21,
+        "dflt_value": null,
+        "name": "stream_ref",
+        "notnull": 0,
+        "pk": 0,
+        "type": "TEXT",
+      },
     ],
     "routines": [
       {
@@ -2561,7 +2569,7 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
     seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, project_id TEXT NOT NULL,
     author_kind TEXT NOT NULL, author_id TEXT, author_name TEXT NOT NULL, session_id TEXT,
     kind TEXT NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, to_session_id TEXT, at INTEGER NOT NULL
-  , detail TEXT, reply_to TEXT, canvases TEXT, summary TEXT, full_body TEXT, thread_of TEXT, edited_at INTEGER, deleted_at INTEGER, card TEXT)",
+  , detail TEXT, reply_to TEXT, canvases TEXT, summary TEXT, full_body TEXT, thread_of TEXT, edited_at INTEGER, deleted_at INTEGER, card TEXT, stream_ref TEXT)",
       "tbl_name": "room_posts",
       "type": "table",
     },
@@ -2690,7 +2698,7 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "type": "table",
     },
   ],
-  "userVersion": 38,
+  "userVersion": 39,
 }
 `;
 
@@ -3960,6 +3968,14 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
         "cid": 20,
         "dflt_value": null,
         "name": "card",
+        "notnull": 0,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 21,
+        "dflt_value": null,
+        "name": "stream_ref",
         "notnull": 0,
         "pk": 0,
         "type": "TEXT",
@@ -5630,7 +5646,7 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
     seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT UNIQUE NOT NULL, project_id TEXT NOT NULL,
     author_kind TEXT NOT NULL, author_id TEXT, author_name TEXT NOT NULL, session_id TEXT,
     kind TEXT NOT NULL, level TEXT NOT NULL, text TEXT NOT NULL, to_session_id TEXT, at INTEGER NOT NULL
-  , detail TEXT, reply_to TEXT, canvases TEXT, summary TEXT, full_body TEXT, thread_of TEXT, edited_at INTEGER, deleted_at INTEGER, card TEXT)",
+  , detail TEXT, reply_to TEXT, canvases TEXT, summary TEXT, full_body TEXT, thread_of TEXT, edited_at INTEGER, deleted_at INTEGER, card TEXT, stream_ref TEXT)",
       "tbl_name": "room_posts",
       "type": "table",
     },
@@ -5767,6 +5783,6 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "type": "table",
     },
   ],
-  "userVersion": 38,
+  "userVersion": 39,
 }
 `;

@@ -39,6 +39,8 @@ import { VersionHistory } from "./version-history.js";
 import { PondChangesReader } from "./pond-changes.js";
 import { ducksOwnBranch, Placement, PlacementError } from "./placement.js";
 import { pondOf } from "./pond-of.js";
+import { postStreamRef, type PostStreamRef } from "./post-stream-ref.js";
+import type { SessionRow } from "./types.js";
 import { PondStreams } from "./pond-streams.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
 import { logger } from "../utils/logger.js";
@@ -211,6 +213,7 @@ export class NativeServer {
         store: options.store,
         ...(options.supportDir ? { attachmentsDir: path.join(options.supportDir, "room-attachments") } : {}),
         members: (id) => this.pondMembers(id),
+        streamOf: (session) => this.postStreamOf(session),
         helpers: (id) => host.helpersOf(id),
         deliver: async (id, text, o) => {
           if (o?.woke) await this.restoreWoken(id);
@@ -590,6 +593,11 @@ export class NativeServer {
   private directoryGen = 0;
   /** Per-folder "can Ducks check their work" answers, rescanned at most once a minute. */
   private readonly checkWork = new CheckWorkCache();
+
+  /** The Stream (and the pull request already known for its branch) a chat's Room-level done post is recorded under. */
+  postStreamOf(session: SessionRow): PostStreamRef | null {
+    return postStreamRef(this.options.store, session, (folder) => this.defaultStreams.cachedPullRequest(folder));
+  }
 
   /**
    * How many other people are members of a pond, from the last directory snapshot (never waits: 0 until one exists,

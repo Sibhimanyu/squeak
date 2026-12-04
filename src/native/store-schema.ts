@@ -315,6 +315,15 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
     );
     if (!have.has("card")) db.exec("ALTER TABLE room_posts ADD COLUMN card TEXT");
   },
+  // Done post -> Stream/PR (Pond Dashboard): the Stream a Duck's Room-level done post was written from, JSON
+  // `{streamId, branch, pr?}` (the Stream's workspace id or "main", its branch, the pull request number when the branch
+  // had one). Additive and nullable; old rows stay NULL. A new nullable column loses nothing, so no backup of its own.
+  (db) => {
+    const have = new Set(
+      (db.prepare("PRAGMA table_info(room_posts)").all() as Array<{ name: string }>).map((c) => c.name),
+    );
+    if (!have.has("stream_ref")) db.exec("ALTER TABLE room_posts ADD COLUMN stream_ref TEXT");
+  },
 ];
 
 /**
@@ -322,10 +331,10 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
  * once). Never two untested migrations in one release.
  */
 const BACKUP_BEFORE: ReadonlyMap<number, string> = new Map([
-  [MIGRATIONS.length - 5, "backup-before-idempotency-keys"],
-  [MIGRATIONS.length - 4, "backup-before-memory-entries"],
-  [MIGRATIONS.length - 2, "backup-before-chat-item-author"],
-  [MIGRATIONS.length - 1, "backup-before-room-post-card"],
+  [MIGRATIONS.length - 6, "backup-before-idempotency-keys"],
+  [MIGRATIONS.length - 5, "backup-before-memory-entries"],
+  [MIGRATIONS.length - 3, "backup-before-chat-item-author"],
+  [MIGRATIONS.length - 2, "backup-before-room-post-card"],
 ]);
 
 /** True once a one-time host migration has been recorded. */
