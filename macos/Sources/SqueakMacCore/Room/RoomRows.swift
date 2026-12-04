@@ -7,13 +7,15 @@ import Foundation
 public enum RoomRowPlan {
     // MARK: Metrics (points; the mock-up's direction B)
 
+    /// Fixed channel edge, shared by the header, message gutter and composer.
+    public static let channelInset: Double = 20
     public static let avatar: Double = 36
     /// Between the avatar column and the text.
     public static let gutterGap: Double = 12
     /// A row's own padding above and below; two rows of one run sit this far apart twice over.
-    public static let rowPad: Double = 6
+    public static let rowPad: Double = 3
     /// Extra room above the first row of a group (a new name).
-    public static let groupLead: Double = 10
+    public static let groupLead: Double = 8
     /// The widest a message's text runs, so lines keep a comfortable measure in a wide window.
     public static let readingWidth: Double = 700
     public static let rowRadius: Double = 8
@@ -134,7 +136,7 @@ public enum RoomRowPlan {
     public static let pillRadius: Double = 9
     /// How far the pill's top edge sits above the row's top edge. At most `rowPad`, so it reaches only into the gap above (the
     /// previous row's bottom padding) and never covers that row's text.
-    public static let pillRaise: Double = 6
+    public static var pillRaise: Double { rowPad }
     /// The pill's offset from the row's top edge (negative is up); the same hovered or not.
     public static var pillOffsetY: Double { -pillRaise }
     /// The pill's distance from the row's right edge.

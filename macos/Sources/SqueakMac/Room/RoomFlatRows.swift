@@ -58,8 +58,7 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
                 if first { header() }
                 content()
             }
-            .frame(maxWidth: CGFloat(RoomRowPlan.readingWidth), alignment: .leading)
-            Spacer(minLength: 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 12)
         .padding(.top, first ? 6 : CGFloat(RoomRowPlan.rowPad)).padding(.bottom, CGFloat(RoomRowPlan.rowPad))

@@ -485,6 +485,7 @@ struct PondRoomView: View {
             + (model.native.projects.first { $0.id == projectId }.map { [$0.defaultBranch] } ?? [])
         VStack(spacing: 0) {
             if showsHeader, let key { RoomHeader(key: key, ducks: RoomDucks.headerDucks(roster: RoomRosterStore.shared.model(for: projectId).list, threads: room.feed.threads), open: openThread, leadingInset: leadingInset) }
+            channelHeader
             content(room)
         }
         .overlay(alignment: .top) {
@@ -593,9 +594,34 @@ struct PondRoomView: View {
             react: { id, e in Task { await room.react(postId: id, emoji: e, host: model.nativeHost) } })
     }
 
-    /// The centred reading column (740 at most).
+    /// Channel identity stays visible even when the shared pond chrome is above the page.
+    private var channelHeader: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "number").font(.system(size: 19, weight: .medium)).foregroundStyle(Theme.subtle)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: key.map { pondsModel.name(key: $0) } ?? "Room")
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                    .accessibilityAddTraits(.isHeader)
+                Text("Messages").font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }
+            Spacer(minLength: 8)
+            Button { search.open() } label: {
+                Label("Search", systemImage: "magnifyingglass")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .padding(.horizontal, 10).frame(height: 28)
+                    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.control))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.squeakPlain).help("Search loaded messages (⌘F)")
+            .accessibilityLabel("Search room messages")
+        }
+        .padding(.horizontal, CGFloat(RoomRowPlan.channelInset)).frame(height: 54)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
+    /// The composer follows the channel edges instead of floating in a narrow reading column.
     private func column<C: View>(@ViewBuilder _ c: () -> C) -> some View {
-        c().padding(.horizontal, Metrics.readingInset).frame(maxWidth: 740 + 2 * Metrics.readingInset).frame(maxWidth: .infinity)
+        c().padding(.horizontal, CGFloat(RoomRowPlan.channelInset)).frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func conversation(_ room: PondRoomModel, _ items: [RoomItem], _ working: [RoomWorkingLine]) -> some View {
@@ -648,8 +674,8 @@ struct PondRoomView: View {
                 .environment(\.roomOpenCanvas, { card in
                     if let key { model.openCanvas(pond: key, path: card.openPath(memberView: member)) }
                 })
-                .padding(.horizontal, Metrics.readingInset).padding(.vertical, Space.m)
-                .frame(maxWidth: 740 + 2 * Metrics.readingInset).frame(maxWidth: .infinity)
+                .padding(.horizontal, CGFloat(RoomRowPlan.channelInset - RoomRowPlan.rowSidePad)).padding(.vertical, Space.s)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(ScrollMemory(
                     id: "pond:\(key ?? projectId):room", fromBottom: true,
                     onNearTop: RoomStates.autoLoadsOlder(hasMoreBefore: room.feed.hasMoreBefore, olderFailed: room.olderFailed) ? { Task { await room.loadOlder(host: model.nativeHost) } } : nil))
@@ -663,7 +689,7 @@ struct PondRoomView: View {
                 guard let id else { return }
                 withAnimation(reduceMotion ? nil : Motion.standard) { proxy.scrollTo(id, anchor: .center) }
             }
-            .scrollIndicators(.hidden)   // no scroll bar riding along in the Dashboard/Room slide
+            .scrollIndicators(.automatic)
             .onAppear { ledger.freeze(items.map(\.id)); room.noteVisitEdge(items); readTick(room, proxy, items) }
             .onDisappear {
                 room.markSeen(items)
