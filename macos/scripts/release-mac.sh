@@ -3,8 +3,8 @@
 #
 # Builds origin/master in its OWN checkout (default ~/.squeak-release, kept warm between releases), so other chats'
 # unfinished edits never ride along and a release never waits for a clean working tree; then publishes:
-#   1. macos/scripts/release.sh   app, DMG, Sparkle signature, appcast, release notes (no tests: CI's `mac` check on
-#                                  the exact commit must be green before step 2; the release waits for it)
+#   1. macos/scripts/release.sh   app, DMG, Sparkle signature, appcast, release notes; the Mac tests run on this Mac
+#                                  beside it, and nothing is published until they are green
 #   2. GitHub release v<version>   notes, checksum and the DMG (`gh release upload --clobber`, once, over the slow uplink).
 #                                  The appcast enclosure is https://github.com/Sibhimanyu/squeak/releases/download/
 #                                  v<version>/Squeak-<version>.dmg: Pages no longer carries DMGs (three 66 MB ones made a
@@ -132,7 +132,7 @@ if [ -n "$LIVE" ]; then
     || { echo "$VERSION is not newer than the live $LIVE." >&2; exit 1; }
 fi
 
-step "Build, DMG, appcast"
+step "Build, DMG, appcast (Mac tests beside it)"
 mkdir -p "$REL/macos/build"
 # The daemon the app embeds is compiled from this checkout (embed-daemon.sh runs its tsc): install when the lockfile changed.
 LOCKSUM="$(shasum -a 256 "$REL/package-lock.json" | cut -d' ' -f1)"
@@ -140,40 +140,31 @@ if [ ! -x "$REL/node_modules/.bin/tsc" ] || [ "$(cat "$REL/node_modules/.lock-su
   echo "installing the daemon's dependencies (once per lockfile change)"
   (cd "$REL" && npm ci --no-audit --no-fund --loglevel=error) && echo "$LOCKSUM" > "$REL/node_modules/.lock-sum"
 fi
+# The Mac tests run on this Mac beside the build (their own scratch path under the ignored .build, kept warm), not on
+# GitHub; nothing is published until they are green.
+TEST_LOG="$REL/macos/build/test-$VERSION.log"
+(cd "$REL/macos" && SQUEAK_TEST_LOG="$TEST_LOG.full" ./scripts/test.sh --scratch-path .build/tests) > "$TEST_LOG" 2>&1 &
+TEST_PID=$!
 (cd "$REL/macos" && ./scripts/release.sh "$VERSION") > "$REL/macos/build/release-$VERSION.log" 2>&1 \
-  || { tail -30 "$REL/macos/build/release-$VERSION.log" >&2; echo "release.sh failed; full log: $REL/macos/build/release-$VERSION.log" >&2; exit 1; }
+  || { kill "$TEST_PID" 2>/dev/null; tail -30 "$REL/macos/build/release-$VERSION.log" >&2; echo "release.sh failed; full log: $REL/macos/build/release-$VERSION.log" >&2; exit 1; }
+grep -E '^\[release\.sh' "$REL/macos/build/release-$VERSION.log" || true
 BUILD="$REL/macos/build"
 DMG="Squeak-$VERSION.dmg"
 echo "built $DMG ($(du -h "$BUILD/$DMG" | cut -f1)), $(grep -c . "$BUILD/release-$VERSION.log") log lines in $BUILD/release-$VERSION.log"
 printf '\nDownload: %s/v%s/%s\n' "$RELEASE_DL" "$VERSION" "$DMG" >> "$BUILD/RELEASE_NOTES.md"
+
+step "Mac tests on $COMMIT"
+if wait "$TEST_PID"; then
+  head -1 "$TEST_LOG"
+else
+  cat "$TEST_LOG" >&2; echo "Mac tests failed on $COMMIT (full log: $TEST_LOG.full). Nothing was released." >&2; exit 1
+fi
 
 if [ "$DRY" = 1 ]; then
   step "Dry run: nothing published"
   echo "would create the GitHub release v$VERSION with $DMG (the appcast enclosure: $RELEASE_DL/v$VERSION/$DMG) and publish the appcast to Pages for $COMMIT. Built files are in $BUILD."
   exit 0
 fi
-
-# The tests are CI's: the `mac` check on this exact commit must be green before anything is published. The build above
-# ran meanwhile, so a release started right after a merge waits only for what CI has left. Red, cancelled or never
-# started: nothing is released.
-step "CI: the mac check on $COMMIT"
-WAITED=0
-while :; do
-  RUNS="$(gh api "repos/Sibhimanyu/squeak/commits/$BUILT_SHA/check-runs?check_name=mac" \
-    --jq '[.check_runs[] | .status + "/" + (.conclusion // "")] | join(" ")' 2>/dev/null)" || RUNS=""
-  case " $RUNS " in
-    *" completed/success "*) echo "green"; break ;;
-  esac
-  if [ -n "$RUNS" ] && ! grep -qE 'queued|in_progress|waiting|pending' <<<"$RUNS"; then
-    echo "CI's mac check on $COMMIT is not green ($RUNS). Nothing was released." >&2; exit 1
-  fi
-  if [ -z "$RUNS" ] && [ "$WAITED" -ge 300 ]; then
-    echo "No CI mac check for $COMMIT after 5 min (was it pushed to master?). Nothing was released." >&2; exit 1
-  fi
-  if [ "$WAITED" -ge 2700 ]; then echo "CI's mac check on $COMMIT still running after 45 min. Nothing was released." >&2; exit 1; fi
-  [ "$WAITED" = 0 ] && echo "waiting for CI (${RUNS:-not started yet})"
-  sleep 30; WAITED=$((WAITED + 30))
-done
 
 step "GitHub release v$VERSION"
 gh release create "v$VERSION" "$BUILD/$DMG.sha256" --repo Sibhimanyu/squeak --target "$BUILT_SHA" \
