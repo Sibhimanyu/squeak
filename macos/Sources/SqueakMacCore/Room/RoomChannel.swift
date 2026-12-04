@@ -1,9 +1,9 @@
 import Foundation
 
-// The Room as a channel (mock docs/mocks/2026-12-04/room-channel, DESIGN.md 8.12): a header with the room's name, its people and
-// Search; Messages and Threads tabs; a full-width conversation; a composer aligned to the channel edges with a hint line. Every
-// metric, word and count the channel chrome draws comes from here, pure and tested; the views only place it. Nothing here is
-// invented: names, people and replies come from the pond and the Room's own posts.
+// The Room as a channel (mock docs/mocks/2026-12-04/room-channel, DESIGN.md 8.12), Room v3: no header and no tabs; one centred
+// column (`Tokens.Workbench.contentWidth`, the chat's width) holding the conversation and a composer with a hint line. Every
+// metric, word and count the channel draws comes from here, pure and tested; the views only place it. Nothing here is invented:
+// names, people and replies come from the pond and the Room's own posts.
 
 public enum RoomChannel {
     // MARK: Metrics (points)
@@ -15,8 +15,9 @@ public enum RoomChannel {
     public static let narrowBelow: Double = 740
     public static func sideInset(paneWidth: Double) -> Double { paneWidth < narrowBelow ? narrowInset : wideInset }
 
-    public static let headerHeight: Double = 68
-    public static let tabsHeight: Double = 39
+    /// The widest the feed and the composer run: the chat's one content width plus the side inset on each side, so the text
+    /// column is exactly `Tokens.Workbench.contentWidth` wide in a wide pane.
+    public static func columnMax(sideInset: Double) -> Double { Tokens.Workbench.contentWidth + 2 * sideInset }
     /// The composer card's corner radius (the mock's 10).
     public static let composerRadius: Double = 10
     /// A Task's card keeps a bounded surface (8pt radius, 12pt inner inset, 1pt border).
@@ -24,8 +25,6 @@ public enum RoomChannel {
     public static let taskInset: Double = 12
     /// The 2pt rule beside a Duck update.
     public static let updateRule: Double = 2
-    /// Member avatars in the header (the rest are counted in the line beside them).
-    public static let headerAvatarLimit = 3
     /// The thread panel's own reply box and rows are smaller than the main conversation's (28pt avatar, 13pt text).
     public static let panelAvatar: Double = 28
 
@@ -38,79 +37,40 @@ public enum RoomChannel {
     }
 
     public static func hashName(_ name: String) -> String { "#" + slug(name) }
-    public static func placeholder(name: String) -> String { "Message \(hashName(name)), or @ a Duck" }
+    /// "Message heresay": the composer's placeholder is the pond's own name.
+    public static func placeholder(name: String) -> String {
+        let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return "Message \(n.isEmpty ? "the room" : n)"
+    }
     public static func connectingPlaceholder(name: String) -> String { "Connecting to \(hashName(name))\u{2026}" }
     /// The target picker's label while the message goes to the whole room.
     public static let everyone = "Everyone in the room"
     public static let loadingLine = "Loading room messages\u{2026}"
-    public static let search = "Search"
 
     /// The line under the composer (left) and its send keys (right).
-    public static let hint = "Messages stay in this room. @mention a Duck to bring it in."
+    /// "Plain messages stay messages. @Bean or @Pip turns one into work." with the Pond's real Duck names (the first two, in
+    /// the Pond's order, blank names skipped, repeats once); with none the line names no Duck.
+    public static func hint(duckNames: [String]) -> String {
+        var seen = Set<String>()
+        let names = duckNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }.prefix(2).map { "@" + $0 }
+        let lead = "Plain messages stay messages."
+        switch names.count {
+        case 0: return "\(lead) @mention a Duck to turn one into work."
+        case 1: return "\(lead) \(names[0]) turns one into work."
+        default: return "\(lead) \(names[0]) or \(names[1]) turns one into work."
+        }
+    }
+    /// The names the hint line may use: the Pond's open Ducks, in the Pond's order (a chat that is no Duck's is not one).
+    public static func hintDuckNames(_ threads: [RoomThread]) -> [String] {
+        threads.filter { $0.duckId != nil && $0.isOpen }.map(\.duckName)
+    }
     public static let loadingHint = "Your saved draft will be here when the room is ready."
     public static let sendKeys = "\u{21B5} Send \u{00B7} \u{21E7}\u{21B5} New line"
 
     public static func emptyTitle(name: String) -> String { "This is the start of \(hashName(name))" }
     public static let emptyBody = "A shared place to ask questions, follow the work and keep your Ducks in the conversation."
     public static let emptyFirst = "Your first message starts the conversation."
-
-    /// "5 members", "1 member"; nil when nobody is known (the header then shows no count).
-    public static func memberLine(count: Int) -> String? {
-        guard count > 0 else { return nil }
-        return count == 1 ? "1 member" : "\(count) members"
-    }
-
-    /// The avatars the header shows: the first few names, in the pond's own order, and no avatar for a blank name.
-    public static func headerAvatars(names: [String], limit: Int = headerAvatarLimit) -> [String] {
-        Array(names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.prefix(limit))
-    }
-
-    // MARK: Tabs
-
-    public enum Tab: String, Equatable, Sendable, CaseIterable {
-        case messages = "Messages", threads = "Threads"
-    }
-
-    public struct TabItem: Equatable, Sendable {
-        public var tab: Tab
-        /// The count beside the label (Threads only); nil shows none.
-        public var count: Int?
-        public var label: String { tab.rawValue }
-    }
-
-    /// Messages always; Threads only when the host serves replies (`threadsOn`), with how many messages have replies.
-    public static func tabs(threadsOn: Bool, threadCount: Int) -> [TabItem] {
-        var out = [TabItem(tab: .messages, count: nil)]
-        if threadsOn { out.append(TabItem(tab: .threads, count: threadCount > 0 ? threadCount : nil)) }
-        return out
-    }
-
-    /// The tab to show: Threads falls back to Messages when the host stops serving replies.
-    public static func effective(_ tab: Tab, threadsOn: Bool) -> Tab { threadsOn ? tab : .messages }
-
-    // MARK: Threads
-
-    public struct ThreadSummary: Equatable, Sendable, Identifiable {
-        public var id: String { rootId }
-        public var rootId: String
-        public var replies: Int
-        /// Time of the newest live reply (ms).
-        public var lastAt: Int64
-    }
-
-    /// Every message that has live replies, newest reply first (recent on top). A deleted reply does not count; a reply whose
-    /// first message is out of the held window still lists (its words are fetched when it is opened).
-    public static func threads(in posts: [RoomPost]) -> [ThreadSummary] {
-        var count: [String: Int] = [:]
-        var last: [String: Int64] = [:]
-        for p in posts where !p.deleted {
-            guard let root = p.threadOf, root != p.id else { continue }
-            count[root, default: 0] += 1
-            last[root] = max(last[root] ?? 0, p.at)
-        }
-        return count.map { ThreadSummary(rootId: $0.key, replies: $0.value, lastAt: last[$0.key] ?? 0) }
-            .sorted { ($0.lastAt, $1.rootId) > ($1.lastAt, $0.rootId) }
-    }
 
     /// Time of a message's newest live reply, nil with none.
     public static func lastReplyAt(to root: String, in posts: [RoomPost]) -> Int64? {
@@ -121,12 +81,4 @@ public enum RoomChannel {
     public static func replyLine(count: Int, lastAt: Int64?, clock: (Int64) -> String) -> (count: String, last: String?) {
         (count == 1 ? "1 reply" : "\(count) replies", lastAt.map { "Last reply \(clock($0))" })
     }
-
-    /// A message's words as one line for the Threads list: the first non-empty line, cut at `limit` characters.
-    public static func excerpt(_ text: String, limit: Int = 140) -> String {
-        let line = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
-        return line.count <= limit ? line : String(line.prefix(limit - 1)) + "\u{2026}"
-    }
-
-    public static let noThreads = "No replies yet. Reply to a message to start a thread."
 }

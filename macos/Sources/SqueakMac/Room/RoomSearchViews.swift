@@ -82,7 +82,7 @@ struct RoomSearchBar: View {
         .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.lineStrong))
         .padding(.horizontal, Metrics.readingInset).padding(.top, Space.s)
-        .frame(maxWidth: 740 + 2 * Metrics.readingInset).frame(maxWidth: .infinity)
+        .frame(maxWidth: Metrics.readingColumn + 2 * Metrics.readingInset).frame(maxWidth: .infinity)
         .onAppear { focused = true }
         .onChange(of: search.focusToken) { focused = true }
         .onChange(of: matches) { search.activeId = RoomSearch.reconcile(active: search.activeId, in: matches) }

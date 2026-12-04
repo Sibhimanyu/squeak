@@ -41,8 +41,9 @@ struct DockFadeTests {
         #expect(DockFade.bottomPadding(base: 200) == 200)
     }
 
-    @Test func theColumnIs720InsideTheComposers760() {
-        #expect(Tokens.Workbench.readingColumnMax - 2 * Tokens.Workbench.transcriptTextInset == 720)
+    @Test func theColumnIs740InsideTheComposers780() {
+        #expect(Tokens.Workbench.contentWidth == 780)
+        #expect(Tokens.Workbench.contentWidth - 2 * Tokens.Workbench.transcriptTextInset == 740)
     }
 }
 
