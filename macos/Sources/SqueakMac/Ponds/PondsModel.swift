@@ -335,9 +335,10 @@ final class PondsModel {
             await refreshInvitations()
             let list = ponds
             // Owners read every shared pond, so a request reaches the badge, the menu bar and a notification even with its home closed.
-            for p in list where p.state == .active || p.state == .local {
-                if details[p.id] == nil || openPondIds.contains(p.id) { await load(p.id) }
-            }
+            // Read together: one slow pond no longer holds the others (each read still goes through its own `readGate`).
+            let due = list.filter { ($0.state == .active || $0.state == .local) && (details[$0.id] == nil || openPondIds.contains($0.id)) }.map(\.id)
+            let reads = due.map { id in Task { await self.load(id) } }
+            for read in reads { await read.value }
             if details.keys.contains(where: { id in !list.contains { $0.id == id } }) {
                 details = details.filter { id, _ in list.contains { $0.id == id } }
             }
