@@ -198,6 +198,7 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
       if (await spawnParents.observeHook(sessionId, hookPid)) void monitor.refresh();
     },
     state,
+    onStateRead: () => monitor.noteReader(),
   });
 
   return {

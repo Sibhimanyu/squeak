@@ -34,6 +34,8 @@ export interface HookIngressOptions {
   stateTtlMs?: number;
   /** Longest a `/state?wait=<etag>` is held before answering 304 (ms). Default 25000. */
   stateWaitMs?: number;
+  /** Called on every `/state` request: someone is looking (the monitor's poll backs off when nobody is). */
+  onStateRead?: () => void;
   /** The agent that sent a hook, by its pid: who started it is worked out after the reply, never on its time. */
   onSpawn?: (sessionId: string, hookPid: number) => Promise<void> | void;
   /**
@@ -330,6 +332,11 @@ export class HookIngressServer {
     if (!state) {
       respond(response, 503, "no state available");
       return;
+    }
+    try {
+      this.options.onStateRead?.();
+    } catch {
+      // a reader's request never fails on the poll's bookkeeping
     }
     const headers = (etag: string): Record<string, string> => ({
       "content-type": "application/json",
