@@ -7,6 +7,7 @@ import {
   LIVE_QUEUE_TEXT_CHARS,
   LIVE_STEP_CHARS,
   LIVE_STEPS,
+  QUIET_AFTER,
   liveHandle,
   LiveTurnPublisher,
   type LiveTurn,
@@ -103,6 +104,30 @@ describe("liveHandle", () => {
 });
 
 describe("LiveTurnPublisher", () => {
+  it("looks every 5 s, not every second, at an idle unchanged chat; a change or nudge ends that", async () => {
+    vi.useFakeTimers();
+    let working = false;
+    const read = vi.fn(() => ({ activity: null, working }));
+    const write = vi.fn(async () => undefined);
+    const publisher = new LiveTurnPublisher({ read, write, clear: async () => undefined });
+    publisher.watch("s1");
+    await vi.advanceTimersByTimeAsync(0);
+    await vi.advanceTimersByTimeAsync((QUIET_AFTER + 2) * 1_000);
+    read.mockClear();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(read.mock.calls.length).toBeLessThanOrEqual(5);
+    expect(read.mock.calls.length).toBeGreaterThanOrEqual(3);
+    // A nudge looks at once and the next ticks are every second again while the chat works.
+    working = true;
+    publisher.nudge();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(write).toHaveBeenCalledTimes(2);
+    read.mockClear();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(read.mock.calls.length).toBe(5);
+    publisher.stop();
+  });
+
   it("writes the watched session's turn at once, then only when it changes", async () => {
     vi.useFakeTimers();
     const t = setup();

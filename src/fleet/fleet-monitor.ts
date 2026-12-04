@@ -80,6 +80,13 @@ export interface FleetMonitorDependencies {
 
 export interface FleetMonitorOptions {
   pollIntervalMs?: number;
+  /**
+   * While nothing has read `/state` (see `noteReader`) and no watcher or hook has fired for `idleAfterMs`, the poll
+   * runs only this often. Any request or event snaps back to `pollIntervalMs` at once. Default 30 s; 0 turns it off.
+   */
+  idlePollIntervalMs?: number;
+  /** How long without a reader or an event counts as idle. Default 60 s. */
+  idleAfterMs?: number;
   /** How long a hook burst is allowed to coalesce before we re-read state. */
   hookDebounceMs?: number;
   /** Snapshots unseen for this long are forgotten. */
@@ -106,6 +113,8 @@ export interface FleetMonitorOptions {
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 5_000;
+const DEFAULT_IDLE_POLL_INTERVAL_MS = 30_000;
+const DEFAULT_IDLE_AFTER_MS = 60_000;
 const DEFAULT_WATCH_DELAY_MS = 250;
 // A working agent writes all the time and a refresh costs ~440 ms (mostly the
 // The host query), so file-change refreshes are at least 2 s apart: ~20% of a
@@ -131,6 +140,11 @@ export { DETACHED_BRANCH };
 export class FleetMonitor {
   private readonly deps: FleetMonitorDependencies;
   private readonly pollIntervalMs: number;
+  private readonly idlePollIntervalMs: number;
+  private readonly idleAfterMs: number;
+  /** The last time a reader asked, or a watcher or hook fired; the poll backs off after `idleAfterMs` of none. */
+  private lastActivityAt: number;
+  private lastRefreshAt = 0;
   private readonly hookDebounceMs: number;
   private readonly snapshotTtlMs: number;
   private readonly contextPressurePercent: number;
@@ -178,11 +192,14 @@ export class FleetMonitor {
   constructor(deps: FleetMonitorDependencies, options: FleetMonitorOptions = {}) {
     this.deps = deps;
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    this.idlePollIntervalMs = options.idlePollIntervalMs ?? DEFAULT_IDLE_POLL_INTERVAL_MS;
+    this.idleAfterMs = options.idleAfterMs ?? DEFAULT_IDLE_AFTER_MS;
     this.hookDebounceMs = options.hookDebounceMs ?? DEFAULT_HOOK_DEBOUNCE_MS;
     this.snapshotTtlMs = options.snapshotTtlMs ?? DEFAULT_SNAPSHOT_TTL_MS;
     this.contextPressurePercent = options.contextPressurePercent ?? DEFAULT_CONTEXT_PRESSURE_PERCENT;
     this.codexQuotaWarnPercent = options.codexQuotaWarnPercent ?? DEFAULT_CODEX_QUOTA_WARN_PERCENT;
     this.now = options.now ?? Date.now;
+    this.lastActivityAt = this.now();
     const watch = options.watch ?? [];
     this.watchSpecs = typeof watch === "function" ? watch : () => watch;
     this.watchDelayMs = options.watchDelayMs ?? DEFAULT_WATCH_DELAY_MS;
@@ -257,15 +274,40 @@ export class FleetMonitor {
     this.stopped = false;
     this.started = true;
     void this.refresh();
+    this.lastActivityAt = this.now();
     this.pollTimer = setInterval(() => {
+      if (this.backedOff()) return;
       void this.refresh();
     }, this.pollIntervalMs);
     this.pollTimer.unref?.();
     this.startWatching();
   }
 
+  /** No reader, watcher or hook for `idleAfterMs`, and the slower idle poll is not yet due. */
+  private backedOff(): boolean {
+    if (this.idlePollIntervalMs <= this.pollIntervalMs) return false;
+    const now = this.now();
+    if (now - this.lastActivityAt < this.idleAfterMs) return false;
+    // Ticks land on the base interval; half a tick of slack so the idle poll is not a tick late.
+    return now - this.lastRefreshAt < this.idlePollIntervalMs - this.pollIntervalMs / 2;
+  }
+
+  /**
+   * Someone read `/state`. Ends any back-off at once: a reader that arrives after a quiet spell gets a refresh now
+   * rather than a snapshot up to `idlePollIntervalMs` old.
+   */
+  noteReader(): void {
+    const now = this.now();
+    const wasIdle = now - this.lastActivityAt >= this.idleAfterMs;
+    this.lastActivityAt = now;
+    if (wasIdle && this.started && !this.stopped && now - this.lastRefreshAt >= this.pollIntervalMs) {
+      void this.refresh();
+    }
+  }
+
   /** A watched file changed: refresh soon, coalescing bursts. Safe to call any time. */
   requestRefresh(): void {
+    this.lastActivityAt = this.now();
     this.watchCoalescer?.poke();
   }
 
@@ -327,6 +369,7 @@ export class FleetMonitor {
       }
     }
 
+    this.lastActivityAt = this.now();
     if (this.stopped) {
       return;
     }
@@ -377,6 +420,7 @@ export class FleetMonitor {
     }
 
     this.refreshing = true;
+    this.lastRefreshAt = this.now();
     try {
       const snapshot = await this.buildSnapshot();
       this.latest = snapshot;

@@ -26,6 +26,7 @@ import {
   recordMigration,
 } from "./store-schema.js";
 import { flag } from "../squeak/flags.js";
+import { cachedStmt } from "./stmt-cache.js";
 import type { RoomPostKind } from "../shared/room-documents.js";
 
 import type {
@@ -312,6 +313,8 @@ export class NativeStore {
     }
     this.db = new Database(dbPath);
     this.db.pragma("journal_mode = WAL");
+    // WAL + NORMAL: a commit no longer fsyncs the log. A power cut can lose the last commits, never corrupt the file.
+    this.db.pragma("synchronous = NORMAL");
     this.migrate();
     this.setupSearch();
     this.migrateDuckNotebooks();
@@ -1221,30 +1224,31 @@ export class NativeStore {
     const createdAt = nowIso();
     // Screenshots and huge outputs stay in the agent's own transcript; the row keeps what a surface draws.
     if (role === "agent") payload = compactPayload(kind, payload) ?? payload;
-    const info = this.db
-      .prepare(
-        "INSERT INTO messages (session_id,role,kind,payload,created_at,author_id,author_name,author_kind) VALUES (?,?,?,?,?,?,?,?)",
-      )
-      .run(
-        sessionId,
-        role,
-        kind,
-        JSON.stringify(payload ?? null),
-        createdAt,
-        author?.id ?? null,
-        author?.name ?? null,
-        author?.kind ?? null,
-      );
-    if (housekeeping?.hidden) this.db.prepare("UPDATE messages SET hidden=1 WHERE seq=?").run(info.lastInsertRowid);
+    const info = cachedStmt(
+      this.db,
+      "INSERT INTO messages (session_id,role,kind,payload,created_at,author_id,author_name,author_kind) VALUES (?,?,?,?,?,?,?,?)",
+    ).run(
+      sessionId,
+      role,
+      kind,
+      JSON.stringify(payload ?? null),
+      createdAt,
+      author?.id ?? null,
+      author?.name ?? null,
+      author?.kind ?? null,
+    );
+    if (housekeeping?.hidden) cachedStmt(this.db, "UPDATE messages SET hidden=1 WHERE seq=?").run(info.lastInsertRowid);
     if (!housekeeping?.quiet && !housekeeping?.hidden)
-      this.db.prepare("UPDATE sessions SET updated_at=? WHERE id=?").run(createdAt, sessionId);
+      cachedStmt(this.db, "UPDATE sessions SET updated_at=? WHERE id=?").run(createdAt, sessionId);
     if (this.ftsAvailable) {
       const text = searchableText(kind, payload);
       if (text) {
         try {
-          this.db
-            .prepare("INSERT INTO search_fts (rowid,text,session_id) VALUES (?,?,?)")
-            .run(Number(info.lastInsertRowid), text, sessionId);
+          cachedStmt(this.db, "INSERT INTO search_fts (rowid,text,session_id) VALUES (?,?,?)").run(
+            Number(info.lastInsertRowid),
+            text,
+            sessionId,
+          );
         } catch {
           /* the index is a convenience; never fail a message for it */
         }
@@ -1331,7 +1335,7 @@ export class NativeStore {
     );
   }
   lastSeq(sessionId: string): number {
-    const r = this.db.prepare("SELECT MAX(seq) AS m FROM messages WHERE session_id=?").get(sessionId) as Row;
+    const r = cachedStmt(this.db, "SELECT MAX(seq) AS m FROM messages WHERE session_id=?").get(sessionId) as Row;
     return (r.m as number | null) ?? 0;
   }
   /** Drop a session's messages up to `seq`; a stream asking from before that must reset. */

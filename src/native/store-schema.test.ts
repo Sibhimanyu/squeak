@@ -5,7 +5,7 @@ import path from "node:path";
 import Database from "better-sqlite3";
 import { describe, expect, it } from "vitest";
 
-import { MIGRATIONS } from "./store-schema.js";
+import { KEEP_BACKUPS, MIGRATIONS, backupBeforeMigration, pruneBackups } from "./store-schema.js";
 import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
 
@@ -110,19 +110,18 @@ describe("native.db schema", () => {
       const want = dump(rawDbForTests(fresh)) as { hostMigrations: string[]; userVersion: number };
       expect(got.userVersion).toBe(MIGRATIONS.length);
       expect({ ...got, hostMigrations: [] }).toEqual({ ...want, hostMigrations: [] });
-      // The backup copies it made: one per backup step it had not passed (never for a database at version 0).
+      // The backup copies it made: one per backup step it had not passed (never for a database at version 0), all kept:
+      // a start's own copies are never pruned (the first is the pre-batch restore point).
       const copies = fs.readdirSync(path.dirname(file)).filter((f) => f.startsWith("native.db.backup-before-"));
-      expect(copies.sort()).toEqual(
-        [
-          [MIGRATIONS.length - 7, "native.db.backup-before-idempotency-keys"],
-          [MIGRATIONS.length - 6, "native.db.backup-before-memory-entries"],
-          [MIGRATIONS.length - 4, "native.db.backup-before-chat-item-author"],
-          [MIGRATIONS.length - 3, "native.db.backup-before-room-post-card"],
-        ]
-          .filter(([i]) => (i as number) >= back)
-          .map(([, n]) => n as string)
-          .sort(),
-      );
+      const made = [
+        [MIGRATIONS.length - 7, "native.db.backup-before-idempotency-keys"],
+        [MIGRATIONS.length - 6, "native.db.backup-before-memory-entries"],
+        [MIGRATIONS.length - 4, "native.db.backup-before-chat-item-author"],
+        [MIGRATIONS.length - 3, "native.db.backup-before-room-post-card"],
+      ]
+        .filter(([i]) => (i as number) >= back)
+        .map(([, n]) => n as string);
+      expect(copies.sort()).toEqual([...made].sort());
     });
   }
 
@@ -133,5 +132,41 @@ describe("native.db schema", () => {
     a.close();
     const b = new NativeStore(file);
     expect(dump(rawDbForTests(b))).toEqual(first);
+  });
+});
+
+describe("pruneBackups", () => {
+  it("keeps only the newest KEEP_BACKUPS native.db.backup-before-* files and leaves everything else", () => {
+    const dbPath = tmp();
+    const dir = path.dirname(dbPath);
+    fs.writeFileSync(dbPath, "db");
+    fs.writeFileSync(`${dbPath}-wal`, "wal");
+    ["a", "b", "c", "d"].forEach((n, i) => {
+      const f = `${dbPath}.backup-before-${n}`;
+      fs.writeFileSync(f, n);
+      const t = new Date(2026, 0, 1 + i);
+      fs.utimesSync(f, t, t);
+    });
+    pruneBackups(dbPath, KEEP_BACKUPS);
+    expect(fs.readdirSync(dir).sort()).toEqual(
+      ["native.db", "native.db-wal", "native.db.backup-before-c", "native.db.backup-before-d"].sort(),
+    );
+  });
+
+  it("backupBeforeMigration prunes after a successful copy, keeping the new one", () => {
+    const dbPath = tmp();
+    const s = new NativeStore(dbPath);
+    const db = rawDbForTests(s);
+    for (let i = 0; i < 3; i++) {
+      const f = `${dbPath}.backup-before-old${i}`;
+      fs.writeFileSync(f, "x");
+      const t = new Date(2020, 0, 1 + i);
+      fs.utimesSync(f, t, t);
+    }
+    expect(backupBeforeMigration(db, dbPath, "backup-before-fresh", (dest) => fs.writeFileSync(dest, "snap"))).toBe(
+      true,
+    );
+    const left = fs.readdirSync(path.dirname(dbPath)).filter((f) => f.includes("backup-before"));
+    expect(left.sort()).toEqual(["native.db.backup-before-fresh", "native.db.backup-before-old2"]);
   });
 });

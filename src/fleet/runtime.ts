@@ -173,6 +173,8 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
       pondIdOf: options.pondIdOf,
     }),
     {
+      // No staleAfterMs: add-on fields, limits, awake and pond streams never call invalidate(), so a clean cache past the
+      // TTL must still rebuild. Waiters wake early on a snapshot or hook event; set one only once every source signals.
       onBuilt: () => {
         // Git remotes are read for what renders, off this request; the next read has them.
         if (options.projects) {
@@ -182,15 +184,21 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     },
   );
 
+  monitor.onSnapshot(() => state.invalidate());
+
   const ingress = new HookIngressServer({
     port: options.hookPort,
     tokenPath: defaultHookInstallPaths(options.supportDir).tokenPath,
-    onEvent: (event) => monitor.ingestHookEvent(event),
+    onEvent: (event) => {
+      monitor.ingestHookEvent(event);
+      state.invalidate();
+    },
     ...(options.acceptHooks ? { acceptEvents: options.acceptHooks } : {}),
     onSpawn: async (sessionId, hookPid) => {
       if (await spawnParents.observeHook(sessionId, hookPid)) void monitor.refresh();
     },
     state,
+    onStateRead: () => monitor.noteReader(),
   });
 
   return {

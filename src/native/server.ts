@@ -1081,7 +1081,7 @@ export class NativeServer {
     this.artifacts.touch(projectId);
     res.write(`event: hello\ndata: {}\n\n`);
     const beat = setInterval(() => {
-      this.artifacts.touch(projectId);
+      this.artifacts.keepAlive(projectId);
       res.write(": ping\n\n");
     }, this.options.heartbeatMs ?? 25_000);
     beat.unref();
