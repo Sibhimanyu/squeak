@@ -98,7 +98,7 @@ extension EnvironmentValues {
     @Entry var roomOpenTarget: (PondOpenTarget) -> Void = { _ in }
 }
 
-/// A Duck's avatar and name are one hit target: one pointer-hand click opens its chat; hovering either shows a ring on the
+/// A Duck's avatar and name are one hit target: one pointer-hand click goes to its work (`roomDuckClick`); hovering either shows a ring on the
 /// avatar and an underline on the name. a closed Duck opens too (it stays closed). People's avatars use plain views.
 struct DuckHitAvatar: View {
     let target: PondOpenTarget
@@ -107,9 +107,10 @@ struct DuckHitAvatar: View {
     let set: (Bool) -> Void
     let avatar: AnyView
     @Environment(\.roomOpenTarget) private var openTarget
+    @Environment(\.roomDuckClick) private var duckClick
 
     var body: some View {
-        Button { openTarget(target) } label: {
+        Button { (duckClick ?? openTarget)(target) } label: {
             avatar
                 .overlay(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.avatar) * 0.3, style: .continuous).strokeBorder(Theme.lineStrong, lineWidth: 1.5).opacity(hovering ? 1 : 0))
                 .contentShape(Rectangle())
@@ -126,9 +127,10 @@ struct DuckHitName<Label: View>: View {
     let set: (Bool) -> Void
     @ViewBuilder let label: () -> Label
     @Environment(\.roomOpenTarget) private var openTarget
+    @Environment(\.roomDuckClick) private var duckClick
 
     var body: some View {
-        Button { openTarget(target) } label: { label().underline(hovering, color: Theme.muted).contentShape(Rectangle()) }
+        Button { (duckClick ?? openTarget)(target) } label: { label().underline(hovering, color: Theme.muted).contentShape(Rectangle()) }
             .buttonStyle(.squeakPlain).onHover(perform: set)
             .help("Open \(name)'s chat").accessibilityLabel("Open \(name)'s chat").accessibilityAddTraits(.isButton)
     }

@@ -38,8 +38,8 @@ struct RoomSkeletonView: View {
         }
         .opacity(reduceMotion ? 1 : (bright ? 1 : 0.55))
         .padding(.horizontal, inset).padding(.vertical, Space.m)
-        .frame(maxWidth: CGFloat(RoomRowPlan.readingWidth) + CGFloat(RoomRowPlan.textInset) + 2 * inset, alignment: .leading)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: CGFloat(RoomChannel.columnMax(sideInset: Double(inset))), alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear { if !reduceMotion { withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: true)) { bright = true } } }
         .accessibilityElement(children: .ignore).accessibilityLabel("Loading the Room")
     }

@@ -146,6 +146,15 @@ final class PondRoomModel {
         replyFocusToken += 1
     }
 
+    /// A profile's Message: the caret goes back to the composer, sending to the whole room as before.
+    func focusComposer() { replyFocusToken += 1 }
+
+    /// A profile's Mention: "@Name " goes into the draft (once) and the composer takes focus.
+    func mention(_ name: String) {
+        draft = RoomProfile.insertingMention(of: name, into: draft)
+        replyFocusToken += 1
+    }
+
     private func client(_ host: NativeHostClient) -> RoomClient { RoomClient(host: host, member: member) }
 
     /// What a Member sees when the Owner's Mac does not name itself (a stream frame without a sentence).
@@ -481,7 +490,6 @@ struct PondRoomView: View {
     /// 19.7: the "New" divider has been scrolled to once for this visit.
     @State private var scrolledToNew = false
     @State private var search = RoomSearchModel()
-    @State private var tab = RoomChannel.Tab.messages
     /// The pane is narrow (side inset 20, not 24); read from the pane's width, flips only at the threshold.
     @State private var compact = false
 
@@ -537,7 +545,6 @@ struct PondRoomView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loading:
             VStack(spacing: 0) {
-                channelChrome(room, tabs: RoomChannel.tabs(threadsOn: false, threadCount: 0))
                 RoomSkeletonView(reduceMotion: reduceMotion)
                 RoomLoadingComposer(name: channelName)
             }
@@ -554,15 +561,8 @@ struct PondRoomView: View {
                 ? RoomReadRules.insertDivider(into: built, readUpTo: room.visitReadUpTo, through: room.visitThroughSeq)
                 : RoomUnread.insert(into: built, seenAt: room.visitSeenAt, through: room.visitThrough)
             let working = RoomMessages.working(feed: room.feed)
-            let posts = room.feed.threadsOn ? room.feed.rows.map(\.post) : []
-            let summaries = room.feed.threadsOn ? RoomChannel.threads(in: posts) : []
-            let showing = RoomChannel.effective(tab, threadsOn: room.feed.threadsOn)
             let mainColumn = VStack(spacing: 0) {
-                if showing == .threads {
-                    RoomThreadsList(summaries: summaries, posts: posts, name: { RoomThreads.authorName($0, me: threadContext(room).me, ducks: room.feed.threads) }, open: { id in Task { await room.openThread(id, host: model.nativeHost) } })
-                } else {
-                    conversation(room, items, working)
-                }
+                conversation(room, items, working)
                 if let key, !member { GitHubLineView(key: key, room: room) }
                 if let line = room.ownerOffline {
                     // Said once, quietly, above the composer: nothing is lost, the Owner's Mac will pick it up.
@@ -576,15 +576,12 @@ struct PondRoomView: View {
                     } else {
                         RoomTypingLine(names: RoomPresence.others(key.flatMap { pondsModel.detail(key: $0)?.members } ?? [], in: room.signals.typing).map(\.name))
                         RoomComposer(room: room, pondName: channelName, send: sendTo)
-                        RoomComposerHint()
+                        RoomComposerHint(duckNames: RoomChannel.hintDuckNames(room.feed.threads))
                     }
                 }
                 .padding(.bottom, 14).padding(.top, 10)
             }
-            VStack(spacing: 0) {
-                channelChrome(room, tabs: RoomChannel.tabs(threadsOn: room.feed.threadsOn, threadCount: summaries.count))
-                threaded(room, main: mainColumn)
-            }
+            threaded(room, main: mainColumn)
         }
     }
 
@@ -639,16 +636,9 @@ struct PondRoomView: View {
     /// The pond's name as the channel's name.
     private var channelName: String { key.map { pondsModel.name(key: $0) } ?? "room" }
 
-    /// The channel's header (name, people, Search) and its tabs.
-    @ViewBuilder private func channelChrome(_ room: PondRoomModel, tabs: [RoomChannel.TabItem]) -> some View {
-        let members = key.flatMap { pondsModel.detail(key: $0)?.members }?.map(\.name) ?? []
-        RoomChannelHeader(name: channelName, members: members, search: { tab = .messages; search.open() })
-        RoomChannelTabs(tabs: tabs, selection: $tab)
-    }
-
-    /// Full channel width, inset by the channel's side inset (the composer, its hint and the notes above it).
+    /// The composer, its hint and the notes above it: the chat's content width, centred, inset by the channel's side inset.
     private func column<C: View>(@ViewBuilder _ c: () -> C) -> some View {
-        c().roomSideInsets().frame(maxWidth: .infinity)
+        c().roomColumn(padded: true)
     }
 
     private func conversation(_ room: PondRoomModel, _ items: [RoomItem], _ working: [RoomWorkingLine]) -> some View {
@@ -696,13 +686,15 @@ struct PondRoomView: View {
                 .environment(\.roomMemberView, member)
                 .environment(\.roomSearchMarks, RoomSearchMarks(found: Set(found.map(\.target)), active: search.activeId))
                 .environment(\.roomThreadContext, threadContext(room))
+                .environment(\.roomProfileActions, RoomProfileActions(message: { room.focusComposer() }, mention: { room.mention($0) }))
+                .environment(\.roomDuckClick, { target in duckClick(target, room) })
                 .environment(\.roomSend, RoomSendContext(member: member, ownerReachable: room.ownerOffline == nil, ownerName: ownerName))
                 .environment(\.roomPondId, key.flatMap { pondsModel.pond(key: $0)?.id })
                 .environment(\.roomOpenCanvas, { card in
                     if let key { model.openCanvas(pond: key, path: card.openPath(memberView: member)) }
                 })
                 .padding(.vertical, Space.m)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .roomColumn()
                 .background(ScrollMemory(
                     id: "pond:\(key ?? projectId):room", fromBottom: true,
                     onNearTop: RoomStates.autoLoadsOlder(hasMoreBefore: room.feed.hasMoreBefore, olderFailed: room.olderFailed) ? { Task { await room.loadOlder(host: model.nativeHost) } } : nil))
@@ -809,6 +801,14 @@ struct PondRoomView: View {
         openNote = nil
         if plan.reopen, let id = plan.sessionId, let duckId = session(id)?.duckId {
             Task { await room.setOpen(sessionId: id, duckId: duckId, open: true, host: model.nativeHost) }
+        }
+    }
+
+    /// A Duck's avatar or name: `RoomProfile.duckClickTarget` decides card or chat. Cards have no home in the Room yet (the work
+    /// card lands with lane D), so both ways open the chat for now; this is the one place that changes.
+    private func duckClick(_ target: PondOpenTarget, _ room: PondRoomModel) {
+        switch RoomProfile.duckClickTarget(sessionId: target.duck, tasks: room.feed.jobs) {
+        case .card, .chat: openTarget(target)
         }
     }
 
