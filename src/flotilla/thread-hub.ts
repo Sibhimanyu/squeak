@@ -23,7 +23,7 @@ import {
 } from "./permissions.js";
 import { PondRegistry } from "./pond-registry.js";
 
-import { type StartAnswer } from "../native/chat-starter.js";
+import { type StartAnswer, type StartPath, type StartVerdict } from "./start-decision.js";
 
 import {
   ARTIFACT_CHUNK_BYTES,
@@ -77,7 +77,7 @@ import type {
   StartDecision,
   VerifiedCommand,
 } from "./service.js";
-import { ACCESS_ENDED, CLOUD_DOWN, OWN_THREADS_OFF, WAITING_FOR_KEY } from "./sentences.js";
+import { ACCESS_ENDED, CLOUD_DOWN, WAITING_FOR_KEY } from "./sentences.js";
 
 // ThreadHub: the Pond's Ducks as this Mac serves and reads them: the thread list and the pond view (read model), the thread and
 // event documents a Mac publishes, the commands, diffs and files a member asks a Duck's Mac for, and the starter's side that
@@ -180,6 +180,7 @@ export interface ThreadHubHost {
       ask?: boolean;
     },
   ): StartDecision;
+  startDecision(pondId: string, opts: { path: StartPath }): StartVerdict;
   storeOf(pond: LocalPond): CloudStore;
   summary(pond: LocalPond, members: number, threads: number, needsYou: number): PondSummary;
   takeStartSlot(pondId: string, memberId: string): boolean;
@@ -591,13 +592,9 @@ export class ThreadHub {
     const pond = this.host.activePond(pondId);
     this.host.allow(pond, "start-thread", {}, VIEWERS_READ);
     // Stashed: a member's own thread (their agent on their Mac) is never published unless SQUEAK_POND_OWN_THREADS is on.
-    if (
-      input.mode === "own" &&
-      !input.requester &&
-      !this.host.standing(pond).owner &&
-      !(runsOwnDucks(this.host.standing(pond)) && pond.gitRemote)
-    ) {
-      throw new FlotillaError(OWN_THREADS_OFF, 403);
+    if (input.mode === "own" && !input.requester) {
+      const may = this.host.startDecision(pondId, { path: "publish" });
+      if (!may.may) throw new FlotillaError(may.refusal!.sentence, 403);
     }
     if (this.host.identity().nest === null)
       throw new FlotillaError("A web guest has no machine to run a thread on.", 403);

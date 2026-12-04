@@ -1,4 +1,3 @@
-import { decide, VIEWERS_CANT_START, type StartDucks } from "../shared/pond-policy.js";
 import type { SessionHost, CreateSpec } from "./host.js";
 import { findRole, listRoles, roleStart, type DuckRole, type RoleList } from "./duck-roles.js";
 import { builtinChatModels, resolveRequestedModel } from "./model-catalog.js";
@@ -17,44 +16,14 @@ import { WorkspaceError, type WorkspaceManager } from "./workspaces.js";
 /** The permission mode every chat Squeak starts for the owner begins in. */
 export const NEW_THREAD_PERMISSION_MODE = "bypassPermissions";
 
-/** Why a start is refused: a Viewer, the Pond's policy (Room first), or a Pond whose project this Mac lacks and cannot clone. */
-export type StartRefusalReason = "viewer" | "policy" | "not-held";
-
-/**
- * The one answer to "may this person start a Duck here, which Mac runs it, where, with which defaults, and if not why"
- * (spec 22). `/native/ponds` carries it per Pond as `start`; the Mac only draws it.
- */
-export interface StartAnswer {
-  may: boolean;
-  /** `here`: this Mac. `owner`: a signed `start` request to the Owner's Mac. Null when refused. */
-  runsOn: "here" | "owner" | null;
-  /** Always the Pond itself (git: its main folder, Main read-only for Ducks; folder: the folder). Never a Stream. */
-  where: "pond" | null;
-  refusal: null | { reason: StartRefusalReason; sentence: string };
-  /** What a start without choices uses; present when `may`. */
-  defaults: { agent: SessionRow["agent"]; model: string; effort?: string } | null;
-  /** A plain sentence when the start can go ahead but something it asked for was not found (a role). Additive. */
-  note?: string;
-}
-
-/** The Pond facts `plan` decides from, gathered by the caller (`flotilla/mount.ts`); this module never reads a Pond. */
-export interface StartFacts {
-  role: "owner" | "member" | "viewer";
-  /** The effective `startDucks` policy for this person (their override laid over the Pond's). Default `room`. */
-  startDucks?: StartDucks;
-  /** Published to the cloud (shared) or only on this Mac. */
-  shared: boolean;
-  /** This Mac holds the Pond's project. */
-  heldHere: boolean;
-  /** The project's kind when this Mac knows it; it never changes the answer (a folder Pond starts in its folder). */
-  kind?: "git" | "folder" | null;
-  /** The Pond has a Git remote (this Mac can clone it when it lacks the project). */
-  remote: boolean;
-  /** The stashed `pondOwnThreads` flag: a Member's Duck runs on their own Mac. */
-  ownThreads?: boolean;
-}
-
-export const NO_PROJECT_HERE = "This Mac doesn’t have this Pond’s project.";
+// The start rule lives in one module (src/flotilla/start-decision.ts); these names stay importable from here.
+export {
+  NO_PROJECT_HERE,
+  planStart,
+  type StartAnswer,
+  type StartFacts,
+  type StartRefusalReason,
+} from "../flotilla/start-decision.js";
 
 /** The newest Claude of Squeak's own catalog: what a brand-new Pond starts with when nothing else says. */
 export function newestClaude(): { agent: SessionRow["agent"]; model: string } {
@@ -62,38 +31,6 @@ export function newestClaude(): { agent: SessionRow["agent"]; model: string } {
   const newest = claude.find((m) => m.favorite) ?? claude[0]!;
   // Never a model a runner refused this run: its named second instead.
   return { agent: "claude", model: resolveRequestedModel(newest.id)?.model ?? newest.id };
-}
-
-const refused = (reason: StartRefusalReason, sentence: string): StartAnswer => ({
-  may: false,
-  runsOn: null,
-  where: null,
-  refusal: { reason, sentence },
-  defaults: null,
-});
-
-/**
- * The pure decision. Policy comes from `decide` (never copied here): the Owner starts on their own Mac; a Member starts by
- * a signed request to the Owner's Mac (`start-duck`, direct); a Viewer never. Where is always the Pond.
- */
-export function planStart(facts: StartFacts, defaultsOf: () => StartAnswer["defaults"]): StartAnswer {
-  const defaults = (): StartAnswer["defaults"] => defaultsOf();
-  const policy = { reachDucks: "room" as const, startDucks: facts.startDucks ?? "room" };
-  const actor = { kind: "human" as const, memberId: "me", role: facts.role };
-  if (facts.role === "viewer") return refused("viewer", VIEWERS_CANT_START);
-  const holds = facts.heldHere || facts.remote;
-  if (facts.role === "owner" || !facts.shared) {
-    return holds
-      ? { may: true, runsOn: "here", where: "pond", refusal: null, defaults: defaults() }
-      : refused("not-held", NO_PROJECT_HERE);
-  }
-  // A Member's own-Mac mode (stashed flag): their Duck runs here when they hold the project or can clone it.
-  if (facts.ownThreads && holds && decide(actor, "start-thread", {}, policy).ok) {
-    return { may: true, runsOn: "here", where: "pond", refusal: null, defaults: defaults() };
-  }
-  const verdict = decide(actor, "start-duck", { via: "direct" }, policy);
-  if (!verdict.ok) return refused("policy", verdict.reason);
-  return { may: true, runsOn: "owner", where: "pond", refusal: null, defaults: defaults() };
 }
 
 /** What a Member's or the Pond route's start passes (`POST /native/ponds/<id>/threads`), after the route checked the fields. */
@@ -360,18 +297,6 @@ export class ChatStarter {
   /** What a start with no choices uses in this Pond: the model of its newest chat, else the newest Claude. */
   defaultsFor(projectId: string | null): { agent: SessionRow["agent"]; model: string } {
     return projectId ? this.modelFor(projectId, null) : newestClaude();
-  }
-
-  /** May this person start a Duck here, which Mac runs it, where, and if not why (`planStart`, with this Pond's defaults). */
-  plan(facts: StartFacts, projectId: string | null, opts: { role?: string } = {}): StartAnswer {
-    const base = planStart(facts, () => this.defaultsFor(projectId));
-    if (!opts.role || !base.may || !base.defaults) return base;
-    // With a role the defaults are the role's; a role that is not there still lets the start go ahead (plain defaults + a note).
-    const found = this.findRoleFor(projectId, opts.role);
-    if (!found)
-      return { ...base, note: `There is no role called “${opts.role}” here; the start uses the usual defaults.` };
-    const r = roleStart(found, base.defaults);
-    return { ...base, defaults: { agent: r.agent, model: r.model, ...(r.effort ? { effort: r.effort } : {}) } };
   }
 
   /**

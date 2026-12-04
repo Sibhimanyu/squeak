@@ -262,7 +262,9 @@ describe("ChatStarter.plan: the shared start-answers fixture", () => {
     expect(fresh).toEqual(newestClaude());
     expect(fresh.agent).toBe("claude");
     expect(
-      h.server.starter.plan({ role: "owner", shared: false, heldHere: true, remote: false }, h.pond.id),
+      planStart({ role: "owner", shared: false, heldHere: true, remote: false }, () =>
+        h.server.starter.defaultsFor(h.pond.id),
+      ),
     ).toMatchObject({
       may: true,
       runsOn: "here",
@@ -278,8 +280,7 @@ describe("ChatStarter.plan: the shared start-answers fixture", () => {
   });
 });
 
-describe("Duck roles (22.7): plan and start take a role", () => {
-  const facts = { role: "owner", shared: false, heldHere: true, remote: false } as const;
+describe("Duck roles (22.7): a start takes a role", () => {
   const roleFile = (model = "sonnet-5-5-1m") =>
     `---\nname: Reviewer\ndescription: Reads the change\nmodel: ${model}\neffort: high\ntools: read\n---\nBe terse and name the file.\n`;
 
@@ -314,32 +315,6 @@ describe("Duck roles (22.7): plan and start take a role", () => {
     const write = (file: string, text: string) => fs.writeFileSync(path.join(folder, ".squeak", "roles", file), text);
     return { starter, pond, created, write, store };
   }
-
-  it("plan with a role gives that role's model and effort", () => {
-    const r = rig();
-    r.write("reviewer.md", roleFile());
-    const answer = r.starter.plan(facts, r.pond.id, { role: "reviewer" });
-    expect(answer.may).toBe(true);
-    expect(answer.note).toBeUndefined();
-    expect(answer.defaults).toEqual({ agent: "claude", model: "sonnet-5-5-1m", effort: "high" });
-  });
-
-  it("an unknown role gives the plain defaults plus a note, and still may", () => {
-    const r = rig();
-    const answer = r.starter.plan(facts, r.pond.id, { role: "Ghost" });
-    expect(answer).toMatchObject({ may: true, runsOn: "here", defaults: newestClaude() });
-    expect(answer.note).toContain("Ghost");
-    expect(r.starter.plan(facts, r.pond.id).note).toBeUndefined();
-  });
-
-  it("a role with an unknown model keeps the start's own model", () => {
-    const r = rig();
-    r.write("reviewer.md", roleFile("moon-9"));
-    expect(r.starter.plan(facts, r.pond.id, { role: "Reviewer" }).defaults).toEqual({
-      ...newestClaude(),
-      effort: "high",
-    });
-  });
 
   it("a start with a role carries its instructions prefix, model and effort; the role never reaches the host", async () => {
     const r = rig();

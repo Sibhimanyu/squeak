@@ -35,11 +35,9 @@ export interface StandingInput {
 }
 
 export interface PondStanding {
-  /** This Mac starts the person's own Ducks here (the Owner's Mac, a local Pond, or a Member's own Mac under `runOwnDucks`, Beta). */
-  hostMac: boolean;
   /**
    * This person IS the Pond's Owner (they hold its keys: sign, rotate, drain queued acts, delete the cloud Pond, list
-   * invites, show presence). Role-derived, an unknown role is false. Not `hostMac`: with `ownDucks` on and `runOwnDucks`
+   * invites, show presence). Role-derived, an unknown role is false. Not a Host Mac: with `ownDucks` on and `runOwnDucks`
    * allowed, a Member's Mac is a Host Mac too, and it must still never sign or rotate.
    */
   owner: boolean;
@@ -128,11 +126,7 @@ export function standingOf(input: StandingInput): PondStanding {
     const d = verdict(action, ctx);
     return !d.ok && d.askable === true;
   };
-  // Same rule as `FlotillaService.startsOnThisMac`.
-  const hostMac =
-    decide(actor, "start-thread", {}, policy).ok && (role === "owner" || local || verdict("run-own-duck").ok);
   return {
-    hostMac,
     owner: role === "owner",
     viewer: role === "viewer",
     role,
