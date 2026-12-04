@@ -176,6 +176,15 @@ public struct RoomFeed: Sendable, Equatable {
 
     public mutating func clearJobLocal(_ id: String) { jobLocal[id] = nil }
 
+    /// A Member's decision reached the cloud: the press stays in flight until the card's next version arrives (`upsert(job:)` clears it).
+    public mutating func sentToOwner(_ id: String, at: Date) { jobLocal[id]?.sentAt = at }
+
+    /// The Owner's Mac did not apply it in time: the button is pressable again, with a quiet note. Only when that press is still waiting.
+    public mutating func expireMemberPress(_ id: String, now: Date) {
+        guard let l = jobLocal[id], l.pending != nil, let at = l.sentAt, now.timeIntervalSince(at) >= WorkCardPresentation.memberPressWait else { return }
+        jobLocal[id] = RoomTaskLocal(notDelivered: true)
+    }
+
     /// A Member's "Make task" is waiting at the Owner's Mac: the message stops offering it until the Task arrives.
     public mutating func queueJob(_ key: String) { jobLocal[key] = RoomTaskLocal(queued: true) }
 

@@ -107,13 +107,29 @@ public struct WorkCardPresentation: Sendable, Equatable {
     public var sections: [Section]
     /// A refusal or failure of the last press, inline.
     public var error: String?
+    /// A quiet line under the buttons ("Not delivered yet"): a Member's decision the Owner's Mac has not applied in time.
+    public var note: String?
     /// The text of the status for assistive tech.
     public var spoken: String
 
     // MARK: Building
 
-    public init(_ card: WorkCard, local: RoomTaskLocal? = nil, calendar: Calendar = .current, locale: Locale = .current) {
-        let pending = local?.pending
+    /// How long a Member's decision keeps its button pressed while the Owner's Mac applies it (seconds).
+    public static let memberPressWait: TimeInterval = 20
+    public static let notDeliveredNote = "Not delivered yet"
+
+    /// A Member's press waits for the card's next version (which clears the local state); after `memberPressWait` it reads as
+    /// pressable again. An Owner's press has no sent time: it waits for the host's answer.
+    public static func isPressWaiting(_ local: RoomTaskLocal?, now: Date) -> Bool {
+        guard let local, local.pending != nil else { return false }
+        guard let at = local.sentAt else { return true }
+        return now.timeIntervalSince(at) < memberPressWait
+    }
+
+    public init(_ card: WorkCard, local: RoomTaskLocal? = nil, now: Date = Date(), calendar: Calendar = .current, locale: Locale = .current) {
+        let waiting = WorkCardPresentation.isPressWaiting(local, now: now)
+        let pending = waiting ? local?.pending : nil
+        note = (local?.notDelivered == true || (local?.pending != nil && !waiting)) ? WorkCardPresentation.notDeliveredNote : nil
         func state(_ action: RoomTaskAction) -> Button.State {
             guard let pending else { return .idle }
             return pending == action ? .inFlight : .disabled

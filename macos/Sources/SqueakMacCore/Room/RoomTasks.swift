@@ -425,8 +425,15 @@ public struct RoomTaskLocal: Sendable, Equatable {
     public var error: String?
     /// A Member's "Make task" sent to the Owner's Mac and not yet seen as a Task: the message stops offering it.
     public var queued: Bool
-    public init(pending: RoomTaskAction? = nil, pendingTitle: String? = nil, error: String? = nil, queued: Bool = false) {
+    /// A Member's decision taken by the cloud and waiting for the Owner's Mac: when it was sent. The press stays in flight until the
+    /// card's next version arrives (`WorkCardPresentation.memberPressWait` at most).
+    public var sentAt: Date?
+    /// The wait ran out: the button is pressable again with a quiet note.
+    public var notDelivered: Bool
+    public init(pending: RoomTaskAction? = nil, pendingTitle: String? = nil, error: String? = nil, queued: Bool = false,
+                sentAt: Date? = nil, notDelivered: Bool = false) {
         self.pending = pending; self.pendingTitle = pendingTitle; self.error = error; self.queued = queued
+        self.sentAt = sentAt; self.notDelivered = notDelivered
     }
 }
 
