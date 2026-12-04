@@ -350,6 +350,8 @@ struct QuickComposerView: View {
         }
     }
 
+    private var roomPonds: [QuickMessagePond] { localPonds.map { QuickMessagePond(id: $0.projectId, name: $0.name) } }
+
     private func session(of duck: PondDuck) -> HostSession? {
         model.allSessions.first { $0.duckId == duck.id || NativeAdapter.nativeId($0) == duck.currentSessionId }
     }
@@ -409,10 +411,14 @@ struct QuickComposerView: View {
                 ItemComposer(
                     host: .floating, model: state.composer, target: target, can: pondsModel.chrome(key: pond.key).can,
                     choices: QuickMessageTargeting.choices(ducks: ducks),
-                    progress: ItemComposerProgress.quickSent(duck: ducks.first { $0.id == state.composer.sentTo }, sentTo: state.composer.sentTo),
+                    progress: ItemComposerProgress.quickSent(
+                        duck: ducks.first { $0.id == state.composer.sentTo }, sentTo: state.composer.sentTo, ponds: roomPonds),
                     pondName: pond.name, onSend: send, onSendAndOpen: send, onOpenChat: openChat,
                     onNewDuck: { close(); NewChatController.shared.show() },
-                    chromeless: !embedded, offers: state.offers, onScreenshot: { QuickComposerController.shared.captureScreenshot() },
+                    chromeless: !embedded, offers: state.offers,
+                    rooms: QuickMessageTargeting.roomChoices(ponds: roomPonds, can: { id in
+                        localPonds.first { $0.projectId == id }.map { pondsModel.chrome(key: $0.key).can } ?? PondCan()
+                    }), onScreenshot: { QuickComposerController.shared.captureScreenshot() },
                     onEscape: close, focusSignal: state.focus
                 )
                 .padding(.horizontal, 4)

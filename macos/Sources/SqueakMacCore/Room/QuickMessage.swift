@@ -11,6 +11,14 @@ public struct QuickMessagePond: Sendable, Equatable {
     public init(id: String, name: String) { self.id = id; self.name = name }
 }
 
+/// A Pond's Room as a row of the target menu.
+public struct QuickRoomChoice: Sendable, Equatable, Identifiable {
+    public var pond: QuickMessagePond
+    /// Why the row is off, in the daemon's words; nil when it may be picked.
+    public var disabledReason: String?
+    public var id: String { pond.id }
+}
+
 public enum QuickMessageTargeting {
     /// Who the panel addresses, across every Pond: the person's own pick while that Duck is around, else the Duck of the chat a
     /// notification opened it for (which stays even if it cannot take a message: Send then says why), else the last Duck talked
@@ -19,11 +27,29 @@ public enum QuickMessageTargeting {
         ducks: [ItemComposerDuck], ponds: [QuickMessagePond], picked: String? = nil, explicit: String? = nil, lastTalkedTo: String? = nil
     ) -> ItemComposerTarget? {
         func found(_ id: String?) -> ItemComposerDuck? { id.flatMap { id in ducks.first { $0.id == id } } }
+        // "The Room" of a Pond, picked from the menu, while that Pond is around.
+        if let picked, picked.hasPrefix(roomPrefix), let pond = ponds.first(where: { roomPick($0.id) == picked }) {
+            return .room(pondId: pond.id, pondName: pond.name)
+        }
         if let d = found(picked) { return .duck(d) }
         if let d = found(explicit) { return .duck(d) }
         if let d = found(lastTalkedTo), d.canReceive { return .duck(d) }
         if let d = ducks.filter(\.canReceive).max(by: { $0.recency < $1.recency }) { return .duck(d) }
         return ponds.first.map { .newDuck(pondId: $0.id, pondName: $0.name) }
+    }
+
+    static let roomPrefix = "room:"
+    /// The pick that stands for a Pond's Room (Duck ids never start with it).
+    public static func roomPick(_ pondId: String) -> String { roomPrefix + pondId }
+
+    /// "The Room" rows of the target menu, one per Pond. A person who may not post there (a viewer) gets the row off, with the
+    /// daemon's own sentence; no verdicts yet leaves it on, as the Room composer does.
+    public static func roomChoices(ponds: [QuickMessagePond], can: (String) -> PondCan) -> [QuickRoomChoice] {
+        ponds.map { pond in
+            let verdicts = can(pond.id)
+            let blocked = verdicts.verdicts != nil && !verdicts.allows(.postRoom)
+            return QuickRoomChoice(pond: pond, disabledReason: blocked ? (verdicts.reason(.postRoom) ?? "You can read this Pond but not post in its Room.") : nil)
+        }
     }
 
     /// The target menu: every Duck of every Pond, open ones first, newest first inside each.

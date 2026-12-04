@@ -36,46 +36,6 @@ public struct ComposerDrafts: Sendable, Equatable {
         guard let key else { unassigned = value ?? ""; return }
         byTarget[key] = value
     }
-
-    /// The destination menu picked `new` while `current` was on screen for `old`; returns what the
-    /// field should now show. A chat's draft stays with that chat. Text typed before any chat was
-    /// chosen goes to the first one picked, after that chat's own draft if it has one: nothing is lost.
-    public mutating func choose(_ new: SessionKey, from old: SessionKey?, current: String) -> String {
-        if old == new { return current }
-        guard old == nil else {
-            stash(current, for: old)
-            return text(for: new)
-        }
-        func blank(_ s: String) -> Bool { s.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-        let carried = blank(current) ? unassigned : current
-        unassigned = ""
-        let own = byTarget[new] ?? ""
-        byTarget[new] = nil
-        if blank(carried) { return own }
-        return blank(own) ? carried : own + "\n\n" + carried
-    }
-
-    /// What a finished send changes in a composer that may have been hidden, reopened or retargeted
-    /// since it started. Only the same show takes the outcome; the same chat showing the very text
-    /// that was sent is also cleared on success (so it cannot be sent twice) and told of a failure.
-    public struct Settlement: Sendable, Equatable {
-        public var clearText: Bool
-        public var adoptResult: Bool
-    }
-
-    public static func settlement(
-        sent: String, to key: SessionKey, startedEpoch: Int, currentEpoch: Int,
-        target: SessionKey?, text: String, accepted: Bool
-    ) -> Settlement {
-        let sameShow = startedEpoch == currentEpoch
-        let sameDraft = target == key && text == sent
-        return Settlement(clearText: accepted && sameDraft, adoptResult: sameShow || (!accepted && sameDraft))
-    }
-
-    /// Forgets a draft once it was sent, unless the user has since typed something else.
-    public mutating func sent(_ text: String, to key: SessionKey) {
-        if byTarget[key] == text { byTarget[key] = nil }
-    }
 }
 
 public enum NotificationRouting {

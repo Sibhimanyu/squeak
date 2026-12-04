@@ -52,6 +52,51 @@ struct QuickMessageTests {
         #expect(QuickMessageTargeting.choices(ducks: ducks).map(\.id) == ["new", "old", "closed"])
     }
 
+    // MARK: The Room per Pond
+
+    private func can(_ map: [String: PondVerdict]) -> PondCan { PondCan(PondVerdicts(map: map)) }
+
+    @Test func aRoomPickResolvesToThatPondsRoomWhileThePondIsAround() {
+        let ducks = [duck("a", "Upma")]
+        let target = QuickMessageTargeting.resolve(ducks: ducks, ponds: ponds, picked: QuickMessageTargeting.roomPick("p2"))
+        #expect(target == .room(pondId: "p2", pondName: "Other"))
+        #expect(target?.line(host: .floating) == "To The Room \u{00B7} Other")
+        #expect(target?.lineParts(host: .floating).muted == "Other")
+        #expect(QuickMessageTargeting.resolve(ducks: ducks, ponds: ponds, picked: QuickMessageTargeting.roomPick("gone"))?.duck?.id == "a")
+    }
+
+    @Test func aRoomMessageGoesThroughTheRoomPostPathWithNoDuck() {
+        var s = ItemComposerState(host: .floating, target: .room(pondId: "p1", pondName: "StuTalk"))
+        s.text = "morning all"
+        let send = s.send(opensChat: true)
+        #expect(send?.target == nil && send?.pondId == "p1" && send?.route == .room && send?.text == "morning all")
+        #expect(send?.sentToId == QuickMessageTargeting.roomPick("p1"))
+        // Even where Ducks may be messaged directly, the Room stays a post.
+        s.can = can(["message-duck": .allowed, "post-room": .allowed])
+        #expect(s.send()?.route == .room)
+    }
+
+    @Test func aViewerCannotPostInTheRoomAndGetsTheDaemonsSentence() {
+        var s = ItemComposerState(host: .floating, target: .room(pondId: "p1", pondName: "StuTalk"))
+        s.text = "hi"
+        s.can = can(["post-room": .refused("Viewers can read this Pond only.")])
+        #expect(s.disabledReason == "Viewers can read this Pond only.")
+        #expect(s.send() == nil && s.route == .none)
+        let rows = QuickMessageTargeting.roomChoices(ponds: ponds) { $0 == "p1" ? s.can : PondCan() }
+        #expect(rows[0].disabledReason == "Viewers can read this Pond only.")
+        #expect(rows[1].disabledReason == nil)
+    }
+
+    @Test func theRoomNeedsWordsAndIsSentToLine() {
+        var s = ItemComposerState(host: .floating, target: .room(pondId: "p1", pondName: "StuTalk"))
+        #expect(s.disabledReason == "Write a message first.")
+        s.text = "x"
+        #expect(s.canSend)
+        let p = ItemComposerProgress.quickSent(duck: nil, sentTo: QuickMessageTargeting.roomPick("p1"), ponds: ponds)
+        #expect(p?.text == "Sent to The Room" && p?.hidesAfter == 2)
+        #expect(s.target.placeholder(host: .floating) == "Message the Room\u{2026}")
+    }
+
     // MARK: @ switches the target
 
     @Test func aLoneAtOpensTheListAndIsNotKept() {

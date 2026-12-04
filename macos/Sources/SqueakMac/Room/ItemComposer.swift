@@ -64,6 +64,8 @@ struct ItemComposer: View {
     /// What the floating host offers to look at (27.9): drawn after the attached chips, attached only by a click, through
     /// `ItemComposerModel.offer`. The screenshot offer calls `onScreenshot`.
     var offers: [QuickContextOffer] = []
+    /// "The Room" rows of the target menu (the floating host); empty for the docked one.
+    var rooms: [QuickRoomChoice] = []
     var onScreenshot: (() -> Void)?
     /// Escape in the field (the floating panel closes).
     var onEscape: (() -> Void)?
@@ -148,7 +150,7 @@ struct ItemComposer: View {
             problem = message
             return
         }
-        model.sent(to: send.target.id)
+        model.sent(to: send.sentToId)
     }
 
     // MARK: Chips (what you are looking at: offered, removable)
@@ -235,6 +237,27 @@ struct ItemComposer: View {
                     .padding(.horizontal, 8).frame(height: 38).contentShape(Rectangle())
                 }
                 .buttonStyle(.squeakPlain).accessibilityLabel(duck.name + (duck.statusLine.map { ", " + $0 } ?? ""))
+            }
+            ForEach(rooms) { room in
+                Button {
+                    model.picked = QuickMessageTargeting.roomPick(room.pond.id)
+                    chooser = false
+                    focusToken += 1
+                } label: {
+                    HStack(spacing: 8) {
+                        Lucide(.messageSquare, size: 14, color: Theme.muted).frame(width: 18)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(verbatim: "The Room \u{00B7} \(room.pond.name)").font(.system(size: 13))
+                                .foregroundStyle(room.disabledReason == nil ? Theme.ink : Theme.muted).lineLimit(1)
+                            if let why = room.disabledReason { Text(verbatim: why).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(2) }
+                        }
+                        Spacer(minLength: 0)
+                        if case .room(let id, _) = target, id == room.pond.id { Lucide(.check, size: 12, color: Theme.muted) }
+                    }
+                    .padding(.horizontal, 8).frame(minHeight: 38).contentShape(Rectangle())
+                }
+                .buttonStyle(.squeakPlain).disabled(room.disabledReason != nil)
+                .accessibilityLabel("The Room, \(room.pond.name)" + (room.disabledReason.map { ". " + $0 } ?? ""))
             }
             if let onNewDuck {
                 Button { chooser = false; onNewDuck() } label: {

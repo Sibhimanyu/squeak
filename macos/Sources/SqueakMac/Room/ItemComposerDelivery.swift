@@ -11,11 +11,21 @@ import SqueakMacCore
 
     /// Sends it. Answers a sentence when it could not go (nothing was sent), else nil. `opensChat` (⌘↩) lands in the Duck's chat.
     static func send(_ message: ItemComposerSend, model: AppModel, rooms: PondRoomStore) -> String? {
-        guard let sessionId = message.target.sessionId else { return "\(message.target.name) has no chat yet." }
+        // A message to the Pond's Room: a post for everyone in it, the same path as a Room message.
+        guard let duck = message.target else {
+            let room = rooms.model(for: message.pondId)
+            if room.member, !message.attachments.isEmpty { return "Pictures and files aren\u{2019}t shared with the Owner\u{2019}s Mac yet." }
+            let text = RoomMention.roomText(message.text, to: .everyone)
+            let attachments = message.attachments
+            let host = model.nativeHost
+            Task { await room.send(text, attachments: attachments, host: host) }
+            return nil
+        }
+        guard let sessionId = duck.sessionId else { return "\(duck.name) has no chat yet." }
         switch message.route {
         case .direct:
             // Straight into the Duck's chat, as typing in its own composer does.
-            guard let session = session(of: message.target, model: model) else { return "\(message.target.name)\u{2019}s chat isn\u{2019}t available." }
+            guard let session = session(of: duck, model: model) else { return "\(duck.name)\u{2019}s chat isn\u{2019}t available." }
             // Pictures go the way the chat composer's do: saved in the chat's folder, named in the message (`ImageAttachments`).
             var text = message.text
             if !message.attachments.isEmpty {
@@ -28,14 +38,14 @@ import SqueakMacCore
             Task { _ = await model.send(text, to: session.key) }
         case .room, .none:
             // A Member's message is words only for now (the Room's rule): pictures and files stay on the Mac they were attached on.
-            let room = rooms.model(for: message.target.pondId)
+            let room = rooms.model(for: message.pondId)
             if room.member, !message.attachments.isEmpty { return "Pictures and files aren\u{2019}t shared with the Owner\u{2019}s Mac yet." }
-            let text = RoomMention.roomText(message.text, to: .thread(sessionId: sessionId, title: message.target.name))
+            let text = RoomMention.roomText(message.text, to: .thread(sessionId: sessionId, title: duck.name))
             let attachments = message.attachments
             let host = model.nativeHost
             Task { await room.send(text, attachments: attachments, host: host) }
         }
-        if message.opensChat { openChat(message.target, model: model) }
+        if message.opensChat { openChat(duck, model: model) }
         return nil
     }
 

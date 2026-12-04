@@ -131,7 +131,7 @@ struct ItemComposerTests {
         s.updateAttachments { $0.addFile(name: "n.txt", data: Data([1])) }
         let send = s.send(opensChat: true)
         #expect(send?.text == "Looking at: Sidebar.swift \u{00B7} lines 12\u{2013}30\n\nmake it blue")
-        #expect(send?.attachments.count == 1 && send?.opensChat == true && send?.target.id == "a")
+        #expect(send?.attachments.count == 1 && send?.opensChat == true && send?.target?.id == "a")
         s.sent()
         #expect(s.text.isEmpty && s.attachments.isEmpty)
         #expect(s.chips.count == 1)
