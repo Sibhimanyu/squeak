@@ -1,7 +1,7 @@
 import SqueakMacCore
 
 // The desk popout's actions (spec 27, slices 27.3 and 27.12). `/state.deskGlance` names the rows; everything here is a
-// call into a route the app already has (the host's respond route, the chat's send path, Interrupt, the Room page).
+// call into a route the app already has (the host's respond route, the chat's send path, the Room page).
 extension AppModel {
     /// The chat a glance row names: the row's key is the daemon's, which is the app's `hostSessionId`.
     func deskSession(_ daemonKey: String) -> HostSession? {
@@ -55,17 +55,6 @@ extension AppModel {
     func deskDecide(allow: Bool, requestId: String) async -> String? {
         if demoMode { return "Demo data: nothing is sent." }
         return RoomAskAnswer.error(await nativeAdapter.respond(requestId: requestId, allow: allow, message: nil, answers: nil))
-    }
-
-    // MARK: Controls
-
-    /// ⋯ › Pause all Ducks: stops the turn of every Duck working now, through the same Interrupt as a chat's Stop.
-    func pauseAllDucks() {
-        let keys = deskGlance?.working.flatMap(\.ducks).map(\.key) ?? []
-        for key in keys {
-            guard let s = deskSession(key) else { continue }
-            Task { await nativeInterrupt(s) }
-        }
     }
 
     // MARK: Rooms

@@ -7,6 +7,11 @@ import SwiftUI
 // composer, and a ⋯ menu for usage and controls. Every row is `/state.deskGlance` as the daemon sent it; this file draws it and
 // calls routes the app already has (`AppModel+DeskGlance`). It decides nothing.
 
+extension Notification.Name {
+    /// Posted by `MenuBarController` each time the popout is shown.
+    static let deskGlanceOpened = Notification.Name("squeak.deskGlanceOpened")
+}
+
 enum DeskGlanceMetrics {
     static let width: CGFloat = 400
     /// The tallest the popout grows; past it the list scrolls between the pinned header and footer.
@@ -59,6 +64,11 @@ struct DeskGlance: View {
         .deskGlass(depth: false)
         .deskGlassOpen(presented)
         .onAppear { presented = true }
+        // The panel is kept alive between opens, so every show resets the entrance and plays it again.
+        .onReceive(NotificationCenter.default.publisher(for: .deskGlanceOpened)) { _ in
+            presented = false
+            DispatchQueue.main.async { presented = true }
+        }
         .background(escapeToClose)
         .task { _ = await model.readUsage() }
     }
@@ -115,8 +125,6 @@ private struct DeskMoreMenu: View {
             Text("Usage").font(Typo.meta.weight(.semibold)).foregroundStyle(Theme.muted).padding(.horizontal, 10).padding(.top, 4)
             usage
             Divider()
-            Button { model.pauseAllDucks() } label: { row("Pause all Ducks", hint: nil) }
-                .disabled((model.deskGlance?.workingCount ?? 0) == 0)
             Button { duck.toggle() } label: { row("Floating duck", hint: "⌃⌥H") }
             Button { model.dismissMenuBar?(); QuickComposerController.shared.show(fromPopup: true) } label: { row("Quick message", hint: quickHint) }
             Divider()

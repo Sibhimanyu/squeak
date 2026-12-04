@@ -122,6 +122,7 @@ final class MenuBarController: NSObject {
         // The screen that holds the status item, not the one the pointer or the key window is on.
         panel.setFrame(placement(anchor: anchor, screen: buttonWindow.screen), display: false)
         panel.makeKeyAndOrderFront(nil)
+        NotificationCenter.default.post(name: .deskGlanceOpened, object: nil)
         button.highlight(true)
         installDismissObservers()
     }
