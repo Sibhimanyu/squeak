@@ -2524,23 +2524,6 @@ export class NativeStore {
     if (d) this.updateDuck(d.id, patch);
   }
 
-  setOpen(sessionId: string, on: boolean): void {
-    const d = this.duckForSession(sessionId, "");
-    if (d) this.updateDuck(d.id, { state: on ? "open" : "closed" });
-  }
-
-  /** Every session of a closed duck. */
-  closedIds(): Set<string> {
-    this.ducksTable();
-    return new Set(
-      (
-        this.db
-          .prepare("SELECT ds.session_id FROM duck_sessions ds JOIN ducks d ON d.id=ds.duck_id WHERE d.state='closed'")
-          .all() as Row[]
-      ).map((r) => r.session_id as string),
-    );
-  }
-
   /** A `show` tool call: one row the Artifacts tab lists as source "shown". */
   recordShownArtifact(input: {
     projectId: string;

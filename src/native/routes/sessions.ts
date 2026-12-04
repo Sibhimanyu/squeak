@@ -3,7 +3,6 @@
 // ladder (the stream is SSE; interrupt and mode answer any number of extra segments), and so does the Duckling stop's
 // "POST only" answer to the other methods; Duck routes are in ducks.ts.
 import { checkWorkSplit, splitBrief } from "../../fleet/work-split.js";
-import { isWaitingStatus } from "../../shared/chat-status.js";
 import { HttpError, json } from "../../shared/router.js";
 import { parseActionKey } from "../action-key.js";
 import type { GitActions } from "../git-actions.js";
@@ -110,10 +109,7 @@ export function registerSessionRoutes(routes: NativeRoutes, d: SessionRouteDeps)
     // Set by the Mac's room composer for an @duck send: that turn is the room's (a direct chat's never is).
     const inRoom = b.room === true;
     // The person messaging a closed duck reopens it.
-    if (store.duckOf(id).state === "closed") {
-      room.setOpen(id, true);
-      await d.restoreWoken(id);
-    }
+    if (room.presence.reopenForMessage(id)) await d.restoreWoken(id);
     return json(
       await host.send(id, text, {
         mode,
@@ -238,9 +234,10 @@ export function registerSessionRoutes(routes: NativeRoutes, d: SessionRouteDeps)
       // Ducks have no archive: the old routes map to Closed (and reopened).
       // Closing a tab never answers for the Duck (ADR 0007): a Duck asking something keeps its question open, shown
       // in the Room and in Needs you. Only an explicit Stop stands it down (denying what it waits on).
-      if (sub === "archive" && !(isWaitingStatus(store.getSession(id)!.status) && b.stop !== true))
-        await host.standDown(id, { stop: b.stop === true });
-      const open = room.setOpen(id, sub === "unarchive");
+      const open =
+        sub === "archive"
+          ? await room.presence.closeTab(id, { stop: b.stop === true }, (o) => host.standDown(id, o))
+          : room.presence.openTab(id);
       return json({ ok: true, archived: false, open });
     });
   }
