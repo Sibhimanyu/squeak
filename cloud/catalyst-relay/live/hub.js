@@ -9,7 +9,7 @@
 // socket `close`. Instances do not share memory: notices, removals and presence renewals go through one `fanout` port (one
 // Data Streams channel in production, `fanout.js`; an in-memory double in tests), which only instances subscribe to.
 //
-// A device may also watch the Mac's own channel (`channels`, ADR 0011): the same stream, a notice {channel, seq, kind}, allowed
+// A device may also watch the Mac's own channel (`channels`, ADR 0012): the same stream, a notice {channel, seq, kind}, allowed
 // only to the account the Mac is linked to or to that Mac's own key (ports: channels.allowed(channel, {userId, macId})).
 //
 // Ports: people.isMember(pondId, userId); fanout {publish(text), subscribe(onText) -> unsubscribe}; lastSeen {write(userId, at)}.

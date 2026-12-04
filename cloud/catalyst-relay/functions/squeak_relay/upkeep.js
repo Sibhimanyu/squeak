@@ -1,4 +1,4 @@
-// Scheduled upkeep (ADR 0011, "What moves" 4; issue #841): the keyless clean-up the relay used to do only when someone called it.
+// Scheduled upkeep (ADR 0012, "What moves" 4; issue #841): the keyless clean-up the relay used to do only when someone called it.
 // squeak_upkeep (a Catalyst Cron function) builds the same modules the relay uses and calls `runUpkeep`. Nothing here reads
 // sealed content: it looks at row ages, sizes, seqs and partition names only, never at a document's sealed body.
 //

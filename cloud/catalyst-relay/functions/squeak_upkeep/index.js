@@ -1,4 +1,4 @@
-// squeak_upkeep: the Catalyst Cron function for keyless server upkeep (ADR 0011; docs/cloud-layer.md, "Scheduled upkeep").
+// squeak_upkeep: the Catalyst Cron function for keyless server upkeep (ADR 0012; docs/cloud-layer.md, "Scheduled upkeep").
 // It wires the relay's own modules (store, people tables, blobs, Room) and calls runUpkeep (upkeep.js); no logic lives here.
 // Staged for deploy by scripts/stage-upkeep.sh, which copies the relay's modules into ./relay; without that copy (tests, a
 // checkout) it reads them from ../squeak_relay.

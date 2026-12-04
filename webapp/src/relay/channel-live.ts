@@ -1,4 +1,4 @@
-// The web's own-Mac view on `squeak-live` (docs/cloud-layer.md, "Live notices"; ADR 0011): one Server-Sent Events stream
+// The web's own-Mac view on `squeak-live` (docs/cloud-layer.md, "Live notices"; ADR 0012): one Server-Sent Events stream
 // (`GET /live?channel=<id>`) in place of the shared Data Streams socket. A notice is `{channel, seq, kind}` and carries no
 // content. It triggers ONE read of the channel's change feed from this view's cursor (`GET /changes?pond=<id>&since=<seq>`),
 // then the listeners re-read what they show. A notice at or below the cursor is dropped, so the two streams that overlap at a

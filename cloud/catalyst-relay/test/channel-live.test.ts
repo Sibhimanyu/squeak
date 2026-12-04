@@ -1,4 +1,4 @@
-// The Mac's own channel on `squeak-live` (ADR 0011, issue #838): a stamped channel write is one short notice {channel, seq, kind}
+// The Mac's own channel on `squeak-live` (ADR 0012, issue #838): a stamped channel write is one short notice {channel, seq, kind}
 // to the devices subscribed with `GET /live?channel=<id>`, allowed only for the account the Mac is linked to or that Mac's key;
 // the web side (webapp/test/channel-live.test.ts) answers each notice with one feed read from its cursor.
 import { createRequire } from "node:module";

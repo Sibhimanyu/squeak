@@ -1,4 +1,4 @@
-// The web own-Mac view on `squeak-live` (ADR 0011, issue #838): one stream for the channel, one feed read per notice from the
+// The web own-Mac view on `squeak-live` (ADR 0012, issue #838): one stream for the channel, one feed read per notice from the
 // cursor, a repeated or older seq dropped, and a plain wake when the feed cannot be read.
 import { describe, expect, it } from "vitest";
 

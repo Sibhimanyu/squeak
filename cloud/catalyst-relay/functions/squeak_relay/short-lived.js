@@ -1,4 +1,4 @@
-// Short-lived state in Catalyst Cache (ADR 0011, "What moves" 3; issue #840). The relay's store port (`deps.store`) is wrapped so
+// Short-lived state in Catalyst Cache (ADR 0012, "What moves" 3; issue #840). The relay's store port (`deps.store`) is wrapped so
 // that the pks in RULES go to a Cache segment with a TTL instead of being NoSQL documents rewritten every minute. Nothing else
 // in the relay changes: callers still say store.get/put/del.
 //
