@@ -253,7 +253,12 @@ export class NativeServer {
       new RoomTasks({
         store: options.store,
         room: this.room,
-        send: (id, text, o) => host.send(id, text, { room: true, ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}) }),
+        send: (id, text, o) =>
+          host.send(id, text, {
+            room: true,
+            ...(o?.fromRoom ? { fromRoom: o.fromRoom } : {}),
+            ...(o?.author ? { author: o.author } : {}),
+          }),
         newThread: (projectId, text, title, attach) => this.starter.taskThread(projectId, text, title, attach),
         notebook: (projectId) => this.notebook.forBriefing(projectId),
         ...(options.supportDir ? { folders: new TaskFolders(options.supportDir) } : {}),
@@ -286,6 +291,11 @@ export class NativeServer {
     this.tasks.usePullRequests((sessionId) => {
       const cwd = options.store.getSession(sessionId)?.cwd;
       return cwd ? this.git.cachedPullRequest(cwd) : null;
+    });
+    // Room v3: a card's answer resolves the chat's request through the host; Ship merges through the git actions.
+    this.tasks.useDecisionPorts({
+      respond: (requestId, input) => host.respond(requestId, input),
+      merge: (sessionId) => this.git.merge(sessionId),
     });
     // The Pond Dashboard's per-Stream pull request comes from the same cache the git routes read.
     this.defaultStreams.setPullRequestReader(async (folder, workspaceId) => {
@@ -333,6 +343,7 @@ export class NativeServer {
       store: options.store,
       room: this.room,
       git: this.git,
+      tasks: this.tasks,
       createSession: (body) => this.createSession(body),
       restoreWoken: (id) => this.restoreWoken(id),
       returnToPond: (id) => this.returnToPond(id),

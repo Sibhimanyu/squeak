@@ -44,7 +44,7 @@ import { TaskRouter } from "./room-task-routing.js";
 import { taskDocuments } from "./room-task-documents.js";
 import type { TaskFolders } from "./room-task-folder.js";
 import { TaskTurns } from "./room-task-turns.js";
-import { askOfRequest, firstSentence } from "./room-turns.js";
+import { firstSentence } from "./room-turns.js";
 import {
   buildWorkCard,
   factsFromMilestones,
@@ -52,7 +52,14 @@ import {
   type StepFacts,
   type WorkCard,
 } from "./room-work-card.js";
-import { describeClaudeTool } from "../fleet/activity.js";
+import {
+  momentOf,
+  OWNER_ID,
+  TaskDecisions,
+  type DecidePorts,
+  type DecideFacts,
+  type TaskActor,
+} from "./room-task-decide.js";
 import { taskMilestoneCard } from "./room-milestones.js";
 import type { DirectMessage, HostEvent } from "./host.js";
 import { pondOf } from "./pond-of.js";
@@ -116,6 +123,8 @@ export class RoomTasks extends EventEmitter {
   private readonly decider: Decider;
   private call: TitleModelCall | null;
   private readonly actions: TaskActions;
+  /** Room v3: what a person decides on a work card. */
+  private readonly decisions: TaskDecisions;
   private readonly turns: TaskTurns;
   private readonly line: TaskLine;
   private readonly router: TaskRouter;
@@ -150,7 +159,9 @@ export class RoomTasks extends EventEmitter {
     this.line = new TaskLine(o, this.book, (projectId, taskId, body) => this.act(projectId, taskId, body));
     this.router = new TaskRouter(o, this.decider, this.book, this.line);
     this.turns = new TaskTurns(o, this.book);
+    this.decisions = new TaskDecisions(o, this.book, (task) => this.cardFacts(task));
     this.actions = new TaskActions({
+      decisions: this.decisions,
       o,
       decider: this.decider,
       book: this.book,
@@ -165,6 +176,39 @@ export class RoomTasks extends EventEmitter {
   /** Where the cards read a chat's pull request from (the git cache). */
   usePullRequests(source: NonNullable<RoomTasksOptions["pullRequest"]>): void {
     this.prSource = source;
+  }
+
+  /** Where the card decisions resolve a request and merge a pull request (the server has the host and the repo tools; RoomTasks is made first). */
+  useDecisionPorts(ports: DecidePorts): void {
+    Object.assign(this.decisions.ports, ports);
+  }
+
+  /** The Task's open pull request and failed step, read the way its card reads them. */
+  private cardFacts(task: RoomTask): DecideFacts {
+    const to = task.handedTo;
+    if (!to) return {};
+    const bare = to.turnId?.startsWith(`${to.sessionId}:`) ? to.turnId.slice(to.sessionId.length + 1) : to.turnId;
+    const steps = this.o.room.cardSteps(to.sessionId, { turnId: bare, since: task.createdAt });
+    const pr =
+      (this.prSource ?? this.o.pullRequest)?.(to.sessionId) ?? factsFromMilestones(task.milestones ?? []).pr ?? null;
+    return { pr, ...(steps.failedStep ? { failedStep: steps.failedStep } : {}) };
+  }
+
+  /** The Owner of this Mac, as the one who decides on a card. */
+  ownerActor(): TaskActor {
+    return { id: OWNER_ID, name: this.o.room.ownerName(), kind: "owner" };
+  }
+
+  /**
+   * A request of a Task's Duck was just resolved from its chat (`POST /native/requests/:id`): the card gets the stamp too.
+   * Never throws into the answer.
+   */
+  noteRequest(requestId: string, decision: "allow" | "deny" | "allowEditsForChat", answers: unknown): void {
+    try {
+      this.decisions.noteRequest(requestId, decision, answers, this.ownerActor());
+    } catch (error) {
+      logger.warn("card stamp for a chat answer failed", { error: String(error) });
+    }
   }
 
   private emitTask(projectId: string, task: RoomTask): void {
@@ -264,26 +308,14 @@ export class RoomTasks extends EventEmitter {
   private openRequestOf(sessionId: string): OpenRequestFact | null {
     const r = this.o.store.openRequests(sessionId).at(-1);
     if (!r) return null;
-    const payload = r.payload as { toolName?: unknown; input?: Record<string, unknown>; command?: unknown } | null;
-    if (r.kind === "question") {
-      const ask = askOfRequest(r.id, r.payload);
-      return {
-        kind: "question",
-        requestId: r.id,
-        text: ask?.question ?? "Has a question for you",
-        options: ask?.options.map((o) => o.text) ?? [],
-      };
-    }
-    if (r.kind === "plan") return { kind: "approval", requestId: r.id, text: "Approve the plan" };
-    const tool = typeof payload?.toolName === "string" ? payload.toolName : "";
-    const command =
-      typeof payload?.input?.command === "string"
-        ? payload.input.command
-        : typeof payload?.command === "string"
-          ? payload.command
-          : undefined;
-    const text = tool ? describeClaudeTool(tool, payload?.input ?? {}) : command ? "Run a command" : "Needs your OK";
-    return { kind: "approval", requestId: r.id, text, ...(command ? { command: command.slice(0, 400) } : {}) };
+    const m = momentOf(r);
+    return {
+      kind: m.kind,
+      requestId: r.id,
+      text: m.text,
+      ...(m.kind === "question" ? { options: m.options ?? [] } : {}),
+      ...(m.command ? { command: m.command } : {}),
+    };
   }
 
   /** The fold line ("PR #214 merged") of the chat's newest Task when that Task is settled, for its sidebar caption. */
@@ -940,8 +972,9 @@ export class RoomTasks extends EventEmitter {
 
   // ---- the person's actions (room-task-act.ts) ----
 
-  act(projectId: string, taskId: string, body: Record<string, unknown>): Promise<RoomTask> {
-    return this.actions.act(projectId, taskId, body);
+  /** `actor` is who is asking: this Mac's Owner unless a Member's ask is being applied (room-sync). */
+  act(projectId: string, taskId: string, body: Record<string, unknown>, actor?: TaskActor): Promise<RoomTask> {
+    return this.actions.act(projectId, taskId, body, actor ?? this.ownerActor());
   }
 
   // ---- following the handed turn (room-task-turns.ts) ----

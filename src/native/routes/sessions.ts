@@ -9,6 +9,7 @@ import type { GitActions } from "../git-actions.js";
 import type { SessionHost } from "../host.js";
 import { PlacementError } from "../placement.js";
 import type { Room } from "../room.js";
+import type { RoomTasks } from "../room-tasks.js";
 import { discoverSlashEntries, slashListFor } from "../slash-commands.js";
 import type { NativeStore } from "../store.js";
 import { GIT_ACTIONS, type GitAction } from "../types.js";
@@ -19,6 +20,8 @@ export interface SessionRouteDeps {
   store: NativeStore;
   room: Room;
   git: GitActions;
+  /** Room v3: a request answered here is stamped on its Task's card too. */
+  tasks?: RoomTasks;
   createSession(body: Record<string, unknown>): Promise<unknown>;
   /** A Duck woken from Closed gets its working copy back (see `NativeServer.restoreWoken`). */
   restoreWoken(sessionId: string): Promise<void>;
@@ -72,6 +75,7 @@ export function registerSessionRoutes(routes: NativeRoutes, d: SessionRouteDeps)
       ...(typeof b.message === "string" ? { message: b.message } : {}),
       ...(b.answers !== undefined ? { answers: b.answers } : {}),
     });
+    d.tasks?.noteRequest(c.params.id!, b.decision, b.answers);
     const answered = rule ? { ok: true, rule } : { ok: true };
     if (key) store.idempotencyPut(scope, key, JSON.stringify(answered), Date.now());
     return json(answered);

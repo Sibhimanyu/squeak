@@ -1027,3 +1027,135 @@ async function rawDoc(who: Mac, pondId: string, kind: string, docId: string, val
 
 const rawInbox = (who: Mac, pondId: string, id: string, text: string, at = clock.now) =>
   rawDoc(who, pondId, "rposts", id, { v: 1, id, text, at });
+
+describe("a Member decides on a work card (Room v3)", () => {
+  let A: Mac;
+  let B: Mac;
+  let pondId = "";
+  let host: ReturnType<typeof ownerHost>;
+  let bSync: RoomSync;
+  const responded: Array<{ id: string; approver: unknown }> = [];
+  let taskId = "";
+  let chatId = "";
+
+  const apply = async () => {
+    await A.service.pass(pondId);
+    await host.sync.idle();
+  };
+  const ask = (command: string) => host.store.createRequest(chatId, "tool", { toolName: "Bash", input: { command } });
+
+  beforeAll(async () => {
+    A = mac("Sibhi");
+    B = mac("Aarav");
+    host = ownerHost(A.service);
+    pondId = (await A.service.createPond({ name: "Cards", projectId: host.project.id })).id;
+    await admit(A, pondId, B);
+    bSync = memberSync(B);
+    host.tasks.attach(host.room as never);
+    host.tasks.useDecisionPorts({
+      respond: (id, input) => {
+        responded.push({ id, approver: (input as { approver?: unknown }).approver });
+        host.store.resolveRequest(id, input as never);
+        return null;
+      },
+    });
+    const chat = host.store.createSession({
+      cwd: host.store.getProject(host.project.id)!.rootPath,
+      agent: "claude",
+      model: "m",
+      permissionMode: "default",
+      title: "Pip",
+    });
+    chatId = chat.id;
+    taskId = "task-card-1";
+    host.store.saveRoomTask({
+      id: taskId,
+      projectId: host.project.id,
+      messageId: "p1",
+      updatedAt: clock.now,
+      data: JSON.stringify({
+        id: taskId,
+        messageId: "p1",
+        text: "Notarise 0.2.55",
+        title: "Notarise 0.2.55",
+        state: "working",
+        discussion: [],
+        createdAt: clock.now,
+        updatedAt: clock.now,
+        handedTo: { sessionId: chatId, title: "Pip", newThread: false },
+      }),
+    });
+    await A.service.setPresence(pondId, {});
+  });
+
+  it("is applied by the Owner's Mac as that Member: the card names them, and a replay under the same key does nothing", async () => {
+    const q = ask("notarytool submit");
+    const sent = await bSync.decide(pondId, taskId, { action: "allow", requestId: q.id, key: "member-card-0001" });
+    expect(sent.offline).toBe(false);
+    // Nothing is decided until the Owner's Mac applies it.
+    expect(host.tasks.get(taskId)!.task.decisions).toBeUndefined();
+    await apply();
+    expect(responded).toEqual([{ id: q.id, approver: { id: B.service.me.id, name: "Aarav", kind: "person" } }]);
+    expect(host.tasks.get(taskId)!.task.decisions).toEqual([
+      expect.objectContaining({ kind: "allow", by: { id: B.service.me.id, name: "Aarav" } }),
+    ]);
+    // The same key again (a retry under a new document): applied once.
+    await bSync.decide(pondId, taskId, { action: "allow", requestId: q.id, key: "member-card-0001" });
+    await apply();
+    expect(responded).toHaveLength(1);
+    expect(host.tasks.get(taskId)!.task.decisions).toHaveLength(1);
+  });
+
+  it("a viewer cannot decide, and a decision written past the check is dropped", async () => {
+    const V = mac("Vera");
+    await admit(A, pondId, V, "viewer");
+    const vSync = memberSync(V);
+    await expect(vSync.decide(pondId, taskId, { action: "retry" })).rejects.toThrow(/viewer can only watch/);
+    const q = ask("rm -rf build");
+    const id = `${clock.now.toString(36).padStart(9, "0")}-${randomId(6)}`;
+    await rawDoc(V, pondId, "rposts", id, {
+      v: 1,
+      id,
+      text: "",
+      at: clock.now,
+      card: { taskId, action: "deny", requestId: q.id },
+    });
+    await apply();
+    expect(responded).toHaveLength(1);
+    expect(host.tasks.get(taskId)!.task.denied).toBeUndefined();
+  });
+
+  it("answers over the host route with a strict body, and refuses a bad action", async () => {
+    const routes = new FlotillaRoutes({
+      service: B.service,
+      bridge: {} as FlotillaBridge,
+      remoteOf: async () => null,
+      startOwn: async () => ({ sessionId: "x" }),
+      roomSync: bSync,
+    });
+    const call = async (parts: string[], method: string, body: Record<string, unknown>, query = "") => {
+      let out: { status: number; body: Record<string, unknown> } | null = null;
+      await routes.handle({
+        req: {} as never,
+        res: {} as never,
+        method,
+        parts,
+        url: new URL(`http://x/native/${parts.join("/")}${query}`),
+        body: async () => body,
+        json: (status: number, b: unknown) => void (out = { status, body: b as Record<string, unknown> }),
+      });
+      return out as unknown as { status: number; body: Record<string, unknown> };
+    };
+    const base = ["ponds", pondId, "room", "tasks", taskId];
+    const ok = await call(base, "POST", { action: "changes", text: "Also the docs" });
+    expect(ok.status).toBe(202);
+    expect(ok.body).toMatchObject({ queued: true });
+    expect((await call(base, "POST", { action: "retry", extra: 1 })).status).toBe(400);
+    expect((await call(base, "POST", { action: "explode" })).status).toBe(400);
+    // The Member's own "while you were away": needs a read time.
+    const away = await call(["ponds", pondId, "room", "away"], "GET", {}, "?since=0");
+    expect(away.status).toBe(200);
+    expect(away.body).toMatchObject({ since: 0, items: expect.any(Array) });
+    expect((await call(["ponds", pondId, "room", "away"], "GET", {})).status).toBe(400);
+  });
+});
