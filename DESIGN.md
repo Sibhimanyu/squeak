@@ -1274,8 +1274,8 @@ pinned header and footer. Reduce Transparency uses an opaque `sidebar` ground.
 ### 8.12 New layout (owner-approved 2026-11-25; the only layout, the Classic layout setting was removed)
 
 The window is redesigned from Squeak's own model: a Pond is a place, Ducks are teammates you see as faces, and what a Duck
-produces sits beside its chat. The new layout is the default for everyone who has not chosen; the classic layout stays exactly as it was and is optional. Anyone who explicitly chose keeps their choice. The setting is read through
-`MacLayoutPreference.shared.isNew` and nowhere else. Approved mock: Option A, plus Option B's icon rail.
+produces sits beside its chat. It is the only layout: the classic layout and its setting were deleted (2026-12-04).
+Approved mock: Option A, plus Option B's icon rail.
 
 - **One bar, oval tabs.** The top bar is one view hosted above every page (`WorkbenchCentre`), so it never moves or rebuilds
   between the Dashboard, the Room, an item and a Duck. It holds, left to right: the Dashboard | Room switch (neither side
