@@ -220,17 +220,7 @@ struct RoomComposer: View {
         }
     }
 
-    /// The chat composer's mic: same controller, bars, notice and settings; words go to the field for review.
-    private var micButton: some View {
-        Button { dictation.toggle() } label: {
-            Lucide(.mic, size: 15, color: Theme.muted).frame(width: 28, height: 28).contentShape(Circle())
-        }
-        .buttonStyle(.squeakPlain)
-        .disabled(dictation.isActive)
-        .keyboardShortcut("d", modifiers: [.command, .shift])
-        .shortcutHint("Dictate", .dictate)
-        .accessibilityLabel("Dictate a message")
-    }
+    private var micButton: some View { ComposerMicButton(dictation: dictation) }
 
     /// The inline list, or the one quiet row when nobody has the typed name.
     @ViewBuilder private var mentionList: some View {
