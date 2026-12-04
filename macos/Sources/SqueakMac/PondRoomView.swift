@@ -492,6 +492,8 @@ struct PondRoomView: View {
     @State private var search = RoomSearchModel()
     /// The pane is narrow (side inset 20, not 24); read from the pane's width, flips only at the threshold.
     @State private var compact = false
+    /// The pane's width in whole points: the one column shrinks with it (`ContentColumn`).
+    @State private var paneWidth: CGFloat = 0
 
     private var room: PondRoomModel { roomStore.model(for: projectId, member: member) }
 
@@ -523,8 +525,10 @@ struct PondRoomView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.roomSideInset, CGFloat(compact ? RoomChannel.narrowInset : RoomChannel.wideInset))
+        .environment(\.roomPaneWidth, paneWidth)
         .background(GeometryReader { g in
-            Color.clear.onAppear { compact = g.size.width < CGFloat(RoomChannel.narrowBelow) }
+            Color.clear.onAppear { compact = g.size.width < CGFloat(RoomChannel.narrowBelow); paneWidth = g.size.width.rounded(.down) }
+                .onChange(of: g.size.width.rounded(.down)) { _, w in paneWidth = w }
                 .onChange(of: g.size.width < CGFloat(RoomChannel.narrowBelow)) { _, now in compact = now }
         })
         // No ground of its own: the centre column's one ground (`pondWashGround`) shows through, so the wash fades on under the bar.

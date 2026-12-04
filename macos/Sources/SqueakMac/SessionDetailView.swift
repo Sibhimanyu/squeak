@@ -323,7 +323,7 @@ struct SessionDetail: View {
                     // Text sits 20 pt inside the composer's edges (a 720 pt column inside the composer's 760).
                     .padding(.horizontal, CGFloat(Tokens.Workbench.transcriptTextInset))
                     .padding(.horizontal, Metrics.readingInset)
-                    .modifier(TranscriptColumnWidth(container: viewportWidth, cap: Metrics.readingColumn + 2 * Metrics.readingInset))
+                    .modifier(TranscriptColumnWidth(container: viewportWidth, cap: CGFloat(ContentColumn.frameMax(available: Double(viewportWidth)))))
                     .padding(.top, 44)
                     // At least the dock fade's height, so the last message is fully readable when scrolled to the end.
                     .padding(.bottom, TranscriptBottomInset.value(base: Space.l, pillShown: WorkbenchNav.attention(model) != nil))
