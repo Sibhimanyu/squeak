@@ -174,6 +174,8 @@ public struct PondDashboardHeader: Sendable, Equatable {
             start = .open(label: startLabel, help: "Start a duck in this Pond")
         case .askOwner:
             start = .open(label: startLabel, help: "Asks \(owner) to start it on their Mac")
+        case .refused(let sentence):
+            start = .closed(reason: sentence)
         case .hidden:
             start = .closed(reason: closedStartReason(f))
         }

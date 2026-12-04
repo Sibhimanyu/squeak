@@ -24,6 +24,9 @@ public struct PondChrome: Sendable, Equatable {
         case own
         /// A signed request to the owner's Mac; the label says so.
         case askOwner(label: String)
+        /// The daemon refused and nothing can lift it from here: its sentence, drawn as given.
+        case refused(sentence: String)
+        /// No answer from the daemon (no `start` on the row): no control at all.
         case hidden
     }
 
@@ -38,8 +41,6 @@ public struct PondChrome: Sendable, Equatable {
 
     public var access: PondMembership
     public var ownerName: String?
-    /// May they ask the owner's Mac to start a duck (any Member; a Viewer may not).
-    public var canStart: Bool
     /// May they message at all, and why not (the pond view's `access { canMessage, reason }`).
     public var canMessage: Bool
     public var reason: String?
@@ -54,19 +55,20 @@ public struct PondChrome: Sendable, Equatable {
     /// The summary's own fields, always sent (02.4): drawn as they are, with nothing derived from a role.
     public var statusLine: String?
     public var endOffer: PondEndOffer?
-    public var canStartHere: Bool?
+    /// The daemon's one start decision for this Pond (`start` on its row); nil draws no start control.
+    public var startAnswer: PondStartAnswer?
 
-    public init(access: PondMembership, ownerName: String? = nil, canStart: Bool = true, canMessage: Bool = true, reason: String? = nil,
+    public init(access: PondMembership, ownerName: String? = nil, canMessage: Bool = true, reason: String? = nil,
                 startReason: String? = nil, role: PondRole = .viewer, can: PondCan = PondCan(),
-                policy: PondEffectivePolicy? = nil, statusLine: String? = nil, endOffer: PondEndOffer? = nil, canStartHere: Bool? = nil) {
-        self.role = role; self.can = can; self.policy = policy; self.statusLine = statusLine; self.endOffer = endOffer; self.canStartHere = canStartHere
-        self.access = access; self.ownerName = ownerName; self.canStart = canStart; self.canMessage = canMessage; self.reason = reason
+                policy: PondEffectivePolicy? = nil, statusLine: String? = nil, endOffer: PondEndOffer? = nil, startAnswer: PondStartAnswer? = nil) {
+        self.role = role; self.can = can; self.policy = policy; self.statusLine = statusLine; self.endOffer = endOffer; self.startAnswer = startAnswer
+        self.access = access; self.ownerName = ownerName; self.canMessage = canMessage; self.reason = reason
         self.startReason = startReason
     }
 
     /// From what the daemon says this person may do (`PondDetail.can`) and the policy that applies to them.
     public init(access: PondMembership, ownerName: String?, can: PondCan, policy: PondEffectivePolicy?) {
-        self.init(access: access, ownerName: ownerName, canStart: can.allows(.startDuck), canMessage: can.allows(.postRoom),
+        self.init(access: access, ownerName: ownerName, canMessage: can.allows(.postRoom),
                   reason: can.reason(.postRoom), startReason: can.reason(.startDuck),
                   can: can, policy: policy)
     }
@@ -77,7 +79,7 @@ public struct PondChrome: Sendable, Equatable {
         self.init(access: access, ownerName: ownerName, can: detail?.can ?? PondCan(), policy: detail?.myPolicy)
         // With no summary yet, the daemon's `access` says whether it is their own pond.
         role = detail?.myRole ?? pond?.role ?? (access == .owner ? .owner : .viewer)
-        statusLine = pond?.statusLine; endOffer = pond?.endOffer; canStartHere = pond?.canStartHere
+        statusLine = pond?.statusLine; endOffer = pond?.endOffer; startAnswer = pond?.start
         if detail != nil, !canMessage, reason == nil { reason = ThreadAccess.watchLine }
     }
 
@@ -102,11 +104,14 @@ public struct PondChrome: Sendable, Equatable {
     }
     public var runsOnLine: String { "Runs on \(ownerMac)" }
 
+    /// Drawn from the daemon's start answer alone: `runsOn` here is our own control, owner is the ask-the-Owner's-Mac path,
+    /// a refusal is its sentence. Nothing here reads access or a capability to decide whether a Duck may start.
     public var start: Start {
-        // An askable refusal (`me.askable`) is "Ask <Owner>", on any Pond: the daemon says which actions a grant could lift.
+        guard let answer = startAnswer else { return .hidden }
+        if answer.may { return answer.runsOn == .owner ? .askOwner(label: "Ask \(ownerMac) to start") : .own }
+        // An askable refusal (`me.askable`) is "Ask <Owner>": the daemon says which actions a grant could lift.
         if let ask = AskOwner.offer(.startDuck, can: can, ownerName: ownerName) { return ask }
-        guard isRemote else { return .own }
-        return canStart ? .askOwner(label: "Ask \(ownerMac) to start") : .hidden
+        return .refused(sentence: answer.refusal?.sentence ?? startReason ?? "Squeak can\u{2019}t start a duck in this Pond.")
     }
 
     public var composer: Composer {

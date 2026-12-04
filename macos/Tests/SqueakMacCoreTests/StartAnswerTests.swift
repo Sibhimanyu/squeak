@@ -73,8 +73,14 @@ import Testing
         for c in try Self.load() {
             let pond = try Self.summary(c)
             #expect(pond.start == c.answer, Comment(rawValue: c.name))
-            #expect(pond.startAnswer == c.answer, Comment(rawValue: c.name))
-            #expect(pond.startAnswer.startsHere == (c.answer.may && c.answer.runsOn == .here), Comment(rawValue: c.name))
+            #expect(pond.start?.startsHere == (c.answer.may && c.answer.runsOn == .here), Comment(rawValue: c.name))
+            // The chrome draws that answer and nothing else: here -> own, owner -> ask, no -> the daemon's sentence.
+            let chrome = PondChrome(access: .owner, ownerName: "Sibhi", pond: pond, detail: nil)
+            switch (c.answer.may, c.answer.runsOn) {
+            case (true, .owner?): #expect(chrome.start == .askOwner(label: "Ask Sibhi\u{2019}s Mac to start"), Comment(rawValue: c.name))
+            case (true, _): #expect(chrome.start == .own, Comment(rawValue: c.name))
+            case (false, _): #expect(chrome.start == .refused(sentence: c.answer.refusal?.sentence ?? "Squeak can\u{2019}t start a duck in this Pond."), Comment(rawValue: c.name))
+            }
         }
     }
 
@@ -97,26 +103,28 @@ import Testing
         }
     }
 
-    /// A host that sends no `start` reads `canStartHere`, in the one place that does (`PondSummary.startAnswer`).
-    @Test func anOlderHostFallsBackToCanStartHereInOnePlace() throws {
-        let here = PondSummary(id: "p", name: "A", canStartHere: true)
-        #expect(here.start == nil && here.startAnswer == .derived(canStartHere: true) && here.startAnswer.startsHere)
-        let owner = PondSummary(id: "p", name: "A", role: .member, canStartHere: false)
-        #expect(owner.startAnswer.may && owner.startAnswer.runsOn == .owner)
-        #expect(PondSummary(id: "p", name: "A").startAnswer.startsHere)
+    /// A row with no `start` (or a garbled one) has no start control at all: the Mac never invents one from `canStartHere`.
+    @Test func aRowWithNoStartDrawsNoControl() throws {
+        for pond in [PondSummary(id: "p", name: "A", canStartHere: true), PondSummary(id: "p", name: "A", role: .member, canStartHere: false), PondSummary(id: "p", name: "A")] {
+            #expect(pond.start == nil)
+            #expect(PondChrome(access: .owner, ownerName: "Sibhi", pond: pond, detail: nil).start == .hidden)
+            #expect(PondStartDoor.open(.init(pond: pond, projectId: "proj", name: "A", isPlainFolder: false, hasMain: true)).refusal != nil)
+        }
+        #expect(PondChrome(access: .owner).start == .hidden)
+        let missing = try PondRowJSON.summary(#"{"id":"p","name":"A","canStartHere":true}"#)
+        #expect(missing.start == nil)
+        #expect(PondChrome(access: .owner, ownerName: nil, pond: missing, detail: nil).start == .hidden)
         // A garbled `start` reads as nothing, never a failed list.
         let bad = try PondRowJSON.summary(#"{"id":"p","name":"A","start":"yes"}"#)
         #expect(bad.start == nil)
     }
 
     /// StuTalk by name, end to end in Core: the decoded Pond plus the front door give the New duck page for that Pond, with no
-    /// redirect and no refusal, whether the host sent `start`, only `canStartHere`, or nothing.
+    /// redirect and no refusal, from the row the daemon decorated with `start`.
     @Test func stuTalkOpensItsOwnNewDuckPage() throws {
         let c = try #require(try Self.load().first { $0.name.contains("StuTalk") })
         let withStart = try Self.summary(c)
-        let onlyFlag = PondSummary(id: "p", name: "StuTalk", projectId: "proj", local: true, canStartHere: true)
-        let nothing = PondSummary(id: "p", name: "StuTalk", projectId: "proj", local: true)
-        for pond in [withStart, onlyFlag, nothing] {
+        for pond in [withStart] {
             let opening = PondStartDoor.open(Self.subject(c, pond: pond))
             #expect(opening.refusal == nil)
             #expect(opening.page == .thread(projectId: "proj", workspaceId: nil))

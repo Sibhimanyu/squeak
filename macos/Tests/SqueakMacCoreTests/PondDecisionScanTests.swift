@@ -73,3 +73,27 @@ import Testing
         }
     }
 }
+
+/// #862: the daemon makes the one start decision (`start` on each Pond row). The Mac keeps no copy of it.
+@Suite struct StartDecisionScanTests {
+    private func sources(_ sub: String) throws -> [(name: String, text: String)] {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources")
+        let files = try #require(FileManager.default.enumerator(at: root.appendingPathComponent(sub), includingPropertiesForKeys: nil))
+        return try files.compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }.map { ($0.lastPathComponent, try String(contentsOf: $0, encoding: .utf8)) }
+    }
+
+    @Test func noMacSideStartFallbackOrRecomputation() throws {
+        let all = try sources("SqueakMacCore") + sources("SqueakMac")
+        #expect(all.count > 50)
+        for f in all {
+            #expect(!f.text.contains("derived(canStartHere"), Comment(rawValue: "\(f.name) re-derives the start answer"))
+            #expect(!f.text.contains("var startAnswer: PondStartAnswer {"), Comment(rawValue: "\(f.name) falls back for a row with no start"))
+        }
+        let chrome = try #require(all.first { $0.name == "PondChrome.swift" }).text
+        let startBody = try #require(chrome.components(separatedBy: "public var start: Start {").last?.components(separatedBy: "public var composer").first)
+        for banned in ["isRemote", "canStart", "canStartHere", "allows(.startDuck)", ".access", "access =="] {
+            #expect(!startBody.contains(banned), Comment(rawValue: "PondChrome.start reads \(banned)"))
+        }
+    }
+}
