@@ -837,6 +837,38 @@ function createPeople(deps) {
     return views.filter((v) => v.pondName).sort((a, b) => b.expiresAt - a.expiresAt);
   }
 
+  /**
+   * Scheduled upkeep (squeak_upkeep): settles pending invites past their expiry and clears finished ones past FINISHED_KEEP_MS,
+   * the same two things expireStale and listForPond do for one Pond on a read. Acts on at most `limit` rows per call; `more` says
+   * rows were left. Idempotent: a second call finds nothing more to do.
+   */
+  async function sweepInvites(limit) {
+    let expired = 0;
+    let cleared = 0;
+    for (const row of await tables.all(T.invites)) {
+      if (expired + cleared >= limit) return { expired, cleared, more: true };
+      if (row.state === "pending") {
+        if (num(row.expiresAt) > now()) continue;
+        try {
+          await settleRow(row, "expired", num(row.expiresAt));
+          expired++;
+        } catch (e) {
+          if (!(e instanceof PeopleError)) throw e;
+        }
+      } else if (num(row.settledAt) + FINISHED_KEEP_MS <= now()) {
+        await tables.delete(T.invites, "inviteId", row.inviteId);
+        cleared++;
+      }
+    }
+    return { expired, cleared, more: false };
+  }
+
+  /** Up to `limit` Pond ids after `after` (ascending), for a scheduled job that walks the Ponds a slice at a time. */
+  async function pondIdsAfter(after, limit) {
+    const ids = (await tables.all(T.ponds)).map((r) => String(r.pondId)).sort();
+    return ids.filter((id) => !after || id > after).slice(0, limit);
+  }
+
   /** The relay sets one notifier: it is told { pondId, invitee } after every change (see the interface note above). */
   const onChange = (fn) => {
     notifier = typeof fn === "function" ? fn : null;
@@ -876,6 +908,8 @@ function createPeople(deps) {
     listForPond,
     viewOf,
     onChange,
+    sweepInvites,
+    pondIdsAfter,
   };
 }
 

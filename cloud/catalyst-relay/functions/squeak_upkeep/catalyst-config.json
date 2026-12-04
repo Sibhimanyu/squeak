@@ -1,0 +1,13 @@
+{
+  "deployment": {
+    "name": "squeak_upkeep",
+    "stack": "node22",
+    "type": "cron",
+    "env_variables": {
+      "SQUEAK_BLOB_BUCKET": "UNSET"
+    }
+  },
+  "execution": {
+    "main": "index.js"
+  }
+}

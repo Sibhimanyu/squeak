@@ -20,6 +20,8 @@ module.exports = {
   MACLINKS_PK: "maclinks",
   /** `idem/<sha256(scope)>`: the first answer of an unsealed creating request, kept 24 h (21.6c). */
   IDEMPOTENCY_PK: "idem",
+  /** `upkeep/<job>`: where the scheduled upkeep (squeak_upkeep) keeps its place between runs. */
+  UPKEEP_PK: "upkeep",
   // Tenant tables (tenants.js).
   MAC_KEYS: "mac-keys",
   MAC_OWNERS: "mac-owners",

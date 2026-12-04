@@ -113,6 +113,8 @@ function createRoomCloud({ store, feed, capBytes = CAP_BYTES, blobs = null }) {
       return trim(channel);
     },
     note: readNote,
+    /** Scheduled upkeep: measures one Pond's Room exactly (repairing the counter) and pages out the oldest if over the cap. */
+    sweep: (channel) => (feed.enabled ? trim(channel) : Promise.resolve(null)),
   };
 }
 

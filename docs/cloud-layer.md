@@ -242,6 +242,50 @@ Code: `functions/squeak_relay/short-lived.js` (wraps the store port), `cache-cat
    **Your Macs** shows online, then that the segment holds `macseen:<macId>`.
 5. Rollback: unset `SQUEAK_CACHE_SEGMENT`; the NoSQL floor copy is at most six hours old.
 
+## Scheduled upkeep (`squeak_upkeep`, issue #841, ADR 0011)
+
+Keyless server upkeep runs on a schedule in one Catalyst Cron function, `functions/squeak_upkeep`, instead of only when someone
+calls the relay. It builds the relay's own modules (the store, people tables, blobs and Room of `functions/squeak_relay`) and calls
+`runUpkeep` (`squeak_relay/upkeep.js`); nothing is copied. It never reads a sealed body: it looks at row ages, sizes, seqs and
+partition names. The sweeps the relay does on writes stay as they are (they cost one read and keep a busy Pond tidy between runs).
+
+What stays where it was, because it needs a key: the 30-day window for what Members see of a Duck's words (`thread-hub.ts` on the
+Owner's Mac, which knows the event batches), the Task folder sweep and the Cliq card sweep (the Mac's own disk), and anything that
+opens a sealed document.
+
+Hourly (the light jobs, no walk over Ponds):
+
+- Invites: pending ones past their expiry become Expired and give their slot back; finished ones clear a week after they were
+  reached (`people.sweepInvites`, the same two rules `expireStale` and `listForPond` apply to one Pond on a read).
+- Idempotency rows (`idem`) past 24 h.
+- Rate counters (`devreq-rate`, `ponddev-rate`, `avatar-writes`, `invite-mail`) older than two days, and one-time Zoho photo rows
+  (`zoho-photo`) older than a day.
+
+Daily (everything above, plus a slice of Ponds and of Macs):
+
+- Per Pond: the blob orphan sweep (`blobs.sweep`: a blob whose post never arrived, over an hour old), the Room measured exactly and
+  paged out past the 25 MB cap (`roomCloud.sweep`, which also repairs the byte counter), and stale `devreqs` / `devresults`.
+- Per linked Mac (`maclinks`): stale `devreqs` / `devresults`. A request lives 10 minutes and is dropped on read; the schedule drops
+  what nobody read after a day.
+
+Bounds, all in `LIMITS` (`upkeep.js`): 200 rows scanned and 100 deleted per short-lived-row partition, 200 invite rows, 20 Ponds, 50
+Macs, and a 10 minute time budget (a job not started in time reports `skipped: "budget"`). A job with more to walk keeps its place in
+the store row `upkeep/<job>` and the next run goes on from there; reaching the end clears it. Each job is idempotent: a second run
+finds nothing to do and changes no row but that cursor. A job that throws is listed in `errors` and the others still run; the run then
+closes with failure so the console shows it.
+
+Deploy, for later (do not deploy from a worktree):
+
+1. `cloud/catalyst-relay/scripts/stage-upkeep.sh` copies the relay's modules into `functions/squeak_upkeep/relay` (git-ignored).
+2. Set `SQUEAK_BLOB_BUCKET` in the function's environment to the same value as the relay's (unset: the blob sweep does nothing).
+   Add `squeak_upkeep` to `catalyst.json` `functions.targets`, then `catalyst deploy --only functions:squeak_upkeep` (Development first).
+3. Console, Cloud Scale > Cron: two jobs on the function `squeak_upkeep`, each with a `job` parameter. One hourly with `job=hourly`; one
+   daily (a quiet hour) with `job=daily`. Cron functions have a 15 minute limit.
+4. Unmeasured until then: the admin app from the cron's context (`zcAuth.init(context, {scope: "admin"})` in `squeak_upkeep/index.js`), the
+   `getCronParam("job")` read, and that NoSQL `range` returns ascending keys (the same assumption the change feed makes). Run it once from
+   the console and read the logs line `upkeep hourly: {...}` before trusting the schedule.
+5. Rollback: disable the two cron jobs; every sweep the relay does on a write is still there.
+
 ## Live notices (`squeak-live`, issue #121)
 
 A device keeps one live connection and is told, in a few bytes, that something it watches changed; it then reads the change
