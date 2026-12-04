@@ -95,34 +95,23 @@ final class NativeChatModel {
     /// Set by the watchdog: drop the stream and open it again from the newest seq.
     @ObservationIgnored var forceReconnect = false
     @ObservationIgnored var cutStream: (() -> Void)?
-    /// The open chat's feed: the host's ordered event log reduced (SqueakMacCore `TurnTimeline`). Everything the transcript
-    /// shows for a Squeak chat is made from this and nothing else.
+    /// The open chat's feed, kept in step with the host by `sync` (SqueakMacCore `ChatSync`). `timeline` and `details` are the
+    /// observable copies the views read; `sync` publishes them on every change.
     var timeline = TurnTimeline()
-    /// The first page of the log has been read.
-    var timelineReady = false
-    var olderLoading = false
-    var olderError: String?
-    /// What opens under tool rows, by step id (decoration only; read from the stored rows).
     var details: [String: ToolDetail] = [:]
-    @ObservationIgnored var detailsTask: Task<Void, Never>?
+    @ObservationIgnored var sync: ChatSync?
     /// The host has no timeline route (an older one): chats use the transcript and activity reads. Kept until the app restarts.
     @ObservationIgnored var hostLacksTimeline = false
     /// What this Mac last held of each chat's log, so reopening a chat paints at once and the stream only catches up.
-    @ObservationIgnored var timelineCache: [SessionKey: TurnTimeline] = [:]
+    @ObservationIgnored let timelineCache = ChatTimelineCache()
 
+    /// A chat that is not the open one drops its sync; the one that opens paints what this Mac last held of it.
     func restoreTimeline(for key: SessionKey) {
-        guard self.key != key || timeline.turns.isEmpty else { return }
+        guard self.key != key || sync?.timeline.turns.isEmpty ?? true else { return }
+        sync?.close()
+        sync = nil
         timeline = timelineCache[key] ?? TurnTimeline()
-        timelineReady = false
-        olderLoading = false
-        olderError = nil
         details = [:]
-    }
-
-    func rememberTimeline(for key: SessionKey) {
-        guard timeline.hasBaseline else { return }
-        timelineCache[key] = timeline
-        if timelineCache.count > 12, let drop = timelineCache.keys.first(where: { $0 != key }) { timelineCache[drop] = nil }
     }
 
     var mode: ComposerMode? {
@@ -238,7 +227,7 @@ extension AppModel {
         reconnects += 1
         if resumeAfter != newest { await refetchNative(s) }
         let source = timelineMode
-            ? nativeAdapter.events(for: s, after: resumeAfter, timelineAfter: native.timeline.lastSeq)
+            ? nativeAdapter.events(for: s, after: resumeAfter, timelineAfter: native.sync?.timeline.lastSeq ?? 0)
             : nativeAdapter.events(for: s, after: resumeAfter)
         let events = AsyncStream<NativeEvent> { c in
             let pump = Task { for await e in source { c.yield(e) }; c.finish() }
