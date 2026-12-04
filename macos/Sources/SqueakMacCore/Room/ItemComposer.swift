@@ -1,0 +1,301 @@
+import Foundation
+
+// The logic of `ItemComposer` (spec 25.12): the one composer a person writes to a Duck with while looking at an item (a
+// canvas, a file, an image, changes, an expanded tool), docked under the item. Spec 27.8 hosts the same composer in a
+// floating glass Quick message panel, so nothing here knows which host draws it: the host is a style, never a rule.
+//
+// Pure, and the surface only draws it. Who the message goes to and whether it may go come from what the daemon says about
+// the Duck (`PondDuck`: open, its chat, its `chatStatus`) and its chat (`ChatsRules.canSend`); the view adds nothing.
+
+/// Where the composer is drawn. The rules are the same in both; only the target line and the send keys differ.
+public enum ItemComposerHost: Sendable, Equatable {
+    /// Docked under an item tab: "To Upma".
+    case docked
+    /// The floating glass Quick message panel (27.8): "To Poppy \u{00B7} StuTalk", the Pond muted after the Duck.
+    case floating
+}
+
+/// A Duck as the composer sees it: the daemon's `PondDuck` plus the one thing only the chat knows, whether it takes a message.
+public struct ItemComposerDuck: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    public var pondId: String
+    public var pondName: String
+    /// The Duck's chat (host session id); nil for a Duck with none yet.
+    public var sessionId: String?
+    public var isOpen: Bool
+    public var activity: PondDuckActivity
+    /// The daemon's `chatStatus` words for the chat, when it has some.
+    public var statusLine: String?
+    /// `ChatsRules.canSend` of the Duck's chat: it offers sending and says where the reply goes. False with no chat.
+    public var chatTakesMessages: Bool
+    public var colourSeed: String
+    public var createdAt: Int64?
+    public var lastActiveAt: Int64?
+
+    public init(
+        id: String, name: String, pondId: String, pondName: String, sessionId: String?, isOpen: Bool = true,
+        activity: PondDuckActivity = .idle, statusLine: String? = nil, chatTakesMessages: Bool = true,
+        colourSeed: String? = nil, createdAt: Int64? = nil, lastActiveAt: Int64? = nil
+    ) {
+        self.id = id; self.name = name; self.pondId = pondId; self.pondName = pondName; self.sessionId = sessionId
+        self.isOpen = isOpen; self.activity = activity; self.statusLine = statusLine
+        self.chatTakesMessages = chatTakesMessages; self.colourSeed = colourSeed ?? id
+        self.createdAt = createdAt; self.lastActiveAt = lastActiveAt
+    }
+
+    /// From the roster's Duck. `chatTakesMessages` is the chat's rule, read by the caller from the session.
+    public init(_ duck: PondDuck, pondId: String, pondName: String, chatTakesMessages: Bool) {
+        self.init(
+            id: duck.id, name: duck.name, pondId: pondId, pondName: pondName, sessionId: duck.currentSessionId, isOpen: duck.isOpen,
+            activity: duck.activity, statusLine: duck.statusLine, chatTakesMessages: chatTakesMessages && duck.currentSessionId != nil,
+            colourSeed: duck.colourSeed, createdAt: duck.createdAt, lastActiveAt: duck.lastActiveAt)
+    }
+
+    /// A message may be sent to it: open, with a chat that takes one.
+    public var canReceive: Bool { isOpen && sessionId != nil && chatTakesMessages }
+    /// Newest first: the time it was last active, else created.
+    var recency: Int64 { max(lastActiveAt ?? 0, createdAt ?? 0) }
+}
+
+/// Where a message goes. The composer names it in the target line and the daemon-fed `canReceive` decides sending.
+public enum ItemComposerTarget: Sendable, Equatable {
+    case duck(ItemComposerDuck)
+    /// "New Duck in <Pond>" (the starter of 27.8; here it only says nothing can be sent until one is made).
+    case newDuck(pondId: String, pondName: String)
+
+    public var duck: ItemComposerDuck? { if case .duck(let d) = self { d } else { nil } }
+
+    /// "To Upma" docked; "To Poppy \u{00B7} StuTalk" floating (the Pond follows, muted by the view). Never an agent tag.
+    public func line(host: ItemComposerHost) -> String {
+        switch self {
+        case .duck(let d): host == .floating ? "To \(d.name) \u{00B7} \(d.pondName)" : "To \(d.name)"
+        case .newDuck(_, let pond): "New Duck in \(pond)"
+        }
+    }
+
+    /// The words of the line the view draws strongly (the Duck's name) and the part drawn muted (the Pond), so a floating
+    /// host can colour them apart without parsing `line`.
+    public func lineParts(host: ItemComposerHost) -> (lead: String, muted: String?) {
+        switch self {
+        case .duck(let d): host == .floating ? ("To \(d.name)", d.pondName) : ("To \(d.name)", nil)
+        case .newDuck(_, let pond): ("New Duck in \(pond)", nil)
+        }
+    }
+}
+
+public enum ItemComposerTargeting {
+    /// Who the composer addresses: a pick of the person while that Duck is still around, else the Duck that made or opened
+    /// the item, else the Duck whose tab the item was opened from, else the last Duck talked to in this Pond. With none of them,
+    /// the newest Duck that can take a message; with no Duck at all, a new one. A Duck that cannot receive stays the target
+    /// when it is the person's own pick or the item's own Duck (Send then says why not), never quietly swapped for another.
+    public static func resolve(
+        pondId: String, pondName: String, ducks: [ItemComposerDuck], picked: String? = nil, owner: String? = nil,
+        openedFrom: String? = nil, lastTalkedTo: String? = nil
+    ) -> ItemComposerTarget {
+        let here = ducks.filter { $0.pondId == pondId }
+        func found(_ id: String?) -> ItemComposerDuck? { id.flatMap { id in here.first { $0.id == id } } }
+        if let d = found(picked) { return .duck(d) }
+        if let d = found(owner) { return .duck(d) }
+        if let d = found(openedFrom), d.canReceive { return .duck(d) }
+        if let d = found(lastTalkedTo), d.canReceive { return .duck(d) }
+        if let d = here.filter(\.canReceive).max(by: { $0.recency < $1.recency }) { return .duck(d) }
+        return .newDuck(pondId: pondId, pondName: pondName)
+    }
+
+    /// The Ducks the target menu lists: every Duck of the Pond, open ones first, newest first inside each.
+    public static func choices(pondId: String, ducks: [ItemComposerDuck]) -> [ItemComposerDuck] {
+        let here = ducks.filter { $0.pondId == pondId }
+        return here.enumerated().sorted { a, b in
+            if a.element.isOpen != b.element.isOpen { return a.element.isOpen }
+            if a.element.recency != b.element.recency { return a.element.recency > b.element.recency }
+            return a.offset < b.offset
+        }.map(\.element)
+    }
+}
+
+/// What the person is looking at, offered with the message as a chip that can be removed (spec 25: "the canvas and its
+/// selected artboards or element, the file and its selected lines, the image"; 27.9 adds selected text, a window and a screenshot).
+public struct ItemContextChip: Sendable, Equatable, Identifiable {
+    public enum Kind: String, Sendable, Equatable { case canvas, file, lines, image, changes, tool, text, window, screenshot }
+    public var id: String
+    public var kind: Kind
+    /// The chip's words: "Landing page \u{00B7} Hero, Footer", "Sidebar.swift \u{00B7} lines 12\u{2013}30".
+    public var label: String
+
+    public init(id: String? = nil, kind: Kind, label: String) {
+        self.kind = kind; self.label = label; self.id = id ?? "\(kind.rawValue):\(label)"
+    }
+}
+
+/// What a send hands to the host: the words as the Duck reads them (the context chips first), the attachments, who, and
+/// whether the person asked to land in the Duck's chat afterwards (\u{2318}\u{21A9}).
+public struct ItemComposerSend: Sendable, Equatable {
+    public var target: ItemComposerDuck
+    public var text: String
+    public var attachments: [OutgoingAttachment]
+    public var context: [ItemContextChip]
+    public var opensChat: Bool
+}
+
+/// The composer's whole state, pure. `ItemComposerModel` (the Mac target) holds one and the view draws it.
+public struct ItemComposerState: Sendable, Equatable {
+    public var host: ItemComposerHost
+    public var target: ItemComposerTarget
+    public var text = ""
+    public private(set) var attachments = RoomAttachmentDraft()
+    public private(set) var chips: [ItemContextChip]
+    /// The dictation controller is listening or transcribing: Send waits, as in every composer.
+    public var dictating = false
+
+    public init(host: ItemComposerHost, target: ItemComposerTarget, chips: [ItemContextChip] = []) {
+        self.host = host; self.target = target; self.chips = chips
+    }
+
+    // MARK: Attachments (the Room composer's list, unchanged)
+
+    /// The tray's list, as the view holds it (the tray owns thumbnails and file reading; this decides what may be sent).
+    public mutating func setAttachments(_ draft: RoomAttachmentDraft) { attachments = draft }
+    public mutating func updateAttachments(_ change: (inout RoomAttachmentDraft) -> Void) { change(&attachments) }
+
+    // MARK: Chips: offered, removable, never added by this state on its own
+
+    public mutating func offer(_ chip: ItemContextChip) {
+        guard !chips.contains(where: { $0.id == chip.id }) else { return }
+        chips.append(chip)
+    }
+    public mutating func removeChip(_ id: String) { chips.removeAll { $0.id == id } }
+    /// The item changed (another tab, a new selection): its chips replace the old ones; the person's words stay.
+    public mutating func replaceChips(_ new: [ItemContextChip]) { chips = new }
+
+    // MARK: Sending
+
+    /// Why Send is off, in words for the tooltip and VoiceOver; nil when it may send.
+    public var disabledReason: String? {
+        switch target {
+        case .newDuck(_, let pond): return "There is no Duck in \(pond) yet."
+        case .duck(let d):
+            if !d.isOpen { return "\(d.name) is closed." }
+            if d.sessionId == nil { return "\(d.name) has no chat yet." }
+            if !d.chatTakesMessages { return "\(d.name) can't take a message right now." }
+        }
+        if dictating { return "Dictation is still listening." }
+        if attachments.preparing > 0 { return "Pictures are still being read." }
+        if !attachments.canSend(text: text) { return "Write a message first." }
+        return nil
+    }
+
+    public var canSend: Bool { disabledReason == nil }
+
+    /// The send for the host, or nil when it may not go. `opensChat` is \u{2318}\u{21A9}.
+    public func send(opensChat: Bool = false) -> ItemComposerSend? {
+        guard canSend, case .duck(let duck) = target else { return nil }
+        return ItemComposerSend(
+            target: duck, text: ItemComposerMessage.body(text, context: chips), attachments: attachments.items, context: chips,
+            opensChat: opensChat)
+    }
+
+    /// After a successful send: the words and attachments go; the chips stay while the item is still what is looked at.
+    public mutating func sent() {
+        text = ""
+        attachments.clear()
+    }
+
+    public var targetLine: String { target.line(host: host) }
+}
+
+public enum ItemComposerMessage {
+    /// The words the Duck reads: a neutral first line per chip ("Looking at: ..."), a blank line, then what was typed.
+    /// With no chips, the typed text exactly.
+    public static func body(_ text: String, context: [ItemContextChip]) -> String {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !context.isEmpty else { return typed }
+        let lines = context.map { "Looking at: \($0.label)" }.joined(separator: "\n")
+        return typed.isEmpty ? lines : lines + "\n\n" + typed
+    }
+}
+
+/// The strip above the docked composer: "Upma is working\u{2026}", its short reply and Open chat. Read from the Duck's daemon
+/// status; the Mac keeps the item on screen and the Duck's detail stays in its chat.
+public struct ItemComposerProgress: Sendable, Equatable {
+    public enum Phase: Sendable, Equatable {
+        case sending
+        case working
+        case needsYou
+        case replied
+    }
+    public var phase: Phase
+    public var text: String
+    /// Open chat is offered for everything but a bare send in flight.
+    public var offersOpenChat: Bool
+    /// The strip fades after this long once the Duck has replied; nil while it is still going.
+    public var hidesAfter: TimeInterval?
+
+    /// `sentTo` is the Duck the last message from this composer went to (nil: none sent, or the strip was dismissed);
+    /// `reply` the short reply the host reports for the Duck's turn. The strip only follows a message sent from here.
+    public static func make(duck: ItemComposerDuck?, sentTo: String?, reply: String?) -> ItemComposerProgress? {
+        guard let duck, sentTo == duck.id else { return nil }
+        switch duck.activity {
+        case .working:
+            return ItemComposerProgress(phase: .working, text: "\(duck.name) is working\u{2026}", offersOpenChat: true, hidesAfter: nil)
+        case .needsYou:
+            return ItemComposerProgress(phase: .needsYou, text: "\(duck.name) needs you", offersOpenChat: true, hidesAfter: nil)
+        case .error:
+            return ItemComposerProgress(phase: .needsYou, text: "\(duck.name) hit a problem", offersOpenChat: true, hidesAfter: nil)
+        case .idle:
+            let said = reply?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if said.isEmpty { return ItemComposerProgress(phase: .sending, text: "Sent to \(duck.name)", offersOpenChat: false, hidesAfter: 2) }
+            return ItemComposerProgress(phase: .replied, text: said, offersOpenChat: true, hidesAfter: nil)
+        }
+    }
+}
+
+/// What an item tab offers the composer: the chip for what is on screen, and the Duck that made or opened it. Only what
+/// identity says; a selection inside the item (artboards, lines) is added by the viewer as more chips with `offer`.
+public enum ItemComposerItem {
+    /// The chip for the item itself; nil for tabs that are not an item to look at (a Duck, a Task preview).
+    public static func chip(for item: TabItem) -> ItemContextChip? {
+        func name(_ path: String) -> String { (path as NSString).lastPathComponent }
+        switch item.kind {
+        case .file:
+            guard let source = item.fileSource else { return nil }
+            let file = name(source.path)
+            let isImage = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "svg"].contains((file as NSString).pathExtension.lowercased())
+            return ItemContextChip(id: "item:\(item.id)", kind: isImage ? .image : .file, label: file)
+        case .diff:
+            guard let source = item.diffSource, let path = source.path else { return nil }
+            return ItemContextChip(id: "item:\(item.id)", kind: .changes, label: "Changes \u{00B7} \(name(path))")
+        case .reviewAll:
+            return ItemContextChip(id: "item:\(item.id)", kind: .changes, label: "All changes")
+        case .artifact:
+            guard let source = ArtifactTabID.parse(item.id) else { return nil }
+            return ItemContextChip(id: "item:\(item.id)", kind: .canvas, label: name(source.path))
+        case .tool:
+            guard let tool = item.railTool else { return nil }
+            return ItemContextChip(id: "item:\(item.id)", kind: .tool, label: tool.title)
+        case .notebook:
+            return ItemContextChip(id: "item:\(item.id)", kind: .tool, label: RailTool.notebook.title)
+        case .duckling, .duck, .task:
+            return nil
+        }
+    }
+
+    /// The Duck that made or opened the item, by what the tab itself knows: a diff's chat, a duckling's parent. Nil when
+    /// identity says none (a file, a canvas): the composer then falls to the Duck the item was opened from, then the last
+    /// Duck talked to. `duckOfSession` maps a chat's host session id to its Duck id.
+    public static func owner(of item: TabItem, duckOfSession: (String) -> String?) -> String? {
+        switch item.kind {
+        case .diff, .reviewAll: item.diffSource.flatMap { duckOfSession($0.session) }
+        case .duckling: item.parentDuck ?? item.ducklingSource.flatMap { duckOfSession($0.session) }
+        default: nil
+        }
+    }
+
+    /// Every item tab gets the composer; a Duck's own chat has its own, and a Task preview is not a tab.
+    public static func hosts(_ item: TabItem) -> Bool {
+        switch item.kind {
+        case .file, .artifact, .diff, .reviewAll, .notebook, .tool, .duckling: true
+        case .duck, .task: false
+        }
+    }
+}

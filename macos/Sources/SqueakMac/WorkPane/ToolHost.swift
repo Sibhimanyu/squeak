@@ -68,7 +68,7 @@ struct ToolHost: View {
     /// The popout shows the preview only once something is picked (it grows then); the tab always has the room.
     @ViewBuilder private var preview: some View {
         if let selection, let workspace = model.pondWorkspace {
-            PondItemPage(item: selection, workspace: workspace)
+            PondItemPage(item: selection, workspace: workspace, composer: false)
                 .frame(width: container == .popout ? CGFloat(ToolPopoutMetrics.previewWidth) - 1 : nil)
                 .frame(maxWidth: container == .popout ? nil : .infinity)
         } else if container == .tab {
