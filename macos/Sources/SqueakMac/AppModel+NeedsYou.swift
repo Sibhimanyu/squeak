@@ -29,7 +29,9 @@ extension AppModel {
     func openNeedsYou(pond key: String, items: [NeedsYouItem]) {
         switch PondNeedsYou.target(items) {
         case .nothing: break
-        case .chat(let chat): openFromPond(chat, pond: key, page: PondCentreStore.shared.page(of: key))
+        case .chat(let chat):
+            pinNeedsYouQuestion(chat.hostSessionId)
+            openFromPond(chat, pond: key, page: PondCentreStore.shared.page(of: key))
         case .list:
             PondScopeRequest.shared.ask(.needsYou, pond: key)
             WorkbenchNav.openProject(self, key: key)

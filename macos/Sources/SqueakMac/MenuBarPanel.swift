@@ -5,7 +5,7 @@ import SwiftUI
 
 /// The menu-bar panel's window: borderless, clear, with its own real window shadow. SwiftUI's
 /// `MenuBarExtra` cut the system shadow under a tiny corner mask, leaving a square patch behind the
-/// rounded corners; a panel we own shadows the 24pt shape `PanelSurface` draws. It can become key
+/// rounded corners; a panel we own shadows the 24pt shape `DeskGlass` draws. It can become key
 /// (search, the composer's fields) without activating Squeak, like the quick composer's panel.
 final class MenuPanel: NSPanel {
     var onEscape: (() -> Void)?
@@ -42,7 +42,7 @@ final class MenuHostingView<Content: View>: NSHostingView<Content> {
 }
 
 /// Squeak's status item and the panel it opens: the duck (and the needs-you count, awake countdown and
-/// update dot, drawn by `MenuBarIcon`) in the menu bar, and a click toggles `PopoverView`.
+/// update dot, drawn by `MenuBarIcon`) in the menu bar, and a click toggles `DeskGlance`.
 @MainActor
 final class MenuBarController: NSObject {
     static let shared = MenuBarController()
@@ -55,7 +55,7 @@ final class MenuBarController: NSObject {
     private var workspaceObservers: [NSObjectProtocol] = []
     private var awakeTask: Task<Void, Never>?
     /// The size SwiftUI last asked the panel to be.
-    private var wanted = CGSize(width: PopoverMetrics.width, height: 520)
+    private var wanted = CGSize(width: DeskGlanceMetrics.width, height: 520)
 
     var isOpen: Bool { panel?.isVisible == true }
 
@@ -145,7 +145,7 @@ final class MenuBarController: NSObject {
         p.isReleasedWhenClosed = false
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         p.onEscape = { [weak self] in self?.close() }
-        let host = MenuHostingView(rootView: PopoverView().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
+        let host = MenuHostingView(rootView: DeskGlance().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
         host.sizingOptions = [.intrinsicContentSize]
         host.onWantedSize = { [weak self] size in self?.resize(to: size) }
         p.contentView = host
