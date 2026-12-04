@@ -77,6 +77,8 @@ interface PondCache {
 
 const DIFF_BATCH = 3;
 const GIT_ID = "git:";
+/** How long a folder's dirty answer is reused (ms): short, so a new edit or a closed chat shows within a refresh. */
+const DIRTY_MEMO_MS = 3000;
 /** How many Pond checks (merge and removal) run Git at once. */
 const CHECK_CONCURRENCY = 2;
 /** Names in `.git` whose change means a fetch, a merge or a new branch tip: the only ones worth a check. */
@@ -101,6 +103,10 @@ export class PondStreams {
   private readonly cache = new Map<string, PondCache>();
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly retired = new Map<string, Retired>();
+  /** "Merged and had work" per (repository, branch, branch tip, base tip): same tips, same answer, no git again. */
+  private readonly landedMemo = new Map<string, boolean>();
+  /** Per folder: was it dirty when last asked (read again after a few seconds). */
+  private readonly dirtyMemo = new Map<string, { at: number; dirty: boolean }>();
   private readonly listeners: Array<(pondId: string) => void> = [];
   private readonly watched = new Map<string, PondWatch>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
@@ -362,6 +368,7 @@ export class PondStreams {
       if (w.bare || w.prunable || !w.branch || taken.has(w.path) || rowBranches.has(w.branch)) continue;
       known.push({ branch: w.branch, path: w.path, createdAt: createdAt(w.path) });
     }
+    await this.dropLanded(project, known);
     const dirs = [...rows.filter((w) => w.state !== "archived").map((w) => w.path), ...known.map((k) => k.path)];
     const counts = new Map<string, { added: number; removed: number }>();
     for (let i = 0; i < dirs.length; i += DIFF_BATCH) {
@@ -373,6 +380,86 @@ export class PondStreams {
       );
     }
     this.cache.set(pondId, { at: this.now(), known, counts });
+  }
+
+  /**
+   * Takes out of `known` the working copies whose branch already landed in `origin/<default>` (tip reachable from it,
+   * a tip equal to it included) and that hold nothing: clean, and no chat running in the folder. A branch that never
+   * had a commit of its own (a fresh one at the base) stays: `hadWork`. Never fetches; it reads the refs as they are.
+   */
+  private async dropLanded(project: ProjectRow, known: KnownCopy[]): Promise<void> {
+    if (known.length === 0) return;
+    const root = project.rootPath;
+    const base = await this.baseTipOf(project);
+    if (!base) return;
+    if (this.landedMemo.size > 2000) this.landedMemo.clear();
+    const merged: KnownCopy[] = [];
+    for (const k of known) {
+      const tip = await this.tipOf(root, `refs/heads/${k.branch}`);
+      if (!tip) continue;
+      const memoKey = `${root}\0${k.branch}\0${tip}\0${base}`;
+      let landed = this.landedMemo.get(memoKey);
+      if (landed === undefined) {
+        landed = (await this.isAncestor(root, tip, base)) && (await this.hadWork(project, k.branch));
+        this.landedMemo.set(memoKey, landed);
+      }
+      if (landed) merged.push(k);
+    }
+    const hide = new Set<string>();
+    for (let i = 0; i < merged.length; i += DIFF_BATCH) {
+      await Promise.all(
+        merged.slice(i, i + DIFF_BATCH).map(async (k) => {
+          if (this.hasChat(k.path)) return;
+          if (!(await this.isDirty(k.path))) hide.add(k.path);
+        }),
+      );
+    }
+    for (let i = known.length - 1; i >= 0; i--) if (hide.has(known[i]!.path)) known.splice(i, 1);
+  }
+
+  /** The tip of `origin/<default>` (the local default only when there is no remote one): what "merged" is measured against. */
+  private async baseTipOf(project: ProjectRow): Promise<string | null> {
+    for (const ref of [`refs/remotes/origin/${project.defaultBranch}`, `refs/heads/${project.defaultBranch}`]) {
+      const tip = await this.tipOf(project.rootPath, ref);
+      if (tip) return tip;
+    }
+    return null;
+  }
+
+  private async tipOf(repo: string, ref: string): Promise<string | null> {
+    try {
+      return (await this.runGit(repo, ["rev-parse", "--verify", "--quiet", ref])).trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async isAncestor(repo: string, tip: string, base: string): Promise<boolean> {
+    try {
+      await this.runGit(repo, ["merge-base", "--is-ancestor", tip, base]);
+      return true;
+    } catch {
+      return false; // not an ancestor, or git could not say: shown, never a guess
+    }
+  }
+
+  /** Uncommitted changes (tracked or not). Unreadable counts as dirty. A clean answer is kept while the folder is unchanged. */
+  private async isDirty(dir: string): Promise<boolean> {
+    const held = this.dirtyMemo.get(dir);
+    if (held && this.now() - held.at < DIRTY_MEMO_MS) return held.dirty;
+    let dirty: boolean;
+    try {
+      dirty = (await this.runGit(dir, ["status", "--porcelain"])).trim() !== "";
+    } catch {
+      dirty = true;
+    }
+    this.dirtyMemo.set(dir, { at: this.now(), dirty });
+    return dirty;
+  }
+
+  /** A chat that is not archived runs in this folder. */
+  private hasChat(dir: string): boolean {
+    return this.o.store.listSessions().some((s) => s.cwd === dir && !s.archivedAt);
   }
 
   /** Main first, then the Pond's live Streams by `lastActiveAt` newest first (ties: oldest created first). */
