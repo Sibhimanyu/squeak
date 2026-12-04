@@ -229,7 +229,7 @@ struct WorkbenchSidebar: View {
 
     // Navigation lives in the window overlay so hiding this pane preserves its history.
     private var topBar: some View {
-        Color.clear.frame(height: MacLayoutPreference.shared.isNew ? CGFloat(PondBarMetrics.height) : Metrics.header).background(WindowDragArea())
+        Color.clear.frame(height: CGFloat(PondBarMetrics.height)).background(WindowDragArea())
     }
 
 
@@ -702,11 +702,10 @@ private struct FoldRow: View {
 
     /// The count's slot, 24pt wide for the glyphs so a row never changes size: needs-you badge wins, then the working
     /// glyph, then the error mark; idle (or no rollup) is the count.
-    private var newLayout: Bool { MacLayoutPreference.shared.isNew }
     private var newMarkSet: PondRowMarks { PondRowMarks.of(needsYou: max(needs, rollup?.needsYou ?? 0), unread: unreadCount) }
     private var hasNewMarks: Bool { newMarkSet.needsYou || newMarkSet.badge != nil }
 
-    /// New layout: the amber triangle when something waits on you, and a duck-yellow badge with the unread count.
+    /// The amber triangle when something waits on you, and a duck-yellow badge with the unread count.
     @ViewBuilder private var newMarks: some View {
         let m = newMarkSet
         if m.needsYou { StatusMark(kind: .waiting(count: nil), color: Theme.warning, size: 16).help("Waiting on you") }
@@ -750,10 +749,8 @@ private struct FoldRow: View {
             WorkingGlyph(slot: 24, alignment: .center, grid: .compact).padding(.leading, 6)
         case .error:
             markButton(StatusMark(kind: .failed, color: Theme.negative, size: 13), fallback: "A chat failed")
-        case .count(let n):
-            // New layout: the one number on a Pond row is the yellow "For you" badge; a grey count would mean something else.
-            if !newLayout { Text("\(n)").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.subtle) }
-        case nil:
+        case .count, nil:
+            // The one number on a Pond row is the yellow "For you" badge; a grey count would mean something else.
             EmptyView()
         }
     }
@@ -801,8 +798,8 @@ private struct FoldRow: View {
                         Image(nsImage: icon).resizable().scaledToFill().frame(width: 26, height: 26)
                             .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                             .padding(-3).frame(width: 20, height: 20)
-                    } else if newLayout, pondId != nil {
-                        // New layout (DESIGN.md 8.12): the pond's own colour as a 26 pt tile carrying its initial (an image icon
+                    } else if pondId != nil {
+                        // DESIGN.md 8.12: the pond's own colour as a 26 pt tile carrying its initial (an image icon
                         // above still fills the same tile). The initial reads against the accent (`bg`), or `ink` on the soft tint.
                         let accented = pondId.map { pondsModel.accentSeed(forPondId: $0) != nil } ?? false
                         Text(glyph ?? "").font(.system(size: 14, weight: .bold)).foregroundStyle(accented ? Theme.bg : Theme.ink)
@@ -832,8 +829,8 @@ private struct FoldRow: View {
                 if depth == 0, let badge { Text(verbatim: badge).font(Typo.meta).foregroundStyle(Theme.subtle).lineLimit(1).fixedSize() }
                 if depth == 0, let roomMark { roomUnread(roomMark) }
                 // An open pond shows its chats, each with its own mark: the rollup would only repeat them.
-                if depth == 0, newLayout { newMarks }
-                if depth == 0, folded || count != nil, !(newLayout && hasNewMarks) { pondMark }
+                if depth == 0 { newMarks }
+                if depth == 0, folded || count != nil, !hasNewMarks { pondMark }
                 if hostBadge { HostMarker(size: 12) }
                 if pinned { Lucide(.pin, size: 11, color: Theme.subtle).accessibilityLabel("Pinned") }
                 Spacer(minLength: 0)

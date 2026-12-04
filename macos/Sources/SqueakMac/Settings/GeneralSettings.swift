@@ -7,7 +7,6 @@ struct GeneralSettings: View {
     @Environment(SettingsModel.self) private var settings
     private let hotKeys = HotKeyCenter.shared
     private let floatingDuck = FloatingDuckController.shared
-    private let layoutPreference = MacLayoutPreference.shared
     @State private var loginOn = LoginItem.isEnabled
     @State private var loginError: String?
 
@@ -43,11 +42,6 @@ struct GeneralSettings: View {
                 .disabled(model.captureMode || model.demoMode)
                 LabeledContent("Show or hide duck", value: "⌃⌥ H")
                 if let error = hotKeys.duckShortcutError { SectionFootnote(error) }
-            }
-            SettingsCard(title: "Layout", subtitle: "Choose how the window is laid out.", symbol: "rectangle.3.group") {
-                Toggle(isOn: Binding(get: { !layoutPreference.isNew }, set: { layoutPreference.isNew = !$0 })) {
-                    SettingsControlLabel(title: "Classic layout", detail: "The earlier layout with tabs, the inspector and the bottom dock.")
-                }
             }
             SettingsCard(title: "Disk", subtitle: "Streams leave folders and branches behind. See them with their sizes and clean up what is safe.", symbol: "internaldrive") {
                 Button("Clean up disk\u{2026}") { DiskCleanupCenter.shared.open() }.buttonStyle(SecondaryButtonStyle())

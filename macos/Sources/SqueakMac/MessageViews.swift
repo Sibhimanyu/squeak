@@ -59,10 +59,6 @@ struct MessageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.pathLinker) private var linker
 
-    /// A picture's path as Conductor's token names it (relative to the chat's folder) made absolute.
-    private func absolute(_ path: String) -> String {
-        path.hasPrefix("/") ? path : ((linker?.cwd).map { $0 + "/" + path } ?? path)
-    }
     private var pictures: (words: String, paths: [String]) { ImageAttachments.split(message.text) }
 
     var body: some View {
@@ -83,19 +79,11 @@ struct MessageView: View {
                 HistoryEditor(handle: history)
             } else { UserBubbleLayout(id: message.id, content: message.text.hashValue) {
                 VStack(alignment: .leading, spacing: 8) {
-                    // New layout: the pictures stay where they were typed, as the composer's chips (a click shows one).
-                    if MacLayoutPreference.shared.isNew, !pictures.paths.isEmpty {
+                    // The pictures stay where they were typed, as the composer's chips (a click shows one).
+                    if !pictures.paths.isEmpty {
                         InlineMessageText(text: message.text, folder: linker?.cwd)
                     } else {
-                    if !pictures.words.isEmpty || pictures.paths.isEmpty { Text(verbatim: pictures.words) }
-                    if !pictures.paths.isEmpty {
-                        PictureFlow {
-                            ForEach(Array(pictures.paths.enumerated()), id: \.offset) { _, path in
-                                StepImageView(path: absolute(path), caption: nil, card: false, maxHeight: PictureLayout.bubbleMaxHeight,
-                                              maxWidth: Metrics.workbenchColumn * CGFloat(Tokens.Workbench.userBubbleMaxFraction) - 28, alwaysShow: true)
-                            }
-                        }
-                    }
+                        Text(verbatim: pictures.words)
                     }
                 }
                     .font(Typo.reading).lineSpacing(CGFloat(Tokens.Workbench.readingLine - Tokens.Workbench.readingSize) - 3.6)
@@ -140,15 +128,14 @@ struct MessageView: View {
             } else {
                 MessageText(markdown: message.text, style: .reading)
             }
-            if let footer, !MacLayoutPreference.shared.isNew { TurnFooterView(footer: footer, messageText: message.text) }
-            // New layout: the actions row sits directly under the last line, left-aligned with the text. It always owns its
+            // The actions row sits directly under the last line, left-aligned with the text. It always owns its
             // height (only its opacity changes), so it never covers text and nothing jumps when it appears.
-            if let footer, MacLayoutPreference.shared.isNew {
+            if let footer {
                 MessageActionBar(footer: footer, messageText: message.text, overMessage: hovering, isNewest: isNewest)
                     .padding(.top, CGFloat(MessageActionBarState.gapAbove - 10))
             }
         }
-        .modifier(NewLayoutHover(active: footer != nil && MacLayoutPreference.shared.isNew, hovering: $hovering))
+        .modifier(NewLayoutHover(active: footer != nil, hovering: $hovering))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(layout != nil ? "\(agentName) is waiting for your answer" : "")
     }
@@ -263,41 +250,6 @@ struct UserBubbleShape: InsettableShape {
     func inset(by amount: CGFloat) -> UserBubbleShape { var s = self; s.inset += amount; return s }
 }
 
-/// "1m 19s · 4:03 PM", then Copy and a ⋯ menu, under a finished turn's last message (§8.10). Quiet by default
-/// (`subtle`, `footnote`); the two buttons come to `muted` on hover. Reserved height, so nothing jumps.
-struct TurnFooterView: View {
-    let footer: TurnFooter
-    /// This message's own text, for the Copy button.
-    let messageText: String
-    @State private var copied = false
-
-    var body: some View {
-        HStack(spacing: 8) {
-            let line = footer.line { $0.formatted(date: .omitted, time: .shortened) }
-            if !line.isEmpty { Text(verbatim: line).font(Typo.footnote).monospacedDigit().foregroundStyle(Theme.subtle) }
-            Button { copy(messageText) } label: {
-                Lucide(copied ? .check : .copy, size: 14, color: Theme.muted).frame(width: 24, height: 24).contentShape(Rectangle())
-            }
-            .buttonStyle(.squeakPlain).help("Copy this message").accessibilityLabel("Copy this message")
-            SqueakMenu {
-                Button("Copy whole turn") { copy(footer.turnText) }
-            } label: {
-                Lucide(.ellipsis, size: 14, color: Theme.muted).frame(width: 24, height: 24).contentShape(Rectangle())
-            }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help("More").accessibilityLabel("More")
-            Spacer(minLength: 0)
-        }
-        .frame(height: 24)
-    }
-
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        copied = true
-        Task { try? await Task.sleep(for: .seconds(1.5)); copied = false }
-    }
-}
-
 /// Proposes a bubble width from the centered row, never the surrounding ScrollView's viewport. The bubble's height is a
 /// pure function of its text and width, so it is measured once per (message id, text, width) (`TextHeightCache`) and a
 /// relayout of the stack at the same width never typesets the text again.
@@ -341,28 +293,15 @@ struct SteerCard: View {
 
     @Environment(\.pathLinker) private var linker
     private var parts: (words: String, paths: [String]) { ImageAttachments.split(text) }
-    private func absolute(_ path: String) -> String {
-        path.hasPrefix("/") ? path : ((cwd ?? linker?.cwd).map { $0 + "/" + path } ?? path)
-    }
     private var waiting: Bool { if case .waiting = state { true } else { false } }
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 3) {
             VStack(alignment: .leading, spacing: 6) {
-                if MacLayoutPreference.shared.isNew, !parts.paths.isEmpty {
-                    InlineMessageText(text: text, folder: cwd ?? linker?.cwd, font: Typo.body, color: waiting ? Theme.muted : Theme.ink)
-                } else {
-                if !parts.words.isEmpty {
-                    Text(verbatim: parts.words).font(Typo.body).foregroundStyle(waiting ? Theme.muted : Theme.ink).textSelection(.enabled)
-                }
                 if !parts.paths.isEmpty {
-                    PictureFlow {
-                        ForEach(Array(parts.paths.enumerated()), id: \.offset) { _, path in
-                            StepImageView(path: absolute(path), caption: nil, card: false, maxHeight: PictureLayout.steerMaxHeight,
-                                          maxWidth: 320, alwaysShow: true)
-                        }
-                    }
-                }
+                    InlineMessageText(text: text, folder: cwd ?? linker?.cwd, font: Typo.body, color: waiting ? Theme.muted : Theme.ink)
+                } else if !parts.words.isEmpty {
+                    Text(verbatim: parts.words).font(Typo.body).foregroundStyle(waiting ? Theme.muted : Theme.ink).textSelection(.enabled)
                 }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)

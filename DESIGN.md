@@ -1271,7 +1271,7 @@ pinned header and footer. Reduce Transparency uses an opaque `sidebar` ground.
   New chat (⌘N), search (⌘F on Chats), Settings (⌘,) and Escape retain keyboard access. In the new layout Esc steps back (section 8.12).
   Chat details and New chat use the same inset, surfaces and button styles.
 
-### 8.12 New layout (owner-approved 2026-11-25; the default; Settings > This Mac > General > "Classic layout" switches back)
+### 8.12 New layout (owner-approved 2026-11-25; the only layout, the Classic layout setting was removed)
 
 The window is redesigned from Squeak's own model: a Pond is a place, Ducks are teammates you see as faces, and what a Duck
 produces sits beside its chat. The new layout is the default for everyone who has not chosen; the classic layout stays exactly as it was and is optional. Anyone who explicitly chose keeps their choice. The setting is read through

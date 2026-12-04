@@ -73,7 +73,7 @@ Open Settings with ⌘, or from the menu bar. Esc or Back returns to your chats.
 - **Extensions** — Telegram, Zoho Cliq, Phone calls, Conductor and RasanAI have their own pages when added. The overview also manages external Claude Code and Codex.
 - **About** — Version and Sparkle updates. Automatic checks are on by default. Automatic downloads are optional.
 
-The new layout is the default. Use **Settings › This Mac › General › Classic layout** to switch to the earlier layout.
+The Mac app has one layout (the Classic layout setting is gone).
 Squeak keeps an explicit layout choice across launches.
 
 Add-ons: core knows no host app. `Addons/Conductor/` (a SwiftPM target, linked in every build) is the Conductor

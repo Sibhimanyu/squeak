@@ -6,7 +6,7 @@ import SqueakMacCore
     let project: NativeProject
 
     init?(pond: String) {
-        guard MacLayoutPreference.shared.isNew, let project = PondsModel.shared.native(key: pond),
+        guard let project = PondsModel.shared.native(key: pond),
               !project.id.isEmpty else { return nil }
         if let waiting = PondsModel.shared.pond(key: pond), PondStates.isGreyedRow(waiting) { return nil }
         self.pond = pond

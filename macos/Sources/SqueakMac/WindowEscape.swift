@@ -32,7 +32,6 @@ enum WindowEscape {
         let name = String(describing: type(of: window))
         guard window.styleMask.contains(.titled), !(window is NSPanel), window.sheetParent == nil, !name.contains("Popover") else { return false }
         let model = AppModel.shared
-        let isNew = MacLayoutPreference.shared.isNew
         // `Screen` is the one answer to which Pond and page are on screen; Settings and other pages are `.other`.
         let screen = model.screen
         var page = EscapeRule.Page.other
@@ -42,7 +41,7 @@ enum WindowEscape {
         default: break
         }
         let step = EscapeRule.step(
-            isNewLayout: isNew, overlayOpen: window.attachedSheet != nil,
+            overlayOpen: window.attachedSheet != nil,
             page: page, turnRunning: false)
         if window.attachedSheet == nil, case .item = screen.shows, let pond = screen.workspacePond {
             model.escapeCentre(pond: pond)

@@ -193,8 +193,7 @@ final class AppModel {
                 hasWorkspace: workspace != nil, hasDuckRow: DuckAvatarRowView.isAvailable(pond: pond, in: PondsModel.shared),
                 page: Navigator.shared.page(of: pond), item: workspace.flatMap { tabStore.currentPondItem($0.project.id) })
         }
-        let inputs = ScreenInputs(base: baseLocation, artifactLayer: location.isArtifact, focusPond: focusPond, chat: chat,
-                                  newLayout: MacLayoutPreference.shared.isNew, facts: facts)
+        let inputs = ScreenInputs(base: baseLocation, artifactLayer: location.isArtifact, focusPond: focusPond, chat: chat, facts: facts)
         if let c = screenCache, c.inputs == inputs { return c.screen }
         let s = Screen.resolve(inputs)
         screenCache = (inputs, s)

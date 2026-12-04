@@ -24,9 +24,9 @@ import SqueakMacCore
 /// The new layout's gate and the ways into the rail's popouts. A popout opens only through these, and only from something a
 /// person (or a Duck they asked) opened, never from data changing.
 @MainActor enum WorkPaneActions {
-    /// The new layout shows this chat as a Duck view (rail, work pane, no tabs or dock).
+    /// A chat shows as a Duck view (rail, work pane, no tabs or dock).
     static func isDuckView(_ session: HostSession?) -> Bool {
-        guard MacLayoutPreference.shared.isNew, let session, let pond = PondsModel.shared.key(of: session) else { return false }
+        guard let session, let pond = PondsModel.shared.key(of: session) else { return false }
         return DuckAvatarRowView.isAvailable(pond: pond, in: PondsModel.shared)
     }
 
@@ -38,7 +38,7 @@ import SqueakMacCore
     static func pondScope(model: AppModel) -> PondWorkScope? {
         guard let key = pondPageKey(model: model), let project = PondsModel.shared.native(key: key) else { return nil }
         if let waiting = PondsModel.shared.pond(key: key), PondStates.isGreyedRow(waiting) { return nil }
-        guard WorkPaneScopeRule.pondScope(isNewLayout: MacLayoutPreference.shared.isNew, onPondPage: true, hasLocalFolder: !project.rootPath.isEmpty) else { return nil }
+        guard WorkPaneScopeRule.pondScope(onPondPage: true, hasLocalFolder: !project.rootPath.isEmpty) else { return nil }
         return PondWorkScope(key: key, projectId: project.id, name: PondsModel.shared.name(key: key), root: project.rootPath)
     }
 
