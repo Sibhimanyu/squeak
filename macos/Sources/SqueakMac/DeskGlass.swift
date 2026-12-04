@@ -11,7 +11,6 @@ enum DeskGlassStyle {
     /// A panel's corner radius: large and continuous, as the mock's 24 pt squircle.
     static let panelRadius: CGFloat = 24
     /// A small glass chip or bubble.
-    static let chipRadius: CGFloat = 12
     /// The scale a surface opens from.
     static let openScale: CGFloat = 0.96
 }

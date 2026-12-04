@@ -55,7 +55,7 @@ struct DeskGlance: View {
             .scrollBounceBehavior(.basedOnSize)
             .onPreferenceChange(DeskBandHeightKey.self) { contentHeight = $0 }
             .frame(height: bandHeight)
-            // 27.8 puts the Quick message composer here, pinned under the list.
+            // The Quick message composer, pinned under the list.
             DeskComposerSlot()
         }
         .frame(width: DeskGlanceMetrics.width)
@@ -88,8 +88,35 @@ private struct DeskBandHeightKey: PreferenceKey {
 
 /// Where the Quick message composer goes (27.8). Until that slice lands it holds only what was dropped on the floating duck
 /// (27.11), as removable chips; with nothing dropped nothing is drawn, so no control exists yet.
+/// The popout's Quick message (27.8 in the 27.3 slot): the same composer as the Quick message panel, one draft for the
+/// menu bar and the duck. Files dropped on the duck (27.11) land in its tray, so they go with the next message.
 struct DeskComposerSlot: View {
-    var body: some View { DeskDropChips() }
+    @MainActor static let state = QuickState()
+    @Environment(AppModel.self) private var model
+    private let drops = DeskAttachments.shared
+
+    var body: some View {
+        QuickComposerView(close: { MenuBarController.shared.close(); DuckPopoutController.shared.close() }, embedded: true)
+            .environment(Self.state)
+            .padding(.vertical, 6)
+            .overlay(alignment: .top) { Divider() }
+            .onAppear(perform: refresh)
+            .onReceive(NotificationCenter.default.publisher(for: .deskGlanceOpened)) { _ in refresh() }
+            .onChange(of: drops.pending.items) { _, _ in takeDrops() }
+    }
+
+    private func refresh() {
+        Self.state.prepare(model: model)
+        takeDrops()
+    }
+
+    /// Dropped files move into the composer's tray once, where they show and can be removed like any attachment.
+    private func takeDrops() {
+        let urls = drops.pending.items.map(\.url)
+        guard !urls.isEmpty else { return }
+        Self.state.composer.tray.add(urls)
+        drops.clear()
+    }
 }
 
 // MARK: Header and the ⋯ menu
