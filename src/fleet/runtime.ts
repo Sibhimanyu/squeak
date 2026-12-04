@@ -173,8 +173,8 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
       pondIdOf: options.pondIdOf,
     }),
     {
-      // Rebuilt when a source signals (a snapshot, a hook event); slices nothing signals are at most this stale.
-      staleAfterMs: 3000,
+      // No staleAfterMs: add-on fields, limits, awake and pond streams never call invalidate(), so a clean cache past the
+      // TTL must still rebuild. Waiters wake early on a snapshot or hook event; set one only once every source signals.
       onBuilt: () => {
         // Git remotes are read for what renders, off this request; the next read has them.
         if (options.projects) {
