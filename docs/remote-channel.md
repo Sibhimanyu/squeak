@@ -1087,3 +1087,27 @@ ttlMs}`. Nothing is stored in the Room. Clients send `here` about every 20 s (it
 - `GET /signals?pond=<id>` (members only) answers `{ here: [userId], typing: [userId], hereTtlMs, typingTtlMs }`: who
   is here and typing right now, so a client that just opened a Room starts from the current state. Expired entries are
   gone from the answer and swept from memory.
+
+## Live turn in parts (2026-12-04)
+
+The verbose live turn (`live/<handle>`, up to 50 steps of 4,000 characters) was rewritten whole whenever anything
+changed. A phone that lists the presence cap `liveparts` gets it in parts instead; without the cap the bytes are
+exactly as before.
+
+- Steps are cut into pages of `LIVE_PART_STEPS` (10) by global index (`total - steps.length + i`, over the newest
+  `LIVE_STEPS` window). The page holding the newest step is open and stays in the head; every earlier page is closed.
+- Each closed page is its own sealed `live` document `<handle>-p<turnTag>-<k>`, body `{v:1, key, turn, k, steps}`.
+  `turnTag` is six characters of the sha256 of the turn id (base64url), or `0` when the turn has no id. A page is
+  written only when its serialized steps change (it is not assumed immutable). The oldest page may be partial once the
+  window has slid.
+- The head stays at `live/<handle>` with the same shape, but `steps` holds only the open page, and a new optional
+  `parts: {turn, size: 10, from, pages: [{k, h}]}` names the closed pages: `from` is the global index of `steps[0]`
+  and `h` is eight characters of a hash of that page's serialized steps. A reader refetches a page only when its `h`
+  differs from the copy it holds. `total`, `state`, `turnId`, `seq`, `queue` and the `-h` history document are
+  unchanged.
+- Order: changed pages are written first, then the head; pages the head no longer names (slid out of the window, or of
+  an earlier turn) are deleted after it. A failed page write leaves the head unwritten that tick and it is retried on
+  the next, so the head never names a page that is not there.
+- Cleanup: stopping the watch, moving to another chat, or the phone dropping the cap deletes every page written. Once
+  per watch the Mac also lists the channel's `live` documents and deletes `<handle>-p...` leftovers from before a
+  restart. The mirror store's 30 minute `live` prune applies to pages too.

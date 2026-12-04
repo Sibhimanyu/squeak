@@ -39,6 +39,10 @@ export const LIVE_INTERVAL_MS = 1_000;
 export const QUIET_AFTER = 10;
 export const QUIET_EVERY = 5;
 export const LIVE_QUEUE_TEXT_CHARS = 2_000;
+/** The presence cap of a phone that reads the live turn in parts (docs/remote-channel.md, "Live turn in parts"). */
+export const LIVE_PARTS_CAP = "liveparts";
+/** Steps per page; pages are cut by the step's global index, so a page never changes shape as the turn grows. */
+export const LIVE_PART_STEPS = 10;
 /** The relay is loopback; a read slower than this is treated as unreadable so the turn still publishes. */
 const QUEUE_READ_TIMEOUT_MS = 4_000;
 /** A queue that cannot be read for a moment (the relay reconnecting) keeps showing the last one read this long. */
@@ -76,6 +80,21 @@ export interface LiveTurn {
    * list. `[]` means the queue is empty.
    */
   queue?: QueueItem[];
+  /**
+   * Present only for a phone with the `liveparts` cap: `steps` then holds just the open (newest) page, and the
+   * earlier ones are their own documents (`liveTurnPartDoc`). `from` is the global index of `steps[0]`; `pages`
+   * lists the closed pages in order with a hash of each page's steps, so a reader fetches only what changed.
+   */
+  parts?: { turn: string; size: number; from: number; pages: Array<{ k: number; h: string }> };
+}
+
+/** One closed page of the live turn's steps, its own sealed `live` document. */
+export interface LiveTurnPart {
+  v: 1;
+  key: string;
+  turn: string;
+  k: number;
+  steps: LiveTurn["steps"];
 }
 
 /** The live turn's history on its own, for a phone that reads it apart (`split`). */
@@ -163,10 +182,32 @@ export interface LiveTurnDependencies {
   clear: (handle: string) => Promise<void>;
   /** Whether the phone reads history apart (split). Absent: inline, as before. */
   split?: (() => boolean) | null;
+  /** Whether the phone reads the turn in parts (`liveparts`). Absent: one document, as before. */
+  parts?: (() => boolean) | null;
+  /** Writes one closed page (`liveTurnPartDoc`); needed for `parts`. */
+  writePart?: ((doc: string, part: LiveTurnPart) => Promise<void>) | null;
+  /** Deletes one page document. */
+  deletePart?: ((doc: string) => Promise<void>) | null;
+  /** The ids of the page documents stored for this handle (`<handle>-p...`), to sweep what a restart left behind. */
+  listParts?: ((handle: string) => Promise<string[]>) | null;
   /** The next number from the counter the snapshot uses. */
   seq?: (() => number) | null;
   /** The chat's Conductor queue; null when it cannot be read. */
   queue?: ((sessionKey: string) => Promise<QueueItem[] | null>) | null;
+}
+
+/** A short url-safe tag of a turn id: pages of an earlier turn are told apart by it. "0" when there is none. */
+export function liveTurnTag(turnId: string | null | undefined): string {
+  return turnId ? crypto.createHash("sha256").update(turnId).digest("base64url").slice(0, 6) : "0";
+}
+
+/** The `live` document id of one closed page of a turn. */
+export function liveTurnPartDoc(handle: string, turnTag: string, k: number): string {
+  return `${handle}-p${turnTag}-${k}`;
+}
+
+function shortHash(text: string): string {
+  return crypto.createHash("sha256").update(text).digest("base64url").slice(0, 8);
 }
 
 /** The history document's id beside the turn's. */
@@ -196,6 +237,10 @@ export class LiveTurnPublisher {
   /** Looks in a row that found the chat idle and nothing to write; any change, nudge or new watch resets it. */
   private quiet = 0;
   private skipped = 0;
+  /** Page documents written for the watched chat: id to the hash last written ("" forces a rewrite). */
+  private parts = new Map<string, string>();
+  /** Whether this watch has already swept page documents a restart left behind. */
+  private sweptParts = false;
   private lastQueue: { key: string; items: QueueItem[]; at: number } | null = null;
 
   constructor(deps: LiveTurnDependencies) {
@@ -210,6 +255,10 @@ export class LiveTurnPublisher {
     const previous = this.watched;
     this.watched = sessionKey;
     this.invalidate();
+    const orphaned = [...this.parts.keys()];
+    this.parts = new Map();
+    this.sweptParts = false;
+    for (const doc of orphaned) void this.dropPart(doc);
     if (previous) {
       void this.deps.clear(liveHandle(previous)).catch((error: unknown) => {
         logger.warn("live turn clear failed", { error: error instanceof Error ? error.message : String(error) });
@@ -239,6 +288,14 @@ export class LiveTurnPublisher {
     this.quiet = 0;
     this.last = "";
     this.lastHistory = "";
+    // The pages are rewritten too (the seal's format may have changed); their ids stay known for deletion.
+    for (const doc of this.parts.keys()) this.parts.set(doc, "");
+  }
+
+  private dropPart(doc: string): Promise<void> {
+    return (this.deps.deletePart?.(doc) ?? Promise.resolve()).catch((error: unknown) => {
+      logger.warn("live turn page delete failed", { error: error instanceof Error ? error.message : String(error) });
+    });
   }
 
   /** One look at the watched session; writes only what changed. Never throws. */
@@ -316,6 +373,23 @@ export class LiveTurnPublisher {
           ...(item.author ? { author: item.author } : {}),
         }));
       }
+      const pages = this.deps.parts?.() && this.deps.writePart ? paginate(turn) : null;
+      const wanted = new Map<string, { part: LiveTurnPart; h: string }>();
+      if (pages) {
+        const handle = liveHandle(key);
+        const tag = liveTurnTag(read?.turnId);
+        for (const [k, steps] of pages.closed) {
+          const h = shortHash(JSON.stringify(steps));
+          wanted.set(liveTurnPartDoc(handle, tag, k), { part: { v: 1, key, turn: tag, k, steps }, h });
+        }
+        turn.steps = pages.open;
+        turn.parts = {
+          turn: tag,
+          size: LIVE_PART_STEPS,
+          from: pages.from,
+          pages: [...wanted.values()].map(({ part, h }) => ({ k: part.k, h })),
+        };
+      }
       const serialized = JSON.stringify(turn);
       if (serialized === this.last) {
         if (!turn.working && !turn.queue?.length) this.quiet++;
@@ -323,13 +397,42 @@ export class LiveTurnPublisher {
         return;
       }
       this.quiet = 0;
+      // Pages first: the head must never name a page that is not there. A failed write throws, so the head
+      // is not written and the next tick tries again.
+      for (const [doc, { part, h }] of wanted) {
+        if (this.parts.get(doc) !== h) {
+          await this.deps.writePart!(doc, part);
+          this.parts.set(doc, h);
+        }
+      }
       const seq = this.deps.seq?.();
       await this.deps.write(liveHandle(key), seq === undefined ? turn : { ...turn, seq });
       // A watch that moved on while this was writing must not leave this behind.
-      if (this.watched === key) {
-        this.last = serialized;
-      } else {
+      if (this.watched !== key) {
+        const written = [...this.parts.keys()];
+        this.parts = new Map();
+        await Promise.all(written.map((doc) => this.dropPart(doc)));
         await this.deps.clear(liveHandle(key));
+        return;
+      }
+      this.last = serialized;
+      // Then the pages the head no longer names (and, once per watch, any a restart left in the store).
+      let stale = [...this.parts.keys()].filter((doc) => !wanted.has(doc));
+      if (pages && !this.sweptParts && this.deps.listParts) {
+        this.sweptParts = true;
+        const listed = await this.deps.listParts(liveHandle(key)).catch(() => [] as string[]);
+        stale = [...new Set([...stale, ...listed.filter((doc) => !wanted.has(doc))])];
+      }
+      for (const doc of stale) {
+        try {
+          await this.deps.deletePart?.(doc);
+          this.parts.delete(doc);
+        } catch (error) {
+          logger.warn("live turn page delete failed", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+          this.last = ""; // look again next tick
+        }
       }
     } catch (error) {
       logger.warn("live turn publish failed", { error: error instanceof Error ? error.message : String(error) });
@@ -377,4 +480,29 @@ export class LiveTurnPublisher {
 
 function clipText(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+/**
+ * The newest window's steps cut into pages of LIVE_PART_STEPS by global index (`total - steps.length + i`):
+ * the closed pages by number, and the open one (the page holding the newest step) as `open`, from index `from`.
+ */
+function paginate(turn: LiveTurn): { closed: Map<number, LiveTurn["steps"]>; open: LiveTurn["steps"]; from: number } {
+  const first = turn.total - turn.steps.length;
+  const closed = new Map<number, LiveTurn["steps"]>();
+  if (turn.steps.length === 0) {
+    return { closed, open: [], from: turn.total };
+  }
+  const openK = Math.floor((turn.total - 1) / LIVE_PART_STEPS);
+  let from = first;
+  turn.steps.forEach((step, i) => {
+    const k = Math.floor((first + i) / LIVE_PART_STEPS);
+    if (k === openK) {
+      return;
+    }
+    const page = closed.get(k) ?? [];
+    page.push(step);
+    closed.set(k, page);
+    from = first + i + 1;
+  });
+  return { closed, open: turn.steps.slice(from - first), from };
 }
