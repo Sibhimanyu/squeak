@@ -93,6 +93,47 @@ describe("one start answer", () => {
     }
   }
 
+  it("D3: a queued start the policy refuses never takes one of the hourly slots", async () => {
+    const A = mac("Sibhi");
+    const created = await A.createPond({ name: "Site", projectId: "p1", gitRemote: "git@github.com:a/s.git" });
+    const started: string[] = [];
+    A.setOwnerStarter(async (_p, r) => void started.push(r.memberId));
+    const from = { id: "person-member", name: "Aarav", role: "member" as const };
+    const ask = (key: string) =>
+      A.applyMemberAct(created.id, from, {
+        key,
+        start: { requestId: `r-${key}`, text: "go", agent: "claude", model: "m" },
+      } as never);
+    // Refused under Room-first, far more often than the hourly limit (10): nothing starts, nothing is counted.
+    await A.setPolicy(created.id, { startDucks: "room" });
+    for (let i = 0; i < 15; i++) await ask(`refused-${i}`);
+    expect(started).toEqual([]);
+    // Once the policy lets them, the whole hourly allowance is still there.
+    await A.setPolicy(created.id, { startDucks: "members" });
+    for (let i = 0; i < 10; i++) await ask(`ok-${i}`);
+    expect(started).toHaveLength(10);
+    await ask("one-too-many");
+    expect(started).toHaveLength(10);
+  });
+
+  it("D4: a queued start from a Viewer is dropped silently: no slot, no Duck, no request", async () => {
+    const A = mac("Sibhi");
+    const created = await A.createPond({ name: "Site", projectId: "p1", gitRemote: "git@github.com:a/s.git" });
+    await A.setPolicy(created.id, { startDucks: "members" });
+    const started: string[] = [];
+    A.setOwnerStarter(async (_p, r) => void started.push(r.memberId));
+    const viewer = { id: "person-viewer", name: "Vi", role: "viewer" as const };
+    for (let i = 0; i < 12; i++)
+      await expect(
+        A.applyMemberAct(created.id, viewer, {
+          key: `v-${i}`,
+          start: { requestId: `r${i}`, text: "go", agent: "claude", model: "m" },
+        } as never),
+      ).resolves.toBeUndefined();
+    expect(started).toEqual([]);
+    expect(inside(A).pond(created.id).requests ?? []).toEqual([]);
+  });
+
   it("the Owner's own device starts at once only when the answer is this-mac", async () => {
     const A = mac("Sibhi");
     const created = await A.createPond({ name: "Site", projectId: "p1", gitRemote: "git@github.com:a/s.git" });

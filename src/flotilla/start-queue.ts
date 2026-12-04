@@ -323,10 +323,12 @@ export class StartQueue {
         }).catch(() => undefined);
         return;
       }
-      // Disagreement D3 kept: the start slot is taken before the owner's policy check (`receiveStart` runs it).
+      // A start from a non-plain member (a Viewer, an unknown role) is dropped: nobody is waiting to be answered.
+      if (!isPlainMember(from)) return;
+      // The policy is checked first, as `receiveStart` asks it: a refused ask never takes one of the hourly slots.
+      if (this.host.startAnswer(pondId, from, { ask: true }).where === "refuse") return;
       // A repeat of a start that already ran takes no slot: the first Duck stands.
-      if (!isPlainMember(from) || (!this.keySeen(pondId, from.id, act.key) && !this.takeStartSlot(pondId, from.id)))
-        return;
+      if (!this.keySeen(pondId, from.id, act.key) && !this.takeStartSlot(pondId, from.id)) return;
       await this.receiveStart(pondId, from, {
         ...(act.key ? { key: act.key } : {}),
         id: r.requestId,

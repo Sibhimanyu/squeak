@@ -26,7 +26,6 @@ import { OWN_THREADS_OFF } from "./sentences.js";
  * module adds is the Mac side of the question (is the project held, can it be cloned, which Mac runs it) and the
  * differences between the paths, each pinned in `start-decision.test.ts`:
  *
- *  - D3: `StartQueue.applyMemberAct` takes the start slot before the policy check (not here; the ordering is the queue's).
  *  - D4: a Viewer or unknown role is refused on every path, but the sentence and the checks that come first differ:
  *    `person`/`agent`/`request` say VIEWERS_CANT_START, `replay` says the policy's own sentence; only `person`
  *    asks whether the project is held.
