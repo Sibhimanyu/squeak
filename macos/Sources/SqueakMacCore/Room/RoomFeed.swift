@@ -121,6 +121,8 @@ public struct RoomFeed: Sendable, Equatable {
                 if incoming.version < held.version { return }
                 if incoming.version == held.version && job.updatedAt <= jobs[i].updatedAt { return }
                 jobs[i] = job; jobLocal[job.id] = nil
+                // A press on a split card's child moment is kept under the child's id: the parent's next version ends it too.
+                if let child = held.momentTaskId { jobLocal[child] = nil }
                 return
             }
             if job.updatedAt >= jobs[i].updatedAt {
