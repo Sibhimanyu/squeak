@@ -305,7 +305,21 @@
           "failed": 0,
           "label": "swift test"
         },
-        "summary": "The footer fits at every width."
+        "summary": "The footer fits at every width.",
+        "artifacts": [
+          {
+            "id": "a1b2c3d4e5f60718",
+            "kind": "canvas",
+            "title": "Footer options",
+            "openPath": "/Users/sam/app/canvases/footer-options.canvas"
+          },
+          {
+            "id": "0718a1b2c3d4e5f6",
+            "kind": "screenshot",
+            "title": "footer-640",
+            "openPath": "/Users/sam/app/shots/footer-640.png"
+          }
+        ]
       },
       "decisions": [],
       "outcome": "Done",

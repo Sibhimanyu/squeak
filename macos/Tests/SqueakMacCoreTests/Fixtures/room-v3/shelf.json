@@ -1,0 +1,34 @@
+{
+  "shelf": [
+    {
+      "id": "release:task-release",
+      "kind": "release",
+      "title": "Released 0.2.55",
+      "url": "https://github.com/example/squeak/releases/tag/v0.2.55",
+      "cardId": "task-release",
+      "at": 1700000300000
+    },
+    {
+      "id": "pr:task-footer",
+      "kind": "pr",
+      "title": "PR #214: Fix the footer cutoff",
+      "url": "https://github.com/example/squeak/pull/214",
+      "cardId": "task-footer",
+      "at": 1700000060000
+    },
+    {
+      "id": "0718a1b2c3d4e5f6",
+      "kind": "screenshot",
+      "title": "0718a1b2c3d4e5f6",
+      "cardId": "task-footer",
+      "at": 1700000045000
+    },
+    {
+      "id": "a1b2c3d4e5f60718",
+      "kind": "canvas",
+      "title": "a1b2c3d4e5f60718",
+      "cardId": "task-footer",
+      "at": 1700000030000
+    }
+  ]
+}

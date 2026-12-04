@@ -108,6 +108,7 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
         ...(limit !== undefined ? { limit: Math.min(200, Math.max(1, limit)) } : {}),
       }),
       tasks: tasks.list(id),
+      shelf: tasks.shelf(id),
     });
   });
   // 19.5 (flag `roomPostThreads`): one thread's posts, its first post and every reply (a Duck's Task updates too), oldest first.

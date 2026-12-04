@@ -268,6 +268,8 @@ export interface RoomTasksOptions {
   folders?: TaskFolders;
   /** Room v3: the chat's pull request as the git cache last knew it (sync, never runs git); absent: the card reads the Task's milestones. */
   pullRequest?: (sessionId: string) => { number: number; url: string; state: "open" | "merged" | "closed" } | null;
+  /** A private Duck's chat (flotilla owns the flag; main.ts injects this one question): nothing of it reaches the Room or the Shelf. Default: none is. */
+  isPrivate?: (sessionId: string, projectId: string) => boolean;
   /** A Task just finished in this chat (once per finish): the host looks at the chat's title again. */
   onTaskDone?: (sessionId: string) => void;
   /** The decider that routes a new Task; default: local similarity plus `deciderModel`. */

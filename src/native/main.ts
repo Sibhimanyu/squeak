@@ -153,6 +153,7 @@ export async function runHost(supportDir: string): Promise<void> {
     haiku: haikuFinishWriter(() => (titleCall ??= defaultTitleCall())),
   });
   const tasks = new RoomTasks({
+    isPrivate: (sessionId, projectId) => flotilla?.service?.isPrivateDuck(projectId, sessionId) ?? false,
     store,
     room,
     send: (id, text, o) =>

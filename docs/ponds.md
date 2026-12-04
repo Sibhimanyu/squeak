@@ -829,6 +829,25 @@ the Task's own Duck (`handedTo`; "Retry from <failed step>"), the person as auth
 `{since, items:[{id, kind: needs-you|landed|failed|messages, text, cardId?, sessionId?, postId?}]}`; needs-you first,
 then landed/failed newest first, then one "<names> posted N messages" line. No marker or nothing new: `items: []`.
 A Member's variant is built from the Tasks' documents (no requests travel), so it shows `needsYou` Tasks, not approvals.
+- Outside work (`RoomTasks.fromOutside`, flag `roomCards` as an off switch): work started from Create or a Duck tab's
+  composer gets a card too. NEW WORK is a `turn.started` in a Pond Duck's chat that no Room mention or Task started (no
+  `room`, no `fromRoom`, not the agent's own `auto` turn, not sent by a Duck) while the chat's newest Task is settled
+  (done or dropped) or there is none. The daemon makes a Task the Duck holds (bound to that turn; title the chat's
+  auto-title when it has a real one, else the prompt's first clause; `askedBy` the sender) and posts exactly one Room
+  post, `ot:<chat>:<turn>`, that the card replaces (`card.postId`). Later turns on the same unsettled Task add no post:
+  the card updates in place. A turn after the Task settled is new work, so a new card. Off: nothing is posted and no Task
+  is made. The `ot:` post is never read as a request (no second Task, no model check). A private Duck gets no outside
+  card and adds nothing to the Shelf or artifacts. The finish writers still add the Task's usual finish line when a turn ends.
+- `moment.result.artifacts?: {id, kind: canvas|screenshot|design, title, thumb?, openPath}[]` (additive, newest first):
+  the canvases, images and design files the Task's Duck showed (the `show` tool, `shown_artifacts`) from its turns on.
+  `openPath` is the file's path on this Mac, what the Mac's artifact tab opens (`model.openCanvas(pond:path:)`).
+  Absent when none; thumbnails are absent for now.
+- Shelf (`room-shelf.ts`, `RoomTasks.shelf`): `shelf: [{id, kind: canvas|screenshot|pr|release, title, url?, thumb?,
+  cardId, at}]` on `GET .../room` (the Owner's page), newest first, at most 40. Files are the shown canvases and images
+  that still exist; a PR or release comes from a Task's milestones (the git cache for a chat's newest Task). A file
+  belongs to the newest Task of its chat made at or before it was shown; one no Task owns, and design files, are left
+  out. `cardId` is that Task's id. A Member's page (cloud documents) does not carry cards or the Shelf yet.
+  Fixture: `Fixtures/room-v3/shelf.json` (`UPDATE_FIXTURES=1 npx vitest run src/native/room-shelf.test.ts`).
 
 ### Ducks
 

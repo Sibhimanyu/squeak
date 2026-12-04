@@ -5,7 +5,10 @@
 // Ambient progress (a step added or updated) changes `currentStep`, `stepCount`, `files` and `version` only. It never
 // writes a Room post; `RoomTasks` re-emits the `task` event (at most about once a second per Task).
 
+import type { WorkArtifact } from "./room-shelf.js";
 import type { RoomTask } from "./room-task-types.js";
+
+export type { WorkArtifact };
 
 export type WorkCardStatus = "working" | "waiting" | "asking" | "done" | "failed";
 
@@ -28,6 +31,8 @@ export type WorkMoment =
       release?: { version: string; url: string };
       summary?: string;
       shipped?: WorkDecision;
+      /** Canvases, screenshots and design files the Task's Duck showed (newest first); absent with none. */
+      artifacts?: WorkArtifact[];
     }
   | { kind: "failure"; title: string; detail: string; log?: string; retryFrom?: string };
 
@@ -92,6 +97,8 @@ export interface WorkCardInput {
   diffstat?: { files: number; added: number; removed: number };
   tests?: { passed: number; failed: number; label: string };
   release?: { version: string; url: string } | null;
+  /** The files the Task's Duck showed, for a result moment (`RoomTasks` reads them; pure here). */
+  artifacts?: WorkArtifact[];
   /** The latest error text of the Duck's chat, for a failure moment. */
   errorText?: string | null;
   version: number;
@@ -181,6 +188,7 @@ export function buildWorkCard(i: WorkCardInput): WorkCard {
       ...(i.release ? { release: i.release } : {}),
       ...(summary ? { summary } : {}),
       ...(shipped ? { shipped } : {}),
+      ...(i.artifacts?.length ? { artifacts: i.artifacts } : {}),
     };
     outcome = i.release ? `Released ${i.release.version}` : pr?.state === "merged" ? `PR #${pr.number} merged` : "Done";
   } else if (status === "failed") {
