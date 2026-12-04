@@ -27,6 +27,7 @@ import {
 import { ExportError, exportCanvas, parseExportRequest, type CanvasRenderer } from "./canvas-export.js";
 import { addArtboard, CanvasError, createCanvas, readCanvas, resolveCanvasDir, updateArtboard } from "./canvases.js";
 import { NOTEBOOK_PER_TASK, NotebookError, PondNotebook } from "./pond-notebook.js";
+import { ScopeError, type PondBoard } from "./pond-board.js";
 import { TaskError, type RoomTasks } from "./room-tasks.js";
 import { newestClaude } from "./chat-starter.js";
 import { builtinChatModels } from "./model-catalog.js";
@@ -114,6 +115,8 @@ export interface AgentToolDeps {
   room?: Room;
   /** The Pond's Memory (`remember`); default: one over the store. */
   notebook?: PondNotebook;
+  /** The pond's Board (`set_scope`, and what `read_room` shows beside the posts). Absent: `set_scope` says so. */
+  board?: PondBoard;
   /** The pond's room tasks (`open_jobs`, `claim_job`). Absent: those tools say so. */
   tasks?: RoomTasks;
   /**
@@ -393,12 +396,25 @@ export const TOOLS: ToolDef[] = [
   {
     name: "read_room",
     description:
-      "The newest posts in this pond's room (what each chat is working on, what the person said) and who is working on what now. Read it before touching an area another chat may be in. last: 1 to 50 posts (20 by default); level: room, agents or all (default).",
+      "The newest posts in this pond's room (what each chat is working on, what the person said) and who is working on what now, with the pond's board: each duck's goal, the files and directories it works in, and whether it is working. Read it before touching an area another chat may be in. last: 1 to 50 posts (20 by default); level: room, agents or all (default).",
     inputSchema: obj({
       last: { type: "integer", minimum: 1, maximum: 50 },
       level: { type: "string", enum: ["room", "agents", "all"] },
     }),
     readOnly: true,
+  },
+  {
+    name: "set_scope",
+    description:
+      "Tell the pond's board what you are doing and where. Call it when you take a task and again when your plan changes. goal: one line (at most 160 characters). paths: the files or directories, relative to the repository, you expect to change (at most 20; no patterns, nothing outside the pond). Other ducks and the person see it, and new work is matched to it. If another duck working in the same stream is in the same paths you are told, so you can agree who goes first.",
+    inputSchema: obj(
+      {
+        goal: { type: "string", maxLength: 160 },
+        paths: { type: "array", items: { type: "string" }, maxItems: 20 },
+      },
+      ["goal", "paths"],
+    ),
+    readOnly: false,
   },
   {
     name: "remember",
@@ -922,6 +938,8 @@ export class AgentTools {
         return this.handOff(s, args);
       case "read_room":
         return this.readRoom(s, args);
+      case "set_scope":
+        return this.setScope(s, args);
       case "remember":
         return this.noteToNotebook(s, args);
       case "task_files":
@@ -1236,6 +1254,26 @@ export class AgentTools {
     return "Asked the person. Do not start this job unless they send it to you.";
   }
 
+  /** Spec 30: the Duck's goal and paths on the Board. Refusals are plain sentences; an overlap is a warning, never a refusal. */
+  private setScope(s: SessionRow, args: Record<string, unknown>): string {
+    const board = this.deps.board;
+    if (!board) throw new ToolError("The board isn't available here.");
+    let result: ReturnType<PondBoard["setScope"]>;
+    try {
+      result = board.setScope(s, args.goal, args.paths);
+    } catch (error) {
+      if (error instanceof ScopeError) throw new ToolError(error.message);
+      throw error;
+    }
+    if (!result.shared) return "Noted. This chat is private, so nothing was put on the board.";
+    this.deps.tasks?.setOverlaps(s.id, result.overlaps);
+    const lines = ["Saved to the board."];
+    for (const o of result.overlaps) {
+      lines.push(`${o.line}. It is working there now; agree with it who goes first (post_to_room with an @mention).`);
+    }
+    return lines.join("\n");
+  }
+
   private readRoom(s: SessionRow, args: Record<string, unknown>): string {
     const room = this.roomOf();
     const mine = pondOf(this.deps.store, s, { lenient: true });
@@ -1262,9 +1300,11 @@ export class AgentTools {
       .threads(mine.id)
       .filter((t) => t.workingOn)
       .map((t) => `- ${t.title}${t.sessionId === s.id ? " (you)" : ""}: ${t.workingOn}`);
+    const onBoard = this.deps.board?.readable(mine.id) ?? "";
     return [
       lines.length ? lines.join("\n") : "The room is quiet.",
       working.length ? `\nWorking now:\n${working.join("\n")}` : "",
+      onBoard ? `\nBoard:\n${onBoard}` : "",
     ]
       .join("\n")
       .trim();

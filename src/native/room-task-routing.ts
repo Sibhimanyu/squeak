@@ -15,6 +15,8 @@ import {
   type TaskThreadRef,
 } from "./room-task-types.js";
 import { firstSentence } from "./room-turns.js";
+import { likelyPaths } from "./board-paths.js";
+import { PondBoard } from "./pond-board.js";
 import { planFirstFor, type Decider, type DeciderDuck, type ScoredDuck } from "./decider.js";
 import type { RoomThread } from "./room.js";
 import type { DuckRow } from "./store.js";
@@ -53,11 +55,14 @@ export class TaskRouter {
   private async decideRoute(projectId: string, taskId: string, useModel: boolean, start: boolean): Promise<void> {
     const found = this.book.get(taskId);
     if (!found) return;
+    // Spec 30: the decider reads the Pond's file list and the discussion the Task carries, not its text alone.
+    const files = (await this.o.files?.list(projectId).catch((): string[] => [])) ?? [];
     const pool = this.deciderPool(projectId);
+    const discussion = discussionText(found.task);
     const result = await this.decider.decide(
       found.task.text,
       pool.map((p) => p.duck),
-      { useModel },
+      { useModel, discussion, files },
     );
     // The person may have acted or re-routed while it ran: theirs stands.
     const now = this.book.get(taskId);
@@ -92,6 +97,24 @@ export class TaskRouter {
     const place = this.choosePlace(projectId, task.text, pick ? chosen!.row : null, pick ? chosen!.session : null);
     if (place) task.place = place;
     else delete task.place;
+    // Spec 30: another working Duck in the same Stream on paths this Task overlaps is a warning, never a block or a reroute.
+    delete task.overlaps;
+    const stream = PondBoard.streamOf(task.place);
+    if (this.o.board && stream && result.kind !== "wait") {
+      const likely = likelyPaths(`${task.text}\n${discussion}`, files);
+      const overlaps = this.o.board.overlapsFor(projectId, {
+        stream,
+        paths: [...likely.named, ...likely.inferred],
+        ...(chosen ? { excludeDuckId: chosen.duck.id } : {}),
+      });
+      if (overlaps.length > 0) {
+        task.overlaps = overlaps;
+        const who = chosen?.duck.name ?? "Another duck";
+        for (const o of overlaps) {
+          this.o.board.notify(projectId, o.duckId, `${who} took a task that touches ${o.path}, where you work too.`);
+        }
+      }
+    }
     // 21.14 (flag `planFirst`): big or risky Tasks plan first; a person's choice on the card stands.
     if (flag("planFirst") && task.planMode?.by !== "person") {
       const onMain = this.o.store.getProject(projectId)?.kind === "git" && !task.place;
@@ -144,6 +167,7 @@ export class TaskRouter {
     state: RoomThread["state"];
   }> {
     const tasks = this.o.store.roomTaskRows(projectId).map((r) => JSON.parse(r.data) as RoomTask);
+    const board = new Map((this.o.board?.rows(projectId) ?? []).map((r) => [r.duckId, r]));
     return this.o.room.duckCandidates(projectId, 30 * 24 * 3_600_000).map((c) => {
       const texts: string[] = [];
       const add = (t: string | null | undefined): void => {
@@ -161,6 +185,7 @@ export class TaskRouter {
       for (const line of c.duck.notebook.split("\n").reverse().slice(0, 4)) {
         add(line.replace(/^- \d{4}-\d{2}-\d{2} /, ""));
       }
+      const onBoard = board.get(c.duck.id);
       return {
         row: c.duck,
         session: c.session,
@@ -173,8 +198,20 @@ export class TaskRouter {
           contextPercent: c.session ? (this.o.contextPercent?.(c.session) ?? null) : null,
           tasks: texts.slice(0, 10),
           touched: this.o.room.touchedFiles(c.duck.id),
+          paths: onBoard?.paths ?? [],
+          goal: onBoard?.goal ?? "",
         },
       };
     });
   }
+}
+
+/** The Room discussion a Task carries as plain text (not the message that made it), read beside its text by the decider. */
+function discussionText(task: RoomTask): string {
+  return task.discussion
+    .filter((m) => m.id !== task.messageId)
+    .map((m) => stripAttachmentLines(m.text).replace(/\s+/g, " ").trim())
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, 2000);
 }

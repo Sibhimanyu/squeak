@@ -154,6 +154,29 @@ export class TimelineLog {
     return out;
   }
 
+  /**
+   * The file names the chat changed at or after `sinceMs`, newest first, each once, with when it last changed (the Board's
+   * "recently touched" paths). Names only, like `touchedFiles`.
+   */
+  touchedFilesSince(sessionId: string, sinceMs: number, limit = 40): Array<{ file: string; at: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT body, at FROM timeline_events WHERE session_id=? AND type IN ('step.added','step.updated')
+           AND at >= ? AND body LIKE '%"kind":"tool"%' AND (body LIKE '%"label":"Edit %' OR body LIKE '%"label":"Write %')
+           ORDER BY seq DESC LIMIT 400`,
+      )
+      .all(sessionId, new Date(sinceMs).toISOString()) as Row[];
+    const out: Array<{ file: string; at: number }> = [];
+    for (const r of rows) {
+      const label = (JSON.parse(r.body as string) as { label?: unknown }).label;
+      const m = typeof label === "string" ? label.match(/^(?:Edit|Write) (\S.*)$/) : null;
+      const at = Date.parse(r.at as string);
+      if (m && Number.isFinite(at) && !out.some((o) => o.file === m[1])) out.push({ file: m[1]!, at });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
   /** Did this turn push (a command step whose label says `git push`, or a described "Push ...")? */
   pushedIn(sessionId: string, turnId: string): boolean {
     const rows = this.db

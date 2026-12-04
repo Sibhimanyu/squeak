@@ -48,6 +48,7 @@ import { firstSentence } from "./room-turns.js";
 import { taskMilestoneCard } from "./room-milestones.js";
 import type { DirectMessage, HostEvent } from "./host.js";
 import { pondOf } from "./pond-of.js";
+import type { BoardOverlap } from "./pond-board.js";
 import type { DuckRow, RoomPostRow } from "./store.js";
 import type { SessionRow } from "./types.js";
 import type { TaskDocumentRef } from "../shared/room-documents.js";
@@ -601,7 +602,7 @@ export class RoomTasks extends EventEmitter {
   // ---- the discussion a Task carries (room-task-briefing.ts) ----
 
   private briefingDeps() {
-    return { store: this.o.store, notebook: this.o.notebook, now: () => this.now() };
+    return { store: this.o.store, notebook: this.o.notebook, board: this.o.board, now: () => this.now() };
   }
 
   /**
@@ -812,6 +813,16 @@ export class RoomTasks extends EventEmitter {
     if (!hit) return false;
     if (!line.trim()) return true;
     hit.task.milestones = [...(hit.task.milestones ?? []), line].slice(-20);
+    this.book.save(hit.projectId, hit.task);
+    return true;
+  }
+
+  /** Spec 30: the working Task of this chat warns of the Ducks it overlaps (its Duck declared a scope). False when none is held. */
+  setOverlaps(sessionId: string, overlaps: BoardOverlap[]): boolean {
+    const hit = this.workingTaskOf(sessionId);
+    if (!hit) return false;
+    if (overlaps.length > 0) hit.task.overlaps = overlaps;
+    else delete hit.task.overlaps;
     this.book.save(hit.projectId, hit.task);
     return true;
   }

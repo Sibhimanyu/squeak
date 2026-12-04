@@ -2,6 +2,8 @@
 // Types and constants only; no behaviour lives here (05.5 moved them out of room-tasks.ts, which re-exports them).
 
 import type { Decider, DeciderModelPort } from "./decider.js";
+import type { BoardOverlap, PondBoard } from "./pond-board.js";
+import type { PondFiles } from "./pond-files.js";
 import type { TitleModelCall } from "./auto-title.js";
 import type { FinishWriterPort } from "./room-finish.js";
 import type { Room } from "./room.js";
@@ -145,6 +147,11 @@ export interface RoomTask {
   milestones?: string[];
   /** Spec 29: the plan step still open while this Task works, as its "Next: ..." line. Set by RoomTrace; never sent as is (see `milestoneCard`). */
   nextStep?: string;
+  /**
+   * Spec 30: the other Ducks working in the same Stream on paths this Task overlaps (set when it is routed, or when its Duck
+   * declares a scope). It warns, nothing more: `line` is the card's "Overlaps Cleo in macos/Room/". Additive; absent with none.
+   */
+  overlaps?: BoardOverlap[];
   /** Set by Continue: the next turn the chat starts is this Task's, whatever its words. Never sent anywhere. */
   resumedAt?: number;
   createdAt: number;
@@ -242,6 +249,10 @@ export interface RoomTasksOptions {
    */
   notebook?: (projectId: string) => string | null | undefined;
   call?: TitleModelCall;
+  /** Spec 30: the Pond's Board (paths and goals the decider reads, and the briefing's other-Ducks section); absent: none. */
+  board?: PondBoard;
+  /** Spec 30: the Pond's file list, matched to a Task's words; absent: only file names the words name count. */
+  files?: Pick<PondFiles, "list" | "cached">;
   /** 19.16 (flag `taskFolder`): the Tasks' folders (`<support dir>/task-folders`); absent: no Task has one. */
   folders?: TaskFolders;
   /** A Task just finished in this chat (once per finish): the host looks at the chat's title again. */

@@ -18,6 +18,8 @@ import type { DuckRow, NativeStore, RoomPostRow } from "./store.js";
 export interface BriefingDeps {
   store: NativeStore;
   notebook?: RoomTasksOptions["notebook"];
+  /** Spec 30: the Pond's Board, for the section naming the other working Ducks and any overlap. */
+  board?: Pick<NonNullable<RoomTasksOptions["board"]>, "briefing"> | undefined;
   now(): number;
 }
 
@@ -87,6 +89,8 @@ export function briefingOf(deps: BriefingDeps, projectId: string, task: RoomTask
     logger.warn("notebook hook failed", { error: String(error) });
   }
   if (notebook?.trim()) parts.push(`Pond Notebook (lessons earlier ducks left for everyone):\n${notebook.trim()}`);
+  const onBoard = boardSection(deps, projectId, task, duck);
+  if (onBoard) parts.push(onBoard);
   parts.push(
     [
       "How to work this task:",
@@ -105,6 +109,19 @@ export function briefingOf(deps: BriefingDeps, projectId: string, task: RoomTask
   );
   if (planFirstOn(task)) parts.push(PLAN_FIRST_BRIEF);
   return parts.join("\n\n");
+}
+
+/** Spec 30: the Board's section (the other working Ducks, notices for this Duck) with this Task's own overlap warnings. */
+function boardSection(deps: BriefingDeps, projectId: string, task: RoomTask, duck: DuckRow): string | null {
+  let text: string | null = null;
+  try {
+    text = deps.board?.briefing(projectId, duck.id) ?? null;
+  } catch (error) {
+    logger.warn("board hook failed", { error: String(error) });
+  }
+  const lines = text ? text.split("\n") : [];
+  for (const o of task.overlaps ?? []) if (!lines.includes(o.line)) lines.push(o.line);
+  return lines.length > 0 ? lines.join("\n") : null;
 }
 
 /** 21.14: the Task is plan-first (flag `planFirst` on, and the decider or a person chose it). */

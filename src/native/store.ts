@@ -339,6 +339,26 @@ export class NativeStore {
     );
   }
 
+  /** The Board rows of a pond (spec 30), JSON the pond-board module owns. */
+  boardRows(projectId: string): Array<{ duckId: string; data: string }> {
+    return (this.db.prepare("SELECT duck_id, data FROM pond_board WHERE project_id=?").all(projectId) as Row[]).map(
+      (r) => ({ duckId: r.duck_id as string, data: r.data as string }),
+    );
+  }
+
+  putBoardRow(projectId: string, duckId: string, data: string, at: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO pond_board (project_id, duck_id, data, updated_at) VALUES (?,?,?,?)
+         ON CONFLICT(project_id, duck_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at`,
+      )
+      .run(projectId, duckId, data, at);
+  }
+
+  deleteBoardRow(projectId: string, duckId: string): void {
+    this.db.prepare("DELETE FROM pond_board WHERE project_id=? AND duck_id=?").run(projectId, duckId);
+  }
+
   /** Adds an entry; a person's is pinned. */
   addNotebookEntry(projectId: string, text: string, by: MemoryAuthor, at: number): NotebookRow {
     const id = `nb_${randomUUID()}`;

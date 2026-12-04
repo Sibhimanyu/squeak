@@ -1,4 +1,5 @@
 import { type TitleModelCall } from "./auto-title.js";
+import { likelyPaths, pathOverlapOf } from "./board-paths.js";
 import { tokenize } from "./words.js";
 
 /**
@@ -25,6 +26,10 @@ export interface DeciderDuck {
   tasks: string[];
   /** The files it changed (paths or names), from its timeline's edit and write steps. */
   touched: string[];
+  /** The Board (spec 30): the paths it works in (declared and recently edited, repo-relative). Absent: none. */
+  paths?: string[];
+  /** The Board: its one-line goal while it works a Task. Absent: none. */
+  goal?: string;
 }
 
 export type Decision =
@@ -39,6 +44,8 @@ export interface ScoredDuck {
   score: number;
   similarity: number;
   overlap: number;
+  /** The Board: how far its paths overlap the paths the Task names or likely touches, 0..1 (1: a path the Task names). */
+  pathOverlap: number;
   contextPenalty: number;
   busyPenalty: number;
   /** "related to icon work", "knows Toolbar.swift". */
@@ -46,6 +53,14 @@ export interface ScoredDuck {
 }
 
 export type DeciderResult = Decision & { ranked: ScoredDuck[] };
+
+/** What routing adds beside the Task's own text (spec 30). */
+export interface DeciderContext {
+  /** The Room discussion the Task carries, read with its text (a bare "make it a task" is routed on this). */
+  discussion?: string;
+  /** The Pond's file list, to resolve the file names the words name and to match the words to files. */
+  files?: string[];
+}
 
 /** How alike the Task is to each text, 0..1 apiece. The on-device embedding adapter replaces the local one. */
 export interface SimilarityPort {
@@ -81,6 +96,8 @@ export interface RoleModelInput {
 export const DECIDER_WEIGHTS = {
   /** What the code-area overlap adds to the room left over by text similarity. */
   overlapShare: 0.6,
+  /** What the Board's path overlap adds to the room left over by the rest: the strongest signal, so the largest share. */
+  pathShare: 0.85,
   /** The most a full context costs, at 100%. Below half it costs a little, past half it climbs steeply. */
   contextMax: 0.8,
   contextBelowHalf: 0.1,
@@ -217,10 +234,16 @@ export class Decider {
   }
 
   /** Every Duck's fit for the task, best first (ties by id so the order is stable). */
-  async rank(task: string, ducks: DeciderDuck[]): Promise<ScoredDuck[]> {
+  async rank(taskText: string, ducks: DeciderDuck[], ctx: DeciderContext = {}): Promise<ScoredDuck[]> {
     const W = DECIDER_WEIGHTS;
+    // The Task and the discussion it carries are read together; its size is judged from its own words.
+    const discussion = (ctx.discussion ?? "").trim();
+    const task = discussion ? `${taskText}\n${discussion}` : taskText;
+    const taskPaths = likelyPaths(task, ctx.files ?? []);
     // One call for all of the Ducks' texts: an embedding adapter pays its start-up once.
-    const flat = ducks.flatMap((d) => d.tasks.map((t) => ({ duck: d.id, text: t })));
+    const flat = ducks.flatMap((d) =>
+      [...(d.goal?.trim() ? [d.goal.trim()] : []), ...d.tasks].map((t) => ({ duck: d.id, text: t })),
+    );
     const sims = flat.length
       ? await this.similarity.similarities(
           task,
@@ -233,11 +256,13 @@ export class Decider {
       const cur = best.get(f.duck);
       if (!cur || sim > cur.sim) best.set(f.duck, { sim, text: f.text });
     });
-    const small = smallness(task);
+    const small = smallness(taskText);
     const out: ScoredDuck[] = ducks.map((d) => {
       const similarity = best.get(d.id)?.sim ?? 0;
       const { overlap, file } = fileOverlap(task, d.touched);
-      const fit = clamp01(similarity + (1 - similarity) * W.overlapShare * overlap);
+      const path = pathOverlapOf(taskPaths, d.paths ?? []);
+      let fit = clamp01(similarity + (1 - similarity) * W.overlapShare * overlap);
+      fit = clamp01(fit + (1 - fit) * W.pathShare * path.overlap);
       let contextPenalty = 0;
       if (d.contextPercent !== null) {
         const f = clamp01(d.contextPercent / 100);
@@ -255,9 +280,13 @@ export class Decider {
         score,
         similarity,
         overlap,
+        pathOverlap: path.overlap,
         contextPenalty,
         busyPenalty,
-        reason: reasonFor(task, best.get(d.id)?.text, similarity, overlap, file),
+        reason:
+          path.overlap > 0 && path.path
+            ? `works in ${path.path}`
+            : reasonFor(task, best.get(d.id)?.text, similarity, overlap, file),
       };
     });
     return out.sort((a, b) => b.score - a.score || a.duckId.localeCompare(b.duckId));
@@ -277,12 +306,16 @@ export class Decider {
     }
   }
 
-  async decide(task: string, ducks: DeciderDuck[], opts: { useModel?: boolean } = {}): Promise<DeciderResult> {
+  async decide(
+    task: string,
+    ducks: DeciderDuck[],
+    opts: { useModel?: boolean } & DeciderContext = {},
+  ): Promise<DeciderResult> {
     const W = DECIDER_WEIGHTS;
     if (words(task).length === 0 && !task.trim()) {
       return { kind: "wait", reason: "the task has no words yet", ranked: [] };
     }
-    const ranked = await this.rank(task, ducks);
+    const ranked = await this.rank(task, ducks, { discussion: opts.discussion ?? "", files: opts.files ?? [] });
     const top = ranked[0];
     if (!top) return { kind: "hatch", reason: "no Duck here yet", ranked };
     if (top.score >= W.give) return { kind: "duck", duckId: top.duckId, reason: top.reason, ranked };
@@ -331,7 +364,11 @@ function summaryOf(d: DeciderDuck | undefined): string {
     .map((t) => t.replace(/\s+/g, " ").trim().slice(0, 120))
     .join("; ");
   const files = [...new Set(d.touched.map(basename))].slice(0, 6).join(", ");
-  return [tasks && `Did: ${tasks}`, files && `Files: ${files}`].filter(Boolean).join(". ");
+  const doing = d.goal?.trim() ? `Doing: ${d.goal.trim().slice(0, 160)}` : "";
+  const paths = (d.paths ?? []).slice(0, 6).join(", ");
+  return [doing, paths && `Works in: ${paths}`, tasks && `Did: ${tasks}`, files && `Files: ${files}`]
+    .filter(Boolean)
+    .join(". ");
 }
 
 // ---- the Haiku adapter ----

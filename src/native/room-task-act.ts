@@ -445,7 +445,7 @@ export class TaskActions {
   /** What a Duck is sent when it takes a Task: the Task, its discussion, a hand-off note, the Notebook, how to work. */
   private briefingOf(projectId: string, task: RoomTask, duck: DuckRow): string {
     return briefingOf(
-      { store: this.o.store, notebook: this.o.notebook, now: () => this.book.now() },
+      { store: this.o.store, notebook: this.o.notebook, board: this.o.board, now: () => this.book.now() },
       projectId,
       task,
       duck,

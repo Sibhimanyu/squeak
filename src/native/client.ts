@@ -1,6 +1,6 @@
 import fs from "node:fs";
 
-import type { PondMemoryWire, PondStreamWire } from "../shared/shapes.js";
+import type { PondBoardRowWire, PondMemoryWire, PondStreamWire } from "../shared/shapes.js";
 import type { RoomMoments } from "./room-moments.js";
 import type { Resolution, SessionRow } from "./types.js";
 
@@ -84,6 +84,14 @@ export class NativeHostClient {
         { unseen: typeof n === "number" && n > 0 ? Math.floor(n) : 0 },
       ]),
     );
+  }
+
+  /** Every Pond's Board (`/state.pondBoard`, spec 30): rows the host computed, passed through as they are. */
+  async board(): Promise<Record<string, PondBoardRowWire[]>> {
+    const body = await this.call("GET", "/native/board");
+    const value = body.board;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+    return value as Record<string, PondBoardRowWire[]>;
   }
 
   async send(id: string, text: string, mode: "queue" | "steer" = "queue"): Promise<{ queued: boolean }> {
