@@ -41,7 +41,6 @@ import {
   isStartDucks,
   readPolicy,
   START_FROM_ROOM,
-  VIEWERS_CANT_START,
   TALK_IN_ROOM,
   type Action,
   type CanMap,
@@ -58,7 +57,7 @@ import { LOCAL_ONLY, Membership, type MembershipHost } from "./membership.js";
 import { NAME_REFRESH_MS, Sync, TERMINAL, type SyncHost } from "./sync.js";
 import { StartQueue, type RoomActs, type StartQueueHost } from "./start-queue.js";
 import { offlineWrite } from "./writes.js";
-import { ACCESS_ENDED, CLOUD_DOWN, OFFLINE_WRITE, OWN_THREADS_OFF } from "./sentences.js";
+import { ACCESS_ENDED, ASK_OWNERS_MAC, CLOUD_DOWN, OFFLINE_WRITE } from "./sentences.js";
 export { CLOUD_DOWN, OFFLINE_WRITE, OWN_THREADS_OFF } from "./sentences.js";
 import { ThreadHub, type ThreadHubHost } from "./thread-hub.js";
 export { REMOTE_NO_CODE, VIEWERS_READ, noMessageWithoutAsking } from "./thread-hub.js";
@@ -75,7 +74,7 @@ import {
 import { type Invitation, type InviteRecord, type InviteResult, type PondInvites } from "./invites-port.js";
 import { RelayRefused, type AccountDevice, type AccountNames, type PondRelay, type TokenScope } from "./relay.js";
 import { personName } from "../native/room-voice.js";
-import { planStart, type StartAnswer } from "../native/chat-starter.js";
+import { answerOf, decideStart, type StartAnswer, type StartPath } from "./start-decision.js";
 import type { RoomPort, RoomSignedDoc } from "./room-sync.js";
 import { IdempotencyLedger, memoryKeys, type KeyBackend } from "./idempotency.js";
 import type { Standing } from "./standing.js";
@@ -1068,13 +1067,8 @@ export class FlotillaService extends EventEmitter {
     return accessOfStanding(this.standing(pond), pond.gitRemote);
   }
 
-  /** Whether this Mac starts the person's own Ducks for the pond (the Owner's Mac, a local pond, or the stashed own-Mac mode). */
-  startsOnThisMac(pondId: string): boolean {
-    return this.standing(this.pond(pondId)).hostMac;
-  }
-
   /**
-   * What this Mac's person is to the Pond, asked once (`standingOf`): `.hostMac` gates who starts Ducks here, `.owner` says
+   * What this Mac's person is to the Pond, asked once (`standingOf`): `.owner` says
    * this person holds the Pond's keys, `.can(action)` is every "may this person" check. `live` is the member list read now:
    * the role it says wins over the one this Mac cached at its last refresh, so the Owner's change (a Member made a Viewer, or
    * back) holds on the very next thing someone does.
@@ -1101,12 +1095,64 @@ export class FlotillaService extends EventEmitter {
   }
 
   /**
-   * The one answer to "may this person start a Duck here" (spec 02 `ThreadStart.plan`): the Pond's standing for the person,
-   * decided by `planStart` (spec 22). The Ponds list's `canStartHere`, the start queue (`applyMemberAct`, `receiveStart`),
-   * the command refusal for a `start` and `assertCanStart` all read this and nothing else.
+   * The one entry to "may this Duck start, and where?" (`decideStart`, src/flotilla/start-decision.ts): gathers this Pond's
+   * facts and asks it. `requester` is another member (a signed sender); without it, this Mac's own person. `live` is a member
+   * list just read (its role wins over the cached one). `ask` is the Owner's Mac answering a request: a Member's Duck never
+   * runs there as "here". `path` names which caller is asking (the paths differ on purpose, see the module header).
+   */
+  startDecision(
+    pondId: string,
+    opts: {
+      path: StartPath;
+      requester?: { id: string; role: Role };
+      heldHere?: boolean;
+      ask?: boolean;
+      granted?: boolean;
+      live?: Map<string, MemberDoc>;
+      defaults?: () => StartAnswer["defaults"];
+    },
+  ): ReturnType<typeof decideStart> {
+    const pond = this.pond(pondId);
+    const remote = Boolean(pond.gitRemote);
+    const base = {
+      path: opts.path,
+      policy: this.policyOf(pond),
+      remote,
+      // Callers that do not know what this Mac holds (the queue, assertCanStart) never gate on it.
+      heldHere: opts.heldHere ?? true,
+      local: pond.local === true,
+      ...(opts.ask ? { ask: true } : {}),
+      ...(opts.granted ? { granted: true } : {}),
+      ...(opts.defaults ? { defaults: opts.defaults } : {}),
+    };
+    // An agent acts with the full standing of the person whose chat started it (own-Mac mode counted); a requester is
+    // always a Member there, whatever the Owner's identity (a Duck a Member asked for is that Member's).
+    const who =
+      opts.path === "agent" && opts.requester
+        ? standingOf({
+            role: "member",
+            local: pond.local === true,
+            memberId: opts.requester.id,
+            policy: this.policyOf(pond),
+            ownThreads: flag("pondOwnThreads"),
+          })
+        : opts.requester
+          ? this.standingOfMember(pond, opts.requester)
+          : this.standing(pond, opts.live);
+    const runsOwn = runsOwnDucks(who);
+    return decideStart({
+      ...base,
+      role: who.role,
+      memberId: opts.requester ? opts.requester.id : this.selfId(pond),
+      ownThreads: runsOwn && remote,
+    });
+  }
+
+  /**
+   * The Pond's standing for the person asked of `startDecision` (`person` path), as the answer every surface reads: the Ponds
+   * list's `canStartHere`, the start queue (`applyMemberAct`, `receiveStart`), the command refusal for a `start`.
    *
-   * `this-mac` runs on this Mac; `owner` is a signed request the Owner's Mac runs at once; `refuse` carries the calm sentence. `requester` is another member (a signed sender); without it, this
-   * Mac's own person. `opts.ask` is the Owner's Mac answering a request: a Member's Duck never runs there as "this-mac".
+   * `this-mac` runs on this Mac; `owner` is a signed request the Owner's Mac runs at once; `refuse` carries the calm sentence.
    * `plan` is the full `StartAnswer` (defaults, refusal reason) the Ponds list draws.
    */
   startAnswer(
@@ -1119,20 +1165,14 @@ export class FlotillaService extends EventEmitter {
       ask?: boolean;
     } = {},
   ): StartDecision {
-    const pond = this.pond(pondId);
-    const who = requester ? this.standingOfMember(pond, requester) : this.standing(pond);
-    const plan = planStart(
-      {
-        role: who.role,
-        startDucks: who.policy.startDucks,
-        shared: pond.local !== true,
-        // Callers that do not know what this Mac holds (the queue, assertCanStart) never gate on it.
-        heldHere: opts.heldHere ?? true,
-        kind: opts.kind ?? null,
-        remote: Boolean(pond.gitRemote),
-        ownThreads: opts.ask ? false : runsOwnDucks(who) && Boolean(pond.gitRemote),
-      },
-      opts.defaults ?? (() => null),
+    const plan = answerOf(
+      this.startDecision(pondId, {
+        path: "person",
+        ...(requester ? { requester } : {}),
+        ...(opts.heldHere !== undefined ? { heldHere: opts.heldHere } : {}),
+        ...(opts.ask ? { ask: true } : {}),
+        ...(opts.defaults ? { defaults: opts.defaults } : {}),
+      }),
     );
     if (!plan.may) return { where: "refuse", reason: plan.refusal!.sentence, plan };
     if (plan.runsOn === "here" && !opts.ask) return { where: "this-mac", plan };
@@ -1148,15 +1188,11 @@ export class FlotillaService extends EventEmitter {
     const pond = this.pondOfProject({ projectId });
     if (!pond) return { ok: true };
     const requester = Object.values(pond.threads).find((t) => t.sessionId === sessionId)?.requester;
-    const standing = standingOf({
-      kind: "agent",
-      role: requester ? "member" : pond.role,
-      memberId: requester ? requester.memberId : this.selfId(pond),
-      policy: this.policyOf(pond),
+    const answer = this.startDecision(pond.id, {
+      path: "agent",
+      ...(requester ? { requester: { id: requester.memberId, role: "member" as const } } : {}),
     });
-    const verdict = standing.verdict("start-duck", { via: "direct" });
-    if (verdict.ok) return { ok: true };
-    return { ok: false, sentence: standing.viewer ? VIEWERS_CANT_START : verdict.reason };
+    return answer.may ? { ok: true } : { ok: false, sentence: answer.refusal!.sentence };
   }
 
   gitRemoteOf(pondId: string): string | null {
@@ -1971,17 +2007,18 @@ export class FlotillaService extends EventEmitter {
 
   // Members are accounts: this Mac as a later device
 
-  /** Throws the calm refusal when this Mac may not start its own Ducks in the pond (before anything is started). */
-  async assertCanStart(pondId: string): Promise<void> {
+  /**
+   * Throws the calm refusal when a Duck may not start on THIS Mac (the thread start route). It asks the same module answer
+   * as the Ponds list (`person` path, the same `heldHere`) and accepts exactly when that is `runsOn: here`. A Duck that
+   * runs on the Owner's Mac is asked for with `requestStart`: it says so (ASK_OWNERS_MAC). A refusal is its own sentence
+   * (409 when this Mac lacks the project and cannot clone it, else 403).
+   */
+  async assertCanStart(pondId: string, opts: { heldHere?: boolean } = {}): Promise<void> {
     this.activePond(pondId);
-    // The stashed own-Mac mode (flag on) runs on the Member's own Mac with their own account, so it spends nothing of
-    // the Owner's; a Duck that runs on the Owner's Mac is asked for with `requestStart` and waits for approval.
-    const answer = this.startAnswer(pondId);
-    if (answer.where === "this-mac") return;
-    throw new FlotillaError(
-      runsOwnDucks(this.standing(this.pond(pondId))) ? (answer.reason ?? OWN_THREADS_OFF) : OWN_THREADS_OFF,
-      403,
-    );
+    const answer = answerOf(this.startDecision(pondId, { path: "person", ...opts }));
+    if (!answer.may)
+      throw new FlotillaError(answer.refusal!.sentence, answer.refusal!.reason === "not-held" ? 409 : 403);
+    if (answer.runsOn !== "here") throw new FlotillaError(ASK_OWNERS_MAC, 403);
   }
 
   /** A Member's Mac takes the policy the Owner's meta document carries. True when it changed. */
@@ -2589,6 +2626,7 @@ export class FlotillaService extends EventEmitter {
       standing: (...args) => this.standing(...args),
       standingOfMember: (...args) => this.standingOfMember(...args),
       startAnswer: (...args) => this.startAnswer(...args),
+      startDecision: (...args) => this.startDecision(...args),
       storeOf: (...args) => this.storeOf(...args),
       summary: (...args) => this.summary(...args),
       takeStartSlot: (...args) => this.takeStartSlot(...args),
@@ -2881,6 +2919,7 @@ export class FlotillaService extends EventEmitter {
       standing: (pond, live) => this.standing(pond, live),
       standingOfMember: (pond, member) => this.standingOfMember(pond, member),
       startAnswer: (pondId, requester, opts) => this.startAnswer(pondId, requester, opts),
+      startDecision: (pondId, opts) => this.startDecision(pondId, opts),
       setPolicy: (pondId, input, opts) => this.setPolicy(pondId, input, opts),
       ripple: (pondId, text, onBehalf, kind, ref) => this.ripple(pondId, text, onBehalf, kind, ref),
       removeDevice: (pondId, memberId, deviceKeyId) => this.removeDevice(pondId, memberId, deviceKeyId),

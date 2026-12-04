@@ -6,8 +6,9 @@ import { type AnswerChoice, type AskableAction, DECLINE_REASON_MAX, type MemberA
 import { newKey, randomId, memberIdOf } from "./crypto.js";
 import { grantedLine } from "../native/room-voice.js";
 import type { IdempotencyLedger } from "./idempotency.js";
-import { VIEWERS_CANT_START, type Action, type Context, type PondPolicy } from "./permissions.js";
-import { isOwnerMember, isPlainMember, type PondStanding } from "./pond-standing.js";
+import { type Action, type Context, type PondPolicy, VIEWERS_CANT_START } from "./permissions.js";
+import type { StartPath, StartVerdict } from "./start-decision.js";
+import { isOwnerMember, isPlainMember, isViewerMember, type PondStanding } from "./pond-standing.js";
 import type { PondRegistry } from "./pond-registry.js";
 import type {
   AccessRequest,
@@ -44,6 +45,9 @@ const PENDING_STARTS_PER_MEMBER = 10;
 const PENDING_START_LIFE_MS = 24 * 60 * 60_000;
 /** A decline blocks asking the same action again for this long (docs/ponds.md, "Access requests"). */
 const DECLINE_BLOCK_MS = 24 * 60 * 60_000;
+/** A held start whose person is a Viewer now says the Viewers' sentence; one who is gone says the older `fallback`. */
+const heldSentence = (from: { role?: unknown } | undefined, action: AskableAction, fallback: string): string =>
+  from && action === "start-duck" && isViewerMember(from) ? VIEWERS_CANT_START : fallback;
 /** What `decide` needs to judge an ask: where a Duck is asked from, or a thread nobody in particular started. */
 const askContext = (action: AskableAction): Context =>
   action === "start-duck" ? { via: "direct" } : { thread: { starter: "", private: false } };
@@ -86,6 +90,15 @@ export interface StartQueueHost {
   standing(pond: LocalPond, live?: Map<string, MemberDoc>): PondStanding;
   standingOfMember(pond: LocalPond, member: { id: string; role: Role }): PondStanding;
   startAnswer(pondId: string, requester?: { id: string; role: Role }, opts?: { ask?: boolean }): StartDecision;
+  startDecision(
+    pondId: string,
+    opts: {
+      path: StartPath;
+      requester?: { id: string; role: Role };
+      granted?: boolean;
+      live?: Map<string, MemberDoc>;
+    },
+  ): StartVerdict;
   setPolicy(
     pondId: string,
     input: { reachDucks?: unknown; startDucks?: unknown; overrides?: Record<string, unknown> },
@@ -115,7 +128,9 @@ export class StartQueue {
     const pond = this.host.activePond(pondId);
     if (this.host.standing(pond).owner) throw new FlotillaError("That is your own Mac: start the thread here.");
     const members = await this.host.members(pond);
-    this.host.allow(pond, "start-duck", { via: "direct" }, VIEWERS_CANT_START, members);
+    // Disagreement D4 kept: a request checks the policy only, with the live role (`request` path).
+    const may = this.host.startDecision(pondId, { path: "request", live: members });
+    if (!may.may) throw new FlotillaError(may.refusal!.sentence, 403);
     const ownerId = memberIdOf(pond.ownerKey);
     const owner = members.get(ownerId);
     if (!owner) throw new FlotillaError("Can't reach Squeak's cloud.", 503);
@@ -163,7 +178,11 @@ export class StartQueue {
     const ctx = askContext(input.action);
     const refusal = this.host.standing(pond).can(input.action, ctx);
     if (refusal === true) throw new FlotillaError("You can do that without asking.", 400);
-    if (!this.host.standing(pond).askable(input.action, ctx)) throw new FlotillaError(refusal, 403);
+    if (!this.host.standing(pond).askable(input.action, ctx)) {
+      // A Duck is refused with the start rule's own sentence (a Viewer is told so), never the bare policy reason.
+      const start = input.action === "start-duck" ? this.host.startDecision(pondId, { path: "request" }) : null;
+      throw new FlotillaError(start?.refusal?.sentence ?? refusal, 403);
+    }
     const owner = members.get(memberIdOf(pond.ownerKey));
     if (!owner) throw new FlotillaError("Can't reach Squeak's cloud.", 503);
     const text = input.text.trim();
@@ -311,9 +330,12 @@ export class StartQueue {
         }).catch(() => undefined);
         return;
       }
+      // A start from a non-plain member (a Viewer, an unknown role) is dropped: nobody is waiting to be answered.
+      if (!isPlainMember(from)) return;
+      // The policy is checked first, as `receiveStart` asks it: a refused ask never takes one of the hourly slots.
+      if (this.host.startAnswer(pondId, from, { ask: true }).where === "refuse") return;
       // A repeat of a start that already ran takes no slot: the first Duck stands.
-      if (!isPlainMember(from) || (!this.keySeen(pondId, from.id, act.key) && !this.takeStartSlot(pondId, from.id)))
-        return;
+      if (!this.keySeen(pondId, from.id, act.key) && !this.takeStartSlot(pondId, from.id)) return;
       await this.receiveStart(pondId, from, {
         ...(act.key ? { key: act.key } : {}),
         id: r.requestId,
@@ -571,7 +593,10 @@ export class StartQueue {
     this.host.save();
     this.host.changed(pondId);
     if (!from || !isPlainMember(from)) {
-      throw new FlotillaError(`${found.name} is no longer a member, so that duck was dropped.`, 409);
+      throw new FlotillaError(
+        heldSentence(from, found.action, `${found.name} is no longer a member, so that duck was dropped.`),
+        409,
+      );
     }
     return { ...found, name: this.host.shownName(pond, from), state: "allowed" };
   }
@@ -660,7 +685,10 @@ export class StartQueue {
       pond.requests = (pond.requests ?? []).filter((r) => r !== found);
       this.host.save();
       this.host.changed(pondId);
-      throw new FlotillaError(`${found.name} is no longer a member, so that request was dropped.`, 409);
+      throw new FlotillaError(
+        heldSentence(from, found.action, `${found.name} is no longer a member, so that request was dropped.`),
+        409,
+      );
     }
     // Settled before anything is awaited: a second answer to the same request sees it answered.
     found.state = "allowed";
@@ -728,19 +756,29 @@ export class StartQueue {
     if (!found) throw new FlotillaError("That request is no longer waiting.", 404);
     if (found.state !== "allowed" || found.replayed) throw new FlotillaError("That request already ran.", 409);
     const from = members.get(found.memberId);
-    if (!from || !isPlainMember(from)) throw new FlotillaError(`${found.name} is no longer a member.`, 409);
+    if (!from || !isPlainMember(from))
+      throw new FlotillaError(heldSentence(from, found.action, `${found.name} is no longer a member.`), 409);
     const replayer = this.replayer;
     if (!replayer) throw new FlotillaError("This Mac can't run that right now.", 503);
     if (found.action === "start-duck" && (!found.agent || !found.model))
       throw new FlotillaError("That request is not a Duck to start.", 409);
     const granted = this.takeGrant(pond, found);
-    const verdict = this.host.standingOfMember(pond, from).verdict(found.action, {
-      ...(found.action === "start-duck"
-        ? { via: "direct" as const }
-        : { thread: { starter: this.host.selfId(pond), private: false }, via: "direct" as const }),
-      ...(granted ? { granted: true as const } : {}),
-    });
-    if (!verdict.ok) throw new FlotillaError(verdict.reason, 403);
+    if (found.action === "start-duck") {
+      // Disagreement D4 kept: the replay words a refusal as the policy does, never as VIEWERS_CANT_START (`replay` path).
+      const may = this.host.startDecision(pondId, {
+        path: "replay",
+        requester: from,
+        ...(granted ? { granted: true } : {}),
+      });
+      if (!may.may) throw new FlotillaError(may.refusal!.sentence, 403);
+    } else {
+      const verdict = this.host.standingOfMember(pond, from).verdict(found.action, {
+        thread: { starter: this.host.selfId(pond), private: false },
+        via: "direct",
+        ...(granted ? { granted: true as const } : {}),
+      });
+      if (!verdict.ok) throw new FlotillaError(verdict.reason, 403);
+    }
     found.replayed = true;
     this.host.save();
     try {
