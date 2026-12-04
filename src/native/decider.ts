@@ -110,6 +110,9 @@ export const DECIDER_WEIGHTS = {
   hatch: 0.2,
 };
 
+/** How much the discussion's similarity counts against the Task text's own. */
+const DISCUSSION_DISCOUNT = 0.85;
+
 const clamp01 = (n: number): number => Math.max(0, Math.min(1, n));
 
 /** Lowercase words of 3+ letters; camelCase, paths and file names split into their words; no stop words. */
@@ -236,7 +239,9 @@ export class Decider {
   /** Every Duck's fit for the task, best first (ties by id so the order is stable). */
   async rank(taskText: string, ducks: DeciderDuck[], ctx: DeciderContext = {}): Promise<ScoredDuck[]> {
     const W = DECIDER_WEIGHTS;
-    // The Task and the discussion it carries are read together; its size is judged from its own words.
+    // The Task text and the discussion it carries are scored apart and the better one counts (the discussion a little
+    // less), so unrelated chatter cannot dilute a clear Task and a vague one ("do what we said") still routes on it.
+    // Named paths are read from both; its size is judged from its own words.
     const discussion = (ctx.discussion ?? "").trim();
     const task = discussion ? `${taskText}\n${discussion}` : taskText;
     const taskPaths = likelyPaths(task, ctx.files ?? []);
@@ -244,12 +249,12 @@ export class Decider {
     const flat = ducks.flatMap((d) =>
       [...(d.goal?.trim() ? [d.goal.trim()] : []), ...d.tasks].map((t) => ({ duck: d.id, text: t })),
     );
-    const sims = flat.length
-      ? await this.similarity.similarities(
-          task,
-          flat.map((f) => f.text),
-        )
-      : [];
+    const texts = flat.map((f) => f.text);
+    const simsTask = flat.length ? await this.similarity.similarities(taskText, texts) : [];
+    const simsDiscussion = flat.length && discussion ? await this.similarity.similarities(discussion, texts) : [];
+    const sims = flat.map((_, i) =>
+      Math.max(clamp01(simsTask[i] ?? 0), DISCUSSION_DISCOUNT * clamp01(simsDiscussion[i] ?? 0)),
+    );
     const best = new Map<string, { sim: number; text: string }>();
     flat.forEach((f, i) => {
       const sim = clamp01(sims[i] ?? 0);
@@ -259,7 +264,8 @@ export class Decider {
     const small = smallness(taskText);
     const out: ScoredDuck[] = ducks.map((d) => {
       const similarity = best.get(d.id)?.sim ?? 0;
-      const { overlap, file } = fileOverlap(task, d.touched);
+      const fromTask = fileOverlap(taskText, d.touched);
+      const { overlap, file } = fromTask.overlap > 0 || !discussion ? fromTask : fileOverlap(discussion, d.touched);
       const path = pathOverlapOf(taskPaths, d.paths ?? []);
       let fit = clamp01(similarity + (1 - similarity) * W.overlapShare * overlap);
       fit = clamp01(fit + (1 - fit) * W.pathShare * path.overlap);

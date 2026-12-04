@@ -141,3 +141,41 @@ describe("the decider reads the Board", () => {
     expect(r[1]!.busyPenalty).toBeGreaterThan(0);
   });
 });
+
+describe("the discussion never dilutes the Task (spec 30)", () => {
+  const ducks = [
+    duck("a", { tasks: ["fix the toolbar icon tint in dark mode"], contextPercent: 20 }),
+    duck("b", { tasks: ["relay reconnect backoff for the phone channel"], contextPercent: 20 }),
+  ];
+  const chatter = [
+    "lunch at noon?",
+    "how was the weekend",
+    "the release calendar moves a week",
+    "standup is at ten today",
+    "anyone seen my charger",
+    "coffee run anyone",
+    "the weekend hike was great",
+    "lunch place is closed on friday",
+    "release calendar needs an update",
+    "standups are too long lately",
+    "who is out next week",
+    "happy friday everyone",
+  ].join("\n");
+
+  it("a clear Task still routes to its Duck beside twelve lines of unrelated chatter", async () => {
+    const d = new Decider();
+    const plain = await d.decide("fix the toolbar icon tint", ducks);
+    const noisy = await d.decide("fix the toolbar icon tint", ducks, { discussion: chatter });
+    expect(plain).toMatchObject({ kind: "duck", duckId: "a" });
+    expect(noisy).toMatchObject({ kind: "duck", duckId: "a" });
+    expect(noisy.ranked[0]!.score).toBeCloseTo(plain.ranked[0]!.score, 5);
+  });
+
+  it("a vague Task text routes on the discussion it closes", async () => {
+    const d = new Decider();
+    const r = await d.decide("do what we said", ducks, {
+      discussion: "the toolbar icon tint looks wrong in dark mode\nlet's fix the toolbar icon tint",
+    });
+    expect(r).toMatchObject({ kind: "duck", duckId: "a" });
+  });
+});
