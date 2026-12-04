@@ -57,12 +57,14 @@ struct PondRouteView: View {
                         PondSpace(key: project, projectId: room.id, member: room.member, leadingInset: CGFloat(inset), showsHeader: false) {
                             standard(header: false)
                         }
+                        .id(project)
                         .workbenchLayer(hidden: strip.currentItem != nil)
                         if let item = strip.currentItem { PondItemPage(item: item, workspace: workspace) }
                     }
                 }
             } else {
                 PondSpace(key: project, projectId: room.id, member: room.member, leadingInset: sidebarClearance) { standard() }
+                    .id(project)
             }
         } else {
             standard()
@@ -403,7 +405,7 @@ struct PondSharedHeader: View {
         PondTopBar(
             name: name, subtitle: subtitle, leadingInset: leadingInset,
             switchSelection: centre.switchSelection,
-            strip: PondPanStore.shared.state(for: key),
+            strip: PondPanStore.state(for: key),
             // One source of truth for what the centre shows (PondCentre): the switch writes it, the page reads it.
             // Flow: from inside a Duck, the switch goes to that page of the Pond.
             pick: { page in PondCentreStore.shared.send(.switchTo(page), pond: key) },

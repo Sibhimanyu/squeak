@@ -31,7 +31,7 @@ final class PondCentreStore {
         if let page = e.page {
             // The strip springs to the page in the same step (from where it is drawn now, so before the page is stored): the
             // pill and the pages never wait a frame on each other.
-            PondPanStore.shared.state(for: pond).glide(to: page)
+            PondPanStore.state(for: pond).glide(to: page)
             pages[pond] = page
         }
         if e.deselectItem { model.leavePondItem(pond: pond) }
