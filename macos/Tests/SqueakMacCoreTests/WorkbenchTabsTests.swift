@@ -81,6 +81,54 @@ import Testing
         #expect(WorkbenchTabs.duckIds(open: roster, overlay: o) == ["a", "b"])
     }
 
+    @Test func aDuckThatWokeAfterTheCloseWasAnsweredShowsAgain() {
+        var o = WorkbenchTabs.Overlay()
+        let roster = RoomRoster.roster([duck("a", openedAt: 1), duck("b", openedAt: 2)]).open
+        o.closeRequested("b")
+        o.answered("b")
+        o.reconcile(open: ["a", "b"])                       // closed then woken before the Mac saw it Closed
+        #expect(WorkbenchTabs.duckIds(open: roster, overlay: o) == ["a", "b"])
+    }
+
+    @Test func aReadBeforeTheAnswerKeepsTheTabHidden() {
+        var o = WorkbenchTabs.Overlay()
+        let roster = RoomRoster.roster([duck("a", openedAt: 1), duck("b", openedAt: 2)]).open
+        o.closeRequested("b")
+        o.reconcile(open: ["a", "b"])
+        o.reconcile(open: ["a", "b"])
+        #expect(WorkbenchTabs.duckIds(open: roster, overlay: o) == ["a"])
+    }
+
+    @Test func anAnsweredCloseThenClosedSpendsTheHintSoALaterOpenShows() {
+        var o = WorkbenchTabs.Overlay()
+        let roster = RoomRoster.roster([duck("a", openedAt: 1), duck("b", openedAt: 2)]).open
+        o.closeRequested("b")
+        o.answered("b")
+        o.reconcile(open: ["a"])
+        #expect(WorkbenchTabs.duckIds(open: [roster[0]], overlay: o) == ["a"])
+        #expect(o.isEmpty)
+        o.reconcile(open: ["a", "b"])                       // opened later: nothing hides it
+        #expect(WorkbenchTabs.duckIds(open: roster, overlay: o) == ["a", "b"])
+    }
+
+    @Test func aFailedCloseShowsTheTab() {
+        var o = WorkbenchTabs.Overlay()
+        let roster = RoomRoster.roster([duck("a", openedAt: 1)]).open
+        o.closeRequested("a")
+        o.cancel("a")
+        #expect(WorkbenchTabs.duckIds(open: roster, overlay: o) == ["a"])
+    }
+
+    @Test func aHintNeverOutlivesItsLifetime() {
+        var o = WorkbenchTabs.Overlay()
+        let t0 = Date(timeIntervalSince1970: 1000)
+        o.closeRequested("a", now: t0)
+        #expect(o.hides("a", now: t0 + 5))
+        #expect(!o.hides("a", now: t0 + WorkbenchTabs.Overlay.lifetime + 1))   // no answer ever came
+        o.reconcile(open: ["a"], now: t0 + WorkbenchTabs.Overlay.lifetime + 1)
+        #expect(o.isEmpty)
+    }
+
     @Test func theOverlayNeverReordersOrAdds() {
         var o = WorkbenchTabs.Overlay()
         o.closeRequested("ghost")

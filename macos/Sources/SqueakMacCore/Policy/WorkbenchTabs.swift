@@ -9,17 +9,35 @@ import Foundation
 /// fails. It never adds, reorders or opens anything, and it yields to the daemon on every read.
 public enum WorkbenchTabs {
     /// Duck ids whose close was just requested while the daemon still says Open. Memory only, never saved.
+    /// A hint ends once the daemon has answered the request: the first roster read after that spends it whatever it says
+    /// (Closed: the tab is gone; Open: the Duck woke again, e.g. it needs the person, so its tab shows). A hint also ends after
+    /// `lifetime` seconds, so it can never outlive its purpose.
     public struct Overlay: Equatable, Sendable {
-        private var closing: Set<String> = []
+        public static let lifetime: TimeInterval = 15
+        private struct Hint: Equatable, Sendable {
+            var since: Date
+            var answered = false
+        }
+        private var closing: [String: Hint] = [:]
         public init() {}
 
-        public func hides(_ id: String) -> Bool { closing.contains(id) }
-        public mutating func closeRequested(_ id: String) { closing.insert(id) }
+        public var isEmpty: Bool { closing.isEmpty }
+        public func hides(_ id: String, now: Date = Date()) -> Bool {
+            guard let hint = closing[id] else { return false }
+            return now.timeIntervalSince(hint.since) < Self.lifetime
+        }
+        public mutating func closeRequested(_ id: String, now: Date = Date()) { closing[id] = Hint(since: now) }
+        /// The daemon answered the close request: the next roster read spends the hint.
+        public mutating func answered(_ id: String) { closing[id]?.answered = true }
         /// The request failed, or the Duck was opened again: its tab shows.
-        public mutating func cancel(_ id: String) { closing.remove(id) }
-        /// `/state` answered: a Duck it no longer lists Open has been closed there, so the hint is spent. A Duck it still lists
-        /// Open stays hidden until it says otherwise or the request fails.
-        public mutating func reconcile(open ids: Set<String>) { closing.formIntersection(ids) }
+        public mutating func cancel(_ id: String) { closing[id] = nil }
+        /// A roster read landed (`open` is every Duck it lists Open). Spent: a hint whose request was answered, one whose Duck is
+        /// no longer listed Open, one past its lifetime. A Duck listed Open before the request was answered stays hidden.
+        public mutating func reconcile(open ids: Set<String>, now: Date = Date()) {
+            closing = closing.filter { id, hint in
+                !hint.answered && ids.contains(id) && now.timeIntervalSince(hint.since) < Self.lifetime
+            }
+        }
     }
 
     // MARK: Ducks, as the daemon has them

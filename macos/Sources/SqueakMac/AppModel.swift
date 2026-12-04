@@ -416,6 +416,7 @@ final class AppModel {
     /// A close just asked of the daemon, hiding that Duck's tab until `/state` agrees or the request fails (`WorkbenchTabs.Overlay`).
     /// Memory only: it never adds, opens or reorders a tab.
     private(set) var duckCloseOverlay = WorkbenchTabs.Overlay()
+    private var hintSweep: Task<Void, Never>?
 
     /// The Duck ids of a Pond's Duck tabs: the daemon's Open Ducks in the strip's order (`WorkbenchTabs.duckIds`), less any whose
     /// close was just asked. Nothing is saved; nothing is added by the Mac.
@@ -510,6 +511,7 @@ final class AppModel {
         let id = TabItem.duckID(of: s)
         let next = WorkbenchTabs.neighbour(of: id, in: openDuckIds(pond: tabPond(of: s)))
         if s.duckId != nil { setOpen(s, open: false) } else { duckCloseOverlay.closeRequested(id) }
+        sweepCloseHints()
         return next.flatMap { chat(for: .duck($0))?.key }
     }
 
@@ -541,6 +543,25 @@ final class AppModel {
 
     /// A Duck's tab shows again (it was opened, or the host refused its close).
     func showTab(ofDuck id: String) { duckCloseOverlay.cancel(id) }
+
+    /// The daemon answered a close and the roster was read after it: spend the hint now, then keep sweeping so a hint left by a
+    /// request that never gets an answer ends at its lifetime.
+    func closeAnswered(ofDuck id: String) {
+        duckCloseOverlay.answered(id)
+        pruneTabs()
+        sweepCloseHints()
+    }
+
+    private func sweepCloseHints() {
+        guard hintSweep == nil, !duckCloseOverlay.isEmpty else { return }
+        hintSweep = Task { @MainActor [weak self] in
+            while let self, !duckCloseOverlay.isEmpty, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                pruneTabs()
+            }
+            self?.hintSweep = nil
+        }
+    }
 
     private func saveTabs(_ pond: String) { saveTabs([pond]) }
 
