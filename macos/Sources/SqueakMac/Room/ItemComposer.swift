@@ -4,7 +4,7 @@ import SwiftUI
 
 // ItemComposer (spec 25.12): the one composer for writing to a Duck while looking at something. Hosts:
 //  - docked under an item tab (`PondItemPage`), where it follows `ItemComposerHost.docked`;
-//  - the floating glass Quick message panel (27.8, not built here): `host: .floating`, `chromeless: true`, the panel draws the glass.
+//  - the floating glass Quick message panel (27.8, `QuickComposerView`): `host: .floating`, `chromeless: true`, the panel draws the glass.
 // It is the chat's own card (`ComposerCard`, `ComposerField`, the Room's attachment tray, the shared mic and send disc), not
 // a second composer. The logic (target, send-enabled, the message, the progress strip) is `ItemComposerState` in SqueakMacCore,
 // fed by the daemon's Duck list; this file only draws it and calls back.
@@ -57,10 +57,20 @@ struct ItemComposer: View {
     /// ⌘↩: send, and the host opens the Duck's chat. Same answer as `onSend`.
     let onSendAndOpen: (ItemComposerSend) -> String?
     let onOpenChat: (ItemComposerDuck) -> Void
-    /// "New Duck in <Pond>"; nil hides the row (the floating host's 27.8 brings the starter).
+    /// "New Duck in <Pond>"; nil hides the row.
     var onNewDuck: (() -> Void)?
     /// The panel draws the glass itself (floating host).
     var chromeless = false
+    /// What the floating host offers to look at (27.9): drawn after the attached chips, attached only by a click, through
+    /// `ItemComposerModel.offer`. The screenshot offer calls `onScreenshot`.
+    var offers: [QuickContextOffer] = []
+    /// "The Room" rows of the target menu (the floating host); empty for the docked one.
+    var rooms: [QuickRoomChoice] = []
+    var onScreenshot: (() -> Void)?
+    /// Escape in the field (the floating panel closes).
+    var onEscape: (() -> Void)?
+    /// The host bumps this to put the keyboard in the field (the floating panel, on every show).
+    var focusSignal = 0
 
     @State private var dictation = DictationController()
     @State private var contentHeight: CGFloat = 0
@@ -84,7 +94,7 @@ struct ItemComposer: View {
             } else {
                 ComposerField(
                     text: $model.text, sendKey: .returnSends, placeholder: placeholder, focusToken: focusToken,
-                    onSend: { submit(opensChat: false) }, onCommandReturn: { submit(opensChat: true) },
+                    onSend: { submit(opensChat: false) }, onCommandReturn: { submit(opensChat: true) }, onEscape: onEscape,
                     onContentHeight: { contentHeight = $0 }, lineHeight: 22,
                     onImages: { model.tray.addImages($0) }, onFiles: { model.tray.add($0) }, onFocus: { focused = $0 }
                 )
@@ -94,8 +104,8 @@ struct ItemComposer: View {
             if let message = problem ?? model.tray.draft.error {
                 Text(verbatim: message).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(2).padding(.leading, 4)
             }
-            if host == .floating {
-                Text(verbatim: "\u{21A9} send \u{00B7} \u{2318}\u{21A9} send and open chat").font(Typo.meta).foregroundStyle(Theme.subtle).padding(.leading, 4)
+            if let hint = host.hint {
+                Text(verbatim: hint).font(Typo.meta).foregroundStyle(Theme.subtle).padding(.leading, 4)
             }
         } leading: {
             RoomAttachButton(tray: model.tray)
@@ -107,7 +117,16 @@ struct ItemComposer: View {
                 .buttonStyle(.squeakPlain).disabled(!canSend).accessibilityLabel("Send").help(state.disabledReason ?? "Send")
                 .padding(.leading, 4)
         }
-        .onChange(of: model.text) { problem = nil }
+        .animation(Motion.standard, value: progress)
+        .onChange(of: focusSignal, initial: true) { focusToken += 1 }
+        .onChange(of: model.text) {
+            problem = nil
+            // Typing @ switches who it goes to: the Duck list opens and the @ is not kept.
+            if host == .floating, QuickMessageAt.isTrigger(model.text) {
+                model.text = QuickMessageAt.removingTrigger(model.text)
+                chooser = true
+            }
+        }
         .onChange(of: dictation.isActive, initial: true) { _, active in model.dictating = active }
         .onAppear {
             // Dictation lands in the field for review; nothing is sent.
@@ -121,12 +140,7 @@ struct ItemComposer: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var placeholder: String {
-        switch target {
-        case .duck(let d): host == .floating ? "Message \(d.name)\u{2026}" : "Ask \(d.name) about this\u{2026}"
-        case .newDuck(_, let pond): "No Duck in \(pond) yet"
-        }
-    }
+    private var placeholder: String { target.placeholder(host: host) }
 
     private func openChat() { if let duck = target.duck { onOpenChat(duck) } }
 
@@ -136,13 +150,14 @@ struct ItemComposer: View {
             problem = message
             return
         }
-        model.sent(to: send.target.id)
+        model.sent(to: send.sentToId)
     }
 
     // MARK: Chips (what you are looking at: offered, removable)
 
     @ViewBuilder private var chipRow: some View {
-        if !model.chips.isEmpty {
+        let waiting = QuickContextOffers.remaining(offers, attached: model.chips)
+        if !model.chips.isEmpty || !waiting.isEmpty {
             HStack(spacing: 6) {
                 ForEach(model.chips) { chip in
                     HStack(spacing: 4) {
@@ -157,10 +172,29 @@ struct ItemComposer: View {
                     .background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                     .frame(maxWidth: 330)
                 }
+                ForEach(waiting) { offer in offerButton(offer) }
                 Spacer(minLength: 0)
             }
             .padding(.leading, 4)
         }
+    }
+
+    /// An offer: a quiet dashed chip with a plus. Nothing is attached until it is pressed.
+    private func offerButton(_ offer: QuickContextOffer) -> some View {
+        Button {
+            if let chip = offer.chip { model.offer(chip) } else if offer.kind == .screenshot { onScreenshot?() }
+        } label: {
+            HStack(spacing: 4) {
+                if offer.kind == .screenshot { Lucide(.image, size: 12, color: Theme.muted) } else { Lucide(.plus, size: 10, color: Theme.muted) }
+                Text(verbatim: offer.title).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+            }
+            .padding(.horizontal, 8).frame(height: 24).contentShape(Rectangle())
+            .overlay(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous).strokeBorder(Theme.lineStrong, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+            .frame(maxWidth: 260)
+        }
+        .buttonStyle(.squeakPlain)
+        .help(offer.kind == .screenshot ? "Take a screenshot to send with the message" : "Send this with the message")
+        .accessibilityLabel(offer.kind == .screenshot ? "Add a screenshot" : "Add \(offer.title)")
     }
 
     // MARK: Who it goes to
@@ -203,6 +237,27 @@ struct ItemComposer: View {
                     .padding(.horizontal, 8).frame(height: 38).contentShape(Rectangle())
                 }
                 .buttonStyle(.squeakPlain).accessibilityLabel(duck.name + (duck.statusLine.map { ", " + $0 } ?? ""))
+            }
+            ForEach(rooms) { room in
+                Button {
+                    model.picked = QuickMessageTargeting.roomPick(room.pond.id)
+                    chooser = false
+                    focusToken += 1
+                } label: {
+                    HStack(spacing: 8) {
+                        Lucide(.messageSquare, size: 14, color: Theme.muted).frame(width: 18)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(verbatim: "The Room \u{00B7} \(room.pond.name)").font(.system(size: 13))
+                                .foregroundStyle(room.disabledReason == nil ? Theme.ink : Theme.muted).lineLimit(1)
+                            if let why = room.disabledReason { Text(verbatim: why).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(2) }
+                        }
+                        Spacer(minLength: 0)
+                        if case .room(let id, _) = target, id == room.pond.id { Lucide(.check, size: 12, color: Theme.muted) }
+                    }
+                    .padding(.horizontal, 8).frame(minHeight: 38).contentShape(Rectangle())
+                }
+                .buttonStyle(.squeakPlain).disabled(room.disabledReason != nil)
+                .accessibilityLabel("The Room, \(room.pond.name)" + (room.disabledReason.map { ". " + $0 } ?? ""))
             }
             if let onNewDuck {
                 Button { chooser = false; onNewDuck() } label: {

@@ -1259,8 +1259,6 @@ final class AppModel {
         Task { await broker.refresh() }
     }
 
-    var sendableSessions: [HostSession] { ordered.flattened.filter(canSend) }
-
     // MARK: Location
 
     private func locationChanged(from old: WorkbenchLocation) {

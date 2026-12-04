@@ -858,35 +858,3 @@ private struct CentredBlock: Layout {
                    anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: h))
     }
 }
-
-/// The quick panel's page: a back arrow, then the component with its compact picker.
-struct QuickNewThreadView: View {
-    var back: () -> Void
-    var complete: () -> Void
-    var state: NewThreadState
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Button(action: back) {
-                    Lucide(.chevronLeft, size: 17, color: Theme.ink).frame(width: 30, height: 30)
-                        .background(Theme.surfaceRaised.opacity(0.6), in: Circle())
-                }
-                .buttonStyle(.squeakPlain).accessibilityLabel("Back to quick message")
-                Text("New duck").font(.system(size: 17, weight: .semibold))
-                Spacer()
-                Text("Quick message").font(.system(size: 12)).foregroundStyle(Theme.muted)
-            }
-            .padding(.horizontal, 20).padding(.vertical, 14)
-            NCHairline()
-            ScrollView {
-                NewThreadComposer(state: state, compact: true, onEscape: back, onStarted: complete, openInWindow: false).padding(20)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .modifier(GlassPanel(radius: 26))
-        .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
-        .onExitCommand(perform: back)
-    }
-}

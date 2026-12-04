@@ -13,6 +13,14 @@ public enum ItemComposerHost: Sendable, Equatable {
     case docked
     /// The floating glass Quick message panel (27.8): "To Poppy \u{00B7} StuTalk", the Pond muted after the Duck.
     case floating
+
+    /// The keys under the field, inside the panel (27.10); the docked composer draws none.
+    public var hint: String? {
+        switch self {
+        case .docked: nil
+        case .floating: "\u{21A9} send \u{00B7} \u{2318}\u{21A9} send and open chat \u{00B7} esc close"
+        }
+    }
 }
 
 /// How a message reaches the Duck, decided by the daemon's verdicts for this person in this Pond (`me.can`, ADR 0006), never by a
@@ -78,14 +86,34 @@ public enum ItemComposerTarget: Sendable, Equatable {
     case duck(ItemComposerDuck)
     /// "New Duck in <Pond>" (the starter of 27.8; here it only says nothing can be sent until one is made).
     case newDuck(pondId: String, pondName: String)
+    /// "The Room" of a Pond (27.8): a message to everyone in it, through the Room post path (the docked composer's `.room` route).
+    case room(pondId: String, pondName: String)
 
     public var duck: ItemComposerDuck? { if case .duck(let d) = self { d } else { nil } }
+
+    /// The Pond the message lands in.
+    public var pondId: String {
+        switch self {
+        case .duck(let d): d.pondId
+        case .newDuck(let id, _), .room(let id, _): id
+        }
+    }
 
     /// "To Upma" docked; "To Poppy \u{00B7} StuTalk" floating (the Pond follows, muted by the view). Never an agent tag.
     public func line(host: ItemComposerHost) -> String {
         switch self {
         case .duck(let d): host == .floating ? "To \(d.name) \u{00B7} \(d.pondName)" : "To \(d.name)"
         case .newDuck(_, let pond): "New Duck in \(pond)"
+        case .room(_, let pond): host == .floating ? "To The Room \u{00B7} \(pond)" : "To The Room"
+        }
+    }
+
+    /// The one placeholder line of the field: the Duck, said once.
+    public func placeholder(host: ItemComposerHost) -> String {
+        switch self {
+        case .duck(let d): host == .floating ? "Message \(d.name)\u{2026}" : "Ask \(d.name) about this\u{2026}"
+        case .newDuck(_, let pond): "No Duck in \(pond) yet"
+        case .room: "Message the Room\u{2026}"
         }
     }
 
@@ -95,6 +123,7 @@ public enum ItemComposerTarget: Sendable, Equatable {
         switch self {
         case .duck(let d): host == .floating ? ("To \(d.name)", d.pondName) : ("To \(d.name)", nil)
         case .newDuck(_, let pond): ("New Duck in \(pond)", nil)
+        case .room(_, let pond): host == .floating ? ("To The Room", pond) : ("To The Room", nil)
         }
     }
 }
@@ -137,20 +166,27 @@ public struct ItemContextChip: Sendable, Equatable, Identifiable {
     public var kind: Kind
     /// The chip's words: "Landing page \u{00B7} Hero, Footer", "Sidebar.swift \u{00B7} lines 12\u{2013}30".
     public var label: String
+    /// What the label stands for when it is too long to draw whole: the selected text, a page's address. The Duck reads it
+    /// under the label as a quote; the chip only draws the label.
+    public var detail: String?
 
-    public init(id: String? = nil, kind: Kind, label: String) {
-        self.kind = kind; self.label = label; self.id = id ?? "\(kind.rawValue):\(label)"
+    public init(id: String? = nil, kind: Kind, label: String, detail: String? = nil) {
+        self.kind = kind; self.label = label; self.detail = detail; self.id = id ?? "\(kind.rawValue):\(label)"
     }
 }
 
 /// What a send hands to the host: the words as the Duck reads them (the context chips first), the attachments, who, and
 /// whether the person asked to land in the Duck's chat afterwards (\u{2318}\u{21A9}).
 public struct ItemComposerSend: Sendable, Equatable {
-    public var target: ItemComposerDuck
+    /// The Duck it goes to; nil for a message to the Pond's Room.
+    public var target: ItemComposerDuck?
+    public var pondId: String
     public var text: String
     public var attachments: [OutgoingAttachment]
     public var context: [ItemContextChip]
     public var opensChat: Bool
+    /// What the composer remembers as "sent to": the Duck's id, or the Room's pick (`QuickMessageTargeting.roomPick`).
+    public var sentToId: String { target?.id ?? QuickMessageTargeting.roomPick(pondId) }
     /// `.direct` or `.room`; a send is never built for `.none`.
     public var route: ItemComposerRoute
 }
@@ -172,7 +208,11 @@ public struct ItemComposerState: Sendable, Equatable {
     }
 
     /// The route this send takes: the daemon's word, never changed by what is attached (a message lands where the line says).
-    public var route: ItemComposerRoute { ItemComposerRoute.of(can) }
+    public var route: ItemComposerRoute {
+        // The Room is only ever a post: allowed by `post-room` (or no verdicts yet), else nothing may be sent.
+        if case .room = target { return can.verdicts == nil || can.allows(.postRoom) ? .room : .none }
+        return ItemComposerRoute.of(can)
+    }
 
     // MARK: Attachments (the Room composer's list, unchanged)
 
@@ -196,6 +236,13 @@ public struct ItemComposerState: Sendable, Equatable {
     public var disabledReason: String? {
         switch target {
         case .newDuck(_, let pond): return "There is no Duck in \(pond) yet."
+        case .room:
+            // The Room takes a post, never a direct send: the daemon's sentence when this person may not post.
+            if route == .none { return can.reason(.postRoom) ?? "You can read this Pond but not post in its Room." }
+            if dictating { return "Dictation is still listening." }
+            if attachments.preparing > 0 { return "Pictures are still being read." }
+            if !attachments.canSend(text: text) { return "Write a message first." }
+            return nil
         case .duck(let d):
             if !d.isOpen { return "\(d.name) is closed." }
             if d.sessionId == nil { return "\(d.name) has no chat yet." }
@@ -218,9 +265,15 @@ public struct ItemComposerState: Sendable, Equatable {
 
     /// The send for the host, or nil when it may not go. `opensChat` is \u{2318}\u{21A9}.
     public func send(opensChat: Bool = false) -> ItemComposerSend? {
-        guard canSend, case .duck(let duck) = target else { return nil }
+        guard canSend else { return nil }
+        let duck: ItemComposerDuck?
+        switch target {
+        case .duck(let d): duck = d
+        case .room: duck = nil
+        case .newDuck: return nil
+        }
         return ItemComposerSend(
-            target: duck, text: ItemComposerMessage.body(text, context: chips), attachments: attachments.items, context: chips,
+            target: duck, pondId: target.pondId, text: ItemComposerMessage.body(text, context: chips), attachments: attachments.items, context: chips,
             opensChat: opensChat, route: route)
     }
 
@@ -239,7 +292,13 @@ public enum ItemComposerMessage {
     public static func body(_ text: String, context: [ItemContextChip]) -> String {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !context.isEmpty else { return typed }
-        let lines = context.map { "Looking at: \($0.label)" }.joined(separator: "\n")
+        let lines = context.map { chip in
+            var line = "Looking at: \(chip.label)"
+            if let detail = chip.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
+                line += "\n" + detail.split(separator: "\n", omittingEmptySubsequences: false).map { "> \($0)" }.joined(separator: "\n")
+            }
+            return line
+        }.joined(separator: "\n")
         return typed.isEmpty ? lines : lines + "\n\n" + typed
     }
 }
@@ -276,6 +335,19 @@ public struct ItemComposerProgress: Sendable, Equatable {
             if said.isEmpty { return ItemComposerProgress(phase: .sending, text: "Sent to \(duck.name)", offersOpenChat: false, hidesAfter: 2) }
             return ItemComposerProgress(phase: .replied, text: said, offersOpenChat: true, hidesAfter: nil)
         }
+    }
+}
+
+extension ItemComposerProgress {
+    /// The Quick message's line after a send (27.10): "Sent to Poppy \u{00B7} working\u{2026}", gone after two seconds. The panel
+    /// is not a place to watch a Duck: \u{2318}\u{21A9} opens its chat.
+    public static func quickSent(duck: ItemComposerDuck?, sentTo: String?, ponds: [QuickMessagePond] = []) -> ItemComposerProgress? {
+        if let sentTo, sentTo.hasPrefix(QuickMessageTargeting.roomPrefix), ponds.contains(where: { QuickMessageTargeting.roomPick($0.id) == sentTo }) {
+            return ItemComposerProgress(phase: .sending, text: "Sent to The Room", offersOpenChat: false, hidesAfter: 2)
+        }
+        guard let duck, sentTo == duck.id else { return nil }
+        let working = duck.activity == .working ? " \u{00B7} working\u{2026}" : ""
+        return ItemComposerProgress(phase: .sending, text: "Sent to \(duck.name)\(working)", offersOpenChat: false, hidesAfter: 2)
     }
 }
 
