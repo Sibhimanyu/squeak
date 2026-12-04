@@ -230,6 +230,8 @@ export interface DuckView {
   sessions: number;
   notebook: string;
   createdAt: number;
+  /** When the Duck last became Open (ms epoch): creation, then every Closed-to-Open change. The Pond tab strip keeps this order. */
+  openedAt: number;
 }
 
 export interface RoomThread {
@@ -1339,6 +1341,8 @@ export class Room extends EventEmitter {
     else this.helperStates.set(sessionId, next);
     const changed = [...next].filter(([id, st]) => prev?.get(id) !== st).map(([id]) => id);
     if (changed.length === 0) return;
+    // A Duckling that was running and has now reported in wakes a Closed Duck.
+    if (changed.some((id) => prev?.get(id) === "running" && next.get(id) !== "running")) this.wakeClosed(sessionId);
     for (const t of this.reader.turns(sessionId).slice(-6)) {
       if (this.log.duckSteps(sessionId, t.turnId).some((e) => changed.includes(e.stepId))) {
         this.scheduleTurn(sessionId, t.turnId);
@@ -1579,6 +1583,7 @@ export class Room extends EventEmitter {
       sessions: this.store.duckSessionIds(duck.id).length,
       notebook: duck.notebook,
       createdAt: created,
+      openedAt: Date.parse(duck.openedAt) || created,
     };
   }
 
@@ -1808,6 +1813,25 @@ export class Room extends EventEmitter {
     return open;
   }
 
+  /**
+   * Something wakes a chat's Closed Duck by itself (a Duckling's report arrived, a question or approval waits for the
+   * person): the Duck opens again, so it shows in the tab strip and the person sees it. An Open Duck, an archived chat
+   * or a chat with no Duck is left alone. Never throws.
+   */
+  wakeClosed(sessionId: string): boolean {
+    try {
+      const s = this.store.getSession(sessionId);
+      if (!s || s.archivedAt) return false;
+      const duck = this.duckOfSession(s);
+      if (!duck || duck.state !== "closed") return false;
+      this.setOpenById(duck.id, true);
+      return true;
+    } catch (error) {
+      logger.warn("waking a closed duck failed", { error: String(error) });
+      return false;
+    }
+  }
+
   /** Tells `thread` listeners the duck changed (its place, name, role, open or closed). */
   emitDuck(duckId: string): void {
     try {
@@ -1968,6 +1992,8 @@ export function attachSqueakPosts(host: HostEvents, store: NativeStore, room: Ro
     try {
       if (e.type === "timeline") room.noteTimeline(e.sessionId, e.event);
       else if (e.type === "status") room.noteHelpers(e.sessionId, e.ducklings?.items ?? []);
+      // A question or an approval now waits for the person: a Closed Duck opens again.
+      else if (e.type === "request") room.wakeClosed(e.sessionId);
     } catch (error) {
       logger.warn("room watcher failed", { error: String(error) });
     }

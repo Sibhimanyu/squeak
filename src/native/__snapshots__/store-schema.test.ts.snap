@@ -206,6 +206,14 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
         "pk": 0,
         "type": "TEXT",
       },
+      {
+        "cid": 3,
+        "dflt_value": "'open'",
+        "name": "via",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT",
+      },
     ],
     "ducks": [
       {
@@ -300,6 +308,14 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
         "cid": 11,
         "dflt_value": null,
         "name": "last_name",
+        "notnull": 0,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 12,
+        "dflt_value": null,
+        "name": "opened_at",
         "notnull": 0,
         "pk": 0,
         "type": "TEXT",
@@ -2448,7 +2464,7 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
     {
       "name": "duck_streams",
       "sql": "CREATE TABLE duck_streams (
-         duck_id TEXT NOT NULL, workspace_id TEXT NOT NULL, joined_at TEXT NOT NULL,
+         duck_id TEXT NOT NULL, workspace_id TEXT NOT NULL, joined_at TEXT NOT NULL, via TEXT NOT NULL DEFAULT 'open',
          PRIMARY KEY (duck_id, workspace_id))",
       "tbl_name": "duck_streams",
       "type": "table",
@@ -2458,7 +2474,7 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "sql": "CREATE TABLE ducks (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT, role TEXT, colour_seed TEXT NOT NULL,
     notebook TEXT NOT NULL DEFAULT '', current_session_id TEXT, created_at TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT 'open', workspace_id TEXT, branch TEXT, last_name TEXT)",
+    state TEXT NOT NULL DEFAULT 'open', workspace_id TEXT, branch TEXT, last_name TEXT, opened_at TEXT)",
       "tbl_name": "ducks",
       "type": "table",
     },
@@ -2703,7 +2719,7 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
   {
     "name": "duck_streams",
     "sql": "CREATE TABLE duck_streams (
-         duck_id TEXT NOT NULL, workspace_id TEXT NOT NULL, joined_at TEXT NOT NULL,
+         duck_id TEXT NOT NULL, workspace_id TEXT NOT NULL, joined_at TEXT NOT NULL, via TEXT NOT NULL DEFAULT 'open',
          PRIMARY KEY (duck_id, workspace_id))",
     "tbl_name": "duck_streams",
     "type": "table",
@@ -2719,7 +2735,7 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
     "sql": "CREATE TABLE ducks (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT, role TEXT, colour_seed TEXT NOT NULL,
     notebook TEXT NOT NULL DEFAULT '', current_session_id TEXT, created_at TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT 'open', workspace_id TEXT, branch TEXT, last_name TEXT)",
+    state TEXT NOT NULL DEFAULT 'open', workspace_id TEXT, branch TEXT, last_name TEXT, opened_at TEXT)",
     "tbl_name": "ducks",
     "type": "table",
   },
@@ -2992,6 +3008,14 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
         "pk": 0,
         "type": "TEXT",
       },
+      {
+        "cid": 3,
+        "dflt_value": "'open'",
+        "name": "via",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT",
+      },
     ],
     "ducks": [
       {
@@ -3086,6 +3110,14 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
         "cid": 11,
         "dflt_value": null,
         "name": "last_name",
+        "notnull": 0,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 12,
+        "dflt_value": null,
+        "name": "opened_at",
         "notnull": 0,
         "pk": 0,
         "type": "TEXT",
@@ -5480,7 +5512,7 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
     {
       "name": "duck_streams",
       "sql": "CREATE TABLE duck_streams (
-         duck_id TEXT NOT NULL, workspace_id TEXT NOT NULL, joined_at TEXT NOT NULL,
+         duck_id TEXT NOT NULL, workspace_id TEXT NOT NULL, joined_at TEXT NOT NULL, via TEXT NOT NULL DEFAULT 'open',
          PRIMARY KEY (duck_id, workspace_id))",
       "tbl_name": "duck_streams",
       "type": "table",
@@ -5490,7 +5522,7 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "sql": "CREATE TABLE ducks (
     id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT, role TEXT, colour_seed TEXT NOT NULL,
     notebook TEXT NOT NULL DEFAULT '', current_session_id TEXT, created_at TEXT NOT NULL,
-    state TEXT NOT NULL DEFAULT 'open', workspace_id TEXT, branch TEXT, last_name TEXT)",
+    state TEXT NOT NULL DEFAULT 'open', workspace_id TEXT, branch TEXT, last_name TEXT, opened_at TEXT)",
       "tbl_name": "ducks",
       "type": "table",
     },

@@ -100,6 +100,8 @@ export interface DuckRow {
   notebook: string;
   currentSessionId: string | null;
   createdAt: string;
+  /** When the Duck last became Open: its creation, then every Closed-to-Open change. The Pond tab strip's order. */
+  openedAt: string;
   state: DuckState;
   /** The working copy (WorkspaceRow, an internal worktree) the duck works in; null = Main, or no session yet. */
   workspaceId: string | null;
@@ -2074,6 +2076,16 @@ export class NativeStore {
     }
     this.migrateLegacyStateColumn("ducks");
     this.migrateLegacyStateColumn("session_ducks");
+    // When the Duck last became Open (the tab strip's order). Rows from before it keep their creation time.
+    if (!(this.db.prepare("PRAGMA table_info(ducks)").all() as Row[]).some((c) => c.name === "opened_at")) {
+      this.db.exec("ALTER TABLE ducks ADD COLUMN opened_at TEXT");
+      this.db.exec("UPDATE ducks SET opened_at = created_at WHERE opened_at IS NULL");
+    }
+    // How a Duck came to be in a Stream: 'open' (it opened or joined it on purpose, or we cannot tell: rows from before this
+    // column) or 'place' (only its chat moved there; it ends when the chat's place moves on).
+    if (!(this.db.prepare("PRAGMA table_info(duck_streams)").all() as Row[]).some((c) => c.name === "via")) {
+      this.db.exec("ALTER TABLE duck_streams ADD COLUMN via TEXT NOT NULL DEFAULT 'open'");
+    }
     this.ducksReady = true;
   }
 
@@ -2159,12 +2171,13 @@ export class NativeStore {
     const at = input.currentSessionId ? this.getSession(input.currentSessionId) : null;
     const seed = input.colourSeed ?? id;
     const given = input.name?.trim() ? input.name : null;
+    const createdAt = input.createdAt ?? nowIso();
     // A Duck keeps its name when it closes (ADR 0007): a Closed Duck is born named like any other.
     const name = given ?? this.freshDuckName(input.projectId, seed);
     this.db
       .prepare(
-        `INSERT INTO ducks (id, project_id, name, last_name, role, colour_seed, notebook, current_session_id, created_at, state, branch)
-         VALUES (?,?,?,?,?,?,'',?,?,?,?)`,
+        `INSERT INTO ducks (id, project_id, name, last_name, role, colour_seed, notebook, current_session_id, created_at, opened_at, state, branch)
+         VALUES (?,?,?,?,?,?,'',?,?,?,?,?)`,
       )
       .run(
         id,
@@ -2174,7 +2187,8 @@ export class NativeStore {
         input.role ?? null,
         seed,
         input.currentSessionId ?? null,
-        input.createdAt ?? nowIso(),
+        createdAt,
+        createdAt,
         input.state ?? "open",
         at?.branch ?? null,
       );
@@ -2205,7 +2219,7 @@ export class NativeStore {
     const name = wanted?.trim() ? wanted : state === "closed" ? null : this.freshDuckName(pond, cur.colourSeed, id);
     this.db
       .prepare(
-        "UPDATE ducks SET name=?, last_name=?, role=?, notebook=?, state=?, current_session_id=?, project_id=? WHERE id=?",
+        "UPDATE ducks SET name=?, last_name=?, role=?, notebook=?, state=?, current_session_id=?, project_id=?, opened_at=? WHERE id=?",
       )
       .run(
         name,
@@ -2215,6 +2229,8 @@ export class NativeStore {
         state,
         patch.currentSessionId !== undefined ? patch.currentSessionId : cur.currentSessionId,
         patch.projectId !== undefined ? patch.projectId : cur.projectId,
+        // Every Closed-to-Open change puts the Duck last in the tab strip.
+        cur.state === "closed" && state === "open" ? nowIso() : cur.openedAt,
         id,
       );
     if (patch.currentSessionId) this.syncDuckLinks(id);
@@ -2587,6 +2603,7 @@ function duckRow(r: Row): DuckRow {
     notebook: (r.notebook as string | null) ?? "",
     currentSessionId: (r.current_session_id as string | null) ?? null,
     createdAt: r.created_at as string,
+    openedAt: (r.opened_at as string | null) ?? (r.created_at as string),
     state: r.state === "closed" ? "closed" : "open",
     // Where the current chat runs (not membership: that is `duck_streams`). `ducks.workspace_id` is no longer read.
     workspaceId: (r.chat_workspace_id as string | null) ?? null,
