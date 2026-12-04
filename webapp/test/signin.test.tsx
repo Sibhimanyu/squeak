@@ -3,7 +3,7 @@ import { render } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/app.js";
-import { createAuth, UNREACHABLE_MESSAGE } from "../src/auth/auth.js";
+import { BUSY_NOTICE, createAuth, FAILED_NOTICE, UNREACHABLE_MESSAGE } from "../src/auth/auth.js";
 import { createRelay } from "../src/relay/client.js";
 import { createFakeRelay } from "./fake-relay.js";
 import { createRouter } from "../src/router.js";
@@ -51,6 +51,12 @@ describe("SignIn view", () => {
     expect(buttons()).toEqual(["Try again"]);
     act(() => root.querySelector("button")!.click());
     expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it.each([BUSY_NOTICE, FAILED_NOTICE])("says '%s' and keeps the three normal buttons", (notice) => {
+    mount(<SignIn state={{ status: "signed-out", notice }} onSignIn={() => {}} onRetry={() => {}} />);
+    expect(root.querySelector('[role="status"]')?.textContent).toBe(notice);
+    expect(buttons()).toEqual(["Continue with Zoho", "Continue with Google", "Continue with email"]);
   });
 
   it("reports the chosen provider", () => {

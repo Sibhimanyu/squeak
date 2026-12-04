@@ -1382,7 +1382,7 @@ describe("sign-in handoff to the web app's own origin", () => {
     const me = await call(mk(null).deps, "GET", "/me", { key: null, headers: { "x-squeak-account": tok } });
     expect(me.json.userId).toBe("u1");
   });
-  it("signed out: hosted login that returns here once, then a 401 instead of a loop", async () => {
+  it("signed out: hosted login that returns here once, then back to the app with signin=failed instead of a loop", async () => {
     const r = await call(mk(null).deps, "GET", at(ret), { key: null });
     expect(r.status).toBe(302);
     const loc = r.headers.Location as string;
@@ -1390,7 +1390,9 @@ describe("sign-in handoff to the web app's own origin", () => {
     expect(decodeURIComponent(loc.split("redirect_url=")[1]!)).toBe(
       `/server/squeak_relay/account/handoff?return=${encodeURIComponent(ret)}&n=1`,
     );
-    expect((await call(mk(null).deps, "GET", at(ret, "&n=1"), { key: null })).status).toBe(401);
+    const second = await call(mk(null).deps, "GET", at(ret, "&n=1"), { key: null });
+    expect(second.status).toBe(302);
+    expect(second.headers.Location).toBe(`${ret}#squeak-signin=failed`);
   });
   it("refuses any return that is not exactly the pinned origin, signed in or not", async () => {
     for (const bad of [

@@ -17,6 +17,10 @@ const { appGetter, adminAppOf } = require("./app-access");
 const { createLiveNotices, withRemovalNotice, LIVE_CHANNEL } = require("./live-notice");
 const { createDataStoreTables } = require("./people-datastore");
 const peopleSchema = require("./people-schema.json");
+const { createGate, withRetry, isTransient, busyError } = require("./retry");
+
+/** Every SDK call of this instance goes through one gate: capped in flight, transient failures (Catalyst 429s) retried (retry.js). */
+const gate = createGate();
 
 const TABLE = "squeak_docs";
 const CHANNEL_NAME = "squeak_notice";
@@ -40,7 +44,7 @@ function storeFor(appOrGetter) {
       get:
         (_, method) =>
         (...args) =>
-          tableOf()[method](...args),
+          gate.run(() => tableOf()[method](...args)),
     },
   );
   const query = (pk, limit, startKey) =>
@@ -168,52 +172,72 @@ const why = (e) =>
 
 const { CONSTANTS } = require("@zcatalyst/utils");
 const shape = (o) => (o && typeof o === "object" ? Object.keys(o).slice(0, 10).join(",") : typeof o);
-/** The signed-in app user behind this request (Hosted login cookies), read from the raw response so its envelope is ours to check. */
-const currentUserOf = (req, app) => async () => {
+/** Catalyst's own answer for "who is signed in" through the SDK: a user, or null (nobody). Throws when the call itself fails. */
+const sdkUserOf = async (app) => {
+  const um = new UserManagement(app);
+  const resp = await um.requester.send({
+    method: CONSTANTS.REQ_METHOD.get,
+    path: "/project-user/current",
+    service: "baas",
+    track: true,
+    user: CONSTANTS.CREDENTIAL_USER.user,
+  });
+  const body = resp && resp.data;
+  for (const c of [body && body.data, body && body.content, body, resp && resp.content]) {
+    const user = toUser(c);
+    if (user) return user;
+  }
+  console.error(`me: sdk gave no user (data.data ${body && body.data === null ? "null" : shape(body && body.data)})`);
+  return null;
+};
+
+/** The same question over REST with the browser's own session cookies. Throws a transient error on 429/5xx. */
+const restUserOf = async (req) => {
+  const cookie = req.headers.cookie;
+  if (!cookie) return null;
+  const host = req.headers["x-forwarded-host"] || req.headers.host;
+  const project = req.headers["x-zc-projectid"] || process.env.CATALYST_PROJECT_ID || "53069000000381140";
+  const csrf = (/(?:^|;\s*)ZD_CSRF_TOKEN=([^;]+)/.exec(cookie) || [])[1];
+  const r = await fetch(`https://${host}/baas/v1/project/${project}/project-user/current`, {
+    headers: { cookie, ...(csrf ? { "X-ZCSRF-TOKEN": `zd_csrparam=${csrf}` } : {}) },
+  });
+  if (r.status === 429 || r.status >= 500) throw Object.assign(new Error(`rest ${r.status}`), { status: r.status });
+  const text = await r.text();
+  let j = null;
   try {
-    const um = new UserManagement(app);
-    const resp = await um.requester.send({
-      method: CONSTANTS.REQ_METHOD.get,
-      path: "/project-user/current",
-      service: "baas",
-      track: true,
-      user: CONSTANTS.CREDENTIAL_USER.user,
-    });
-    const body = resp && resp.data;
-    const candidates = [body && body.data, body && body.content, body, resp && resp.content];
-    for (const c of candidates) {
-      const user = toUser(c);
-      if (user) return user;
-    }
-    console.error(`me: sdk gave no user (data.data ${body && body.data === null ? "null" : shape(body && body.data)})`);
+    j = JSON.parse(text);
+  } catch {
+    j = null; // not JSON: no user
+  }
+  const user = toUser(j && j.data) || toUser(j && j.content) || toUser(j);
+  if (!user)
+    console.error(
+      `me: rest gave no user; status ${r.status}; host ${String(host).slice(0, 80)}; keys {${shape(j)}} data ${j && j.data === null ? "null" : shape(j && j.data)}`,
+    );
+  return user;
+};
+
+/**
+ * The signed-in app user behind this request (Hosted login cookies): a user, null when nobody is signed in, and a thrown
+ * transient (busy) error when Catalyst could not answer (429, 5xx, network) after short retries (~250 ms, ~750 ms). A failed
+ * lookup is never "signed out": the caller answers busy, not login.
+ */
+const currentUserOf = (req, app) => async () => {
+  const retry = { delays: [250, 750] };
+  let failure = null;
+  try {
+    const user = await withRetry(() => sdkUserOf(app), retry);
+    if (user) return user;
   } catch (e) {
     console.error(`me: sdk lookup failed: ${why(e)}`);
+    if (isTransient(e)) failure = e;
   }
-  // Ask Catalyst ourselves with the browser's own session cookies (the SDK's user call came back empty).
+  // Ask Catalyst ourselves with the browser's own session cookies (the SDK's user call came back empty or failed).
   try {
-    const cookie = req.headers.cookie;
-    if (!cookie) return null;
-    const host = req.headers["x-forwarded-host"] || req.headers.host;
-    const project = req.headers["x-zc-projectid"] || process.env.CATALYST_PROJECT_ID || "53069000000381140";
-    const csrf = (/(?:^|;\s*)ZD_CSRF_TOKEN=([^;]+)/.exec(cookie) || [])[1];
-    const r = await fetch(`https://${host}/baas/v1/project/${project}/project-user/current`, {
-      headers: { cookie, ...(csrf ? { "X-ZCSRF-TOKEN": `zd_csrparam=${csrf}` } : {}) },
-    });
-    const text = await r.text();
-    let j = null;
-    try {
-      j = JSON.parse(text);
-    } catch {
-      j = null; // not JSON: no user
-    }
-    const user = toUser(j && j.data) || toUser(j && j.content) || toUser(j);
-    if (!user)
-      console.error(
-        `me: rest gave no user; status ${r.status}; host ${String(host).slice(0, 80)}; keys {${shape(j)}} data ${j && j.data === null ? "null" : shape(j && j.data)}`,
-      );
-    return user;
+    return await withRetry(() => restUserOf(req), retry);
   } catch (e) {
     console.error(`me: lookup failed: ${why(e)}`);
+    if (failure || isTransient(e)) throw busyError(e);
     return null;
   }
 };
@@ -248,7 +272,23 @@ const peopleFor = (appOrGetter, { removalNotice = true } = {}) => {
   // that moment, so a missing credential fails one call and never the whole request.
   const getApp = appGetter(appOrGetter);
   const datastore = () => new Datastore(getApp());
-  const sdk = { table: (name) => datastore().table(name), zcql: (q) => datastore().executeZCQLQuery(q) };
+  const sdk = {
+    table: (name) =>
+      new Proxy(
+        {},
+        {
+          get:
+            (_, method) =>
+            (...args) =>
+              gate.run(() =>
+                datastore()
+                  .table(name)
+                  [method](...args),
+              ),
+        },
+      ),
+    zcql: (q) => gate.run(() => datastore().executeZCQLQuery(q)),
+  };
   const people = createPeople({ tables: createDataStoreTables(sdk, peopleSchema) });
   // A removal closes the person's live subscriptions to the Pond at once (live-notice.js); only the relay publishes.
   if (!removalNotice) return people;

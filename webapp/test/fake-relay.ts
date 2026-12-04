@@ -31,7 +31,7 @@ export interface FakeRelayState {
   accounts: Record<string, AccountInfo>;
   invites: Record<string, InvitePreview>;
   /** "down": the network fails; "broken": the relay answers 500. */
-  mode?: "up" | "down" | "broken";
+  mode?: "up" | "down" | "broken" | "busy";
   /** What each account sees on the Pond list, by token. Metadata only; `seqHead` follows the Pond's feed when it has one. */
   overviews: Record<string, PondsOverview>;
   ponds: Record<string, FakePond>;
@@ -97,6 +97,7 @@ export const createFakeRelay = (state: Partial<FakeRelayState> = {}): { fetch: F
     });
     if (full.mode === "down") throw new TypeError("network down");
     if (full.mode === "broken") return json(500, { error: "boom" });
+    if (full.mode === "busy") return json(503, { error: "busy" });
     const u = new URL(url);
     const token = headers.get(ACCOUNT_HEADER) ?? "";
     if (u.pathname.endsWith("/me")) {

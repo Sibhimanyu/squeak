@@ -386,6 +386,13 @@ signed-in account alone never grants access. Cookie routes answer a bare 401 whe
 - `GET /account/macs` lists the account's Macs.
 - `POST /account/device-request` submits a new device's keys. The matching GET polls for the result.
 
+- **Busy is not signed out** (relay 1.9.4). Catalyst rate-limits SDK calls (`429 Concurrency limit reached for the feature
+COMPONENT`). `retry.js` is the one place that retries them (3 tries, jittered, at most 8 SDK calls in flight per instance);
+  a failure that outlasts the retries answers `503 {error:"busy"}` with `Retry-After: 2`, never 500. The handoff's user lookup
+  retries too and tells "nobody" from "lookup failed": a failed lookup returns to the app with `#squeak-signin=busy`, and a
+  second signed-out arrival (`n=1`) with `#squeak-signin=failed`, instead of another hosted login or a 401 page. The web
+  clears the fragment, shows one sentence above its normal buttons and never redirects on its own; only a clean 401 signs
+  anyone out, a 503 or 429 keeps the session. The catch-all logs `request failed: <route> <name> <status> <message>`.
 - **Ticket** `al.<userId>.<expMs>.<emailBase64url>.<mac>`: HMAC-SHA256 under `RELAY_KEY` over a domain prefix and the
   fields (`scoped.js`, constant-time verify). The email of the signed-in user is one of the signed fields, so the relay
   stores nothing at issue and `/account/link` learns the email from the ticket alone.
@@ -419,7 +426,7 @@ exists and is relay-owned: no pond token reads or writes it, and the relay key n
 [{ pondId, ownerKey, name? }] }` for the caller's own account only (at most 100), `no-store`.
 - `GET /account/overview` (`x-squeak-account`): `{ ponds: [{ pondId, name, ownerName, ownerKey, mine, role, shared, lastActivityAt,
 seqHead, counts: { members, ducks } }], invitations: [{ inviteId, pondName, inviterName, at }] }`, metadata only (ADR 0005), `no-store`,
-  newest activity first, at most 100 Ponds. From the account's `acctponds` pointers, the people tables (name, owner name, role), the feed's newest row (`seq` and `at`), and document ids counted under `members` and `threads`.
+  newest activity first, at most 100 Ponds. From the account's `acctponds` pointers plus the Ponds only the people tables know (their ownerKey is the Owner's own pointer; none found, the Pond is left out and logged), the people tables (name, owner name, role), the feed's newest row (`seq` and `at`), and document ids counted under `members` and `threads`.
   `POST /account/invitations/<inviteId>/join` and `/decline` are the one Join and Decline (see "Invitations" below).
 - `GET /account/devices?deviceId=<this>` (account token or the Mac's own key) answers `{ devices: [{ deviceId, name, kind:
 "mac"|"web"|"iphone", createdAt, lastSeenAt, thisDevice }] }` from `people_devices`; `POST /account/devices { publicKey, name,
