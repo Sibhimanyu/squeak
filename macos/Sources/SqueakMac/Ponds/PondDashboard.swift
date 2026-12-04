@@ -404,7 +404,7 @@ struct PondHomeView: View {
             open(row)
             return
         }
-        PondCentreStore.shared.send(.switchTo(.room), pond: key)
+        Navigator.shared.send(.switchTo(.room), pond: key)
     }
 
     private func act(_ action: RoomTaskAction, on item: PondDashboardNeedsYouItem) {
@@ -458,7 +458,7 @@ struct PondHomeView: View {
 
     private func recentlyDone(_ rows: [PondDoneRow]) -> some View {
         card("Recently done", count: rows.count, icon: .check, trailing: AnyView(
-            Button("Open the Room") { PondCentreStore.shared.send(.switchTo(.room), pond: key) }.buttonStyle(.borderless).font(Typo.footnote))
+            Button("Open the Room") { Navigator.shared.send(.switchTo(.room), pond: key) }.buttonStyle(.borderless).font(Typo.footnote))
         ) {
             VStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
@@ -479,7 +479,7 @@ struct PondHomeView: View {
                             // Details expands the write-up here; a post with none opens in the Room.
                             Button {
                                 if row.details != nil { withAnimation(Motion.standard) { toggle(row.id) } }
-                                else { PondCentreStore.shared.send(.switchTo(.room), pond: key) }
+                                else { Navigator.shared.send(.switchTo(.room), pond: key) }
                             } label: {
                                 HStack(spacing: 4) {
                                     Text(row.details == nil ? "Open" : "Details").font(Typo.footnote.weight(.semibold))

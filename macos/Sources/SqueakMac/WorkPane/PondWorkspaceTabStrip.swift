@@ -136,7 +136,7 @@ struct PondWorkspaceTabStrip: View {
             model.setOpen(chat, open: false)
             if tab.item != selected { return }
         }
-        PondCentreStore.shared.send(.tabClosed(backTo: .room), pond: workspace.pond)
+        Navigator.shared.send(.tabClosed(backTo: .room), pond: workspace.pond)
     }
 
     private func select(_ tab: TabItem) {

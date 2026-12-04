@@ -447,7 +447,7 @@ struct RoomShownProbe: View {
     let changed: (Bool) -> Void
 
     var body: some View {
-        let shown = key.map { PondCentreStore.shared.page(of: $0) == .room } ?? true
+        let shown = key.map { Navigator.shared.page(of: $0) == .room } ?? true
         Color.clear.frame(width: 0, height: 0).allowsHitTesting(false).onChange(of: shown) { _, now in changed(now) }
     }
 }
@@ -721,7 +721,7 @@ struct PondRoomView: View {
     // MARK: Unread (19.7)
 
     /// The Room is the shown page of its Pond. Read live (in actions), never from `body`: see `RoomShownProbe`.
-    private var shown: Bool { key.map { PondCentreStore.shared.page(of: $0) == .room } ?? true }
+    private var shown: Bool { key.map { Navigator.shared.page(of: $0) == .room } ?? true }
     /// The person can see the Room right now: window visible, nothing laid over it, the Room the shown page.
     private var reading: Bool { workbenchVisible && model.windowVisible && shown }
 
