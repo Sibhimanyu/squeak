@@ -11,8 +11,8 @@ import Testing
         let m = try member(#"{"id":"m","role":"member","canStartTasks":true,"muted":true}"#)
         #expect(m.role == .member)
         // Start for a Member asks the Owner's Mac (the Duck then waits for approval); a Viewer has no button.
-        #expect(PondChrome(access: .remote, ownerName: "Sibhi", canStart: true).start == .askOwner(label: "Ask Sibhi\u{2019}s Mac to start"))
-        #expect(PondChrome(access: .remote, ownerName: "Sibhi", canStart: false).start == .hidden)
+        #expect(PondChrome(access: .remote, ownerName: "Sibhi", startAnswer: PondStartAnswer(may: true, runsOn: .owner)).start == .askOwner(label: "Ask Sibhi\u{2019}s Mac to start"))
+        #expect(PondChrome(access: .remote, ownerName: "Sibhi", startAnswer: nil).start == .hidden)
     }
 
     @Test func theWaitingRequestsOnThePondViewDecodeWithWhoAskedAndWhat() throws {

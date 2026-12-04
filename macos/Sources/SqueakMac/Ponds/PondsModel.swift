@@ -114,7 +114,7 @@ final class PondsModel {
     /// The refusal to draw under a Pond's start button: what the last press was told, while the daemon still says no.
     func startRefusal(key: String) -> String? {
         guard let sentence = startRefusals.sentence(for: key) else { return nil }
-        return pond(key: key).map { !$0.startAnswer.may } ?? true ? sentence : nil
+        return (pond(key: key)?.start?.may ?? false) ? nil : sentence
     }
 
     /// The sidebar badge and menu-bar count for a pond.

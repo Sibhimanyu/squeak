@@ -23,7 +23,7 @@ final class PondChromeTests: XCTestCase {
     }
 
     func testRemoteHidesCode() {
-        let c = PondChrome(access: .remote, ownerName: "Asha")
+        let c = PondChrome(access: .remote, ownerName: "Asha", startAnswer: PondStartAnswer(may: true, runsOn: .owner, scope: "pond"))
         XCTAssertFalse(c.showsCode); XCTAssertFalse(c.showsBranchAndPR); XCTAssertFalse(c.showsAgentModelPickers)
         XCTAssertTrue(c.inspectorPeopleRecentOnly); XCTAssertTrue(c.showsLeave)
         XCTAssertEqual(c.badge, "Remote")
@@ -31,9 +31,15 @@ final class PondChromeTests: XCTestCase {
         XCTAssertEqual(c.start, .askOwner(label: "Ask Asha\u{2019}s Mac to start"))
     }
 
-    func testRemoteWithoutStartCapHidesStart() {
-        XCTAssertEqual(PondChrome(access: .remote, ownerName: nil, canStart: false).start, .hidden)
-        XCTAssertEqual(PondChrome(access: .remote).start, .askOwner(label: "Ask the owner\u{2019}s Mac to start"))
+    func testStartIsDrawnFromTheDaemonsAnswerAlone() {
+        let owner = PondStartAnswer(may: true, runsOn: .owner, scope: "pond")
+        let here = PondStartAnswer(may: true, runsOn: .here, scope: "pond")
+        let no = PondStartAnswer(may: false, refusal: .init(reason: "viewer", sentence: "Viewers can\u{2019}t start Ducks."))
+        XCTAssertEqual(PondChrome(access: .remote, ownerName: "Asha", startAnswer: owner).start, .askOwner(label: "Ask Asha\u{2019}s Mac to start"))
+        XCTAssertEqual(PondChrome(access: .remote, startAnswer: owner).start, .askOwner(label: "Ask the owner\u{2019}s Mac to start"))
+        XCTAssertEqual(PondChrome(access: .remote, startAnswer: here).start, .own)
+        XCTAssertEqual(PondChrome(access: .owner, startAnswer: no).start, .refused(sentence: "Viewers can\u{2019}t start Ducks."))
+        XCTAssertEqual(PondChrome(access: .remote).start, .hidden)
     }
 
     func testDisabledComposerCarriesReason() {
@@ -45,7 +51,7 @@ final class PondChromeTests: XCTestCase {
         for a in [PondMembership.owner, .git] {
             let c = PondChrome(access: a)
             XCTAssertTrue(c.showsCode && c.showsBranchAndPR && c.showsAgentModelPickers)
-            XCTAssertEqual(c.composer, .full); XCTAssertEqual(c.start, .own); XCTAssertNil(c.badge)
+            XCTAssertEqual(c.composer, .full); XCTAssertNil(c.badge)
         }
         XCTAssertFalse(PondChrome(access: .owner).showsLeave)
         XCTAssertTrue(PondChrome(access: .git).showsLeave)
@@ -81,7 +87,7 @@ final class PondChromeTests: XCTestCase {
         let pond = PondSummary(id: "p", name: "P", role: .owner, canStartHere: true)
         let c = PondChrome(access: .owner, ownerName: nil, pond: pond, detail: nil)
         XCTAssertEqual(c.role, .owner)
-        XCTAssertEqual(c.canStartHere, true)
+        XCTAssertNil(c.startAnswer)
         XCTAssertFalse(c.can.allows(.invite))
         XCTAssertNil(c.reason)
     }

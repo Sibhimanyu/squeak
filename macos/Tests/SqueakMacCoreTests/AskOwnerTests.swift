@@ -17,7 +17,9 @@ struct AskOwnerTests {
     @Test func aMemberWithAnAskableStartDuckGetsAskOwner() throws {
         let d = try detail()
         #expect(d.can.askable(.startDuck))
-        #expect(PondChrome(access: .owner, ownerName: "Sibhi Kumar", pond: d.pond, detail: d).start == .askOwner(label: "Ask Sibhi"))
+        var row = d.pond
+        row.start = PondStartAnswer(may: false, refusal: .init(reason: "members-room", sentence: "Ducks start from the Room here."))
+        #expect(PondChrome(access: .owner, ownerName: "Sibhi Kumar", pond: row, detail: d).start == .askOwner(label: "Ask Sibhi"))
         #expect(AskOwner.offer(.startDuck, can: d.can, ownerName: "Sibhi") == .askOwner(label: "Ask Sibhi"))
     }
 

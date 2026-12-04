@@ -20,9 +20,9 @@ struct PondOwnThreadsTests {
     @Test("off: a joined pond runs its Ducks on the owner's Mac; my own ponds are unchanged")
     func startsOnOwnerMac() {
         let answered = PondSummary(id: "p", name: "Site", role: .member, canStartHere: true, start: PondStartAnswer(may: true, runsOn: .here, scope: "pond"))
-        #expect(answered.startAnswer.runsOn == .here)
+        #expect(answered.start?.runsOn == .here)
         let off = PondOwnThreads.adjusted(answered, ownThreads: false)
-        #expect(off.startAnswer.runsOn == .owner && off.startAnswer.may)
+        #expect(off.start?.runsOn == .owner && off.start?.may == true)
         #expect(PondOwnThreads.adjusted(mine(), ownThreads: false) == mine())
         #expect(PondOwnThreads.adjusted(shared(), ownThreads: true) == shared())
     }

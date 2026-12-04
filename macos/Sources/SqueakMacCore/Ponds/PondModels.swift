@@ -82,7 +82,7 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
     /// pond has a Git remote). Optional: the daemon omits it when it cannot say.
     public var canStartHere: Bool?
     /// The daemon's one answer to "may this person start a Duck here, where does it run, and if not why" (spec 22). Nil on a row
-    /// that is not a started Pond (a pending join); read it through `startAnswer`, which is the only place that falls back.
+    /// that is not a started Pond (a pending join); nil draws no start control.
     public var start: PondStartAnswer?
     /// The host's word: `local`, `pending` (a join waiting on an owner), `active`, or a terminal `declined` / `expired` /
     /// `revoked` / `removed`. Kept as written; `state` reads it.

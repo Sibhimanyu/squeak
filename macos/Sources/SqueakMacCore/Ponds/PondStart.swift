@@ -42,14 +42,7 @@ public struct PondStartAnswer: Sendable, Equatable, Decodable {
         defaults = c.lenient(Defaults.self, .defaults)
     }
 
-    /// The one fallback, for a host that sends no `start` (and a project with no Pond record yet): read `canStartHere`.
-    /// `false` is a Pond this Mac cannot run a Duck in (the Owner's Mac does); anything else is this Mac. The daemon
-    /// refuses a start that should not happen, with its own sentence, which the page shows.
-    public static func derived(canStartHere: Bool?) -> PondStartAnswer {
-        PondStartAnswer(may: true, runsOn: canStartHere == false ? .owner : .here, scope: "pond")
-    }
-
-    /// True when the Duck runs here: `start.may && runsOn == here`, what `canStartHere` has always meant.
+    /// True when the Duck runs here: `start.may && runsOn == here`, the daemon\u{2019}s own answer, read nowhere else.
     public var startsHere: Bool { may && runsOn == .here }
 }
 
@@ -63,11 +56,6 @@ public struct PondStartWarning: Sendable, Equatable, Decodable {
 public struct PondStartResult: Sendable, Equatable {
     public var thread: PondThread?
     public var warning: PondStartWarning?
-}
-
-extension PondSummary {
-    /// The daemon's start answer for this Pond, or the one derived from `canStartHere` for a row the list route did not decorate (the answer to create, a pending join).
-    public var startAnswer: PondStartAnswer { start ?? .derived(canStartHere: canStartHere) }
 }
 
 /// The one front door for starting a Duck. Pure: it names the page and the refusal; the app opens or shows them.
@@ -98,7 +86,9 @@ public enum PondStartDoor {
 
     /// `stream`: a Stream only when the caller named one (a Stream's own "+"); otherwise the Duck starts Pond-wide.
     public static func open(_ subject: Subject, stream: String? = nil) -> Opening {
-        let answer = subject.pond?.startAnswer ?? .derived(canStartHere: nil)
+        // No `start` on the row (a pending join, a project with no Pond record): the daemon has not said yes, so there is no
+        // control to press; a press that reaches here is refused, never answered with an invented start.
+        let answer = subject.pond?.start ?? PondStartAnswer(may: false)
         let pond = subject.pond
         let id = pond?.id ?? subject.projectId ?? ""
         let name = pond?.name ?? subject.name
