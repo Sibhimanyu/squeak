@@ -2,8 +2,8 @@
 // relay app on purpose: an open stream counts toward the platform's 100 concurrent requests per instance, so streams must not
 // share that budget with ordinary calls, and a relay redeploy must not drop every device (docs/cloud-spike-2026-11.md).
 //
-//   GET  /live?pond=<id>[&pond=<id>...]   SSE. Headers: x-squeak-account (account token) or x-squeak-mac-key, x-squeak-device.
-//                                         Events: hello {ponds, refused, maxAgeMs}, notice {pond, seq, kind}, typing {pond, user},
+//   GET  /live?pond=<id>[&pond=<id>...][&channel=<id>]   SSE (channel: the Mac's own channel, only for the account it is linked to or that Mac's key). Headers: x-squeak-account (account token) or x-squeak-mac-key, x-squeak-device.
+//                                         Events: hello {ponds, refused, maxAgeMs}, notice {pond, seq, kind} | {channel, seq, kind}, typing {pond, user},
 //                                         removed {pond}, bye {} (the hub ends the stream at 40 s; the device has opened the next).
 //   POST /typing  {pond}                  passed to the Pond's watchers, never stored.
 //   POST /here  {pond}                    "here now" for the Pond (refresh about every 20 s; lapses at 30 s); event here {pond, user, ttlMs}.
@@ -24,7 +24,7 @@ const { createClientGate, UPDATE_MESSAGE } = (() => {
 const DEVICE = /^[A-Za-z0-9_-]{1,64}$/;
 const NO_STORE = { "Cache-Control": "no-store" };
 
-/** Who is calling: { userId } for an account token or a Mac key, else null. `scoped` and `tenants` are the relay's own modules. */
+/** Who is calling: { userId } for an account token, { userId, macId } for a Mac key, else null. `scoped` and `tenants` are the relay's own modules. */
 function createAuth({ key, scoped, tenants, now = Date.now }) {
   return async function auth(req) {
     const account = req.headers["x-squeak-account"];
@@ -35,9 +35,35 @@ function createAuth({ key, scoped, tenants, now = Date.now }) {
     const mac = req.headers["x-squeak-mac-key"];
     if (typeof mac === "string") {
       const m = await tenants.authenticate(mac);
-      return m ? { userId: m.userId } : null;
+      return m ? { userId: m.userId, macId: m.macId } : null;
     }
     return null;
+  };
+}
+
+/**
+ * May this caller watch this Mac channel? The Mac's own key: its own channel (the channel id is the Mac id) or one it claimed
+ * (`channel-owners`, tenants.js). A signed-in account: a Mac linked to it (`maclinks`, written by /account/link) or a channel
+ * claimed by one of its Macs. Anything else, including a channel nobody owns, is refused.
+ */
+function createChannelAccess({ store }) {
+  const parse = (j) => {
+    try {
+      return j ? JSON.parse(j) : null;
+    } catch {
+      return null;
+    }
+  };
+  return {
+    async allowed(channel, { userId, macId }) {
+      if (macId && macId === channel) return true;
+      const claim = parse(await store.get("channel-owners", channel));
+      if (claim && macId) return claim.macId === macId;
+      if (macId) return false;
+      if (claim && claim.userId === userId) return true;
+      const link = parse(await store.get("maclinks", channel));
+      return !!link && link.userId === userId;
+    },
   };
 }
 
@@ -55,6 +81,10 @@ function createLiveServer({ hub, auth, people, lastSeen, minMacVersion, log = (s
     if (typeof device !== "string" || !DEVICE.test(device)) return json(res, 400, { error: "device" });
     const ponds = url.searchParams
       .getAll("pond")
+      .flatMap((p) => p.split(","))
+      .filter(Boolean);
+    const channels = url.searchParams
+      .getAll("channel")
       .flatMap((p) => p.split(","))
       .filter(Boolean);
     res.writeHead(200, {
@@ -77,6 +107,8 @@ function createLiveServer({ hub, auth, people, lastSeen, minMacVersion, log = (s
       userId: who.userId,
       deviceId: device,
       ponds,
+      channels,
+      ...(who.macId ? { macId: who.macId } : {}),
       send: write,
       end: () => res.end(),
     });
@@ -198,7 +230,13 @@ function main() {
     publish: (text) => post("/live/publish", { text }),
     log: (s) => console.error(s),
   });
-  const hub = createHub({ people, fanout, lastSeen, log: (s) => console.error(s) });
+  const hub = createHub({
+    people,
+    fanout,
+    lastSeen,
+    channels: createChannelAccess({ store }),
+    log: (s) => console.error(s),
+  });
   hub.start();
   const server = createLiveServer({
     hub,
@@ -225,5 +263,5 @@ function main() {
   });
 }
 
-module.exports = { createLiveServer, createAuth };
+module.exports = { createLiveServer, createAuth, createChannelAccess };
 if (require.main === module) main();

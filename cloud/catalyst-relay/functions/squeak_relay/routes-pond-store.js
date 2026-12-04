@@ -83,6 +83,7 @@ const ROUTES = [
         if (method === "DELETE") {
           await deps.store.del(parsed.pk, parsed.doc);
           if (owner && before !== null) await tenants.histApply(owner, -before, -1);
+          await x.channelWrote(parsed);
           if (parsed.doc === HIST_INDEX) await x.publishNotice(parsed.pk, parsed.doc);
           return send(res, 204);
         }
@@ -94,6 +95,7 @@ const ROUTES = [
         if (owner && !(await tenants.histApply(owner, size - (before ?? 0), before === null ? 1 : 0)))
           return send(res, 413, { error: "cap" });
         await deps.store.put(parsed.pk, parsed.doc, stored);
+        await x.channelWrote(parsed);
         if (parsed.doc === HIST_INDEX) await x.publishNotice(parsed.pk, parsed.doc);
         return send(res, 204);
       }
@@ -110,6 +112,7 @@ const ROUTES = [
         const kept = JSON.stringify(await x.stamp(parsed, body.doc));
         await deps.store.put(parsed.pk, parsed.doc, kept);
         if (roomCloud.isRoomKind(parsed.kind)) await roomCloud.wrote(parsed.channel, Buffer.byteLength(kept));
+        await x.channelWrote(parsed);
         await x.publishNotice(parsed.pk, parsed.doc);
         // A Cliq handler (Deluge) reads the answer's body to tell success from a bare 401, and a 204 has none.
         return parsed.kind === "cliq" ? send(res, 200, { ok: true }) : send(res, 204);
@@ -120,6 +123,7 @@ const ROUTES = [
         // A removed post takes its pictures and files with it.
         if (blobs.enabled && roomCloud.isRoomKind(parsed.kind))
           await blobs.dropFor(parsed.channel, parsed.kind, parsed.doc).catch(() => undefined);
+        await x.channelWrote(parsed);
         await x.publishNotice(parsed.pk, parsed.doc);
         return send(res, 204);
       }

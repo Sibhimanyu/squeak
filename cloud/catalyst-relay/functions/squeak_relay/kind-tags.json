@@ -32,5 +32,6 @@
   "write-scope": ["joins", "holds", "tcmds", "rposts"],
   "relay-owned": ["devreqs", "devresults"],
   "room-content": ["room", "rposts"],
-  "no-key-put": ["roomnote", "devreqs"]
+  "no-key-put": ["roomnote", "devreqs"],
+  "channel-feed": ["state", "commands", "results", "live", "hist"]
 }

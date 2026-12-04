@@ -21,7 +21,7 @@ export function kindsJsonText(): string {
   );
 }
 
-const TAGS: readonly KindTag[] = ["feed", "pond", "write-scope", "relay-owned", "room-content", "no-key-put"];
+const TAGS: readonly KindTag[] = ["feed", "pond", "write-scope", "relay-owned", "room-content", "no-key-put", "channel-feed"];
 
 /** The kind sets by tag, in kinds.json order; kinds.js turns each list into a Set. */
 export function kindTagsJsonText(): string {

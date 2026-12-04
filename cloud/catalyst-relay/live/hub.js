@@ -9,6 +9,9 @@
 // socket `close`. Instances do not share memory: notices, removals and presence renewals go through one `fanout` port (one
 // Data Streams channel in production, `fanout.js`; an in-memory double in tests), which only instances subscribe to.
 //
+// A device may also watch the Mac's own channel (`channels`, ADR 0011): the same stream, a notice {channel, seq, kind}, allowed
+// only to the account the Mac is linked to or to that Mac's own key (ports: channels.allowed(channel, {userId, macId})).
+//
 // Ports: people.isMember(pondId, userId); fanout {publish(text), subscribe(onText) -> unsubscribe}; lastSeen {write(userId, at)}.
 const HEARTBEAT_MS = 15_000;
 /** The hub ends a stream here (the platform's own cut is about 45 s). */
@@ -19,6 +22,7 @@ const SWEEP_MS = 5_000;
 /** A membership read is reused this long; a removal does not wait for it (the `rm` message cuts it at once). */
 const MEMBER_TTL_MS = 120_000;
 const MAX_PONDS = 50;
+const MAX_CHANNELS = 8;
 /** "Here now" lapses this long after its last refresh (clients refresh about every 20 s); a typing signal after TYPING_TTL_MS. */
 const HERE_TTL_MS = 30_000;
 const TYPING_TTL_MS = 6_000;
@@ -27,6 +31,7 @@ const POND = /^[A-Za-z0-9_-]{22,64}$/;
 
 function createHub(deps) {
   const people = deps.people;
+  const channelAccess = deps.channels || { allowed: async () => false };
   const fanout = deps.fanout;
   const lastSeen = deps.lastSeen || { write: async () => undefined };
   const now = deps.now || Date.now;
@@ -38,6 +43,9 @@ function createHub(deps) {
   /** Open connections: { id, userId, deviceId, ponds:Set, send(event, data|null), end() }. */
   const conns = new Set();
   const byPond = new Map();
+  const byChannel = new Map();
+  /** `${channel}:${user}:${mac}` -> time of the last access check that said yes. */
+  const channelOk = new Map();
   /** deviceId -> { userId, at, own }: `own` is true on the instance that took the latest renewal, which alone writes last seen. */
   const devices = new Map();
   /** `${pond}:${user}` -> time of the last membership read that said yes. */
@@ -67,6 +75,16 @@ function createHub(deps) {
     const yes = POND.test(pondId) && (await people.isMember(pondId, userId));
     if (yes) members.set(key, now());
     else members.delete(key);
+    return yes;
+  }
+
+  async function mayWatchChannel(channel, userId, macId) {
+    const key = `${channel}:${userId}:${macId ?? ""}`;
+    const at = channelOk.get(key);
+    if (at !== undefined && now() - at < MEMBER_TTL_MS) return true;
+    const yes = POND.test(channel) && (await channelAccess.allowed(channel, { userId, macId }));
+    if (yes) channelOk.set(key, now());
+    else channelOk.delete(key);
     return yes;
   }
 
@@ -121,6 +139,8 @@ function createHub(deps) {
     conns.delete(conn);
     for (const p of conn.ponds) remove(byPond, p, conn);
     conn.ponds.clear();
+    for (const c of conn.channels) remove(byChannel, c, conn);
+    conn.channels.clear();
     try {
       if (bye) conn.send("bye", {});
       conn.end();
@@ -130,21 +150,42 @@ function createHub(deps) {
   }
 
   /** Opens a stream for a device. Resolves with the connection; Ponds the account is not in are refused (listed in `hello`). */
-  async function open({ userId, deviceId, ponds, send, end }) {
+  async function open({ userId, deviceId, ponds, channels = [], macId, send, end }) {
     const wanted = [...new Set(ponds)].slice(0, MAX_PONDS);
     const accepted = [];
     const refused = [];
     for (const p of wanted) ((await isMember(p, userId)) ? accepted : refused).push(p);
-    const conn = { id: ++seq, userId, deviceId, ponds: new Set(accepted), send, end, timers: [], closed: false };
+    // The Mac's own channels: one stream, the same hello; a channel the caller may not watch is listed in `refused` like a Pond.
+    const acceptedChannels = [];
+    for (const c of [...new Set(channels)].slice(0, MAX_CHANNELS))
+      ((await mayWatchChannel(c, userId, macId)) ? acceptedChannels : refused).push(c);
+    const conn = {
+      id: ++seq,
+      userId,
+      deviceId,
+      ponds: new Set(accepted),
+      channels: new Set(acceptedChannels),
+      send,
+      end,
+      timers: [],
+      closed: false,
+    };
     conns.add(conn);
     for (const p of accepted) add(byPond, p, conn);
+    for (const c of acceptedChannels) add(byChannel, c, conn);
     // The device is here: this renewal is what presence rests on.
     devices.set(deviceId, { userId, at: now(), own: true });
     void publish({ t: "pr", dev: deviceId, user: userId, at: now() });
     conn.timers.push(setInterval(() => send(null, null), HEARTBEAT_MS));
     conn.timers.push(setTimeout(() => finish(conn, true), maxAge));
     for (const t of conn.timers) t.unref?.();
-    send("hello", { ponds: accepted, refused, maxAgeMs: maxAge, heartbeatMs: HEARTBEAT_MS });
+    send("hello", {
+      ponds: accepted,
+      ...(channels.length ? { channels: acceptedChannels } : {}),
+      refused,
+      maxAgeMs: maxAge,
+      heartbeatMs: HEARTBEAT_MS,
+    });
     return conn;
   }
 
@@ -173,6 +214,11 @@ function createHub(deps) {
         if (typeof msg.pond === "string" && Number.isInteger(msg.seq))
           for (const c of [...(byPond.get(msg.pond) ?? [])])
             c.send("notice", { pond: msg.pond, seq: msg.seq, kind: msg.kind });
+        break;
+      case "cn": // a write in a Mac's own channel was stamped: {t, channel, seq, kind}; no content
+        if (typeof msg.channel === "string" && Number.isInteger(msg.seq))
+          for (const c of [...(byChannel.get(msg.channel) ?? [])])
+            c.send("notice", { channel: msg.channel, seq: msg.seq, kind: msg.kind });
         break;
       case "ty": // typing: passed on, held only for its TTL
         note(msg.pond, msg.user, "typing");
