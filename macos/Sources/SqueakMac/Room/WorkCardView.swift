@@ -1,0 +1,438 @@
+import AppKit
+import SqueakIcons
+import SqueakMacCore
+import SwiftUI
+
+// Room v3, the work card: a Task a Duck holds, drawn from `WorkCardPresentation` (every word, button and state is decided in
+// Core; this only places them). Settled cards fold to one line. One row id for a card's whole life: a change repaints in place.
+
+/// What the card's buttons call; the Room sets it once for the whole feed.
+struct RoomWorkContext {
+    /// A press on a card: (task id, action). The Room shows it at once and reconciles with the host's card.
+    var act: (String, RoomTaskAction) -> Void = { _, _ in }
+    var openChat: (String) -> Void = { _ in }
+    /// The card being pointed at ("jump to"): its row flashes once.
+    var flash: String?
+    /// Room v3 zoom: a press or pinch on a card zooms into its Duck's chat (`RoomZoomLayer`).
+    var zoom: (WorkCard) -> Void = { _ in }
+    /// The zoomed card's presence in the feed (its row keeps its place and height either way).
+    var zoomPresence: (String) -> RoomZoom.CardPresence = { _ in .shown }
+    /// A chip on a result card: opens the artifact in the existing artifact tab (never inside the card or the zoom).
+    var openArtifact: (WorkArtifact) -> Void = { _ in }
+}
+
+extension EnvironmentValues {
+    @Entry var roomWork = RoomWorkContext()
+}
+
+// MARK: The row (fold, expand, flash)
+
+struct RoomWorkRowView: View {
+    let row: RoomWorkRow
+    @Environment(\.roomWork) private var work
+    @Environment(\.roomZoomNamespace) private var zoomNamespace
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The person opened a folded line; local to the row, never sent anywhere.
+    @State private var expanded = false
+    /// The card's last drawn height: the row keeps it while the zoom layer stands in for the card, so the feed never shifts.
+    @State private var cardHeight: CGFloat = 0
+
+    var body: some View {
+        let showsLine = row.folded && !expanded
+        let zoomState = work.zoomPresence(row.card.id)
+        Group {
+            if showsLine {
+                WorkFoldLine(card: row.card) { withAnimation(reduceMotion ? nil : Motion.standard) { expanded = true } }
+            } else if zoomState == .placeholder {
+                Color.clear.frame(height: cardHeight)
+            } else {
+                WorkCardView(card: row.card, local: row.local)
+                    .modifier(RoomZoomSource(cardId: row.card.id, namespace: zoomNamespace, isSource: true))
+                    .opacity(zoomState == .landing ? 0 : 1)
+                    .onGeometryChangeCompat { if $0 > 0 { cardHeight = $0 } }
+                    .gesture(MagnifyGesture().onEnded { value in
+                        if RoomZoom.pinch(scale: Double(value.magnification), onCard: true) == .zoomIn { work.zoom(row.card) }
+                    })
+                    .accessibilityAction(named: "Open \(row.card.duck.name)\u{2019}s chat") { work.zoom(row.card) }
+            }
+        }
+        .roomSideInsets()
+        .padding(.vertical, showsLine ? 0 : 8)
+        // The card shrinking home is drawn over its neighbours until the layer has landed.
+        .zIndex(zoomState == .landing ? 1 : 0)
+        .background {
+            RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                .fill(Theme.info.opacity(work.flash == row.card.id ? 0.16 : 0))
+                .animation(reduceMotion ? nil : Motion.standard, value: work.flash)
+                .allowsHitTesting(false)
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+// MARK: Folded line
+
+/// "Fix the footer cutoff · PR #214 merged  1m": one quiet line; a click opens the card.
+struct WorkFoldLine: View {
+    let card: WorkCard
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 10) {
+                DuckAvatar(sessionId: card.duck.sessionId, size: 18)
+                Text(verbatim: WorkCardPresentation.foldLine(card)).font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    .lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 8)
+                if WorkCardPresentation.foldDone(card) { Lucide(.check, size: 13, color: Theme.success) }
+                TimelineView(.periodic(from: .now, by: 30)) { ctx in
+                    Text(verbatim: WorkCardPresentation.foldAge(card, now: ctx.date)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.subtle)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Theme.selected.opacity(hovering ? 0.5 : 0), in: RoundedRectangle(cornerRadius: Radius.row, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.squeakPlain)
+        .onHover { hovering = $0 }
+        .accessibilityLabel(WorkCardPresentation.foldLine(card)).accessibilityHint("Opens the card")
+    }
+}
+
+// MARK: The card
+
+struct WorkCardView: View {
+    let card: WorkCard
+    var local: RoomTaskLocal?
+    @Environment(\.roomWork) private var work
+    @State private var changesOpen = false
+    @State private var changesText = ""
+    @State private var freeText = ""
+
+    private var p: WorkCardPresentation { WorkCardPresentation(card, local: local) }
+
+    var body: some View {
+        let p = p
+        VStack(alignment: .leading, spacing: 0) {
+            header(p)
+            let sections = p.sections
+            if !sections.isEmpty || p.error != nil {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(sections.enumerated()), id: \.offset) { _, s in section(s, p) }
+                    if let e = p.error { Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true) }
+                }
+                .padding(.leading, 54).padding(.trailing, 14).padding(.bottom, 12)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Theme.line).allowsHitTesting(false) }
+        .overlay(alignment: .leading) { if p.edge { Rectangle().fill(Theme.warning).frame(width: 3) } }
+        .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+        .accessibilityElement(children: .contain).accessibilityLabel(p.spoken)
+    }
+
+    // MARK: Header
+
+    private func header(_ p: WorkCardPresentation) -> some View {
+        // A press on the card's top opens its Duck's chat in place (the zoom); the buttons and fields below act on their own.
+        Button { work.zoom(card) } label: { headerContent(p) }
+            .buttonStyle(.squeakPlain)
+            .accessibilityLabel("Open \(card.duck.name)\u{2019}s chat").accessibilityHint(p.spoken)
+    }
+
+    private func headerContent(_ p: WorkCardPresentation) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            DuckAvatar(sessionId: card.duck.sessionId, size: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: card.title).font(.system(size: 14, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: p.meta).font(.system(size: 12)).foregroundStyle(Theme.muted).monospacedDigit().lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            right(p)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+    }
+
+    /// The glyph (animated only while the Duck works), the lead ("Done in") and the elapsed time. Only the label ticks.
+    private func right(_ p: WorkCardPresentation) -> some View {
+        HStack(spacing: 8) {
+            markView(p.mark).help(p.statusWord)
+            if let lead = p.elapsedLead { Text(verbatim: lead).font(.system(size: 12)).foregroundStyle(Theme.muted) }
+            if card.endedAt == nil, card.status != .done, card.status != .failed {
+                TimelineView(.periodic(from: .now, by: 1)) { ctx in
+                    Text(verbatim: WorkCardPresentation.elapsed(card, now: ctx.date)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
+                }
+            } else {
+                Text(verbatim: WorkCardPresentation.elapsed(card, now: Date())).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted)
+            }
+        }
+        .fixedSize()
+        .accessibilityElement(children: .ignore).accessibilityLabel(p.statusWord)
+    }
+
+    @ViewBuilder private func markView(_ m: WorkCardPresentation.Mark) -> some View {
+        switch m {
+        case .working: WorkingGlyph(slot: TideGlyph.Grid.micro.size.width, alignment: .center, grid: .micro).scaleEffect(1.5).frame(width: 18, height: 18)
+        case .waiting: Lucide(.clock, size: 14, color: Theme.subtle)
+        case .asking: Lucide(.triangleAlert, size: 15, color: Theme.warning)
+        case .failed: Lucide(.circleX, size: 15, color: Theme.negative)
+        case .done: EmptyView()
+        }
+    }
+
+    // MARK: Sections
+
+    @ViewBuilder private func section(_ s: WorkCardPresentation.Section, _ p: WorkCardPresentation) -> some View {
+        switch s {
+        case .liveStep(let step):
+            Text(verbatim: step).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail)
+                .frame(height: 22, alignment: .leading)
+        case .files(let files):
+            FlowLayout(spacing: 6) { ForEach(Array(files.enumerated()), id: \.offset) { _, f in fileChip(f) } }
+        case .steer(let stamp):
+            stampView(stamp)
+        case .question(let q): questionView(q)
+        case .approval(let a): approvalView(a)
+        case .result(let r): resultView(r)
+        case .failure(let f): failureView(f)
+        }
+    }
+
+    private func fileChip(_ f: WorkFile) -> some View {
+        HStack(spacing: 5) {
+            Lucide(.file, size: 11, color: f.edited ? Theme.ink : Theme.muted)
+            Text(verbatim: f.path).font(.system(size: 12, design: .monospaced)).foregroundStyle(f.edited ? Theme.ink : Theme.muted).lineLimit(1)
+        }
+        .padding(.horizontal, 7).frame(height: 20)
+        .background(Theme.selectedStrong, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
+    }
+
+    private func needLine(_ text: String) -> some View {
+        HStack(spacing: 6) {
+            Lucide(.triangleAlert, size: 13, color: Theme.warning)
+            Text(verbatim: text).font(.system(size: 12)).foregroundStyle(Theme.muted)
+        }
+    }
+
+    private func stampView(_ s: WorkCardPresentation.Stamp) -> some View {
+        HStack(spacing: 8) {
+            PersonAvatar(name: s.byName, size: 18, tintId: s.byId.isEmpty ? nil : s.byId)
+            Text(verbatim: s.text).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(2)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func command(_ c: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(verbatim: "$").font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.subtle)
+            Text(verbatim: c).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.ink).textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
+    }
+
+    private func questionView(_ q: WorkCardPresentation.Question) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if q.stamp == nil { needLine(q.needLine) }
+            Text(verbatim: q.text).font(.system(size: 14)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+            if !q.options.isEmpty {
+                FlowLayout(spacing: 8) { ForEach(q.options) { actionButton($0) } }
+            }
+            if q.freeText { freeField(q) }
+            if let s = q.stamp { stampView(s) }
+        }
+    }
+
+    private func freeField(_ q: WorkCardPresentation.Question) -> some View {
+        let words = freeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return HStack(spacing: 6) {
+            TextField("Or reply in your own words", text: $freeText).textFieldStyle(.plain).font(.system(size: 13)).onSubmit { sendFree(q) }
+            Button { sendFree(q) } label: { Lucide(.arrowUp, size: 14, color: words.isEmpty ? Theme.subtle : Theme.ink).frame(width: 24, height: 24).contentShape(Rectangle()) }
+                .buttonStyle(.squeakPlain).disabled(words.isEmpty || q.freeTextState != .idle).accessibilityLabel("Send reply")
+        }
+        .padding(.leading, 12).padding(.trailing, 4).frame(height: 32)
+        .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
+        .opacity(q.freeTextState == .idle ? 1 : 0.6)
+    }
+
+    private func sendFree(_ q: WorkCardPresentation.Question) {
+        let words = freeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, q.freeTextState == .idle else { return }
+        work.act(card.id, .answer(requestId: q.requestId, choice: nil, text: words))
+        freeText = ""
+    }
+
+    private func approvalView(_ a: WorkCardPresentation.Approval) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if a.stamp == nil { needLine(a.needLine) }
+            if let c = a.command { command(c) }
+            if !a.buttons.isEmpty { HStack(spacing: 8) { ForEach(a.buttons) { actionButton($0) } } }
+            if let s = a.stamp { stampView(s) }
+        }
+    }
+
+    private func resultView(_ r: WorkCardPresentation.Result) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let summary = r.summary { Text(verbatim: summary).font(.system(size: 14)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true) }
+            if r.prLabel != nil || r.release != nil { prBox(r) }
+            if r.tests != nil {
+                HStack(spacing: 6) {
+                    Lucide(r.testsFailed ? .circleX : .circleCheck, size: 14, color: r.testsFailed ? Theme.negative : Theme.success)
+                    Text(verbatim: r.tests ?? "").font(.system(size: 12)).foregroundStyle(Theme.ink)
+                }
+                .padding(.horizontal, 9).frame(height: 26)
+                .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
+            }
+            if !r.artifacts.isEmpty {
+                FlowLayout(spacing: 8) { ForEach(r.artifacts) { artifactChip($0) } }
+            }
+            if !r.buttons.isEmpty { HStack(spacing: 8) { ForEach(r.buttons) { actionButton($0) } } }
+            if changesOpen { changesField }
+            if let s = r.stamp { stampView(s) }
+        }
+    }
+
+    /// A canvas, screenshot or design the Duck made: a small picture (or the kind's icon) and its name. A click opens the artifact tab in
+    /// the top strip; the artifact is never drawn here.
+    private func artifactChip(_ a: WorkArtifact) -> some View {
+        Button { work.openArtifact(a) } label: {
+            HStack(spacing: 8) {
+                ArtifactThumb(artifact: a)
+                Text(verbatim: a.label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).frame(maxWidth: 220, alignment: .leading)
+            }
+            .padding(.leading, 3).padding(.trailing, 10).frame(height: 32)
+            .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.squeakPlain).pointerHand()
+        .accessibilityLabel("\(a.kind.rawValue.capitalized), \(a.label)").accessibilityHint("Opens it in a tab")
+    }
+
+    private func prBox(_ r: WorkCardPresentation.Result) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 7) {
+                Lucide(r.release != nil && r.prLabel == nil ? .gitBranch : .gitPullRequest, size: 14, color: Theme.ink)
+                Text(verbatim: r.prLabel ?? r.release ?? "").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink)
+                Spacer(minLength: 8)
+                if let st = r.prState { Text(verbatim: st).font(.system(size: 12)).foregroundStyle(st == "Merged" ? Theme.success : Theme.muted) }
+            }
+            if let d = r.diffstat { Text(verbatim: d).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.muted) }
+        }
+        .padding(.horizontal, 11).padding(.vertical, 9)
+        .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
+    }
+
+    private var changesField: some View {
+        let words = changesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return HStack(spacing: 6) {
+            TextField("What should change?", text: $changesText).textFieldStyle(.plain).font(.system(size: 13)).onSubmit(sendChanges)
+            Button(action: sendChanges) { Lucide(.arrowUp, size: 14, color: words.isEmpty ? Theme.subtle : Theme.ink).frame(width: 24, height: 24).contentShape(Rectangle()) }
+                .buttonStyle(.squeakPlain).disabled(words.isEmpty).accessibilityLabel("Send to \(card.duck.name)")
+        }
+        .padding(.leading, 12).padding(.trailing, 4).frame(height: 32)
+        .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
+    }
+
+    private func sendChanges() {
+        let words = changesText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return }
+        work.act(card.id, .changes(text: words))
+        changesText = ""; changesOpen = false
+    }
+
+    private func failureView(_ f: WorkCardPresentation.Failure) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Lucide(.circleX, size: 16, color: Theme.negative)
+                Text(verbatim: f.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
+            }
+            if !f.detail.isEmpty { Text(verbatim: f.detail).font(.system(size: 13)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
+            if let log = f.log {
+                Text(verbatim: log).font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.negative.opacity(0.9)).textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(Theme.sidebar, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
+            }
+            HStack(spacing: 8) {
+                ForEach(f.buttons) { actionButton($0) }
+                if let h = f.hint { Text(verbatim: h).font(.system(size: 12)).foregroundStyle(Theme.subtle).padding(.leading, 4) }
+            }
+            if let s = f.stamp { stampView(s) }
+        }
+    }
+
+    // MARK: Buttons
+
+    private func actionButton(_ b: WorkCardPresentation.Button) -> some View {
+        Button { press(b) } label: {
+            HStack(spacing: 6) {
+                if b.state == .inFlight { ProgressView().controlSize(.small).scaleEffect(0.7).frame(width: 12, height: 12) }
+                Text(verbatim: b.title)
+            }
+        }
+        .buttonStyle(WorkButtonStyle(role: b.role))
+        .disabled(!b.isEnabled)
+        .accessibilityLabel(b.state == .inFlight ? "\(b.title), sending" : b.title)
+    }
+
+    private func press(_ b: WorkCardPresentation.Button) {
+        guard b.isEnabled else { return }
+        switch b.kind {
+        case .act(let a): work.act(card.id, a)
+        case .openURL(let u): if let url = URL(string: u), ["https", "http"].contains(url.scheme) { NSWorkspace.shared.open(url) }
+        case .openChat(let id): work.openChat(id)
+        case .askChanges: changesOpen.toggle()
+        }
+    }
+}
+
+struct WorkButtonStyle: ButtonStyle {
+    let role: WorkCardPresentation.Button.Role
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let primary = role == .primary
+        configuration.label
+            .font(.system(size: 13, weight: primary ? .semibold : .medium))
+            .foregroundStyle(primary ? Theme.primaryText : (role == .deny ? Theme.negative : Theme.ink))
+            .padding(.horizontal, 12).frame(minHeight: 28)
+            .background {
+                RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                    .fill(primary ? (configuration.isPressed ? Theme.primaryPressed : Theme.primaryFill) : (configuration.isPressed ? Theme.selectedStrong : Color.clear))
+            }
+            .overlay { if !primary { RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.lineStrong) } }
+            .opacity(isEnabled ? 1 : 0.6)
+            .pointerHand(isEnabled)
+    }
+}
+
+/// An artifact chip's picture: the served thumbnail when it is a web URL, else the kind's icon on a quiet tile.
+struct ArtifactThumb: View {
+    let artifact: WorkArtifact
+
+    var body: some View {
+        let icon = Lucide(LucideName(rawValue: artifact.iconName) ?? .image, size: 14, color: Theme.muted)
+        ZStack {
+            Theme.selected
+            if let t = artifact.thumb, let url = URL(string: t), url.scheme == "https" || url.scheme == "http" {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { icon }
+                }
+            } else { icon }
+        }
+        .frame(width: 26, height: 26)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}

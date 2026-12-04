@@ -26,5 +26,6 @@
     },
     "recent": true
   },
-  "busy": true
+  "busy": true,
+  "caption": "now: Working…"
 }

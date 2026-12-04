@@ -30,6 +30,8 @@ public struct RoomFeed: Sendable, Equatable {
     public private(set) var threads: [RoomThread] = []
     /// The host's Needs-you order from the last page read (13.7b); empty when the host sent none.
     public private(set) var needsYouOrder: [String] = []
+    /// The Shelf from the newest page that carried one: newest first, one item per id (`RoomShelf.ordered`).
+    public private(set) var shelf: [ShelfItem] = []
     /// Room v2 turns, oldest first by start (id breaks a tie); an update replaces in place, so a row never moves.
     public private(set) var turns: [RoomTurn] = []
     /// A host that serves turns says so once (even an empty list); until then the ripples fall back to posts.
@@ -63,6 +65,7 @@ public struct RoomFeed: Sendable, Equatable {
         if page.postThreads { threadsOn = true }
         setThreads(page.threads)
         needsYouOrder = page.needsYouOrder ?? []
+        if let s = page.shelf { shelf = RoomShelf.ordered(s) }
         if let t = page.turns { servesTurns = true; for turn in t { upsert(turn: turn) } }
         if let j = page.tasks { for job in j { upsert(job: job) } }
         for p in page.posts.sorted(by: { $0.seq < $1.seq }) { appendReal(p) }
@@ -111,6 +114,12 @@ public struct RoomFeed: Sendable, Equatable {
     /// place. An older copy never overwrites a newer one; any copy that lands ends the pending action and its refusal.
     public mutating func upsert(job: RoomTask) {
         if let i = jobs.firstIndex(where: { $0.id == job.id }) {
+            // Room v3: a card keeps its newest `version`; a duplicate or an older copy changes nothing (not even the pending action).
+            if let held = jobs[i].card, let incoming = job.card, incoming.version <= held.version { return }
+            if jobs[i].card != nil, job.card != nil {
+                jobs[i] = job; jobLocal[job.id] = nil
+                return
+            }
             if job.updatedAt >= jobs[i].updatedAt {
                 jobs[i] = job; jobLocal[job.id] = nil
                 if job.state != .waiting { jobPlace[job.id] = nil; taskExcluded[job.id] = nil }
@@ -143,7 +152,7 @@ public struct RoomFeed: Sendable, Equatable {
         case .go, .newThread, .allow:
             guard let t = jobs.first(where: { $0.id == taskId }) else { return nil }
             return RoomTasks.messageIdsToSend(for: t, excluded: taskExcluded[taskId] ?? [])
-        case .drop, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode: return nil
+        case .drop, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode, .answer, .allowRequest, .denyRequest, .ship, .changes, .retry: return nil
         }
     }
 
@@ -151,7 +160,7 @@ public struct RoomFeed: Sendable, Equatable {
     public func placeToSend(jobId: String, action: RoomTaskAction) -> RoomTaskPlace? {
         switch action {
         case .go, .newThread, .allow: return jobPlace[jobId] ?? jobs.first { $0.id == jobId }?.place
-        case .drop, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode: return nil
+        case .drop, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode, .answer, .allowRequest, .denyRequest, .ship, .changes, .retry: return nil
         }
     }
 

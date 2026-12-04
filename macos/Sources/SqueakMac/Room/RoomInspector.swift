@@ -1,85 +1,42 @@
+import AppKit
 import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-// The pond inspector: what needs the person, the ducks, the people. Settings (colour, invites) live in the header's
-// "Pond settings\u{2026}" sheet, not here.
+// The Room's right rail: People (members, presence, invite) and Shelf (what the Pond's Ducks made). Needs you and the Ducks
+// live in the feed and the sidebar. Pond settings (colour, invites) live in the header's "Pond settings\u{2026}" sheet.
 
-/// The pond inspector: one column beside both pond pages, in place while the centre slides. Both pages show the same
-/// sections in the same order (`PondInspectorSections`), so nothing fades or moves with the page.
+/// The Room's rail: one column, the sections in `RoomRailSections` order, so nothing moves with the page.
 struct RoomInspector: View {
     @Environment(PondsModel.self) private var pondsModel
     let key: String
     let room: PondRoomModel
     @Environment(AppModel.self) private var model
-    @State private var editing: DuckEdit?
-    @State private var search = ""
-    @State private var adding = false
-    @State private var closedOpen = false
-    @State private var notice: String?
-    @State private var noticeLine = RoomRoster.noJobLine
-    private var roster: RoomRosterModel { RoomRosterStore.shared.model(for: room.projectId) }
     @Environment(PondsModel.self) private var ponds
     private var pond: PondSummary? { ponds.pond(key: key) }
     private var detail: PondDetail? { ponds.detail(key: key) }
     private var chrome: PondChrome { pondsModel.chrome(key: key) }
-    private var me: String { pondsModel.myName.isEmpty ? "You" : pondsModel.myName }
 
     var body: some View {
-        let needs = PondInspectorSections.needsYou(room.feed.threads, order: room.feed.needsYouOrder)
-        let sections = PondInspectorSections.sections(needsYou: needs.count, ducks: allDucks.count)
         ScrollView {
             VStack(alignment: .leading, spacing: 28) {
-                ForEach(sections) { section in
-                    view(for: section, needs: needs)
+                ForEach(RoomRailSections.sections, id: \.self) { section in
+                    switch section {
+                    case .people: flock
+                    case .shelf: ShelfSection(items: room.feed.shelf, openCard: { room.requestJump(to: $0) })
+                    }
                 }
             }
             .padding(.horizontal, Space.xl).padding(.vertical, Space.xl)
         }
     }
 
-    @ViewBuilder private func view(for section: PondInspectorSection, needs: [InspectorNeedsYouRow]) -> some View {
-        switch section {
-        case .needsYou: needsYou(needs)
-        case .ducks: ducksList
-        case .people: flock
-        }
-    }
-
-    /// Needs you: one row per duck waiting on the person (the amber triangle is the only colour); a click opens its tab.
-    private func needsYou(_ rows: [InspectorNeedsYouRow]) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            label("Needs you", rows.count)
-            ForEach(rows) { r in
-                Button {
-                    _ = model.openFromPond(.duck(r.sessionId), pond: key, page: .room)
-                } label: {
-                    HStack(spacing: 11) {
-                        DuckAvatar(sessionId: r.colourSeed, agent: r.agent, size: 30, off: false)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(verbatim: r.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                            Text(verbatim: r.text).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(2)
-                        }
-                        Spacer(minLength: 0)
-                        Lucide(.triangleAlert, size: 12, color: Theme.warning)
-                    }
-                    .padding(.horizontal, 6).padding(.vertical, 7).contentShape(Rectangle())
-                }
-                .buttonStyle(.squeakPlain)
-                .accessibilityLabel("\(r.name), \(r.text)").accessibilityHint("Opens the duck")
-            }
-        }
-    }
-
-    // MARK: People and ducks
-
     private func label(_ t: String, _ n: Int) -> some View {
         Text(verbatim: "\(t) \u{00B7} \(n)").font(.system(size: 12)).foregroundStyle(Theme.subtle).padding(.horizontal, 6)
             .accessibilityAddTraits(.isHeader)
     }
 
-    /// People: the pond's members with role, presence and, for those who may, role changes and removal (the Dashboard's Flock,
-    /// moved here).
+    /// People: the pond's members with role, presence and, for those who may, role changes and removal.
     private var flock: some View {
         let count = detail?.members.count ?? 1
         return VStack(alignment: .leading, spacing: 6) {
@@ -96,121 +53,76 @@ struct RoomInspector: View {
             PondFlockSection(key: key, dashboard: true, showsHeading: false)
         }
     }
+}
 
-    private var allDucks: [PondDuck] { roster.list }
+/// Shelf: what the Pond's Ducks made, newest first. A click goes to its card; a pull request or release also has Open.
+private struct ShelfSection: View {
+    let items: [ShelfItem]
+    let openCard: (String) -> Void
 
-    private var ducksList: some View {
-        let all = RoomRoster.roster(allDucks, threads: room.feed.threads)
-        let rows = RoomRoster.visible(allDucks, threads: room.feed.threads, query: search)
-        let searching = !search.trimmingCharacters(in: .whitespaces).isEmpty
-        let closed = RoomRoster.closedGroup(allDucks, threads: room.feed.threads)
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(verbatim: RoomRoster.header(all.available.count)).font(.system(size: 12)).foregroundStyle(Theme.subtle).padding(.horizontal, 6)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Button { withAnimation(Motion.standard) { adding.toggle() } } label: {
-                    HStack(spacing: 4) { Lucide(.plus, size: 11, color: Theme.muted); Text("New duck").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink) }
-                        .padding(.horizontal, 8).frame(height: 24)
-                        .background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)).contentShape(Rectangle())
-                }
-                .buttonStyle(.squeakPlain).accessibilityLabel("New duck")
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: RoomShelf.header(items.count)).font(.system(size: 12)).foregroundStyle(Theme.subtle).padding(.horizontal, 6)
+                .accessibilityAddTraits(.isHeader)
+            if items.isEmpty {
+                Text(verbatim: RoomShelf.emptyLine).font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.horizontal, 6)
             }
-            if all.count > 0 {
-                HStack(spacing: 6) {
-                    Lucide(.search, size: 11, color: Theme.subtle)
-                    TextField(RoomRoster.searchPrompt, text: $search).textFieldStyle(.plain).font(.system(size: 12))
-                        .accessibilityLabel(RoomRoster.searchPrompt)
-                }
-                .padding(.horizontal, 8).frame(height: 26)
-                .background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
-                .padding(.horizontal, 2)
-            }
-            if adding {
-                NewDuckForm(roster: roster, room: room, close: { withAnimation(Motion.standard) { adding = false } })
-            }
-            if all.count == 0 && !adding {
-                Text("No ducks yet. Start one and it joins the room.").font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.horizontal, 6)
-            } else if searching && rows.isEmpty {
-                Text(verbatim: RoomRoster.noMatchLine(search)).font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.horizontal, 6)
-            } else if !searching && rows.isEmpty && !adding {
-                Text(RoomRoster.noneOpenLine).font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.horizontal, 6)
-            }
-            ForEach(rows) { d in duckRow(d) }
-            if !searching, !closed.rows.isEmpty { closedGroup(closed) }
-            if let e = roster.error { Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative).padding(.horizontal, 6).padding(.top, 4) }
-        }
-        .task { roster.keepFresh(host: model.nativeHost) }
-        .onChange(of: room.feed.threads) { roster.refreshSoon(host: model.nativeHost) }
-        .sheet(item: $editing) { e in
-            DuckEditSheet(edit: e) { text in
-                let field: RoomDuckField = e.field == .name ? (RoomDucks.cleanName(text).map { .set($0) } ?? .unchanged) : (RoomDucks.cleanRole(text) ?? .unchanged)
-                if field == .unchanged { return e.field == .name ? NewDuckForm.Problem.nameTooLong.rawValue : NewDuckForm.Problem.roleTooLong.rawValue }
-                let action: DuckAction
-                switch (e.field, field) {
-                case (.name, .set(let n)): action = .rename(duck: e.duckId, name: n)
-                case (_, .set(let r)): action = .setRole(duck: e.duckId, role: r)
-                default: action = .setRole(duck: e.duckId, role: nil)
-                }
-                await roster.perform(action, host: model.nativeHost)
-                return roster.error
-            }
+            ForEach(items) { item in ShelfRow(item: item, openCard: openCard) }
         }
     }
+}
 
-    /// "Closed - N", collapsed: the recent ones with Reopen, then a line pointing at the search for the rest.
-    @ViewBuilder
-    private func closedGroup(_ g: (rows: [RosterDuck], more: Int)) -> some View {
-        let total = g.rows.count + g.more
-        Button { withAnimation(Motion.standard) { closedOpen.toggle() } } label: {
-            HStack(spacing: 6) {
-                Lucide(.chevronRight, size: 11, color: Theme.subtle).rotationEffect(.degrees(closedOpen ? 90 : 0))
-                Text(verbatim: RoomRoster.closedLabel(total)).font(.system(size: 12)).foregroundStyle(Theme.subtle)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 6).frame(height: 24).contentShape(Rectangle())
-        }
-        .buttonStyle(.squeakPlain).padding(.top, 4)
-        .accessibilityLabel(RoomRoster.closedLabel(total)).accessibilityValue(closedOpen ? "expanded" : "collapsed")
-        if closedOpen {
-            ForEach(g.rows) { d in duckRow(d) }
-            if g.more > 0 { Text(verbatim: RoomRoster.closedMoreLine(g.more)).font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.horizontal, 6) }
-        }
-    }
+private struct ShelfRow: View {
+    let item: ShelfItem
+    let openCard: (String) -> Void
+    @State private var hover = false
 
-    private func duckRow(_ d: RosterDuck) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            DuckRow(
-                duck: d, open: { open(d) },
-                edit: { editing = DuckEdit(duckId: d.id, field: $0, text: $0 == .name ? d.name : (d.role ?? "")) },
-                setOpen: { open in
-                    Task {
-                        await roster.perform(.setOpen(duck: d.id, open: open), host: model.nativeHost)
-                        if open, roster.error == nil { search = "" }
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { openCard(item.cardId) } label: {
+                HStack(spacing: 11) {
+                    thumb
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: item.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
+                        Text(verbatim: item.kind.label).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
                     }
-                })
-            if notice == d.id { Text(verbatim: noticeLine).font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.leading, 51).padding(.bottom, 4) }
+                    Spacer(minLength: 0)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.squeakPlain)
+            .accessibilityLabel("\(item.kind.label), \(item.title)").accessibilityHint("Goes to its card")
+            if let url = item.openURL, hover {
+                Button { NSWorkspace.shared.open(url) } label: {
+                    Text("Open").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).padding(.horizontal, 7).frame(height: 22)
+                        .background(Theme.selectedStrong, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)).contentShape(Rectangle())
+                }
+                .buttonStyle(.squeakPlain).accessibilityLabel("Open \(item.title)")
+            }
+        }
+        .padding(.horizontal, 6).padding(.vertical, 7)
+        .background(hover ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .onHover { hover = $0 }
+        .contextMenu {
+            Button("Go to card") { openCard(item.cardId) }
+            if let url = item.openURL { Button("Open") { NSWorkspace.shared.open(url) } }
         }
     }
 
-    /// A duck's tab through the same path as a click in the room; the row and its hover Open both land here. A duck with no
-    /// session, or whose chat the app cannot find, says so inline instead of doing nothing.
-    private func open(_ d: RosterDuck) {
-        let known = model.allSessions.filter { $0.source == .squeak }.map { NativeAdapter.nativeId($0) ?? $0.key.hostSessionId }
-        switch RoomRoster.opening(d, known: known) {
-        case .noJob(let line): show(line, for: d)
-        case .failed(let line): show(line, for: d)
-        case .open(let sessionId):
-            notice = nil
-            guard model.openFromPond(.duck(sessionId), pond: key, page: .room) else { show(PondOpenResolver.failureNote(name: d.name), for: d); return }
-            if !d.isOpen { Task { await roster.perform(.setOpen(duck: d.id, open: true), host: model.nativeHost) } }
+    /// A served thumbnail when it is a web URL; otherwise the kind's icon on a quiet tile.
+    @ViewBuilder private var thumb: some View {
+        let icon = Lucide(LucideName(rawValue: item.kind.iconName) ?? .image, size: 14, color: Theme.muted)
+        ZStack {
+            Theme.selected
+            if let t = item.thumb, let url = URL(string: t), url.scheme == "https" || url.scheme == "http" {
+                AsyncImage(url: url) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() } else { icon }
+                }
+            } else { icon }
         }
-    }
-
-    private func show(_ line: String, for d: RosterDuck) {
-        noticeLine = line
-        notice = d.id
-        Task { try? await Task.sleep(for: .seconds(4)); if notice == d.id { notice = nil } }
+        .frame(width: 34, height: 34)
+        .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
+        .accessibilityHidden(true)
     }
 }
 
@@ -221,173 +133,4 @@ struct RoomRightColumn: View {
     let width: CGFloat
 
     var body: some View { PondInspectorZone(projectId: projectId, key: key, width: width) }
-}
-
-struct DuckEdit: Identifiable {
-    enum Field { case name, role }
-    var id: String { duckId + (field == .name ? ":name" : ":role") }
-    var duckId: String
-    var field: Field
-    var text: String
-}
-
-/// One duck in the roster: avatar, name and agent, role, place, presence. Click opens its tab; hover shows Open and
-/// Close or Reopen; the menu renames, sets a role or opens or closes it.
-private struct DuckRow: View {
-    let duck: RosterDuck
-    let open: () -> Void
-    let edit: (DuckEdit.Field) -> Void
-    let setOpen: (Bool) -> Void
-    @State private var hover = false
-
-    var body: some View {
-        HStack(alignment: .center, spacing: 0) {
-            Button(action: open) { info.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
-                .buttonStyle(.squeakPlain)
-                .accessibilityLabel("\(duck.heading). \(duck.role ?? ""). \(duck.streamLabels.joined(separator: ", ")). \(duck.presenceLine)")
-                .accessibilityHint(duck.hasJob ? "Opens the duck" : "Has no job yet")
-            if hover || !duck.isOpen {
-                HStack(spacing: 2) {
-                    if duck.hasJob && duck.isOpen { hoverButton("Open", action: open) }
-                    hoverButton(duck.isOpen ? "Close" : RoomRoster.bringBackTitle) { setOpen(!duck.isOpen) }
-                }
-            }
-        }
-        .opacity(duck.isOpen ? 1 : 0.55)
-        .padding(.horizontal, 6).padding(.vertical, 7)
-        .background(hover ? Theme.selected : .clear, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .onHover { hover = $0 }
-        .contextMenu {
-            Button("Rename\u{2026}") { edit(.name) }
-            Button("Set role\u{2026}") { edit(.role) }
-            Divider()
-            if duck.isOpen { Button("Close") { setOpen(false) } } else { Button(RoomRoster.bringBackTitle) { setOpen(true) } }
-        }
-    }
-
-    private var info: some View {
-        HStack(alignment: .center, spacing: 11) {
-            DuckAvatar(sessionId: duck.colourSeed, agent: duck.agent, size: 34, off: !duck.isOpen)
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(verbatim: duck.heading).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.ink).lineLimit(1)
-                }
-                if !duck.isOpen, let summary = duck.lastSummary {
-                    Text(verbatim: summary).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
-                }
-                if let r = duck.role { Text(verbatim: r).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1) }
-                HStack(spacing: 5) {
-                    switch duck.presence {
-                    case .working: WorkingGlyph(slot: TideGlyph.Grid.micro.size.width, alignment: .leading, grid: .micro)
-                    case .waiting: Lucide(.triangleAlert, size: 11, color: Theme.warning)
-                    case .idle, .off: EmptyView()
-                    }
-                    Text(verbatim: duck.presenceLine).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
-                    if let chip = duck.streamLabels.joined(separator: ", ") as String?, !chip.isEmpty {
-                        Text(verbatim: chip).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.middle)
-                            .padding(.horizontal, 5).frame(height: 16).background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
-                    }
-                }
-                .padding(.top, 1)
-            }
-        }
-    }
-
-    private func hoverButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(verbatim: title).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).padding(.horizontal, 7).frame(height: 22)
-                .background(Theme.selectedStrong, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous)).contentShape(Rectangle())
-        }
-        .buttonStyle(.squeakPlain).accessibilityLabel("\(title) \(duck.name)")
-    }
-}
-
-/// The inline New duck form: name, optional role, optional first job (posted to the room as "@name ..."), Create.
-private struct NewDuckForm: View {
-    typealias Problem = SqueakMacCore.NewDuckForm.Problem
-    let roster: RoomRosterModel
-    let room: PondRoomModel
-    let close: () -> Void
-    @Environment(AppModel.self) private var model
-    @State private var name = ""
-    @State private var role = ""
-    @State private var job = ""
-    @State private var problem: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            field("Name", text: $name)
-            field("Role (optional)", text: $role)
-            field("Give it a job (optional)", text: $job)
-            if let p = problem ?? roster.error { Text(verbatim: p).font(.system(size: 12)).foregroundStyle(Theme.negative) }
-            HStack {
-                Spacer()
-                Button("Cancel", action: close).buttonStyle(SecondaryButtonStyle())
-                Button(roster.creating ? "Creating\u{2026}" : "Create", action: create).buttonStyle(SecondaryButtonStyle()).disabled(roster.creating)
-            }
-        }
-        .padding(10)
-        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.line))
-    }
-
-    private func field(_ placeholder: String, text: Binding<String>) -> some View {
-        TextField(placeholder, text: text).textFieldStyle(.plain).font(.system(size: 13)).onSubmit(create)
-            .padding(.horizontal, 10).frame(height: 30)
-            .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.lineStrong))
-            .accessibilityLabel(placeholder)
-    }
-
-    private func create() {
-        switch SqueakMacCore.NewDuckForm.validate(name: name, role: role) {
-        case .failure(let p): problem = p.rawValue
-        case .success(let v):
-            problem = nil
-            let jobText = job
-            Task {
-                guard let duck = await roster.create(name: v.name, role: v.role, host: model.nativeHost) else { return }
-                if let text = RoomRoster.jobMessage(duckName: duck.name, text: jobText) { await room.send(text, host: model.nativeHost) }
-                close()
-            }
-        }
-    }
-}
-
-/// Rename a duck or set its role: one field, Save sends it (`PATCH .../duck`), a refusal shows under it.
-private struct DuckEditSheet: View {
-    let edit: DuckEdit
-    let save: (String) async -> String?
-    @State private var text: String
-    @State private var problem: String?
-    @State private var saving = false
-    @Environment(\.dismiss) private var dismiss
-
-    init(edit: DuckEdit, save: @escaping (String) async -> String?) {
-        self.edit = edit; self.save = save; _text = State(initialValue: edit.text)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(edit.field == .name ? "Rename duck" : "Set role").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
-            TextField(edit.field == .name ? "Name" : "One line, like \u{201C}Layout builder\u{201D}", text: $text).textFieldStyle(.plain).font(.system(size: 14)).onSubmit(go)
-                .padding(.horizontal, 12).frame(height: 36)
-                .overlay(RoundedRectangle(cornerRadius: Radius.control, style: .continuous).strokeBorder(Theme.lineStrong))
-            if let p = problem { Text(verbatim: p).font(.system(size: 12)).foregroundStyle(Theme.negative) }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.buttonStyle(SecondaryButtonStyle())
-                Button(saving ? "Saving\u{2026}" : "Save", action: go).buttonStyle(SecondaryButtonStyle()).disabled(saving)
-            }
-        }
-        .padding(20).frame(width: 340).background(Theme.bg)
-    }
-
-    private func go() {
-        saving = true
-        Task {
-            let r = await save(text)
-            saving = false
-            if let r { problem = r } else { dismiss() }
-        }
-    }
 }

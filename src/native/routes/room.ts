@@ -6,6 +6,7 @@ import { flag } from "../../squeak/flags.js";
 import { parseActionKey } from "../action-key.js";
 import { isSqueakLine, RoomError, type Room } from "../room.js";
 import { ROOM_ATTACH_BODY_BYTES } from "../room-attachments.js";
+import { ownerAway } from "../room-away.js";
 import { roomMoments } from "../room-moments.js";
 import { pondUnread } from "../room-unread.js";
 import type { RoomTasks } from "../room-tasks.js";
@@ -74,6 +75,15 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
       return json({ [key]: store.advanceRoomMarker(id, kind, Math.min(seq, store.latestRoomSeq(id))) });
     });
   }
+
+  // Room v3: "while you were away", from the person's read marker (room-away.ts). Read-only: it never moves the marker.
+  routes.route("GET", "/native/projects/:id/room/away", (c) => {
+    const id = c.params.id!;
+    if (!store.getProject(id)) throw new HttpError(404, "no such project");
+    const raw = c.query.get("since");
+    if (raw !== null && !/^\d+$/.test(raw)) throw new HttpError(400, "since must be a whole number");
+    return json(ownerAway({ store, tasks: (p) => tasks.list(p) }, id, raw === null ? undefined : Number(raw)));
+  });
 
   routes.route("GET", "/native/projects/:id/room", (c) => {
     const id = c.params.id!;

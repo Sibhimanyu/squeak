@@ -95,6 +95,8 @@ public struct HostSession: Hashable, Codable, Sendable, Identifiable {
     public var errorSeenAt: Date? = nil
     /// A failed chat: the failure's own words (the host's `needsYou.text`); nil when it sent none.
     public var failureText: String? = nil
+    /// The daemon's own worded second line for a Duck's sidebar row ("Needs you: approval"); nil when the daemon sends none. Drawn, never composed.
+    public var caption: String? = nil
     /// The daemon's one rule for this chat's status (`chatStatus` on its row, always sent). Adapters pass it; a hand-built row
     /// (demo, tests) defaults to `.unruled`, which draws as not working and not needing you.
     public var chatStatus: ChatStatus

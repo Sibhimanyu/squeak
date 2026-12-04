@@ -45,6 +45,21 @@ import { taskDocuments } from "./room-task-documents.js";
 import type { TaskFolders } from "./room-task-folder.js";
 import { TaskTurns } from "./room-task-turns.js";
 import { firstSentence } from "./room-turns.js";
+import {
+  buildWorkCard,
+  factsFromMilestones,
+  type OpenRequestFact,
+  type StepFacts,
+  type WorkCard,
+} from "./room-work-card.js";
+import {
+  momentOf,
+  OWNER_ID,
+  TaskDecisions,
+  type DecidePorts,
+  type DecideFacts,
+  type TaskActor,
+} from "./room-task-decide.js";
 import { taskMilestoneCard } from "./room-milestones.js";
 import type { DirectMessage, HostEvent } from "./host.js";
 import { pondOf } from "./pond-of.js";
@@ -93,6 +108,9 @@ export {
   wordCount,
 } from "./room-task-text.js";
 
+/** Card events for a Task's ambient progress go out at most this often per chat. */
+const AMBIENT_MS = 1000;
+
 /** Emits `task` `{ projectId, task }` for every create or change. */
 export class RoomTasks extends EventEmitter {
   private readonly now: () => number;
@@ -105,11 +123,23 @@ export class RoomTasks extends EventEmitter {
   private readonly decider: Decider;
   private call: TitleModelCall | null;
   private readonly actions: TaskActions;
+  /** Room v3: what a person decides on a work card. */
+  private readonly decisions: TaskDecisions;
   private readonly turns: TaskTurns;
   private readonly line: TaskLine;
   private readonly router: TaskRouter;
   /** Members' posts being applied right now (post id to who): a Task made from one waits for approval unless they may start. */
   private readonly memberPosts = new Map<string, TaskOrigin>();
+  /** Room v3: per card, its last content and version (a change bumps it); the first version is the clock, so it only grows across restarts. */
+  private readonly cardVersions = new Map<string, { sig: string; version: number }>();
+  /** The card version last sent on the `task` event, so an unchanged card is never sent again. */
+  private readonly sentVersions = new Map<string, number>();
+  /** A settled Task's step facts never change: kept by Task id and its last update. */
+  private readonly settledSteps = new Map<string, { at: number; steps: StepFacts }>();
+  /** Ambient progress throttle per chat: when its last card event went out, and the trailing one waiting. */
+  /** Room v3: set by the server once git exists (RoomTasks is made first); falls back to `RoomTasksOptions.pullRequest`. */
+  private prSource: RoomTasksOptions["pullRequest"];
+  private readonly ambient = new Map<string, { last: number; timer?: NodeJS.Timeout }>();
 
   constructor(private readonly o: RoomTasksOptions) {
     super();
@@ -124,15 +154,14 @@ export class RoomTasks extends EventEmitter {
         model: dm === "haiku" ? haikuDecider(() => (this.call ??= defaultTitleCall())) : (dm ?? null),
         onModelError: (error) => logger.warn("decider model failed", { error: String(error) }),
       });
-    this.book = new TaskBook(
-      o,
-      this.now,
-      (projectId, task) => void this.emit("task", { projectId, task: this.item(task) }),
-    );
+    this.book = new TaskBook(o, this.now, (projectId, task) => this.emitTask(projectId, task));
+    o.room.settledCaption = (sessionId) => this.settledCaption(sessionId);
     this.line = new TaskLine(o, this.book, (projectId, taskId, body) => this.act(projectId, taskId, body));
     this.router = new TaskRouter(o, this.decider, this.book, this.line);
     this.turns = new TaskTurns(o, this.book);
+    this.decisions = new TaskDecisions(o, this.book, (task) => this.cardFacts(task));
     this.actions = new TaskActions({
+      decisions: this.decisions,
       o,
       decider: this.decider,
       book: this.book,
@@ -143,6 +172,50 @@ export class RoomTasks extends EventEmitter {
   }
 
   // ---- reading ----
+
+  /** Where the cards read a chat's pull request from (the git cache). */
+  usePullRequests(source: NonNullable<RoomTasksOptions["pullRequest"]>): void {
+    this.prSource = source;
+  }
+
+  /** Where the card decisions resolve a request and merge a pull request (the server has the host and the repo tools; RoomTasks is made first). */
+  useDecisionPorts(ports: DecidePorts): void {
+    Object.assign(this.decisions.ports, ports);
+  }
+
+  /** The Task's open pull request and failed step, read the way its card reads them. */
+  private cardFacts(task: RoomTask): DecideFacts {
+    const to = task.handedTo;
+    if (!to) return {};
+    const bare = to.turnId?.startsWith(`${to.sessionId}:`) ? to.turnId.slice(to.sessionId.length + 1) : to.turnId;
+    const steps = this.o.room.cardSteps(to.sessionId, { turnId: bare, since: task.createdAt });
+    const pr =
+      (this.prSource ?? this.o.pullRequest)?.(to.sessionId) ?? factsFromMilestones(task.milestones ?? []).pr ?? null;
+    return { pr, ...(steps.failedStep ? { failedStep: steps.failedStep } : {}) };
+  }
+
+  /** The Owner of this Mac, as the one who decides on a card. */
+  ownerActor(): TaskActor {
+    return { id: OWNER_ID, name: this.o.room.ownerName(), kind: "owner" };
+  }
+
+  /**
+   * A request of a Task's Duck was just resolved from its chat (`POST /native/requests/:id`): the card gets the stamp too.
+   * Never throws into the answer.
+   */
+  noteRequest(requestId: string, decision: "allow" | "deny" | "allowEditsForChat", answers: unknown): void {
+    try {
+      this.decisions.noteRequest(requestId, decision, answers, this.ownerActor());
+    } catch (error) {
+      logger.warn("card stamp for a chat answer failed", { error: String(error) });
+    }
+  }
+
+  private emitTask(projectId: string, task: RoomTask): void {
+    const item = this.item(task);
+    if (item.card) this.sentVersions.set(task.id, item.card.version);
+    this.emit("task", { projectId, task: item });
+  }
 
   /** Open Tasks (waiting, working, blocked) plus those updated in the last 24 h, oldest first (newest last). */
   list(projectId: string): RoomTaskItem[] {
@@ -166,6 +239,7 @@ export class RoomTasks extends EventEmitter {
     );
     const thread = { ...this.threadFields(task), ...(milestoneCard ? { milestoneCard } : {}) };
     if (!to) return { ...task, ...thread };
+    const card = this.cardOf(task, to);
     const documents = this.documentsOf(task);
     const files = flag("taskFolder") ? (this.folders?.list(task.id) ?? []) : [];
     const name = (
@@ -175,12 +249,129 @@ export class RoomTasks extends EventEmitter {
     return {
       ...task,
       ...thread,
+      ...(card ? { card } : {}),
       ...(documents.length > 0 ? { documents } : {}),
       ...(files.length > 0 ? { files } : {}),
       ...(task.state === "done" && !task.summary && task.result ? { summary: task.result } : {}),
       owner: { ...(to.duckId ? { duckId: to.duckId } : {}), name: name || to.title, sessionId: to.sessionId },
       open: { sessionId: to.sessionId, ...(bare ? { turnId: bare } : {}) },
     };
+  }
+
+  /** Room v3: the Task's work card, from the Task, its Duck's timeline, its open request and the PR facts. */
+  private cardOf(task: RoomTask, to: NonNullable<RoomTask["handedTo"]>): WorkCard | undefined {
+    if (task.proposed) return undefined;
+    const { store, room } = this.o;
+    const duck = to.duckId ? store.duckRow(to.duckId) : store.duckBySession(to.sessionId);
+    const bare = to.turnId?.startsWith(`${to.sessionId}:`) ? to.turnId.slice(to.sessionId.length + 1) : to.turnId;
+    const settled = task.state === "done" || task.state === "dropped";
+    const cached = this.settledSteps.get(task.id);
+    const steps =
+      settled && cached && cached.at === task.updatedAt
+        ? cached.steps
+        : room.cardSteps(to.sessionId, { turnId: bare, since: task.createdAt }, settled ? task.updatedAt : undefined);
+    if (settled) this.settledSteps.set(task.id, { at: task.updatedAt, steps });
+    const post = store.roomPostById(task.messageId);
+    const askedBy: WorkCard["askedBy"] = post
+      ? {
+          kind: post.authorKind === "person" ? "person" : "duck",
+          id: post.authorId ?? (post.authorKind === "person" ? "owner" : ""),
+          name: post.authorName,
+        }
+      : { kind: "person", id: "owner", name: room.ownerName() };
+    const open = task.state === "working" || task.state === "blocked";
+    const request = open ? this.openRequestOf(to.sessionId) : null;
+    const facts = factsFromMilestones(task.milestones ?? []);
+    const live = (this.prSource ?? this.o.pullRequest)?.(to.sessionId) ?? null;
+    const failed = task.state === "dropped" || task.state === "blocked" || !!task.needsYou;
+    const input = {
+      task,
+      askedBy,
+      duck: { duckId: duck?.id ?? to.duckId ?? "", name: duck?.name?.trim() || to.title, sessionId: to.sessionId },
+      steps,
+      request,
+      pr: live ?? facts.pr ?? null,
+      release: facts.release ?? null,
+      errorText: failed ? store.latestErrorText(to.sessionId) : null,
+    };
+    const sig = JSON.stringify(buildWorkCard({ ...input, version: 0 }));
+    let v = this.cardVersions.get(task.id);
+    if (!v) this.cardVersions.set(task.id, (v = { sig, version: this.now() }));
+    else if (v.sig !== sig) {
+      v.sig = sig;
+      v.version += 1;
+    }
+    return buildWorkCard({ ...input, version: v.version });
+  }
+
+  /** The Duck's newest open question or approval request, as the card shows it. */
+  private openRequestOf(sessionId: string): OpenRequestFact | null {
+    const r = this.o.store.openRequests(sessionId).at(-1);
+    if (!r) return null;
+    const m = momentOf(r);
+    return {
+      kind: m.kind,
+      requestId: r.id,
+      text: m.text,
+      ...(m.kind === "question" ? { options: m.options ?? [] } : {}),
+      ...(m.command ? { command: m.command } : {}),
+    };
+  }
+
+  /** The fold line ("PR #214 merged") of the chat's newest Task when that Task is settled, for its sidebar caption. */
+  settledCaption(sessionId: string): string | undefined {
+    const s = this.o.store.getSession(sessionId);
+    const pond = s ? pondOf(this.o.store, s, { lenient: true }) : null;
+    if (!pond) return undefined;
+    const newest = this.o.store
+      .roomTaskRows(pond.id)
+      .filter((r) => r.data.includes(sessionId))
+      .map((r) => JSON.parse(r.data) as RoomTask)
+      .filter((t) => t.handedTo?.sessionId === sessionId)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    if (!newest || (newest.state !== "done" && newest.state !== "dropped")) return undefined;
+    return this.item(newest).card?.outcome;
+  }
+
+  /**
+   * Ambient progress: a Duck's step was added or updated. The card of the Task it holds changes (current step, step
+   * count, files), so its `task` event goes out again: at once if none went in the last second, else one trailing
+   * event at the second's end (the final state always goes out). Never a Room post.
+   */
+  private onStep(sessionId: string): void {
+    const st = this.ambient.get(sessionId) ?? { last: 0 };
+    this.ambient.set(sessionId, st);
+    if (st.timer) return;
+    const wait = st.last + AMBIENT_MS - this.now();
+    const fire = (): void => {
+      delete st.timer;
+      st.last = this.now();
+      this.flushAmbient(sessionId);
+    };
+    if (wait <= 0) fire();
+    else {
+      st.timer = setTimeout(fire, wait);
+      st.timer.unref?.();
+    }
+  }
+
+  private flushAmbient(sessionId: string): void {
+    try {
+      const s = this.o.store.getSession(sessionId);
+      const pond = s ? pondOf(this.o.store, s, { lenient: true }) : null;
+      if (!pond) return;
+      for (const r of this.o.store.roomTaskRows(pond.id)) {
+        if (!r.data.includes(sessionId)) continue;
+        const t = JSON.parse(r.data) as RoomTask;
+        if (t.state !== "working" || t.handedTo?.sessionId !== sessionId) continue;
+        const item = this.item(t);
+        if (!item.card || this.sentVersions.get(t.id) === item.card.version) continue;
+        this.sentVersions.set(t.id, item.card.version);
+        this.emit("task", { projectId: pond.id, task: item });
+      }
+    } catch (error) {
+      logger.warn("room card progress failed", { error: String(error) });
+    }
   }
 
   /** 19.12 (flag `roomPostThreads`): the Task's documents, newest first; empty when off or none. */
@@ -223,6 +414,9 @@ export class RoomTasks extends EventEmitter {
     };
     const onEvent = (e: HostEvent): void => {
       try {
+        if (e.type === "timeline" && (e.event.type === "step.added" || e.event.type === "step.updated")) {
+          this.onStep(e.sessionId);
+        }
         if (e.type === "timeline" && ["turn.started", "reply.done", "turn.ended"].includes(e.event.type)) {
           this.turns.reconcileSession(e.sessionId);
           if (e.event.type === "turn.started") {
@@ -778,8 +972,9 @@ export class RoomTasks extends EventEmitter {
 
   // ---- the person's actions (room-task-act.ts) ----
 
-  act(projectId: string, taskId: string, body: Record<string, unknown>): Promise<RoomTask> {
-    return this.actions.act(projectId, taskId, body);
+  /** `actor` is who is asking: this Mac's Owner unless a Member's ask is being applied (room-sync). */
+  act(projectId: string, taskId: string, body: Record<string, unknown>, actor?: TaskActor): Promise<RoomTask> {
+    return this.actions.act(projectId, taskId, body, actor ?? this.ownerActor());
   }
 
   // ---- following the handed turn (room-task-turns.ts) ----

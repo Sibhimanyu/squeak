@@ -914,14 +914,22 @@ struct WorkbenchChatRow: View {
     var body: some View {
         let mark = model.mark(for: session)
         let loud = mark?.kind == .waiting || mark?.kind == .unread
-        RowOrButton(editing: model.isRenaming(session), action: { model.select(session.key) }) {
+        // The daemon's worded second line (Ducks only). Same row id: it changes in place, only the height follows it.
+        let caption = DuckRowCaption.shown(caption: session.caption, isDuck: session.duckId != nil)
+        RowOrButton(editing: model.isRenaming(session), action: { model.openDuckFromSidebar(session) }) {
             HStack(spacing: 6) {
                 ThreadDuckView(id: session.key.stringValue, agent: session.agent, size: ThreadDuck.Size.sidebarRow)
                 if model.isRenaming(session) {
                     InlineTitleEditor(session: session, font: loud ? Typo.label : Typo.body)
                 } else {
-                    Text(verbatim: model.workbenchTitle(session)).font(loud ? Typo.label : Typo.body)
-                        .foregroundStyle(selected || loud ? Theme.ink : Theme.muted).lineLimit(1)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(verbatim: model.workbenchTitle(session)).font(loud ? Typo.label : Typo.body)
+                            .foregroundStyle(selected || loud ? Theme.ink : Theme.muted).lineLimit(1)
+                        if let caption {
+                            Text(verbatim: caption).font(Typo.meta).foregroundStyle(Theme.muted)
+                                .lineLimit(1).truncationMode(.tail)
+                        }
+                    }
                 }
                 if session.showsHostBadge { HostMarker() }
                 Spacer(minLength: 0)
@@ -939,7 +947,7 @@ struct WorkbenchChatRow: View {
                 MarkSlot(mark: mark, age: session.lastActivityAt)
             }
             .padding(.leading, Space.s + CGFloat(indent) * 16).padding(.trailing, Space.s)
-            .frame(height: Metrics.chatRow)
+            .frame(height: CGFloat(DuckRowCaption.rowHeight(caption: caption)))
             .background(selected ? Theme.selected.opacity(0.75) : (hovering ? Theme.selected.opacity(0.4) : .clear), in: RoundedRectangle(cornerRadius: Radius.control))
             .background(selected ? PondColour.wash(pondsModel.key(of: session), .selectedRow) : .clear, in: RoundedRectangle(cornerRadius: Radius.control)).animation(Motion.quick, value: hovering)
             .contentShape(Rectangle())

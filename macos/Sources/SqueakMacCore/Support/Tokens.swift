@@ -73,10 +73,11 @@ public enum Tokens {
         public static let sidebarWidth: Double = 256
         public static let inspectorWidth: Double = 340
         public static let columnMax: Double = 880
-        /// The transcript and composer column in a workspace chat, and the least room kept on each side of it.
-        public static let readingColumnMax: Double = 760
+        /// The one content width: the chat tab's transcript and composer, and the Room's feed, cards and composer. The least room
+        /// kept on each side of it is `readingInsetMin`.
+        public static let contentWidth: Double = 780
         public static let readingInsetMin: Double = 32
-        /// The transcript's text sits this far inside the composer's edges (so its column is 760 − 2×20 = 720): a comfortable reading measure.
+        /// The transcript's text sits this far inside the composer's edges (so its column is 780 − 2×20 = 740): a comfortable reading measure.
         public static let transcriptTextInset: Double = 20
         /// Agent text extra leading (line height ≈ 1.55 × size: 14 × 1.55 = 21.7 with SF's 16.8 natural line).
         public static let readingLeading: Double = 4.9

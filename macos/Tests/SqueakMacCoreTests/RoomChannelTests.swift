@@ -3,7 +3,7 @@ import Testing
 
 @testable import SqueakMacCore
 
-// The Room as a channel (docs/mocks/2026-12-04/room-channel): header metrics and words, tabs, the Threads list.
+// The Room as a channel (Room v3): one content width shared with the chat, no header or tabs, the composer words.
 @Suite("Room channel")
 struct RoomChannelTests {
     private func post(_ seq: Int, threadOf: String? = nil, deleted: Bool = false, text: String = "hi") -> RoomPost {
@@ -17,46 +17,40 @@ struct RoomChannelTests {
         for (w, want) in rows { #expect(RoomChannel.sideInset(paneWidth: w) == want, "\(w)") }
     }
 
-    @Test func headerAndMockMetrics() {
-        #expect(RoomChannel.headerHeight == 68 && RoomChannel.tabsHeight == 39 && RoomChannel.composerRadius == 10)
+    @Test func mockMetricsAndTheOneContentWidth() {
+        #expect(RoomChannel.composerRadius == 10)
         #expect(RoomChannel.taskRadius == 8 && RoomChannel.taskInset == 12 && RoomChannel.updateRule == 2)
-        #expect(RoomRowPlan.cardWidth == 640 && RoomRowPlan.updateWidth == 630)
+        // One width: the chat's token; the Room's feed and composer cap at it plus the side inset, cards and text end with it.
+        #expect(Tokens.Workbench.contentWidth == 780)
+        #expect(RoomChannel.columnMax(sideInset: 24) == 780 + 48 && RoomChannel.columnMax(sideInset: 20) == 780 + 40)
+        #expect(RoomRowPlan.readingWidth + RoomRowPlan.textInset == Tokens.Workbench.contentWidth)
+        #expect(RoomRowPlan.cardWidth == RoomRowPlan.readingWidth && RoomRowPlan.updateWidth == RoomRowPlan.cardWidth)
     }
 
     @Test func theChannelNameIsThePondsName() {
         #expect(RoomChannel.slug("Abhishri") == "abhishri")
         #expect(RoomChannel.slug("  My  Pond-Two ") == "my-pond-two")
         #expect(RoomChannel.slug("   ") == "room")
-        #expect(RoomChannel.placeholder(name: "Abhishri") == "Message #abhishri, or @ a Duck")
+        #expect(RoomChannel.placeholder(name: "Abhishri") == "Message Abhishri")
+        #expect(RoomChannel.placeholder(name: "  heresay ") == "Message heresay")
+        #expect(RoomChannel.placeholder(name: "   ") == "Message the room")
         #expect(RoomChannel.emptyTitle(name: "Abhishri") == "This is the start of #abhishri")
     }
 
-    @Test func theMemberLineCountsWhoIsKnown() {
-        #expect(RoomChannel.memberLine(count: 0) == nil)
-        #expect(RoomChannel.memberLine(count: 1) == "1 member")
-        #expect(RoomChannel.memberLine(count: 5) == "5 members")
-        #expect(RoomChannel.headerAvatars(names: ["Sibhi", " ", "Asha", "Ravi", "Kit"]) == ["Sibhi", "Asha", "Ravi"])
+    @Test func theHintNamesTheRealDucks() {
+        #expect(RoomChannel.hint(duckNames: ["Bean", "Pip"]) == "Plain messages stay messages. @Bean or @Pip turns one into work.")
+        #expect(RoomChannel.hint(duckNames: ["Bean", "Pip", "Moss"]) == "Plain messages stay messages. @Bean or @Pip turns one into work.")
+        #expect(RoomChannel.hint(duckNames: [" ", "Bean", "bean"]) == "Plain messages stay messages. @Bean turns one into work.")
+        #expect(RoomChannel.hint(duckNames: []) == "Plain messages stay messages. @mention a Duck to turn one into work.")
     }
 
-    @Test func threadsShowOnlyWhereTheHostServesReplies() {
-        #expect(RoomChannel.tabs(threadsOn: false, threadCount: 3).map(\.tab) == [.messages])
-        let on = RoomChannel.tabs(threadsOn: true, threadCount: 2)
-        #expect(on.map(\.label) == ["Messages", "Threads"] && on[1].count == 2 && on[0].count == nil)
-        #expect(RoomChannel.tabs(threadsOn: true, threadCount: 0)[1].count == nil)
-        #expect(RoomChannel.effective(.threads, threadsOn: false) == .messages)
-        #expect(RoomChannel.effective(.threads, threadsOn: true) == .threads)
-    }
-
-    @Test func theThreadsListIsNewestReplyFirstAndSkipsDeletedReplies() {
-        let posts = [
-            post(1), post(2), post(3, threadOf: "p1"), post(4, threadOf: "p2"), post(5, threadOf: "p1"),
-            post(6, threadOf: "p2", deleted: true), post(7, threadOf: "gone"),
-        ]
-        let list = RoomChannel.threads(in: posts)
-        #expect(list.map(\.rootId) == ["gone", "p1", "p2"])
-        #expect(list.map(\.replies) == [1, 2, 1])
-        #expect(list.first { $0.rootId == "p1" }?.lastAt == 5000)
-        #expect(RoomChannel.threads(in: [post(1), post(2)]).isEmpty)
+    @Test func theHintNamesComeFromTheOpenDucksOnly() {
+        var bean = RoomThread(sessionId: "s1", title: "chat", state: .idle); bean.duckId = "d1"; bean.name = "Bean"
+        var pip = RoomThread(sessionId: "s2", title: "chat", state: .idle); pip.duckId = "d2"; pip.name = "Pip"
+        var shut = RoomThread(sessionId: "s3", title: "chat", state: .idle); shut.duckId = "d3"; shut.name = "Moss"; shut.isOpen = false
+        let plain = RoomThread(sessionId: "s4", title: "just a chat", state: .idle)
+        #expect(RoomChannel.hintDuckNames([bean, shut, plain, pip]) == ["Bean", "Pip"])
+        #expect(RoomChannel.hintDuckNames([plain]).isEmpty)
     }
 
     @Test func lastReplyAndTheRepliesLine() {
@@ -67,11 +61,5 @@ struct RoomChannelTests {
         #expect(line.count == "2 replies" && line.last == "Last reply t3000")
         let one = RoomChannel.replyLine(count: 1, lastAt: nil, clock: { _ in "" })
         #expect(one.count == "1 reply" && one.last == nil)
-    }
-
-    @Test func anExcerptIsTheFirstLineCut() {
-        #expect(RoomChannel.excerpt("\n  Hello there\nsecond") == "Hello there")
-        #expect(RoomChannel.excerpt(String(repeating: "a", count: 200), limit: 10) == String(repeating: "a", count: 9) + "\u{2026}")
-        #expect(RoomChannel.excerpt("") == "")
     }
 }

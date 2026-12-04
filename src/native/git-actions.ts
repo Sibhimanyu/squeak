@@ -328,6 +328,11 @@ export class GitActions {
     return found.pr ?? null;
   }
 
+  /** The pull request of a folder's branch as the cache last knew it. Never runs git or gh; null when unknown (Room cards). */
+  cachedPullRequest(folder: string): PullRequestInfo | null {
+    return this.cache.get(folder)?.value.pr ?? null;
+  }
+
   private async readTree(
     cwd: string,
     base: string,

@@ -293,7 +293,7 @@ struct RoomUnreadDivider: View {
 // MARK: Groups
 
 /// One sender's run of messages (within five minutes of each other): the first row has the avatar and name, the others only
-/// their text (the time on hover at the right edge). A Duck's avatar and name open its chat at the turn the message came from; a click on a row's body, or on a person's avatar, opens nothing (`RoomRowPlan.click`). The ⋯ menu's Open entry is the explicit way.
+/// their text (the time on hover at the right edge). A Duck's avatar and name lead to its work (`RoomProfile.duckClickTarget`: its card, else its chat at the turn the message came from); a person's avatar and name open their profile; a click on a row's body opens nothing (`RoomRowPlan.click`). The ⋯ menu's Open entry is the explicit way.
 struct RoomGroupView: View {
     @Environment(PondsModel.self) private var pondsModel
     let group: RoomMessageGroup
@@ -411,10 +411,15 @@ struct RoomGroupView: View {
             DuckHitAvatar(target: t, name: a.name, hovering: hoverDuck, set: { hoverDuck = $0 }, avatar: AnyView(DuckAvatar(sessionId: id, agent: a.agent)))
         } else if a.kind == .duck, let id = a.sessionId {
             DuckAvatar(sessionId: id, agent: a.agent)
+        } else if let card {
+            RoomProfileTrigger(card: card) { PersonAvatar(name: displayName, tintId: look.tintId) }
         } else {
             PersonAvatar(name: displayName, tintId: look.tintId)
         }
     }
+
+    /// A person's profile (a Duck has none: it leads to its work).
+    private var card: RoomProfile.Card? { RoomProfile.card(for: group.author, members: members) }
 
     private func header(_ m: RoomMessage) -> some View {
         let a = group.author
@@ -428,6 +433,8 @@ struct RoomGroupView: View {
             .foregroundStyle(look.tintId.map { PersonTintColour.name($0) } ?? Theme.ink)
         if RoomRowPlan.click(.name, sender: RoomRowPlan.sender(of: a), canOpen: groupTarget != nil) == .openChat, let t = groupTarget {
             DuckHitName(target: t, name: a.name, hovering: hoverDuck, set: { hoverDuck = $0 }) { label }
+        } else if let card {
+            RoomProfileTrigger(card: card, help: nameEmail) { label }
         } else if let email = nameEmail {
             label.help(email)
         } else {

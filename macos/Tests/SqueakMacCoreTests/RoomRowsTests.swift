@@ -35,7 +35,7 @@ import Testing
         #expect(RoomRowPlan.textInset == 46)
         #expect(RoomRowPlan.avatar == 34 && RoomRowPlan.gutterGap == 12)
         #expect(RoomRowPlan.rowPad == 7 && RoomRowPlan.continuationPad == 3 && RoomRowPlan.groupLead == 9)
-        #expect(RoomRowPlan.readingWidth == 920 && RoomRowPlan.nameSize == 14)
+        #expect(RoomRowPlan.readingWidth == Tokens.Workbench.contentWidth - 46 && RoomRowPlan.nameSize == 14)
     }
 
     @Test func ownStatesReadSendingSentFailed() {
