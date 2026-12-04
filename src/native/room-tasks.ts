@@ -9,7 +9,7 @@ import { duckMentionTokens, mentionedToken, type HostEvents, type RoomThread } f
 import { routeByRules, type Route } from "./conversation.js";
 import { TaskActions } from "./room-task-act.js";
 import { TaskBook } from "./room-task-book.js";
-import { apply, newTask, offerable, refusal } from "./room-task-lifecycle.js";
+import { apply, isSplit, newTask, offerable, refusal } from "./room-task-lifecycle.js";
 import { briefingOf, discussionFor, promptOf } from "./room-task-briefing.js";
 import {
   ago,
@@ -129,11 +129,12 @@ export class RoomTasks extends EventEmitter {
         onModelError: (error) => logger.warn("decider model failed", { error: String(error) }),
       });
     this.splitter = o.splitter ?? (dm === "haiku" ? splitterOver(() => (this.call ??= defaultTitleCall())) : null);
-    this.book = new TaskBook(
-      o,
-      this.now,
-      (projectId, task) => void this.emit("task", { projectId, task: this.item(task) }),
-    );
+    this.book = new TaskBook(o, this.now, (projectId, task) => {
+      this.emit("task", { projectId, task: this.item(task) });
+      if (task.parentTaskId && (task.state === "done" || task.state === "dropped")) {
+        this.settleSplitParent(projectId, task.parentTaskId);
+      }
+    });
     this.line = new TaskLine(o, this.book, (projectId, taskId, body) => this.act(projectId, taskId, body));
     this.router = new TaskRouter(
       o,
@@ -642,6 +643,24 @@ export class RoomTasks extends EventEmitter {
     parent.split = { children: children.map((c) => c.id), at: this.now() };
     this.book.save(projectId, parent);
     for (const child of children) this.route(projectId, child.id, true, !child.approval);
+  }
+
+  /**
+   * Spec 30: when every sub-Task of a split Task has ended, the parent ends too (done if any sub-Task finished, dropped if
+   * all were dropped). Not while a person is acting on the parent (their drop or undo decides it), not once undone.
+   */
+  private settleSplitParent(projectId: string, parentId: string): void {
+    try {
+      if (this.book.busy.has(parentId)) return;
+      const parent = this.book.get(parentId)?.task;
+      if (!parent || parent.state !== "waiting" || !isSplit(parent)) return;
+      const kids = parent.split!.children.map((id) => this.book.get(id)?.task);
+      if (kids.length === 0 || kids.some((k) => !k || (k.state !== "done" && k.state !== "dropped"))) return;
+      apply(parent, { type: "split-ended", done: kids.filter((k) => k!.state === "done").length, total: kids.length });
+      this.book.save(projectId, parent);
+    } catch (error) {
+      logger.warn("split parent settle failed", { error: String(error) });
+    }
   }
 
   // ---- starting at once, with limits ----

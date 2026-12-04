@@ -2139,8 +2139,25 @@ export class NativeStore {
 
   roomTaskRowByMessage(messageId: string): { id: string; projectId: string; messageId: string; data: string } | null {
     this.tasksTable();
-    const r = this.db.prepare("SELECT * FROM room_tasks WHERE message_id=?").get(messageId) as Row | undefined;
-    return r ? taskRow(r) : null;
+    const rows = this.db
+      .prepare("SELECT * FROM room_tasks WHERE message_id=? ORDER BY rowid ASC")
+      .all(messageId) as Row[];
+    if (rows.length <= 1) return rows[0] ? taskRow(rows[0]) : null;
+    // A split (spec 30) leaves its sub-Tasks on the same message: the card is the Task they name as their parent, never a child.
+    const parents = new Set<string>();
+    const parentOf = new Map<string, string | undefined>();
+    for (const r of rows) {
+      let parentTaskId: string | undefined;
+      try {
+        parentTaskId = (JSON.parse(r.data as string) as { parentTaskId?: string }).parentTaskId;
+      } catch {
+        parentTaskId = undefined;
+      }
+      parentOf.set(r.id as string, parentTaskId);
+      if (parentTaskId) parents.add(parentTaskId);
+    }
+    const card = rows.find((r) => parents.has(r.id as string)) ?? rows.find((r) => !parentOf.get(r.id as string));
+    return taskRow(card ?? rows[0]!);
   }
 
   private ducksReady = false;

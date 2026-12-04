@@ -10,6 +10,8 @@ import { PondBoard } from "./pond-board.js";
 import { Room } from "./room.js";
 import { RoomTasks, TaskError, type RoomTask } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
+import { rawDbForTests } from "./store-test-support.js";
+import { TimelineLog } from "./timeline-log.js";
 import {
   parseSplit,
   splitPrompt,
@@ -88,7 +90,18 @@ function rig(model: TaskSplitPort | null, over: { askBeforeStarting?: boolean } 
   const children = (parent: RoomTask): RoomTask[] =>
     (parent.split?.children ?? []).map((id) => tasks.get(id)!.task).filter(Boolean);
   const allTasks = (): RoomTask[] => store.roomTaskRows(pid).map((r) => JSON.parse(r.data) as RoomTask);
-  return { store, tasks, board, chat, say, make, asked, pid, allTasks, children };
+  const log = new TimelineLog(rawDbForTests(store));
+  /** Starts a sub-Task on a new Duck and runs its turn to a finish, the way the host's timeline does. */
+  const finish = async (kidId: string): Promise<void> => {
+    const started = await tasks.act(pid, kidId, { action: "new" });
+    const sid = started.handedTo!.sessionId;
+    const at = new Date().toISOString();
+    log.append(sid, { type: "turn.started", turnId: "u1", promptMessageId: "m", text: started.text, at } as never);
+    log.append(sid, { type: "reply.done", turnId: "u1", messageId: "r1", text: "Done.", at } as never);
+    log.append(sid, { type: "turn.ended", turnId: "u1", outcome: "done", at } as never);
+    tasks.reconcileTask(pid, tasks.get(kidId)!.task);
+  };
+  return { store, tasks, board, chat, say, make, asked, pid, allTasks, children, finish };
 }
 
 const answer = (parts: SplitPart[] | null | (() => never) | "hang"): TaskSplitPort => ({
@@ -389,5 +402,84 @@ describe("trySplit", () => {
     expect(errors).toHaveLength(2);
     expect(await trySplit(answer([THREE[0]!]), { task: "x" })).toBeNull();
     expect(await trySplit(answer(THREE), { task: "x" })).toEqual(THREE);
+  });
+});
+
+describe("a split parent ends when its sub-Tasks have", () => {
+  const stateOf = (r: ReturnType<typeof rig>, id: string) => r.tasks.get(id)!.task.state;
+
+  it("all done: the parent is done, its card keeps the split list, undo is refused", async () => {
+    const r = rig(answer(THREE));
+    const { parent, kids } = await r.make(BIG);
+    for (const k of kids) await r.finish(k.id);
+    expect(kids.map((k) => stateOf(r, k.id))).toEqual(["done", "done", "done"]);
+    const end = r.tasks.get(parent.id)!.task;
+    expect(end).toMatchObject({ state: "done", result: "3 of 3 sub-tasks done" });
+    expect(end.handedTo).toBeUndefined();
+    expect(r.tasks.item(end).splitCard).toHaveLength(3);
+    await expect(r.tasks.act(r.pid, parent.id, { action: "unsplit" })).rejects.toThrow(/All sub-tasks ended/);
+  });
+
+  it("done and dropped mixed: the parent is done", async () => {
+    const r = rig(answer(THREE));
+    const { parent, kids } = await r.make(BIG);
+    await r.tasks.act(r.pid, kids[1]!.id, { action: "drop" });
+    await r.tasks.act(r.pid, kids[2]!.id, { action: "drop" });
+    expect(stateOf(r, parent.id)).toBe("waiting");
+    await r.finish(kids[0]!.id);
+    expect(r.tasks.get(parent.id)!.task).toMatchObject({ state: "done", result: "1 of 3 sub-tasks done" });
+  });
+
+  it("all dropped one by one: the parent is dropped", async () => {
+    const r = rig(answer(THREE));
+    const { parent, kids } = await r.make(BIG);
+    for (const k of kids) await r.tasks.act(r.pid, k.id, { action: "drop" });
+    expect(stateOf(r, parent.id)).toBe("dropped");
+    await expect(r.tasks.act(r.pid, parent.id, { action: "unsplit" })).rejects.toThrow(/All sub-tasks ended/);
+  });
+
+  it("one still running or waiting: the parent stays waiting", async () => {
+    const r = rig(answer(THREE));
+    const { parent, kids } = await r.make(BIG);
+    await r.finish(kids[0]!.id);
+    await r.tasks.act(r.pid, kids[1]!.id, { action: "drop" });
+    expect(stateOf(r, parent.id)).toBe("waiting");
+    await r.tasks.act(r.pid, kids[2]!.id, { action: "new" });
+    expect(stateOf(r, kids[2]!.id)).toBe("working");
+    expect(stateOf(r, parent.id)).toBe("waiting");
+  });
+
+  it("undo then the started child: the parent is one Task again and is not settled", async () => {
+    const r = rig(answer(THREE));
+    const { parent, kids } = await r.make(BIG);
+    const started = await r.tasks.act(r.pid, kids[0]!.id, { action: "new" });
+    await r.tasks.act(r.pid, parent.id, { action: "unsplit" });
+    await r.tasks.routed(parent.id);
+    expect(stateOf(r, started.id)).toBe("working");
+    expect(stateOf(r, parent.id)).toBe("waiting");
+  });
+});
+
+describe("finding the Task of a message once it has split", () => {
+  it("returns the parent even when it was saved after its children", async () => {
+    const r = rig(answer(THREE));
+    const { parent } = await r.make(BIG);
+    expect(r.store.roomTaskRowByMessage(parent.messageId)!.id).toBe(parent.id);
+    // Delete and save the parent again: it now comes last in the table.
+    const db = rawDbForTests(r.store);
+    const row = r.store.roomTaskRow(parent.id)!;
+    db.prepare("DELETE FROM room_tasks WHERE id=?").run(parent.id);
+    r.store.saveRoomTask({
+      id: parent.id,
+      projectId: r.pid,
+      messageId: parent.messageId,
+      data: row.data,
+      updatedAt: Date.now(),
+    });
+    const order = db
+      .prepare("SELECT id FROM room_tasks WHERE message_id=? ORDER BY rowid")
+      .all(parent.messageId) as Array<{ id: string }>;
+    expect(order.at(-1)!.id).toBe(parent.id);
+    expect(r.store.roomTaskRowByMessage(parent.messageId)!.id).toBe(parent.id);
   });
 });
