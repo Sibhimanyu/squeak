@@ -176,4 +176,4 @@ one shared view above the pages, `PondPageChrome`). Esc steps back one level (`E
   Who it writes to and whether it may send come from the roster and `ChatsRules.canSend`; the view decides nothing.
   The send route is `ItemComposerRoute.of(can)` from the daemon's `me.can`: `message-duck` allowed goes straight into the Duck's chat
   (`AppModel.send`, words only), else `post-room` allowed goes to the Room as a message to the Duck, else nothing may be sent.
-  Pictures and files always take the Room way. The view compares no role.
+  A message lands where the line says: `.direct` carries pictures like the chat composer (saved in the chat folder, named in the text); files cannot, so Send is disabled with a reason. The view compares no role.
