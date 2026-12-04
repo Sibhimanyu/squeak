@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.41.0
+
+**The tabbed menu bar popup is back, and Squeak is lighter on your Mac.**
+
+- The menu bar popup is the tabbed layout again: search, New chat, then Chats, Usage and Controls tabs, with Open Squeak and Quick message at the bottom. There are no text boxes in it; Quick message opens the separate message window.
+- The Pond Dashboard keeps its actions in one place and shows a simpler quiet state.
+- Squeak does less work in the background: chats save faster, it checks less often while nothing is open, and it keeps only the two newest database backups.
+- Your Mac talks to Squeak Cloud through one connection for its own chats and Ponds.
+
 ## 2.40.0
 
 **A desk duck you can talk to, a new menu bar glance, and a Pond Dashboard that shows its Streams.**
