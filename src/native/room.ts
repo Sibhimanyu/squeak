@@ -1496,6 +1496,19 @@ export class Room extends EventEmitter {
     return out.slice(0, 60);
   }
 
+  /** The files a duck's chats changed since `sinceMs`, newest first, each once, with when (the Board's recently touched paths). */
+  touchedSince(duckId: string, sinceMs: number): Array<{ file: string; at: number }> {
+    const out: Array<{ file: string; at: number }> = [];
+    for (const id of this.store.duckSessionIds(duckId)) {
+      for (const f of this.log.touchedFilesSince(id, sinceMs)) {
+        const have = out.find((o) => o.file === f.file);
+        if (!have) out.push(f);
+        else have.at = Math.max(have.at, f.at);
+      }
+    }
+    return out.sort((a, b) => b.at - a.at).slice(0, 60);
+  }
+
   /** The pond's non-archived chats (Closed Ducks' too: they can be given work) active within `windowMs`, newest activity first, with their state. */
   candidates(
     projectId: string,

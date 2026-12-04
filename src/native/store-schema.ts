@@ -334,6 +334,14 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
     );
     if (!have.has("stream_ref")) db.exec("ALTER TABLE room_posts ADD COLUMN stream_ref TEXT");
   },
+  // The Board (spec 30): one row per (pond, Duck), JSON `data` the pond-board module owns (goal, Stream, paths, status).
+  // Additive; the facts in it are rebuilt from the host on every read, so no backup of its own.
+  `
+  CREATE TABLE IF NOT EXISTS pond_board (
+    project_id TEXT NOT NULL, duck_id TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER NOT NULL,
+    PRIMARY KEY (project_id, duck_id)
+  );
+  `,
 ];
 
 /**

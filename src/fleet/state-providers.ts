@@ -14,7 +14,7 @@ import type { AwakeView } from "./runtime.js";
 import type { StateProvider } from "./state-assembler.js";
 import type { FleetSession } from "./types.js";
 import { chatStatusWire } from "../shared/chat-status.js";
-import type { PondMemoryWire, PondStreamWire } from "../shared/shapes.js";
+import type { PondBoardRowWire, PondMemoryWire, PondStreamWire } from "../shared/shapes.js";
 
 /**
  * The named providers of `/state` (spec 04, slice 04.7), each owning one slice, listed in wire key order: the clock,
@@ -32,6 +32,7 @@ export interface FleetStateSources {
   stateFields?: (() => Record<string, unknown>) | undefined;
   pondStreams?: (() => Record<string, PondStreamWire[]>) | undefined;
   pondMemory?: (() => Record<string, PondMemoryWire>) | undefined;
+  pondBoard?: (() => Record<string, PondBoardRowWire[]>) | undefined;
   roomUnread?: (() => RoomUnreadByPond) | undefined;
   hostReachable?: (() => boolean) | undefined;
   cloudHosted?: (() => unknown) | undefined;
@@ -65,12 +66,13 @@ function addonsProvider({ stateFields }: FleetStateSources): StateProvider {
 }
 
 /** Every Pond's Streams (11.3a) and unseen memory (10.3): plain reads of cached snapshots, each only when provided. */
-function pondsProvider({ pondStreams, pondMemory }: FleetStateSources): StateProvider {
+function pondsProvider({ pondStreams, pondMemory, pondBoard }: FleetStateSources): StateProvider {
   return {
     name: "ponds",
     provide: () => ({
       ...(pondStreams ? { pondStreams: pondStreams() } : {}),
       ...(pondMemory ? { pondMemory: pondMemory() } : {}),
+      ...(pondBoard ? { pondBoard: pondBoard() } : {}),
     }),
   };
 }
