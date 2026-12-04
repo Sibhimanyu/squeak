@@ -5,6 +5,7 @@ Uses the last two local release ZIPs; a clean release machine without baselines
 keeps the full DMG fallback. --list emits the exact Pages paths the feed needs.
 """
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
@@ -65,33 +66,43 @@ def generate(directory, version, build):
     current = next(i for i in tree.getroot().findall("./channel/item") if i.findtext(S + "version") == build)
     full = directory / f"Squeak-{version}.dmg"
     with tempfile.TemporaryDirectory(prefix="deltas-", dir=directory) as temp:
-        stage = Path(temp)
-        # The DMG also contains the uninstaller app. Sparkle's generator needs the
-        # single-app ZIPs; only its delta enclosures are merged into our DMG feed.
-        for archive in [directory / f"Squeak-{version}.zip", *previous]:
-            os.link(archive, stage / archive.name)
-        subprocess.run([str(tool), "--ed-key-file", str(key), "--download-url-prefix", PREFIX,
-                        "--versions", build, "--maximum-deltas", str(MAX_DELTAS), str(stage)], check=True)
-        generated = ET.parse(stage / "appcast.xml")
-        item = next(i for i in generated.getroot().findall("./channel/item") if i.findtext(S + "version") == build)
-        deltas = item.find(S + "deltas")
-        if deltas is None:
+        # One generator run per baseline, all at once: Sparkle makes its patches one after another (~70 s each), so five in
+        # one run took ~6 min. Each stage holds only the new ZIP and one older one. The DMG also contains the uninstaller
+        # app; Sparkle's generator needs the single-app ZIPs, and only its delta enclosures are merged into our DMG feed.
+        def one(index_and_archive):
+            index, archive = index_and_archive
+            stage = Path(temp) / str(index)
+            stage.mkdir()
+            for a in (directory / f"Squeak-{version}.zip", archive):
+                os.link(a, stage / a.name)
+            subprocess.run([str(tool), "--ed-key-file", str(key), "--download-url-prefix", PREFIX,
+                            "--versions", build, "--maximum-deltas", "1", str(stage)], check=True)
+            item = next(i for i in ET.parse(stage / "appcast.xml").getroot().findall("./channel/item")
+                        if i.findtext(S + "version") == build)
+            found = item.find(S + "deltas")
+            return [(stage, e) for e in ([] if found is None else found.findall("enclosure"))]
+
+        with ThreadPoolExecutor(max_workers=len(previous)) as pool:
+            made = [pair for result in pool.map(one, enumerate(previous)) for pair in result]
+        if not made:
             print("delta updates: Sparkle found no suitable smaller patches; keeping the full download")
             return
-        for enclosure in deltas.findall("enclosure"):
+        deltas = ET.Element(S + "deltas")
+        for stage, enclosure in made:
             name = delta_name(enclosure)
             artifact = stage / name
             size = artifact.stat().st_size
             if size != int(enclosure.get("length")) or size >= full.stat().st_size:
                 raise ValueError(f"Invalid or oversized delta: {name}")
             os.replace(artifact, directory / name)
+            deltas.append(copy.deepcopy(enclosure))
             print(f"delta updates: {name}: {size:,} bytes instead of {full.stat().st_size:,}")
         old = current.find(S + "deltas")
         if old is not None:
             current.remove(old)
         current.append(copy.deepcopy(deltas))
         ET.indent(tree, space="  ")
-        pending = stage / "merged.xml"
+        pending = Path(temp) / "merged.xml"
         tree.write(pending, encoding="utf-8", xml_declaration=True)
         os.replace(pending, feed)
 

@@ -131,6 +131,16 @@ if [ -n "$LIVE" ]; then
     || { echo "$VERSION is not newer than the live $LIVE." >&2; exit 1; }
 fi
 
+# The Mac tests already passed in CI on this exact commit (the `mac` job): release.sh skips its own run, ~3 min with its
+# debug build. No run, a red one or one still going: it tests here as before.
+MAC_GREEN="$(gh api "repos/Sibhimanyu/squeak/commits/$BUILT_SHA/check-runs?check_name=mac" \
+  --jq '[.check_runs[] | select(.conclusion == "success")] | length' 2>/dev/null || echo 0)"
+if [ "${MAC_GREEN:-0}" -gt 0 ]; then
+  echo "Mac tests passed in CI for $COMMIT: not run again"
+  export SQUEAK_RELEASE_SKIP_TESTS=1
+else
+  echo "no green CI Mac run for $COMMIT: the tests run here"
+fi
 step "Build, test, DMG, appcast"
 mkdir -p "$REL/macos/build"
 # The daemon the app embeds is compiled from this checkout (embed-daemon.sh runs its tsc): install when the lockfile changed.
