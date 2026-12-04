@@ -1,4 +1,5 @@
 import { ROOM_CARD_LIMITS, type RoomCard, type RoomCardStatus } from "../shared/pond-documents.js";
+import type { TaskMilestoneCard } from "../shared/room-documents.js";
 import { check } from "./room-voice.js";
 
 /**
@@ -191,6 +192,18 @@ export function cardOf(p: CardParts): RoomCard {
     card.details = details;
   }
   return card;
+}
+
+/** A Task card's Milestones as it draws them (spec 29): the same rule as a Room card, so one function (`cardOf`) decides it. */
+export function taskMilestoneCard(milestones: string[], next?: string): TaskMilestoneCard | undefined {
+  if (milestones.length === 0) return undefined;
+  const { points, details } = cardOf({
+    headline: "Task",
+    status: "In progress",
+    milestones,
+    ...(next ? { next } : {}),
+  });
+  return { points, ...(details ? { details } : {}) };
 }
 
 /** "Next: ..." for an open plan step; a step that reads like code is named plainly. */

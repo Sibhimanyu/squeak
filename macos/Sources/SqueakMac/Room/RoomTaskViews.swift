@@ -119,6 +119,7 @@ struct RoomTaskCardView: View {
     @Environment(\.roomPlaceContext) private var context
     @State private var trimming = false
     @State private var hoverOwner = false
+    @State private var showMilestoneDetails = false
     /// A Drop pressed and waiting out its undo window; the host hears of it only when the window ends.
     @State private var dropping: Task<Void, Never>?
     @Environment(\.roomThreads) private var threads
@@ -198,6 +199,7 @@ struct RoomTaskCardView: View {
             if let f = card.failureLine {
                 Text(verbatim: f).font(.system(size: 12)).foregroundStyle(card.needsYou ? Theme.negative : Theme.muted).padding(.top, 4)
             }
+            if !card.milestonePoints.isEmpty { milestones }
             if let f = card.filesLine {
                 Text(verbatim: f).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(2).padding(.top, 4)
             }
@@ -245,6 +247,34 @@ struct RoomTaskCardView: View {
         .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain).accessibilityLabel(card.spoken)
+    }
+
+    /// 29.1: the Task's Milestones as bullets (the host decided which; this only draws), and Details for the older ones.
+    private var milestones: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(card.milestonePoints.enumerated()), id: \.offset) { _, point in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(verbatim: "\u{2022}").foregroundStyle(Theme.subtle)
+                    Text(verbatim: point).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.system(size: 14)).lineSpacing(3)
+            }
+            if let details = card.milestoneDetails {
+                Button { showMilestoneDetails = true } label: {
+                    Text("Details").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
+                        .frame(minHeight: 22).contentShape(Rectangle())
+                }
+                .buttonStyle(.squeakPlain).padding(.top, 4)
+                .popover(isPresented: $showMilestoneDetails, arrowEdge: .bottom) {
+                    ScrollView {
+                        Text(verbatim: details).font(.system(size: 14)).lineSpacing(3).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                    }
+                    .frame(width: 420).frame(maxHeight: 320)
+                }
+            }
+        }
+        .padding(.top, 8).padding(.leading, 2)
     }
 
     /// The one quiet routing line; while the Task waits, one tap gives it to another Duck.

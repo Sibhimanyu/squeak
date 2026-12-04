@@ -299,6 +299,7 @@ describe("Room documents: shared writers in, web readers out", () => {
       needsYou: null,
       files: [],
       planState: null,
+      milestones: null,
     });
     const plain = taskDocOf({
       id: "t",

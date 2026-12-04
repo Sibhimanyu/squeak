@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import * as roomSync from "../flotilla/room-sync.js";
@@ -305,5 +307,33 @@ describe("post threads, reactions, edit and delete (19.1)", () => {
     expect(readRoomDoc(wire(gone))).toEqual(gone);
     // flag off: a tombstoned row is not special, and an empty post still is not written
     expect(roomDocOf({ ...row, text: "", deletedAt: 20 })).toBeNull();
+  });
+});
+
+describe("Task milestone card (spec 29.1)", () => {
+  const fixtureUrl = new URL("./fixtures/task-milestones.json", import.meta.url);
+  const fixture = JSON.parse(readFileSync(fixtureUrl, "utf8")) as Record<string, unknown>;
+
+  it("the shared fixture reads as itself and taskDocOf writes it back", () => {
+    const doc = readRoomTaskDoc(fixture)!;
+    expect(doc.milestoneCard?.points).toHaveLength(4);
+    expect(readRoomTaskDoc(wire(doc))).toEqual(doc);
+    expect(taskDocOf(doc as RoomTaskSource)?.milestoneCard).toEqual(doc.milestoneCard);
+  });
+
+  it("the Mac's copy of the fixture is byte for byte the same", () => {
+    const mac = new URL(
+      "../../macos/Tests/SqueakMacCoreTests/Fixtures/room-cards/task-milestones.json",
+      import.meta.url,
+    );
+    expect(readFileSync(mac, "utf8")).toBe(readFileSync(fixtureUrl, "utf8"));
+  });
+
+  it("a malformed card drops only itself", () => {
+    for (const bad of [{ points: [] }, { points: ["a", "b", "c", "d", "e"] }, { points: [""] }, { points: [1] }]) {
+      const doc = readRoomTaskDoc({ ...fixture, milestoneCard: bad })!;
+      expect(doc.id).toBe("task:ms-1");
+      expect(doc.milestoneCard).toBeUndefined();
+    }
   });
 });
