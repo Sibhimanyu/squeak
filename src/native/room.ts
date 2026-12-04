@@ -34,6 +34,7 @@ import {
   TurnReader,
 } from "./room-turns.js";
 import { FINISH_ID_PREFIX } from "./room-finish.js";
+import { readStreamRef, type PostStreamRef } from "./post-stream-ref.js";
 import {
   check as checkVoice,
   DUCKS_PAUSED_LINE,
@@ -135,6 +136,10 @@ export interface RoomPost {
   threadOf?: string;
   /** 19.5 (flag `roomPostThreads`): who reacted with what, `{ emoji: [actor id] }`, earliest first. Absent with none. */
   reactions?: Record<string, string[]>;
+  /** A Duck's Room-level `done` post: the Stream it was written from (its workspace id, or "main"), that Stream's branch, and its pull request number when one was known at post time. */
+  streamId?: string;
+  branch?: string;
+  pr?: number;
   /** 19.4 (flag `roomPostThreads`): when the post was deleted; `text` is then empty ("Message deleted" is the client's wording). */
   deletedAt?: number;
   at: number;
@@ -236,6 +241,8 @@ export interface DuckView {
   sessions: number;
   notebook: string;
   createdAt: number;
+  /** When the Duck last became Open (ms epoch): creation, then every Closed-to-Open change. The Pond tab strip keeps this order. */
+  openedAt: number;
 }
 
 export interface RoomThread {
@@ -349,6 +356,7 @@ export function toRoomPost(r: RoomPostRow): RoomPost {
   const gone = flag("roomPostThreads") && r.deletedAt !== null;
   // 17.7: a Duck's post written before cards is drawn as one too (headline from its summary, Details from its full body).
   const card = flag("roomCards") ? (cardOfRow(r.card) ?? legacyRoomCard(r)) : null;
+  const streamRef = readStreamRef(r.streamRef);
   return {
     seq: r.seq,
     id: r.id,
@@ -373,6 +381,9 @@ export function toRoomPost(r: RoomPostRow): RoomPost {
     ...(r.id.startsWith(FINISH_ID_PREFIX) ? { onBehalf: true as const } : {}),
     ...(flag("roomPostThreads") && r.editedAt && !gone ? { editedAt: r.editedAt } : {}),
     ...(gone ? { deletedAt: r.deletedAt! } : {}),
+    ...(streamRef && !gone
+      ? { streamId: streamRef.streamId, branch: streamRef.branch, ...(streamRef.pr ? { pr: streamRef.pr } : {}) }
+      : {}),
     at: r.at,
   };
 }
@@ -397,6 +408,8 @@ export interface NewRoomPost {
   attachments?: unknown;
   /** Host-set only (a done line's canvas cards); never read from a request. */
   canvases?: RoomCanvasCard[];
+  /** Host-set only (a Duck's done line: its Stream and pull request); never read from a request. */
+  streamRef?: PostStreamRef;
   /** Squeak's own start/end lines: a fixed id makes a replayed event a no-op. */
   id?: string;
   at?: number;
@@ -444,6 +457,8 @@ export interface RoomOptions {
   helpers?: (sessionId: string) => DuckHelpers | null;
   /** The pond's open Member access requests (the Owner's Mac; a Member's own asks, `mine`, are ignored). */
   accessRequests?: (projectId: string) => OpenAccessRequest[];
+  /** The Stream and known pull request of a chat, recorded on its Room-level done post (`postStreamRef`). Absent: none. */
+  streamOf?: (session: SessionRow) => PostStreamRef | null;
 }
 
 /** Emits `post` (a `RoomPostRow`) for every new post. */
@@ -578,6 +593,7 @@ export class Room extends EventEmitter {
       card: roomCard ? JSON.stringify(roomCard) : null,
       replyTo: replyTo?.id ?? inThread?.id ?? null,
       canvases: input.canvases?.length ? JSON.stringify(input.canvases.slice(0, ROOM_CANVAS_CARDS_MAX)) : null,
+      streamRef: input.streamRef ? JSON.stringify(input.streamRef) : null,
       at: input.at ?? this.now(),
     });
     if (checked.length > 0) {
@@ -1005,18 +1021,29 @@ export class Room extends EventEmitter {
     }
     const cards = input.kind === "done" && (input.level ?? "room") === "room" ? this.touchedCanvasCards(s.id) : [];
     const { ask: typed, ...rest } = input;
+    const streamRef = input.kind === "done" && (input.level ?? "room") === "room" ? this.streamRefOf(s) : null;
     const row = this.post({
       projectId: pond.id,
       author: { kind: "agent", id: s.id, name: this.maskOf(s) },
       sessionId: s.id,
       ...rest,
       ...(cards.length > 0 ? { canvases: cards } : {}),
+      ...(streamRef ? { streamRef } : {}),
     });
     if (cards.length > 0) this.touched.delete(s.id);
     if (typed && input.kind === "needs") this.typedAsks.set(s.id, { question: row.text, at: row.at, ...typed });
     recent.push(this.now());
     this.sent.set(s.id, recent);
     return row;
+  }
+
+  /** The chat's Stream for its done post; a lookup that fails records none, it never stops the post. */
+  private streamRefOf(s: SessionRow): PostStreamRef | null {
+    try {
+      return this.options.streamOf?.(s) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /** The latest typed `needs` ask each chat posted (13.7a); in memory, gone once the chat's next turn starts. */
@@ -1341,6 +1368,8 @@ export class Room extends EventEmitter {
     else this.helperStates.set(sessionId, next);
     const changed = [...next].filter(([id, st]) => prev?.get(id) !== st).map(([id]) => id);
     if (changed.length === 0) return;
+    // A Duckling that was running and has now reported in wakes a Closed Duck.
+    if (changed.some((id) => prev?.get(id) === "running" && next.get(id) !== "running")) this.wakeClosed(sessionId);
     for (const t of this.reader.turns(sessionId).slice(-6)) {
       if (this.log.duckSteps(sessionId, t.turnId).some((e) => changed.includes(e.stepId))) {
         this.scheduleTurn(sessionId, t.turnId);
@@ -1592,6 +1621,7 @@ export class Room extends EventEmitter {
       sessions: this.store.duckSessionIds(duck.id).length,
       notebook: duck.notebook,
       createdAt: created,
+      openedAt: Date.parse(duck.openedAt) || created,
     };
   }
 
@@ -1821,6 +1851,25 @@ export class Room extends EventEmitter {
     return open;
   }
 
+  /**
+   * Something wakes a chat's Closed Duck by itself (a Duckling's report arrived, a question or approval waits for the
+   * person): the Duck opens again, so it shows in the tab strip and the person sees it. An Open Duck, an archived chat
+   * or a chat with no Duck is left alone. Never throws.
+   */
+  wakeClosed(sessionId: string): boolean {
+    try {
+      const s = this.store.getSession(sessionId);
+      if (!s || s.archivedAt) return false;
+      const duck = this.duckOfSession(s);
+      if (!duck || duck.state !== "closed") return false;
+      this.setOpenById(duck.id, true);
+      return true;
+    } catch (error) {
+      logger.warn("waking a closed duck failed", { error: String(error) });
+      return false;
+    }
+  }
+
   /** Tells `thread` listeners the duck changed (its place, name, role, open or closed). */
   emitDuck(duckId: string): void {
     try {
@@ -1981,6 +2030,8 @@ export function attachSqueakPosts(host: HostEvents, store: NativeStore, room: Ro
     try {
       if (e.type === "timeline") room.noteTimeline(e.sessionId, e.event);
       else if (e.type === "status") room.noteHelpers(e.sessionId, e.ducklings?.items ?? []);
+      // A question or an approval now waits for the person: a Closed Duck opens again.
+      else if (e.type === "request") room.wakeClosed(e.sessionId);
     } catch (error) {
       logger.warn("room watcher failed", { error: String(error) });
     }

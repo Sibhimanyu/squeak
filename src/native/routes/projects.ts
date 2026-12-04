@@ -116,6 +116,15 @@ export function registerProjectRoutes(routes: NativeRoutes, d: ProjectRouteDeps)
   // Every Pond's Streams from the cached snapshot (no git); the daemon folds it into `/state.pondStreams`.
   routes.route("GET", "/native/pond-streams", () => json({ pondStreams: d.pondStreams.read() }));
 
+  // The Pond Dashboard's "Clean up" for merged leftovers: removes exactly the copies `landedLeftovers` counts, judged again now.
+  routes.route("POST", "/native/ponds/:id/streams/clean-landed", async (c) => {
+    const id = c.params.id!;
+    const project = d.store.getProject(id);
+    if (!project) throw new HttpError(404, "no such pond");
+    if (project.kind !== "git") throw new HttpError(409, "this pond has no repository");
+    return json(await d.pondStreams.cleanLanded(id));
+  });
+
   routes.route("GET", "/native/projects/:id/changes", async (c) => {
     // Read-only: every Duck's changed files in the Pond by Stream, plus Main's uncommitted work.
     // `?cached=1` answers the held list at once (and refreshes behind it); the Mac draws it, then asks again for the current one.

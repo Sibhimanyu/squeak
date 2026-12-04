@@ -67,9 +67,14 @@ Read before touching `macos/`, the session timeline or control routes. Full deta
 ## Pond pages (new layout)
 
 The pond header's Dashboard | Room switch is the only switcher: no Room pill in the Duck row, and the row is not drawn
-while nobody is open. Neither page has a side panel. The Dashboard (`PondDashboard.swift`) is the Pond's name, state line, avatars and role-drawn
-buttons, then Needs you, Ducks (working first) and Latest in the Room; every decision (state line, buttons, menu, block
-visibility, Ducks order, Needs you items) is in `PondDashboardPlan.swift` (SqueakMacCore). The bar no longer holds the Pond's
+while nobody is open. Neither page has a side panel. The Dashboard (`PondDashboard.swift`, mock pond-dashboard-v2) is a tinted header card (icon, name, one sharing chip and Live only while connected,
+avatars, "N needs you · N working · N done this week", Start a duck, Invite, ⋯), then a feed (Needs you, Working now, Recently done) beside a
+340pt rail (Streams, People); a Pond with no feed shows the sleeping duck. The ⋯ menu is role-correct (`PondDashboardHeader.menu`: the Owner gets Rename,
+Change icon, Invite, Put on GitHub, settings, Memory, Hide and the daemon's end offer in red; a Member gets settings, Memory, Hide and Leave Pond in red;
+only the end offer's `blockedBy` disables one). Start a duck is yellow only while no Needs you card shows (`PondStartEmphasis`). A click on a Stream
+(rail row, popover) or its sidebar fold lists its Ducks, one row per Duck, needs you first, then working, then most recent, each routing to the Duck's
+current chat (`StreamDucks`, `StreamDuckRowView`). Every decision (chip, summary, buttons, menu, block visibility and order, rows, rail) is in
+`PondDashboardPlan.swift` and `PondDashboardFeed.swift` (SqueakMacCore); the Streams rail row reads the daemon's `aheadOfBase`, `pr` and `dirtyFiles` straight off `PondStream`, and ends with a "N merged leftovers · Clean up" row (`StreamLeftovers`, `POST /native/ponds/:id/streams/clean-landed`). The bar no longer holds the Pond's
 name. Both pages carry the Pond-scoped rail (`PondWorkScope`, `WorkPaneScope.pond`; the header and Duck row are
 one shared view above the pages, `PondPageChrome`). Esc steps back one level (`EscapeRule`, `WindowEscape`). The sidebar's yellow badge comes from `PondForYou` (SqueakMacCore). Room messages are bubbles (`RoomBubblePlan`), moments compact lines (`RoomMoment`); fold rows come from
 `RoomFold`. Senders are Duck names, resolved by the host (`Room.senderName`).

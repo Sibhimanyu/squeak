@@ -41,9 +41,55 @@ import Testing
         let strip = PondWorkspaceStrip(roster: roster, place: place, items: [file, diff], current: nil)
         let tabs = strip.tabs()
         #expect(tabs.map(\.item) == [.duck("a"), .duck("b"), .duck("no-chat"), .duck("off"), file, diff])
-        #expect(tabs.filter { $0.duck?.isOpen == true }.allSatisfy { !$0.closable })
+        // Idle Open Ducks close; a Closed Duck's tab and items always do.
+        #expect(tabs.filter { $0.duck?.isOpen == true }.allSatisfy { $0.closable })
         #expect(tabs.first { $0.item == .duck("off") }?.closable == true)
         #expect(tabs.suffix(2).allSatisfy { $0.closable && $0.duck == nil && $0.status == nil })
+    }
+
+    @Test func anOpenDuckTabClosesOnlyWhileIdle() {
+        let idle = ChatStatus(working: false, busy: false, recent: true)
+        #expect(PondTabStatus.canClose(status: nil))
+        #expect(PondTabStatus.canClose(status: idle))
+        #expect(!PondTabStatus.canClose(status: ChatStatus(working: true, busy: true, recent: true)))
+        #expect(!PondTabStatus.canClose(status: ChatStatus(working: false, busy: true, needsYou: .init(reason: .question), recent: true)))
+        #expect(!PondTabStatus.canClose(status: ChatStatus(working: true, busy: true, recent: true, turnOpen: false, ducklingsRunning: 2)))
+        let strip = PondWorkspaceStrip(roster: makeRoster(), place: .room, items: [], current: nil)
+        let tabs = strip.tabs(status: { $0.id == "a" ? ChatStatus(working: true, busy: true, recent: true) : idle })
+        #expect(tabs.first { $0.item == .duck("a") }?.closable == false)
+        #expect(tabs.first { $0.item == .duck("b") }?.closable == true)
+    }
+
+    @Test func tabsKeepTheOrderDucksWereOpenedWhateverTheyDo() {
+        func roster(active: [String: Int64]) -> DuckRoster {
+            RoomRoster.roster([
+                PondDuck(id: "a", name: "Ada", currentSessionId: "s-a", lastActiveAt: active["a"], openedAt: 100),
+                PondDuck(id: "b", name: "Bo", currentSessionId: "s-b", lastActiveAt: active["b"], openedAt: 200),
+                PondDuck(id: "c", name: "Cy", currentSessionId: "s-c", lastActiveAt: active["c"], openedAt: 300)
+            ])
+        }
+        func ids(_ r: DuckRoster) -> [TabItem] {
+            PondWorkspaceStrip(roster: r, place: .room, items: [], current: nil).tabs().map(\.item)
+        }
+        let before = ids(roster(active: ["a": 10, "b": 20, "c": 30]))
+        #expect(before == [.duck("a"), .duck("b"), .duck("c")])
+        // The oldest Duck works: its activity jumps to the front of the roster, the strip does not move.
+        let worked = roster(active: ["a": 999, "b": 20, "c": 30])
+        #expect(worked.open.first?.id == "a")
+        #expect(ids(worked) == before)
+        let jumped = roster(active: ["a": 10, "b": 20, "c": 999])
+        #expect(jumped.open.first?.id == "c")
+        #expect(ids(jumped) == before)
+    }
+
+    @Test func aReopenedDuckLandsOnTheRightAndItemsFollowDucks() {
+        let roster = RoomRoster.roster([
+            PondDuck(id: "a", name: "Ada", currentSessionId: "s-a", lastActiveAt: 5, openedAt: 900), // re-opened last
+            PondDuck(id: "b", name: "Bo", currentSessionId: "s-b", lastActiveAt: 50, openedAt: 200),
+            PondDuck(id: "c", name: "Cy", currentSessionId: "s-c", lastActiveAt: 40, openedAt: 300)
+        ])
+        let strip = PondWorkspaceStrip(roster: roster, place: .room, items: [file], current: nil)
+        #expect(strip.tabs().map(\.item) == [.duck("b"), .duck("c"), .duck("a"), file])
     }
 
     @Test func aDuckTabSaysWhatTheDuckIsDoing() {

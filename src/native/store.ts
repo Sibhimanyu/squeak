@@ -101,6 +101,8 @@ export interface DuckRow {
   notebook: string;
   currentSessionId: string | null;
   createdAt: string;
+  /** When the Duck last became Open: its creation, then every Closed-to-Open change. The Pond tab strip's order. */
+  openedAt: string;
   state: DuckState;
   /** The working copy (WorkspaceRow, an internal worktree) the duck works in; null = Main, or no session yet. */
   workspaceId: string | null;
@@ -147,6 +149,8 @@ export interface RoomPostRow {
   /** 19.1: when the author edited the text, or deleted the post (the row stays as a tombstone); null otherwise. */
   editedAt: number | null;
   deletedAt: number | null;
+  /** A Room-level done post: the Stream it was written from, JSON `{streamId, branch, pr?}`; null on any other post. */
+  streamRef: string | null;
   at: number;
 }
 
@@ -1574,6 +1578,7 @@ export class NativeStore {
       | "threadOf"
       | "editedAt"
       | "deletedAt"
+      | "streamRef"
     > & {
       threadOf?: string | null;
       id?: string;
@@ -1583,6 +1588,7 @@ export class NativeStore {
       summary?: string | null;
       fullBody?: string | null;
       card?: string | null;
+      streamRef?: string | null;
     },
   ): RoomPostRow {
     const id = input.id ?? randomUUID();
@@ -1591,8 +1597,8 @@ export class NativeStore {
       input.threadOf ?? (flag("roomPostThreads") && input.replyTo ? this.threadRootOf(input.replyTo) : null);
     const info = this.db
       .prepare(
-        `INSERT INTO room_posts (id, project_id, author_kind, author_id, author_name, session_id, kind, level, text, to_session_id, detail, reply_to, canvases, summary, full_body, card, thread_of, at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO room_posts (id, project_id, author_kind, author_id, author_name, session_id, kind, level, text, to_session_id, detail, reply_to, canvases, summary, full_body, card, thread_of, stream_ref, at)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         id,
@@ -1612,6 +1618,7 @@ export class NativeStore {
         input.fullBody ?? null,
         input.card ?? null,
         threadOf,
+        input.streamRef ?? null,
         input.at,
       );
     const seq = Number(info.lastInsertRowid);
@@ -1635,6 +1642,7 @@ export class NativeStore {
       summary: input.summary ?? null,
       fullBody: input.fullBody ?? null,
       card: input.card ?? null,
+      streamRef: input.streamRef ?? null,
     };
   }
 
@@ -2122,6 +2130,11 @@ export class NativeStore {
     if (!(this.db.prepare("PRAGMA table_info(ducks)").all() as Row[]).some((c) => c.name === "last_name")) {
       this.db.exec("ALTER TABLE ducks ADD COLUMN last_name TEXT");
     }
+    // When the Duck last became Open (the tab strip's order). Rows from before it keep their creation time.
+    if (!(this.db.prepare("PRAGMA table_info(ducks)").all() as Row[]).some((c) => c.name === "opened_at")) {
+      this.db.exec("ALTER TABLE ducks ADD COLUMN opened_at TEXT");
+      this.db.exec("UPDATE ducks SET opened_at = created_at WHERE opened_at IS NULL");
+    }
     // How a Duck came to be in a Stream: 'open' (it opened or joined it on purpose, or we cannot tell: rows from before this
     // column) or 'place' (only its chat moved there; it ends when the chat's place moves on).
     if (!(this.db.prepare("PRAGMA table_info(duck_streams)").all() as Row[]).some((c) => c.name === "via")) {
@@ -2198,12 +2211,13 @@ export class NativeStore {
     const at = input.currentSessionId ? this.getSession(input.currentSessionId) : null;
     const seed = input.colourSeed ?? id;
     const given = input.name?.trim() ? input.name : null;
+    const createdAt = input.createdAt ?? nowIso();
     // A Duck keeps its name when it closes (ADR 0007): a Closed Duck is born named like any other.
     const name = given ?? this.freshDuckName(input.projectId, seed);
     this.db
       .prepare(
-        `INSERT INTO ducks (id, project_id, name, last_name, role, colour_seed, notebook, current_session_id, created_at, state, branch)
-         VALUES (?,?,?,?,?,?,'',?,?,?,?)`,
+        `INSERT INTO ducks (id, project_id, name, last_name, role, colour_seed, notebook, current_session_id, created_at, opened_at, state, branch)
+         VALUES (?,?,?,?,?,?,'',?,?,?,?,?)`,
       )
       .run(
         id,
@@ -2213,7 +2227,8 @@ export class NativeStore {
         input.role ?? null,
         seed,
         input.currentSessionId ?? null,
-        input.createdAt ?? nowIso(),
+        createdAt,
+        createdAt,
         input.state ?? "open",
         at?.branch ?? null,
       );
@@ -2244,7 +2259,7 @@ export class NativeStore {
     const name = wanted?.trim() ? wanted : state === "closed" ? null : this.freshDuckName(pond, cur.colourSeed, id);
     this.db
       .prepare(
-        "UPDATE ducks SET name=?, last_name=?, role=?, notebook=?, state=?, current_session_id=?, project_id=? WHERE id=?",
+        "UPDATE ducks SET name=?, last_name=?, role=?, notebook=?, state=?, current_session_id=?, project_id=?, opened_at=? WHERE id=?",
       )
       .run(
         name,
@@ -2254,6 +2269,8 @@ export class NativeStore {
         state,
         patch.currentSessionId !== undefined ? patch.currentSessionId : cur.currentSessionId,
         patch.projectId !== undefined ? patch.projectId : cur.projectId,
+        // Every Closed-to-Open change puts the Duck last in the tab strip.
+        cur.state === "closed" && state === "open" ? nowIso() : cur.openedAt,
         id,
       );
     if (patch.currentSessionId) this.syncDuckLinks(id);
@@ -2569,6 +2586,16 @@ export class NativeStore {
     })();
   }
 
+  /** When this author last wrote a post in the pond (ms), not counting deleted ones; null when they never did. */
+  lastPostAtBy(projectId: string, authorId: string): number | null {
+    const r = this.db
+      .prepare(
+        "SELECT MAX(at) AS m FROM room_posts WHERE project_id=? AND author_id=? AND author_kind='person' AND deleted_at IS NULL",
+      )
+      .get(projectId, authorId) as Row;
+    return (r.m as number | null) ?? null;
+  }
+
   latestRoomSeq(projectId: string): number {
     const r = this.db.prepare("SELECT MAX(seq) AS m FROM room_posts WHERE project_id=?").get(projectId) as Row;
     return (r.m as number | null) ?? 0;
@@ -2622,6 +2649,7 @@ function roomPostRow(r: Row): RoomPostRow {
     threadOf: (r.thread_of as string | null) ?? null,
     editedAt: (r.edited_at as number | null) ?? null,
     deletedAt: (r.deleted_at as number | null) ?? null,
+    streamRef: (r.stream_ref as string | null) ?? null,
     at: r.at as number,
   };
 }
@@ -2637,6 +2665,7 @@ function duckRow(r: Row): DuckRow {
     notebook: (r.notebook as string | null) ?? "",
     currentSessionId: (r.current_session_id as string | null) ?? null,
     createdAt: r.created_at as string,
+    openedAt: (r.opened_at as string | null) ?? (r.created_at as string),
     state: r.state === "closed" ? "closed" : "open",
     // Where the current chat runs (not membership: that is `duck_streams`). `ducks.workspace_id` is no longer read.
     workspaceId: (r.chat_workspace_id as string | null) ?? null,

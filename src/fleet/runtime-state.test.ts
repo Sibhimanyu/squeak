@@ -328,8 +328,25 @@ describe("/state pondStreams (11.3a)", () => {
     expect(views.map((v) => v.id)).toEqual(["main", r.ws.id]);
     expect(views[0]).toMatchObject({ main: true, branch: "main", ducks: [] });
     expect(Object.keys(views[1]!).sort()).toEqual(
-      ["added", "branch", "ducks", "hasRow", "id", "lastActiveAt", "main", "name", "path", "removed", "status"].sort(),
+      [
+        "added",
+        "aheadOfBase",
+        "behindBase",
+        "branch",
+        "dirtyFiles",
+        "ducks",
+        "hasRow",
+        "id",
+        "lastActiveAt",
+        "main",
+        "name",
+        "path",
+        "removed",
+        "status",
+      ].sort(),
     );
+    // Main alone carries the Pond's merged-leftover count.
+    expect(views[0]).toHaveProperty("landedLeftovers", 0);
     expect(buildState(monitor)).not.toHaveProperty("pondStreams");
   });
 

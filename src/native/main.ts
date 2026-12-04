@@ -109,6 +109,7 @@ export async function runHost(supportDir: string): Promise<void> {
       return !active || noticeWanted(active, "mention");
     },
     members: (id) => server?.pondMembers(id) ?? 0,
+    streamOf: (session) => server?.postStreamOf(session) ?? null,
     helpers: (id) => host.helpersOf(id),
     accessRequests: (projectId) => flotilla?.service?.ownerRequests(projectId) ?? [],
     deliver: (id, text, o) =>

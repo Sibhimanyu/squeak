@@ -350,6 +350,15 @@ import Testing
         #expect(P.sender(of: duck) == .duck && P.sender(of: .person("Anya")) == .person && P.sender(of: .me) == .you)
     }
 
+    /// Regression: a click focused the row and the focus border + pill stayed after the pointer left (Monu 6:01 PM row stuck lit).
+    @Test func pointerFocusIsReleasedOnExitButKeyboardFocusStays() {
+        typealias P = RoomRowPlan
+        #expect(P.releasesFocusOnExit(pointerInside: false, rowFocused: true, focusedByPointer: true))
+        #expect(!P.releasesFocusOnExit(pointerInside: false, rowFocused: true, focusedByPointer: false))
+        #expect(!P.releasesFocusOnExit(pointerInside: true, rowFocused: true, focusedByPointer: true))
+        #expect(!P.releasesFocusOnExit(pointerInside: false, rowFocused: false, focusedByPointer: true))
+    }
+
     @Test func pillShowsOnHoverOrFocusWithinAndTakesNoHeight() {
         typealias P = RoomRowPlan
         #expect(!P.pillVisible(hover: false, rowFocused: false, barFocused: false))

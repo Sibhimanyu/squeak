@@ -324,17 +324,33 @@ export const MIGRATIONS: Array<string | ((db: InstanceType<typeof Database>) => 
     PRIMARY KEY (session_id, n)
   );
   `,
+  // Done post -> Stream/PR (Pond Dashboard): the Stream a Duck's Room-level done post was written from, JSON
+  // `{streamId, branch, pr?}` (the Stream's workspace id or "main", its branch, the pull request number when the branch
+  // had one). Additive and nullable; old rows stay NULL. A new nullable column loses nothing, so no backup of its own.
+  (db) => {
+    const have = new Set(
+      (db.prepare("PRAGMA table_info(room_posts)").all() as Array<{ name: string }>).map((c) => c.name),
+    );
+    if (!have.has("stream_ref")) db.exec("ALTER TABLE room_posts ADD COLUMN stream_ref TEXT");
+  },
 ];
 
 /**
  * Migrations that copy `native.db` first: the index of the step, and its own `host_migrations` key (so the copy is made
  * once). Never two untested migrations in one release.
  */
+/** The index of the one migration whose source contains `marker`: found by content, so appending a migration never moves it. */
+function migrationIndexOf(marker: string): number {
+  const hits = MIGRATIONS.flatMap((m, i) => ((typeof m === "string" ? m : m.toString()).includes(marker) ? [i] : []));
+  if (hits.length !== 1) throw new Error(`BACKUP_BEFORE: ${hits.length} migrations match ${marker}`);
+  return hits[0]!;
+}
+
 const BACKUP_BEFORE: ReadonlyMap<number, string> = new Map([
-  [MIGRATIONS.length - 6, "backup-before-idempotency-keys"],
-  [MIGRATIONS.length - 5, "backup-before-memory-entries"],
-  [MIGRATIONS.length - 3, "backup-before-chat-item-author"],
-  [MIGRATIONS.length - 2, "backup-before-room-post-card"],
+  [migrationIndexOf("CREATE TABLE IF NOT EXISTS idempotency_keys"), "backup-before-idempotency-keys"],
+  [migrationIndexOf("ADD COLUMN by_name"), "backup-before-memory-entries"],
+  [migrationIndexOf("ADD COLUMN author_kind"), "backup-before-chat-item-author"],
+  [migrationIndexOf("ADD COLUMN card TEXT"), "backup-before-room-post-card"],
 ]);
 
 /** True once a one-time host migration has been recorded. */

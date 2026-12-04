@@ -126,11 +126,16 @@ struct PondWorkspaceTabStrip: View {
         .accessibilityAddTraits(tab == selected ? .isSelected : [])
     }
 
-    /// Flow: an item tab closes its item; a Closed Duck's tab (open only while its chat shows) closes back to the Room.
-    /// Closing never opens or closes the duck.
+    /// Flow: an item tab closes its item; a Closed Duck's tab (open only while its chat shows) closes back to the Room, without
+    /// opening or closing the duck. An idle Open Duck's tab runs the Duck's Close (chat kept, the Duck shows as Closed in the Room
+    /// and Dashboard); when it was the one showing, the centre goes back to the Room.
     private func close(_ tab: PondStripTab) {
         guard tab.closable else { return }
         if tab.duck == nil { model.closePondItem(tab.item); return }
+        if tab.duck?.isOpen == true, let chat = model.chat(for: tab.item) {
+            model.setOpen(chat, open: false)
+            if tab.item != selected { return }
+        }
         PondCentreStore.shared.send(.tabClosed(backTo: .room), pond: workspace.pond)
     }
 

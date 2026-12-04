@@ -1715,6 +1715,11 @@ final class AppModel {
         }
     }
 
+    /// Reads the Streams now (after a clean-up), ahead of the next tick.
+    func refreshPondStreams() async {
+        if let state = try? await client.state(), state.pondStreams != pondStreams { pondStreams = state.pondStreams }
+    }
+
     /// The person opened a Pond's Memory: its dot clears now, ahead of the next read of `/state`.
     func memorySeenHere(projectId: String) {
         if (pondMemoryUnseen[projectId] ?? 0) != 0 { pondMemoryUnseen[projectId] = 0 }

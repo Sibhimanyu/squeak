@@ -332,6 +332,49 @@ export class CatalystStore implements CloudStore {
     return () => void this.inviteWatchers.delete(onChange);
   }
 
+  private readonly lastSeenCache = new Map<
+    string,
+    { at: number; rows: Array<{ accountId: string; at: number }> | null }
+  >();
+
+  /**
+   * When each member of a Pond (by account id) was last on the live stream, from `squeak-live`'s own `GET /presence`: now
+   * for one online, else the time it lapsed. null when `squeak-live` is not configured or does not answer (nothing is
+   * guessed); held for 30 s per Pond so a Dashboard reading it often makes one request.
+   */
+  async memberLastSeen(pondId: string): Promise<Array<{ accountId: string; at: number }> | null> {
+    const live = this.liveOptions;
+    if (!live) return null;
+    const held = this.lastSeenCache.get(pondId);
+    if (held && Date.now() - held.at < 30_000) return held.rows;
+    let rows: Array<{ accountId: string; at: number }> | null = null;
+    try {
+      const response = await (live.fetch ?? this.fetchImpl)(
+        `${live.url.replace(/\/+$/, "")}/presence?pond=${encodeURIComponent(pondId)}`,
+        {
+          headers: { [this.header.name]: this.header.value, ...macClientHeaders() },
+          signal: AbortSignal.timeout(5_000),
+        },
+      );
+      if (response.ok) {
+        const body = (await response.json().catch(() => null)) as { members?: unknown } | null;
+        if (body && Array.isArray(body.members)) {
+          rows = body.members.flatMap((m: unknown) => {
+            const r = m as { userId?: unknown; online?: unknown; lastSeen?: unknown } | null;
+            if (!r || typeof r.userId !== "string") return [];
+            if (r.online === true) return [{ accountId: r.userId, at: Date.now() }];
+            return typeof r.lastSeen === "number" && r.lastSeen > 0 ? [{ accountId: r.userId, at: r.lastSeen }] : [];
+          });
+        }
+      }
+    } catch {
+      rows = null;
+    }
+    if (this.lastSeenCache.size > 200) this.lastSeenCache.clear();
+    this.lastSeenCache.set(pondId, { at: Date.now(), rows });
+    return rows;
+  }
+
   /** The live stream's state ("live" / "reconnecting"); null when `squeak-live` is not configured (the old notice path). */
   liveState(): LiveState | null {
     return this.liveOptions ? (this.liveClient?.state ?? "reconnecting") : null;

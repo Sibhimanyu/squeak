@@ -167,6 +167,11 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
     public var fallback: Bool = false
     /// The daemon wrote this post for the Duck (`onBehalf` on the wire): a finish line, or a trace line. Absent reads false.
     public var onBehalf: Bool = false
+    /// A Duck's Room-level done post: the Stream it was written from (its workspace id, or "main"), that Stream's branch and the
+    /// pull request number known at post time. All nil from a host that records none, and on any other kind of post.
+    public var streamId: String?
+    public var branch: String?
+    public var pr: Int?
     /// Milliseconds since 1970.
     public var at: Int64
 
@@ -186,7 +191,7 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
         self.level = level; self.text = text; self.toSessionId = toSessionId; self.attachments = attachments; self.at = at
     }
 
-    private enum CodingKeys: String, CodingKey { case seq, id, author, sessionId, kind, level, text, toSessionId, toName, detail, summary, fullBody, card, replyTo, threadOf, reactions, deletedAt, attachments, canvases, turnId, fallback, onBehalf, at }
+    private enum CodingKeys: String, CodingKey { case seq, id, author, sessionId, kind, level, text, toSessionId, toName, detail, summary, fullBody, card, replyTo, threadOf, reactions, deletedAt, attachments, canvases, turnId, fallback, onBehalf, streamId, branch, pr, at }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         // A post with no seq or id cannot be placed; the page drops it (see `Failable`).
@@ -211,6 +216,9 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
         canvases = ((try? c.decode([Failable<RoomCanvasCard>].self, forKey: .canvases)) ?? []).compactMap(\.value)
         turnId = (try? c.decode(String.self, forKey: .turnId)).flatMap { $0.isEmpty ? nil : $0 }
         onBehalf = (try? c.decode(Bool.self, forKey: .onBehalf)) ?? false
+        streamId = (try? c.decode(String.self, forKey: .streamId)).flatMap { $0.isEmpty ? nil : $0 }
+        branch = (try? c.decode(String.self, forKey: .branch)).flatMap { $0.isEmpty ? nil : $0 }
+        pr = (try? c.decode(Int.self, forKey: .pr)).flatMap { $0 > 0 ? $0 : nil }
         fallback = ((try? c.decode(Bool.self, forKey: .fallback)) ?? false) || (onBehalf && !id.hasPrefix(Self.traceIdPrefix))
         at = (try? c.decode(Int64.self, forKey: .at)) ?? 0
     }

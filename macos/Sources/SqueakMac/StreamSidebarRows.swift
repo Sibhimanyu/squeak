@@ -17,13 +17,12 @@ struct StreamSidebarRows: View {
     let onOpen: (SidebarWorkspace) -> Void
     let onTogglePin: (String) -> Void
     @Environment(AppModel.self) private var model
-    /// The Streams the person unfolded to their chats (kept across launches; a Stream starts folded).
+    /// The Streams the person unfolded to their Ducks (kept across launches; a Stream starts folded).
     @AppStorage("sidebarOpenStreams") private var openStreamsRaw = ""
 
     var body: some View {
-        // The Streams are the daemon's `/state.pondStreams`, held by the AppModel (read there on its own tick), never fetched here.
         let mine = StreamLookup.streams(in: model.pondStreams, projectId: projectId)
-        let rows = StreamLookup.rows(in: model.pondStreams, projectId: projectId, workspaces: workspaces, pins: pins)
+        let rows = StreamClick.pinnedFirst(SidebarStreams.rows(mine), in: workspaces, pins: pins)
         let pinned = StreamClick.pinnedIds(rows, in: workspaces, pins: pins)
         let roster = projectId.map { RoomRosterStore.shared.model(for: $0) }
         ForEach(rows) { row in
@@ -32,16 +31,20 @@ struct StreamSidebarRows: View {
             StreamRowView(row: row, pinned: pinned.contains(row.id), workspace: StreamClick.workspace(for: row, in: workspaces),
                           nativeWorkspace: model.git.workspaces.first { $0.id == row.id },
                           onClick: { click(row, rosterKnown: roster?.ducks != nil, key: streamKey) }, onTogglePin: { onTogglePin($0) })
+                // The roster is the host's list, read through its one shared model (one poll per Pond; extra calls do nothing).
+                // On the row, not the ForEach: a loader on a ForEach never runs while it is empty.
+                .task(id: projectId) { roster?.keepFresh(host: model.nativeHost) }
             if open, let stream = mine.first(where: { $0.id == row.id }) {
-                ForEach(StreamChats.rows(of: stream, sessions: model.sessions, roster: roster?.list ?? [])) { chat in
-                    StreamChatRowView(chat: chat, selected: model.focus.chat == chat.key) { model.select(chat.key) }
+                // One row per Duck (not per chat): needs you first, then working, then most recent; a click opens its current chat.
+                ForEach(StreamDucks.rows(stream: stream, sessions: model.sessions, roster: roster?.list ?? [])) { duck in
+                    StreamDuckRowView(duck: duck, selected: duck.key != nil && model.focus.chat == duck.key) { if let key = duck.key { model.select(key) } }
                 }
                 StreamNewDuckRow { newDuck(row) }
             }
         }
     }
 
-    /// A click on a Stream unfolds or folds its chats inline (a plain folder has none: its Room opens). Until the roster has
+    /// A click on a Stream unfolds or folds its Ducks inline (a plain folder has none: its Room opens). Until the roster has
     /// answered nothing can be listed, so the click does what 11.4a did.
     private func click(_ row: StreamRow, rosterKnown: Bool, key: String) {
         guard StreamClick.isClickable(row) else { return }

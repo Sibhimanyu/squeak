@@ -100,7 +100,7 @@ describe("PondStreamsSnapshot Git driver", () => {
     const calls: string[] = [];
     const r = rig(async (dir, args) => {
       calls.push(args[0]!);
-      return `worktree ${dir}\nHEAD a\nbranch refs/heads/main\n`;
+      return args[0] === "worktree" ? `worktree ${dir}\nHEAD a\nbranch refs/heads/main\n` : "";
     });
     const snap = new PondStreamsSnapshot({ store: r.store, streams: r.streams, ttlMs: 60_000 });
     const first = snap.read();

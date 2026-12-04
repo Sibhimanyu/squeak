@@ -2,14 +2,12 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-// The Pond's ⋯ menu: on the Dashboard it sits in the page header and holds what the three buttons do not (Pond settings,
-// Memory, Rename, Delete Pond or Leave Pond, in the words the daemon's PondEnding offers); in the Room's bar the same menu also keeps Invite and Put on GitHub. What it holds
-// for a role is decided in `PondDashboardHeader.menu` (SqueakMacCore).
+// The Pond's ⋯ menu (Dashboard header and Room bar). What it holds for a role is decided in `PondDashboardHeader.menu`
+// (SqueakMacCore): the Owner gets Rename, Change icon, Invite, Put on GitHub, Pond settings, Memory, Hide and the daemon's end
+// offer in red; a Member gets Pond settings, Memory, Hide and Leave Pond in red. This only draws the entries and runs them.
 
 struct PondHeaderMenu: View {
     let key: String
-    /// The Room's bar keeps Invite and Put on GitHub here (the Dashboard has them as buttons).
-    var withActions = false
     @Environment(AppModel.self) private var model
     @State private var ending: String?
     @State private var confirmGitPond = false
@@ -24,26 +22,11 @@ struct PondHeaderMenu: View {
         let plan = ponds.dashboardHeader(key: key)
         let name = ponds.name(key: key)
         Menu {
-            if withActions {
-                if plan.showsInvite, let pond {
-                    Button(FirstPondJourney.inviteItem) { ponds.startInvite(pondId: pond.id, account: model.account) }
-                        .disabled(!ponds.freshness(pond).canWrite)
-                }
-                if plan.showsPutOnGitHub {
-                    Button(FirstPondJourney.putOnGitHubItem) { confirmGitPond = true }
-                        .disabled(gitPondBusy).help(FirstPondJourney.gitPondHelp)
-                }
-                if plan.showsInvite || plan.showsPutOnGitHub { Divider() }
-            }
-            ForEach(plan.menu, id: \.self) { item in
-                switch item {
-                case .settings: Button("Pond settings\u{2026}") { model.openSettings(.pond(key)) }
-                case .notebook: Button("Memory") { model.openPondItem(.tool(.notebook)) }
-                case .rename: Button("Rename\u{2026}") { newName = name; renaming = true }.disabled(!ponds.freshness(pond).canWrite)
-                case .leave, .delete:
-                    // One item for both: the daemon says which it is (Delete Pond… or Leave Pond…) and in what words.
-                    if let pond { Button(pond.endOffer.words.menu, role: .destructive) { ending = key }.disabled(!ponds.freshness(pond).canWrite && pond.sharingState != .local) }
-                }
+            ForEach(plan.menu, id: \.item) { entry in
+                if entry.dividerBefore { Divider() }
+                Button(entry.title, role: entry.destructive ? .destructive : nil) { run(entry.item, pond: pond, name: name) }
+                    .disabled(entry.disabledReason != nil || (entry.item == .putOnGitHub && gitPondBusy))
+                    .help(entry.disabledReason ?? (entry.item == .putOnGitHub ? FirstPondJourney.gitPondHelp : ""))
             }
         } label: {
             Lucide(.ellipsis, size: 15, color: Theme.muted).frame(width: 28, height: 28).contentShape(Rectangle())
@@ -59,6 +42,29 @@ struct PondHeaderMenu: View {
                 if let pond, !n.isEmpty, n != name { Task { _ = await ponds.rename(pond: pond.id, name: n) } }
             }
             Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private func run(_ item: PondDashboardHeader.MenuItem, pond: PondSummary?, name: String) {
+        switch item {
+        case .rename: newName = name; renaming = true
+        // The icon is changed where it is shown and chosen: the Pond's settings page (Look: icon and colour).
+        case .changeIcon, .settings: model.openSettings(.pond(key))
+        case .invite: if let pond { ponds.startInvite(pondId: pond.id, account: model.account) }
+        case .putOnGitHub: confirmGitPond = true
+        case .notebook: model.openPondItem(.tool(.notebook))
+        case .hide, .unhide: setHidden(item == .hide)
+        // One item for all three: the daemon says which end it is (Delete Pond…, Remove from Squeak…, Leave Pond…) and in what words.
+        case .leave, .delete, .forget: ending = key
+        }
+    }
+
+    private func setHidden(_ hidden: Bool) {
+        guard !model.demoMode else { return }
+        Task {
+            try? await model.nativeHost.setProjectPrefs(key: key, hidden: hidden, labels: nil)
+            await model.refreshNativeProjects()
+            await ponds.refreshDirectory()
         }
     }
 }
