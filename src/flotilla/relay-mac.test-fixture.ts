@@ -5,8 +5,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { CatalystStore, type StreamSocket } from "../cloud/catalyst-store.js";
-import { createCloudStore } from "../cloud/config.js";
+import { CatalystStore } from "../cloud/catalyst-store.js";
+import { createCloudStore, liveOptionsFor } from "../cloud/config.js";
 import { FlotillaBridge } from "./bridge.js";
 import { HttpPondInvites } from "./invites-port.js";
 import { FakeHost } from "./journey-support.js";
@@ -29,8 +29,6 @@ export interface MacInput {
   key: string;
   relayUrl: string;
   fetch: (input: string, init?: RequestInit) => Promise<Response>;
-  /** Data Streams as a socket factory; absent, the store opens none (a real relay's stream needs a real socket). */
-  socket?: (url: string) => StreamSocket;
   /** Who the Owner's Mac is and whether it is running. */
   owner: { id: string; away: boolean };
   /** Collects the support directory so the caller can remove it. */
@@ -40,7 +38,7 @@ export interface MacInput {
 export type RelayMac = Awaited<ReturnType<typeof buildMac>>;
 
 export async function buildMac(input: MacInput) {
-  const { user, nest, label, key, fetch: doFetch, socket, owner } = input;
+  const { user, nest, label, key, fetch: doFetch, owner } = input;
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "flotilla-relay-"));
   input.dirs.push(dir);
   const location = { provider: "catalyst" as const, relayUrl: input.relayUrl, relayKey: key, hosted: true as const };
@@ -50,7 +48,7 @@ export async function buildMac(input: MacInput) {
     email: () => user.email,
     names: async (ids: string[]) => relay.names(ids),
   };
-  const options = socket ? { fetch: doFetch, socket } : { fetch: doFetch };
+  const options = { fetch: doFetch };
   const service = new FlotillaService({
     account,
     store: createCloudStore(location, options),
@@ -64,8 +62,11 @@ export async function buildMac(input: MacInput) {
     presenceOf: async () => (owner.id ? [{ memberId: owner.id, online: !owner.away }] : []),
     storeFor: (loc, pondToken) => {
       const at = loc as { provider: string; relayUrl: string; relayKey?: string };
-      if (pondToken)
-        return new CatalystStore({ baseUrl: at.relayUrl, pondToken, fetch: doFetch, ...(socket ? { socket } : {}) });
+      if (pondToken) {
+        // As the daemon does (src/flotilla/index.ts): a member store is woken by squeak-live, signed in with this Mac's key.
+        const live = liveOptionsFor(location, { fetch: doFetch }, `pond:${pondToken.slice(-12)}`);
+        return new CatalystStore({ baseUrl: at.relayUrl, pondToken, fetch: doFetch, ...(live ? { live } : {}) });
+      }
       if (!("relayKey" in at)) throw new Error("This pond has no access on this Mac yet.");
       return createCloudStore(at as typeof location, options);
     },

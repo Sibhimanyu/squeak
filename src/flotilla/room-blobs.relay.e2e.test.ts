@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { CatalystStore, type StreamSocket } from "../cloud/catalyst-store.js";
+import { CatalystStore } from "../cloud/catalyst-store.js";
 import { macClientHeaders } from "../cloud/client-version.js";
 import { createCloudStore } from "../cloud/config.js";
 import { Room } from "../native/room.js";
@@ -69,7 +69,6 @@ class MemoryStreams {
     publish: async () => undefined,
     token: async (id: string, name: string) => ({ url: "in1-dms.zoho.in", key: `${id}|${name}`, "wss-id": "w1" }),
   };
-  socket = (): StreamSocket => ({ onopen: null, onmessage: null, onclose: null, onerror: null, send() {}, close() {} });
 }
 
 interface TestUser {
@@ -167,7 +166,7 @@ async function mac(user: TestUser) {
   let ownerId = "";
   const service = new FlotillaService({
     account,
-    store: createCloudStore(location, { fetch: doFetch, socket: streams.socket }),
+    store: createCloudStore(location, { fetch: doFetch }),
     supportDir: dir,
     nest: `${user.name}-mac`,
     location,
@@ -183,10 +182,9 @@ async function mac(user: TestUser) {
           baseUrl: at.relayUrl,
           pondToken,
           fetch: doFetch,
-          socket: streams.socket,
         });
       }
-      return createCloudStore(at as typeof location, { fetch: doFetch, socket: streams.socket });
+      return createCloudStore(at as typeof location, { fetch: doFetch });
     },
   });
   const host = new FakeHost();

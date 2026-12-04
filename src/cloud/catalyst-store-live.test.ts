@@ -2,7 +2,7 @@
 // its state is the Mac's one connection state, and without squeak-live the old notice path is unchanged.
 import { afterEach, describe, expect, it } from "vitest";
 
-import { CatalystStore, type StreamSocket } from "./catalyst-store.js";
+import { CatalystStore } from "./catalyst-store.js";
 import { DEFAULT_LIVE_URL, createCloudStore, liveOptionsFor, liveServiceUrl, resolveLiveUrl } from "./config.js";
 import type { CloudLocation } from "./location.js";
 
@@ -64,9 +64,6 @@ function make(w: ReturnType<typeof world>, states: string[], live = true) {
     baseUrl: "https://relay.test",
     macKey: "mac-key-mac-key-1234567",
     fetch: w.fetchLike,
-    socket: () => {
-      throw new Error("the old Data Streams socket must not open when squeak-live is configured");
-    },
     ...(live
       ? {
           live: {
@@ -122,17 +119,10 @@ describe("the store's one live stream", () => {
 
   it("without squeak-live there is no live state and the old path is untouched", () => {
     const w = world();
-    const sockets: StreamSocket[] = [];
     const store = new CatalystStore({
       baseUrl: "https://relay.test",
       macKey: "mac-key-mac-key-1234567",
       fetch: w.fetchLike,
-      socket: () => {
-        const s = { send() {}, close() {}, onopen: null, onmessage: null, onclose: null, onerror: null };
-        sockets.push(s);
-        return s;
-      },
-      retryMinMs: 1_000_000,
     });
     stores.push(store);
     expect(store.liveState()).toBeNull();
@@ -146,7 +136,6 @@ describe("the store's one live stream", () => {
       baseUrl: "https://relay.test",
       relayKey: "relay-key-relay-key-1234",
       fetch: w.fetchLike,
-      socket: () => ({ send() {}, close() {}, onopen: null, onmessage: null, onclose: null, onerror: null }),
       live: { url: "https://live.test", deviceId: "d" },
     });
     stores.push(store);
@@ -169,6 +158,12 @@ const HOSTED: CloudLocation = {
   hosted: true,
 };
 
+let afterWebSocket: (() => void) | null = null;
+afterEach(() => {
+  afterWebSocket?.();
+  afterWebSocket = null;
+});
+
 describe("a hosted Mac opens no Data Streams socket (issue #839)", () => {
   it("a pond-scoped member store wakes its watchers on a live notice, signed in with the Mac's key", async () => {
     const w = world();
@@ -181,9 +176,6 @@ describe("a hosted Mac opens no Data Streams socket (issue #839)", () => {
       baseUrl: "https://relay.test",
       pondToken: "pond-token-pond-token-1234",
       fetch: fetchLike,
-      socket: () => {
-        throw new Error("no Data Streams socket for a hosted member store");
-      },
       live: {
         url: "https://live.test",
         deviceId: "dev-pond",
@@ -212,18 +204,23 @@ describe("a hosted Mac opens no Data Streams socket (issue #839)", () => {
   it("a hosted store for the Mac's Pond and a member store both open zero WebSockets to Data Streams", async () => {
     const w = world();
     const sockets: string[] = [];
-    const socket = (url: string): StreamSocket => {
-      sockets.push(url);
-      throw new Error(`unexpected WebSocket ${url}`);
+    const WebSocketBefore = globalThis.WebSocket;
+    globalThis.WebSocket = class {
+      constructor(url: string) {
+        sockets.push(url);
+        throw new Error(`unexpected WebSocket ${url}`);
+      }
+    } as unknown as typeof WebSocket;
+    afterWebSocket = () => {
+      globalThis.WebSocket = WebSocketBefore;
     };
-    const own = createCloudStore(HOSTED, { fetch: w.fetchLike, socket });
+    const own = createCloudStore(HOSTED, { fetch: w.fetchLike });
     const live = liveOptionsFor(HOSTED, { fetch: w.fetchLike }, "pond:abc");
     expect(live?.url).toBe(DEFAULT_LIVE_URL);
     const member = new CatalystStore({
       baseUrl: "https://relay.test",
       pondToken: "pond-token-pond-token-1234",
       fetch: w.fetchLike,
-      socket,
       live: { ...live!, pollMs: 40 },
     });
     stores.push(own as CatalystStore, member);

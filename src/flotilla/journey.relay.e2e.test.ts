@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { CatalystStore, type StreamSocket } from "../cloud/catalyst-store.js";
+import { CatalystStore } from "../cloud/catalyst-store.js";
 import { createCloudStore } from "../cloud/config.js";
 import { FlotillaBridge } from "./bridge.js";
 import { randomId, sealAt, signedText, signText } from "./crypto.js";
@@ -49,7 +49,6 @@ function memoryStore() {
 
 /** Catalyst Data Streams in memory: `publish` reaches every open fake socket subscribed with a token for that channel. */
 class MemoryStreams {
-  readonly sockets = new Set<FakeSocket>();
   readonly published: Array<[string, string]> = [];
   private n = 0;
   deps = {
@@ -57,36 +56,9 @@ class MemoryStreams {
     pondChannelId: async () => null,
     publish: async (id: string, text: string) => {
       this.published.push([id, text]);
-      for (const s of this.sockets) if (s.channel === id) s.deliver(text, ++this.n);
     },
     token: async (id: string, name: string) => ({ url: "in1-dms.zoho.in", key: `${id}|${name}`, "wss-id": "w1" }),
   };
-  socket = (url: string): StreamSocket => new FakeSocket(this, url);
-}
-
-class FakeSocket implements StreamSocket {
-  onopen: ((e: unknown) => void) | null = null;
-  onmessage: ((e: { data: unknown }) => void) | null = null;
-  onclose: ((e: unknown) => void) | null = null;
-  onerror: ((e: unknown) => void) | null = null;
-  readonly channel: string;
-  constructor(
-    private readonly hub: MemoryStreams,
-    url: string,
-  ) {
-    this.channel = decodeURIComponent(new URL(url).searchParams.get("key") ?? "").split("|")[0]!;
-    hub.sockets.add(this);
-    setTimeout(() => this.onmessage?.({ data: JSON.stringify({ mtype: "0" }) }), 0);
-  }
-  send(): void {}
-  close(): void {
-    this.hub.sockets.delete(this);
-  }
-  deliver(text: string, n: number): void {
-    this.onmessage?.({
-      data: JSON.stringify({ mtype: "650", msg: { opr: "event", data: { data: text, streamingId: String(n) } } }),
-    });
-  }
 }
 
 interface TestUser {
@@ -184,7 +156,7 @@ async function mac(user: TestUser, nest: string | null = `${user.name}-mac`) {
   const stores: CatalystStore[] = [];
   const service = new FlotillaService({
     account,
-    store: createCloudStore(location, { fetch: doFetch, socket: streams.socket }),
+    store: createCloudStore(location, { fetch: doFetch }),
     supportDir: dir,
     nest,
     location,
@@ -198,13 +170,12 @@ async function mac(user: TestUser, nest: string | null = `${user.name}-mac`) {
           baseUrl: at.relayUrl,
           pondToken,
           fetch: doFetch,
-          socket: streams.socket,
         });
         stores.push(s);
         return s;
       }
       if (!("relayKey" in at)) throw new Error("This pond has no access on this Mac yet.");
-      return createCloudStore(at as typeof location, { fetch: doFetch, socket: streams.socket });
+      return createCloudStore(at as typeof location, { fetch: doFetch });
     },
   });
   const host = new FakeHost();
@@ -313,10 +284,10 @@ describe("the multiplayer journey over the real relay", () => {
     await A.bridge.runCommands(pondId);
   });
 
-  it("6b. a notice over Data Streams wakes the member's watch, and the hosted notice names no path", async () => {
+  it("6b. the hosted notice names no path (the daemon opens no Data Streams socket; the safety poll wakes its watch)", async () => {
     const store = (B.service as any).storeOf((B.service as any).activePond(pondId));
     const woke: string[] = [];
-    const stop = store.watch(`channels/${pondId}`, (source?: string) => woke.push(source ?? "stream"));
+    const stop = store.watch(`channels/${pondId}`, (source?: string) => woke.push(source ?? "stream"), { pollMs: 30 });
     await new Promise((r) => setTimeout(r, 50));
     woke.length = 0;
     streams.published.length = 0;
@@ -324,7 +295,7 @@ describe("the multiplayer journey over the real relay", () => {
     await A.bridge.flush();
     await new Promise((r) => setTimeout(r, 100));
     stop();
-    expect(woke).toContain("stream");
+    expect(woke).toContain("poll");
     expect(streams.published.length).toBeGreaterThan(0);
     for (const [, text] of streams.published) expect(text).not.toContain(pondId);
   });

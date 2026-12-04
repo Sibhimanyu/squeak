@@ -10,7 +10,6 @@ import type { AddressInfo } from "node:net";
 import { expect } from "vitest";
 
 import { randomId } from "./crypto.js";
-import type { StreamSocket } from "../cloud/catalyst-store.js";
 import { buildMac, type RelayMac, type TestUser } from "./relay-mac.test-fixture.js";
 export type { RelayMac, TestUser };
 
@@ -60,7 +59,6 @@ function numberingStore() {
 }
 
 class MemoryStreams {
-  readonly sockets = new Set<FakeSocket>();
   /** Every message the relay published, to either channel: the cost budget "one notice per write". */
   readonly published: Array<[string, string]> = [];
   readonly bus = createMemoryBus();
@@ -72,36 +70,9 @@ class MemoryStreams {
     publish: async (id: string, text: string) => {
       this.published.push([id, text]);
       if (id === LIVE_CHANNEL) return this.bus.publish(text);
-      for (const s of this.sockets) if (s.channel === id) s.deliver(text, ++this.n);
     },
     token: async (id: string, name: string) => ({ url: "in1-dms.zoho.in", key: `${id}|${name}`, "wss-id": "w1" }),
   };
-  socket = (url: string): StreamSocket => new FakeSocket(this, url);
-}
-
-class FakeSocket implements StreamSocket {
-  onopen: ((e: unknown) => void) | null = null;
-  onmessage: ((e: { data: unknown }) => void) | null = null;
-  onclose: ((e: unknown) => void) | null = null;
-  onerror: ((e: unknown) => void) | null = null;
-  readonly channel: string;
-  constructor(
-    private readonly hub: MemoryStreams,
-    url: string,
-  ) {
-    this.channel = decodeURIComponent(new URL(url).searchParams.get("key") ?? "").split("|")[0]!;
-    hub.sockets.add(this);
-    setTimeout(() => this.onmessage?.({ data: JSON.stringify({ mtype: "0" }) }), 0);
-  }
-  send(): void {}
-  close(): void {
-    this.hub.sockets.delete(this);
-  }
-  deliver(text: string, n: number): void {
-    this.onmessage?.({
-      data: JSON.stringify({ mtype: "650", msg: { opr: "event", data: { data: text, streamingId: String(n) } } }),
-    });
-  }
 }
 
 export interface Seen {
@@ -190,11 +161,53 @@ export class RelayWorld {
   }
 
   /** The daemon's `fetch` for a Catalyst address: the https relay URL goes to the local server. */
-  private toLocal = (input: string, who: string, init?: RequestInit): Promise<Response> => {
+  private toLocal = (input: string, who: string, init?: RequestInit, userId?: string): Promise<Response> => {
     const u = new URL(input);
     this.requests.push({ who, method: init?.method ?? "GET", route: u.pathname });
+    // The daemon's one wake is `squeak-live`: the double serves it from the in-process hub, as an SSE stream.
+    if (u.pathname === "/live" && userId) return Promise.resolve(this.liveStream(userId, u, init));
     return fetch(`${this.deviceUrl}${u.pathname}${u.search}`, init);
   };
+
+  /** `GET /live` as the live service answers it: the hub's events as server-sent events, ended when the caller aborts. */
+  private liveStream(userId: string, u: URL, init?: RequestInit): Response {
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    const encoder = new TextEncoder();
+    let conn: { closed: boolean } | null = null;
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        const done = () => {
+          try {
+            controller.close();
+          } catch {
+            // Already closed.
+          }
+        };
+        void this.hub
+          .open({
+            userId,
+            deviceId: headers["x-squeak-device"] ?? "dev",
+            ponds: u.searchParams.getAll("pond"),
+            send: (event: string | null, data: unknown) => {
+              try {
+                controller.enqueue(
+                  encoder.encode(event ? `event: ${event}\ndata: ${JSON.stringify(data)}\n\n` : ": hb\n\n"),
+                );
+              } catch {
+                // The reader went away.
+              }
+            },
+            end: done,
+          })
+          .then((c: { closed: boolean }) => (conn = c));
+        init?.signal?.addEventListener("abort", () => {
+          if (conn) this.hub.finish(conn, false);
+          done();
+        });
+      },
+    });
+    return new Response(stream, { status: 200, headers: { "content-type": "text/event-stream" } });
+  }
 
   /** The requests made since `from` (a `requests.length` taken earlier), optionally by one device. */
   since(from: number, who?: string): Seen[] {
@@ -262,8 +275,7 @@ export class RelayWorld {
       label,
       key: await this.signIn(user),
       relayUrl: BASE,
-      fetch: (input, init) => this.toLocal(input, label, init),
-      socket: this.streams.socket,
+      fetch: (input, init) => this.toLocal(input, label, init, user.userId),
       owner: this.owner,
       dirs: this.dirs,
     });

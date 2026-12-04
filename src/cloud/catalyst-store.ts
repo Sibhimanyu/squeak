@@ -2,32 +2,17 @@
  * The channel's documents in Zoho Catalyst, through the `squeak_relay` function (docs/cloud-layer.md,
  * cloud/catalyst-relay): the same five operations as `RtdbRest`.
  *
- * `watch` is one Data Streams subscriber per store, fanned out by path prefix. The wire protocol is the
- * spike's (spikes/catalyst/README.md, from `@zcatalyst/datastreams`): plain JSON text frames over a
- * WebSocket, so Node's own `WebSocket` is enough and no SDK is needed. A notice says only that a
- * collection changed (`{"p":"channels/<id>/<kind>"}`); the reader re-reads through the store.
+ * `watch` calls back once now, on each live notice (`squeak-live`, `LiveClient`) when this store has one, and on a safety poll. It
+ * opens no Data Streams socket (ADR 0012). A notice says only that a feed changed; the reader re-reads through the store.
  */
-
-import { createHash } from "node:crypto";
 
 import type { ChannelDoc } from "./store.js";
 import { FeedMirror, type FeedPage } from "./change-feed.js";
 import { LiveClient, type LiveState } from "./live-notices.js";
 import { macClientHeaders, updateGate } from "./client-version.js";
-import { onNetworkChange } from "../remote/network-change.js";
 import { BlobRefused, type CloudStore, type CloudWatchOptions, type WatchSource } from "./store.js";
 
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
-
-/** The slice of the WebSocket API used here (Node's global `WebSocket` satisfies it). */
-export interface StreamSocket {
-  send(data: string): void;
-  close(): void;
-  onopen: ((event: unknown) => void) | null;
-  onmessage: ((event: { data: unknown }) => void) | null;
-  onclose: ((event: unknown) => void) | null;
-  onerror: ((event: unknown) => void) | null;
-}
 
 export interface CatalystStoreOptions {
   /** The relay's base URL, already checked (`relayBaseUrl`). */
@@ -40,14 +25,13 @@ export interface CatalystStoreOptions {
   onUnauthorized?: () => void;
   /**
    * A pond-scoped token (docs/ponds.md, "Scoped tokens"): good for one pond's channel, sent as `x-squeak-pond-token`.
-   * A member holds this and never the relay key; its live notices come from the pond's own
-   * Data Streams channel (`/pond-stream`), not the store-wide `/token`.
+   * A member holds this and never the relay key; its notices come from `squeak-live` with the hosted Mac's key
+   * (`live.macKey`), else from the safety poll alone.
    */
   pondToken?: string;
   /**
-   * `squeak-live` (docs/cloud-layer.md, "Live notices"): one stream per Mac, a hosted Mac's own key only. Set, the live stream
-   * replaces this store's Data Streams WebSocket and its notices drive the feed reads; unset, the old notice path runs
-   * unchanged. `onState` hears "live" / "reconnecting" (the Mac's one connection state, issue #130).
+   * `squeak-live` (docs/cloud-layer.md, "Live notices"): one stream per Mac, a hosted Mac's own key only. Set, its notices
+   * drive the feed reads; unset, the store only polls (the daemon opens no Data Streams socket). `onState` hears "live" / "reconnecting" (the Mac's one connection state, issue #130).
    */
   live?: {
     url: string;
@@ -62,36 +46,22 @@ export interface CatalystStoreOptions {
     retryMaxMs?: number;
   };
   fetch?: FetchLike;
-  /** Opens a WebSocket; the default is Node's global one. */
-  socket?: (url: string) => StreamSocket;
   /** The safety poll, 60 s as with the Realtime Database's callers. */
   pollMs?: number;
   /** The safety poll while the stream is healthy (default 5 min). */
   healthyPollMs?: number;
-  retryMinMs?: number;
-  retryMaxMs?: number;
 }
 
-const RETRY_MIN_MS = 1_000;
-const RETRY_MAX_MS = 60_000;
 const POLL_MS = 60_000;
 /** While the stream is up and has said hello, a watcher's safety poll stretches to this: a notice carries the news. */
 const HEALTHY_POLL_MS = 5 * 60_000;
-const KEEPALIVE_MS = 15_000;
-const PING_MS = 60_000;
-/** Silence this long (the keepalive pongs come every 15 s) means the socket is dead. */
-const STALL_MS = 75_000;
-
-/** The hosts a token's `url` may name: Data Streams' own, as the SDK's allow-list. */
-const STREAM_HOST = /^[a-z0-9-]+-dms\.zoho\.(com|eu|in|com\.au|jp|ca|sa)$/;
-
 export class CatalystStore implements CloudStore {
   private readonly base: string;
   private readonly header: { name: "x-squeak-relay" | "x-squeak-mac-key" | "x-squeak-pond-token"; value: string };
   private readonly onUnauthorized: (() => void) | undefined;
   private readonly scoped: boolean;
   private readonly fetchImpl: FetchLike;
-  private readonly hub: StreamHub;
+  private readonly hub: WatcherSet;
   private readonly feed: FeedMirror;
   private liveClient: LiveClient | null = null;
   private readonly liveOptions: CatalystStoreOptions["live"] | undefined;
@@ -117,20 +87,13 @@ export class CatalystStore implements CloudStore {
       getRaw: (path) => this.getRaw(path),
     });
     // Live notices are for a hosted Mac: its own key, or (a pond-scoped member store) the Mac's key named in `live.macKey`.
-    // The owner's relay key keeps the Data Streams socket (the own-Mac channel's /token until #838 lands; #839 removes it).
+    // Any other store (a relay key, SQUEAK_LIVE_URL=off) is woken by the safety poll alone.
     this.liveOptions = options.macKey || (options.pondToken && options.live?.macKey) ? options.live : undefined;
     this.liveHeader =
       options.pondToken && options.live?.macKey
         ? { name: "x-squeak-mac-key", value: options.live.macKey }
         : this.header;
-    this.hub = new StreamHub({
-      passive: this.liveOptions !== undefined,
-      liveHealthy: () => this.liveClient?.state === "live",
-      token: () => this.token(),
-      socket: options.socket ?? ((url) => new WebSocket(url) as unknown as StreamSocket),
-      retryMinMs: options.retryMinMs ?? RETRY_MIN_MS,
-      retryMaxMs: options.retryMaxMs ?? RETRY_MAX_MS,
-    });
+    this.hub = new WatcherSet(() => this.liveClient?.state === "live");
     this.pollMs = options.pollMs ?? POLL_MS;
     this.healthyPollMs = options.healthyPollMs ?? HEALTHY_POLL_MS;
   }
@@ -384,7 +347,7 @@ export class CatalystStore implements CloudStore {
     return rows;
   }
 
-  /** The live stream's state ("live" / "reconnecting"); null when `squeak-live` is not configured (the old notice path). */
+  /** The live stream's state ("live" / "reconnecting"); null when `squeak-live` is not configured (poll only). */
   liveState(): LiveState | null {
     return this.liveOptions ? (this.liveClient?.state ?? "reconnecting") : null;
   }
@@ -424,7 +387,7 @@ export class CatalystStore implements CloudStore {
   close(): void {
     this.liveClient?.stop();
     this.liveClient = null;
-    this.hub.shutdown();
+    this.hub.clear();
   }
 
   private async call(route: string, init: RequestInit, timeoutMs: number): Promise<Response> {
@@ -441,53 +404,12 @@ export class CatalystStore implements CloudStore {
     if (response.status === 401) this.onUnauthorized?.();
     return response;
   }
-
-  private async token(): Promise<{ url: string; key: string; wssId: string }> {
-    // A fresh connection name each time: one live session per name, and the old one is released separately.
-    const name = `sq${Math.random().toString(36).slice(2, 12)}${Date.now().toString(36).slice(-6)}`.slice(0, 20);
-    // The channel being watched, when there is exactly one: the relay then gives a stream of its own to that channel (its
-    // own writes only wake its own watchers) and falls back to the shared one when it has none or this field is absent.
-    const channel = this.scoped ? undefined : this.hub.singleChannel();
-    const response = await this.call(
-      this.scoped ? "/pond-stream" : "/token",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ name, ...(channel ? { channel } : {}) }),
-      },
-      10_000,
-    );
-    await ensureOk(response, "token");
-    const body = (await response.json()) as Record<string, unknown>;
-    if (typeof body.url !== "string" || typeof body.key !== "string" || typeof body.wssId !== "string") {
-      throw new Error("catalyst token: unexpected answer");
-    }
-    return { url: body.url, key: body.key, wssId: body.wssId };
-  }
 }
 
 interface Watcher {
   path: string;
   wake: (source?: WatchSource) => void;
   options: CloudWatchOptions;
-}
-
-interface HubOptions {
-  /** `squeak-live` carries the notices: this hub keeps watchers and wakes them, and opens no Data Streams socket. */
-  passive?: boolean;
-  liveHealthy?: () => boolean;
-  token: () => Promise<{ url: string; key: string; wssId: string }>;
-  socket: (url: string) => StreamSocket;
-  retryMinMs: number;
-  retryMaxMs: number;
-}
-
-/**
- * The opaque tag a hosted relay publishes in place of a path: first 22 characters of
- * base64url(SHA-256("squeak-notice-v1:" + channelId)). Mirrors the relay's `noticeTag` (cloud/catalyst-relay/.../scoped.js).
- */
-export function noticeTag(channelId: string): string {
-  return createHash("sha256").update(`squeak-notice-v1:${channelId}`).digest("base64url").slice(0, 22);
 }
 
 /** The channel id inside a watched path ("channels/<id>/..."), or null. */
@@ -497,52 +419,17 @@ function channelOfPath(path: string): string | null {
 }
 
 /**
- * Whether a notice naming the state document `kind` (`k`, optional) may concern a watch on `watched`: a watch on one
- * state document (`channels/<c>/state/presence`) is not woken by another's write (the Mac's own snapshot/alive/recent).
- * No `kind` is unchanged; a watch on a whole channel or on `state` itself is always woken.
+ * The watchers of a store. It wakes them on a live notice (`squeak-live`) and opens nothing itself: no Data Streams socket,
+ * no token (ADR 0012, issue #839). Without live the callers' safety poll is the only wake.
  */
-export function kindAllows(watched: string, kind: string | null): boolean {
-  if (kind === null) return true;
-  const parts = watched.replace(/^\/+|\/+$/g, "").split("/");
-  if (parts[0] !== "channels" || !parts[2]) return true;
-  // `k` is only ever set for a write under state/, so a watch on any other collection cannot be concerned.
-  if (parts[2] !== "state") return false;
-  return !parts[3] || parts[3] === kind;
-}
-
-/** True when a notice for `notice` (a collection path) may concern a watch on `watched` (a doc or a collection). */
-export function noticeMatches(watched: string, notice: string): boolean {
-  const a = watched.replace(/^\/+|\/+$/g, "");
-  const b = notice.replace(/^\/+|\/+$/g, "");
-  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
-}
-
-/**
- * The one Data Streams subscriber of a store: now only the non-hosted / own-Mac /token path. Final removal (with its tests
- * and the relay's /pond-stream) is issue #839, after the own-Mac channel moves to squeak-live (#838).
- * Opened with the first watcher, closed with the last. */
-class StreamHub {
+class WatcherSet {
   private readonly watchers = new Set<Watcher>();
-  private socket: StreamSocket | null = null;
   private running = false;
-  private generation = 0;
-  private retryMs: number;
-  private retryTimer: NodeJS.Timeout | null = null;
-  private timers: NodeJS.Timeout[] = [];
-  private stall: NodeJS.Timeout | null = null;
-  private unsubscribeNetwork: (() => void) | null = null;
-  /** True from the server's hello (authenticated, subscribed) until the socket is dropped. */
-  private ready = false;
-  /** Release of the previous session, awaited before a new token is asked for. */
-  private released: Promise<void> = Promise.resolve();
 
-  constructor(private readonly options: HubOptions) {
-    this.retryMs = options.retryMinMs;
-  }
+  constructor(private readonly liveHealthy: () => boolean) {}
 
   healthy(): boolean {
-    if (this.options.passive) return this.running && (this.options.liveHealthy?.() ?? false);
-    return this.running && this.ready && this.socket !== null;
+    return this.running && this.liveHealthy();
   }
 
   /** The channel ids every watcher names: the Ponds this Mac watches. */
@@ -560,246 +447,17 @@ class StreamHub {
     for (const watcher of [...this.watchers]) if (channelOfPath(watcher.path) === channel) watcher.wake("stream");
   }
 
-  /** The one channel id every watcher's path names, else undefined. */
-  singleChannel(): string | undefined {
-    const ids = new Set<string>();
-    for (const watcher of this.watchers) {
-      const id = /^channels\/([A-Za-z0-9_-]{22,64})(?:\/|$)/.exec(watcher.path)?.[1];
-      if (!id) return undefined;
-      ids.add(id);
-    }
-    return ids.size === 1 ? [...ids][0] : undefined;
-  }
-
   add(watcher: Watcher): () => void {
     this.watchers.add(watcher);
-    if (!this.running) this.start();
+    this.running = true;
     return () => {
       this.watchers.delete(watcher);
-      if (this.watchers.size === 0) this.shutdown();
+      if (this.watchers.size === 0) this.running = false;
     };
   }
 
-  shutdown(): void {
+  clear(): void {
     this.running = false;
-    this.generation += 1;
-    if (this.retryTimer) clearTimeout(this.retryTimer);
-    this.retryTimer = null;
-    this.unsubscribeNetwork?.();
-    this.unsubscribeNetwork = null;
-    this.drop(true);
-  }
-
-  private start(): void {
-    this.running = true;
-    this.retryMs = this.options.retryMinMs;
-    if (this.options.passive) return;
-    // A new network leaves the socket dead without a word: drop it and reconnect now.
-    this.unsubscribeNetwork = onNetworkChange(() => {
-      if (!this.running) return;
-      this.retryMs = this.options.retryMinMs;
-      if (this.retryTimer) {
-        clearTimeout(this.retryTimer);
-        this.retryTimer = null;
-        void this.connect();
-      } else {
-        this.drop(true);
-        this.scheduleRetry(0);
-      }
-    });
-    void this.connect();
-  }
-
-  private async connect(): Promise<void> {
-    if (!this.running) return;
-    const generation = ++this.generation;
-    try {
-      await this.released;
-      const token = await this.options.token();
-      if (generation !== this.generation) return;
-      if (!STREAM_HOST.test(token.url)) throw new Error("catalyst stream: unexpected host");
-      const url = `wss://${token.url}/wsconnect?prd=CY&zuid=${encodeURIComponent(token.wssId)}&key=${encodeURIComponent(token.key)}`;
-      const socket = this.options.socket(url);
-      this.socket = socket;
-      socket.onopen = () => undefined;
-      socket.onmessage = (event) => {
-        if (generation !== this.generation) return;
-        this.feed(generation);
-        this.frame(socket, generation, event.data);
-      };
-      socket.onerror = () => undefined;
-      socket.onclose = () => {
-        if (generation !== this.generation || !this.running) return;
-        this.fail(new Error("catalyst stream: closed"));
-      };
-      this.feed(generation);
-    } catch (error) {
-      if (generation === this.generation && this.running) {
-        this.fail(error instanceof Error ? error : new Error(String(error)));
-      }
-    }
-  }
-
-  private frame(socket: StreamSocket, generation: number, data: unknown): void {
-    if (typeof data !== "string") return;
-    // An empty text frame is a pong.
-    if (data.trim() === "") return;
-    let frames: unknown;
-    try {
-      frames = JSON.parse(data);
-    } catch {
-      return;
-    }
-    for (const frame of Array.isArray(frames) ? frames : [frames]) {
-      if (!frame || typeof frame !== "object") continue;
-      const { mtype, msg } = frame as { mtype?: unknown; msg?: unknown };
-      switch (String(mtype)) {
-        case "0":
-          // Authenticated: subscribe live ('0'), then keep the line alive.
-          socket.send(JSON.stringify({ type: "con", value: "subscribe", streamingId: "0" }));
-          this.keepAlive(socket, generation);
-          this.ready = true;
-          this.retryMs = this.options.retryMinMs;
-          for (const watcher of this.watchers) watcher.options.onOpen?.();
-          // What happened before the subscription is read through the store.
-          for (const watcher of [...this.watchers]) watcher.wake("open");
-          break;
-        case "650":
-          this.event(socket, msg);
-          break;
-        case "-1":
-          // "Switch host": the server asks for a new connection now. Not a failure: no error, no growing backoff.
-          this.drop(true);
-          this.retryMs = this.options.retryMinMs;
-          this.scheduleRetry(0);
-          return;
-        case "-5":
-        case "-2":
-        case "-11":
-        case "660":
-        case "670":
-          this.fail(new Error(`catalyst stream: server said ${String(mtype)}`));
-          return;
-        default:
-          break;
-      }
-    }
-  }
-
-  private event(socket: StreamSocket, msg: unknown): void {
-    if (!msg || typeof msg !== "object") return;
-    const { opr, data } = msg as { opr?: unknown; data?: { data?: unknown; streamingId?: unknown } };
-    if (opr !== "event" || !data) return;
-    // Every message is acknowledged, or the next one is never delivered.
-    if (typeof data.streamingId === "string" || typeof data.streamingId === "number") {
-      try {
-        socket.send(JSON.stringify({ type: "ack", streamingId: String(data.streamingId) }));
-      } catch {
-        // A dead socket is noticed by its close.
-      }
-    }
-    let notice: unknown = data.data;
-    if (typeof notice === "string") {
-      try {
-        notice = JSON.parse(notice);
-      } catch {
-        notice = null;
-      }
-    }
-    const body = notice && typeof notice === "object" ? (notice as { p?: unknown; t?: unknown; k?: unknown }) : {};
-    const p = body.p;
-    const kind = typeof body.k === "string" ? body.k : null;
-    // A hosted relay sends {"t": tag} (no path): wake the watchers of the channel that tag names, ignore every other.
-    const t = typeof body.t === "string" ? body.t : null;
-    for (const watcher of [...this.watchers]) {
-      if (t !== null && typeof p !== "string") {
-        const channel = channelOfPath(watcher.path);
-        if ((channel === null || noticeTag(channel) === t) && kindAllows(watcher.path, kind)) watcher.wake();
-        continue;
-      }
-      // A notice that cannot be read wakes everyone: waking too much costs a read, missing one costs a message.
-      if (typeof p !== "string" || (noticeMatches(watcher.path, p) && kindAllows(watcher.path, kind))) watcher.wake();
-    }
-  }
-
-  private keepAlive(socket: StreamSocket, generation: number): void {
-    this.clearTimers();
-    const send = (text: string) => () => {
-      if (generation !== this.generation) return;
-      try {
-        socket.send(text);
-      } catch {
-        // Noticed by the close.
-      }
-    };
-    const a = setInterval(send("-"), KEEPALIVE_MS);
-    const b = setInterval(send(JSON.stringify({ type: "con", value: "ping" })), PING_MS);
-    a.unref?.();
-    b.unref?.();
-    this.timers = [a, b];
-  }
-
-  private feed(generation: number): void {
-    if (this.stall) clearTimeout(this.stall);
-    this.stall = setTimeout(() => {
-      if (generation === this.generation && this.running) this.fail(new Error("catalyst stream: stalled"));
-    }, STALL_MS);
-    this.stall.unref?.();
-  }
-
-  private clearTimers(): void {
-    for (const timer of this.timers) clearInterval(timer);
-    this.timers = [];
-  }
-
-  /** Release the session (unsubscribe, then close) so a new token starts clean. */
-  private drop(deliberate: boolean): void {
-    const socket = this.socket;
-    this.socket = null;
-    this.ready = false;
-    this.clearTimers();
-    if (this.stall) clearTimeout(this.stall);
-    this.stall = null;
-    if (!socket) return;
-    socket.onmessage = null;
-    socket.onclose = null;
-    socket.onerror = () => undefined;
-    this.released = new Promise<void>((resolve) => {
-      try {
-        if (deliberate) socket.send(JSON.stringify({ type: "con", value: "unsubscribe" }));
-      } catch {
-        // Already dead.
-      }
-      // Give the unsubscribe a moment to leave before the socket closes.
-      const timer = setTimeout(() => {
-        try {
-          socket.close();
-        } catch {
-          // Already closed.
-        }
-        resolve();
-      }, 50);
-      timer.unref?.();
-    });
-  }
-
-  private fail(error: Error): void {
-    for (const watcher of this.watchers) watcher.options.onError?.(error);
-    this.drop(true);
-    this.scheduleRetry(this.retryMs);
-    this.retryMs = Math.min(this.retryMs * 2, this.options.retryMaxMs);
-  }
-
-  private scheduleRetry(ms: number): void {
-    if (!this.running || this.retryTimer) return;
-    this.generation += 1;
-    // Jitter (50-100% of the wait) so a fleet of clients dropped together does not come back together.
-    const wait = ms === 0 ? 0 : Math.round(ms * (0.5 + Math.random() * 0.5));
-    this.retryTimer = setTimeout(() => {
-      this.retryTimer = null;
-      void this.connect();
-    }, wait);
-    this.retryTimer.unref?.();
   }
 }
 

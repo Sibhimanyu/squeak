@@ -18,7 +18,7 @@ Database implementation for older installs (see "What is still on Firebase").
 - Channel documents use `channels/<channelId>/<kind>/<doc>`. The relay validates paths and sizes.
   The NoSQL table `squeak_docs` uses `channels/<channelId>/<kind>` as its partition key and the document ID as
   its sort key. Channel payloads are sealed by the devices.
-- Data Streams wakes watchers after writes. Clients read through the store and poll as a fallback.
+- Wake-ups reach the daemon from `squeak-live` (hosted Macs) or the safety poll; the relay's Data Streams still serve old Macs and the iPhone. Clients read through the store.
 - Kind sets come from `kinds.json` plus the generated `kind-tags.json`, read by `squeak_relay/kinds.js` (`FEED_KINDS`,
   `POND_KINDS`, `WRITE_SCOPE_KINDS`, `RELAY_OWNED_KINDS`, `ROOM_KINDS`, `NO_KEY_PUT_KINDS`). Never write a kind list by hand in
   another relay file. The Pond id and email shapes and `normEmail` come from the generated `ids.js`; partition and table
@@ -325,8 +325,7 @@ Code: `cloud/catalyst-relay/live/` (own folder, shares only the relay's modules)
   each Pond once. Live again: no poll. The old shared `squeak_notice` channel and `/token` are unchanged for the iPhone app.
 - **Wired (issue #130).** A hosted Mac's `CatalystStore` starts one `LiveClient` with its first watcher when `SQUEAK_LIVE_URL`
   names `squeak-live` (https, or http on this machine). It takes `FeedMirror.cursors`; a notice reads `/changes` and wakes the
-  watchers of that Pond, which list through the mirror as before. With it set, the store's own Data Streams socket stays
-  closed; unset, the old notice path runs unchanged. The daemon computes one connection state per Pond and overall
+  watchers of that Pond, which list through the mirror as before. The store has no Data Streams socket, `StreamHub`, `token()` or `socket` option any more (#839). The daemon computes one connection state per Pond and overall
   (`src/flotilla/connection.ts`): `live`, `reconnecting` (stream down or cloud unreadable) or `owner-offline` (Owner's presence,
   never shown to the Owner; it also carries `waiting`, "<Owner> will see this when their Mac is back", for a Member's ask, which waits durably in the relay's `rposts` with no expiry, tested at 25 h in `room-cloud.test.ts`), on `PondSummary.connection` and `PondView.connection`, and `connection` beside `ponds` in
   `GET /ponds`. The Mac draws it (Dashboard state line, Room header) and works out nothing. Leave is done only when the cloud
@@ -343,8 +342,13 @@ Code: `cloud/catalyst-relay/live/` (own folder, shares only the relay's modules)
   opens the stream for the channels it is given, answers each notice with one `GET /changes?pond=<channel>&since=<cursor>`,
   drops a seq at or below its cursor (the handover's second stream), and then wakes whoever re-reads what it shows; a feed it
   cannot read still wakes them, and with no stream it wakes them on the old poll. The webapp has no own-Mac screen yet, so
-  nothing calls it; the legacy guest client under `cloud/catalyst-relay/client/js` is untracked (#133) and not wired. Without
-  a live URL the old `/token` socket and poll run unchanged (the iPhone and old builds still use `/token` and `squeak_notice`, which stay).
+  nothing calls it; the legacy guest client under `cloud/catalyst-relay/client/js` is untracked (#133) and not wired. The daemon
+  no longer opens a Data Streams socket at all (ADR 0012, #839; the iPhone and old builds still use `/token` and `squeak_notice`, which stay).
+- **A daemon store without live (#839).** Three cases: `SQUEAK_LIVE_URL=off` or an unusable URL on a hosted Mac, a relay-key store
+  (a self-hosted or other non-hosted Catalyst relay, which has no `squeak-live` and no hosted keys), and a pond-scoped store
+  with no `live.macKey`. `squeak-live` is used exactly when the location is Squeak's hosted relay (its key is the Mac key
+  `squeak-live` takes); every other store is woken by the safety poll alone (60 s, `watch`'s `pollMs`), with no Data Streams
+  socket and no token call. A Mac that turns live off is therefore slower, never stale.
 - **Per-instance budget (estimate, not measured).** The channel rides the device's one stream, so it adds no stream for a
   device that already opens one; a web tab that watches only its own Mac is a new stream. A stream is open about 40 s of a
   35 s cycle, so a device averages 1.15 streams and peaks at 2. With 100 concurrent requests per instance and some headroom

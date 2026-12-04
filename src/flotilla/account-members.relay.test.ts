@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { CatalystStore, type StreamSocket } from "../cloud/catalyst-store.js";
+import { CatalystStore } from "../cloud/catalyst-store.js";
 import { createCloudStore } from "../cloud/config.js";
 import { FlotillaBridge } from "./bridge.js";
 import { randomId } from "./crypto.js";
@@ -47,7 +47,6 @@ function memoryStore() {
 
 /** Catalyst Data Streams in memory: `publish` reaches every open fake socket subscribed with a token for that channel. */
 class MemoryStreams {
-  readonly sockets = new Set<FakeSocket>();
   readonly published: Array<[string, string]> = [];
   private n = 0;
   deps = {
@@ -55,36 +54,9 @@ class MemoryStreams {
     pondChannelId: async () => null,
     publish: async (id: string, text: string) => {
       this.published.push([id, text]);
-      for (const s of this.sockets) if (s.channel === id) s.deliver(text, ++this.n);
     },
     token: async (id: string, name: string) => ({ url: "in1-dms.zoho.in", key: `${id}|${name}`, "wss-id": "w1" }),
   };
-  socket = (url: string): StreamSocket => new FakeSocket(this, url);
-}
-
-class FakeSocket implements StreamSocket {
-  onopen: ((e: unknown) => void) | null = null;
-  onmessage: ((e: { data: unknown }) => void) | null = null;
-  onclose: ((e: unknown) => void) | null = null;
-  onerror: ((e: unknown) => void) | null = null;
-  readonly channel: string;
-  constructor(
-    private readonly hub: MemoryStreams,
-    url: string,
-  ) {
-    this.channel = decodeURIComponent(new URL(url).searchParams.get("key") ?? "").split("|")[0]!;
-    hub.sockets.add(this);
-    setTimeout(() => this.onmessage?.({ data: JSON.stringify({ mtype: "0" }) }), 0);
-  }
-  send(): void {}
-  close(): void {
-    this.hub.sockets.delete(this);
-  }
-  deliver(text: string, n: number): void {
-    this.onmessage?.({
-      data: JSON.stringify({ mtype: "650", msg: { opr: "event", data: { data: text, streamingId: String(n) } } }),
-    });
-  }
 }
 
 interface TestUser {
@@ -186,7 +158,7 @@ async function mac(user: TestUser, options: DeviceOptions = {}) {
   };
   const service = new FlotillaService({
     account,
-    store: createCloudStore(location, { fetch: doFetch, socket: streams.socket }),
+    store: createCloudStore(location, { fetch: doFetch }),
     supportDir: dir,
     nest,
     location,
@@ -200,11 +172,10 @@ async function mac(user: TestUser, options: DeviceOptions = {}) {
           baseUrl: at.relayUrl,
           pondToken,
           fetch: doFetch,
-          socket: streams.socket,
         });
       }
       if (!("relayKey" in at)) throw new Error("This pond has no access on this Mac yet.");
-      return createCloudStore(at as typeof location, { fetch: doFetch, socket: streams.socket });
+      return createCloudStore(at as typeof location, { fetch: doFetch });
     },
   });
   const host = new FakeHost();
@@ -518,7 +489,6 @@ describe("members are accounts: what must not attach", () => {
           baseUrl: (loc as any).relayUrl,
           pondToken: pondToken!,
           fetch: doFetch,
-          socket: streams.socket,
         }),
     });
     await admitMember(A.service, anon, pond.id, "member");

@@ -161,11 +161,10 @@ export function activeLocation(config: CloudConfig | null, envDatabaseUrl: strin
 
 export interface CloudStoreDeps {
   fetch?: CatalystStoreOptions["fetch"];
-  socket?: CatalystStoreOptions["socket"];
   envDatabaseUrl?: string | null;
   /** A hosted store's key was refused (revoked): the daemon goes back to needing sign-in. */
   onUnauthorized?: () => void;
-  /** `squeak-live`'s base URL (default `SQUEAK_LIVE_URL`); a hosted Mac only. Absent: the old notice path. */
+  /** `squeak-live`'s base URL (default `SQUEAK_LIVE_URL`); a hosted Mac only. Absent: the safety poll alone. */
   liveUrl?: string | null;
   /** Hears the live stream's state: "live" or "reconnecting". */
   onLiveState?: (state: "live" | "reconnecting") => void;
@@ -232,6 +231,5 @@ export function createCloudStore(from: CloudLocation | CloudConfig, deps: CloudS
     ...(location.hosted ? { macKey: location.relayKey } : { relayKey: location.relayKey }),
     ...(deps.onUnauthorized && location.hosted ? { onUnauthorized: deps.onUnauthorized } : {}),
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
-    ...(deps.socket ? { socket: deps.socket } : {}),
   });
 }

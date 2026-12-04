@@ -426,7 +426,7 @@ export interface SyncStats {
   refreshes: number;
   /** Calls to the relay (get, set, list, delete) made for ponds. */
   relayCalls: number;
-  /** Data Streams notices that reached a pond's watch. */
+  /** Live notices that reached a pond's watch. */
   streamEvents: number;
   /** Notices skipped as the echo of this Mac's own write. */
   skippedOwnEcho: number;
