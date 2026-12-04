@@ -37,6 +37,9 @@ public enum RoomSearch {
         for item in items {
             switch item {
             case .day, .unread: break
+            case .work(let w):
+                let c = w.card
+                if [c.title, c.outcome ?? "", c.duck.name, c.askedBy.name].contains(where: { matches($0, needle: n) }) { out.append(RoomSearchMatch(target: w.id, kind: .task)) }
             case .system(let s): if let kind = lineKind(s, n) { out.append(RoomSearchMatch(target: s.id, kind: kind)) }
             case .group(let g):
                 for (i, m) in g.messages.enumerated() {

@@ -803,6 +803,13 @@ milestones has `url: ""`).
   Running swift test…", "Needs you: approval", "Done · PR #214 merged", "Failed: <reason>", "Idle · 2d. Mention to wake".
 - The Swift side decodes `macos/Tests/SqueakMacCoreTests/Fixtures/room-v3/work-cards.json`, written by the real builder:
   `UPDATE_FIXTURES=1 npx vitest run src/native/room-work-card.test.ts`.
+- Mac (lane D): `RoomTask.card` decodes leniently (`RoomWorkCard.swift`: an unknown status reads Waiting, an unknown moment none).
+  `WorkCardPresentation` (Core) decides the words, sections, buttons and stamps; `RoomMessages.build` puts the card in the feed as
+  `RoomItem.work` (id `w:<taskId>`) at its post's row and drops that post's own row (a card that arrives before its post goes last
+  and moves to the post's place once, when the post first arrives). `RoomFeed.upsert(job:)` keeps the newest `version` per card.
+  `RoomWorkFold` folds settled cards to a line except the newest unread. `RecipientChip` is the composer's "To Room / To Pip ·
+  new work / To Pip · answering" rule. `GET .../room/away` is `AwayDigest` (`RoomClient.away`): the header is the first feed row.
+  Actions go through the Task route: `answer`, `allow`/`deny` with a `requestId`, `ship`, `changes`, `retry` (`RoomTaskAction`).
 
 ### Ducks
 

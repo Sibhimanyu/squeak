@@ -320,6 +320,7 @@ public enum RoomUnread {
         return switch item {
         case .group(let g): g.author.kind == .me ? 0 : g.messages.filter { isNew($0.at) }.count
         case .system(let s): isNew(s.at) ? 1 : 0
+        case .work(let w): isNew(w.at) ? 1 : 0
         case .day, .unread: 0
         }
     }

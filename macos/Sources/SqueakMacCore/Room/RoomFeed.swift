@@ -114,6 +114,12 @@ public struct RoomFeed: Sendable, Equatable {
     /// place. An older copy never overwrites a newer one; any copy that lands ends the pending action and its refusal.
     public mutating func upsert(job: RoomTask) {
         if let i = jobs.firstIndex(where: { $0.id == job.id }) {
+            // Room v3: a card keeps its newest `version`; a duplicate or an older copy changes nothing (not even the pending action).
+            if let held = jobs[i].card, let incoming = job.card, incoming.version <= held.version { return }
+            if jobs[i].card != nil, job.card != nil {
+                jobs[i] = job; jobLocal[job.id] = nil
+                return
+            }
             if job.updatedAt >= jobs[i].updatedAt {
                 jobs[i] = job; jobLocal[job.id] = nil
                 if job.state != .waiting { jobPlace[job.id] = nil; taskExcluded[job.id] = nil }
@@ -146,7 +152,7 @@ public struct RoomFeed: Sendable, Equatable {
         case .go, .newThread, .allow:
             guard let t = jobs.first(where: { $0.id == taskId }) else { return nil }
             return RoomTasks.messageIdsToSend(for: t, excluded: taskExcluded[taskId] ?? [])
-        case .drop, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode: return nil
+        case .drop, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode, .answer, .allowRequest, .denyRequest, .ship, .changes, .retry: return nil
         }
     }
 
@@ -154,7 +160,7 @@ public struct RoomFeed: Sendable, Equatable {
     public func placeToSend(jobId: String, action: RoomTaskAction) -> RoomTaskPlace? {
         switch action {
         case .go, .newThread, .allow: return jobPlace[jobId] ?? jobs.first { $0.id == jobId }?.place
-        case .drop, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode: return nil
+        case .drop, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode, .answer, .allowRequest, .denyRequest, .ship, .changes, .retry: return nil
         }
     }
 
