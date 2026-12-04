@@ -354,11 +354,23 @@ export class HookIngressServer {
       }
       const deadline = Date.now() + (this.options.stateWaitMs ?? 25000);
       const step = Math.max(50, this.options.stateTtlMs ?? 750);
+      // Between changes a waiter sleeps for the assembler's safety net, not every TTL; an invalidation wakes it in `step`.
+      const idle = Math.max(step, state.safetyNetMs);
       let timer: NodeJS.Timeout | null = null;
+      let woken = false;
+      let unsubscribe: (() => void) | null = null;
       const release = (): void => {
         if (timer) clearTimeout(timer);
         timer = null;
+        unsubscribe?.();
+        unsubscribe = null;
         this.stateWaiters.delete(release);
+      };
+      const wake = (): void => {
+        if (woken || timer === null) return;
+        woken = true;
+        clearTimeout(timer);
+        timer = setTimeout(check, step);
       };
       const check = (): void => {
         if (response.writableEnded || response.destroyed) {
@@ -374,7 +386,8 @@ export class HookIngressServer {
             response.end(changed ? now.body : undefined);
             return;
           }
-          timer = setTimeout(check, step);
+          woken = false;
+          timer = setTimeout(check, Math.min(idle, Math.max(50, deadline - Date.now())));
         } catch {
           release();
           respond(response, 500, "state unavailable");
@@ -382,6 +395,7 @@ export class HookIngressServer {
       };
       this.stateWaiters.add(release);
       response.on("close", release);
+      unsubscribe = state.onInvalidated(wake);
       timer = setTimeout(check, step);
     } catch (error) {
       logger.warn("fleet state serialisation failed", {

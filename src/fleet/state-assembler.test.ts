@@ -25,6 +25,39 @@ describe("StateAssembler", () => {
     expect(onBuilt).toHaveBeenCalledTimes(2);
   });
 
+  it("with a safety net, a clean cache is reused past the TTL; invalidate or the net forces a rebuild", () => {
+    let now = 0;
+    const read = vi.fn(() => ({ v: 1 }));
+    const assembler = StateAssembler.fromReader(read, { now: () => now, staleAfterMs: 3000 });
+    assembler.entry();
+    now = 2999;
+    assembler.entry();
+    expect(read).toHaveBeenCalledTimes(1);
+    assembler.invalidate();
+    now = 3500; // dirty: rebuilt as soon as the TTL allows
+    assembler.entry();
+    expect(read).toHaveBeenCalledTimes(2);
+    now = 3500 + 2999;
+    assembler.entry();
+    expect(read).toHaveBeenCalledTimes(2);
+    now = 3500 + 3000;
+    assembler.entry();
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
+  it("invalidate notifies listeners, and a throwing listener does not stop the signal", () => {
+    const assembler = StateAssembler.fromReader(() => ({}));
+    const seen = vi.fn();
+    assembler.onInvalidated(() => {
+      throw new Error("x");
+    });
+    const off = assembler.onInvalidated(seen);
+    assembler.invalidate();
+    off();
+    assembler.invalidate();
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+
   it("gives a changed body a new ETag, and ignores a throwing onBuilt", () => {
     let now = 0;
     let value = "a";

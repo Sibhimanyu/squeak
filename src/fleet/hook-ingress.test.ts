@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { HookIngressServer } from "./hook-ingress.js";
+import { StateAssembler } from "./state-assembler.js";
 import { ChatPresetsStore } from "./chat-presets.js";
 import { defaultNotifySettings, NotifySettingsStore } from "./notify-settings.js";
 import { renderHookScript } from "./hook-install.js";
@@ -285,6 +286,42 @@ describe("local state endpoint", () => {
       const etag = (await fetch(url)).headers.get("etag")!.replace(/"/g, "");
       const res = await fetch(`${url}?wait=${etag}`);
       expect(res.status).toBe(304);
+    });
+
+    it("with a signalling assembler, an idle waiter does not rebuild every TTL, and an invalidation wakes it", async () => {
+      let n = 0;
+      let builds = 0;
+      const assembler = StateAssembler.fromReader(
+        () => {
+          builds++;
+          return { n };
+        },
+        { ttlMs: 50, staleAfterMs: 60_000 },
+      );
+      const dir = makeDir();
+      const port = await freePort();
+      const server = new HookIngressServer({
+        port,
+        tokenPath: path.join(dir, "hook-token"),
+        onEvent: () => undefined,
+        state: assembler,
+        stateTtlMs: 50,
+        stateWaitMs: 5000,
+      });
+      await server.start();
+      servers.push(server);
+      const url = `http://127.0.0.1:${port}/state`;
+      const etag = (await fetch(url)).headers.get("etag")!.replace(/"/g, "");
+      const held = fetch(`${url}?wait=${etag}`);
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      expect(builds).toBe(1); // twelve TTLs passed with a waiter held: no rebuild, nothing was dirty
+      n = 1;
+      assembler.invalidate();
+      const res = await held;
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { n: number }).n).toBe(1);
+      expect(builds).toBe(2);
+      expect(res.headers.get("access-control-allow-origin")).toBeNull();
     });
 
     it("a plain GET with no validator still gets the whole body (older clients)", async () => {

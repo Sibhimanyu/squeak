@@ -173,6 +173,8 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
       pondIdOf: options.pondIdOf,
     }),
     {
+      // Rebuilt when a source signals (a snapshot, a hook event); slices nothing signals are at most this stale.
+      staleAfterMs: 3000,
       onBuilt: () => {
         // Git remotes are read for what renders, off this request; the next read has them.
         if (options.projects) {
@@ -182,10 +184,15 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
     },
   );
 
+  monitor.onSnapshot(() => state.invalidate());
+
   const ingress = new HookIngressServer({
     port: options.hookPort,
     tokenPath: defaultHookInstallPaths(options.supportDir).tokenPath,
-    onEvent: (event) => monitor.ingestHookEvent(event),
+    onEvent: (event) => {
+      monitor.ingestHookEvent(event);
+      state.invalidate();
+    },
     ...(options.acceptHooks ? { acceptEvents: options.acceptHooks } : {}),
     onSpawn: async (sessionId, hookPid) => {
       if (await spawnParents.observeHook(sessionId, hookPid)) void monitor.refresh();
