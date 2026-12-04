@@ -134,6 +134,7 @@ public struct DuckMachine: Sendable, Equatable {
 
 /// One frame of the duck's transform; the keyframes are the approved mock's (docs/mocks/2026-12-01/desk-surfaces).
 public struct DuckFrame: Sendable, Equatable {
+    public var offsetX: Double = 0
     public var offsetY: Double = 0
     public var rotation: Double = 0
     public var scaleX: Double = 1
@@ -142,6 +143,19 @@ public struct DuckFrame: Sendable, Equatable {
     public var blink: Double = 0
     /// Two ripples, each 0...1 through its life (empty when not paddling).
     public var ripples: [Double] = []
+
+    public init() {}
+
+    /// This frame with the person's interaction layered on: offsets and rotation add, scales multiply.
+    public func adding(_ i: DuckFrame) -> DuckFrame {
+        var f = self
+        f.offsetX += i.offsetX
+        f.offsetY += i.offsetY
+        f.rotation += i.rotation
+        f.scaleX *= i.scaleX
+        f.scaleY *= i.scaleY
+        return f
+    }
 }
 
 extension DuckMotion {

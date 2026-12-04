@@ -29,6 +29,27 @@ final class FloatingDuckController: NSObject {
     /// Bumped when the person looks (clicks the duck): the view stops hopping until something new needs them.
     private(set) var seenCount = 0
     func looked() { seenCount += 1 }
+    /// Pointer reactions (lean, squish, tilt, wobble); the rules and keyframes live in `DuckInteraction`.
+    private(set) var interaction = DuckInteraction()
+
+    private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// A click: the squish plays, then the duck opens the session menu as it always has.
+    func activate() {
+        interaction.clicked(now: Date())
+        let delay = DuckInteraction.actionDelay(reduceMotion: reduceMotion)
+        guard delay > 0 else { open(); return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            self?.open()
+        }
+    }
+
+    private func open() { looked(); MenuBarController.shared.toggle() }
+    func hovered(offsetX: Double) { interaction.hover(offsetX: offsetX, now: Date()) }
+    func hoverEnded() { interaction.hoverEnded(now: Date()) }
+    func dragged(dx: Double) { interaction.dragMoved(dx: dx, now: Date()) }
+    func dragReleased() { interaction.dragEnded(now: Date()) }
 
     func start(model: AppModel) {
         guard !model.demoMode, !model.captureMode else { return }
@@ -143,7 +164,9 @@ final class FloatingDuckController: NSObject {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.setAccessibilityLabel("Squeak floating duck")
         let content = FloatingDuckHostingView(rootView: FloatingDuckView(controller: self).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
-        content.onClick = { [weak self] in self?.looked(); MenuBarController.shared.toggle() }
+        content.onClick = { [weak self] in self?.activate() }
+        content.onDragMoved = { [weak self] dx in self?.dragged(dx: dx) }
+        content.onDragReleased = { [weak self] in self?.dragReleased() }
         content.onDragEnded = { [weak self, weak p] in
             if let p { self?.savePosition(p.frame.origin) }
         }
@@ -175,6 +198,9 @@ final class FloatingDuckController: NSObject {
 private final class FloatingDuckHostingView<Content: View>: NSHostingView<Content> {
     var onClick: (() -> Void)?
     var onDragEnded: (() -> Void)?
+    var onDragMoved: ((Double) -> Void)?
+    var onDragReleased: (() -> Void)?
+    private var lastDragX: CGFloat?
     private var mouseDownPoint: NSPoint?
     private var windowOrigin: NSPoint?
     private var isDragging = false
@@ -217,6 +243,8 @@ private final class FloatingDuckHostingView<Content: View>: NSHostingView<Conten
             isDragging = true
         }
         window?.setFrameOrigin(NSPoint(x: origin.x + delta.x, y: origin.y + delta.y))
+        onDragMoved?(Double(delta.x - (lastDragX ?? delta.x)))
+        lastDragX = delta.x
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -228,7 +256,9 @@ private final class FloatingDuckHostingView<Content: View>: NSHostingView<Conten
         mouseDownPoint = nil
         windowOrigin = nil
         isDragging = false
+        lastDragX = nil
         if didDrag {
+            onDragReleased?()
             onDragEnded?()
         } else if bounds.contains(convert(event.locationInWindow, from: nil)) {
             onClick?()
@@ -244,6 +274,8 @@ private struct FloatingDuckView: View {
     @State private var machine = DuckMachine()
     /// A hop is playing: the timeline only runs for that second.
     @State private var hopping = false
+    /// A pointer reaction is mid-flight (or a drag is held): the timeline runs until `DuckInteraction.busyUntil`.
+    @State private var reacting = false
 
     /// The daemon's mood word (`/state.deskGlance.mood`); offline when the daemon cannot be reached at all.
     private var mood: DeskMood { DuckMachine.effectiveMood(model.deskGlance, connected: model.isConnected) }
@@ -252,8 +284,7 @@ private struct FloatingDuckView: View {
 
     var body: some View {
         Button {
-            controller.looked()
-            MenuBarController.shared.toggle()
+            controller.activate()
         } label: {
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animating)) { context in
                 duck(at: context.date)
@@ -265,6 +296,13 @@ private struct FloatingDuckView: View {
         .help("Click to open Squeak’s session menu. Drag to move the duck.")
         .accessibilityLabel(accessibilityLabel)
         .task(id: Feed(mood: mood, count: needsYou)) { await follow() }
+        .task(id: controller.interaction.revision) { await settleReaction() }
+        .onContinuousHover { phase in
+            switch phase {
+            case .active(let p): controller.hovered(offsetX: Double(p.x - 44))
+            case .ended: controller.hoverEnded()
+            }
+        }
         .onChange(of: controller.seenCount) { machine.markSeen() }
         .squeakContextMenu {
             Button(controller.isEnabled ? "Hide Floating Duck" : "Show Floating Duck") { controller.toggle() }
@@ -277,6 +315,7 @@ private struct FloatingDuckView: View {
     /// Only moods that move need a timeline; a hop needs one just while it plays.
     private var animating: Bool {
         if reduceMotion { return false }
+        if reacting { return true }
         switch mood {
         case .idle, .working, .finished: return true
         case .needsYou: return hopping
@@ -298,11 +337,21 @@ private struct FloatingDuckView: View {
         }
     }
 
+    /// Keeps the timeline running while a reaction plays, then lets it pause.
+    private func settleReaction() async {
+        guard let until = controller.interaction.busyUntil(now: Date()) else { reacting = false; return }
+        reacting = true
+        guard until != .distantFuture else { return }
+        try? await Task.sleep(for: .seconds(max(0.01, until.timeIntervalSinceNow) + 0.05))
+        if !Task.isCancelled { reacting = false }
+    }
+
     private func duck(at date: Date) -> some View {
         let pose = machine.pose(now: date, reduceMotion: reduceMotion)
         let frame = DuckMotion.frame(
             pose.motion, t: date.timeIntervalSinceReferenceDate, glyphTime: TideMotion.clock(date),
             sinceHop: machine.hopStartedAt.map { date.timeIntervalSince($0) }, blinks: pose.blinks)
+            .adding(controller.interaction.frame(now: date, reduceMotion: reduceMotion))
         return ZStack {
             // One sprite at a time; a change cross-fades (the whole of Reduce Motion).
             sprite(pose.sprite, frame: frame, dimmed: pose.dimmed)
@@ -345,7 +394,7 @@ private struct FloatingDuckView: View {
         }
         .scaleEffect(x: frame.scaleX, y: frame.scaleY, anchor: UnitPoint(x: 0.5, y: 0.9))
         .rotationEffect(.degrees(frame.rotation), anchor: UnitPoint(x: 0.5, y: 0.9))
-        .offset(y: frame.offsetY)
+        .offset(x: frame.offsetX, y: frame.offsetY)
     }
 
     private var accessibilityLabel: String {
