@@ -165,15 +165,12 @@ import Testing
     private func duck(_ id: String, open: Bool, at: Int64) -> PondDuck { PondDuck(id: id, name: id, isOpen: open, lastActiveAt: at) }
     private func openIds(_ ducks: [PondDuck]) -> [String] { RoomRoster.roster(ducks).open.map(\.id) }
 
-    /// The brief's first test: Open A and B, Closed C. The Duck tabs are the Open ones in the roster's order (newest first), and a
-    /// saved Duck tab for C (an old `tabs.pond.<id>` key) does not come back, while the saved file tab does.
-    @Test func duckTabsAreTheRostersOpenDucksAndASavedClosedDuckDoesNotComeBack() {
+    /// Open A and B, Closed C: a saved Duck tab for C (an old `tabs.pond.<id>` key) does not come back, while the saved file tab does.
+    @Test func aSavedDuckTabDoesNotComeBackAndTheFileDoes() {
         let d = defaults()
         let old = #"{"tabs":[{"kind":"duck","id":"C"},{"kind":"file","id":"/f"},{"kind":"duck","id":"A"}],"current":{"kind":"duck","id":"C"},"preview":{"kind":"duck","id":"C"}}"#
         d.set(Data(old.utf8), forKey: TabStore.defaultsKey("p"))
         let store = TabStore(restoring: d)
-        let ids = openIds([duck("A", open: true, at: 20), duck("B", open: true, at: 30), duck("C", open: false, at: 40)])
-        #expect(store.duckTabs(openIds: ids) == ["B", "A"])
         #expect(store.tabs("p") == [.file("/f")])
         #expect(store.current("p") == nil)
         #expect(store.previewTab("p") == nil)
@@ -188,29 +185,6 @@ import Testing
         let saved = try #require(d.data(forKey: TabStore.defaultsKey("p")))
         #expect(!String(decoding: saved, as: UTF8.self).contains("duck"))
         #expect(TabStore(restoring: d).tabs("p") == [.file("/f")])
-    }
-
-    @Test func closingADuckTabHidesItForThisRunAndReportsTheNeighbour() {
-        var store = TabStore()
-        let shown = ["A", "B", "C"]
-        #expect(store.closeDuck("B", shown: shown) == "C")
-        #expect(store.duckTabs(openIds: shown) == ["A", "C"])
-        #expect(store.closeDuck("C", shown: ["A", "C"]) == "A")
-        #expect(store.closeDuck("A", shown: ["A"]) == nil)
-        #expect(store.duckTabs(openIds: shown).isEmpty)
-        // Nothing of it is saved: a relaunch shows every Open Duck again.
-        let d = defaults()
-        store.save(pond: "p", to: d)
-        #expect(TabStore(restoring: d).duckTabs(openIds: shown) == shown)
-    }
-
-    @Test func aHiddenDuckShowsAgainWhenOpenedOrOnceTheRosterStopsListingItOpen() {
-        var store = TabStore()
-        store.closeDuck("A", shown: ["A"]); store.closeDuck("B", shown: ["B"])
-        store.open(.duck("A"), in: "p")
-        #expect(store.duckTabs(openIds: ["A", "B"]) == ["A"])
-        store.reconcileDucks(open: ["A"])          // the daemon closed B: it is forgotten here
-        #expect(store.duckTabs(openIds: ["A", "B"]) == ["A", "B"])
     }
 
     @Test func filesKeepTheirOwnOrderWhileDucksFollowTheRoster() {

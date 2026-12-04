@@ -48,10 +48,10 @@ private actor Spy: DuckOpenSetting {
     }
 
     @Test func aFailedCloseShowsTheTabAgain() {
-        var s = TabStore()
-        s.hideDuck("A")
-        s.showDuck("A")
-        #expect(s.duckTabs(openIds: ["A", "B"]) == ["A", "B"])
+        var o = WorkbenchTabs.Overlay()
+        o.closeRequested("A")
+        o.cancel("A")
+        #expect(!o.hides("A"))
     }
 
     // 08.4: opening a Duck's chat from anywhere sets it Open.

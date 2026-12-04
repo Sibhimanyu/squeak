@@ -12,19 +12,10 @@ public struct PondWorkspaceStrip: Equatable, Sendable {
         self.items = items
     }
 
-    /// The strip's order: each open Duck stays where it was opened (the host's `openedAt`), a new or re-opened one lands on
-    /// the right, and activity never moves a tab. Ducks with no time keep the roster's order after those with one.
+    /// The strip's order is the daemon's open order (`WorkbenchTabs.ordered`).
     public static func inOpenedOrder(_ roster: DuckRoster) -> DuckRoster {
         var out = roster
-        let ranked = roster.open.enumerated().sorted { a, b in
-            switch (a.element.openedAt, b.element.openedAt) {
-            case let (x?, y?) where x != y: return x < y
-            case (_?, nil): return true
-            case (nil, _?): return false
-            default: return a.offset < b.offset
-            }
-        }
-        out.open = ranked.map(\.element)
+        out.open = WorkbenchTabs.ordered(open: roster.open)
         return out
     }
 
@@ -34,25 +25,7 @@ public struct PondWorkspaceStrip: Equatable, Sendable {
     /// then the opened items. `activity` is the open Duck's current step ("editing auth.ts"), which only that Duck knows.
     /// A Duckling's pill follows its parent Duck's tab (`ducklings` has the host's record of each, by tab); the other items follow all Ducks.
     public func tabs(activity: String? = nil, ducklings: [TabItem: Duckling] = [:], status: (DuckRowAvatar) -> ChatStatus? = { _ in nil }, now: Date = Date()) -> [PondStripTab] {
-        func pill(_ item: TabItem) -> PondStripTab {
-            guard item.kind == .duckling else { return PondStripTab(item: item, duck: nil, closable: true, title: nil, status: nil) }
-            let parent = item.parentDuck.flatMap { id in row.ducks.first { $0.id == id } }
-            return PondStripTab(
-                item: item, duck: nil, closable: true, title: PondDucklingTab.title(ducklings[item]),
-                status: PondDucklingTab.status(parent: parent?.name, duckling: ducklings[item], now: now))
-        }
-        var out: [PondStripTab] = []
-        for duck in row.ducks {
-            out.append(PondStripTab(
-                item: .duck(duck.id), duck: duck, closable: !duck.isOpen || PondTabStatus.canClose(status: status(duck)),
-                title: PondTabStatus.title(for: duck),
-                status: PondTabStatus.fullLine(for: duck, status: status(duck), activity: duck.id == row.selectedDuck ? activity : nil)))
-            out += items.filter { $0.kind == .duckling && $0.parentDuck == duck.id }.map(pill)
-        }
-        let placed = Set(out.map(\.item))
-        let rest = items.filter { !placed.contains($0) }
-        // A Duckling whose parent is not in the row follows the Ducks, before the other items.
-        return out + (rest.filter { $0.kind == .duckling } + rest.filter { $0.kind != .duckling }).map(pill)
+        WorkbenchTabs.tabs(ducks: row.ducks, selectedDuck: row.selectedDuck, items: items, activity: activity, ducklings: ducklings, status: status, now: now)
     }
     private var order: [TabItem] { tabs().compactMap { $0.duck.map { !$0.opensChat } == true ? nil : $0.item } }
     private var selection: TabItem? { currentItem ?? row.selectedDuck.map(TabItem.duck) }
