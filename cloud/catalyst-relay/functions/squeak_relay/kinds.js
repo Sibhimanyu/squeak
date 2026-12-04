@@ -13,6 +13,8 @@ const tagged = (tag) => {
 const ALL_KINDS = new Set(KIND_LIST);
 /** Kinds stamped into the Pond feed. */
 const FEED_KINDS = tagged("feed");
+/** Kinds of the Mac's own channel that are stamped into that channel's change feed (metadata only) and announced on `squeak-live`. */
+const CHANNEL_FEED_KINDS = tagged("channel-feed");
 /** Kinds that belong to Ponds; every other kind is the iPhone's, the voice add-on's or history. */
 const POND_KINDS = tagged("pond");
 /** What a guest's pond token may write. */
@@ -27,6 +29,7 @@ const NO_KEY_PUT_KINDS = tagged("no-key-put");
 module.exports = {
   ALL_KINDS,
   FEED_KINDS,
+  CHANNEL_FEED_KINDS,
   POND_KINDS,
   WRITE_SCOPE_KINDS,
   RELAY_OWNED_KINDS,

@@ -17,6 +17,8 @@ function createLiveNotices(streams, log = () => undefined) {
   return {
     /** A change was stamped with `seq`. */
     notice: (pond, seq, kind) => send({ t: "n", pond, seq, kind }),
+    /** A write in a Mac's own channel was stamped with `seq` (kind only, no content): the devices subscribed to that channel re-read its feed. */
+    channel: (channel, seq, kind) => send({ t: "cn", channel, seq, kind }),
     /** An invitation changed for this account (or, before it has one, for `e-<hash of the address>`): its devices re-read their invitations. Carries no content. */
     invites: (user) => send({ t: "inv", user }),
     /** An account left or was removed: its subscriptions to the Pond close at once. */

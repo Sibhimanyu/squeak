@@ -250,6 +250,27 @@ Code: `cloud/catalyst-relay/live/` (own folder, shares only the relay's modules)
   never shown to the Owner; it also carries `waiting`, "<Owner> will see this when their Mac is back", for a Member's ask, which waits durably in the relay's `rposts` with no expiry, tested at 25 h in `room-cloud.test.ts`), on `PondSummary.connection` and `PondView.connection`, and `connection` beside `ponds` in
   `GET /ponds`. The Mac draws it (Dashboard state line, Room header) and works out nothing. Leave is done only when the cloud
   confirms the account-level leave (503 with a sentence otherwise); remove and delete already answer after their cloud writes.
+- **The Mac's own channel (issue #838, ADR 0011).** The same stream can also name channels: `GET /live?channel=<id>` (it
+  combines with `pond=`). The own-Mac kinds tagged `channel-feed` (`state`, `commands`, `results`, `live`, and the `hist`
+  index) get a per-channel seq in the Pond's feed module (`feed.js`, `channelWrote` in `handler.js`), after the store write,
+  as metadata only: the row names the kind and document id and carries `doc: null`, so a live turn rewritten every few
+  seconds adds a few bytes, not a copy; the stored document is unchanged. Then one `{t:"cn", channel, seq, kind}` goes on the
+  internal bus and the service sends `event: notice {channel, seq, kind}`. Allowed for the account the Mac is linked to
+  (`maclinks`, or a channel one of its Macs claimed in `channel-owners`) and for that Mac's own key; anything else is listed in
+  `hello.refused`, subscribed to nothing (a successful `hello` also carries `channels`). Checks are cached 2 min like Pond
+  membership, so an unlink bites within that. The web side is `watchChannelLive` (`webapp/src/relay/channel-live.ts`, tested in `webapp/test/channel-live.test.ts`): it
+  opens the stream for the channels it is given, answers each notice with one `GET /changes?pond=<channel>&since=<cursor>`,
+  drops a seq at or below its cursor (the handover's second stream), and then wakes whoever re-reads what it shows; a feed it
+  cannot read still wakes them, and with no stream it wakes them on the old poll. The webapp has no own-Mac screen yet, so
+  nothing calls it; the legacy guest client under `cloud/catalyst-relay/client/js` is untracked (#133) and not wired. Without
+  a live URL the old `/token` socket and poll run unchanged (the iPhone and old builds still use `/token` and `squeak_notice`, which stay).
+- **Per-instance budget (estimate, not measured).** The channel rides the device's one stream, so it adds no stream for a
+  device that already opens one; a web tab that watches only its own Mac is a new stream. A stream is open about 40 s of a
+  35 s cycle, so a device averages 1.15 streams and peaks at 2. With 100 concurrent requests per instance and some headroom
+  for `/typing`, `/here` and `/presence`, plan for about 80 devices per instance (about 400 on five), fewer if handovers
+  cluster. Same-account web tabs and Macs add one each. Measure on Development before relying on it (ADR 0011, "Verify
+  before building"). Unbounded for now: the channel feed's metadata rows (a retention pass by cron belongs with ADR 0011
+  item 4), and one feed append (about three store calls) per own-channel write.
 
 Owner steps (nothing here is deployed; Development environment first):
 
