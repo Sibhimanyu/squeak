@@ -88,7 +88,7 @@ public enum RecipientChip {
         let typing = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let open = cards.compactMap { c -> Offer? in
             guard c.status == .asking, case .question(let requestId, _, _, _, let answered)? = c.moment, answered == nil else { return nil }
-            return Offer(duck: c.duck.name, cardId: c.id, requestId: requestId)
+            return Offer(duck: c.duck.name, cardId: c.actTaskId, requestId: requestId)
         }
         return Plan(base: room, newWorkFor: nil, offer: typing && open.count == 1 ? open[0] : nil)
     }

@@ -116,6 +116,12 @@ struct WorkCardView: View {
         let p = p
         VStack(alignment: .leading, spacing: 0) {
             header(p)
+            if !p.children.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(p.children.enumerated()), id: \.element.id) { i, line in childRow(line, card.children[i]) }
+                }
+                .padding(.leading, 40).padding(.trailing, 8).padding(.bottom, 8)
+            }
             let sections = p.sections
             if !sections.isEmpty || p.error != nil || p.note != nil {
                 VStack(alignment: .leading, spacing: 10) {
@@ -181,6 +187,25 @@ struct WorkCardView: View {
         case .failed: Lucide(.circleX, size: 15, color: Theme.negative)
         case .done: EmptyView()
         }
+    }
+
+    /// A split card's sub-Task: one quiet line (Duck, title, live step or outcome, steps). A press zooms that child's Duck chat.
+    private func childRow(_ line: WorkCardPresentation.ChildLine, _ child: WorkChild) -> some View {
+        Button { work.zoom(card.zooming(into: child)) } label: {
+            HStack(spacing: 8) {
+                DuckAvatar(sessionId: line.sessionId, size: 16)
+                Text(verbatim: line.duckName).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).fixedSize()
+                Text(verbatim: line.title).font(.system(size: 12)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
+                if let d = line.detail { Text(verbatim: d).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail) }
+                Spacer(minLength: 6)
+                Text(verbatim: line.steps).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.subtle).lineLimit(1).fixedSize()
+                markView(line.mark).frame(width: 18, height: 18).help(line.statusWord)
+            }
+            .padding(.horizontal, 6).frame(height: 24)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.squeakPlain)
+        .accessibilityLabel(line.spoken).accessibilityHint("Opens \(line.duckName)\u{2019}s chat")
     }
 
     // MARK: Sections
@@ -265,7 +290,7 @@ struct WorkCardView: View {
     private func sendFree(_ q: WorkCardPresentation.Question) {
         let words = freeText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, q.freeTextState == .idle else { return }
-        work.act(card.id, .answer(requestId: q.requestId, choice: nil, text: words))
+        work.act(card.actTaskId, .answer(requestId: q.requestId, choice: nil, text: words))
         freeText = ""
     }
 
@@ -390,7 +415,7 @@ struct WorkCardView: View {
     private func press(_ b: WorkCardPresentation.Button) {
         guard b.isEnabled else { return }
         switch b.kind {
-        case .act(let a): work.act(card.id, a)
+        case .act(let a): work.act(card.target(for: a), a)
         case .openURL(let u): if let url = URL(string: u), ["https", "http"].contains(url.scheme) { NSWorkspace.shared.open(url) }
         case .openChat(let id): work.openChat(id)
         case .askChanges: changesOpen.toggle()

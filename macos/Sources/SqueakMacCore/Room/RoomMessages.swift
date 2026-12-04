@@ -254,7 +254,9 @@ public enum RoomMessages {
         let jobTurns = Set(feed.jobs.compactMap { $0.handedTo.flatMap(RoomTasks.turnRowId) })
         // Room v3: a Task a Duck holds is one card that takes its post's place; the card's own first turn and the Task's old card
         // line are not drawn beside it.
-        let heldJobs = feed.jobs.filter { $0.card != nil }
+        // A sub-Task that arrives with a card of its own (a stale copy) is drawn by its parent's card, not as a second card.
+        let childIds = Set(feed.jobs.flatMap { $0.card?.children.map(\.taskId) ?? [] })
+        let heldJobs = feed.jobs.filter { $0.card != nil && !childIds.contains($0.id) }
         // A card sits by its own immutable time among the loaded rows, whether or not its post is loaded. One older than the oldest
         // loaded row (with older pages still to come) waits for them, then appears in place above the viewport.
         let oldestRowAt = feed.rows.map(\.post.at).filter { $0 > 0 }.min()
@@ -418,7 +420,7 @@ public enum RoomMessages {
         for job in shownJobs {
             guard let card = job.card else { continue }
             let at = cardAt(job, card)
-            let row = RoomWorkRow(card: card, at: at, local: feed.jobLocal[job.id], folded: false)
+            let row = RoomWorkRow(card: card, at: at, local: feed.jobLocal[job.id] ?? card.momentTaskId.flatMap { feed.jobLocal[$0] }, folded: false)
             entries.append(Entry(at: at, order: 1, content: .work(row)))
         }
         // "Make task" refused: no job exists yet, so the line hangs off the message.
