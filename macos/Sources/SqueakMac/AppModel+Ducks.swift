@@ -142,6 +142,8 @@ extension AppModel {
             let out = await DuckTabPolicy.setOpen(duckId: s.duckId, open: open, isHostMac: ref != nil, via: nativeHost)
             if out == .failed { showTab(ofDuck: tab) }
             if let ref { await RoomRosterStore.shared.model(for: ref.project).refresh(host: nativeHost) }
+            // The daemon answered and the roster was read after: that read decides, even if the Duck already woke again.
+            if !open, out == .sent { closeAnswered(ofDuck: tab) }
         }
     }
 

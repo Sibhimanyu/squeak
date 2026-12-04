@@ -1,15 +1,13 @@
 import Foundation
 
 /// The single owner of each Pond's file, artifact and item tabs. Nothing else computes a strip: the view draws `tabs(pond)` as
-/// it is. Duck tabs are not here: the daemon's Open Ducks of the Pond are the Duck tabs (ADR 0007), in the roster's order
-/// (`RoomRoster.roster(...).open`). A Duck is never stored, never saved, and an old saved Duck entry is ignored.
+/// it is. Duck tabs are not here: the daemon's Open Ducks of the Pond are the Duck tabs (ADR 0007), composed with these items
+/// by `WorkbenchTabs`. A Duck is never stored, never saved, and an old saved Duck entry is ignored.
 ///
 /// The rules (owner decisions T1 to T8):
 /// - A Pond with no saved list has an empty strip. Squeak never adds a tab by itself (no seeding from recency, the live
 ///   list or the open chat); a tab exists because the person opened it.
 /// - `open` switches to a tab that is already open (never a duplicate), else inserts the new one right after the current.
-/// - A Duck's tab is its Duck id, so it follows the Duck to its newest chat. Until closing sends the flag to the daemon
-///   (08.3b), a closed Duck tab is only hidden for this run (`hiddenDucks`); it is never saved.
 /// - A tab whose thing is gone closes itself (`prune`).
 /// - One list per Pond, keyed by the Pond's id (its native project id, never a name), persisted under one key per Pond and
 ///   restored as it was left. An empty key means the Pond is not known yet: nothing is opened or saved under it.
@@ -36,9 +34,6 @@ public struct TabStore: Equatable, Sendable {
     }
 
     private var ponds: [String: Strip] = [:]
-    /// Duck ids whose tab the person closed this run while the daemon still says Open. Memory only, never saved: it holds a
-    /// Duck only while the roster lists it Open (`reconcileDucks`), so a relaunch shows every Open Duck again.
-    private var hiddenDucks: Set<String> = []
     public init() {}
 
     // MARK: Reading
@@ -48,28 +43,6 @@ public struct TabStore: Equatable, Sendable {
     public func contains(_ tab: TabItem, in pond: String) -> Bool { ponds[pond]?.tabs.contains(tab) == true }
     public func previewTab(_ pond: String) -> TabItem? { ponds[pond]?.preview }
     public func isPreview(_ tab: TabItem, in pond: String) -> Bool { ponds[pond]?.preview == tab }
-
-    /// The Duck tabs of a Pond: the ids of its Open Ducks in the roster's order, less any closed this run. The store holds none.
-    public func duckTabs(openIds: [String]) -> [String] { openIds.filter { !hiddenDucks.contains($0) } }
-
-    /// Closes a Duck's tab for this run (nothing is saved) and returns the Duck to show next: its right neighbour among `shown`,
-    /// else the left one, else nil.
-    @discardableResult
-    public mutating func closeDuck(_ id: String, shown: [String]) -> String? {
-        hiddenDucks.insert(id)
-        guard let at = shown.firstIndex(of: id) else { return nil }
-        if shown.indices.contains(at + 1) { return shown[at + 1] }
-        return at > 0 ? shown[at - 1] : nil
-    }
-
-    /// Forgets every hidden Duck the roster no longer lists Open (closed or deleted there): when it opens again it shows.
-    public mutating func reconcileDucks(open ids: Set<String>) { hiddenDucks.formIntersection(ids) }
-
-    /// A Duck whose close the host refused: its tab shows again.
-    public mutating func showDuck(_ id: String) { hiddenDucks.remove(id) }
-
-    /// A Duck deleted or hidden at once, before the roster's next answer.
-    public mutating func hideDuck(_ id: String) { hiddenDucks.insert(id) }
 
     /// The saved file tabs of a Pond, in strip order.
     public func fileTabs(_ pond: String) -> [String] { tabs(pond).compactMap { $0.kind == .file ? $0.id : nil } }
@@ -121,7 +94,7 @@ public struct TabStore: Equatable, Sendable {
     /// Opens `item`: switches to it when it is already open, else inserts it right after the current tab (at the end when
     /// there is none). It becomes the current tab.
     public mutating func open(_ item: TabItem, in pond: String) {
-        guard item.kind != .duck else { hiddenDucks.remove(item.id); return }
+        guard item.kind != .duck else { return }   // a Duck's tab is the daemon's Open flag, never stored
         guard !pond.isEmpty else { return }
         var strip = ponds[pond] ?? Strip()
         strip.workspaceOnly = nil
@@ -176,7 +149,7 @@ public struct TabStore: Equatable, Sendable {
     /// current, else the left one, else none. Returns the current tab afterwards.
     @discardableResult
     public mutating func close(_ item: TabItem, in pond: String) -> TabItem? {
-        guard item.kind != .duck else { return ponds[pond]?.current }   // a Duck closes through `closeDuck`
+        guard item.kind != .duck else { return ponds[pond]?.current }   // a Duck closes by asking the daemon
         guard var strip = ponds[pond], let at = strip.tabs.firstIndex(of: item) else { return ponds[pond]?.current }
         if strip.current == item { strip.current = Self.neighbour(of: at, in: strip.tabs) }
         strip.tabs.remove(at: at)
@@ -206,7 +179,7 @@ public struct TabStore: Equatable, Sendable {
     public mutating func prune(exists: (TabItem) -> Bool) -> [String] {
         var changed: [String] = []
         for pond in Array(ponds.keys) {
-            let gone = tabs(pond).filter { !exists($0) }
+            let gone = WorkbenchTabs.prune(tabs(pond), exists: exists)
             for tab in gone { close(tab, in: pond) }
             if !gone.isEmpty { changed.append(pond) }
         }
@@ -227,10 +200,7 @@ public struct TabStore: Equatable, Sendable {
         tabs.insert(item, at: (siblings.last ?? -1) + 1)
     }
 
-    private static func neighbour(of index: Int, in tabs: [TabItem]) -> TabItem? {
-        if tabs.indices.contains(index + 1) { return tabs[index + 1] }
-        return index > 0 ? tabs[index - 1] : nil
-    }
+    private static func neighbour(of index: Int, in tabs: [TabItem]) -> TabItem? { WorkbenchTabs.neighbour(at: index, in: tabs) }
 }
 
 // MARK: Persistence: one key per Pond

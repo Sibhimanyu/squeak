@@ -373,9 +373,9 @@ final class AppModel {
         get { chatStore.liveSteps }
         set { publishIfChanged(chatStore, \.liveSteps, newValue) }
     }
-    /// Every Pond's file, artifact and item tabs: app state owned by `TabStore` alone (nothing else computes a strip), so they
-    /// survive Home, the Dashboard, other ponds, Settings and a relaunch. A tab exists because the person opened it; Squeak adds
-    /// none. Duck tabs are not here: they are the daemon's Open Ducks of the Pond (`openDuckIds`).
+    /// Every Pond's file, artifact and item tabs: app state owned by `TabStore` alone, so they survive Home, the Dashboard,
+    /// other ponds, Settings and a relaunch. A tab exists because the person opened it; Squeak adds none. Duck tabs are not here:
+    /// they are the daemon's Open Ducks, composed with these by `WorkbenchTabs` (the one place a strip is computed).
     private(set) var tabStore = TabStore() { didSet { if tabStore != oldValue { settleSeen() } } }
 
     /// The key of a Pond's tab list: the Pond's id (its native project id, the directory key), read from the placement every
@@ -413,12 +413,16 @@ final class AppModel {
         SessionKey(stringValue: key).flatMap { session($0) }.map(TabItem.duckID(of:)) ?? TabItem.chatPrefix + key
     }
 
-    /// The Duck ids of a Pond's Duck tabs: the daemon's Open Ducks in the roster's order (newest activity first), less any whose
-    /// tab was closed this run. Nothing is saved; nothing is added by the Mac.
+    /// A close just asked of the daemon, hiding that Duck's tab until `/state` agrees or the request fails (`WorkbenchTabs.Overlay`).
+    /// Memory only: it never adds, opens or reorders a tab.
+    private(set) var duckCloseOverlay = WorkbenchTabs.Overlay()
+    private var hintSweep: Task<Void, Never>?
+
+    /// The Duck ids of a Pond's Duck tabs: the daemon's Open Ducks in the strip's order (`WorkbenchTabs.duckIds`), less any whose
+    /// close was just asked. Nothing is saved; nothing is added by the Mac.
     func openDuckIds(pond: String) -> [String] {
         guard let project = PondsModel.shared.native(key: pond), !project.id.isEmpty else { return [] }
-        let open = RoomRoster.roster(RoomRosterStore.shared.model(for: project.id).list).open.map(\.id)
-        return tabStore.duckTabs(openIds: open)
+        return WorkbenchTabs.duckIds(open: RoomRoster.roster(RoomRosterStore.shared.model(for: project.id).list).open, overlay: duckCloseOverlay)
     }
 
     /// Whether the chat's Duck has a tab: the roster lists it Open and its tab was not closed this run.
@@ -448,6 +452,7 @@ final class AppModel {
         let pond = tabPond(of: s)
         guard !pond.isEmpty else { if !pendingTabOpens.contains(key) { pendingTabOpens.append(key) }; return }
         openDuckOnShow(s)
+        if let duck = s.duckId { duckCloseOverlay.cancel(duck) }
         tabStore.open(.of(s), in: pond)
     }
 
@@ -500,12 +505,13 @@ final class AppModel {
         saveTabs(tabStore.prune(exists: { $0.kind != .file || !gone.contains($0.id) }))
     }
 
-    /// Hides a Duck's tab for this run and only that (the daemon's flag is untouched until 08.3b, and nothing is saved: after a
-    /// relaunch, or when the Duck is chosen again, the tab is back). Returns the chat of the neighbouring Duck tab, if any.
+    /// Asks the daemon to close the Duck (`setOpen`); the tab goes when `/state` says so (the overlay hides it meanwhile).
+    /// Returns the chat of the neighbouring Duck tab, if any.
     func closeDuckTab(_ s: HostSession, in workspace: SidebarWorkspace) -> SessionKey? {
-        let shown = openDuckIds(pond: tabPond(of: s))
-        let next = tabStore.closeDuck(TabItem.duckID(of: s), shown: shown)
-        if s.duckId != nil { setOpen(s, open: false) }
+        let id = TabItem.duckID(of: s)
+        let next = WorkbenchTabs.neighbour(of: id, in: openDuckIds(pond: tabPond(of: s)))
+        if s.duckId != nil { setOpen(s, open: false) } else { duckCloseOverlay.closeRequested(id) }
+        sweepCloseHints()
         return next.flatMap { chat(for: .duck($0))?.key }
     }
 
@@ -518,8 +524,8 @@ final class AppModel {
         return moved
     }
 
-    /// Forgets the Ducks hidden this run that the daemon no longer lists Open (closed or deleted there), so one that opens again
-    /// shows. A Duck's tab itself needs no pruning: the roster is the list.
+    /// Spends the close hints the daemon has answered (a Duck it no longer lists Open). A Duck's tab itself needs no pruning: the
+    /// roster is the list.
     func pruneTabs() {
         flushPendingTabs()
         var open = Set<String>()
@@ -529,16 +535,33 @@ final class AppModel {
             guard let ducks = RoomRosterStore.shared.model(for: project.id).ducks else { return }
             open.formUnion(ducks.lazy.filter(\.isOpen).map(\.id))
         }
-        tabStore.reconcileDucks(open: open)
+        duckCloseOverlay.reconcile(open: open)
     }
 
     /// A Duck was deleted: its tab goes at once, before the roster's next answer.
-    func closeTabs(ofDuck id: String) {
-        tabStore.hideDuck(id)
-    }
+    func closeTabs(ofDuck id: String) { duckCloseOverlay.closeRequested(id) }
 
     /// A Duck's tab shows again (it was opened, or the host refused its close).
-    func showTab(ofDuck id: String) { tabStore.showDuck(id) }
+    func showTab(ofDuck id: String) { duckCloseOverlay.cancel(id) }
+
+    /// The daemon answered a close and the roster was read after it: spend the hint now, then keep sweeping so a hint left by a
+    /// request that never gets an answer ends at its lifetime.
+    func closeAnswered(ofDuck id: String) {
+        duckCloseOverlay.answered(id)
+        pruneTabs()
+        sweepCloseHints()
+    }
+
+    private func sweepCloseHints() {
+        guard hintSweep == nil, !duckCloseOverlay.isEmpty else { return }
+        hintSweep = Task { @MainActor [weak self] in
+            while let self, !duckCloseOverlay.isEmpty, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                pruneTabs()
+            }
+            self?.hintSweep = nil
+        }
+    }
 
     private func saveTabs(_ pond: String) { saveTabs([pond]) }
 
