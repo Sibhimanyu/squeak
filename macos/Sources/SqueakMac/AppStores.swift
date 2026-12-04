@@ -66,6 +66,9 @@ final class DerivedSessions {
     let repos = Memo<[String]>()
     let attention = Memo<Int>()
     let hasCodex = Memo<Bool>()
+    /// The fleet split under the directory's ponds, for the sidebar's tree and for the pond pages' full tree (`SectionsMemo`).
+    let sections = SectionsMemo()
+    let pageSections = SectionsMemo()
     let counts = KeyedMemo<NavFilter, Int>()
     let search = KeyedMemo<String, [SearchHit]>()
     let titles = KeyedMemo<SessionKey, Row<String>>()
@@ -73,7 +76,7 @@ final class DerivedSessions {
     let labels = KeyedMemo<SessionKey, Row<String>>()
 
     func invalidateAll() {
-        tree.invalidate(); fullTree.invalidate(); visible.invalidate(); ordered.invalidate(); providers.invalidate(); repos.invalidate()
+        tree.invalidate(); fullTree.invalidate(); sections.invalidate(); pageSections.invalidate(); visible.invalidate(); ordered.invalidate(); providers.invalidate(); repos.invalidate()
         attention.invalidate(); hasCodex.invalidate(); counts.invalidate(); search.invalidate()
         titles.invalidate(); marks.invalidate(); labels.invalidate()
     }

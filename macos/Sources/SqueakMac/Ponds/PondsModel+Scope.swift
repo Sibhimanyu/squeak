@@ -29,6 +29,10 @@ extension PondsModel {
         PondScope.duckRows(tree, directory: directory, mains: mains, pond: key, main: mainPlace(key: key, mains: mains))
     }
 
+    func duckRows(pond key: String, sections: SidebarSections, mains: [MainPlace]) -> [DuckRow] {
+        PondScope.duckRows(sections, pond: key, main: mainPlace(key: key, mains: mains))
+    }
+
     /// A duck's place words, for the header and the focus.
     func duckRow(_ s: HostSession, mains: [MainPlace]) -> DuckRow {
         PondScope.duckRow(s, main: key(of: s).flatMap { mainPlace(key: $0, mains: mains) })
@@ -37,6 +41,10 @@ extension PondsModel {
     /// A pond's streams and chats as the tree draws them, by directory key.
     func pondProject(_ key: String, tree: SidebarTree, mains: [MainPlace]) -> SidebarProject {
         PondScope.project(tree, directory: directory, mains: mains, pond: key, name: name(key: key), ducksMode: ducksMode)
+    }
+
+    func pondProject(_ key: String, sections: SidebarSections) -> SidebarProject {
+        PondScope.project(sections, pond: key, name: name(key: key), ducksMode: ducksMode)
     }
 
     /// A pond's archived chats, newest archived first.

@@ -28,7 +28,7 @@ extension AppModel {
 
     /// The pond's ducks as the sidebar and strip list them (newest first, one per duck), by directory key; ducks mode only.
     func duckRows(pond key: String, fromPage: Bool = false) -> [DuckRow] {
-        PondsModel.shared.duckRows(pond: key, tree: fromPage ? pondPageTree : sidebarTree, mains: mainPlaces)
+        PondsModel.shared.duckRows(pond: key, sections: fromPage ? pageSections : pondSections, mains: mainPlaces)
     }
 
     /// A duck's place words, for the header and the focus: "main" on a pond's own folder, else its branch.
@@ -54,13 +54,25 @@ extension AppModel {
     }
 
     /// The fleet's chats laid out under the directory's ponds (`SidebarSections`); Other holds what no pond has.
+    /// Split once per change of the tree, the directory or the Main places, not per pond row (`SectionsMemo`).
     var pondSections: SidebarSections {
-        PondsModel.shared.pondSections(sidebarTree, mains: mainPlaces)
+        let tree = sidebarTree
+        let mains = mainPlaces
+        let token = SectionsMemo.Token(treeStamp: derived.tree.recomputes, directoryStamp: PondsModel.shared.directoryRevision, mains: mains)
+        return derived.sections.value(token) { PondsModel.shared.pondSections(tree, mains: mains) }
+    }
+
+    /// The same over every non-archived chat (`pondPageTree`): the pond pages' threads, For you and Dashboard.
+    var pageSections: SidebarSections {
+        let tree = pondPageTree
+        let mains = mainPlaces
+        let token = SectionsMemo.Token(treeStamp: derived.fullTree.recomputes, directoryStamp: PondsModel.shared.directoryRevision, mains: mains)
+        return derived.pageSections.value(token) { PondsModel.shared.pondSections(tree, mains: mains) }
     }
 
     /// A pond's streams and chats as the tree draws them, by directory key.
     func pondProject(_ key: String) -> SidebarProject {
-        PondsModel.shared.pondProject(key, tree: pondPageTree, mains: mainPlaces)
+        PondsModel.shared.pondProject(key, sections: pageSections)
     }
 
     /// A pond's archived chats, newest archived first.

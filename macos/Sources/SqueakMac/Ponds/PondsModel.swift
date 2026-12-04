@@ -61,6 +61,7 @@ final class PondsModel {
     /// read stays while the host is down. Nothing matches a pond by name; a pond's key is its directory id.
     private(set) var directory: PondDirectory? {
         didSet {
+            if oldValue != directory { directoryRevision &+= 1 }
             if oldValue?.pondOwnThreads != directory?.pondOwnThreads { ponds = PondOwnThreads.adjusted(ponds, ownThreads: ownThreads) }
             // Ducks mode changes how the tree is built: every derived list and the focus read again.
             if oldValue?.ducksMode != directory?.ducksMode { AppModel.shared.inputsChanged() }
@@ -69,6 +70,9 @@ final class PondsModel {
             if directory != nil { AppModel.shared.flushPendingTabs() }
         }
     }
+    /// Bumped when `directory` really changes: the stamp the cached sidebar split is keyed on (`SectionsMemo`). Observed, so a
+    /// read that hits the cache still re-runs its view when the directory moves.
+    private(set) var directoryRevision = 0
     /// Invitations waiting for this account, as the Invitations block reads them from the cloud. First launch looks here to
     /// decide whether the person was invited (`SetupFlow.entry`); it is the same list the block draws.
     var pendingInvitationCount: Int { PondInvitations.toAnswer(invitations).count }

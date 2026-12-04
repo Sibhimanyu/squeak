@@ -10,8 +10,9 @@ extension AppModel {
         let chats = pondProject(key).workspaces.flatMap(\.chats)
         var ducks: [RosterDuck] = []
         if let native = PondsModel.shared.native(key: key) {
-            let threads = PondRoomStore.shared.model(for: native.id).feed.threads
-            ducks = RoomRoster.roster(RoomRosterStore.shared.model(for: native.id).list, threads: threads).open
+            // The roster alone: the Room's threads only add an agent and progress, never a name, a chat or whether it waits, so
+            // a post in any Room does not re-run the sidebar.
+            ducks = RoomRoster.roster(RoomRosterStore.shared.model(for: native.id).list).open
         }
         func sid(_ s: HostSession) -> String { NativeAdapter.nativeId(s) ?? s.key.hostSessionId }
         func duck(for s: HostSession) -> RosterDuck? { ducks.first { $0.sessionId == sid(s) || (s.duckId != nil && $0.id == s.duckId) } }
@@ -31,10 +32,9 @@ extension AppModel {
     /// The Duck's name for a chat, from the host's roster; nil when the chat has no Duck identity (callers then fall back).
     func duckName(of s: HostSession) -> String? {
         guard let key = PondsModel.shared.key(of: s), let native = PondsModel.shared.native(key: key) else { return nil }
-        let threads = PondRoomStore.shared.model(for: native.id).feed.threads
         let roster = RoomRosterStore.shared.model(for: native.id).list
         let sid = NativeAdapter.nativeId(s) ?? s.key.hostSessionId
-        let d = RoomRoster.roster(roster, threads: threads)
+        let d = RoomRoster.roster(roster)
         return (d.open + d.closed).first { $0.sessionId == sid || (s.duckId != nil && $0.id == s.duckId) }?.name
     }
 }
