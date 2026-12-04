@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { logger } from "../utils/logger.js";
+import { DuckPresence } from "./duck-presence.js";
 import type { DirectMessage, HostEvent } from "./host.js";
 import type { FileClash } from "./file-locks.js";
 import type { DuckRow, DuckState, NativeStore, RoomAuthorKind, RoomLevel, RoomPostKind, RoomPostRow } from "./store.js";
@@ -476,10 +477,19 @@ export class Room extends EventEmitter {
   private readonly helperStates = new Map<string, Map<string, "running" | "done" | "failed">>();
   private readonly frames = new Map<string, { last: number; timer: NodeJS.Timeout | null }>();
 
+  /** Open/Closed presence of every Duck (ADR 0007): the one writer of the flag. */
+  readonly presence: DuckPresence;
+
   constructor(private readonly options: RoomOptions) {
     super();
     this.setMaxListeners(0);
     this.store = options.store;
+    this.presence = new DuckPresence({
+      store: options.store,
+      duckOfSession: (s) => this.duckOfSession(s),
+      onChange: (id) => this.emitDuck(id),
+      fail: (m) => new RoomError(m),
+    });
     this.now = options.now ?? Date.now;
     this.summaryWriters = options.summaryWriters ?? [];
     this.attachments = new RoomAttachments(
@@ -899,7 +909,7 @@ export class Room extends EventEmitter {
           const sid = duck.currentSessionId!;
           if (route.reopen) {
             // Anyone's mention gives a Closed Duck work (ADR 0007).
-            this.setOpenById(duck.id, true);
+            this.presence.set(duck.id, true, "mention");
             woke.add(sid);
           }
           targets.set(sid, `[Room] ${row.authorName} mentioned you:\n${row.text.trim()}`);
@@ -1369,7 +1379,8 @@ export class Room extends EventEmitter {
     const changed = [...next].filter(([id, st]) => prev?.get(id) !== st).map(([id]) => id);
     if (changed.length === 0) return;
     // A Duckling that was running and has now reported in wakes a Closed Duck.
-    if (changed.some((id) => prev?.get(id) === "running" && next.get(id) !== "running")) this.wakeClosed(sessionId);
+    if (changed.some((id) => prev?.get(id) === "running" && next.get(id) !== "running"))
+      this.presence.wake(sessionId, "duckling");
     for (const t of this.reader.turns(sessionId).slice(-6)) {
       if (this.log.duckSteps(sessionId, t.turnId).some((e) => changed.includes(e.stepId))) {
         this.scheduleTurn(sessionId, t.turnId);
@@ -1832,42 +1843,19 @@ export class Room extends EventEmitter {
     return { name: t.name ?? (cur ? agentName(cur) : "Duck"), ...(t.role ? { role: t.role } : {}) };
   }
 
-  /** Puts a chat's duck open or closed; tells `thread` listeners only on a change. */
+  /** Kept for room-task-act.ts: routes and Room internals call `presence` directly. */
   setOpen(sessionId: string, open: boolean): boolean {
-    const s = this.store.getSession(sessionId);
-    if (!s) throw new RoomError("No such chat.");
-    const duck = this.duckOfSession(s);
-    if (!duck) throw new RoomError("No such chat.");
-    return this.setOpenById(duck.id, open);
+    return this.presence.setForSession(sessionId, open);
   }
 
+  /** Kept for room-task-act.ts (a Task given to a Duck opens it). */
   setOpenById(duckId: string, open: boolean): boolean {
-    const duck = this.store.duckRow(duckId);
-    if (!duck) throw new RoomError("No such duck.");
-    if ((duck.state === "open") !== open) {
-      this.store.updateDuck(duckId, { state: open ? "open" : "closed" });
-      this.emitDuck(duckId);
-    }
-    return open;
+    return this.presence.set(duckId, open, open ? "task" : "person");
   }
 
-  /**
-   * Something wakes a chat's Closed Duck by itself (a Duckling's report arrived, a question or approval waits for the
-   * person): the Duck opens again, so it shows in the tab strip and the person sees it. An Open Duck, an archived chat
-   * or a chat with no Duck is left alone. Never throws.
-   */
+  /** Kept as a delegate of `presence.wake`. */
   wakeClosed(sessionId: string): boolean {
-    try {
-      const s = this.store.getSession(sessionId);
-      if (!s || s.archivedAt) return false;
-      const duck = this.duckOfSession(s);
-      if (!duck || duck.state !== "closed") return false;
-      this.setOpenById(duck.id, true);
-      return true;
-    } catch (error) {
-      logger.warn("waking a closed duck failed", { error: String(error) });
-      return false;
-    }
+    return this.presence.wake(sessionId, "request");
   }
 
   /** Tells `thread` listeners the duck changed (its place, name, role, open or closed). */
@@ -2031,7 +2019,7 @@ export function attachSqueakPosts(host: HostEvents, store: NativeStore, room: Ro
       if (e.type === "timeline") room.noteTimeline(e.sessionId, e.event);
       else if (e.type === "status") room.noteHelpers(e.sessionId, e.ducklings?.items ?? []);
       // A question or an approval now waits for the person: a Closed Duck opens again.
-      else if (e.type === "request") room.wakeClosed(e.sessionId);
+      else if (e.type === "request") room.presence.wake(e.sessionId, "request");
     } catch (error) {
       logger.warn("room watcher failed", { error: String(error) });
     }

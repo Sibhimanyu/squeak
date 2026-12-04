@@ -80,7 +80,7 @@ export function registerDuckRoutes(routes: NativeRoutes, d: DuckRouteDeps): void
     const unknown = Object.keys(b).filter((k) => k !== "open");
     if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
     if (typeof b.open !== "boolean") throw new HttpError(400, "open must be true or false");
-    const open = room.setOpenById(id, b.open);
+    const open = room.presence.set(id, b.open, "person");
     return json({ open, duck: room.duckView(store.duckRow(id)!) });
   });
   routes.route("POST", "/native/ducks/:id/place", async (c) => {
@@ -139,6 +139,6 @@ export function registerDuckRoutes(routes: NativeRoutes, d: DuckRouteDeps): void
     const unknown = Object.keys(b).filter((k) => k !== "open");
     if (unknown.length > 0) throw new HttpError(400, `unknown key: ${unknown[0]}`);
     if (typeof b.open !== "boolean") throw new HttpError(400, "open must be true or false");
-    return json({ open: room.setOpen(id, b.open) });
+    return json({ open: room.presence.setForSession(id, b.open) });
   });
 }

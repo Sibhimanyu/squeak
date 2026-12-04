@@ -155,7 +155,7 @@ describe("a Duck hands work on with hand_off", () => {
     const r = rig();
     const pip = r.duck("Pip");
     const sage = r.duck("Sage");
-    r.store.setOpen(sage.s.id, false);
+    r.store.updateDuck(sage.d.id, { state: "closed" });
     expect(r.store.duckRow(sage.d.id)!.state).toBe("closed");
     const out = await r.tools.call(pip.s.id, "hand_off", { text: "write the settings tests", toDuck: "Sage" });
     expect(out).toContain("Sage");
