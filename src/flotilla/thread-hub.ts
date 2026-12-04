@@ -439,10 +439,13 @@ export class ThreadHub {
       }
     }
     // Everything here is independent of everything else: one round trip's time, not ten.
-    const [holds, threadsRead, live] = await Promise.all([
+    const [holds, threadsRead, live, seenRows] = await Promise.all([
       this.host.holdsOf(pond, members),
       this.threadsOf(pond, members),
       this.host.options.presenceOf ? this.host.options.presenceOf(pond.id).catch(() => []) : Promise.resolve([]),
+      this.host.options.memberLastSeen
+        ? this.host.options.memberLastSeen(pond.id).catch(() => null)
+        : Promise.resolve(null),
     ]);
     const now = this.host.now();
     // Who is online comes from the live connections (#121); this Mac is always online to itself.
@@ -491,7 +494,7 @@ export class ThreadHub {
         can: this.host.standingOfMember(pond, m).canAll(),
         online: online.has(m.id),
         // A person once. Nothing about their devices is in a pond (docs/ponds.md, "Members are accounts").
-        ...(m.id === me.id ? { lastSeenAt: now } : beat.has(m.id) ? { lastSeenAt: beat.get(m.id)! } : {}),
+        ...seenField(m, me.id, now, beat.get(m.id), seenRows, this.lastPostOf(pond, m.id)),
         you: m.id === me.id,
       })),
       threads,
@@ -530,6 +533,16 @@ export class ThreadHub {
       if (t.private && t.title && text.includes(t.title)) text = text.replace(t.title, "a private thread");
     }
     return { ...r, text, ...(actorName ? { actorName } : {}) };
+  }
+
+  /** The newest Room post a member wrote in the Pond's project; a lookup that fails reads as none. */
+  private lastPostOf(pond: LocalPond, memberId: string): number | null {
+    if (!pond.projectId) return null;
+    try {
+      return this.host.options.lastPostAt?.(pond.projectId, memberId) ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /** The Owner's name and whether their Mac is up, from the members already read. */
@@ -1425,4 +1438,22 @@ export class ThreadHub {
     this.host.save();
     return { cmd, from, thread };
   }
+}
+
+/**
+ * A member's `lastSeenAt`: this Mac's own is now; anyone else's is the newest of the live heartbeat, the relay's last-seen for
+ * their account (`squeak-live`), and the last Room post they wrote. Nothing known: absent, never a guess.
+ */
+export function seenField(
+  m: MemberDoc,
+  selfId: string,
+  now: number,
+  beat: number | undefined,
+  rows: Array<{ accountId: string; at: number }> | null,
+  lastPost: number | null,
+): { lastSeenAt?: number } {
+  if (m.id === selfId) return { lastSeenAt: now };
+  const fromRelay = m.accountId ? rows?.find((r) => r.accountId === m.accountId)?.at : undefined;
+  const at = Math.max(beat ?? 0, fromRelay ?? 0, lastPost ?? 0);
+  return at > 0 ? { lastSeenAt: at } : {};
 }

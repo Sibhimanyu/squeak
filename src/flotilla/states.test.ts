@@ -53,6 +53,7 @@ class World {
       budgetMs?: number;
       nest?: string | null;
       live?: () => "live" | "reconnecting" | null;
+      lastPostAt?: (projectId: string, memberId: string) => number | null;
     } = {},
   ) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pond-states-"));
@@ -70,6 +71,7 @@ class World {
         [...this.live].map(([memberId, at]) => ({ memberId, online: this.clock.t - at < 4 * 60_000, lastSeenAt: at })),
       ...(options.budgetMs ? { budgetMs: options.budgetMs } : {}),
       ...(options.live ? { liveState: options.live } : {}),
+      ...(options.lastPostAt ? { lastPostAt: options.lastPostAt } : {}),
     });
     return { dir, service, store };
   }
@@ -556,5 +558,40 @@ describe("one connection state (#130)", () => {
     w.failing.set(B.store, "relay down");
     const rows = await B.service.list();
     expect(rows[0]).toMatchObject({ offline: true, connection: { state: "reconnecting" } });
+  });
+});
+
+describe("an offline member's last active", () => {
+  it("falls back to their last Room post, and a live beat later than the post wins", async () => {
+    const w = world();
+    const posts = new Map<string, number>();
+    const A = w.mac("Sibhi", {
+      owner: true,
+      lastPostAt: (projectId, memberId) => (projectId === "proj-Greenroom" ? (posts.get(memberId) ?? null) : null),
+    });
+    const pond = await A.service.createPond({ name: "Greenroom", projectId: "proj-Greenroom" });
+    const B = w.mac("Aarav");
+    await admitMember(A.service, B.service, pond.id, "member");
+    const aarav = async () => (await A.service.view(pond.id)).members.find((m) => m.id === B.service.me.id)!;
+    // Nothing says when they were here: absent, never a guess.
+    expect(await aarav()).not.toHaveProperty("lastSeenAt");
+    posts.set(B.service.me.id, 1_700_000_000_000);
+    expect(await aarav()).toMatchObject({ online: false, lastSeenAt: 1_700_000_000_000 });
+    // A live heartbeat newer than the post shows instead.
+    w.live.set(B.service.me.id, w.clock.t - 10 * 60_000);
+    expect(await aarav()).toMatchObject({ online: false, lastSeenAt: w.clock.t - 10 * 60_000 });
+  });
+
+  it("a lookup that throws costs only the fallback", async () => {
+    const w = world();
+    const A = w.mac("Sibhi", {
+      owner: true,
+      lastPostAt: () => {
+        throw new Error("db closed");
+      },
+    });
+    const pond = await A.service.createPond({ name: "Greenroom", projectId: "proj-Greenroom" });
+    const view = await A.service.view(pond.id);
+    expect(view.members.find((m) => m.you)).toHaveProperty("lastSeenAt");
   });
 });

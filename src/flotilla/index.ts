@@ -176,6 +176,9 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
     // No cloud set up: the service still works, with local ponds only, and makes no network call.
     store,
     liveState: () => (store instanceof CatalystStore ? store.liveState() : null),
+    // An offline member's "last active": squeak-live's last-seen for their account, else their last Room post.
+    memberLastSeen: (pondId) => (store instanceof CatalystStore ? store.memberLastSeen(pondId) : Promise.resolve(null)),
+    lastPostAt: (pondId, memberId) => deps.store.lastPostAtBy(pondId, memberId),
     updateRequired: () => updateGate.required,
     supportDir: deps.supportDir,
     // The idempotency keys live in native.db (a 7-day ledger).
