@@ -1125,15 +1125,20 @@ export class FlotillaService extends EventEmitter {
       ...(opts.granted ? { granted: true } : {}),
       ...(opts.defaults ? { defaults: opts.defaults } : {}),
     };
-    if (opts.path === "agent") {
-      // Disagreement D2 kept: an agent acts with its starter's role, any requester as a Member, never `standing`'s own-Mac mode.
-      return decideStart({
-        ...base,
-        role: opts.requester ? opts.requester.role : pond.role,
-        memberId: opts.requester ? opts.requester.id : this.selfId(pond),
-      });
-    }
-    const who = opts.requester ? this.standingOfMember(pond, opts.requester) : this.standing(pond, opts.live);
+    // An agent acts with the full standing of the person whose chat started it (own-Mac mode counted); a requester is
+    // always a Member there, whatever the Owner's identity (a Duck a Member asked for is that Member's).
+    const who =
+      opts.path === "agent" && opts.requester
+        ? standingOf({
+            role: "member",
+            local: pond.local === true,
+            memberId: opts.requester.id,
+            policy: this.policyOf(pond),
+            ownThreads: flag("pondOwnThreads"),
+          })
+        : opts.requester
+          ? this.standingOfMember(pond, opts.requester)
+          : this.standing(pond, opts.live);
     const runsOwn = runsOwnDucks(who);
     return decideStart({
       ...base,

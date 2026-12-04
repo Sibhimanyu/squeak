@@ -93,22 +93,26 @@ describe("decideStart: named cells", () => {
     expect(decideStart(base({ policy, memberId: "N" }))).toMatchObject({ may: false });
   });
 
-  it("D2: agent ignores local, held and ownThreads, and runs here for any Member the policy lets start", () => {
-    for (const held of [true, false])
-      for (const local of [true, false])
-        for (const ownThreads of [true, false]) {
-          const common = { path: "agent" as const, heldHere: held, local, ownThreads };
-          expect(decideStart(base({ ...common, role: "owner" }))).toMatchObject({ may: true, runsOn: "here" });
-          expect(decideStart(base({ ...common }))).toMatchObject({ may: true, runsOn: "here" });
-          expect(decideStart(base({ ...common, policy: policyOf("room") })).refusal).toEqual({
-            reason: "policy",
-            sentence: START_FROM_ROOM,
-          });
-          expect(decideStart(base({ ...common, role: "viewer" })).refusal).toEqual({
-            reason: "viewer",
-            sentence: VIEWERS_CANT_START,
-          });
-        }
+  it("D2: agent decides as `person` does and any answer that may start (here or owner) is a yes", () => {
+    const person = (over: Partial<StartInput>) => decideStart(base({ path: "person", ...over }));
+    const agent = (over: Partial<StartInput>) => decideStart(base({ path: "agent", ...over }));
+    for (const over of [
+      { role: "owner" },
+      { policy: policyOf("room") },
+      { policy: policyOf("room"), ownThreads: true },
+      { policy: policyOf("room"), local: true },
+      { ownThreads: true, remote: true, heldHere: false },
+      { role: "viewer" },
+      { role: "admin" },
+      { role: "owner", heldHere: false },
+    ] satisfies Partial<StartInput>[]) {
+      const a = agent(over);
+      const p = person(over);
+      expect([a.may, a.runsOn, a.refusal]).toEqual([p.may, p.runsOn, p.refusal]);
+    }
+    expect(agent({ policy: policyOf("room"), ownThreads: true })).toMatchObject({ may: true, runsOn: "here" });
+    expect(agent({})).toMatchObject({ may: true, runsOn: "owner" });
+    expect(agent({ policy: policyOf("room") }).refusal).toEqual({ reason: "policy", sentence: START_FROM_ROOM });
   });
 
   it("D4: a Viewer's sentence by path, and which paths ask whether the project is held", () => {
@@ -118,11 +122,11 @@ describe("decideStart: named cells", () => {
     expect(viewer("request")).toEqual({ reason: "viewer", sentence: VIEWERS_CANT_START });
     expect(viewer("replay")).toEqual({ reason: "viewer", sentence: WATCH });
     expect(viewer("publish")).toEqual({ reason: "own-mac", sentence: OWN_THREADS_OFF });
-    // Only person asks about the project: request, replay and agent are the policy alone.
+    // Only person and agent ask about the project: request and replay are the policy alone.
     const unheld = (path: StartPath) => decideStart(base({ path, role: "owner", heldHere: false })).may;
     expect(["person", "agent", "request", "replay", "publish"].map((p) => unheld(p as StartPath))).toEqual([
       false,
-      true,
+      false,
       true,
       true,
       true,
@@ -182,8 +186,7 @@ describe("decideStart: the whole table", () => {
       case "person":
         return person();
       case "agent":
-        if (role === "viewer") return no(VIEWERS_CANT_START);
-        return role === "member" && room ? no(START_FROM_ROOM, true) : yes("here");
+        return person();
       case "request":
         if (role === "viewer") return no(VIEWERS_CANT_START);
         return role === "member" && room ? no(START_FROM_ROOM, true) : yes("owner");

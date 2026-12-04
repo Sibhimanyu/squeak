@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { START_FROM_ROOM, VIEWERS_CANT_START } from "../shared/pond-policy.js";
 import type { PondPolicy } from "../shared/pond-policy.js";
@@ -10,6 +10,7 @@ import { named } from "./named-account.test-fixture.js";
 
 interface PondRecord {
   role: string;
+  gitRemote?: string;
   local?: boolean;
   policy?: PondPolicy;
   threads: Record<string, unknown>;
@@ -56,5 +57,66 @@ describe("duckMayStart: a Duck's start_chat asks the Pond policy (spec 22.4)", (
     record.local = false;
     record.role = "viewer";
     expect(service.duckMayStart("p1", "s1")).toEqual({ ok: false, sentence: VIEWERS_CANT_START });
+  });
+
+  describe("D2: an agent acts with the full standing of the person whose chat started it", () => {
+    afterEach(() => {
+      delete process.env.SQUEAK_OWN_DUCKS;
+    });
+    const ownMac = (record: PondRecord) => {
+      record.local = false;
+      record.gitRemote = "git@github.com:a/s.git";
+      record.policy = { reachDucks: "room", startDucks: "room", runOwnDucks: "members" };
+    };
+
+    it("a Member's Duck on their own Mac (own-Mac counted) may start under Room-first; without the flag it may not", () => {
+      const { service, record } = make();
+      record.role = "member";
+      ownMac(record);
+      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: false, sentence: START_FROM_ROOM });
+      process.env.SQUEAK_OWN_DUCKS = "on";
+      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: true });
+    });
+
+    it("a Duck a Member asked for counts that Member's own-Mac standing, not the Owner's", () => {
+      const { service, record } = make();
+      ownMac(record);
+      record.threads.t1 = { sessionId: "s1", requester: { memberId: "m1", requestId: "r1" } };
+      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: false, sentence: START_FROM_ROOM });
+      process.env.SQUEAK_OWN_DUCKS = "on";
+      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: true });
+      // Another Member's override does not lift this one.
+      record.policy = { reachDucks: "room", startDucks: "room", overrides: { other: { runOwnDucks: "members" } } };
+      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: false, sentence: START_FROM_ROOM });
+    });
+
+    it("a Member's Duck in a local Pond runs here, so it may start whatever the policy says", () => {
+      const { service, record } = make();
+      record.role = "member";
+      record.policy = { reachDucks: "room", startDucks: "room" };
+      expect(record.local).toBe(true);
+      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: true });
+    });
+
+    it("a runsOn owner answer is a yes for an agent (it runs here and creates the child here)", () => {
+      const { service, record } = make();
+      record.local = false;
+      record.policy = { reachDucks: "room", startDucks: "members" };
+      record.threads.t1 = { sessionId: "s1", requester: { memberId: "m1", requestId: "r1" } };
+      const id = (service as unknown as { registry: { ofProject(p: string): { id: string } } }).registry.ofProject(
+        "p1",
+      ).id;
+      expect(service.startAnswer(id, { id: "m1", role: "member" }).where).toBe("owner");
+      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: true });
+    });
+
+    it("a Viewer, and a Member's Duck asked for by a Viewer's Mac, keep the Viewer sentence", () => {
+      const { service, record } = make();
+      record.local = false;
+      record.role = "viewer";
+      ownMac(record);
+      process.env.SQUEAK_OWN_DUCKS = "on";
+      expect(service.duckMayStart("p1", "s1")).toEqual({ ok: false, sentence: VIEWERS_CANT_START });
+    });
   });
 });

@@ -15,7 +15,9 @@ import { OWN_THREADS_OFF } from "./sentences.js";
  *
  *  - `person`  the Ponds list (`mount.ts` `startAnswer`), the thread start route (`FlotillaService.assertCanStart`), `FlotillaService.startAnswer`, the
  *              start queue's `applyMemberAct` / `receiveStart` and the command refusal for a `start` (`thread-hub.ts`);
- *  - `agent`   `FlotillaService.duckMayStart`, the `start_chat` tool's gate (`native/main.ts`, `native/agent-tools.ts`);
+ *  - `agent`   `FlotillaService.duckMayStart`, the `start_chat` tool's gate (`native/main.ts`, `native/agent-tools.ts`): the
+ *              `person` rule for the person whose chat started it (with a requester: as a Member), where any answer that
+ *              may start at all (here or owner) is a yes, because the agent runs here and creates the child here;
  *  - `request` `StartQueue.requestStart`, a Member asking the Owner's Mac;
  *  - `replay`  `StartQueue.replayRequest`, the Owner's Allow once replayed with its one-time grant;
  *  - `publish` `ThreadHub.publishThread`, a Member's own-Mac thread being shared.
@@ -24,10 +26,9 @@ import { OWN_THREADS_OFF } from "./sentences.js";
  * module adds is the Mac side of the question (is the project held, can it be cloned, which Mac runs it) and the
  * differences between the paths, each pinned in `start-decision.test.ts`:
  *
- *  - D2: `agent` ignores local, held and ownThreads and treats any requester as a Member.
  *  - D3: `StartQueue.applyMemberAct` takes the start slot before the policy check (not here; the ordering is the queue's).
  *  - D4: a Viewer or unknown role is refused on every path, but the sentence and the checks that come first differ:
- *    `person`/`request`/`agent` say VIEWERS_CANT_START, `replay` says the policy's own sentence; only `person`
+ *    `person`/`agent`/`request` say VIEWERS_CANT_START, `replay` says the policy's own sentence; only `person`
  *    asks whether the project is held.
  *
  * Pure: it reads its input and calls `decide`. This module never reads a Pond.
@@ -141,13 +142,8 @@ export function decideStart(input: StartInput): StartVerdict {
 
   switch (input.path) {
     case "person":
+    case "agent":
       return person(input, actor, policy, role, defaults);
-    case "agent": {
-      // Disagreement D2 kept: a Duck starting a Duck ignores local, held and ownThreads; the caller names the Member.
-      const verdict = decide(actor, "start-duck", direct, policy);
-      if (verdict.ok) return allowed("here", null);
-      return role === "viewer" ? refused("viewer", VIEWERS_CANT_START) : fromDecision(verdict);
-    }
     case "request": {
       // Disagreement D4 kept: a Member's ask to the Owner's Mac checks the policy only (no held, local or own-Mac facts).
       const verdict = decide(actor, "start-duck", direct, policy);
