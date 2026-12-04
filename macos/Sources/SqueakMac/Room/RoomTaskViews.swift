@@ -157,7 +157,7 @@ struct RoomTaskCardView: View {
                 .buttonStyle(.squeakPlain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).frame(minHeight: 22)
                 .accessibilityLabel("Undo drop")
         }
-        .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+        .roomCardInsets()
         .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
         .onDisappear { commitDrop() }
     }
@@ -244,7 +244,7 @@ struct RoomTaskCardView: View {
         .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Theme.line).allowsHitTesting(false))
         .overlay(alignment: .leading) { if needsYou { Rectangle().fill(Theme.warning).frame(width: 3) } }
         .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+        .roomCardInsets()
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain).accessibilityLabel(card.spoken)
     }

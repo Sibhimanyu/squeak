@@ -39,6 +39,7 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     @State private var picking = false
     @FocusState private var barFocus: Int?
     @FocusState private var rowFocus: Bool
+    @Environment(\.roomSideInset) private var sideInset
     /// True when the row got focus from a click (the pointer was over it), not from Tab or the arrows. Such focus is released
     /// when the pointer leaves, so the focus border and pill never outlive the hover (`RoomRowPlan.releasesFocusOnExit`).
     @State private var focusedByPointer = false
@@ -61,10 +62,11 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
             .frame(maxWidth: CGFloat(RoomRowPlan.readingWidth), alignment: .leading)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, first ? 6 : CGFloat(RoomRowPlan.rowPad)).padding(.bottom, CGFloat(RoomRowPlan.rowPad))
-        .background(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.rowRadius), style: .continuous).fill(hover || rowFocused ? Theme.selected : (mentionsYou ? Theme.mentionRow : Color.clear)))
-        .overlay(RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.rowRadius), style: .continuous).strokeBorder(Theme.lineStrong, lineWidth: 1.5).opacity(rowFocused ? 1 : 0).allowsHitTesting(false))
+        .padding(.horizontal, sideInset)
+        .padding(.top, CGFloat(RoomRowPlan.padTop(first: first))).padding(.bottom, CGFloat(RoomRowPlan.padBottom(first: first)))
+        // The highlight spans the channel edge to edge (no radius), as the mock.
+        .background(Rectangle().fill(hover || rowFocused ? Theme.selected : (mentionsYou ? Theme.mentionRow : Color.clear)))
+        .overlay(Rectangle().strokeBorder(Theme.lineStrong, lineWidth: 1.5).opacity(rowFocused ? 1 : 0).allowsHitTesting(false))
         .contentShape(Rectangle())
         // Rows take keyboard focus (Tab, or the arrows within a run); Space and Return do nothing on one.
         .focusable().focused($rowFocus).focusEffectDisabled()
@@ -74,12 +76,13 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
         .onKeyPress(.downArrow) { step(.down) ? .handled : .ignored }
         .onKeyPress(.space) { RoomRowPlan.rowKeyActivates ? .ignored : .handled }
         .onKeyPress(.return) { RoomRowPlan.rowKeyActivates ? .ignored : .handled }
-        // A continuation row's time sits at the row's right edge, always laid out; only its opacity changes on hover.
-        .overlay(alignment: .topTrailing) {
+        // A continuation row's time sits in the avatar gutter, always laid out; only its opacity changes on hover.
+        .overlay(alignment: .topLeading) {
             if !first {
-                Text(verbatim: RoomRipples.clock(at)).font(.system(size: CGFloat(RoomRowPlan.timeSize))).monospacedDigit()
+                Text(verbatim: RoomRipples.clock(at)).font(.system(size: CGFloat(RoomRowPlan.gutterTimeSize))).monospacedDigit()
                     .foregroundStyle(Theme.subtle).opacity(RoomRowPlan.timeOpacity(first: first, hover: rowHover))
-                    .padding(.top, CGFloat(RoomRowPlan.timeTop(hasPill: hasPill))).padding(.trailing, CGFloat(RoomRowPlan.pillTrailing))
+                    .frame(width: CGFloat(RoomRowPlan.avatar), alignment: .center).lineLimit(1).minimumScaleFactor(0.8)
+                    .padding(.top, CGFloat(RoomRowPlan.gutterTimeTop)).padding(.leading, sideInset)
                     .accessibilityHidden(true).allowsHitTesting(false)
             }
         }
@@ -102,7 +105,7 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
                 }
                 .opacity(RoomRowPlan.barOpacity(hover: showsPill, focusWithin: false))
                 .allowsHitTesting(showsPill)
-                .padding(.trailing, CGFloat(RoomRowPlan.pillTrailing))
+                .padding(.trailing, sideInset)
                 .offset(y: CGFloat(RoomRowPlan.pillOffsetY))
             }
         }
@@ -266,7 +269,7 @@ struct RoomDaySeparator: View {
             Text(verbatim: label).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.subtle).fixedSize()
             Rectangle().fill(Theme.line).frame(height: 1)
         }
-        .padding(.horizontal, 12).padding(.top, 18).padding(.bottom, 8)
+        .roomSideInsets().padding(.top, 18).padding(.bottom, 12)
         .accessibilityElement(children: .ignore).accessibilityLabel(label).accessibilityAddTraits(.isHeader)
     }
 }
@@ -282,7 +285,7 @@ struct RoomUnreadDivider: View {
             Text(verbatim: RoomUnread.label(count)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.done).fixedSize()
             Rectangle().fill(Theme.done).frame(height: 1)
         }
-        .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 6)
+        .roomSideInsets().padding(.top, 14).padding(.bottom, 6)
         .accessibilityElement(children: .ignore).accessibilityLabel(RoomUnread.label(count))
     }
 }
@@ -421,7 +424,7 @@ struct RoomGroupView: View {
 
     @ViewBuilder private var nameText: some View {
         let a = group.author
-        let label = Text(verbatim: displayName).font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .bold))
+        let label = Text(verbatim: displayName).font(.system(size: CGFloat(RoomRowPlan.nameSize), weight: .semibold))
             .foregroundStyle(look.tintId.map { PersonTintColour.name($0) } ?? Theme.ink)
         if RoomRowPlan.click(.name, sender: RoomRowPlan.sender(of: a), canOpen: groupTarget != nil) == .openChat, let t = groupTarget {
             DuckHitName(target: t, name: a.name, hovering: hoverDuck, set: { hoverDuck = $0 }) { label }

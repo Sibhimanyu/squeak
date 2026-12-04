@@ -7,17 +7,23 @@ import Foundation
 public enum RoomRowPlan {
     // MARK: Metrics (points; the mock-up's direction B)
 
-    public static let avatar: Double = 36
+    public static let avatar: Double = 34
     /// Between the avatar column and the text.
     public static let gutterGap: Double = 12
-    /// A row's own padding above and below; two rows of one run sit this far apart twice over.
-    public static let rowPad: Double = 6
+    /// The channel mock (docs/mocks/2026-12-04/room-channel): the first row of a group (a new sender) pads 7 above and below
+    /// and leads 9 more; a continuation of the same sender pads 3, so a run reads as one block.
+    public static let rowPad: Double = 7
+    public static let continuationPad: Double = 3
     /// Extra room above the first row of a group (a new name).
-    public static let groupLead: Double = 10
-    /// The widest a message's text runs, so lines keep a comfortable measure in a wide window.
-    public static let readingWidth: Double = 700
-    public static let rowRadius: Double = 8
-    public static let nameSize: Double = 14.5
+    public static let groupLead: Double = 9
+    public static func padTop(first: Bool) -> Double { first ? rowPad : continuationPad }
+    public static func padBottom(first: Bool) -> Double { first ? rowPad : continuationPad }
+    /// The widest a message's text runs, so lines keep a readable measure in a wide window (the row itself, its hover and its
+    /// divider span the whole channel).
+    public static let readingWidth: Double = 920
+    /// The hover highlight spans the channel edge to edge: square, no radius.
+    public static let rowRadius: Double = 0
+    public static let nameSize: Double = 14
     public static let timeSize: Double = 12
     /// Where every inline card (Task, question, canvas) starts: under the name, in the text column.
     public static var textInset: Double { avatar + gutterGap }
@@ -26,11 +32,14 @@ public enum RoomRowPlan {
 
     /// Every inline card the Room draws under a name (question, offer, Task, plan, canvas, hand-off detail) is at most this wide, as
     /// the mock's `.card` (560): one width, so cards line up down the feed.
-    public static let cardWidth: Double = 560
-    /// A row's own side padding (left and right of the avatar column).
-    public static let rowSidePad: Double = 12
+    public static let cardWidth: Double = 640
+    /// A Duck update (an unboxed quote with a rule) is a little narrower than a Task, as the mock.
+    public static let updateWidth: Double = 630
+    /// A row's own side padding (left and right of the avatar column) in a wide channel; `RoomChannel.sideInset` narrows it.
+    public static let rowSidePad: Double = RoomChannel.wideInset
     /// The one left inset of anything not drawn inside a row (a Task card, a system line): the text column, from the feed's edge.
-    public static var cardInset: Double { rowSidePad + textInset }
+    public static var cardInset: Double { cardInset(sideInset: rowSidePad) }
+    public static func cardInset(sideInset: Double) -> Double { sideInset + textInset }
 
     public enum CardKind: String, CaseIterable, Sendable { case question, offer, task, plan, canvas, detail, systemLine }
     /// Width and inset a card of `kind` takes; the same for every kind (tested).
@@ -134,7 +143,7 @@ public enum RoomRowPlan {
     public static let pillRadius: Double = 9
     /// How far the pill's top edge sits above the row's top edge. At most `rowPad`, so it reaches only into the gap above (the
     /// previous row's bottom padding) and never covers that row's text.
-    public static let pillRaise: Double = 6
+    public static let pillRaise: Double = 3
     /// The pill's offset from the row's top edge (negative is up); the same hovered or not.
     public static var pillOffsetY: Double { -pillRaise }
     /// The pill's distance from the row's right edge.
@@ -142,18 +151,19 @@ public enum RoomRowPlan {
     /// What the pill adds to a row's height, hovered or not: nothing, it is drawn over the row.
     public static let barLayoutHeight: Double = 0
     /// A row's height from its content's: padding and content only; hover and the pill never enter it.
-    public static func rowHeight(content: Double, first _: Bool, hover _: Bool, pill _: Bool) -> Double {
-        rowPad * 2 + content + barLayoutHeight
+    public static func rowHeight(content: Double, first: Bool, hover _: Bool, pill _: Bool) -> Double {
+        padTop(first: first) + padBottom(first: first) + content + barLayoutHeight
     }
     /// The pill overlaps the row's own top by this much (the rest of its height is the raise above).
     public static var pillIntoRow: Double { pillHeight - pillRaise }
-    public static var pillClearsPreviousRow: Bool { pillRaise <= rowPad }
+    public static var pillClearsPreviousRow: Bool { pillRaise <= min(rowPad, continuationPad) }
     public static let glyphSize: Double = 11
     /// Pressable text in the pill is 12 points, the minimum.
     public static let pillTextSize: Double = 12
-    /// A continuation row's time on hover: at the row's right edge, just under the pill when there is one, else level with the
-    /// first line. Always laid out; only its opacity changes.
-    public static func timeTop(hasPill: Bool) -> Double { hasPill ? pillIntoRow + 2 : rowPad + 3 }
+    /// A continuation row's time on hover: compact, in the avatar gutter beside its first line. Always laid out; only its opacity
+    /// changes.
+    public static let gutterTimeSize: Double = 11
+    public static let gutterTimeTop: Double = 8
     /// The time shows on hover for a continuation row; the first row of a group shows it beside the name always.
     public static func timeOpacity(first: Bool, hover: Bool) -> Double { first ? 0 : (hover ? 1 : 0) }
     public static func showsTimeBesideName(index: Int) -> Bool { showsHeader(index: index) }
@@ -166,7 +176,7 @@ public enum RoomRowPlan {
     /// Space above a row: a group's first row has extra lead, the rest of the run none (rows of a run sit `rowGap` apart).
     public static func leadAbove(index: Int) -> Double { index == 0 ? groupLead : 0 }
     /// The gap between two rows of one run (one row's bottom padding plus the next one's top padding).
-    public static var rowGap: Double { rowPad * 2 }
+    public static var rowGap: Double { continuationPad * 2 }
     /// The bar is drawn on hover or keyboard focus only; it takes no layout, so the feed never changes height as the pointer passes.
     public static func barOpacity(hover: Bool, focusWithin: Bool) -> Double { hover || focusWithin ? 1 : 0 }
 
