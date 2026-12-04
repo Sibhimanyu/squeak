@@ -200,6 +200,83 @@ describe("per-Pond and per-Mac jobs (daily)", () => {
     expect(w.snapshot()).toBe(after);
   });
 
+  describe("own-channel feed retention", () => {
+    const row = (seq: number, at: number) => JSON.stringify({ seq, kind: "live", id: "t", doc: null, at });
+    const feedRows = (w: World, mac: string) =>
+      [...w.rows.keys()]
+        .filter((key) => key.startsWith(`feed/${mac}\u0000`))
+        .map((key) => Number(key.split("\u0000")[1]));
+    const seed = async (w: World, mac: string, ats: number[]) => {
+      await w.store.put("maclinks", mac, JSON.stringify({ userId: "u1" }));
+      for (const [i, at] of ats.entries())
+        await w.store.put(`feed/${mac}`, String(i + 1).padStart(12, "0"), row(i + 1, at));
+    };
+
+    it("prunes rows older than the window, keeps the young ones, and a second run does nothing", async () => {
+      const w = world();
+      await seed(w, "mac1", [NOW - 3 * DAY, NOW - 2 * DAY, NOW - 1000, NOW - 10]);
+      const a = await w.run();
+      expect(a.jobs.macs).toMatchObject({ feedRowsPruned: 2 });
+      expect(feedRows(w, "mac1")).toEqual([3, 4]);
+      const after = w.snapshot();
+      const b = await w.run();
+      expect(b.jobs.macs.feedRowsPruned).toBe(0);
+      expect(w.snapshot()).toBe(after);
+    });
+
+    it("never deletes the newest row, even when it is older than the window", async () => {
+      const w = world();
+      await seed(w, "mac1", [NOW - 5 * DAY, NOW - 4 * DAY, NOW - 3 * DAY]);
+      const a = await w.run();
+      expect(a.jobs.macs).toMatchObject({ feedRowsPruned: 2 });
+      expect(feedRows(w, "mac1")).toEqual([3]);
+      expect(createFeed(w.store).enabled).toBe(true);
+      expect(await createFeed(w.store).head("mac1")).toBe(3);
+      expect((await w.run()).jobs.macs.feedRowsPruned).toBe(0);
+      expect(feedRows(w, "mac1")).toEqual([3]);
+    });
+
+    it("is bounded per Mac per run and carries on the next run", async () => {
+      const w = world();
+      await seed(
+        w,
+        "mac1",
+        [1, 2, 3, 4, 5, 6].map((n) => NOW - 5 * DAY + n),
+      );
+      const a = await w.run({ limits: { feedDelete: 2 } });
+      expect(a.jobs.macs.feedRowsPruned).toBe(2);
+      expect(feedRows(w, "mac1")).toEqual([3, 4, 5, 6]);
+      await w.run({ limits: { feedDelete: 2 } });
+      await w.run({ limits: { feedDelete: 2 } });
+      expect(feedRows(w, "mac1")).toEqual([6]);
+    });
+
+    it("leaves Pond feeds alone and is a daily job", async () => {
+      const w = world();
+      await w.store.put(`feed/${pond(1)}`, "000000000001", row(1, 0));
+      await w.store.put(`feed/${pond(1)}`, "000000000002", row(2, 0));
+      await seed(w, "mac1", [0, 0, 0]);
+      const h = await w.run({ job: "hourly" });
+      expect(h.jobs.macs).toBeUndefined();
+      expect(feedRows(w, "mac1")).toEqual([1, 2, 3]);
+      await w.run();
+      expect(feedRows(w, pond(1))).toEqual([1, 2]);
+    });
+
+    it("a client behind the oldest kept row is told to reset, one at the head is not", async () => {
+      const w = world();
+      await seed(w, "mac1", [NOW - 3 * DAY, NOW - 2 * DAY, NOW - 1000, NOW - 10]);
+      await w.run();
+      const feed = createFeed(w.store);
+      expect(await feed.changes("mac1", 0, 100)).toMatchObject({ reset: true, changes: [], next: 4, more: false });
+      expect(await feed.changes("mac1", 1, 100)).toMatchObject({ reset: true, next: 4 });
+      const ok = await feed.changes("mac1", 2, 100);
+      expect(ok.reset).toBeUndefined();
+      expect(ok.changes.map((c: { seq: number }) => c.seq)).toEqual([3, 4]);
+      expect(await feed.changes("mac1", 4, 100)).toMatchObject({ changes: [], next: 4 });
+    });
+  });
+
   it("the hourly run leaves the Pond and Mac walks to the daily one", async () => {
     const w = world();
     const r = await w.run({ job: "hourly" });

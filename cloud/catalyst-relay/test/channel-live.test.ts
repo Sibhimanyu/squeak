@@ -232,6 +232,21 @@ describe("the relay: a channel write is stamped and announced", () => {
     expect(head.json.next).toBe(2);
   });
 
+  it("a client behind the pruned part of the feed is told to reset, then continues from the end", async () => {
+    const { relay, store } = build();
+    for (const id of ["a", "b", "c", "d"]) await put(relay, "state", id);
+    // The retention job (upkeep.js) removed seqs 1 and 2.
+    store.rows.delete(`feed/${MAC}\u0000000000000001`);
+    store.rows.delete(`feed/${MAC}\u0000000000000002`);
+    const behind = await call(relay, "GET", `/changes?pond=${MAC}&since=1`);
+    expect(behind.status).toBe(200);
+    expect(behind.json).toEqual({ reset: true, changes: [], next: 4, more: false });
+    const caught = await call(relay, "GET", `/changes?pond=${MAC}&since=2`);
+    expect(caught.json.reset).toBeUndefined();
+    expect(caught.json.changes.map((c: { seq: number }) => c.seq)).toEqual([3, 4]);
+    expect((await call(relay, "GET", `/changes?pond=${MAC}&since=4`)).json).toMatchObject({ changes: [], next: 4 });
+  });
+
   it("a store without a feed stays silent and the write still lands", async () => {
     const published: string[] = [];
     const rows = new Map<string, string>();

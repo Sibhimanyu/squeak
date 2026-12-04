@@ -16,6 +16,7 @@ const {
   MACLINKS_PK,
   kindPk,
 } = require("./relay-keys");
+const { createFeed } = require("./feed");
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** Idempotency rows live 24 h (handler.js `once`). */
@@ -27,7 +28,16 @@ const ZOHO_STALE_MS = DAY_MS;
 /** Device requests live 10 minutes (handler.js REQUEST_TTL_MS) and are dropped on read past that; the schedule drops what nobody read after a day. */
 const DEVREQ_STALE_MS = DAY_MS;
 
+/**
+ * Own-channel feed rows (metadata only, `doc: null`) are kept this long. A Mac's live turn rewrites its document every few
+ * seconds, each rewrite adds a row, so they would grow without bound. A client that is behind by more than this is told
+ * `reset: true` by /changes (feed.js) and re-reads its documents.
+ */
+const CHANNEL_FEED_RETENTION_MS = DAY_MS;
+
 const LIMITS = {
+  /** Own-channel feed rows deleted per Mac per run (the next run goes on). */
+  feedDelete: 200,
   /** Rows scanned / deleted per short-lived-row partition per run. */
   rowScan: 200,
   rowDelete: 100,
@@ -181,7 +191,8 @@ async function runUpkeep({
     return sum;
   });
   await run("macs", async () => {
-    const sum = { devreqsDropped: 0, walked: 0 };
+    const sum = { devreqsDropped: 0, feedRowsPruned: 0, walked: 0 };
+    const feed = createFeed(store);
     sum.walked = await eachSlice(
       store,
       "macs",
@@ -190,6 +201,7 @@ async function runUpkeep({
       limit.macs,
       async (macId) => {
         sum.devreqsDropped += await sweepDevreqs(store, macId, now());
+        sum.feedRowsPruned += await feed.prune(macId, now() - CHANNEL_FEED_RETENTION_MS, limit.feedDelete);
       },
       expired,
     );
@@ -198,4 +210,13 @@ async function runUpkeep({
   return out;
 }
 
-module.exports = { runUpkeep, sweepRows, sweepDevreqs, LIMITS, IDEM_TTL_MS, RATE_STALE_MS, DEVREQ_STALE_MS };
+module.exports = {
+  runUpkeep,
+  CHANNEL_FEED_RETENTION_MS,
+  sweepRows,
+  sweepDevreqs,
+  LIMITS,
+  IDEM_TTL_MS,
+  RATE_STALE_MS,
+  DEVREQ_STALE_MS,
+};

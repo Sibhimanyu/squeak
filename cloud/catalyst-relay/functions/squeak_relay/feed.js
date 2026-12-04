@@ -65,6 +65,10 @@ function createFeed(store) {
     if (since === "head") return { changes: [], next: await head(pondId), more: false };
     const take = Math.min(Math.max(Math.floor(limit) || PAGE, 1), PAGE);
     const rows = await store.range(pk(pondId), since === 0 ? null : pad(since), take + 1);
+    // The log is gapless, so a first row that is not `since + 1` means the rows between were pruned (prune below): this device is
+    // too far behind to be told what changed. Say so; it re-reads everything and takes `next` (the end) as its new cursor.
+    if (rows.length && Number(rows[0].doc) > since + 1)
+      return { reset: true, changes: [], next: await head(pondId), more: false };
     const page = rows.slice(0, take).map((r) => {
       const c = JSON.parse(r.json);
       return { seq: c.seq, kind: c.kind, id: c.id, doc: c.doc };
@@ -87,7 +91,32 @@ function createFeed(store) {
     return { seq, at };
   }
 
-  return { enabled, append, changes, head, newest };
+  /**
+   * Retention (upkeep.js): deletes up to `max` of the oldest rows of one feed that were written at or before `before` (epoch ms),
+   * and never the newest row, so the end of the log stays readable and a cursor can still tell where the head is. Rows are in
+   * time order, so it stops at the first one that is young enough. Returns how many it deleted; a second call finds nothing.
+   */
+  async function prune(pondId, before, max) {
+    if (!enabled || max < 1) return 0;
+    const rows = await store.range(pk(pondId), null, max + 1);
+    // A short read ends at the newest row: keep it. A full read has the newest further on.
+    const candidates = rows.length <= max ? rows.slice(0, -1) : rows.slice(0, max);
+    let deleted = 0;
+    for (const r of candidates) {
+      let at = null;
+      try {
+        at = Number(JSON.parse(r.json).at);
+      } catch {
+        at = null;
+      }
+      if (Number.isFinite(at) && at > before) break;
+      await store.del(pk(pondId), r.doc);
+      deleted++;
+    }
+    return deleted;
+  }
+
+  return { enabled, append, changes, head, newest, prune };
 }
 
 module.exports = { createFeed, FEED_KINDS, FEED_PK, HEAD_PK };
