@@ -84,6 +84,7 @@ struct RoomItemView: View {
         switch item {
         case .day(_, let label): RoomDaySeparator(label: label)
         case .unread(let count): RoomUnreadDivider(count: count)
+        case .work(let w): RoomWorkRowView(row: w)
         case .group(let g): RoomGroupView(group: g, ducks: ducks, open: open, openTarget: openTarget, answer: answer, retry: retry, makeJob: makeJob, reply: reply, act: act)
         case .system(let s): RoomSystemView(line: s, act: act, comment: comment, open: PondClick.target(line: s).map { t in { openTarget(t) } }).padding(.vertical, 4)
         }

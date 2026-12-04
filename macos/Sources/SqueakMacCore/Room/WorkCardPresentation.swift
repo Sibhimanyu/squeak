@@ -1,0 +1,301 @@
+import Foundation
+
+// Room v3: what a work card draws, decided here so a test can pin it and the view only places it (DESIGN.md: surfaces decide
+// nothing). Sections per status and moment, the buttons with their in-flight state, the status words, the elapsed clock and the
+// decision stamps ("Asha chose Wait for #214 · 9:33").
+
+public struct WorkCardPresentation: Sendable, Equatable {
+    public enum Mark: Sendable, Equatable {
+        /// The one animated mark: only while the Duck works.
+        case working
+        case waiting, asking, failed, done
+        public var animates: Bool { self == .working }
+    }
+
+    public struct Button: Sendable, Equatable, Identifiable {
+        public enum Role: Sendable, Equatable { case primary, secondary, quiet, deny }
+        public enum Kind: Sendable, Equatable {
+            case act(RoomTaskAction)
+            /// `NSWorkspace.open`; only offered with a URL.
+            case openURL(String)
+            case openChat(sessionId: String)
+            /// Opens the words field; sending it is `.changes(text:)`.
+            case askChanges
+        }
+        public enum State: Sendable, Equatable {
+            case idle
+            /// Pressed and not yet answered: the button reads as working and does nothing more.
+            case inFlight
+            /// Another press is in flight: nothing else can be pressed meanwhile.
+            case disabled
+        }
+        public var id: String
+        public var title: String
+        public var role: Role
+        public var kind: Kind
+        public var state: State
+        public var isEnabled: Bool { state == .idle }
+    }
+
+    /// Who decided and the line that says so ("Asha chose Wait for #214 \u{00B7} 9:33").
+    public struct Stamp: Sendable, Equatable {
+        public var text: String
+        public var byId: String
+        public var byName: String
+    }
+
+    public struct Question: Sendable, Equatable {
+        public var needLine: String
+        public var text: String
+        public var options: [Button]
+        /// The words field under the options (only while the question is open).
+        public var freeText: Bool
+        public var freeTextState: Button.State
+        public var requestId: String
+        public var stamp: Stamp?
+    }
+
+    public struct Approval: Sendable, Equatable {
+        public var needLine: String
+        public var command: String?
+        public var buttons: [Button]
+        public var stamp: Stamp?
+    }
+
+    public struct Result: Sendable, Equatable {
+        /// "#214"; nil when the result has no PR.
+        public var prLabel: String?
+        public var prState: String?
+        public var diffstat: String?
+        public var tests: String?
+        public var testsFailed: Bool
+        public var release: String?
+        public var summary: String?
+        public var buttons: [Button]
+        public var stamp: Stamp?
+    }
+
+    public struct Failure: Sendable, Equatable {
+        public var title: String
+        public var detail: String
+        public var log: String?
+        public var buttons: [Button]
+        public var hint: String?
+        public var stamp: Stamp?
+    }
+
+    public enum Section: Sendable, Equatable {
+        case liveStep(String)
+        case files([WorkFile])
+        case steer(Stamp)
+        case question(Question)
+        case approval(Approval)
+        case result(Result)
+        case failure(Failure)
+    }
+
+    public var statusWord: String
+    public var mark: Mark
+    /// "Sibhi asked Pip · 3 steps".
+    public var meta: String
+    /// "Done in" / "Failed after"; nil while the card is open or waiting.
+    public var elapsedLead: String?
+    /// Amber edge: a person is needed.
+    public var edge: Bool
+    public var sections: [Section]
+    /// A refusal or failure of the last press, inline.
+    public var error: String?
+    /// The text of the status for assistive tech.
+    public var spoken: String
+
+    // MARK: Building
+
+    public init(_ card: WorkCard, local: RoomTaskLocal? = nil, calendar: Calendar = .current, locale: Locale = .current) {
+        let pending = local?.pending
+        func state(_ action: RoomTaskAction) -> Button.State {
+            guard let pending else { return .idle }
+            return pending == action ? .inFlight : .disabled
+        }
+        func stampText(_ d: WorkDecision?, options: [String] = []) -> Stamp? {
+            d.map { Stamp(text: WorkCardPresentation.stamp($0, options: options, calendar: calendar, locale: locale), byId: $0.by.id, byName: $0.by.name) }
+        }
+        statusWord = WorkCardPresentation.statusWord(card.status)
+        mark = WorkCardPresentation.mark(card.status)
+        meta = WorkCardPresentation.meta(card)
+        elapsedLead = card.status == .done ? "Done in" : card.status == .failed ? "Failed after" : nil
+        edge = card.status == .asking && (card.moment?.isAsking ?? true)
+        error = local?.error
+        var out: [Section] = []
+        if card.status == .working, let step = card.currentStep { out.append(.liveStep(step)) }
+        if !card.files.isEmpty { out.append(.files(card.files)) }
+        let duck = card.duck.name
+        switch card.moment {
+        case .question(let requestId, let text, let options, let freeText, let answered):
+            var buttons: [Button] = []
+            if answered == nil {
+                buttons = options.enumerated().map { i, o in
+                    let a = RoomTaskAction.answer(requestId: requestId, choice: o, text: nil)
+                    return Button(id: "opt\(i)", title: o, role: .secondary, kind: .act(a), state: state(a))
+                }
+            }
+            var answering = false
+            if case .answer = pending { answering = true }
+            out.append(.question(Question(
+                needLine: "\(duck) needs a decision", text: text, options: buttons, freeText: freeText && answered == nil,
+                freeTextState: pending == nil ? .idle : (answering ? .inFlight : .disabled),
+                requestId: requestId, stamp: stampText(answered, options: options))))
+        case .approval(let requestId, _, let command, let answered):
+            var buttons: [Button] = []
+            if answered == nil {
+                let allow = RoomTaskAction.allowRequest(requestId: requestId), deny = RoomTaskAction.denyRequest(requestId: requestId)
+                buttons = [
+                    Button(id: "allow", title: "Allow once", role: .primary, kind: .act(allow), state: state(allow)),
+                    Button(id: "deny", title: "Deny", role: .deny, kind: .act(deny), state: state(deny)),
+                ]
+            }
+            out.append(.approval(Approval(needLine: "\(duck) needs your OK to run a command", command: command, buttons: buttons, stamp: stampText(answered))))
+        case .result(let pr, let stat, let tests, let release, let summary, let shipped):
+            var buttons: [Button] = []
+            let url = (pr?.url ?? release?.url) ?? ""
+            let settled = shipped != nil || pr?.state == .merged || pr?.state == .closed
+            if !url.isEmpty {
+                buttons.append(Button(id: "open", title: release != nil && pr == nil ? "Open release" : "Open PR", role: .secondary, kind: .openURL(url), state: .idle))
+            }
+            if !settled, pr != nil {
+                buttons.append(Button(id: "ship", title: "Ship it", role: .primary, kind: .act(.ship), state: state(.ship)))
+            }
+            if !settled {
+                let busy: Button.State = pending == nil ? .idle : .disabled
+                buttons.append(Button(id: "changes", title: "Ask for changes", role: .secondary, kind: .askChanges, state: busy))
+            }
+            out.append(.result(Result(
+                prLabel: pr.map { "#\($0.number)" }, prState: pr.map { WorkCardPresentation.prWord($0.state) },
+                diffstat: stat.map { WorkCardPresentation.diffstat($0) }, tests: tests.map { WorkCardPresentation.testsLine($0) },
+                testsFailed: (tests?.failed ?? 0) > 0, release: release?.version, summary: summary, buttons: buttons, stamp: stampText(shipped))))
+        case .failure(let title, let detail, let log, let retryFrom):
+            let retry = Button(id: "retry", title: "Retry", role: .primary, kind: .act(.retry), state: state(.retry))
+            var buttons = [retry]
+            if !card.duck.sessionId.isEmpty {
+                buttons.append(Button(id: "chat", title: "Open chat", role: .secondary, kind: .openChat(sessionId: card.duck.sessionId), state: .idle))
+            }
+            let denied = card.decisions.last.flatMap { $0.kind == .deny ? $0 : nil }
+            out.append(.failure(Failure(
+                title: title, detail: detail, log: log, buttons: buttons,
+                hint: retryFrom.map { "Retries from \($0)" } ?? "Retries from the failed step", stamp: stampText(denied))))
+        case nil: break
+        }
+        // The last steer or retry, while the Duck is on it again.
+        if card.status == .working, let last = card.decisions.last, last.kind == .retry || last.kind == .changes {
+            if let st = stampText(last) { out.append(.steer(st)) }
+        }
+        sections = out
+        spoken = "\(card.title), \(statusWord), \(meta)"
+    }
+
+    // MARK: Words
+
+    public static func statusWord(_ s: WorkCardStatus) -> String {
+        switch s {
+        case .working: "Working"
+        case .asking: "Needs you"
+        case .waiting: "Waiting"
+        case .done: "Done"
+        case .failed: "Failed"
+        }
+    }
+
+    public static func mark(_ s: WorkCardStatus) -> Mark {
+        switch s {
+        case .working: .working
+        case .waiting: .waiting
+        case .asking: .asking
+        case .failed: .failed
+        case .done: .done
+        }
+    }
+
+    /// "Sibhi asked Pip · 3 steps" (1 step).
+    public static func meta(_ c: WorkCard) -> String {
+        let who = c.askedBy.name.trimmingCharacters(in: .whitespaces)
+        let asked = who.isEmpty ? "Asked of \(c.duck.name)" : "\(who) asked \(c.duck.name)"
+        return "\(asked) \u{00B7} \(c.stepCount) \(c.stepCount == 1 ? "step" : "steps")"
+    }
+
+    /// Elapsed time as m:ss (h:mm:ss from an hour).
+    public static func clock(ms: Int64) -> String {
+        let s = max(0, Int(ms / 1000))
+        if s >= 3600 { return String(format: "%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60) }
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    /// The right-hand time: how long a settled card took, how long an open one has run.
+    public static func elapsed(_ c: WorkCard, now: Date) -> String {
+        let end = c.endedAt ?? Int64(now.timeIntervalSince1970 * 1000)
+        return clock(ms: end - c.startedAt)
+    }
+
+    public static func prWord(_ s: WorkMoment.PR.State) -> String {
+        switch s { case .open: "Open"; case .merged: "Merged"; case .closed: "Closed" }
+    }
+
+    /// "+40 \u{2212}9 \u{00B7} 3 files".
+    public static func diffstat(_ d: WorkMoment.Diffstat) -> String {
+        "+\(d.added) \u{2212}\(d.removed) \u{00B7} \(RoomRipples.fileCount(d.files))"
+    }
+
+    /// "42 passed", "1 failed".
+    public static func testsLine(_ t: WorkMoment.Tests) -> String {
+        t.failed > 0 ? "\(t.failed) failed" : "\(t.passed) passed"
+    }
+
+    /// "Asha chose Wait for #214 \u{00B7} 9:33", "Dev allowed once", "Asha denied", "Sibhi shipped it", "Sibhi asked for changes", "Asha retried".
+    /// An answer whose words are not one of the options was typed: "Sibhi replied \u{201C}wait for #214 first\u{201D}".
+    public static func stamp(_ d: WorkDecision, options: [String], calendar: Calendar = .current, locale: Locale = .current) -> String {
+        let name = d.by.name.trimmingCharacters(in: .whitespaces).isEmpty ? "Someone" : d.by.name
+        let what: String
+        switch d.kind {
+        case .answer:
+            what = options.contains(d.choice) || d.choice.isEmpty ? (d.choice.isEmpty ? "answered" : "chose \(d.choice)") : "replied \u{201C}\(d.choice)\u{201D}"
+        case .allow: what = "allowed once"
+        case .deny: what = "denied"
+        case .ship: what = "shipped it"
+        case .changes: what = d.choice.isEmpty ? "asked for changes" : "asked for changes: \u{201C}\(d.choice)\u{201D}"
+        case .retry: what = "retried"
+        case .other: what = "answered"
+        }
+        let line = "\(name) \(what)"
+        return d.at > 0 ? "\(line) \u{00B7} \(RoomRipples.clock(d.at, calendar: calendar, locale: locale))" : line
+    }
+
+    // MARK: Fold
+
+    /// An open moment still needs a person (or can still be acted on): such a card never folds.
+    public static func hasOpenMoment(_ c: WorkCard) -> Bool {
+        switch c.moment {
+        case .question, .approval: return c.moment?.isAsking ?? false
+        case .failure: return true
+        case .result(let pr, _, _, _, _, let shipped): return pr?.state == .open && shipped == nil
+        case nil: return c.status == .asking
+        }
+    }
+
+    /// Outcome set and nothing left to decide.
+    public static func isSettled(_ c: WorkCard) -> Bool { c.outcome != nil && !hasOpenMoment(c) }
+
+    /// "Fix the footer cutoff \u{00B7} PR #214 merged".
+    public static func foldLine(_ c: WorkCard) -> String {
+        guard let o = c.outcome else { return c.title }
+        return "\(c.title) \u{00B7} \(o)"
+    }
+
+    /// The age at the end of a fold line ("1m").
+    public static func foldAge(_ c: WorkCard, now: Date) -> String {
+        RoomPresentation.relativeTime(at: c.endedAt ?? c.startedAt, now: now)
+    }
+
+    /// Whether the fold line shows the merged tick (`outcome` says merged or released).
+    public static func foldDone(_ c: WorkCard) -> Bool {
+        guard let o = c.outcome?.lowercased() else { return false }
+        return o.contains("merged") || o.contains("released")
+    }
+}

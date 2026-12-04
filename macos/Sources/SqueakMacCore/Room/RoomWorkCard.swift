@@ -1,0 +1,236 @@
+import Foundation
+
+// Room v3, the work card: a Task a Duck holds, as the daemon computed it (`RoomTask.card`). The Mac only draws it. Decoding is
+// lenient: an unknown status degrades to Waiting, an unknown moment to no moment, an unknown decision kind to `.other`, so one
+// strange field never fails the page. `version` grows with every change; `RoomFeed` keeps the newest.
+
+public enum WorkCardStatus: String, Sendable, Equatable {
+    case working, waiting, asking, done, failed
+}
+
+public struct WorkPerson: Sendable, Equatable, Decodable {
+    public enum Kind: String, Sendable, Equatable { case person, duck }
+    public var kind: Kind
+    public var id: String
+    public var name: String
+    public init(kind: Kind, id: String, name: String) { self.kind = kind; self.id = id; self.name = name }
+    private enum CodingKeys: String, CodingKey { case kind, id, name }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = (try? c.decode(String.self, forKey: .kind)).flatMap(Kind.init(rawValue:)) ?? .person
+        id = (try? c.decode(String.self, forKey: .id)) ?? ""
+        name = (try? c.decode(String.self, forKey: .name)) ?? ""
+    }
+}
+
+public struct WorkDuck: Sendable, Equatable, Decodable {
+    public var duckId: String
+    public var name: String
+    public var sessionId: String
+    public init(duckId: String, name: String, sessionId: String) { self.duckId = duckId; self.name = name; self.sessionId = sessionId }
+}
+
+public struct WorkFile: Sendable, Equatable, Decodable {
+    /// A file NAME (not a path).
+    public var path: String
+    public var edited: Bool
+    public init(path: String, edited: Bool) { self.path = path; self.edited = edited }
+    private enum CodingKeys: String, CodingKey { case path, edited }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        path = try c.decode(String.self, forKey: .path)
+        edited = (try? c.decode(Bool.self, forKey: .edited)) ?? false
+    }
+}
+
+public struct WorkDecision: Sendable, Equatable, Decodable {
+    public enum Kind: String, Sendable, Equatable { case answer, allow, deny, ship, changes, retry, other }
+    public struct By: Sendable, Equatable, Decodable {
+        public var id: String
+        public var name: String
+        public init(id: String, name: String) { self.id = id; self.name = name }
+    }
+    public var kind: Kind
+    /// The option chosen, the typed words, the command, or "Merge".
+    public var choice: String
+    public var by: By
+    public var at: Int64
+    public init(kind: Kind, choice: String = "", by: By, at: Int64) { self.kind = kind; self.choice = choice; self.by = by; self.at = at }
+    private enum CodingKeys: String, CodingKey { case kind, choice, by, at }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = (try? c.decode(String.self, forKey: .kind)).flatMap(Kind.init(rawValue:)) ?? .other
+        choice = (try? c.decode(String.self, forKey: .choice)) ?? ""
+        by = (try? c.decode(By.self, forKey: .by)) ?? By(id: "", name: "")
+        at = WorkWire.ms(c, .at) ?? 0
+    }
+}
+
+public enum WorkMoment: Sendable, Equatable, Decodable {
+    public struct PR: Sendable, Equatable {
+        public enum State: String, Sendable, Equatable { case open, merged, closed }
+        public var number: Int
+        /// May be empty: Open is then hidden.
+        public var url: String
+        public var state: State
+    }
+    public struct Diffstat: Sendable, Equatable { public var files: Int; public var added: Int; public var removed: Int }
+    public struct Tests: Sendable, Equatable { public var passed: Int; public var failed: Int; public var label: String }
+    public struct Release: Sendable, Equatable { public var version: String; public var url: String }
+
+    case question(requestId: String, text: String, options: [String], freeText: Bool, answered: WorkDecision?)
+    case approval(requestId: String, text: String, command: String?, answered: WorkDecision?)
+    case result(pr: PR?, diffstat: Diffstat?, tests: Tests?, release: Release?, summary: String?, shipped: WorkDecision?)
+    case failure(title: String, detail: String, log: String?, retryFrom: String?)
+
+    private enum CodingKeys: String, CodingKey {
+        case kind, requestId, text, options, freeText, answered, command, pr, diffstat, tests, release, summary, shipped, title, detail, log, retryFrom
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try c.decode(String.self, forKey: .kind)
+        switch kind {
+        case "question":
+            self = .question(
+                requestId: try c.decode(String.self, forKey: .requestId), text: (try? c.decode(String.self, forKey: .text)) ?? "",
+                options: ((try? c.decode([WorkWire.Lenient<String>].self, forKey: .options)) ?? []).compactMap(\.value),
+                freeText: (try? c.decode(Bool.self, forKey: .freeText)) ?? false, answered: try? c.decode(WorkDecision.self, forKey: .answered))
+        case "approval":
+            self = .approval(
+                requestId: try c.decode(String.self, forKey: .requestId), text: (try? c.decode(String.self, forKey: .text)) ?? "",
+                command: (try? c.decode(String.self, forKey: .command)).flatMap { $0.isEmpty ? nil : $0 },
+                answered: try? c.decode(WorkDecision.self, forKey: .answered))
+        case "result":
+            let pr = (try? c.decode(WorkWire.PRWire.self, forKey: .pr)).map { PR(number: $0.number, url: $0.url, state: $0.state) }
+            let stat = (try? c.decode(WorkWire.StatWire.self, forKey: .diffstat)).map { Diffstat(files: $0.files, added: $0.added, removed: $0.removed) }
+            let tests = (try? c.decode(WorkWire.TestsWire.self, forKey: .tests)).map { Tests(passed: $0.passed, failed: $0.failed, label: $0.label) }
+            let release = (try? c.decode(WorkWire.ReleaseWire.self, forKey: .release)).map { Release(version: $0.version, url: $0.url) }
+            self = .result(
+                pr: pr, diffstat: stat, tests: tests, release: release,
+                summary: (try? c.decode(String.self, forKey: .summary)).flatMap { $0.isEmpty ? nil : $0 },
+                shipped: try? c.decode(WorkDecision.self, forKey: .shipped))
+        case "failure":
+            self = .failure(
+                title: (try? c.decode(String.self, forKey: .title)) ?? "", detail: (try? c.decode(String.self, forKey: .detail)) ?? "",
+                log: (try? c.decode(String.self, forKey: .log)).flatMap { $0.isEmpty ? nil : $0 },
+                retryFrom: (try? c.decode(String.self, forKey: .retryFrom)).flatMap { $0.isEmpty ? nil : $0 })
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "moment kind")
+        }
+    }
+
+    /// Waiting on a person right now: an unanswered question or approval.
+    public var isAsking: Bool {
+        switch self {
+        case .question(_, _, _, _, let a), .approval(_, _, _, let a): a == nil
+        case .result, .failure: false
+        }
+    }
+}
+
+enum WorkWire {
+    struct Lenient<T: Decodable>: Decodable {
+        let value: T?
+        init(from decoder: Decoder) throws { value = try? T(from: decoder) }
+    }
+    struct PRWire: Decodable {
+        var number: Int; var url: String; var state: WorkMoment.PR.State
+        enum CodingKeys: String, CodingKey { case number, url, state }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            number = try c.decode(Int.self, forKey: .number)
+            url = (try? c.decode(String.self, forKey: .url)) ?? ""
+            state = (try? c.decode(String.self, forKey: .state)).flatMap(WorkMoment.PR.State.init(rawValue:)) ?? .open
+        }
+    }
+    struct StatWire: Decodable {
+        var files: Int; var added: Int; var removed: Int
+        enum CodingKeys: String, CodingKey { case files, added, removed }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            files = (try? c.decode(Int.self, forKey: .files)) ?? 0
+            added = (try? c.decode(Int.self, forKey: .added)) ?? 0
+            removed = (try? c.decode(Int.self, forKey: .removed)) ?? 0
+        }
+    }
+    struct TestsWire: Decodable {
+        var passed: Int; var failed: Int; var label: String
+        enum CodingKeys: String, CodingKey { case passed, failed, label }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            passed = (try? c.decode(Int.self, forKey: .passed)) ?? 0
+            failed = (try? c.decode(Int.self, forKey: .failed)) ?? 0
+            label = (try? c.decode(String.self, forKey: .label)) ?? ""
+        }
+    }
+    struct ReleaseWire: Decodable {
+        var version: String; var url: String
+        enum CodingKeys: String, CodingKey { case version, url }
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            version = try c.decode(String.self, forKey: .version)
+            url = (try? c.decode(String.self, forKey: .url)) ?? ""
+        }
+    }
+
+    /// A millisecond stamp that may arrive as an integer or a float.
+    static func ms<K: CodingKey>(_ c: KeyedDecodingContainer<K>, _ key: K) -> Int64? {
+        if let n = try? c.decode(Int64.self, forKey: key) { return n }
+        if let d = try? c.decode(Double.self, forKey: key) { return Int64(d) }
+        return nil
+    }
+}
+
+public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
+    /// The Task's id, stable forever.
+    public var id: String
+    /// The Room post this card grew from: the card takes that post's place.
+    public var postId: String
+    public var title: String
+    public var askedBy: WorkPerson
+    public var duck: WorkDuck
+    public var status: WorkCardStatus
+    public var stepCount: Int
+    public var currentStep: String?
+    public var files: [WorkFile]
+    public var startedAt: Int64
+    public var endedAt: Int64?
+    public var moment: WorkMoment?
+    public var decisions: [WorkDecision]
+    public var outcome: String?
+    public var version: Int
+
+    public init(
+        id: String, postId: String, title: String, askedBy: WorkPerson, duck: WorkDuck, status: WorkCardStatus, stepCount: Int = 0,
+        currentStep: String? = nil, files: [WorkFile] = [], startedAt: Int64 = 0, endedAt: Int64? = nil, moment: WorkMoment? = nil,
+        decisions: [WorkDecision] = [], outcome: String? = nil, version: Int = 1
+    ) {
+        self.id = id; self.postId = postId; self.title = title; self.askedBy = askedBy; self.duck = duck; self.status = status
+        self.stepCount = stepCount; self.currentStep = currentStep; self.files = files; self.startedAt = startedAt; self.endedAt = endedAt
+        self.moment = moment; self.decisions = decisions; self.outcome = outcome; self.version = version
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, postId, title, askedBy, duck, status, stepCount, currentStep, files, startedAt, endedAt, moment, decisions, outcome, version
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        postId = try c.decode(String.self, forKey: .postId)
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        askedBy = (try? c.decode(WorkPerson.self, forKey: .askedBy)) ?? WorkPerson(kind: .person, id: "", name: "")
+        duck = try c.decode(WorkDuck.self, forKey: .duck)
+        status = (try? c.decode(String.self, forKey: .status)).flatMap(WorkCardStatus.init(rawValue:)) ?? .waiting
+        stepCount = max(0, (try? c.decode(Int.self, forKey: .stepCount)) ?? 0)
+        currentStep = (try? c.decode(String.self, forKey: .currentStep)).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        files = ((try? c.decode([WorkWire.Lenient<WorkFile>].self, forKey: .files)) ?? []).compactMap(\.value)
+        startedAt = WorkWire.ms(c, .startedAt) ?? 0
+        endedAt = WorkWire.ms(c, .endedAt)
+        moment = try? c.decode(WorkMoment.self, forKey: .moment)
+        decisions = ((try? c.decode([WorkWire.Lenient<WorkDecision>].self, forKey: .decisions)) ?? []).compactMap(\.value)
+        outcome = (try? c.decode(String.self, forKey: .outcome)).flatMap { $0.isEmpty ? nil : $0 }
+        version = (try? c.decode(Int.self, forKey: .version)) ?? 0
+    }
+}

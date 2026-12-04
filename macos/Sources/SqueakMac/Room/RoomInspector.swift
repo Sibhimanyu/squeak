@@ -11,8 +11,6 @@ struct RoomInspector: View {
     @Environment(PondsModel.self) private var pondsModel
     let key: String
     let room: PondRoomModel
-    /// A click on a Shelf item: scroll to and flash the card it came from (wired by the Room; a no-op until it is).
-    var openCard: (String) -> Void = { _ in }
     @Environment(AppModel.self) private var model
     @Environment(PondsModel.self) private var ponds
     private var pond: PondSummary? { ponds.pond(key: key) }
@@ -25,7 +23,7 @@ struct RoomInspector: View {
                 ForEach(RoomRailSections.sections, id: \.self) { section in
                     switch section {
                     case .people: flock
-                    case .shelf: ShelfSection(items: room.feed.shelf, openCard: openCard)
+                    case .shelf: ShelfSection(items: room.feed.shelf, openCard: { room.requestJump(to: $0) })
                     }
                 }
             }
