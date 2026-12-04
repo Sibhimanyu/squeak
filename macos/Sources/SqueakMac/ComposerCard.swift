@@ -12,6 +12,9 @@ struct ComposerCard<Status: View, Top: View, Field: View, Leading: View, Trailin
     /// The field has the keyboard: the pond's accent rings the card (§3.5); with no pond, a stronger hairline.
     var focused = false
     var pondId: String?
+    /// A host that draws the surface itself (the floating Quick message's glass panel, 27.8) takes the card without its own
+    /// fill and outline; the bands and the toolbar are the same.
+    var chromeless = false
     @ViewBuilder var status: () -> Status
     @ViewBuilder var top: () -> Top
     @ViewBuilder var field: () -> Field
@@ -38,10 +41,10 @@ struct ComposerCard<Status: View, Top: View, Field: View, Leading: View, Trailin
             .frame(height: Self.toolbarHeight)
             .padding(.horizontal, 8).padding(.bottom, 6)
         }
-        .background(Theme.surface, in: shape)
-        .overlay(shape.strokeBorder(focused && pondId == nil ? Theme.lineStrong : Theme.lineStrong.opacity(0.8)))
+        .background { if !chromeless { shape.fill(Theme.surface) } }
+        .overlay { if !chromeless { shape.strokeBorder(focused && pondId == nil ? Theme.lineStrong : Theme.lineStrong.opacity(0.8)) } }
         .overlay {
-            if focused, pondId != nil {
+            if focused, pondId != nil, !chromeless {
                 shape.strokeBorder(PondColour.focusRing(pondId), lineWidth: 1.5).allowsHitTesting(false).transition(.opacity)
             }
         }
@@ -129,5 +132,20 @@ struct ComposerFieldFrame: ViewModifier {
 extension View {
     func composerFieldFrame(_ contentHeight: CGFloat, minLines: Int = 1) -> some View {
         modifier(ComposerFieldFrame(content: contentHeight, minLines: minLines))
+    }
+}
+
+/// The mic in a composer's toolbar: the chat composer's controller, bars and notice; the words land in the field for review.
+struct ComposerMicButton: View {
+    let dictation: DictationController
+    var body: some View {
+        Button { dictation.toggle() } label: {
+            Lucide(.mic, size: 15, color: Theme.muted).frame(width: 28, height: 28).contentShape(Circle())
+        }
+        .buttonStyle(.squeakPlain)
+        .disabled(dictation.isActive)
+        .keyboardShortcut("d", modifiers: [.command, .shift])
+        .shortcutHint("Dictate", .dictate)
+        .accessibilityLabel("Dictate a message")
     }
 }
