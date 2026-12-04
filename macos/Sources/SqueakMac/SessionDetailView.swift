@@ -695,10 +695,7 @@ struct SessionDetail: View {
                 }
                 .frame(height: 40)
             }
-            // New layout: the ducklings are the composer card's status line (`ducklingStatus`), not a bar of their own.
-            if !MacLayoutPreference.shared.isNew, let set = ducklings, DucklingWords.barText(set) != nil || !set.activeWaits.isEmpty {
-                DucklingsBar(session: session, set: set, readyLine: dock.readyLine, onStop: session.turnOpen == true ? { stop() } : nil)
-            }
+            // The ducklings are the composer card's status line (`ducklingStatus`), not a bar of their own.
             if isNative, working, let loop = session.looping {
                 LoopCard(loop: loop) { Task { await model.stopRetrying(sessionKey: session.key.hostSessionId) } }
             }

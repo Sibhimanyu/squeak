@@ -3,9 +3,8 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-/// The conversation's composer. New layout: the unified card (`ComposerCard`): the ducklings' status line, the text
-/// (eight lines, then it scrolls) and one toolbar. Classic layout: one rounded box, the text on top and one control row
-/// under it (model · effort, mode, attach, ring, +, mic, Send). Dictation replaces the text with a level meter and never sends.
+/// The conversation's composer: the unified card (`ComposerCard`): the ducklings' status line, the text
+/// (eight lines, then it scrolls) and one toolbar. Dictation replaces the text with a level meter and never sends.
 struct ChatComposerBox<Setup: View>: View {
     @Binding var text: String
     let placeholder: String
@@ -66,7 +65,7 @@ struct ChatComposerBox<Setup: View>: View {
     private let maxH: CGFloat = 17 * 8 + 12
 
     var body: some View {
-        Group { if MacLayoutPreference.shared.isNew { newBox } else { box } }
+        newBox
             .zIndex(1)
             .accessibilityElement(children: .contain)
             .modifier(OptionalImageDrop(tray: tray))
@@ -90,7 +89,6 @@ struct ChatComposerBox<Setup: View>: View {
     /// New layout: pictures go in where the caret is, as chips (`InlineAttachments`); a paste, a drop and the paperclip all
     /// land through the tray's `onInsert`.
     private func wireInline() {
-        guard MacLayoutPreference.shared.isNew else { return }
         chips.tray = tray
         chips.folder = folder
         let handle = fieldHandle, binding = $text
@@ -101,64 +99,7 @@ struct ChatComposerBox<Setup: View>: View {
     /// Where the typed `@` or `/` sits (window x): the `@` and `/` list opens from it, above the field's own box.
     private var triggerX: CGFloat? { pick.trigger.flatMap { fieldHandle.windowX(ofCharacterAt: $0.range.location) } }
 
-    private var box: some View {
-        boxContent.suggestionPopup(isPresented: pick.isOpen, direction: $pickerDirection, selected: pick.selected, triggerX: triggerX) {
-            ComposerPickerList(model: pick, direction: pickerDirection, onPick: accept)
-        }
-    }
-
-    private var boxContent: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let tray { ImageStrip(tray: tray).padding(.leading, 4) }
-            if dictation.state.showsMeter {
-                DictationBar(dictation: dictation)
-            } else {
-                ComposerField(
-                    text: $text, sendKey: .returnSends, placeholder: placeholder,
-                    isEnabled: editable, focusToken: focusToken + localFocus,
-                    onSend: {
-                        if let cardReply {
-                            let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-                            if !typed.isEmpty { cardReply(typed) }
-                        } else {
-                            keySend(.plain)
-                        }
-                    },
-                    onCommandReturn: cardReply == nil ? { keySend(.command) } : nil,
-                    onContentHeight: { contentHeight = $0 },
-                    onImages: editable && tray != nil ? { tray?.add($0) } : nil,
-                    onCaret: { caret = $0 },
-                    onPickerKey: pickerKeyHandler,
-                    handle: fieldHandle,
-                    onFocus: { focused = $0 }
-                )
-                .frame(height: min(max(contentHeight, minH), maxH))
-                .overlay(alignment: .topTrailing) {
-                    // "⌘L to focus", while the field is empty and takes words.
-                    if editable, text.isEmpty {
-                        Text("⌘L to focus").font(.system(size: 12)).foregroundStyle(Theme.subtle).allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-            }
-            DictationNotice(dictation: dictation)
-            controls
-        }
-        .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 10)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Theme.line))
-        .overlay {
-            // Pond tint (§3.5): while the field has the keyboard, the pond's accent rings the box at low opacity.
-            if focused, editable, pondId != nil {
-                RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(PondColour.focusRing(pondId), lineWidth: 1.5)
-                    .allowsHitTesting(false).transition(.opacity)
-            }
-        }
-        .animation(Motion.quick, value: focused)
-    }
-
-
-    // MARK: New layout (DESIGN.md §8.12): the unified card (Direction A)
+    // MARK: The unified card (DESIGN.md §8.12, Direction A)
 
     /// One card: the status line (ducklings, only while they run; `status`), the text, and one toolbar with attach, @, /,
     /// the model and the mode at the left and the context ring, dictation and Send at the right. Every function and key of
@@ -303,44 +244,6 @@ struct ChatComposerBox<Setup: View>: View {
         fieldHandle.replace(c.range, with: c.text)
     }
 
-    /// One bottom row: model and effort (with its chevron) at the left, then the mode; at the right attach, the
-    /// context ring, "+", dictate and the send or stop square.
-    private var controls: some View {
-        HStack(spacing: 6) {
-            setup()
-            if let mode { ModeChip(mode: mode, onPick: onMode) }
-            Spacer(minLength: 8)
-            if editable, let tray, tray.canAttach {
-                AttachButton(tray: tray, symbol: .paperclip)
-            } else {
-                // Attachments need an editable chat whose source takes them; the button stays so the row is the same.
-                Lucide(.paperclip, size: 15, color: Theme.subtle).frame(width: 28, height: 28)
-                    .help(editable ? "This chat's source does not take attachments" : "Attachments are available when the chat can be answered")
-                    .accessibilityLabel("Attach unavailable")
-            }
-            if let contextUsed { ContextRing(used: contextUsed, low: contextLow, words: contextText, popover: contextPopover, onCompact: onCompact) }
-            plusMenu
-            micButton
-            sendButton
-        }
-        .frame(minHeight: 32)
-    }
-
-    /// "+": attach, mention a file, run a command.
-    private var plusMenu: some View {
-        SqueakMenu {
-            if editable, let tray { Button("Attach images…") { tray.pick() }.disabled(tray.isFull || !tray.canAttach) }
-            Button("Mention a file (@)") { insertTrigger("@") }
-            Button("Run a command (/)") { insertTrigger("/") }
-        } label: {
-            Lucide(.plus, size: 16, color: editable ? Theme.muted : Theme.subtle).frame(width: 28, height: 28).contentShape(Rectangle())
-        }
-        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain).fixedSize()
-        .disabled(!editable)
-        .help("Attach, mention a file, or run a command")
-        .accessibilityLabel("Add to message")
-    }
-
     private func insertTrigger(_ mark: String) {
         text += (text.isEmpty || text.hasSuffix(" ") || text.hasSuffix("\n") ? "" : " ") + mark
         localFocus += 1
@@ -356,44 +259,6 @@ struct ChatComposerBox<Setup: View>: View {
         .keyboardShortcut("d", modifiers: [.command, .shift])
         .shortcutHint("Dictate", .dictate)
         .accessibilityLabel("Dictate a message")
-    }
-
-    @ViewBuilder private var sendButton: some View {
-        let ready = canSend && !dictation.isActive
-        if ComposerPrompt.button(phase: phase, hasContent: canSend, canStop: canStop) == .stop {
-            Button(action: onStop) { RoundStopLabel() }
-                .buttonStyle(.squeakPlain)
-                .accessibilityLabel("Stop")
-                .shortcutHint("Stop this turn", .stop)
-        } else if working {
-            // Click does the default (Settings › Sending); the arrow or a click-and-hold offers the other.
-            let primary = sendDefault.primary, other = sendDefault.other
-            SqueakMenu {
-                Button("\(SendDefault.title(primary)): \(SendDefault.explanation(primary))") { onSend(primary) }
-                Button("\(SendDefault.title(other)): \(SendDefault.explanation(other))") { onSend(other) }
-            } label: {
-                RoundSendLabel(enabled: ready)
-            } primaryAction: {
-                onSend(primary)
-            }
-            .menuStyle(.button)
-            .menuIndicator(.hidden)
-            .buttonStyle(.squeakPlain)
-            .fixedSize()
-            .disabled(!ready)
-            .accessibilityLabel("\(SendDefault.title(primary)) message")
-            .accessibilityHint(sendDefault.mode == .steer ? "Return steers, Command-Return queues." : "Return queues, Command-Return steers.")
-            .help("\(sendDefault.help(agent: agent))\n\(ComposerKeys.workingHint(canStop: false, primary: sendDefault.primary) ?? "")")
-            shortcut(other, [.command], ready)
-            shortcut(other, [.command, .shift], ready)
-        } else {
-            Button { onSend(.queue) } label: { RoundSendLabel(enabled: ready) }
-                .buttonStyle(.squeakPlain)
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!ready)
-                .accessibilityLabel("Send message")
-                .help(sendHelp)
-        }
     }
 
     private func shortcut(_ mode: SendMode, _ modifiers: EventModifiers, _ ready: Bool) -> some View {
@@ -609,18 +474,7 @@ struct ComposerHintLine: View {
     }
 }
 
-/// The Send square: duck fill with an up arrow (§8.9's primary), a quiet tile while there is nothing to send.
-struct RoundSendLabel: View {
-    let enabled: Bool
-    var body: some View {
-        Lucide(.arrowUp, size: 16, color: enabled ? Theme.primaryText : Theme.muted)
-            .frame(width: 30, height: 30)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(enabled ? Theme.primaryFill : Theme.surfaceRaised.opacity(0.8)))
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-    }
-}
-
-/// New layout's Send: a 32pt duck-yellow disc with an `ink` arrow (§8.12); a quiet disc while there is nothing to send.
+/// Send: a 32pt duck-yellow disc with an `ink` arrow (§8.12); a quiet disc while there is nothing to send.
 struct DuckSendDisc: View {
     let enabled: Bool
     var body: some View {

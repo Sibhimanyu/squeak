@@ -43,9 +43,9 @@ public struct PondWorkScope: Equatable, Sendable {
 
 /// Whether the work pane applies to the page on screen, and which pane key it uses.
 public enum WorkPaneScopeRule {
-    /// A Pond page (Dashboard or Room) shows the Pond-scoped rail in the new layout, on both pages so the width never
-    /// changes when the person switches between them. A Duck view has its own scope; the classic layout has none.
-    public static func pondScope(isNewLayout: Bool, onPondPage: Bool, hasLocalFolder: Bool) -> Bool {
-        isNewLayout && onPondPage && hasLocalFolder
+    /// A Pond page (Dashboard or Room) shows the Pond-scoped rail, on both pages so the width never
+    /// changes when the person switches between them. A Duck view has its own scope.
+    public static func pondScope(onPondPage: Bool, hasLocalFolder: Bool) -> Bool {
+        onPondPage && hasLocalFolder
     }
 }

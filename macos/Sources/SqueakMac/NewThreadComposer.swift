@@ -337,34 +337,13 @@ struct NewThreadComposer: View {
             if state.loading {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Loading…").foregroundStyle(Theme.muted) }
                     .font(.system(size: 13)).frame(maxWidth: .infinity, minHeight: 90)
-            } else if MacLayoutPreference.shared.isNew {
+            } else {
                 card
                 if state.form.trimmedText.count > NewChatForm.maxLength {
                     Text("That's over \(NewChatForm.maxLength.formatted()) characters. Shorten it to start.")
                         .font(Typo.meta).foregroundStyle(Theme.negative)
                 }
                 if let pond = state.pond, NewDuckControls.showsPrivate(people: state.people, runsOnOwner: pond.runsOnOwner) { shareRow }
-            } else {
-                ImageStrip(tray: state.images)
-                ComposerField(
-                    text: $state.form.text, sendKey: .returnSends, placeholder: "What should it work on?",
-                    isEnabled: state.duck.inputOpen, focusToken: state.focus, onSend: start, onEscape: onEscape,
-                    fontSize: compact ? 13 : 14, onImages: { state.images.add($0) },
-                    onCaret: { picker.caret = $0 }, onPickerKey: picker.keyHandler, handle: picker.handle)
-                    .padding(.horizontal, 6)
-                    .frame(height: compact ? 96 : 150)
-                    .background(Theme.surfaceRaised.opacity(0.3), in: RoundedRectangle(cornerRadius: Radius.card))
-                    .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Theme.line))
-                    .imageDrop(state.images)
-                    .suggestionPopup(isPresented: picker.pick.isOpen, direction: $picker.direction, selected: picker.pick.selected, triggerX: picker.triggerX) {
-                        ComposerPickerList(model: picker.pick, direction: picker.direction, onPick: picker.accept)
-                    }
-                if state.form.trimmedText.count > NewChatForm.maxLength {
-                    Text("That's over \(NewChatForm.maxLength.formatted()) characters. Shorten it to start.")
-                        .font(Typo.meta).foregroundStyle(Theme.negative)
-                }
-                if let pond = state.pond, NewDuckControls.showsPrivate(people: state.people, runsOnOwner: pond.runsOnOwner) { shareRow }
-                chipRow
             }
             if let e = state.error {
                 HStack(alignment: .top, spacing: 6) {
@@ -619,23 +598,6 @@ struct NewThreadComposer: View {
     }
 
     // MARK: Chips
-
-    private var chipRow: some View {
-        HStack(spacing: 8) {
-            roleChip
-            agentChip
-            presetChip
-            optionsChip
-            if state.images.canAttach { AttachButton(tray: state.images, size: 26) }
-            Spacer(minLength: 4)
-            if let line = state.duck.statusLine { startingLabel(line) }
-            Text("↵ starts · ⇧↵ newline").font(.system(size: 11)).foregroundStyle(Theme.subtle).lineLimit(1)
-                .opacity(compact ? 0 : 1).frame(maxWidth: compact ? 0 : nil)
-            Button(NewThreadRules.startLabel) { start() }
-                .buttonStyle(PrimaryButtonStyle())
-                .disabled(!state.canStart)
-        }
-    }
 
     private func chip<C: View>(_ label: String, mark: AgentMarkAsset? = nil, @ViewBuilder _ trailing: () -> C = { EmptyView() }) -> some View {
         HStack(spacing: 6) {

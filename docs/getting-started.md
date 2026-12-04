@@ -38,7 +38,7 @@ On first launch, choose **Set up Squeak** on the Welcome screen. The guided setu
 You can skip the optional steps. While any step is still to do, a **Finish setting up** card sits at the top of the
 Settings sidebar. Open it to finish.
 
-The new Mac layout is the default. To switch back, turn on **Classic layout** in **Settings › This Mac › General**.
+The Mac app has one layout; there is no setting to change it.
 
 ## 3. Add extensions (optional)
 

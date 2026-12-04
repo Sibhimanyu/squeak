@@ -68,11 +68,6 @@ import Testing
         #expect(s.workspacePond == nil && s.bar == .none)
     }
 
-    @Test func theNewDuckBarNeedsTheNewLayout() {
-        let s = Screen.resolve(ScreenInputs(base: .compose(.newThread, pond: a, workspace: nil), focusPond: a, newLayout: false, facts: facts()))
-        #expect(s.bar == .none)
-    }
-
     @Test func anOtherCreationPageIsNotTheNewDuckPage() {
         let s = Screen.resolve(ScreenInputs(base: .compose(.newPond, pond: nil, workspace: nil)))
         #expect(s.shows == .other && s.bar == .none && s.workspacePond == nil)

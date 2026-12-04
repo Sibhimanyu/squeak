@@ -25,11 +25,10 @@ public enum EscapeRule {
     /// The first rung that applies wins. `overlayOpen` (a sheet or anything else that owns Esc) comes first and leaves the key to
     /// it. Esc is not bound to stopping a turn or clearing the
     /// composer anywhere, so `turnRunning` and a draft never change the step: a draft is kept per Duck and survives the move.
-    /// The classic layout never navigates: it only swallows the key.
     public static func step(
-        isNewLayout: Bool, overlayOpen: Bool, page: Page, turnRunning: Bool
+        overlayOpen: Bool, page: Page, turnRunning: Bool
     ) -> EscapeStep {
-        guard isNewLayout, !overlayOpen else { return .nothing }
+        guard !overlayOpen else { return .nothing }
         switch page {
         case .duckChat: return .toRoom
         case .room: return .toDashboard

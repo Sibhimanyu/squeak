@@ -33,11 +33,10 @@ import Testing
         #expect(!scope.owns(root: "/Users/me/elsewhere"))
     }
 
-    @Test func pondPaneShowsOnBothPondPagesInTheNewLayoutOnly() {
-        #expect(WorkPaneScopeRule.pondScope(isNewLayout: true, onPondPage: true, hasLocalFolder: true))
-        #expect(!WorkPaneScopeRule.pondScope(isNewLayout: false, onPondPage: true, hasLocalFolder: true))
-        #expect(!WorkPaneScopeRule.pondScope(isNewLayout: true, onPondPage: false, hasLocalFolder: true))
-        #expect(!WorkPaneScopeRule.pondScope(isNewLayout: true, onPondPage: true, hasLocalFolder: false))
+    @Test func pondPaneShowsOnBothPondPages() {
+        #expect(WorkPaneScopeRule.pondScope(onPondPage: true, hasLocalFolder: true))
+        #expect(!WorkPaneScopeRule.pondScope(onPondPage: false, hasLocalFolder: true))
+        #expect(!WorkPaneScopeRule.pondScope(onPondPage: true, hasLocalFolder: false))
     }
 }
 

@@ -112,9 +112,6 @@ struct ConversationView: View {
             .overlay(alignment: .topLeading) { windowContent }
     }
 
-    /// The room inspector is open on arrival; hiding it is remembered for this app session only.
-    @State private var roomInspectorOpen = true
-
     /// The pond page on screen (Dashboard or Room), if any: its project id and the pond's directory key.
     private var roomContext: (projectId: String, key: String)? {
         guard InspectorStash.roomEnabled else { return nil }
@@ -134,27 +131,18 @@ struct ConversationView: View {
         let dockDucklings = dock.ducklings
         let rightAvailable = InspectorStash.rightVisible(layout, files: dockFiles, terminals: dockTerminals, threads: dockThreads, ducklings: dockDucklings)
         let rightWanted = rightAvailable && !layout.right.collapsed
-        // While the pond room is shown, the right zone is the room's inspector (Flock, Invite, Today, Pond controls), at
-        // any window width the solver can fit, with its own open/closed choice.
+        // A pond page (Dashboard or Room) has no right panel: its rail and work pane are Pond-scoped (below).
         let focus = model.focus
         let roomCtx = roomContext
-        // The Dashboard has no side panel: its content (who is here, Tasks, Notebook) is in the page. Only the Room has one.
-        // The new layout has no panel in the Room either: its rail and work pane are Pond-scoped (below). Only the classic
-        // layout keeps the Room's right column.
-        let roomPanel = !MacLayoutPreference.shared.isNew && (roomCtx.map { Navigator.shared.page(of: $0.key) == .room } ?? false)
         let showingSettings = focus.isSettings
         // The right zone belongs to the page: a chat's dock column, or a pond home's room inspector.
         let chatOpen = focus.page == .chat && model.selectedSession != nil
-        // The Dashboard keeps its right zone too (its shells and "+"), open or closed by the same dock toggle as a chat's.
-        // The Dashboard has no right zone (owner, 2026-11-24): it is a full-width board.
-        let homeCtx = false
-        // New layout (DESIGN.md 8.12): a Duck's view has no right inspector (stage 2 adds the icon rail and work pane); the
-        // Room's right side is the Pond panel. A Pond with no host project here keeps today's zone.
+        // DESIGN.md 8.12: a Duck's view has no right inspector (it has the icon rail and work pane).
         let newDuckView = chatOpen && roomCtx == nil && WorkPaneActions.isDuckView(model.selectedSession)
         let duckSession = newDuckView ? model.selectedSession : nil
         let pondScope = pondScopeNow
         let paneScope: WorkPaneScope? = duckSession.map { .duck($0) } ?? pondScope.map { .pond($0) }
-        let showsInspectorWanted = roomCtx != nil ? (roomInspectorOpen && roomPanel) : homeCtx ? !layout.right.collapsed : (rightWanted && chatOpen && !newDuckView)
+        let showsInspectorWanted = roomCtx == nil && rightWanted && chatOpen && !newDuckView
         // One solver decides every width, so the panes can never add up to more than the window.
         let solved = PaneLayoutSolver.solve(
             window: windowWidth,
@@ -167,10 +155,12 @@ struct ConversationView: View {
         let sidebarW = solved.sidebar
         let inspectorW = solved.right
         let toggleRightPane: () -> Void = {
-            // The new layout's pages have no inspector: the toggle opens or closes the Terminal popout.
+            // The pages have no inspector: the toggle opens or closes the Terminal popout.
             if paneScope != nil { TerminalActions.toggle(model); return }
-            guard roomCtx != nil ? roomPanel : (rightAvailable || homeCtx) else { return }; if roomCtx != nil { roomInspectorOpen.toggle() } else if homeCtx { dock.update { $0.setCollapsed(!$0.right.collapsed, for: .right) } } else { dock.update { $0.toggleRight() } } }
-        let paneOpen = chatOpen || roomCtx != nil || homeCtx
+            guard roomCtx == nil, rightAvailable else { return }
+            dock.update { $0.toggleRight() }
+        }
+        let paneOpen = chatOpen || roomCtx != nil
         HStack(spacing: 0) {
             // The sidebar slot stays put when Settings opens or closes: only what is inside it changes, crossfading in
             // place (no horizontal travel); the slot itself still slides when the sidebar is toggled.
@@ -217,11 +207,7 @@ struct ConversationView: View {
                     }
                     if showsInspector, paneOpen {
                         VStack(spacing: 0) {
-                            if let roomCtx {
-                                RoomRightColumn(projectId: roomCtx.projectId, key: roomCtx.key, width: inspectorW)
-                            }
-                            else if homeCtx { HomeInspectorZone(width: inspectorW) }
-                            else { DockRightColumn(session: model.selectedSession, width: inspectorW) }
+                            DockRightColumn(session: model.selectedSession, width: inspectorW)
                             if placement == .underRight { DockBottomZone(session: model.selectedSession, columnHeight: columnHeight).frame(width: inspectorW)
                                     .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea() }
                             }
@@ -272,7 +258,7 @@ struct ConversationView: View {
         .overlay {
             if !showingSettings {
                 PaneToggleOverlay(
-                    leftOpen: !sidebarHidden, rightOpen: showsInspector && paneOpen, showsRight: paneOpen && !newDuckView && pondScope == nil && (roomCtx != nil ? roomPanel : (rightAvailable || homeCtx)), window: windowWidth, sidebarWidth: sidebarW,
+                    leftOpen: !sidebarHidden, rightOpen: showsInspector && paneOpen, showsRight: paneOpen && !newDuckView && pondScope == nil && roomCtx == nil && rightAvailable, window: windowWidth, sidebarWidth: sidebarW,
                     inspectorWidth: inspectorW, toggleLeft: toggleSidebar, toggleRight: toggleRightPane
                 )
                 .animation(Motion.standard, value: sidebarHidden)

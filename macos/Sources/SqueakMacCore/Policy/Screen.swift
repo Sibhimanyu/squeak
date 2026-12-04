@@ -41,14 +41,13 @@ public struct ScreenInputs: Equatable, Sendable {
     public var focusPond: String?
     /// The selected chat, kept while a page covers it.
     public var chat: Chat?
-    public var newLayout: Bool
     /// Facts about `focusPond` (nil with no focus Pond).
     public var facts: PondFacts?
 
     public init(base: WorkbenchLocation, artifactLayer: Bool = false, focusPond: String? = nil, chat: Chat? = nil,
-                newLayout: Bool = true, facts: PondFacts? = nil) {
+                facts: PondFacts? = nil) {
         self.base = base; self.artifactLayer = artifactLayer; self.focusPond = focusPond; self.chat = chat
-        self.newLayout = newLayout; self.facts = facts
+        self.facts = facts
     }
 }
 
@@ -112,7 +111,7 @@ public struct Screen: Equatable, Sendable {
 
         var bar = Bar.none
         if workspacePond != nil {
-            if newDuck { if i.newLayout, facts?.hasDuckRow == true { bar = .newDuck } }
+            if newDuck { if facts?.hasDuckRow == true { bar = .newDuck } }
             else if duck != nil { bar = .duck }
             else if pagePond != nil { bar = .pond }
         }

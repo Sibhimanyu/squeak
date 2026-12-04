@@ -115,6 +115,6 @@ struct PondWashSurfaceTests {
         for f in ["WorkPane/WorkPaneRail.swift", "InspectorTabsViews.swift", "DockViews.swift"] {
             #expect(try source(f).contains(".pondWashGround()"), "\(f) lost its opaque wash ground")
         }
-        #expect(try source("InspectorTabsViews.swift").components(separatedBy: ".pondWashGround()").count == 3, "Pond and Home inspectors")
+        #expect(try source("InspectorTabsViews.swift").components(separatedBy: ".pondWashGround()").count == 2, "Pond inspector")
     }
 }

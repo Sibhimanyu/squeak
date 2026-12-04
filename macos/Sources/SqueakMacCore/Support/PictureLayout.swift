@@ -8,14 +8,10 @@ import ImageIO
 /// limits, so a row's height never depends on whether the image has loaded yet), how several wrap in rows, and which
 /// pictures a step must not repeat because the person attached them to a message in the turn.
 public enum PictureLayout {
-    /// A picture in a message bubble or a steer card.
-    public static let bubbleMaxHeight: CGFloat = 160
     /// A picture a step read or wrote, shown inline and small.
     public static let stepMaxHeight: CGFloat = 60
     /// Squeak's `show_image` card.
     public static let cardMaxHeight: CGFloat = 160
-    /// A steer card's pictures.
-    public static let steerMaxHeight: CGFloat = 72
     public static let spacing: CGFloat = 8
     /// What a picture whose file cannot be read takes, so the row still has a shape.
     public static let fallback = CGSize(width: 96, height: 64)
