@@ -181,4 +181,20 @@ export interface PondStreamWire {
   path: string | null;
   /** Newest chat activity of its Ducks (epoch ms). */
   lastActiveAt: number;
+  /** Commits ahead of / behind origin/<default branch>; null until the host's background Git read has run, or with no base to compare. Optional: an older daemon omits it. */
+  aheadOfBase?: number | null;
+  behindBase?: number | null;
+  /** Files with uncommitted changes in the working copy (0 until read). */
+  dirtyFiles?: number;
+  /** The branch's pull request, when GitHub gave one; absent when none is known. */
+  pr?: StreamPrWire;
+  /** Main's entry only (the payload is an array, so a Pond-level count rides on Main): how many merged, clean, chat-free copies `POST /native/ponds/<id>/streams/clean-landed` would remove. */
+  landedLeftovers?: number;
+}
+
+/** A Stream's pull request as `PondStreamWire.pr` carries it. */
+export interface StreamPrWire {
+  number: number;
+  state: "open" | "merged" | "closed";
+  checks: "passing" | "failing" | "running" | "none";
 }

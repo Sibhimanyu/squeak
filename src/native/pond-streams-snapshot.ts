@@ -5,7 +5,7 @@
  * run that changed a Pond's Streams invalidates the snapshot so the next read, and so the ETag, moves.
  */
 import type { PondStreamWire } from "../shared/shapes.js";
-import type { PondStreams, StreamView } from "./pond-streams.js";
+import type { CleanLandedResult, PondStreams, StreamView } from "./pond-streams.js";
 import type { NativeStore } from "./store.js";
 
 export const POND_STREAMS_TTL_MS = 750;
@@ -27,6 +27,11 @@ export function streamWire(view: StreamView): PondStreamWire {
     hasRow: view.hasRow,
     path: view.path,
     lastActiveAt: view.lastActiveAt,
+    aheadOfBase: view.aheadOfBase,
+    behindBase: view.behindBase,
+    dirtyFiles: view.dirtyFiles,
+    ...(view.pr ? { pr: view.pr } : {}),
+    ...(view.landedLeftovers !== undefined ? { landedLeftovers: view.landedLeftovers } : {}),
   };
 }
 
@@ -54,6 +59,13 @@ export class PondStreamsSnapshot {
   /** A pull request's state, from `GitActions`: a merged one drops the Stream (`PondStreams.onPullRequest`). */
   pullRequest(streamId: string, state: "open" | "closed" | "merged"): void {
     this.o.streams.onPullRequest(streamId, state);
+  }
+
+  /** `PondStreams.cleanLanded`, then the next read, and so the ETag, moves. */
+  async cleanLanded(pondId: string): Promise<CleanLandedResult> {
+    const result = await this.o.streams.cleanLanded(pondId);
+    this.invalidate();
+    return result;
   }
 
   /** Stops the Pond watchers (host shutdown). */

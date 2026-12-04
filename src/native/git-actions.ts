@@ -279,6 +279,22 @@ export class GitActions {
     return out;
   }
 
+  /**
+   * The pull request of the branch checked out in a Stream folder (the Pond Dashboard's per-Stream fact), through the
+   * same cache as `status`. null: none, or GitHub did not say. `workspaceId` lets a merged one retire its Stream.
+   */
+  async pullRequestOf(folder: string, workspaceId?: string): Promise<PullRequestInfo | null> {
+    const found = await this.pullRequest(folder, false);
+    if (found.pr && workspaceId) {
+      try {
+        this.options.onPullRequest?.(workspaceId, found.pr.state);
+      } catch {
+        // a listener's bug must not fail the read
+      }
+    }
+    return found.pr ?? null;
+  }
+
   private pullRequest(key: string, fresh: boolean): Promise<PrOutcome> {
     const hit = this.cache.get(key);
     if (!fresh && hit && Date.now() - hit.at < PR_CACHE_MS) return Promise.resolve(hit.value);

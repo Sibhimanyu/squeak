@@ -173,6 +173,7 @@ export class NativeServer {
   /** Ducks own their branch (flag): place requests, moves, clean-up of unused working copies. */
   readonly placement: Placement;
   readonly pondStreams: PondStreamsSnapshot;
+  private readonly defaultStreams: PondStreams;
   private placementTimer: NodeJS.Timeout | null = null;
   private readonly pickers: RepoPickers;
   readonly planner: Planner;
@@ -226,11 +227,12 @@ export class NativeServer {
       options.pondChanges?.(this.room) ?? new PondChangesReader({ store: options.store, room: this.room });
     this.sources = options.sources ?? new WorkspaceSources({ store: options.store, workspaces });
     this.placement = options.placement ?? new Placement({ store: options.store, workspaces, sources: this.sources });
+    this.defaultStreams = new PondStreams({ store: options.store, placement: this.placement });
     this.pondStreams =
       options.pondStreams ??
       new PondStreamsSnapshot({
         store: options.store,
-        streams: new PondStreams({ store: options.store, placement: this.placement }),
+        streams: this.defaultStreams,
       });
     this.starter =
       options.starter ??
@@ -275,6 +277,11 @@ export class NativeServer {
         create: (spec) => this.starter.create(spec),
         onPullRequest: (workspaceId, state) => this.pondStreams.pullRequest(workspaceId, state),
       });
+    // The Pond Dashboard's per-Stream pull request comes from the same cache the git routes read.
+    this.defaultStreams.setPullRequestReader(async (folder, workspaceId) => {
+      const pr = await this.git.pullRequestOf(folder, workspaceId);
+      return pr ? { number: pr.number, state: pr.state, checks: pr.checks } : null;
+    });
     // A new workspace's first message waits for its setup script; the first message names the branch.
     workspaces.on("setup-settled", (ws: { id: string }, failure: string | null) => {
       void host.workspaceSettled(ws.id, failure).catch(() => undefined);
