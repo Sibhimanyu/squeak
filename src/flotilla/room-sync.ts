@@ -165,6 +165,8 @@ export class RoomSync extends EventEmitter {
   private readonly chains = new Map<string, Promise<void>>();
   private readonly slots = new Quota(ROOM_MEMBER_POSTS_PER_HOUR, 3_600_000);
   private detach: Array<() => void> = [];
+  /** Per Task, its cloud document as last seen on a `task` event (unchanged means no publish). */
+  private readonly taskSigs = new Map<string, string>();
   private readonly memory: MemoryPublisher | null;
 
   constructor(private readonly o: RoomSyncOptions) {
@@ -179,7 +181,17 @@ export class RoomSync extends EventEmitter {
 
   start(): void {
     const onPost = (row: { projectId: string }): void => this.changed(row.projectId);
-    const onTask = (f: { projectId: string }): void => this.changed(f.projectId);
+    // A Task's ambient progress (a step a second) changes its card, not its cloud document: publishing then lists the
+    // Pond's Tasks over the network for nothing. Only a changed document is published.
+    const onTask = (f: { projectId: string; task?: Parameters<typeof taskDocOf>[0] }): void => {
+      const doc = f.task ? taskDocOf(f.task) : null;
+      if (doc) {
+        const sig = JSON.stringify(doc);
+        if (this.taskSigs.get(doc.id) === sig) return;
+        this.taskSigs.set(doc.id, sig);
+      }
+      this.changed(f.projectId);
+    };
     const onPass = (pondId: string): Promise<void> => this.pass(pondId);
     // What happened in the Pond (someone joined, left, was removed): said in the Room, where every Member reads it.
     const onLine = (pondId: string, ripple: Ripple): void => this.line(pondId, ripple);

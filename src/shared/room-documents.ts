@@ -309,6 +309,9 @@ export function readInboxDoc(v: unknown): RoomInboxDoc | null {
     for (const k of ["requestId", "choice", "text"] as const) {
       if (c[k] !== undefined && !str(c[k], k === "requestId" ? 120 : 4000)) return null;
     }
+    // A Member's allow, deny and answer are decisions on a request: without a requestId they would read as the claim's own.
+    if (["answer", "allow", "deny"].includes(c.action) && (typeof c.requestId !== "string" || !c.requestId))
+      return null;
     const card: NonNullable<RoomInboxDoc["card"]> = {
       taskId: c.taskId,
       action: c.action as NonNullable<RoomInboxDoc["card"]>["action"],

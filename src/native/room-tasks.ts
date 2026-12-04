@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 
 import { flag } from "../squeak/flags.js";
@@ -121,6 +121,8 @@ export const OUTSIDE_POST_PREFIX = "ot:";
 
 /** Card events for a Task's ambient progress go out at most this often per chat. */
 const AMBIENT_MS = 1000;
+/** How long a chat's settled caption is reused when no Task write cleared it (a pull request can merge outside Squeak). */
+const CAPTION_MS = 15_000;
 
 /** What `fromOutside` reads of a `turn.started` event. */
 interface OutsideTurn {
@@ -153,6 +155,8 @@ export class RoomTasks extends EventEmitter {
   private readonly memberPosts = new Map<string, TaskOrigin>();
   /** Room v3: per card, its last content and version (a change bumps it); the first version is the clock, so it only grows across restarts. */
   private readonly cardVersions = new Map<string, { sig: string; version: number }>();
+  /** The sidebar caption's settled outcome per chat (one parse of the Pond's Tasks, not one per idle chat per render). */
+  private readonly captions = new Map<string, { at: number; outcome: string | undefined }>();
   /** The card version last sent on the `task` event, so an unchanged card is never sent again. */
   private readonly sentVersions = new Map<string, number>();
   /** A settled Task's step facts never change: kept by Task id and its last update. */
@@ -212,9 +216,25 @@ export class RoomTasks extends EventEmitter {
     if (!to) return {};
     const bare = to.turnId?.startsWith(`${to.sessionId}:`) ? to.turnId.slice(to.sessionId.length + 1) : to.turnId;
     const steps = this.o.room.cardSteps(to.sessionId, { turnId: bare, since: task.createdAt });
-    const pr =
-      (this.prSource ?? this.o.pullRequest)?.(to.sessionId) ?? factsFromMilestones(task.milestones ?? []).pr ?? null;
-    return { pr, ...(steps.failedStep ? { failedStep: steps.failedStep } : {}) };
+    // Only the chat's newest Task may read the chat's live pull request; an older Task has its own milestones only.
+    const live = (this.prSource ?? this.o.pullRequest)?.(to.sessionId) ?? null;
+    const own = this.isNewestOfChat(task) ? live : null;
+    const pr = own ?? factsFromMilestones(task.milestones ?? []).pr ?? null;
+    return { pr, live, ...(steps.failedStep ? { failedStep: steps.failedStep } : {}) };
+  }
+
+  /** Is this the newest Task its chat holds? (The chat's live pull request belongs to that one alone.) */
+  private isNewestOfChat(task: RoomTask): boolean {
+    const sid = task.handedTo?.sessionId;
+    const row = this.o.store.roomTaskRow(task.id);
+    if (!sid || !row) return true;
+    for (const r of this.o.store.roomTaskRows(row.projectId)) {
+      if (r.id === task.id || !r.data.includes(sid)) continue;
+      const t = JSON.parse(r.data) as RoomTask;
+      if (t.handedTo?.sessionId !== sid || t.proposed) continue;
+      if (t.createdAt > task.createdAt || (t.createdAt === task.createdAt && t.id > task.id)) return false;
+    }
+    return true;
   }
 
   /** The Owner of this Mac, as the one who decides on a card. */
@@ -235,9 +255,41 @@ export class RoomTasks extends EventEmitter {
   }
 
   private emitTask(projectId: string, task: RoomTask): void {
+    this.captions.clear();
     const item = this.item(task);
-    if (item.card) this.sentVersions.set(task.id, item.card.version);
+    if (task.state === "done" || task.state === "dropped") this.pruneSettled(task);
+    else if (item.card) this.sentVersions.set(task.id, item.card.version);
     this.emit("task", { projectId, task: item });
+  }
+
+  /** A settled or dropped Task takes no more ambient progress: its throttle and last-sent version go (a dropped card's version too). */
+  private pruneSettled(task: RoomTask): void {
+    this.sentVersions.delete(task.id);
+    if (task.state === "dropped") this.cardVersions.delete(task.id);
+    const sid = task.handedTo?.sessionId;
+    if (sid) this.pruneAmbient(sid);
+  }
+
+  private pruneAmbient(sessionId: string): void {
+    const st = this.ambient.get(sessionId);
+    if (st?.timer) clearTimeout(st.timer);
+    this.ambient.delete(sessionId);
+  }
+
+  /** The chat ended (archived): nothing of it is kept for ambient progress. */
+  private pruneChat(sessionId: string): void {
+    this.pruneAmbient(sessionId);
+    this.captions.delete(sessionId);
+    const s = this.o.store.getSession(sessionId);
+    const pond = s ? pondOf(this.o.store, s, { lenient: true }) : null;
+    if (!pond) return;
+    for (const r of this.o.store.roomTaskRows(pond.id)) {
+      if (!r.data.includes(sessionId)) continue;
+      const t = JSON.parse(r.data) as RoomTask;
+      if (t.handedTo?.sessionId !== sessionId) continue;
+      this.sentVersions.delete(t.id);
+      if (t.state === "dropped") this.cardVersions.delete(t.id);
+    }
   }
 
   /** Open Tasks (waiting, working, blocked) plus those updated in the last 24 h, oldest first (newest last). */
@@ -305,7 +357,7 @@ export class RoomTasks extends EventEmitter {
     const open = task.state === "working" || task.state === "blocked";
     const request = open ? this.openRequestOf(to.sessionId) : null;
     const facts = factsFromMilestones(task.milestones ?? []);
-    const live = (this.prSource ?? this.o.pullRequest)?.(to.sessionId) ?? null;
+    const live = this.isNewestOfChat(task) ? ((this.prSource ?? this.o.pullRequest)?.(to.sessionId) ?? null) : null;
     const failed = task.state === "dropped" || task.state === "blocked" || !!task.needsYou;
     const input = {
       task,
@@ -318,7 +370,9 @@ export class RoomTasks extends EventEmitter {
       artifacts: task.state === "done" ? this.artifactsOf(task, to.sessionId) : [],
       errorText: failed ? store.latestErrorText(to.sessionId) : null,
     };
-    const sig = JSON.stringify(buildWorkCard({ ...input, version: 0 }));
+    const sig = createHash("sha1")
+      .update(JSON.stringify(buildWorkCard({ ...input, version: 0 })))
+      .digest("hex");
     let v = this.cardVersions.get(task.id);
     if (!v) this.cardVersions.set(task.id, (v = { sig, version: this.now() }));
     else if (v.sig !== sig) {
@@ -394,6 +448,14 @@ export class RoomTasks extends EventEmitter {
 
   /** The fold line ("PR #214 merged") of the chat's newest Task when that Task is settled, for its sidebar caption. */
   settledCaption(sessionId: string): string | undefined {
+    const hit = this.captions.get(sessionId);
+    if (hit && this.now() - hit.at < CAPTION_MS) return hit.outcome;
+    const outcome = this.settledOutcome(sessionId);
+    this.captions.set(sessionId, { at: this.now(), outcome });
+    return outcome;
+  }
+
+  private settledOutcome(sessionId: string): string | undefined {
     const s = this.o.store.getSession(sessionId);
     const pond = s ? pondOf(this.o.store, s, { lenient: true }) : null;
     if (!pond) return undefined;
@@ -490,6 +552,7 @@ export class RoomTasks extends EventEmitter {
     };
     const onEvent = (e: HostEvent): void => {
       try {
+        if (e.type === "archived" && e.archived) this.pruneChat(e.sessionId);
         if (e.type === "timeline" && (e.event.type === "step.added" || e.event.type === "step.updated")) {
           this.onStep(e.sessionId);
         }

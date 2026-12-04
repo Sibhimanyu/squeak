@@ -33,6 +33,8 @@ export interface DecidePorts {
 /** What the card builder knows of a Task that the Task itself does not: its open pull request and its failed step. */
 export interface DecideFacts {
   pr?: { number: number; url: string; state: "open" | "merged" | "closed" } | null;
+  /** The chat's live pull request, whichever Task it belongs to (what a merge would merge). */
+  live?: { number: number } | null;
   failedStep?: string;
 }
 
@@ -40,6 +42,8 @@ export const DECISION_KINDS = ["answer", "allow", "deny", "ship", "changes", "re
 export type DecisionKind = (typeof DECISION_KINDS)[number];
 
 const TEXT_MAX = 4000;
+/** A repeat of the same decision by the same person inside this many ms is one decision. */
+const REPEAT_MS = 5000;
 const short = (text: string, max = 60): string => {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1).trimEnd()}…` : flat;
@@ -92,14 +96,27 @@ export class TaskDecisions {
     private readonly facts: (task: RoomTask) => DecideFacts,
   ) {}
 
-  /** Stamps `d` on the Task once (a repeat of the very same stamp is dropped). */
-  private stamp(task: RoomTask, kind: DecisionKind, choice: string, actor: TaskActor): WorkDecision {
-    const d: WorkDecision = {
-      kind,
-      choice: choice.trim().slice(0, 300),
-      by: { id: actor.id, name: actor.name },
-      at: this.book.now(),
-    };
+  /**
+   * Stamps a decision on the Task once: the very same stamp (kind, choice, who) on the same request, or within a few
+   * seconds for one with no request, is a repeat and returns the first.
+   */
+  private stamp(
+    task: RoomTask,
+    kind: DecisionKind,
+    choice: string,
+    actor: TaskActor,
+    requestId?: string,
+  ): WorkDecision {
+    const text = choice.trim().slice(0, 300);
+    const now = this.book.now();
+    const same = (d: WorkDecision): boolean => d.kind === kind && d.choice === text && d.by.id === actor.id;
+    const prior = requestId
+      ? task.asked?.requestId === requestId && task.asked.answered && same(task.asked.answered)
+        ? task.asked.answered
+        : undefined
+      : (task.decisions ?? []).find((d) => same(d) && Math.abs(now - d.at) < REPEAT_MS);
+    if (prior) return prior;
+    const d: WorkDecision = { kind, choice: text, by: { id: actor.id, name: actor.name }, at: now };
     task.decisions = [...(task.decisions ?? []), d].slice(-50);
     return d;
   }
@@ -166,20 +183,24 @@ export class TaskDecisions {
     const req = this.o.store.getRequest(requestId);
     if (!req) return null;
     for (const p of this.o.store.listProjects()) {
-      for (const row of this.o.store.roomTaskRows(p.id)) {
-        if (!row.data.includes(req.sessionId)) continue;
-        const task = JSON.parse(row.data) as RoomTask;
-        if (task.handedTo?.sessionId !== req.sessionId || task.state === "dropped") continue;
-        if (task.asked?.requestId === requestId) return null;
-        let kind: "answer" | "allow" | "deny" = decision === "deny" ? "deny" : "allow";
-        let choice = decision === "deny" ? "Deny" : "Allow";
-        if (req.kind === "question" && decision !== "deny") {
-          kind = "answer";
-          const first = answers && typeof answers === "object" ? Object.values(answers as object)[0] : undefined;
-          choice = typeof first === "string" && first.trim() ? first : "Answered";
-        }
-        return this.record(p.id, task, req, kind, choice, actor);
+      // Only an unsettled (working or blocked) Task of the chat takes the stamp, the newest first; a finished one never does.
+      const open = this.o.store
+        .roomTaskRows(p.id)
+        .filter((row) => row.data.includes(req.sessionId))
+        .map((row) => JSON.parse(row.data) as RoomTask)
+        .filter((t) => t.handedTo?.sessionId === req.sessionId && (t.state === "working" || t.state === "blocked"))
+        .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt);
+      const task = open[0];
+      if (!task) continue;
+      if (task.asked?.requestId === requestId) return null;
+      let kind: "answer" | "allow" | "deny" = decision === "deny" ? "deny" : "allow";
+      let choice = decision === "deny" ? "Deny" : "Allow";
+      if (req.kind === "question" && decision !== "deny") {
+        kind = "answer";
+        const first = answers && typeof answers === "object" ? Object.values(answers as object)[0] : undefined;
+        choice = typeof first === "string" && first.trim() ? first : "Answered";
       }
+      return this.record(p.id, task, req, kind, choice, actor);
     }
     return null;
   }
@@ -193,7 +214,7 @@ export class TaskDecisions {
     choice: string,
     actor: TaskActor,
   ): RoomTask {
-    const answered = this.stamp(task, kind, choice, actor);
+    const answered = this.stamp(task, kind, choice, actor, req.id);
     const m = momentOf(req);
     task.asked = {
       kind: m.kind,
@@ -219,17 +240,23 @@ export class TaskDecisions {
   async ship(projectId: string, task: RoomTask, actor: TaskActor): Promise<RoomTask> {
     const refused = cardRefusal(task, "ship");
     if (refused) throw refused;
-    const pr = this.facts(task).pr;
+    const facts = this.facts(task);
+    const pr = facts.pr;
     if (!pr || pr.state !== "open") {
       throw new TaskError(
         pr?.state === "merged" ? "That pull request is already merged." : "There is no open pull request to ship.",
         409,
       );
     }
+    const live = facts.live;
+    if (live && live.number !== pr.number) {
+      throw new TaskError("That pull request is not the one open now: ship from the newest card.", 409);
+    }
     const merge = this.ports.merge;
     if (!merge) throw new TaskError("Merging is not available right now.", 409);
+    let merged: number;
     try {
-      await merge(task.handedTo!.sessionId);
+      merged = (await merge(task.handedTo!.sessionId)).pr.number;
     } catch (error) {
       const status = (error as { status?: unknown }).status;
       throw new TaskError(
@@ -237,7 +264,7 @@ export class TaskDecisions {
         typeof status === "number" && status >= 400 && status < 600 ? status : 409,
       );
     }
-    this.stamp(task, "ship", `Merged PR #${pr.number}`, actor);
+    this.stamp(task, "ship", `Merged PR #${merged}`, actor);
     return this.book.save(projectId, task);
   }
 

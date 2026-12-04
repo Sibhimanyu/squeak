@@ -373,6 +373,23 @@ describe("the Room reaches Members", () => {
     expect(JSON.stringify(seen)).not.toContain("priorMode");
   });
 
+  it("ambient card progress (a task event whose cloud document is unchanged) never publishes", async () => {
+    const msg = host.room.personPost(host.project.id, "Check the sitemap links");
+    const task = host.tasks.fromMessage(host.project.id, msg.id);
+    await host.sync.idle();
+    host.tasks.emit("task", { projectId: host.project.id, task });
+    await host.sync.idle();
+    const changed = vi.spyOn(host.sync as unknown as { changed(p: string): void }, "changed");
+    for (let i = 0; i < 20; i++) {
+      host.tasks.emit("task", { projectId: host.project.id, task: { ...task, card: { version: i } } as never });
+    }
+    expect(changed).not.toHaveBeenCalled();
+    host.tasks.emit("task", { projectId: host.project.id, task: { ...task, title: "Another title" } });
+    expect(changed).toHaveBeenCalledTimes(1);
+    changed.mockRestore();
+    await host.sync.idle();
+  });
+
   it("the cloud keeps the whole Room, not the newest 200: older pages walk back by seq", async () => {
     for (let i = 0; i < BULK_POSTS; i++) host.room.personPost(host.project.id, `bulk ${i}`);
     await host.sync.idle();

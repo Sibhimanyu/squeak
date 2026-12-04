@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { Room } from "./room.js";
 import { RoomTasks, type RoomTask } from "./room-tasks.js";
@@ -373,5 +373,134 @@ describe("an answer given in the chat", () => {
     });
     // A request of a chat that holds no Task stamps nothing, and never throws.
     r.tasks.noteRequest(r.question(r.chat("Alone")).id, "allow", {});
+  });
+});
+
+describe("review fixes", () => {
+  const open = { number: 214, url: "https://example.test/pull/214", state: "open" as const };
+
+  /** A finished Task A, then a newer Task B handed to the same chat. */
+  async function twoTasks(r: ReturnType<typeof rig>) {
+    const { s, id: a } = await working(r);
+    r.turn(s, "done");
+    r.reconcile(a);
+    r.clock.at += 5000;
+    const t = r.tasks.fromMessage(r.pid, r.room.personPost(r.pid, "add the second page footer links").id);
+    await r.tasks.act(r.pid, t.id, { action: "go", sessionId: s.id });
+    return { s, a, b: t.id };
+  }
+
+  it("a Member's allow or deny with no requestId is not the claim's: refused, and nothing starts", async () => {
+    const r = rig();
+    const t = r.tasks.fromMessage(r.pid, r.room.personPost(r.pid, "fix the layout builder spacing").id);
+    await expect(r.tasks.act(r.pid, t.id, { action: "allow" }, dev)).rejects.toMatchObject({ status: 403 });
+    await expect(r.tasks.act(r.pid, t.id, { action: "deny" }, dev)).rejects.toMatchObject({ status: 403 });
+    expect(r.tasks.get(t.id)!.task.state).toBe("waiting");
+    expect(r.tasks.get(t.id)!.task.handedTo).toBeUndefined();
+    expect(r.sent).toEqual([]);
+  });
+
+  it("an older Task's card does not show the newer Task's live pull request, and shipping it refuses", async () => {
+    const r = rig();
+    const { a } = await twoTasks(r);
+    r.tasks.usePullRequests(() => open);
+    expect(JSON.stringify(cardOf(r, a))).not.toContain("214");
+    await expect(r.tasks.act(r.pid, a, { action: "ship" }, dev)).rejects.toMatchObject({ status: 409 });
+    expect(r.merged).toEqual([]);
+  });
+
+  it("ship stamps the pull request the merge returned", async () => {
+    const r = rig();
+    const { s, id } = await working(r);
+    r.tasks.usePullRequests(() => open);
+    r.turn(s, "done");
+    r.reconcile(id);
+    r.tasks.useDecisionPorts({ merge: async () => ({ pr: { number: 215 } }) });
+    await r.tasks.act(r.pid, id, { action: "ship" });
+    expect(cardOf(r, id).decisions).toEqual([expect.objectContaining({ choice: "Merged PR #215" })]);
+  });
+
+  it("answering in the chat stamps the working Task, never the finished one before it", async () => {
+    const r = rig();
+    const { s, a, b } = await twoTasks(r);
+    const q = r.question(s);
+    r.tasks.noteRequest(q.id, "allow", { "Wait for #214?": "Ship now" });
+    expect(cardOf(r, a).decisions ?? []).toEqual([]);
+    expect(cardOf(r, b).decisions).toEqual([expect.objectContaining({ kind: "answer", choice: "Ship now" })]);
+    // With no unsettled Task at all there is no stamp.
+    await r.tasks.act(r.pid, b, { action: "drop" });
+    r.tasks.noteRequest(r.question(s).id, "allow", { x: "y" });
+    expect(cardOf(r, b).decisions).toHaveLength(1);
+  });
+
+  it("the same decision on the same request is stamped once, however often it is applied", async () => {
+    const r = rig();
+    const { s, id } = await working(r);
+    const q = r.question(s);
+    await r.tasks.act(r.pid, id, { action: "answer", requestId: q.id, choice: "Wait for #214" }, dev);
+    await r.tasks.act(r.pid, id, { action: "answer", requestId: q.id, choice: "Wait for #214" }, dev).catch(() => 0);
+    expect(cardOf(r, id).decisions).toHaveLength(1);
+    // The same moment's stamp twice: one.
+    const t = r.tasks.get(id)!.task;
+    const decisions = (r.tasks as never as { decisions: { stamp: (...a: unknown[]) => unknown } }).decisions;
+    decisions.stamp(t, "changes", "Cover the narrow window", dev);
+    decisions.stamp(t, "changes", "Cover the narrow window", dev);
+    expect(t.decisions!.filter((d) => d.kind === "changes")).toHaveLength(1);
+  });
+
+  it("one parse of the Pond's Tasks serves every caption call until a Task changes", async () => {
+    const r = rig();
+    const { s, id } = await working(r);
+    expect(r.tasks.settledCaption(s.id)).toBeUndefined();
+    r.turn(s, "done");
+    r.reconcile(id);
+    const spy = vi.spyOn(r.store, "roomTaskRows");
+    const first = r.tasks.settledCaption(s.id);
+    expect(first).toBeTruthy();
+    const calls = spy.mock.calls.length;
+    for (let i = 0; i < 10; i++) expect(r.tasks.settledCaption(s.id)).toBe(first);
+    expect(spy.mock.calls.length).toBe(calls);
+    // A Task write clears it: a new Task makes the chat not settled.
+    r.clock.at += 5000;
+    const t = r.tasks.fromMessage(r.pid, r.room.personPost(r.pid, "now the second page too please").id);
+    await r.tasks.act(r.pid, t.id, { action: "go", sessionId: s.id });
+    expect(r.tasks.settledCaption(s.id)).toBeUndefined();
+  });
+
+  it("a settled or dropped Task's ambient throttle, sent version and (dropped) card version are pruned", async () => {
+    const r = rig();
+    const { s, id } = await working(r);
+    const priv = r.tasks as never as {
+      ambient: Map<string, unknown>;
+      sentVersions: Map<string, number>;
+      cardVersions: Map<string, unknown>;
+    };
+    r.turn(s, "done");
+    priv.ambient.set(s.id, { last: 1 });
+    expect(priv.sentVersions.has(id)).toBe(true);
+    r.reconcile(id);
+    expect(priv.ambient.has(s.id)).toBe(false);
+    expect(priv.sentVersions.has(id)).toBe(false);
+    const w = await working(r);
+    priv.ambient.set(w.s.id, { last: 1 });
+    await r.tasks.act(r.pid, w.id, { action: "drop" });
+    expect(priv.ambient.has(w.s.id)).toBe(false);
+    expect(priv.sentVersions.has(w.id)).toBe(false);
+    expect(priv.cardVersions.has(w.id)).toBe(false);
+  });
+
+  it("a chat that ends drops its ambient throttle and its Tasks' sent versions", async () => {
+    const r = rig();
+    const { s, id } = await working(r);
+    const priv = r.tasks as never as {
+      ambient: Map<string, unknown>;
+      sentVersions: Map<string, number>;
+      pruneChat: (sessionId: string) => void;
+    };
+    priv.ambient.set(s.id, { last: 1 });
+    expect(priv.sentVersions.has(id)).toBe(true);
+    priv.pruneChat(s.id);
+    expect(priv.ambient.has(s.id)).toBe(false);
+    expect(priv.sentVersions.has(id)).toBe(false);
   });
 });

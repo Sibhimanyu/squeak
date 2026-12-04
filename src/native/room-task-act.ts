@@ -77,6 +77,8 @@ export class TaskActions {
     const cardAct =
       CARD_ACTIONS.includes(body.action as string) ||
       ((body.action === "allow" || body.action === "deny") && body.requestId !== undefined);
+    // A Member comes through the card path only: the claim's own allow and deny (no requestId) are the Owner's.
+    if (actor?.kind === "person" && !cardAct) throw new TaskError("A Member can only decide on a card.", 403);
     const unknown = Object.keys(body).filter(
       (k) =>
         ![
