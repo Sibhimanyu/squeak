@@ -780,6 +780,30 @@ RoomTask = { id: "task:<uuid>", messageId /* the message that made it */, text, 
 - Agents: `open_jobs` (suggested jobs fitting this thread) and `claim_job {jobId, eta?}` (sets `claim` to `asking`; starts
   nothing; one claim at a time, a newer chat replaces it only after a deny; 10 an hour a chat).
 
+#### Work cards
+
+Room v3. Every Task a Duck holds carries an optional `card` (`WorkCard`, `room-work-card.ts`) on its `RoomTaskItem`, in
+`GET .../room` `tasks[]` and the SSE `task` event. Additive: the web and iPhone ignore it. `buildWorkCard` is pure;
+`RoomTasks.item()` gathers the facts: the Duck's timeline from the Task's own turn (`TimelineLog.cardFacts`: tool steps
+counted once, the newest running step, files named by Edit/Write/Read steps, at most 8, first-touched order; names, not
+paths, because the timeline keeps names), the Duck's open request (`question` or `approval`, with `requestId`), and the
+PR (the git cache, read without running anything, else the Task's milestones; a PR or release known only from
+milestones has `url: ""`).
+
+- `status`: `working`; `waiting` (not taken up, paused, stopped); `asking` (an open request on a working or blocked
+  Task); `done`; `failed` (dropped, blocked, or 3 failures in a row). `currentStep` ("Running swift test") only while
+  `working`. A settled card (`done`, `failed`) has `endedAt` and `outcome` ("PR #214 merged", "Released 0.2.55",
+  "Failed: <reason>", "Dropped", "Done"). A Task nobody holds, and a merely proposed one, has no card.
+- `decisions` is read from the optional `RoomTask.decisions` (written by the Task actions, lane B). `version` bumps on
+  every card change; its first value is the clock, so it only grows across restarts.
+- Ambient progress: a step added or updated re-emits the `task` event with the fresh card, never a Room post. At most
+  one a second per chat (the first at once, then one trailing event with the final state), and none when the card's
+  `version` is the one last sent.
+- Sidebar caption: `caption` on `RoomThread`, `DuckView` and `GET /native/sessions` rows (`room-caption.ts`): "now:
+  Running swift test…", "Needs you: approval", "Done · PR #214 merged", "Failed: <reason>", "Idle · 2d. Mention to wake".
+- The Swift side decodes `macos/Tests/SqueakMacCoreTests/Fixtures/room-v3/work-cards.json`, written by the real builder:
+  `UPDATE_FIXTURES=1 npx vitest run src/native/room-work-card.test.ts`.
+
 ### Ducks
 
 A **duck** is a person-like identity that belongs to the **pond**, not to a stream or a chat: a name, a role, a colour, a

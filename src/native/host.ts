@@ -1,3 +1,4 @@
+import { captionOf as roomCaption } from "./room-caption.js";
 import { DucklingOnlyTracker, helpersKeepWorking } from "../fleet/ducklings.js";
 import {
   DucklingTracker,
@@ -840,7 +841,7 @@ export class SessionHost extends EventEmitter {
     const ducklings = this.ducklingsOf(s.id);
     const nowMs = Date.now();
     const helpers = helpersKeepWorking(ducklings, nowMs) ? Math.max(1, ducklings?.running ?? 0) : 0;
-    return listRowOf(s, {
+    const row = listRowOf(s, {
       now: nowMs,
       retryable: this.retryable.has(s.id),
       streamMissing: isBusyStatus(s.status) ? null : this.streamMissingOf(s),
@@ -852,6 +853,37 @@ export class SessionHost extends EventEmitter {
       runnerBusy: this.runners.get(s.id)?.activity?.().busy === true,
       failureText: () => this.store.latestErrorText(s.id),
       ...this.stallInputs(s, helpers > 0, ducklings, nowMs),
+    });
+    return { ...row, caption: this.captionOf(row, nowMs) };
+  }
+
+  /** Room v3: the chat's one-line caption for the sidebar (`captionOf`); a settled Task's fold line comes from `settledCaption`. */
+  settledCaption?: (sessionId: string) => string | undefined;
+
+  private captionOf(row: SessionRow, now: number): string {
+    const reason = row.needsYou?.reason;
+    const state = row.busy
+      ? "working"
+      : reason === "failed"
+        ? "error"
+        : reason === "approval" || reason === "question" || (reason as string | undefined) === "plan"
+          ? "waiting"
+          : "idle";
+    return roomCaption({
+      state,
+      ...(state === "working" ? { step: this.timeline.log.runningStep(row.id) } : {}),
+      ...(state === "waiting"
+        ? { asking: reason === "question" ? "question" : (reason as string) === "plan" ? "plan" : "approval" }
+        : {}),
+      ...(state === "error" ? { failure: row.needsYou?.text } : {}),
+      ...(state === "idle"
+        ? {
+            settled: this.settledCaption?.(row.id),
+            finished: row.lastTurnEndedAt !== null,
+            idleSince: Date.parse(row.updatedAt),
+          }
+        : {}),
+      now,
     });
   }
 

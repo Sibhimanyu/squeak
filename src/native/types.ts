@@ -132,6 +132,8 @@ export interface SessionRow {
   errorSeenAt?: string;
   /** Added by the host: this chat needs the person, and why (`fleet/needs-you.ts`, the one rule); absent when it does not. */
   needsYou?: { reason: "approval" | "question" | "looping" | "stalled" | "failed"; text?: string };
+  /** Room v3, added by the host: the sidebar caption ("now: Running swift test…", "Needs you: approval", "Done · PR #214 merged"). Additive. */
+  caption?: string;
   /** True when the title was made by Squeak, not typed by the person. */
   titleAuto?: boolean;
   /** The git branch this chat works on (denormalised from its workspace); absent in Main or a plain folder. */
