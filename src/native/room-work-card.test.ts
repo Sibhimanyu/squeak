@@ -1,0 +1,356 @@
+import fs from "node:fs";
+import path from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import { captionOf } from "./room-caption.js";
+import type { RoomTask, RoomTaskItem } from "./room-task-types.js";
+import {
+  buildWorkCard,
+  CARD_FILES_MAX,
+  factsFromMilestones,
+  plainStep,
+  type WorkCard,
+  type WorkCardInput,
+  type WorkDecision,
+} from "./room-work-card.js";
+
+const T0 = 1_700_000_000_000;
+
+const task = (over: Partial<RoomTask> = {}): RoomTask => ({
+  id: "t1",
+  messageId: "p1",
+  text: "Fix the footer cutoff",
+  title: "Fix the footer cutoff",
+  state: "working",
+  discussion: [],
+  createdAt: T0,
+  updatedAt: T0 + 60_000,
+  handedTo: { sessionId: "s1", duckId: "d1", title: "Pip", newThread: false },
+  ...over,
+});
+
+const input = (over: Partial<WorkCardInput> = {}): WorkCardInput => ({
+  task: task(),
+  askedBy: { kind: "person", id: "owner", name: "Sibhi" },
+  duck: { duckId: "d1", name: "Pip", sessionId: "s1" },
+  steps: {
+    stepCount: 3,
+    running: "Run swift test",
+    files: [{ path: "Footer.swift", edited: true }],
+    startedAt: T0 + 1000,
+  },
+  version: 7,
+  ...over,
+});
+
+describe("work card status", () => {
+  it("working: a running step in plain words, steps, files, no moment", () => {
+    const c = buildWorkCard(input());
+    expect(c).toMatchObject({
+      id: "t1",
+      postId: "p1",
+      title: "Fix the footer cutoff",
+      status: "working",
+      stepCount: 3,
+      currentStep: "Running swift test",
+      startedAt: T0 + 1000,
+      files: [{ path: "Footer.swift", edited: true }],
+      decisions: [],
+      version: 7,
+    });
+    expect(c.moment).toBeUndefined();
+    expect(c.endedAt).toBeUndefined();
+    expect(c.outcome).toBeUndefined();
+  });
+
+  it("waiting: a paused or stopped working Task, and a Task not taken up", () => {
+    for (const t of [
+      task({ paused: { at: T0 } }),
+      task({ stopped: { by: "Sam", at: T0 } }),
+      task({ state: "waiting" }),
+    ]) {
+      const c = buildWorkCard(input({ task: t }));
+      expect(c.status).toBe("waiting");
+      expect(c.currentStep).toBeUndefined();
+    }
+  });
+
+  it("asking a question: the moment carries the request id, options and free text; no current step", () => {
+    const c = buildWorkCard(
+      input({
+        request: {
+          kind: "question",
+          requestId: "rq1",
+          text: "Merge now or wait for #214?",
+          options: ["Merge now", "Wait"],
+        },
+      }),
+    );
+    expect(c.status).toBe("asking");
+    expect(c.currentStep).toBeUndefined();
+    expect(c.moment).toEqual({
+      kind: "question",
+      requestId: "rq1",
+      text: "Merge now or wait for #214?",
+      options: ["Merge now", "Wait"],
+      freeText: true,
+    });
+  });
+
+  it("asking approval: the command is carried", () => {
+    const c = buildWorkCard(
+      input({
+        request: { kind: "approval", requestId: "rq2", text: "Run a command", command: "scripts/notarise.sh 0.2.55" },
+      }),
+    );
+    expect(c.status).toBe("asking");
+    expect(c.moment).toEqual({
+      kind: "approval",
+      requestId: "rq2",
+      text: "Run a command",
+      command: "scripts/notarise.sh 0.2.55",
+    });
+  });
+
+  it("done with an open PR: a result moment, not settled into a merge", () => {
+    const pr = { number: 214, url: "https://github.com/o/r/pull/214", state: "open" as const };
+    const c = buildWorkCard(
+      input({
+        task: task({ state: "done", summary: "Footer fits at every width." }),
+        pr,
+        diffstat: { files: 3, added: 40, removed: 9 },
+      }),
+    );
+    expect(c.status).toBe("done");
+    expect(c.currentStep).toBeUndefined();
+    expect(c.moment).toEqual({
+      kind: "result",
+      pr,
+      diffstat: { files: 3, added: 40, removed: 9 },
+      summary: "Footer fits at every width.",
+    });
+    expect(c.outcome).toBe("Done");
+    expect(c.endedAt).toBe(T0 + 60_000);
+  });
+
+  it("done with the PR merged or a release: settled with the outcome line", () => {
+    const merged = buildWorkCard(
+      input({ task: task({ state: "done" }), pr: { number: 214, url: "u", state: "merged" } }),
+    );
+    expect(merged.outcome).toBe("PR #214 merged");
+    expect(merged.endedAt).toBeDefined();
+    const released = buildWorkCard(
+      input({
+        task: task({ state: "done" }),
+        pr: { number: 214, url: "u", state: "merged" },
+        release: { version: "0.2.55", url: "r" },
+      }),
+    );
+    expect(released.outcome).toBe("Released 0.2.55");
+  });
+
+  it("failed: dropped, three failures, or blocked, with a failure moment and Retry from the failed step", () => {
+    const dropped = buildWorkCard(input({ task: task({ state: "dropped" }) }));
+    expect(dropped).toMatchObject({ status: "failed", outcome: "Dropped" });
+    const needs = buildWorkCard(
+      input({
+        task: task({ failures: 3, needsYou: { reason: "Publishing the appcast", at: T0 } }),
+        errorText: "gh: 401 bad credentials\nmore",
+        steps: { stepCount: 5, files: [], failedStep: "Run publish.sh" },
+      }),
+    );
+    expect(needs.status).toBe("failed");
+    expect(needs.outcome).toBe("Failed: Publishing the appcast");
+    expect(needs.currentStep).toBeUndefined();
+    expect(needs.moment).toEqual({
+      kind: "failure",
+      title: "Publishing the appcast",
+      detail: "gh: 401 bad credentials\nmore",
+      retryFrom: "Run publish.sh",
+    });
+    expect(buildWorkCard(input({ task: task({ state: "blocked" }) })).status).toBe("failed");
+  });
+
+  it("an open request wins over a working Task but not over a settled one", () => {
+    const request = { kind: "approval" as const, requestId: "r", text: "x" };
+    expect(buildWorkCard(input({ request })).status).toBe("asking");
+    expect(buildWorkCard(input({ request, task: task({ state: "done" }) })).status).toBe("done");
+  });
+
+  it("stamps decisions oldest first and the ship stamp rides on the result", () => {
+    const d = (kind: WorkDecision["kind"], at: number): WorkDecision => ({
+      kind,
+      choice: kind,
+      by: { id: "m1", name: "Asha" },
+      at,
+    });
+    const c = buildWorkCard(input({ task: task({ state: "done", decisions: [d("ship", 30), d("answer", 10)] }) }));
+    expect(c.decisions.map((x) => x.at)).toEqual([10, 30]);
+    expect(c.moment).toMatchObject({ kind: "result", shipped: { kind: "ship", at: 30 } });
+  });
+});
+
+describe("work card files and steps", () => {
+  it("keeps first-touched order and caps the files", () => {
+    const files = Array.from({ length: 12 }, (_, i) => ({ path: `f${i}.swift`, edited: i % 2 === 0 }));
+    const c = buildWorkCard(input({ steps: { stepCount: 12, files } }));
+    expect(c.files).toHaveLength(CARD_FILES_MAX);
+    expect(c.files.map((f) => f.path)).toEqual(files.slice(0, CARD_FILES_MAX).map((f) => f.path));
+    expect(c.files[1]).toEqual({ path: "f1.swift", edited: false });
+  });
+
+  it("uses the Task's creation time when the log has no turn start", () => {
+    expect(buildWorkCard(input({ steps: { stepCount: 0, files: [] } })).startedAt).toBe(T0);
+  });
+
+  it("says steps in plain words and keeps labels it does not know", () => {
+    expect(plainStep("Run swift test")).toBe("Running swift test");
+    expect(plainStep("Edit Footer.swift")).toBe("Editing Footer.swift");
+    expect(plainStep('Search for "footer"')).toBe('Searching for "footer"');
+    expect(plainStep("Update the plan")).toBe("Updating the plan");
+    expect(plainStep("Build the app")).toBe("Build the app");
+    expect(plainStep(`Run ${"x".repeat(200)}`).length).toBeLessThanOrEqual(80);
+  });
+
+  it("reads a merged PR and a release off the milestones", () => {
+    expect(factsFromMilestones(["Done: a", "Pull request #41 is merged", "Version 2.4.0 is released"])).toEqual({
+      pr: { number: 41, url: "", state: "merged" },
+      release: { version: "2.4.0", url: "" },
+    });
+    expect(factsFromMilestones([])).toEqual({});
+  });
+});
+
+describe("sidebar caption words", () => {
+  const now = T0 + 2 * 86_400_000;
+  it("says what each state is", () => {
+    expect(captionOf({ state: "working", step: "Run swift test", now })).toBe("now: Running swift test…");
+    expect(captionOf({ state: "working", now })).toBe("now: Working…");
+    expect(captionOf({ state: "waiting", asking: "approval", now })).toBe("Needs you: approval");
+    expect(captionOf({ state: "waiting", asking: "question", now })).toBe("Needs you: question");
+    expect(captionOf({ state: "idle", settled: "PR #214 merged", now })).toBe("Done · PR #214 merged");
+    expect(captionOf({ state: "idle", settled: "Failed: Publishing the appcast", now })).toBe(
+      "Failed: Publishing the appcast",
+    );
+    expect(captionOf({ state: "error", failure: "Publishing the appcast", now })).toBe(
+      "Failed: Publishing the appcast",
+    );
+    expect(captionOf({ state: "idle", finished: true, now })).toBe("Done");
+    expect(captionOf({ state: "idle", idleSince: T0, now })).toBe("Idle · 2d. Mention to wake");
+    expect(captionOf({ state: "idle", idleSince: now - 5 * 60_000, now })).toBe("Idle · 5m. Mention to wake");
+    expect(captionOf({ state: "idle", idleSince: now - 3 * 3_600_000, now })).toBe("Idle · 3h. Mention to wake");
+    expect(captionOf({ state: "idle", now })).toBe("Idle. Mention to wake");
+  });
+});
+
+// The Swift side decodes this file (macos/Tests/SqueakMacCoreTests/Fixtures/room-v3/work-cards.json), so it is produced by the
+// real builder. `UPDATE_FIXTURES=1 npx vitest run src/native/room-work-card.test.ts` rewrites it; otherwise it must match.
+describe("work-cards fixture", () => {
+  const owner = { kind: "person" as const, id: "owner", name: "Sibhi" };
+  const mk = (id: string, over: Partial<RoomTask>, extra: Partial<WorkCardInput>): RoomTaskItem => {
+    const t = task({ id, messageId: `post-${id}`, ...over });
+    const card: WorkCard = buildWorkCard({
+      task: t,
+      askedBy: owner,
+      duck: { duckId: "duck-pip", name: "Pip", sessionId: "session-pip" },
+      steps: {
+        stepCount: 4,
+        files: [
+          { path: "Footer.swift", edited: true },
+          { path: "Tokens.swift", edited: false },
+        ],
+        startedAt: T0 + 1000,
+      },
+      version: 1,
+      ...extra,
+    });
+    return {
+      ...t,
+      owner: { duckId: "duck-pip", name: "Pip", sessionId: "session-pip" },
+      open: { sessionId: "session-pip", turnId: "turn-1" },
+      card,
+    };
+  };
+  const pr = (state: "open" | "merged") => ({ number: 214, url: "https://github.com/example/squeak/pull/214", state });
+  const items: RoomTaskItem[] = [
+    mk(
+      "working",
+      {},
+      {
+        steps: {
+          stepCount: 6,
+          running: "Run swift test",
+          files: [{ path: "Footer.swift", edited: true }],
+          startedAt: T0 + 1000,
+        },
+      },
+    ),
+    mk("waiting", { paused: { at: T0 + 5000 } }, {}),
+    mk(
+      "asking-question",
+      {},
+      {
+        request: {
+          kind: "question",
+          requestId: "req-q",
+          text: "Merge now or wait for #214?",
+          options: ["Merge now", "Wait for #214"],
+        },
+      },
+    ),
+    mk(
+      "asking-approval",
+      {},
+      {
+        request: { kind: "approval", requestId: "req-a", text: "Run a command", command: "scripts/notarise.sh 0.2.55" },
+      },
+    ),
+    mk(
+      "result-open-pr",
+      { state: "done", summary: "The footer fits at every width." },
+      {
+        pr: pr("open"),
+        diffstat: { files: 3, added: 40, removed: 9 },
+        tests: { passed: 42, failed: 0, label: "swift test" },
+      },
+    ),
+    mk(
+      "result-merged",
+      {
+        state: "done",
+        summary: "Merged and released.",
+        decisions: [{ kind: "ship", choice: "Merge", by: { id: "owner", name: "Sibhi" }, at: T0 + 50_000 }],
+      },
+      { pr: pr("merged") },
+    ),
+    mk(
+      "failure",
+      { failures: 3, needsYou: { reason: "Publishing the appcast", at: T0 + 55_000 } },
+      {
+        errorText: "gh: 401 Bad credentials",
+        steps: { stepCount: 5, files: [], startedAt: T0 + 1000, failedStep: "Run publish.sh" },
+      },
+    ),
+  ];
+  const file = path.join(process.cwd(), "macos/Tests/SqueakMacCoreTests/Fixtures/room-v3/work-cards.json");
+
+  it("matches the checked-in file the Mac decodes", () => {
+    const text = `${JSON.stringify(items, null, 2)}\n`;
+    if (process.env.UPDATE_FIXTURES === "1") {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    }
+    expect(fs.readFileSync(file, "utf8")).toBe(text);
+    expect(items.map((i) => i.card!.status)).toEqual([
+      "working",
+      "waiting",
+      "asking",
+      "asking",
+      "done",
+      "done",
+      "failed",
+    ]);
+    expect(items[5]!.card).toMatchObject({ outcome: "PR #214 merged" });
+  });
+});

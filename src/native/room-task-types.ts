@@ -8,6 +8,7 @@ import type { Room } from "./room.js";
 import type { DuckRow, NativeStore } from "./store.js";
 import type { SessionRow } from "./types.js";
 import type { TaskFileRef, TaskFolders } from "./room-task-folder.js";
+import type { WorkCard, WorkDecision } from "./room-work-card.js";
 import type { TaskDocumentRef, TaskMilestoneCard, TaskState } from "../shared/room-documents.js";
 
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
@@ -46,6 +47,8 @@ export interface RoomTaskItem extends RoomTask {
   files?: TaskFileRef[];
   /** Spec 29: the Task's Milestones as its card draws them (newest last, at most 4 points, "Next: ..." last while a step is open, older ones in `details`). Absent with none. */
   milestoneCard?: TaskMilestoneCard;
+  /** Room v3: the work card (what the Mac draws in the feed); built by `buildWorkCard`. Additive; absent for a Task with no Duck. */
+  card?: WorkCard;
 }
 
 /** What a Task card draws of its Milestones: computed by the daemon, drawn as is by the Mac and the web. */
@@ -145,6 +148,8 @@ export interface RoomTask {
   milestones?: string[];
   /** Spec 29: the plan step still open while this Task works, as its "Next: ..." line. Set by RoomTrace; never sent as is (see `milestoneCard`). */
   nextStep?: string;
+  /** Room v3: what people decided on this Task's card (answers, allow, deny, ship, changes, retry), oldest first. Written by the Task actions; the card only reads it. */
+  decisions?: WorkDecision[];
   /** Set by Continue: the next turn the chat starts is this Task's, whatever its words. Never sent anywhere. */
   resumedAt?: number;
   createdAt: number;
@@ -244,6 +249,8 @@ export interface RoomTasksOptions {
   call?: TitleModelCall;
   /** 19.16 (flag `taskFolder`): the Tasks' folders (`<support dir>/task-folders`); absent: no Task has one. */
   folders?: TaskFolders;
+  /** Room v3: the chat's pull request as the git cache last knew it (sync, never runs git); absent: the card reads the Task's milestones. */
+  pullRequest?: (sessionId: string) => { number: number; url: string; state: "open" | "merged" | "closed" } | null;
   /** A Task just finished in this chat (once per finish): the host looks at the chat's title again. */
   onTaskDone?: (sessionId: string) => void;
   /** The decider that routes a new Task; default: local similarity plus `deciderModel`. */

@@ -281,6 +281,12 @@ export class NativeServer {
         create: (spec) => this.starter.create(spec),
         onPullRequest: (workspaceId, state) => this.pondStreams.pullRequest(workspaceId, state),
       });
+    host.settledCaption = (sessionId) => this.tasks.settledCaption(sessionId);
+    // Room v3: a Task card's pull request comes from the same cache, read without running anything.
+    this.tasks.usePullRequests((sessionId) => {
+      const cwd = options.store.getSession(sessionId)?.cwd;
+      return cwd ? this.git.cachedPullRequest(cwd) : null;
+    });
     // The Pond Dashboard's per-Stream pull request comes from the same cache the git routes read.
     this.defaultStreams.setPullRequestReader(async (folder, workspaceId) => {
       const pr = await this.git.pullRequestOf(folder, workspaceId);

@@ -154,6 +154,83 @@ export class TimelineLog {
     return out;
   }
 
+  /**
+   * What a work card says of a Task's turns: the tool steps from the Task's own turn on (`fromTurnId`, else events at or
+   * after `sinceIso`), up to `untilIso` for a settled Task. Steps are counted once each (a step is added, then updated).
+   * `files` are the names its Edit, Write and Read steps carried, first-touched order.
+   */
+  cardFacts(
+    sessionId: string,
+    from: { turnId?: string | undefined; sinceIso: string },
+    untilIso?: string,
+  ): {
+    stepCount: number;
+    running?: string;
+    files: Array<{ path: string; edited: boolean }>;
+    startedAt?: string;
+    failedStep?: string;
+  } {
+    const start = from.turnId
+      ? (this.db
+          .prepare(
+            "SELECT seq, at FROM timeline_events WHERE session_id=? AND turn_id=? AND type='turn.started' LIMIT 1",
+          )
+          .get(sessionId, from.turnId) as Row | undefined)
+      : undefined;
+    const fromSeq = start ? (start.seq as number) : 0;
+    const rows = this.db
+      .prepare(
+        `SELECT type, body FROM timeline_events WHERE session_id=? AND seq>=? AND (?='' OR at>=?) AND (? IS NULL OR at<=?)
+           AND (type='turn.started' OR (type IN ('step.added','step.updated') AND body LIKE '%"kind":"tool"%')) ORDER BY seq LIMIT 4000`,
+      )
+      .all(sessionId, fromSeq, start ? "" : from.sinceIso, from.sinceIso, untilIso ?? null, untilIso ?? null) as Row[];
+    const steps = new Map<string, { label: string; status: string }>();
+    const files = new Map<string, boolean>();
+    let startedAt: string | undefined = start ? (start.at as string) : undefined;
+    for (const r of rows) {
+      const b = JSON.parse(r.body as string) as { at?: string; stepId?: string; label?: unknown; status?: string };
+      if (r.type === "turn.started") {
+        startedAt ??= b.at;
+        continue;
+      }
+      if (typeof b.stepId !== "string" || typeof b.label !== "string") continue;
+      steps.set(b.stepId, { label: b.label, status: b.status ?? "done" });
+      const m = b.label.match(/^(Edit|Write|Read) (\S.*)$/);
+      if (m) files.set(m[2]!, (files.get(m[2]!) ?? false) || m[1] !== "Read");
+    }
+    let running: string | undefined;
+    let failedStep: string | undefined;
+    for (const s of steps.values()) {
+      if (s.status === "running") running = s.label;
+      if (s.status === "failed") failedStep = s.label;
+    }
+    return {
+      stepCount: steps.size,
+      ...(running ? { running } : {}),
+      files: [...files].map(([path, edited]) => ({ path, edited })),
+      ...(startedAt ? { startedAt } : {}),
+      ...(failedStep ? { failedStep } : {}),
+    };
+  }
+
+  /** The newest still-running tool step's label in the chat's open turn, if any (the sidebar caption's "now: ..."). */
+  runningStep(sessionId: string): string | undefined {
+    const rows = this.db
+      .prepare(
+        `SELECT body FROM timeline_events WHERE session_id=? AND type IN ('step.added','step.updated')
+           AND body LIKE '%"kind":"tool"%' ORDER BY seq DESC LIMIT 60`,
+      )
+      .all(sessionId) as Row[];
+    const seen = new Set<string>();
+    for (const r of rows) {
+      const b = JSON.parse(r.body as string) as { stepId?: string; label?: unknown; status?: string };
+      if (typeof b.stepId !== "string" || seen.has(b.stepId)) continue;
+      seen.add(b.stepId);
+      if (b.status === "running" && typeof b.label === "string") return b.label;
+    }
+    return undefined;
+  }
+
   /** Did this turn push (a command step whose label says `git push`, or a described "Push ...")? */
   pushedIn(sessionId: string, turnId: string): boolean {
     const rows = this.db
