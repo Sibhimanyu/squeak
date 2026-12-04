@@ -51,9 +51,18 @@ struct RoomSplitCardTests {
         let c = try decode(json(
             status: "asking", moment: #"{"kind":"question","requestId":"r9","text":"Which?","options":["A","B"],"taskId":"c1"}"#, children: twoChildren))
         #expect(c.children.map(\.taskId) == ["c1", "c2"])
-        #expect(c.children[0].duck.sessionId == "s-moss" && c.children[0].currentStep == "Editing Header.swift" && c.children[0].stepCount == 4)
+        #expect(c.children[0].duck?.sessionId == "s-moss" && c.children[0].currentStep == "Editing Header.swift" && c.children[0].stepCount == 4)
         #expect(c.children[1].status == .done && c.children[1].outcome == "PR #9 merged")
         #expect(c.momentTaskId == "c1" && c.actTaskId == "c1")
+    }
+
+    @Test func childWithoutDuckDecodesShowsAndIsNotZoomable() throws {
+        let c = try decode(json(children: #"[{"taskId":"c3","title":"Later","status":"waiting"},{"taskId":"c4","title":"Held","duck":{"duckId":"d","name":"Reed","sessionId":"s"},"status":"working"}]"#))
+        #expect(c.children.map(\.taskId) == ["c3", "c4"] && c.children[0].duck == nil)
+        let lines = WorkCardPresentation(c).children
+        #expect(lines[0].duckName == "Not started" && !lines[0].zoomable && lines[0].sessionId == nil)
+        #expect(lines[1].zoomable && lines[1].duckName == "Reed")
+        #expect(c.zooming(into: c.children[0]) == nil && c.zooming(into: c.children[1])?.duck.name == "Reed")
     }
 
     @Test func absentFieldsAreNone() throws {

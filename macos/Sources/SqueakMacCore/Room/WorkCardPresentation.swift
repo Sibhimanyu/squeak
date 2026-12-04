@@ -106,8 +106,10 @@ public struct WorkCardPresentation: Sendable, Equatable {
         /// The live step while working, the outcome once settled; nil otherwise.
         public var detail: String?
         public var steps: String
-        public var sessionId: String
+        /// Nil while no Duck holds the sub-Task: the line is not zoomable.
+        public var sessionId: String?
         public var spoken: String
+        public var zoomable: Bool { sessionId != nil }
     }
 
     /// The sub-Tasks of a split card, in order.
@@ -263,9 +265,10 @@ public struct WorkCardPresentation: Sendable, Equatable {
         }
         let word = statusWord(c.status)
         let title = c.title.isEmpty ? "Untitled" : c.title
+        let name = c.duck?.name ?? "Not started"
         return ChildLine(
-            id: c.taskId, duckName: c.duck.name, title: title, mark: mark(c.status), statusWord: word, detail: detail, steps: steps,
-            sessionId: c.duck.sessionId, spoken: "\(c.duck.name), \(title), \(word)\(detail.map { ", \($0)" } ?? ""), \(steps)")
+            id: c.taskId, duckName: name, title: title, mark: mark(c.status), statusWord: word, detail: detail, steps: steps,
+            sessionId: c.duck?.sessionId, spoken: "\(name),\(title), \(word)\(detail.map { ", \($0)" } ?? ""), \(steps)")
     }
 
     /// "Sibhi asked Pip · 3 steps" (1 step).

@@ -190,11 +190,20 @@ struct WorkCardView: View {
     }
 
     /// A split card's sub-Task: one quiet line (Duck, title, live step or outcome, steps). A press zooms that child's Duck chat.
-    private func childRow(_ line: WorkCardPresentation.ChildLine, _ child: WorkChild) -> some View {
-        Button { work.zoom(card.zooming(into: child)) } label: {
+    @ViewBuilder private func childRow(_ line: WorkCardPresentation.ChildLine, _ child: WorkChild) -> some View {
+        if let zoomed = card.zooming(into: child) {
+            Button { work.zoom(zoomed) } label: { childContent(line) }
+                .buttonStyle(.squeakPlain)
+                .accessibilityLabel(line.spoken).accessibilityHint("Opens \(line.duckName)\u{2019}s chat")
+        } else {
+            childContent(line).accessibilityElement(children: .ignore).accessibilityLabel(line.spoken)
+        }
+    }
+
+    private func childContent(_ line: WorkCardPresentation.ChildLine) -> some View {
             HStack(spacing: 8) {
-                DuckAvatar(sessionId: line.sessionId, size: 16)
-                Text(verbatim: line.duckName).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1).fixedSize()
+                if let sid = line.sessionId { DuckAvatar(sessionId: sid, size: 16) } else { Color.clear.frame(width: 16, height: 16) }
+                Text(verbatim: line.duckName).font(.system(size: 12, weight: .medium)).foregroundStyle(line.zoomable ? Theme.ink : Theme.subtle).lineLimit(1).fixedSize()
                 Text(verbatim: line.title).font(.system(size: 12)).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
                 if let d = line.detail { Text(verbatim: d).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.tail) }
                 Spacer(minLength: 6)
@@ -203,9 +212,6 @@ struct WorkCardView: View {
             }
             .padding(.horizontal, 6).frame(height: 24)
             .contentShape(Rectangle())
-        }
-        .buttonStyle(.squeakPlain)
-        .accessibilityLabel(line.spoken).accessibilityHint("Opens \(line.duckName)\u{2019}s chat")
     }
 
     // MARK: Sections

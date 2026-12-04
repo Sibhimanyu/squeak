@@ -231,14 +231,15 @@ public struct WorkChild: Sendable, Equatable, Decodable, Identifiable {
     public var id: String { taskId }
     public var taskId: String
     public var title: String
-    public var duck: WorkDuck
+    /// Absent until a Duck holds the sub-Task: such a child shows but cannot be zoomed.
+    public var duck: WorkDuck?
     public var status: WorkCardStatus
     public var currentStep: String?
     public var outcome: String?
     public var stepCount: Int
 
     public init(
-        taskId: String, title: String, duck: WorkDuck, status: WorkCardStatus, currentStep: String? = nil, outcome: String? = nil, stepCount: Int = 0
+        taskId: String, title: String, duck: WorkDuck?, status: WorkCardStatus, currentStep: String? = nil, outcome: String? = nil, stepCount: Int = 0
     ) {
         self.taskId = taskId; self.title = title; self.duck = duck; self.status = status
         self.currentStep = currentStep; self.outcome = outcome; self.stepCount = stepCount
@@ -250,7 +251,7 @@ public struct WorkChild: Sendable, Equatable, Decodable, Identifiable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         taskId = try c.decode(String.self, forKey: .taskId)
         title = (try? c.decode(String.self, forKey: .title)) ?? ""
-        duck = try c.decode(WorkDuck.self, forKey: .duck)
+        duck = try? c.decode(WorkDuck.self, forKey: .duck)
         status = (try? c.decode(String.self, forKey: .status)).flatMap(WorkCardStatus.init(rawValue:)) ?? .waiting
         currentStep = (try? c.decode(String.self, forKey: .currentStep)).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
         outcome = (try? c.decode(String.self, forKey: .outcome)).flatMap { $0.isEmpty ? nil : $0 }
@@ -339,9 +340,11 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
 
 extension WorkCard {
     /// This card as the zoom enters a child's Duck chat: the card keeps its id (the zoom grows out of this card's row), the Duck is the child's.
-    public func zooming(into child: WorkChild) -> WorkCard {
+    /// Nil when no Duck holds the child yet (nothing to zoom into).
+    public func zooming(into child: WorkChild) -> WorkCard? {
+        guard let duck = child.duck else { return nil }
         var c = self
-        c.duck = child.duck
+        c.duck = duck
         return c
     }
 
