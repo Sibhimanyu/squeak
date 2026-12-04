@@ -2617,172 +2617,78 @@ extension AppModel {
     /// Puts the open timeline where the screens read it: messages, each turn's steps and the current turn's, paging.
     /// Every one is written only when it changed, so a refresh with nothing new redraws nothing.
     func showTimeline(_ key: SessionKey, markRead: Bool = true) {
-        guard key == lastChat, native.key == key else { return }
-        let shown = TimelinePresentation(
-            native.timeline, details: native.details, now: Date(), olderLoading: native.olderLoading, olderError: native.olderError,
-            ready: native.timelineReady)
+        guard key == lastChat, native.key == key, let sync = native.sync else { return }
+        let shown = sync.presentation(now: Date())
         _ = publishIfChanged(self, \.messages, shown.messages)
         _ = publishIfChanged(self, \.turnWork, shown.turnWork)
         _ = publishIfChanged(self, \.activity, shown.activity)
         if shown.paging != paging { paging = shown.paging }
-        if native.timelineReady { transcriptReadKey = key; activityReadKey = key }
-        native.rememberTimeline(for: key)
-        if markRead, native.timelineReady {
+        if sync.ready { transcriptReadKey = key; activityReadKey = key }
+        if markRead, sync.ready {
             selectedLoadedAt = Date()
             markSelectedDisplayed()
         }
     }
 
+    /// The chat's `ChatSync`, made on first use and wired to this model: every change it reports is published from here.
+    private func timelineSync(_ s: HostSession) -> ChatSync {
+        if let sync = native.sync, sync.key == s.key { return sync }
+        let sync = ChatSync(
+            key: s.key, source: NativeChatSyncSource(adapter: nativeAdapter, host: nativeHost, session: s), cache: native.timelineCache)
+        sync.onChange = { [weak self, weak sync] change in
+            guard let self, let sync, native.sync === sync else { return }
+            switch change {
+            case .hostLacksTimeline: native.hostLacksTimeline = true
+            case .delta: native.stream.push(sync.streamingText)
+            case .timeline, .event:
+                native.timeline = sync.timeline
+                if native.details != sync.details { native.details = sync.details }
+                if change == .event { native.stream.push(sync.streamingText, force: true) }
+                showTimeline(sync.key)
+            }
+        }
+        native.sync = sync
+        return sync
+    }
+
     /// The first read of the chat's log; false when the host has no timeline (an older one), which sends the chat down the old path.
-    func startNativeTimeline(_ s: HostSession) async -> Bool {
-        do {
-            let page = try await nativeAdapter.timeline(for: s, since: nil, turns: TimelinePaging.firstPage, before: nil)
-            guard native.key == s.key else { return true }
-            // The host's log is behind what this Mac held (reset or rebuilt): that is from a log that no longer exists.
-            if page.lastSeq < native.timeline.lastSeq { native.timeline = TurnTimeline() }
-            native.timeline.load(page.events, hasEarlier: page.hasEarlier)
-            native.timelineReady = true
-            showTimeline(s.key)
-            await closeTimelineGap(s)
-            fillEmptyView(s)
-            scheduleDetails(s)
-            return true
-        } catch let e as AdapterError {
-            if case .http(let code) = e, code == 404 || code == 400 { native.hostLacksTimeline = true; return false }
-            // Anything else (the host is down for a moment, a slow read): try again shortly, never leave the chat blank.
-            retryTimelineStart(s)
-            return true
-        } catch { retryTimelineStart(s); return true }
-    }
+    func startNativeTimeline(_ s: HostSession) async -> Bool { await timelineSync(s).open() }
 
-    /// A first read that failed is read again (a few times, spaced) until the chat has its baseline.
-    private func retryTimelineStart(_ s: HostSession, attempt: Int = 1) {
-        guard attempt <= 5 else { return }
-        Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Double(attempt) * 1.5))
-            guard let self, native.key == s.key, !native.timelineReady else { return }
-            if await startNativeTimeline(s), !native.timelineReady { retryTimelineStart(s, attempt: attempt + 1) }
-        }
-    }
-
-    /// A newest page with nothing to draw (all its turns hidden kinds, or no turn at all) while older turns exist pages
-    /// older ones in by itself, a few times, so the chat never sits on a bare "Load earlier messages".
-    func fillEmptyView(_ s: HostSession, budget: Int = 4) {
-        guard budget > 0, native.key == s.key, native.timeline.hasEarlier, !native.olderLoading,
-              TimelinePresentation(native.timeline, now: Date()).messages.isEmpty else { return }
-        loadEarlierTurns(s.key) { [weak self] in self?.fillEmptyView(s, budget: budget - 1) }
-    }
-
-    /// Reads what the timeline is missing after `lastSeq` (a reconnect, a poll, a gap). Duplicates change nothing.
     func resyncTimeline(_ s: HostSession) async {
-        guard native.key == s.key, native.timelineReady || native.timeline.hasBaseline else { _ = await startNativeTimeline(s); return }
-        guard let page = try? await nativeAdapter.timeline(for: s, since: native.timeline.lastSeq, turns: nil, before: nil) else { return }
         guard native.key == s.key else { return }
-        // The host's log is behind this Mac's (its database was reset): what is held is from a log that no longer exists.
-        if page.lastSeq < native.timeline.lastSeq {
-            native.timeline = TurnTimeline()
-            native.timelineReady = false
-            _ = await startNativeTimeline(s)
-            return
-        }
-        native.timeline.load(page.events)
-        await closeTimelineGap(s)
-        showTimeline(s.key)
+        await timelineSync(s).resync()
     }
 
-    /// A gap the host cannot fill (it trimmed its log) is stepped over, so the chat never waits on it for good.
-    private func closeTimelineGap(_ s: HostSession) async {
-        guard native.timeline.gapSince != nil else { return }
-        if let page = try? await nativeAdapter.timeline(for: s, since: native.timeline.lastSeq, turns: nil, before: nil), native.key == s.key {
-            native.timeline.load(page.events)
-        }
-        if native.timeline.gapSince != nil { native.timeline.acceptGap() }
-    }
-
-    /// One event of the stream into the timeline, then onto the screens.
     func applyTimelineEvent(_ e: TimelineEvent, _ s: HostSession) async {
         guard native.key == s.key else { return }
-        let applied = native.timeline.apply(e)
-        if case .held = applied { await closeTimelineGap(s) }
-        if case .turnEnded = e.body { scheduleDetails(s) }
-        if case .step(let step) = e.body, step.status != .running { scheduleDetails(s) }
-        native.stream.push(native.timeline.current?.streaming?.text ?? "", force: true)
-        showTimeline(s.key)
+        await timelineSync(s).apply(e)
     }
 
     func applyReplyDelta(_ d: ReplyDelta, _ s: HostSession) {
         guard native.key == s.key else { return }
-        native.timeline.apply(d)
-        native.stream.push(native.timeline.current?.streaming?.text ?? "")
+        timelineSync(s).apply(d)
     }
 
     /// A press of Send on an idle chat: its row exists before anything is sent.
     func timelineSendPressed(_ key: SessionKey, nonce: UUID, text: String, midTurn: Bool = false, steer: Bool = false) {
-        guard usesTimeline(key), native.key == key else { return }
-        if midTurn, steer {
-            native.timeline.steer(nonce: nonce.uuidString, text: text, at: Date())
-        } else {
-            native.timeline.send(nonce: nonce.uuidString, text: text, at: Date(), behindTurn: midTurn)
-        }
-        showTimeline(key)
+        guard usesTimeline(key), native.key == key, let s = session(key) else { return }
+        timelineSync(s).sendPressed(nonce: nonce, text: text, midTurn: midTurn, steer: steer)
     }
 
     func timelineSendFailed(_ key: SessionKey, nonce: UUID, reason: String) {
-        guard native.key == key else { return }
-        native.timeline.markNotSent(nonce: nonce.uuidString, reason: reason)
-        showTimeline(key)
+        guard native.key == key, let s = session(key) else { return }
+        timelineSync(s).sendFailed(nonce: nonce, reason: reason)
     }
 
     func timelineDiscard(_ key: SessionKey, id: String) {
-        guard native.key == key, let m = native.timeline.chatMessages.first(where: { $0.id == id }), let c = m.clientId else { return }
-        native.timeline.discard(nonce: c.uuidString)
-        showTimeline(key)
+        guard native.key == key, let s = session(key) else { return }
+        timelineSync(s).discard(id: id)
     }
 
     /// The next older page of turns, placed above without moving what is shown.
-    func loadEarlierTurns(_ key: SessionKey, then: (@MainActor () -> Void)? = nil) {
-        guard let s = session(key), native.key == key, !native.olderLoading else { return }
-        // No turn held yet (the first page showed none): "before" the newest event reads the newest turns again.
-        let before = native.timeline.oldestSeq ?? (native.timeline.lastSeq + 1)
-        native.olderLoading = true
-        native.olderError = nil
-        showTimeline(key)
-        Task { [weak self] in
-            guard let self else { return }
-            defer { native.olderLoading = false; if native.key == key { showTimeline(key) } }
-            do {
-                let page = try await nativeAdapter.timeline(for: s, since: nil, turns: TimelinePaging.olderPage, before: before)
-                guard native.key == key else { return }
-                native.timeline.prepend(page.events, hasEarlier: page.hasEarlier)
-                scheduleDetails(s)
-                native.olderLoading = false
-                showTimeline(key)
-                then?()
-            } catch {
-                native.olderError = "Couldn't load earlier messages"
-            }
-        }
-    }
-
-    /// What opens under a tool row (its output, an edit's diff) is not in the timeline: it is read from the stored rows for the
-    /// newest turns and filed by step id. It decorates steps that exist; it never adds or removes one.
-    func scheduleDetails(_ s: HostSession) {
-        guard native.detailsTask == nil, let hid = NativeSessionId(key: s.key) else { return }
-        native.detailsTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(800))
-            guard let self else { return }
-            defer { native.detailsTask = nil }
-            guard native.key == s.key else { return }
-            let from = native.timeline.turns.suffix(6).compactMap { $0.promptMessageId.flatMap { Int($0.dropFirst("native-".count)) } }.first
-            guard let from, let rows = try? await nativeHost.messages(id: hid, after: max(0, from - 1), limit: 3000, skipping: NativeTranscript.unreadKinds), native.key == s.key else { return }
-            // Mapping thousands of rows is not main-thread work: it ran here, in the middle of opening a chat and of every step.
-            let mapped = await Task.detached(priority: .userInitiated) { NativeTranscript.map(rows) }.value
-            guard native.key == s.key else { return }
-            if mapped.details != native.details.filter({ mapped.details[$0.key] != nil }) || mapped.details.count != native.details.count {
-                native.details.merge(mapped.details) { _, new in new }
-                showTimeline(s.key)
-            }
-        }
+    func loadEarlierTurns(_ key: SessionKey) {
+        guard native.key == key, let s = session(key) else { return }
+        timelineSync(s).loadEarlier()
     }
 }
 

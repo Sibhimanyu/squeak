@@ -18,6 +18,10 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
         var requests: [[String: Any]] = []
         var lastTurnEndedAt: Date?
         var updatedAt: Date
+        /// The host's timeline log (`src/native/timeline-log.ts`), events in the wire shape, oldest first; nil = a host without the route.
+        var timelineEvents: [[String: Any]]?
+        /// What the host reports as the log's newest seq when it is not the last event's (a log that was reset).
+        var timelineLastSeq: Int?
     }
 
     private let lock = NSLock()
@@ -27,6 +31,7 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
     private var _recording = false
     private var _outbox: [NativeEvent] = []
     private var _log: [String] = []
+    private var _timelineFailures = 0
     private let clock: FakeClock
     /// What a POST /messages does; the default is an idle chat taking the message and starting to work.
     var onSend: @Sendable (FakeNativeHost, String, String, SendMode) -> Bool = { host, id, text, mode in
@@ -43,6 +48,11 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
     var failNextSends: Int {
         get { lock.withLock { _failSends } }
         set { lock.withLock { _failSends = newValue } }
+    }
+    /// The next this-many timeline reads fail at the connection (the host busy or restarting), then it answers again.
+    var failNextTimelineReads: Int {
+        get { lock.withLock { _timelineFailures } }
+        set { lock.withLock { _timelineFailures = newValue } }
     }
     /// "METHOD /path" of every request that reached a route.
     var log: [String] { lock.withLock { _log } }
@@ -68,6 +78,31 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
     }
 
     func setDucklingDetail(_ id: String, task: String, _ detail: [String: Any]) { lock.withLock { chats[id]!.ducklingDetails[task] = detail } }
+
+    /// Gives the chat a timeline log (an empty one unless `events` are given); a chat without one answers 404 for the route.
+    func setTimeline(_ id: String, events: [[String: Any]] = [], lastSeq: Int? = nil) {
+        modify(id) { $0.timelineEvents = events; $0.timelineLastSeq = lastSeq }
+    }
+
+    /// Appends events to the chat's log, as the host writes them.
+    func appendTimeline(_ id: String, _ events: [[String: Any]]) { modify(id) { $0.timelineEvents = ($0.timelineEvents ?? []) + events } }
+
+    /// `GET /native/sessions/:id/timeline`, in the shapes of `timelinePage` (`since`, or `turns` / `before`).
+    private func timelinePage(_ id: String, _ q: [String: String]) -> [String: Any] {
+        let (events, forced) = lock.withLock { (chats[id]!.timelineEvents ?? [], chats[id]!.timelineLastSeq) }
+        func seq(_ e: [String: Any]) -> Int { e["seq"] as! Int }
+        let lastSeq = forced ?? events.last.map(seq) ?? 0
+        if let since = q["since"].flatMap(Int.init) {
+            return ["events": Array(events.filter { seq($0) > since }.prefix(Int(q["limit"] ?? "") ?? 1000)), "lastSeq": lastSeq, "hasEarlier": false]
+        }
+        let n = max(1, min(Int(q["turns"] ?? "") ?? 12, 200))
+        let before = q["before"].flatMap(Int.init) ?? Int.max
+        let starts = events.filter { $0["type"] as? String == "turn.started" && seq($0) < before }.map(seq).sorted(by: >).prefix(n)
+        guard let from = starts.last else { return ["events": [], "lastSeq": lastSeq, "hasEarlier": false] }
+        let page = events.filter { seq($0) >= from && seq($0) < before }
+        let earlier = events.contains { $0["type"] as? String == "turn.started" && seq($0) < from }
+        return ["events": page, "lastSeq": lastSeq, "hasEarlier": earlier]
+    }
 
     func chat(_ id: String) -> Chat { lock.withLock { chats[id]! } }
 
@@ -221,6 +256,21 @@ final class FakeNativeHost: HTTPTransport, @unchecked Sendable {
             }
             let before = q["before"].flatMap(Int.init) ?? Int.max
             return ok(["messages": Array(rows.filter { ($0["seq"] as! Int) < before }.suffix(limit))])
+        case ("GET", "timeline"):
+            let q = Dictionary(uniqueKeysWithValues: query.split(separator: "&").compactMap { kv -> (String, String)? in
+                let p = kv.split(separator: "=", maxSplits: 1).map(String.init)
+                return p.count == 2 ? (p[0], p[1]) : nil
+            })
+            guard lock.withLock({ chats[id]!.timelineEvents != nil }) else {
+                return HTTPResponse(status: 404, body: Data(#"{"error":"not found"}"#.utf8))
+            }
+            let fail = lock.withLock { () -> Bool in
+                guard _timelineFailures > 0 else { return false }
+                _timelineFailures -= 1
+                return true
+            }
+            if fail { throw TransportError.connectionRefused }
+            return ok(timelinePage(id, q))
         case ("GET", "pending"): return ok(["pending": lock.withLock { chats[id]!.pending }])
         case ("GET", "queue"): return ok(["queue": []])
         case ("GET", "requests"): return ok(["requests": lock.withLock { chats[id]!.requests }])
