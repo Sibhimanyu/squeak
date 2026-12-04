@@ -41,6 +41,7 @@ import {
 } from "./room-task-types.js";
 import { TaskLine } from "./room-task-line.js";
 import { TaskRouter } from "./room-task-routing.js";
+import { splitterOver, type SplitPart, type TaskSplitPort } from "./task-split.js";
 import { taskDocuments } from "./room-task-documents.js";
 import type { TaskFolders } from "./room-task-folder.js";
 import { TaskTurns } from "./room-task-turns.js";
@@ -71,6 +72,7 @@ import {
 } from "./room-shelf.js";
 import type { DirectMessage, HostEvent } from "./host.js";
 import { pondOf } from "./pond-of.js";
+import type { BoardOverlap } from "./pond-board.js";
 import type { DuckRow, RoomPostRow } from "./store.js";
 import type { SessionRow } from "./types.js";
 import type { TaskDocumentRef } from "../shared/room-documents.js";
@@ -144,6 +146,8 @@ export class RoomTasks extends EventEmitter {
   /** 19.16: the Task folders (flag `taskFolder`); the agent tools read it from here. */
   readonly folders: TaskFolders | undefined;
   private readonly decider: Decider;
+  /** Spec 30: the one-shot split's model (absent: a Task is never split). */
+  private readonly splitter: TaskSplitPort | null;
   private call: TitleModelCall | null;
   private readonly actions: TaskActions;
   /** Room v3: what a person decides on a work card. */
@@ -181,10 +185,18 @@ export class RoomTasks extends EventEmitter {
         model: dm === "haiku" ? haikuDecider(() => (this.call ??= defaultTitleCall())) : (dm ?? null),
         onModelError: (error) => logger.warn("decider model failed", { error: String(error) }),
       });
+    this.splitter = o.splitter ?? (dm === "haiku" ? splitterOver(() => (this.call ??= defaultTitleCall())) : null);
     this.book = new TaskBook(o, this.now, (projectId, task) => this.emitTask(projectId, task));
     o.room.settledCaption = (sessionId) => this.settledCaption(sessionId);
     this.line = new TaskLine(o, this.book, (projectId, taskId, body) => this.act(projectId, taskId, body));
-    this.router = new TaskRouter(o, this.decider, this.book, this.line);
+    this.router = new TaskRouter(
+      o,
+      this.decider,
+      this.book,
+      this.line,
+      (projectId, parent, parts) => this.splitInto(projectId, parent, parts),
+      this.splitter,
+    );
     this.turns = new TaskTurns(o, this.book);
     this.decisions = new TaskDecisions(o, this.book, (task) => this.cardFacts(task));
     this.actions = new TaskActions({
@@ -313,6 +325,8 @@ export class RoomTasks extends EventEmitter {
       task.state === "working" ? task.nextStep : undefined,
     );
     const thread = { ...this.threadFields(task), ...(milestoneCard ? { milestoneCard } : {}) };
+    const splitCard = this.splitCardOf(task);
+    if (splitCard) Object.assign(thread, { splitCard });
     if (!to) return { ...task, ...thread };
     const card = this.cardOf(task, to);
     const documents = this.documentsOf(task);
@@ -508,6 +522,17 @@ export class RoomTasks extends EventEmitter {
     } catch (error) {
       logger.warn("room card progress failed", { error: String(error) });
     }
+  }
+
+  /** Spec 30: a split Task's sub-Tasks for its card: title, state, and whether a Duck has them (undo keeps those). */
+  private splitCardOf(task: RoomTask): RoomTaskItem["splitCard"] | undefined {
+    if (!task.split || task.split.children.length === 0) return undefined;
+    const out: NonNullable<RoomTaskItem["splitCard"]> = [];
+    for (const id of task.split.children) {
+      const c = this.book.get(id)?.task;
+      if (c) out.push({ id, title: c.title, state: c.state, started: c.state !== "waiting" && c.state !== "dropped" });
+    }
+    return out.length > 0 ? out : undefined;
   }
 
   /** 19.12 (flag `roomPostThreads`): the Task's documents, newest first; empty when off or none. */
@@ -974,6 +999,46 @@ export class RoomTasks extends EventEmitter {
     return task;
   }
 
+  // ---- the one-shot split (spec 30) ----
+
+  /**
+   * Plan-first cut `parent` into `parts`: each becomes a Task of its own (a child by `parentTaskId`, on the same Room
+   * message, the same approval gate) that routes like any Task. The parent stays waiting as the parent: not routed, not
+   * in the line, until a person undoes the split. Nothing keeps running.
+   */
+  private splitInto(projectId: string, parent: RoomTask, parts: SplitPart[]): void {
+    const newest = this.o.store
+      .roomTaskRows(projectId)
+      .reduce((m, r) => Math.max(m, (JSON.parse(r.data) as RoomTask).createdAt), 0);
+    const at = Math.max(this.now(), newest + 1);
+    const children = parts.map((part, i) => {
+      const child = newTask({
+        id: `task:${randomUUID()}`,
+        messageId: parent.messageId,
+        text: part.text,
+        title: taskTitle(part.text),
+        parentTaskId: parent.id,
+        discussion: [],
+        createdAt: at + i,
+        at: at + i,
+      });
+      if (part.paths.length > 0) child.splitPaths = part.paths;
+      if (parent.approval) child.approval = { ...parent.approval };
+      return child;
+    });
+    for (const child of children) this.book.save(projectId, child);
+    delete parent.suggestion;
+    delete parent.candidates;
+    delete parent.routing;
+    delete parent.place;
+    delete parent.overlaps;
+    delete parent.planMode;
+    delete parent.inLine;
+    parent.split = { children: children.map((c) => c.id), at: this.now() };
+    this.book.save(projectId, parent);
+    for (const child of children) this.route(projectId, child.id, true, !child.approval);
+  }
+
   // ---- starting at once, with limits ----
 
   /** A Duck finished, a setting changed or a Task was dropped: whoever is waiting in line may start now. */
@@ -996,7 +1061,7 @@ export class RoomTasks extends EventEmitter {
   // ---- the discussion a Task carries (room-task-briefing.ts) ----
 
   private briefingDeps() {
-    return { store: this.o.store, notebook: this.o.notebook, now: () => this.now() };
+    return { store: this.o.store, notebook: this.o.notebook, board: this.o.board, now: () => this.now() };
   }
 
   /**
@@ -1208,6 +1273,16 @@ export class RoomTasks extends EventEmitter {
     if (!hit) return false;
     if (!line.trim()) return true;
     hit.task.milestones = [...(hit.task.milestones ?? []), line].slice(-20);
+    this.book.save(hit.projectId, hit.task);
+    return true;
+  }
+
+  /** Spec 30: the working Task of this chat warns of the Ducks it overlaps (its Duck declared a scope). False when none is held. */
+  setOverlaps(sessionId: string, overlaps: BoardOverlap[]): boolean {
+    const hit = this.workingTaskOf(sessionId);
+    if (!hit) return false;
+    if (overlaps.length > 0) hit.task.overlaps = overlaps;
+    else delete hit.task.overlaps;
     this.book.save(hit.projectId, hit.task);
     return true;
   }

@@ -49,7 +49,7 @@ import { ArchivedSessions } from "./archived-sessions.js";
 import type { ProjectInference } from "./project-inference.js";
 import { StateAssembler } from "./state-assembler.js";
 import { fleetStateProviders } from "./state-providers.js";
-import type { PondMemoryWire, PondStreamWire } from "../shared/shapes.js";
+import type { PondBoardRowWire, PondMemoryWire, PondStreamWire } from "../shared/shapes.js";
 
 export interface FleetRuntimeOptions {
   /** Observers add-ons supply (a host app's chats), read at every refresh; each is inert while its add-on is off. */
@@ -66,6 +66,8 @@ export interface FleetRuntimeOptions {
   pondStreams?: () => Record<string, PondStreamWire[]>;
   /** Each Pond's `memory.unseen` for `/state.pondMemory` (10.3): a plain read of the last host answer. */
   pondMemory?: () => Record<string, PondMemoryWire>;
+  /** Each Pond's Board for `/state.pondBoard` (spec 30): a plain read of the last host answer. */
+  pondBoard?: () => Record<string, PondBoardRowWire[]>;
   /** Each Pond's unread and mention counts for `/state.deskGlance.rooms` (27.1): a plain read of the last host answer. */
   roomUnread?: () => Record<string, { unread: number; mentions: number }>;
   /** Whether the session host answered last time, for the duck's offline mood; absent reads as reachable. */
@@ -166,6 +168,7 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
       stateFields: options.stateFields,
       pondStreams: options.pondStreams,
       pondMemory: options.pondMemory,
+      pondBoard: options.pondBoard,
       roomUnread: options.roomUnread,
       hostReachable: options.hostReachable,
       cloudHosted: options.cloudHosted,

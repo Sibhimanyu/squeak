@@ -3,7 +3,7 @@ import path from "node:path";
 import process from "node:process";
 import type { FleetDucklings } from "../fleet/types.js";
 import { PondStreamsFeed } from "../fleet/pond-streams-feed.js";
-import type { PondMemoryWire } from "../shared/shapes.js";
+import type { PondBoardRowWire, PondMemoryWire } from "../shared/shapes.js";
 import { setThreadArchived, type ThreadArchiveResult } from "../fleet/thread-archive.js";
 import { ProjectInference, readKnownPonds } from "../fleet/project-inference.js";
 import { fileURLToPath } from "node:url";
@@ -132,6 +132,10 @@ export class SqueakApp {
   private readonly memoryUnseenFeed = new PondStreamsFeed<Record<string, PondMemoryWire>>({
     fetch: () => this.nativeHost.memoryUnseen(),
   });
+  /** Each Pond's Board (spec 30), read the same way. */
+  private readonly boardFeed = new PondStreamsFeed<Record<string, PondBoardRowWire[]>>({
+    fetch: () => this.nativeHost.board(),
+  });
   /** Each Pond's unread and mentions for `/state.deskGlance.rooms` (27.1), read the same way. */
   private readonly roomUnreadFeed = new PondStreamsFeed<Record<string, { unread: number; mentions: number }>>({
     fetch: () => this.nativeHost.roomUnread(),
@@ -253,6 +257,7 @@ export class SqueakApp {
       // Each Pond's Streams (11.3a): the last copy of the host's cached snapshot, refreshed off the `/state` read.
       pondStreams: () => this.pondStreamsFeed.read(),
       pondMemory: () => this.memoryUnseenFeed.read(),
+      pondBoard: () => this.boardFeed.read(),
       roomUnread: () => this.roomUnreadFeed.read(),
       // The Streams route is always on, so its feed says whether the session host answers (the duck's offline mood).
       hostReachable: () => this.pondStreamsFeed.reachable(),

@@ -10,7 +10,15 @@ import { AttachmentError } from "./room-attachments.js";
 import { briefingOf, planFirstOn } from "./room-task-briefing.js";
 import type { TaskBook } from "./room-task-book.js";
 import type { TaskActor, TaskDecisions } from "./room-task-decide.js";
-import { apply, claimRefusal, refusal, whoMay, type TaskAction, type TaskEffect } from "./room-task-lifecycle.js";
+import {
+  apply,
+  claimRefusal,
+  isSplit,
+  refusal,
+  whoMay,
+  type TaskAction,
+  type TaskEffect,
+} from "./room-task-lifecycle.js";
 import type { TaskLine } from "./room-task-line.js";
 import type { TaskRouter } from "./room-task-routing.js";
 import { ref } from "./room-task-text.js";
@@ -113,6 +121,7 @@ export class TaskActions {
         "approve",
         "continue",
         ...CARD_ACTIONS,
+        "unsplit",
         ...held,
         ...(planActs ? ["approve-plan", "plan-mode"] : []),
       ].includes(action as string)
@@ -197,7 +206,11 @@ export class TaskActions {
           task.planMode = { first, by: "person", reason: first ? "you chose plan-first" : "you chose to run straight" };
           return this.book.save(projectId, task);
         }
+        case "unsplit":
+          return this.unsplit(projectId, task);
         case "drop": {
+          // Spec 30: dropping a split parent drops the sub-Tasks no Duck has started; started ones stay.
+          if (isSplit(task)) this.dropUnstarted(projectId, task);
           const effects = apply(task, { type: "drop" });
           const dropped = this.book.save(projectId, task);
           // A dropped working Task frees its Duck, and the Duck is told (it stops at its next turn).
@@ -301,6 +314,43 @@ export class TaskActions {
       default:
         return this.decisions.retry(projectId, task, by);
     }
+  }
+
+  /** Spec 30: drops each sub-Task of `parent` that has not started (waiting, no Duck, not being handed over); returns how many stayed. */
+  private dropUnstarted(projectId: string, parent: RoomTask): { dropped: number; kept: string[] } {
+    let dropped = 0;
+    const kept: string[] = [];
+    for (const id of parent.split?.children ?? []) {
+      const found = this.book.get(id);
+      if (!found || found.task.state === "dropped") continue;
+      const child = found.task;
+      if (child.state === "waiting" && !child.handedTo && !this.book.busy.has(id)) {
+        const effects = apply(child, { type: "drop" });
+        this.book.save(projectId, child);
+        this.run(projectId, effects);
+        dropped++;
+      } else kept.push(id);
+    }
+    return { dropped, kept };
+  }
+
+  /**
+   * Spec 30: undo a split. The sub-Tasks not started yet are dropped and the parent routes again as one Task; a sub-Task a
+   * Duck already has (or finished) stays, and `split.note` says so. The parent is never split a second time.
+   */
+  private unsplit(projectId: string, task: RoomTask): RoomTask {
+    const { dropped, kept } = this.dropUnstarted(projectId, task);
+    const plural = (n: number): string => `${n} sub-task${n === 1 ? "" : "s"}`;
+    const note = [
+      dropped > 0 ? `${plural(dropped)} dropped` : "",
+      kept.length > 0 ? `${plural(kept.length)} already started and ${kept.length === 1 ? "stays" : "stay"}` : "",
+    ]
+      .filter(Boolean)
+      .join("; ");
+    task.split = { children: kept, at: task.split?.at ?? this.book.now(), undone: true, ...(note ? { note } : {}) };
+    const saved = this.book.save(projectId, task);
+    this.router.route(projectId, task.id, true, !task.approval);
+    return saved;
   }
 
   /**
@@ -492,7 +542,7 @@ export class TaskActions {
   /** What a Duck is sent when it takes a Task: the Task, its discussion, a hand-off note, the Notebook, how to work. */
   private briefingOf(projectId: string, task: RoomTask, duck: DuckRow): string {
     return briefingOf(
-      { store: this.o.store, notebook: this.o.notebook, now: () => this.book.now() },
+      { store: this.o.store, notebook: this.o.notebook, board: this.o.board, now: () => this.book.now() },
       projectId,
       task,
       duck,

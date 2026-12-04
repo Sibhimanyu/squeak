@@ -29,6 +29,7 @@ import { Room } from "./room.js";
 import { MemorySeen } from "./memory-seen.js";
 import { NotificationChoicesStore } from "./notification-choices.js";
 import { PondNotebook } from "./pond-notebook.js";
+import type { PondBoard } from "./pond-board.js";
 import { RoomTasks, type RoomTask } from "./room-tasks.js";
 import { WorkspaceError, WorkspaceManager } from "./workspaces.js";
 import { RepoPickers, WorkspaceSources, type WorkspaceSource } from "./workspace-sources.js";
@@ -118,6 +119,8 @@ export interface NativeServerOptions {
   tasks?: RoomTasks;
   /** The Notebook, artifact list and open-in-app relay the injected `tools` use (main.ts builds one each for both). */
   notebook?: PondNotebook;
+  /** The Board (spec 30) `/native/board` serves for `/state.pondBoard`; absent: every Pond's Board is empty. */
+  board?: PondBoard;
   artifacts?: Artifacts;
   showRelay?: ShowRelay;
 }
@@ -389,6 +392,7 @@ export class NativeServer {
       store: options.store,
       notebook: this.notebook,
       memorySeen: this.memorySeen,
+      board: options.board ?? null,
       starter: this.starter,
       planner: this.planner,
     });

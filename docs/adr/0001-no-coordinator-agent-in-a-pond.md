@@ -8,3 +8,5 @@ We rejected a master bot because it must wake on every message (cost grows with 
 point of failure, its knowledge of who-does-what lives in one context window instead of readable data, and people end up
 talking to a middleman instead of their Ducks. The decider runs only when a Task is made, holds no memory between Tasks,
 and never chats. The owner rejected a "pond lead" on 2026-11-17 and again on 2026-11-24 after weighing it.
+
+Amended 2026-12-04 by ADR 0013: the decider reads the Pond's Board (what and where each Duck works); still no coordinator agent.

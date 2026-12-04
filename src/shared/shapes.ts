@@ -162,6 +162,21 @@ export interface PondMemoryWire {
 }
 
 /**
+ * One Duck's row on a Pond's Board as `/state.pondBoard[pondId]` carries it (spec 30): what it is on, where it works and
+ * whether it is working, blocked or idle. The daemon computes it; surfaces only draw. Private Ducks have no row.
+ */
+export interface PondBoardRowWire {
+  duckId: string;
+  goal: string;
+  stream: string;
+  paths: string[];
+  status: "working" | "blocked" | "idle";
+  blockedOn?: string;
+  taskId?: string;
+  updatedAt: number;
+}
+
+/**
  * One Stream of a Pond as `/state.pondStreams[pondId]` carries it (spec 11): Main first (id "main"), then Streams by
  * activity. `ducks` are Duck ids (a Duck in several Streams is in each); the surface draws, it groups nothing itself.
  */

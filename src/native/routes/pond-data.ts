@@ -6,6 +6,7 @@ import type { ChatStarter } from "../chat-starter.js";
 import type { Planner } from "../planner.js";
 import type { MemorySeen } from "../memory-seen.js";
 import { NotebookError, type PondNotebook } from "../pond-notebook.js";
+import type { PondBoard } from "../pond-board.js";
 import type { NativeStore } from "../store.js";
 import type { NativeRoutes } from "./http-adapter.js";
 
@@ -14,6 +15,8 @@ export interface PondDataRouteDeps {
   notebook: PondNotebook;
   /** Absent without a support dir: the unseen count is then 0 everywhere and opening does nothing. */
   memorySeen: MemorySeen | null;
+  /** The Board (spec 30); null in a host built without one. */
+  board: PondBoard | null;
   starter: ChatStarter;
   planner: Planner;
 }
@@ -86,6 +89,8 @@ export function registerPondDataRoutes(routes: NativeRoutes, d: PondDataRouteDep
       : Object.fromEntries(store.listProjects().map((p) => [p.id, 0]));
     return json({ memoryUnseen });
   });
+  // The Board of every Pond (spec 30), computed here from the host's facts; the daemon folds it into `/state.pondBoard`.
+  routes.route("GET", "/native/board", () => json({ board: d.board?.all() ?? {} }));
   routes.route("POST", "/native/projects/:id/memory/seen", (c) => {
     d.memorySeen?.markSeen(pondOf(c.params.id!));
     return json({ ok: true });

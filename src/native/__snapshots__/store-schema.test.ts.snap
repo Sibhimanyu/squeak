@@ -455,6 +455,40 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
         "type": "TEXT",
       },
     ],
+    "pond_board": [
+      {
+        "cid": 0,
+        "dflt_value": null,
+        "name": "project_id",
+        "notnull": 1,
+        "pk": 1,
+        "type": "TEXT",
+      },
+      {
+        "cid": 1,
+        "dflt_value": null,
+        "name": "duck_id",
+        "notnull": 1,
+        "pk": 2,
+        "type": "TEXT",
+      },
+      {
+        "cid": 2,
+        "dflt_value": null,
+        "name": "data",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 3,
+        "dflt_value": null,
+        "name": "updated_at",
+        "notnull": 1,
+        "pk": 0,
+        "type": "INTEGER",
+      },
+    ],
     "pond_notebook": [
       {
         "cid": 0,
@@ -1990,6 +2024,15 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
         "unique": 0,
       },
     ],
+    "pond_board": [
+      {
+        "name": "sqlite_autoindex_pond_board_1",
+        "origin": "pk",
+        "partial": 0,
+        "seq": 0,
+        "unique": 1,
+      },
+    ],
     "pond_notebook": [
       {
         "name": "pond_notebook_project",
@@ -2360,6 +2403,12 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "type": "index",
     },
     {
+      "name": "sqlite_autoindex_pond_board_1",
+      "sql": null,
+      "tbl_name": "pond_board",
+      "type": "index",
+    },
+    {
       "name": "sqlite_autoindex_pond_notebook_1",
       "sql": null,
       "tbl_name": "pond_notebook",
@@ -2549,6 +2598,15 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
     kind TEXT NOT NULL, payload TEXT NOT NULL, created_at TEXT NOT NULL
   , author_id TEXT, author_name TEXT, hidden INTEGER NOT NULL DEFAULT 0, author_kind TEXT)",
       "tbl_name": "messages",
+      "type": "table",
+    },
+    {
+      "name": "pond_board",
+      "sql": "CREATE TABLE pond_board (
+    project_id TEXT NOT NULL, duck_id TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER NOT NULL,
+    PRIMARY KEY (project_id, duck_id)
+  )",
+      "tbl_name": "pond_board",
       "type": "table",
     },
     {
@@ -2748,7 +2806,7 @@ exports[`native.db schema > a new in-memory store has exactly this schema 1`] = 
       "type": "table",
     },
   ],
-  "userVersion": 40,
+  "userVersion": 41,
 }
 `;
 
@@ -3328,6 +3386,40 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
         "cid": 1,
         "dflt_value": null,
         "name": "at",
+        "notnull": 1,
+        "pk": 0,
+        "type": "INTEGER",
+      },
+    ],
+    "pond_board": [
+      {
+        "cid": 0,
+        "dflt_value": null,
+        "name": "project_id",
+        "notnull": 1,
+        "pk": 1,
+        "type": "TEXT",
+      },
+      {
+        "cid": 1,
+        "dflt_value": null,
+        "name": "duck_id",
+        "notnull": 1,
+        "pk": 2,
+        "type": "TEXT",
+      },
+      {
+        "cid": 2,
+        "dflt_value": null,
+        "name": "data",
+        "notnull": 1,
+        "pk": 0,
+        "type": "TEXT",
+      },
+      {
+        "cid": 3,
+        "dflt_value": null,
+        "name": "updated_at",
         "notnull": 1,
         "pk": 0,
         "type": "INTEGER",
@@ -5019,6 +5111,15 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
         "unique": 1,
       },
     ],
+    "pond_board": [
+      {
+        "name": "sqlite_autoindex_pond_board_1",
+        "origin": "pk",
+        "partial": 0,
+        "seq": 0,
+        "unique": 1,
+      },
+    ],
     "pond_notebook": [
       {
         "name": "pond_notebook_project",
@@ -5448,6 +5549,12 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "type": "index",
     },
     {
+      "name": "sqlite_autoindex_pond_board_1",
+      "sql": null,
+      "tbl_name": "pond_board",
+      "type": "index",
+    },
+    {
       "name": "sqlite_autoindex_pond_notebook_1",
       "sql": null,
       "tbl_name": "pond_notebook",
@@ -5661,6 +5768,15 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "name": "once_flags",
       "sql": "CREATE TABLE once_flags (key TEXT PRIMARY KEY, at INTEGER NOT NULL)",
       "tbl_name": "once_flags",
+      "type": "table",
+    },
+    {
+      "name": "pond_board",
+      "sql": "CREATE TABLE pond_board (
+    project_id TEXT NOT NULL, duck_id TEXT NOT NULL, data TEXT NOT NULL, updated_at INTEGER NOT NULL,
+    PRIMARY KEY (project_id, duck_id)
+  )",
+      "tbl_name": "pond_board",
       "type": "table",
     },
     {
@@ -5883,6 +5999,6 @@ exports[`native.db schema > the tables the store makes on first use (not as migr
       "type": "table",
     },
   ],
-  "userVersion": 40,
+  "userVersion": 41,
 }
 `;

@@ -24,6 +24,8 @@ import type { AgentTools } from "./agent-tools.js";
 import { attachSqueakPosts, Room } from "./room.js";
 import { MemoryLessons } from "./memory-lessons.js";
 import { PondNotebook } from "./pond-notebook.js";
+import { PondBoard } from "./pond-board.js";
+import { PondFiles } from "./pond-files.js";
 import { ShowRelay } from "./show-relay.js";
 import { HandoverNote } from "./handover-note.js";
 import { RoomTasks } from "./room-tasks.js";
@@ -38,6 +40,7 @@ import {
   onDeviceTitleCall,
   resolveDeciderHelper,
 } from "./on-device.js";
+import { splitterOver } from "./task-split.js";
 import { haikuFinishWriter } from "./room-finish.js";
 import { backfillSummaries, haikuSummaryWriter } from "./room-handoff-summary.js";
 import { RoomSummariser } from "./room-summary.js";
@@ -146,6 +149,15 @@ export async function runHost(supportDir: string): Promise<void> {
   const artifacts = new Artifacts({ store });
   const showRelay = new ShowRelay();
   const taskFolders = new TaskFolders(supportDir);
+  // The Board (spec 30): what each Duck is on and where, written from facts and `set_scope`; the decider and the briefings read it.
+  const pondFiles = new PondFiles(store);
+  const board: PondBoard = new PondBoard({
+    store,
+    room,
+    workingTaskId: (sessionId) => tasks.workingTaskOf(sessionId)?.task.id ?? null,
+    isPrivate: (projectId, sessionId) => flotilla?.service?.isPrivateDuck(projectId, sessionId) ?? false,
+    files: pondFiles,
+  });
   // The same model ports word the Room's finish lines and its Milestone cards (on-device, else Haiku).
   const finishWriters = createFinishWriters({
     setting: () => agentSettings.get().deciderModel,
@@ -164,6 +176,8 @@ export async function runHost(supportDir: string): Promise<void> {
       }),
     newThread: (projectId, text, title, attach) => starter.taskThread(projectId, text, title, attach),
     notebook: (projectId) => notebook.forBriefing(projectId),
+    board,
+    files: pondFiles,
     folders: taskFolders,
     interrupt: (id) => host.interrupt(id),
     start: (spec) => starter.startDuck(spec),
@@ -172,6 +186,14 @@ export async function runHost(supportDir: string): Promise<void> {
     newBranch: (projectId, text) => starter.newBranch(projectId, text),
     checkBranch: (projectId, branch) => starter.checkBranch(projectId, branch),
     decider,
+    // Spec 30: a plan-first Task may be split once, on this Mac's own model, else Haiku (the same call as chat titles).
+    splitter: splitterOver(() =>
+      onDeviceTitleCall({
+        setting: () => agentSettings.get().deciderModel,
+        helper: () => resolveDeciderHelper({ dirs: deciderHelperDirs(supportDir) }),
+        fallback: (titleCall ??= defaultTitleCall()),
+      }),
+    ),
     onTaskDone: (id) => host.titleTaskDone(id),
     // A Duck that finishes a Task without posting gets its Room message written: on-device, else Haiku.
     finishWriters,
@@ -253,6 +275,7 @@ export async function runHost(supportDir: string): Promise<void> {
       room,
       tasks,
       notebook,
+      board,
       artifactShown: (projectId) => artifacts.changed(projectId),
       openShown: (req) => showRelay.request(req),
       pond: {
@@ -302,6 +325,7 @@ export async function runHost(supportDir: string): Promise<void> {
     room,
     tasks,
     notebook,
+    board,
     artifacts,
     showRelay,
     supportDir,
