@@ -281,21 +281,14 @@ public enum PondPeopleRail {
 
 // MARK: Quiet state
 
-/// Nothing working, nothing waiting, nothing finished: the brand sleeping duck, one title, one line, and what can be pressed.
+/// A quiet Pond explains its state. Start and Invite belong to the persistent header, never repeated in this card.
 public struct PondQuietState: Sendable, Equatable {
-    public enum Action: Sendable, Equatable { case startDuck, invite, openRoom }
     public var title: String
     public var line: String
-    public var actions: [Action]
 
-    /// Start a duck and Invite for the Owner; Start a duck (when it is open to them) and Open the Room for everyone else.
-    public static func make(pondName: String, ownsAndCanInvite: Bool, startIsOpen: Bool) -> PondQuietState {
-        var actions: [Action] = startIsOpen ? [.startDuck] : []
-        actions.append(ownsAndCanInvite ? .invite : .openRoom)
-        let line = ownsAndCanInvite
-            ? "No Duck is working and nothing waits on you. Start a Duck and it gets to work here, or invite someone to share the Pond."
-            : "No Duck is working and nothing waits on you. Open the Room to say what you need."
-        return PondQuietState(title: "It\u{2019}s quiet in \(pondName)", line: line, actions: actions)
+    public static func make(pondName: String) -> PondQuietState {
+        PondQuietState(title: "It\u{2019}s quiet in \(pondName)",
+                       line: "No Ducks are working, and nothing needs your attention right now.")
     }
 }
 

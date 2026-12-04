@@ -669,7 +669,7 @@ private struct FoldRow: View {
     var hostBadge = false
     /// The workspace's lines added and removed, when read.
     var diff: (added: Int, removed: Int)?
-    /// The "+": always visible on a pond row (new branch), on hover on a branch row (new thread); nil where there is none.
+    /// Quick add appears on hover or keyboard focus; ongoing creation stays visible. Nil where there is none.
     var onAdd: (() -> Void)?
     var addHelp = ""
     /// A hidden pond shown on request.
@@ -777,7 +777,7 @@ private struct FoldRow: View {
     }
 
     @ViewBuilder private var plus: some View {
-        if let onAdd, depth == 0 || hovering {
+        if let onAdd, hovering || focused || adding {
             Button(action: onAdd) {
                 Group {
                     if adding { TideGlyph(color: Theme.muted, grid: .mini) } else { HoverIcon(.plus, size: 16, rowHovering: hovering) }

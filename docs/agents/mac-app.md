@@ -69,7 +69,7 @@ Read before touching `macos/`, the session timeline or control routes. Full deta
 The pond header's Dashboard | Room switch is the only switcher: no Room pill in the Duck row, and the row is not drawn
 while nobody is open. Neither page has a side panel. The Dashboard (`PondDashboard.swift`, mock pond-dashboard-v2) is a tinted header card (icon, name, one sharing chip and Live only while connected,
 avatars, "N needs you · N working · N done this week", Start a duck, Invite, ⋯), then a feed (Needs you, Working now, Recently done) beside a
-340pt rail (Streams, People); a Pond with no feed shows the sleeping duck. The ⋯ menu is role-correct (`PondDashboardHeader.menu`: the Owner gets Rename,
+340pt rail (Streams, People); a Pond with no feed shows a compact sleeping-duck status card. Start a duck and Invite appear only in the header action group; neither the quiet card, avatar row nor People rail repeats them. Header actions wrap below the identity at narrow widths. Sidebar quick-add controls appear on hover or keyboard focus (and stay visible during creation). The ⋯ menu is role-correct (`PondDashboardHeader.menu`: the Owner gets Rename,
 Change icon, Invite, Put on GitHub, settings, Memory, Hide and the daemon's end offer in red; a Member gets settings, Memory, Hide and Leave Pond in red;
 only the end offer's `blockedBy` disables one). Start a duck is yellow only while no Needs you card shows (`PondStartEmphasis`). A click on a Stream
 (rail row, popover) or its sidebar fold lists its Ducks, one row per Duck, needs you first, then working, then most recent, each routing to the Duck's

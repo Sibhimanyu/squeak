@@ -156,24 +156,21 @@ struct PondHomeView: View {
         }
         let count = avatars.items.count + avatars.more
         return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .center, spacing: 14) {
-                PondTile(name: project, pondId: pond?.id, projectId: native?.id, size: 52, onTint: true)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(verbatim: project).font(Typo.title).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
-                        .accessibilityAddTraits(.isHeader)
-                    chipRow(p.plan)
-                    // What a Duck can check its work with here: the daemon's sentence, a property of the Pond (no control).
-                    if let line = p.plan.checkWorkLine {
-                        Text(verbatim: line).font(Typo.meta).foregroundStyle(Theme.ink.opacity(0.7)).lineLimit(1).truncationMode(.tail)
-                    }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 14) {
+                    headerIdentity(p.plan)
+                    Spacer(minLength: 12)
+                    buttons(p)
                 }
-                Spacer(minLength: 12)
-                buttons(p)
+                VStack(alignment: .leading, spacing: 16) {
+                    headerIdentity(p.plan)
+                    buttons(p)
+                }
             }
             Rectangle().fill(Theme.ink.opacity(0.1)).frame(height: 1)
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: 12) { avatarRow(avatars, count: count, plan: p.plan); Spacer(minLength: 12); summaryLine(p.summary) }
-                VStack(alignment: .leading, spacing: 10) { avatarRow(avatars, count: count, plan: p.plan); summaryLine(p.summary) }
+                HStack(spacing: 12) { avatarRow(avatars, count: count); Spacer(minLength: 12); summaryLine(p.summary) }
+                VStack(alignment: .leading, spacing: 10) { avatarRow(avatars, count: count); summaryLine(p.summary) }
             }
             if let line = p.plan.closedLine {
                 Text(verbatim: line).font(Typo.footnote).foregroundStyle(Theme.ink.opacity(0.8)).fixedSize(horizontal: false, vertical: true)
@@ -189,6 +186,20 @@ struct PondHomeView: View {
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(PondColour.tint(pond?.id), in: RoundedRectangle(cornerRadius: Radius.card + 4, style: .continuous))
+    }
+
+    private func headerIdentity(_ plan: PondDashboardHeader) -> some View {
+        HStack(alignment: .center, spacing: 14) {
+            PondTile(name: project, pondId: pond?.id, projectId: native?.id, size: 52, onTint: true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: project).font(Typo.title).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
+                    .accessibilityAddTraits(.isHeader)
+                chipRow(plan)
+                if let line = plan.checkWorkLine {
+                    Text(verbatim: line).font(Typo.meta).foregroundStyle(Theme.ink.opacity(0.7)).lineLimit(1).truncationMode(.tail)
+                }
+            }
+        }
     }
 
     /// One sharing chip, then Live (a dot and the word) only while connected; any other connection word stands in its place, and
@@ -216,8 +227,8 @@ struct PondHomeView: View {
         }
     }
 
-    /// People: the avatars (you wear the yellow ring) open the People sheet; the Owner also gets a dashed + that opens Invite.
-    private func avatarRow(_ row: PondAvatarRow, count: Int, plan: PondDashboardHeader) -> some View {
+    /// Avatars open People. Inviting has one visible home in the header action group.
+    private func avatarRow(_ row: PondAvatarRow, count: Int) -> some View {
         HStack(spacing: 10) {
             Button { if let p = pond { ponds.sheet = .people(pondId: p.id) } } label: {
                 HStack(spacing: -6) {
@@ -242,15 +253,6 @@ struct PondHomeView: View {
             }
             .buttonStyle(.squeakPlain)
             .help("People in this Pond").accessibilityLabel("People in this Pond")
-            if plan.showsInvite, let p = pond {
-                Button { ponds.startInvite(pondId: p.id, account: model.account) } label: {
-                    Lucide(.plus, size: 12, color: Theme.ink.opacity(0.8)).frame(width: 28, height: 28)
-                        .overlay(Circle().strokeBorder(Theme.ink.opacity(0.45), style: StrokeStyle(lineWidth: 1.5, dash: [3, 3])))
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.squeakPlain).disabled(plan.inviteDisabledReason != nil)
-                .help(plan.inviteDisabledReason ?? "Invite someone to this Pond").accessibilityLabel("Invite someone to this Pond")
-            }
             Text(verbatim: count <= 1 ? "Just you" : "\(count) people").font(Typo.meta).foregroundStyle(Theme.ink.opacity(0.8))
         }
     }
@@ -344,7 +346,7 @@ struct PondHomeView: View {
             if p.blocks.needsYou { needsYou(p.needs, ducks: p.ducks) }
             if p.blocks.working { workingNow(p.working, ducks: p.ducks) }
             if p.blocks.done { recentlyDone(p.done) }
-            if p.blocks.quiet { quiet(p) }
+            if p.blocks.quiet { quiet }
             if p.blocks.closed { closed(p.ducks.closed, members: detail?.members ?? []) }
         }
     }
@@ -505,31 +507,21 @@ struct PondHomeView: View {
 
     // MARK: Quiet
 
-    private func quiet(_ p: Page) -> some View {
-        let state = PondQuietState.make(pondName: project, ownsAndCanInvite: p.plan.showsInvite, startIsOpen: { if case .open = p.plan.start { true } else { false } }())
-        return VStack(spacing: 14) {
+    private var quiet: some View {
+        let state = PondQuietState.make(pondName: project)
+        return HStack(alignment: .center, spacing: 20) {
             if let sprite = BrandAssets.moodImage(SetupDuckMood.asleep.spriteFile) {
-                Image(nsImage: sprite).resizable().interpolation(.high).aspectRatio(contentMode: .fit).frame(height: 84).accessibilityHidden(true)
+                Image(nsImage: sprite).resizable().interpolation(.high).aspectRatio(contentMode: .fit)
+                    .frame(width: 64, height: 64).accessibilityHidden(true)
             }
-            Text(verbatim: state.title).font(Typo.heading).foregroundStyle(Theme.ink)
-            Text(verbatim: state.line).font(Typo.body).foregroundStyle(Theme.muted)
-                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).frame(maxWidth: 420)
-            HStack(spacing: 8) {
-                ForEach(state.actions, id: \.self) { action in
-                    switch action {
-                    case .startDuck:
-                        Button { model.openStart(pondKey: key, from: .dashboard) } label: { Label("Start a duck", systemImage: "plus").lineLimit(1).fixedSize() }
-                            .buttonStyle(SecondaryButtonStyle())
-                    case .invite:
-                        Button { if let pond { ponds.startInvite(pondId: pond.id, account: model.account) } } label: { Label("Invite", systemImage: "person.badge.plus").lineLimit(1).fixedSize() }
-                            .buttonStyle(SecondaryButtonStyle()).disabled(p.plan.inviteDisabledReason != nil)
-                    case .openRoom:
-                        Button("Open the Room") { PondCentreStore.shared.send(.switchTo(.room), pond: key) }.buttonStyle(SecondaryButtonStyle())
-                    }
-                }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(verbatim: state.title).font(Typo.heading).foregroundStyle(Theme.ink)
+                Text(verbatim: state.line).font(Typo.body).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            Spacer(minLength: 0)
         }
-        .padding(.vertical, 36).padding(.horizontal, Space.xl).frame(maxWidth: .infinity)
+        .padding(24).frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))
     }
 
@@ -665,12 +657,7 @@ struct PondHomeView: View {
     }
 
     private func peopleCard(_ p: Page) -> some View {
-        card("People", count: p.people.count, icon: .users, trailing: p.plan.showsInvite ? AnyView(
-            Button { if let pond { ponds.startInvite(pondId: pond.id, account: model.account) } } label: {
-                Label("Invite", systemImage: "person.badge.plus").font(Typo.footnote).lineLimit(1)
-            }
-            .buttonStyle(.borderless).disabled(p.plan.inviteDisabledReason != nil).help(p.plan.inviteDisabledReason ?? "Invite someone to this Pond")) : nil
-        ) {
+        card("People", count: p.people.count, icon: .users) {
             VStack(spacing: 0) {
                 ForEach(Array(p.people.enumerated()), id: \.element.id) { i, person in
                     if i > 0 { Divider().overlay(Theme.line) }
