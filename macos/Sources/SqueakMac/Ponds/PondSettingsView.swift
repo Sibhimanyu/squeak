@@ -36,7 +36,7 @@ struct PondSettingsView: View {
     @Environment(PondsModel.self) private var ponds
     private var pond: PondSummary? { ponds.pond(key: key) }
     /// Removing the project deletes its shared Pond for everyone first (the daemon's PondEnding); a local Pond just goes with it.
-    private var removeEndsPond: Bool { pond.map { !$0.local && $0.endOffer.primary == .delete && $0.state == .active } ?? false }
+    private var removeEndsPond: Bool { pond.map { $0.sharingState != .local && $0.endOffer.primary == .delete && $0.state == .active } ?? false }
     private var chrome: PondChrome { ponds.chrome(key: key) }
     private var native: NativeProject? { ponds.native(key: key) }
     private var detail: PondDetail? { pond.flatMap { ponds.details[$0.id] } }
@@ -73,7 +73,7 @@ struct PondSettingsView: View {
                                 branches(native).id("Streams")
                                 scripts.id("Scripts")
                             }
-                            if let pond, !pond.local, PondPermissions.offered(chrome.can) {
+                            if let pond, pond.sharingState != .local, PondPermissions.offered(chrome.can) {
                                 PondPermissionsSection(pondId: pond.id).id("Permissions")
                             }
                             VStack(alignment: .leading, spacing: 12) {
@@ -87,8 +87,8 @@ struct PondSettingsView: View {
                                     .font(Typo.footnote).foregroundStyle(Theme.muted)
                                 PondFlockSection(key: key, showsHeading: false)
                                 // A local Pond's one way out is "Remove this pond" under This Mac (same route), never twice.
-                                if let pond, !pond.local { PondActionsSection(pond: pond, detail: ponds.details[pond.id]).padding(.top, Space.m) }
-                                if let pond, !pond.local { PoweredByFlotilla().padding(.top, Space.s) }
+                                if let pond, pond.sharingState != .local { PondActionsSection(pond: pond, detail: ponds.details[pond.id]).padding(.top, Space.m) }
+                                if let pond, pond.sharingState != .local { PoweredByFlotilla().padding(.top, Space.s) }
                             }.id("Flock")
                             agents(native).id("Agents")
                             thisMac(native).id("This Mac")
@@ -99,7 +99,7 @@ struct PondSettingsView: View {
                                 .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card))
                             PondFreshnessStrip(pond: pond)
                             PondFlockSection(key: key)
-                            if let pond, !pond.local {
+                            if let pond, pond.sharingState != .local {
                                 PondActionsSection(pond: pond, detail: ponds.details[pond.id])
                                 PoweredByFlotilla()
                             } else if let pond { PondEndSection(pond: pond) }

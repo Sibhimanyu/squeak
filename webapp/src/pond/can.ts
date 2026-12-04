@@ -22,6 +22,8 @@ export interface PondCan {
   setPolicy: Can;
   deletePond: Can;
   stop: Can;
+  /** Withdraw, edit or steer a queued message; `mine`: this person sent it. The Owner may on any. */
+  changeQueued: (mine: boolean) => Can;
   /** Refused, but a per-request Owner grant could lift it: the actions an Ask button may be drawn for. */
   askable: ReadonlySet<string>;
 }
@@ -49,6 +51,10 @@ export function canOf(role: PondRole, memberId: string, policy: PondPolicy, star
     setPolicy: can("set-policy"),
     deletePond: can("delete-pond"),
     stop: can("stop"),
+    changeQueued: (mine) => {
+      const d = decide(actor, "change-queued", { thread, mine });
+      return d.ok ? true : d.reason;
+    },
     askable: new Set(
       (["start-duck", "message-duck"] as const).filter((a) => {
         const d = ask(a);
@@ -56,4 +62,12 @@ export function canOf(role: PondRole, memberId: string, policy: PondPolicy, star
       }),
     ),
   };
+}
+
+/**
+ * Whether a person's row in People is the Pond's Owner row, which nobody changes or removes. Asked of the same `decide`: the
+ * Owner is the one person who may change roles, so a view compares no role to find out.
+ */
+export function isFixedRow(role: PondRole, memberId: string, policy: PondPolicy): boolean {
+  return canOf(role, memberId, policy).changeRole === true;
 }

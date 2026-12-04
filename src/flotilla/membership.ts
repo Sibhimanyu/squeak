@@ -84,7 +84,7 @@ export interface MembershipHost {
 export class Membership {
   constructor(private readonly host: MembershipHost) {}
 
-  /** A pond-scoped token for a member of a Catalyst pond, or undefined where there is no relay (Firebase). */
+  /** A pond-scoped token for a member of a Catalyst pond, or undefined where there is no relay or the Pond is not on Catalyst. */
   async tokenFor(pond: LocalPond, member: MemberDoc, device?: MemberDevice): Promise<HeldToken | undefined> {
     const relay = this.host.relay();
     if (!relay || (pond.location as { provider?: string } | null)?.provider !== "catalyst") return undefined;
@@ -495,7 +495,7 @@ export class Membership {
     // Their token ends first: if the relay will not revoke it, the removal stops here and can be retried.
     await this.revokeMemberTokens(pond, gone, "Squeak couldn't end that member's access. Try again.");
     // Their keys document becomes a note sealed to their key, signed by this owner: "removed". A member whose token still
-    // reads (Firebase has none) learns it from that; on Catalyst the revoked token says the same by refusing them.
+    // reads learns it from that; the revoked token says the same by refusing them.
     await this.sendRemoval(pond, gone).catch(() => undefined);
     await store.delete(this.host.docPath(pond.id, "members", memberId));
     // Their account no longer lists this pond, and no waiting device request of theirs may bring a device back. A failed

@@ -16,7 +16,7 @@ private func invite(_ id: String, _ email: String, _ state: PondInviteRecord.Sta
 }
 
 private func person(_ id: String, _ name: String, _ role: PondRole, online: Bool = true, seen: TimeInterval? = nil, you: Bool = false) -> PondPerson {
-    PondPerson(id: id, name: name, email: "\(name.lowercased())@x.app", role: role, online: online, lastSeenAt: seen.map { ms($0) }, you: you)
+    PondPerson(id: id, name: name, email: "\(name.lowercased())@x.app", role: role, online: online, lastSeenAt: seen.map { ms($0) }, you: you, fixed: role == .owner)
 }
 
 @Suite struct PondPeopleDecodingTests {

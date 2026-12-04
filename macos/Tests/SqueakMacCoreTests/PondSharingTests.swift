@@ -5,7 +5,7 @@ import Testing
 @Suite("Pond sharing") struct PondSharingTests {
     private func pond(role: PondRole = .member, owner: String? = "Aarav Patel", local: Bool = false, status: String = "active", members: Int = 2) -> PondSummary {
         let json = """
-        {"id":"p1","name":"test","role":"\(role.rawValue)","memberCount":\(members),"threadCount":0,"needsYou":0,"local":\(local),"status":"\(status)"\(owner.map { ",\"ownerName\":\"\($0)\"" } ?? "")}
+        {"id":"p1","name":"test","role":"\(role.rawValue)","memberCount":\(members),"threadCount":0,"needsYou":0,"local":\(local),"status":"\(status)","endOffer":{"primary":"\(role == .owner ? "delete" : "leave")","words":{"menu":"m","title":"t","message":"m","button":"b"}}\(owner.map { ",\"ownerName\":\"\($0)\"" } ?? "")}
         """
         return try! PondRowJSON.summary(json)
     }

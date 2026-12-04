@@ -2,7 +2,6 @@
 // reason a Viewer sees instead of one.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import type { PondRole } from "../../../src/shared/shapes.js";
 import { insertMention, matchTargets, mentionQuery, type MentionTarget } from "../pond/mentions.js";
 import { noOneCalled } from "../pond/room-copy.js";
 import type { SendResult, PondSession, SessionState } from "../pond/session.js";
@@ -98,7 +97,8 @@ export const VIEWER_LINE = (owner: string): string =>
   `You can read this Pond. Ask ${owner} to make you a Member to write.`;
 
 export interface ComposerProps {
-  role: PondRole;
+  /** Set when this person may not write here (the Viewer line replaces the box); drawn from `can.postRoom`, never from a role. */
+  readOnly: boolean;
   /** The Owner's first name (the Viewer line names them). */
   owner: string;
   label: string;
@@ -159,7 +159,7 @@ export function Composer(props: ComposerProps) {
   const [active, setActive] = useState(0);
   const [dismissed, setDismissed] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
-  if (props.role === "viewer") {
+  if (props.readOnly) {
     return (
       <p class="readonly" data-readonly="">
         {VIEWER_LINE(props.owner)}

@@ -158,8 +158,10 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
 
     public init(id: String, name: String, role: PondRole = .owner, memberCount: Int = 1, threadCount: Int = 0, needsYou: Int = 0, gitRemote: String? = nil, tint: String? = nil, projectId: String? = nil, local: Bool = false, canStartHere: Bool? = nil, start: PondStartAnswer? = nil, status: String = "active", requestedRole: PondRole? = nil,
                 statusLine: String = "", ownerName: String? = nil, offline: Bool = false, asOf: Date? = nil, offlineLine: String? = nil, requestedAt: Date? = nil, connection: PondConnectionInfo? = nil, connecting: Bool = false, deleted: Bool = false,
-                sharing: String? = nil, endOffer: PondEndOffer = .placeholder, ending: PondEndingProgress? = nil) {
-        self.sharing = sharing; self.endOffer = endOffer; self.ending = ending
+                sharing: String? = nil, endOffer: PondEndOffer? = nil, ending: PondEndingProgress? = nil) {
+        self.sharing = sharing; self.ending = ending
+        // Hand-built rows (tests) only: the daemon always sends the real offer.
+        self.endOffer = endOffer ?? (role == .owner ? .placeholderOwner : .placeholder)
         self.connection = connection; self.connecting = connecting; self.deleted = deleted
         self.statusLine = statusLine; self.ownerName = ownerName; self.offline = offline; self.asOf = asOf; self.offlineLine = offlineLine; self.requestedAt = requestedAt
         self.status = status; self.requestedRole = requestedRole; self.words = []
@@ -207,6 +209,8 @@ public struct FlockMember: Sendable, Equatable, Identifiable, Decodable {
     public var nest: String?
     public var online: Bool
     public var you: Bool
+    /// The Owner's row: nobody changes its role or removes it. The daemon decides; a daemon that sends none reads false.
+    public var fixed: Bool = false
     /// The machine's own name ("Aarav's MacBook"), and `mac` / `web`; the last time the person was seen. Absent for a person not yet seen.
     public var nestName: String?
     public var client: String?
@@ -214,7 +218,7 @@ public struct FlockMember: Sendable, Equatable, Identifiable, Decodable {
     /// The account's email, drawn under the name and on hover; nil for a member with none on file.
     public var email: String? = nil
 
-    enum CodingKeys: String, CodingKey { case id, name, email, role, nest, online, you, nestName, client, lastSeenAt, can, policy }
+    enum CodingKeys: String, CodingKey { case id, name, email, role, fixed, nest, online, you, nestName, client, lastSeenAt, can, policy }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -227,14 +231,15 @@ public struct FlockMember: Sendable, Equatable, Identifiable, Decodable {
         nest = c.lenient(String.self, .nest)
         online = c.lenient(Bool.self, .online) ?? false
         you = c.lenient(Bool.self, .you) ?? false
+        fixed = c.lenient(Bool.self, .fixed) ?? false
         nestName = c.lenient(String.self, .nestName)
         client = c.lenient(String.self, .client)
         lastSeenAt = PondTime.decode(c, CodingKeys.lastSeenAt)
     }
 
     public init(id: String, name: String, role: PondRole = .member, nest: String? = nil, online: Bool = false, you: Bool = false,
-                nestName: String? = nil, client: String? = nil, lastSeenAt: Date? = nil, email: String? = nil) {
-        self.email = email
+                nestName: String? = nil, client: String? = nil, lastSeenAt: Date? = nil, email: String? = nil, fixed: Bool = false) {
+        self.email = email; self.fixed = fixed
         self.id = id; self.name = name; self.role = role; self.nest = nest; self.online = online; self.you = you
         self.nestName = nestName; self.client = client; self.lastSeenAt = lastSeenAt
     }

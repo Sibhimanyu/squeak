@@ -64,12 +64,15 @@ public struct PondPerson: Sendable, Equatable, Identifiable, Decodable {
     /// Epoch milliseconds.
     public var lastSeenAt: Int?
     public var you: Bool
+    /// The Owner's row, as the daemon says: nobody changes its role or removes it.
+    public var fixed: Bool
     /// Joined in the cloud, but the Owner's Mac has not sealed the key to them yet (the id then looks like `acct:<userId>`).
     public var connecting: Bool
 
-    enum CodingKeys: String, CodingKey { case id, name, email, role, online, lastSeenAt, you, connecting }
+    enum CodingKeys: String, CodingKey { case id, name, email, role, online, lastSeenAt, you, fixed, connecting }
 
-    public init(id: String, name: String, email: String, role: PondRole, online: Bool, lastSeenAt: Int?, you: Bool, connecting: Bool = false) {
+    public init(id: String, name: String, email: String, role: PondRole, online: Bool, lastSeenAt: Int?, you: Bool, connecting: Bool = false, fixed: Bool = false) {
+        self.fixed = fixed
         self.id = id; self.name = name; self.email = email; self.role = role; self.online = online; self.lastSeenAt = lastSeenAt; self.you = you
         self.connecting = connecting
     }
@@ -84,6 +87,7 @@ public struct PondPerson: Sendable, Equatable, Identifiable, Decodable {
         online = c.lenient(Bool.self, .online) ?? false
         lastSeenAt = c.lenient(Int.self, .lastSeenAt)
         you = c.lenient(Bool.self, .you) ?? false
+        fixed = c.lenient(Bool.self, .fixed) ?? false
         connecting = c.lenient(Bool.self, .connecting) ?? false
     }
 }
@@ -402,8 +406,8 @@ public struct PeopleSheetPlan: Sendable, Equatable {
         let ordered = people.members.filter(\.you) + people.members.filter { !$0.you }
         let members = ordered.map { m -> MemberRow in
             // A person still connecting has no member id the host's routes know: no role menu and no Remove yet.
-            let fixed = m.role == .owner || m.you || m.connecting
-            let menu = PondPermissions.personMenu(owner: can, you: m.you, connecting: m.connecting, currentRole: m.role)
+            let fixed = m.fixed || m.you || m.connecting
+            let menu = PondPermissions.personMenu(owner: can, you: m.you, connecting: m.connecting, fixed: m.fixed)
             return MemberRow(
                 id: m.id, name: m.name, email: m.email, you: m.you, seen: m.connecting ? "Connecting\u{2026}" : seen(m, now: now), role: m.role,
                 roleChoices: can.allows(.changeRole) && !fixed ? [.member, .viewer] : [], canRemove: can.allows(.removeMember) && !fixed, connecting: m.connecting,

@@ -240,7 +240,7 @@ struct PondFlockSection: View {
     var body: some View {
         let counts = layout.chatCounts
         let presence = detail?.presence ?? []
-        let published = pond.map { !$0.local } ?? false
+        let published = pond.map { $0.sharingState != .local } ?? false
         // A shared pond with nothing read yet shows its state, never a flock of one drawn as if it were real.
         let unread = detail == nil && published
         let members = detail.map { PondFlock.ordered($0.members, presence: presence) }

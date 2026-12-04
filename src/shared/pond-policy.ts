@@ -58,6 +58,7 @@ export const THREAD_ACTIONS = [
   "approve-destructive",
   "push-git",
   "stop",
+  "change-queued",
 ] as const;
 
 export type PondAction = (typeof POND_ACTIONS)[number];
@@ -157,6 +158,8 @@ export interface Context {
    * it, after matching a one-time grant to this person, action and request and consuming it (`FlotillaService.replayRequest`).
    */
   granted?: true;
+  /** For `change-queued`: the queued message was sent by this actor. */
+  mine?: boolean;
 }
 
 export type Decision =
@@ -173,6 +176,9 @@ export const OWNER_ONLY = "Only the Owner can do that.";
 export const TALK_IN_ROOM = "Ducks answer in the Room here: say it there and the right one picks it up.";
 /** Said when a Member asks for a Duck directly under `startDucks: room`. */
 export const START_FROM_ROOM = "Ducks start from the Room here: say what you need there and one will be started.";
+
+/** Said when a Member changes a queued message someone else sent. */
+export const QUEUED_NOT_YOURS = "Only the sender or the Owner can change a queued message.";
 
 /** Said when a Member runs their own Duck and the Owner has not allowed it (a Beta setting, spec 26). */
 export const OWN_DUCKS_OFF = "Running your own Ducks is a Beta setting the Owner has not turned on.";
@@ -238,6 +244,10 @@ function threadLevel(actor: Actor, action: ThreadAction, ctx: Context, policy: E
       return yes;
     case "answer-question":
       return actor.role === "viewer" ? no(WATCH) : yes;
+    case "change-queued":
+      // Withdraw, edit or steer a queued message: the Owner on any, anyone else on the ones they sent.
+      if (actor.role === "viewer") return no(WATCH);
+      return actor.role === "owner" || ctx.mine === true ? yes : no(QUEUED_NOT_YOURS);
     default:
       // Approving, pushing and stopping: the Owner's alone, on every Duck in the Pond. Not a Member (not even the one
       // whose request started the Duck), not a Viewer, and never an agent.
