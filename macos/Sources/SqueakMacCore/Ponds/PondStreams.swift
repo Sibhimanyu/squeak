@@ -20,13 +20,25 @@ public struct PondStream: Equatable, Sendable, Identifiable, Decodable {
     public var hasRow: Bool
     public var path: String?
     public var lastActiveAt: Date?
+    /// Commits ahead of / behind origin/<default branch>, from the daemon's background Git read; nil until it has run, or from a daemon that sends none.
+    public var aheadOfBase: Int?
+    public var behindBase: Int?
+    /// Files with uncommitted changes in the working copy; 0 until read.
+    public var dirtyFiles: Int
+    /// The branch's pull request when GitHub gave one; nil otherwise.
+    public var pr: StreamPullRequest?
+    /// Main's entry only: merged, clean, chat-free copies `POST /native/ponds/<id>/streams/clean-landed` would remove. 0 elsewhere.
+    public var landedLeftovers: Int
 
-    enum CodingKeys: String, CodingKey { case id, name, branch, main, ducks, status, added, removed, hasRow, path, lastActiveAt }
+    enum CodingKeys: String, CodingKey { case id, name, branch, main, ducks, status, added, removed, hasRow, path, lastActiveAt, aheadOfBase, behindBase, dirtyFiles, pr, landedLeftovers }
 
     public init(id: String, name: String = "", branch: String = "", isMain: Bool = false, ducks: [String] = [], status: StatusRollup = StatusRollup(state: .idle),
-                added: Int = 0, removed: Int = 0, hasRow: Bool = true, path: String? = nil, lastActiveAt: Date? = nil) {
+                added: Int = 0, removed: Int = 0, hasRow: Bool = true, path: String? = nil, lastActiveAt: Date? = nil,
+                aheadOfBase: Int? = nil, behindBase: Int? = nil, dirtyFiles: Int = 0, pr: StreamPullRequest? = nil, landedLeftovers: Int = 0) {
         self.id = id; self.name = name; self.branch = branch; self.isMain = isMain; self.ducks = ducks; self.status = status
         self.added = added; self.removed = removed; self.hasRow = hasRow; self.path = path; self.lastActiveAt = lastActiveAt
+        self.aheadOfBase = aheadOfBase; self.behindBase = behindBase; self.dirtyFiles = dirtyFiles; self.pr = pr
+        self.landedLeftovers = landedLeftovers
     }
 
     public init(from decoder: Decoder) throws {
@@ -42,6 +54,36 @@ public struct PondStream: Equatable, Sendable, Identifiable, Decodable {
         hasRow = c.lenient(Bool.self, .hasRow) ?? true
         path = c.lenient(String.self, .path)
         lastActiveAt = c.lenient(Double.self, .lastActiveAt).map { Date(timeIntervalSince1970: $0 / 1000) }
+        aheadOfBase = c.lenient(Int.self, .aheadOfBase).map { max(0, $0) }
+        behindBase = c.lenient(Int.self, .behindBase).map { max(0, $0) }
+        dirtyFiles = max(0, c.lenient(Int.self, .dirtyFiles) ?? 0)
+        pr = c.lenient(StreamPullRequest.self, .pr)
+        landedLeftovers = max(0, c.lenient(Int.self, .landedLeftovers) ?? 0)
+    }
+}
+
+/// A Stream's pull request as the daemon reports it (`pondStreams[..].pr`). A state or checks word this app does not know
+/// drops the whole value (nothing is drawn from a guess).
+public struct StreamPullRequest: Equatable, Sendable, Decodable {
+    public enum State: String, Sendable { case open, merged, closed }
+    public enum Checks: String, Sendable { case passing, failing, running, none }
+    public var number: Int
+    public var state: State
+    public var checks: Checks
+
+    public init(number: Int, state: State, checks: Checks = .none) {
+        self.number = number; self.state = state; self.checks = checks
+    }
+
+    enum CodingKeys: String, CodingKey { case number, state, checks }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        number = try c.decode(Int.self, forKey: .number)
+        guard let s = State(rawValue: try c.decode(String.self, forKey: .state)) else {
+            throw DecodingError.dataCorruptedError(forKey: .state, in: c, debugDescription: "unknown pull request state")
+        }
+        state = s
+        checks = (try? c.decode(String.self, forKey: .checks)).flatMap(Checks.init(rawValue:)) ?? .none
     }
 }
 

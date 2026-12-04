@@ -39,6 +39,9 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
     @State private var picking = false
     @FocusState private var barFocus: Int?
     @FocusState private var rowFocus: Bool
+    /// True when the row got focus from a click (the pointer was over it), not from Tab or the arrows. Such focus is released
+    /// when the pointer leaves, so the focus border and pill never outlive the hover (`RoomRowPlan.releasesFocusOnExit`).
+    @State private var focusedByPointer = false
 
     private var rowFocused: Bool { rowFocus }
     private var hover: Bool { rowHover || barHover }
@@ -65,7 +68,8 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
         .contentShape(Rectangle())
         // Rows take keyboard focus (Tab, or the arrows within a run); Space and Return do nothing on one.
         .focusable().focused($rowFocus).focusEffectDisabled()
-        .onChange(of: focusRequest.wrappedValue) { _, want in if want == id { rowFocus = true; focusRequest.wrappedValue = nil } }
+        .onChange(of: focusRequest.wrappedValue) { _, want in if want == id { focusedByPointer = false; rowFocus = true; focusRequest.wrappedValue = nil } }
+        .onChange(of: rowFocus) { _, now in focusedByPointer = now && rowHover }
         .onKeyPress(.upArrow) { step(.up) ? .handled : .ignored }
         .onKeyPress(.downArrow) { step(.down) ? .handled : .ignored }
         .onKeyPress(.space) { RoomRowPlan.rowKeyActivates ? .ignored : .handled }
@@ -102,7 +106,12 @@ struct RoomRow<Avatar: View, Header: View, Content: View>: View {
                 .offset(y: CGFloat(RoomRowPlan.pillOffsetY))
             }
         }
-        .onHover { rowHover = $0 }
+        .onHover { inside in
+            rowHover = inside
+            if RoomRowPlan.releasesFocusOnExit(pointerInside: inside, rowFocused: rowFocus, focusedByPointer: focusedByPointer), barFocus == nil, !picking {
+                rowFocus = false
+            }
+        }
         .zIndex(showsPill ? 1 : 0)
         .animation(Motion.quick, value: hover)
     }

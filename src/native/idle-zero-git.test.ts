@@ -150,7 +150,8 @@ describe("an idle repository costs no git process", () => {
     git(copy, "add", "n.txt"); // the Stream's index moved; Main's files did not
     const before = spawns();
     await streams.refreshIfStale(project.id);
-    expect(spawns() - before).toBe(1); // that one folder's diff, nothing else
+    // That one folder only: its diff, then its Dashboard facts (ahead/behind, dirty files, the tip for its pull request).
+    expect(spawns() - before).toBe(4);
     expect(streams.streamsOf(project.id).find((s) => s.branch === "sq/a")).toMatchObject({ added: 1, removed: 0 });
 
     git(copy, "commit", "-q", "-m", "n"); // a commit: HEAD's ref moved

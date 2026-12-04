@@ -40,6 +40,36 @@ export interface StreamView {
   path: string | null;
   /** Newest chat activity of its Ducks (ms); a Stream nobody is in reads as created. */
   lastActiveAt: number;
+  /** Commits ahead of / behind `origin/<default>` (the local default without a remote one); null until `refresh` has run. */
+  aheadOfBase: number | null;
+  behindBase: number | null;
+  /** Files with uncommitted changes in the working copy (0 until `refresh` has run). */
+  dirtyFiles: number;
+  /** The branch's pull request when GitHub gave one. */
+  pr?: StreamPr;
+  /** Main only: how many merged, clean, chat-free git-only copies `cleanLanded` would remove. */
+  landedLeftovers?: number;
+}
+
+/** What the Dashboard shows of a pull request. */
+export interface StreamPr {
+  number: number;
+  state: "open" | "merged" | "closed";
+  checks: "passing" | "failing" | "running" | "none";
+}
+
+/** The per-folder Git facts `refresh` reads (one `rev-list` and one `status`; the pull request comes from the cache of `GitActions`). */
+interface FolderFacts {
+  ahead: number | null;
+  behind: number | null;
+  dirty: number;
+  pr?: StreamPr;
+}
+
+/** What `cleanLanded` did: branches fully removed, and the ones it left with why. */
+export interface CleanLandedResult {
+  removed: string[];
+  skipped: Array<{ branch: string; reason: string }>;
 }
 
 export interface PondStreamsOptions {
@@ -62,7 +92,12 @@ export interface PondStreamsOptions {
   ghBin?: string | null;
   /** Is this Stream's branch merged? `withPr`: GitHub may be asked too (a squash merge). Default: disk-cleanup's rule. */
   mergeState?: (project: ProjectRow, ws: WorkspaceRow, withPr: boolean) => Promise<BranchState>;
+  /** The pull request of the branch checked out in a folder (`GitActions.pullRequestOf`); absent: none is read. */
+  pullRequest?: PullRequestReader;
 }
+
+/** `workspaceId` is set for a Stream with a row, so a merged pull request can retire it. null: none, or unknown. */
+export type PullRequestReader = (folder: string, workspaceId?: string) => Promise<StreamPr | null>;
 
 /** A working copy `git worktree list` reports that no live workspace row covers. */
 interface KnownCopy {
@@ -76,17 +111,29 @@ interface PondCache {
   known: KnownCopy[];
   /** Changed lines by folder, for rows and known copies alike. */
   counts: Map<string, { added: number; removed: number }>;
+  /** Per folder (Main's included): ahead/behind, dirty files, pull request. */
+  facts: Map<string, FolderFacts>;
+  /** When each folder's facts were read and under which state key (as `marks` for the counts). */
+  factMarks?: Map<string, { key: string; at: number }>;
+  /** The copies `dropLanded` hid, so the Dashboard can offer to remove them. */
+  landed: KnownCopy[];
   /** Per folder: its own state key and when its count was read, so an unchanged folder is not read again. */
   marks: Map<string, { key: string; at: number }>;
   /** The state key of the Pond's folders when this was read: while it holds, a timer read is skipped. */
   stateKey?: string;
 }
 
+/** A pull request answer is asked of GitHub again after this when it may still change, and after `PR_SETTLED_MS` when settled. */
+const PR_FRESH_MS = 60_000;
+const PR_SETTLED_MS = 300_000;
+
 /** A Pond whose folders did not change is read again after this long anyway (edits made outside Squeak touch no key). */
 export const POND_QUIET_REFRESH_MS = 300_000;
 
 const DIFF_BATCH = 3;
 const GIT_ID = "git:";
+/** How long a folder's dirty answer is reused (ms): short, so a new edit or a closed chat shows within a refresh. */
+const DIRTY_MEMO_MS = 3000;
 /** How many Pond checks (merge and removal) run Git at once. */
 const CHECK_CONCURRENCY = 2;
 /** Names in `.git` whose change means a fetch, a merge or a new branch tip: the only ones worth a check. */
@@ -112,6 +159,12 @@ export class PondStreams {
   private readonly cache = new Map<string, PondCache>();
   private readonly inFlight = new Map<string, Promise<void>>();
   private readonly retired = new Map<string, Retired>();
+  /** "Merged and had work" per (repository, branch, branch tip, base tip): same tips, same answer, no git again. */
+  private readonly landedMemo = new Map<string, boolean>();
+  /** Per folder: was it dirty when last asked (read again after a few seconds). */
+  private readonly prMemo = new Map<string, { at: number; tip: string; pr: StreamPr | null }>();
+  private pullRequestReader: PullRequestReader | undefined;
+  private readonly dirtyMemo = new Map<string, { at: number; dirty: boolean }>();
   private readonly listeners: Array<(pondId: string) => void> = [];
   private readonly watched = new Map<string, PondWatch>();
   private readonly timers = new Map<string, NodeJS.Timeout>();
@@ -126,7 +179,13 @@ export class PondStreams {
     this.now = o.now ?? Date.now;
     this.runGit = o.runGit ?? defaultRunGit;
     this.ttlMs = o.ttlMs ?? 30_000;
+    this.pullRequestReader = o.pullRequest;
     this.states = o.repoStates ?? sharedRepoStates;
+  }
+
+  /** Late binding: the Git actions are built after this (their pull-request callback needs the snapshot). */
+  setPullRequestReader(read: PullRequestReader): void {
+    this.pullRequestReader = read;
   }
 
   /** The Pond's folders (Main and its live Streams) as one key; changes when any of them committed, staged or was edited by a Duck. */
@@ -402,7 +461,9 @@ export class PondStreams {
       if (w.bare || w.prunable || !w.branch || taken.has(w.path) || rowBranches.has(w.branch)) continue;
       known.push({ branch: w.branch, path: w.path, createdAt: createdAt(w.path) });
     }
-    const dirs = [...rows.filter((w) => w.state !== "archived").map((w) => w.path), ...known.map((k) => k.path)];
+    const landed = await this.dropLanded(project, known);
+    const live = rows.filter((w) => w.state !== "archived");
+    const dirs = [...live.map((w) => w.path), ...known.map((k) => k.path)];
     const counts = new Map<string, { added: number; removed: number }>();
     const before = this.cache.get(pondId);
     const marks = new Map<string, { key: string; at: number }>();
@@ -430,13 +491,321 @@ export class PondStreams {
         }),
       );
     }
+    // Git facts for every Stream: Main's folder, each live row, each git-only copy. A few at a time, like the counts.
+    const facts = new Map<string, FolderFacts>();
+    const targets: Array<{ dir: string; workspaceId?: string; main?: boolean }> = [
+      { dir: project.rootPath, main: true },
+      ...live.map((w) => ({ dir: w.path, workspaceId: w.id })),
+      ...known.map((k) => ({ dir: k.path })),
+    ];
+    // Like the counts: a folder whose state key is as it was, read within the quiet refresh, keeps its facts (no git).
+    const factMarks = new Map<string, { key: string; at: number }>();
+    const toRead: typeof targets = [];
+    for (const t of targets) {
+      const key = this.states.stateKey(t.dir);
+      const mark = before?.factMarks?.get(t.dir);
+      const kept = before?.facts.get(t.dir);
+      if (mark && kept && mark.key === key && this.now() - mark.at < POND_QUIET_REFRESH_MS) {
+        // Same tip (the key holds), so the pull request is asked again on its own clock without git.
+        const pr = (kept.ahead ?? 0) > 0 ? await this.heldPullRequest(t.dir, t.workspaceId) : undefined;
+        const next: FolderFacts = { ...kept };
+        if (pr) next.pr = pr;
+        else if (pr === null) delete next.pr;
+        facts.set(t.dir, next);
+        factMarks.set(t.dir, mark);
+      } else toRead.push(t);
+    }
+    for (let i = 0; i < toRead.length; i += DIFF_BATCH) {
+      await Promise.all(
+        toRead.slice(i, i + DIFF_BATCH).map(async (t) => {
+          const key = this.states.stateKey(t.dir);
+          const f = await this.readFacts(project, t.dir, t.workspaceId, t.main === true);
+          if (f) {
+            facts.set(t.dir, f);
+            factMarks.set(t.dir, { key, at: this.now() });
+          }
+        }),
+      );
+    }
     this.cache.set(pondId, {
       at: this.now(),
       known,
       counts,
+      facts,
+      factMarks,
+      landed,
       marks,
       ...(stateKey !== undefined ? { stateKey } : {}),
     });
+  }
+
+  /** Ahead/behind `origin/<default>`, dirty files and the pull request of one folder. null when git cannot read it. */
+  private async readFacts(
+    project: ProjectRow,
+    dir: string,
+    workspaceId: string | undefined,
+    main: boolean,
+  ): Promise<FolderFacts | null> {
+    if (!fs.existsSync(dir)) return null;
+    const base = main ? project.defaultBranch : (this.baseOf(workspaceId) ?? project.defaultBranch);
+    let ahead: number | null = null;
+    let behind: number | null = null;
+    for (const ref of [`origin/${base}`, base]) {
+      try {
+        const m = /^(\d+)\s+(\d+)$/.exec(
+          (await this.runGit(dir, ["rev-list", "--left-right", "--count", `${ref}...HEAD`])).trim(),
+        );
+        if (!m) continue;
+        behind = Number(m[1]);
+        ahead = Number(m[2]);
+        break;
+      } catch {
+        // no such ref: the next one
+      }
+    }
+    let dirty: number;
+    try {
+      dirty = (await this.runGit(dir, ["status", "--porcelain", "--untracked-files=all"]))
+        .split("\n")
+        .filter((l) => l && !l.slice(3).startsWith(".context/")).length;
+    } catch {
+      return null;
+    }
+    const out: FolderFacts = { ahead, behind, dirty };
+    // Nothing ahead of the base: no pull request to ask GitHub about (Main on the default branch included).
+    if (this.pullRequestReader && (ahead ?? 0) > 0) {
+      const pr = await this.pullRequestOf(dir, workspaceId);
+      if (pr) out.pr = pr;
+    }
+    return out;
+  }
+
+  /** The pull request last read for a folder (no git, no network): what a done post records. null when none is known. */
+  cachedPullRequest(folder: string): StreamPr | null {
+    return this.prMemo.get(folder)?.pr ?? null;
+  }
+
+  private baseOf(workspaceId: string | undefined): string | null {
+    return workspaceId ? this.o.store.getTargetBranch(workspaceId) : null;
+  }
+
+  /** The folder's pull request, asked of GitHub (through `GitActions`' cache) again only when its answer may have moved: the tip changed or the memo aged out. */
+  /**
+   * The pull request of a folder whose tip has not moved: the held answer while it is fresh, else GitHub is asked again for
+   * the same tip. No git. undefined when nothing is held (the next full read asks).
+   */
+  private async heldPullRequest(dir: string, workspaceId: string | undefined): Promise<StreamPr | null | undefined> {
+    const held = this.prMemo.get(dir);
+    if (!held || !this.pullRequestReader) return undefined;
+    const settled = held.pr !== null && !(held.pr.state === "open" && held.pr.checks === "running");
+    if (this.now() - held.at < (settled ? PR_SETTLED_MS : PR_FRESH_MS)) return held.pr;
+    let pr: StreamPr | null;
+    try {
+      pr = await this.pullRequestReader(dir, workspaceId);
+    } catch {
+      pr = null;
+    }
+    this.prMemo.set(dir, { at: this.now(), tip: held.tip, pr });
+    return pr;
+  }
+
+  private async pullRequestOf(dir: string, workspaceId: string | undefined): Promise<StreamPr | null> {
+    let tip: string;
+    try {
+      tip = (await this.runGit(dir, ["rev-parse", "HEAD"])).trim();
+    } catch {
+      return null;
+    }
+    const held = this.prMemo.get(dir);
+    if (held && held.tip === tip) {
+      const age = this.now() - held.at;
+      const settled = held.pr !== null && !(held.pr.state === "open" && held.pr.checks === "running");
+      if (age < (settled ? PR_SETTLED_MS : PR_FRESH_MS)) return held.pr;
+    }
+    let pr: StreamPr | null;
+    try {
+      pr = await this.pullRequestReader!(dir, workspaceId);
+    } catch {
+      pr = null; // a failed answer is held for the short time too: no retry on every refresh
+    }
+    if (this.prMemo.size > 500) this.prMemo.clear();
+    this.prMemo.set(dir, { at: this.now(), tip, pr });
+    return pr;
+  }
+
+  /**
+   * Takes out of `known` the working copies whose branch already landed in `origin/<default>` (tip reachable from it,
+   * a tip equal to it included) and that hold nothing: clean, and no chat running in the folder. A branch that never
+   * had a commit of its own (a fresh one at the base) stays: `hadWork`. Never fetches; it reads the refs as they are.
+   */
+  private async dropLanded(project: ProjectRow, known: KnownCopy[]): Promise<KnownCopy[]> {
+    if (known.length === 0) return [];
+    const root = project.rootPath;
+    const base = await this.baseTipOf(project);
+    if (!base) return [];
+    if (this.landedMemo.size > 2000) this.landedMemo.clear();
+    const merged: KnownCopy[] = [];
+    for (const k of known) {
+      const tip = await this.tipOf(root, `refs/heads/${k.branch}`);
+      if (!tip) continue;
+      if (await this.landedByHistory(project, k.branch, tip, base)) merged.push(k);
+    }
+    const hide = new Set<string>();
+    for (let i = 0; i < merged.length; i += DIFF_BATCH) {
+      await Promise.all(
+        merged.slice(i, i + DIFF_BATCH).map(async (k) => {
+          if (this.hasChat(k.path)) return;
+          if (!(await this.isDirty(k.path))) hide.add(k.path);
+        }),
+      );
+    }
+    const hidden = known.filter((k) => hide.has(k.path));
+    for (let i = known.length - 1; i >= 0; i--) if (hide.has(known[i]!.path)) known.splice(i, 1);
+    return hidden;
+  }
+
+  /** Tip reachable from the base and the branch ever held work, remembered per (repository, branch, tip, base tip). */
+  private async landedByHistory(project: ProjectRow, branch: string, tip: string, base: string): Promise<boolean> {
+    const root = project.rootPath;
+    const memoKey = `${root}\0${branch}\0${tip}\0${base}`;
+    let landed = this.landedMemo.get(memoKey);
+    if (landed === undefined) {
+      landed = (await this.isAncestor(root, tip, base)) && (await this.hadWork(project, branch));
+      this.landedMemo.set(memoKey, landed);
+    }
+    return landed;
+  }
+
+  private readonly cleaning = new Set<string>();
+
+  /**
+   * Removes the merged leftovers `dropLanded` hides (the Dashboard's "Clean up"): each git-only working copy whose
+   * branch landed in `origin/<default>`, judged again now (clean, merged, no chat in the folder). `git worktree remove`
+   * without `--force`, then `git branch -d` (never `-D`). Main and Streams with a workspace row are never touched; a
+   * copy that fails any check, or that git refuses, is listed in `skipped` with the reason and left as it was.
+   * One run per Pond at a time (a second call while one runs removes nothing).
+   */
+  async cleanLanded(pondId: string): Promise<CleanLandedResult> {
+    const result: CleanLandedResult = { removed: [], skipped: [] };
+    const { store } = this.o;
+    const project = store.getProject(pondId);
+    if (!project || project.kind !== "git" || this.cleaning.has(pondId)) return result;
+    this.cleaning.add(pondId);
+    try {
+      const rows = store.listWorkspaces(pondId);
+      const taken = new Set(rows.map((w) => w.path));
+      const rowBranches = new Set(rows.filter((w) => w.state !== "archived").map((w) => w.branch));
+      let listed: string;
+      try {
+        listed = await this.runGit(project.rootPath, ["worktree", "list", "--porcelain"]);
+      } catch {
+        return result;
+      }
+      const base = await this.baseTipOf(project);
+      if (!base) return result;
+      for (const w of parseWorktrees(listed).slice(1)) {
+        if (w.bare || w.prunable || !w.branch || taken.has(w.path) || rowBranches.has(w.branch)) continue;
+        const branch = w.branch;
+        const tip = await this.tipOf(project.rootPath, `refs/heads/${branch}`);
+        if (!tip || !(await this.landedByHistory(project, branch, tip, base))) continue; // not a leftover: not listed
+        const skip = (reason: string): void => void result.skipped.push({ branch, reason });
+        if (this.hasChat(w.path)) {
+          skip("a chat is running in it");
+          continue;
+        }
+        this.dirtyMemo.delete(w.path);
+        if (await this.isDirty(w.path)) {
+          skip("it has uncommitted changes");
+          continue;
+        }
+        try {
+          await this.runGit(project.rootPath, ["worktree", "remove", "--", w.path]);
+        } catch (error) {
+          skip(`git would not remove the folder: ${firstLine(error)}`);
+          continue;
+        }
+        this.dirtyMemo.delete(w.path);
+        try {
+          await this.deleteMergedBranch(project, branch, tip, base);
+        } catch (error) {
+          skip(`the folder was removed but git kept the branch: ${firstLine(error)}`);
+          continue;
+        }
+        result.removed.push(branch);
+      }
+    } finally {
+      this.cleaning.delete(pondId);
+    }
+    await this.refresh(pondId);
+    this.emit(pondId);
+    return result;
+  }
+
+  /**
+   * `git branch -d`; never `-D`. `-d` measures against the main checkout's HEAD (or the branch's upstream), which is
+   * usually behind `origin/<default>` here, so when it refuses, the branch is deleted by `update-ref -d` guarded with the
+   * tip we proved is reachable from the base: a branch that moved since is left alone.
+   */
+  private async deleteMergedBranch(project: ProjectRow, branch: string, tip: string, base: string): Promise<void> {
+    const root = project.rootPath;
+    try {
+      await this.runGit(root, ["branch", "-d", "--", branch]);
+      return;
+    } catch (error) {
+      const now = await this.tipOf(root, `refs/heads/${branch}`);
+      if (now !== tip || !(await this.isAncestor(root, tip, base))) throw error;
+    }
+    await this.runGit(root, ["update-ref", "-d", `refs/heads/${branch}`, tip]);
+    try {
+      await this.runGit(root, ["config", "--remove-section", `branch.${branch}`]);
+    } catch {
+      // no per-branch settings to remove
+    }
+  }
+
+  /** The tip of `origin/<default>` (the local default only when there is no remote one): what "merged" is measured against. */
+  private async baseTipOf(project: ProjectRow): Promise<string | null> {
+    for (const ref of [`refs/remotes/origin/${project.defaultBranch}`, `refs/heads/${project.defaultBranch}`]) {
+      const tip = await this.tipOf(project.rootPath, ref);
+      if (tip) return tip;
+    }
+    return null;
+  }
+
+  private async tipOf(repo: string, ref: string): Promise<string | null> {
+    try {
+      return (await this.runGit(repo, ["rev-parse", "--verify", "--quiet", ref])).trim() || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async isAncestor(repo: string, tip: string, base: string): Promise<boolean> {
+    try {
+      await this.runGit(repo, ["merge-base", "--is-ancestor", tip, base]);
+      return true;
+    } catch {
+      return false; // not an ancestor, or git could not say: shown, never a guess
+    }
+  }
+
+  /** Uncommitted changes (tracked or not). Unreadable counts as dirty. A clean answer is kept while the folder is unchanged. */
+  private async isDirty(dir: string): Promise<boolean> {
+    const held = this.dirtyMemo.get(dir);
+    if (held && this.now() - held.at < DIRTY_MEMO_MS) return held.dirty;
+    let dirty: boolean;
+    try {
+      dirty = (await this.runGit(dir, ["status", "--porcelain"])).trim() !== "";
+    } catch {
+      dirty = true;
+    }
+    this.dirtyMemo.set(dir, { at: this.now(), dirty });
+    return dirty;
+  }
+
+  /** A chat that is not archived runs in this folder. */
+  private hasChat(dir: string): boolean {
+    return this.o.store.listSessions().some((s) => s.cwd === dir && !s.archivedAt);
   }
 
   /** Main first, then the Pond's live Streams by `lastActiveAt` newest first (ties: oldest created first). */
@@ -460,9 +829,10 @@ export class PondStreams {
       inMain,
       0,
       cached,
+      project.rootPath,
     );
     const streams = live.map((w) =>
-      this.view(streamOf(w), members.get(w.id) ?? [], Date.parse(w.createdAt) || 0, cached),
+      this.view(streamOf(w), members.get(w.id) ?? [], Date.parse(w.createdAt) || 0, cached, w.path),
     );
     // A row may have appeared since the cache was read (a join): never list one working copy twice.
     const rowPaths = new Set(store.listWorkspaces(pondId).map((w) => w.path));
@@ -476,7 +846,7 @@ export class PondStreams {
         hasRow: false,
         path: k.path,
       };
-      streams.push(this.view(base, [], k.createdAt, cached));
+      streams.push(this.view(base, [], k.createdAt, cached, k.path));
     }
     // `live` is oldest first and the sort is stable, so equal activity keeps creation order.
     streams.sort((a, b) => b.lastActiveAt - a.lastActiveAt);
@@ -525,6 +895,7 @@ export class PondStreams {
     ducks: DuckRow[],
     created: number,
     cached: PondCache | undefined,
+    folder: string | null,
   ): StreamView {
     const { store } = this.o;
     const classes: ChatClassification[] = [];
@@ -538,8 +909,24 @@ export class PondStreams {
       last = Math.max(last, Date.parse(s.updatedAt) || 0);
     }
     const counts = (base.path ? cached?.counts.get(base.path) : undefined) ?? { added: 0, removed: 0 };
-    return { ...base, ducks, status: rollup(classes), ...counts, lastActiveAt: last || created };
+    const f = folder ? cached?.facts.get(folder) : undefined;
+    return {
+      ...base,
+      ducks,
+      status: rollup(classes),
+      ...counts,
+      lastActiveAt: last || created,
+      aheadOfBase: f?.ahead ?? null,
+      behindBase: f?.behind ?? null,
+      dirtyFiles: f?.dirty ?? 0,
+      ...(f?.pr ? { pr: f.pr } : {}),
+      ...(base.main ? { landedLeftovers: cached?.landed.length ?? 0 } : {}),
+    };
   }
+}
+
+function firstLine(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).trim().split("\n")[0] ?? "";
 }
 
 function streamOf(w: WorkspaceRow): Pick<StreamView, "id" | "name" | "branch" | "main" | "hasRow" | "path"> {

@@ -1,5 +1,23 @@
 # Changelog
 
+## 2.40.0
+
+**A desk duck you can talk to, a new menu bar glance, and a Pond Dashboard that shows its Streams.**
+
+- The menu bar opens one glance: what needs you first (answer right there), who is working by Pond, and Rooms with new messages and mentions. The ⋯ menu holds usage and controls.
+- The floating duck has moods: it bobs when idle, paddles while Ducks work, hops with a count when something needs you, and flaps when a Duck finishes. It leans toward the pointer, squishes on click and wobbles when you drop it.
+- Click the duck to open the same glance beside it. Drop a file on the duck to send it with a message, and a quick reply shows in a bubble next to it.
+- The duck never takes focus, follows you across Spaces, and hides behind full-screen apps unless something needs you.
+- Quick message is new: "To Poppy · StuTalk", @ to pick a Duck or a Pond's Room, offered context chips (selected text, the front window, a screenshot) that attach only when you click them, and "Sent to Poppy · working…" after you send. ⌘↩ sends and opens the chat.
+- Every item tab (canvas, file, image, changes) has a composer docked at the bottom, addressed to the Duck that made it.
+- A Needs you row opens the Duck's chat with the question pinned above the composer.
+- Task cards show their milestones, on the Mac and on the web.
+- The Pond Dashboard shows each Stream's branch, pull request and whether it is ahead or behind, offers to clean up copies whose work already landed, and marks done posts with their Stream and pull request.
+- Streams list their Ducks, one row each, and open the Duck's current chat. Plain-folder Ponds fold like the rest.
+- Duck tabs keep the order you opened them; an idle Duck can be closed and wakes when it needs you.
+- People see when an offline member was last around.
+- Pond buttons and menus follow the Pond's permissions exactly, on the Mac and the web.
+
 ## 2.39.1
 
 **One status per Duck, Streams you can open, and a host that keeps up.**

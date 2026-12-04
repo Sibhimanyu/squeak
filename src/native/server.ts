@@ -39,6 +39,8 @@ import { VersionHistory } from "./version-history.js";
 import { PondChangesReader } from "./pond-changes.js";
 import { ducksOwnBranch, Placement, PlacementError } from "./placement.js";
 import { pondOf } from "./pond-of.js";
+import { postStreamRef, type PostStreamRef } from "./post-stream-ref.js";
+import type { SessionRow } from "./types.js";
 import { PondStreams } from "./pond-streams.js";
 import type { RepoChange } from "./repo-state.js";
 import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
@@ -174,6 +176,7 @@ export class NativeServer {
   /** Ducks own their branch (flag): place requests, moves, clean-up of unused working copies. */
   readonly placement: Placement;
   readonly pondStreams: PondStreamsSnapshot;
+  private readonly defaultStreams: PondStreams;
   private placementTimer: NodeJS.Timeout | null = null;
   private readonly pickers: RepoPickers;
   readonly planner: Planner;
@@ -211,6 +214,7 @@ export class NativeServer {
         store: options.store,
         ...(options.supportDir ? { attachmentsDir: path.join(options.supportDir, "room-attachments") } : {}),
         members: (id) => this.pondMembers(id),
+        streamOf: (session) => this.postStreamOf(session),
         helpers: (id) => host.helpersOf(id),
         deliver: async (id, text, o) => {
           if (o?.woke) await this.restoreWoken(id);
@@ -227,11 +231,12 @@ export class NativeServer {
       options.pondChanges?.(this.room) ?? new PondChangesReader({ store: options.store, room: this.room });
     this.sources = options.sources ?? new WorkspaceSources({ store: options.store, workspaces });
     this.placement = options.placement ?? new Placement({ store: options.store, workspaces, sources: this.sources });
+    this.defaultStreams = new PondStreams({ store: options.store, placement: this.placement });
     this.pondStreams =
       options.pondStreams ??
       new PondStreamsSnapshot({
         store: options.store,
-        streams: new PondStreams({ store: options.store, placement: this.placement }),
+        streams: this.defaultStreams,
       });
     this.starter =
       options.starter ??
@@ -276,6 +281,11 @@ export class NativeServer {
         create: (spec) => this.starter.create(spec),
         onPullRequest: (workspaceId, state) => this.pondStreams.pullRequest(workspaceId, state),
       });
+    // The Pond Dashboard's per-Stream pull request comes from the same cache the git routes read.
+    this.defaultStreams.setPullRequestReader(async (folder, workspaceId) => {
+      const pr = await this.git.pullRequestOf(folder, workspaceId);
+      return pr ? { number: pr.number, state: pr.state, checks: pr.checks } : null;
+    });
     // A new workspace's first message waits for its setup script; the first message names the branch.
     workspaces.on("setup-settled", (ws: { id: string }, failure: string | null) => {
       void host.workspaceSettled(ws.id, failure).catch(() => undefined);
@@ -584,6 +594,11 @@ export class NativeServer {
   private directoryGen = 0;
   /** Per-folder "can Ducks check their work" answers, rescanned at most once a minute. */
   private readonly checkWork = new CheckWorkCache();
+
+  /** The Stream (and the pull request already known for its branch) a chat's Room-level done post is recorded under. */
+  postStreamOf(session: SessionRow): PostStreamRef | null {
+    return postStreamRef(this.options.store, session, (folder) => this.defaultStreams.cachedPullRequest(folder));
+  }
 
   /**
    * How many other people are members of a pond, from the last directory snapshot (never waits: 0 until one exists,

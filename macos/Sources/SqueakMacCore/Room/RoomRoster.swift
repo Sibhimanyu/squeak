@@ -37,6 +37,8 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
     public var state: RoomThreadState
     public var lastActiveAt: Int64?
     public var createdAt: Int64?
+    /// When the host last opened the Duck (creation, then every Closed-to-Open change): the Pond tab strip's order. Nil when the host sends none.
+    public var openedAt: Int64?
     /// The chat's title (what the Duck is used for), when the host sends one.
     public var title: String?
     /// Names are masks worn while open: the host sends no name for a Closed Duck.
@@ -48,7 +50,7 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
 
     public init(
         id: String, name: String, role: String? = nil, colourSeed: String? = nil, isOpen: Bool = true, currentSessionId: String? = nil,
-        state: RoomThreadState = .idle, lastActiveAt: Int64? = nil, createdAt: Int64? = nil,
+        state: RoomThreadState = .idle, lastActiveAt: Int64? = nil, createdAt: Int64? = nil, openedAt: Int64? = nil,
         streams: [RoomStream] = [], title: String? = nil, wearsName: Bool = true, chatTitle: String? = nil, lastSummary: String? = nil,
         ducklingsRunning: Int = 0, statusLine: String? = nil, heading: String? = nil, streamLabels: [String] = [],
         chatStatus: StatusRollup? = nil
@@ -60,10 +62,10 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
         self.title = title ?? chatTitle; self.wearsName = wearsName; self.chatTitle = chatTitle ?? title; self.lastSummary = lastSummary
         self.streams = streams
         self.id = id; self.name = name; self.role = role; self.colourSeed = colourSeed ?? id; self.isOpen = isOpen
-        self.currentSessionId = currentSessionId; self.state = state; self.lastActiveAt = lastActiveAt; self.createdAt = createdAt
+        self.currentSessionId = currentSessionId; self.state = state; self.lastActiveAt = lastActiveAt; self.createdAt = createdAt; self.openedAt = openedAt
     }
 
-    private enum CodingKeys: String, CodingKey { case id, name, role, colourSeed, open, currentSessionId, streams, state, ducklingsRunning, statusLine, heading, streamLabels, lastActiveAt, createdAt, title, chatTitle, lastSummary, chatStatus, needsYouReason, failure }
+    private enum CodingKeys: String, CodingKey { case id, name, role, colourSeed, open, currentSessionId, streams, state, ducklingsRunning, statusLine, heading, streamLabels, lastActiveAt, createdAt, openedAt, title, chatTitle, lastSummary, chatStatus, needsYouReason, failure }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -89,6 +91,7 @@ public struct PondDuck: Sendable, Equatable, Decodable, Identifiable {
         streamLabels = labels.isEmpty ? Self.labels(of: streams) : labels
         lastActiveAt = try? c.decode(Int64.self, forKey: .lastActiveAt)
         createdAt = try? c.decode(Int64.self, forKey: .createdAt)
+        openedAt = try? c.decode(Int64.self, forKey: .openedAt)
         chatTitle = (try? c.decode(String.self, forKey: .chatTitle)).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
         if title == nil { title = chatTitle } else if chatTitle == nil { chatTitle = title }
         lastSummary = (try? c.decode(String.self, forKey: .lastSummary)).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
@@ -153,6 +156,8 @@ public struct RosterDuck: Sendable, Equatable, Identifiable {
     /// The Stream chips: "Pond" when it is in none.
     public var streamLabels: [String] = []
     public var lastActiveAt: Int64?
+    /// When the host last opened it (`PondDuck.openedAt`, else its creation): the Pond tab strip's order, never activity.
+    public var openedAt: Int64?
     public var activity: PondDuckActivity = .idle
     /// The host's one "needs you" rule (see `PondDuck.needsYou`), whether open or closed.
     public var needsYou = false
@@ -201,7 +206,7 @@ public enum RoomRoster {
             sessionId: d.currentSessionId, streams: d.streams,
             title: thread?.title ?? d.title, wearsName: d.wearsName && presence != .off, hasName: d.wearsName,
             chatTitle: d.chatTitle ?? thread?.title, lastSummary: d.lastSummary, ducklingsRunning: d.ducklingsRunning,
-            statusLine: d.statusLine, hostHeading: d.hostHeading, streamLabels: d.streamLabels, lastActiveAt: d.lastActiveAt, activity: d.activity,
+            statusLine: d.statusLine, hostHeading: d.hostHeading, streamLabels: d.streamLabels, lastActiveAt: d.lastActiveAt, openedAt: d.openedAt ?? d.createdAt, activity: d.activity,
             needsYou: d.needsYou, needsYouReason: d.needsYouReason, failure: d.failure)
     }
 

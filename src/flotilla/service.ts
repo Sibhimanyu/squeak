@@ -354,6 +354,13 @@ export interface LivePresence {
 }
 
 export interface FlotillaOptions {
+  /**
+   * When each member of a Pond was last on the live stream, by account id (`CatalystStore.memberLastSeen`): fills an offline
+   * member's `lastSeenAt` and nothing else (it never says who is online: `presenceOf` does). null: not known.
+   */
+  memberLastSeen?: (pondId: string) => Promise<Array<{ accountId: string; at: number }> | null>;
+  /** The newest Room post a member wrote in a project (ms), or null: the fallback for `lastSeenAt` when nothing says better. */
+  lastPostAt?: (projectId: string, memberId: string) => number | null;
   /** Who is online in a pond now. Absent until the daemon wires the live client: then only this Mac shows as online. */
   presenceOf?: (pondId: string) => Promise<LivePresence[]>;
   /** null when no cloud is set up: ponds are then local only and no network call is ever made. */

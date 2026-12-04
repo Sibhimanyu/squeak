@@ -64,6 +64,12 @@ extension NativeHostClient {
         _ = try await call(NativeRoutes.projectIconRemove, key)
     }
 
+    /// `POST /native/ponds/<id>/streams/clean-landed` (the native project id): removes the merged, clean, chat-free copies the
+    /// Streams count as `landedLeftovers`, judged again by the host now. Answers what it removed and what it left, with why.
+    public func cleanLandedStreams(pondId: String) async throws -> StreamCleanResult {
+        try await decode(StreamCleanResult.self, try await call(NativeRoutes.streamsCleanLanded, pondId, body: .object([:]), timeout: 120))
+    }
+
     public func addProject(rootPath: String, name: String? = nil) async throws -> NativeProject {
         var body: [String: NativeJSON] = ["rootPath": .string(rootPath)]
         if let n = Self.typed(name) { body["name"] = .string(n) }

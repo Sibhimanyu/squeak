@@ -22,13 +22,12 @@ struct PondSwitchBenchmarkTests {
         return (Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000) / Double(runs)
     }
 
-    @Test func timeTheRoomFoldAndTheLatestLines() {
+    @Test func timeTheRoomFold() {
         for n in [100, 400] {
             let feed = Self.feed(posts: n)
             let fold = Self.ms { _ = RoomFold.fold(RoomMessages.build(feed: feed, owner: "Asha", mentionNames: ["Asha"])) }
-            let latest = Self.ms { _ = PondLatest.build(feed.rows.map(\.post)) }
             if ProcessInfo.processInfo.environment["SQUEAK_BENCH"] != nil {
-                print("BENCH posts=\(n) room build+fold \(String(format: "%.3f", fold))ms · latest \(String(format: "%.3f", latest))ms")
+                print("BENCH posts=\(n) room build+fold \(String(format: "%.3f", fold))ms")
             }
             #expect(fold < 500)
         }

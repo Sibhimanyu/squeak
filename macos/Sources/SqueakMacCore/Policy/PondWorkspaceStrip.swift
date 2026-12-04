@@ -8,13 +8,29 @@ public struct PondWorkspaceStrip: Equatable, Sendable {
 
     public init(roster: DuckRoster, place: DuckRowPlace, items: [TabItem], current: TabItem?) {
         currentItem = current
-        row = DuckAvatarRow.build(roster: roster, place: current == nil ? place : .dashboard)
+        row = DuckAvatarRow.build(roster: Self.inOpenedOrder(roster), place: current == nil ? place : .dashboard)
         self.items = items
+    }
+
+    /// The strip's order: each open Duck stays where it was opened (the host's `openedAt`), a new or re-opened one lands on
+    /// the right, and activity never moves a tab. Ducks with no time keep the roster's order after those with one.
+    public static func inOpenedOrder(_ roster: DuckRoster) -> DuckRoster {
+        var out = roster
+        let ranked = roster.open.enumerated().sorted { a, b in
+            switch (a.element.openedAt, b.element.openedAt) {
+            case let (x?, y?) where x != y: return x < y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a.offset < b.offset
+            }
+        }
+        out.open = ranked.map(\.element)
+        return out
     }
 
     public var isEmpty: Bool { row.isEmpty && items.isEmpty }
 
-    /// Every tab of the one bar in order: open Ducks first (never closable), then a Closed Duck whose chat is showing,
+    /// Every tab of the one bar in order: open Ducks first (closable only while idle, see `PondTabStatus.canClose`), then a Closed Duck whose chat is showing,
     /// then the opened items. `activity` is the open Duck's current step ("editing auth.ts"), which only that Duck knows.
     /// A Duckling's pill follows its parent Duck's tab (`ducklings` has the host's record of each, by tab); the other items follow all Ducks.
     public func tabs(activity: String? = nil, ducklings: [TabItem: Duckling] = [:], status: (DuckRowAvatar) -> ChatStatus? = { _ in nil }, now: Date = Date()) -> [PondStripTab] {
@@ -28,7 +44,7 @@ public struct PondWorkspaceStrip: Equatable, Sendable {
         var out: [PondStripTab] = []
         for duck in row.ducks {
             out.append(PondStripTab(
-                item: .duck(duck.id), duck: duck, closable: !duck.isOpen,
+                item: .duck(duck.id), duck: duck, closable: !duck.isOpen || PondTabStatus.canClose(status: status(duck)),
                 title: PondTabStatus.title(for: duck),
                 status: PondTabStatus.fullLine(for: duck, status: status(duck), activity: duck.id == row.selectedDuck ? activity : nil)))
             out += items.filter { $0.kind == .duckling && $0.parentDuck == duck.id }.map(pill)
@@ -75,7 +91,7 @@ public struct PondStripTab: Equatable, Sendable, Identifiable {
     public var item: TabItem
     /// Set for a Duck's tab.
     public var duck: DuckRowAvatar?
-    /// Open Ducks cannot be closed; Closed Ducks and items can.
+    /// Items and a Closed Duck's tab always close; an Open Duck's only while it is idle (`PondTabStatus.canClose`).
     public var closable: Bool
     /// A Duck tab's first line: the chat's title (what the Duck is used for), else its name. Nil for an item.
     public var title: String?
@@ -91,6 +107,13 @@ public struct PondStripTab: Equatable, Sendable, Identifiable {
 
 /// The one short line under a Duck's name on its tab, from the host's roster state.
 public enum PondTabStatus {
+    /// Whether an Open Duck's tab offers the close control: only when the daemon's `chatStatus` says it is idle. Working, needing
+    /// the person, an open turn or a running Duckling all hide it (absent, not disabled). Closing runs the Duck's Close.
+    public static func canClose(status: ChatStatus?) -> Bool {
+        guard let status else { return true } // no status: the chat is not on this Mac, which reads as idle
+        return !status.working && status.needsYou == nil && !status.turnOpen && status.ducklingsRunning == 0
+    }
+
     /// Line 1: the chat's title; a Duck with no title shows its name.
     public static func title(for duck: DuckRowAvatar) -> String {
         let title = (duck.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

@@ -218,6 +218,12 @@ public enum RoomRowPlan {
     /// The pill shows on hover or when focus is anywhere in the row (the row or its pill): the same value for both.
     public static func pillVisible(hover: Bool, rowFocused: Bool, barFocused: Bool) -> Bool { hover || rowFocused || barFocused }
 
+    /// A click gives a row keyboard focus, and focus draws the border and the pill. Focus that came from the pointer is released
+    /// when the pointer leaves, otherwise the row stays lit forever; focus from Tab or the arrows stays.
+    public static func releasesFocusOnExit(pointerInside: Bool, rowFocused: Bool, focusedByPointer: Bool) -> Bool {
+        !pointerInside && rowFocused && focusedByPointer
+    }
+
     /// Arrow keys move between the rows of one feed run. Nil at an end, so the key falls through to the system (Tab goes on).
     public enum Step: Sendable { case up, down }
     public static func moveFocus(from index: Int, count: Int, _ step: Step) -> Int? {

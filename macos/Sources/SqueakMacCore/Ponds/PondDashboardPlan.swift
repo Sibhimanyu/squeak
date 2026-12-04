@@ -81,13 +81,18 @@ public struct PondDashboardHeader: Sendable, Equatable {
         public var requests: [AccessRequestRow]
         /// The daemon's connection, whose `waiting` sentence says what a waiting ask is doing while the Owner's Mac is away.
         public var connectionInfo: PondConnectionInfo?
+        /// The daemon's end offer for this Pond (its words and `blockedBy`); nil before the directory has the Pond.
+        public var endOffer: PondEndOffer?
+        /// The directory's hidden flag; nil when the directory has no entry for the Pond (Hide is then not offered).
+        public var hidden: Bool?
 
         public init(
             role: PondRole, owns: Bool = false, hasPond: Bool = true, isLocal: Bool = false, plainFolder: Bool = false, isRemote: Bool = false,
             ownerName: String? = nil, people: Int = 1, connection: PondConnection = .live, connectionLine: String? = nil, start: PondChrome.Start = .own,
             canWrite: Bool = true, can: PondCan? = nil, startReason: String? = nil, checkWorkLine: String? = nil,
-            requests: [AccessRequestRow] = [], connectionInfo: PondConnectionInfo? = nil
+            requests: [AccessRequestRow] = [], connectionInfo: PondConnectionInfo? = nil, endOffer: PondEndOffer? = nil, hidden: Bool? = nil
         ) {
+            self.endOffer = endOffer; self.hidden = hidden
             self.requests = requests; self.connectionInfo = connectionInfo
             self.checkWorkLine = checkWorkLine
             self.can = can ?? PondCan(); self.startReason = startReason
@@ -108,8 +113,28 @@ public struct PondDashboardHeader: Sendable, Equatable {
         case hidden
     }
 
-    public enum MenuItem: String, Sendable, Equatable { case settings, notebook, rename, leave, delete }
+    public enum MenuItem: String, Sendable, Equatable {
+        case rename, changeIcon, invite, putOnGitHub, settings, notebook, hide, unhide
+        /// The daemon's end offer: Delete Pond…, Remove from Squeak… or Leave Pond…, whichever it words.
+        case leave, delete, forget
+    }
 
+    /// One row of the ⋯ menu: what it is, the words, why it is closed (nil: open) and whether it is the red end item.
+    public struct MenuEntry: Sendable, Equatable {
+        public var item: MenuItem
+        public var title: String
+        /// Drawn disabled with this as its help text; only the daemon's own sentence closes an item (never a guess at `canWrite`).
+        public var disabledReason: String?
+        public var destructive: Bool
+        /// A divider is drawn above this row.
+        public var dividerBefore: Bool
+    }
+
+    /// The chip under the Pond's name: where it lives, in one phrase.
+    public var chip: String
+    /// "Live" only while a shared Pond is connected; any other connection word is `connectionNote`. A Pond only on this Mac has neither.
+    public var showsLive: Bool
+    public var connectionNote: String?
     public var stateLine: String
     public var start: Start
     public var showsInvite: Bool
@@ -119,7 +144,7 @@ public struct PondDashboardHeader: Sendable, Equatable {
     public var closedLine: String?
     /// The daemon's check-work sentence, verbatim, drawn as a property of the Pond under the state line; nil when it said none.
     public var checkWorkLine: String?
-    public var menu: [MenuItem]
+    public var menu: [MenuEntry]
 
     public static let startLabel = "Start a duck"
 
@@ -162,18 +187,47 @@ public struct PondDashboardHeader: Sendable, Equatable {
         }
         if case .closed(let reason) = start { closedLine = reason }
 
-        var menu: [MenuItem] = [.settings, .notebook]
-        if owns { if f.hasPond { if f.can.allows(.renamePond) { menu.append(.rename) }; if f.can.allows(.deletePond) { menu.append(.delete) } } }
-        else { menu.append(.leave) }
+        let shared = !(owns && f.isLocal)
+        let chip = owns ? (f.isLocal ? "Only on this Mac" : "Shared with \(people(f.people))")
+                        : (f.can.allows(.postRoom) ? "Member of \(owner)\u{2019}s Pond" : "Viewing \(owner)\u{2019}s Pond")
 
         return PondDashboardHeader(
+            chip: chip, showsLive: shared && f.connection == .live, connectionNote: shared && f.connection != .live ? connection : nil,
             stateLine: line, start: start,
             showsInvite: owns && f.hasPond && f.can.allows(.invite),
             inviteDisabledReason: f.canWrite ? nil : "Squeak can\u{2019}t reach the Pond right now. Invite works again when it\u{2019}s back.",
             showsPutOnGitHub: owns && f.plainFolder,
             closedLine: closedLine,
-            checkWorkLine: f.checkWorkLine.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }, menu: menu)
+            checkWorkLine: f.checkWorkLine.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }, menu: menuEntries(f, owns: owns))
     }
+
+    /// The ⋯ menu by role. The Owner: Rename, Change icon, Invite, Put on GitHub (only off GitHub), Pond settings, Memory, Hide, then the
+    /// daemon's end offer in red. A Member or Viewer: Pond settings, Memory, Hide, then Leave Pond in red. The end item is closed only when
+    /// the daemon's `blockedBy` says so, with that sentence as its help text.
+    static func menuEntries(_ f: Facts, owns: Bool) -> [MenuEntry] {
+        func entry(_ item: MenuItem, _ title: String, closed: String? = nil) -> MenuEntry {
+            MenuEntry(item: item, title: title, disabledReason: closed, destructive: false, dividerBefore: false)
+        }
+        var out: [MenuEntry] = []
+        if owns, f.hasPond {
+            if f.can.allows(.renamePond) { out.append(entry(.rename, "Rename\u{2026}")) }
+            out.append(entry(.changeIcon, "Change icon\u{2026}"))
+            if f.can.allows(.invite) { out.append(entry(.invite, FirstPondJourney.inviteItem, closed: f.canWrite ? nil : inviteClosed)) }
+            if f.plainFolder { out.append(entry(.putOnGitHub, FirstPondJourney.putOnGitHubItem)) }
+        }
+        out.append(entry(.settings, "Pond settings\u{2026}"))
+        out.append(entry(.notebook, "Memory"))
+        if let hidden = f.hidden { out.append(entry(hidden ? .unhide : .hide, hidden ? "Unhide pond" : "Hide pond")) }
+        if owns, !f.hasPond { return out }
+        let kind = f.endOffer?.primary ?? (owns ? .delete : .leave)
+        let words = f.endOffer?.words.menu ?? ""
+        let fallback = kind == .delete ? "Delete Pond\u{2026}" : kind == .forget ? "Remove from Squeak\u{2026}" : "Leave Pond\u{2026}"
+        let item: MenuItem = kind == .delete ? .delete : kind == .forget ? .forget : .leave
+        out.append(MenuEntry(item: item, title: words.isEmpty ? fallback : words, disabledReason: f.endOffer?.blockedBy, destructive: true, dividerBefore: true))
+        return out
+    }
+
+    static let inviteClosed = "Squeak can\u{2019}t reach the Pond right now. Invite works again when it\u{2019}s back."
 
     /// Why Start a Duck is closed: the daemon's sentence, else the viewer's line (a person who cannot post at all) or the old ask.
     static func closedStartReason(_ f: Facts) -> String {
@@ -353,57 +407,5 @@ public enum PondDashboardNeedsYou {
             }
         }
         return NeedsYouOrder.apply(out, order: order, key: \.orderKey)
-    }
-}
-
-// MARK: Latest in the Room
-
-/// The last few Room lines on the Dashboard: people's messages and the Ducks' reports, newest last, one line each.
-public struct PondLatestLine: Sendable, Equatable, Identifiable {
-    public var id: String
-    public var author: String
-    public var text: String
-    public var at: Date
-}
-
-public enum PondLatest {
-    public static let limit = 3
-
-    /// Posts at the Room's level only (Duck-to-Duck traffic is not for the Dashboard), at most `limit`, oldest first so the
-    /// last line is the newest. Blank text is skipped; a line is the post's first line.
-    public static func build(_ posts: [RoomPost], limit: Int = PondLatest.limit) -> [PondLatestLine] {
-        let lines: [PondLatestLine] = posts.sorted { $0.seq < $1.seq }.compactMap { p in
-            guard p.level == .room, p.kind != .working else { return nil }
-            let first = p.text.split(whereSeparator: \.isNewline).first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
-            guard !first.isEmpty else { return nil }
-            return PondLatestLine(id: p.id, author: p.author.name, text: first, at: Date(timeIntervalSince1970: Double(p.at) / 1000))
-        }
-        return Array(lines.suffix(limit))
-    }
-}
-
-// MARK: Blocks
-
-/// Which blocks of the body draw: each only when it has something. A new Pond's empty Ducks block is the only guide.
-public struct PondDashboardBlocks: Sendable, Equatable {
-    public var needsYou: Bool
-    public var ducks: Bool
-    public var closed: Bool
-    public var latest: Bool
-    /// No Ducks at all: the brand duck and one sentence, and nothing else to press.
-    public var emptyGuide: Bool
-
-    public static func of(needsYou: Int, ducks: PondDuckSections, latest: Int) -> PondDashboardBlocks {
-        PondDashboardBlocks(
-            needsYou: needsYou > 0, ducks: !ducks.open.isEmpty, closed: !ducks.closed.isEmpty, latest: latest > 0, emptyGuide: ducks.isEmpty)
-    }
-
-    /// The one sentence under the duck in an empty Ducks block, for the role.
-    /// The same from what the daemon says.
-    public static func emptySentence(can: PondCan) -> String {
-        if can.allows(.approveStart) { return "No ducks yet. Start one and it gets to work in this Pond." }
-        if !can.allows(.postRoom) { return "No ducks to see yet." }
-        if can.allows(.startDuck) { return "No ducks here yet. Start one and it gets to work in this Pond." }
-        return "No ducks here yet. Say what you need in the Room and one will be started."
     }
 }
