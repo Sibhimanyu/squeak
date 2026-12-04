@@ -53,12 +53,28 @@ public struct CanvasArtboardInfo: Decodable, Sendable, Equatable, Identifiable {
     /// Absolute path of the artboard's HTML.
     public var file: String
     public var modifiedAt: Int64
+    /// Where the picture comes from; a design when the host writes none.
+    public var source: CanvasSource
 
     public var size: CGSize { CGSize(width: width, height: height) }
 
-    public init(id: String, name: String, width: Double, height: Double, background: String? = nil, file: String = "", modifiedAt: Int64 = 0) {
+    public init(id: String, name: String, width: Double, height: Double, background: String? = nil, file: String = "", modifiedAt: Int64 = 0, source: CanvasSource = .design) {
         self.id = id; self.name = name; self.width = width; self.height = height
-        self.background = background; self.file = file; self.modifiedAt = modifiedAt
+        self.background = background; self.file = file; self.modifiedAt = modifiedAt; self.source = source
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, width, height, background, file, modifiedAt, source }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        width = try c.decode(Double.self, forKey: .width)
+        height = try c.decode(Double.self, forKey: .height)
+        background = try c.decodeIfPresent(String.self, forKey: .background)
+        file = try c.decode(String.self, forKey: .file)
+        modifiedAt = try c.decode(Int64.self, forKey: .modifiedAt)
+        source = (try? c.decodeIfPresent(CanvasSource.self, forKey: .source)) ?? .design
     }
 }
 
@@ -162,9 +178,10 @@ public enum CanvasBoards {
         public var height: Double
         public var background: String?
         public var assetsModifiedAt: Int64
+        public var source: CanvasSource
         public init(_ board: CanvasArtboardInfo, assetsModifiedAt: Int64) {
             modifiedAt = board.modifiedAt; width = board.width; height = board.height
-            background = board.background; self.assetsModifiedAt = assetsModifiedAt
+            background = board.background; self.assetsModifiedAt = assetsModifiedAt; source = board.source
         }
     }
 
