@@ -255,7 +255,15 @@ public enum RoomMessages {
         // Room v3: a Task a Duck holds is one card that takes its post's place; the card's own first turn and the Task's old card
         // line are not drawn beside it.
         let heldJobs = feed.jobs.filter { $0.card != nil }
-        let cardPosts = Set(heldJobs.compactMap { $0.card?.postId })
+        // A card sits by its own immutable time among the loaded rows, whether or not its post is loaded. One older than the oldest
+        // loaded row (with older pages still to come) waits for them, then appears in place above the viewport.
+        let oldestRowAt = feed.rows.map(\.post.at).filter { $0 > 0 }.min()
+        func cardAt(_ job: RoomTask, _ card: WorkCard) -> Int64 { card.startedAt > 0 ? card.startedAt : job.createdAt }
+        let shownJobs = heldJobs.filter { job in
+            guard let card = job.card, let oldest = oldestRowAt, feed.hasMoreBefore else { return true }
+            return cardAt(job, card) >= oldest
+        }
+        let cardPosts = Set(shownJobs.compactMap { $0.card?.postId })
         let cardTurns = Set(heldJobs.compactMap { $0.handedTo.flatMap(RoomTasks.turnRowId) })
         // The newest turn of each thread: the one a waiting question belongs to, and the one the app's own file count fits.
         var newest: [String: RoomTurn] = [:]
@@ -405,15 +413,13 @@ public enum RoomMessages {
                 }
             }
         }
-        // Room v3 work cards: at the row of the post they grew from (that post's own row is not drawn). A card that arrives before its
-        // post goes last and moves to the post's place when the post first arrives; the post's time never changes, so it never moves again.
-        let tail = entries.map(\.at).max() ?? 0
-        for job in heldJobs {
+        // Room v3 work cards: placed by the card's own start time (else its Task's creation), both immutable, so a card never moves
+        // when its post loads, when older pages load, or when it updates. Its post's own row is not drawn.
+        for job in shownJobs {
             guard let card = job.card else { continue }
-            let anchor = postsById[card.postId].map { $0.post.at > 0 ? $0.post.at : tail }
-            let at = anchor ?? max(tail, card.startedAt, job.createdAt)
+            let at = cardAt(job, card)
             let row = RoomWorkRow(card: card, at: at, local: feed.jobLocal[job.id], folded: false)
-            entries.append(Entry(at: at, order: anchor == nil ? 3 : 1, content: .work(row)))
+            entries.append(Entry(at: at, order: 1, content: .work(row)))
         }
         // "Make task" refused: no job exists yet, so the line hangs off the message.
         for (key, l) in feed.jobLocal where key.hasPrefix("msg:") {

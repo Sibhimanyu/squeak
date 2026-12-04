@@ -264,7 +264,7 @@ struct WorkCardFeedTests {
     private func ids(_ f: RoomFeed) -> [String] { items(f).filter { if case .day = $0 { false } else { true } }.map(\.id) }
 
     @Test func cardTakesItsPostsPlaceAndSuppressesTheRow() {
-        let f = feed(posts: [person(1, "hello", at: 1_000_000), person(2, "@Pip fix the footer", at: 1_100_000), person(3, "thanks", at: 1_200_000)], jobs: [task(card(post: "p2"))])
+        let f = feed(posts: [person(1, "hello", at: 1_000_000), person(2, "@Pip fix the footer", at: 1_100_000), person(3, "thanks", at: 1_200_000)], jobs: [task(card(post: "p2", started: 1_100_000))])
         let rows = ids(f)
         #expect(rows.contains("w:t1"))
         #expect(rows.firstIndex(of: "w:t1")! > rows.firstIndex(where: { $0.hasPrefix("g:") })!)
@@ -289,33 +289,51 @@ struct WorkCardFeedTests {
         #expect(ids(f).contains("g:p2"))
     }
 
-    @Test func cardBeforeItsPostGoesLastThenMovesOnceOnly() {
-        var f = feed(posts: [person(1, "hello", at: 1_000_000)], jobs: [task(card(post: "p2", started: 1_500_000))])
-        #expect(ids(f).last == "w:t1")
-        // A later message from someone else arrives: the card stays at the end of what was there, it does not float above it.
-        var late = f
-        _ = late.receive(person(2, "unrelated", at: 1_300_000))
-        #expect(ids(late).last == "w:t1")
-        // Its own post arrives (older than the unrelated one): the card moves to the post's place, once.
-        var g = feed(posts: [person(1, "hello", at: 1_000_000), person(3, "later", at: 1_400_000)], jobs: [task(card(post: "p2", started: 1_500_000))])
-        #expect(ids(g).last == "w:t1")
-        let effect = g.receive(person(2, "@Pip fix", at: 1_200_000))
-        #expect(effect == .none)
-        let after = ids(g)
-        #expect(after.firstIndex(of: "w:t1")! < after.firstIndex(of: "g:p3")! || !after.contains("g:p3"))
-        let allAfter = items(g)
-        let k = allAfter.firstIndex { $0.id == "w:t1" }!
-        if case .group(let b) = allAfter[k - 1] { #expect(b.messages.last?.id == "p1") } else { Issue.record("before") }
-        // Updates afterwards never reorder it.
-        for v in 2...6 { g.upsert(job: task(card(post: "p2", version: v, started: 1_500_000))) }
-        #expect(ids(g) == after)
-        f = g
+    @Test func cardBeforeItsPostKeepsItsPlaceWhenThePostLoads() {
+        // The card sits by its own start time; its post (older page, loaded later) never moves it.
+        var g = feed(posts: [person(1, "hello", at: 1_000_000), person(3, "later", at: 1_400_000)], jobs: [task(card(post: "p2", started: 1_200_000))])
+        let before = ids(g)
+        #expect(before == ["g:p1", "w:t1", "g:p3"].filter { before.contains($0) } || before.firstIndex(of: "w:t1")! < before.firstIndex(of: "g:p3")!)
+        _ = g.receive(person(2, "@Pip fix", at: 1_200_000))
+        #expect(ids(g).filter { $0.hasPrefix("w:") || $0.hasPrefix("g:p1") || $0.hasPrefix("g:p3") } == before.filter { $0.hasPrefix("w:") || $0.hasPrefix("g:p1") || $0.hasPrefix("g:p3") })
+        let all = items(g)
+        let k = all.firstIndex { $0.id == "w:t1" }!
+        if case .group(let b) = all[k - 1], case .group(let a) = all[k + 1] { #expect(b.messages.last?.id == "p1" && a.messages.first?.id == "p3") } else { Issue.record("neighbours") }
+        for v in 2...6 { g.upsert(job: task(card(post: "p2", version: v, started: 1_200_000))) }
+        #expect(items(g).firstIndex { $0.id == "w:t1" } == k)
+    }
+
+    @Test func oldSettledCardsDoNotStackAtTheBottom() {
+        let old = [card("a", post: "pa", status: .done, outcome: "ok", started: 1_100_000, ended: 1_150_000), card("b", post: "pb", status: .done, outcome: "ok", started: 1_300_000, ended: 1_350_000)]
+        let f = feed(posts: [person(1, "one", at: 1_000_000), person(2, "two", at: 1_200_000), person(3, "three", at: 1_400_000)], jobs: old.map { task($0) })
+        let r = ids(f)
+        #expect(r.firstIndex(of: "w:a")! < r.firstIndex(of: "g:p2")!)
+        #expect(r.firstIndex(of: "w:b")! > r.firstIndex(of: "g:p2")! && r.firstIndex(of: "w:b")! < r.firstIndex(of: "g:p3")!)
+        #expect(r.last != "w:a" && r.last != "w:b")
+    }
+
+    @Test func cardOlderThanTheLoadedRowsWaitsThenAppearsInPlace() {
+        var f = feed(posts: [person(5, "five", at: 2_000_000), person(6, "six", at: 2_100_000)], jobs: [task(card("old", post: "p1", started: 1_000_000))])
+        f.hasMoreBefore = true
+        #expect(!ids(f).contains("w:old"))
+        let rowsBefore = f.rows.map(\.id)
+        f.prepend(page: RoomPage(posts: [person(3, "three", at: 900_000), person(4, "four", at: 1_100_000)], latestSeq: 6, threads: [], turns: [], tasks: []), pageSize: 50)
+        #expect(f.rows.map(\.id).suffix(rowsBefore.count) == rowsBefore[...])
+        let r = ids(f)
+        #expect(r.firstIndex(of: "g:p3")! < r.firstIndex(of: "w:old")! && r.firstIndex(of: "w:old")! < r.firstIndex(of: "g:p4")!)
+    }
+
+    @Test func fiftyRapidUpdatesKeepOrderAmongPosts() {
+        var f = feed(posts: [person(1, "a", at: 1_000_000), person(3, "c", at: 1_400_000)], jobs: [task(card(post: "p2", started: 1_200_000))])
+        let first = ids(f)
+        for v in 2...51 { f.upsert(job: task(card(post: "p2", version: v, started: 1_200_000))) }
+        #expect(ids(f) == first)
     }
 
     @Test func postBeforeCardIsStableWhenCardArrives() {
         var f = feed(posts: [person(1, "hello", at: 1_000_000), person(2, "@Pip fix", at: 1_100_000), person(3, "later", at: 1_200_000)])
         #expect(ids(f).contains("g:p1"))
-        f.upsert(job: task(card(post: "p2")))
+        f.upsert(job: task(card(post: "p2", started: 1_100_000)))
         let rows = items(f)
         let k = rows.firstIndex { $0.id == "w:t1" }!
         if case .group(let b) = rows[k - 1], case .group(let a) = rows[k + 1] { #expect(b.messages.last?.id == "p1" && a.messages.first?.id == "p3") } else { Issue.record("neighbours") }
@@ -333,6 +351,21 @@ struct WorkCardFeedTests {
         var late = task(card(version: 4, step: "four")); late.updatedAt = 99_999_999
         f.upsert(job: late)
         #expect(f.jobs.first?.card?.version == 6)
+    }
+
+    @Test func equalVersionWithNewerUpdatedAtTakesTheNewFieldsBesideTheCard() {
+        var f = feed(jobs: [task(card(version: 5, step: "five"))])
+        var richer = task(card(version: 5, step: "five")); richer.replyCount = 3; richer.updatedAt += 10
+        f.upsert(job: richer)
+        #expect(f.jobs.first?.replyCount == 3)
+        // An older version never lands, even with a later updatedAt; an identical duplicate changes nothing.
+        var stale = task(card(version: 4, step: "four")); stale.replyCount = 9; stale.updatedAt = 99_999_999
+        f.upsert(job: stale)
+        f.upsert(job: richer)
+        #expect(f.jobs.first?.replyCount == 3 && f.jobs.first?.card?.version == 5)
+        var older = richer; older.replyCount = 1; older.updatedAt -= 5
+        f.upsert(job: older)
+        #expect(f.jobs.first?.replyCount == 3)
     }
 
     @Test func fiftyRapidUpdatesStayOneRowWithStableIds() {

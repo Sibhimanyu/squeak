@@ -114,9 +114,12 @@ public struct RoomFeed: Sendable, Equatable {
     /// place. An older copy never overwrites a newer one; any copy that lands ends the pending action and its refusal.
     public mutating func upsert(job: RoomTask) {
         if let i = jobs.firstIndex(where: { $0.id == job.id }) {
-            // Room v3: a card keeps its newest `version`; a duplicate or an older copy changes nothing (not even the pending action).
-            if let held = jobs[i].card, let incoming = job.card, incoming.version <= held.version { return }
-            if jobs[i].card != nil, job.card != nil {
+            // Room v3: a card keeps its newest `version`; an older copy changes nothing (not even the pending action). The version
+            // only grows when the built card changes, so an equal one may still carry newer fields beside the card (replies, files,
+            // plan): the newer updatedAt wins, an identical duplicate changes nothing.
+            if let held = jobs[i].card, let incoming = job.card {
+                if incoming.version < held.version { return }
+                if incoming.version == held.version && job.updatedAt <= jobs[i].updatedAt { return }
                 jobs[i] = job; jobLocal[job.id] = nil
                 return
             }
