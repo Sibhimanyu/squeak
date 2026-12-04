@@ -380,6 +380,15 @@ export class Artifacts extends EventEmitter {
     this.ensureWatch(projectId, this.folders(projectId, project.rootPath));
   }
 
+  /**
+   * A stream's heartbeat: keeps an already-watched pond from idling out without reading the project and its folders
+   * again (a listing re-checks the folders). A pond not watched yet takes the full `touch`.
+   */
+  keepAlive(projectId: string): void {
+    if (this.deps.watch !== false && this.watches.has(projectId)) this.lastAsked.set(projectId, this.now());
+    else this.touch(projectId);
+  }
+
   /** A duck showed a file (or anything else changed the list): tell every listener. */
   changed(projectId: string): void {
     this.emit("changed", projectId);

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { handleMcpMessage } from "./agent-tools.js";
 import {
@@ -199,6 +199,27 @@ describe("Artifacts watching", () => {
     expect(svc.list(project.id).artifacts.map((a) => a.name)).toEqual(["pic.png"]);
     expect(scans).toBe(base + 1);
     // Idle for more than the window: the watcher goes.
+    t += 6000;
+    svc.sweep();
+    expect(svc.watchedPonds()).toEqual([]);
+    svc.close();
+  });
+
+  it("keepAlive stops an idle sweep like touch does, but reads no project once the pond is watched", () => {
+    const store = new NativeStore(":memory:");
+    const root = tmp("art-keepalive-");
+    const project = store.createProject({ name: "app", rootPath: root, defaultBranch: "main", kind: "folder" });
+    let t = 1000;
+    const svc = new Artifacts({ store, now: () => t, idleMs: 5000 });
+    svc.keepAlive(project.id); // not watched yet: the full touch starts the watch
+    expect(svc.watchedPonds()).toEqual([project.id]);
+    const getProject = vi.spyOn(store, "getProject");
+    t += 4000;
+    svc.keepAlive(project.id);
+    t += 4000;
+    svc.sweep();
+    expect(svc.watchedPonds()).toEqual([project.id]); // 4 s since the heartbeat: not idle
+    expect(getProject).not.toHaveBeenCalled();
     t += 6000;
     svc.sweep();
     expect(svc.watchedPonds()).toEqual([]);
