@@ -133,6 +133,7 @@ struct PondHomeView: View {
         .pondHeartbeat(pond: pond?.id)
         .task(id: pond?.id) { if let id = pond?.id { await ponds.loadPeople(id) } }
         .task(id: native?.id) { roster?.keepFresh(host: model.nativeHost) }
+        .task { model.keepPondStreamsFresh() }
         // The Recently done block reads the Room even while the Room page is not open (a quiet catch-up, never a second stream).
         .task(id: room?.projectId) { if let room { await room.warm(host: model.nativeHost) } }
     }

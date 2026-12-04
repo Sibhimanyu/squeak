@@ -1676,6 +1676,27 @@ final class AppModel {
     /// Entries Ducks added to each Pond's Memory since this person last opened it, by project id (`/state.pondMemory`).
     private(set) var pondMemoryUnseen: [String: Int] = [:]
 
+    /// Each Pond's Streams by NATIVE project id (`/state.pondStreams`); the sidebar and the Dashboard only draw it.
+    private(set) var pondStreams: [String: [PondStream]] = [:]
+    private var pondStreamsTask: Task<Void, Never>?
+
+    /// Starts the one 3 s read of the daemon's Streams (answer cached by ETag, so a tick is cheap); further calls do nothing.
+    func keepPondStreamsFresh() {
+        guard pondStreamsTask == nil else { return }
+        pondStreamsTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if let state = try? await self.client.state(), state.pondStreams != self.pondStreams { self.pondStreams = state.pondStreams }
+                try? await Task.sleep(for: .seconds(3))
+            }
+        }
+    }
+
+    /// Reads the Streams now (after a clean-up), ahead of the next tick.
+    func refreshPondStreams() async {
+        if let state = try? await client.state(), state.pondStreams != pondStreams { pondStreams = state.pondStreams }
+    }
+
     /// The person opened a Pond's Memory: its dot clears now, ahead of the next read of `/state`.
     func memorySeenHere(projectId: String) {
         if (pondMemoryUnseen[projectId] ?? 0) != 0 { pondMemoryUnseen[projectId] = 0 }
