@@ -16,6 +16,8 @@ import { FlotillaBridge } from "./bridge.js";
 import { flotillaEnabled, hostPortFor } from "./index.js";
 import { FlotillaRoutes, type MountDeps, type PondRow } from "./mount.js";
 import { FlotillaService, type PondView } from "./service.js";
+import { ASK_OWNERS_MAC } from "./sentences.js";
+import { START_FROM_ROOM } from "../shared/pond-policy.js";
 import { named } from "./named-account.test-fixture.js";
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -254,6 +256,69 @@ describe("flotilla routes", () => {
     expect(r.status).toBe(403);
     expect(r.json.error).toBe("Viewers can’t start Ducks.");
     expect(started).toEqual([]);
+  });
+
+  describe("D1: the route accepts exactly when the list's answer is runsOn here, with the same facts", () => {
+    type PondData = { ponds: Record<string, { role: string; local?: boolean; policy?: unknown }> };
+    async function memberPond(startDucks: "room" | "members", held = true) {
+      const started: string[] = [];
+      const h = await boot(true, null, ({ store }) => ({
+        projects: () => (held ? store.listProjects() : []),
+        starter: {
+          startInPond: async (projectId) => {
+            started.push(projectId);
+            return null;
+          },
+        },
+      }));
+      const project = h.store.createProject({ name: "Folder", rootPath: os.tmpdir(), defaultBranch: "main" });
+      const pond = (await h.call("POST", "/native/ponds", { name: "Folder", projectId: project.id })).json.pond;
+      // The Pond as a Member's Mac holds it: shared, not the Owner's.
+      const row = (h.service as unknown as { pondsFile: { data: PondData } }).pondsFile.data.ponds[pond.id]!;
+      row.role = "member";
+      row.local = false;
+      row.policy = { reachDucks: "room", startDucks };
+      const listed = async () =>
+        (await h.call("GET", "/native/ponds")).json.ponds.find((p: { id: string }) => p.id === pond.id);
+      return { h, pond, started, listed };
+    }
+    const post = (h: Awaited<ReturnType<typeof boot>>, id: string) =>
+      h.call("POST", `/native/ponds/${id}/threads`, { text: "t", agent: "claude", model: "m" });
+
+    it("runsOn owner: the list offers the ask, the route says to ask the Owner's Mac and starts nothing", async () => {
+      const { h, pond, started, listed } = await memberPond("members");
+      expect(await listed()).toMatchObject({ canStartHere: false, start: { may: true, runsOn: "owner" } });
+      const r = await post(h, pond.id);
+      expect([r.status, r.json.error]).toEqual([403, ASK_OWNERS_MAC]);
+      expect(started).toEqual([]);
+    });
+
+    it("a real refusal: the route sends exactly the list's refusal sentence", async () => {
+      const { h, pond, started, listed } = await memberPond("room");
+      const refusal = (await listed()).start.refusal;
+      expect(refusal.sentence).toBe(START_FROM_ROOM);
+      const r = await post(h, pond.id);
+      expect([r.status, r.json.error]).toEqual([403, refusal.sentence]);
+      expect(started).toEqual([]);
+    });
+
+    it("the same facts: a project this Mac does not hold is refused as the list says (not-held, 409)", async () => {
+      const { h, pond, listed } = await memberPond("members", false);
+      const start = (await listed()).start;
+      // A Member who cannot hold it still asks the Owner's Mac: the list says owner, the route says ask.
+      expect(start).toMatchObject({ may: true, runsOn: "owner" });
+      expect((await post(h, pond.id)).json.error).toBe(ASK_OWNERS_MAC);
+      const owner = await boot(true, null, () => ({ projects: () => [] }));
+      const p = (await owner.call("POST", "/native/ponds", { name: "Gone", projectId: "proj-Gone" })).json.pond;
+      const listed2 = (await owner.call("GET", "/native/ponds")).json.ponds[0];
+      const r = await post(owner, p.id);
+      expect([r.status, r.json.error]).toEqual([409, listed2.start.refusal.sentence]);
+    });
+
+    it("every row of the list carries `start`, for every role", async () => {
+      const { h } = await memberPond("room");
+      for (const row of (await h.call("GET", "/native/ponds")).json.ponds) expect(row.start).toBeTruthy();
+    });
   });
 
   it("an own thread starts in the pond's project on this Mac, with or without a remote", async () => {

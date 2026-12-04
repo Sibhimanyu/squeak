@@ -9,7 +9,8 @@ import { START_FROM_ROOM, VIEWERS_CANT_START } from "../shared/pond-policy.js";
 import { allowOwnDucks } from "./own-ducks.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
-import { FlotillaService, OWN_THREADS_OFF } from "./service.js";
+import { FlotillaService } from "./service.js";
+import { ASK_OWNERS_MAC } from "./sentences.js";
 import type { CommandDoc, Role } from "./types.js";
 
 // The one start answer (02.3b): the start queue, the command refusal and assertCanStart all agree with
@@ -107,6 +108,26 @@ describe("one start answer", () => {
     expect(started).toEqual([id]);
   });
 
+  it("D1: assertCanStart accepts exactly runsOn here; a Duck for the Owner's Mac says to ask for it", async () => {
+    const A = mac("Sibhi");
+    const B = mac("Aarav");
+    const created = await A.createPond({ name: "Site", projectId: "p1", gitRemote: "git@github.com:a/s.git" });
+    await admitMember(A, B, created.id, "member");
+    await A.setPolicy(created.id, { startDucks: "members" });
+    await B.refresh(created.id);
+    expect(B.startAnswer(created.id).plan).toMatchObject({ may: true, runsOn: "owner" });
+    await expect(B.assertCanStart(created.id)).rejects.toMatchObject({ status: 403, message: ASK_OWNERS_MAC });
+    // The same facts as the list: a project this Mac lacks, with no remote, is the plan's own refusal.
+    const bare = await A.createPond({ name: "Bare", projectId: "p2" });
+    const refused = A.startAnswer(bare.id, undefined, { heldHere: false });
+    expect(refused.where).toBe("refuse");
+    await expect(A.assertCanStart(bare.id, { heldHere: false })).rejects.toMatchObject({
+      status: 409,
+      message: refused.reason,
+    });
+    await expect(A.assertCanStart(bare.id, { heldHere: true })).resolves.toBeUndefined();
+  });
+
   for (const flagOn of [false, true]) {
     it(`assertCanStart follows the answer: Owner, local Pond, Member with the own-Mac flag ${flagOn ? "on" : "off"}`, async () => {
       if (flagOn) process.env.SQUEAK_POND_OWN_THREADS = "on";
@@ -125,7 +146,7 @@ describe("one start answer", () => {
         const result = svc.assertCanStart(id);
         expect(answer.where === "this-mac", name).toBe(name !== "member" || flagOn);
         if (answer.where === "this-mac") await expect(result, name).resolves.toBeUndefined();
-        else await expect(result, name).rejects.toThrow(OWN_THREADS_OFF);
+        else await expect(result, name).rejects.toThrow(answer.where === "refuse" ? answer.reason! : ASK_OWNERS_MAC);
       }
     });
   }

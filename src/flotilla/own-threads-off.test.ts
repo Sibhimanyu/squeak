@@ -8,6 +8,7 @@ import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { FakeHost, session } from "./journey-support.js";
 import { FlotillaBridge } from "./bridge.js";
 import { FlotillaService } from "./service.js";
+import { ASK_OWNERS_MAC } from "./sentences.js";
 import { allowOwnDucks } from "./own-ducks.test-fixture.js";
 import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
@@ -60,7 +61,8 @@ async function pond() {
 describe("own threads off (the default)", () => {
   it("a member's Mac refuses to start or publish its own thread, and the owner's own threads still work", async () => {
     const { A, B, pondId } = await pond();
-    await expect(B.service.assertCanStart(pondId)).rejects.toThrow(/Runs on the owner/);
+    // D1: the start route says the list's own sentence: a Member whose Duck runs on the Owner's Mac is told to ask for it.
+    await expect(B.service.assertCanStart(pondId)).rejects.toThrow(ASK_OWNERS_MAC);
     B.host.sessions.set("b1", session("b1", { title: "Aarav's thread" }));
     await expect(B.bridge.share(pondId, "b1", { mode: "own" })).rejects.toThrow(/switched off/);
     // Sharing an existing chat is not an own thread, and the owner's Mac is the owner's.

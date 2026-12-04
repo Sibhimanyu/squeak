@@ -496,19 +496,11 @@ export class FlotillaRoutes {
         ...(role ? { role } : {}),
         ...(role && body.modelPicked === true ? { modelPicked: true } : {}),
       };
-      // The one start answer (`planStart`, spec 22): the same one the Ponds list carries. Its sentence is the refusal.
+      // The one start answer (`decideStart`): the same one the Ponds list carries, with the same facts. This route starts on
+      // THIS Mac, so it accepts exactly when that answer is `runsOn: here`; otherwise it says the answer's own sentence.
       const projectId = service.projectIdOf(pondId);
       const project = projectId ? (this.deps.projects?.() ?? []).find((p) => p.id === projectId) : undefined;
-      const { plan } = this.startAnswer(pondId, {
-        heldHere: Boolean(project),
-        kind: project?.kind ?? null,
-        projectId,
-      });
-      if (!plan.may) {
-        throw new FlotillaError(plan.refusal!.sentence, plan.refusal!.reason === "not-held" ? 409 : 403);
-      }
-      // A Member whose Duck runs on the Owner's Mac asks with `requestStart`; this route starts on this Mac only.
-      await service.assertCanStart(pondId);
+      await service.assertCanStart(pondId, { heldHere: Boolean(project) });
       let started = projectId && this.deps.starter ? await startInPond(this.deps.starter, projectId, spec) : null;
       if (!started && workspaceId) {
         throw new FlotillaError("That stream is not in a project on this Mac.", 404);

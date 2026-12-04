@@ -93,26 +93,6 @@ describe("decideStart: named cells", () => {
     expect(decideStart(base({ policy, memberId: "N" }))).toMatchObject({ may: false });
   });
 
-  it("D1: own-mac refuses a Duck for the Owner's Mac with OWN_THREADS_OFF, even where `person` allows it", () => {
-    const input = base({ path: "own-mac" });
-    expect(decideStart(base({}))).toMatchObject({ may: true, runsOn: "owner" });
-    expect(decideStart(input)).toMatchObject({
-      may: false,
-      refusal: { reason: "own-mac", sentence: OWN_THREADS_OFF },
-    });
-    // A refusal says the policy's sentence only to someone who runs own Ducks; anyone else gets OWN_THREADS_OFF.
-    const room = base({ path: "own-mac", policy: policyOf("room") });
-    expect(decideStart(room).refusal?.sentence).toBe(OWN_THREADS_OFF);
-    expect(decideStart({ ...room, runsOwnDucks: true }).refusal?.sentence).toBe(START_FROM_ROOM);
-    // A Duck that runs here passes: the Owner, a local Pond, the own-Mac mode.
-    expect(decideStart(base({ path: "own-mac", role: "owner" })).may).toBe(true);
-    expect(decideStart(base({ path: "own-mac", local: true })).may).toBe(true);
-    expect(decideStart(base({ path: "own-mac", ownThreads: true })).may).toBe(true);
-    expect(decideStart(base({ path: "own-mac", role: "owner", heldHere: false })).refusal?.sentence).toBe(
-      OWN_THREADS_OFF,
-    );
-  });
-
   it("D2: agent ignores local, held and ownThreads, and runs here for any Member the policy lets start", () => {
     for (const held of [true, false])
       for (const local of [true, false])
@@ -137,12 +117,10 @@ describe("decideStart: named cells", () => {
     expect(viewer("agent")).toEqual({ reason: "viewer", sentence: VIEWERS_CANT_START });
     expect(viewer("request")).toEqual({ reason: "viewer", sentence: VIEWERS_CANT_START });
     expect(viewer("replay")).toEqual({ reason: "viewer", sentence: WATCH });
-    expect(viewer("own-mac")).toEqual({ reason: "own-mac", sentence: OWN_THREADS_OFF });
     expect(viewer("publish")).toEqual({ reason: "own-mac", sentence: OWN_THREADS_OFF });
-    // Only person and own-mac ask about the project: request, replay and agent are the policy alone.
+    // Only person asks about the project: request, replay and agent are the policy alone.
     const unheld = (path: StartPath) => decideStart(base({ path, role: "owner", heldHere: false })).may;
-    expect(["person", "own-mac", "agent", "request", "replay", "publish"].map((p) => unheld(p as StartPath))).toEqual([
-      false,
+    expect(["person", "agent", "request", "replay", "publish"].map((p) => unheld(p as StartPath))).toEqual([
       false,
       true,
       true,
@@ -189,7 +167,7 @@ describe("decideStart: the whole table", () => {
     path: StartPath,
     role: "owner" | "member" | "viewer",
     startDucks: "room" | "members",
-    f: { local: boolean; heldHere: boolean; remote: boolean; ownThreads: boolean; runsOwnDucks: boolean },
+    f: { local: boolean; heldHere: boolean; remote: boolean; ownThreads: boolean },
     granted: boolean,
   ): Row {
     const room = startDucks === "room";
@@ -203,11 +181,6 @@ describe("decideStart: the whole table", () => {
     switch (path) {
       case "person":
         return person();
-      case "own-mac": {
-        const p = person();
-        if (p.runsOn === "here") return p;
-        return no(f.runsOwnDucks && p.sentence ? p.sentence : OWN_THREADS_OFF);
-      }
       case "agent":
         if (role === "viewer") return no(VIEWERS_CANT_START);
         return role === "member" && room ? no(START_FROM_ROOM, true) : yes("here");
@@ -222,12 +195,12 @@ describe("decideStart: the whole table", () => {
     }
   }
 
-  const paths: StartPath[] = ["person", "own-mac", "agent", "request", "replay", "publish"];
+  const paths: StartPath[] = ["person", "agent", "request", "replay", "publish"];
   const roles = ["owner", "member", "viewer", "unknown"] as const;
   const bools = [false, true];
   let cells = 0;
 
-  it("role x startDucks x path x local x held x remote x ownThreads (x ask, grant, runsOwnDucks)", () => {
+  it("role x startDucks x path x local x held x remote x ownThreads (x grant)", () => {
     for (const roleName of roles)
       for (const startDucks of ["room", "members"] as const)
         for (const path of paths)
@@ -235,41 +208,37 @@ describe("decideStart: the whole table", () => {
             for (const heldHere of bools)
               for (const remote of bools)
                 for (const ownThreads of bools)
-                  for (const granted of bools)
-                    for (const runsOwnDucks of bools) {
-                      const role = roleName === "unknown" ? "viewer" : roleName;
-                      const facts = { local, heldHere, remote, ownThreads, runsOwnDucks };
-                      const label = JSON.stringify({ roleName, startDucks, path, ...facts, granted });
-                      const got = decideStart({
-                        path,
-                        role: roleName === "unknown" ? "admin" : roleName,
-                        memberId: "M",
-                        policy: policyOf(startDucks),
-                        ...facts,
-                        granted,
-                      });
-                      const want = expected(path, role, startDucks, facts, granted);
-                      expect(
-                        {
-                          may: got.may,
-                          runsOn: got.runsOn,
-                          sentence: got.refusal?.sentence ?? null,
-                          askable: got.askable,
-                        },
-                        label,
-                      ).toEqual(want);
-                      expect(got.where, label).toBe(want.may ? "pond" : null);
-                      expect(got.defaults, label).toBeNull();
-                      cells++;
-                    }
-    expect(cells).toBe(4 * 2 * 6 * 2 * 2 * 2 * 2 * 2 * 2);
+                  for (const granted of bools) {
+                    const role = roleName === "unknown" ? "viewer" : roleName;
+                    const facts = { local, heldHere, remote, ownThreads };
+                    const label = JSON.stringify({ roleName, startDucks, path, ...facts, granted });
+                    const got = decideStart({
+                      path,
+                      role: roleName === "unknown" ? "admin" : roleName,
+                      memberId: "M",
+                      policy: policyOf(startDucks),
+                      ...facts,
+                      granted,
+                    });
+                    const want = expected(path, role, startDucks, facts, granted);
+                    expect(
+                      {
+                        may: got.may,
+                        runsOn: got.runsOn,
+                        sentence: got.refusal?.sentence ?? null,
+                        askable: got.askable,
+                      },
+                      label,
+                    ).toEqual(want);
+                    expect(got.where, label).toBe(want.may ? "pond" : null);
+                    expect(got.defaults, label).toBeNull();
+                    cells++;
+                  }
+    expect(cells).toBe(4 * 2 * 5 * 2 * 2 * 2 * 2 * 2);
   });
 
-  it("ask: the Owner's Mac answering a request never runs a Member's Duck here (person, own-mac)", () => {
-    for (const path of ["person", "own-mac"] as const) {
-      const got = decideStart(base({ path, ownThreads: true, ask: true, runsOwnDucks: true }));
-      expect(got.runsOn).not.toBe("here");
-    }
+  it("ask: the Owner's Mac answering a request never runs a Member's Duck here", () => {
+    expect(decideStart(base({ ownThreads: true, ask: true })).runsOn).not.toBe("here");
     expect(decideStart(base({ role: "owner", ask: true }))).toMatchObject({ may: true, runsOn: "here" });
   });
 });

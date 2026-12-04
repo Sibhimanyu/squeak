@@ -9,6 +9,7 @@ import { admitMember } from "./admit-member.test-fixture.js";
 import { named } from "./named-account.test-fixture.js";
 import { OWN_DUCKS_OFF } from "./permissions.js";
 import { FlotillaService } from "./service.js";
+import { ASK_OWNERS_MAC } from "./sentences.js";
 
 // runOwnDucks (Beta, spec 26.1): the Pond policy and the ownDucks flag together decide whether a Member runs their own Duck.
 let rtdb: FakeRtdb;
@@ -74,14 +75,14 @@ describe("runOwnDucks policy", () => {
     const { A: A2, B: B2, id: folder } = await pond(null);
     // Policy off, flag on: refused, and the sentence says Beta; me.can says the same and may be asked.
     process.env.SQUEAK_OWN_DUCKS = "on";
-    await expect(B.assertCanStart(id)).rejects.toThrow(/Beta/);
+    await expect(B.assertCanStart(id)).rejects.toThrow(ASK_OWNERS_MAC);
     expect((await B.view(id)).me.can["run-own-duck"]).toBe(OWN_DUCKS_OFF);
     expect((await B.view(id)).me.askable).toContain("run-own-duck");
     // Policy on, flag off: refused.
     await A.setPolicy(id, { runOwnDucks: "members" });
     await B.refresh(id);
     delete process.env.SQUEAK_OWN_DUCKS;
-    await expect(B.assertCanStart(id)).rejects.toThrow(/Beta/);
+    await expect(B.assertCanStart(id)).rejects.toThrow(ASK_OWNERS_MAC);
     expect((await B.view(id)).me.askable).not.toContain("run-own-duck");
     // Both on (through the deprecated alias too): allowed.
     process.env.SQUEAK_POND_OWN_THREADS = "on";
@@ -94,7 +95,7 @@ describe("runOwnDucks policy", () => {
     await A2.setPolicy(folder, { runOwnDucks: "members" });
     await B2.refresh(folder);
     expect(B2.startAnswer(folder).where).not.toBe("this-mac");
-    await expect(B2.assertCanStart(folder)).rejects.toThrow(/Beta/);
+    await expect(B2.assertCanStart(folder)).rejects.toThrow(ASK_OWNERS_MAC);
   });
 
   it("a per-person override lets one Member and not another", async () => {
@@ -105,6 +106,6 @@ describe("runOwnDucks policy", () => {
     await expect(B.assertCanStart(id)).resolves.toBeUndefined();
     await A.setPolicy(id, { runOwnDucks: "members", overrides: { [B.me.id]: { runOwnDucks: "off" } } });
     await B.refresh(id);
-    await expect(B.assertCanStart(id)).rejects.toThrow(/Beta/);
+    await expect(B.assertCanStart(id)).rejects.toThrow(ASK_OWNERS_MAC);
   });
 });

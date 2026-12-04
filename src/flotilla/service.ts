@@ -57,7 +57,7 @@ import { LOCAL_ONLY, Membership, type MembershipHost } from "./membership.js";
 import { NAME_REFRESH_MS, Sync, TERMINAL, type SyncHost } from "./sync.js";
 import { StartQueue, type RoomActs, type StartQueueHost } from "./start-queue.js";
 import { offlineWrite } from "./writes.js";
-import { ACCESS_ENDED, CLOUD_DOWN, OFFLINE_WRITE } from "./sentences.js";
+import { ACCESS_ENDED, ASK_OWNERS_MAC, CLOUD_DOWN, OFFLINE_WRITE } from "./sentences.js";
 export { CLOUD_DOWN, OFFLINE_WRITE, OWN_THREADS_OFF } from "./sentences.js";
 import { ThreadHub, type ThreadHubHost } from "./thread-hub.js";
 export { REMOTE_NO_CODE, VIEWERS_READ, noMessageWithoutAsking } from "./thread-hub.js";
@@ -1139,7 +1139,6 @@ export class FlotillaService extends EventEmitter {
       ...base,
       role: who.role,
       memberId: opts.requester ? opts.requester.id : this.selfId(pond),
-      runsOwnDucks: runsOwn,
       ownThreads: runsOwn && remote,
     });
   }
@@ -2003,15 +2002,18 @@ export class FlotillaService extends EventEmitter {
 
   // Members are accounts: this Mac as a later device
 
-  /** Throws the calm refusal when this Mac may not start its own Ducks in the pond (before anything is started). */
-  async assertCanStart(pondId: string): Promise<void> {
+  /**
+   * Throws the calm refusal when a Duck may not start on THIS Mac (the thread start route). It asks the same module answer
+   * as the Ponds list (`person` path, the same `heldHere`) and accepts exactly when that is `runsOn: here`. A Duck that
+   * runs on the Owner's Mac is asked for with `requestStart`: it says so (ASK_OWNERS_MAC). A refusal is its own sentence
+   * (409 when this Mac lacks the project and cannot clone it, else 403).
+   */
+  async assertCanStart(pondId: string, opts: { heldHere?: boolean } = {}): Promise<void> {
     this.activePond(pondId);
-    // The stashed own-Mac mode (flag on) runs on the Member's own Mac with their own account, so it spends nothing of
-    // the Owner's; a Duck that runs on the Owner's Mac is asked for with `requestStart` and waits for approval.
-    // Disagreement D1 kept: only a Duck that runs here passes; one for the Owner's Mac says OWN_THREADS_OFF.
-    const answer = this.startDecision(pondId, { path: "own-mac" });
-    if (answer.may) return;
-    throw new FlotillaError(answer.refusal!.sentence, 403);
+    const answer = answerOf(this.startDecision(pondId, { path: "person", ...opts }));
+    if (!answer.may)
+      throw new FlotillaError(answer.refusal!.sentence, answer.refusal!.reason === "not-held" ? 409 : 403);
+    if (answer.runsOn !== "here") throw new FlotillaError(ASK_OWNERS_MAC, 403);
   }
 
   /** A Member's Mac takes the policy the Owner's meta document carries. True when it changed. */

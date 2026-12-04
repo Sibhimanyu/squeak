@@ -13,9 +13,8 @@ import { OWN_THREADS_OFF } from "./sentences.js";
  * The one place the rule "may this Duck start, and where?" lives. Nothing else decides it; every caller asks
  * `decideStart` through `FlotillaService.startDecision` (it gathers the Pond facts) and keeps its own result shape:
  *
- *  - `person`  the Ponds list (`mount.ts` `startAnswer`), the thread start route, `FlotillaService.startAnswer`, the
+ *  - `person`  the Ponds list (`mount.ts` `startAnswer`), the thread start route (`FlotillaService.assertCanStart`), `FlotillaService.startAnswer`, the
  *              start queue's `applyMemberAct` / `receiveStart` and the command refusal for a `start` (`thread-hub.ts`);
- *  - `own-mac` `FlotillaService.assertCanStart` (`mount.ts`), a Member's Duck on their own Mac only;
  *  - `agent`   `FlotillaService.duckMayStart`, the `start_chat` tool's gate (`native/main.ts`, `native/agent-tools.ts`);
  *  - `request` `StartQueue.requestStart`, a Member asking the Owner's Mac;
  *  - `replay`  `StartQueue.replayRequest`, the Owner's Allow once replayed with its one-time grant;
@@ -25,20 +24,19 @@ import { OWN_THREADS_OFF } from "./sentences.js";
  * module adds is the Mac side of the question (is the project held, can it be cloned, which Mac runs it) and the
  * differences between the paths, each pinned in `start-decision.test.ts`:
  *
- *  - D1: `own-mac` refuses `runsOn: owner` with OWN_THREADS_OFF (a Duck on the Owner's Mac is asked for with `requestStart`).
  *  - D2: `agent` ignores local, held and ownThreads and treats any requester as a Member.
  *  - D3: `StartQueue.applyMemberAct` takes the start slot before the policy check (not here; the ordering is the queue's).
  *  - D4: a Viewer or unknown role is refused on every path, but the sentence and the checks that come first differ:
- *    `person`/`own-mac`/`request`/`agent` say VIEWERS_CANT_START, `replay` says the policy's own sentence; only `person`
- *    and `own-mac` ask whether the project is held.
+ *    `person`/`request`/`agent` say VIEWERS_CANT_START, `replay` says the policy's own sentence; only `person`
+ *    asks whether the project is held.
  *
  * Pure: it reads its input and calls `decide`. This module never reads a Pond.
  */
 
-/** Why a start is refused: a Viewer, the Pond's policy (Room first), a Pond whose project this Mac lacks and cannot clone, or (`own-mac`) the Beta own-Mac mode being off. */
+/** Why a start is refused: a Viewer, the Pond's policy (Room first), a Pond whose project this Mac lacks and cannot clone, or (`publish`) the Beta own-Mac mode being off. */
 export type StartRefusalReason = "viewer" | "policy" | "not-held" | "own-mac";
 
-export type StartPath = "person" | "own-mac" | "agent" | "request" | "replay" | "publish";
+export type StartPath = "person" | "agent" | "request" | "replay" | "publish";
 
 /**
  * The one answer to "may this person start a Duck here, which Mac runs it, where, with which defaults, and if not why"
@@ -93,13 +91,11 @@ export interface StartInput {
   remote: boolean;
   /** This person's Duck runs on their own Mac: the Beta `runOwnDucks` verdict AND a Pond with a Git remote. */
   ownThreads?: boolean;
-  /** The Beta `runOwnDucks` verdict on its own (it only picks the sentence on the `own-mac` path). */
-  runsOwnDucks?: boolean;
   /** The Owner's Mac is answering a request: a Member's Duck never runs there as "here". */
   ask?: boolean;
   /** The Owner allowed this exact request once (`replay`). */
   granted?: boolean;
-  /** What a start without choices uses; asked only for an answer that carries them (`person`, `own-mac`). */
+  /** What a start without choices uses; asked only for an answer that carries them (`person`). */
   defaults?: () => StartAnswer["defaults"];
 }
 
@@ -145,14 +141,7 @@ export function decideStart(input: StartInput): StartVerdict {
 
   switch (input.path) {
     case "person":
-    case "own-mac": {
-      const answer = person(input, actor, policy, role, defaults);
-      if (input.path === "person") return answer;
-      // Disagreement D1 kept: `own-mac` (assertCanStart) refuses anything but a Duck that runs here, with OWN_THREADS_OFF.
-      if (answer.runsOn === "here") return answer;
-      const own = input.runsOwnDucks === true ? (answer.refusal?.sentence ?? OWN_THREADS_OFF) : OWN_THREADS_OFF;
-      return refused("own-mac", own);
-    }
+      return person(input, actor, policy, role, defaults);
     case "agent": {
       // Disagreement D2 kept: a Duck starting a Duck ignores local, held and ownThreads; the caller names the Member.
       const verdict = decide(actor, "start-duck", direct, policy);
