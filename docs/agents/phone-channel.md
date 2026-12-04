@@ -76,6 +76,8 @@ squeak-e2e` first, or it tests yesterday's phone. A format an older phone
   no steps), plus that chat's Conductor queue, deleted from the database when the phone leaves it
   (`live-turn.ts`). Keep it that narrow; `SQUEAK_REMOTE_VERBOSE=off` refuses
   it on the Mac.
+- **Live turn in parts** (cap `liveparts`, `live-turn.ts`): closed 10-step pages as `<handle>-p<turnTag>-<k>` docs,
+  head keeps the open page plus `parts`; no cap, same bytes as before (docs/remote-channel.md, "Live turn in parts").
 - **History in the cloud is sealed and Mac-written** (docs/remote-channel.md, "History cache" Layer 2): kind `hist` under
   `channels/<id>/hist/` (`idx` + `<handle>-<first entry id>` pages, `src/remote/history-cloud.ts`), hosted relays only. Devices
   read by id with the channel key; only the Mac, with its own write token (`x-squeak-hist`, hash registered at
