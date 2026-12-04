@@ -3,7 +3,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { CatalystStore, type StreamSocket } from "./catalyst-store.js";
-import { liveServiceUrl } from "./config.js";
+import { DEFAULT_LIVE_URL, createCloudStore, liveOptionsFor, liveServiceUrl, resolveLiveUrl } from "./config.js";
+import type { CloudLocation } from "./location.js";
 
 const POND = "p".repeat(22);
 const enc = new TextEncoder();
@@ -158,5 +159,87 @@ describe("the store's one live stream", () => {
     expect(liveServiceUrl("http://live.example.in")).toBeNull();
     expect(liveServiceUrl(["https://u", "p@live.example.in"].join(":"))).toBeNull();
     expect(liveServiceUrl(undefined)).toBeNull();
+  });
+});
+
+const HOSTED: CloudLocation = {
+  provider: "catalyst",
+  relayUrl: "https://relay.test",
+  relayKey: "mac-key-mac-key-1234567",
+  hosted: true,
+};
+
+describe("a hosted Mac opens no Data Streams socket (issue #839)", () => {
+  it("a pond-scoped member store wakes its watchers on a live notice, signed in with the Mac's key", async () => {
+    const w = world();
+    const headers: Array<Record<string, string>> = [];
+    const fetchLike = async (url: string, init?: RequestInit): Promise<Response> => {
+      if (new URL(url).pathname.endsWith("/live")) headers.push(init?.headers as Record<string, string>);
+      return w.fetchLike(url);
+    };
+    const store = new CatalystStore({
+      baseUrl: "https://relay.test",
+      pondToken: "pond-token-pond-token-1234",
+      fetch: fetchLike,
+      socket: () => {
+        throw new Error("no Data Streams socket for a hosted member store");
+      },
+      live: {
+        url: "https://live.test",
+        deviceId: "dev-pond",
+        macKey: "mac-key-mac-key-1234567",
+        fetch: fetchLike,
+        pollMs: 40,
+        retryMinMs: 20,
+        retryMaxMs: 40,
+      },
+    });
+    stores.push(store);
+    let woke = 0;
+    store.watch(`channels/${POND}/room`, (source) => {
+      if (source === "stream") woke += 1;
+    });
+    await until(() => w.calls.some((c) => c.startsWith("/live?")));
+    w.say("hello", { ponds: [POND], refused: [] });
+    await until(() => store.liveState() === "live");
+    await until(() => w.calls.some((c) => c.includes("since=head")));
+    w.say("notice", { pond: POND, seq: w.bump(), kind: "room" });
+    await until(() => woke > 0);
+    expect(headers[0]?.["x-squeak-mac-key"]).toBe("mac-key-mac-key-1234567");
+    expect(headers[0]?.["x-squeak-pond-token"]).toBeUndefined();
+  });
+
+  it("a hosted store for the Mac's Pond and a member store both open zero WebSockets to Data Streams", async () => {
+    const w = world();
+    const sockets: string[] = [];
+    const socket = (url: string): StreamSocket => {
+      sockets.push(url);
+      throw new Error(`unexpected WebSocket ${url}`);
+    };
+    const own = createCloudStore(HOSTED, { fetch: w.fetchLike, socket });
+    const live = liveOptionsFor(HOSTED, { fetch: w.fetchLike }, "pond:abc");
+    expect(live?.url).toBe(DEFAULT_LIVE_URL);
+    const member = new CatalystStore({
+      baseUrl: "https://relay.test",
+      pondToken: "pond-token-pond-token-1234",
+      fetch: w.fetchLike,
+      socket,
+      live: { ...live!, pollMs: 40 },
+    });
+    stores.push(own as CatalystStore, member);
+    own.watch(`channels/${POND}/room`, () => undefined);
+    member.watch(`channels/${POND}/room`, () => undefined);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(sockets.filter((u) => /-dms\.zoho\./.test(u))).toEqual([]);
+    expect(sockets).toEqual([]);
+    expect(w.calls.some((c) => c.endsWith("/token") || c.endsWith("/pond-stream"))).toBe(false);
+    expect((own as CatalystStore).liveState()).not.toBeNull();
+  });
+
+  it("live defaults to production for a hosted Mac, can be overridden or turned off, and never applies to an owner's key", () => {
+    expect(liveOptionsFor(HOSTED)?.url).toBe(DEFAULT_LIVE_URL);
+    expect(liveOptionsFor(HOSTED, { liveUrl: "https://other.example.in" })?.url).toBe("https://other.example.in");
+    expect(resolveLiveUrl("off")).toBeNull();
+    expect(liveOptionsFor({ ...HOSTED, hosted: undefined } as unknown as CloudLocation)).toBeUndefined();
   });
 });

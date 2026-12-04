@@ -52,6 +52,8 @@ export interface CatalystStoreOptions {
   live?: {
     url: string;
     deviceId: string;
+    /** A pond-scoped member store: the hosted Mac's key, which `squeak-live` takes (it does not take a pond token). */
+    macKey?: string;
     fetch?: FetchLike;
     onState?: (state: LiveState) => void;
     pollMs?: number;
@@ -93,6 +95,8 @@ export class CatalystStore implements CloudStore {
   private readonly feed: FeedMirror;
   private liveClient: LiveClient | null = null;
   private readonly liveOptions: CatalystStoreOptions["live"] | undefined;
+  /** The credential `squeak-live` is given. */
+  private readonly liveHeader: { name: string; value: string };
 
   constructor(options: CatalystStoreOptions) {
     this.base = options.baseUrl.replace(/\/+$/, "");
@@ -112,8 +116,13 @@ export class CatalystStore implements CloudStore {
       listPlain: (collection) => this.listPlain(collection),
       getRaw: (path) => this.getRaw(path),
     });
-    // Live notices are for the Mac's own key; a pond-scoped member store and the owner's key keep the old stream.
-    this.liveOptions = options.macKey ? options.live : undefined;
+    // Live notices are for a hosted Mac: its own key, or (a pond-scoped member store) the Mac's key named in `live.macKey`.
+    // The owner's relay key keeps the Data Streams socket (the own-Mac channel's /token until #838 lands; #839 removes it).
+    this.liveOptions = options.macKey || (options.pondToken && options.live?.macKey) ? options.live : undefined;
+    this.liveHeader =
+      options.pondToken && options.live?.macKey
+        ? { name: "x-squeak-mac-key", value: options.live.macKey }
+        : this.header;
     this.hub = new StreamHub({
       passive: this.liveOptions !== undefined,
       liveHealthy: () => this.liveClient?.state === "live",
@@ -352,7 +361,7 @@ export class CatalystStore implements CloudStore {
       const response = await (live.fetch ?? this.fetchImpl)(
         `${live.url.replace(/\/+$/, "")}/presence?pond=${encodeURIComponent(pondId)}`,
         {
-          headers: { [this.header.name]: this.header.value, ...macClientHeaders() },
+          headers: { [this.liveHeader.name]: this.liveHeader.value, ...macClientHeaders() },
           signal: AbortSignal.timeout(5_000),
         },
       );
@@ -389,7 +398,7 @@ export class CatalystStore implements CloudStore {
     if (!live || this.liveClient) return;
     const client = new LiveClient({
       baseUrl: live.url,
-      headers: { [this.header.name]: this.header.value, ...macClientHeaders() },
+      headers: { [this.liveHeader.name]: this.liveHeader.value, ...macClientHeaders() },
       deviceId: live.deviceId,
       ponds: () => this.hub.channels(),
       changes: (pondId, since) => this.changes(pondId, since),
@@ -508,7 +517,10 @@ export function noticeMatches(watched: string, notice: string): boolean {
   return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 }
 
-/** The one Data Streams subscriber of a store: opened with the first watcher, closed with the last. */
+/**
+ * The one Data Streams subscriber of a store: now only the non-hosted / own-Mac /token path. Final removal (with its tests
+ * and the relay's /pond-stream) is issue #839, after the own-Mac channel moves to squeak-live (#838).
+ * Opened with the first watcher, closed with the last. */
 class StreamHub {
   private readonly watchers = new Set<Watcher>();
   private socket: StreamSocket | null = null;

@@ -185,25 +185,50 @@ export function liveServiceUrl(value: unknown): string | null {
   }
 }
 
+/** Squeak's production `squeak-live` (docs/cloud-layer.md, "Live notices"); `SQUEAK_LIVE_URL` overrides it, `off` turns it off. */
+export const DEFAULT_LIVE_URL = "https://squeak-live-50047538056.development.catalystappsail.in";
+
+/** The live service URL a hosted Mac uses: the caller's, else `SQUEAK_LIVE_URL`, else the production one. Null for `off`. */
+export function resolveLiveUrl(explicit?: string | null): string | null {
+  const value = explicit ?? process.env.SQUEAK_LIVE_URL ?? DEFAULT_LIVE_URL;
+  if (value.trim().toLowerCase() === "off") return null;
+  return liveServiceUrl(value);
+}
+
+/**
+ * The `live` option of a store for `location` (a hosted Mac only). `scope` tells a pond-scoped member store from the Mac's
+ * own: it gets its own device id and signs in to `squeak-live` with the Mac's key, never its pond token.
+ */
+export function liveOptionsFor(
+  location: CloudLocation,
+  deps: CloudStoreDeps = {},
+  scope?: string,
+): CatalystStoreOptions["live"] | undefined {
+  if (location.provider !== "catalyst" || !location.hosted) return undefined;
+  const url = resolveLiveUrl(deps.liveUrl);
+  if (!url) return undefined;
+  return {
+    url,
+    // Stable per Mac (and per scope), and not the key itself.
+    deviceId: createHash("sha256")
+      .update(`squeak-live-device:${location.relayKey}${scope ? `:${scope}` : ""}`)
+      .digest("hex")
+      .slice(0, 32),
+    ...(scope ? { macKey: location.relayKey } : {}),
+    ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    ...(deps.onLiveState && !scope ? { onState: deps.onLiveState } : {}),
+  };
+}
+
 /** The store for a location (or for a whole config: its active one). */
 export function createCloudStore(from: CloudLocation | CloudConfig, deps: CloudStoreDeps = {}): CloudStore {
   const location: CloudLocation | null = "provider" in from ? from : activeLocation(from, deps.envDatabaseUrl ?? null);
   if (!location) throw new Error("The cloud store is not set up.");
   if (location.provider === "firebase") return new RtdbRest(location.databaseUrl, deps.fetch);
-  const liveUrl = location.hosted ? liveServiceUrl(deps.liveUrl ?? process.env.SQUEAK_LIVE_URL) : null;
+  const live = liveOptionsFor(location, deps);
   return new CatalystStore({
     baseUrl: location.relayUrl,
-    ...(liveUrl
-      ? {
-          live: {
-            url: liveUrl,
-            // Stable per Mac, and not the key itself.
-            deviceId: createHash("sha256").update(`squeak-live-device:${location.relayKey}`).digest("hex").slice(0, 32),
-            ...(deps.fetch ? { fetch: deps.fetch } : {}),
-            ...(deps.onLiveState ? { onState: deps.onLiveState } : {}),
-          },
-        }
-      : {}),
+    ...(live ? { live } : {}),
     ...(location.hosted ? { macKey: location.relayKey } : { relayKey: location.relayKey }),
     ...(deps.onUnauthorized && location.hosted ? { onUnauthorized: deps.onUnauthorized } : {}),
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
