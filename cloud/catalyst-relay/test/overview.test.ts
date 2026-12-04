@@ -140,6 +140,32 @@ describe("GET /account/overview", () => {
     expect(JSON.stringify(body)).not.toMatch(/secret|"box"|"sig"/);
   });
 
+  it("lists a Pond only the people tables know, with the Owner's ownerKey, and leaves out one whose ownerKey cannot be found", async () => {
+    const { base, index, people } = await boot();
+    await people.upsertAccount({ userId: "dana", email: "dana@example.com", name: "Dana" });
+    await people.upsertAccount({ userId: "asha", email: "asha@example.com", name: "Asha" });
+    // A: Asha has an index row. B: Asha is a member in the tables only; Dana's own pointer has the ownerKey.
+    // C: a member in the tables only, and nobody's pointer names the ownerKey: left out. D: she left it.
+    await people.createPond({ pondId: POND_A, ownerUserId: "dana", name: "Alpha" });
+    await people.addMember({ pondId: POND_A, userId: "asha", role: "member" });
+    await people.createPond({ pondId: POND_B, ownerUserId: "dana", name: "Beta" });
+    await people.addMember({ pondId: POND_B, userId: "asha", role: "viewer" });
+    await people.createPond({ pondId: POND_C, ownerUserId: "dana", name: "Gamma" });
+    await people.addMember({ pondId: POND_C, userId: "asha", role: "member" });
+    await people.createPond({ pondId: POND_D, ownerUserId: "dana", name: "Delta" });
+    await people.addMember({ pondId: POND_D, userId: "asha", role: "member" });
+    await people.removeMember({ pondId: POND_D, userId: "asha", reason: "left" });
+    await index("asha", POND_A, {});
+    await index("dana", POND_B, {});
+    await index("dana", POND_D, {});
+
+    const res = await get(base, "/account/overview", tokenOf("asha", "asha@example.com"));
+    const body = (await res.json()) as { ponds: Array<Record<string, any>> };
+    expect(body.ponds.map((p) => p.pondId).sort()).toEqual([POND_A, POND_B]);
+    const b = body.ponds.find((p) => p.pondId === POND_B)!;
+    expect(b).toMatchObject({ name: "Beta", ownerKey: "key-B", mine: false, role: "viewer", ownerName: "Dana" });
+  });
+
   it("is the account's own and nobody else's: no sign-in, a forged token, a pond token and the operator's key are refused", async () => {
     const { base, index } = await boot();
     await index("owen", POND_A, { name: "Alpha", ownerName: "Owen" });

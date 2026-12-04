@@ -9,15 +9,27 @@
 import type { AccountInfo } from "../../../src/shared/shapes.js";
 import type { AppConfig } from "../config.js";
 import type { Relay } from "../relay/client.js";
-import { clearToken, handoffUrl, readToken, saveReturn, type KeyValueStore, type Provider } from "./session.js";
+import {
+  clearToken,
+  handoffUrl,
+  readSigninNote,
+  readToken,
+  saveReturn,
+  type KeyValueStore,
+  type Provider,
+  type SigninNote,
+} from "./session.js";
 
 export type AuthState =
   | { status: "checking" }
-  | { status: "signed-out" }
+  | { status: "signed-out"; notice?: string }
   | { status: "signed-in"; account: AccountInfo; token: string }
   | { status: "failed"; message: string };
 
 export const UNREACHABLE_MESSAGE = "Squeak can't be reached right now.";
+export const BUSY_NOTICE = "Squeak is busy, try again in a moment.";
+export const FAILED_NOTICE = "Sign-in didn't finish. Try again.";
+const NOTICES: Record<SigninNote, string> = { busy: BUSY_NOTICE, failed: FAILED_NOTICE };
 
 export interface AuthDeps {
   config: AppConfig;
@@ -56,7 +68,12 @@ export function createAuth(deps: AuthDeps): Auth {
     async start() {
       const mine = ++run;
       const token = readToken(deps.storage, deps.now?.() ?? Date.now());
-      if (!token) return set({ status: "signed-out" });
+      // Back from a handoff that did not finish: one sentence above the normal buttons, never an automatic redirect.
+      // Read (and so forgotten) either way, so an old note never shows at a later sign-out.
+      const note = readSigninNote(deps.storage);
+      if (!token) {
+        return set(note ? { status: "signed-out", notice: NOTICES[note] } : { status: "signed-out" });
+      }
       set({ status: "checking" });
       const result = await deps.relay.me(token);
       if (mine !== run) return;

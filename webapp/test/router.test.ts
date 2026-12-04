@@ -135,4 +135,21 @@ describe("prepareAddress", () => {
     expect(prepareAddress(win, memoryStore())).toEqual({ name: "pond", pondId: "p1", tab: "ducks" });
     expect(win.history.log).toEqual([]);
   });
+
+  it.each(["busy", "failed"])("a handoff with no token: clears #squeak-signin=%s and keeps the note", (word) => {
+    const store = memoryStore({ "squeak-return-to": "/ponds/p1/room" });
+    const win = fakeWindow(`#squeak-signin=${word}`);
+    expect(prepareAddress(win, store)).toEqual({ name: "ponds" });
+    expect(win.location.hash).toBe("#/ponds");
+    expect(store.getItem("squeak-signin-note")).toBe(word);
+    // where the person was stays remembered for the sign-in that follows
+    expect(store.getItem("squeak-return-to")).toBe("/ponds/p1/room");
+    expect(store.getItem("squeak-account-token")).toBeNull();
+  });
+
+  it("ignores any other signin word", () => {
+    const store = memoryStore();
+    prepareAddress(fakeWindow("#squeak-signin=other"), store);
+    expect(store.getItem("squeak-signin-note")).toBeNull();
+  });
 });

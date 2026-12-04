@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createAuth, UNREACHABLE_MESSAGE, type AuthState } from "../src/auth/auth.js";
+import { BUSY_NOTICE, createAuth, FAILED_NOTICE, UNREACHABLE_MESSAGE, type AuthState } from "../src/auth/auth.js";
 import { handoffUrl, readToken, takeHandoffToken } from "../src/auth/session.js";
 import { createRelay } from "../src/relay/client.js";
 import { createFakeRelay } from "./fake-relay.js";
@@ -106,5 +106,37 @@ describe("handoff token", () => {
     expect(takeHandoffToken("#squeak-token=bad&exp=1", store)).toBe(false);
     expect(takeHandoffToken(`#squeak-token=${TOKEN}&exp=${FAR_FUTURE}`, store)).toBe(true);
     expect(readToken(store)).toBe(TOKEN);
+  });
+});
+
+describe("a handoff note and a busy relay", () => {
+  it.each([
+    ["busy", BUSY_NOTICE],
+    ["failed", FAILED_NOTICE],
+  ] as const)("%s: signed out with one sentence, no redirect, shown once", async (word, sentence) => {
+    const { auth, visited, fake } = setup({ "squeak-signin-note": word });
+    await auth.start();
+    expect(auth.state()).toEqual({ status: "signed-out", notice: sentence });
+    expect(visited).toEqual([]);
+    expect(fake.state.requests).toHaveLength(0);
+    await auth.start();
+    expect(auth.state()).toEqual({ status: "signed-out" });
+  });
+
+  it("a stale note never shows once a token exists", async () => {
+    const { auth, storage } = setup({ ...storedToken(), "squeak-signin-note": "busy" });
+    await auth.start();
+    expect(auth.state().status).toBe("signed-in");
+    expect(storage.getItem("squeak-signin-note")).toBeNull();
+  });
+
+  it("a relay that answers 503 busy keeps the session: failed, token kept, never signed out", async () => {
+    const { auth, fake, storage } = setup(storedToken(), { mode: "busy" });
+    await auth.start();
+    expect(auth.state()).toEqual({ status: "failed", message: UNREACHABLE_MESSAGE });
+    expect(readToken(storage)).toBe(TOKEN);
+    fake.state.mode = "up";
+    await auth.start();
+    expect(auth.state().status).toBe("signed-in");
   });
 });
