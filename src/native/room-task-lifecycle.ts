@@ -97,6 +97,8 @@ export function refusal(task: RoomTask, action: TaskAction, ctx: { sessionId?: s
   switch (action) {
     case "unsplit":
       if (!isSplit(task)) return err("That task was not split.");
+      if (task.state === "done" || task.state === "dropped")
+        return err("All sub-tasks ended; there is nothing to undo.");
       if (task.state !== "waiting") return err("That task has already started.");
       return null;
     case "pause":
@@ -234,6 +236,8 @@ export type TaskEvent =
   | { type: "deny" }
   | { type: "claim-allowed" }
   | { type: "drop" }
+  /** Spec 30: every sub-Task of a split Task ended: it ends too, done if any sub-Task finished, else dropped. */
+  | { type: "split-ended"; done: number; total: number }
   | { type: "pause"; at: number }
   | { type: "resume"; now: number }
   | { type: "continue"; now: number }
@@ -305,6 +309,15 @@ export function apply(task: RoomTask, event: TaskEvent): TaskEffect[] {
       return [];
     case "claim-allowed":
       if (task.claim) task.claim.status = "allowed";
+      return [];
+    case "split-ended":
+      if (event.done > 0) {
+        // The ordinary moves (waiting, working, done): the split parent never has a Duck, so nothing else follows.
+        moveTo(task, "working");
+        moveTo(task, "done");
+        task.result = `${event.done} of ${event.total} sub-tasks done`;
+      } else moveTo(task, "dropped");
+      delete task.inLine;
       return [];
     case "drop": {
       const was = task.state;

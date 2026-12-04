@@ -357,6 +357,7 @@ struct SessionDetail: View {
                         }
                 }
                 .onChange(of: model.transcriptPhase, initial: true) { _, _ in markLive() }
+                .onChange(of: model.paging.known) { _, _ in markLive() }
                 .onChange(of: session.key) { _, _ in liveFloor = nil; liveTurnFloor = nil; markLive() }
                 .onChange(of: rowIDs.isEmpty) { _, empty in
                     // Rows arriving into an empty chat start the window at the newest rows, never at a stale row.
@@ -421,7 +422,9 @@ struct SessionDetail: View {
     /// The scroll driver's word on whether the newest end is followed. Reaching it once lets the top page older rows in.
     private func markLive() {
         if model.transcriptPhase != .loading, liveFloor == nil { liveFloor = rows.count }
-        if model.transcriptPhase != .loading, liveTurnFloor == nil { liveTurnFloor = model.timeline(for: session.key).turns.count }
+        if model.transcriptPhase != .loading, liveTurnFloor == nil {
+            liveTurnFloor = TurnFade.floor(held: model.timeline(for: session.key).turns.count, firstReadDone: model.paging.known)
+        }
     }
 
     private func followChanged(_ following: Bool) {

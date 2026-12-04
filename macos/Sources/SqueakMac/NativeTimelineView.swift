@@ -50,7 +50,7 @@ struct NativeTurnsContent<Message: View, Queued: View>: View {
                            stream: turn.id == feed.streamingTurn ? stream : nil,
                            message: message, queuedActions: queuedActions)
                 .equatable()
-                .insertFade(followsEnd && index >= (fadeFrom ?? Int.max))
+                .insertFade(TurnFade.fades(index: index, floor: fadeFrom, followsEnd: followsEnd))
                 .padding(.top, index == 0 ? ChatSpacing.turnToMessage : ChatSpacing.messageToMessage)
                 .id(turn.id)
         }
