@@ -10,6 +10,7 @@ struct RoomSkeletonView: View {
     let reduceMotion: Bool
     @State private var bright = false
     @Environment(\.roomSideInset) private var inset
+    @Environment(\.roomPaneWidth) private var paneWidth
     /// Bars per row (the first is the name), as the mock.
     private static let rows: [[CGFloat]] = [[0.15, 0.9, 0.9], [0.1, 0.9], [0.17, 0.9, 0.9, 0.9], [0.12, 0.9], [0.14, 0.9, 0.9]]
 
@@ -38,7 +39,7 @@ struct RoomSkeletonView: View {
         }
         .opacity(reduceMotion ? 1 : (bright ? 1 : 0.55))
         .padding(.horizontal, inset).padding(.vertical, Space.m)
-        .frame(maxWidth: CGFloat(RoomChannel.columnMax(sideInset: Double(inset))), alignment: .leading)
+        .frame(maxWidth: CGFloat(RoomChannel.columnMax(sideInset: Double(inset), paneWidth: Double(paneWidth))), alignment: .leading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear { if !reduceMotion { withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: true)) { bright = true } } }
         .accessibilityElement(children: .ignore).accessibilityLabel("Loading the Room")

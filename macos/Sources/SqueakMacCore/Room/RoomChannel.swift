@@ -18,6 +18,11 @@ public enum RoomChannel {
     /// The widest the feed and the composer run: the chat's one content width plus the side inset on each side, so the text
     /// column is exactly `Tokens.Workbench.contentWidth` wide in a wide pane.
     public static func columnMax(sideInset: Double) -> Double { Tokens.Workbench.contentWidth + 2 * sideInset }
+    /// The same in a pane `paneWidth` wide (what is left beside the sidebar and an open rail): the text column is
+    /// `ContentColumn.width`, shared with the chat tab, plus the side inset on each side. An unmeasured pane (0) gets the full width.
+    public static func columnMax(sideInset: Double, paneWidth: Double) -> Double {
+        paneWidth > 1 ? ContentColumn.width(available: paneWidth) + 2 * sideInset : columnMax(sideInset: sideInset)
+    }
     /// The composer card's corner radius (the mock's 10).
     public static let composerRadius: Double = 10
     /// A Task's card keeps a bounded surface (8pt radius, 12pt inner inset, 1pt border).

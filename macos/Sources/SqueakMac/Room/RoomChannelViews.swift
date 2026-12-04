@@ -9,6 +9,8 @@ import SwiftUI
 extension EnvironmentValues {
     /// The channel's side inset (24, or 20 in a narrow pane): the header, the rows' text, the dividers and the composer share it.
     @Entry var roomSideInset: CGFloat = CGFloat(RoomChannel.wideInset)
+    /// The Room pane's width beside the sidebar and any open rail (0 until measured): the column shrinks with it (`ContentColumn`).
+    @Entry var roomPaneWidth: CGFloat = 0
 }
 
 private struct RoomSideInsets: ViewModifier {
@@ -22,10 +24,11 @@ private struct RoomSideInsets: ViewModifier {
 private struct RoomColumn: ViewModifier {
     let padded: Bool
     @Environment(\.roomSideInset) private var inset
+    @Environment(\.roomPaneWidth) private var paneWidth
     func body(content: Content) -> some View {
         content
             .padding(.horizontal, padded ? inset : 0)
-            .frame(maxWidth: CGFloat(RoomChannel.columnMax(sideInset: Double(inset))))
+            .frame(maxWidth: CGFloat(RoomChannel.columnMax(sideInset: Double(inset), paneWidth: Double(paneWidth))))
             .frame(maxWidth: .infinity)
     }
 }
