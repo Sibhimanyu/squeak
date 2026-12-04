@@ -142,7 +142,7 @@ export interface Relay {
   changes(token: string, pondId: string, since: number): Promise<ChangesResult>;
   /** Writes one sealed document with the Pond token the Owner's Mac granted: `PUT /doc?path=`. */
   putDoc(pondToken: string, path: string, doc: SealedDoc): Promise<WriteResult>;
-  /** `POST /account/invitations/<id>/join|decline` (assumed route; the invitation lifecycle itself is #126). */
+  /** `POST /account/invitations/<id>/join|decline`, the same route the daemon calls (`src/flotilla/invites-port.ts`). */
   respond(token: string, inviteId: string, answer: "join" | "decline"): Promise<RespondResult>;
   /** Who this token is: `GET /me`. */
   me(token: string): Promise<MeResult>;

@@ -8,7 +8,7 @@ import type { Room } from "./room.js";
 import type { DuckRow, NativeStore } from "./store.js";
 import type { SessionRow } from "./types.js";
 import type { TaskFileRef, TaskFolders } from "./room-task-folder.js";
-import type { TaskDocumentRef, TaskState } from "../shared/room-documents.js";
+import type { TaskDocumentRef, TaskMilestoneCard, TaskState } from "../shared/room-documents.js";
 
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
 export type { TaskState };
@@ -44,7 +44,12 @@ export interface RoomTaskItem extends RoomTask {
   documents?: TaskDocumentRef[];
   /** 19.16 (flag `taskFolder`): the Task folder's files, by name. Additive; absent with none. */
   files?: TaskFileRef[];
+  /** Spec 29: the Task's Milestones as its card draws them (newest last, at most 4 points, "Next: ..." last while a step is open, older ones in `details`). Absent with none. */
+  milestoneCard?: TaskMilestoneCard;
 }
+
+/** What a Task card draws of its Milestones: computed by the daemon, drawn as is by the Mac and the web. */
+export type { TaskMilestoneCard };
 
 export interface TaskThreadRef {
   /** The duck (a pond-level identity); `sessionId` is its current chat, empty when it has not worked yet. */
@@ -138,6 +143,8 @@ export interface RoomTask {
   plan?: { state: "proposed" | "approved"; priorMode?: string };
   /** Spec 29: the Milestones its Duck reached on this Task (plan steps done, pull requests merged, releases), newest last. Additive. */
   milestones?: string[];
+  /** Spec 29: the plan step still open while this Task works, as its "Next: ..." line. Set by RoomTrace; never sent as is (see `milestoneCard`). */
+  nextStep?: string;
   /** Set by Continue: the next turn the chat starts is this Task's, whatever its words. Never sent anywhere. */
   resumedAt?: number;
   createdAt: number;

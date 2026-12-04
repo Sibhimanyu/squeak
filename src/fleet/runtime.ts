@@ -66,6 +66,10 @@ export interface FleetRuntimeOptions {
   pondStreams?: () => Record<string, PondStreamWire[]>;
   /** Each Pond's `memory.unseen` for `/state.pondMemory` (10.3): a plain read of the last host answer. */
   pondMemory?: () => Record<string, PondMemoryWire>;
+  /** Each Pond's unread and mention counts for `/state.deskGlance.rooms` (27.1): a plain read of the last host answer. */
+  roomUnread?: () => Record<string, { unread: number; mentions: number }>;
+  /** Whether the session host answered last time, for the duck's offline mood; absent reads as reachable. */
+  hostReachable?: () => boolean;
   /** The hosted cloud's state for `/state` `.cloud.hosted` (cloud/hosted.ts `HostedView`); absent: no `cloud` key. */
   cloudHosted?: () => unknown;
   /** Squeak's own session host's database (`<support dir>/native.db`); absent: no native chats are seen. */
@@ -162,6 +166,8 @@ export function createFleetRuntime(options: FleetRuntimeOptions): FleetRuntime {
       stateFields: options.stateFields,
       pondStreams: options.pondStreams,
       pondMemory: options.pondMemory,
+      roomUnread: options.roomUnread,
+      hostReachable: options.hostReachable,
       cloudHosted: options.cloudHosted,
       projects: options.projects,
       pondIdOf: options.pondIdOf,

@@ -14,9 +14,9 @@ extension PondsModel {
         let role = chrome.role, can = chrome.can
         let freshness = self.freshness(pond)
         return PondDashboardHeader.make(.init(
-            role: role, hasPond: pond != nil, isLocal: pond.map { $0.sharingState != .shared } ?? true, plainFolder: native(key: key)?.isPlainFolder == true,
+            role: role, owns: chrome.ownsPond, hasPond: pond != nil, isLocal: pond.map { $0.sharingState != .shared } ?? true, plainFolder: native(key: key)?.isPlainFolder == true,
             isRemote: chrome.isRemote, ownerName: pond?.ownerName, people: detail(key: key)?.members.count ?? pond?.memberCount ?? 1,
-            connection: PondConnection.resolve(pond?.connection, freshness: freshness, role: role), connectionLine: pond?.connection?.line, start: chrome.start, canWrite: freshness.canWrite,
+            connection: PondConnection.resolve(pond?.connection, freshness: freshness, owner: chrome.ownsPond), connectionLine: pond?.connection?.line, start: chrome.start, canWrite: freshness.canWrite,
             can: can, startReason: chrome.startReason, checkWorkLine: entry(key)?.checkWork?.line,
             requests: detail(key: key)?.requests ?? [], connectionInfo: pond?.connection))
     }

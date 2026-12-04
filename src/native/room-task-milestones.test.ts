@@ -76,3 +76,33 @@ describe("RoomTasks.addMilestone", () => {
     expect(r.tasks.addMilestone(r.sessionId, "Anything")).toBe(false);
   });
 });
+
+describe("Task card Milestones (spec 29, 29.1)", () => {
+  it("serves the card's points: newest last, at most 4, older ones in Details, Next last while a step is open", () => {
+    const r = rig();
+    r.put({});
+    for (const line of ["Done: a", "Done: b", "Done: c", "Done: d", "Done: e"]) r.tasks.addMilestone(r.sessionId, line);
+    expect(r.tasks.item(r.tasks.get("task:1")!.task).milestoneCard).toEqual({
+      points: ["Done: b", "Done: c", "Done: d", "Done: e"],
+      details: "Done: a\nDone: b\nDone: c\nDone: d\nDone: e",
+    });
+    r.tasks.setNextStep(r.sessionId, "Next: f");
+    expect(r.tasks.item(r.tasks.get("task:1")!.task).milestoneCard).toEqual({
+      points: ["Done: c", "Done: d", "Done: e", "Next: f"],
+      details: "Done: a\nDone: b\nDone: c\nDone: d\nDone: e",
+    });
+  });
+
+  it("has no card without Milestones, and drops Next once the Task is done", () => {
+    const r = rig();
+    r.put({});
+    expect(r.tasks.item(r.tasks.get("task:1")!.task).milestoneCard).toBeUndefined();
+    r.tasks.addMilestone(r.sessionId, "Pull request #4 is merged");
+    r.tasks.setNextStep(r.sessionId, "Next: ship");
+    const task = r.tasks.get("task:1")!.task;
+    expect(r.tasks.item(task).milestoneCard?.points).toEqual(["Pull request #4 is merged", "Next: ship"]);
+    expect(r.tasks.item({ ...task, state: "done" }).milestoneCard).toEqual({ points: ["Pull request #4 is merged"] });
+    expect(r.tasks.setNextStep(r.sessionId, null)).toBe(true);
+    expect(r.tasks.item(r.tasks.get("task:1")!.task).milestoneCard).toEqual({ points: ["Pull request #4 is merged"] });
+  });
+});

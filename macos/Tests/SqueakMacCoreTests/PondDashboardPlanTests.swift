@@ -51,10 +51,10 @@ import Testing
         func line(_ c: PondConnection) -> String { PondDashboardHeader.make(.init(role: .owner, people: 2, connection: c).asDaemon()).stateLine }
         #expect(line(.reconnecting) == "Shared with 2 people \u{00B7} Reconnecting\u{2026}")
         // The Owner's own Mac is never "offline" to the Owner.
-        #expect(PondConnection.of(.offline(line: "x", asOf: nil), role: .owner) == .reconnecting)
-        #expect(PondConnection.of(.offline(line: "x", asOf: nil), role: .member) == .ownerOffline)
-        #expect(PondConnection.of(.refreshing, role: .viewer) == .live)
-        #expect(PondConnection.of(.stale, role: .member) == .reconnecting)
+        #expect(PondConnection.of(.offline(line: "x", asOf: nil), owner: true) == .reconnecting)
+        #expect(PondConnection.of(.offline(line: "x", asOf: nil), owner: false) == .ownerOffline)
+        #expect(PondConnection.of(.refreshing, owner: false) == .live)
+        #expect(PondConnection.of(.stale, owner: false) == .reconnecting)
     }
 
     @Test func memberGetsStartThatAsksTheOwnerAndNoInviteOrGitHub() {

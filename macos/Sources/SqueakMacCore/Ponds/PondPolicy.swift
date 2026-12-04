@@ -198,13 +198,13 @@ public enum PondPermissions {
         public var offersPolicy: Bool
     }
 
-    public static func personMenu(owner: PondCan, you: Bool, connecting: Bool, currentRole: PondRole) -> PersonMenu? {
+    public static func personMenu(owner: PondCan, you: Bool, connecting: Bool, fixed: Bool) -> PersonMenu? {
         guard !you, !connecting else { return nil }
         let roles = owner.allows(.changeRole) ? [PondRole.member, .viewer] : []
         let policy = owner.allows(.setPolicy)
         guard !roles.isEmpty || policy else { return nil }
-        // An Owner row is fixed; the daemon refuses a role change on them and a policy has no effect.
-        guard currentRole != .owner else { return nil }
+        // An Owner row is fixed (the daemon's `fixed`); the daemon refuses a role change on them and a policy has no effect.
+        guard !fixed else { return nil }
         return PersonMenu(roles: roles, offersPolicy: policy)
     }
 

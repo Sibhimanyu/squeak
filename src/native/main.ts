@@ -198,6 +198,7 @@ export async function runHost(supportDir: string): Promise<void> {
     task: {
       has: (sessionId) => tasks.workingTaskOf(sessionId) !== null,
       add: (sessionId, line) => tasks.addMilestone(sessionId, line),
+      next: (sessionId, line) => tasks.setNextStep(sessionId, line),
     },
   }).attach(host);
   workspaces.recover();

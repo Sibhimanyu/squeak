@@ -60,6 +60,19 @@ export class NativeHostClient {
       : {};
   }
 
+  /** Each Pond's unread and @mention counts for `/state.deskGlance.rooms` (19.7); empty when the host has it off. */
+  async roomUnread(): Promise<Record<string, { unread: number; mentions: number }>> {
+    const body = await this.call("GET", "/native/room/unread");
+    const out: Record<string, { unread: number; mentions: number }> = {};
+    if (!Array.isArray(body.ponds)) return out;
+    const n = (v: unknown): number => (typeof v === "number" && v > 0 ? Math.floor(v) : 0);
+    for (const p of body.ponds as Array<Record<string, unknown>>) {
+      const id = p["projectId"];
+      if (typeof id === "string") out[id] = { unread: n(p["unread"]), mentions: n(p["mentions"]) };
+    }
+    return out;
+  }
+
   /** Duck entries each Pond's Memory has gained since the person last opened it (`/state.pondMemory`, 10.3). */
   async memoryUnseen(): Promise<Record<string, PondMemoryWire>> {
     const body = await this.call("GET", "/native/memory-unseen");

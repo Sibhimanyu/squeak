@@ -9,7 +9,7 @@ import type { PondSummary } from "../../../src/shared/shapes.js";
 import { agoLong } from "../../../src/shared/words.js";
 import { initial } from "../format.js";
 import { DEFAULT_POLICY, type PondPolicy } from "../../../src/shared/pond-policy.js";
-import { canOf } from "../pond/can.js";
+import { canOf, isFixedRow } from "../pond/can.js";
 import { firstName } from "../pond/derive.js";
 import type { ActResult, PondInvite, PondPeople, PondPerson, Relay } from "../relay/client.js";
 import { href } from "./parts.js";
@@ -113,7 +113,8 @@ export function PeopleSheet(props: PeopleSheetProps) {
   const owner = people?.members.find((m) => m.role === "owner");
   const ownerFirst = firstName(owner ? shownName(owner) : pond.ownerName);
   // The Pond's own policy (the default until its documents open); the Owner-only people actions are role-only today.
-  const can = canOf(pond.role, props.selfUserId, props.policy ?? DEFAULT_POLICY);
+  const policy = props.policy ?? DEFAULT_POLICY;
+  const can = canOf(pond.role, props.selfUserId, policy);
   const pending = people?.invites.filter((i) => i.state === "pending").length ?? 0;
   const invites = (people?.invites ?? []).filter((i) => i.state !== "joined");
   const countLine = people
@@ -206,7 +207,7 @@ export function PeopleSheet(props: PeopleSheetProps) {
                       {m.name.trim() ? <span class="sub email">{m.email}</span> : null}
                       <span class="sub presence">{lastSeen(now, m)}</span>
                     </span>
-                    {can.changeRole === true && can.removeMember === true && m.role !== "owner" ? (
+                    {can.changeRole === true && can.removeMember === true && !isFixedRow(m.role, m.userId, policy) ? (
                       <span class="actions">
                         <select
                           aria-label={`Role of ${name}`}

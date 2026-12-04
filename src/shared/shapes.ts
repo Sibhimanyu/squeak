@@ -182,3 +182,54 @@ export interface PondStreamWire {
   /** Newest chat activity of its Ducks (epoch ms). */
   lastActiveAt: number;
 }
+
+/**
+ * What the desk's duck is doing (spec 27, slice 27.1): the one mood value `/state.deskGlance.mood` carries. `offline`
+ * is the daemon's own session host being unreachable; a Mac that cannot reach the daemon at all draws offline itself.
+ */
+export type DeskMood = "asleep" | "working" | "needs_you" | "offline" | "finished";
+
+/** One Duck waiting on the person, in the daemon's Needs-you order (`needsYouOrder`). */
+export interface DeskNeedsYouWire {
+  /** The chat's key, to open it. */
+  key: string;
+  title: string | null;
+  duckName: string | null;
+  /** The directory's Pond id; null for a chat in no Pond. */
+  pondId: string | null;
+  reason: "approval" | "question" | "plan" | "looping" | "stalled" | "failed" | "access";
+  urgency: "now" | "whenever";
+  since: string | null;
+  /** The question the chat closes on, when it asked one. */
+  ask: string | null;
+}
+
+/** One Duck working now. */
+export interface DeskWorkingDuckWire {
+  key: string;
+  title: string | null;
+  duckName: string | null;
+  /** The one-line status the row already carries. */
+  line: string | null;
+}
+
+/** The Ducks working in one Pond, newest first; `pondId` null groups chats in no Pond. */
+export interface DeskWorkingPondWire {
+  pondId: string | null;
+  ducks: DeskWorkingDuckWire[];
+}
+
+/** A Pond's Room with something unread; Ponds with nothing unread are not listed. */
+export interface DeskRoomWire {
+  pondId: string;
+  unread: number;
+  mentions: number;
+}
+
+/** `/state.deskGlance`: everything the menu bar popout and the floating duck draw. Surfaces group and sort nothing. */
+export interface DeskGlanceWire {
+  mood: DeskMood;
+  needsYou: DeskNeedsYouWire[];
+  working: DeskWorkingPondWire[];
+  rooms: DeskRoomWire[];
+}

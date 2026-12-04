@@ -405,6 +405,7 @@ export class ThreadHub {
             name: me.name,
             ...this.host.emailField(),
             role: "owner",
+            fixed: true,
             nest: me.nest,
             nestName: me.nest,
             client: me.nest === null ? "web" : "mac",
@@ -490,6 +491,7 @@ export class ThreadHub {
         // Under the name and on hover: the account's email (this Mac's own account for you, else what the document says).
         ...(m.id === me.id ? this.host.emailField() : m.email ? { email: m.email } : {}),
         role: m.role,
+        fixed: isOwnerMember(m),
         nest: m.nest,
         nestName: m.nest,
         client: m.client ?? (m.nest === null ? "web" : "mac"),

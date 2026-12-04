@@ -41,6 +41,23 @@ describe("the People view", () => {
     expect(view.members.every((m) => !m.name.includes("@"))).toBe(true);
   });
 
+  it("says which row is fixed (the Owner's) so no surface compares a role: the host's word, else the role", () => {
+    const view = buildPeople(
+      [
+        member({}),
+        member({ id: "m2", name: "Asha", role: "member", you: false }),
+        member({ id: "m3", name: "Raj", role: "member", you: false, fixed: true }),
+      ],
+      [invite("joined", { email: "bea@example.com", userId: "u2" })],
+    );
+    expect(view.members.map((m) => [m.name, m.fixed])).toEqual([
+      ["Sibhi", true],
+      ["Asha", false],
+      ["Raj", true],
+      ["Bea", false],
+    ]);
+  });
+
   it("draws the host's members and passes the relay's invites through untouched", () => {
     const invites = (["pending", "declined", "expired", "withdrawn"] as const).map((s) => invite(s));
     const view = buildPeople(
@@ -77,6 +94,7 @@ describe("the People view", () => {
       online: false,
       lastSeenAt: null,
       you: false,
+      fixed: false,
       connecting: true,
     });
     // Once the host holds them (same address, any letter case) they are one row, not two.

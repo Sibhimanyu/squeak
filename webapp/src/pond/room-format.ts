@@ -85,6 +85,8 @@ export interface RoomTask {
   files: string[];
   /** 21.15: `proposed` while the Duck's plan waits for approval; null when the Task is not plan-first. */
   planState: "proposed" | "approved" | null;
+  /** 29.1: the Task card's Milestones as the daemon decided them (newest last, "Next: ..." last, older ones in `details`); null with none. */
+  milestones: { points: string[]; details: string | null } | null;
 }
 
 /** One `room` document. `feedSeq` is the cloud's order, which replaces the document's own `seq`. */
@@ -170,6 +172,9 @@ export function readRoomTask(value: unknown): RoomTask | null {
     needsYou: doc.needsYou?.reason.trim() ? doc.needsYou.reason : null,
     files: (doc.files ?? []).map((f) => f.name),
     planState: doc.plan?.state ?? null,
+    milestones: doc.milestoneCard
+      ? { points: doc.milestoneCard.points, details: doc.milestoneCard.details ?? null }
+      : null,
   };
 }
 

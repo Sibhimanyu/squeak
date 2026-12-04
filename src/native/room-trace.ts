@@ -53,7 +53,12 @@ export interface RoomTraceOptions {
   /** 16.2b: a private Duck leaves nothing. Flotilla owns the flag; main.ts injects this one question. Default: none is. */
   isPrivate?: (sessionId: string, projectId: string) => boolean;
   /** A Task's Duck: its Milestones go on the Task card. `has`: the chat holds a working Task; `add` puts a line on its card. */
-  task?: { has(sessionId: string): boolean; add(sessionId: string, line: string): boolean };
+  task?: {
+    has(sessionId: string): boolean;
+    add(sessionId: string, line: string): boolean;
+    /** The open plan step's "Next: ..." line (null when none is open). */
+    next?(sessionId: string, line: string | null): boolean;
+  };
 }
 
 /** One piece of work of one Duck, in memory (a restart starts a new card, never a wrong one). */
@@ -389,6 +394,7 @@ export class RoomTrace {
           this.o.task.add(where.sessionId, await this.word(stepLine(steps[i]!)));
         }
       }
+      this.o.task.next?.(where.sessionId, complete ? null : nextLine(steps[index]!));
       return;
     }
     if (where.turn?.room) return;

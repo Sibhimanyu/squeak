@@ -82,6 +82,8 @@ public struct PondChrome: Sendable, Equatable {
     }
 
     public var isRemote: Bool { access == .remote }
+    /// The person's own Pond, as the daemon's end offer says it (Delete); before the summary arrives, the access.
+    public var ownsPond: Bool { endOffer.map { $0.primary == .delete } ?? (access == .owner) }
     /// Changes and diffs, Files, terminals and Review.
     public var showsCode: Bool { !isRemote }
     /// The branch chip and Create PR.
