@@ -33,6 +33,7 @@ export type TaskAction =
   | "drop"
   | "approve-plan"
   | "plan-mode"
+  | "unsplit"
   | "claim";
 
 export type HandedTo = NonNullable<RoomTask["handedTo"]>;
@@ -73,6 +74,11 @@ export function whoMay(action: string, member: unknown): TaskError | null {
   return null;
 }
 
+/** Spec 30: a Task that was split into sub-Tasks and not un-split: it is the parent and never starts itself. */
+export function isSplit(task: RoomTask): boolean {
+  return !!task.split && !task.split.undone;
+}
+
 const err = (message: string): TaskError => new TaskError(message, 409);
 
 /**
@@ -80,7 +86,16 @@ const err = (message: string): TaskError => new TaskError(message, 409);
  * claim. (A busy Task, one being handed over right now, is the caller's: that is not a property of the Task.)
  */
 export function refusal(task: RoomTask, action: TaskAction, ctx: { sessionId?: string } = {}): TaskError | null {
+  if (isSplit(task) && ["go", "new", "allow", "deny", "reroute", "approve", "plan-mode", "claim"].includes(action)) {
+    return err("That task was split into sub-tasks; undo the split to send it as one.");
+  }
   switch (action) {
+    case "unsplit":
+      if (!isSplit(task)) return err("That task was not split.");
+      if (task.state === "done" || task.state === "dropped")
+        return err("All sub-tasks ended; there is nothing to undo.");
+      if (task.state !== "waiting") return err("That task has already started.");
+      return null;
     case "pause":
       if (task.paused) return err("That task is already paused.");
       if (task.state !== "waiting" && task.state !== "working") return err("That task cannot be paused.");
@@ -142,7 +157,7 @@ export function claimRefusal(task: RoomTask): TaskError | null {
 
 /** Whether an agent's `open_jobs` offers this waiting Task to the chat `sessionId`. */
 export function offerable(task: RoomTask, sessionId: string): boolean {
-  if (task.state !== "waiting" || task.approval || task.paused) return false;
+  if (task.state !== "waiting" || task.approval || task.paused || isSplit(task)) return false;
   if (task.claim && task.claim.status !== "denied" && task.claim.sessionId !== sessionId) return false;
   if (task.claim?.status === "denied" && task.claim.sessionId === sessionId) return false;
   return true;
@@ -150,7 +165,14 @@ export function offerable(task: RoomTask, sessionId: string): boolean {
 
 /** Whether the start line may start this Task now. */
 export function lineable(task: RoomTask): boolean {
-  return !!task.inLine && task.state === "waiting" && !task.paused && !task.proposed && task.claim?.status !== "asking";
+  return (
+    !!task.inLine &&
+    task.state === "waiting" &&
+    !task.paused &&
+    !task.proposed &&
+    !isSplit(task) &&
+    task.claim?.status !== "asking"
+  );
 }
 
 /** A working Task nobody holds a turn for, idle long enough (the chat's own busy state is the caller's to check). */
@@ -181,6 +203,8 @@ export type TaskEvent =
   | { type: "deny" }
   | { type: "claim-allowed" }
   | { type: "drop" }
+  /** Spec 30: every sub-Task of a split Task ended: it ends too, done if any sub-Task finished, else dropped. */
+  | { type: "split-ended"; done: number; total: number }
   | { type: "pause"; at: number }
   | { type: "resume"; now: number }
   | { type: "continue"; now: number }
@@ -250,6 +274,15 @@ export function apply(task: RoomTask, event: TaskEvent): TaskEffect[] {
       return [];
     case "claim-allowed":
       if (task.claim) task.claim.status = "allowed";
+      return [];
+    case "split-ended":
+      if (event.done > 0) {
+        // The ordinary moves (waiting, working, done): the split parent never has a Duck, so nothing else follows.
+        moveTo(task, "working");
+        moveTo(task, "done");
+        task.result = `${event.done} of ${event.total} sub-tasks done`;
+      } else moveTo(task, "dropped");
+      delete task.inLine;
       return [];
     case "drop": {
       const was = task.state;

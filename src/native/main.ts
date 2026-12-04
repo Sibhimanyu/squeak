@@ -40,6 +40,7 @@ import {
   onDeviceTitleCall,
   resolveDeciderHelper,
 } from "./on-device.js";
+import { splitterOver } from "./task-split.js";
 import { haikuFinishWriter } from "./room-finish.js";
 import { backfillSummaries, haikuSummaryWriter } from "./room-handoff-summary.js";
 import { RoomSummariser } from "./room-summary.js";
@@ -179,6 +180,14 @@ export async function runHost(supportDir: string): Promise<void> {
     newBranch: (projectId, text) => starter.newBranch(projectId, text),
     checkBranch: (projectId, branch) => starter.checkBranch(projectId, branch),
     decider,
+    // Spec 30: a plan-first Task may be split once, on this Mac's own model, else Haiku (the same call as chat titles).
+    splitter: splitterOver(() =>
+      onDeviceTitleCall({
+        setting: () => agentSettings.get().deciderModel,
+        helper: () => resolveDeciderHelper({ dirs: deciderHelperDirs(supportDir) }),
+        fallback: (titleCall ??= defaultTitleCall()),
+      }),
+    ),
     onTaskDone: (id) => host.titleTaskDone(id),
     // A Duck that finishes a Task without posting gets its Room message written: on-device, else Haiku.
     finishWriters,
