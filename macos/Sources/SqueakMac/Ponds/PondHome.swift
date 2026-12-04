@@ -79,7 +79,7 @@ struct PondRouteView: View {
                 if case .home(let project) = route {
                     // The Dashboard carries its own ⋯ in its header; only the Room switch (and a waiting Pond's Leave) sit here.
                     if let waiting = pondsModel.pond(key: project), PondStates.isGreyedRow(waiting) {
-                        if pondsModel.chrome(key: project).showsLeave { PondHeaderMenu(key: project, withActions: false).padding(.trailing, Space.xl) }
+                        if pondsModel.chrome(key: project).showsLeave { PondHeaderMenu(key: project).padding(.trailing, Space.xl) }
                     } else if pondsModel.native(key: project) != nil || roomProject(project) != nil {
                         RoomModeSwitch(key: project).padding(.trailing, Space.xl)
                     }
@@ -420,7 +420,7 @@ struct PondSharedHeader: View {
                 }
             },
             // The Dashboard's ⋯ is in its header; the Room and items keep it here.
-            trailing: { if centre.showsPondMenu, centre.switchSelection != .dashboard { PondHeaderMenu(key: key, withActions: true) } })
+            trailing: { if centre.showsPondMenu, centre.switchSelection != .dashboard { PondHeaderMenu(key: key) } })
         .background(WindowDragArea())
         // The bar owns the Pond's roster feed. It used to start only from views that mount once the strip has tabs (the strip
         // itself, the Dashboard, the Room): a chat opened first after a launch (restored, sidebar, deep link) had an empty

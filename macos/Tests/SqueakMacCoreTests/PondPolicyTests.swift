@@ -87,13 +87,12 @@ struct PondPolicyTests {
         let can = PondCan(PondVerdicts(map: ["start-duck": .refused("Ducks start from the Room here.")]))
         let h = PondDashboardHeader.make(.init(role: .member, isRemote: true, ownerName: "Sibhi", start: .own, can: can))
         #expect(h.start == .closed(reason: "Ducks start from the Room here."))
-        #expect(PondDashboardBlocks.emptySentence(can: PondCan(PondVerdicts(map: ["post-room": .allowed, "start-duck": .refused("Ducks start from the Room here.")]))).contains("Room"))
     }
 
     @Test func ownerOnlyMenuItemsReadCan() {
         let refuse = PondCan(PondVerdicts(map: ["rename-pond": .refused(nil), "delete-pond": .allowed, "invite": .refused(nil)]))
         let h = PondDashboardHeader.make(.init(role: .owner, can: refuse))
-        #expect(!h.menu.contains(.rename) && h.menu.contains(.delete) && !h.showsInvite)
+        #expect(!h.menu.map(\.item).contains(.rename) && h.menu.map(\.item).contains(.delete) && !h.showsInvite)
     }
 
     @Test func permissionsPickersAndBodies() {

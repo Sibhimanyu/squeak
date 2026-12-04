@@ -20,11 +20,11 @@ import Testing
         #expect(PondDashboardHeader.make(.init(role: .member, checkWorkLine: "  ").asDaemon()).checkWorkLine == nil)
     }
 
-    @Test func theViewReadsTheCheckWorkLineFromThePlanAndHoldsNoSentenceOfItsOwn() throws {
+    @Test func theHeaderDrawsNoCheckWorkLineAndHoldsNoSentenceOfItsOwn() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/SqueakMac/Ponds")
         let text = try String(contentsOf: dir.appendingPathComponent("PondDashboard.swift"), encoding: .utf8)
-        #expect(text.contains("plan.checkWorkLine"))
+        #expect(!text.contains("checkWorkLine"))
         #expect(!text.contains("No tests found") && !text.contains("Ducks can check"))
     }
 
@@ -37,7 +37,7 @@ import Testing
         #expect(h.showsInvite)
         #expect(h.showsPutOnGitHub)
         #expect(h.closedLine == nil)
-        #expect(h.menu == [.settings, .notebook, .rename, .delete])
+        #expect(h.menu.map(\.item) == [.rename, .changeIcon, .invite, .putOnGitHub, .settings, .notebook, .delete])
     }
 
     @Test func putOnGitHubIsGoneOnceItIsAGitPond() {
@@ -64,7 +64,7 @@ import Testing
         #expect(h.start == .open(label: "Start a duck", help: "Asks Sibhi to start it on their Mac"))
         #expect(!h.showsInvite)
         #expect(!h.showsPutOnGitHub)
-        #expect(h.menu == [.settings, .notebook, .leave])
+        #expect(h.menu.map(\.item) == [.settings, .notebook, .leave])
     }
 
     @Test func viewerHasTheStartButtonClosedWithItsReason() {
@@ -73,8 +73,8 @@ import Testing
         #expect(h.start == .closed(reason: "You can view this Pond. Ask Sibhi to make you a Member."))
         #expect(h.closedLine == "You can view this Pond. Ask Sibhi to make you a Member.")
         #expect(!h.showsInvite)
-        #expect(h.menu.contains(.leave))
-        #expect(!h.menu.contains(.delete))
+        #expect(h.menu.map(\.item).contains(.leave))
+        #expect(!h.menu.map(\.item).contains(.delete))
     }
 
     @Test func aMemberWithoutTheStartCapSeesItClosedNotMissing() {
@@ -86,12 +86,12 @@ import Testing
         for role in [PondRole.member, .viewer] {
             let h = PondDashboardHeader.make(.init(role: role, isRemote: true).asDaemon())
             #expect(!h.showsInvite && !h.showsPutOnGitHub)
-            #expect(!h.menu.contains(.rename) && !h.menu.contains(.delete))
+            #expect(!h.menu.map(\.item).contains(.rename) && !h.menu.map(\.item).contains(.delete))
         }
         // A Pond the directory does not know yet cannot be invited to, renamed or deleted.
         let unknown = PondDashboardHeader.make(.init(role: .owner, hasPond: false, plainFolder: true).asDaemon())
         #expect(!unknown.showsInvite)
-        #expect(unknown.menu == [.settings, .notebook])
+        #expect(unknown.menu.map(\.item) == [.settings, .notebook])
         #expect(unknown.showsPutOnGitHub)
     }
 
@@ -137,32 +137,6 @@ import Testing
         #expect(s.open.map(\.id) == ["a", "b"])
     }
 
-    // MARK: Blocks
-
-    @Test func emptyPondShowsOnlyTheGuide() {
-        let b = PondDashboardBlocks.of(needsYou: 0, ducks: PondDuckSections.build([]), latest: 0)
-        #expect(b == PondDashboardBlocks(needsYou: false, ducks: false, closed: false, latest: false, emptyGuide: true))
-    }
-
-    @Test func blocksAppearOnlyWhenTheyHaveSomething() {
-        let ducks = PondDuckSections.build([row("a"), row("z", open: false)])
-        let b = PondDashboardBlocks.of(needsYou: 2, ducks: ducks, latest: 3)
-        #expect(b.needsYou && b.ducks && b.closed && b.latest && !b.emptyGuide)
-        let quiet = PondDashboardBlocks.of(needsYou: 0, ducks: PondDuckSections.build([row("a")]), latest: 0)
-        #expect(!quiet.needsYou && quiet.ducks && !quiet.closed && !quiet.latest)
-    }
-
-    @Test func onlyClosedDucksStillCountAsNotEmpty() {
-        let b = PondDashboardBlocks.of(needsYou: 0, ducks: PondDuckSections.build([row("z", open: false)]), latest: 0)
-        #expect(!b.emptyGuide && !b.ducks && b.closed)
-    }
-
-    @Test func emptySentenceIsOneSentencePerRole() {
-        for role in [PondRole.owner, .member, .viewer] {
-            #expect(!PondDashboardBlocks.emptySentence(can: .daemon(role)).isEmpty)
-        }
-    }
-
     // MARK: Needs you
 
     @Test func ownerSeesDucksTaskApprovalsMemberSeesOwnWaitingTaskAsWords() {
@@ -183,18 +157,5 @@ import Testing
         var r = row("x", .failed, needs: true)
         r.failed = true; r.failureText = "out of credit"
         #expect(PondDashboardNeedsYou.build(rows: [r], tasks: [], role: .owner, ownerName: nil, can: .daemon(.owner)).first?.line == "Failed: out of credit")
-    }
-
-    // MARK: Latest in the Room
-
-    @Test func latestKeepsTheLastThreeRoomLinesOldestFirst() {
-        func post(_ seq: Int, _ text: String, kind: RoomPostKind = .message, level: RoomLevel = .room) -> RoomPost {
-            RoomPost(seq: seq, id: "p\(seq)", author: RoomAuthor(kind: .person, name: "Asha"), kind: kind, level: level, text: text, at: Int64(seq) * 1000)
-        }
-        let posts = [post(1, "one"), post(2, "two\nsecond line"), post(3, "agent chatter", level: .agents), post(4, "  "), post(5, "working", kind: .working),
-                     post(6, "three"), post(7, "four")]
-        let lines = PondLatest.build(posts)
-        #expect(lines.map(\.text) == ["two", "three", "four"])
-        #expect(PondLatest.build([]).isEmpty)
     }
 }

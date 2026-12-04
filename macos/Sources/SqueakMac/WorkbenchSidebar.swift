@@ -459,13 +459,19 @@ struct WorkbenchSidebar: View {
                     Button(entry?.hidden == true ? "Unhide pond" : "Hide pond") { savePrefs(key, hidden: !(entry?.hidden == true)) }
                     Button("Pond settings…") { openSettings(key) }
                     Button("Clean up disk…") { DiskCleanupCenter.shared.open(pondId: native.id, pondName: name) }
-                    if let pond = pondsModel.pond(key: key) { Button(pond.endOffer.words.menu) { endFor = key } }
+                    if let pond = pondsModel.pond(key: key) {
+                        Divider()
+                        Button(pond.endOffer.words.menu, role: .destructive) { endFor = key }.disabled(pond.endOffer.blockedBy != nil).help(pond.endOffer.blockedBy ?? "")
+                    }
                 } else if entry != nil {
                     // A joined pond has no folder here: it can be labelled, hidden and opened, with its own id as the key.
                     Button("Labels…") { labelsFor = key }
                     Button(entry?.hidden == true ? "Unhide pond" : "Hide pond") { savePrefs(key, hidden: !(entry?.hidden == true)) }
                     Button("Pond settings…") { openSettings(key) }
-                    if let pond = pondsModel.pond(key: key) { Button(pond.endOffer.words.menu) { endFor = key } }
+                    if let pond = pondsModel.pond(key: key) {
+                        Divider()
+                        Button(pond.endOffer.words.menu, role: .destructive) { endFor = key }.disabled(pond.endOffer.blockedBy != nil).help(pond.endOffer.blockedBy ?? "")
+                    }
                 }
             }
             if !projectFolded && sidebarStreams {
