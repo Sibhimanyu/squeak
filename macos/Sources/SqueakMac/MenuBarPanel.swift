@@ -80,7 +80,11 @@ final class MenuBarController: NSObject {
         }
         refresh(model: model)
         track(model: model)
-        model.dismissMenuBar = { [weak self] in self?.close() }
+        // One close for both anchors: the popout under the icon and the one beside the floating duck.
+        model.dismissMenuBar = { [weak self] in
+            self?.close()
+            DuckPopoutController.shared.close()
+        }
         // The awake countdown beside the duck, kept current from launch.
         awakeTask = Task { await model.pollAwake() }
     }
@@ -114,6 +118,7 @@ final class MenuBarController: NSObject {
 
     func open() {
         HeresayBridge.screen("Menu-bar panel")
+        DuckPopoutController.shared.close()
         guard let button = item?.button, let buttonWindow = button.window else { return }
         let panel = self.panel ?? makePanel()
         self.panel = panel

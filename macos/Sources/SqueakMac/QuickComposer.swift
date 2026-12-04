@@ -667,6 +667,8 @@ struct QuickComposerView: View {
             let r = await model.send(outgoing, to: key, mode: mode)
             if state.endSend(of: text, to: key, epoch: epoch, result: r) {
                 model.tips.noteComposerUse()
+                // A reply that follows within seconds shows in the floating duck's bubble (27.11).
+                FloatingDuckController.shared.noteQuickSend(key: key.hostSessionId)
                 if state.epoch == epoch { state.images.clear() }
                 try? await Task.sleep(for: .milliseconds(900))
                 // Closes only the composer this send was made from, not one reopened since.

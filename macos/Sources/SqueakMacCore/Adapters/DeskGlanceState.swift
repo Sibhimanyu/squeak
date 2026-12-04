@@ -92,12 +92,45 @@ public struct DeskGlanceState: Decodable, Sendable, Equatable {
         }
     }
 
+    /// A Duck's reply that just landed (the daemon keeps one for a minute): the floating duck's bubble shows it when it
+    /// follows a Quick message. `text` is the daemon's choice of words, drawn as sent.
+    public struct Reply: Decodable, Sendable, Equatable {
+        public var key: String
+        public var title: String?
+        public var duckName: String?
+        public var text: String
+        public var at: Date
+
+        enum CodingKeys: String, CodingKey { case key, title, duckName, text, at }
+
+        public init(key: String, title: String? = nil, duckName: String? = nil, text: String, at: Date) {
+            self.key = key
+            self.title = title
+            self.duckName = duckName
+            self.text = text
+            self.at = at
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            key = try c.decode(String.self, forKey: .key)
+            text = try c.decode(String.self, forKey: .text)
+            guard let when = c.lenient(String.self, .at).flatMap(DaemonDate.parse) else {
+                throw DecodingError.dataCorruptedError(forKey: .at, in: c, debugDescription: "no time")
+            }
+            at = when
+            title = c.lenient(String.self, .title)
+            duckName = c.lenient(String.self, .duckName)
+        }
+    }
+
     public var mood: DeskMood
     public var needsYou: [NeedsYou]
     public var working: [WorkingPond]
     public var rooms: [Room]
+    public var replies: [Reply]
 
-    enum CodingKeys: String, CodingKey { case mood, needsYou, working, rooms }
+    enum CodingKeys: String, CodingKey { case mood, needsYou, working, rooms, replies }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -105,9 +138,11 @@ public struct DeskGlanceState: Decodable, Sendable, Equatable {
         needsYou = (c.lenient([Failable<NeedsYou>].self, .needsYou) ?? []).compactMap(\.value)
         working = (c.lenient([Failable<WorkingPond>].self, .working) ?? []).compactMap(\.value)
         rooms = (c.lenient([Failable<Room>].self, .rooms) ?? []).compactMap(\.value)
+        replies = (c.lenient([Failable<Reply>].self, .replies) ?? []).compactMap(\.value)
     }
 
-    public init(mood: DeskMood = .asleep, needsYou: [NeedsYou] = [], working: [WorkingPond] = [], rooms: [Room] = []) {
+    public init(mood: DeskMood = .asleep, needsYou: [NeedsYou] = [], working: [WorkingPond] = [], rooms: [Room] = [], replies: [Reply] = []) {
+        self.replies = replies
         self.mood = mood
         self.needsYou = needsYou
         self.working = working

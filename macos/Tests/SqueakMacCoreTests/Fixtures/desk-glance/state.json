@@ -65,6 +65,15 @@
         "unread": 2,
         "mentions": 0
       }
+    ],
+    "replies": [
+      {
+        "key": "f",
+        "title": "Chat f",
+        "duckName": "Tilly",
+        "text": "Sunrise it is. Updated the card.",
+        "at": "2026-12-03T11:59:50.000Z"
+      }
     ]
   }
 }

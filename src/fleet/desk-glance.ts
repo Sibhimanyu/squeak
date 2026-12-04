@@ -1,5 +1,11 @@
 import { needsYouOrder } from "../shared/chat-status.js";
-import type { DeskGlanceWire, DeskNeedsYouWire, DeskRoomWire, DeskWorkingPondWire } from "../shared/shapes.js";
+import type {
+  DeskGlanceWire,
+  DeskNeedsYouWire,
+  DeskReplyWire,
+  DeskRoomWire,
+  DeskWorkingPondWire,
+} from "../shared/shapes.js";
 import { deriveDuckState, deskMoodOf } from "./duck-mood.js";
 import { classifySession } from "./notice-log.js";
 import type { AttentionItem, FleetSession } from "./types.js";
@@ -13,6 +19,13 @@ import type { AttentionItem, FleetSession } from "./types.js";
 
 /** Rows per list: the popout is a glance, not an inbox. */
 export const DESK_LIST_LIMIT = 20;
+
+/** A reply stays on the glance this long after its turn ended; the Mac decides which one a Quick message gets. */
+export const DESK_REPLY_WINDOW_MS = 60_000;
+/** The bubble is a glance: a reply is clipped to this many characters. */
+export const DESK_REPLY_CHARS = 140;
+/** The observers' stand-in when a finished turn had no text to show. */
+const NO_REPLY_TEXT = "Turn finished";
 
 /** A Pond's unread and @mention counts, as the host's `/native/room/unread` reports them. */
 export type RoomUnreadByPond = Record<string, { unread: number; mentions: number }>;
@@ -76,6 +89,22 @@ export function deskGlanceOf(input: DeskGlanceInput): DeskGlanceWire {
     .sort((a, b) => b.mentions - a.mentions || b.unread - a.unread || a.pondId.localeCompare(b.pondId))
     .slice(0, DESK_LIST_LIMIT);
 
+  const replies: DeskReplyWire[] = [];
+  for (const session of active) {
+    const at = Date.parse(session.lastActivityAt);
+    const text = session.detail?.replace(/\s+/g, " ").trim();
+    if (session.state !== "finished" || session.asks || !text || text === NO_REPLY_TEXT) continue;
+    if (!Number.isFinite(at) || nowMs - at > DESK_REPLY_WINDOW_MS || at > nowMs) continue;
+    replies.push({
+      key: session.key,
+      title: session.title ?? null,
+      duckName: session.duckName ?? null,
+      text: text.length > DESK_REPLY_CHARS ? `${text.slice(0, DESK_REPLY_CHARS - 1).trimEnd()}…` : text,
+      at: session.lastActivityAt,
+    });
+  }
+  replies.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+
   return {
     mood: deskMoodOf(deriveDuckState([...active], [...input.attention], nowMs), input.hostReachable),
     needsYou: needsYouOrder(waiting, (w) => ({ urgency: w.urgency, since: w.since ?? undefined })).slice(
@@ -84,5 +113,6 @@ export function deskGlanceOf(input: DeskGlanceInput): DeskGlanceWire {
     ),
     working,
     rooms,
+    replies: replies.slice(0, 5),
   };
 }

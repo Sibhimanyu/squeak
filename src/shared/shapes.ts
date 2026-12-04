@@ -226,10 +226,23 @@ export interface DeskRoomWire {
   mentions: number;
 }
 
+/** A Duck's reply that just landed: the floating duck's bubble shows it when it follows a Quick message (27.11). */
+export interface DeskReplyWire {
+  key: string;
+  title: string | null;
+  duckName: string | null;
+  /** The reply's own words, clipped; the daemon decides what to show. */
+  text: string;
+  /** When the turn ended. */
+  at: string;
+}
+
 /** `/state.deskGlance`: everything the menu bar popout and the floating duck draw. Surfaces group and sort nothing. */
 export interface DeskGlanceWire {
   mood: DeskMood;
   needsYou: DeskNeedsYouWire[];
   working: DeskWorkingPondWire[];
   rooms: DeskRoomWire[];
+  /** Replies that landed in the last minute, newest first; the Mac matches one to the Quick message it just sent. */
+  replies: DeskReplyWire[];
 }
