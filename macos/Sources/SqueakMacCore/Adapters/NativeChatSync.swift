@@ -3,8 +3,9 @@ import Foundation
 /// Keeps an open native chat honest when its event stream goes quiet or dies (a host restart, a half-open socket).
 /// Pure decisions, so the clock is a parameter and tests need no sleeping.
 ///
-/// - After a send, silence for `postSendSilence` (3 s) forces a reconnect and a refetch (once per send).
-/// - While the chat is working or a send is recent, the host's status/seq is compared every `pollEvery` (10 s).
+/// - After a send, silence for `postSendSilence` (3 s) forces a reconnect (once per send).
+/// - While the chat is working or a send is recent, the host is asked every `pollEvery` (10 s; every 3 s until the turn's first
+///   agent row): its record is read and the timeline resumed after its last seq.
 public struct NativeSyncWatchdog: Equatable, Sendable {
     public enum Action: Equatable, Sendable { case none, reconnect, poll }
 
@@ -62,11 +63,6 @@ public struct NativeSyncWatchdog: Equatable, Sendable {
             return .poll
         }
         return .none
-    }
-
-    /// The poll's verdict: does what the host says differ from what the Mac holds?
-    public static func mismatch(hostStatus: String, hostLastSeq: Int, status: String?, lastSeq: Int) -> Bool {
-        hostStatus != status || hostLastSeq > lastSeq
     }
 }
 

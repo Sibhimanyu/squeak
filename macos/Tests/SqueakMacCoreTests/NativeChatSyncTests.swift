@@ -70,8 +70,6 @@ import Testing
         #expect(w.tick(at: t0.addingTimeInterval(9)) == .none)
         #expect(w.tick(at: t0.addingTimeInterval(10)) == .poll)
         #expect(w.tick(at: t0.addingTimeInterval(15)) == .none)
-        #expect(NativeSyncWatchdog.mismatch(hostStatus: "idle", hostLastSeq: 5, status: "working", lastSeq: 4))
-        #expect(!NativeSyncWatchdog.mismatch(hostStatus: "idle", hostLastSeq: 5, status: "idle", lastSeq: 5))
         var idle = NativeSyncWatchdog()
         idle.noteStatus("idle")
         #expect(idle.tick(at: t0.addingTimeInterval(60)) == .none)

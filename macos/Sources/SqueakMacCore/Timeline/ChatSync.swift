@@ -4,7 +4,7 @@ import Foundation
 /// One value is bound to one chat. The production one is `NativeChatSyncSource`; tests use it over a scripted host.
 public protocol ChatSyncSource: Sendable {
     /// A page of the chat's log (`since` a seq, or the newest `turns`, or the `turns` before `before`). Throws for a host
-    /// that has no timeline route (`AdapterError.http(404)`), or for one that is down.
+    /// that is down or does not answer the route.
     func timeline(since: Int?, turns: Int?, before: Int?) async throws -> TimelinePage
     /// What opens under tool rows (output, diffs) for the turns from the message `fromPromptSeq` on; nil when it cannot be read.
     func details(fromPromptSeq: Int) async -> [String: ToolDetail]?
@@ -60,9 +60,8 @@ public final class ChatTimelineCache {
 @MainActor
 public final class ChatSync {
     /// What moved. `.timeline`: the rows may have changed (publish). `.event`: the same, from a stream event (also push the
-    /// streaming text, forced). `.delta`: only the streaming text moved (push it, unforced). `.hostLacksTimeline`: the host
-    /// answered 404/400 for the route, so the chat must use the legacy path.
-    public enum Change: Equatable, Sendable { case timeline, event, delta, hostLacksTimeline }
+    /// streaming text, forced). `.delta`: only the streaming text moved (push it, unforced).
+    public enum Change: Equatable, Sendable { case timeline, event, delta }
 
     /// A first read that failed is read again this many times, spaced `attempt * retrySpacing` seconds.
     public static let maxRetries = 5
@@ -80,8 +79,6 @@ public final class ChatSync {
     public private(set) var details: [String: ToolDetail] = [:]
     public private(set) var olderLoading = false
     public private(set) var olderError: String?
-    /// The host has no timeline route (an older one).
-    public private(set) var hostLacksTimeline = false
     public var onChange: (@MainActor (Change) -> Void)?
 
     private let source: any ChatSyncSource
@@ -123,26 +120,21 @@ public final class ChatSync {
 
     // MARK: Opening and resuming
 
-    /// The first read of the chat's log; false when the host has no timeline (an older one), which sends the chat down the
-    /// old path. A read that failed returns true and is read again by itself.
-    public func open() async -> Bool {
-        switch await start() {
-        case .ready: return true
-        case .lacksTimeline: return false
-        case .failed: scheduleRetry(); return true
-        }
+    /// The first read of the chat's log. A read that failed (the host down, busy, or answering 404) is read again by itself.
+    public func open() async {
+        if await start() == .failed { scheduleRetry() }
     }
 
     /// Reads what the timeline is missing after `lastSeq` (a reconnect, a poll, a gap). Duplicates change nothing.
     public func resync() async {
         guard !closed else { return }
-        guard ready || timeline.hasBaseline else { _ = await open(); return }
+        guard ready || timeline.hasBaseline else { await open(); return }
         guard let page = try? await source.timeline(since: timeline.lastSeq, turns: nil, before: nil), !closed else { return }
         // The host's log is behind this Mac's (its database was reset): what is held is from a log that no longer exists.
         if page.lastSeq < timeline.lastSeq {
             timeline = TurnTimeline()
             ready = false
-            _ = await open()
+            await open()
             return
         }
         timeline.load(page.events)
@@ -222,7 +214,7 @@ public final class ChatSync {
 
     // MARK: Internals
 
-    private enum Start { case ready, lacksTimeline, failed }
+    private enum Start { case ready, failed }
 
     private func start() async -> Start {
         do {
@@ -237,15 +229,10 @@ public final class ChatSync {
             fillEmptyView()
             scheduleDetails()
             return .ready
-        } catch let e as AdapterError {
-            if case .http(let code) = e, code == 404 || code == 400 {
-                hostLacksTimeline = true
-                emit(.hostLacksTimeline)
-                return .lacksTimeline
-            }
-            // Anything else (the host is down for a moment, a slow read): try again shortly, never leave the chat blank.
+        } catch {
+            // The host is down for a moment, a slow read, a route that is not up yet: try again shortly, never leave the chat blank.
             return .failed
-        } catch { return .failed }
+        }
     }
 
     /// A first read that failed is read again (a few times, spaced) until the chat has its baseline. One chain at a time.

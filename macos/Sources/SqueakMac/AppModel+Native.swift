@@ -52,10 +52,8 @@ final class NativeChatModel {
     /// Runs the action that failed again; set only for a failure on the host's side.
     var retry: (() -> Void)?
     /// The queue stack above the composer: the host's queued messages and steers in flight, and this Mac's own sends
-    /// that it has not listed yet (NativePending.swift). Replaces the plain queue read.
+    /// that it has not listed yet (NativePending.swift). `live` owns it; this is the observable copy the views read.
     var pending = NativePendingStack()
-    /// The host announces `pending` events itself (a newer host): then a bare `queue` frame needs no read.
-    @ObservationIgnored var hostSendsPending = false
     /// A queued message being edited (held on the host), so it is released if the chat is left.
     var editingPendingId: String?
     /// A quiet line under the composer: a refusal in the host's own words, never a raw error.
@@ -81,37 +79,31 @@ final class NativeChatModel {
     var modeOverride: ComposerMode?
     /// Bumped when a preset is recorded for the chat, so the model menu re-reads which preset it is on.
     var presetTick = 0
-    /// Newest message seq the stream delivered for the open chat.
-    @ObservationIgnored var lastSeq = 0
-    /// When Send was pressed for the turn being timed (logged: accepted, first event, first agent row).
-    @ObservationIgnored var sendStart: ContinuousClock.Instant?
-    @ObservationIgnored var firstEventLogged = false
-    @ObservationIgnored var refreshTask: Task<Void, Never>?
-    /// The step the stream says the model is on, and the transcript's steps it is shown after (SqueakMacCore `NativeLiveState`).
-    @ObservationIgnored var liveStep: ActivityStep?
-    @ObservationIgnored var refreshAgain = false
-    /// Silence after a send, and the safety poll (SqueakMacCore `NativeSyncWatchdog`).
-    @ObservationIgnored var watchdog = NativeSyncWatchdog()
-    /// Set by the watchdog: drop the stream and open it again from the newest seq.
-    @ObservationIgnored var forceReconnect = false
-    @ObservationIgnored var cutStream: (() -> Void)?
-    /// The open chat's feed, kept in step with the host by `sync` (SqueakMacCore `ChatSync`). `timeline` and `details` are the
-    /// observable copies the views read; `sync` publishes them on every change.
+    /// What follows the open chat: the stream, the host's record, the card, the queue, the timeline (SqueakMacCore `ChatLive`).
+    /// `info`, `card`, `pending`, `timeline` and `details` are the observable copies the views read; `live` publishes them
+    /// on every change.
+    @ObservationIgnored var live: ChatLive?
     var timeline = TurnTimeline()
     var details: [String: ToolDetail] = [:]
-    @ObservationIgnored var sync: ChatSync?
-    /// The host has no timeline route (an older one): chats use the transcript and activity reads. Kept until the app restarts.
-    @ObservationIgnored var hostLacksTimeline = false
     /// What this Mac last held of each chat's log, so reopening a chat paints at once and the stream only catches up.
     @ObservationIgnored let timelineCache = ChatTimelineCache()
+    /// The open chat's timeline sync (the one `live` drives).
+    var sync: ChatSync? { live?.sync }
+    /// Newest message seq the stream delivered for the open chat.
+    var lastSeq: Int { live?.lastSeq ?? 0 }
 
-    /// A chat that is not the open one drops its sync; the one that opens paints what this Mac last held of it.
+    /// A chat that is not the open one drops its live; the one that opens paints what this Mac last held of it.
     func restoreTimeline(for key: SessionKey) {
         guard self.key != key || sync?.timeline.turns.isEmpty ?? true else { return }
-        sync?.close()
-        sync = nil
+        live?.close()
+        live = nil
         timeline = timelineCache[key] ?? TurnTimeline()
         details = [:]
+    }
+
+    /// Changes the queue stack through `live` (which owns it), or directly when no chat is being followed.
+    func updatePending(_ body: (inout NativePendingStack) -> Void) {
+        if let live { live.updatePending(body) } else { body(&pending) }
     }
 
     var mode: ComposerMode? {
@@ -120,15 +112,14 @@ final class NativeChatModel {
 
     func reset(_ key: SessionKey?) {
         if self.key != key, let key { restoreTimeline(for: key) }
-        self.key = key; info = nil; card = nil; stream.clear(); retry = nil; pending.reset(); hostSendsPending = false; editingPendingId = nil; note = nil; queueNote = nil
+        self.key = key; info = nil; card = nil; stream.clear(); retry = nil; pending.reset(); editingPendingId = nil; note = nil; queueNote = nil
         busy = false; flow = nil; modeOverride = nil; rules = nil; rulesNote = nil
     }
 
-    func show(requests: [NativeRequest], agent: String) {
-        let next = NativeCards.card(for: requests, agent: agent)
-        guard next?.id != card?.id else { return }
+    /// What `live` says its card is now: a new request opens its question flow; a card that went leaves the flow as it was.
+    func take(card next: NativeCard?) {
         card = next
-        flow = next.flatMap { $0.kind == .question ? NativeQuestionFlow(texts: $0.questionTexts) : nil }
+        if let next { flow = next.kind == .question ? NativeQuestionFlow(texts: next.questionTexts) : nil }
     }
 }
 
@@ -142,8 +133,9 @@ extension AppModel {
 
     // MARK: Live
 
-    /// Runs while a native chat is on screen (the view's `.task`): reads what the host knows, then follows the
-    /// stream. It ends with the task, so a chat that is not visible holds no connection.
+    /// Runs while a native chat is on screen (the view's `.task`): follows the chat through `ChatLive` (reads what the host
+    /// knows, then the stream) and publishes what it says. It ends with the task, so a chat that is not visible holds no
+    /// connection.
     func runNativeChat(_ s: HostSession) async {
         let key = s.key
         native.reset(key)
@@ -166,190 +158,46 @@ extension AppModel {
             }
         }
         defer { keepAlive.cancel() }
-        await refreshNative(s)
-        // The feed is the host's timeline; a host that has none (an older one) keeps the transcript and activity reads.
-        let timelineMode = await startNativeTimeline(s) && !native.hostLacksTimeline
-        if !timelineMode {
-            await broker.refreshTranscript()
-            await refreshActivity()
+        let live = ChatLive(
+            key: key, agent: agentName(s), source: NativeChatLiveSource(adapter: nativeAdapter, host: nativeHost, session: s),
+            sync: ChatSync(key: key, source: NativeChatSyncSource(adapter: nativeAdapter, host: nativeHost, session: s), cache: native.timelineCache),
+            log: { AppLog.timing($0) })
+        live.onChange = { [weak self, weak live] change in
+            guard let self, let live, native.live === live else { return }
+            publish(change, of: live, for: s)
         }
-        if chatModels.isEmpty { chatModels = await client.chatModels() }
-        guard let hostId = NativeSessionId(key: key) else { return }
-        let newest = (try? await nativeHost.messages(id: hostId, before: nil, limit: 1))?.last?.seq ?? 0
-        var live = NativeLiveState()
-        // The host repeats a status frame whenever the context count moves (each model step); only a real change
-        // costs a read of the chat's info and a catalog refresh.
-        var lastStatus: String?
-        native.watchdog = NativeSyncWatchdog()
-        native.lastSeq = newest
-        native.forceReconnect = false
-        // The stream reconnects by itself on EOF, error or silence; this loop also reopens it when the watchdog says
-        // a send went unanswered, and polls the host's status/seq as a safety net while the chat is working.
-        let ticker = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(1))
-                guard !Task.isCancelled, let self, native.key == key else { return }
-                // A queued send the host never listed (it was taken in first) must not sit as a card for good.
-                if native.pending.hasStale(now: Date()) { native.pending.prune(now: Date()) }
-                switch native.watchdog.tick(at: Date()) {
-                case .none: break
-                case .reconnect:
-                    native.forceReconnect = true
-                    native.cutStream?()
-                case .poll:
-                    guard let session = try? await nativeHost.session(id: hostId) else { continue }
-                    // The host's own word reaches the dock and the Stop button whatever the catalog says.
-                    if native.key == key { native.info = session }
-                    if timelineMode {
-                        // The safety net is the timeline's own resume: whatever it is missing after its last seq, idempotently.
-                        await resyncTimeline(s)
-                        continue
-                    }
-                    let newestSeq = (try? await nativeHost.messages(id: hostId, before: nil, limit: 1))?.last?.seq ?? 0
-                    if NativeSyncWatchdog.mismatch(hostStatus: session.status, hostLastSeq: newestSeq, status: native.watchdog.status, lastSeq: native.lastSeq) {
-                        native.forceReconnect = true
-                        native.cutStream?()
-                    }
-                }
+        native.live = live
+        Task { await refreshNativeRules(s) }
+        Task { if chatModels.isEmpty { chatModels = await client.chatModels() } }
+        defer { live.close() }
+        await live.run()
+    }
+
+    /// Puts what `ChatLive` changed where the screens read it.
+    private func publish(_ change: ChatLive.Change, of live: ChatLive, for s: HostSession) {
+        switch change {
+        case .info: if let info = live.info { native.info = info }
+        case .card: native.take(card: live.card)
+        case .pending: native.pending = live.pending
+        case .timeline(let c): publishTimeline(c, of: live.sync)
+        case .nudgeBroker: Task { await broker.nudge() }
+        case .observe(let o):
+            switch o {
+            case .message(let seq, let role): noteOptimistic(s.key) { $0.observe(message: seq, role: role) }
+            case .status(let state): noteOptimistic(s.key) { $0.observe(status: state) }
             }
-        }
-        defer { ticker.cancel(); native.cutStream?(); native.cutStream = nil }
-        var resumeAfter = newest
-        var reconnects = 0
-        outer: while !Task.isCancelled && native.key == key {
-        native.forceReconnect = false
-        native.watchdog.noteReconnect(at: Date())
-        if reconnects > 0 {
-            AppLog.timing("native stream reconnect #\(reconnects) after seq \(resumeAfter)")
-            // A restarted host has no warm runner: ask for one again, so the next send is not a cold start.
-            Task { await nativeAdapter.warm(s) }
-        }
-        reconnects += 1
-        if resumeAfter != newest { await refetchNative(s) }
-        let source = timelineMode
-            ? nativeAdapter.events(for: s, after: resumeAfter, timelineAfter: native.sync?.timeline.lastSeq ?? 0)
-            : nativeAdapter.events(for: s, after: resumeAfter)
-        let events = AsyncStream<NativeEvent> { c in
-            let pump = Task { for await e in source { c.yield(e) }; c.finish() }
-            native.cutStream = { pump.cancel(); c.finish() }
-            c.onTermination = { _ in pump.cancel() }
-        }
-        for await event in events {
-            if Task.isCancelled || native.key != key { break outer }
-            native.watchdog.noteEvent(at: Date())
-            if let t0 = native.sendStart, !native.firstEventLogged {
-                native.firstEventLogged = true
-                AppLog.timing("send first event \(Self.ms(since: t0)) ms")
-            }
-            if case .status(let st) = event { native.watchdog.noteStatus(st) }
-            if case .message(let m) = event {
-                native.lastSeq = max(native.lastSeq, m.seq)
-                if m.role != "user", native.watchdog.awaitingAgentRow {
-                    native.watchdog.noteAgentRow()
-                    if let t0 = native.sendStart { AppLog.timing("send first agent row \(Self.ms(since: t0)) ms"); native.sendStart = nil }
-                }
-                noteOptimistic(key) { $0.observe(message: m.seq, role: m.role == "user" ? .user : .assistant) }
-            }
-            if case .status(let st) = event {
-                // The host's word reaches the working line and Stop at once, not only after the info read below (which can fail).
-                if native.info != nil, native.info?.status != st { native.info?.status = st }
-                noteOptimistic(key) { $0.observe(status: Self.sessionState(hostStatus: st)) }
-            }
-            if let change = event.pendingChange {
-                native.hostSendsPending = true
-                native.pending.apply(change)
-                // A steer taken in is a plain transcript row now: read it so it shows at once.
-                if case .remove(_, true, _) = change, !timelineMode { scheduleNativeRefresh() }
-            }
-            let effect = live.apply(event)
-            if timelineMode {
-                // The feed is one ordered log: an event into the reducer, and from there onto the screens.
-                switch event {
-                case .timeline(let e): await applyTimelineEvent(e, s)
-                case .replyDelta(let d): applyReplyDelta(d, s)
-                case .connected, .reset: await resyncTimeline(s)
-                default: break
-                }
-            } else {
-                if live.liveStep != native.liveStep {
-                    native.liveStep = live.liveStep
-                    if lastChat == key, !demoMode { showLiveStep() }
-                }
-                if case .delta = event { native.stream.push(live.streamingText) } else { native.stream.push(live.streamingText, force: true) }
-            }
-            switch event {
-            case .request, .requestResolved, .connected, .reset:
-                // After a reset or a reconnect the held requests are cleared and the host re-sends the live ones.
-                native.show(requests: live.requests, agent: agentName(s))
-            case .status(let st):
-                let moved = st != lastStatus
-                lastStatus = st
-                // A status that moves the catalog's row (the working row follows it) is read now; a repeat of the same one
-                // (only its context count changed) rides the poll, and the broker spaces nudges apart in any case.
-                if moved {
-                    if let info = try? await nativeAdapter.info(for: s), native.key == key { native.info = info }
-                    await broker.nudge()
-                }
-                if moved, native.key == key, let status = live.status {
-                    if NativeLiveState.needsRequestRefetch(status: status, hasCard: native.card != nil) {
-                        // Waiting on the person with no card: the request event was missed. Ask the host for its list.
-                        if let list = try? await nativeAdapter.openRequests(for: s), native.key == key {
-                            live.replaceRequests(list)
-                            native.show(requests: list, agent: agentName(s))
-                        }
-                    } else if !NativeLiveState.needsRequestRefetch(status: status, hasCard: false) {
-                        native.card = nil
-                    }
-                }
-            case .queueChanged:
-                _ = live.takeQueueDirty()
-                if !native.hostSendsPending { await refreshNativePending(s) }
-            default: break
-            }
-            switch effect {
-            case .transcriptChanged, .refetch: if !timelineMode { scheduleNativeRefresh() }
-            case .none: break
-            }
-        }
-        if Task.isCancelled || native.key != key { break }
-        // The stream ended (a forced reconnect, or the consumer was cut): reopen from what the Mac has.
-        resumeAfter = max(native.lastSeq, newest)
+        case .reconnected: Task { await refreshNativeRules(s) }
         }
     }
 
-    static func ms(since t0: ContinuousClock.Instant) -> Int {
-        let d = ContinuousClock.now - t0
-        return Int(d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000)
-    }
+    static func ms(since t0: ContinuousClock.Instant) -> Int { ChatLive.ms(since: t0) }
 
     static func hostId(_ key: SessionKey) -> String? { NativeSessionId(key: key)?.rawValue }
 
-    /// After a forced reconnect: read the chat's status, requests and queue and the transcript again.
-    func refetchNative(_ s: HostSession) async {
-        await refreshNative(s)
-        if !usesTimeline(s.key) { scheduleNativeRefresh() }
-    }
-
-    /// Committed messages arrive through the transcript read (merged with this Mac's own sends), so a burst of
-    /// stream events costs one read.
-    private func scheduleNativeRefresh() {
-        guard native.refreshTask == nil else { native.refreshAgain = true; return }
-        native.refreshTask = Task { [weak self] in
-            guard let self else { return }
-            repeat {
-                native.refreshAgain = false
-                try? await Task.sleep(for: .milliseconds(120))
-                await broker.refreshTranscript()
-                await refreshActivity()
-            } while native.refreshAgain && !Task.isCancelled
-            native.refreshTask = nil
-        }
-    }
-
     func refreshNative(_ s: HostSession) async {
         guard let c = nativeControls(for: s) else { return }
-        if let info = try? await c.info(for: s), native.key == s.key { native.info = info }
-        if let requests = try? await c.openRequests(for: s), native.key == s.key { native.show(requests: requests, agent: agentName(s)) }
+        if let info = try? await c.info(for: s), native.key == s.key { native.info = info; native.live?.adopt(info: info) }
+        if let requests = try? await c.openRequests(for: s), native.key == s.key { native.live?.show(requests: requests) }
         await refreshNativePending(s)
         await refreshNativeRules(s)
     }
@@ -379,20 +227,8 @@ extension AppModel {
     }
 
     func refreshNativePending(_ s: HostSession) async {
-        guard let c = nativeControls(for: s), let list = try? await c.pending(for: s), native.key == s.key else { return }
-        native.pending.apply(.snapshot(list))
-        native.pending.prune(now: Date())
-    }
-
-    /// The host's status word as the state the chat shows.
-    static func sessionState(hostStatus: String) -> SessionState {
-        switch hostStatus {
-        case "working", "stopping", "waiting": .working
-        case "idle": .idle
-        case "error": .error
-        case "awaiting_approval", "awaiting_plan", "awaiting_answer": .blocked
-        default: .unknown
-        }
+        guard native.key == s.key else { return }
+        await native.live?.refreshPending()
     }
 
     // MARK: Cards
@@ -412,7 +248,7 @@ extension AppModel {
             case .done:
                 beginOptimistic(s.key, native: true, answeringBlocked: true)
                 // The stream's request-resolved clears the card; clear it now too so a double press can't answer twice.
-                if native.card?.id == card.id { native.card = nil }
+                if native.card?.id == card.id { native.live?.clearCard() }
             case .refused(let reason):
                 native.note = reason
                 await refreshNative(s)
@@ -629,7 +465,7 @@ extension AppModel {
     /// with no note, so nothing repeats an error. True when that was the answer.
     private func hideRefusedControls(_ why: String, id: String) -> Bool {
         guard NativeQueueNote.isNotYours(why) else { return false }
-        native.pending.hideControls(id: id)
+        native.updatePending { $0.hideControls(id: id) }
         return true
     }
 

@@ -5,19 +5,22 @@ import Testing
 // Replay tests for the Mac's native-chat model layer. Each one scripts what the session host says over time (rows,
 // statuses, pending items, requests), drives the person's presses, and asserts what the chat shows after every step:
 // the working line and its words, Stop, the queue stack's cards, the steps under each bubble, the helpers, the draft.
-// The pieces are described in ChatScreen.swift; the scenarios are the bugs the owner reported.
+// The pieces are described in ChatScreen.swift: the real ChatLive and ChatSync follow the chat over a stream the test
+// controls, and the host fake writes the timeline as the real host does. The scenarios are the bugs the owner reported.
 
 private struct World {
-    let clock: FakeClock
+    let clock: ManualClock
     let host: FakeNativeHost
     let screen: ChatScreen
     let chat = "c1"
 }
 
+@MainActor
 private func world(agent: String = "claude", daemonDown: Bool = false) async -> World {
-    let clock = FakeClock(maxTicks: 100_000)
+    let clock = ManualClock()
     let host = FakeNativeHost(clock: clock)
     host.addChat("c1", agent: agent)
+    host.projectTimeline("c1")
     let cache = EncryptedCache(configuration: .init(directory: tempDirectory()), keyStore: MemoryKeyStore())
     let screen = ChatScreen(host: host, clock: clock, agent: agent, cache: cache, daemonDown: daemonDown)
     await screen.launch()
@@ -27,19 +30,19 @@ private func world(agent: String = "claude", daemonDown: Bool = false) async -> 
 
 private func accepted(_ r: SendResult?) -> Bool { if case .accepted? = r { true } else { false } }
 
-private func texts(_ s: ChatScreen) -> [String] { s.shownMessages.map(\.text) }
+@MainActor private func texts(_ s: ChatScreen) -> [String] { s.shownMessages.map(\.text) }
 
 /// The folds by the text of the message each sits before.
-private func foldsByText(_ s: ChatScreen) -> [String: String] {
+@MainActor private func foldsByText(_ s: ChatScreen) -> [String: String] {
     Dictionary(uniqueKeysWithValues: s.folds.compactMap { id, title in s.shownMessages.first { $0.id == id }.map { ($0.text, title) } })
 }
 
 /// How many steps each fold holds, by the text of the message it sits before (the title's "for 2s" depends on the clock).
-private func foldedSteps(_ s: ChatScreen) -> [String: Int] {
+@MainActor private func foldedSteps(_ s: ChatScreen) -> [String: Int] {
     foldsByText(s).mapValues { Int($0.split(separator: " ").dropLast().last ?? "") ?? -1 }
 }
 
-struct TypedMessageReplay {
+@MainActor struct TypedMessageReplay {
     @Test func aTypedMessageWorksThenFoldsItsStepsUnderTheReply() async {
         let w = await world()
         let s = w.screen, h = w.host
@@ -60,7 +63,7 @@ struct TypedMessageReplay {
     }
 }
 
-struct SteerReplay {
+@MainActor struct SteerReplay {
     @Test func aSteerOnCodexSaysSteeringUntilTheAgentTakesItIn() async {
         let w = await world(agent: "codex")
         let s = w.screen, h = w.host
@@ -76,13 +79,15 @@ struct SteerReplay {
 
         #expect(accepted(await s.send("and run the tests", mode: .steer)))
         #expect(s.cards == ["Steering…: and run the tests"])
-        // Its transcript row stays out of the transcript while the card shows.
+        // Its row stays out of the transcript while the card shows (a waiting steer step is drawn dimmed, not read).
         #expect(texts(s) == ["start the migration", "Starting."])
+        #expect(s.transcript == ["start the migration", "Starting."] && s.waitingSteers == ["and run the tests"])
         #expect(s.workingLine == "Working…")
 
         await s.deliver(h.removePending("c1", "p1", consumed: true, seq: s.pending.host.first?.seq))
         #expect(s.cards.isEmpty)
-        #expect(texts(s) == ["start the migration", "Starting.", "and run the tests"])
+        // Rewritten for the timeline: the taken steer is a step of the running turn, read in its place (`transcript`).
+        #expect(s.transcript == ["start the migration", "Starting.", "and run the tests"])
     }
 
     @Test func aSteerWaitingOnAHelperSaysSoThenSteeringThenGoes() async {
@@ -134,7 +139,7 @@ struct SteerReplay {
         await s.send("start")
         await s.send("one more thing", mode: .steer)
         #expect(!s.cards.contains { $0.hasPrefix("Steering…") })
-        s.tick(6)
+        await s.tick(6)
         #expect(s.cards.isEmpty)
     }
 
@@ -147,13 +152,13 @@ struct SteerReplay {
         }
         await s.send("start")
         await s.send("later", mode: .queue)
-        w.clock.advance(8)
+        await s.tick(8)
         await s.deliver(h.addPending("c1", "other", text: "something else", state: "queued"))
         #expect(s.cards == ["Queued: something else"])
     }
 }
 
-struct StopReplay {
+@MainActor struct StopReplay {
     /// Working after Stop: Stop pressed before the agent wrote a word. The newest message is still the person's, and a
     /// guess for sources that cannot say ("a send within 3 minutes with no reply is starting") read the stopped chat as working.
     @Test func stoppingBeforeAnyReplyEndsTheWorkingLine() async {
@@ -212,7 +217,12 @@ struct StopReplay {
         await s.stop()
         await s.deliver(h.interrupted("c1"), h.aborted("c1"), h.setStatus("c1", "idle", background: 0, turnEnded: true))
         #expect(s.workingLine == nil && !s.stopShown)
-        #expect(s.helpers().count == 1 && !s.helpers()[0].running)
+        // Rewritten for the timeline: what opens under a tool row is read from the stored rows when a turn ends or a step
+        // finishes, and the stop wrote no turn event (the turn had ended with the helper running), so the helper's row keeps
+        // the last read until the chat's next turn event reads it again.
+        await s.send("thanks")
+        await s.deliver(h.say("c1", "You're welcome."), h.setStatus("c1", "idle", turnEnded: true))
+        #expect(s.helpers(inTurnOf: "scan the repo with a helper").count == 1)
         // The helper's row in the finished turn reads stopped too, not running.
         #expect(s.helpers(inTurnOf: "scan the repo with a helper").allSatisfy { !$0.running })
     }
@@ -228,7 +238,7 @@ struct StopReplay {
     }
 }
 
-struct DraftReplay {
+@MainActor struct DraftReplay {
     /// Draft lost when options appear: the lettered option answers the agent and sends only its letter. What is typed in
     /// the composer, and the picture beside it, are a different message and stay: in the app, in the saved draft, and
     /// after a relaunch.
@@ -283,7 +293,7 @@ struct DraftReplay {
     }
 }
 
-struct HistoryReplay {
+@MainActor struct HistoryReplay {
     private func twoTurns(_ w: World) async {
         let s = w.screen, h = w.host
         await s.send("first")
@@ -296,30 +306,53 @@ struct HistoryReplay {
             h.say("c1", "two"), h.setStatus("c1", "idle", turnEnded: true))
     }
 
-    @Test func aRelaunchedAppShowsTheHistoryAtOnceAndTheStepsOnceTheHostAnswers() async {
+    /// Rewritten for the timeline: a Squeak chat draws the host's timeline log, not a cached transcript. A chat the app
+    /// opened before paints what the app held of it at once, and the host's page then catches it up; a relaunched app has
+    /// nothing held and reads the host's first page.
+    @Test func aReopenedChatShowsTheHistoryAtOnceAndTheStepsOnceTheHostAnswers() async {
         let w = await world()
         await twoTurns(w)
         #expect(foldedSteps(w.screen) == ["one": 2, "two": 1])
 
-        let again = w.screen.relaunched()
+        let again = w.screen.reopened()
         await again.launch()
-        // Before any read of the host: the cached transcript.
-        #expect(await again.broker.messages(for: again.key).map(\.text) == ["first", "one", "second", "two"])
+        // Before any read of the host: what the app held of the timeline.
+        await again.paintCached()
+        #expect(texts(again) == ["first", "one", "second", "two"])
+        #expect(again.live == nil)
         await again.open()
         #expect(texts(again) == ["first", "one", "second", "two"])
         #expect(foldedSteps(again) == ["one": 2, "two": 1])
         #expect(again.workingLine == nil)
     }
 
-    @Test func aRelaunchWhileTheHostIsDownStillShowsTheWords() async {
+    @Test func aRelaunchedAppReadsTheHostsFirstPage() async {
+        let w = await world()
+        await twoTurns(w)
+        let again = w.screen.relaunched()
+        await again.launch()
+        await again.paintCached()
+        #expect(texts(again).isEmpty)  // nothing held in memory
+        await again.open()
+        #expect(texts(again) == ["first", "one", "second", "two"])
+        #expect(foldedSteps(again) == ["one": 2, "two": 1])
+        #expect(again.workingLine == nil)
+    }
+
+    /// Rewritten for the timeline (it was "a relaunch while the host is down still shows the words", from the transcript
+    /// cache): the words the app held stay while the host is down, and the chat keeps reading until it answers.
+    @Test func aReopenedChatWhileTheHostIsDownStillShowsTheWords() async {
         let w = await world()
         await twoTurns(w)
         w.host.down = true
-        let again = w.screen.relaunched()
+        let again = w.screen.reopened()
         await again.launch()
         await again.open()
         #expect(texts(again) == ["first", "one", "second", "two"])
         #expect(again.workingLine == nil)
+        w.host.down = false
+        await again.live?.sync.resync()
+        #expect(texts(again) == ["first", "one", "second", "two"])
     }
 
     @Test func aRelaunchDuringATurnPicksTheRunningTurnUp() async {
@@ -336,7 +369,7 @@ struct HistoryReplay {
     }
 }
 
-struct AnswerReplay {
+@MainActor struct AnswerReplay {
     /// The steps keep showing after an option on a question card is answered: the chat reads working from the press,
     /// and the next tool calls list as live steps. (wt-liverow works on the view side of this; this is the model's half.)
     @Test func stepsAreLiveRightAfterAnAnswer() async {
@@ -357,7 +390,7 @@ struct AnswerReplay {
     }
 }
 
-struct ResilienceReplay {
+@MainActor struct ResilienceReplay {
     @Test func aNativeChatStaysUsableWhileTheDaemonRestarts() async {
         let w = await world(daemonDown: true)
         let s = w.screen
@@ -395,7 +428,7 @@ struct ResilienceReplay {
     }
 }
 
-struct TurnsReplay {
+@MainActor struct TurnsReplay {
     /// Steps stay under the bubble that began them: a typed message, an answer to the agent's options, a steer.
     @Test func eachTurnsStepsFoldUnderTheRightBubble() async {
         let w = await world()
@@ -416,13 +449,17 @@ struct TurnsReplay {
             h.tool("c1", toolId: "t4", name: "Edit", input: ["file_path": "/tmp/work/c.swift", "old_string": "a", "new_string": "b"]),
             h.say("c1", "three"), h.setStatus("c1", "idle", turnEnded: true))
 
+        // Rewritten for the timeline: a steer is a step of the turn it went into, so the turn folds once, with the steer
+        // between its replies; the legacy transcript split the work at the steer's bubble.
         let f = foldsByText(s)
         #expect(f["one\n\nA) Red\nB) Blue"] == "Worked · 2 steps")
         #expect(f["two"]?.hasSuffix("· 1 step") == true)
-        // The steps before the steer sit above the steer's bubble: a turn that wrote no message of its own is not lost.
-        #expect(f["also run the tests"]?.hasSuffix("· 1 step") == true)
-        #expect(f["three"]?.hasSuffix("· 1 step") == true)
-        #expect(f.count == 4)
+        #expect(f["three"]?.hasSuffix("· 2 steps") == true)
+        #expect(f.count == 3)
+        // The steer is in its place in the turn that took it, after the work before it.
+        let turn = s.timeline.turns.first { $0.prompt == "long job" }
+        #expect(turn?.steps.contains { $0.kind == .steer && $0.detail["text"]?.string == "also run the tests" } == true)
+        #expect(s.shownMessages.last?.text == "three")
     }
 
     @Test func theRunningTurnListsTheNewestSixAndFoldsOlderOnes() async {
@@ -432,14 +469,14 @@ struct TurnsReplay {
         for n in 1...8 {
             await s.deliver(h.tool("c1", toolId: "t\(n)", name: "Read", input: ["file_path": "/tmp/work/f\(n).swift"]))
         }
-        let block = TurnFolding.block(steps: s.activity, working: true)
+        let block = try! #require(s.liveBlock)
         #expect(block.foldTitle == "Worked · 2 steps")
         #expect(block.shown.count == 6)
         #expect(s.folds.isEmpty)
     }
 }
 
-struct PictureReplay {
+@MainActor struct PictureReplay {
     @Test func pictureTokensDrawAsPicturesNotText_NowAndAfterARelaunch() async {
         let w = await world()
         let s = w.screen
@@ -458,7 +495,7 @@ struct PictureReplay {
     }
 }
 
-struct MarksReplay {
+@MainActor struct MarksReplay {
     @Test func theSidebarMarkAndTheBannerFollowTheChatThroughApprovalAndFinish() async {
         let w = await world()
         let s = w.screen, h = w.host
@@ -483,7 +520,7 @@ struct MarksReplay {
 
 /// A steer is one card in the stream: dimmed at the bottom while the agent has not taken it in, solid in place once it has,
 /// the steps flowing beneath it, and nothing folds while the chain runs.
-struct InlineSteerReplay {
+@MainActor struct InlineSteerReplay {
     private func steerOnCodex(_ h: FakeNativeHost) {
         h.onSend = { host, id, text, mode in
             guard mode == .steer, host.chat(id).status == "working" else { return host.defaultSend(id, text, mode) }
@@ -504,17 +541,21 @@ struct InlineSteerReplay {
         #expect(accepted(await s.send("and run the tests", mode: .steer)))
         // Waiting: one dim card inline (not in the queue stack), its row not yet in the transcript, the work still listed.
         #expect(s.inlineSteers.map(\.text) == ["and run the tests"] && s.inlineSteers[0].caption == nil)
+        #expect(s.waitingSteers == ["and run the tests"])
         #expect(s.stackCards.isEmpty)
-        #expect(texts(s) == ["start the migration", "Reading."])
+        #expect(texts(s) == ["start the migration", "Reading."] && s.transcript == ["start the migration", "Reading."])
         #expect(s.folds.isEmpty && s.workingLine == "Working…")
 
         // The agent takes it in: the same card is solid, in its place in the transcript, and the next steps come after it.
         await s.deliver(h.removePending("c1", "p1", consumed: true, seq: s.pending.host.first?.seq))
-        #expect(s.inlineSteers.isEmpty)
-        #expect(texts(s) == ["start the migration", "Reading.", "and run the tests"])
-        #expect(s.shownMessages.last?.steered == true)
+        #expect(s.inlineSteers.isEmpty && s.waitingSteers.isEmpty)
+        // Rewritten for the timeline: the taken steer is a step of the turn (solid, in place), not a message row of its own.
+        #expect(s.transcript == ["start the migration", "Reading.", "and run the tests"])
+        #expect(s.takenSteers == ["and run the tests"])
         await s.deliver(h.tool("c1", toolId: "t2", name: "Bash", input: ["command": "swift test"]))
-        #expect(s.liveSteps.count == 2 && s.liveSteps.last?.contains("swift test") == true)
+        // The running turn lists its work as it happened: the run before the steer, then the live run after it.
+        #expect(s.workLabels == ["Read a.swift", "Run swift test"])
+        #expect(s.liveSteps == ["Run swift test"])
         #expect(s.folds.isEmpty)
 
         await s.deliver(h.say("c1", "All green."), h.setStatus("c1", "idle", turnEnded: true))
@@ -535,7 +576,7 @@ struct InlineSteerReplay {
         #expect(s.inlineSteers.map(\.caption) == [nil])
     }
 
-    @Test func nothingFoldsWhileASteerIsWaitingEvenWhenTheTurnEndedUnderIt() async {
+    @Test func aSteerWaitingWhenTheTurnEndsStaysInItsPlaceAndNothingIsDropped() async {
         let w = await world(agent: "codex")
         let s = w.screen, h = w.host
         steerOnCodex(h)
@@ -544,11 +585,15 @@ struct InlineSteerReplay {
         await s.send("one more", mode: .steer)
         // Claude ends the old turn before it takes the steer in: the gap between the two must not fold the work away.
         await s.deliver(h.setStatus("c1", "idle", turnEnded: true))
-        #expect(s.folds.isEmpty)
+        // Rewritten for the timeline: the turn's end folds its work (it does not wait for the steer), and a turn that ended
+        // closes its steps, so the steer stays in its place in the turn, solid: nothing is dropped from the screen.
+        #expect(foldedSteps(s) == ["Looking.": 1])
+        #expect(s.waitingSteers.isEmpty && s.takenSteers == ["one more"])
+        #expect(s.transcript == ["go", "Looking.", "one more"])
     }
 }
 
-struct DucklingsReplay {
+@MainActor struct DucklingsReplay {
     private func item(_ id: String, _ title: String, _ status: String = "running", summary: String? = nil) -> [String: Any] {
         var d: [String: Any] = ["id": id, "kind": "agent", "title": title, "model": "Sonnet 5.5", "status": status,
                                 "startedAt": FakeNativeHost.iso(Date(timeIntervalSince1970: 1_700_000_000))]

@@ -1,15 +1,97 @@
 import Foundation
 @testable import SqueakMacCore
 
-/// What the Mac's open native chat shows, built from the same model layer the app uses, fed by a `FakeNativeHost`:
-/// `NativeHostClient` decoding, `NativeAdapter`, `Broker` (over an encrypted cache and draft store, with an injected
-/// clock), `NativeLiveState`, `NativePendingStack`, `OptimisticWork`, `ChatDock`, `TurnFolding`, `NativeTranscript`.
+/// A stream the test controls: what the host sends is pushed in with `send`, the host dropping the connection is `drop`.
+/// Every open is recorded, and replays what a real stream opened at those seqs would (`FakeNativeHost.replayFrames`).
+final class StreamFeed: @unchecked Sendable {
+    struct Open: Equatable, Sendable { var after: Int; var timelineAfter: Int }
+
+    private let lock = NSLock()
+    private var continuation: AsyncStream<NativeEvent>.Continuation?
+    private var _opened: [Open] = []
+    private var _replayed = 0
+    private let replay: @Sendable (Int, Int) -> [NativeEvent]
+
+    init(replay: @escaping @Sendable (Int, Int) -> [NativeEvent] = { _, _ in [] }) { self.replay = replay }
+
+    var opened: [Open] { lock.withLock { _opened } }
+    /// How many frames the opens replayed in all.
+    var replayed: Int { lock.withLock { _replayed } }
+    var isOpen: Bool { lock.withLock { continuation != nil } }
+
+    func open(after: Int, timelineAfter: Int) -> AsyncStream<NativeEvent> {
+        AsyncStream { c in
+            let frames = replay(after, timelineAfter)
+            for e in frames { c.yield(e) }
+            lock.withLock { _replayed += frames.count; continuation = c; _opened.append(Open(after: after, timelineAfter: timelineAfter)) }
+            c.onTermination = { [weak self] _ in self?.lock.withLock { self?.continuation = nil } }
+        }
+    }
+
+    /// The host sends a frame (lost when no stream is open: the connection is down).
+    func send(_ e: NativeEvent) { lock.withLock { continuation }?.yield(e) }
+
+    /// The host closes the connection.
+    func drop() {
+        let c = lock.withLock { () -> AsyncStream<NativeEvent>.Continuation? in defer { continuation = nil }; return continuation }
+        c?.finish()
+    }
+}
+
+/// `ChatLive`'s source in tests: the real adapter and host client over the scripted host for everything but the stream,
+/// which is the test's `StreamFeed`.
+struct ScriptedLiveSource: ChatLiveSource {
+    let inner: NativeChatLiveSource
+    let feed: StreamFeed
+
+    func events(after: Int, timelineAfter: Int) -> AsyncStream<NativeEvent> { feed.open(after: after, timelineAfter: timelineAfter) }
+    func session() async throws -> NativeSession { try await inner.session() }
+    func newestSeq() async -> Int { await inner.newestSeq() }
+    func openRequests() async throws -> [NativeRequest] { try await inner.openRequests() }
+    func pending() async throws -> [NativePendingItem] { try await inner.pending() }
+    func warm() async { await inner.warm() }
+}
+
+/// A clock that tells the manual clock's time and sleeps without waiting: the sync's details and retries run at once
+/// while the test alone moves the time the chat's tickers and the queue read.
+struct InstantSleepClock: BrokerClock {
+    let base: ManualClock
+    func now() -> Date { base.now() }
+    func sleep(for duration: Duration) async throws {
+        try Task.checkCancellation()
+        await Task.yield()
+    }
+}
+
+/// The lines `ChatLive` logs (timings), kept for a test to read.
+final class LogBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _lines: [String] = []
+    var lines: [String] { lock.withLock { _lines } }
+    func add(_ s: String) { lock.withLock { _lines.append(s) } }
+}
+
+/// Lets the main actor run until `done` holds (or gives up after a generous number of turns): the host fake answers at
+/// once, so what is waited for is only tasks taking their turn.
+@MainActor
+func waitUntil(_ limit: Int = 20_000, _ done: () -> Bool) async -> Bool {
+    for n in 0..<limit {
+        if done() { return true }
+        if n % 200 == 199 { try? await Task.sleep(for: .milliseconds(1)) } else { await Task.yield() }
+    }
+    return done()
+}
+
+/// What the Mac's open native chat shows, built from the real model layer the app uses, fed by a `FakeNativeHost`:
+/// `NativeHostClient` decoding, `NativeAdapter`, `Broker` (over an encrypted cache and draft store, with an injected clock),
+/// and the real `ChatLive` + `ChatSync` following the chat over a stream the test controls. What `ChatLive` and `ChatSync`
+/// say is read straight from them; the rest is the same Core types the views read (`ChatDock`, `TurnFolding`, `ChatFeed`).
 ///
-/// The event handling mirrors `AppModel.runNativeChat` / `send` / `nativeInterrupt` / `select` line for line (that code
-/// is in the executable target, which tests cannot import); every decision it takes goes to a Core type the view reads
-/// too. When one of those functions changes shape, change this file with it.
-final class ChatScreen: @unchecked Sendable {
-    let clock: FakeClock
+/// The one thing kept by hand is the person's press (`send`, `answerCard`, `stop`): `AppModel.send` is in the executable
+/// target, which tests cannot import; it uses `PressLedger`, `OptimisticWork` and `DraftPolicy` and the harness calls the same.
+@MainActor
+final class ChatScreen {
+    let clock: ManualClock
     let host: FakeNativeHost
     let chatId: String
     let agent: String
@@ -19,30 +101,34 @@ final class ChatScreen: @unchecked Sendable {
     let cache: EncryptedCache
     let drafts: DraftStore
     let key: SessionKey
+    let timelineCache: ChatTimelineCache
+    let feed: StreamFeed
+    let log = LogBox()
 
-    // What the app holds for the open chat.
-    var info: NativeSession?
-    var pending = NativePendingStack()
-    var live = NativeLiveState()
-    var card: NativeCard?
+    /// The chat being followed; nil until `open`.
+    private(set) var live: ChatLive?
+    private var run: Task<Void, Never>?
+    private var pressLedger = PressLedger()
+    /// How many times `ChatLive` asked the broker for a refresh.
+    private(set) var nudges = 0
+
     var optimistic: OptimisticWork?
     var draft = ""
     /// Pictures waiting in the composer (the app's `ImageTray`, per chat; only its count matters here).
     var tray: [String] = []
-    var activity: [ActivityStep] = []
-    var messages: [ChatMessage] = []
-    var turnWork: [String: [ActivityStep]] = [:]
     var catalog: [HostSession] = []
-    var lastSeq = 0
-    var hostSendsPending = true
     var lastSendResult: SendResult?
 
-    init(host: FakeNativeHost, clock: FakeClock, chatId: String = "c1", agent: String = "claude", cache: EncryptedCache, daemonDown: Bool = false) {
+    init(
+        host: FakeNativeHost, clock: ManualClock, chatId: String = "c1", agent: String = "claude", cache: EncryptedCache,
+        timelineCache: ChatTimelineCache = ChatTimelineCache(), daemonDown: Bool = false
+    ) {
         self.agent = agent
         self.host = host
         self.clock = clock
         self.chatId = chatId
         self.cache = cache
+        self.timelineCache = timelineCache
         drafts = DraftStore(cache: cache)
         let client = NativeHostClient(
             baseURL: URL(string: "http://127.0.0.1:8479")!, transport: host, tokenProvider: { "tok" }, sendRetryDelays: [0, 0])
@@ -59,12 +145,18 @@ final class ChatScreen: @unchecked Sendable {
         }
         broker = Broker(adapters: adapters, clock: clock, cache: cache, draftStore: DraftStore(cache: cache))
         key = SessionKey(provider: "\(agent)-squeak", workspaceId: nil, hostSessionId: NativeAdapter.keyPrefix + chatId)
+        feed = StreamFeed(replay: { [host, chatId] after, timelineAfter in
+            host.replayFrames(chatId, after: after, timelineAfter: timelineAfter)
+        })
     }
 
-    /// A new app run over the same cache: nothing in memory, the host as it is.
+    /// A new app run over the same cache: nothing in memory (the timeline cache included), the host as it is.
     func relaunched() -> ChatScreen { ChatScreen(host: host, clock: clock, chatId: chatId, agent: agent, cache: cache) }
 
-    // MARK: Opening (mirrors AppModel.select, then runNativeChat up to the stream)
+    /// The same app run opening the chat again: the timeline this Mac held is painted at once.
+    func reopened() -> ChatScreen { ChatScreen(host: host, clock: clock, chatId: chatId, agent: agent, cache: cache, timelineCache: timelineCache) }
+
+    // MARK: Opening
 
     /// The app starts: the cache is read, the catalog discovered (`AppModel.start`).
     func launch() async {
@@ -73,104 +165,98 @@ final class ChatScreen: @unchecked Sendable {
         catalog = await broker.sessions()
     }
 
-    func open() async {
+    /// The chat is selected: its draft is read and what this Mac held of its timeline is painted, before any read of the host.
+    func paintCached() async {
         draft = await broker.draft(for: key) ?? ""
         await broker.setFocused(key)
-        messages = await broker.messages(for: key)
-        turnWork = await broker.turns(for: key)
-        await broker.refreshTranscript()
-        await syncFromBroker()
-        // runNativeChat
-        adapter.invalidateRows(hostId: chatId)
-        info = try? await adapter.info(for: session)
-        if let requests = try? await adapter.openRequests(for: session) { card = NativeCards.card(for: requests, agent: "Claude") }
-        if let list = try? await adapter.pending(for: session) { pending.apply(.snapshot(list), now: clock.now()) }
-        lastSeq = (try? await hostClient.messages(id: NativeSessionId(host: chatId)!, before: nil, limit: 1))?.last?.seq ?? 0
-        await refreshActivity()
     }
 
-    /// The host's record of the chat read again (what the Mac's session poll does between status events).
-    func refreshInfo() async { info = try? await adapter.info(for: session) }
+    /// The chat's view appears: `ChatLive` follows it (the app's `runNativeChat`) until `leave`.
+    func open() async {
+        await paintCached()
+        adapter.invalidateRows(hostId: chatId)
+        let session = self.session
+        let sync = ChatSync(
+            key: key, source: NativeChatSyncSource(adapter: adapter, host: hostClient, session: session),
+            clock: InstantSleepClock(base: clock), cache: timelineCache)
+        let live = ChatLive(
+            key: key, agent: agent == "codex" ? "Codex" : "Claude",
+            source: ScriptedLiveSource(inner: NativeChatLiveSource(adapter: adapter, host: hostClient, session: session), feed: feed),
+            sync: sync, clock: clock, log: { [log] in log.add($0) })
+        live.onChange = { [weak self] change in
+            guard let self else { return }
+            switch change {
+            case .observe(.message(let seq, let role)): note { $0.observe(message: seq, role: role) }
+            case .observe(.status(let state)): note { $0.observe(status: state) }
+            case .nudgeBroker: nudges += 1
+            default: break
+            }
+        }
+        self.live = live
+        run = Task { await live.run() }
+        _ = await waitUntil { !feed.opened.isEmpty && clock.sleeping >= 1 }
+        // What the stream replays on opening (rows, status, requests, timeline) is handled before the chat is "open".
+        _ = await waitUntil { live.eventsHandled >= feed.replayed }
+        await live.sync.settled()
+        await settle()
+    }
 
-    /// Leaving the chat saves the draft (`AppModel.select`).
+    /// Leaving the chat saves the draft (`AppModel.select`); its following ends.
     func leave() async {
         await broker.setDraft(draft, for: key)
         await broker.setFocused(nil)
+        live?.close()
+        run?.cancel()
+        await run?.value
     }
 
     var session: HostSession { catalog.first { $0.key == key } ?? NativeAdapter.started(NativeSession(id: chatId)) }
 
-    private func syncFromBroker() async {
-        catalog = await applying(await broker.sessions())
-        messages = await broker.messages(for: key)
-        turnWork = await broker.turns(for: key)
+    // MARK: What `ChatLive` holds
+
+    var info: NativeSession? { live?.info }
+    var card: NativeCard? { live?.card }
+    var pending: NativePendingStack { live?.pending ?? NativePendingStack() }
+
+    /// The host's record of the chat read again (what the Mac's session poll does between status events).
+    func refreshInfo() async {
+        if let read = try? await adapter.info(for: session) { live?.adopt(info: read) }
     }
 
-    /// The catalog as the app holds it between refreshes: a status from the stream moves the row at once.
-    private var statusOverride: SessionState?
-    private func applying(_ list: [HostSession]) async -> [HostSession] {
-        guard let statusOverride else { return list }
-        return list.map { s in
-            var s = s
-            if s.key == key { s.state = statusOverride }
-            return s
-        }
+    private var shown: TimelinePresentation {
+        guard let live else { return TimelinePresentation(timelineCache[key] ?? TurnTimeline(), now: clock.now()) }
+        return live.sync.presentation(now: clock.now())
     }
+    var messages: [ChatMessage] { shown.messages }
+    var activity: [ActivityStep] { shown.activity }
+    var turnWork: [String: [ActivityStep]] { shown.turnWork }
+    var timeline: TurnTimeline { live?.sync.timeline ?? timelineCache[key] ?? TurnTimeline() }
 
-    func refreshActivity() async {
-        activity = (try? await broker.activity(for: key)) ?? []
-    }
+    // MARK: Host events
 
-    // MARK: Host events (mirrors the loop body of runNativeChat)
-
-    /// Delivers what the host streamed, in order, then lets the scheduled refresh run.
-    func deliver(_ events: NativeEvent...) async {
-        for e in events { await apply(e) }
+    /// What the host just did has been streamed (each call that wrote a row, status or pending item queued its frames):
+    /// delivers everything it streamed since the last delivery, in the order it wrote it, and waits until `ChatLive`
+    /// has handled it all. The arguments are those calls' results; they are not delivered a second time.
+    func deliver(_ done: NativeEvent...) async {
+        await flush()
         await settle()
     }
 
-    /// The refresh a burst of events schedules (`scheduleNativeRefresh`) and the nudge it triggers.
+    /// Streams to the Mac what the host wrote since the last delivery, and waits for it to be handled.
+    func flush() async {
+        guard let live else { return }
+        let frames = host.takeStreamed()
+        let target = live.eventsHandled + frames.count
+        for f in frames { feed.send(f) }
+        _ = await waitUntil { live.eventsHandled >= target }
+        await live.sync.settled()
+    }
+
+    /// The refresh a burst of events asks of the broker, and the time it takes.
     func settle() async {
         clock.advance(0.2)
         await broker.refresh()
-        statusOverride = nil
-        await broker.refreshTranscript()
-        await syncFromBroker()
-        await refreshActivity()
-    }
-
-    private func apply(_ event: NativeEvent) async {
-        if case .message(let m) = event {
-            lastSeq = max(lastSeq, m.seq)
-            note { $0.observe(message: m.seq, role: m.role == "user" ? .user : .assistant) }
-        }
-        if case .status(let st) = event {
-            if info != nil, info?.status != st { info?.status = st }
-            note { $0.observe(status: AppModelMirror.sessionState(st)) }
-            statusOverride = AppModelMirror.sessionState(st)
-            catalog = await applying(catalog)
-        }
-        if let change = event.pendingChange {
-            hostSendsPending = true
-            pending.apply(change, now: clock.now())
-        }
-        let effect = live.apply(event)
-        switch event {
-        case .request, .requestResolved, .connected, .reset:
-            let next = NativeCards.card(for: live.requests, agent: "Claude")
-            if next?.id != card?.id { card = next }
-        case .status:
-            if let s = try? await adapter.info(for: session) { info = s }
-            if let status = live.status {
-                if NativeLiveState.needsRequestRefetch(status: status, hasCard: card != nil) {
-                    if let list = try? await adapter.openRequests(for: session) { live.replaceRequests(list); card = NativeCards.card(for: list, agent: "Claude") }
-                } else if !NativeLiveState.needsRequestRefetch(status: status, hasCard: false) {
-                    card = nil
-                }
-            }
-        default: break
-        }
-        _ = effect
+        catalog = await broker.sessions()
     }
 
     private func note(_ change: (inout OptimisticWork) -> Void) {
@@ -179,7 +265,7 @@ final class ChatScreen: @unchecked Sendable {
         optimistic = work.isStarted ? work : nil
     }
 
-    // MARK: The person (mirrors AppModel.send / nativeInterrupt / nativeSteerQueued)
+    // MARK: The person (mirrors AppModel.send / nativeCardAction / nativeInterrupt)
 
     var liveState: SessionState {
         guard let optimistic else { return session.state }
@@ -188,6 +274,7 @@ final class ChatScreen: @unchecked Sendable {
 
     @discardableResult
     func send(_ text: String, mode: SendMode = .queue, answering: Bool = false, clearsDraft requested: Bool = true) async -> SendResult? {
+        guard let live else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let clearsDraft = DraftPolicy.clearsDraft(answering: answering, requested: requested)
@@ -196,55 +283,49 @@ final class ChatScreen: @unchecked Sendable {
         let midTurn = liveState == .working
         if !midTurn {
             var work = optimistic?.isStarted == true ? optimistic! : OptimisticWork()
-            work.begin(at: clock.now(), baselineSeq: lastSeq, answeringBlocked: session.state == .blocked)
+            work.begin(at: clock.now(), baselineSeq: live.lastSeq, answeringBlocked: session.state == .blocked)
             optimistic = work
         }
-        var localCard: String?
-        if midTurn {
-            localCard = UUID().uuidString
-            pending.beginLocal(id: localCard!, text: trimmed, steer: mode == .steer, at: clock.now())
-        }
-        let result = await broker.send(trimmed, to: key, mode: mode, answersTurn: turn, echoes: localCard == nil, keepsDraft: !clearsDraft)
+        live.sendPressed()
+        clock.advance(0.05)  // the press and the host's first word are never the same instant
+        let plan = pressLedger.press(
+            PressLedger.Context(
+                mode: mode, midTurn: midTurn, isOpenSqueakChat: true, onTimeline: true, addonHostWorking: false, clearsDraft: clearsDraft))
+        live.sync.sendPressed(nonce: plan.nonce, text: trimmed, midTurn: midTurn, steer: mode == .steer)
+        let result = await broker.send(
+            trimmed, to: key, clientId: plan.nonce, mode: mode, answersTurn: turn, echoes: plan.echoes, keepsDraft: !clearsDraft)
         lastSendResult = result
-        if let localCard {
-            switch result {
-            case .accepted(_, let delivery, _): pending.settleLocal(id: localCard, accepted: true, queued: delivery == .queued)
-            case .uncertain: pending.settleLocal(id: localCard, accepted: true, queued: true)
-            case .refused, .notSent: pending.settleLocal(id: localCard, accepted: false, queued: false)
-            }
-            if case .accepted = result, let list = try? await adapter.pending(for: session) { pending.apply(.snapshot(list), now: clock.now()); pending.prune(now: clock.now()) }
-        }
-        switch result {
-        case .refused, .notSent: if !midTurn { optimistic = nil }
-        default: break
-        }
-        switch result {
-        case .refused, .notSent: if localCard == nil, clearsDraft, draft.isEmpty { draft = trimmed }
-        default: break
-        }
-        // What the host streamed because of the send (its row, `working`, a pending item) reaches the Mac's stream.
-        for e in host.takeOutbox() { await apply(e) }
+        let settled = pressLedger.settle(plan.nonce, result)
+        if settled.endsWorking { optimistic = nil }
+        if let why = settled.timelineFailure { live.sync.sendFailed(nonce: plan.nonce, reason: why) }
+        if settled.restoresDraft, draft.isEmpty { draft = text }
+        // What the host streamed because of the send (its turn, `working`, a pending item) reaches the Mac's stream.
+        await flush()
         await settle()
         return result
     }
 
-    /// The one-second ticker of `runNativeChat`: a queued send the host never listed does not stay a card.
-    func tick(_ seconds: TimeInterval = 1) {
-        clock.advance(seconds)
-        if pending.hasStale(now: clock.now()) { pending.prune(now: clock.now()) }
+    /// Time passes with nothing from the host: the ticker runs for each second that went by (and speaks, when the watchdog does).
+    func tick(_ seconds: TimeInterval = 1) async {
+        for _ in 0..<max(1, Int(seconds)) {
+            clock.advance(1)
+            // The ticker has done what that second asked of it once it sleeps again.
+            _ = await waitUntil(5_000) { clock.sleeping >= 1 || live == nil }
+        }
+        await flush()
     }
 
     /// A press on the option of an open question card (`nativeAnswer` -> `nativeCardAction`): the host is told, the chat reads
     /// working at once, the card goes.
     func answerCard(option: String) async {
-        guard let card else { return }
+        guard let card = live?.card, let live else { return }
         let answers = NativeJSON.object(["q0": .string(option)])
         let r = await adapter.respond(requestId: card.id, allow: true, message: nil, answers: answers)
         if case .done = r {
             var work = optimistic?.isStarted == true ? optimistic! : OptimisticWork()
-            work.begin(at: clock.now(), baselineSeq: lastSeq, answeringBlocked: true)
+            work.begin(at: clock.now(), baselineSeq: live.lastSeq, answeringBlocked: true)
             optimistic = work
-            self.card = nil
+            live.clearCard()
         }
     }
 
@@ -292,29 +373,75 @@ final class ChatScreen: @unchecked Sendable {
     /// What the queue stack above the composer holds (a steer is inline in the stream, not here).
     var stackCards: [String] { pending.stackCards.map { ($0.kind == .sending ? "Sending: " : "Queued: ") + $0.text } }
 
-    /// The steers drawn dimmed at the bottom of the stream, waiting to be taken in: the words, and the caption when there is one.
+    /// The steers the host holds that wait to be taken in: the words, and the caption when there is one.
     var inlineSteers: [(text: String, caption: String?)] {
         pending.inlineSteers.map { ($0.text, $0.waitingForHelper ? "Waiting for helper…" : nil) }
     }
 
-    /// The finished turns' folds, by the message each sits before: "Worked · 3 steps" under that turn's reply.
+    /// The steer steps drawn dimmed in their turn (the host's step says it is not read yet), by the words they carry.
+    var waitingSteers: [String] {
+        let feed = ChatFeed(timeline, pending: pending)
+        return timeline.turns.flatMap { $0.steps.filter { feed.waitingSteers.contains($0.id) } }.map { $0.detail["text"]?.string ?? $0.label }
+    }
+
+    /// The finished turns' folds, by the message each sits above: "Worked · 3 steps" over that turn's first reply. A running
+    /// turn lists its work in the order it happened and folds nothing.
     var folds: [String: String] {
-        let rows = shownMessages
-        let found = TurnFolding.folds(
-            rows: rows.map { ($0.turnId, $0.role == .assistant) }, newestTurn: rows.reversed().compactMap(\.turnId).first,
-            working: dock.isWorking || pending.hasSteer, turnWork: turnWork, activity: activity)
         var out: [String: String] = [:]
-        for (i, f) in found {
-            let block = TurnFolding.finished(steps: f.steps)
-            out[rows[i].id] = TurnFolding.foldedTitle(steps: f.steps, items: block.folded.count) ?? "Worked"
+        for t in timeline.turns where t.isEnded {
+            let segments = TimelineSteps.segments(of: t)
+            for (i, seg) in segments.enumerated() {
+                guard case .work(_, let steps, _) = seg else { continue }
+                let block = TurnFolding.finished(steps: steps)
+                guard !block.folded.isEmpty,
+                      let next = segments[(i + 1)...].first(where: { if case .message = $0 { true } else { false } }) else { continue }
+                out[next.id] = TurnFolding.foldedTitle(steps: steps, items: block.folded.count) ?? "Worked"
+            }
         }
         return out
     }
 
+    /// What the person reads, in order: each turn's prompt, the agent's messages and the steers the agent has taken in
+    /// (a steer still waiting is drawn dimmed, not read yet: `waitingSteers`).
+    var transcript: [String] {
+        let waiting = ChatFeed(timeline, pending: pending).waitingSteers
+        var out: [String] = []
+        for t in timeline.turns {
+            if let p = t.promptMessage() { out.append(p.text) }
+            for seg in TimelineSteps.segments(of: t) {
+                switch seg {
+                case .message(let id): if let step = t.steps.first(where: { $0.id == id }) { out.append(step.label) }
+                case .steer(let id, let text, _): if !waiting.contains(id) { out.append(text) }
+                case .work: break
+                }
+            }
+        }
+        return out
+    }
+
+    /// The steers the agent has taken in, by their words.
+    var takenSteers: [String] {
+        let waiting = ChatFeed(timeline, pending: pending).waitingSteers
+        return timeline.turns.flatMap { $0.steps.filter { $0.kind == .steer && !waiting.contains($0.id) } }.map { $0.detail["text"]?.string ?? $0.label }
+    }
+
+    /// Every tool call of the running turn in the order it happened, whichever run of work it sits in.
+    var workLabels: [String] {
+        guard let t = timeline.turns.last(where: { $0.state == .running }) else { return [] }
+        return t.steps.filter { $0.kind == .tool }.map(\.label)
+    }
+
+    /// The live turn's work, as the view draws it: the listed block (older steps fold into a line, the newest are shown).
+    var liveBlock: TurnBlock? {
+        for t in timeline.turns where t.state == .running {
+            for case .work(_, let steps, true) in TimelineSteps.segments(of: t) { return TurnFolding.block(steps: steps, working: true) }
+        }
+        return nil
+    }
+
     /// The live turn's listed steps (the working turn's, newest last), as plain labels.
     var liveSteps: [String] {
-        guard dock.isWorking else { return [] }
-        let block = TurnFolding.block(steps: activity, working: true)
+        guard dock.isWorking, let block = liveBlock else { return [] }
         return (block.folded + block.shown).map(Self.label)
     }
 
@@ -344,19 +471,6 @@ final class ChatScreen: @unchecked Sendable {
     func bubble(_ m: ChatMessage) -> (words: String, pictures: [String]) {
         let s = ImageAttachments.split(m.text)
         return (s.words, s.paths)
-    }
-}
-
-/// `AppModel.sessionState(hostStatus:)`, which lives in the executable target.
-enum AppModelMirror {
-    static func sessionState(_ s: String) -> SessionState {
-        switch s {
-        case "working", "stopping", "waiting": .working
-        case "idle": .idle
-        case "error": .error
-        case "awaiting_approval", "awaiting_plan", "awaiting_answer": .blocked
-        default: .unknown
-        }
     }
 }
 
