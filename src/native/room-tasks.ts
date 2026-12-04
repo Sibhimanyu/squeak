@@ -41,6 +41,7 @@ import {
 } from "./room-task-types.js";
 import { TaskLine } from "./room-task-line.js";
 import { TaskRouter } from "./room-task-routing.js";
+import { splitterOver, type SplitPart, type TaskSplitPort } from "./task-split.js";
 import { taskDocuments } from "./room-task-documents.js";
 import type { TaskFolders } from "./room-task-folder.js";
 import { TaskTurns } from "./room-task-turns.js";
@@ -104,6 +105,8 @@ export class RoomTasks extends EventEmitter {
   /** 19.16: the Task folders (flag `taskFolder`); the agent tools read it from here. */
   readonly folders: TaskFolders | undefined;
   private readonly decider: Decider;
+  /** Spec 30: the one-shot split's model (absent: a Task is never split). */
+  private readonly splitter: TaskSplitPort | null;
   private call: TitleModelCall | null;
   private readonly actions: TaskActions;
   private readonly turns: TaskTurns;
@@ -125,13 +128,21 @@ export class RoomTasks extends EventEmitter {
         model: dm === "haiku" ? haikuDecider(() => (this.call ??= defaultTitleCall())) : (dm ?? null),
         onModelError: (error) => logger.warn("decider model failed", { error: String(error) }),
       });
+    this.splitter = o.splitter ?? (dm === "haiku" ? splitterOver(() => (this.call ??= defaultTitleCall())) : null);
     this.book = new TaskBook(
       o,
       this.now,
       (projectId, task) => void this.emit("task", { projectId, task: this.item(task) }),
     );
     this.line = new TaskLine(o, this.book, (projectId, taskId, body) => this.act(projectId, taskId, body));
-    this.router = new TaskRouter(o, this.decider, this.book, this.line);
+    this.router = new TaskRouter(
+      o,
+      this.decider,
+      this.book,
+      this.line,
+      (projectId, parent, parts) => this.splitInto(projectId, parent, parts),
+      this.splitter,
+    );
     this.turns = new TaskTurns(o, this.book);
     this.actions = new TaskActions({
       o,
@@ -166,6 +177,8 @@ export class RoomTasks extends EventEmitter {
       task.state === "working" ? task.nextStep : undefined,
     );
     const thread = { ...this.threadFields(task), ...(milestoneCard ? { milestoneCard } : {}) };
+    const splitCard = this.splitCardOf(task);
+    if (splitCard) Object.assign(thread, { splitCard });
     if (!to) return { ...task, ...thread };
     const documents = this.documentsOf(task);
     const files = flag("taskFolder") ? (this.folders?.list(task.id) ?? []) : [];
@@ -182,6 +195,17 @@ export class RoomTasks extends EventEmitter {
       owner: { ...(to.duckId ? { duckId: to.duckId } : {}), name: name || to.title, sessionId: to.sessionId },
       open: { sessionId: to.sessionId, ...(bare ? { turnId: bare } : {}) },
     };
+  }
+
+  /** Spec 30: a split Task's sub-Tasks for its card: title, state, and whether a Duck has them (undo keeps those). */
+  private splitCardOf(task: RoomTask): RoomTaskItem["splitCard"] | undefined {
+    if (!task.split || task.split.children.length === 0) return undefined;
+    const out: NonNullable<RoomTaskItem["splitCard"]> = [];
+    for (const id of task.split.children) {
+      const c = this.book.get(id)?.task;
+      if (c) out.push({ id, title: c.title, state: c.state, started: c.state !== "waiting" && c.state !== "dropped" });
+    }
+    return out.length > 0 ? out : undefined;
   }
 
   /** 19.12 (flag `roomPostThreads`): the Task's documents, newest first; empty when off or none. */
@@ -578,6 +602,46 @@ export class RoomTasks extends EventEmitter {
     if (o.direct) return this.actions.reroute(projectId, task, o.direct.duckId, o.direct.reason);
     this.route(projectId, task.id, !o.proposed, !o.proposed && !task.approval);
     return task;
+  }
+
+  // ---- the one-shot split (spec 30) ----
+
+  /**
+   * Plan-first cut `parent` into `parts`: each becomes a Task of its own (a child by `parentTaskId`, on the same Room
+   * message, the same approval gate) that routes like any Task. The parent stays waiting as the parent: not routed, not
+   * in the line, until a person undoes the split. Nothing keeps running.
+   */
+  private splitInto(projectId: string, parent: RoomTask, parts: SplitPart[]): void {
+    const newest = this.o.store
+      .roomTaskRows(projectId)
+      .reduce((m, r) => Math.max(m, (JSON.parse(r.data) as RoomTask).createdAt), 0);
+    const at = Math.max(this.now(), newest + 1);
+    const children = parts.map((part, i) => {
+      const child = newTask({
+        id: `task:${randomUUID()}`,
+        messageId: parent.messageId,
+        text: part.text,
+        title: taskTitle(part.text),
+        parentTaskId: parent.id,
+        discussion: [],
+        createdAt: at + i,
+        at: at + i,
+      });
+      if (part.paths.length > 0) child.splitPaths = part.paths;
+      if (parent.approval) child.approval = { ...parent.approval };
+      return child;
+    });
+    for (const child of children) this.book.save(projectId, child);
+    delete parent.suggestion;
+    delete parent.candidates;
+    delete parent.routing;
+    delete parent.place;
+    delete parent.overlaps;
+    delete parent.planMode;
+    delete parent.inLine;
+    parent.split = { children: children.map((c) => c.id), at: this.now() };
+    this.book.save(projectId, parent);
+    for (const child of children) this.route(projectId, child.id, true, !child.approval);
   }
 
   // ---- starting at once, with limits ----

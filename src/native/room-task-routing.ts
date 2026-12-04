@@ -20,6 +20,7 @@ import { PondBoard } from "./pond-board.js";
 import { planFirstFor, type Decider, type DeciderDuck, type ScoredDuck } from "./decider.js";
 import type { RoomThread } from "./room.js";
 import type { DuckRow } from "./store.js";
+import { trySplit, type SplitPart, type TaskSplitPort } from "./task-split.js";
 import type { SessionRow } from "./types.js";
 
 export class TaskRouter {
@@ -28,6 +29,9 @@ export class TaskRouter {
     private readonly decider: Decider,
     private readonly book: TaskBook,
     private readonly line: TaskLine,
+    /** Spec 30: makes the sub-Tasks of a split (each routes like any Task) and marks the parent; RoomTasks owns Task creation. */
+    private readonly splitInto: (projectId: string, parent: RoomTask, parts: SplitPart[]) => void = () => undefined,
+    private readonly splitter: TaskSplitPort | null = null,
   ) {}
 
   /** Resolves when `taskId`'s routing is decided (immediately when none is running). */
@@ -58,7 +62,8 @@ export class TaskRouter {
     // Spec 30: the decider reads the Pond's file list and the discussion the Task carries, not its text alone.
     const files = (await this.o.files?.list(projectId).catch((): string[] => [])) ?? [];
     const pool = this.deciderPool(projectId);
-    const discussion = discussionText(found.task);
+    // A sub-Task of a split also carries the paths the split named: they route it, and reach no Duck's prompt.
+    const discussion = [discussionText(found.task), ...(found.task.splitPaths ?? [])].filter(Boolean).join("\n");
     const result = await this.decider.decide(
       found.task.text,
       pool.map((p) => p.duck),
@@ -116,15 +121,38 @@ export class TaskRouter {
       }
     }
     // 21.14 (flag `planFirst`): big or risky Tasks plan first; a person's choice on the card stands.
-    if (flag("planFirst") && task.planMode?.by !== "person") {
+    const planned = flag("planFirst") && task.planMode?.by !== "person";
+    if (planned) {
       const onMain = this.o.store.getProject(projectId)?.kind === "git" && !task.place;
       const pf = planFirstFor(task.text, { onMain });
       if (pf.first) task.planMode = { first: true, by: "decider", reason: pf.reason };
       else delete task.planMode;
     }
+    let current = task;
+    // Spec 30: a plan-first Task from the Room (not a sub-Task, not a hand-off, not an untaken suggestion, not one a
+    // person un-split) may be cut once into sub-Tasks. It is saved routed but not in the line first, so nothing starts
+    // it while the one model call runs; a person's own choice made meanwhile stands.
+    if (planned && useModel && task.planMode?.first && !task.parentTaskId && !task.split && this.splitter) {
+      this.book.save(projectId, task);
+      const parts = await trySplit(
+        this.splitter,
+        { task: task.text, discussion, files },
+        this.o.splitTimeoutMs,
+        (error) => logger.warn("task split failed", { error: String(error) }),
+      );
+      const fresh = this.book.get(taskId)?.task;
+      if (!fresh || fresh.state !== "waiting" || fresh.routing?.by === "person") return;
+      current = fresh;
+      if (parts && fresh.planMode?.by !== "person" && !fresh.split) {
+        this.splitInto(projectId, fresh, parts);
+        return;
+      }
+    }
     // The destination is set: a Task that starts at once joins the line now.
-    if (start && this.book.hasDestination(task) && !this.book.rules(projectId).askBeforeStarting) task.inLine = true;
-    const saved = this.book.save(projectId, task);
+    if (start && this.book.hasDestination(current) && !this.book.rules(projectId).askBeforeStarting) {
+      current.inLine = true;
+    }
+    const saved = this.book.save(projectId, current);
     if (saved.inLine) this.line.startSoon(projectId);
   }
 

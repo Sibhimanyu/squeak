@@ -2,6 +2,7 @@
 // Types and constants only; no behaviour lives here (05.5 moved them out of room-tasks.ts, which re-exports them).
 
 import type { Decider, DeciderModelPort } from "./decider.js";
+import type { TaskSplitPort } from "./task-split.js";
 import type { BoardOverlap, PondBoard } from "./pond-board.js";
 import type { PondFiles } from "./pond-files.js";
 import type { TitleModelCall } from "./auto-title.js";
@@ -42,6 +43,8 @@ export interface RoomTaskItem extends RoomTask {
   replyCount?: number;
   lastReply?: { at: number; by: string; text: string };
   open?: { sessionId: string; turnId?: string };
+  /** Spec 30: a split Task's sub-Tasks as its card draws them (daemon-computed; `started`: a Duck has it or it ended). Absent: not split. */
+  splitCard?: Array<{ id: string; title: string; state: TaskState; started: boolean }>;
   /** 19.12 (flag `roomPostThreads`): the plan and Pads the Task's Duck made, newest first, no bodies. Additive; absent with none. */
   documents?: TaskDocumentRef[];
   /** 19.16 (flag `taskFolder`): the Task folder's files, by name. Additive; absent with none. */
@@ -152,6 +155,14 @@ export interface RoomTask {
    * declares a scope). It warns, nothing more: `line` is the card's "Overlaps Cleo in macos/Room/". Additive; absent with none.
    */
   overlaps?: BoardOverlap[];
+  /**
+   * Spec 30 (one-shot split): plan-first cut this Task into sub-Tasks (`children`, each a Task with `parentTaskId` = this
+   * one). The parent stays waiting and is never started; `undone` is set when a person undid the split (it routes as one
+   * Task again and is never split twice). `note` says what undo did ("1 already started and stays"). Additive; absent: never split.
+   */
+  split?: { children: string[]; at: number; undone?: true; note?: string };
+  /** Spec 30: the paths the split named for this sub-Task; the decider reads them (never any Duck's prompt). Additive. */
+  splitPaths?: string[];
   /** Set by Continue: the next turn the chat starts is this Task's, whatever its words. Never sent anywhere. */
   resumedAt?: number;
   createdAt: number;
@@ -261,6 +272,9 @@ export interface RoomTasksOptions {
   decider?: Decider;
   /** Settles an unsure routing: a port, or "haiku" (the same small-model call as the task check); absent = never asked. */
   deciderModel?: DeciderModelPort | "haiku";
+  /** Spec 30: the one model call that may split a plan-first Task into sub-Tasks (on-device, else Haiku); absent: never split. */
+  splitter?: TaskSplitPort;
+  splitTimeoutMs?: number;
   /** How full a chat's context is, 0..100 (the host's context meter); null/absent = unknown. */
   contextPercent?: (session: SessionRow) => number | null;
   /** 21.16: a Duck is about to hand its Task on (`hand_off`): the handover note is written first. Never throws into the hand-off. */
