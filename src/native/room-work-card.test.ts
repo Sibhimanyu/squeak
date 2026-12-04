@@ -313,6 +313,20 @@ describe("work-cards fixture", () => {
         pr: pr("open"),
         diffstat: { files: 3, added: 40, removed: 9 },
         tests: { passed: 42, failed: 0, label: "swift test" },
+        artifacts: [
+          {
+            id: "a1b2c3d4e5f60718",
+            kind: "canvas",
+            title: "Footer options",
+            openPath: "/Users/sam/app/canvases/footer-options.canvas",
+          },
+          {
+            id: "0718a1b2c3d4e5f6",
+            kind: "screenshot",
+            title: "footer-640",
+            openPath: "/Users/sam/app/shots/footer-640.png",
+          },
+        ],
       },
     ),
     mk(
@@ -352,5 +366,11 @@ describe("work-cards fixture", () => {
       "failed",
     ]);
     expect(items[5]!.card).toMatchObject({ outcome: "PR #214 merged" });
+    expect(items[4]!.card!.moment).toMatchObject({
+      kind: "result",
+      artifacts: [{ kind: "canvas" }, { kind: "screenshot" }],
+    });
+    // no files: the field is absent, not an empty list
+    expect(JSON.stringify(items[5]!.card)).not.toContain("artifacts");
   });
 });

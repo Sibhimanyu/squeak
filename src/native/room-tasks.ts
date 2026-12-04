@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 
 import { flag } from "../squeak/flags.js";
 import { logger } from "../utils/logger.js";
-import { defaultTitleCall, TITLE_TIMEOUT_MS, type TitleModelCall } from "./auto-title.js";
+import { defaultTitleCall, looksWeak, TITLE_TIMEOUT_MS, type TitleModelCall } from "./auto-title.js";
 import { Decider, haikuDecider } from "./decider.js";
 import { duckMentionTokens, mentionedToken, type HostEvents, type RoomThread } from "./room.js";
 import { routeByRules, type Route } from "./conversation.js";
@@ -54,6 +54,14 @@ import {
 } from "./room-work-card.js";
 import { describeClaudeTool } from "../fleet/activity.js";
 import { taskMilestoneCard } from "./room-milestones.js";
+import {
+  artifactsOfTask,
+  buildShelf,
+  readShown,
+  type ShelfItem,
+  type ShelfTask,
+  type WorkArtifact,
+} from "./room-shelf.js";
 import type { DirectMessage, HostEvent } from "./host.js";
 import { pondOf } from "./pond-of.js";
 import type { DuckRow, RoomPostRow } from "./store.js";
@@ -101,8 +109,21 @@ export {
   wordCount,
 } from "./room-task-text.js";
 
+/** The id prefix of the one Room post an outside turn's card replaces; `onPost` never reads it as a request. */
+export const OUTSIDE_POST_PREFIX = "ot:";
+
 /** Card events for a Task's ambient progress go out at most this often per chat. */
 const AMBIENT_MS = 1000;
+
+/** What `fromOutside` reads of a `turn.started` event. */
+interface OutsideTurn {
+  turnId: string;
+  text?: string;
+  author?: { id: string; name: string; kind?: string };
+  room?: true;
+  fromRoom?: unknown;
+  auto?: true;
+}
 
 /** Emits `task` `{ projectId, task }` for every create or change. */
 export class RoomTasks extends EventEmitter {
@@ -127,6 +148,8 @@ export class RoomTasks extends EventEmitter {
   private readonly sentVersions = new Map<string, number>();
   /** A settled Task's step facts never change: kept by Task id and its last update. */
   private readonly settledSteps = new Map<string, { at: number; steps: StepFacts }>();
+  /** A settled Task's shown files never change either: kept by Task id and its last update. */
+  private readonly settledArtifacts = new Map<string, { at: number; list: WorkArtifact[] }>();
   /** Ambient progress throttle per chat: when its last card event went out, and the trailing one waiting. */
   /** Room v3: set by the server once git exists (RoomTasks is made first); falls back to `RoomTasksOptions.pullRequest`. */
   private prSource: RoomTasksOptions["pullRequest"];
@@ -248,6 +271,7 @@ export class RoomTasks extends EventEmitter {
       request,
       pr: live ?? facts.pr ?? null,
       release: facts.release ?? null,
+      artifacts: task.state === "done" ? this.artifactsOf(task, to.sessionId) : [],
       errorText: failed ? store.latestErrorText(to.sessionId) : null,
     };
     const sig = JSON.stringify(buildWorkCard({ ...input, version: 0 }));
@@ -258,6 +282,55 @@ export class RoomTasks extends EventEmitter {
       v.version += 1;
     }
     return buildWorkCard({ ...input, version: v.version });
+  }
+
+  /** The files this Task's Duck showed; a settled Task's are kept by its last update. */
+  private artifactsOf(task: RoomTask, sessionId: string): WorkArtifact[] {
+    const cached = this.settledArtifacts.get(task.id);
+    if (cached && cached.at === task.updatedAt) return cached.list;
+    const projectId = this.o.store.roomTaskRow(task.id)?.projectId;
+    if (!projectId) return [];
+    const list = artifactsOfTask(
+      task.id,
+      readShown(this.o.store.listShownArtifacts(projectId).filter((r) => r.sessionId === sessionId)),
+      this.shelfTasks(projectId),
+    );
+    this.settledArtifacts.set(task.id, { at: task.updatedAt, list });
+    return list;
+  }
+
+  /** The Tasks a Duck holds, as the Shelf reads them (PR and release from the git cache for a chat's newest, else the milestones). */
+  private shelfTasks(projectId: string): ShelfTask[] {
+    const all = this.o.store
+      .roomTaskRows(projectId)
+      .map((r) => JSON.parse(r.data) as RoomTask)
+      .filter((t) => t.handedTo && !t.proposed);
+    const newest = new Map<string, string>();
+    for (const t of all) {
+      const sid = t.handedTo!.sessionId;
+      const cur = all.find((x) => x.id === newest.get(sid));
+      if (!cur || t.createdAt > cur.createdAt) newest.set(sid, t.id);
+    }
+    return all.map((t) => {
+      const sid = t.handedTo!.sessionId;
+      const facts = factsFromMilestones(t.milestones ?? []);
+      const live = newest.get(sid) === t.id ? (this.prSource ?? this.o.pullRequest)?.(sid) : null;
+      const pr = live ?? facts.pr;
+      return {
+        id: t.id,
+        title: t.title,
+        sessionId: sid,
+        createdAt: t.createdAt,
+        updatedAt: t.updatedAt,
+        ...(pr ? { pr: { number: pr.number, url: pr.url } } : {}),
+        ...(facts.release ? { release: facts.release } : {}),
+      };
+    });
+  }
+
+  /** Room v3: what the Pond's Ducks made, newest first, each linked to its card (`room-shelf.ts`). */
+  shelf(projectId: string): ShelfItem[] {
+    return buildShelf(readShown(this.o.store.listShownArtifacts(projectId)), this.shelfTasks(projectId));
   }
 
   /** The Duck's newest open question or approval request, as the card shows it. */
@@ -371,6 +444,8 @@ export class RoomTasks extends EventEmitter {
         if (card) this.emit("task", { projectId: card.projectId, task: this.item(JSON.parse(card.data) as RoomTask) });
       }
       if (p.authorKind !== "person" || p.kind !== "message" || p.level !== "room") return;
+      // The post a card for outside work replaces is not a request: it already has its Task.
+      if (p.id.startsWith(OUTSIDE_POST_PREFIX)) return;
       // The Conversation's table says what the post is for; a mention or a thread comment is delivered by the Room,
       // so the model never second-guesses it as a Task. "make it a task" is rules, not a model: it works with the check off.
       const route = this.routeOf(p);
@@ -388,6 +463,7 @@ export class RoomTasks extends EventEmitter {
         if (e.type === "timeline" && ["turn.started", "reply.done", "turn.ended"].includes(e.event.type)) {
           this.turns.reconcileSession(e.sessionId);
           if (e.event.type === "turn.started") {
+            this.fromOutside(e.sessionId, e.event as unknown as OutsideTurn);
             const threadId = (e.event as { fromRoom?: { threadId?: string } }).fromRoom?.threadId;
             if (threadId) this.o.room.enterThread(e.sessionId, threadId);
           }
@@ -416,6 +492,65 @@ export class RoomTasks extends EventEmitter {
       host.off("event", onEvent);
       host.off("direct", onDirect);
     };
+  }
+
+  /**
+   * Room v3 (flag `roomCards`, an off switch): work a person starts outside the Room, from Create or a Duck tab's composer,
+   * gets a card too. NEW WORK is a turn in a Pond Duck's chat that no Room mention or Task started (no `room`, no
+   * `fromRoom`, not the agent's own `auto` turn) while the chat's newest Task is settled (done or dropped) or there is
+   * none. The daemon makes a Task the Duck holds (bound to this turn; title the chat's auto-title, else the prompt;
+   * `askedBy` the sender) and posts ONE Room post, `ot:<chat>:<turn>`, that the card replaces. A later turn on the same
+   * unsettled Task adds no post: its card updates in place.
+   */
+  private fromOutside(sessionId: string, ev: OutsideTurn): void {
+    try {
+      if (!flag("roomCards") || ev.room || ev.fromRoom || ev.auto) return;
+      if (ev.author?.kind === "duck" || ev.author?.kind === "room") return;
+      const text = (ev.text ?? "").replace(/\s+/g, " ").trim().slice(0, 500);
+      const { store, room } = this.o;
+      const s = store.getSession(sessionId);
+      const duck = s ? store.duckBySession(sessionId) : null;
+      const pond = s ? pondOf(store, s, { lenient: true }) : null;
+      if (!s || !duck || !pond || !text) return;
+      const id = `${OUTSIDE_POST_PREFIX}${sessionId}:${ev.turnId}`;
+      if (store.roomPostById(id)) return;
+      const rows = store.roomTaskRows(pond.id).map((r) => JSON.parse(r.data) as RoomTask);
+      const last = rows
+        .filter((t) => t.handedTo?.sessionId === sessionId && !t.proposed)
+        .sort((a, b) => b.createdAt - a.createdAt)[0];
+      if (last && last.state !== "done" && last.state !== "dropped") return;
+      const post = room.post({
+        id,
+        projectId: pond.id,
+        author: { kind: "person", id: ev.author?.id ?? "owner", name: ev.author?.name ?? room.ownerName() },
+        kind: "message",
+        text,
+        noWake: true,
+      });
+      const at = Math.max(this.now(), rows.reduce((m, t) => Math.max(m, t.createdAt), 0) + 1);
+      const task = newTask({
+        id: `task:${randomUUID()}`,
+        messageId: post.id,
+        text,
+        title: s.title && !looksWeak(s.title, text) ? s.title : taskTitle(text),
+        discussion: [],
+        createdAt: at,
+        at,
+      });
+      apply(task, {
+        type: "hand",
+        to: {
+          sessionId,
+          duckId: duck.id,
+          title: duck.name ?? "Duck",
+          turnId: `${sessionId}:${ev.turnId}`,
+          newThread: false,
+        },
+      });
+      this.book.save(pond.id, task);
+    } catch (error) {
+      logger.warn("card for outside work failed", { error: String(error) });
+    }
   }
 
   /**
