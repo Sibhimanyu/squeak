@@ -22,7 +22,7 @@ final class PondLiveTabsModel {
     func refresh(workspace: PondWorkspace, model: AppModel, force: Bool = false) async {
         let pond = workspace.project.id
         let items = model.tabStore.pondItems(pond).filter { [.diff, .reviewAll, .file, .artifact].contains($0.kind) }
-        let current = model.tabStore.currentPondItem(pond)
+        let current = Navigator.shared.item(of: pond)
         var live = ponds[pond] ?? PondLiveTabs()
         live.retain(items)
         for item in items {
