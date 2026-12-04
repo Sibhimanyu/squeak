@@ -49,7 +49,7 @@ class Stratus {
   }
 }
 const fakes: Record<string, any> = {
-  "@zcatalyst/auth": { zcAuth: {}, UserManagement: class {} },
+  "@zcatalyst/auth": { zcAuth: { init: async () => new FakeApp("user") }, UserManagement: class {} },
   "@zcatalyst/datastreams": { DataStreams: class {} },
   "@zcatalyst/nosql": {
     NoSQL,
@@ -173,5 +173,36 @@ describe("the project-scoped app", () => {
     await adminAppOf(zcAuth, req);
     expect(calls[0][0]).toBe(req);
     expect(calls[0][1]).toMatchObject({ scope: "admin" });
+  });
+});
+
+describe("the public login callback belongs to the transport", () => {
+  it.each([
+    ["function", "/server/squeak_relay/account/handoff"],
+    ["AppSail", "/account/handoff"],
+  ])("wires the %s callback even when req.url has no function prefix", async (transport, expected) => {
+    const previous = process.env.SQUEAK_NO_CATALYST_USER;
+    process.env.SQUEAK_NO_CATALYST_USER = "1";
+    try {
+      const headers: Record<string, string> = {};
+      let status = 0;
+      const handle = transport === "function" ? wiring : wiring.appSail;
+      await handle(
+        { method: "GET", url: "/account/handoff?return=https%3A%2F%2Fsqueak.onslate.in%2F", headers: {} },
+        {
+          writeHead: (code: number, values: Record<string, string>) => {
+            status = code;
+            Object.assign(headers, values);
+          },
+          end: () => {},
+        },
+      );
+      expect(status).toBe(302);
+      const redirect = new URL(headers.Location!, "https://account.example").searchParams.get("redirect_url");
+      expect(redirect).toBe(`${expected}?return=https%3A%2F%2Fsqueak.onslate.in%2F&n=1`);
+    } finally {
+      if (previous === undefined) delete process.env.SQUEAK_NO_CATALYST_USER;
+      else process.env.SQUEAK_NO_CATALYST_USER = previous;
+    }
   });
 });

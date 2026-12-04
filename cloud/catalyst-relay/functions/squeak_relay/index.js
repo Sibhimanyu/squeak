@@ -282,12 +282,14 @@ const blobBucketFor = (appOrGetter) => {
 /** An env value that was really provided: the committed placeholder counts as unset. */
 const set = (v) => (v && v !== "REPLACED_AT_DEPLOY" ? v : undefined);
 
-module.exports = async (req, res) => {
+async function handleRequest(req, res, handoffPath) {
   const app = await zcAuth.init(req);
   // People tables and blobs act as the project, not as whoever is signed in (adminAppOf).
   const admin = await adminAppOf(zcAuth, req).catch(() => app);
   const handle = createRelay({
     key: process.env.RELAY_KEY,
+    // A public URL is transport configuration: the Catalyst gateway removes the function prefix from req.url.
+    handoffPath,
     cliqKey: process.env.CLIQ_KEY,
     store: storeFor(app),
     streams: streamsFor(app),
@@ -316,7 +318,10 @@ module.exports = async (req, res) => {
     log: (s) => console.error(s),
   });
   return handle(req, res);
-};
+}
+
+module.exports = (req, res) => handleRequest(req, res, "/server/squeak_relay/account/handoff");
+module.exports.appSail = (req, res) => handleRequest(req, res, "/account/handoff");
 
 // The live service (cloud/catalyst-relay/live) reuses this wiring for the store and the people tables.
 module.exports.storeFor = storeFor;
