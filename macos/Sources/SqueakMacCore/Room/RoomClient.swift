@@ -137,6 +137,29 @@ public struct RoomClient: Sendable {
         return RoomQueued(id: id, offline: j["offline"]?.bool ?? false, line: j["line"]?.string)
     }
 
+    /// What a decision on a card came to: the Owner's route answers the Task; a Member's is queued for the Owner's Mac (202).
+    public enum Acted: Sendable, Equatable {
+        case task(RoomTask)
+        case queued(RoomQueued)
+    }
+
+    /// `POST .../room/tasks/<id>` on this client's route (a Member's goes to `/native/ponds/<id>/room/tasks/<taskId>`, same body).
+    public func decide(project: String, jobId: String, action: RoomTaskAction, place: RoomTaskPlace? = nil, include: [String]? = nil) async throws -> Acted {
+        let taskPath = path(project) + "/tasks/" + NativeHostClient.id(jobId)
+        let base = action.body(place: place, include: include)
+        let scope = "room-act|\(taskPath)|\(ActionKeyStore.fingerprint(base))"
+        let data = try await host.keyed(scope) { key in
+            var o: [String: NativeJSON] = [:]
+            if case .object(let fields) = base { o = fields }
+            o["key"] = .string(key)
+            return try await host.call("POST", taskPath, body: .object(o), timeout: 20)
+        }
+        if !member { return .task(try Self.job(data)) }
+        if let t = try? Self.job(data) { return .task(t) }
+        let j = NativeJSON.parse(String(decoding: data, as: UTF8.self))
+        return .queued(RoomQueued(id: j?["id"]?.string ?? "", offline: j?["offline"]?.bool ?? false, line: j?["line"]?.string))
+    }
+
     /// Go / New thread / Just a note / Allow / No: `POST .../room/tasks/<id>`. A 409 carries its own sentence.
     public func act(project: String, jobId: String, action: RoomTaskAction, place: RoomTaskPlace? = nil, include: [String]? = nil) async throws -> RoomTask {
         let taskPath = path(project) + "/tasks/" + NativeHostClient.id(jobId)

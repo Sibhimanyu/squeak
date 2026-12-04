@@ -86,6 +86,7 @@ const { withShortLived } = require("./short-lived");
 const mailing = require("./mail");
 const { createTenants, HEADER: MAC_HEADER } = require("./tenants");
 const { createClientGate, UPDATE_MESSAGE } = require("./client-gate");
+const { isTransient, failureLine } = require("./retry");
 // The route ladder, one file per family (docs/architecture/relay.md): each exports ROUTES, entries { id, stage, match, run }.
 const ROUTE_FAMILIES = [
   require("./routes-account"),
@@ -326,13 +327,18 @@ function createRelay(rawDeps) {
     ]);
   }
 
-  /** The signed-in user of this request or null: any failure of the SDK reads as anonymous. */
+  /**
+   * The signed-in user of this request, or null when nobody is. A lookup that FAILED for a moment (429, 5xx, network: the
+   * transient errors of retry.js) is not "nobody": it is thrown, so the catch-all answers 503 busy and the handoff can say so.
+   * Any other failure of the lookup reads as anonymous.
+   */
   async function whoIsThis() {
     try {
       const u = deps.currentUser ? await deps.currentUser() : null;
       if (!u || typeof u.email !== "string" || !u.email || typeof u.userId !== "string" || !u.userId) return null;
       return { userId: u.userId, email: u.email, name: typeof u.name === "string" ? u.name : "" };
-    } catch {
+    } catch (e) {
+      if (isTransient(e)) throw e;
       return null;
     }
   }
@@ -1172,11 +1178,25 @@ function createRelay(rawDeps) {
     const known = await deps.people.pondsOf(user.userId).catch(() => []);
     const roleIn = new Map(known.map((p) => [p.pondId, p]));
     const ponds = [];
+    // Every Pond the account is in: its own index rows, then (newest join first) the ones only the people tables know. Those
+    // have no pointer of the account's own, so the ownerKey is the Owner's pointer for the same Pond; none found, none listed.
+    const listed = new Set(rows.map((r) => r.doc));
+    const entries = [];
     for (const r of rows) {
       const v = pointerOf(r.json);
-      if (!v || !scoped.POND.test(r.doc) || v.left) continue;
+      if (v && scoped.POND.test(r.doc) && !v.left) entries.push({ pondId: r.doc, v });
+    }
+    for (const p of known) {
+      if (listed.has(p.pondId) || !scoped.POND.test(p.pondId) || !USER_ID.test(String(p.ownerUserId))) continue;
+      const owners = pointerOf(await deps.store.get(`${ACCT_PONDS_PK}/${p.ownerUserId}`, p.pondId).catch(() => null));
+      if (!owners || owners.deleted) {
+        log(`overview: pond ${p.pondId.slice(0, 6)} has no ownerKey for a member that lacks an index row; left out`);
+        continue;
+      }
+      entries.push({ pondId: p.pondId, v: { ...owners, left: false, deleted: false, deletedAt: 0 } });
+    }
+    for (const { pondId, v } of entries) {
       if (ponds.length >= ACCT_PONDS_MAX) break;
-      const pondId = r.doc;
       const inPeople = roleIn.get(pondId);
       const said = await pondAccess.describe(pondId, user.userId, v, inPeople);
       const mine = (inPeople && inPeople.role === "owner") || (!!said.ownerUserId && said.ownerUserId === user.userId);
@@ -2032,7 +2052,16 @@ function createRelay(rawDeps) {
       return send(res, 404, {});
     } catch (e) {
       const status = e && e.status === 413 ? 413 : e && e.status === 400 ? 400 : 500;
-      log("request failed");
+      let route = "?";
+      try {
+        route = `${req.method || "GET"} ${new URL(req.url || "/", "http://relay").pathname}`;
+      } catch {
+        // an unparsable address is logged as "?"
+      }
+      log(failureLine(route, e));
+      // Catalyst is busy (429 COMPONENT, 5xx, network) after the retries of retry.js: tell the client to come back, not "server".
+      if (status === 500 && isTransient(e))
+        return send(res, 503, { error: "busy" }, { "Retry-After": "2", ...NO_STORE });
       return send(res, status, { error: status === 500 ? "server" : status === 413 ? "too large" : "bad request" });
     }
   };

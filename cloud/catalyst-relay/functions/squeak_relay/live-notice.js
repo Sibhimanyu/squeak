@@ -26,7 +26,7 @@ function createLiveNotices(streams, log = () => undefined) {
     /** Raw text from an instance (the live service has no SDK grant of its own; it publishes through the relay). */
     raw: async (text) => {
       const id = streams.liveChannelId ? await streams.liveChannelId() : null;
-      if (!id) throw Object.assign(new Error("no live channel"), { status: 503 });
+      if (!id) throw Object.assign(new Error("no live channel"), { status: 503, transient: false });
       await streams.publish(id, text);
     },
   };

@@ -195,8 +195,9 @@ public struct AwayState: Sendable, Equatable {
 
 public extension RoomClient {
     /// `GET .../room/away`; nil from a host without the route.
-    func away(project: String) async throws -> AwayDigest? {
-        let path = member ? "/native/ponds/\(NativeHostClient.id(project))/room/away" : "/native/projects/\(NativeHostClient.id(project))/room/away"
+    func away(project: String, since: Int64? = nil) async throws -> AwayDigest? {
+        var path = member ? "/native/ponds/\(NativeHostClient.id(project))/room/away" : "/native/projects/\(NativeHostClient.id(project))/room/away"
+        if let since { path += "?since=\(since)" }
         do {
             let data = try await host.call("GET", path, timeout: 10)
             guard let digest = AwayDigest.decode(data) else { throw NativeHostError.badResponse }

@@ -32,6 +32,34 @@ export function takeHandoffToken(hash: string, storage: KeyValueStore): boolean 
   return true;
 }
 
+/** What the handoff says when it could not hand a token over: Catalyst was busy, or the sign-in did not finish. */
+export type SigninNote = "busy" | "failed";
+const NOTE_KEY = "squeak-signin-note";
+const NOTE_FRAGMENT = /^#squeak-signin=(busy|failed)$/;
+
+/** Keeps the note a handoff left in the address (`#squeak-signin=busy|failed`) for the sign-in screen. True when there was one. */
+export function takeSigninNote(hash: string, storage: KeyValueStore): boolean {
+  const m = NOTE_FRAGMENT.exec(hash);
+  if (!m) return false;
+  try {
+    storage.setItem(NOTE_KEY, m[1]!);
+  } catch {
+    // storage refused: the screen simply shows the buttons
+  }
+  return true;
+}
+
+/** The kept note, once: reading it forgets it. */
+export function readSigninNote(storage: KeyValueStore): SigninNote | null {
+  try {
+    const v = storage.getItem(NOTE_KEY);
+    storage.removeItem(NOTE_KEY);
+    return v === "busy" || v === "failed" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 /** The kept token, or null when none, unreadable or expired. */
 export function readToken(storage: KeyValueStore, now = Date.now()): string | null {
   try {

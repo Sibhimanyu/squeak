@@ -117,10 +117,11 @@ struct WorkCardView: View {
         VStack(alignment: .leading, spacing: 0) {
             header(p)
             let sections = p.sections
-            if !sections.isEmpty || p.error != nil {
+            if !sections.isEmpty || p.error != nil || p.note != nil {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(Array(sections.enumerated()), id: \.offset) { _, s in section(s, p) }
                     if let e = p.error { Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative).fixedSize(horizontal: false, vertical: true) }
+                    if let n = p.note { Text(verbatim: n).font(.system(size: 12)).foregroundStyle(Theme.muted) }
                 }
                 .padding(.leading, 54).padding(.trailing, 14).padding(.bottom, 12)
             }

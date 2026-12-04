@@ -73,6 +73,11 @@ export function SignIn({ state, onSignIn, onRetry }: SignInProps) {
             </p>
           ) : (
             <>
+              {state.status === "signed-out" && state.notice ? (
+                <p class="quiet" role="status">
+                  {state.notice}
+                </p>
+              ) : null}
               <div class="buttons">
                 {PROVIDERS.map((p) => (
                   <button type="button" class="button provider" key={p.id} onClick={() => onSignIn(p.id)}>

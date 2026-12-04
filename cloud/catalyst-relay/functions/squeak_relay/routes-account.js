@@ -2,6 +2,7 @@
 // matching and the small bodies only; it never reads a raw header (it takes the principal `c.who`) and never answers
 // outside the order handler.js runs the stages in.
 const { ASK_PK } = require("./relay-keys");
+const { isTransient } = require("./retry");
 
 const NAMES_MAX = 50;
 /** The only places a sign-in handoff may return to (exact origin, no wildcard): the web app's Slate home. */
@@ -50,10 +51,24 @@ const ROUTES = [
       if (method !== "GET") return send(res, 405, {}, NO_STORE);
       const back = handoffReturn(url.searchParams.get("return"));
       if (!back) return send(res, 400, { error: "return" }, NO_STORE);
-      const user = await x.whoIsThis();
+      // Back to the web app with a word in the address; the app shows one sentence and never redirects on its own.
+      const backWith = (word) =>
+        send(res, 302, undefined, {
+          ...NO_STORE,
+          Location: `${back}#squeak-signin=${word}`,
+          "Referrer-Policy": "no-referrer",
+        });
+      let user;
+      try {
+        user = await x.whoIsThis();
+      } catch (e) {
+        // The lookup failed (Catalyst busy), which is not "signed out": sending the person to login again would only loop.
+        if (!isTransient(e)) throw e;
+        return backWith("busy");
+      }
       if (!user) {
         // One hosted-login round trip: a second signed-out arrival (the session was not recognised) stops here, never loops.
-        if (url.searchParams.get("n") === "1") return send(res, 401, { error: "signin" }, NO_STORE);
+        if (url.searchParams.get("n") === "1") return backWith("failed");
         // The sign-in button the person pressed (zoho, google or email) rides along as a hint; anything else is dropped.
         const hint = HANDOFF_PROVIDERS.includes(url.searchParams.get("provider"))
           ? `&provider=${url.searchParams.get("provider")}`

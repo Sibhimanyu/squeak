@@ -62,7 +62,14 @@ import { PhoneAttachments } from "../fleet/phone-attachments.js";
 import { type PhonePond, type PhonePondDetail, type PhonePondOrder } from "./native-phone.js";
 import { isNativeKey, nativeSessionId } from "../fleet/native-reply.js";
 import { MainRepoFinder, matchPond } from "./pond-match.js";
-import { condenseHistory, LIVE_STEP_CHARS, LIVE_STEPS, liveHistoryHandle, LiveTurnPublisher } from "./live-turn.js";
+import {
+  condenseHistory,
+  LIVE_PARTS_CAP,
+  LIVE_STEP_CHARS,
+  LIVE_STEPS,
+  liveHistoryHandle,
+  LiveTurnPublisher,
+} from "./live-turn.js";
 import { type FlockReduction } from "./flock-thread.js";
 import { SubagentFeedPublisher } from "./subagent-feed.js";
 import { generateChannel, open, seal } from "./remote-crypto.js";
@@ -487,6 +494,28 @@ export class RemoteBridge {
             };
           },
           split: () => this.format().split,
+          parts: () => this.phoneCaps.includes(LIVE_PARTS_CAP),
+          writePart: async (doc, part) => {
+            const config = this.config;
+            if (config) {
+              await this.deps.store.set(this.channel(config, "live", doc), {
+                box: this.sealForPhone(config, part),
+                at: this.now(),
+              });
+            }
+          },
+          deletePart: async (doc) => {
+            const config = this.config;
+            if (config) {
+              await this.deps.store.delete(this.channel(config, "live", doc));
+            }
+          },
+          listParts: async (handle) => {
+            const config = this.config;
+            if (!config) return [];
+            const docs = await this.deps.store.list(this.channel(config, "live"));
+            return docs.map(({ id }) => id).filter((id) => id.startsWith(`${handle}-p`));
+          },
           seq: () => this.nextSeq(),
           writeHistory: async (handle, history) => {
             const config = this.config;

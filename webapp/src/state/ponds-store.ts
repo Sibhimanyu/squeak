@@ -35,6 +35,9 @@ export const connectingLine = (owner: string): string =>
 
 const EMPTY: PondsOverview = { ponds: [], invitations: [] };
 const SEEN = "squeak-seen-";
+/** A first read that fails (relay busy) is tried again on its own this many times, this far apart. */
+const FIRST_READ_RETRIES = 3;
+const FIRST_READ_RETRY_MS = 3000;
 
 export interface PondsStore {
   state(): PondsState;
@@ -65,6 +68,8 @@ export interface PondsStoreDeps {
   deviceId?: string;
   fetch?: LiveOptions["fetch"];
   now?: () => number;
+  /** How long a failed first read waits before it is tried again (tests make it short). */
+  retryMs?: number;
   /** The session ended (a 401): the app signs out. */
   onSignedOut?(): void;
 }
@@ -89,6 +94,9 @@ export function createPondsStore(deps: PondsStoreDeps): PondsStore {
   const sessions = new Map<string, { session: PondSession; pond: PondSummary }>();
   let reading: Promise<void> | null = null;
   let again = false;
+  let stopped = false;
+  let firstReadRetries = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   const seenOf = (pondId: string): number => Number(deps.seen.getItem(`${SEEN}${pondId}`) ?? "");
   const setSeen = (pondId: string, seq: number): void => {
@@ -194,7 +202,12 @@ export function createPondsStore(deps: PondsStoreDeps): PondsStore {
       // Each Pond's own feed is read on the same cue; one that cannot be read leaves the list as it was.
       void Promise.all([...sessions.values()].map((h) => h.session.refresh()));
     } else if (state.status !== "ready") {
+      // Busy or unreachable on the first read (never a sign-out): say so, and ask again a few times on our own.
       set({ status: "failed" });
+      if (!stopped && firstReadRetries < FIRST_READ_RETRIES) {
+        firstReadRetries++;
+        retryTimer = setTimeout(() => void refresh(), deps.retryMs ?? FIRST_READ_RETRY_MS);
+      }
     }
   };
   // One read at a time; a notice that lands during a read asks for exactly one more.
@@ -266,9 +279,12 @@ export function createPondsStore(deps: PondsStoreDeps): PondsStore {
       return () => void listeners.delete(listener);
     },
     start() {
+      stopped = false;
       void refresh().then(() => live.start());
     },
     stop() {
+      stopped = true;
+      if (retryTimer) clearTimeout(retryTimer);
       live.stop();
       hub?.stop();
       for (const { session } of sessions.values()) session.stop();

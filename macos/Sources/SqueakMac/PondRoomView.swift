@@ -419,9 +419,20 @@ final class PondRoomModel {
 
     private func perform(_ id: String, _ action: RoomTaskAction, place: RoomTaskPlace?, include: [String]? = nil, host: NativeHostClient) async {
         do {
-            feed.upsert(job: try await RoomClient(host: host).act(project: projectId, jobId: id, action: action, place: place, include: include))
-            // The host took it. A card whose version did not change ignores the answer, so the press ends here too.
-            feed.clearJobLocal(id)
+            switch try await client(host).decide(project: projectId, jobId: id, action: action, place: place, include: include) {
+            case .task(let job):
+                feed.upsert(job: job)
+                // The host took it. A card whose version did not change ignores the answer, so the press ends here too.
+                feed.clearJobLocal(id)
+            case .queued(let queued):
+                // A Member's decision waits for the Owner's Mac: the button stays pressed until the card's next version arrives.
+                if queued.offline { ownerOffline = RoomOwnerLine.queued(queued.line) }
+                feed.sentToOwner(id, at: Date())
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(WorkCardPresentation.memberPressWait))
+                    self?.feed.expireMemberPress(id, now: Date())
+                }
+            }
         }
         catch { feed.failJob(id, message: RoomTasks.refusal(error)) }
     }
