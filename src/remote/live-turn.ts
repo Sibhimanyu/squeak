@@ -35,6 +35,9 @@ export const HISTORY_MESSAGES = 8;
 export const HISTORY_CHARS = 6_000;
 /** The transcript is read this often while watched; a write needs a change too. */
 export const LIVE_INTERVAL_MS = 1_000;
+/** After this many looks in a row that found an idle chat unchanged, the tick looks only every `QUIET_EVERY` seconds. */
+export const QUIET_AFTER = 10;
+export const QUIET_EVERY = 5;
 export const LIVE_QUEUE_TEXT_CHARS = 2_000;
 /** The relay is loopback; a read slower than this is treated as unreadable so the turn still publishes. */
 const QUEUE_READ_TIMEOUT_MS = 4_000;
@@ -190,6 +193,9 @@ export class LiveTurnPublisher {
   private running = false;
   /** A nudge arrived while a publish was running: run exactly one more right after it. */
   private again = false;
+  /** Looks in a row that found the chat idle and nothing to write; any change, nudge or new watch resets it. */
+  private quiet = 0;
+  private skipped = 0;
   private lastQueue: { key: string; items: QueueItem[]; at: number } | null = null;
 
   constructor(deps: LiveTurnDependencies) {
@@ -215,7 +221,11 @@ export class LiveTurnPublisher {
     }
     if (sessionKey) {
       void this.publish();
-      this.timer = setInterval(() => void this.publish(), LIVE_INTERVAL_MS);
+      this.timer = setInterval(() => {
+        // An idle, unchanged chat is looked at every few seconds, not every second (a nudge or a change ends that).
+        if (this.quiet >= QUIET_AFTER && ++this.skipped % QUIET_EVERY !== 0) return;
+        void this.publish();
+      }, LIVE_INTERVAL_MS);
       this.timer.unref?.();
     }
   }
@@ -226,6 +236,7 @@ export class LiveTurnPublisher {
 
   /** Write the next look in full: the phone's format changed. */
   invalidate(): void {
+    this.quiet = 0;
     this.last = "";
     this.lastHistory = "";
   }
@@ -248,6 +259,7 @@ export class LiveTurnPublisher {
     if (!this.watched) {
       return;
     }
+    this.quiet = 0;
     if (this.running) {
       this.again = true;
       return;
@@ -306,8 +318,11 @@ export class LiveTurnPublisher {
       }
       const serialized = JSON.stringify(turn);
       if (serialized === this.last) {
+        if (!turn.working && !turn.queue?.length) this.quiet++;
+        else this.quiet = 0;
         return;
       }
+      this.quiet = 0;
       const seq = this.deps.seq?.();
       await this.deps.write(liveHandle(key), seq === undefined ? turn : { ...turn, seq });
       // A watch that moved on while this was writing must not leave this behind.
