@@ -18,7 +18,7 @@ packages:
     path: SqueakCore
   Heresay:
     url: https://github.com/Sibhimanyu/heresay-swift
-    from: 0.2.48
+    from: 0.2.55
 targets:
   Squeak:
     type: application
