@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.43.0
+
+**The Room is rebuilt around the work: ask a Duck and the request becomes a live card you can open into its chat.**
+
+- Mention a Duck with work in the Room and your message becomes that Duck's work card. It shows the current step, the files it touched and how long it has been working, and it updates in place instead of adding messages.
+- Questions, approvals, results and failures sit on the card with their buttons: answer, Allow once or Deny, Open PR, Ship it, Ask for changes, Retry. Anyone in the Pond can act, and the card shows who decided.
+- Click a card to open it into the Duck's full chat right where it is; Esc closes it again. Finished work folds to one line with its outcome.
+- "While you were away" at the top of the Room lists what finished and what needs you since you last looked.
+- The composer shows who you're writing to, and offers to answer a Duck's open question as you type.
+- Work started outside the Room gets a card too, so the Room shows everything happening in the Pond.
+- The Room and Duck chats share one reading width. The channel header and the Messages and Threads tabs are gone.
+- The right panel shows People and a Shelf of what the Ducks made. While a card is open it follows that Duck's changes, files and terminal.
+- Duck rows in the sidebar say what each Duck is doing right now.
+- The Board: a Task goes to the Duck already working on the same files, warns when two pieces of work overlap, and a plan can be split into several Tasks in one step.
+- Canvas: designs, pages and live previews open in Pads, with Reload.
+- Opening a chat no longer shows an empty page with only "Load earlier messages".
+
 ## 2.42.0
 
 **The Room reads like a channel, Pond pages switch cleanly, and Squeak keeps one answer for who may start a Duck.**
