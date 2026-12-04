@@ -51,6 +51,12 @@ public enum SidebarOpenSet {
     public static func streamKey(project: String?, stream: String) -> String { (project ?? "") + "|" + stream }
 }
 
+/// Which fold store a Pond's chevron and its drawn children share. Every Pond in the Streams layout (a plain folder included:
+/// it lists a Main row) folds through the open set, folded by default; the legacy folded set serves only the old layout and demo.
+public enum SidebarFoldPlan {
+    public static func usesOpenSet(streamsLayout: Bool, demo: Bool) -> Bool { streamsLayout && !demo }
+}
+
 /// Reads a double-click from timestamps, so the fold does not depend on the row surviving the first click's re-render.
 public final class DoubleClickDetector: @unchecked Sendable {
     private var last: (id: String, at: TimeInterval)?

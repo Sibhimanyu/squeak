@@ -60,3 +60,20 @@ import Testing
         #expect(StreamDuckChoice.decide([], isPlainFolder: true) == .room)
     }
 }
+
+@Suite("Sidebar fold plan")
+struct SidebarFoldPlanTests {
+    // Regression: a plain-folder Pond (StuTalk) drew its Main row but its chevron only opened home and its fold state read the
+    // legacy set, so it stayed unfolded and could not be collapsed.
+    @Test func everyPondFoldsThroughTheOpenSetInTheStreamsLayout() {
+        #expect(SidebarFoldPlan.usesOpenSet(streamsLayout: true, demo: false))
+        #expect(!SidebarFoldPlan.usesOpenSet(streamsLayout: false, demo: false))
+        #expect(!SidebarFoldPlan.usesOpenSet(streamsLayout: true, demo: true))
+    }
+
+    @Test func openedPondFoldsAgainOnSecondToggle() {
+        let opened = SidebarOpenSet.toggled("stutalk", in: "")
+        #expect(SidebarOpenSet.isOpen("stutalk", in: opened))
+        #expect(!SidebarOpenSet.isOpen("stutalk", in: SidebarOpenSet.toggled("stutalk", in: opened)))
+    }
+}

@@ -384,7 +384,7 @@ struct WorkbenchSidebar: View {
             let emptyWorkspaces = model.git.workspaces.filter { w in
                 w.projectId == native?.id && w.state != "archived" && !workspaces.contains { ws in ws.chats.contains { $0.cwd == w.path } }
             }
-            let streamFold = sidebarStreams && StreamDuckChoice.expands(native) && !model.demoMode
+            let streamFold = SidebarFoldPlan.usesOpenSet(streamsLayout: sidebarStreams, demo: model.demoMode)
             let projectFolded = isFolded(key, streams: streamFold)
             let listed = model.ducksMode ? model.duckRows(pond: key).count : MainSidebar.streams(workspaces).count + emptyWorkspaces.count + (model.mainPlace(key: key) != nil ? 1 : 0)
             FoldRow(
@@ -403,7 +403,7 @@ struct WorkbenchSidebar: View {
                 rollup: pondRollup(workspaces),
                 needsItems: model.needsYouItems(workspaces.flatMap(\.chats)),
                 onNeeds: { model.openNeedsYou(pond: key, items: model.needsYouItems(workspaces.flatMap(\.chats))) },
-                onDisclose: { sidebarStreams && !StreamDuckChoice.expands(native) ? openHome(key) : (streamFold ? toggleOpenPond(key) : toggleFold(key)) },
+                onDisclose: { streamFold ? toggleOpenPond(key) : toggleFold(key) },
                 folded: projectFolded,
                 badge: pondsModel.chrome(key: key).badge,
                 roomMark: RoomUnreadStore.shared.mark(projectId: entry?.projectId),
