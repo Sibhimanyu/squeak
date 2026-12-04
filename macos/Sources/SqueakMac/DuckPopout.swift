@@ -17,7 +17,6 @@ final class DeskAttachments {
     private(set) var pending = DuckDropAttachments()
 
     func add(_ drops: [DuckDropAttachments.Dropped]) { pending.add(drops) }
-    func remove(_ id: DuckDropAttachments.Item.ID) { pending.remove(id: id) }
     func clear() { pending.clear() }
 }
 
@@ -206,48 +205,6 @@ private struct DuckPopoutRoot: View {
             }
             .clipped()
             .allowsHitTesting(false)
-    }
-}
-
-// MARK: The composer slot's attachments
-
-/// The files dropped on the duck, as removable chips (the mock's file chip). Sending them is the Quick message composer's
-/// (27.8); this is where they wait, so the drop visibly lands.
-struct DeskDropChips: View {
-    private let store = DeskAttachments.shared
-
-    var body: some View {
-        if !store.pending.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Attached").font(Typo.meta.weight(.semibold)).foregroundStyle(Theme.muted)
-                DroppedFileList(items: store.pending.items)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, DeskGlanceMetrics.inset).padding(.vertical, 10)
-            .overlay(alignment: .top) { Divider() }
-        }
-    }
-}
-
-private struct DroppedFileList: View {
-    let items: [DuckDropAttachments.Item]
-
-    var body: some View {
-        // Chips wrap by rows of what fits; names are clipped, so a simple vertical stack of lines is enough for a glance.
-        VStack(alignment: .leading, spacing: 6) {
-            ForEach(items) { item in
-                HStack(spacing: 6) {
-                    Lucide(item.kind == .image ? .image : .file, size: 14, color: Theme.muted)
-                    Text(item.name).font(Typo.meta).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.middle)
-                    Button { DeskAttachments.shared.remove(item.id) } label: {
-                        Lucide(.x, size: 12, label: "Remove \(item.name)", color: Theme.muted).frame(width: 18, height: 18).contentShape(Rectangle())
-                    }
-                    .buttonStyle(.squeakPlain)
-                }
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(Theme.subtle, in: RoundedRectangle(cornerRadius: DeskGlassStyle.chipRadius, style: .continuous))
-            }
-        }
     }
 }
 
