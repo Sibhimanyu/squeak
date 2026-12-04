@@ -109,26 +109,31 @@ describe("Ponds screen", () => {
     expect(names()).toHaveLength(4);
   });
 
-  it("shows the Invites tile with its count only when there are invitations", async () => {
+  it("shows invitations inline with working Join and Decline controls", async () => {
     await boot();
-    expect(text(".rail-invites .label")).toBe("Invites");
-    expect(text(".rail-invites .cnt")).toBe("1");
+    expect(root.querySelector('[data-block="invitations"] .cards')).not.toBeNull();
+    expect(text(".invitation .primary")).toBe("Join");
+    expect(text(".invitation .outline")).toBe("Decline");
+    expect(root.querySelector(".rail-invites")).toBeNull();
     unmount();
     root.remove();
     await boot({ overviews: { [TOKEN]: { ponds: overview().ponds, invitations: [] } } });
-    expect(root.querySelector(".rail-invites")).toBeNull();
-    expect(root.querySelector(".rail-empty")).toBeNull();
-    unmount();
-    root.remove();
-    await boot({ overviews: { [TOKEN]: { ponds: [], invitations: [] } } });
-    expect(root.querySelector(".rail-invites")).toBeNull();
-    expect(root.querySelector(".rail-empty")).toBeNull();
+    expect(root.querySelector('[data-block="invitations"]')).toBeNull();
+  });
+
+  it("offers a direct home link to every Pond with its current line", async () => {
+    await boot();
+    const cards = [...root.querySelectorAll<HTMLAnchorElement>(".pond-preview")];
+    expect(cards.map((card) => card.querySelector("h3")?.textContent)).toEqual(names());
+    expect(cards[0]?.getAttribute("href")).toBe("#/ponds/p-green/room");
+    expect(cards[0]?.querySelector("p")?.textContent).toBe("Connecting: waiting for Sibhi's Mac");
+    expect(root.querySelector(".pick")).toBeNull();
   });
 
   it("says so when there are no Ponds", async () => {
     const empty: PondsOverview = { ponds: [], invitations: [] };
     await boot({ overviews: { [TOKEN]: empty } });
-    expect(text('[data-block="ponds"] .empty')).toBe("No Ponds yet.");
+    expect(text('[data-block="ponds"] .nav-empty strong')).toBe("No Ponds yet.");
   });
 
   it("shows the name and email in the footer, and the email once when there is no name", async () => {

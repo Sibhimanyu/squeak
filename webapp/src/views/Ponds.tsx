@@ -2,7 +2,6 @@
 // list, newest first. The relay sends only metadata; the line under a Pond, the marks and Needs
 // you were worked out in the browser from the Pond's own documents (`state/ponds-store.ts`).
 
-import { useEffect, useState } from "preact/hooks";
 import type { Invitation, PondSummary } from "../../../src/shared/shapes.js";
 import { agoLong } from "../../../src/shared/words.js";
 import { age, initial } from "../format.js";
@@ -129,24 +128,12 @@ export function PondsScreen(props: PondsScreenProps) {
   // The relay may send the email as the name when the account has none; then say it once.
   const hasName = props.account.name.trim() !== "" && props.account.name !== props.account.email;
   const shownName = hasName ? props.account.name : props.account.email;
-  const [inviting, setInviting] = useState(false);
-  // The invitations flyout closes with Escape, and by itself once the last invitation is answered.
-  useEffect(() => {
-    if (invitations.length === 0) setInviting(false);
-  }, [invitations.length]);
-  useEffect(() => {
-    if (!inviting) return;
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === "Escape") setInviting(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [inviting]);
 
   return (
-    <section class="screen rail" data-screen="ponds">
-      <a class="rail-logo" href={`#${routePath({ name: "ponds" })}`} aria-label="Squeak, all Ponds">
-        <img src="brand/squeak-duck-full-color.svg" alt="" width="44" height="40" />
+    <section class="screen navigator" data-screen="ponds">
+      <a class="brand-wordmark" href={`#${routePath({ name: "ponds" })}`} aria-label="Squeak, all Ponds">
+        <img src="brand/squeak-duck-full-color.svg" alt="" width="32" height="29" />
+        <span>Squeak</span>
       </a>
       <header class="bar">
         <h1>Ponds</h1>
@@ -171,40 +158,11 @@ export function PondsScreen(props: PondsScreenProps) {
       {state.status === "ready" ? (
         <div class="content">
           {invitations.length > 0 ? (
-            <section aria-labelledby="h-invitations" data-block="invitations" data-open={inviting ? "" : undefined}>
+            <section aria-labelledby="h-invitations" data-block="invitations">
               <h2 id="h-invitations">
                 Invitations <span class="count">{invitations.length}</span>
               </h2>
-              <button
-                type="button"
-                class="item rail-invites"
-                aria-expanded={inviting}
-                aria-controls="invitations-flyout"
-                onClick={() => setInviting(!inviting)}
-              >
-                <span class="tile-wrap">
-                  <span class="avatar tile dashed" aria-hidden="true">
-                    <svg
-                      viewBox="0 0 24 24"
-                      width="22"
-                      height="22"
-                      fill="none"
-                      stroke="currentColor"
-                      stroke-width="1.6"
-                      stroke-linecap="round"
-                      stroke-linejoin="round"
-                    >
-                      <rect width="20" height="16" x="2" y="4" rx="2" />
-                      <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
-                    </svg>
-                  </span>
-                  <span class="cnt" aria-hidden="true">
-                    {invitations.length}
-                  </span>
-                </span>
-                <span class="label">Invites</span>
-              </button>
-              <ul class="cards flyout" id="invitations-flyout">
+              <ul class="cards">
                 {invitations.map((i) => (
                   <InvitationCard
                     key={i.inviteId}
@@ -246,7 +204,10 @@ export function PondsScreen(props: PondsScreenProps) {
                 ))}
               </ul>
             ) : (
-              <p class="empty">No Ponds yet.</p>
+              <div class="nav-empty">
+                <strong>No Ponds yet.</strong>
+                <p>Ponds shared from your Mac and invitations from your team will appear here.</p>
+              </div>
             )}
           </section>
         </div>

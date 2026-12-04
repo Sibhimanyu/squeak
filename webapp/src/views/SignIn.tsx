@@ -32,37 +32,60 @@ const MailIcon = () => (
 export function SignIn({ state, onSignIn, onRetry }: SignInProps) {
   return (
     <main class="signin">
-      <picture>
-        <source srcset="brand/squeak-lockup-stacked-paper.svg" media="(prefers-color-scheme: dark)" />
-        <img class="lockup" src="brand/squeak-lockup-stacked-ink.svg" alt="Squeak" width="210" />
-      </picture>
-      {state.status === "failed" ? (
-        <div class="failure" role="alert">
-          <p>{state.message}</p>
-          <button type="button" class="button" onClick={onRetry}>
-            Try again
-          </button>
-        </div>
-      ) : state.status === "checking" ? (
-        <p class="quiet" role="status">
-          Signing you in…
-        </p>
-      ) : (
-        <>
+      <section class="signin-story" aria-labelledby="signin-title">
+        <a class="brand-wordmark" href="#/ponds" aria-label="Squeak">
+          <img src="brand/squeak-duck-full-color.svg" alt="" width="36" height="32" />
+          <span>Squeak</span>
+        </a>
+        <div class="signin-intro">
+          <span class="eyebrow">A little distance. Still in the loop.</span>
+          <h1 id="signin-title">
+            Your agents.
+            <br />
+            In view.
+          </h1>
           <p class="blurb">
-            Squeak is a calm place to follow your Ponds: the people and coding agents working with you, and what needs
-            you.
+            A calm place to follow your Ponds: the people and coding agents working with you, and what needs you.
           </p>
-          <div class="buttons">
-            {PROVIDERS.map((p) => (
-              <button type="button" class="button" key={p.id} onClick={() => onSignIn(p.id)}>
-                {p.id === "email" ? <MailIcon /> : null}
-                {p.label}
+        </div>
+        <div class="signin-note">
+          <span class="note-line" />
+          Step away from the desk.
+          <br />
+          Keep a hand in the work.
+        </div>
+      </section>
+      <section class="signin-panel" aria-labelledby="signin-heading">
+        <div class="signin-form">
+          <img class="signin-duck" src="brand/squeak-duck-full-color.svg" alt="" width="48" height="44" />
+          <h2 id="signin-heading">Welcome to Squeak</h2>
+          <p class="signin-caption">Sign in to find your people and your Ponds.</p>
+          {state.status === "failed" ? (
+            <div class="failure" role="alert">
+              <p>{state.message}</p>
+              <button type="button" class="button" onClick={onRetry}>
+                Try again
               </button>
-            ))}
-          </div>
-        </>
-      )}
+            </div>
+          ) : state.status === "checking" ? (
+            <p class="quiet" role="status">
+              Signing you in…
+            </p>
+          ) : (
+            <>
+              <div class="buttons">
+                {PROVIDERS.map((p) => (
+                  <button type="button" class="button provider" key={p.id} onClick={() => onSignIn(p.id)}>
+                    {p.id === "email" ? <MailIcon /> : <span class={`provider-mark ${p.id}`} aria-hidden="true" />}
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+          <p class="signin-footnote">Your work, wherever you are.</p>
+        </div>
+      </section>
     </main>
   );
 }

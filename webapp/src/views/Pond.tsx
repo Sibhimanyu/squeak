@@ -132,6 +132,19 @@ export function PondScreen(props: PondScreenProps) {
   return (
     <section class="screen pa" data-screen="pond" data-role={pond.role} style={tint(pond.pondId)}>
       <header class="hd">
+        <a class="back mobile-ponds" href={href({ name: "ponds" })} aria-label="All Ponds">
+          <svg
+            viewBox="0 0 24 24"
+            width="20"
+            height="20"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            aria-hidden="true"
+          >
+            <path d="m15 18-6-6 6-6" />
+          </svg>
+        </a>
         <Tile pond={pond} />
         <div class="titles">
           <h1>{pond.name}</h1>
