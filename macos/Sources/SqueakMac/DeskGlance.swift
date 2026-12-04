@@ -86,9 +86,10 @@ private struct DeskBandHeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-/// Where the Quick message composer goes (27.8). Empty until that slice lands: nothing is drawn, so no control exists yet.
+/// Where the Quick message composer goes (27.8). Until that slice lands it holds only what was dropped on the floating duck
+/// (27.11), as removable chips; with nothing dropped nothing is drawn, so no control exists yet.
 struct DeskComposerSlot: View {
-    var body: some View { EmptyView() }
+    var body: some View { DeskDropChips() }
 }
 
 // MARK: Header and the ⋯ menu

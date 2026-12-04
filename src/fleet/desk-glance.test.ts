@@ -2,7 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
-import { deskGlanceOf, DESK_LIST_LIMIT, type DeskGlanceInput } from "./desk-glance.js";
+import { deskGlanceOf, DESK_LIST_LIMIT, DESK_REPLY_CHARS, type DeskGlanceInput } from "./desk-glance.js";
 import { deriveDuckState, deskMoodOf } from "./duck-mood.js";
 import type { AttentionItem, FleetSession } from "./types.js";
 
@@ -66,6 +66,13 @@ function richGlance() {
       lastActivityAt: "2026-12-03T11:40:00.000Z",
     }),
     session("e", { state: "working", title: "No pond" }),
+    session("f", {
+      state: "finished",
+      cwd: "/stutalk/f",
+      duckName: "Tilly",
+      detail: "Sunrise it is. Updated the card.",
+      lastActivityAt: "2026-12-03T11:59:50.000Z",
+    }),
   ];
   return deskGlanceOf(
     input(active, {
@@ -122,7 +129,7 @@ describe("deskGlanceOf", () => {
   });
 
   it("is empty and asleep with nothing active", () => {
-    expect(deskGlanceOf(input([]))).toEqual({ mood: "asleep", needsYou: [], working: [], rooms: [] });
+    expect(deskGlanceOf(input([]))).toEqual({ mood: "asleep", needsYou: [], working: [], rooms: [], replies: [] });
   });
 
   it("caps each list", () => {
@@ -160,6 +167,54 @@ describe("deskMoodOf", () => {
     expect(deskGlanceOf(input([session("i", { state: "idle" })])).mood).toBe("idle");
     expect(deskGlanceOf(input([session("i", { state: "idle" })], { hostReachable: false })).mood).toBe("offline");
     expect(deskGlanceOf(input([])).mood).toBe("asleep");
+  });
+});
+
+describe("replies (27.11)", () => {
+  const reply = (key: string, extra: Partial<FleetSession> = {}) =>
+    session(key, { state: "finished", detail: "Done.", lastActivityAt: "2026-12-03T11:59:50.000Z", ...extra });
+
+  it("lists a reply that just landed, with the Duck's own words", () => {
+    const g = richGlance();
+    expect(g.replies).toEqual([
+      {
+        key: "f",
+        title: "Chat f",
+        duckName: "Tilly",
+        text: "Sunrise it is. Updated the card.",
+        at: "2026-12-03T11:59:50.000Z",
+      },
+    ]);
+  });
+
+  it("drops what is not a reply: old turns, questions, the placeholder, working chats", () => {
+    const g = deskGlanceOf(
+      input([
+        reply("old", { lastActivityAt: "2026-12-03T11:57:00.000Z" }),
+        reply("asks", { asks: "Open a PR?" }),
+        reply("none", { detail: "Turn finished" }),
+        reply("blank", { detail: "   " }),
+        reply("null", { detail: null }),
+        reply("future", { lastActivityAt: "2026-12-03T12:05:00.000Z" }),
+        session("w", { state: "working", detail: "Editing" }),
+        reply("ok"),
+      ]),
+    );
+    expect(g.replies.map((r) => r.key)).toEqual(["ok"]);
+  });
+
+  it("clips a long reply to one line's worth, newest first, five at most", () => {
+    const long = "word ".repeat(80);
+    const g = deskGlanceOf(
+      input([
+        reply("a", { detail: long, lastActivityAt: "2026-12-03T11:59:10.000Z" }),
+        ...["b", "c", "d", "e", "f"].map((k, i) => reply(k, { lastActivityAt: `2026-12-03T11:59:${20 + i}.000Z` })),
+      ]),
+    );
+    expect(g.replies.map((r) => r.key)).toEqual(["f", "e", "d", "c", "b"]);
+    const clipped = deskGlanceOf(input([reply("a", { detail: long })])).replies[0]!.text;
+    expect(clipped.length).toBeLessThanOrEqual(DESK_REPLY_CHARS);
+    expect(clipped.endsWith("…")).toBe(true);
   });
 });
 

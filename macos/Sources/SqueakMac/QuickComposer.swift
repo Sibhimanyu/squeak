@@ -435,6 +435,8 @@ struct QuickComposerView: View {
         let problem = ItemComposerDelivery.send(message, model: model, rooms: rooms)
         if problem == nil {
             model.tips.noteComposerUse()
+            // A reply that follows within seconds shows in the floating duck's bubble (27.11).
+            if let session = message.target?.sessionId { FloatingDuckController.shared.noteQuickSend(key: session) }
             if message.opensChat { close() }
         }
         return problem

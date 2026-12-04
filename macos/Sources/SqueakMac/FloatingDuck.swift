@@ -34,7 +34,24 @@ final class FloatingDuckController: NSObject {
 
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
-    /// A click: the squish plays, then the duck opens the session menu as it always has.
+    /// A file is being dragged over the duck: the dashed ring shows (only for a drag that would attach something).
+    private(set) var dropTargeted = false
+    private let bubble = DuckBubbleController()
+    func bubbleDismiss() { bubble.dismiss() }
+    /// A Quick message just went to this chat (the daemon's key): a reply that follows shows in the duck's bubble.
+    func noteQuickSend(key: String) { bubble.noteQuickSend(key: key) }
+    func dropTarget(_ over: Bool) { if dropTargeted != over { dropTargeted = over } }
+
+    /// Files dropped on the duck: they wait in the popout's composer slot and the popout opens beside the duck.
+    func dropped(_ drops: [DuckDropAttachments.Dropped]) {
+        dropTarget(false)
+        guard DuckDropAttachments.accepts(drops), let panel else { return }
+        DeskAttachments.shared.add(drops)
+        looked()
+        DuckPopoutController.shared.open(anchoredTo: panel)
+    }
+
+    /// A click: the squish plays, then the duck opens the same popout the menu bar icon does, anchored to itself.
     func activate() {
         interaction.clicked(now: Date())
         let delay = DuckInteraction.actionDelay(reduceMotion: reduceMotion)
@@ -45,10 +62,19 @@ final class FloatingDuckController: NSObject {
         }
     }
 
-    private func open() { looked(); MenuBarController.shared.toggle() }
+    private func open() {
+        guard let panel else { return }
+        looked()
+        DuckPopoutController.shared.toggle(anchoredTo: panel)
+    }
     func hovered(offsetX: Double) { interaction.hover(offsetX: offsetX, now: Date()) }
     func hoverEnded() { interaction.hoverEnded(now: Date()) }
-    func dragged(dx: Double) { interaction.dragMoved(dx: dx, now: Date()) }
+    func dragged(dx: Double) {
+        // Moving the duck leaves the popout and the bubble behind: they close rather than trail it.
+        DuckPopoutController.shared.close()
+        bubble.dismiss()
+        interaction.dragMoved(dx: dx, now: Date())
+    }
     func dragReleased() { interaction.dragEnded(now: Date()) }
 
     func start(model: AppModel) {
@@ -111,10 +137,12 @@ final class FloatingDuckController: NSObject {
     private func track(model: AppModel) {
         withObservationTracking {
             _ = model.deskGlance?.needsYou.count
+            _ = model.deskGlance?.replies
         } onChange: { [weak self, weak model] in
             Task { @MainActor in
                 guard let self, let model else { return }
                 self.refreshVisibility()
+                self.bubble.offer(replies: model.deskGlance?.replies ?? [], duck: self.panel, popoutOpen: DuckPopoutController.shared.isOpen)
                 self.track(model: model)
             }
         }
@@ -148,7 +176,11 @@ final class FloatingDuckController: NSObject {
         panel.orderFrontRegardless()
     }
 
-    func hide() { panel?.orderOut(nil) }
+    func hide() {
+        DuckPopoutController.shared.close()
+        bubble.dismiss()
+        panel?.orderOut(nil)
+    }
 
     private func makePanel(model: AppModel) -> NSPanel {
         let p = FloatingDuckPanel(contentRect: NSRect(x: 0, y: 0, width: 104, height: 104),
@@ -165,6 +197,8 @@ final class FloatingDuckController: NSObject {
         p.setAccessibilityLabel("Squeak floating duck")
         let content = FloatingDuckHostingView(rootView: FloatingDuckView(controller: self).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
         content.onClick = { [weak self] in self?.activate() }
+        content.onDropTarget = { [weak self] in self?.dropTarget($0) }
+        content.onDrop = { [weak self] in self?.dropped($0) }
         content.onDragMoved = { [weak self] dx in self?.dragged(dx: dx) }
         content.onDragReleased = { [weak self] in self?.dragReleased() }
         content.onDragEnded = { [weak self, weak p] in
@@ -200,12 +234,52 @@ private final class FloatingDuckHostingView<Content: View>: NSHostingView<Conten
     var onDragEnded: (() -> Void)?
     var onDragMoved: ((Double) -> Void)?
     var onDragReleased: (() -> Void)?
+    var onDropTarget: ((Bool) -> Void)?
+    var onDrop: (([DuckDropAttachments.Dropped]) -> Void)?
     private var lastDragX: CGFloat?
     private var mouseDownPoint: NSPoint?
     private var windowOrigin: NSPoint?
     private var isDragging = false
 
     override var mouseDownCanMoveWindow: Bool { false }
+
+    // MARK: Drop (27.11): files and images dragged from Finder or another app.
+
+    required init(rootView: Content) {
+        super.init(rootView: rootView)
+        registerForDraggedTypes([.fileURL])
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+    @MainActor required init() { fatalError() }
+
+    private func dropped(from sender: NSDraggingInfo) -> [DuckDropAttachments.Dropped] {
+        let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.map { url in
+            var isDir: ObjCBool = false
+            FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
+            return .init(url: url, isDirectory: isDir.boolValue)
+        }
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        guard DuckDropAttachments.accepts(dropped(from: sender)) else { return [] }
+        onDropTarget?(true)
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { .copy }
+    override func draggingExited(_ sender: NSDraggingInfo?) { onDropTarget?(false) }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool { DuckDropAttachments.accepts(dropped(from: sender)) }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let drops = dropped(from: sender)
+        guard DuckDropAttachments.accepts(drops) else { onDropTarget?(false); return false }
+        onDrop?(drops)
+        return true
+    }
+
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) { onDropTarget?(false) }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -293,7 +367,7 @@ private struct FloatingDuckView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.squeakPlain)
-        .help("Click to open Squeak’s session menu. Drag to move the duck.")
+        .help("Click to open the desk view. Drop a file on the duck to attach it. Drag to move the duck.")
         .accessibilityLabel(accessibilityLabel)
         .task(id: Feed(mood: mood, count: needsYou)) { await follow() }
         .task(id: controller.interaction.revision) { await settleReaction() }
@@ -357,9 +431,11 @@ private struct FloatingDuckView: View {
             sprite(pose.sprite, frame: frame, dimmed: pose.dimmed)
                 .id(pose.sprite)
                 .transition(.opacity)
+            if controller.dropTargeted { DropRing().transition(.opacity) }
             if let badge = pose.badge { Badge(count: badge) }
         }
         .animation(Motion.standard, value: pose.sprite)
+        .animation(Motion.quick, value: controller.dropTargeted)
     }
 
     @ViewBuilder
@@ -399,9 +475,20 @@ private struct FloatingDuckView: View {
 
     private var accessibilityLabel: String {
         let count = needsYou
-        if count > 0 { return "Squeak duck; \(count) \(count == 1 ? "chat" : "chats") waiting for you. Open the session menu." }
+        if count > 0 { return "Squeak duck; \(count) \(count == 1 ? "chat" : "chats") waiting for you. Open the desk view." }
         let working = model.deskGlance?.working.reduce(0) { $0 + $1.ducks.count } ?? 0
-        return working > 0 ? "Squeak duck; \(working) \(working == 1 ? "chat" : "chats") working. Open the session menu." : "Squeak duck. Open the session menu."
+        return working > 0 ? "Squeak duck; \(working) \(working == 1 ? "chat" : "chats") working. Open the desk view." : "Squeak duck. Open the desk view."
+    }
+}
+
+/// The dashed ring while a file is over the duck (mock `dropring`, in the duck's own yellow; still, so Reduce Motion needs no case).
+private struct DropRing: View {
+    var body: some View {
+        Circle()
+            .strokeBorder(Theme.duck, style: StrokeStyle(lineWidth: 2, dash: [5, 4]))
+            .frame(width: 96, height: 96)
+            .offset(y: 4)
+            .accessibilityHidden(true)
     }
 }
 
