@@ -110,8 +110,8 @@ describe("native.db schema", () => {
       const want = dump(rawDbForTests(fresh)) as { hostMigrations: string[]; userVersion: number };
       expect(got.userVersion).toBe(MIGRATIONS.length);
       expect({ ...got, hostMigrations: [] }).toEqual({ ...want, hostMigrations: [] });
-      // The backup copies it made: one per backup step it had not passed (never for a database at version 0), pruned to
-      // the newest KEEP_BACKUPS; the last one made is always kept.
+      // The backup copies it made: one per backup step it had not passed (never for a database at version 0), all kept:
+      // a start's own copies are never pruned (the first is the pre-batch restore point).
       const copies = fs.readdirSync(path.dirname(file)).filter((f) => f.startsWith("native.db.backup-before-"));
       const made = [
         [MIGRATIONS.length - 6, "native.db.backup-before-idempotency-keys"],
@@ -121,9 +121,7 @@ describe("native.db schema", () => {
       ]
         .filter(([i]) => (i as number) >= back)
         .map(([, n]) => n as string);
-      expect(copies).toHaveLength(Math.min(KEEP_BACKUPS, made.length));
-      if (made.length > 0) expect(copies).toContain(made[made.length - 1]);
-      for (const c of copies) expect(made).toContain(c);
+      expect(copies.sort()).toEqual([...made].sort());
     });
   }
 
@@ -165,7 +163,9 @@ describe("pruneBackups", () => {
       const t = new Date(2020, 0, 1 + i);
       fs.utimesSync(f, t, t);
     }
-    expect(backupBeforeMigration(db, dbPath, "backup-before-fresh", (dest) => fs.writeFileSync(dest, "snap"))).toBe(true);
+    expect(backupBeforeMigration(db, dbPath, "backup-before-fresh", (dest) => fs.writeFileSync(dest, "snap"))).toBe(
+      true,
+    );
     const left = fs.readdirSync(path.dirname(dbPath)).filter((f) => f.includes("backup-before"));
     expect(left.sort()).toEqual(["native.db.backup-before-fresh", "native.db.backup-before-old2"]);
   });

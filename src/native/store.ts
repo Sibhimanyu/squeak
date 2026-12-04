@@ -1224,15 +1224,15 @@ export class NativeStore {
       this.db,
       "INSERT INTO messages (session_id,role,kind,payload,created_at,author_id,author_name,author_kind) VALUES (?,?,?,?,?,?,?,?)",
     ).run(
-        sessionId,
-        role,
-        kind,
-        JSON.stringify(payload ?? null),
-        createdAt,
-        author?.id ?? null,
-        author?.name ?? null,
-        author?.kind ?? null,
-      );
+      sessionId,
+      role,
+      kind,
+      JSON.stringify(payload ?? null),
+      createdAt,
+      author?.id ?? null,
+      author?.name ?? null,
+      author?.kind ?? null,
+    );
     if (housekeeping?.hidden) cachedStmt(this.db, "UPDATE messages SET hidden=1 WHERE seq=?").run(info.lastInsertRowid);
     if (!housekeeping?.quiet && !housekeeping?.hidden)
       cachedStmt(this.db, "UPDATE sessions SET updated_at=? WHERE id=?").run(createdAt, sessionId);

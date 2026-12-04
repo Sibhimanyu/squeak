@@ -350,23 +350,26 @@ export function recordMigration(db: Db, name: string): void {
 /** How many `native.db.backup-before-*` copies are kept; each is a full copy of a database that can be gigabytes. */
 export const KEEP_BACKUPS = 2;
 
+/** Copies this process made. A start that runs several migrations keeps every one: the first is the pre-batch restore point. */
+const madeThisRun = new Set<string>();
+
 /**
- * Deletes all but the newest `keep` `<dbPath>.backup-before-*` copies (by mtime). `protect` (the copy just made) always
- * stays, so copies made within one clock tick never cost the new one. Never throws: a failed delete is skipped.
+ * Deletes `<dbPath>.backup-before-*` copies from earlier runs until `keep` remain in all, newest (by mtime) first. The
+ * copies this process made (`madeThisRun`) always stay and count toward `keep`. Never throws: a failed delete is skipped.
  */
-export function pruneBackups(dbPath: string, keep: number, protect?: string): void {
+export function pruneBackups(dbPath: string, keep: number, mine: ReadonlySet<string> = madeThisRun): void {
   try {
     const dir = path.dirname(dbPath);
     const prefix = `${path.basename(dbPath)}.backup-before-`;
-    const copies = fs
+    const older = fs
       .readdirSync(dir)
       .filter((f) => f.startsWith(prefix) && !f.endsWith(".partial"))
-      .map((f) => {
-        const full = path.join(dir, f);
-        return { full, mtime: fs.statSync(full).mtimeMs };
-      })
-      .sort((a, b) => (b.full === protect ? 1 : 0) - (a.full === protect ? 1 : 0) || b.mtime - a.mtime);
-    for (const old of copies.slice(keep)) fs.rmSync(old.full, { force: true });
+      .map((f) => path.join(dir, f))
+      .filter((full) => !mine.has(full))
+      .map((full) => ({ full, mtime: fs.statSync(full).mtimeMs }))
+      .sort((a, b) => b.mtime - a.mtime);
+    const kept = fs.readdirSync(dir).filter((f) => f.startsWith(prefix) && mine.has(path.join(dir, f))).length;
+    for (const old of older.slice(Math.max(0, keep - kept))) fs.rmSync(old.full, { force: true });
   } catch {
     /* housekeeping only */
   }
@@ -395,9 +398,10 @@ export function backupBeforeMigration(
       fs.rmSync(partial, { force: true });
       copyDatabase(partial);
       fs.renameSync(partial, copy);
+      madeThisRun.add(copy);
     }
     recordMigration(db, name);
-    pruneBackups(dbPath, KEEP_BACKUPS, copy);
+    pruneBackups(dbPath, KEEP_BACKUPS);
     return true;
   } catch (error) {
     fs.rmSync(partial, { force: true, recursive: true });

@@ -45,7 +45,9 @@ export class TimelineLog {
   lastSeq(sessionId: string): number {
     let n = this.last.get(sessionId);
     if (n === undefined) {
-      const r = cachedStmt(this.db, "SELECT MAX(seq) AS m FROM timeline_events WHERE session_id=?").get(sessionId) as Row;
+      const r = cachedStmt(this.db, "SELECT MAX(seq) AS m FROM timeline_events WHERE session_id=?").get(
+        sessionId,
+      ) as Row;
       n = (r.m as number | null) ?? 0;
       this.last.set(sessionId, n);
     }
@@ -66,7 +68,10 @@ export class TimelineLog {
   append(sessionId: string, body: TimelineBody): TimelineEvent {
     const seq = this.lastSeq(sessionId) + 1;
     const turnId = "turnId" in body ? body.turnId : null;
-    cachedStmt(this.db, "INSERT INTO timeline_events (session_id, seq, turn_id, type, body, at) VALUES (?,?,?,?,?,?)").run(sessionId, seq, turnId, body.type, JSON.stringify(body), body.at);
+    cachedStmt(
+      this.db,
+      "INSERT INTO timeline_events (session_id, seq, turn_id, type, body, at) VALUES (?,?,?,?,?,?)",
+    ).run(sessionId, seq, turnId, body.type, JSON.stringify(body), body.at);
     this.last.set(sessionId, seq);
     return { ...body, seq } as TimelineEvent;
   }
