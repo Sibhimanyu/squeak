@@ -20,11 +20,24 @@ export interface WorkDecision {
   at: number;
 }
 
+/**
+ * The card's moment. On a split parent's card `taskId` names the sub-Task the moment belongs to: the card's actions
+ * (answer, allow, deny, ship, changes, retry) go to that Task. Absent on any other card (the action goes to the card's own Task).
+ */
 export type WorkMoment =
-  | { kind: "question"; requestId: string; text: string; options: string[]; freeText: boolean; answered?: WorkDecision }
-  | { kind: "approval"; requestId: string; text: string; command?: string; answered?: WorkDecision }
+  | {
+      kind: "question";
+      taskId?: string;
+      requestId: string;
+      text: string;
+      options: string[];
+      freeText: boolean;
+      answered?: WorkDecision;
+    }
+  | { kind: "approval"; taskId?: string; requestId: string; text: string; command?: string; answered?: WorkDecision }
   | {
       kind: "result";
+      taskId?: string;
       pr?: { number: number; url: string; state: "open" | "merged" | "closed" };
       diffstat?: { files: number; added: number; removed: number };
       tests?: { passed: number; failed: number; label: string };
@@ -34,7 +47,7 @@ export type WorkMoment =
       /** Canvases, screenshots and design files the Task's Duck showed (newest first); absent with none. */
       artifacts?: WorkArtifact[];
     }
-  | { kind: "failure"; title: string; detail: string; log?: string; retryFrom?: string };
+  | { kind: "failure"; taskId?: string; title: string; detail: string; log?: string; retryFrom?: string };
 
 export interface WorkCard {
   /** The Task's id, stable forever. */
@@ -60,6 +73,19 @@ export interface WorkCard {
   outcome?: string;
   /** Bumps on every card change (for "while you were away"). */
   version: number;
+  /** Spec 30: a split Task's card lists its sub-Tasks (creation order), one compact line each. Additive; absent on any other card. */
+  children?: WorkCardChild[];
+}
+
+/** One sub-Task line on a split parent's card. `duck` is absent until a Duck holds the sub-Task. */
+export interface WorkCardChild {
+  taskId: string;
+  title: string;
+  duck?: { duckId: string; name: string; sessionId: string };
+  status: WorkCardStatus;
+  currentStep?: string;
+  outcome?: string;
+  stepCount: number;
 }
 
 export const CARD_FILES_MAX = 8;
@@ -256,4 +282,105 @@ export function factsFromMilestones(milestones: readonly string[]): {
     if (r) release = { version: r[1]!, url: "" };
   }
   return { ...(pr ? { pr } : {}), ...(release ? { release } : {}) };
+}
+
+const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+type ResultMoment = Extract<WorkMoment, { kind: "result" }>;
+
+/**
+ * Spec 30: the one work card of a split Task, from its sub-Tasks' own cards (each built with `buildWorkCard`; the parent has
+ * no Duck of its own). Status: asking if any sub-Task asks, else working if any works, else waiting if any has not started,
+ * else failed if any failed, else done. The moment is the first asking sub-Task's, else (settled) the first failure's, else
+ * the one PR's result; each carries its sub-Task's `taskId` so the card's actions reach that Task.
+ */
+export function buildSplitCard(i: {
+  task: RoomTask;
+  askedBy: WorkCard["askedBy"];
+  children: Array<{ task: RoomTask; card: WorkCard | undefined }>;
+  version: number;
+}): WorkCard {
+  const kids = i.children.map(({ task, card }) => ({
+    task,
+    card,
+    status: card?.status ?? (task.state === "dropped" ? ("failed" as const) : ("waiting" as const)),
+  }));
+  const has = (s: WorkCardStatus): boolean => kids.some((k) => k.status === s);
+  const status: WorkCardStatus = has("asking")
+    ? "asking"
+    : has("working")
+      ? "working"
+      : has("waiting")
+        ? "waiting"
+        : has("failed")
+          ? "failed"
+          : "done";
+  const settled = status === "done" || status === "failed";
+  const lines: WorkCardChild[] = kids.map(({ task, card, status: st }) => ({
+    taskId: task.id,
+    title: task.title,
+    ...(card?.duck.sessionId ? { duck: card.duck } : {}),
+    status: st,
+    ...(card?.currentStep ? { currentStep: card.currentStep } : {}),
+    ...(card?.outcome ? { outcome: card.outcome } : {}),
+    stepCount: card?.stepCount ?? 0,
+  }));
+  const files = new Map<string, boolean>();
+  for (const k of kids)
+    for (const f of k.card?.files ?? []) files.set(f.path, (files.get(f.path) ?? false) || f.edited);
+  const cards = kids.flatMap((k) => (k.card ? [k.card] : []));
+  const first = (s: WorkCardStatus) => kids.find((k) => k.status === s);
+  let moment: WorkMoment | undefined;
+  let outcome: string | undefined;
+  const asking = first("asking");
+  if (asking?.card?.moment) moment = { ...asking.card.moment, taskId: asking.task.id };
+  else if (settled) {
+    const withPr = cards.filter((c) => c.moment?.kind === "result" && c.moment.pr);
+    const prs = new Set(withPr.map((c) => (c.moment as ResultMoment).pr!.number));
+    const releases = cards.flatMap((c) => (c.moment?.kind === "result" && c.moment.release ? [c.moment.release] : []));
+    const done = kids.filter((k) => k.status === "done").length;
+    const failed = kids.length - done;
+    if (failed === 0) {
+      const only = prs.size === 1 ? withPr[0] : undefined;
+      const pr = only ? (only.moment as ResultMoment).pr : undefined;
+      const release = releases.length === 1 ? releases[0] : undefined;
+      moment = {
+        kind: "result",
+        ...(only ? { taskId: only.id } : {}),
+        ...(pr ? { pr } : {}),
+        ...(release ? { release } : {}),
+      };
+      outcome = [
+        `${plural(done, "part")} done`,
+        ...(pr?.state === "merged" ? [`PR #${pr.number} merged`] : []),
+        ...(release ? [`Released ${release.version}`] : []),
+      ].join(" · ");
+    } else {
+      const bad = first("failed");
+      if (bad?.card?.moment?.kind === "failure") moment = { ...bad.card.moment, taskId: bad.task.id };
+      outcome = done > 0 ? `${done} done, ${failed} failed` : `${failed} failed`;
+    }
+  }
+  const running =
+    status === "working" ? cards.find((c) => c.status === "working" && c.currentStep)?.currentStep : undefined;
+  const lead = cards.find((c) => c.status === status) ?? cards[0];
+  const ended = settled ? Math.max(i.task.updatedAt, ...cards.map((c) => c.endedAt ?? 0)) : undefined;
+  return {
+    id: i.task.id,
+    postId: i.task.messageId,
+    title: i.task.title,
+    askedBy: i.askedBy,
+    duck: lead?.duck ?? { duckId: "", name: "", sessionId: "" },
+    status,
+    stepCount: lines.reduce((n, l) => n + l.stepCount, 0),
+    ...(running ? { currentStep: running } : {}),
+    files: [...files].slice(0, CARD_FILES_MAX).map(([path, edited]) => ({ path, edited })),
+    startedAt: Math.min(i.task.createdAt, ...cards.map((c) => c.startedAt)),
+    ...(ended ? { endedAt: ended } : {}),
+    ...(moment ? { moment } : {}),
+    decisions: cards.flatMap((c) => c.decisions).sort((a, b) => a.at - b.at),
+    ...(outcome ? { outcome } : {}),
+    version: i.version,
+    children: lines,
+  };
 }

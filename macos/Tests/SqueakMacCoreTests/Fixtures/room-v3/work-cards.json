@@ -481,5 +481,103 @@
       "outcome": "Failed: Publishing the appcast",
       "version": 1
     }
+  },
+  {
+    "id": "split",
+    "messageId": "post-split",
+    "text": "Fix the footer cutoff",
+    "title": "Billing, badge and settings",
+    "state": "waiting",
+    "discussion": [],
+    "createdAt": 1700000000000,
+    "updatedAt": 1700000060000,
+    "handedTo": {
+      "sessionId": "s1",
+      "duckId": "d1",
+      "title": "Pip",
+      "newThread": false
+    },
+    "split": {
+      "children": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "at": 1700000000000
+    },
+    "card": {
+      "id": "split",
+      "postId": "post-split",
+      "title": "Billing, badge and settings",
+      "askedBy": {
+        "kind": "person",
+        "id": "owner",
+        "name": "Sibhi"
+      },
+      "duck": {
+        "duckId": "duck-k2",
+        "name": "Duck k2",
+        "sessionId": "session-k2"
+      },
+      "status": "asking",
+      "stepCount": 11,
+      "files": [
+        {
+          "path": "k2.swift",
+          "edited": true
+        },
+        {
+          "path": "k3.swift",
+          "edited": true
+        }
+      ],
+      "startedAt": 1700000000000,
+      "moment": {
+        "kind": "approval",
+        "requestId": "req-split",
+        "text": "Run a command",
+        "command": "swift test",
+        "taskId": "k2"
+      },
+      "decisions": [],
+      "version": 1,
+      "children": [
+        {
+          "taskId": "k1",
+          "title": "Fix the badge colours",
+          "duck": {
+            "duckId": "duck-k1",
+            "name": "Duck k1",
+            "sessionId": "session-k1"
+          },
+          "status": "working",
+          "currentStep": "Running swift test",
+          "stepCount": 5
+        },
+        {
+          "taskId": "k2",
+          "title": "Tidy the settings screen",
+          "duck": {
+            "duckId": "duck-k2",
+            "name": "Duck k2",
+            "sessionId": "session-k2"
+          },
+          "status": "asking",
+          "stepCount": 3
+        },
+        {
+          "taskId": "k3",
+          "title": "Move billing to the new api",
+          "duck": {
+            "duckId": "duck-k3",
+            "name": "Duck k3",
+            "sessionId": "session-k3"
+          },
+          "status": "done",
+          "outcome": "PR #214 merged",
+          "stepCount": 3
+        }
+      ]
+    }
   }
 ]

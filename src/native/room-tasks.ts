@@ -9,7 +9,7 @@ import { duckMentionTokens, mentionedToken, type HostEvents, type RoomThread } f
 import { routeByRules, type Route } from "./conversation.js";
 import { TaskActions } from "./room-task-act.js";
 import { TaskBook } from "./room-task-book.js";
-import { apply, newTask, offerable, refusal } from "./room-task-lifecycle.js";
+import { apply, isSplit, newTask, offerable, refusal } from "./room-task-lifecycle.js";
 import { briefingOf, discussionFor, promptOf } from "./room-task-briefing.js";
 import {
   ago,
@@ -47,6 +47,7 @@ import type { TaskFolders } from "./room-task-folder.js";
 import { TaskTurns } from "./room-task-turns.js";
 import { firstSentence } from "./room-turns.js";
 import {
+  buildSplitCard,
   buildWorkCard,
   factsFromMilestones,
   type OpenRequestFact,
@@ -272,6 +273,8 @@ export class RoomTasks extends EventEmitter {
     if (task.state === "done" || task.state === "dropped") this.pruneSettled(task);
     else if (item.card) this.sentVersions.set(task.id, item.card.version);
     this.emit("task", { projectId, task: item });
+    // A sub-Task's change is a change of its parent's one card.
+    if (this.isSubTask(task)) this.emitParentCard(projectId, task.parentTaskId!);
   }
 
   /** A settled or dropped Task takes no more ambient progress: its throttle and last-sent version go (a dropped card's version too). */
@@ -327,8 +330,13 @@ export class RoomTasks extends EventEmitter {
     const thread = { ...this.threadFields(task), ...(milestoneCard ? { milestoneCard } : {}) };
     const splitCard = this.splitCardOf(task);
     if (splitCard) Object.assign(thread, { splitCard });
-    if (!to) return { ...task, ...thread };
-    const card = this.cardOf(task, to);
+    // Spec 30: a split parent has one card made of its sub-Tasks; a sub-Task has none of its own.
+    const sub = this.isSubTask(task);
+    if (!to) {
+      const parentCard = isSplit(task) ? this.splitParentCard(task) : undefined;
+      return { ...task, ...thread, ...(parentCard ? { card: parentCard } : {}) };
+    }
+    const card = sub ? undefined : this.cardOf(task, to);
     const documents = this.documentsOf(task);
     const files = flag("taskFolder") ? (this.folders?.list(task.id) ?? []) : [];
     const name = (
@@ -349,6 +357,73 @@ export class RoomTasks extends EventEmitter {
 
   /** Room v3: the Task's work card, from the Task, its Duck's timeline, its open request and the PR facts. */
   private cardOf(task: RoomTask, to: NonNullable<RoomTask["handedTo"]>): WorkCard | undefined {
+    const input = this.cardInput(task, to);
+    if (!input) return undefined;
+    return this.versioned(task.id, (version) => buildWorkCard({ ...input, version }));
+  }
+
+  /** A card's version moves only when the card itself changes (the signature of the card at version 0 differs). */
+  private versioned(id: string, build: (version: number) => WorkCard): WorkCard {
+    const sig = createHash("sha1")
+      .update(JSON.stringify(build(0)))
+      .digest("hex");
+    let v = this.cardVersions.get(id);
+    if (!v) this.cardVersions.set(id, (v = { sig, version: this.now() }));
+    else if (v.sig !== sig) {
+      v.sig = sig;
+      v.version += 1;
+    }
+    return build(v.version);
+  }
+
+  /** Who asked: the author of the Room post the Task grew from. */
+  private askedByOf(task: RoomTask): WorkCard["askedBy"] {
+    const post = this.o.store.roomPostById(task.messageId);
+    return post
+      ? {
+          kind: post.authorKind === "person" ? "person" : "duck",
+          id: post.authorId ?? (post.authorKind === "person" ? "owner" : ""),
+          name: post.authorName,
+        }
+      : { kind: "person", id: "owner", name: this.o.room.ownerName() };
+  }
+
+  /** Spec 30: a Task cut into sub-Tasks by a split that was not undone is the parent of each; they share its Room message. */
+  private isSubTask(task: RoomTask): boolean {
+    const parent = task.parentTaskId ? this.book.get(task.parentTaskId)?.task : undefined;
+    return !!parent && isSplit(parent) && !!parent.split?.children.includes(task.id);
+  }
+
+  /** The split parent's one card, from its sub-Tasks' cards (`buildSplitCard`), in sub-Task creation order. */
+  private splitParentCard(task: RoomTask): WorkCard | undefined {
+    const kids = (task.split?.children ?? []).flatMap((id) => {
+      const t = this.book.get(id)?.task;
+      return t ? [t] : [];
+    });
+    if (kids.length === 0) return undefined;
+    const children = kids.map((t) => {
+      const input = t.handedTo ? this.cardInput(t, t.handedTo) : undefined;
+      return { task: t, card: input ? buildWorkCard({ ...input, version: 0 }) : undefined };
+    });
+    const askedBy = this.askedByOf(task);
+    return this.versioned(task.id, (version) => buildSplitCard({ task, askedBy, children, version }));
+  }
+
+  /** Re-emits a split parent's card when a sub-Task's progress changed it (same rule as `flushAmbient`: skip equal versions). */
+  private emitParentCard(projectId: string, parentId: string): void {
+    try {
+      const parent = this.book.get(parentId)?.task;
+      if (!parent) return;
+      const item = this.item(parent);
+      if (!item.card || this.sentVersions.get(parent.id) === item.card.version) return;
+      this.sentVersions.set(parent.id, item.card.version);
+      this.emit("task", { projectId, task: item });
+    } catch (error) {
+      logger.warn("room split card progress failed", { error: String(error) });
+    }
+  }
+
+  private cardInput(task: RoomTask, to: NonNullable<RoomTask["handedTo"]>) {
     if (task.proposed) return undefined;
     const { store, room } = this.o;
     const duck = to.duckId ? store.duckRow(to.duckId) : store.duckBySession(to.sessionId);
@@ -360,14 +435,7 @@ export class RoomTasks extends EventEmitter {
         ? cached.steps
         : room.cardSteps(to.sessionId, { turnId: bare, since: task.createdAt }, settled ? task.updatedAt : undefined);
     if (settled) this.settledSteps.set(task.id, { at: task.updatedAt, steps });
-    const post = store.roomPostById(task.messageId);
-    const askedBy: WorkCard["askedBy"] = post
-      ? {
-          kind: post.authorKind === "person" ? "person" : "duck",
-          id: post.authorId ?? (post.authorKind === "person" ? "owner" : ""),
-          name: post.authorName,
-        }
-      : { kind: "person", id: "owner", name: room.ownerName() };
+    const askedBy = this.askedByOf(task);
     const open = task.state === "working" || task.state === "blocked";
     const request = open ? this.openRequestOf(to.sessionId) : null;
     const facts = factsFromMilestones(task.milestones ?? []);
@@ -384,16 +452,7 @@ export class RoomTasks extends EventEmitter {
       artifacts: task.state === "done" ? this.artifactsOf(task, to.sessionId) : [],
       errorText: failed ? store.latestErrorText(to.sessionId) : null,
     };
-    const sig = createHash("sha1")
-      .update(JSON.stringify(buildWorkCard({ ...input, version: 0 })))
-      .digest("hex");
-    let v = this.cardVersions.get(task.id);
-    if (!v) this.cardVersions.set(task.id, (v = { sig, version: this.now() }));
-    else if (v.sig !== sig) {
-      v.sig = sig;
-      v.version += 1;
-    }
-    return buildWorkCard({ ...input, version: v.version });
+    return input;
   }
 
   /** The files this Task's Duck showed; a settled Task's are kept by its last update. */
@@ -489,14 +548,19 @@ export class RoomTasks extends EventEmitter {
    * event at the second's end (the final state always goes out). Never a Room post.
    */
   private onStep(sessionId: string): void {
-    const st = this.ambient.get(sessionId) ?? { last: 0 };
-    this.ambient.set(sessionId, st);
+    this.throttle(sessionId, () => this.flushAmbient(sessionId));
+  }
+
+  /** At most one `flush` per `AMBIENT_MS` per key (a chat, or a split parent), with one trailing call at the window's end. */
+  private throttle(key: string, flush: () => void): void {
+    const st = this.ambient.get(key) ?? { last: 0 };
+    this.ambient.set(key, st);
     if (st.timer) return;
     const wait = st.last + AMBIENT_MS - this.now();
     const fire = (): void => {
       delete st.timer;
       st.last = this.now();
-      this.flushAmbient(sessionId);
+      flush();
     };
     if (wait <= 0) fire();
     else {
@@ -514,6 +578,12 @@ export class RoomTasks extends EventEmitter {
         if (!r.data.includes(sessionId)) continue;
         const t = JSON.parse(r.data) as RoomTask;
         if (t.state !== "working" || t.handedTo?.sessionId !== sessionId) continue;
+        // A sub-Task has no card: its progress re-emits its parent's card, coalesced once per parent.
+        if (this.isSubTask(t)) {
+          const parentId = t.parentTaskId!;
+          this.throttle(parentId, () => this.emitParentCard(pond.id, parentId));
+          continue;
+        }
         const item = this.item(t);
         if (!item.card || this.sentVersions.get(t.id) === item.card.version) continue;
         this.sentVersions.set(t.id, item.card.version);

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { captionOf } from "./room-caption.js";
 import type { RoomTask, RoomTaskItem } from "./room-task-types.js";
 import {
+  buildSplitCard,
   buildWorkCard,
   CARD_FILES_MAX,
   factsFromMilestones,
@@ -273,6 +274,46 @@ describe("work-cards fixture", () => {
     };
   };
   const pr = (state: "open" | "merged") => ({ number: 214, url: "https://github.com/example/squeak/pull/214", state });
+  /** Spec 30: a split Task's one card: three sub-Tasks, one working, one asking (approval), one done. */
+  function splitParent(): RoomTaskItem {
+    const kid = (id: string, title: string, over: Partial<RoomTask>, extra: Partial<WorkCardInput>) => {
+      const t = task({ id, messageId: "post-split", title, parentTaskId: "split", ...over });
+      return {
+        task: t,
+        card: buildWorkCard({
+          task: t,
+          askedBy: owner,
+          duck: { duckId: `duck-${id}`, name: `Duck ${id}`, sessionId: `session-${id}` },
+          steps: { stepCount: 3, files: [{ path: `${id}.swift`, edited: true }], startedAt: T0 + 1000 },
+          version: 0,
+          ...extra,
+        }),
+      };
+    };
+    const children = [
+      kid(
+        "k1",
+        "Fix the badge colours",
+        {},
+        { steps: { stepCount: 5, running: "Run swift test", files: [], startedAt: T0 + 1000 } },
+      ),
+      kid(
+        "k2",
+        "Tidy the settings screen",
+        {},
+        { request: { kind: "approval", requestId: "req-split", text: "Run a command", command: "swift test" } },
+      ),
+      kid("k3", "Move billing to the new api", { state: "done" }, { pr: pr("merged") }),
+    ];
+    const parent = task({
+      id: "split",
+      messageId: "post-split",
+      title: "Billing, badge and settings",
+      state: "waiting",
+    });
+    parent.split = { children: ["k1", "k2", "k3"], at: T0 };
+    return { ...parent, card: buildSplitCard({ task: parent, askedBy: owner, children, version: 1 }) };
+  }
   const items: RoomTaskItem[] = [
     mk(
       "working",
@@ -346,6 +387,7 @@ describe("work-cards fixture", () => {
         steps: { stepCount: 5, files: [], startedAt: T0 + 1000, failedStep: "Run publish.sh" },
       },
     ),
+    splitParent(),
   ];
   const file = path.join(process.cwd(), "macos/Tests/SqueakMacCoreTests/Fixtures/room-v3/work-cards.json");
 
@@ -364,7 +406,11 @@ describe("work-cards fixture", () => {
       "done",
       "done",
       "failed",
+      "asking",
     ]);
+    const split = items[7]!.card!;
+    expect(split.children).toHaveLength(3);
+    expect(split.moment).toMatchObject({ kind: "approval", taskId: "k2" });
     expect(items[5]!.card).toMatchObject({ outcome: "PR #214 merged" });
     expect(items[4]!.card!.moment).toMatchObject({
       kind: "result",
