@@ -189,17 +189,21 @@ final class CanvasModel {
             let store = CanvasSnapshotStore.shared
             var image: NSImage?
             var cancelled = false
-            if let hit = store.memory(key) {
+            // Page and live Pads are never answered from the cache: their file time does not say what changed.
+            let cacheable = board.source.isCacheable
+            if cacheable, let hit = store.memory(key) {
                 image = hit
-            } else if let hit = await store.disk(key) {
+            } else if cacheable, let hit = await store.disk(key) {
                 image = hit
             } else {
                 do {
                     let drawnImage = try await CanvasRender.image(board: board, root: URL(fileURLWithPath: key.canvasPath), width: board.width * Double(key.scale))
-                    store.put(drawnImage, key)
+                    if cacheable { store.put(drawnImage, key) }
                     image = drawnImage
                 } catch is CancellationError {
                     cancelled = true
+                } catch CanvasRenderError.refused {
+                    image = CanvasRender.placeholder(size: board.size, text: CanvasLive.refusal)
                 } catch {
                     image = CanvasRender.placeholder(size: board.size, text: "Couldn\u{2019}t draw this artboard")
                 }
@@ -213,6 +217,14 @@ final class CanvasModel {
             }
             pump()
         }
+    }
+
+    /// Loads a page or live Pad again (its dev server or a file beside its entry changed).
+    func reload(_ id: String) {
+        guard let board = detail?.artboards.first(where: { $0.id == id }), board.source.canReload else { return }
+        drawn[id] = nil
+        running[id]?.cancel()
+        pump()
     }
 
     // MARK: Pads

@@ -79,6 +79,7 @@ struct CanvasViewerPage: View {
             if embedded { Text(verbatim: meta).font(Typo.meta).foregroundStyle(Theme.subtle).lineLimit(1).truncationMode(.tail).layoutPriority(-1) }
             exportStatus
             Spacer(minLength: 0)
+            reloadButton
             if let board, let z = board.zoomLevel {
                 ToolIcon(.minus, help: "Zoom out (\u{2318}-)") { board.zoomStep(in: false) }
                 Text(verbatim: CanvasZoom.percentText(z)).font(Typo.meta).monospacedDigit().foregroundStyle(Theme.muted).frame(minWidth: 38)
@@ -99,6 +100,15 @@ struct CanvasViewerPage: View {
         .padding(.horizontal, Space.m).frame(height: 36)
     }
 
+    /// "Reload" for the selected Pad when it is a page or a live view; nothing for a design.
+    @ViewBuilder private var reloadButton: some View {
+        if let canvas, let d = canvas.detail, d.artboards.indices.contains(canvas.pasteboard.index), d.artboards[canvas.pasteboard.index].source.canReload {
+            let id = d.artboards[canvas.pasteboard.index].id
+            Button("Reload") { canvas.reload(id) }
+                .buttonStyle(CompactToolStyle()).fixedSize().help("Load this Pad again").accessibilityLabel("Reload this Pad")
+        }
+    }
+
     /// The tab's one header. Ask a duck is the way to change the canvas (the flow: change it without leaving it). Zoom, Fit, folder and Copy are gone: zoom is Cmd+=, Cmd+-, Cmd+0.
     private var tabHeader: some View {
         let board = canvas?.pasteboard
@@ -113,6 +123,7 @@ struct CanvasViewerPage: View {
                 exportStatus
             },
             trailing: {
+                reloadButton
                 if canvas?.readOnly != true {
                     Button { model.askDuck(pond: pond, prefill: CanvasBoards.askPrefill(title: title)) } label: {
                         HStack(spacing: 4) { Lucide(.messageSquare, size: 13, color: Theme.ink); Text("Ask a duck\u{2026}") }
@@ -379,7 +390,7 @@ private struct ArtboardList: View {
             .buttonStyle(.squeakPlain).id(b.id)
             .accessibilityLabel("Pad \(i + 1), \(b.name)")
         if canvas.readOnly {
-            button
+            button.contextMenu { reloadItem(b) }
         } else {
             button
                 .opacity(draggingID == b.id && dropTarget != nil ? 0.4 : 1)
@@ -404,6 +415,7 @@ private struct ArtboardList: View {
                     if on { dropTarget = b.id } else if dropTarget == b.id { dropTarget = nil; if draggingID == b.id { draggingID = nil } }
                 }
                 .contextMenu {
+                    reloadItem(b)
                     Button(ArtboardMenu.rename) { newName = b.name; renaming = b }
                     Button(ArtboardMenu.duplicate) { Task { await canvas.manage(.duplicate(id: b.id)) } }
                     Button(ArtboardMenu.moveEarlier) { canvas.reorder(CanvasOrder.shifted(boards.map(\.id), id: b.id, by: -1)) }.disabled(i == 0)
@@ -418,6 +430,10 @@ private struct ArtboardList: View {
                         .disabled(!ArtboardMenu.canDelete(count: boards.count))
                 }
         }
+    }
+
+    @ViewBuilder private func reloadItem(_ b: CanvasArtboardInfo) -> some View {
+        if b.source.canReload { Button("Reload") { canvas.reload(b.id) } }
     }
 
     /// A row dragged down lands after the row under it, one dragged up lands before it (as `CanvasOrder.moved` does).
@@ -440,6 +456,11 @@ private struct ArtboardList: View {
             HStack(spacing: 4) {
                 Text(verbatim: "\(index + 1)").font(Typo.meta).monospacedDigit().foregroundStyle(Theme.subtle)
                 Text(verbatim: b.name).font(Typo.meta).foregroundStyle(selected ? Theme.ink : Theme.muted).lineLimit(1).truncationMode(.tail)
+                if let tag = b.source.tag {
+                    Text(verbatim: tag).font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.subtle)
+                        .padding(.horizontal, 5).overlay(Capsule().strokeBorder(Theme.line))
+                        .help(CanvasViewports.caption(width: b.width, height: b.height))
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
