@@ -189,7 +189,7 @@ function needsCatalystUser(req) {
 
 function main() {
   // The staged function entry sits beside this file (appsail/build.sh copies it); same module the function deploys.
-  const handle = require("./index.js");
+  const handle = require("./index.js").appSail;
   const port = Number(process.env.X_ZOHO_CATALYST_LISTEN_PORT) || 9000;
   const origins = [
     ...DEFAULT_WEB_ORIGINS,

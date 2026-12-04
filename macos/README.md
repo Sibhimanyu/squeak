@@ -128,7 +128,7 @@ macos/Sources/
     Broker/        Broker actor + BrokerClock
     Storage/       KeyStore (FileKeyStore), EncryptedCache, DraftStore
     Policy/        SessionOrdering, SearchIndex, NotificationPolicy
-  SqueakMac/       App, AppModel, DeskGlance (menu bar popout), ConversationWindow,
+  SqueakMac/       App, AppModel, PopoverView (menu bar panel), DeskGlance (floating duck popout), ConversationWindow,
                    QuickComposer, ComposerField, SettingsView, Onboarding,
                    HotKey (Carbon), Theme, Components, System, Capture, Updater (Sparkle),
                    ActivationPolicy (Dock icon while a window is open),

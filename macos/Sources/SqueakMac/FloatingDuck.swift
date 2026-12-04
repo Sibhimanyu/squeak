@@ -42,13 +42,13 @@ final class FloatingDuckController: NSObject {
     func noteQuickSend(key: String) { bubble.noteQuickSend(key: key) }
     func dropTarget(_ over: Bool) { if dropTargeted != over { dropTargeted = over } }
 
-    /// Files dropped on the duck: they wait in the popout's composer slot and the popout opens beside the duck.
+    /// Files dropped on the duck go into the Quick message panel's tray, which opens so they travel with the next message.
     func dropped(_ drops: [DuckDropAttachments.Dropped]) {
         dropTarget(false)
-        guard DuckDropAttachments.accepts(drops), let panel else { return }
-        DeskAttachments.shared.add(drops)
+        guard DuckDropAttachments.accepts(drops) else { return }
         looked()
-        DuckPopoutController.shared.open(anchoredTo: panel)
+        QuickComposerController.shared.show()
+        QuickComposerController.shared.state.composer.tray.add(drops.map(\.url))
     }
 
     /// A click: the squish plays, then the duck opens the same popout the menu bar icon does, anchored to itself.
