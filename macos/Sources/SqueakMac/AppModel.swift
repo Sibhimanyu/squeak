@@ -1699,11 +1699,17 @@ final class AppModel {
     private(set) var pondMemoryUnseen: [String: Int] = [:]
     /// Each Pond's Streams by NATIVE project id (`/state.pondStreams`), read by `pollPondStreams`; the sidebar only draws it.
     private(set) var pondStreams: [String: [PondStream]] = [:]
+    /// `/state.deskGlance` (spec 27): the daemon's mood word and needs-you list the floating duck draws; read in the same
+    /// tick as the Streams. Kept across a failed read (`isConnected` tells the duck when the daemon is gone).
+    private(set) var deskGlance: DeskGlanceState?
 
     /// Reads the daemon's Streams every 3 s for as long as the app runs (the answer is cached by ETag, so a tick is cheap).
     func pollPondStreams() async {
         while !Task.isCancelled {
-            if let state = try? await client.state(), state.pondStreams != pondStreams { pondStreams = state.pondStreams }
+            if let state = try? await client.state() {
+                if state.pondStreams != pondStreams { pondStreams = state.pondStreams }
+                if state.deskGlance != deskGlance { deskGlance = state.deskGlance }
+            }
             try? await Task.sleep(for: .seconds(3))
         }
     }

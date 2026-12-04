@@ -22,6 +22,9 @@ enum Motion {
     /// No animation: streaming text, timers, scroll-follow.
     static let none: Animation? = nil
 
+    /// A desk surface (popout, Quick message) opening: a quick spring with a hair of overshoot; Reduce Motion fades at `quick`.
+    static var deskOpen: Animation { reduceMotion ? quick : .spring(response: 0.32, dampingFraction: 0.82) }
+
     /// No repeating animations: one slow loop paces the whole window's frame rate.
     static var pulseStep: Animation { .easeInOut(duration: 0.9) }
 
