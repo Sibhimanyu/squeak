@@ -58,8 +58,9 @@ const ROUTES = [
         const hint = HANDOFF_PROVIDERS.includes(url.searchParams.get("provider"))
           ? `&provider=${url.searchParams.get("provider")}`
           : "";
-        // Back to this same route on whichever origin served it (the function's prefixed path, or AppSail's bare one).
-        const again = `${url.pathname}?return=${encodeURIComponent(back)}${hint}&n=1`;
+        // Catalyst strips /server/squeak_relay from req.url. The transport supplies the public callback path;
+        // deriving it from the internal URL sends hosted login to an address the gateway does not serve.
+        const again = `${deps.handoffPath ?? url.pathname}?return=${encodeURIComponent(back)}${hint}&n=1`;
         return send(res, 302, undefined, {
           ...NO_STORE,
           Location: `/__catalyst/auth/login?redirect_url=${encodeURIComponent(again)}${hint}`,
