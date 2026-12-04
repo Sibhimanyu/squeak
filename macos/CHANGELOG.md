@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.42.0
+
+**The Room reads like a channel, Pond pages switch cleanly, and Squeak keeps one answer for who may start a Duck.**
+
+- The Room is a channel now: a header with its name, people and Search; Messages and Threads tabs; full-width messages with follow-ups grouped under one name; Duck updates and Tasks inline; replies open in a thread panel beside the conversation.
+- Switching between a Pond's Dashboard, Room and Ducks always shows the page you picked, and the way back goes where you came from.
+- The old classic layout is gone; everyone gets the current one.
+- Pond lists, the Dashboard and the Room do less work as they update, so busy Ponds stay responsive.
+- Duck tabs follow the Duck: closing one closes it for everyone, and a Duck that wakes up comes back into the strip even if it woke seconds after you closed it.
+- Chats keep up after a dropped connection or a quiet stream without losing messages, and request cards no longer go stale.
+- Who may start a Duck, and on which Mac, is decided once: the Ponds list never offers a start the Pond then refuses, a Member without their own Mac is offered "ask the Owner's Mac", a refused request no longer uses up a start slot, and Viewers get the same answer everywhere.
+- Resuming a Task that's already done is refused instead of reopening it.
+
 ## 2.41.0
 
 **The tabbed menu bar popup is back, and Squeak is lighter on your Mac.**
