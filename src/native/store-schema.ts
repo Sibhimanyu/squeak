@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 
 import type Database from "better-sqlite3";
 
@@ -346,6 +347,31 @@ export function recordMigration(db: Db, name: string): void {
   db.prepare("INSERT OR IGNORE INTO host_migrations (name, at) VALUES (?,?)").run(name, new Date().toISOString());
 }
 
+/** How many `native.db.backup-before-*` copies are kept; each is a full copy of a database that can be gigabytes. */
+export const KEEP_BACKUPS = 2;
+
+/**
+ * Deletes all but the newest `keep` `<dbPath>.backup-before-*` copies (by mtime). `protect` (the copy just made) always
+ * stays, so copies made within one clock tick never cost the new one. Never throws: a failed delete is skipped.
+ */
+export function pruneBackups(dbPath: string, keep: number, protect?: string): void {
+  try {
+    const dir = path.dirname(dbPath);
+    const prefix = `${path.basename(dbPath)}.backup-before-`;
+    const copies = fs
+      .readdirSync(dir)
+      .filter((f) => f.startsWith(prefix) && !f.endsWith(".partial"))
+      .map((f) => {
+        const full = path.join(dir, f);
+        return { full, mtime: fs.statSync(full).mtimeMs };
+      })
+      .sort((a, b) => (b.full === protect ? 1 : 0) - (a.full === protect ? 1 : 0) || b.mtime - a.mtime);
+    for (const old of copies.slice(keep)) fs.rmSync(old.full, { force: true });
+  } catch {
+    /* housekeeping only */
+  }
+}
+
 /**
  * Copies the whole database beside itself (`native.db.<name>`, a consistent snapshot even in WAL mode) before a migration,
  * once: the copy is recorded under its own `host_migrations` key, and an existing copy is never overwritten. A database
@@ -371,6 +397,7 @@ export function backupBeforeMigration(
       fs.renameSync(partial, copy);
     }
     recordMigration(db, name);
+    pruneBackups(dbPath, KEEP_BACKUPS, copy);
     return true;
   } catch (error) {
     fs.rmSync(partial, { force: true, recursive: true });
