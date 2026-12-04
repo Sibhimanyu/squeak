@@ -11,7 +11,7 @@ import SwiftUI
 struct DuckAvatar: View {
     let sessionId: String
     var agent: String?
-    var size: CGFloat = 36
+    var size: CGFloat = CGFloat(RoomRowPlan.avatar)
     var off = false
     @Environment(\.colorScheme) private var scheme
 
@@ -43,7 +43,7 @@ enum PersonTintColour {
 /// A person's avatar: initials on a soft tile; with a `tintId`, the person's own tint under `ink` initials.
 struct PersonAvatar: View {
     let name: String
-    var size: CGFloat = 36
+    var size: CGFloat = CGFloat(RoomRowPlan.avatar)
     var tintId: String?
     var body: some View {
         Text(verbatim: RoomPresentation.initials(name)).font(.system(size: size * 0.34, weight: .semibold)).foregroundStyle(tintId == nil ? Theme.muted : Theme.ink)
@@ -367,7 +367,7 @@ private struct RoomSystemView: View {
 
     var body: some View {
         if let trace = line.trace {
-            RoomTraceLine(trace: trace, open: open).padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+            RoomTraceLine(trace: trace, open: open).roomCardInsets()
         } else if line.earlier.isEmpty { single }
         else {
             // A folded run: one row above the latest line ("Show 4 earlier from Ruby 2"), lined up with the names, that opens
@@ -382,7 +382,7 @@ private struct RoomSystemView: View {
                             .rotationEffect(.degrees(showEarlier ? 90 : 0))
                     }
                     .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading).contentShape(Rectangle())
-                    .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+                    .roomCardInsets()
                 }
                 .buttonStyle(.squeakPlain)
                 .accessibilityLabel(foldLabel + (showEarlier ? ", open" : ", closed"))
@@ -401,7 +401,7 @@ private struct RoomSystemView: View {
             VStack(alignment: .leading, spacing: 0) {
                 RoomTaskCardView(card: t, at: line.at, act: act, open: open)
                 RoomRepliesLine(postId: t.messageId, hostCount: t.replyCount)
-                    .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+                    .roomCardInsets()
             }
         }
         else { quiet }
@@ -421,7 +421,7 @@ private struct RoomSystemView: View {
             if let e = line.error { Text(verbatim: e).font(.system(size: 12)).foregroundStyle(Theme.negative) }
         }
         .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 2)
-        .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+        .roomCardInsets()
     }
 
     @ViewBuilder private var quietText: some View {
@@ -473,7 +473,7 @@ struct RoomEventRow<Extra: View>: View {
         } else { avatar }
     }
 
-    private var nameFont: Font { .system(size: CGFloat(RoomRowPlan.nameSize), weight: .bold) }
+    private var nameFont: Font { .system(size: CGFloat(RoomRowPlan.nameSize), weight: .semibold) }
 
     /// The sender's name (opens its Duck), then what the Duck did, quietly.
     @ViewBuilder private var headlineView: some View {
@@ -648,7 +648,7 @@ private struct RoomStatusLineView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+        .roomCardInsets()
     }
 
     private var planCard: some View {
@@ -717,7 +717,7 @@ struct RoomWorkingRow: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, CGFloat(RoomRowPlan.rowSidePad))
+        .roomSideInsets()
         .accessibilityElement(children: .ignore).accessibilityLabel(line.spoken)
     }
 }

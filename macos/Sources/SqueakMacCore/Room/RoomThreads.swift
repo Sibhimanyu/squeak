@@ -184,10 +184,12 @@ public enum RoomThreads {
 
     // MARK: The thread panel
 
-    /// DESIGN.md 8.12 / the mock's `.side`: 380 wide, 320 at least; the main feed keeps 420 at least.
-    public static let panelWidth: Double = 380
+    /// The channel mock (docs/mocks/2026-12-04/room-channel): a 320 panel beside the feed, 330 when it overlays the right edge in
+    /// a narrower pane; the main feed keeps 600 at least (the mock's 1150pt window, less its 218pt sidebar, is the turning point).
+    public static let panelWidth: Double = 320
+    public static let panelOverWidth: Double = 330
     public static let panelMinWidth: Double = 320
-    public static let feedMinWidth: Double = 420
+    public static let feedMinWidth: Double = 600
 
     public enum Placement: Equatable, Sendable {
         /// Beside the feed, taking this width from it.
@@ -202,7 +204,7 @@ public enum RoomThreads {
     public static func placement(roomWidth: Double) -> Placement {
         let spare = roomWidth - feedMinWidth
         if spare >= panelMinWidth { return .beside(width: min(panelWidth, spare)) }
-        return .over(width: max(0, min(panelWidth, roomWidth)))
+        return .over(width: max(0, min(panelOverWidth, roomWidth)))
     }
 
     /// One thread is open at a time: opening another replaces it; Esc or the close button closes. Neither touches the main feed.

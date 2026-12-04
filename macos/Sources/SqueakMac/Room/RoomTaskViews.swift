@@ -157,7 +157,7 @@ struct RoomTaskCardView: View {
                 .buttonStyle(.squeakPlain).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).frame(minHeight: 22)
                 .accessibilityLabel("Undo drop")
         }
-        .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+        .roomCardInsets()
         .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
         .onDisappear { commitDrop() }
     }
@@ -188,7 +188,7 @@ struct RoomTaskCardView: View {
                 Spacer(minLength: 8)
                 if at > 0 { Text(verbatim: RoomRipples.clock(at)).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.subtle) }
             }
-            Text(verbatim: card.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.ink)
+            Text(verbatim: card.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true).padding(.top, 8)
             if let r = card.result {
                 Text(verbatim: r).font(.system(size: 14)).foregroundStyle(Theme.ink.opacity(0.92)).lineSpacing(3)
@@ -237,14 +237,14 @@ struct RoomTaskCardView: View {
                 .padding(.top, 12)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 14).padding(.leading, needsYou ? 3 : 0)
+        .padding(.horizontal, CGFloat(RoomChannel.taskInset)).padding(.vertical, CGFloat(RoomChannel.taskInset)).padding(.leading, needsYou ? 3 : 0)
         // The message column's width and leading edge: the card never runs past the text above it.
         .frame(maxWidth: CGFloat(RoomRowPlan.cardWidth), alignment: .leading)
-        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Theme.line).allowsHitTesting(false))
+        .background(Theme.surface, in: RoundedRectangle(cornerRadius: CGFloat(RoomChannel.taskRadius), style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: CGFloat(RoomChannel.taskRadius), style: .continuous).strokeBorder(Theme.line).allowsHitTesting(false))
         .overlay(alignment: .leading) { if needsYou { Rectangle().fill(Theme.warning).frame(width: 3) } }
-        .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        .padding(.leading, CGFloat(RoomRowPlan.cardInset)).padding(.trailing, CGFloat(RoomRowPlan.rowSidePad))
+        .clipShape(RoundedRectangle(cornerRadius: CGFloat(RoomChannel.taskRadius), style: .continuous))
+        .roomCardInsets()
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain).accessibilityLabel(card.spoken)
     }

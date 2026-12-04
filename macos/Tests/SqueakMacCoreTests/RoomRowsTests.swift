@@ -32,8 +32,10 @@ import Testing
     }
 
     @Test func rowMetricsFollowTheMock() {
-        #expect(RoomRowPlan.textInset == 48)
-        #expect(RoomRowPlan.avatar == 36 && RoomRowPlan.gutterGap == 12)
+        #expect(RoomRowPlan.textInset == 46)
+        #expect(RoomRowPlan.avatar == 34 && RoomRowPlan.gutterGap == 12)
+        #expect(RoomRowPlan.rowPad == 7 && RoomRowPlan.continuationPad == 3 && RoomRowPlan.groupLead == 9)
+        #expect(RoomRowPlan.readingWidth == 920 && RoomRowPlan.nameSize == 14)
     }
 
     @Test func ownStatesReadSendingSentFailed() {
@@ -275,7 +277,8 @@ import Testing
                 let base = RoomRowPlan.rowHeight(content: content, first: first, hover: false, pill: false)
                 #expect(RoomRowPlan.rowHeight(content: content, first: first, hover: true, pill: true) == base)
                 #expect(RoomRowPlan.rowHeight(content: content, first: first, hover: false, pill: true) == base)
-                #expect(base == content + RoomRowPlan.rowPad * 2)
+                let pad = first ? RoomRowPlan.rowPad : RoomRowPlan.continuationPad
+                #expect(base == content + pad * 2)
             }
         }
         #expect(RoomRowPlan.barLayoutHeight == 0)
@@ -290,10 +293,10 @@ import Testing
         #expect(RoomRowPlan.barOpacity(hover: false, focusWithin: true) == 1)
     }
 
-    @Test func aContinuationRowsTimeIsAtTheRightEdgeOnHoverAndClearsThePill() {
+    @Test func aContinuationRowsTimeIsInTheAvatarGutterOnHover() {
         #expect(RoomRowPlan.timeOpacity(first: false, hover: true) == 1)
         #expect(RoomRowPlan.timeOpacity(first: false, hover: false) == 0)
-        #expect(RoomRowPlan.timeTop(hasPill: true) >= RoomRowPlan.pillIntoRow)
+        #expect(RoomRowPlan.gutterTimeSize >= 11 && RoomRowPlan.gutterTimeTop >= RoomRowPlan.continuationPad)
     }
 
     @Test func theFirstMessageOfAGroupAlwaysShowsItsTimeBesideTheName() {

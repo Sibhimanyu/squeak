@@ -481,6 +481,9 @@ struct PondRoomView: View {
     /// 19.7: the "New" divider has been scrolled to once for this visit.
     @State private var scrolledToNew = false
     @State private var search = RoomSearchModel()
+    @State private var tab = RoomChannel.Tab.messages
+    /// The pane is narrow (side inset 20, not 24); read from the pane's width, flips only at the threshold.
+    @State private var compact = false
 
     private var room: PondRoomModel { roomStore.model(for: projectId, member: member) }
 
@@ -511,6 +514,11 @@ struct PondRoomView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .environment(\.roomSideInset, CGFloat(compact ? RoomChannel.narrowInset : RoomChannel.wideInset))
+        .background(GeometryReader { g in
+            Color.clear.onAppear { compact = g.size.width < CGFloat(RoomChannel.narrowBelow) }
+                .onChange(of: g.size.width < CGFloat(RoomChannel.narrowBelow)) { _, now in compact = now }
+        })
         // No ground of its own: the centre column's one ground (`pondWashGround`) shows through, so the wash fades on under the bar.
         // Files dropped anywhere in the room are attached to the next message.
         .dropDestination(for: URL.self) { urls, _ in room.tray.add(urls); return !urls.isEmpty }
@@ -528,7 +536,11 @@ struct PondRoomView: View {
             Text(verbatim: EngineUpdateState.line).font(.system(size: 14)).foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loading:
-            RoomSkeletonView(reduceMotion: reduceMotion)
+            VStack(spacing: 0) {
+                channelChrome(room, tabs: RoomChannel.tabs(threadsOn: false, threadCount: 0))
+                RoomSkeletonView(reduceMotion: reduceMotion)
+                RoomLoadingComposer(name: channelName)
+            }
         case .failed:
             RoomLoadFailedView(retry: { Task { await room.retryLoad(host: model.nativeHost) } })
         case .ready:
@@ -542,8 +554,15 @@ struct PondRoomView: View {
                 ? RoomReadRules.insertDivider(into: built, readUpTo: room.visitReadUpTo, through: room.visitThroughSeq)
                 : RoomUnread.insert(into: built, seenAt: room.visitSeenAt, through: room.visitThrough)
             let working = RoomMessages.working(feed: room.feed)
+            let posts = room.feed.threadsOn ? room.feed.rows.map(\.post) : []
+            let summaries = room.feed.threadsOn ? RoomChannel.threads(in: posts) : []
+            let showing = RoomChannel.effective(tab, threadsOn: room.feed.threadsOn)
             let mainColumn = VStack(spacing: 0) {
-                conversation(room, items, working)
+                if showing == .threads {
+                    RoomThreadsList(summaries: summaries, posts: posts, name: { RoomThreads.authorName($0, me: threadContext(room).me, ducks: room.feed.threads) }, open: { id in Task { await room.openThread(id, host: model.nativeHost) } })
+                } else {
+                    conversation(room, items, working)
+                }
                 if let key, !member { GitHubLineView(key: key, room: room) }
                 if let line = room.ownerOffline {
                     // Said once, quietly, above the composer: nothing is lost, the Owner's Mac will pick it up.
@@ -556,12 +575,16 @@ struct PondRoomView: View {
                             .padding(14).background(Theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     } else {
                         RoomTypingLine(names: RoomPresence.others(key.flatMap { pondsModel.detail(key: $0)?.members } ?? [], in: room.signals.typing).map(\.name))
-                        RoomComposer(room: room, pondName: key.map { pondsModel.name(key: $0) } ?? "the pond", send: sendTo)
+                        RoomComposer(room: room, pondName: channelName, send: sendTo)
+                        RoomComposerHint()
                     }
                 }
-                .padding(.bottom, Space.l).padding(.top, Space.s)
+                .padding(.bottom, 14).padding(.top, 10)
             }
-            threaded(room, main: mainColumn)
+            VStack(spacing: 0) {
+                channelChrome(room, tabs: RoomChannel.tabs(threadsOn: room.feed.threadsOn, threadCount: summaries.count))
+                threaded(room, main: mainColumn)
+            }
         }
     }
 
@@ -608,20 +631,31 @@ struct PondRoomView: View {
             summary: { id, hostCount in
                 RoomThreads.summary(replies: RoomThreads.replies(to: id, in: posts), hostCount: hostCount, name: { RoomThreads.authorName($0, me: me, ducks: ducks) })
             },
+            lastReply: { RoomChannel.lastReplyAt(to: $0, in: posts) },
             open: { id in Task { await room.openThread(id, host: model.nativeHost) } },
             react: { id, e in Task { await room.react(postId: id, emoji: e, host: model.nativeHost) } })
     }
 
-    /// The centred reading column (740 at most).
+    /// The pond's name as the channel's name.
+    private var channelName: String { key.map { pondsModel.name(key: $0) } ?? "room" }
+
+    /// The channel's header (name, people, Search) and its tabs.
+    @ViewBuilder private func channelChrome(_ room: PondRoomModel, tabs: [RoomChannel.TabItem]) -> some View {
+        let members = key.flatMap { pondsModel.detail(key: $0)?.members }?.map(\.name) ?? []
+        RoomChannelHeader(name: channelName, members: members, search: { tab = .messages; search.open() })
+        RoomChannelTabs(tabs: tabs, selection: $tab)
+    }
+
+    /// Full channel width, inset by the channel's side inset (the composer, its hint and the notes above it).
     private func column<C: View>(@ViewBuilder _ c: () -> C) -> some View {
-        c().padding(.horizontal, Metrics.readingInset).frame(maxWidth: 740 + 2 * Metrics.readingInset).frame(maxWidth: .infinity)
+        c().roomSideInsets().frame(maxWidth: .infinity)
     }
 
     private func conversation(_ room: PondRoomModel, _ items: [RoomItem], _ working: [RoomWorkingLine]) -> some View {
         let messageCount = items.reduce(0) { n, i in if case .group(let g) = i { n + g.messages.count } else { n } }
         let count = items.count + working.count + messageCount
         let reply: ((RoomReply) -> Void)?
-        if MacLayoutPreference.shared.isNew && postBlock == nil {
+        if postBlock == nil {
             reply = { excerpt in room.beginReply(excerpt) }
         } else {
             reply = nil
@@ -634,7 +668,7 @@ struct PondRoomView: View {
                 // first layout and the slide's picture of the Room shows real rows while the page is off screen.
                 VStack(alignment: .leading, spacing: 0) {
                     switch viewState {
-                    case .empty: RoomEmptyView()
+                    case .empty: RoomEmptyView(name: channelName)
                     case .olderLoading: RoomOlderLoadingRow(reduceMotion: reduceMotion)
                     case .olderFailed: RoomOlderFailedRow(retry: { Task { await room.loadOlder(host: model.nativeHost) } })
                     default: EmptyView()
@@ -667,8 +701,8 @@ struct PondRoomView: View {
                 .environment(\.roomOpenCanvas, { card in
                     if let key { model.openCanvas(pond: key, path: card.openPath(memberView: member)) }
                 })
-                .padding(.horizontal, Metrics.readingInset).padding(.vertical, Space.m)
-                .frame(maxWidth: 740 + 2 * Metrics.readingInset).frame(maxWidth: .infinity)
+                .padding(.vertical, Space.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .background(ScrollMemory(
                     id: "pond:\(key ?? projectId):room", fromBottom: true,
                     onNearTop: RoomStates.autoLoadsOlder(hasMoreBefore: room.feed.hasMoreBefore, olderFailed: room.olderFailed) ? { Task { await room.loadOlder(host: model.nativeHost) } } : nil))

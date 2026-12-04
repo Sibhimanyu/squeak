@@ -134,7 +134,7 @@ struct RoomHeader: View {
             }
             Spacer(minLength: Space.s)
             // New layout: the Duck row above the page carries the Ducks, so the header does not repeat them.
-            if !(MacLayoutPreference.shared.isNew && DuckAvatarRowView.isAvailable(pond: key, in: ponds)) {
+            if !DuckAvatarRowView.isAvailable(pond: key, in: ponds) {
                 HStack(spacing: 14) {
                     ForEach(ducks.prefix(8)) { d in
                         Button { open(d.sessionId) } label: { HeaderDuck(duck: d) }.buttonStyle(.squeakPlain).help("\(d.name) \u{00B7} \(d.presenceLine)")

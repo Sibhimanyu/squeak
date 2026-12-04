@@ -109,18 +109,18 @@ struct RoomThreadsTests {
     // MARK: Panel placement
 
     @Test func thePanelWidthPlan() {
+        // 320 beside the feed once it keeps 600; 330 over the right edge below that (the channel mock).
         let rows: [(Double, RoomThreads.Placement)] = [
-            (1400, .beside(width: 380)),
-            (800, .beside(width: 380)),
-            (790, .beside(width: 370)),
-            (740, .beside(width: 320)),
-            (739, .over(width: 380)),
-            (500, .over(width: 380)),
-            (360, .over(width: 360)),
+            (1400, .beside(width: 320)),
+            (920, .beside(width: 320)),
+            (919, .over(width: 330)),
+            (700, .over(width: 330)),
+            (330, .over(width: 330)),
+            (300, .over(width: 300)),
             (0, .over(width: 0)),
         ]
         for (w, want) in rows { #expect(RoomThreads.placement(roomWidth: w) == want, "\(w)") }
-        #expect(RoomThreads.placement(roomWidth: 900).width == 380)
+        #expect(RoomThreads.placement(roomWidth: 1100).width == 320)
     }
 
     @Test func besideNeverLeavesTheFeedLessThanItsMinimum() {

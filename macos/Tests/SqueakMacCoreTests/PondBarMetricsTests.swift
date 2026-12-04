@@ -29,7 +29,7 @@ import Testing
     }
 
     @Test func messageTextKeepsAComfortableMeasure() {
-        #expect(RoomRowPlan.readingWidth >= 680 && RoomRowPlan.readingWidth <= 720)
+        #expect(RoomRowPlan.readingWidth == 920, "the channel mock: up to 920, never a centred feed-width cap")
     }
 }
 
