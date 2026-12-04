@@ -105,7 +105,7 @@ struct RoomModeSwitch: View {
     var body: some View {
         RoomSegmented(
             items: PondPage.allCases,
-            selection: Binding(get: { PondCentreStore.shared.page(of: key) }, set: { PondCentreStore.shared.send(.switchTo($0), pond: key) }),
+            selection: Binding(get: { Navigator.shared.page(of: key) }, set: { Navigator.shared.send(.switchTo($0), pond: key) }),
             title: \.title, height: 28)
             .accessibilityLabel("Pond view")
     }
