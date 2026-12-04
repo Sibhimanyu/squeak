@@ -4,6 +4,25 @@ import Testing
 @testable import SqueakMacCore
 
 /// The sidebar split walks every chat per call; it must run once per change of its inputs, not once per pond row.
+@Suite struct StampMemoTests {
+    @Test func equalStampsReuseTheValueAndAChangedOneComputesAgain() {
+        let memo = StampMemo<Int, [Int]>()
+        var runs = 0
+        func read(_ stamp: Int) -> [Int] { memo.value(stamp) { runs += 1; return [stamp] } }
+        for _ in 0..<20 { #expect(read(1) == [1]) }
+        #expect(runs == 1)
+        #expect(read(2) == [2])
+        #expect(runs == 2)
+        #expect(memo.recomputes == 2)
+    }
+
+    @Test func clearingTheFilterIsNotDelayedButTypingIs() {
+        #expect(FilterDebounce.delay(for: "") == .zero)
+        #expect(FilterDebounce.delay(for: "  ") == .zero)
+        #expect(FilterDebounce.delay(for: "a") == FilterDebounce.pause)
+    }
+}
+
 @Suite struct SectionsMemoTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let root = "/r/squeak"

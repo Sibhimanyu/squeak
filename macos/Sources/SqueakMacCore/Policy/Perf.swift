@@ -60,6 +60,32 @@ public final class KeyedMemo<Key: Hashable, Value> {
     }
 }
 
+/// One derived value reused while its stamp (the small, comparable summary of its inputs) is equal. For a view that
+/// derives from a model on every body pass: a keystroke or a redraw reads the stamp, not the inputs. `recomputes` is how
+/// tests see it.
+public final class StampMemo<Stamp: Equatable, Value> {
+    private var stamp: Stamp?
+    private var cached: Value?
+    public private(set) var recomputes = 0
+    public init() {}
+
+    public func value(_ now: Stamp, _ compute: () -> Value) -> Value {
+        if let cached, stamp == now { return cached }
+        let out = compute()
+        cached = out
+        stamp = now
+        recomputes += 1
+        return out
+    }
+}
+
+/// Text typed into a filter, taken up after a pause: each keystroke asks for it, the filter runs for the one that stays.
+/// Clearing is immediate, so the full list never lags behind an emptied field.
+public enum FilterDebounce {
+    public static let pause: Duration = .milliseconds(150)
+    public static func delay(for text: String) -> Duration { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? .zero : pause }
+}
+
 public enum TimeBucket {
     /// Whole `seconds`-long steps since the epoch: the sidebar's "earlier" cut-offs move on a 30 s grain.
     public static func of(_ now: Date, seconds: TimeInterval = 30) -> Int { Int((now.timeIntervalSince1970 / seconds).rounded(.down)) }

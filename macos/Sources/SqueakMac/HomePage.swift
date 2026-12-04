@@ -7,12 +7,24 @@ import SwiftUI
 struct DashboardPage: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
+    /// The text the board filters by: `query` after a short pause, so typing does not re-run the filter per keystroke.
+    @State private var appliedQuery = ""
+    /// The board built from the tree, kept until the tree, the pins, the filter or the 30 s clock step changes (a keystroke
+    /// or a redraw reads it, never rebuilds it).
+    @State private var boardMemo = StampMemo<BoardStamp, [DashboardColumn]>()
     private let pins = WorkbenchPrefs.shared
 
+    private struct BoardStamp: Equatable { var tree: Int; var pins: Set<String>; var filter: DashboardFilter?; var bucket: Int }
+
     private var columns: [DashboardColumn] {
-        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let board = DashboardBoard.build(model.sidebarTree, pins: pins.pins.ids)
-        return (model.dashboardFilter?.apply(to: board) ?? board).map { column in
+        let query = appliedQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tree = model.sidebarTree
+        let stamp = BoardStamp(tree: model.derived.tree.recomputes, pins: pins.pins.ids, filter: model.dashboardFilter, bucket: TimeBucket.of(Date()))
+        let filtered = boardMemo.value(stamp) {
+            let board = DashboardBoard.build(tree, pins: stamp.pins)
+            return stamp.filter?.apply(to: board) ?? board
+        }
+        return filtered.map { column in
             DashboardColumn(lane: column.lane, workspaces: column.workspaces.filter { item in
                 query.isEmpty
                     || [item.project, item.workspace.name, item.workspace.displayTitle, item.workspace.branch ?? ""]
@@ -21,8 +33,6 @@ struct DashboardPage: View {
             })
         }
     }
-
-    private var ducklingTotals: (running: Int, threads: Int) { DashboardBoard.ducklingTotals(columns) }
 
     var body: some View {
         Group {
@@ -57,12 +67,17 @@ struct DashboardPage: View {
 
     private var board: some View {
         let columns = self.columns
+        let ducklingTotals = DashboardBoard.ducklingTotals(columns)
         return VStack(alignment: .leading, spacing: 0) {
             header
             InvitationsBlock(needsYou: true).padding(.horizontal, Space.xl).padding(.bottom, Space.m)
             HStack(spacing: 12) {
                 SearchField(text: $query, placeholder: model.ducksMode ? "Filter ducks and branches…" : "Filter streams…")
                     .frame(maxWidth: 320)
+                    .task(id: query) {
+                        try? await Task.sleep(for: FilterDebounce.delay(for: query))
+                        if !Task.isCancelled { appliedQuery = query }
+                    }
                 Spacer(minLength: 0)
                 let total = columns.reduce(0) { $0 + $1.workspaces.count }
                 if let figure = DucklingWords.dashboardFigure(running: ducklingTotals.running, threads: ducklingTotals.threads) {
