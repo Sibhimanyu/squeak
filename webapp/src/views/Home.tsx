@@ -1,6 +1,7 @@
-// The main area when no Pond is open: for an account with no shared Ponds, a kind first message from Squeak in an empty chat;
-// otherwise a quiet "Pick a Pond".
+// The workspace home: direct links to Ponds, or guidance for a new account.
 
+import { routePath } from "../router.js";
+import { Tile } from "./marks.js";
 import type { PondsState } from "../state/ponds-store.js";
 
 export interface HomeProps {
@@ -17,7 +18,7 @@ export function Home({ state, account, macHref }: HomeProps) {
       <header class="hd">
         <div class="titles">
           <h1>Ponds</h1>
-          <span class="subtitle">{account.email}</span>
+          <span class="subtitle">Your people. Your agents. One place.</span>
         </div>
       </header>
       {state.status !== "ready" ? null : empty ? (
@@ -42,7 +43,30 @@ export function Home({ state, account, macHref }: HomeProps) {
           ) : null}
         </div>
       ) : (
-        <p class="empty pick">Pick a Pond.</p>
+        <div class="home-overview">
+          <div class="home-intro">
+            <span class="eyebrow">Your workspace</span>
+            <h2>Keep the work in view.</h2>
+            <p>Open a Pond to catch up with your people and coding agents.</p>
+          </div>
+          <div class="pond-grid">
+            {state.overview.ponds.map((pond) => (
+              <a
+                class="pond-preview"
+                key={pond.pondId}
+                href={`#${routePath({ name: "pond", pondId: pond.pondId, tab: "room" })}`}
+              >
+                <Tile pond={pond} />
+                <h3>{pond.name}</h3>
+                <p>{state.derived[pond.pondId]?.line || `Waiting for ${pond.ownerName}'s Mac`}</p>
+                <span class="pond-open">
+                  Open Pond <span aria-hidden="true">↗</span>
+                </span>
+              </a>
+            ))}
+          </div>
+          <p class="home-account">Signed in as {account.email}</p>
+        </div>
       )}
     </section>
   );

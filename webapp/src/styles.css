@@ -1,6 +1,4 @@
-/* Squeak web, direction B "Chat first" (docs/mocks/2026-11-27/web-redesign/b). Warm neutrals (DESIGN.md), light and dark following
-   the browser. A dark rail of Pond tiles on the left (a strip across the top on a phone) and the open Pond taking the rest.
-   The duck's yellow is only ever a primary button or the logo, never text or a state; no coloured status dots. */
+/* Squeak web: shared components and theme. Workspace navigation and responsive sign-in live in workspace.css. */
 
 @font-face {
   font-family: Figtree;
@@ -127,7 +125,6 @@ button {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
-.rail :focus-visible,
 .yellow :focus-visible {
   outline-color: #f8f7f3;
 }
@@ -136,14 +133,7 @@ button {
 }
 
 /* Said to screen readers, not drawn. */
-.sr,
-.rail h1,
-.rail h2,
-.rail .sub,
-.rail .bar,
-.rail .empty,
-.rail .age,
-.rail [data-block="needs-you"] {
+.sr {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -153,26 +143,6 @@ button {
   clip: rect(0 0 0 0);
   white-space: nowrap;
   border: 0;
-}
-
-/* Sign-in: one page, centred, nothing else. */
-.signin {
-  min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 28px;
-  padding: 32px 24px calc(32px + env(safe-area-inset-bottom));
-  max-width: 420px;
-  margin: 0 auto;
-  text-align: center;
-}
-
-.lockup {
-  display: block;
-  width: min(210px, 56vw);
-  height: auto;
 }
 
 .blurb,
@@ -249,7 +219,7 @@ button {
   --acc: hsl(var(--h) var(--acc-s) var(--acc-l));
 }
 
-/* Layout: the rail (a strip on a phone) and the open Pond; the Pond fills the rest of the window, its feed scrolls. */
+/* Layout: navigation and open Pond; each scrolls independently. */
 .shell {
   display: flex;
   height: 100dvh;
@@ -946,18 +916,8 @@ button:disabled {
   margin-top: auto;
 }
 
-/* Phone: the rail becomes a strip across the top; the Pond fills the rest. */
+/* Phone: conversation layout. Workspace navigation is in workspace.css. */
 @media (max-width: 859px) {
-  .shell {
-    flex-direction: column;
-  }
-  .list {
-    width: 100%;
-  }
-  .shell[data-route="duck"] .list,
-  .shell[data-route="settings"] .list {
-    display: none;
-  }
   .hd,
   .bar {
     flex-wrap: wrap;
@@ -1025,14 +985,6 @@ button:disabled {
   .msg:focus-within .meta .task-act {
     opacity: 1;
   }
-}
-
-.home {
-  background: radial-gradient(
-    ellipse 46% 34% at 50% 78%,
-    color-mix(in srgb, var(--duck) 14%, transparent),
-    transparent 70%
-  );
 }
 
 /* The "Powered by Flotilla" footer of a shared Pond: muted, the Pond accent on hover. */

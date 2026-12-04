@@ -36,11 +36,11 @@ afterEach(() => {
 const buttons = () => [...root.querySelectorAll("button")].map((b) => b.textContent?.trim());
 
 describe("SignIn view", () => {
-  it("shows the lockup, one line and three equal provider buttons, nothing else", () => {
+  it("shows the sign-in heading and all three accessible provider choices", () => {
     mount(<SignIn state={{ status: "signed-out" }} onSignIn={() => {}} onRetry={() => {}} />);
     expect(buttons()).toEqual(["Continue with Zoho", "Continue with Google", "Continue with email"]);
-    expect(root.querySelector("img.lockup")?.getAttribute("src")).toBe("brand/squeak-lockup-stacked-ink.svg");
-    expect(root.querySelector("source")?.getAttribute("media")).toBe("(prefers-color-scheme: dark)");
+    expect(root.querySelector("h1")?.textContent).toBe("Your agents.In view.");
+    expect(root.querySelector("#signin-heading")?.textContent).toBe("Welcome to Squeak");
     expect(root.querySelector(".blurb")?.textContent).toContain("calm place");
   });
 
