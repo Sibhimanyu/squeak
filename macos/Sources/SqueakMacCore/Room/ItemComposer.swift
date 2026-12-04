@@ -15,6 +15,21 @@ public enum ItemComposerHost: Sendable, Equatable {
     case floating
 }
 
+/// How a message reaches the Duck, decided by the daemon's verdicts for this person in this Pond (`me.can`, ADR 0006), never by a
+/// role: `message-duck` allowed (an Owner, or a Member under `reachDucks: direct`) goes straight into the Duck's chat, as typing in
+/// its own composer does; otherwise `post-room` allowed puts it in the Room as a message to the Duck, which picks it up (spec 21);
+/// neither: nothing may be sent. No verdicts yet (the Pond page not read) keeps the Room path, which is what the composer did.
+public enum ItemComposerRoute: Sendable, Equatable {
+    case direct, room, none
+
+    public static func of(_ can: PondCan) -> ItemComposerRoute {
+        if can.verdicts == nil { return .room }
+        if can.allows(.messageDuck) { return .direct }
+        if can.allows(.postRoom) { return .room }
+        return .none
+    }
+}
+
 /// A Duck as the composer sees it: the daemon's `PondDuck` plus the one thing only the chat knows, whether it takes a message.
 public struct ItemComposerDuck: Sendable, Equatable, Identifiable {
     public var id: String
@@ -136,6 +151,8 @@ public struct ItemComposerSend: Sendable, Equatable {
     public var attachments: [OutgoingAttachment]
     public var context: [ItemContextChip]
     public var opensChat: Bool
+    /// `.direct` or `.room`; a send is never built for `.none`.
+    public var route: ItemComposerRoute
 }
 
 /// The composer's whole state, pure. `ItemComposerModel` (the Mac target) holds one and the view draws it.
@@ -147,9 +164,18 @@ public struct ItemComposerState: Sendable, Equatable {
     public private(set) var chips: [ItemContextChip]
     /// The dictation controller is listening or transcribing: Send waits, as in every composer.
     public var dictating = false
+    /// What the daemon's verdicts say about reaching Ducks here; the view hands over `PondCan`, never a role.
+    public var can: PondCan
 
-    public init(host: ItemComposerHost, target: ItemComposerTarget, chips: [ItemContextChip] = []) {
-        self.host = host; self.target = target; self.chips = chips
+    public init(host: ItemComposerHost, target: ItemComposerTarget, chips: [ItemContextChip] = [], can: PondCan = PondCan()) {
+        self.host = host; self.target = target; self.chips = chips; self.can = can
+    }
+
+    /// The route this send takes. The direct chat send carries words only, so a message with pictures or files goes the
+    /// Room way (which stores them for the Duck) even where `message-duck` is allowed.
+    public var route: ItemComposerRoute {
+        let base = ItemComposerRoute.of(can)
+        return base == .direct && !attachments.isEmpty ? .room : base
     }
 
     // MARK: Attachments (the Room composer's list, unchanged)
@@ -179,6 +205,9 @@ public struct ItemComposerState: Sendable, Equatable {
             if d.sessionId == nil { return "\(d.name) has no chat yet." }
             if !d.chatTakesMessages { return "\(d.name) can't take a message right now." }
         }
+        if ItemComposerRoute.of(can) == .none {
+            return can.reason(.postRoom) ?? can.reason(.messageDuck) ?? "You can read this Pond but not send in it."
+        }
         if dictating { return "Dictation is still listening." }
         if attachments.preparing > 0 { return "Pictures are still being read." }
         if !attachments.canSend(text: text) { return "Write a message first." }
@@ -192,7 +221,7 @@ public struct ItemComposerState: Sendable, Equatable {
         guard canSend, case .duck(let duck) = target else { return nil }
         return ItemComposerSend(
             target: duck, text: ItemComposerMessage.body(text, context: chips), attachments: attachments.items, context: chips,
-            opensChat: opensChat)
+            opensChat: opensChat, route: route)
     }
 
     /// After a successful send: the words and attachments go; the chips stay while the item is still what is looked at.

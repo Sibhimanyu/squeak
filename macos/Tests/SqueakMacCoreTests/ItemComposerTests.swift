@@ -187,4 +187,42 @@ struct ItemComposerTests {
         #expect(ItemComposerItem.owner(of: .duckling(session: "native:s1", task: "t"), duckOfSession: { map[$0] }) == "duckA")
         #expect(ItemComposerItem.owner(of: .pondFile(root: "/r", path: "/r/a"), duckOfSession: { map[$0] }) == nil)
     }
+
+    // MARK: Route: the daemon's verdicts decide, never a role
+
+    private func can(_ map: [String: PondVerdict]) -> PondCan { PondCan(PondVerdicts(map: map)) }
+    private let owner = ["message-duck": PondVerdict.allowed, "post-room": .allowed]
+    private let memberRoom = ["message-duck": PondVerdict.refused("Members reach Ducks in the Room."), "post-room": .allowed]
+    private let viewer = ["message-duck": PondVerdict.refused("You can read but not send."), "post-room": .refused("You can read but not send.")]
+
+    private func routed(_ verdicts: [String: PondVerdict]?, text: String = "hi") -> ItemComposerState {
+        var s = ItemComposerState(host: .docked, target: .duck(duck("a", "Upma")), can: verdicts.map(can) ?? PondCan())
+        s.text = text
+        return s
+    }
+
+    @Test func ownerOrDirectPolicySendsStraightIntoTheDucksChat() {
+        let s = routed(owner)
+        #expect(s.route == .direct && s.send()?.route == .direct)
+    }
+
+    @Test func aMemberUnderRoomPolicySendsThroughTheRoom() {
+        let s = routed(memberRoom)
+        #expect(s.route == .room && s.send()?.route == .room && s.canSend)
+    }
+
+    @Test func aPondNotReadYetKeepsTheRoomPath() {
+        #expect(routed(nil).route == .room)
+    }
+
+    @Test func aViewerCannotSendAndSaysWhy() {
+        let s = routed(viewer)
+        #expect(!s.canSend && s.send() == nil && s.disabledReason == "You can read but not send.")
+    }
+
+    @Test func attachmentsTakeTheRoomWayEvenWhereDirectIsAllowed() {
+        var s = routed(owner, text: "")
+        s.updateAttachments { $0.addFile(name: "n.txt", data: Data([1])) }
+        #expect(s.route == .room && s.send()?.route == .room)
+    }
 }

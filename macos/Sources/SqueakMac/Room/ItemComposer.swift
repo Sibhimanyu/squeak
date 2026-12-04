@@ -26,8 +26,8 @@ final class ItemComposerModel {
     func removeChip(_ id: String) { chips.removeAll { $0.id == id } }
     func replaceChips(_ new: [ItemContextChip]) { chips = new }
 
-    func state(host: ItemComposerHost, target: ItemComposerTarget) -> ItemComposerState {
-        var s = ItemComposerState(host: host, target: target, chips: chips)
+    func state(host: ItemComposerHost, target: ItemComposerTarget, can: PondCan) -> ItemComposerState {
+        var s = ItemComposerState(host: host, target: target, chips: chips, can: can)
         s.text = text
         s.dictating = dictating
         s.setAttachments(tray.draft)
@@ -46,6 +46,8 @@ struct ItemComposer: View {
     @Bindable var model: ItemComposerModel
     /// The Pond's Ducks as the daemon says (roster + chat rule), the only source of who may be written to.
     let target: ItemComposerTarget
+    /// The daemon's verdicts for this person in this Pond (`ponds.chrome(key:).can`): decides the send route and whether it may go.
+    var can = PondCan()
     let choices: [ItemComposerDuck]
     var progress: ItemComposerProgress?
     /// Pond name when nothing else says it, for the "New Duck in" row.
@@ -67,7 +69,7 @@ struct ItemComposer: View {
     @State private var chooser = false
     @State private var problem: String?
 
-    private var state: ItemComposerState { model.state(host: host, target: target) }
+    private var state: ItemComposerState { model.state(host: host, target: target, can: can) }
     private var canSend: Bool { state.canSend }
 
     var body: some View {

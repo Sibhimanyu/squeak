@@ -174,3 +174,6 @@ one shared view above the pages, `PondPageChrome`). Esc steps back one level (`E
   `ComposerField`, the Room's tray, `ComposerMicButton`. Two hosts by `ItemComposerHost`: `.docked` (`PondItemPage`, every
   item tab; off switch `squeak.itemComposer`) and `.floating` ("To Poppy \u{00B7} StuTalk", `chromeless: true`, for 27.8).
   Who it writes to and whether it may send come from the roster and `ChatsRules.canSend`; the view decides nothing.
+  The send route is `ItemComposerRoute.of(can)` from the daemon's `me.can`: `message-duck` allowed goes straight into the Duck's chat
+  (`AppModel.send`, words only), else `post-room` allowed goes to the Room as a message to the Duck, else nothing may be sent.
+  Pictures and files always take the Room way. The view compares no role.

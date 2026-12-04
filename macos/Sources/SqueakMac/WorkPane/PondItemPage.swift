@@ -172,7 +172,7 @@ private struct PondItemComposer: View {
         let list = ducks
         let current = target
         ItemComposer(
-            host: .docked, model: composer, target: current,
+            host: .docked, model: composer, target: current, can: pondsModel.chrome(key: workspace.pond).can,
             choices: ItemComposerTargeting.choices(pondId: workspace.project.id, ducks: list),
             progress: ItemComposerProgress.make(duck: list.first { $0.id == composer.sentTo }, sentTo: composer.sentTo, reply: nil),
             pondName: pondName, onSend: { send($0) }, onSendAndOpen: { send($0) }, onOpenChat: openChat, onNewDuck: nil
@@ -186,20 +186,32 @@ private struct PondItemComposer: View {
     }
 
     private func send(_ message: ItemComposerSend) -> String? {
-        // A Member's message is words only for now (the Room's rule): pictures and files stay on the Mac they were attached on.
-        if room.member, !message.attachments.isEmpty { return "Pictures and files aren\u{2019}t shared with the Owner\u{2019}s Mac yet." }
         guard let sessionId = message.target.sessionId else { return "\(message.target.name) has no chat yet." }
-        let text = RoomMention.roomText(message.text, to: .thread(sessionId: sessionId, title: message.target.name))
-        let attachments = message.attachments
-        let host = model.nativeHost
-        let room = room
-        Task { await room.send(text, attachments: attachments, host: host) }
+        switch message.route {
+        case .direct:
+            // Straight into the Duck's chat, as typing in its own composer does (words only: pictures take the Room route).
+            guard let session = duckSession(message.target) else { return "\(message.target.name)\u{2019}s chat isn\u{2019}t available." }
+            let text = message.text
+            Task { _ = await model.send(text, to: session.key) }
+        case .room, .none:
+            // A Member's message is words only for now (the Room's rule): pictures and files stay on the Mac they were attached on.
+            if room.member, !message.attachments.isEmpty { return "Pictures and files aren\u{2019}t shared with the Owner\u{2019}s Mac yet." }
+            let text = RoomMention.roomText(message.text, to: .thread(sessionId: sessionId, title: message.target.name))
+            let attachments = message.attachments
+            let host = model.nativeHost
+            let room = room
+            Task { await room.send(text, attachments: attachments, host: host) }
+        }
         if message.opensChat { openChat(message.target) }
         return nil
     }
 
+    private func duckSession(_ duck: ItemComposerDuck) -> HostSession? {
+        model.allSessions.first { $0.duckId == duck.id || NativeAdapter.nativeId($0) == duck.sessionId }
+    }
+
     private func openChat(_ duck: ItemComposerDuck) {
-        guard let session = model.allSessions.first(where: { $0.duckId == duck.id || NativeAdapter.nativeId($0) == duck.sessionId }) else { return }
+        guard let session = duckSession(duck) else { return }
         model.open(session.key)
     }
 }
