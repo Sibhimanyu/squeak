@@ -50,15 +50,9 @@ struct SqueakCommands: Commands {
         let newItems = ShortcutFocus.newMenu(in: focus.region, terminalOpen: focus.terminalOpen)
         CommandGroup(replacing: .newItem) {
             // ⌘N makes a pond (the sidebar's Create page); ⌘T makes a thread.
-            Button("New pond…") {
-                // With the menu-bar panel open, ⌘N still starts a chat inside it.
-                if MenuBarController.shared.isOpen { PopupNav.shared.openNewChat() } else { model.openNewPond() }
-            }
+            Button("New pond…") { model.openNewPond() }
                 .keyboardShortcut("n", modifiers: .command)
-            Button("New chat…") {
-                // With the menu-bar panel open, the chat starts inside it.
-                if MenuBarController.shared.isOpen { PopupNav.shared.openNewChat() } else { NewChatController.shared.show() }
-            }
+            Button("New chat…") { NewChatController.shared.show() }
             Divider()
             // ⌘T is always a chat tab; a terminal tab is ⌃⇧` (KeyRouter handles both while the terminal has the keys).
             Button(newItems.thread.title) { KeyRouter.shared.perform(.newThread) }

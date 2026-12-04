@@ -282,7 +282,12 @@ struct PondHomeView: View {
 
     /// Open goes to the Duck, or for a Task to the Room, where its card is.
     private func openNeeds(_ item: PondDashboardNeedsYouItem, ducks: PondDuckSections) {
-        if case .duck(let rowId) = item.kind, let row = (ducks.open + ducks.closed).first(where: { $0.id == rowId }) { open(row); return }
+        if case .duck(let rowId) = item.kind, let row = (ducks.open + ducks.closed).first(where: { $0.id == rowId }) {
+            // 27.12: the Duck's chat opens with the question it is waiting on pinned.
+            if let chat = row.local { model.pinNeedsYouQuestion(chat.hostSessionId) }
+            open(row)
+            return
+        }
         PondCentreStore.shared.send(.switchTo(.room), pond: key)
     }
 

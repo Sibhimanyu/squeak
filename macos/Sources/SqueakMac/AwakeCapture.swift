@@ -13,15 +13,15 @@ extension CaptureRunner {
         ]
         for (name, awake, ready) in states {
             model.installDemoAwake(awake, lidReady: ready)
-            let host = NSHostingView(rootView: AwakeRow().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice).frame(width: PopoverView.width)
+            let host = NSHostingView(rootView: AwakeRow().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice).frame(width: PopoverMetrics.width)
                 .background(Color(red: 0.14, green: 0.14, blue: 0.16)).padding(16).background(Color(red: 0.10, green: 0.10, blue: 0.12)))
             host.appearance = NSAppearance(named: .darkAqua)
-            let win = NSWindow(contentRect: NSRect(x: 200, y: 200, width: PopoverView.width + 32, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
+            let win = NSWindow(contentRect: NSRect(x: 200, y: 200, width: PopoverMetrics.width + 32, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
             win.contentView = host
             win.makeKeyAndOrderFront(nil)
             for _ in 0..<2 {
                 try? await Task.sleep(for: .milliseconds(400))
-                win.setContentSize(NSSize(width: PopoverView.width + 32, height: host.fittingSize.height))
+                win.setContentSize(NSSize(width: PopoverMetrics.width + 32, height: host.fittingSize.height))
             }
             write(host, to: "\(prefix)-row-\(name).png")
             win.orderOut(nil)

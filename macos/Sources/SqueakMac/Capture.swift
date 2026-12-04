@@ -4,7 +4,7 @@ import SqueakMarkup
 import SwiftUI
 
 /// SQUEAK_MAC_CAPTURE=<prefix>: opens the conversation window, waits for the first
-/// catalog, writes <prefix>-window.png and <prefix>-popover.png from the views'
+/// catalog, writes <prefix>-window.png from the views'
 /// own pixels (no Screen Recording permission), then quits. Read-only: it never sends.
 @MainActor
 enum CaptureRunner {
@@ -24,12 +24,9 @@ enum CaptureRunner {
         if model.demoMode, env["SQUEAK_MAC_CAPTURE_ONLY"] == "windowchrome" { await runWindowChromeDemo(prefix: prefix, model: model); return }
         if model.demoMode, env["SQUEAK_MAC_CAPTURE_ONLY"] == "sidebarupdates" { await AppUpdater.captureSidebarUpdates(prefix: prefix); return }
         if model.demoMode, env["SQUEAK_MAC_CAPTURE_ONLY"] == "sidebar" { await runSidebarDemo(prefix: prefix, model: model); return }
-        if model.demoMode, env["SQUEAK_MAC_CAPTURE_ONLY"] == "popup" { await runPopupOnly(prefix: prefix, model: model); return }
-        if model.demoMode, env["SQUEAK_MAC_CAPTURE_ONLY"] == "popover" { await runPopoverOnly(prefix: prefix, model: model); return }
         if model.demoMode, env["SQUEAK_MAC_CAPTURE_ONLY"] == "refinements" {
-            // Quick composer on demo-6's reply first, then the menu panel; the last one terminates.
             await runContextPreview(prefix: prefix, model: model)
-            await runPopoverOnly(prefix: prefix, model: model)
+            NSApp.terminate(nil)
             return
         }
         if model.demoMode { await runAskDemo(prefix: prefix, model: model) }
@@ -53,12 +50,6 @@ enum CaptureRunner {
         win.makeKeyAndOrderFront(nil)
         try? await Task.sleep(for: .seconds(1))
         write(win.contentView?.superview ?? win.contentView, to: "\(prefix)-window.png")
-
-        let pop = NSWindow(contentRect: NSRect(x: 200, y: 200, width: PopoverView.width, height: 520), styleMask: [.borderless], backing: .buffered, defer: false)
-        pop.contentView = NSHostingView(rootView: PopoverView(drawsOwnSurface: true).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
-        pop.makeKeyAndOrderFront(nil)
-        try? await Task.sleep(for: .milliseconds(700))
-        write(pop.contentView, to: "\(prefix)-popover.png")
 
         // A fixed sample, so every markdown block shows up regardless of the live chats.
         let sample = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 620, height: 640), styleMask: [.borderless], backing: .buffered, defer: false)
@@ -97,47 +88,11 @@ enum CaptureRunner {
         NSApp.terminate(nil)
     }
 
-    /// SQUEAK_MAC_DEMO=1 SQUEAK_MAC_CAPTURE_ONLY=popover: just the menu-bar panel, dark and light, from
-    /// DemoData with no network. Writes <prefix>-popover-dark.png, -light.png and -short.png (a 440pt-tall screen).
-    /// Offscreen capture cannot draw the window material, so the panel sits on a stand-in desktop.
-    static func runPopoverOnly(prefix: String, model: AppModel) async {
-        try? await Task.sleep(for: .milliseconds(600))
-        for (name, appearance, screen) in [("dark", NSAppearance.Name.darkAqua, CGFloat?.none), ("light", .aqua, nil), ("short", .darkAqua, 440)] {
-            let backdrop: Color = name != "light" ? Color(red: 0.10, green: 0.10, blue: 0.12) : Color(red: 0.86, green: 0.87, blue: 0.90)
-            let host = NSHostingView(rootView: PopoverView(drawsOwnSurface: true, screenHeightOverride: screen).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice).padding(16).background(backdrop))
-            host.appearance = NSAppearance(named: appearance)
-            let win = NSWindow(contentRect: NSRect(x: 200, y: 200, width: PopoverView.width + 32, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
-            win.contentView = host
-            win.makeKeyAndOrderFront(nil)
-            for _ in 0..<3 {
-                try? await Task.sleep(for: .milliseconds(500))
-                win.setContentSize(NSSize(width: PopoverView.width + 32, height: host.fittingSize.height))
-            }
-            write(host, to: "\(prefix)-popover-\(name).png")
-            win.orderOut(nil)
-        }
-        NSApp.terminate(nil)
-    }
-
-    /// SQUEAK_MAC_DEMO=1: popover, quick composer and every Settings page from DemoData, no network.
-    /// Writes <prefix>-popover.png, <prefix>-composer.png, <prefix>-settings-connections.png.
+    /// SQUEAK_MAC_DEMO=1: quick composer and every Settings page from DemoData, no network.
+    /// Writes <prefix>-composer.png, <prefix>-settings-connections.png.
     private static func runDemo(prefix: String, model: AppModel) async {
         try? await Task.sleep(for: .milliseconds(600))
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-
-        let pop = NSWindow(contentRect: NSRect(x: 200, y: 200, width: PopoverView.width, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
-        let popHost = NSHostingView(rootView: PopoverView(drawsOwnSurface: true).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
-        pop.contentView = popHost
-        pop.makeKeyAndOrderFront(nil)
-        try? await Task.sleep(for: .milliseconds(700))
-        var h = popHost.fittingSize.height
-        pop.setContentSize(NSSize(width: PopoverView.width, height: h))
-        try? await Task.sleep(for: .milliseconds(500))
-        h = popHost.fittingSize.height
-        pop.setContentSize(NSSize(width: PopoverView.width, height: h))
-        try? await Task.sleep(for: .milliseconds(500))
-        write(pop.contentView, to: "\(prefix)-popover.png")
-        pop.orderOut(nil)
 
         // The quick composer over a stand-in backdrop (a glass panel cannot blur a window that is not there).
         let qs = QuickComposerController.shared.state
@@ -165,7 +120,7 @@ enum CaptureRunner {
         let nw = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 640, height: 420), styleMask: [.borderless], backing: .buffered, defer: false)
         nw.isOpaque = false
         nw.backgroundColor = .clear
-        let nHost = NSHostingView(rootView: NewThreadPage(state: ns).frame(width: 640, height: 420).panelSurface().environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
+        let nHost = NSHostingView(rootView: NewThreadPage(state: ns).frame(width: 640, height: 420).deskGlass(radius: 16).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
         nw.contentView = nHost
         nw.makeKeyAndOrderFront(nil)
         try? await Task.sleep(for: .milliseconds(900))

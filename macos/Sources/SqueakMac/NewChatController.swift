@@ -13,7 +13,7 @@ struct NativeSheetPreset: Equatable {
 }
 
 /// The desktop window owns its creation pages: New pond, New branch, New thread (DESIGN.md "Create") and the
-/// quick message. The menu-bar popup uses PopupNav and its own state.
+/// quick message.
 @MainActor @Observable
 final class NewChatController {
     static let shared = NewChatController()
