@@ -294,12 +294,22 @@ import Testing
 
     // MARK: Quiet state
 
-    @Test func theQuietStateOffersStartAndInviteToTheOwnerAndTheRoomToOthers() {
-        let owner = PondQuietState.make(pondName: "StuTalk", ownsAndCanInvite: true, startIsOpen: true)
-        #expect(owner.title == "It\u{2019}s quiet in StuTalk" && owner.actions == [.startDuck, .invite])
-        let member = PondQuietState.make(pondName: "larah", ownsAndCanInvite: false, startIsOpen: true)
-        #expect(member.actions == [.startDuck, .openRoom])
-        let viewer = PondQuietState.make(pondName: "larah", ownsAndCanInvite: false, startIsOpen: false)
-        #expect(viewer.actions == [.openRoom] && !viewer.line.isEmpty)
+    @Test func theQuietStateExplainsThePondWithoutRepeatingItsHeaderActions() {
+        let state = PondQuietState.make(pondName: "StuTalk")
+        #expect(state.title == "It\u{2019}s quiet in StuTalk")
+        #expect(state.line == "No Ducks are working, and nothing needs your attention right now.")
+    }
+
+    @Test func startAndInviteAreNotRepeatedInTheQuietCardOrAvatarRow() throws {
+        let source = try viewSource("Ponds/PondDashboard.swift")
+        let quiet = try #require(source.components(separatedBy: "// MARK: Quiet").last?.components(separatedBy: "/// Closed is").first)
+        #expect(!quiet.contains("Button"))
+        #expect(!quiet.contains("openStart") && !quiet.contains("startInvite"))
+        let avatars = try #require(source.components(separatedBy: "private func avatarRow").last?.components(separatedBy: "private func summaryLine").first)
+        #expect(avatars.contains(".people(pondId:"))
+        #expect(!avatars.contains("startInvite"))
+        // There is one persistent Invite on the Dashboard, including when the People rail is visible.
+        #expect(source.components(separatedBy: "ponds.startInvite(").count == 2)
+
     }
 }
