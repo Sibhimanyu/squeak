@@ -46,10 +46,10 @@ private func by(_ name: String = "Asha") -> WorkDecision.By { .init(id: name.low
 struct WorkCardDecodeTests {
     @Test func fixtureDecodesAllSeven() throws {
         let tasks = try fixtureTasks()
-        #expect(tasks.count == 7)
+        #expect(tasks.count == 8)
         let cards = tasks.compactMap(\.card)
-        #expect(cards.count == 7)
-        #expect(cards.map(\.status) == [.working, .waiting, .asking, .asking, .done, .done, .failed])
+        #expect(cards.count == 8)
+        #expect(cards.map(\.status) == [.working, .waiting, .asking, .asking, .done, .done, .failed, .asking])
         let working = try fixtureCard("working")
         #expect(working.currentStep == "Running swift test")
         #expect(working.files == [WorkFile(path: "Footer.swift", edited: true)])
