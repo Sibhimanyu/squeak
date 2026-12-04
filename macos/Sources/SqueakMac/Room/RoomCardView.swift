@@ -14,39 +14,43 @@ struct RoomCardView: View {
     private var details: String? { card.detailsText(fullBody: fullBody) }
 
     var body: some View {
+        // A Duck update is unboxed: a 2pt rule, an eyebrow with its status, the headline, the points, and the way to the full text.
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(verbatim: card.headline).font(.system(size: 14.5, weight: .semibold)).foregroundStyle(Theme.ink)
-                    .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
-                RoomCardStatusChip(status: card.status)
+            HStack(spacing: 7) {
+                RoomCardStatusMark(status: card.status)
+                Text(verbatim: "Duck update \u{00B7} \(card.status.words)").font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
+            .padding(.bottom, 3)
+            Text(verbatim: card.headline).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ink)
+                .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
             if !card.points.isEmpty {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(card.points.enumerated()), id: \.offset) { _, point in
                         HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(verbatim: "\u{2022}").foregroundStyle(Theme.subtle)
-                            Text(verbatim: point).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
+                            Text(verbatim: "\u{00B7}").foregroundStyle(Theme.subtle)
+                            Text(verbatim: point).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                         }
-                        .font(.system(size: 14)).lineSpacing(3)
+                        .font(.system(size: 13)).lineSpacing(4)
                     }
                 }
-                .padding(.top, 8).padding(.leading, 2)
+                .padding(.vertical, 4)
             }
             if let forYou = card.forYou {
                 (Text("For you: ").fontWeight(.semibold) + Text(verbatim: forYou))
-                    .font(.system(size: 14)).foregroundStyle(Theme.ink).lineSpacing(3)
+                    .font(.system(size: 13)).foregroundStyle(Theme.ink).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.control))
-                    .padding(.top, 8)
+                    .padding(.top, 4)
             }
             if let details {
                 Button { showDetails = true } label: {
-                    Text("Details").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.muted)
-                        .frame(minHeight: 22).contentShape(Rectangle())
+                    HStack(spacing: 3) {
+                        Text("View full update").font(.system(size: 12, weight: .medium))
+                        Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(Theme.ink).frame(minHeight: 22).contentShape(Rectangle())
                 }
                 .buttonStyle(.squeakPlain)
-                .padding(.top, 8)
+                .padding(.top, 4)
                 .popover(isPresented: $showDetails, arrowEdge: .bottom) {
                     ScrollView {
                         MessageText(markdown: details, style: .reading).textSelection(.enabled)
@@ -56,36 +60,22 @@ struct RoomCardView: View {
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 14)
-        .frame(maxWidth: CGFloat(RoomRowPlan.cardWidth), alignment: .leading)
-        .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.card))
-        .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Theme.line))
-        .padding(.top, 6)
+        .padding(.leading, 12).padding(.vertical, 2)
+        .overlay(alignment: .leading) { Rectangle().fill(Theme.lineStrong).frame(width: CGFloat(RoomChannel.updateRule)) }
+        .frame(maxWidth: CGFloat(RoomRowPlan.updateWidth), alignment: .leading)
+        .padding(.top, 7)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(card.plain)
     }
 }
 
-/// The status as a quiet pill. Ready is `success` and In progress `working` (the mock); Blocked and Needs you keep muted words
-/// with a `warning` triangle (DESIGN.md: a state colour is never body text, and red is failure only).
-private struct RoomCardStatusChip: View {
+/// The status glyph in the update's eyebrow: a check when done or ready, a warning triangle when it waits on you, else a quiet dot.
+private struct RoomCardStatusMark: View {
     let status: RoomCardStatus
 
-    private var tint: Color {
-        switch status {
-        case .ready: Theme.success
-        case .inProgress: Theme.working
-        case .done, .blocked, .needsYou, .other: Theme.muted
-        }
-    }
-
     var body: some View {
-        HStack(spacing: 4) {
-            if status.waitsOnYou { Lucide(.triangleAlert, size: 11, color: Theme.warning) }
-            Text(verbatim: status.words).font(.system(size: 12, weight: .semibold)).foregroundStyle(tint)
-        }
-        .padding(.horizontal, 10).padding(.vertical, 1)
-        .overlay(Capsule().strokeBorder(status == .ready || status == .inProgress ? tint.opacity(0.4) : Theme.lineStrong))
-        .fixedSize()
+        if status.waitsOnYou { Lucide(.triangleAlert, size: 13, color: Theme.warning) }
+        else if status == .done || status == .ready { Lucide(.circleCheck, size: 13, color: Theme.muted) }
+        else { Lucide(.circle, size: 13, color: Theme.subtle) }
     }
 }

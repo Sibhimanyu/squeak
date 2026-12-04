@@ -6,9 +6,6 @@ import Testing
 /// The list only ever shrinks: when a file leaves it, remove the line; when the list is empty, delete `MacLayoutPreference`.
 @Suite struct ClassicLayoutScanTests {
     static let allowlist: Set<String> = [
-        "SqueakMac/PondRoomView.swift",
-        "SqueakMac/Room/RoomComposer.swift",
-        "SqueakMac/Room/RoomHeader.swift",
     ]
 
     static func filesReadingThePreference() throws -> Set<String> {

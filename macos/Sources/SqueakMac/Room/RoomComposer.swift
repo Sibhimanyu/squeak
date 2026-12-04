@@ -43,20 +43,11 @@ struct RoomComposer: View {
     private var mentionX: CGFloat? {
         mention.flatMap { fieldHandle.windowX(ofCharacterAt: draft.utf16.distance(from: draft.startIndex, to: $0.range.lowerBound)) }
     }
-    /// The shared placement: above the field's own top edge, from the `@`, best match nearest it, scrolling past six rows.
-    private func withMentionList<V: View>(_ box: V) -> some View {
-        box.suggestionPopup(
-            isPresented: pickerState != .hidden, direction: $pickerDirection, selected: highlighted,
-            triggerX: mentionX, rowHeight: 38
-        ) {
-            mentionList
-        }
-    }
     private var tray: RoomAttachmentTray { room.tray }
     private var canSend: Bool { tray.draft.canSend(text: draft) && !dictation.isActive }
 
     var body: some View {
-        Group { if MacLayoutPreference.shared.isNew { newBox } else { oldBox } }
+        newBox
         .onChange(of: room.replyFocusToken) {
             to = .everyone
             chooser = false
@@ -76,37 +67,13 @@ struct RoomComposer: View {
         .accessibilityElement(children: .contain)
     }
 
-    private var oldBox: some View { withMentionList(oldBoxContent) }
-
-    private var oldBoxContent: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            RoomAttachmentStrip(tray: tray).padding(.top, 8)
-            if dictation.state.showsMeter {
-                DictationBar(dictation: dictation).padding(.top, 8)
-            } else {
-                ComposerField(
-                    text: $room.draft, sendKey: .returnSends, placeholder: "Message \(pondName), or @ a duck\u{2026}",
-                    focusToken: focusToken,
-                    onSend: submit, onContentHeight: { contentHeight = $0 },
-                    onImages: { tray.addImages($0) }, onFiles: { tray.add($0) }, onPickerKey: pickerKey, mentionNames: mentionNames, handle: fieldHandle, onFocus: { focused = $0 }
-                )
-                .frame(height: min(max(contentHeight, 24), 140)).padding(.top, 12).padding(.bottom, 4)
-            }
-            DictationNotice(dictation: dictation)
-            bar
-    }
-    .padding(.horizontal, 14).padding(.bottom, 10)
-    .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-    .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(focused ? Theme.lineStrong : Theme.line))
-    }
-
     // MARK: New layout (DESIGN.md §8.12): the same composer card as the chat (Direction A)
 
     /// The chat's card with only what has a flow in the Room: attach, `@` (the chooser), who it goes to ("Room · everyone"
     /// or the duck or person, the chip that opens the chooser), dictation and Send. No model, mode, context ring, steer hint or
     /// ducklings line: a Room message starts no turn of its own, so none of them has anything to act on here.
     private var newBox: some View {
-        ComposerCard(focused: focused) {
+        ComposerCard(focused: focused, cornerRadius: CGFloat(RoomChannel.composerRadius)) {
             EmptyView()
         } top: {
             RoomAttachmentStrip(tray: tray).padding(.leading, 4)
@@ -116,7 +83,7 @@ struct RoomComposer: View {
                 DictationBar(dictation: dictation).frame(minHeight: 34)
             } else {
                 ComposerField(
-                    text: $room.draft, sendKey: .returnSends, placeholder: "Message \(pondName), or @ a duck\u{2026}",
+                    text: $room.draft, sendKey: .returnSends, placeholder: RoomChannel.placeholder(name: pondName),
                     focusToken: focusToken,
                     moveCaretToEndOnFocus: room.reply != nil,
                     onSend: submit, onContentHeight: { contentHeight = $0 }, lineHeight: 22,
@@ -154,7 +121,7 @@ struct RoomComposer: View {
                 Button { chooser.toggle() } label: {
                     HStack(spacing: 6) {
                         if case .thread(let id, _) = to { ThreadDuckView(id: id, agent: room.feed.threads.first { $0.sessionId == id }?.agent, size: 14) }
-                        Text(verbatim: to == .everyone ? "Room \u{00B7} everyone" : "To \(to.label)").font(.system(size: 12, weight: .medium))
+                        Text(verbatim: to == .everyone ? RoomChannel.everyone : "To \(to.label)").font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Theme.ink).lineLimit(1)
                         Lucide(.chevronDown, size: 10, color: Theme.muted)
                     }
@@ -189,35 +156,6 @@ struct RoomComposer: View {
         }
         .padding(.horizontal, 6)
         .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.control))
-    }
-
-    private var bar: some View {
-        HStack(spacing: 8) {
-            Button { chooser.toggle() } label: {
-                Image(systemName: "at").font(.system(size: 14)).foregroundStyle(Theme.subtle).frame(width: 24, height: 24).contentShape(Rectangle())
-            }
-            .buttonStyle(.squeakPlain).accessibilityLabel("Choose who this goes to").help("Send to a duck or a person")
-            .popover(isPresented: $chooser, arrowEdge: .top) {
-                picker(RoomMention.candidates(query: "", threads: room.feed.threads, people: people), everyone: true)
-            }
-            if to != .everyone {
-                HStack(spacing: 6) {
-                    if case .thread(let id, _) = to { ThreadDuckView(id: id, agent: room.feed.threads.first { $0.sessionId == id }?.agent, size: 14) }
-                    Text(verbatim: "To \(to.label)").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink).lineLimit(1)
-                    Button { to = .everyone } label: { Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Theme.muted) }
-                        .buttonStyle(.squeakPlain).accessibilityLabel("Send to the whole pond instead")
-                }
-                .padding(.horizontal, 8).frame(height: 22).background(Theme.selected, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
-            }
-            Spacer(minLength: 0)
-            RoomAttachButton(tray: tray)
-            micButton
-            Button(action: submit) {
-                Lucide(.arrowUp, size: 14, color: canSend ? Theme.primaryText : Theme.ink)
-                    .frame(width: 26, height: 26).background(canSend ? Theme.primaryFill : Theme.selectedStrong, in: Circle())
-            }
-            .buttonStyle(.squeakPlain).disabled(!canSend).accessibilityLabel("Send")
-        }
     }
 
     private var micButton: some View { ComposerMicButton(dictation: dictation) }
@@ -297,7 +235,7 @@ struct RoomComposer: View {
     private func submit() {
         guard canSend else { return }
         let body = RoomMention.body(draft, to: to)
-        let reply = MacLayoutPreference.shared.isNew ? room.reply : nil
+        let reply = room.reply
         let text = reply?.messageText(body) ?? body
         let items = tray.items
         if let problem = send(to, text, items) { tray.fail(problem); return }

@@ -18,6 +18,8 @@ struct RoomThreadContext {
     var canReact = false
     var name: (String) -> String = { _ in "Someone" }
     var summary: (String, Int) -> String? = { _, _ in nil }
+    /// Time of a message's newest live reply (ms), for "Last reply 5:25 PM".
+    var lastReply: (String) -> Int64? = { _ in nil }
     var open: (String) -> Void = { _ in }
     var react: (String, String) -> Void = { _, _ in }
 }
@@ -38,16 +40,16 @@ struct RoomRepliesLine: View {
     var body: some View {
         if ctx.enabled, !ctx.inPanel, let line = ctx.summary(postId, hostCount) {
             let parts = line.components(separatedBy: " \u{00B7} ")
+            let last = ctx.lastReply(postId).map { "Last reply \(RoomRipples.clock($0))" }
             Button { ctx.open(postId) } label: {
-                HStack(spacing: 8) {
-                    Lucide(.messageSquare, size: 14, color: Theme.muted).accessibilityHidden(true)
-                    HStack(spacing: 0) {
-                        Text(verbatim: parts[0]).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.info)
-                        if parts.count > 1 { Text(verbatim: " \u{00B7} " + parts.dropFirst().joined(separator: " \u{00B7} ")).font(.system(size: 12)).foregroundStyle(Theme.muted) }
-                    }
+                HStack(spacing: 7) {
+                    Lucide(.messageSquare, size: 13, color: Theme.muted).accessibilityHidden(true)
+                    Text(verbatim: parts[0]).font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.ink)
+                    if let last { Text(verbatim: last).font(.system(size: 12)).foregroundStyle(Theme.muted) }
+                    else if parts.count > 1 { Text(verbatim: parts.dropFirst().joined(separator: " \u{00B7} ")).font(.system(size: 12)).foregroundStyle(Theme.muted) }
                 }
-                .padding(.horizontal, 8).frame(minHeight: 28)
-                .overlay(RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(hover ? Theme.line : Color.clear))
+                .frame(minHeight: 24)
+                .underline(hover, color: Theme.muted)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.squeakPlain).onHover { hover = $0 }
@@ -206,7 +208,7 @@ struct RoomThreadPanel: View {
             }
             .buttonStyle(.squeakPlain).help(RoomThreads.closeLabel).accessibilityLabel(RoomThreads.closeLabel)
         }
-        .padding(.leading, 16).padding(.trailing, 10).frame(height: 48)
+        .padding(.leading, 18).padding(.trailing, 10).frame(height: 47)
     }
 
     @ViewBuilder private var composer: some View {

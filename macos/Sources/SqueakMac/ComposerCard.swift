@@ -15,6 +15,8 @@ struct ComposerCard<Status: View, Top: View, Field: View, Leading: View, Trailin
     /// A host that draws the surface itself (the floating Quick message's glass panel, 27.8) takes the card without its own
     /// fill and outline; the bands and the toolbar are the same.
     var chromeless = false
+    /// The card's corner radius; the Room's channel composer is 10.
+    var cornerRadius: CGFloat = Radius.panel
     @ViewBuilder var status: () -> Status
     @ViewBuilder var top: () -> Top
     @ViewBuilder var field: () -> Field
@@ -24,7 +26,7 @@ struct ComposerCard<Status: View, Top: View, Field: View, Leading: View, Trailin
     static var toolbarHeight: CGFloat { 36 }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Radius.panel, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         VStack(alignment: .leading, spacing: 0) {
             status()
             VStack(alignment: .leading, spacing: 6) {

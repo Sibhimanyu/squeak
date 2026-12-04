@@ -9,14 +9,20 @@ import SwiftUI
 struct RoomSkeletonView: View {
     let reduceMotion: Bool
     @State private var bright = false
+    @Environment(\.roomSideInset) private var inset
     /// Bars per row (the first is the name), as the mock.
     private static let rows: [[CGFloat]] = [[0.15, 0.9, 0.9], [0.1, 0.9], [0.17, 0.9, 0.9, 0.9], [0.12, 0.9], [0.14, 0.9, 0.9]]
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.m) {
+            HStack(spacing: 8) {
+                WorkingGlyph(slot: TideGlyph.Grid.mark.size.width, alignment: .leading, grid: .mark)
+                Text(verbatim: RoomChannel.loadingLine).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }
+            .padding(.leading, CGFloat(RoomRowPlan.textInset)).padding(.bottom, 2)
             ForEach(Array(Self.rows.enumerated()), id: \.offset) { _, bars in
                 HStack(alignment: .top, spacing: Space.m) {
-                    Circle().fill(Theme.selected).frame(width: 36, height: 36)
+                    RoundedRectangle(cornerRadius: CGFloat(RoomRowPlan.avatar) * 0.3, style: .continuous).fill(Theme.selected).frame(width: CGFloat(RoomRowPlan.avatar), height: CGFloat(RoomRowPlan.avatar))
                     GeometryReader { g in
                         VStack(alignment: .leading, spacing: Space.s) {
                             ForEach(Array(bars.enumerated()), id: \.offset) { i, w in
@@ -31,8 +37,9 @@ struct RoomSkeletonView: View {
             Spacer(minLength: 0)
         }
         .opacity(reduceMotion ? 1 : (bright ? 1 : 0.55))
-        .padding(.horizontal, Metrics.readingInset).padding(.vertical, Space.m)
-        .frame(maxWidth: 740 + 2 * Metrics.readingInset).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(.horizontal, inset).padding(.vertical, Space.m)
+        .frame(maxWidth: CGFloat(RoomRowPlan.readingWidth) + CGFloat(RoomRowPlan.textInset) + 2 * inset, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .onAppear { if !reduceMotion { withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: true)) { bright = true } } }
         .accessibilityElement(children: .ignore).accessibilityLabel("Loading the Room")
     }
@@ -63,16 +70,19 @@ struct RoomLoadFailedView: View {
     }
 }
 
-/// The first-run Room: the duck, a headline and two short lines.
+/// The first-run Room: the start of the channel, in the middle of the conversation.
 struct RoomEmptyView: View {
+    let name: String
+
     var body: some View {
         VStack(spacing: Space.s) {
-            DuckMark(width: 56)
-            Text(verbatim: RoomCopy.emptyTitle).font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.ink)
-            Text(verbatim: RoomCopy.emptyTalk).font(.system(size: 13)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
-            Text(verbatim: RoomCopy.emptyShowsUp).font(.system(size: 13)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+            DuckMark(width: 72)
+            Text(verbatim: RoomChannel.emptyTitle(name: name)).font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.ink)
+                .multilineTextAlignment(.center).padding(.top, 8)
+            Text(verbatim: RoomChannel.emptyBody).font(.system(size: 14)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+            Text(verbatim: RoomChannel.emptyFirst).font(.system(size: 13)).foregroundStyle(Theme.subtle).multilineTextAlignment(.center).padding(.top, 8)
         }
-        .frame(maxWidth: 340).padding(.vertical, Space.xxl)
+        .frame(maxWidth: 420).padding(.vertical, Space.xxl).frame(minHeight: 360)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
     }
