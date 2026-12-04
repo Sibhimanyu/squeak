@@ -6,13 +6,35 @@ import WebKit
 // Draws a canvas's artboards. Each artboard is a self-contained HTML file; a small pool of web views that are never on
 // screen (two, one shared configuration, read access to the canvas folder only, page scripts off) loads it and hands
 // back a picture or a PDF page. A slot is taken for one artboard, then blanked and given back, so memory stays flat
-// however many artboards a canvas has: there is never a web view per artboard. The live editing page (CanvasEditor) is
-// its own, single web view and is not part of the pool.
+// however many artboards a canvas has: there is never a web view per artboard.
 
 enum CanvasRenderError: Error {
     case loadFailed
     case snapshotFailed
     case pdfFailed
+    /// A live Pad whose address is not on localhost: nothing is loaded.
+    case refused
+}
+
+/// What a pooled web view loads: a design's file (scripts off), a page's entry file (scripts on, reads its folder only)
+/// or a live localhost address (scripts on, may only move to other localhost addresses).
+enum CanvasRenderTarget {
+    case design(file: URL, readRoot: URL)
+    case page(file: URL, readRoot: URL)
+    case live(URL)
+
+    /// Throws `refused` for a live Pad that is not on localhost, before any web view is taken.
+    init(board: CanvasArtboardInfo, root: URL) throws {
+        switch board.source {
+        case .design: self = .design(file: URL(fileURLWithPath: board.file), readRoot: root)
+        case .page: self = .page(file: URL(fileURLWithPath: board.file), readRoot: root)
+        case .live(let address):
+            guard CanvasLive.accepts(address), let url = URL(string: address) else { throw CanvasRenderError.refused }
+            self = .live(url)
+        }
+    }
+
+    var scripts: Bool { if case .design = self { false } else { true } }
 }
 
 /// A fixed number of reusable offscreen web views. Callers wait their turn (first come, first served) and a waiter
@@ -22,23 +44,44 @@ final class CanvasRenderPool {
     static let shared = CanvasRenderPool(slots: 2)
 
     private final class Slot: NSObject, WKNavigationDelegate {
-        let web: WKWebView
+        private(set) var web: WKWebView
+        private var scripts: Bool
         private var done: CheckedContinuation<Void, Error>?
         private var navigation: WKNavigation?
+        /// Set for a live Pad: the web view may only move between localhost addresses.
+        private var liveOnly = false
+        private var pageOnly = false
 
-        init(configuration: WKWebViewConfiguration) {
-            web = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: configuration)
+        init(scripts: Bool) {
+            self.scripts = scripts
+            web = Slot.makeWeb(scripts: scripts)
             super.init()
             web.navigationDelegate = self
-            web.setValue(false, forKey: "drawsBackground")
         }
 
-        func load(file: URL, readRoot: URL, size: CGSize) async throws {
+        private static func makeWeb(scripts: Bool) -> WKWebView {
+            let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 1, height: 1), configuration: scripts ? CanvasRenderPool.scriptedConfiguration : CanvasRenderPool.configuration)
+            web.setValue(false, forKey: "drawsBackground")
+            return web
+        }
+
+        func load(_ target: CanvasRenderTarget, size: CGSize) async throws {
+            if scripts != target.scripts {
+                web.navigationDelegate = nil
+                scripts = target.scripts
+                web = Self.makeWeb(scripts: scripts)
+                web.navigationDelegate = self
+            }
+            liveOnly = false; pageOnly = false
             web.setFrameSize(size)
             try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
                     done = c
-                    navigation = web.loadFileURL(file, allowingReadAccessTo: readRoot)
+                    switch target {
+                    case .design(let file, let root): navigation = web.loadFileURL(file, allowingReadAccessTo: root)
+                    case .page(let file, let root): pageOnly = true; navigation = web.loadFileURL(file, allowingReadAccessTo: root)
+                    case .live(let url): liveOnly = true; navigation = web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15))
+                    }
                 }
             } onCancel: {
                 Task { @MainActor in self.web.stopLoading() }
@@ -54,6 +97,7 @@ final class CanvasRenderPool {
 
         /// Drops the page so an idle slot holds no artboard's memory.
         func blank() {
+            liveOnly = false; pageOnly = false
             navigation = nil
             if let c = done { done = nil; c.resume(throwing: CanvasRenderError.loadFailed) }
             web.loadHTMLString("", baseURL: nil)
@@ -63,6 +107,12 @@ final class CanvasRenderPool {
             guard nav === navigation, let c = done else { return }
             done = nil
             c.resume(with: result)
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
+            if liveOnly { return CanvasLive.allowsNavigation(to: action.request.url) ? .allow : .cancel }
+            if pageOnly { return action.request.url.map { $0.isFileURL || $0.absoluteString == "about:blank" } == true ? .allow : .cancel }
+            return .allow
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { finish(navigation, .success(())) }
@@ -75,9 +125,17 @@ final class CanvasRenderPool {
     }
 
     /// One configuration (so one web content process pool) for every slot.
-    private static let configuration: WKWebViewConfiguration = {
+    fileprivate static let configuration: WKWebViewConfiguration = {
         let config = WKWebViewConfiguration()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
+        return config
+    }()
+
+    /// Page and live Pads: scripts on. Shares nothing with the design configuration's pages.
+    fileprivate static let scriptedConfiguration: WKWebViewConfiguration = {
+        let config = WKWebViewConfiguration()
+        config.defaultWebpagePreferences.allowsContentJavaScript = true
+        config.websiteDataStore = .nonPersistent()
         return config
     }()
 
@@ -88,11 +146,11 @@ final class CanvasRenderPool {
 
     init(slots: Int) { slotCount = max(1, slots) }
 
-    private func acquire() async throws -> Slot {
+    private func acquire(scripts: Bool) async throws -> Slot {
         try Task.checkCancellation()
         if let slot = free.popLast() { return slot }
         if slots.count < slotCount {
-            let slot = Slot(configuration: Self.configuration)
+            let slot = Slot(scripts: scripts)
             slots.append(slot)
             return slot
         }
@@ -116,10 +174,10 @@ final class CanvasRenderPool {
 
     /// Loads the artboard into a pooled web view sized to it and runs `body` on the settled page; the slot goes back
     /// blank afterwards, whatever happens.
-    func withPage<T>(file: URL, readRoot: URL, size: CGSize, _ body: (WKWebView) async throws -> T) async throws -> T {
-        let slot = try await acquire()
+    func withPage<T>(_ target: CanvasRenderTarget, size: CGSize, _ body: (WKWebView) async throws -> T) async throws -> T {
+        let slot = try await acquire(scripts: target.scripts)
         defer { release(slot) }
-        try await slot.load(file: file, readRoot: readRoot, size: size)
+        try await slot.load(target, size: size)
         return try await body(slot.web)
     }
 }
@@ -129,7 +187,7 @@ enum CanvasRender {
     /// A picture of the artboard. `width` is the picture's width in points; the pool takes it as pixels, so pass
     /// twice the artboard's width for a 2x picture.
     static func image(board: CanvasArtboardInfo, root: URL, width: CGFloat? = nil) async throws -> NSImage {
-        try await CanvasRenderPool.shared.withPage(file: URL(fileURLWithPath: board.file), readRoot: root, size: board.size) { web in
+        try await CanvasRenderPool.shared.withPage(CanvasRenderTarget(board: board, root: root), size: board.size) { web in
             let config = WKSnapshotConfiguration()
             config.rect = CGRect(origin: .zero, size: board.size)
             config.snapshotWidth = NSNumber(value: Double(width ?? board.size.width))
@@ -144,7 +202,7 @@ enum CanvasRender {
 
     /// The artboard as a one-page PDF of its own size.
     static func pdfPage(board: CanvasArtboardInfo, root: URL) async throws -> Data {
-        try await CanvasRenderPool.shared.withPage(file: URL(fileURLWithPath: board.file), readRoot: root, size: board.size) { web in
+        try await CanvasRenderPool.shared.withPage(CanvasRenderTarget(board: board, root: root), size: board.size) { web in
             let config = WKPDFConfiguration()
             config.rect = CGRect(origin: .zero, size: board.size)
             return try await withCheckedThrowingContinuation { c in

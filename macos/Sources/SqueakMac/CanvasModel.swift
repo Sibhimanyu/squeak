@@ -39,6 +39,8 @@ final class CanvasPasteboard: ViewerControlling {
         if !boards.isEmpty { hadBoards = true }
     }
 
+    /// A click on a Pad selects it (what Export and the composer chip refer to); the view stays where it is.
+    func select(_ i: Int) { if frames.indices.contains(i) { index = i } }
     func step(_ by: Int) { go(to: ArtifactSwitcher.stepped(index, by: by, count: count)) }
     func go(to i: Int) {
         guard let f = CanvasBoards.frame(at: i, in: frames) else { return }
@@ -76,7 +78,6 @@ final class CanvasModel {
     /// A canvas that is only looked at: a remote pond's (its folder is a copy of the owner's, unpacked here).
     let readOnly: Bool
     @ObservationIgnored private let fixed: CanvasDetail?
-    @ObservationIgnored lazy var editor = CanvasEditor(canvas: self, enabled: !readOnly)
 
     init(path: String, host: NativeHostClient, readOnly: Bool = false, fixed: CanvasDetail? = nil) {
         self.path = path; self.host = host; self.readOnly = readOnly; self.fixed = fixed
@@ -96,10 +97,7 @@ final class CanvasModel {
             present()
             pump()
         }
-        if !readOnly {
-            pasteboard.view.onBoardClick = { [weak self] i in self?.editor.begin(index: i) }
-            pasteboard.view.onBackgroundClick = { [weak self] in self?.editor.end() }
-        }
+        pasteboard.view.onBoardClick = { [weak self] i in self?.pasteboard.select(i) }
         if let fixed {
             detail = fixed
             present()
@@ -117,7 +115,6 @@ final class CanvasModel {
     }
 
     func stop() {
-        editor.end()
         stopped = true
         follow?.cancel(); follow = nil
         exporting?.cancel(); exporting = nil
@@ -142,8 +139,6 @@ final class CanvasModel {
         drawn = CanvasBoards.pruned(drawn: drawn, detail: d)
         images = images.filter { id, _ in d.artboards.contains { $0.id == id } }
         present()
-        editor.boardsChanged()
-        editor.detailChanged()
         pump()
     }
 
@@ -176,8 +171,7 @@ final class CanvasModel {
         let order = CanvasRenderPlan.priority(ids: ids, frames: frames, centre: pasteboard.viewportCentre ?? .zero)
         let cost = Dictionary(uniqueKeysWithValues: d.artboards.map { ($0.id, key($0, d).pixelBytes) })
         let wanted = Set(CanvasRenderPlan.withinBudget(order: order, cost: cost, budget: CanvasSnapshotStore.memoryBudget))
-        // The board being edited is drawn by its live page; its picture is taken when editing ends.
-        let needing = Set(CanvasBoards.needingRender(drawn: drawn, detail: d)).subtracting([editor.boardID].compactMap { $0 })
+        let needing = Set(CanvasBoards.needingRender(drawn: drawn, detail: d))
         let waiting = order.filter { needing.contains($0) && wanted.contains($0) && running[$0] == nil }
         let slots = CanvasRenderPool.shared.slotCount
         for id in CanvasRenderPlan.cancellations(inFlight: Array(running.keys), waiting: waiting, order: order, keep: slots + 2) {
@@ -195,17 +189,21 @@ final class CanvasModel {
             let store = CanvasSnapshotStore.shared
             var image: NSImage?
             var cancelled = false
-            if let hit = store.memory(key) {
+            // Page and live Pads are never answered from the cache: their file time does not say what changed.
+            let cacheable = board.source.isCacheable
+            if cacheable, let hit = store.memory(key) {
                 image = hit
-            } else if let hit = await store.disk(key) {
+            } else if cacheable, let hit = await store.disk(key) {
                 image = hit
             } else {
                 do {
                     let drawnImage = try await CanvasRender.image(board: board, root: URL(fileURLWithPath: key.canvasPath), width: board.width * Double(key.scale))
-                    store.put(drawnImage, key)
+                    if cacheable { store.put(drawnImage, key) }
                     image = drawnImage
                 } catch is CancellationError {
                     cancelled = true
+                } catch CanvasRenderError.refused {
+                    image = CanvasRender.placeholder(size: board.size, text: CanvasLive.refusal)
                 } catch {
                     image = CanvasRender.placeholder(size: board.size, text: "Couldn\u{2019}t draw this artboard")
                 }
@@ -221,35 +219,17 @@ final class CanvasModel {
         }
     }
 
-    // MARK: Editing
-
-    func saveArtboard(id: String, html: String) async throws -> Int64 { try await host.saveArtboard(path: path, id: id, html: html) }
-
-    /// The picture of a board taken from its live page when editing ended: shown at once, and not drawn again until the
-    /// file changes under someone else.
-    func adopt(image: NSImage, id: String, stamp: Int64) {
-        images[id] = image
-        if var board = detail?.artboards.first(where: { $0.id == id }) {
-            board.modifiedAt = stamp
-            drawn[id] = CanvasBoards.Stamp(board, assetsModifiedAt: detail?.assetsModifiedAt ?? 0)
-        }
-        present()
+    /// Loads a page or live Pad again (its dev server or a file beside its entry changed).
+    func reload(_ id: String) {
+        guard let board = detail?.artboards.first(where: { $0.id == id }), board.source.canReload else { return }
+        drawn[id] = nil
+        running[id]?.cancel()
+        pump()
     }
 
-    /// Copies a picture into the canvas's `assets/` and returns its name there.
-    func copyAsset(_ source: URL) async throws -> String {
-        let dir = root.appending(path: "assets")
-        return try await Task.detached {
-            let fm = FileManager.default
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            let existing = Set((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [])
-            let name = CanvasAsset.assetName(for: source.lastPathComponent, existing: existing)
-            try fm.copyItem(at: source, to: dir.appending(path: name))
-            return name
-        }.value
-    }
+    // MARK: Pads
 
-    /// An edit of the artboard list (add, rename, duplicate, delete, reorder). Returns whether the host did it.
+    /// A change to the Pad list (add, rename, duplicate, delete, reorder, resize). Returns whether the host did it.
     @discardableResult
     func manage(_ op: CanvasOp) async -> Bool {
         guard !readOnly else { return false }
@@ -258,7 +238,7 @@ final class CanvasModel {
             notice = nil
             return true
         } catch {
-            notice = "Squeak couldn\u{2019}t change the artboards. Try again."
+            notice = "Squeak couldn\u{2019}t change the Pads. Try again."
             return false
         }
     }

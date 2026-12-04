@@ -81,7 +81,7 @@ export const DUCKLING_LINES = [
 
 /** The canvas format note: short, it is in every thread's prompt. */
 export const CANVAS_LINE =
-  "Canvases (anything laid out on artboards): use canvas_create, canvas_add_artboard, canvas_update_artboard and canvas_open, never loose HTML files, and never ask the person to pick a type or size first: make artboards at whatever size the work needs (1920x1080 when nothing else is clear). Each artboard is one self-contained HTML/CSS file (inline SVG allowed) whose body is exactly its width x height pixels, with text kept as real text, images from the canvas's assets/ folder by relative path, and no external network assets except fonts (system or web-safe stacks by default).";
+  "Canvases (anything laid out on artboards): use canvas_create, canvas_add_artboard, canvas_update_artboard and show to open it, never loose HTML files, and never ask the person to pick a type or size first: make artboards at whatever size the work needs (1920x1080 when nothing else is clear). Each artboard is one self-contained HTML/CSS file (inline SVG allowed) whose body is exactly its width x height pixels, with text kept as real text, images from the canvas's assets/ folder by relative path, and no external network assets except fonts (system or web-safe stacks by default).";
 
 /** A compact `squeak` skill for Codex, which has no skills: Claude gets the real SKILL.md through the plugin. */
 export const CODEX_SQUEAK_GUIDE = [

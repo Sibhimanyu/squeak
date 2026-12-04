@@ -266,14 +266,14 @@ export const TOOLS: ToolDef[] = [
   {
     name: "show",
     description:
-      "Open a file from this chat's folder in the person's Squeak window as a file tab: a page, diagram, document or preview you wrote. HTML and Markdown show as pages. Write the file in the workspace first, then call show with its path. Never use claude.ai artifacts.",
+      "Open a file or a canvas from this chat's folder in the person's Squeak window as a tab: a page, diagram, document or preview you wrote, or a canvas (give the canvas's path or short name, e.g. canvases/pitch.canvas). HTML and Markdown show as pages. Write the file in the workspace first, then call show with its path. Never use claude.ai artifacts.",
     inputSchema: obj({ path: { type: "string" }, title: { type: "string" } }, ["path"]),
     readOnly: false,
   },
   {
     name: "canvas_create",
     description:
-      "Create a canvas in this chat's folder under canvases/. It starts with one blank 1920x1080 artboard (or the width and height you give). Returns the canvas path. Then add or change artboards with canvas_add_artboard and canvas_update_artboard, each at whatever size the work needs, and canvas_open to show it.",
+      "Create a canvas in this chat's folder under canvases/. It starts with one blank 1920x1080 artboard (or the width and height you give). Returns the canvas path. Then add or change artboards with canvas_add_artboard and canvas_update_artboard, each at whatever size the work needs, and show to open it.",
     inputSchema: obj(
       {
         title: { type: "string" },
@@ -336,12 +336,6 @@ export const TOOLS: ToolDef[] = [
       },
       ["canvas", "format"],
     ),
-    readOnly: false,
-  },
-  {
-    name: "canvas_open",
-    description: "Open a canvas in the person's Squeak window as a tab. canvas is its path or short name.",
-    inputSchema: obj({ canvas: { type: "string" } }, ["canvas"]),
     readOnly: false,
   },
   {
@@ -814,6 +808,7 @@ export class AgentTools {
       case "show": {
         const file = str("path");
         if (!file) throw new ToolError("path is required.");
+        if (this.isCanvasRef(s, file)) return this.showCanvas(s, file);
         if (this.shown.full(s.id)) {
           const sentence = waitUntil("This chat showed enough files this hour.", this.shown.oldest(s.id)!);
           this.refuse(s, "show", "showing images and files", sentence);
@@ -858,7 +853,7 @@ export class AgentTools {
         if (!title) throw new ToolError("title is required.");
         const made = this.canvasOp(() => createCanvas(s.cwd, title, numberArgs(args, ["width", "height"])));
         this.noteCanvasChanged(s, made.path);
-        return `Created canvas "${made.canvas.title}" at ${made.path}. Its artboard ids: ${made.artboards.map((a) => a.id).join(", ")}. Files: artboards/<id>.html. Open it with canvas_open.`;
+        return `Created canvas "${made.canvas.title}" at ${made.path}. Its artboard ids: ${made.artboards.map((a) => a.id).join(", ")}. Files: artboards/<id>.html. Open it with show.`;
       }
       case "canvas_add_artboard": {
         const dir = this.canvasDirOf(s, str("canvas"));
@@ -897,40 +892,6 @@ export class AgentTools {
         const pond = pondOf(this.deps.store, s, { lenient: true });
         if (pond) this.deps.artifactShown?.(pond.id);
         return `Exported ${result.files.length} file${result.files.length === 1 ? "" : "s"}:\n${result.files.map((f) => f.path).join("\n")}`;
-      }
-      case "canvas_open": {
-        const dir = this.canvasDirOf(s, str("canvas"));
-        const detail = this.canvasOp(() => readCanvas(dir));
-        const relative = path.relative(fs.realpathSync(s.cwd), dir);
-        const shownPath = path.join(s.cwd, relative);
-        const pond = pondOf(this.deps.store, s, { lenient: true });
-        if (pond) {
-          try {
-            const duck = this.deps.store.duckBySession(s.id);
-            this.deps.store.recordShownArtifact({
-              projectId: pond.id,
-              path: shownPath,
-              duckId: duck?.id ?? s.duckId ?? null,
-              sessionId: s.id,
-              branch: s.branch ?? duck?.branch ?? null,
-              at: this.now(),
-            });
-            this.deps.artifactShown?.(pond.id);
-          } catch {
-            /* best effort */
-          }
-        }
-        this.deps.post(s.id, "squeak/show", {
-          path: shownPath,
-          relative,
-          name: path.basename(dir),
-          title: detail.canvas.title,
-          bytes: 0,
-        });
-        return this.openedMessage(
-          `canvas "${detail.canvas.title}"`,
-          await this.askToOpen(s, pond?.id ?? null, shownPath, relative, detail.canvas.title),
-        );
       }
       case "set_merge_branch": {
         const branch = str("branch")?.replace(/^origin\//, "");
@@ -1538,6 +1499,49 @@ export class AgentTools {
       if (err instanceof CanvasError) throw new ToolError(err.message);
       throw err;
     }
+  }
+
+  /** `show` was given a canvas: a `<name>.canvas` folder, or the short name of one in this chat's canvases/ folder. */
+  private isCanvasRef(s: SessionRow, given: string): boolean {
+    const g = given.trim().replace(/[\\/]+$/, "");
+    if (g.endsWith(".canvas")) return true;
+    return !/[\\/]/.test(g) && fs.existsSync(path.join(s.cwd, "canvases", `${g}.canvas`));
+  }
+
+  /** Opens a canvas as a tab (what `canvas_open` did before it folded into `show`). */
+  private async showCanvas(s: SessionRow, given: string): Promise<string> {
+    const dir = this.canvasDirOf(s, given.trim().replace(/[\\/]+$/, ""));
+    const detail = this.canvasOp(() => readCanvas(dir));
+    const relative = path.relative(fs.realpathSync(s.cwd), dir);
+    const shownPath = path.join(s.cwd, relative);
+    const pond = pondOf(this.deps.store, s, { lenient: true });
+    if (pond) {
+      try {
+        const duck = this.deps.store.duckBySession(s.id);
+        this.deps.store.recordShownArtifact({
+          projectId: pond.id,
+          path: shownPath,
+          duckId: duck?.id ?? s.duckId ?? null,
+          sessionId: s.id,
+          branch: s.branch ?? duck?.branch ?? null,
+          at: this.now(),
+        });
+        this.deps.artifactShown?.(pond.id);
+      } catch {
+        /* best effort */
+      }
+    }
+    this.deps.post(s.id, "squeak/show", {
+      path: shownPath,
+      relative,
+      name: path.basename(dir),
+      title: detail.canvas.title,
+      bytes: 0,
+    });
+    return this.openedMessage(
+      `canvas "${detail.canvas.title}"`,
+      await this.askToOpen(s, pond?.id ?? null, shownPath, relative, detail.canvas.title),
+    );
   }
 
   /** A file to open in the Mac app: only inside the chat's own folder, after symlinks are resolved. */

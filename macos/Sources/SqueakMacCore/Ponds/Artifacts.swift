@@ -234,7 +234,7 @@ public enum Artifacts {
         case .svg: "SVG"
         case .video: "Video"
         case .audio: "Audio"
-        case .canvas: "Canvas"
+        case .canvas: CanvasWords.name
         case .other: "File"
         }
     }

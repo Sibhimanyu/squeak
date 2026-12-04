@@ -3,59 +3,39 @@ import Foundation
 
 // Canvases (phase 1): a pond's `canvases/<slug>.canvas/` folders of artboards (self-contained HTML). The host lists,
 // creates and streams them (`src/native/canvases.ts`); this is the decoding and the pure rules the views draw from:
-// the kinds and their menu words, which artboards need drawing again after a change, export file names, and the
-// words on the pond page. Nothing here touches WebKit or the disk.
+// the words people see ("Canvas \u{00B7} Beta", Pads), which artboards need drawing again after a change, export file
+// names. A canvas has no kind: a title and artboards of any size. Nothing here touches WebKit or the disk.
 
-public enum CanvasKind: String, Sendable, CaseIterable, Equatable {
-    case deck, poster, logo, social, blank
-
-    public init(wire: String?) { self = wire.flatMap(CanvasKind.init(rawValue:)) ?? .blank }
-
-    /// The "+ New canvas" menu word.
-    public var menuTitle: String {
-        switch self {
-        case .deck: "Deck"
-        case .poster: "Poster"
-        case .logo: "Logo sheet"
-        case .social: "Social post"
-        case .blank: "Blank"
-        }
-    }
-
-    /// The name a new canvas of this kind starts with.
-    public var defaultTitle: String {
-        switch self {
-        case .deck: "Untitled deck"
-        case .poster: "Untitled poster"
-        case .logo: "Untitled logo sheet"
-        case .social: "Untitled social post"
-        case .blank: "Untitled canvas"
-        }
-    }
+/// The words people see for a canvas. Code keeps `canvas` and `artboard`; the screen says Canvas (Beta) and Pads.
+public enum CanvasWords {
+    /// The feature's name wherever people see it: tab title, "+ New" menu, Room cards.
+    public static let name = "Canvas \u{00B7} Beta"
+    /// The name a new canvas starts with.
+    public static let defaultTitle = "Untitled canvas"
+    /// "1 Pad" / "6 Pads".
+    public static func padCount(_ n: Int) -> String { n == 1 ? "1 Pad" : "\(n) Pads" }
 }
 
 public struct CanvasSummary: Decodable, Sendable, Equatable, Identifiable {
     public var path: String
     public var title: String
-    public var kind: CanvasKind
     public var artboards: Int
     public var modifiedAt: Date
     public var duckName: String?
     public var branch: String?
     public var id: String { path }
 
-    public init(path: String, title: String, kind: CanvasKind = .blank, artboards: Int = 1, modifiedAt: Date = Date(), duckName: String? = nil, branch: String? = nil) {
-        self.path = path; self.title = title; self.kind = kind; self.artboards = artboards
+    public init(path: String, title: String, artboards: Int = 1, modifiedAt: Date = Date(), duckName: String? = nil, branch: String? = nil) {
+        self.path = path; self.title = title; self.artboards = artboards
         self.modifiedAt = modifiedAt; self.duckName = duckName; self.branch = branch
     }
 
-    private enum CodingKeys: String, CodingKey { case path, title, kind, artboards, modifiedAt, duckName, branch }
+    private enum CodingKeys: String, CodingKey { case path, title, artboards, modifiedAt, duckName, branch }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         path = try c.decode(String.self, forKey: .path)
         title = c.lenient(String.self, .title) ?? ((path as NSString).lastPathComponent as NSString).deletingPathExtension
-        kind = CanvasKind(wire: c.lenient(String.self, .kind))
         artboards = c.lenient(Int.self, .artboards) ?? 0
         modifiedAt = Date(timeIntervalSince1970: (c.lenient(Double.self, .modifiedAt) ?? 0) / 1000)
         duckName = c.lenient(String.self, .duckName)
@@ -73,35 +53,49 @@ public struct CanvasArtboardInfo: Decodable, Sendable, Equatable, Identifiable {
     /// Absolute path of the artboard's HTML.
     public var file: String
     public var modifiedAt: Int64
+    /// Where the picture comes from; a design when the host writes none.
+    public var source: CanvasSource
 
     public var size: CGSize { CGSize(width: width, height: height) }
 
-    public init(id: String, name: String, width: Double, height: Double, background: String? = nil, file: String = "", modifiedAt: Int64 = 0) {
+    public init(id: String, name: String, width: Double, height: Double, background: String? = nil, file: String = "", modifiedAt: Int64 = 0, source: CanvasSource = .design) {
         self.id = id; self.name = name; self.width = width; self.height = height
-        self.background = background; self.file = file; self.modifiedAt = modifiedAt
+        self.background = background; self.file = file; self.modifiedAt = modifiedAt; self.source = source
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, width, height, background, file, modifiedAt, source }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        width = try c.decode(Double.self, forKey: .width)
+        height = try c.decode(Double.self, forKey: .height)
+        background = try c.decodeIfPresent(String.self, forKey: .background)
+        file = try c.decode(String.self, forKey: .file)
+        modifiedAt = try c.decode(Int64.self, forKey: .modifiedAt)
+        source = (try? c.decodeIfPresent(CanvasSource.self, forKey: .source)) ?? .design
     }
 }
 
 public struct CanvasDetail: Decodable, Sendable, Equatable {
     public var path: String
     public var title: String
-    public var kind: CanvasKind
     public var artboards: [CanvasArtboardInfo]
     public var assetsModifiedAt: Int64
 
-    public init(path: String, title: String, kind: CanvasKind = .blank, artboards: [CanvasArtboardInfo], assetsModifiedAt: Int64 = 0) {
-        self.path = path; self.title = title; self.kind = kind; self.artboards = artboards; self.assetsModifiedAt = assetsModifiedAt
+    public init(path: String, title: String, artboards: [CanvasArtboardInfo], assetsModifiedAt: Int64 = 0) {
+        self.path = path; self.title = title; self.artboards = artboards; self.assetsModifiedAt = assetsModifiedAt
     }
 
     private enum CodingKeys: String, CodingKey { case path, canvas, artboards, assetsModifiedAt }
-    private struct Doc: Decodable { var title: String; var kind: String? }
+    private struct Doc: Decodable { var title: String }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         path = try c.decode(String.self, forKey: .path)
         let doc = try c.decode(Doc.self, forKey: .canvas)
         title = doc.title
-        kind = CanvasKind(wire: doc.kind)
         artboards = try c.decode([CanvasArtboardInfo].self, forKey: .artboards)
         assetsModifiedAt = c.lenient(Int64.self, .assetsModifiedAt) ?? 0
     }
@@ -124,9 +118,9 @@ extension NativeHostClient {
         return try JSONDecoder.native(CanvasList.self, data).canvases.compactMap(\.value)
     }
 
-    /// Makes a canvas of `kind` in the pond's main folder; returns its row.
-    public func createCanvas(projectId: String, title: String, kind: CanvasKind) async throws -> CanvasSummary {
-        let body: NativeJSON = .object(["title": .string(title), "kind": .string(kind.rawValue)])
+    /// Makes a blank canvas (one artboard) in the pond's main folder; returns its row.
+    public func createCanvas(projectId: String, title: String = CanvasWords.defaultTitle) async throws -> CanvasSummary {
+        let body: NativeJSON = .object(["title": .string(title)])
         let data = try await call(NativeRoutes.canvasCreate, projectId, body: body, timeout: 15)
         return try JSONDecoder.native(CanvasCreated.self, data).canvas
     }
@@ -184,9 +178,10 @@ public enum CanvasBoards {
         public var height: Double
         public var background: String?
         public var assetsModifiedAt: Int64
+        public var source: CanvasSource
         public init(_ board: CanvasArtboardInfo, assetsModifiedAt: Int64) {
             modifiedAt = board.modifiedAt; width = board.width; height = board.height
-            background = board.background; self.assetsModifiedAt = assetsModifiedAt
+            background = board.background; self.assetsModifiedAt = assetsModifiedAt; source = board.source
         }
     }
 
@@ -202,12 +197,12 @@ public enum CanvasBoards {
         return drawn.filter { ids.contains($0.key) }
     }
 
-    /// "1 artboard" / "6 artboards".
-    public static func countText(_ n: Int) -> String { n == 1 ? "1 artboard" : "\(n) artboards" }
+    /// "1 Pad" / "6 Pads".
+    public static func countText(_ n: Int) -> String { CanvasWords.padCount(n) }
 
-    /// "Deck · 6 artboards · 3h" on the pond page.
+    /// "6 Pads · 3h" on the pond page.
     public static func meta(_ c: CanvasSummary, now: Date = Date()) -> String {
-        [c.kind.menuTitle, countText(c.artboards), PickerRows.age(c.modifiedAt, now: now)].joined(separator: " \u{00B7} ")
+        [countText(c.artboards), PickerRows.age(c.modifiedAt, now: now)].joined(separator: " \u{00B7} ")
     }
 
     /// The composer text "Ask a duck..." leaves, ready for the person to finish.
