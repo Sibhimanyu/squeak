@@ -191,7 +191,7 @@ final class AppModel {
             let workspace = PondWorkspace(pond: pond)
             return ScreenInputs.PondFacts(
                 hasWorkspace: workspace != nil, hasDuckRow: DuckAvatarRowView.isAvailable(pond: pond, in: PondsModel.shared),
-                page: PondCentreStore.shared.page(of: pond), item: workspace.flatMap { tabStore.currentPondItem($0.project.id) })
+                page: Navigator.shared.page(of: pond), item: workspace.flatMap { tabStore.currentPondItem($0.project.id) })
         }
         let inputs = ScreenInputs(base: baseLocation, artifactLayer: location.isArtifact, focusPond: focusPond, chat: chat,
                                   newLayout: MacLayoutPreference.shared.isNew, facts: facts)
@@ -1283,7 +1283,7 @@ final class AppModel {
         let old = location
         if case .home(let key) = route { leavePondItem(pond: key) }
         location = route.location
-        if case .pondHome = location, location != old, !keepOrigin { PondOrigin.shared.clear() }
+        if case .pondHome = location, location != old, !keepOrigin { Navigator.shared.clearOrigin() }
     }
 
     func openPondHome(_ key: String) { openPond(.home(project: key)) }

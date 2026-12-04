@@ -61,6 +61,7 @@ final class PondsModel {
     /// read stays while the host is down. Nothing matches a pond by name; a pond's key is its directory id.
     private(set) var directory: PondDirectory? {
         didSet {
+            if oldValue != directory { directoryRevision &+= 1 }
             if oldValue?.pondOwnThreads != directory?.pondOwnThreads { ponds = PondOwnThreads.adjusted(ponds, ownThreads: ownThreads) }
             // Ducks mode changes how the tree is built: every derived list and the focus read again.
             if oldValue?.ducksMode != directory?.ducksMode { AppModel.shared.inputsChanged() }
@@ -69,6 +70,9 @@ final class PondsModel {
             if directory != nil { AppModel.shared.flushPendingTabs() }
         }
     }
+    /// Bumped when `directory` really changes: the stamp the cached sidebar split is keyed on (`SectionsMemo`). Observed, so a
+    /// read that hits the cache still re-runs its view when the directory moves.
+    private(set) var directoryRevision = 0
     /// Invitations waiting for this account, as the Invitations block reads them from the cloud. First launch looks here to
     /// decide whether the person was invited (`SetupFlow.entry`); it is the same list the block draws.
     var pendingInvitationCount: Int { PondInvitations.toAnswer(invitations).count }
@@ -331,9 +335,10 @@ final class PondsModel {
             await refreshInvitations()
             let list = ponds
             // Owners read every shared pond, so a request reaches the badge, the menu bar and a notification even with its home closed.
-            for p in list where p.state == .active || p.state == .local {
-                if details[p.id] == nil || openPondIds.contains(p.id) { await load(p.id) }
-            }
+            // Read together: one slow pond no longer holds the others (each read still goes through its own `readGate`).
+            let due = list.filter { ($0.state == .active || $0.state == .local) && (details[$0.id] == nil || openPondIds.contains($0.id)) }.map(\.id)
+            let reads = due.map { id in Task { await self.load(id) } }
+            for read in reads { await read.value }
             if details.keys.contains(where: { id in !list.contains { $0.id == id } }) {
                 details = details.filter { id, _ in list.contains { $0.id == id } }
             }

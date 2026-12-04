@@ -43,7 +43,7 @@ struct PondSwitchBenchmarkTests {
     /// `onChange`). Only `RoomShownProbe`'s own body may draw from the page; the Room's actions may read it live.
     @Test func theRoomsBodyDoesNotReadThePondsPage() throws {
         let lines = try Self.source("PondRoomView.swift")
-        let reads = lines.filter { $0.1.contains("PondCentreStore.shared.page(of") }.map(\.1)
+        let reads = lines.filter { $0.1.contains("Navigator.shared.page(of") }.map(\.1)
         #expect(reads.count == 2, "only the probe's body and the live `shown` accessor read the page: \(reads)")
         #expect(lines.filter { $0.1.contains(".onChange(of: shown)") }.count == 1, "the probe's own onChange is the only one")
         #expect(!lines.contains { $0.1.contains("RoomReadTick(") && $0.1.contains("reading: reading") })

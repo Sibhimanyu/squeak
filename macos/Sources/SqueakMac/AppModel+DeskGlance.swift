@@ -62,7 +62,7 @@ extension AppModel {
     /// A Rooms row opens that Pond's Room.
     func openRoom(projectId: String) {
         let key = PondsModel.shared.key(forProject: projectId)
-        PondCentreStore.shared.send(.switchTo(.room), pond: key)
+        Navigator.shared.send(.switchTo(.room), pond: key)
         showConversationWindow()
         openPondHome(key)
     }

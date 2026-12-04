@@ -31,7 +31,7 @@ extension AppModel {
         case .nothing: break
         case .chat(let chat):
             pinNeedsYouQuestion(chat.hostSessionId)
-            openFromPond(chat, pond: key, page: PondCentreStore.shared.page(of: key))
+            openFromPond(chat, pond: key, page: Navigator.shared.page(of: key))
         case .list:
             PondScopeRequest.shared.ask(.needsYou, pond: key)
             WorkbenchNav.openProject(self, key: key)

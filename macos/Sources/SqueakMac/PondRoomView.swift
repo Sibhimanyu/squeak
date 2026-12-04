@@ -13,7 +13,11 @@ final class PondRoomModel {
     let projectId: String
     /// A Member's view of someone else's pond: `projectId` is the pond's id and the host answers from what the Owner's Mac published.
     let member: Bool
-    private(set) var feed = RoomFeed()
+    private(set) var feed = RoomFeed() { didSet { feedRevision &+= 1 } }
+    /// Bumped on every change to `feed`: the stamp the folded rows (`items`) are kept by.
+    private(set) var feedRevision = 0
+    /// The feed folded into rows, once per change of its inputs rather than once per body pass.
+    @ObservationIgnored let items = RoomItemsCache()
     /// Member's view: the sentence shown while the Owner's Mac is not running; nil while it is.
     private(set) var ownerOffline: String?
     /// Member's view: false when the Owner turned messaging off for this person.
@@ -447,7 +451,7 @@ struct RoomShownProbe: View {
     let changed: (Bool) -> Void
 
     var body: some View {
-        let shown = key.map { PondCentreStore.shared.page(of: $0) == .room } ?? true
+        let shown = key.map { Navigator.shared.page(of: $0) == .room } ?? true
         Color.clear.frame(width: 0, height: 0).allowsHitTesting(false).onChange(of: shown) { _, now in changed(now) }
     }
 }
@@ -529,7 +533,10 @@ struct PondRoomView: View {
             RoomLoadFailedView(retry: { Task { await room.retryLoad(host: model.nativeHost) } })
         case .ready:
             let selfId = member ? key.flatMap { pondsModel.detail(key: $0)?.me.id } : nil
-            let built = RoomFold.fold(RoomMessages.build(feed: room.feed, owner: pondsModel.myName, filesFor: { model.changesStore(for: $0).changes?.files.count }, memberView: member, selfId: selfId, canMakeMemberTask: room.canPost, mentionNames: [pondsModel.myName].compactMap { $0 }))
+            let stamp = RoomItemsCache.Stamp(
+                feedRevision: room.feedRevision, owner: pondsModel.myName, memberView: member, selfId: selfId, canMakeMemberTask: room.canPost,
+                mentionNames: [pondsModel.myName].compactMap { $0 }, bucket: TimeBucket.of(Date(), seconds: 60))
+            let built = room.items.items(stamp, feed: room.feed, filesFor: { model.changesStore(for: $0).changes?.files.count })
             // 19.7: with the host's `readUpTo` the divider and count come from it; without, the 18.4 time-based divider as before.
             let items = room.readServed
                 ? RoomReadRules.insertDivider(into: built, readUpTo: room.visitReadUpTo, through: room.visitThroughSeq)
@@ -611,8 +618,8 @@ struct PondRoomView: View {
     }
 
     private func conversation(_ room: PondRoomModel, _ items: [RoomItem], _ working: [RoomWorkingLine]) -> some View {
-        let count = items.count + working.count + items.reduce(0) { n, i in if case .group(let g) = i { n + g.messages.count } else { n } }
         let messageCount = items.reduce(0) { n, i in if case .group(let g) = i { n + g.messages.count } else { n } }
+        let count = items.count + working.count + messageCount
         let reply: ((RoomReply) -> Void)?
         if MacLayoutPreference.shared.isNew && postBlock == nil {
             reply = { excerpt in room.beginReply(excerpt) }
@@ -721,7 +728,7 @@ struct PondRoomView: View {
     // MARK: Unread (19.7)
 
     /// The Room is the shown page of its Pond. Read live (in actions), never from `body`: see `RoomShownProbe`.
-    private var shown: Bool { key.map { PondCentreStore.shared.page(of: $0) == .room } ?? true }
+    private var shown: Bool { key.map { Navigator.shared.page(of: $0) == .room } ?? true }
     /// The person can see the Room right now: window visible, nothing laid over it, the Room the shown page.
     private var reading: Bool { workbenchVisible && model.windowVisible && shown }
 

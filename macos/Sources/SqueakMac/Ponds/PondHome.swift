@@ -44,25 +44,27 @@ struct PondRouteView: View {
             // Never an empty owner pond: the location is pruned to the Dashboard; nothing draws meanwhile.
             Color.clear.onAppear { AppModel.shared.prunePonds(live: pondsModel.liveKeys) }
         } else if case .home(let project) = route, let room = roomProject(project) {
-            let page = PondCentreStore.shared.page(of: project)
+            let page = Navigator.shared.page(of: project)
             if let workspace = PondWorkspace(pond: project) {
                 let strip = workspace.strip(place: PondPageChrome.rowPlace(page: page), store: model.tabStore)
                 let inset = PondPageChrome.headerInset(sidebarClearance: Double(sidebarClearance))
                 VStack(spacing: 0) {
                     if !barHosted {
                         PondSharedHeader(key: project, projectId: room.id, member: room.member, leadingInset: CGFloat(inset),
-                                         itemShowing: strip.currentItem != nil, workspace: workspace, strip: strip)
+                                         workspace: workspace, strip: strip)
                     }
                     ZStack {
                         PondSpace(key: project, projectId: room.id, member: room.member, leadingInset: CGFloat(inset), showsHeader: false) {
                             standard(header: false)
                         }
+                        .id(project)
                         .workbenchLayer(hidden: strip.currentItem != nil)
                         if let item = strip.currentItem { PondItemPage(item: item, workspace: workspace) }
                     }
                 }
             } else {
                 PondSpace(key: project, projectId: room.id, member: room.member, leadingInset: sidebarClearance) { standard() }
+                    .id(project)
             }
         } else {
             standard()
@@ -384,11 +386,6 @@ struct PondSharedHeader: View {
     let projectId: String
     var member = false
     var leadingInset: CGFloat = 0
-    var itemShowing = false
-    /// A Duck's chat is showing: neither page is selected, and picking one leaves the Duck for it.
-    var inDuck = false
-    /// The New duck page is the centre: neither page, no Duck and no item is selected.
-    var newDuck = false
     /// The Pond's strip (oval tabs), drawn in this same row after the switch; nil draws no strip.
     var workspace: PondWorkspace?
     var strip: PondWorkspaceStrip?
@@ -398,15 +395,15 @@ struct PondSharedHeader: View {
         let name = pondsModel.name(key: key)
         let people = pondsModel.detail(key: key)?.members.count ?? 1
         let subtitle = RoomDucks.subtitle(people: people, counts: pondsModel.native(key: key).flatMap { RoomRosterStore.shared.model(for: $0.id).counts })
-        let centre = PondCentre(page: PondCentreStore.shared.page(of: key), duck: inDuck ? (strip?.row.selectedDuck ?? "") : nil,
-                                item: itemShowing ? (strip?.currentItem ?? TabItem(.notebook, "")) : nil, newDuck: newDuck)
+        // The one answer for what this pond's centre shows (Screen.centre, resolved from the Navigator's page).
+        let centre = Navigator.shared.centre(pond: key)
         PondTopBar(
             name: name, subtitle: subtitle, leadingInset: leadingInset,
             switchSelection: centre.switchSelection,
-            strip: PondPanStore.shared.state(for: key),
+            strip: PondPanStore.state(for: key),
             // One source of truth for what the centre shows (PondCentre): the switch writes it, the page reads it.
             // Flow: from inside a Duck, the switch goes to that page of the Pond.
-            pick: { page in PondCentreStore.shared.send(.switchTo(page), pond: key) },
+            pick: { page in Navigator.shared.send(.switchTo(page), pond: key) },
             hasTabs: !(strip?.isEmpty ?? true),
             // The name and tile live in the Dashboard's header: the bar keeps the switch (and the tabs).
             showsName: false,

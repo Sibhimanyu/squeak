@@ -49,7 +49,8 @@ final class RoomRosterModel {
 
     func refresh(host: NativeHostClient) async {
         guard let r = try? await DuckClient(host: host).roster(project: projectId) else { return }
-        ducks = r.ducks; counts = r.counts
+        publishIfChanged(self, \.ducks, r.ducks)
+        publishIfChanged(self, \.counts, r.counts)
     }
 
     /// Rename, set role, open or close: optimistic.
