@@ -289,7 +289,7 @@ export class RoomTasks extends EventEmitter {
     const cached = this.settledArtifacts.get(task.id);
     if (cached && cached.at === task.updatedAt) return cached.list;
     const projectId = this.o.store.roomTaskRow(task.id)?.projectId;
-    if (!projectId) return [];
+    if (!projectId || this.o.isPrivate?.(sessionId, projectId)) return [];
     const list = artifactsOfTask(
       task.id,
       readShown(this.o.store.listShownArtifacts(projectId).filter((r) => r.sessionId === sessionId)),
@@ -304,7 +304,7 @@ export class RoomTasks extends EventEmitter {
     const all = this.o.store
       .roomTaskRows(projectId)
       .map((r) => JSON.parse(r.data) as RoomTask)
-      .filter((t) => t.handedTo && !t.proposed);
+      .filter((t) => t.handedTo && !t.proposed && !this.o.isPrivate?.(t.handedTo.sessionId, projectId));
     const newest = new Map<string, string>();
     for (const t of all) {
       const sid = t.handedTo!.sessionId;
@@ -330,7 +330,8 @@ export class RoomTasks extends EventEmitter {
 
   /** Room v3: what the Pond's Ducks made, newest first, each linked to its card (`room-shelf.ts`). */
   shelf(projectId: string): ShelfItem[] {
-    return buildShelf(readShown(this.o.store.listShownArtifacts(projectId)), this.shelfTasks(projectId));
+    const rows = this.o.store.listShownArtifacts(projectId).filter((r) => !this.o.isPrivate?.(r.sessionId, projectId));
+    return buildShelf(readShown(rows), this.shelfTasks(projectId));
   }
 
   /** The Duck's newest open question or approval request, as the card shows it. */
@@ -512,6 +513,8 @@ export class RoomTasks extends EventEmitter {
       const duck = s ? store.duckBySession(sessionId) : null;
       const pond = s ? pondOf(store, s, { lenient: true }) : null;
       if (!s || !duck || !pond || !text) return;
+      // A private Duck's prompt stays out of the shared Room.
+      if (this.o.isPrivate?.(sessionId, pond.id)) return;
       const id = `${OUTSIDE_POST_PREFIX}${sessionId}:${ev.turnId}`;
       if (store.roomPostById(id)) return;
       const rows = store.roomTaskRows(pond.id).map((r) => JSON.parse(r.data) as RoomTask);

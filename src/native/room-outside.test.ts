@@ -17,7 +17,7 @@ afterEach(() => {
   delete process.env.SQUEAK_ROOM_CARDS;
 });
 
-function rig() {
+function rig(isPrivate?: (sessionId: string) => boolean) {
   const store = new NativeStore(":memory:");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "outside-"));
   const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
@@ -32,6 +32,7 @@ function rig() {
     newThread: async () => session,
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
     call: async () => '{"job":false,"text":""}',
+    ...(isPrivate ? { isPrivate: (sid: string) => isPrivate(sid) } : {}),
   });
   const host = new EventEmitter();
   tasks.attach(host as any);
@@ -256,5 +257,27 @@ describe("artifacts on the result card and the Shelf from the real Tasks", () =>
       (r.tasks.item(r.tasks.get(id)!.task).card!.moment as any).artifacts.map((a: any) => a.title);
     expect(art(first.id)).toEqual(["a"]);
     expect(art(second.id)).toEqual(["b"]);
+  });
+});
+
+describe("a private Duck", () => {
+  it("an outside turn posts nothing and makes no Task; the Shelf and the card carry nothing of it", () => {
+    let priv = false;
+    const r = rig(() => priv);
+    // work made while it was shared, then the Duck goes private
+    r.turn("Make the footer options");
+    const t = r.taskRows()[0]!;
+    const shot = path.join(r.dir, "private.png");
+    fs.writeFileSync(shot, "png");
+    vi.advanceTimersByTime(10);
+    r.store.recordShownArtifact({ projectId: r.project.id, path: shot, sessionId: r.session.id, at: Date.now() });
+    r.settle(t);
+    expect(r.tasks.shelf(r.project.id)).toHaveLength(1);
+    priv = true;
+    expect(r.tasks.shelf(r.project.id)).toEqual([]);
+    r.turn("Secret new work");
+    expect(r.posts()).toHaveLength(1);
+    expect(r.taskRows()).toHaveLength(1);
+    expect(JSON.stringify(r.tasks.item(r.taskRows()[0]!).card)).not.toContain("private.png");
   });
 });
