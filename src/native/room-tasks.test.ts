@@ -289,6 +289,9 @@ describe("actions", () => {
     expect(denied).toMatchObject({ state: "waiting", claim: { status: "denied" } });
     expect(await code(act(r, task.id, { action: "deny" }))).toBe(409);
     expect(await code(act(r, task.id, { action: "allow" }))).toBe(409);
+    // The body is checked before the claim: a bad place or trim is a 400 even with no Duck asking.
+    expect(await code(act(r, task.id, { action: "allow", place: { kind: "x" } }))).toBe(400);
+    expect(await code(act(r, task.id, { action: "allow", messageIds: ["nope"] }))).toBe(400);
     expect(() => r.tasks.claim(a, r.pid, task.id)).toThrow(/said no/);
     expect(r.tasks.claim(b, r.pid, task.id).claim).toMatchObject({ sessionId: b.id, status: "asking" });
     const allowed = await act(r, task.id, { action: "allow" });

@@ -2,22 +2,15 @@
 // retry of a start that failed for a moment (05.5, moved out of room-tasks.ts). It starts a Task only through `act`.
 
 import { logger } from "../utils/logger.js";
-import { TaskError, type RoomTask, type RoomTasksOptions, type StartRules } from "./room-task-types.js";
+import type { TaskBook } from "./room-task-book.js";
+import { lineable } from "./room-task-lifecycle.js";
+import { TaskError, type RoomTask, type RoomTasksOptions } from "./room-task-types.js";
 
 /** Why a start can work a moment later: the Task or its Duck was momentarily taken. */
 const isTransientStart = (error: unknown): boolean =>
   error instanceof TaskError && /being handed over|busy in another stream/.test(error.message);
 
 const DEFAULT_RETRY_DELAYS_MS = [2_000, 5_000, 15_000];
-
-/** What the line asks of the RoomTasks that owns the Tasks. */
-export interface TaskLineHost {
-  o: RoomTasksOptions;
-  /** Background work in flight; `idle()` waits on it. */
-  inflight: Set<Promise<void>>;
-  rules(projectId: string): StartRules;
-  act(projectId: string, taskId: string, body: Record<string, unknown>): Promise<RoomTask>;
-}
 
 export class TaskLine {
   private readonly lining = new Set<string>();
@@ -26,15 +19,20 @@ export class TaskLine {
   private readonly retries = new Map<string, number>();
   private readonly retryPending = new Set<string>();
 
-  constructor(private readonly host: TaskLineHost) {}
+  constructor(
+    private readonly o: RoomTasksOptions,
+    private readonly book: TaskBook,
+    /** Starts a Task through the person's action path (`RoomTasks.act`). */
+    private readonly act: (projectId: string, taskId: string, body: Record<string, unknown>) => Promise<RoomTask>,
+  ) {}
 
   /** The Ducks working in a pond: a running chat, or a Task handed to it that has not ended. */
   private workingDucks(projectId: string): Set<string> {
     const out = new Set<string>();
-    for (const d of this.host.o.store.listDucks(projectId)) {
-      if (this.host.o.room.duckView(d).state === "working") out.add(d.id);
+    for (const d of this.o.store.listDucks(projectId)) {
+      if (this.o.room.duckView(d).state === "working") out.add(d.id);
     }
-    for (const r of this.host.o.store.roomTaskRows(projectId)) {
+    for (const r of this.o.store.roomTaskRows(projectId)) {
       const t = JSON.parse(r.data) as RoomTask;
       if (t.state === "working" && t.handedTo?.duckId) out.add(t.handedTo.duckId);
     }
@@ -45,14 +43,14 @@ export class TaskLine {
   startSoon(projectId: string): void {
     const run = this.startLine(projectId)
       .catch((error) => logger.warn("starting waiting tasks failed", { error: String(error) }))
-      .finally(() => this.host.inflight.delete(run));
-    this.host.inflight.add(run);
+      .finally(() => this.book.inflight.delete(run));
+    this.book.inflight.add(run);
   }
 
   /** A Duck finished, a setting changed or a Task was dropped: whoever is waiting in line may start now. */
   startWaiting(projectId?: string): void {
-    for (const p of projectId ? [projectId] : this.host.o.store.listProjects().map((x) => x.id)) {
-      if (this.host.o.store.roomTaskRows(p).some((r) => (JSON.parse(r.data) as RoomTask).inLine)) this.startSoon(p);
+    for (const p of projectId ? [projectId] : this.o.store.listProjects().map((x) => x.id)) {
+      if (this.o.store.roomTaskRows(p).some((r) => (JSON.parse(r.data) as RoomTask).inLine)) this.startSoon(p);
     }
   }
 
@@ -77,17 +75,17 @@ export class TaskLine {
   }
 
   private async startLineOnce(projectId: string): Promise<void> {
-    const rules = this.host.rules(projectId);
+    const rules = this.book.rules(projectId);
     if (rules.askBeforeStarting) return;
-    const line = this.host.o.store
+    const line = this.o.store
       .roomTaskRows(projectId)
       .map((r) => JSON.parse(r.data) as RoomTask)
-      .filter((t) => t.inLine && t.state === "waiting" && !t.paused && !t.proposed && t.claim?.status !== "asking")
+      .filter(lineable)
       .sort((a, b) => a.createdAt - b.createdAt);
     // Once a Task that needs a slot is stuck, later slot-takers wait behind it; Tasks that only queue still pass.
     let slotsFull = false;
     for (const t of line) {
-      const duck = t.suggestion?.duckId ? this.host.o.store.duckRow(t.suggestion.duckId) : null;
+      const duck = t.suggestion?.duckId ? this.o.store.duckRow(t.suggestion.duckId) : null;
       if (!duck) {
         // The decider chose a new Duck: it hatches (through ChatStarter) once the pond has a free slot.
         if (t.routing?.kind !== "hatch") continue;
@@ -99,7 +97,7 @@ export class TaskLine {
         continue;
       }
       const working = this.workingDucks(projectId);
-      const cur = duck.currentSessionId ? this.host.o.store.getSession(duck.currentSessionId) : null;
+      const cur = duck.currentSessionId ? this.o.store.getSession(duck.currentSessionId) : null;
       const queues = working.has(duck.id) && cur && !cur.archivedAt;
       if (!queues && (slotsFull || working.size >= rules.maxWorkingDucks)) {
         slotsFull = true;
@@ -122,7 +120,7 @@ export class TaskLine {
     warning: string,
   ): Promise<void> {
     try {
-      await this.host.act(projectId, taskId, body);
+      await this.act(projectId, taskId, body);
       this.retries.delete(taskId);
     } catch (error) {
       logger.warn(warning, { error: String(error) });
@@ -131,7 +129,7 @@ export class TaskLine {
   }
 
   private retryLater(projectId: string, taskId: string): void {
-    const delays = this.host.o.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+    const delays = this.o.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
     const attempt = this.retries.get(taskId) ?? 0;
     if (attempt >= delays.length || this.retryPending.has(taskId)) return;
     this.retries.set(taskId, attempt + 1);
@@ -141,7 +139,7 @@ export class TaskLine {
       this.startWaiting(projectId);
     };
     const schedule =
-      this.host.o.schedule ??
+      this.o.schedule ??
       ((fn: () => void, ms: number) => {
         setTimeout(fn, ms).unref();
       });

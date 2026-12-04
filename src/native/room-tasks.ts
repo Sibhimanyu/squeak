@@ -7,8 +7,9 @@ import { defaultTitleCall, TITLE_TIMEOUT_MS, type TitleModelCall } from "./auto-
 import { Decider, haikuDecider } from "./decider.js";
 import { duckMentionTokens, mentionedToken, type HostEvents, type RoomThread } from "./room.js";
 import { routeByRules, type Route } from "./conversation.js";
-import { DEFAULT_MAX_WORKING_DUCKS } from "./project-settings.js";
 import { TaskActions } from "./room-task-act.js";
+import { TaskBook } from "./room-task-book.js";
+import { apply, newTask, offerable, refusal } from "./room-task-lifecycle.js";
 import { briefingOf, discussionFor, promptOf } from "./room-task-briefing.js";
 import {
   ago,
@@ -26,7 +27,6 @@ import {
 import {
   TASK_CHECK_PER_HOUR,
   TASK_CLAIMS_PER_HOUR,
-  TASK_CONTINUE_SCORE,
   TASK_LISTED_MS,
   TASK_MATCH_WINDOW_MS,
   TASK_MIN_SCORE,
@@ -35,7 +35,6 @@ import {
   type RoomTask,
   type RoomTaskItem,
   type RoomTasksOptions,
-  type StartRules,
   type TaskDiscussionMessage,
   type TaskOrigin,
   type TaskPlace,
@@ -99,10 +98,8 @@ export class RoomTasks extends EventEmitter {
   private readonly now: () => number;
   private readonly checks = new Map<string, number[]>();
   private readonly claims = new Map<string, number[]>();
-  private readonly busy = new Set<string>();
-  private readonly inflight = new Set<Promise<void>>();
-  /** Tasks whose routing is still being decided; an action on one waits for it. */
-  private readonly routings = new Map<string, Promise<void>>();
+  /** The Tasks, and the work in flight, shared with every helper below. */
+  private readonly book: TaskBook;
   /** 19.16: the Task folders (flag `taskFolder`); the agent tools read it from here. */
   readonly folders: TaskFolders | undefined;
   private readonly decider: Decider;
@@ -127,49 +124,21 @@ export class RoomTasks extends EventEmitter {
         model: dm === "haiku" ? haikuDecider(() => (this.call ??= defaultTitleCall())) : (dm ?? null),
         onModelError: (error) => logger.warn("decider model failed", { error: String(error) }),
       });
-    this.turns = new TaskTurns({
+    this.book = new TaskBook(
       o,
-      inflight: this.inflight,
-      now: () => this.now(),
-      get: (id) => this.get(id),
-      save: (projectId, task) => this.save(projectId, task),
-    });
-    this.line = new TaskLine({
-      o,
-      inflight: this.inflight,
-      rules: (projectId) => this.rules(projectId),
-      act: (projectId, taskId, body) => this.act(projectId, taskId, body),
-    });
-    this.router = new TaskRouter({
-      o,
-      decider: this.decider,
-      routings: this.routings,
-      inflight: this.inflight,
-      now: () => this.now(),
-      get: (id) => this.get(id),
-      save: (projectId, task) => this.save(projectId, task),
-      rules: (projectId) => this.rules(projectId),
-      hasDestination: (task) => this.hasDestination(task),
-      startSoon: (projectId) => this.startSoon(projectId),
-      choosePlace: (projectId, text, duck, session) => this.choosePlace(projectId, text, duck, session),
-    });
+      this.now,
+      (projectId, task) => void this.emit("task", { projectId, task: this.item(task) }),
+    );
+    this.line = new TaskLine(o, this.book, (projectId, taskId, body) => this.act(projectId, taskId, body));
+    this.router = new TaskRouter(o, this.decider, this.book, this.line);
+    this.turns = new TaskTurns(o, this.book);
     this.actions = new TaskActions({
       o,
       decider: this.decider,
-      busy: this.busy,
-      routings: this.routings,
-      now: () => this.now(),
-      get: (id) => this.get(id),
-      save: (projectId, task) => this.save(projectId, task),
-      routed: (taskId) => this.routed(taskId),
-      rules: (projectId) => this.rules(projectId),
-      hasDestination: (task) => this.hasDestination(task),
-      startSoon: (projectId) => this.startSoon(projectId),
-      startWaiting: (projectId) => this.startWaiting(projectId),
-      choosePlace: (projectId, text, duck, session) => this.choosePlace(projectId, text, duck, session),
-      briefingOf: (projectId, task, duck) => this.briefingOf(projectId, task, duck),
-      pickedUp: (task) => this.pickedUp(task),
-      reconcileTask: (projectId, task) => this.reconcileTask(projectId, task),
+      book: this.book,
+      line: this.line,
+      router: this.router,
+      turns: this.turns,
     });
   }
 
@@ -228,28 +197,8 @@ export class RoomTasks extends EventEmitter {
     return { replyCount: count, lastReply: { at: last.at, by: last.authorName, text: last.text.slice(0, 200) } };
   }
 
-  /** 19.2: the Duck took the Task up: a 👀 on the card instead of a "took it" line. */
-  private pickedUp(task: RoomTask): void {
-    const to = task.handedTo;
-    if (to) this.o.room.react(task.messageId, to.duckId ?? to.sessionId, "👀");
-  }
-
   get(id: string): { task: RoomTask; projectId: string } | null {
-    const r = this.o.store.roomTaskRow(id);
-    return r ? { task: JSON.parse(r.data) as RoomTask, projectId: r.projectId } : null;
-  }
-
-  private save(projectId: string, task: RoomTask): RoomTask {
-    task.updatedAt = Math.max(this.now(), task.updatedAt);
-    this.o.store.saveRoomTask({
-      id: task.id,
-      projectId,
-      messageId: task.messageId,
-      data: JSON.stringify(task),
-      updatedAt: task.updatedAt,
-    });
-    this.emit("task", { projectId, task: this.item(task) });
-    return task;
+    return this.book.get(id);
   }
 
   // ---- making tasks ----
@@ -329,7 +278,7 @@ export class RoomTasks extends EventEmitter {
 
   /** Resolves when the background checks so far are done (tests). */
   idle(): Promise<void> {
-    return Promise.all([...this.inflight]).then(() => undefined);
+    return Promise.all([...this.book.inflight]).then(() => undefined);
   }
 
   /** The background check for a person's post; never throws, never blocks the post. */
@@ -345,8 +294,8 @@ export class RoomTasks extends EventEmitter {
     recent.push(this.now());
     const run = this.runCheck(post)
       .catch((error) => logger.warn("room job check failed", { error: String(error) }))
-      .finally(() => this.inflight.delete(run));
-    this.inflight.add(run);
+      .finally(() => this.book.inflight.delete(run));
+    this.book.inflight.add(run);
   }
 
   /** "(+2 images, 1 file)": the check hears that something was attached, never what it is. */
@@ -543,8 +492,8 @@ export class RoomTasks extends EventEmitter {
         delete task.proposed;
         if (typeof parentTaskId === "string") task.parentTaskId = parentTaskId;
         this.gate(task, origin);
-        this.save(projectId, task);
-        this.route(projectId, task.id, true, !task.approval && !this.rules(projectId).askBeforeStarting);
+        this.book.save(projectId, task);
+        this.route(projectId, task.id, true, !task.approval && !this.book.rules(projectId).askBeforeStarting);
         return task;
       }
       throw new TaskError("That message is already a task.", 409);
@@ -610,20 +559,19 @@ export class RoomTasks extends EventEmitter {
       .roomTaskRows(projectId)
       .reduce((m, r) => Math.max(m, (JSON.parse(r.data) as RoomTask).createdAt), 0);
     const at = Math.max(this.now(), newest + 1);
-    const task: RoomTask = {
+    const task = newTask({
       id: o.reopen?.id ?? `task:${randomUUID()}`,
       messageId,
       text,
       title: taskTitle(text),
-      state: "waiting",
       ...(o.proposed ? { proposed: true } : {}),
       ...(o.parentTaskId ? { parentTaskId: o.parentTaskId } : {}),
       discussion,
       createdAt: o.reopen?.createdAt ?? at,
-      updatedAt: at,
-    };
+      at,
+    });
     if (!o.proposed) this.gate(task, o.origin ?? this.memberPosts.get(messageId));
-    this.save(projectId, task);
+    this.book.save(projectId, task);
     // A Member's Task without the start permission is routed (so the Owner sees where it would go) but does not start;
     // an @mention still names its Duck (reroute starts nothing while the approval is pending).
     if (o.direct) return this.actions.reroute(projectId, task, o.direct.duckId, o.direct.reason);
@@ -633,27 +581,9 @@ export class RoomTasks extends EventEmitter {
 
   // ---- starting at once, with limits ----
 
-  private rules(projectId: string): StartRules {
-    return this.o.settings?.(projectId) ?? { askBeforeStarting: false, maxWorkingDucks: DEFAULT_MAX_WORKING_DUCKS };
-  }
-
-  /**
-   * THE START SEAM. A Task has a destination when the router (routeFor today, a decider later) named a Duck for it.
-   * Anything that sets `suggestion` before this point plugs in; the person's own Go/New never reaches here.
-   */
-  private hasDestination(task: RoomTask): boolean {
-    if (task.routing?.kind === "hatch" && !task.suggestion) return true;
-    return !!task.suggestion?.duckId && !!this.o.store.duckRow(task.suggestion.duckId);
-  }
-
   /** A Duck finished, a setting changed or a Task was dropped: whoever is waiting in line may start now. */
   startWaiting(projectId?: string): void {
     this.line.startWaiting(projectId);
-  }
-
-  /** Starts what can start (in the background, never throwing into the caller). */
-  private startSoon(projectId: string): void {
-    this.line.startSoon(projectId);
   }
 
   // ---- routing (the decider) ----
@@ -704,25 +634,7 @@ export class RoomTasks extends EventEmitter {
     duck: DuckRow | null,
     session: SessionRow | null,
   ): TaskPlace | undefined {
-    const project = this.o.store.getProject(projectId);
-    if (!project || project.kind === "folder") return undefined;
-    const here = this.o.room.placeOf(session);
-    if (here && duck && this.streamScore(session!, tokens(text)) >= TASK_CONTINUE_SCORE) return here;
-    const branch = this.o.newBranch?.(projectId, text);
-    return branch ? { kind: "new", branch } : undefined;
-  }
-
-  /** How well a chat's stream (title, branch) and its last turns fit a task's words. */
-  private streamScore(session: SessionRow, want: Set<string>): number {
-    const ws = session.workspaceId ? this.o.store.getWorkspace(session.workspaceId) : null;
-    const named = tokens(`${session.title ?? ""} ${ws?.title ?? ""} ${ws?.branch.replace(/[-_/]+/g, " ") ?? ""}`);
-    const turns = this.o.room
-      .sessionTurns(session.id)
-      .slice(-4)
-      .map((t) => tokens(`${t.prompt} ${firstSentence(t.reply ?? "")}`));
-    let raw = 0;
-    for (const w of want) raw += named.has(w) ? 3 : turns.some((x) => x.has(w)) ? 1.5 : 0;
-    return raw;
+    return this.router.choosePlace(projectId, text, duck, session);
   }
 
   // ---- matching ----
@@ -812,9 +724,7 @@ export class RoomTasks extends EventEmitter {
     if (!me) return [];
     const out: Array<{ task: RoomTask; why: string; score: number }> = [];
     for (const task of this.list(projectId)) {
-      if (task.state !== "waiting" || task.approval || task.paused) continue;
-      if (task.claim && task.claim.status !== "denied" && task.claim.sessionId !== session.id) continue;
-      if (task.claim?.status === "denied" && task.claim.sessionId === session.id) continue;
+      if (!offerable(task, session.id)) continue;
       const hit = this.score(
         me.duck,
         me.session,
@@ -842,19 +752,8 @@ export class RoomTasks extends EventEmitter {
     const found = this.get(taskId);
     if (!found || found.projectId !== projectId) throw new TaskError("No such job in this pond.", 404);
     const task = found.task;
-    if (task.state !== "waiting") throw new TaskError("That task is no longer open.", 409);
-    if (task.approval) throw new TaskError("That task is waiting for the Owner's approval.", 409);
-    if (task.paused) throw new TaskError("That task is paused.", 409);
-    const c = task.claim;
-    if (c && c.sessionId === session.id) {
-      throw new TaskError(
-        c.status === "denied"
-          ? "The person said no to you taking this job."
-          : "You have already asked to take this job.",
-        409,
-      );
-    }
-    if (c && c.status !== "denied") throw new TaskError("Another chat has already asked to take this job.", 409);
+    const refused = refusal(task, "claim", { sessionId: session.id });
+    if (refused) throw refused;
     const hour = this.now() - 3_600_000;
     const recent = (this.claims.get(session.id) ?? []).filter((t) => t > hour);
     this.claims.set(session.id, recent);
@@ -863,15 +762,18 @@ export class RoomTasks extends EventEmitter {
     recent.push(this.now());
     const cleanEta = eta?.replace(/\s+/g, " ").trim().slice(0, 60);
     const duck = this.o.store.duckBySession(session.id);
-    task.claim = {
-      sessionId: session.id,
-      ...(duck ? { duckId: duck.id } : {}),
-      title: session.title ?? "Untitled",
-      ...(cleanEta ? { eta: cleanEta } : {}),
-      at: this.now(),
-      status: "asking",
-    };
-    return this.save(projectId, task);
+    apply(task, {
+      type: "claim",
+      claim: {
+        sessionId: session.id,
+        ...(duck ? { duckId: duck.id } : {}),
+        title: session.title ?? "Untitled",
+        ...(cleanEta ? { eta: cleanEta } : {}),
+        at: this.now(),
+        status: "asking",
+      },
+    });
+    return this.book.save(projectId, task);
   }
 
   // ---- the person's actions (room-task-act.ts) ----
@@ -910,7 +812,7 @@ export class RoomTasks extends EventEmitter {
     if (!hit) return false;
     if (!line.trim()) return true;
     hit.task.milestones = [...(hit.task.milestones ?? []), line].slice(-20);
-    this.save(hit.projectId, hit.task);
+    this.book.save(hit.projectId, hit.task);
     return true;
   }
 
@@ -921,7 +823,7 @@ export class RoomTasks extends EventEmitter {
     if ((hit.task.nextStep ?? null) === line) return true;
     if (line) hit.task.nextStep = line;
     else delete hit.task.nextStep;
-    this.save(hit.projectId, hit.task);
+    this.book.save(hit.projectId, hit.task);
     return true;
   }
 }
