@@ -3,7 +3,8 @@
 #
 # Builds origin/master in its OWN checkout (default ~/.squeak-release, kept warm between releases), so other chats'
 # unfinished edits never ride along and a release never waits for a clean working tree; then publishes:
-#   1. macos/scripts/release.sh   tests, app, DMG, Sparkle signature, appcast, release notes
+#   1. macos/scripts/release.sh   app, DMG, Sparkle signature, appcast, release notes (no tests: CI's `mac` check on
+#                                  the exact commit must be green before step 2; the release waits for it)
 #   2. GitHub release v<version>   notes, checksum and the DMG (`gh release upload --clobber`, once, over the slow uplink).
 #                                  The appcast enclosure is https://github.com/Sibhimanyu/squeak/releases/download/
 #                                  v<version>/Squeak-<version>.dmg: Pages no longer carries DMGs (three 66 MB ones made a
@@ -131,17 +132,7 @@ if [ -n "$LIVE" ]; then
     || { echo "$VERSION is not newer than the live $LIVE." >&2; exit 1; }
 fi
 
-# The Mac tests already passed in CI on this exact commit (the `mac` job): release.sh skips its own run, ~3 min with its
-# debug build. No run, a red one or one still going: it tests here as before.
-MAC_GREEN="$(gh api "repos/Sibhimanyu/squeak/commits/$BUILT_SHA/check-runs?check_name=mac" \
-  --jq '[.check_runs[] | select(.conclusion == "success")] | length' 2>/dev/null || echo 0)"
-if [ "${MAC_GREEN:-0}" -gt 0 ]; then
-  echo "Mac tests passed in CI for $COMMIT: not run again"
-  export SQUEAK_RELEASE_SKIP_TESTS=1
-else
-  echo "no green CI Mac run for $COMMIT: the tests run here"
-fi
-step "Build, test, DMG, appcast"
+step "Build, DMG, appcast"
 mkdir -p "$REL/macos/build"
 # The daemon the app embeds is compiled from this checkout (embed-daemon.sh runs its tsc): install when the lockfile changed.
 LOCKSUM="$(shasum -a 256 "$REL/package-lock.json" | cut -d' ' -f1)"
@@ -161,6 +152,28 @@ if [ "$DRY" = 1 ]; then
   echo "would create the GitHub release v$VERSION with $DMG (the appcast enclosure: $RELEASE_DL/v$VERSION/$DMG) and publish the appcast to Pages for $COMMIT. Built files are in $BUILD."
   exit 0
 fi
+
+# The tests are CI's: the `mac` check on this exact commit must be green before anything is published. The build above
+# ran meanwhile, so a release started right after a merge waits only for what CI has left. Red, cancelled or never
+# started: nothing is released.
+step "CI: the mac check on $COMMIT"
+WAITED=0
+while :; do
+  RUNS="$(gh api "repos/Sibhimanyu/squeak/commits/$BUILT_SHA/check-runs?check_name=mac" \
+    --jq '[.check_runs[] | .status + "/" + (.conclusion // "")] | join(" ")' 2>/dev/null)" || RUNS=""
+  case " $RUNS " in
+    *" completed/success "*) echo "green"; break ;;
+  esac
+  if [ -n "$RUNS" ] && ! grep -qE 'queued|in_progress|waiting|pending' <<<"$RUNS"; then
+    echo "CI's mac check on $COMMIT is not green ($RUNS). Nothing was released." >&2; exit 1
+  fi
+  if [ -z "$RUNS" ] && [ "$WAITED" -ge 300 ]; then
+    echo "No CI mac check for $COMMIT after 5 min (was it pushed to master?). Nothing was released." >&2; exit 1
+  fi
+  if [ "$WAITED" -ge 2700 ]; then echo "CI's mac check on $COMMIT still running after 45 min. Nothing was released." >&2; exit 1; fi
+  [ "$WAITED" = 0 ] && echo "waiting for CI (${RUNS:-not started yet})"
+  sleep 30; WAITED=$((WAITED + 30))
+done
 
 step "GitHub release v$VERSION"
 gh release create "v$VERSION" "$BUILD/$DMG.sha256" --repo Sibhimanyu/squeak --target "$BUILT_SHA" \
