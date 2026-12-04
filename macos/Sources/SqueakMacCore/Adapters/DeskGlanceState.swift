@@ -3,7 +3,7 @@ import Foundation
 /// What the desk's duck is doing, as `/state.deskGlance.mood` says (spec 27.1). The daemon decides; the Mac only maps it to
 /// an animation. A word this build does not know reads asleep, the calmest one.
 public enum DeskMood: String, Sendable, Equatable, CaseIterable {
-    case asleep, working, needsYou = "needs_you", offline, finished
+    case asleep, idle, working, needsYou = "needs_you", offline, finished
 }
 
 /// `/state.deskGlance`: the data the menu bar popout and the floating duck's popout draw (spec 27). The daemon groups and

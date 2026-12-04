@@ -1,6 +1,7 @@
 import AppKit
 import Observation
 import SqueakMacCore
+import SqueakIcons
 import SwiftUI
 
 /// A panel that can never take keyboard focus: not key, not main, so typing stays in the app the owner is using.
@@ -25,6 +26,9 @@ final class FloatingDuckController: NSObject {
     /// ⌃⌥H pressed while a full-screen app hides the duck: show it until the front app or Space changes.
     private var peeking = false
     private var observers: [NSObjectProtocol] = []
+    /// Bumped when the person looks (clicks the duck): the view stops hopping until something new needs them.
+    private(set) var seenCount = 0
+    func looked() { seenCount += 1 }
 
     func start(model: AppModel) {
         guard !model.demoMode, !model.captureMode else { return }
@@ -55,7 +59,7 @@ final class FloatingDuckController: NSObject {
         guard let model, !model.demoMode, !model.captureMode else { return }
         let visible = DuckVisibility.isVisible(
             fullScreenFront: peeking ? false : Self.frontmostIsFullScreen(),
-            needsYou: model.attentionCount > 0, userHidden: !isEnabled)
+            needsYou: (model.deskGlance?.needsYou.count ?? 0) > 0, userHidden: !isEnabled)
         if visible { show() } else { hide() }
     }
 
@@ -85,7 +89,7 @@ final class FloatingDuckController: NSObject {
 
     private func track(model: AppModel) {
         withObservationTracking {
-            _ = model.attentionCount
+            _ = model.deskGlance?.needsYou.count
         } onChange: { [weak self, weak model] in
             Task { @MainActor in
                 guard let self, let model else { return }
@@ -139,7 +143,7 @@ final class FloatingDuckController: NSObject {
         p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         p.setAccessibilityLabel("Squeak floating duck")
         let content = FloatingDuckHostingView(rootView: FloatingDuckView(controller: self).environment(model).environment(PondsModel.shared).environment(ArtifactsStore.shared).environment(HistoryModel.shared).environment(PondRoomStore.shared).environment(model.settings).environment(model.updates).environment(model.voice))
-        content.onClick = { MenuBarController.shared.toggle() }
+        content.onClick = { [weak self] in self?.looked(); MenuBarController.shared.toggle() }
         content.onDragEnded = { [weak self, weak p] in
             if let p { self?.savePosition(p.frame.origin) }
         }
@@ -234,25 +238,25 @@ private final class FloatingDuckHostingView<Content: View>: NSHostingView<Conten
 
 private struct FloatingDuckView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let controller: FloatingDuckController
+    /// Timing and which sprite live in `DuckMachine` (SqueakMacCore); this view only animates what it says.
+    @State private var machine = DuckMachine()
+    /// A hop is playing: the timeline only runs for that second.
+    @State private var hopping = false
 
-    private var mood: String {
-        guard model.isConnected else { return "duck-offline.png" }
-        if model.attentionCount > 0 { return "duck-needs_you.png" }
-        if model.count(.working) > 0 || model.awake != nil { return "duck-working.png" }
-        return "duck-asleep.png"
-    }
+    /// The daemon's mood word (`/state.deskGlance.mood`); offline when the daemon cannot be reached at all.
+    private var mood: DeskMood { DuckMachine.effectiveMood(model.deskGlance, connected: model.isConnected) }
+    private var needsYou: Int { model.deskGlance?.needsYou.count ?? 0 }
+    private struct Feed: Hashable { var mood: DeskMood; var count: Int }
 
     var body: some View {
         Button {
+            controller.looked()
             MenuBarController.shared.toggle()
         } label: {
-            Group {
-                if let image = BrandAssets.moodImage(mood) {
-                    Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
-                } else {
-                    DuckMark(width: 80)
-                }
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animating)) { context in
+                duck(at: context.date)
             }
             .frame(width: 88, height: 88)
             .contentShape(Rectangle())
@@ -260,6 +264,8 @@ private struct FloatingDuckView: View {
         .buttonStyle(.squeakPlain)
         .help("Click to open Squeak’s session menu. Drag to move the duck.")
         .accessibilityLabel(accessibilityLabel)
+        .task(id: Feed(mood: mood, count: needsYou)) { await follow() }
+        .onChange(of: controller.seenCount) { machine.markSeen() }
         .squeakContextMenu {
             Button(controller.isEnabled ? "Hide Floating Duck" : "Show Floating Duck") { controller.toggle() }
             Divider()
@@ -268,11 +274,100 @@ private struct FloatingDuckView: View {
         }
     }
 
+    /// Only moods that move need a timeline; a hop needs one just while it plays.
+    private var animating: Bool {
+        if reduceMotion { return false }
+        switch mood {
+        case .idle, .working, .finished: return true
+        case .needsYou: return hopping
+        case .asleep, .offline: return false
+        }
+    }
+
+    /// Feeds the machine and plays each hop it schedules (arrival, then every 30 s until seen).
+    private func follow() async {
+        machine.update(mood: mood, needsYouCount: needsYou, now: Date())
+        while !Task.isCancelled {
+            if machine.takeHop(now: Date()), !reduceMotion {
+                hopping = true
+                try? await Task.sleep(for: .seconds(DuckMachine.hopDuration + 0.1))
+                hopping = false
+            }
+            guard let next = machine.nextHop(now: Date()) else { return }
+            try? await Task.sleep(for: .seconds(max(0.1, next.timeIntervalSinceNow)))
+        }
+    }
+
+    private func duck(at date: Date) -> some View {
+        let pose = machine.pose(now: date, reduceMotion: reduceMotion)
+        let frame = DuckMotion.frame(
+            pose.motion, t: date.timeIntervalSinceReferenceDate, glyphTime: TideMotion.clock(date),
+            sinceHop: machine.hopStartedAt.map { date.timeIntervalSince($0) }, blinks: pose.blinks)
+        return ZStack {
+            // One sprite at a time; a change cross-fades (the whole of Reduce Motion).
+            sprite(pose.sprite, frame: frame, dimmed: pose.dimmed)
+                .id(pose.sprite)
+                .transition(.opacity)
+            if let badge = pose.badge { Badge(count: badge) }
+        }
+        .animation(Motion.standard, value: pose.sprite)
+    }
+
+    @ViewBuilder
+    private func sprite(_ sprite: DuckMoodSprite, frame: DuckFrame, dimmed: Bool) -> some View {
+        Group {
+            if let image = BrandAssets.moodImage(sprite.rawValue) {
+                Image(nsImage: image).resizable().interpolation(.high).scaledToFit()
+            } else {
+                DuckMark(width: 80)
+            }
+        }
+        .frame(width: 80, height: 80)
+        .overlay(alignment: .topLeading) {
+            // Blink: the mock's lid, an eye-sized ellipse in the duck's own yellow, shut over the eye.
+            if frame.blink > 0 {
+                Ellipse().fill(Color(red: 1, green: 0.824, blue: 0.169))
+                    .frame(width: 80 * 0.076, height: 80 * 0.048)
+                    .scaleEffect(y: frame.blink)
+                    .offset(x: 80 * 0.616, y: 80 * 0.332)
+            }
+        }
+        .saturation(dimmed ? 0 : 1)
+        .brightness(dimmed ? -0.2 : 0)
+        .opacity(dimmed ? 0.7 : 1)
+        .overlay(alignment: .bottom) {
+            ForEach(Array(frame.ripples.enumerated()), id: \.offset) { _, p in
+                Ellipse().stroke(Theme.working, lineWidth: 2)
+                    .frame(width: 80 * 0.76, height: 80 * 0.12)
+                    .scaleEffect(0.6 + 0.65 * p)
+                    .opacity(0.7 * (1 - p))
+            }
+        }
+        .scaleEffect(x: frame.scaleX, y: frame.scaleY, anchor: UnitPoint(x: 0.5, y: 0.9))
+        .rotationEffect(.degrees(frame.rotation), anchor: UnitPoint(x: 0.5, y: 0.9))
+        .offset(y: frame.offsetY)
+    }
+
     private var accessibilityLabel: String {
-        let count = model.attentionCount
+        let count = needsYou
         if count > 0 { return "Squeak duck; \(count) \(count == 1 ? "chat" : "chats") waiting for you. Open the session menu." }
-        let working = model.count(.working)
+        let working = model.deskGlance?.working.reduce(0) { $0 + $1.ducks.count } ?? 0
         return working > 0 ? "Squeak duck; \(working) \(working == 1 ? "chat" : "chats") working. Open the session menu." : "Squeak duck. Open the session menu."
+    }
+}
+
+/// The needs-you count (mock: a `warning` capsule at the duck's top right, digits in the on-warning ink).
+private struct Badge: View {
+    let count: Int
+    var body: some View {
+        Text("\(count)")
+            .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+            .foregroundStyle(Color(red: 0.094, green: 0.098, blue: 0.106))
+            .padding(.horizontal, 6)
+            .frame(minWidth: 20, minHeight: 20)
+            .background(Theme.warning, in: Capsule())
+            .overlay(Capsule().strokeBorder(.black.opacity(0.25), lineWidth: 2))
+            .offset(x: 34, y: -34)
     }
 }
 

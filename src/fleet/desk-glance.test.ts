@@ -137,9 +137,9 @@ describe("deskGlanceOf", () => {
 describe("deskMoodOf", () => {
   const duck = (active: FleetSession[], attention: AttentionItem[] = []) => deriveDuckState(active, attention, NOW);
 
-  it("maps the daemon's mood to the five desk moods", () => {
+  it("maps the daemon's mood to the six desk moods", () => {
     expect(deskMoodOf(duck([]), true)).toBe("asleep");
-    expect(deskMoodOf(duck([session("i", { state: "idle" })]), true)).toBe("asleep");
+    expect(deskMoodOf(duck([session("i", { state: "idle" })]), true)).toBe("idle");
     expect(deskMoodOf(duck([session("w")]), true)).toBe("working");
     expect(deskMoodOf(duck([session("f", { state: "finished" })], [finished("f")]), true)).toBe("finished");
     expect(deskMoodOf(duck([session("n", { state: "awaiting_approval" })]), true)).toBe("needs_you");
@@ -154,6 +154,12 @@ describe("deskMoodOf", () => {
   it("rides on the glance", () => {
     expect(deskGlanceOf(input([session("w")], { hostReachable: false })).mood).toBe("offline");
     expect(deskGlanceOf(input([session("w")])).mood).toBe("working");
+  });
+
+  it("keeps idle (awake, nothing running) apart from asleep (nothing open)", () => {
+    expect(deskGlanceOf(input([session("i", { state: "idle" })])).mood).toBe("idle");
+    expect(deskGlanceOf(input([session("i", { state: "idle" })], { hostReachable: false })).mood).toBe("offline");
+    expect(deskGlanceOf(input([])).mood).toBe("asleep");
   });
 });
 

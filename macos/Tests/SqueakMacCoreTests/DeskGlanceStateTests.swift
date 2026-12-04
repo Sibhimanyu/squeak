@@ -35,7 +35,7 @@ private func fixture() throws -> Data {
     }
 
     @Test func everyMoodWordDecodesAndAnUnknownOneReadsAsleep() throws {
-        for (word, mood) in [("asleep", DeskMood.asleep), ("working", .working), ("needs_you", .needsYou), ("offline", .offline), ("finished", .finished)] {
+        for (word, mood) in [("asleep", DeskMood.asleep), ("idle", .idle), ("working", .working), ("needs_you", .needsYou), ("offline", .offline), ("finished", .finished)] {
             let g = try JSONDecoder().decode(DeskGlanceState.self, from: Data(#"{"mood":"\#(word)"}"#.utf8))
             #expect(g.mood == mood)
         }
