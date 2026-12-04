@@ -189,9 +189,17 @@ private struct PondItemComposer: View {
         guard let sessionId = message.target.sessionId else { return "\(message.target.name) has no chat yet." }
         switch message.route {
         case .direct:
-            // Straight into the Duck's chat, as typing in its own composer does (words only: pictures take the Room route).
+            // Straight into the Duck's chat, as typing in its own composer does .
             guard let session = duckSession(message.target) else { return "\(message.target.name)\u{2019}s chat isn\u{2019}t available." }
-            let text = message.text
+            // Pictures go the way the chat composer's do: saved in the chat's folder, named in the message (`ImageAttachments`).
+            var text = message.text
+            if !message.attachments.isEmpty {
+                let images = message.attachments.compactMap { a in ImageAttachments.kind(of: a.data).map { PreparedImage(data: a.data, ext: $0) } }
+                do {
+                    let refs = try ImageAttachments.save(images, into: session.cwd ?? "")
+                    text = ImageAttachments.compose(text, refs: refs)
+                } catch { return (error as? ImageAttachmentError)?.errorDescription ?? "Squeak couldn\u{2019}t save the image." }
+            }
             Task { _ = await model.send(text, to: session.key) }
         case .room, .none:
             // A Member's message is words only for now (the Room's rule): pictures and files stay on the Mac they were attached on.

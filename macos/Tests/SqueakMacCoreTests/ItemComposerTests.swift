@@ -220,9 +220,19 @@ struct ItemComposerTests {
         #expect(!s.canSend && s.send() == nil && s.disabledReason == "You can read but not send.")
     }
 
-    @Test func attachmentsTakeTheRoomWayEvenWhereDirectIsAllowed() {
+    @Test func attachmentsNeverChangeTheRoute() {
         var s = routed(owner, text: "")
+        s.updateAttachments { $0.finishImage(PreparedImage(data: Data([0x89, 0x50, 0x4E, 0x47]), ext: "png"), name: "a.png") }
+        #expect(s.route == .direct && s.canSend && s.send()?.route == .direct && s.send()?.attachments.count == 1)
+        var room = routed(memberRoom, text: "")
+        room.updateAttachments { $0.addFile(name: "n.txt", data: Data([1])) }
+        #expect(room.route == .room && room.canSend)
+    }
+
+    @Test func aFileCannotGoDirectSoSendSaysWhyInsteadOfReRouting() {
+        var s = routed(owner, text: "look")
         s.updateAttachments { $0.addFile(name: "n.txt", data: Data([1])) }
-        #expect(s.route == .room && s.send()?.route == .room)
+        #expect(s.route == .direct && !s.canSend && s.send() == nil)
+        #expect(s.disabledReason?.hasPrefix("Files can") == true)
     }
 }

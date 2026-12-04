@@ -171,12 +171,8 @@ public struct ItemComposerState: Sendable, Equatable {
         self.host = host; self.target = target; self.chips = chips; self.can = can
     }
 
-    /// The route this send takes. The direct chat send carries words only, so a message with pictures or files goes the
-    /// Room way (which stores them for the Duck) even where `message-duck` is allowed.
-    public var route: ItemComposerRoute {
-        let base = ItemComposerRoute.of(can)
-        return base == .direct && !attachments.isEmpty ? .room : base
-    }
+    /// The route this send takes: the daemon's word, never changed by what is attached (a message lands where the line says).
+    public var route: ItemComposerRoute { ItemComposerRoute.of(can) }
 
     // MARK: Attachments (the Room composer's list, unchanged)
 
@@ -207,6 +203,10 @@ public struct ItemComposerState: Sendable, Equatable {
         }
         if ItemComposerRoute.of(can) == .none {
             return can.reason(.postRoom) ?? can.reason(.messageDuck) ?? "You can read this Pond but not send in it."
+        }
+        // The Duck's own chat carries pictures (saved in its folder, named in the message) but not other files.
+        if route == .direct, !attachments.files.isEmpty {
+            return "Files can\u{2019}t go straight into a chat yet: remove them, or attach pictures only."
         }
         if dictating { return "Dictation is still listening." }
         if attachments.preparing > 0 { return "Pictures are still being read." }
