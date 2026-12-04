@@ -100,4 +100,49 @@ import Testing
         #expect(step.effects.leaveDuck); #expect(step.opensPond)
         #expect(nav.page(of: "A") == .room)
     }
+
+    // MARK: The route as the app wires it: pages from `PondNavigation`, the open item read from the tab store the Navigator fronts.
+
+    @Test func openItemThenSwitchPondAndBackRestoresTheItem() {
+        var nav = PondNavigation()
+        var store = TabStore()
+        store.openPondItem(notebook, in: "A")
+        _ = nav.send(.switchTo(.room), pond: "B", live: nav.centre(pond: "B", item: store.currentPondItem("B")))
+        #expect(nav.centre(pond: "B", item: store.currentPondItem("B")).shows == .page(.room))
+        let back = nav.centre(pond: "A", item: store.currentPondItem("A"))
+        #expect(back.shows == .item(notebook))
+        #expect(back.page == .dashboard)
+    }
+
+    @Test func closingTheCurrentTabPicksTheNeighbourAndEscKeepsTheRest() {
+        var nav = PondNavigation()
+        var store = TabStore()
+        let a = TabItem.file("a.md"), b = TabItem.file("b.md")
+        store.openPondItem(a, in: "A"); store.openPondItem(b, in: "A")
+        let closed = store.closeCurrentPondItem(in: "A")
+        #expect(closed)
+        #expect(nav.centre(pond: "A", item: store.currentPondItem("A")).shows == .item(a))
+        let live = nav.centre(pond: "A", item: store.currentPondItem("A"))
+        let step = nav.send(.escape, pond: "A", live: live)
+        #expect(step.effects.deselectItem)
+        store.deselectPondItem(in: "A")
+        #expect(store.pondItems("A") == [a])
+        #expect(nav.centre(pond: "A", item: store.currentPondItem("A")).shows == .page(.dashboard))
+    }
+
+    @Test func openDuckThenEscGoesToTheRoomAndWayBackCrossesPonds() {
+        var nav = PondNavigation()
+        var origins = PondOriginStack()
+        _ = nav.send(.deepLink(duck: "d1"), pond: "A", live: nav.centre(pond: "A"))
+        let open = nav.centre(pond: "A", duck: "d1")
+        let step = nav.send(.escape, pond: "A", live: open)
+        #expect(step.effects.page == .room)
+        #expect(nav.page(of: "A") == .room)
+        origins.opened(tab: "t1", pond: "A", page: .room)
+        let origin = origins.closed(tab: "t1")
+        #expect(origin?.pond == "A" && origin?.page == .room)
+        _ = nav.send(.goBack(to: .dashboard), pond: "A", live: nav.centre(pond: "A"))
+        #expect(nav.page(of: "A") == .dashboard)
+        #expect(nav.page(of: "B") == .dashboard)
+    }
 }

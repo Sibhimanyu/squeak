@@ -20,7 +20,7 @@ import SqueakMacCore
     func strip(place: DuckRowPlace, store: TabStore, newDuck: Bool = false) -> PondWorkspaceStrip {
         PondWorkspaceStrip(
             roster: RoomRoster.roster(roster.list, threads: threads),
-            place: newDuck ? .dashboard : place, items: store.pondItems(project.id), current: newDuck ? nil : store.currentPondItem(project.id))
+            place: newDuck ? .dashboard : place, items: store.pondItems(project.id), current: newDuck ? nil : Navigator.shared.item(of: pond))
     }
 }
 
@@ -40,27 +40,12 @@ extension AppModel {
     }
 
     @discardableResult
-    func openPondItem(_ item: TabItem) -> Bool {
-        guard let workspace = pondWorkspace else { return false }
-        let afterDuck = location.chatKey != nil
-        updatePondItems(in: workspace.project.id) {
-            $0.openPondItem(item, in: workspace.project.id, afterDuck: afterDuck)
-        }
-        RailRecentStore.shared.note(item, in: workspace.project.id)
-        RailPopoverState.shared.close()
-        return true
-    }
+    func openPondItem(_ item: TabItem) -> Bool { Navigator.shared.openItem(item) }
 
-    func closePondItem(_ item: TabItem) {
-        guard let workspace = pondWorkspace else { return }
-        let wasCurrent = tabStore.currentPondItem(workspace.project.id) == item
-        if let tool = item.railTool { RailPopoverState.shared.tabClosed(tool) }
-        updatePondItems(in: workspace.project.id) { $0.closePondItem(item, in: workspace.project.id) }
-        if wasCurrent { returnToParent(of: item, pond: workspace.pond) }
-    }
+    func closePondItem(_ item: TabItem) { Navigator.shared.closeItem(item) }
 
     /// Closing a Duckling's tab shows its parent Duck's chat again.
-    private func returnToParent(of item: TabItem, pond: String) {
+    func returnToParent(of item: TabItem, pond: String) {
         guard let source = item.ducklingSource, let key = SessionKey(stringValue: source.session), session(key) != nil else { return }
         openFromPond(key, pond: pond, page: Navigator.shared.page(of: pond))
     }
@@ -80,8 +65,7 @@ extension AppModel {
             openFromPond(ref.session, pond: pond, page: page)
         })
         if !opened, selectedSession?.key != ref.session { openFromPond(ref.session, pond: pond, page: page) }
-        updatePondItems(in: workspace.project.id) { $0.openPondItem(tab, in: workspace.project.id) }
-        RailPopoverState.shared.close()
+        Navigator.shared.openDucklingItem(tab, pond: workspace.project.id)
         return true
     }
 
@@ -94,30 +78,22 @@ extension AppModel {
         guard let parent = session(ref.session), let pond = PondsModel.shared.key(of: parent), let workspace = PondWorkspace(pond: pond) else {
             return DockStore.shared.ducklings.selected[DockStore.shared.ducklings.zone(of: ref) ?? .centre] == ref
         }
-        return tabStore.currentPondItem(workspace.project.id)?.ducklingSource.map { $0.session == ref.session.stringValue && $0.task == ref.taskId } == true
+        return Navigator.shared.item(of: pond)?.ducklingSource.map { $0.session == ref.session.stringValue && $0.task == ref.taskId } == true
     }
 
     /// Esc on a Duckling's tab: back to the chat of the Duck that started it.
     func escapeCentre(pond: String) {
-        let item = PondWorkspace(pond: pond).flatMap { tabStore.currentPondItem($0.project.id) }
+        let item = Navigator.shared.item(of: pond)
         Navigator.shared.send(.escape, pond: pond, openDuck: { _ in
             if let item { returnToParent(of: item, pond: pond) }
         })
     }
 
     /// Return to the Pond page or Duck underneath and keep the item open.
-    func leavePondItem(pond: String) {
-        guard let workspace = PondWorkspace(pond: pond), tabStore.currentPondItem(workspace.project.id) != nil else { return }
-        updatePondItems(in: workspace.project.id) { $0.deselectPondItem(in: workspace.project.id) }
-    }
+    func leavePondItem(pond: String) { Navigator.shared.deselectItem(pond: pond) }
 
     @discardableResult
-    func closeCurrentPondItem() -> Bool {
-        guard let workspace = pondWorkspace else { return false }
-        guard let item = tabStore.currentPondItem(workspace.project.id) else { return true }
-        closePondItem(item)
-        return true
-    }
+    func closeCurrentPondItem() -> Bool { Navigator.shared.closeCurrentItem() }
 
     func selectPondTab(_ tab: TabItem, in workspace: PondWorkspace, strip: PondWorkspaceStrip) {
         if tab.kind == .duck {

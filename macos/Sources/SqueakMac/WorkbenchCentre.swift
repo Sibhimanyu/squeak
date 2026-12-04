@@ -112,7 +112,7 @@ struct WorkbenchCentre: View {
         // The chat layer's own files: the chat's workspace, also while a creation page covers it.
         let bodyFiles = showingCompose ? bodyChat?.cwd.flatMap { $0.isEmpty ? nil : model.filesModel(root: $0) } : files
         let workspace = shell.flatMap { pondsModel.key(of: $0) }.flatMap { PondWorkspace(pond: $0) }
-        let item = model.location.chatKey == nil ? nil : workspace.flatMap { model.tabStore.currentPondItem($0.project.id) }
+        let item = model.location.chatKey == nil ? nil : workspace.flatMap { Navigator.shared.item(of: $0.pond) }
         VStack(spacing: 0) {
             if let shell, duckView, let workspace {
                 // New layout: the one top bar is above (WorkbenchCentre); a selected Duck adds one subheader and the Pond-coloured

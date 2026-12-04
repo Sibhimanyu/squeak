@@ -137,4 +137,17 @@ import Testing
             }
         }
     }
+
+    /// A pond's open item is read from the tab store by the Navigator only (`Navigator.item(of:)`); everything else reads the
+    /// centre (`Navigator.centre`, `Screen.centre`) or asks the Navigator.
+    @Test func onlyTheNavigatorReadsTheCurrentPondItem() throws {
+        let e = FileManager.default.enumerator(at: Self.root, includingPropertiesForKeys: nil)
+        let files = (e?.allObjects as? [URL] ?? []).filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Navigator.swift" }
+        var found: [String] = []
+        for f in files {
+            let text = try String(contentsOf: f, encoding: .utf8)
+            for (n, line) in Self.code(text) where line.contains("currentPondItem") { found.append("\(f.lastPathComponent):\(n)") }
+        }
+        #expect(found.isEmpty, "read the open item through Navigator.item(of:): \(found)")
+    }
 }

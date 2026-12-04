@@ -191,7 +191,7 @@ final class AppModel {
             let workspace = PondWorkspace(pond: pond)
             return ScreenInputs.PondFacts(
                 hasWorkspace: workspace != nil, hasDuckRow: DuckAvatarRowView.isAvailable(pond: pond, in: PondsModel.shared),
-                page: Navigator.shared.page(of: pond), item: workspace.flatMap { tabStore.currentPondItem($0.project.id) })
+                page: Navigator.shared.page(of: pond), item: Navigator.shared.item(of: pond))
         }
         let inputs = ScreenInputs(base: baseLocation, artifactLayer: location.isArtifact, focusPond: focusPond, chat: chat, facts: facts)
         if let c = screenCache, c.inputs == inputs { return c.screen }
@@ -889,8 +889,8 @@ final class AppModel {
     private var chatLook: ChatLook {
         if captureMode { return ChatLook(centreChat: lastChat?.stringValue, windowKey: true, nearBottom: true) }
         var itemOpen = false
-        if let s = selectedSession, let pond = PondsModel.shared.key(of: s), let workspace = PondWorkspace(pond: pond) {
-            itemOpen = tabStore.currentPondItem(workspace.project.id) != nil
+        if let s = selectedSession, let pond = PondsModel.shared.key(of: s) {
+            itemOpen = Navigator.shared.item(of: pond) != nil
         }
         return ChatLook.make(
             locationChat: location.chatKey?.stringValue, loadedChat: lastChat?.stringValue, centreItemOpen: itemOpen,
@@ -1395,9 +1395,7 @@ final class AppModel {
         case .open(let tab):
             if let workspace {
                 let afterDuck = pondWorkspace?.project.id == workspace.project.id && location.chatKey != nil
-                updatePondItems(in: workspace.project.id) {
-                    $0.openPondItem(.pondFile(root: cwd, path: tab), in: workspace.project.id, focus: false, afterDuck: afterDuck)
-                }
+                Navigator.shared.addItemInBackground(.pondFile(root: cwd, path: tab), pond: workspace.project.id, afterDuck: afterDuck)
                 return .opened
             }
             showConversationWindow()
