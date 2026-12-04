@@ -185,9 +185,9 @@ export interface PondStreamWire {
 
 /**
  * What the desk's duck is doing (spec 27, slice 27.1): the one mood value `/state.deskGlance.mood` carries. `offline`
- * is the daemon's own session host being unreachable; a Mac that cannot reach the daemon at all draws offline itself.
+ * is the daemon's own session host being unreachable; `idle` is awake with nothing running, `asleep` nothing open at all; a Mac that cannot reach the daemon at all draws offline itself.
  */
-export type DeskMood = "asleep" | "working" | "needs_you" | "offline" | "finished";
+export type DeskMood = "asleep" | "idle" | "working" | "needs_you" | "offline" | "finished";
 
 /** One Duck waiting on the person, in the daemon's Needs-you order (`needsYouOrder`). */
 export interface DeskNeedsYouWire {
