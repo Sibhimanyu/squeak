@@ -20,11 +20,11 @@ import Testing
         #expect(PondDashboardHeader.make(.init(role: .member, checkWorkLine: "  ").asDaemon()).checkWorkLine == nil)
     }
 
-    @Test func theHeaderDrawsNoCheckWorkLineAndHoldsNoSentenceOfItsOwn() throws {
+    @Test func theViewReadsTheCheckWorkLineFromThePlanAndHoldsNoSentenceOfItsOwn() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("Sources/SqueakMac/Ponds")
         let text = try String(contentsOf: dir.appendingPathComponent("PondDashboard.swift"), encoding: .utf8)
-        #expect(!text.contains("checkWorkLine"))
+        #expect(text.contains("plan.checkWorkLine"))
         #expect(!text.contains("No tests found") && !text.contains("Ducks can check"))
     }
 

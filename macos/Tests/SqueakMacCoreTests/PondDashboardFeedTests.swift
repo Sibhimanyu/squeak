@@ -198,10 +198,56 @@ import Testing
         #expect(rows[1].avatars.count == 3 && rows[1].moreAvatars == 1)
         #expect(rows[1].detailParts(now: now) == ["+142 \u{2212}38"])
         #expect(rows.map(\.isClickable) == [true, true, false])
+    }
 
-        let facts = [rows[1].id: StreamRailFacts(ahead: 4, pullRequest: .init(number: 123, state: "open", checks: "checks passing"), uncommittedFiles: 7)]
-        let withFacts = PondStreamsRail.rows(streams, roster: [], facts: facts)[1]
-        #expect(withFacts.detailParts(now: now) == ["\u{2191}4 ahead of main", "PR #123 open \u{00B7} checks passing", "7 files uncommitted", "+142 \u{2212}38"])
+    @Test func theRailDrawsTheDaemonsStreamFactsAndNothingElse() {
+        let streams = [PondStream(id: "w1", name: "Hong Kong", added: 142, removed: 38, lastActiveAt: now, aheadOfBase: 4, dirtyFiles: 7,
+                                  pr: StreamPullRequest(number: 123, state: .open, checks: .passing))]
+        let row = PondStreamsRail.rows(streams, roster: [])[0]
+        #expect(row.aheadOfBase == 4 && row.dirtyFiles == 7 && row.pr?.number == 123)
+        #expect(row.detailParts(now: now) == ["\u{2191}4 ahead of main", "PR #123 open \u{00B7} checks passing", "7 files uncommitted", "+142 \u{2212}38"])
+        let merged = PondStream(id: "w2", name: "w2", aheadOfBase: 0, dirtyFiles: 1, pr: StreamPullRequest(number: 9, state: .merged, checks: .passing))
+        #expect(PondStreamsRail.rows([merged], roster: [])[0].detailParts(now: now) == ["PR #9 merged", "1 file uncommitted"])
+        let none = PondStream(id: "w3", name: "w3", pr: StreamPullRequest(number: 5, state: .open, checks: .none))
+        #expect(PondStreamsRail.rows([none], roster: [])[0].detailParts(now: now) == ["PR #5 open"])
+        let failing = PondStream(id: "w4", name: "w4", pr: StreamPullRequest(number: 6, state: .open, checks: .failing))
+        #expect(PondStreamsRail.rows([failing], roster: [])[0].detailParts(now: now) == ["PR #6 open \u{00B7} checks failing"])
+    }
+
+    @Test func theLeftoversRowShowsOnlyWhenTheDaemonCountsSome() {
+        #expect(StreamLeftovers.of([PondStream(id: "main", isMain: true)]) == nil)
+        let main = PondStream(id: "main", isMain: true, landedLeftovers: 3)
+        let leftovers = StreamLeftovers.of([main, PondStream(id: "w", name: "w")])
+        #expect(leftovers?.count == 3 && leftovers?.line == "3 merged leftovers")
+        #expect(leftovers?.confirmTitle == "Remove 3 merged copies?")
+        #expect(StreamLeftovers.of([PondStream(id: "main", isMain: true, landedLeftovers: 1)])?.line == "1 merged leftover")
+        #expect(StreamLeftovers.of([PondStream(id: "main", isMain: true, landedLeftovers: 1)])?.confirmTitle == "Remove 1 merged copy?")
+        #expect(StreamLeftovers.confirmMessage == "Only clean copies with no chat are removed; their work is already on origin/main.")
+    }
+
+    @Test func theCleanUpResultSaysWhatWasRemovedAndWhyTheRestStayed() throws {
+        let answer = #"{"removed":["a","b"],"skipped":[{"branch":"c","reason":"a chat is running in it"}]}"#
+        let result = try JSONDecoder().decode(StreamCleanResult.self, from: Data(answer.utf8))
+        #expect(result.lines == ["Removed 2 merged copies.", "c: a chat is running in it"])
+        #expect(StreamCleanResult(removed: ["a"]).text == "Removed 1 merged copy.")
+        #expect(StreamCleanResult().text == "Nothing to remove.")
+        #expect(StreamCleanResult(skipped: [.init(branch: "x", reason: "it has uncommitted changes")]).lines == ["Nothing was removed.", "x: it has uncommitted changes"])
+        let odd = try JSONDecoder().decode(StreamCleanResult.self, from: Data(#"{"removed":[1,"k"],"skipped":[{"nope":1}]}"#.utf8))
+        #expect(odd.removed == ["k"] && odd.skipped.isEmpty)
+    }
+
+    @Test func aDonePostShowsTheStreamAndPullRequestItRecorded() {
+        let streams = [PondStream(id: "w1", name: "Hong Kong", branch: "hk", ducks: ["d1", "d2"]), PondStream(id: "w2", name: "other", ducks: ["d1"])]
+        var recorded = post(1, "Shipped", duck: "d1")
+        recorded.streamId = "w1"; recorded.pr = 42
+        var gone = post(2, "Old", duck: "d1")
+        gone.streamId = "w9"; gone.branch = "old-branch"
+        var main = post(3, "On main", duck: "d1")
+        main.streamId = "main"; main.branch = "main"
+        let rows = Dictionary(uniqueKeysWithValues: PondRecentlyDone.build([recorded, gone, main], streams: streams).map { ($0.headline, $0) })
+        #expect(rows["Shipped"]?.streamChip == "Hong Kong" && rows["Shipped"]?.prChip == "PR #42")
+        #expect(rows["Old"]?.streamChip == "old-branch" && rows["Old"]?.prChip == nil)
+        #expect(rows["On main"]?.streamChip == "Main")
     }
 
     @Test func aStreamWithNothingToSayFallsBackToItsLastActivity() {

@@ -35,6 +35,10 @@ struct PondHomeView: View {
     @State private var askReasonOpen = false
     /// The Stream whose Ducks popover is open (a Streams rail row).
     @State private var streamOpen: String?
+    /// The merged-leftovers clean-up: the confirm dialog, the run, and what it answered (shown a few seconds).
+    @State private var confirmClean = false
+    @State private var cleaning = false
+    @State private var cleanResult: StreamCleanResult?
     /// The Recently done rows expanded to their Details.
     @State private var detailsOpen: Set<String> = []
 
@@ -159,6 +163,10 @@ struct PondHomeView: View {
                     Text(verbatim: project).font(Typo.title).foregroundStyle(Theme.ink).lineLimit(1).truncationMode(.tail)
                         .accessibilityAddTraits(.isHeader)
                     chipRow(p.plan)
+                    // What a Duck can check its work with here: the daemon's sentence, a property of the Pond (no control).
+                    if let line = p.plan.checkWorkLine {
+                        Text(verbatim: line).font(Typo.meta).foregroundStyle(Theme.ink.opacity(0.7)).lineLimit(1).truncationMode(.tail)
+                    }
                 }
                 Spacer(minLength: 12)
                 buttons(p)
@@ -458,6 +466,7 @@ struct PondHomeView: View {
                                     Text(verbatim: row.who).font(Typo.meta).foregroundStyle(Theme.muted)
                                     Text(verbatim: row.when()).font(Typo.meta).foregroundStyle(Theme.subtle)
                                     if let chip = row.streamChip { StreamChip(text: chip) }
+                                    if let pr = row.prChip { PullRequestChip(text: pr) }
                                 }
                             }
                             Spacer(minLength: 8)
@@ -551,8 +560,8 @@ struct PondHomeView: View {
         }
     }
 
-    /// Each Stream is one button: its Ducks open in a popover anchored to the row. The row has room for the daemon's ahead, PR and
-    /// uncommitted fields (`StreamRailFacts`): `detailParts` draws whichever are there.
+    /// Each Stream is one button: its Ducks open in a popover anchored to the row. The row's second line is the daemon's ahead, PR
+    /// and uncommitted fields (`PondStreamRailRow.detailParts`); the end of the card offers to clean up merged leftovers.
     private func streamsCard(_ p: Page) -> some View {
         card("Streams", count: p.streams.count, icon: .waves) {
             VStack(spacing: 0) {
@@ -560,7 +569,46 @@ struct PondHomeView: View {
                     if i > 0 { Divider().overlay(Theme.line) }
                     streamRow(row, wire: p.wire.first { $0.id == row.id })
                 }
+                if let leftovers = StreamLeftovers.of(p.wire) { leftoversRow(leftovers) }
             }
+        }
+    }
+
+    /// "3 merged leftovers · Clean up": quiet, and only while the daemon counts any. Clean up asks first, then shows what happened.
+    private func leftoversRow(_ leftovers: StreamLeftovers) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Divider().overlay(Theme.line)
+            HStack(spacing: 6) {
+                Text(verbatim: leftovers.line).font(Typo.meta).foregroundStyle(Theme.muted)
+                Text(verbatim: "\u{00B7}").font(Typo.meta).foregroundStyle(Theme.subtle)
+                Button(StreamLeftovers.button) { confirmClean = true }
+                    .buttonStyle(.borderless).font(Typo.meta.weight(.semibold)).disabled(cleaning)
+                    .help("Remove the merged copies nobody is using")
+                Spacer(minLength: 0)
+            }
+            .padding(.top, 8)
+            if let result = cleanResult {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(result.lines.enumerated()), id: \.offset) { _, line in Text(verbatim: line).font(Typo.meta).foregroundStyle(Theme.muted) }
+                }
+            }
+        }
+        .confirmationDialog(leftovers.confirmTitle, isPresented: $confirmClean, titleVisibility: .visible) {
+            Button(StreamLeftovers.confirmButton, role: .destructive) { cleanUp() }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(StreamLeftovers.confirmMessage) }
+    }
+
+    private func cleanUp() {
+        guard let projectId = native?.id, !cleaning else { return }
+        cleaning = true
+        Task {
+            let result = try? await model.nativeHost.cleanLandedStreams(pondId: projectId)
+            await model.refreshPondStreams()
+            cleaning = false
+            cleanResult = result ?? StreamCleanResult(skipped: [.init(branch: "Clean up", reason: "Squeak could not reach the Pond. Try again.")])
+            try? await Task.sleep(for: .seconds(8))
+            cleanResult = nil
         }
     }
 
@@ -656,6 +704,15 @@ struct PondHomeView: View {
 }
 
 /// A Stream's name as a small chip (the branch glyph, then the name), drawn beside a Duck's work.
+private struct PullRequestChip: View {
+    let text: String
+    var body: some View {
+        Text(verbatim: text).font(Typo.meta).foregroundStyle(Theme.muted).lineLimit(1)
+            .padding(.horizontal, 7).frame(height: 20)
+            .background(Theme.surfaceRaised, in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
+    }
+}
+
 private struct StreamChip: View {
     let text: String
     var body: some View {

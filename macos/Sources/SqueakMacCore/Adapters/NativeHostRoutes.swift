@@ -115,6 +115,7 @@ enum NativeRoutes {
     static let projectIconGet = NativeRoute(.projects, "GET", "/native/projects/{key}/icon", clients: ["projectIcon"])
     static let projectIconSet = NativeRoute(.projects, "PUT", "/native/projects/{key}/icon", clients: ["setProjectIcon"])
     static let projectIconRemove = NativeRoute(.projects, "DELETE", "/native/projects/{key}/icon", clients: ["removeProjectIcon"])
+    static let streamsCleanLanded = NativeRoute(.projects, "POST", "/native/ponds/{id}/streams/clean-landed", clients: ["cleanLandedStreams"])
 
     // MARK: Workspaces and pickers
 
@@ -219,7 +220,7 @@ enum NativeRoutes {
         ducklingOne, ducklingStop, duckPlace, duckDelete, duckState, projectRoles,
         requestRespond, ruleList, ruleRemove, requestList, commentList, commentAdd, commentResolve,
         queueList, queueRemove, queueEdit, pendingHold, pendingList, queueSteer, pendingSendNow,
-        projectList, projectAdd, projectClone, projectPrefs, labelList, directory, pondOrderGet, pondOrderSet, projectIconGet, projectIconSet, projectIconRemove,
+        projectList, projectAdd, projectClone, projectPrefs, labelList, directory, pondOrderGet, pondOrderSet, projectIconGet, projectIconSet, projectIconRemove, streamsCleanLanded,
         workspaceList, workspaceCreate, suggestStream, branchList, pullList, issueList,
         backlogList, backlogAdd, backlogRemove, routineList, routineAdd, routineEnable, routineRemove, routineRun,
         memoryList, memoryAdd, memoryEdit, memoryDelete, memorySeen,

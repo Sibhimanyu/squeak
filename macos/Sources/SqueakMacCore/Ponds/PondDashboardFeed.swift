@@ -94,8 +94,11 @@ public struct PondDoneRow: Sendable, Equatable, Identifiable {
     public var at: Date
     /// The long write-up behind Details; nil opens the post in the Room instead of expanding.
     public var details: String?
-    /// Only when the Duck is now in exactly one Stream (`PondDuckStream`): never a PR or a branch the daemon did not send.
+    /// The Stream the post was written from (its `streamId`, named from the daemon's Streams, else its `branch`); with none
+    /// recorded, the Duck's one Stream now (`PondDuckStream`). Never a branch the daemon did not send.
     public var streamChip: String?
+    /// "PR #123" when the post recorded a pull request number.
+    public var prChip: String?
 
     public func when(now: Date = Date()) -> String { RelativeAge.short(at, now: now) }
 }
@@ -113,6 +116,14 @@ public enum PondRecentlyDone {
         return p.text.split(whereSeparator: \.isNewline).first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
     }
 
+    /// The Stream chip from what the post recorded: the Stream's name when the daemon still lists it, else the recorded branch
+    /// ("main" reads "Main"); nil when the post recorded neither.
+    static func recorded(_ p: RoomPost, streams: [PondStream]) -> String? {
+        if let id = p.streamId, let s = streams.first(where: { $0.id == id }), let row = SidebarStreams.rows([s]).first { return row.title }
+        guard let branch = p.branch ?? p.streamId else { return nil }
+        return branch == PondStream.mainId ? MainPlace.name : branch
+    }
+
     /// The Room's finished-work posts, newest first, at most `limit`. Posts at the Room's level only (Duck-to-Duck traffic is not
     /// for the Dashboard); a post with nothing to say is skipped.
     public static func build(_ posts: [RoomPost], roster: [PondDuck] = [], streams: [PondStream] = [], limit: Int = PondRecentlyDone.limit) -> [PondDoneRow] {
@@ -124,7 +135,8 @@ public enum PondRecentlyDone {
             return PondDoneRow(
                 id: p.id, headline: line, who: p.author.name, colourSeed: duck.flatMap { known[$0]?.colourSeed } ?? duck ?? p.author.name,
                 at: Date(timeIntervalSince1970: Double(p.at) / 1000), details: p.card?.detailsText(fullBody: p.fullBody) ?? p.detail.flatMap { $0.isEmpty ? nil : $0 },
-                streamChip: PondDuckStream.chip(duckId: duck, streams: streams))
+                streamChip: recorded(p, streams: streams) ?? PondDuckStream.chip(duckId: duck, streams: streams),
+                prChip: p.pr.map { "PR #\($0)" })
         }
         return Array(rows.prefix(limit))
     }
@@ -137,27 +149,6 @@ public enum PondRecentlyDone {
 
 // MARK: Streams rail
 
-/// What the daemon will add to a Stream (ahead of main, its pull request, files not committed). Every field is nil until the daemon
-/// sends it; a row draws the ones it has, so the new fields slot in with no layout change.
-public struct StreamRailFacts: Sendable, Equatable {
-    public struct PullRequest: Sendable, Equatable {
-        public var number: Int
-        /// The daemon's word ("open", "merged", "closed").
-        public var state: String
-        /// The daemon's checks word ("checks passing"), when it sent one.
-        public var checks: String?
-        public init(number: Int, state: String, checks: String? = nil) { self.number = number; self.state = state; self.checks = checks }
-    }
-
-    public var ahead: Int?
-    public var pullRequest: PullRequest?
-    public var uncommittedFiles: Int?
-    public init(ahead: Int? = nil, pullRequest: PullRequest? = nil, uncommittedFiles: Int? = nil) {
-        self.ahead = ahead; self.pullRequest = pullRequest; self.uncommittedFiles = uncommittedFiles
-    }
-    public static let none = StreamRailFacts()
-}
-
 public struct PondStreamRailRow: Sendable, Equatable, Identifiable {
     public var id: String
     public var title: String
@@ -169,7 +160,11 @@ public struct PondStreamRailRow: Sendable, Equatable, Identifiable {
     public var avatars: [StreamAvatar]
     public var moreAvatars: Int
     public var lastActiveAt: Date?
-    public var facts: StreamRailFacts
+    /// The daemon's per-Stream facts (`PondStream`): commits ahead of origin's default branch (nil until read), the branch's
+    /// pull request and the files with uncommitted changes. The one source: nothing here is guessed.
+    public var aheadOfBase: Int?
+    public var pr: StreamPullRequest?
+    public var dirtyFiles: Int
     /// A working copy only Git knows about has no chats to list and cannot start a Duck from here.
     public var isClickable: Bool
 
@@ -177,11 +172,18 @@ public struct PondStreamRailRow: Sendable, Equatable, Identifiable {
 
     /// The row's second line from what is known: "↑4 ahead of main", "PR #123 open · checks passing", "7 files", then the change
     /// counts, then (with nothing else to say) when it was last active. Never a claim the daemon did not make.
+    /// "PR #123 open \u{00B7} checks passing"; a merged or closed PR says no more about its checks.
+    public static func prWords(_ pr: StreamPullRequest) -> String {
+        var words = "PR #\(pr.number) \(pr.state.rawValue)"
+        if pr.state == .open, pr.checks != .none { words += " \u{00B7} checks \(pr.checks.rawValue)" }
+        return words
+    }
+
     public func detailParts(now: Date = Date()) -> [String] {
         var parts: [String] = []
-        if let a = facts.ahead, a > 0 { parts.append("\u{2191}\(a) ahead of main") }
-        if let pr = facts.pullRequest { parts.append("PR #\(pr.number) \(pr.state)" + (pr.checks.map { " \u{00B7} \($0)" } ?? "")) }
-        if let n = facts.uncommittedFiles, n > 0 { parts.append("\(n) \(n == 1 ? "file" : "files") uncommitted") }
+        if let a = aheadOfBase, a > 0 { parts.append("\u{2191}\(a) ahead of main") }
+        if let pr { parts.append(Self.prWords(pr)) }
+        if dirtyFiles > 0 { parts.append("\(dirtyFiles) \(dirtyFiles == 1 ? "file" : "files") uncommitted") }
         if hasChanges { parts.append("+\(DiffStatFormat.abbreviate(added)) \u{2212}\(DiffStatFormat.abbreviate(removed))") }
         if parts.isEmpty { let age = RelativeAge.short(lastActiveAt, now: now); if !age.isEmpty { parts.append(age == "now" ? "Active now" : "Active \(age) ago") } }
         return parts
@@ -192,16 +194,62 @@ public enum PondStreamsRail {
     public static let avatarCap = 3
 
     /// The daemon's Streams in the daemon's order (Main first, then newest activity).
-    public static func rows(_ streams: [PondStream], roster: [PondDuck], facts: [String: StreamRailFacts] = [:]) -> [PondStreamRailRow] {
+    public static func rows(_ streams: [PondStream], roster: [PondDuck]) -> [PondStreamRailRow] {
         let wire = Dictionary(streams.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return SidebarStreams.rows(streams, ducks: roster).map { r in
             let branch = r.branch.trimmingCharacters(in: .whitespaces)
             return PondStreamRailRow(
                 id: r.id, title: r.title, isMain: r.isMain, branch: branch.isEmpty || branch == r.title ? nil : branch,
                 added: r.added, removed: r.removed, avatars: Array(r.avatars.prefix(avatarCap)), moreAvatars: max(r.avatars.count - avatarCap, 0),
-                lastActiveAt: wire[r.id]?.lastActiveAt, facts: facts[r.id] ?? .none, isClickable: StreamClick.isClickable(r))
+                lastActiveAt: wire[r.id]?.lastActiveAt, aheadOfBase: wire[r.id]?.aheadOfBase, pr: wire[r.id]?.pr,
+                dirtyFiles: wire[r.id]?.dirtyFiles ?? 0, isClickable: StreamClick.isClickable(r))
         }
     }
+}
+
+/// The quiet row at the end of the Streams rail: "3 merged leftovers \u{00B7} Clean up". Only while the daemon counts any
+/// (`PondStream.landedLeftovers`, which rides on Main's entry); the removal itself is the daemon's.
+public struct StreamLeftovers: Sendable, Equatable {
+    public var count: Int
+    public var line: String { "\(count) merged \(count == 1 ? "leftover" : "leftovers")" }
+    public static let button = "Clean up"
+    public var confirmTitle: String { "Remove \(count) merged \(count == 1 ? "copy" : "copies")?" }
+    public static let confirmMessage = "Only clean copies with no chat are removed; their work is already on origin/main."
+    public static let confirmButton = "Remove"
+
+    public static func of(_ streams: [PondStream]) -> StreamLeftovers? {
+        let n = streams.reduce(0) { $0 + $1.landedLeftovers }
+        return n > 0 ? StreamLeftovers(count: n) : nil
+    }
+}
+
+/// What `POST /native/ponds/<id>/streams/clean-landed` answered: the branches removed and the ones left, each with why.
+public struct StreamCleanResult: Sendable, Equatable, Decodable {
+    public struct Skipped: Sendable, Equatable, Decodable {
+        public var branch: String
+        public var reason: String
+        public init(branch: String, reason: String) { self.branch = branch; self.reason = reason }
+    }
+    public var removed: [String]
+    public var skipped: [Skipped]
+    public init(removed: [String] = [], skipped: [Skipped] = []) { self.removed = removed; self.skipped = skipped }
+
+    enum CodingKeys: String, CodingKey { case removed, skipped }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        removed = (c.lenient([Failable<String>].self, .removed) ?? []).compactMap(\.value)
+        skipped = (c.lenient([Failable<Skipped>].self, .skipped) ?? []).compactMap(\.value)
+    }
+
+    /// One short line, then each skipped copy and why: "Removed 2 merged copies." / "Nothing was removed." plus "feat-x: a chat is running in it".
+    public var lines: [String] {
+        var out: [String] = []
+        if removed.isEmpty { out.append(skipped.isEmpty ? "Nothing to remove." : "Nothing was removed.") }
+        else { out.append("Removed \(removed.count) merged \(removed.count == 1 ? "copy" : "copies").") }
+        for s in skipped { out.append("\(s.branch): \(s.reason)") }
+        return out
+    }
+    public var text: String { lines.joined(separator: "\n") }
 }
 
 // MARK: People rail

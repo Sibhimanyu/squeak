@@ -74,7 +74,7 @@ Change icon, Invite, Put on GitHub, settings, Memory, Hide and the daemon's end 
 only the end offer's `blockedBy` disables one). Start a duck is yellow only while no Needs you card shows (`PondStartEmphasis`). A click on a Stream
 (rail row, popover) or its sidebar fold lists its Ducks, one row per Duck, needs you first, then working, then most recent, each routing to the Duck's
 current chat (`StreamDucks`, `StreamDuckRowView`). Every decision (chip, summary, buttons, menu, block visibility and order, rows, rail) is in
-`PondDashboardPlan.swift` and `PondDashboardFeed.swift` (SqueakMacCore); `StreamRailFacts` is where the daemon's ahead, PR and uncommitted fields land. The bar no longer holds the Pond's
+`PondDashboardPlan.swift` and `PondDashboardFeed.swift` (SqueakMacCore); the Streams rail row reads the daemon's `aheadOfBase`, `pr` and `dirtyFiles` straight off `PondStream`, and ends with a "N merged leftovers · Clean up" row (`StreamLeftovers`, `POST /native/ponds/:id/streams/clean-landed`). The bar no longer holds the Pond's
 name. Both pages carry the Pond-scoped rail (`PondWorkScope`, `WorkPaneScope.pond`; the header and Duck row are
 one shared view above the pages, `PondPageChrome`). Esc steps back one level (`EscapeRule`, `WindowEscape`). The sidebar's yellow badge comes from `PondForYou` (SqueakMacCore). Room messages are bubbles (`RoomBubblePlan`), moments compact lines (`RoomMoment`); fold rows come from
 `RoomFold`. Senders are Duck names, resolved by the host (`Room.senderName`).
