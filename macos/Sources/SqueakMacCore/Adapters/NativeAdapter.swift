@@ -174,6 +174,7 @@ public struct NativeAdapter: HostAdapter, NativeChatControls {
         h.streamMissing = s.streamMissing
         h.errorSeenAt = s.errorSeenAt
         h.failureText = s.failureText
+        h.caption = s.caption
         // The host's row is the word; it feeds no question or looping input yet (the finished-on-a-question and the repeated
         // failing step live in the fleet's row), so a needs-you the fleet's `chatStatus` names for those two is carried over.
         h.chatStatus = s.chatStatus ?? .unruled

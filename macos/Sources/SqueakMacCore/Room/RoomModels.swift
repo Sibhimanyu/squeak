@@ -255,6 +255,8 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
     public var streams: [RoomStream] = []
     /// A Closed Duck's last summary line, when the host has one.
     public var lastSummary: String?
+    /// The daemon's worded sidebar caption ("now: Running swift test…"); nil when the daemon sends none. Drawn, never composed.
+    public var caption: String?
     public var id: String { sessionId }
 
     /// The duck's name: the chosen one, else the chat's title.
@@ -287,7 +289,7 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case sessionId, title, agent, state, workingOn, workingOnAt, lastState, lastAt, progress, ask, turnStartedAt, filesChanged
-        case name, role, open, lastActiveAt, duckId, colourSeed, place, streams, lastSummary, chatStatus
+        case name, role, open, lastActiveAt, duckId, colourSeed, place, streams, lastSummary, chatStatus, caption
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -313,6 +315,7 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
         place = try? c.decode(RoomPlace.self, forKey: .place)
         lastSummary = (try? c.decode(String.self, forKey: .lastSummary)).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
         streams = c.streams(forKey: .streams)
+        caption = DuckRowCaption.clean(try? c.decode(String.self, forKey: .caption))
     }
 }
 
