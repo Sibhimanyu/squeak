@@ -1702,6 +1702,9 @@ final class AppModel {
     /// `/state.deskGlance` (spec 27): the daemon's mood word and needs-you list the floating duck draws; read in the same
     /// tick as the Streams. Kept across a failed read (`isConnected` tells the duck when the daemon is gone).
     private(set) var deskGlance: DeskGlanceState?
+    /// 27.12: the question a Needs-you row carried when it opened a Duck's chat, by the chat's daemon key; the chat pins it above
+    /// the composer while the chat still waits. Cleared when the chat stops needing the person.
+    var openedAsks: [String: String] = [:]
 
     /// Reads the daemon's Streams every 3 s for as long as the app runs (the answer is cached by ETag, so a tick is cheap).
     func pollPondStreams() async {

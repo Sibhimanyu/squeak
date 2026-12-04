@@ -16,7 +16,6 @@ extension CaptureRunner {
             }
             state.text = "Keep this quick-message draft."
             let target = state.target
-            let popupScreen = PopupNav.shared.screen
             let panel = NSApp.windows.first { $0 is QuickPanel && $0.isVisible }
             state.showNewChat(model: model)
             try? await Task.sleep(for: .milliseconds(700))
@@ -26,7 +25,6 @@ extension CaptureRunner {
             }
             checks["\(origin)-same-panel"] = panel?.isVisible == true && NSApp.windows.filter { $0 is QuickPanel && $0.isVisible }.count == 1
             checks["\(origin)-no-desktop"] = !NSApp.windows.contains(where: ActivationPolicyController.isAppWindow)
-            checks["\(origin)-no-popup-navigation"] = PopupNav.shared.screen == popupScreen
             write(panel?.contentView, to: "\(prefix)-\(origin).png")
             state.screenHeight = 440
             try? await Task.sleep(for: .milliseconds(300))

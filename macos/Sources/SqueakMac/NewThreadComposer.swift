@@ -2,7 +2,7 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-/// New thread's state, shared by the desktop page, the quick panel and the menu-bar popup (each owns its own).
+/// New thread's state, shared by the desktop page and the quick panel (each owns its own).
 @MainActor @Observable
 final class NewThreadState {
     var form = NativeNewChatForm()
@@ -888,27 +888,5 @@ struct QuickNewThreadView: View {
         .modifier(GlassPanel(radius: 26))
         .shadow(color: .black.opacity(0.35), radius: 24, y: 14)
         .onExitCommand(perform: back)
-    }
-}
-
-/// The menu-bar popup's New thread: top bar and band (no footer; Start sits in the chip row).
-struct PopupNewThreadTop: View {
-    var body: some View {
-        HStack(spacing: 14) {
-            PopupBackButton { PopupNav.shared.back() }
-            Text("New duck").font(.popup(15, .semibold)).foregroundStyle(Theme.ink)
-            Spacer(minLength: 0)
-        }
-        .padding(.top, 14).padding(.bottom, 10)
-    }
-}
-
-struct PopupNewThreadBand: View {
-    let state = PopupNav.shared.newChat
-
-    var body: some View {
-        NewThreadComposer(state: state, compact: true, onEscape: { PopupNav.shared.back() },
-                          onStarted: { PopupNav.shared.show(.home) }, openInWindow: false)
-            .padding(.vertical, 12)
     }
 }
