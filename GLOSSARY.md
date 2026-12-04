@@ -54,6 +54,10 @@ A Pond's shared memory: short, lasting things its Ducks have learned and things 
 every Duck that takes a Task.
 _Avoid_: Notebook (old name), notes, lessons
 
+**Board**:
+A Pond's live list of what each Duck is on and where it works (its Stream and paths), read when a Task is routed.
+_Avoid_: Blackboard, status board, coordinator
+
 **Duckling**:
 A short-lived subagent a Duck spawns to do part of its work.
 _Avoid_: Subagent (in user-facing words), child
