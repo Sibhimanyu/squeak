@@ -55,8 +55,6 @@ struct DeskGlance: View {
             .scrollBounceBehavior(.basedOnSize)
             .onPreferenceChange(DeskBandHeightKey.self) { contentHeight = $0 }
             .frame(height: bandHeight)
-            // The Quick message composer, pinned under the list.
-            DeskComposerSlot()
         }
         .frame(width: DeskGlanceMetrics.width)
         .background(ScreenHeightReader { screenHeight = $0 })
@@ -84,39 +82,6 @@ struct DeskGlance: View {
 private struct DeskBandHeightKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
-/// Where the Quick message composer goes (27.8). Until that slice lands it holds only what was dropped on the floating duck
-/// (27.11), as removable chips; with nothing dropped nothing is drawn, so no control exists yet.
-/// The popout's Quick message (27.8 in the 27.3 slot): the same composer as the Quick message panel, one draft for the
-/// menu bar and the duck. Files dropped on the duck (27.11) land in its tray, so they go with the next message.
-struct DeskComposerSlot: View {
-    @MainActor static let state = QuickState()
-    @Environment(AppModel.self) private var model
-    private let drops = DeskAttachments.shared
-
-    var body: some View {
-        QuickComposerView(close: { MenuBarController.shared.close(); DuckPopoutController.shared.close() }, embedded: true)
-            .environment(Self.state)
-            .padding(.vertical, 6)
-            .overlay(alignment: .top) { Divider() }
-            .onAppear(perform: refresh)
-            .onReceive(NotificationCenter.default.publisher(for: .deskGlanceOpened)) { _ in refresh() }
-            .onChange(of: drops.pending.items) { _, _ in takeDrops() }
-    }
-
-    private func refresh() {
-        Self.state.prepare(model: model)
-        takeDrops()
-    }
-
-    /// Dropped files move into the composer's tray once, where they show and can be removed like any attachment.
-    private func takeDrops() {
-        let urls = drops.pending.items.map(\.url)
-        guard !urls.isEmpty else { return }
-        Self.state.composer.tray.add(urls)
-        drops.clear()
-    }
 }
 
 // MARK: Header and the ⋯ menu
@@ -218,7 +183,7 @@ private struct DeskSectionTitle: View {
 }
 
 /// A Duck's small avatar, its own colour from its id (the Room's), at the row's size.
-private struct DeskDuckAvatar: View {
+struct DeskDuckAvatar: View {
     let key: String
     var size: CGFloat = 22
 
@@ -298,7 +263,7 @@ private struct DeskRoomsSection: View {
     }
 }
 
-private struct DeskRoomRow: View {
+struct DeskRoomRow: View {
     @Environment(AppModel.self) private var model
     @Environment(PondsModel.self) private var ponds
     let room: DeskGlanceState.Room
@@ -335,9 +300,9 @@ private struct DeskRoomRow: View {
 // MARK: Needs you card
 
 /// One Duck waiting on the person. The name row opens the Duck's chat with the question pinned (27.12); the question text
-/// expands the answer in place (expanding never sends); an option sends that choice; the field sends a written answer; Allow
+/// expands the answer in place (expanding never sends); an option sends that choice; Allow
 /// once and Deny answer that one tool call. What the row cannot answer here says so and offers Open chat.
-private struct DeskNeedsYouCard: View {
+struct DeskNeedsYouCard: View {
     @Environment(AppModel.self) private var model
     @Environment(PondsModel.self) private var ponds
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -346,7 +311,6 @@ private struct DeskNeedsYouCard: View {
     @State private var plan: DeskAnswerPlan?
     @State private var open: Bool?
     @State private var state: RoomAskAnswerState = .ready
-    @State private var written = ""
 
     private var expanded: Bool { open ?? startsOpen }
     private var name: String { row.duckName ?? row.title ?? "Duck" }
@@ -413,9 +377,10 @@ private struct DeskNeedsYouCard: View {
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
             .accessibilityHint("Shows or hides the answer")
             if expanded {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 6) { optionButtons(options); answerField }
-                    VStack(alignment: .leading, spacing: 6) { optionButtons(options); answerField }
+                // No text box here: options answer in place, and a question that needs words opens the chat.
+                HStack(spacing: 6) {
+                    optionButtons(options)
+                    if options.isEmpty { Button("Open chat") { model.openNeedsYouChat(row.key) }.buttonStyle(SecondaryButtonStyle()) }
                 }
                 .disabled(state.isLocked)
             }
@@ -430,18 +395,6 @@ private struct DeskNeedsYouCard: View {
                     .accessibilityLabel("Answer: \(option)")
             }
         }
-    }
-
-    private var answerField: some View {
-        HStack(spacing: 4) {
-            TextField("Or write…", text: $written).textFieldStyle(.plain).font(Typo.footnote)
-                .onSubmit { send(written) }
-            if case .sending = state { ProgressView().controlSize(.mini) }
-            else { Text("↩").font(Typo.meta).foregroundStyle(Theme.subtle) }
-        }
-        .padding(.horizontal, 9).frame(minWidth: 120, maxWidth: .infinity, minHeight: 28)
-        .background(Theme.surface, in: RoundedRectangle(cornerRadius: Radius.control))
-        .overlay(RoundedRectangle(cornerRadius: Radius.control).strokeBorder(Theme.lineStrong))
     }
 
     // MARK: Approval
@@ -480,7 +433,7 @@ private struct DeskNeedsYouCard: View {
         state = .sending(choice: text)
         Task {
             if let note = await model.deskAnswer(text, to: row, plan: plan) { state = .failed(note) }
-            else { state = .sent(choice: text); written = "" }
+            else { state = .sent(choice: text) }
         }
     }
 

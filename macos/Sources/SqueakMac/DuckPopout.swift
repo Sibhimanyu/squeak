@@ -6,19 +6,8 @@ import SwiftUI
 
 // The floating duck's popout and its two companions (spec 27, slices 27.4 and 27.11; mock docs/mocks/2026-12-01/desk-surfaces,
 // "Floating duck": click, drop a file, reply bubble). Where it sits, what a drop attaches and when a reply shows are
-// SqueakMacCore's (`DuckPopout.swift`); this file is the AppKit that applies them. The popout is the same `DeskGlance` the
-// menu bar icon opens.
-
-/// What was dropped on the duck, waiting in the popout's composer slot (27.8's Quick message composer takes it from here).
-@MainActor
-@Observable
-final class DeskAttachments {
-    static let shared = DeskAttachments()
-    private(set) var pending = DuckDropAttachments()
-
-    func add(_ drops: [DuckDropAttachments.Dropped]) { pending.add(drops) }
-    func clear() { pending.clear() }
-}
+// SqueakMacCore's (`DuckPopout.swift`); this file is the AppKit that applies them. The popout is `DeskGlance` (needs you, working, rooms);
+// the menu bar icon opens the tabbed `PopoverView`.
 
 // MARK: The popout
 
