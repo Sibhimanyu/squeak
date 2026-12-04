@@ -1,0 +1,265 @@
+import Foundation
+import Testing
+
+@testable import SqueakMacCore
+
+// Room v3 lane E: the zoom state (card to chat and back), Esc in every phase, the feed underneath staying put, the rail following
+// the zoomed Duck, the sidebar's Duck click, and the artifact chips on a result card.
+
+private func key(_ id: String) -> SessionKey { SessionKey(provider: "squeak", hostSessionId: id) }
+
+private func card(_ id: String, session: String = "s-pip", status: WorkCardStatus = .working, started: Int64 = 1_000, ended: Int64? = nil, outcome: String? = nil) -> WorkCard {
+    WorkCard(
+        id: id, postId: "p-\(id)", title: "Fix the footer", askedBy: WorkPerson(kind: .person, id: "owner", name: "Sibhi"),
+        duck: WorkDuck(duckId: "d-pip", name: "Pip", sessionId: session), status: status, startedAt: started, endedAt: ended, outcome: outcome)
+}
+
+/// The feed as the Room holds it: row ids oldest first and where the scroll sits. A late arrival is an append (the feed is append-only
+/// and id-stable); the zoom layer never touches it.
+private struct FeedModel {
+    var position = RoomFeedPosition(rowIds: ["w:t1", "g:1", "w:t2", "g:2", "g:3"], anchorId: "g:1", offset: 42)
+    mutating func arrive(_ id: String) { position.rowIds.append(id) }
+}
+
+@Suite("Room zoom: state")
+struct RoomZoomStateTests {
+    @Test func roundTripKeepsTheFeedAnchorAndRowIds() {
+        var feed = FeedModel()
+        let before = feed.position
+        var z = RoomZoom()
+        #expect(z.zoomIn(cardId: "t1", sessionKey: key("s-pip"), feed: feed.position) == .zoomed)
+        #expect(z.phase == .zoomingIn && z.cardId == "t1" && z.presence(of: "t1") == .placeholder && z.presence(of: "t2") == .shown && z.layerIsSource)
+        z.settle()
+        #expect(z.phase == .zoomed)
+        // The layer is above the feed: a row arriving while zoomed is just an append; nothing else moves.
+        feed.arrive("g:4")
+        #expect(feed.position.anchorId == before.anchorId && feed.position.offset == before.offset)
+        #expect(Array(feed.position.rowIds.prefix(before.rowIds.count)) == before.rowIds)
+        let closing = z.zoomOut()
+        #expect(closing)
+        #expect(z.phase == .zoomingOut && z.presence(of: "t1") == .landing && !z.layerIsSource)
+        // Nothing to put back: the feed stood on the saved anchor the whole time.
+        #expect(z.restore(current: feed.position) == nil)
+        z.settle()
+        #expect(z.phase == .idle && z.cardId == nil && z.sessionKey == nil && z.savedAnchor == nil && !z.isActive)
+        #expect(z.presence(of: "t1") == .shown)
+    }
+
+    @Test func aFeedThatMovedIsPutBackToTheSavedAnchor() {
+        var z = RoomZoom()
+        let saved = RoomFeedPosition(rowIds: ["a", "b", "c"], anchorId: "b", offset: 10)
+        z.zoomIn(cardId: "t1", sessionKey: key("s"), feed: saved)
+        let moved = RoomFeedPosition(rowIds: ["a", "b", "c", "d"], anchorId: "c", offset: 0)
+        let put = z.restore(current: moved)
+        #expect(put?.anchorId == "b" && put?.offset == 10 && put?.rowIds == moved.rowIds)
+        // A saved row that is gone leaves the scroll alone.
+        #expect(z.restore(current: RoomFeedPosition(rowIds: ["x"], anchorId: "x")) == nil)
+    }
+
+    @Test func aCardWhoseSessionIsMissingDoesNotZoom() {
+        var z = RoomZoom()
+        #expect(z.zoomIn(cardId: "t1", sessionKey: nil, feed: FeedModel().position) == .openChat)
+        #expect(z.phase == .idle && !z.isActive && !z.showsLayer)
+        #expect(RoomZoomTarget.sessionKey(forCardSession: "s-gone", known: [(id: "s-pip", key: key("s-pip"))]) == nil)
+        #expect(RoomZoomTarget.sessionKey(forCardSession: "", known: [(id: "", key: key("x"))]) == nil)
+        #expect(RoomZoomTarget.sessionKey(forCardSession: "s-pip", known: [(id: "s-pip", key: key("s-pip"))]) == key("s-pip"))
+    }
+
+    @Test func aSecondZoomIsIgnoredWhileOneIsOn() {
+        var z = RoomZoom()
+        z.zoomIn(cardId: "t1", sessionKey: key("a"), feed: FeedModel().position)
+        #expect(z.zoomIn(cardId: "t2", sessionKey: key("b"), feed: FeedModel().position) == .ignored)
+        #expect(z.cardId == "t1" && z.sessionKey == key("a"))
+        z.settle(); z.zoomOut()
+        #expect(z.zoomIn(cardId: "t2", sessionKey: key("b"), feed: FeedModel().position) == .ignored)
+    }
+
+    @Test func closingWhileOpeningReversesFromWhereItIs() {
+        var z = RoomZoom()
+        z.zoomIn(cardId: "t1", sessionKey: key("a"), feed: FeedModel().position)
+        let first = z.zoomOut()
+        let second = z.zoomOut()
+        #expect(first && z.phase == .zoomingOut)
+        #expect(!second)
+        z.settle()
+        #expect(z.phase == .idle)
+        var idle = RoomZoom()
+        let closed = idle.zoomOut()
+        #expect(!closed)
+        idle.settle()
+        #expect(idle.phase == .idle)
+    }
+
+    @Test func dismissLeavesAtOnce() {
+        var z = RoomZoom()
+        z.zoomIn(cardId: "t1", sessionKey: key("a"), feed: FeedModel().position)
+        z.settle(); z.dismiss()
+        #expect(z.phase == .idle && z.sessionKey == nil)
+    }
+}
+
+@Suite("Room zoom: Esc and pinch")
+struct RoomZoomEscapeTests {
+    private func zoom(in phase: RoomZoom.Phase) -> RoomZoom {
+        var z = RoomZoom()
+        switch phase {
+        case .idle: break
+        case .zoomingIn: z.zoomIn(cardId: "t1", sessionKey: key("a"), feed: FeedModel().position)
+        case .zoomed: z.zoomIn(cardId: "t1", sessionKey: key("a"), feed: FeedModel().position); z.settle()
+        case .zoomingOut: z.zoomIn(cardId: "t1", sessionKey: key("a"), feed: FeedModel().position); z.settle(); z.zoomOut()
+        }
+        return z
+    }
+
+    @Test func escInEveryPhase() {
+        #expect(zoom(in: .idle).escape == .passThrough)
+        #expect(zoom(in: .zoomingIn).escape == .zoomOut)
+        #expect(zoom(in: .zoomed).escape == .zoomOut)
+        #expect(zoom(in: .zoomingOut).escape == .swallow)
+    }
+
+    @Test func theWindowRuleClosesTheZoomBeforeLeavingTheRoom() {
+        #expect(EscapeRule.step(overlayOpen: false, page: .roomZoomed, turnRunning: false) == .unzoom)
+        #expect(EscapeRule.step(overlayOpen: true, page: .roomZoomed, turnRunning: false) == .nothing)
+        #expect(EscapeRule.step(overlayOpen: false, page: .room, turnRunning: false) == .toDashboard)
+    }
+
+    @Test func pinchThresholds() {
+        #expect(RoomZoom.pinch(scale: 1.4, onCard: true) == .zoomIn)
+        #expect(RoomZoom.pinch(scale: 1.05, onCard: true) == .none)
+        #expect(RoomZoom.pinch(scale: 0.6, onCard: true) == .none)
+        #expect(RoomZoom.pinch(scale: 0.6, onCard: false) == .zoomOut)
+        #expect(RoomZoom.pinch(scale: 0.95, onCard: false) == .none)
+        #expect(RoomZoom.pinch(scale: 1.6, onCard: false) == .none)
+        #expect(RoomZoom.pinch(scale: .nan, onCard: true) == .none)
+        #expect(RoomZoom.pinch(scale: 0, onCard: false) == .none)
+    }
+}
+
+@Suite("Room zoom: the rail follows the Duck")
+struct RailContextTests {
+    private func zoomed(_ id: String = "a") -> RoomZoom {
+        var z = RoomZoom()
+        z.zoomIn(cardId: "t1", sessionKey: key(id), feed: FeedModel().position)
+        z.settle()
+        return z
+    }
+
+    @Test func switchingIntoAndOutOfTheZoom() {
+        var z = RoomZoom()
+        #expect(RailContext.for(roomZoom: z, duckView: nil, onPondPage: true) == .pond)
+        z.zoomIn(cardId: "t1", sessionKey: key("a"), feed: FeedModel().position)
+        // Opening: the rail already follows the Duck the card is zooming into.
+        #expect(RailContext.for(roomZoom: z, duckView: nil, onPondPage: true) == .duck(key("a")))
+        z.settle()
+        #expect(RailContext.for(roomZoom: z, duckView: nil, onPondPage: true) == .duck(key("a")))
+        z.zoomOut()
+        #expect(RailContext.for(roomZoom: z, duckView: nil, onPondPage: true) == .pond)
+        z.settle()
+        #expect(RailContext.for(roomZoom: z, duckView: nil, onPondPage: true) == .pond)
+    }
+
+    @Test func aChatTabAndOtherPagesStayAsTheyWere() {
+        #expect(RailContext.for(roomZoom: RoomZoom(), duckView: key("tab"), onPondPage: false) == .duck(key("tab")))
+        #expect(RailContext.for(roomZoom: RoomZoom(), duckView: nil, onPondPage: false) == .none)
+        // A zoom never changes a page that is not a Pond page.
+        #expect(RailContext.for(roomZoom: zoomed(), duckView: key("tab"), onPondPage: false) == .duck(key("tab")))
+        #expect(RailContext.for(roomZoom: zoomed(), duckView: nil, onPondPage: false) == .none)
+    }
+
+    @Test func theRoomsOwnColumnIsAwayWhileZoomedAndBackAfter() {
+        var z = RoomZoom()
+        #expect(RoomRailColumn.shows(roomShown: true, wanted: true, zoom: z))
+        #expect(!RoomRailColumn.shows(roomShown: true, wanted: false, zoom: z))
+        #expect(!RoomRailColumn.shows(roomShown: false, wanted: true, zoom: z))
+        z = zoomed()
+        #expect(!RoomRailColumn.shows(roomShown: true, wanted: true, zoom: z))
+        #expect(!RoomRailColumn.hasToggle(roomShown: true, zoom: z))
+        z.zoomOut(); z.settle()
+        #expect(RoomRailColumn.shows(roomShown: true, wanted: true, zoom: z))
+        #expect(RoomRailColumn.hasToggle(roomShown: true, zoom: z))
+    }
+}
+
+@Suite("Room rail column: toggle placement")
+struct RoomRailToggleTests {
+    @Test func theToggleClearsTheIconRailAndTheHeaderMenuWhileClosed() {
+        #expect(RoomRailColumn.toggleInset(open: true) == WorkPaneMetrics.railWidth)
+        #expect(RoomRailColumn.toggleInset(open: false) > RoomRailColumn.toggleInset(open: true))
+        // The closed toggle's right edge stays left of the bar's menu (28 wide, endInset from the centre's edge).
+        let window = 1400.0
+        let x = PaneToggle.x(.right, open: false, window: window - RoomRailColumn.toggleInset(open: false), inspectorWidth: 0)
+        let menuLeft = window - WorkPaneMetrics.railWidth - PondBarMetrics.endInset - 28
+        #expect(x + PaneToggle.size <= menuLeft)
+    }
+}
+
+@Suite("Room zoom: a Duck clicked in the sidebar")
+struct DuckClickRouteTests {
+    @Test func zoomsItsCardWhenTheRoomShows() {
+        let cards = [card("t1", session: "s-pip", status: .working, started: 100), card("t2", session: "s-bean", started: 200)]
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: cards) == .zoom(cardId: "t1"))
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-bean", cards: cards) == .zoom(cardId: "t2"))
+    }
+
+    @Test func opensItsTabOtherwise() {
+        let cards = [card("t1", session: "s-pip")]
+        #expect(DuckClickRoute.decide(roomShown: false, sessionId: "s-pip", cards: cards) == .openTab)
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-other", cards: cards) == .openTab)
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: []) == .openTab)
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "", cards: cards) == .openTab)
+    }
+
+    @Test func prefersOpenWorkOverASettledCard() {
+        let cards = [
+            card("old", session: "s-pip", status: .working, started: 100),
+            card("new", session: "s-pip", status: .done, started: 900, ended: 950, outcome: "PR #1 merged"),
+        ]
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: cards) == .zoom(cardId: "old"))
+        let settledOnly = [card("a", session: "s-pip", status: .done, started: 100, ended: 150, outcome: "Done"), card("b", session: "s-pip", status: .done, started: 300, ended: 350, outcome: "Done")]
+        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: settledOnly) == .zoom(cardId: "b"))
+    }
+}
+
+@Suite("Work card: artifacts")
+struct WorkArtifactTests {
+    private func decode(_ json: String) throws -> WorkCard { try JSONDecoder().decode(WorkCard.self, from: Data(json.utf8)) }
+
+    private func resultJSON(artifacts: String?, kind: String = "result") -> String {
+        """
+        {"id":"t1","postId":"p1","title":"Make the poster","duck":{"duckId":"d","name":"Pip","sessionId":"s-pip"},"status":"done",
+         "moment":{"kind":"\(kind)","summary":"Made it"\(artifacts.map { ",\"artifacts\":\($0)" } ?? "")}}
+        """
+    }
+
+    @Test func decodesChipsWithAndWithoutThumbs() throws {
+        let c = try decode(resultJSON(artifacts: """
+        [{"id":"a1","kind":"canvas","title":"Poster","thumb":"https://x/t.png","openPath":"/p/poster.canvas"},
+         {"id":"a2","kind":"screenshot","openPath":"/p/shot.png"},
+         {"id":"a3","kind":"design","title":"Logo","openPath":"/p/logo.design"}]
+        """))
+        #expect(c.artifacts.map(\.id) == ["a1", "a2", "a3"])
+        #expect(c.artifacts[0].thumb == "https://x/t.png" && c.artifacts[1].thumb == nil)
+        #expect(c.artifacts[1].label == "Screenshot" && c.artifacts[0].label == "Poster")
+        #expect(c.artifacts.map(\.kind) == [.canvas, .screenshot, .design])
+    }
+
+    @Test func absentMeansNoneAndBadEntriesAreSkipped() throws {
+        #expect(try decode(resultJSON(artifacts: nil)).artifacts.isEmpty)
+        let c = try decode(resultJSON(artifacts: """
+        [{"id":"ok","kind":"canvas","openPath":"/p/a"},{"id":"x","kind":"video","openPath":"/p/v"},{"id":"y","kind":"canvas"},{"id":"z","kind":"canvas","openPath":""},"junk"]
+        """))
+        #expect(c.artifacts.map(\.id) == ["ok"])
+    }
+
+    @Test func onlyAResultMomentCarriesThem() throws {
+        let c = try decode(resultJSON(artifacts: #"[{"id":"a","kind":"canvas","openPath":"/p/a"}]"#, kind: "failure"))
+        #expect(c.artifacts.isEmpty)
+    }
+
+    @Test func presentationHandsThemToTheResultSection() throws {
+        let c = try decode(resultJSON(artifacts: #"[{"id":"a","kind":"canvas","title":"Poster","openPath":"/p/a"}]"#))
+        let found = WorkCardPresentation(c).sections.compactMap { s -> WorkCardPresentation.Result? in if case .result(let r) = s { r } else { nil } }.first
+        #expect(found?.artifacts.map(\.id) == ["a"])
+    }
+}

@@ -12,6 +12,7 @@ import SwiftUI
 struct ConversationView: View {
     @Environment(PondsModel.self) private var pondsModel
     @Environment(AppModel.self) private var model
+    @Environment(PondRoomStore.self) private var roomStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The person's own choices, kept across launches. The inspector starts closed (§8.10).
     /// The sidebar's fold and width live in the dock layout, so each workspace remembers them (and Reset restores them).
@@ -28,6 +29,8 @@ struct ConversationView: View {
     private var sidebarWidthBinding: Binding<Double> {
         Binding(get: { sidebarWidthSaved }, set: { v in DockStore.shared.update { $0.setSidebarWidth(v) } })
     }
+    /// The Room's own right column (People and Shelf): closed until the inspector toggle opens it, kept across launches.
+    @AppStorage("roomRailOpen") private var roomRailOpen = false
     @State private var windowWidth: Double = 1440
     @State private var columnHeight: Double = 800
     /// Zen mode (⇧⌘.): both side panes away; what was open comes back with the same key.
@@ -141,21 +144,31 @@ struct ConversationView: View {
         let newDuckView = chatOpen && roomCtx == nil && WorkPaneActions.isDuckView(model.selectedSession)
         let duckSession = newDuckView ? model.selectedSession : nil
         let pondScope = pondScopeNow
-        let paneScope: WorkPaneScope? = duckSession.map { .duck($0) } ?? pondScope.map { .pond($0) }
+        // Room v3: a card zoomed into its Duck's chat gives the rail to that Duck (`RailContext`); Esc gives it back to the Pond.
+        let zoomedDuck = pondScope != nil ? WorkPaneActions.zoomedDuck(model: model) : nil
+        let paneScope: WorkPaneScope? = zoomedDuck.map { .duck($0) } ?? duckSession.map { .duck($0) } ?? pondScope.map { .pond($0) }
         let showsInspectorWanted = roomCtx == nil && rightWanted && chatOpen && !newDuckView
+        // Room v3: the Room's own column. Away while a card is zoomed (the zoomed Duck has the rail), back as it was afterwards.
+        let roomShown = roomCtx != nil && model.screen.shows == .pondPage(.room)
+        let roomZoom = roomCtx.map { roomStore.model(for: $0.projectId).zoom } ?? RoomZoom()
+        let roomRailWanted = RoomRailColumn.shows(roomShown: roomShown, wanted: roomRailOpen, zoom: roomZoom)
+        let roomToggle = RoomRailColumn.hasToggle(roomShown: roomShown, zoom: roomZoom)
         // One solver decides every width, so the panes can never add up to more than the window.
         let solved = PaneLayoutSolver.solve(
             window: windowWidth,
             sidebar: .init(shown: !sidebarHidden, preferred: sidebarWidthSaved, range: PaneWidths.sidebarRange),
             right: .init(
-                shown: showsInspectorWanted,
+                shown: showsInspectorWanted || roomRailWanted,
                 preferred: (dock.layout.right.size ?? 0) > 0 ? dock.layout.right.size! : PaneWidths.inspectorDefault(window: windowWidth, sidebar: sidebarHidden ? 0 : sidebarWidthSaved),
                 range: PaneWidths.inspectorRange))
         let showsInspector = showsInspectorWanted && solved.rightShown
+        let showsRoomRail = roomRailWanted && solved.rightShown
         let sidebarW = solved.sidebar
         let inspectorW = solved.right
         let toggleRightPane: () -> Void = {
-            // The pages have no inspector: the toggle opens or closes the Terminal popout.
+            // The Room's inspector toggle opens its People and Shelf column (never while a card is zoomed).
+            if roomToggle { roomRailOpen.toggle(); return }
+            // The other pages have no inspector: the toggle opens or closes the Terminal popout.
             if paneScope != nil { TerminalActions.toggle(model); return }
             guard roomCtx == nil, rightAvailable else { return }
             dock.update { $0.toggleRight() }
@@ -202,6 +215,23 @@ struct ConversationView: View {
                     // measured window, which could come up short and leave gaps); its minimum keeps overflow impossible.
                     .frame(minWidth: PaneWidths.centreMin, maxWidth: .infinity)
                     .clipped()
+                    if showsRoomRail, let ctx = roomCtx {
+                        VStack(spacing: 0) {
+                            // The toggle sits in this bar's place (PaneToggleOverlay), as on every inspector.
+                            Color.clear.frame(height: Metrics.header)
+                                .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+                            RoomInspector(key: ctx.key, room: roomStore.model(for: ctx.projectId))
+                        }
+                        .frame(width: inspectorW).frame(maxHeight: .infinity).clipped()
+                        .pondWashGround()
+                        .overlay(alignment: .leading) { Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea() }
+                        .overlay(alignment: .leading) {
+                            PaneResizeHandle(
+                                edge: .leading, width: Binding(get: { inspectorW }, set: { inspectorWidthSaved.wrappedValue = $0 }), range: PaneWidths.inspectorRange, fallback: inspectorFallback(sidebarOpen: !sidebarHidden),
+                                window: windowWidth, otherPane: sidebarHidden ? 0 : sidebarW)
+                        }
+                        .transition(paneTransition(.trailing)).zIndex(1)
+                    }
                     if let paneScope {
                         WorkPaneRail(scope: paneScope)
                     }
@@ -241,6 +271,7 @@ struct ConversationView: View {
         .animation(Motion.standard, value: sidebarHidden)
         .animation(Motion.standard, value: showingSettings)
         .animation(Motion.standard, value: showsInspector && paneOpen)
+        .animation(Motion.standard, value: showsRoomRail)
         .onChange(of: dock.isTerminalShowing, initial: true) { _, showing in
             if showing { TerminalHost.shared.focusPending = true }
             KeyFocus.shared.setTerminalOpen(showing)
@@ -258,11 +289,12 @@ struct ConversationView: View {
         .overlay {
             if !showingSettings {
                 PaneToggleOverlay(
-                    leftOpen: !sidebarHidden, rightOpen: showsInspector && paneOpen, showsRight: paneOpen && !newDuckView && pondScope == nil && roomCtx == nil && rightAvailable, window: windowWidth, sidebarWidth: sidebarW,
-                    inspectorWidth: inspectorW, toggleLeft: toggleSidebar, toggleRight: toggleRightPane
+                    leftOpen: !sidebarHidden, rightOpen: (showsInspector || showsRoomRail) && paneOpen,
+                    showsRight: (paneOpen && !newDuckView && pondScope == nil && roomCtx == nil && rightAvailable) || roomToggle, window: windowWidth, sidebarWidth: sidebarW,
+                    inspectorWidth: inspectorW, rightInset: roomToggle ? RoomRailColumn.toggleInset(open: showsRoomRail) : 0, toggleLeft: toggleSidebar, toggleRight: toggleRightPane
                 )
                 .animation(Motion.standard, value: sidebarHidden)
-                .animation(Motion.standard, value: showsInspector && paneOpen)
+                .animation(Motion.standard, value: (showsInspector || showsRoomRail) && paneOpen)
             }
         }
         .overlay(alignment: .topLeading) {

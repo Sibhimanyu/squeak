@@ -38,6 +38,13 @@ final class PondRoomModel {
     struct CardJump: Equatable { var target: String; var flash: String?; var n: Int }
     private(set) var jumpRequest: CardJump?
     func requestJump(to cardId: String) { jumpRequest = CardJump(target: RoomWorkRow.id(cardId), flash: cardId, n: (jumpRequest?.n ?? 0) + 1) }
+    /// Room v3 zoom (`RoomZoomLayer`): a card opened into its Duck's chat in a layer above the feed. The feed is never touched by it.
+    var zoom = RoomZoom()
+    /// The chat that was loaded under the Room when the zoom began (loaded again when it ends), and the pending end-of-animation step.
+    @ObservationIgnored var zoomResume: SessionKey?
+    @ObservationIgnored var zoomSettleTask: Task<Void, Never>?
+    /// Where the feed stands, set by the feed as it draws (a closure, not observed: it is read only when a zoom begins).
+    @ObservationIgnored var feedPosition: () -> RoomFeedPosition = { RoomFeedPosition(rowIds: [], anchorId: nil) }
     /// Scrolls to any row of the feed (no flash).
     func requestScroll(to rowId: String) { jumpRequest = CardJump(target: rowId, flash: nil, n: (jumpRequest?.n ?? 0) + 1) }
 
@@ -520,6 +527,8 @@ struct PondRoomView: View {
     @State private var compact = false
     /// The pane's width in whole points: the one column shrinks with it (`ContentColumn`).
     @State private var paneWidth: CGFloat = 0
+    /// Room v3 zoom: the namespace the cards' frames and the zoom layer share.
+    @Namespace private var zoomNamespace
 
     private var room: PondRoomModel { roomStore.model(for: projectId, member: member) }
 
@@ -552,6 +561,9 @@ struct PondRoomView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.roomSideInset, CGFloat(compact ? RoomChannel.narrowInset : RoomChannel.wideInset))
         .environment(\.roomPaneWidth, paneWidth)
+        .environment(\.roomZoomNamespace, zoomNamespace)
+        // Leaving the Room for anything but a page of the Pond drops the zoom (the chat it loaded is the new page's, or put back).
+        .onChange(of: model.location) { _, loc in if room.zoom.isActive, !loc.isPondRoute { room.dismissZoom(app: model) } }
         .background(GeometryReader { g in
             Color.clear.onAppear { compact = g.size.width < CGFloat(RoomChannel.narrowBelow); paneWidth = g.size.width.rounded(.down) }
                 .onChange(of: g.size.width.rounded(.down)) { _, w in paneWidth = w }
@@ -613,6 +625,16 @@ struct PondRoomView: View {
                 .padding(.bottom, 14).padding(.top, 10)
             }
             threaded(room, main: mainColumn)
+                .overlay { zoomLayer(room, items) }
+        }
+    }
+
+    /// The zoom: the zoomed card's Duck chat, a layer above the feed (never inside it), the same frame as the column.
+    @ViewBuilder private func zoomLayer(_ room: PondRoomModel, _ items: [RoomItem]) -> some View {
+        if room.zoom.showsLayer, let id = room.zoom.cardId {
+            RoomZoomLayer(
+                room: room, namespace: zoomNamespace, card: RoomWorkFold.card(id, in: items), openAsTab: { openZoomAsTab(room, items) })
+                .transition(.identity)
         }
     }
 
@@ -682,6 +704,8 @@ struct PondRoomView: View {
             reply = nil
         }
         let found = search.isOpen ? RoomSearch.matches(in: items, query: search.query) : []
+        let atBottomNow = atBottom
+        room.feedPosition = { RoomFeedPosition(rowIds: items.map(\.id), anchorId: atBottomNow ? items.last?.id : nil) }
         let viewState = RoomStates.decide(load: .ready, hasContent: !(items.isEmpty && working.isEmpty), olderLoading: room.loadingOlder, olderFailed: room.olderFailed)
         return ScrollViewReader { proxy in
             ScrollView {
@@ -723,7 +747,10 @@ struct PondRoomView: View {
                 .environment(\.roomMemberView, member)
                 .environment(\.roomWork, RoomWorkContext(
                     act: { id, a in Task { await room.act(jobId: id, a, host: model.nativeHost) } },
-                    openChat: openThread, flash: flashCard))
+                    openChat: openThread, flash: flashCard,
+                    zoom: { card in zoomCard(card, room) },
+                    zoomPresence: { room.zoom.presence(of: $0) },
+                    openArtifact: { openArtifact($0, room) }))
                 .environment(\.roomSearchMarks, RoomSearchMarks(found: Set(found.map(\.target)), active: search.activeId))
                 .environment(\.roomThreadContext, threadContext(room))
                 .environment(\.roomProfileActions, RoomProfileActions(message: { room.focusComposer() }, mention: { room.mention($0) }))
@@ -755,6 +782,7 @@ struct PondRoomView: View {
             .scrollIndicators(.hidden)   // no scroll bar riding along in the Dashboard/Room slide
             .onAppear { ledger.freeze(items.map(\.id)); room.noteVisitEdge(items); readTick(room, proxy, items) }
             .onDisappear {
+                room.dismissZoom(app: model)
                 room.markSeen(items)
                 RoomUnreadStore.shared.setReading(projectId, false)
                 Task { await room.flushRead(host: model.nativeHost) }
@@ -763,6 +791,7 @@ struct PondRoomView: View {
             .onChange(of: RoomReadTick(atBottom: atBottom, reading: workbenchVisible && model.windowVisible, latest: room.feed.latestSeq, unread: hasDivider(items))) { _, _ in readTick(room, proxy, items) }
             // The page is read by this probe's own body, never by the Room's: a Dashboard/Room switch must not re-fold the whole feed.
             .background(RoomShownProbe(key: key) { now in
+                if !now { room.dismissZoom(app: model) }
                 readTick(room, proxy, items)
                 guard now else { return }
                 Task { await room.loadAway(host: model.nativeHost) }
@@ -856,6 +885,29 @@ struct PondRoomView: View {
         case .card(let id) where room.feed.jobs.first(where: { $0.id == id })?.card != nil: room.requestJump(to: id)
         case .card, .chat: openTarget(target)
         }
+    }
+
+    /// A press or pinch on a card: it zooms into its Duck's real chat. A card whose Duck has no chat on this Mac opens the chat as before.
+    private func zoomCard(_ card: WorkCard, _ room: PondRoomModel) {
+        if room.zoomIn(card: card, app: model) == .openChat { openThread(card.duck.sessionId) }
+    }
+
+    /// "Open as tab" on the zoom: the Duck's chat becomes a tab (the existing open path), and the zoom leaves with no animation.
+    private func openZoomAsTab(_ room: PondRoomModel, _ items: [RoomItem]) {
+        guard let id = room.zoom.cardId, let card = RoomWorkFold.card(id, in: items) ?? room.feed.jobs.first(where: { $0.id == id })?.card else {
+            room.zoomOut(app: model)
+            return
+        }
+        // The chat stays loaded: it is the one the tab opens.
+        room.dismissZoom(app: model, putBackChat: false)
+        openThread(card.duck.sessionId)
+    }
+
+    /// A chip on a result card: the artifact opens in the existing artifact tab of the top strip, never inside the card or the zoom.
+    private func openArtifact(_ artifact: WorkArtifact, _ room: PondRoomModel) {
+        guard let key else { return }
+        room.dismissZoom(app: model)
+        model.openCanvas(pond: key, path: artifact.openPath)
     }
 
     /// Scrolls to a work card and flashes its row once.

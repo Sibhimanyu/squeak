@@ -73,6 +73,8 @@ public struct WorkCardPresentation: Sendable, Equatable {
         public var summary: String?
         public var buttons: [Button]
         public var stamp: Stamp?
+        /// Canvases, screenshots and designs the Duck made: chips with a thumbnail, each opening the artifact tab (never drawn in the card).
+        public var artifacts: [WorkArtifact] = []
     }
 
     public struct Failure: Sendable, Equatable {
@@ -171,7 +173,8 @@ public struct WorkCardPresentation: Sendable, Equatable {
             out.append(.result(Result(
                 prLabel: pr.map { "#\($0.number)" }, prState: pr.map { WorkCardPresentation.prWord($0.state) },
                 diffstat: stat.map { WorkCardPresentation.diffstat($0) }, tests: tests.map { WorkCardPresentation.testsLine($0) },
-                testsFailed: (tests?.failed ?? 0) > 0, release: release?.version, summary: summary, buttons: buttons, stamp: stampText(shipped))))
+                testsFailed: (tests?.failed ?? 0) > 0, release: release?.version, summary: summary, buttons: buttons, stamp: stampText(shipped),
+                artifacts: card.artifacts)))
         case .failure(let title, let detail, let log, let retryFrom):
             let retry = Button(id: "retry", title: "Retry", role: .primary, kind: .act(.retry), state: state(.retry))
             var buttons = [retry]

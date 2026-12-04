@@ -40,6 +40,9 @@ enum WindowEscape {
         case .duck: page = .duckChat
         default: break
         }
+        // A card zoomed into its Duck's chat closes before Esc leaves the Room (`RoomZoom.escape` says how).
+        let roomZoom = page == .room ? screen.pagePond.flatMap { PondsModel.shared.native(key: $0) }.map { PondRoomStore.shared.model(for: $0.id) } : nil
+        if let roomZoom, roomZoom.zoom.isActive { page = .roomZoomed }
         let step = EscapeRule.step(
             overlayOpen: window.attachedSheet != nil,
             page: page, turnRunning: false)
@@ -51,6 +54,7 @@ enum WindowEscape {
             switch step {
             case .nothing: break
             case .toRoom, .toDashboard: Navigator.shared.send(.escape, pond: pond)
+            case .unzoom: _ = roomZoom?.handleEscape(app: model)
             }
         }
         return true

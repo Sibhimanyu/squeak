@@ -42,6 +42,15 @@ import SqueakMacCore
         return PondWorkScope(key: key, projectId: project.id, name: PondsModel.shared.name(key: key), root: project.rootPath)
     }
 
+    /// Room v3: the Duck whose chat a zoomed card shows, while the Room is the page. The rail follows it exactly as it does on the
+    /// Duck's chat tab (`RailContext.for`); nothing else about the rail changes, and Esc brings the Pond's rail back.
+    static func zoomedDuck(model: AppModel) -> HostSession? {
+        guard model.screen.shows == .pondPage(.room), let key = pondPageKey(model: model), let project = PondsModel.shared.native(key: key) else { return nil }
+        let zoom = PondRoomStore.shared.model(for: project.id).zoom
+        guard case .duck(let sessionKey) = RailContext.for(roomZoom: zoom, duckView: nil, onPondPage: true) else { return nil }
+        return model.session(sessionKey)
+    }
+
     /// The Pond whose own page is on screen: its Dashboard or Room, or the New duck page opened from it.
     static func pondPageKey(model: AppModel) -> String? { model.screen.pagePond }
 
@@ -64,6 +73,7 @@ import SqueakMacCore
 
     /// The scope an expanded tool's tab draws its list for: the Duck on screen, else the Pond page, else the open Pond itself.
     static func scope(model: AppModel) -> WorkPaneScope? {
+        if let zoomed = zoomedDuck(model: model) { return .duck(zoomed) }
         if model.focus.page == .chat, let session = model.selectedSession, isDuckView(session) { return .duck(session) }
         if let pond = pondScope(model: model) { return .pond(pond) }
         guard let workspace = model.pondWorkspace else { return nil }
@@ -73,6 +83,7 @@ import SqueakMacCore
 
     /// The key of the new-layout page on screen (a Pond page or a Duck view); nil in the classic layout and elsewhere.
     private static func pageKey(model: AppModel) -> String? {
+        if let zoomed = zoomedDuck(model: model) { return duckKey(zoomed) }
         if let pond = pondScope(model: model) { return pond.paneKey }
         guard model.focus.page == .chat, let session = model.selectedSession, isDuckView(session) else { return nil }
         return duckKey(session)
@@ -80,6 +91,10 @@ import SqueakMacCore
 
     /// The page on screen as the Terminal toggle sees it (what the folder is made of).
     static func terminalPage(model: AppModel) -> TerminalToggle.Page {
+        if let zoomed = zoomedDuck(model: model) {
+            let pondFolder = PondsModel.shared.key(of: zoomed).flatMap { PondsModel.pondTerminalFolder($0) }
+            return .duck(paneKey: duckKey(zoomed), cwd: zoomed.cwd, pondFolder: pondFolder)
+        }
         if let pond = pondScope(model: model) { return .pond(paneKey: pond.paneKey, folder: pond.root) }
         guard pageKey(model: model) != nil, let session = model.selectedSession else { return .none }
         let pondFolder = PondsModel.shared.key(of: session).flatMap { PondsModel.pondTerminalFolder($0) }
