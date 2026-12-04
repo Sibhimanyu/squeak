@@ -11,6 +11,7 @@ import {
 } from "./timeline.js";
 import type { FromRoom } from "../shared/timeline-event.js";
 import type { MessageAuthor } from "./types.js";
+import { cachedStmt } from "./stmt-cache.js";
 
 type Db = InstanceType<typeof Database>;
 type Row = Record<string, unknown>;
@@ -32,12 +33,19 @@ export interface TimelinePage {
 export class TimelineLog {
   private readonly last = new Map<string, number>();
 
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db) {
+    // Partial indexes for `openTurns` (the start-up scan of every turn.started against every turn.ended). Made on first
+    // use like the store's other lazy DDL, so no numbered migration shifts the backup indexes.
+    db.exec(
+      `CREATE INDEX IF NOT EXISTS timeline_started ON timeline_events(session_id, turn_id) WHERE type='turn.started';
+       CREATE INDEX IF NOT EXISTS timeline_ended ON timeline_events(session_id, turn_id) WHERE type='turn.ended';`,
+    );
+  }
 
   lastSeq(sessionId: string): number {
     let n = this.last.get(sessionId);
     if (n === undefined) {
-      const r = this.db.prepare("SELECT MAX(seq) AS m FROM timeline_events WHERE session_id=?").get(sessionId) as Row;
+      const r = cachedStmt(this.db, "SELECT MAX(seq) AS m FROM timeline_events WHERE session_id=?").get(sessionId) as Row;
       n = (r.m as number | null) ?? 0;
       this.last.set(sessionId, n);
     }
@@ -46,7 +54,7 @@ export class TimelineLog {
 
   /** The newest seq as the database holds it now (another writer included), unlike the memoised `lastSeq`. */
   peekSeq(sessionId: string): number {
-    const r = this.db.prepare("SELECT MAX(seq) AS m FROM timeline_events WHERE session_id=?").get(sessionId) as Row;
+    const r = cachedStmt(this.db, "SELECT MAX(seq) AS m FROM timeline_events WHERE session_id=?").get(sessionId) as Row;
     return (r.m as number | null) ?? 0;
   }
 
@@ -58,9 +66,7 @@ export class TimelineLog {
   append(sessionId: string, body: TimelineBody): TimelineEvent {
     const seq = this.lastSeq(sessionId) + 1;
     const turnId = "turnId" in body ? body.turnId : null;
-    this.db
-      .prepare("INSERT INTO timeline_events (session_id, seq, turn_id, type, body, at) VALUES (?,?,?,?,?,?)")
-      .run(sessionId, seq, turnId, body.type, JSON.stringify(body), body.at);
+    cachedStmt(this.db, "INSERT INTO timeline_events (session_id, seq, turn_id, type, body, at) VALUES (?,?,?,?,?,?)").run(sessionId, seq, turnId, body.type, JSON.stringify(body), body.at);
     this.last.set(sessionId, seq);
     return { ...body, seq } as TimelineEvent;
   }
