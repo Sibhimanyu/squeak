@@ -18,7 +18,7 @@ struct StreamSidebarRows: View {
     let onTogglePin: (String) -> Void
     @Environment(AppModel.self) private var model
     @State private var streams: [String: [PondStream]] = [:]
-    /// The Streams the person unfolded to their chats (kept across launches; a Stream starts folded).
+    /// The Streams the person unfolded to their Ducks (kept across launches; a Stream starts folded).
     @AppStorage("sidebarOpenStreams") private var openStreamsRaw = ""
 
     var body: some View {
@@ -33,8 +33,9 @@ struct StreamSidebarRows: View {
                           nativeWorkspace: model.git.workspaces.first { $0.id == row.id },
                           onClick: { click(row, rosterKnown: roster?.ducks != nil, key: streamKey) }, onTogglePin: { onTogglePin($0) })
             if open, let stream = mine.first(where: { $0.id == row.id }) {
-                ForEach(StreamChats.rows(of: stream, sessions: model.sessions, roster: roster?.list ?? [])) { chat in
-                    StreamChatRowView(chat: chat, selected: model.focus.chat == chat.key) { model.select(chat.key) }
+                // One row per Duck (not per chat): needs you first, then working, then most recent; a click opens its current chat.
+                ForEach(StreamDucks.rows(stream: stream, sessions: model.sessions, roster: roster?.list ?? [])) { duck in
+                    StreamDuckRowView(duck: duck, selected: duck.key != nil && model.focus.chat == duck.key) { if let key = duck.key { model.select(key) } }
                 }
                 StreamNewDuckRow { newDuck(row) }
             }
@@ -50,7 +51,7 @@ struct StreamSidebarRows: View {
         }
     }
 
-    /// A click on a Stream unfolds or folds its chats inline (a plain folder has none: its Room opens). Until the roster has
+    /// A click on a Stream unfolds or folds its Ducks inline (a plain folder has none: its Room opens). Until the roster has
     /// answered nothing can be listed, so the click does what 11.4a did.
     private func click(_ row: StreamRow, rosterKnown: Bool, key: String) {
         guard StreamClick.isClickable(row) else { return }

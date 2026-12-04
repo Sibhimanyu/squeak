@@ -2,41 +2,75 @@ import Foundation
 import Testing
 @testable import SqueakMacCore
 
-/// PR D: Ponds start folded and a double-click toggles; an unfolded Stream lists every chat of its Ducks, newest first.
+/// Ponds start folded and a double-click toggles; a Stream lists its Ducks (one row per Duck, not per chat): needs you first,
+/// then working, then most recent; a click routes to the Duck's current chat.
 @Suite struct StreamChatsTests {
-    private func chat(_ id: String, duck: String?, at: TimeInterval, working: Bool = false) -> HostSession {
+    private func chat(_ id: String, duck: String?, at: TimeInterval, working: Bool = false, needs: Bool = false) -> HostSession {
         var s = HostSession(key: SessionKey(provider: "claude-squeak", hostSessionId: NativeAdapter.keyPrefix + id), title: "T-" + id, repoName: "p", cwd: "/p", state: .idle,
                             lastActivityAt: Date(timeIntervalSince1970: at))
         s.duckId = duck
         if working { s.chatStatus = ChatStatus(working: true, busy: true, needsYou: nil, recent: true) }
+        if needs { s.chatStatus = ChatStatus(working: false, busy: false, needsYou: .init(reason: .question), recent: true) }
         return s
     }
-    private let roster = [PondDuck(id: "a", name: "Upma"), PondDuck(id: "b", name: "Kiwi")]
+    private let roster = [PondDuck(id: "a", name: "Upma"), PondDuck(id: "b", name: "Kiwi"), PondDuck(id: "c", name: "Pip")]
 
-    @Test func severalChatsOnOneStreamListNewestFirst() {
+    @Test func oneRowPerDuckNotPerChatAndTheNewestChatIsTheCurrentOne() {
         let s = PondStream(id: "w", ducks: ["a", "b"])
-        let rows = StreamChats.rows(of: s, sessions: [chat("1", duck: "a", at: 10), chat("2", duck: "b", at: 30), chat("3", duck: "a", at: 20), chat("4", duck: "z", at: 99)], roster: roster)
-        #expect(rows.map(\.title) == ["T-2", "T-3", "T-1"])
-        #expect(rows.map(\.duckName) == ["Kiwi", "Upma", "Upma"])
+        let rows = StreamDucks.rows(stream: s, sessions: [chat("1", duck: "a", at: 10), chat("2", duck: "b", at: 30), chat("3", duck: "a", at: 20), chat("4", duck: "z", at: 99)], roster: roster)
+        #expect(rows.map(\.name) == ["Kiwi", "Upma"])
+        #expect(rows.map(\.chatTitle) == ["T-2", "T-3"])
+        #expect(rows.map(\.key?.hostSessionId) == [NativeAdapter.keyPrefix + "2", NativeAdapter.keyPrefix + "3"])
     }
 
-    @Test func mainListsItsOwnDucksChatsAndAnEmptyStreamNone() {
-        let main = PondStream(id: "main", isMain: true, ducks: ["a"])
-        #expect(StreamChats.rows(of: main, sessions: [chat("1", duck: "a", at: 1), chat("2", duck: "b", at: 2)], roster: roster).map(\.title) == ["T-1"])
-        #expect(StreamChats.rows(of: PondStream(id: "e"), sessions: [chat("1", duck: "a", at: 1)], roster: roster).isEmpty)
+    @Test func theRostersCurrentSessionWinsOverANewerChat() {
+        var duck = PondDuck(id: "a", name: "Upma"); duck.currentSessionId = "1"
+        let rows = StreamDucks.rows(stream: PondStream(id: "w", ducks: ["a"]), sessions: [chat("1", duck: "a", at: 10), chat("2", duck: "a", at: 50)], roster: [duck])
+        #expect(rows.map(\.chatTitle) == ["T-1"])
     }
 
-    @Test func aChatShowsWorkingOnlyWhileItWorksAndArchivedChatsLeave() {
-        let s = PondStream(id: "w", ducks: ["a"])
+    @Test func needsYouFirstThenWorkingThenMostRecent() {
+        let s = PondStream(id: "w", ducks: ["a", "b", "c"])
+        let rows = StreamDucks.rows(stream: s, sessions: [chat("1", duck: "a", at: 90), chat("2", duck: "b", at: 10, working: true), chat("3", duck: "c", at: 5, needs: true)], roster: roster)
+        #expect(rows.map(\.name) == ["Pip", "Kiwi", "Upma"])
+        #expect(rows.map(\.status) == [.needsYou, .working, .idle])
+        #expect(rows.map(\.mark) == [.waiting, .working, .idle])
+    }
+
+    @Test func idleDucksOrderByRecencyAndTiesKeepTheDaemonsOrder() {
+        let rows = StreamDucks.rows(stream: PondStream(id: "w", ducks: ["b", "a", "c"]), sessions: [chat("1", duck: "a", at: 7), chat("2", duck: "b", at: 7), chat("3", duck: "c", at: 9)], roster: roster)
+        #expect(rows.map(\.name) == ["Pip", "Kiwi", "Upma"])
+    }
+
+    @Test func statusTextSaysTheStepNeedsYouOrIdleAge() {
+        let now = Date(timeIntervalSince1970: 1000)
+        let s = PondStream(id: "w", ducks: ["a", "b", "c"])
+        let rows = StreamDucks.rows(stream: s, sessions: [chat("1", duck: "a", at: 1000 - 240), chat("2", duck: "b", at: 1000, working: true), chat("3", duck: "c", at: 1000, needs: true)],
+                                    roster: roster, steps: ["b": "Editing PresenceDot.swift", "a": "ignored while idle"])
+        let text = Dictionary(uniqueKeysWithValues: rows.map { ($0.name, $0.statusText(now: now)) })
+        #expect(text == ["Upma": "Idle \u{00B7} 4m", "Kiwi": "Editing PresenceDot.swift", "Pip": "Needs you"])
+        #expect(StreamDucks.rows(stream: PondStream(id: "w", ducks: ["b"]), sessions: [chat("2", duck: "b", at: 1, working: true)], roster: roster)[0].statusText() == "Working")
+    }
+
+    @Test func aStreamWithNoDucksAndAnArchivedOrClosedDuckListNothing() {
+        #expect(StreamDucks.rows(stream: PondStream(id: "e"), sessions: [chat("1", duck: "a", at: 1)], roster: roster).isEmpty)
         var gone = chat("3", duck: "a", at: 5); gone.archivedAt = Date()
-        let rows = StreamChats.rows(of: s, sessions: [chat("1", duck: "a", at: 10, working: true), chat("2", duck: "a", at: 9), gone], roster: roster)
-        #expect(rows.map(\.mark) == [.working, .idle])
+        #expect(StreamDucks.rows(stream: PondStream(id: "w", ducks: ["a"]), sessions: [gone], roster: [PondDuck(id: "a", name: "Upma")]).first?.key == nil)
+        let closed = PondDuck(id: "a", name: "Upma", isOpen: false)
+        #expect(StreamDucks.rows(stream: PondStream(id: "w", ducks: ["a"]), sessions: [chat("1", duck: "a", at: 1)], roster: [closed]).isEmpty)
     }
 
-    @Test func aDuckInTwoStreamsListsItsChatsUnderBoth() {
+    @Test func aDuckOnAnotherMacIsListedButHasNoChatToOpen() {
+        let rows = StreamDucks.rows(stream: PondStream(id: "w", ducks: ["a"]), sessions: [], roster: roster)
+        #expect(rows.map(\.name) == ["Upma"] && rows[0].key == nil && rows[0].chatTitle == nil)
+        #expect(StreamDucks.rows(stream: PondStream(id: "w", ducks: ["nobody"]), sessions: [], roster: roster).isEmpty)
+    }
+
+    @Test func aDuckInTwoStreamsIsListedUnderBothAndOnlyOnceEach() {
         let sessions = [chat("1", duck: "a", at: 1)]
-        #expect(StreamChats.rows(of: PondStream(id: "x", ducks: ["a"]), sessions: sessions, roster: roster).count == 1)
-        #expect(StreamChats.rows(of: PondStream(id: "y", ducks: ["a", "b"]), sessions: sessions, roster: roster).count == 1)
+        #expect(StreamDucks.rows(stream: PondStream(id: "x", ducks: ["a"]), sessions: sessions, roster: roster).count == 1)
+        #expect(StreamDucks.rows(stream: PondStream(id: "y", ducks: ["a", "b", "a"]), sessions: sessions, roster: roster).count == 2)
+        #expect(StreamDucks.newDuckTitle == "New Duck in this Stream")
     }
 
     @Test func pondsStartFoldedAndToggleOpen() {

@@ -1,40 +1,7 @@
 import Foundation
 
-// The chats listed under an unfolded Stream (PR D) and the sidebar's fold state for Ponds and Streams. Owns the grouping rule
-// (a chat is in a Stream when its Duck is in the daemon's `pondStreams[].ducks`) and the newest-first order; must not decide
-// membership itself, roll status up (the chat's own daemon `chatStatus` is read) or draw anything.
-
-/// One chat row under a Stream: the chat, its Duck, and the mark from the daemon's status for that chat.
-public struct StreamChatRow: Equatable, Sendable, Identifiable {
-    public var key: SessionKey
-    public var id: String { key.provider + "|" + key.hostSessionId }
-    public var title: String
-    public var duckId: String
-    public var duckName: String
-    public var colourSeed: String
-    /// Working glyph only while this chat works; needs-you wins; idle draws nothing.
-    public var mark: StreamGlyphState
-    public var lastActiveAt: Date?
-}
-
-public enum StreamChats {
-    /// All live chats whose Duck is in `stream`, newest first (ties keep the session order). A Duck in several Streams lists its
-    /// chats under each. `roster` only names the Duck; a Duck the roster lacks is shown by its chat title.
-    public static func rows(of stream: PondStream, sessions: [HostSession], roster: [PondDuck]) -> [StreamChatRow] {
-        let members = Set(stream.ducks)
-        let ducks = Dictionary(roster.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let found: [StreamChatRow] = sessions.compactMap { s in
-            guard s.archivedAt == nil, let duck = s.duckId, members.contains(duck) else { return nil }
-            let d = ducks[duck]
-            return StreamChatRow(key: s.key, title: s.title, duckId: duck, duckName: d?.name ?? s.title, colourSeed: d?.colourSeed ?? duck,
-                                 mark: SidebarStreams.mark(StatusRollup.counting([s.chatStatus])), lastActiveAt: s.lastActivityAt)
-        }
-        return found.enumerated().sorted { a, b in
-            let (x, y) = (a.element.lastActiveAt ?? .distantPast, b.element.lastActiveAt ?? .distantPast)
-            return x != y ? x > y : a.offset < b.offset
-        }.map(\.element)
-    }
-}
+// The sidebar's fold state for Ponds and Streams, and a double-click detector. The Ducks listed under an unfolded Stream are
+// `StreamDucks` (StreamDucks.swift). Must not decide membership, roll status up or draw anything.
 
 /// The sidebar's open Ponds and open Streams, kept as newline-separated ids. A Pond with Streams starts FOLDED (so it is open
 /// only when listed here); the set holds what the person opened.
