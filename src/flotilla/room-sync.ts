@@ -9,6 +9,7 @@ import { blobView, type BlobRef } from "./blobs.js";
 import { TaskError, type RoomTasks, type TaskOrigin } from "../native/room-tasks.js";
 import type { NativeStore } from "../native/store.js";
 import { randomId, newKey } from "./crypto.js";
+import { memberAway, type Away } from "../native/room-away.js";
 import { readKey } from "../shared/pond-wire.js";
 import type { Action, Context, Decision } from "./permissions.js";
 import { DOC_ID, FlotillaError, type Role } from "./types.js";
@@ -465,6 +466,22 @@ export class RoomSync extends EventEmitter {
         // The key is written after the post or Task landed (a refused one leaves it, so a retry can run); the same key
         // arriving while this runs waits for it.
         await this.o.service.dedupe(pondId, from.device, doc.key, async () => {
+          if (doc.card) {
+            // Room v3: a Member's decision on a work card, applied as that Member (the stamp names them).
+            const { taskId, ...rest } = doc.card;
+            try {
+              await this.o.tasks.act(port.projectId!, taskId, rest, {
+                id: from.device,
+                name: from.name,
+                kind: "person",
+              });
+              applied += 1;
+              return `card:${taskId}:${doc.id}`;
+            } catch (error) {
+              if (!(error instanceof TaskError)) throw error;
+              return undefined;
+            }
+          }
           if (doc.task) {
             // "Make task": the Owner's Task rules, with the approval gate for a Member without the start permission.
             try {
@@ -901,6 +918,49 @@ export class RoomSync extends EventEmitter {
     await port.put("rposts", id, doc);
     const owner = await port.owner().catch(() => null);
     return owner && !owner.online ? { id, offline: true, line: ownerOfflineLine(owner.name) } : { id, offline: false };
+  }
+
+  /**
+   * A Member's decision on a work card (answer, allow, deny, ship, changes, retry): the same sealed inbox as a message. The Owner's
+   * Mac applies it as this Member when it runs, and the card carries their name. Anyone who may post in the Room may decide.
+   */
+  async decide(
+    pondId: string,
+    taskId: string,
+    body: Record<string, unknown>,
+  ): Promise<{ id: string; offline: boolean; line?: string }> {
+    const port = this.o.service.roomPort(pondId);
+    if (port.role === "owner") throw new FlotillaError("That is your own Room: decide from the pond.", 400);
+    const allowed = port.can("post-room");
+    if (!allowed.ok) throw new FlotillaError(port.role === "viewer" ? "A viewer can only watch." : allowed.reason, 403);
+    if (!taskId || taskId.length > 120) throw new FlotillaError("taskId must be a Task id");
+    const probe = readInboxDoc({
+      v: 1,
+      id: "000000000-probe",
+      text: "",
+      at: 0,
+      card: {
+        taskId,
+        action: body.action,
+        ...(body.requestId !== undefined ? { requestId: body.requestId } : {}),
+        ...(body.choice !== undefined ? { choice: body.choice } : {}),
+        ...(body.text !== undefined ? { text: body.text } : {}),
+      },
+    });
+    if (!probe?.card) throw new FlotillaError("action must be answer, allow, deny, ship, changes or retry");
+    const at = this.now();
+    const id = `${at.toString(36).padStart(9, "0")}-${randomId(6)}`;
+    const doc: RoomInboxDoc = { v: 1, id, text: "", at, key: readKey(body.key) ?? newKey(), card: probe.card };
+    await port.put("rposts", id, doc);
+    const owner = await port.owner().catch(() => null);
+    return owner && !owner.online ? { id, offline: true, line: ownerOfflineLine(owner.name) } : { id, offline: false };
+  }
+
+  /** "While you were away" for a Member, from the page they are sent and their own read time (`since`, ms). */
+  async away(pondId: string, since: number): Promise<Away> {
+    const port = this.o.service.roomPort(pondId);
+    const page = await this.page(pondId, { limit: 200 });
+    return memberAway(page, since, port.me.id);
   }
 
   /** Calls `onChange` whenever this Mac's pond pass ran (something may have changed). Returns the unsubscribe. */

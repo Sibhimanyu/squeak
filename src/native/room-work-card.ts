@@ -127,6 +127,8 @@ export function plainStep(label: string): string {
 /** The Task's state as the card says it. */
 export function cardStatus(task: RoomTask, hasRequest: boolean): WorkCardStatus {
   if (task.state === "dropped") return "failed";
+  // A person said no to what the Duck asked to run: the card is failed (with Retry) until a retry or changes clears it.
+  if (task.denied) return "failed";
   if (task.state === "done") return "done";
   if (hasRequest) return "asking";
   if (task.needsYou || task.state === "blocked") return "failed";
@@ -136,6 +138,7 @@ export function cardStatus(task: RoomTask, hasRequest: boolean): WorkCardStatus 
 
 const failureTitle = (task: RoomTask, errorText: string | null | undefined): string => {
   if (task.state === "dropped") return "Dropped";
+  if (task.denied) return task.denied.title;
   const why = task.needsYou?.reason.trim();
   if (why) return why;
   if (errorText?.trim()) return errorText.trim().split("\n")[0]!.slice(0, 120);
@@ -163,30 +166,53 @@ export function buildWorkCard(i: WorkCardInput): WorkCard {
           };
   } else if (status === "done") {
     const shipped = [...decisions].reverse().find((d) => d.kind === "ship");
+    // The merge just happened and the git cache has not caught up: the decision names the PR it merged.
+    const mergedNumber = Number(shipped?.choice.match(/#(\d+)/)?.[1]);
+    const pr =
+      i.pr && shipped && i.pr.state === "open" && i.pr.number === mergedNumber
+        ? { ...i.pr, state: "merged" as const }
+        : i.pr;
     const summary = (task.summary ?? task.result)?.trim();
     moment = {
       kind: "result",
-      ...(i.pr ? { pr: i.pr } : {}),
+      ...(pr ? { pr } : {}),
       ...(i.diffstat ? { diffstat: i.diffstat } : {}),
       ...(i.tests ? { tests: i.tests } : {}),
       ...(i.release ? { release: i.release } : {}),
       ...(summary ? { summary } : {}),
       ...(shipped ? { shipped } : {}),
     };
-    outcome = i.release
-      ? `Released ${i.release.version}`
-      : i.pr?.state === "merged"
-        ? `PR #${i.pr.number} merged`
-        : "Done";
+    outcome = i.release ? `Released ${i.release.version}` : pr?.state === "merged" ? `PR #${pr.number} merged` : "Done";
   } else if (status === "failed") {
     const title = failureTitle(task, i.errorText);
+    const retryFrom = task.denied?.retryFrom ?? i.steps.failedStep;
     moment = {
       kind: "failure",
       title,
-      detail: (i.errorText ?? "").trim().slice(0, 600),
-      ...(i.steps.failedStep ? { retryFrom: i.steps.failedStep } : {}),
+      detail: task.denied ? `${task.denied.by} said no.` : (i.errorText ?? "").trim().slice(0, 600),
+      ...(retryFrom ? { retryFrom } : {}),
     };
     outcome = task.state === "dropped" ? "Dropped" : `Failed: ${title}`;
+  } else if (task.asked) {
+    // Decided and the Duck is on again: the last moment stays, answered ("Asha chose Wait for #214").
+    const a = task.asked;
+    moment =
+      a.kind === "question"
+        ? {
+            kind: "question",
+            requestId: a.requestId,
+            text: a.text,
+            options: a.options ?? [],
+            freeText: true,
+            answered: a.answered,
+          }
+        : {
+            kind: "approval",
+            requestId: a.requestId,
+            text: a.text,
+            ...(a.command ? { command: a.command } : {}),
+            answered: a.answered,
+          };
   }
   const running = status === "working" && i.steps.running ? plainStep(i.steps.running) : undefined;
   return {
