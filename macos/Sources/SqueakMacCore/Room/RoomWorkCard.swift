@@ -225,6 +225,39 @@ enum WorkWire {
     }
 }
 
+/// A split parent's sub-Task (`WorkCard.children`, additive: absent is none). It has no card or Room row of its own: the parent's
+/// card draws it as one line, and a press on that line zooms its Duck's chat.
+public struct WorkChild: Sendable, Equatable, Decodable, Identifiable {
+    public var id: String { taskId }
+    public var taskId: String
+    public var title: String
+    public var duck: WorkDuck
+    public var status: WorkCardStatus
+    public var currentStep: String?
+    public var outcome: String?
+    public var stepCount: Int
+
+    public init(
+        taskId: String, title: String, duck: WorkDuck, status: WorkCardStatus, currentStep: String? = nil, outcome: String? = nil, stepCount: Int = 0
+    ) {
+        self.taskId = taskId; self.title = title; self.duck = duck; self.status = status
+        self.currentStep = currentStep; self.outcome = outcome; self.stepCount = stepCount
+    }
+
+    private enum CodingKeys: String, CodingKey { case taskId, title, duck, status, currentStep, outcome, stepCount }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        taskId = try c.decode(String.self, forKey: .taskId)
+        title = (try? c.decode(String.self, forKey: .title)) ?? ""
+        duck = try c.decode(WorkDuck.self, forKey: .duck)
+        status = (try? c.decode(String.self, forKey: .status)).flatMap(WorkCardStatus.init(rawValue:)) ?? .waiting
+        currentStep = (try? c.decode(String.self, forKey: .currentStep)).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
+        outcome = (try? c.decode(String.self, forKey: .outcome)).flatMap { $0.isEmpty ? nil : $0 }
+        stepCount = max(0, (try? c.decode(Int.self, forKey: .stepCount)) ?? 0)
+    }
+}
+
 public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
     /// The Task's id, stable forever.
     public var id: String
@@ -245,19 +278,28 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
     public var version: Int
     /// What the Duck made, from the result moment (empty otherwise, and from a host that does not send it).
     public var artifacts: [WorkArtifact]
+    /// A split parent's sub-Tasks, in order (empty for a Task that did not split).
+    public var children: [WorkChild]
+    /// The child Task the open question or approval belongs to (`moment.taskId`); nil: the card's own Task.
+    public var momentTaskId: String?
+
+    /// The Task a press on this card's moment acts on: the child it belongs to, else the card's own.
+    public var actTaskId: String { momentTaskId ?? id }
 
     public init(
         id: String, postId: String, title: String, askedBy: WorkPerson, duck: WorkDuck, status: WorkCardStatus, stepCount: Int = 0,
         currentStep: String? = nil, files: [WorkFile] = [], startedAt: Int64 = 0, endedAt: Int64? = nil, moment: WorkMoment? = nil,
-        decisions: [WorkDecision] = [], outcome: String? = nil, version: Int = 1, artifacts: [WorkArtifact] = []
+        decisions: [WorkDecision] = [], outcome: String? = nil, version: Int = 1, artifacts: [WorkArtifact] = [],
+        children: [WorkChild] = [], momentTaskId: String? = nil
     ) {
+        self.children = children; self.momentTaskId = momentTaskId
         self.id = id; self.postId = postId; self.title = title; self.askedBy = askedBy; self.duck = duck; self.status = status
         self.stepCount = stepCount; self.currentStep = currentStep; self.files = files; self.startedAt = startedAt; self.endedAt = endedAt
         self.moment = moment; self.decisions = decisions; self.outcome = outcome; self.version = version; self.artifacts = artifacts
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, postId, title, askedBy, duck, status, stepCount, currentStep, files, startedAt, endedAt, moment, decisions, outcome, version
+        case id, postId, title, askedBy, duck, status, stepCount, currentStep, files, startedAt, endedAt, moment, decisions, outcome, version, children
     }
 
     public init(from decoder: Decoder) throws {
@@ -277,6 +319,13 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
         decisions = ((try? c.decode([WorkWire.Lenient<WorkDecision>].self, forKey: .decisions)) ?? []).compactMap(\.value)
         outcome = (try? c.decode(String.self, forKey: .outcome)).flatMap { $0.isEmpty ? nil : $0 }
         version = (try? c.decode(Int.self, forKey: .version)) ?? 0
+        children = ((try? c.decode([WorkWire.Lenient<WorkChild>].self, forKey: .children)) ?? []).compactMap(\.value)
+        // `moment.taskId` of a question or approval: read apart from the moment so its cases stay as they were.
+        if let m = try? c.nestedContainer(keyedBy: ArtifactKeys.self, forKey: .moment) {
+            momentTaskId = (try? m.decode(String.self, forKey: .taskId)).flatMap { $0.isEmpty ? nil : $0 }
+        } else {
+            momentTaskId = nil
+        }
         // `moment.artifacts` of a result: read apart from the moment so its cases stay as they were; each bad entry is skipped.
         if case .result? = moment, let m = try? c.nestedContainer(keyedBy: ArtifactKeys.self, forKey: .moment) {
             artifacts = ((try? m.decode([WorkWire.Lenient<WorkArtifact>].self, forKey: .artifacts)) ?? []).compactMap(\.value)
@@ -285,5 +334,23 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
         }
     }
 
-    private enum ArtifactKeys: String, CodingKey { case artifacts }
+    private enum ArtifactKeys: String, CodingKey { case artifacts, taskId }
+}
+
+extension WorkCard {
+    /// This card as the zoom enters a child's Duck chat: the card keeps its id (the zoom grows out of this card's row), the Duck is the child's.
+    public func zooming(into child: WorkChild) -> WorkCard {
+        var c = self
+        c.duck = child.duck
+        return c
+    }
+
+    /// The Task an action is sent to: an answer, Allow or Deny goes to the child Task the open moment belongs to; Ship, Retry and the
+    /// rest to the card's own Task.
+    public func target(for action: RoomTaskAction) -> String {
+        switch action {
+        case .answer, .allowRequest, .denyRequest: actTaskId
+        default: id
+        }
+    }
 }

@@ -404,7 +404,10 @@ describe("review fixes", () => {
     const r = rig();
     const { a } = await twoTasks(r);
     r.tasks.usePullRequests(() => open);
-    expect(JSON.stringify(cardOf(r, a))).not.toContain("214");
+    // (Not a substring search of the card: ids and times can hold "214".)
+    const old = cardOf(r, a);
+    expect(old.outcome ?? "").not.toContain("214");
+    expect(old.moment).not.toMatchObject({ pr: expect.anything() });
     await expect(r.tasks.act(r.pid, a, { action: "ship" }, dev)).rejects.toMatchObject({ status: 409 });
     expect(r.merged).toEqual([]);
   });
@@ -483,8 +486,11 @@ describe("review fixes", () => {
     expect(priv.sentVersions.has(id)).toBe(false);
     const w = await working(r);
     priv.ambient.set(w.s.id, { last: 1 });
+    // The router may hand the Task to any Duck's chat: prune is checked on the chat it was really handed to.
+    const held = r.tasks.get(w.id)!.task.handedTo!.sessionId;
+    priv.ambient.set(held, { last: 1 });
     await r.tasks.act(r.pid, w.id, { action: "drop" });
-    expect(priv.ambient.has(w.s.id)).toBe(false);
+    expect(priv.ambient.has(held)).toBe(false);
     expect(priv.sentVersions.has(w.id)).toBe(false);
     expect(priv.cardVersions.has(w.id)).toBe(false);
   });

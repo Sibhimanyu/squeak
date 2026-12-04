@@ -96,6 +96,24 @@ public struct WorkCardPresentation: Sendable, Equatable {
         case failure(Failure)
     }
 
+    /// One sub-Task of a split card as a compact line: the live step while working, the outcome once settled, "N steps".
+    public struct ChildLine: Sendable, Equatable, Identifiable {
+        public var id: String
+        public var duckName: String
+        public var title: String
+        public var mark: Mark
+        public var statusWord: String
+        /// The live step while working, the outcome once settled; nil otherwise.
+        public var detail: String?
+        public var steps: String
+        public var sessionId: String
+        public var spoken: String
+    }
+
+    /// The sub-Tasks of a split card, in order.
+    public var children: [ChildLine]
+    /// The Task the buttons act on: the child the open moment belongs to, else the card's own.
+    public var actTaskId: String
     public var statusWord: String
     public var mark: Mark
     /// "Sibhi asked Pip · 3 steps".
@@ -137,6 +155,8 @@ public struct WorkCardPresentation: Sendable, Equatable {
         func stampText(_ d: WorkDecision?, options: [String] = []) -> Stamp? {
             d.map { Stamp(text: WorkCardPresentation.stamp($0, options: options, calendar: calendar, locale: locale), byId: $0.by.id, byName: $0.by.name) }
         }
+        children = card.children.map(WorkCardPresentation.childLine)
+        actTaskId = card.actTaskId
         statusWord = WorkCardPresentation.statusWord(card.status)
         mark = WorkCardPresentation.mark(card.status)
         meta = WorkCardPresentation.meta(card)
@@ -231,6 +251,21 @@ public struct WorkCardPresentation: Sendable, Equatable {
         case .failed: .failed
         case .done: .done
         }
+    }
+
+    public static func childLine(_ c: WorkChild) -> ChildLine {
+        let steps = "\(c.stepCount) \(c.stepCount == 1 ? "step" : "steps")"
+        let detail: String?
+        switch c.status {
+        case .working: detail = c.currentStep
+        case .done, .failed: detail = c.outcome
+        case .waiting, .asking: detail = nil
+        }
+        let word = statusWord(c.status)
+        let title = c.title.isEmpty ? "Untitled" : c.title
+        return ChildLine(
+            id: c.taskId, duckName: c.duck.name, title: title, mark: mark(c.status), statusWord: word, detail: detail, steps: steps,
+            sessionId: c.duck.sessionId, spoken: "\(c.duck.name), \(title), \(word)\(detail.map { ", \($0)" } ?? ""), \(steps)")
     }
 
     /// "Sibhi asked Pip · 3 steps" (1 step).
