@@ -183,8 +183,16 @@ public struct DuckReplyBubble: Sendable, Equatable {
     public static func match(_ send: QuickSend?, in replies: [DeskGlanceState.Reply]) -> DeskGlanceState.Reply? {
         guard let send else { return nil }
         return replies
-            .filter { $0.key == send.key && $0.at >= send.at.addingTimeInterval(-skew) && $0.at <= send.at.addingTimeInterval(window) }
+            .filter { sameChat($0.key, send.key) && $0.at >= send.at.addingTimeInterval(-skew) && $0.at <= send.at.addingTimeInterval(window) }
             .max { $0.at < $1.at }
+    }
+
+    /// A reply's key is the app's session key (`squeak-native:…`); a Quick send knows the host's chat id. Same chat when either
+    /// form matches.
+    static func sameChat(_ replyKey: String, _ sent: String) -> Bool {
+        if replyKey == sent { return true }
+        guard let key = SessionKey(stringValue: replyKey) else { return false }
+        return PondOpenResolver.hostId(of: key) == sent || key.hostSessionId == sent
     }
 
     private static func identity(_ r: DeskGlanceState.Reply) -> String { "\(r.key)|\(r.at.timeIntervalSince1970)" }

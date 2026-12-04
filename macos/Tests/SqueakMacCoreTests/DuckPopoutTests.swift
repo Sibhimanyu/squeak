@@ -147,6 +147,13 @@ private func duck(x: CGFloat, y: CGFloat) -> CGRect { CGRect(x: x, y: y, width: 
         #expect(DuckReplyBubble.match(nil, in: [reply(after: 3)]) == nil)
     }
 
+    @Test func aReplyKeyedByTheAppSessionKeyMatchesTheHostChatIdTheSendKnows() {
+        let appKey = SessionKey(provider: "claude-squeak", hostSessionId: "squeak-native:n1").stringValue
+        let sent = QuickSend(key: "n1", at: t0)
+        #expect(DuckReplyBubble.match(sent, in: [reply(appKey, after: 3)]) != nil)
+        #expect(DuckReplyBubble.match(QuickSend(key: "n2", at: t0), in: [reply(appKey, after: 3)]) == nil)
+    }
+
     @Test func theNewestMatchingReplyWins() {
         let r = DuckReplyBubble.match(send, in: [reply(after: 2, text: "first"), reply(after: 6, text: "second")])
         #expect(r?.text == "second")
