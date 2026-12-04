@@ -80,4 +80,21 @@ describe("TimelineLog performance", () => {
     expect(db.pragma("journal_mode", { simple: true })).toBe("wal");
     expect(db.pragma("synchronous", { simple: true })).toBe(1);
   });
+
+  it("cardFacts counts every step and reports the newest running one in a turn of more than 5000 step rows", () => {
+    const { db } = open();
+    const log = new TimelineLog(db);
+    log.append("s", started("t1"));
+    const at = "2026-01-01T00:00:02Z";
+    const step = (n: number, type: "step.added" | "step.updated", status: string, label: string) =>
+      ({ type, turnId: "t1", at, stepId: `st${n}`, kind: "tool", label, status }) as never;
+    const N = 3000;
+    for (let n = 0; n < N; n++) {
+      log.append("s", step(n, "step.added", "running", `Run cmd ${n}`));
+      log.append("s", step(n, "step.updated", n === N - 1 ? "running" : "done", `Run cmd ${n}`));
+    }
+    const f = log.cardFacts("s", { turnId: "t1", sinceIso: "2026-01-01T00:00:00Z" });
+    expect(f.stepCount).toBe(N);
+    expect(f.running).toBe(`Run cmd ${N - 1}`);
+  });
 });
