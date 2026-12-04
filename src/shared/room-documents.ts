@@ -150,6 +150,14 @@ export interface RoomInboxDoc {
   blobs?: BlobRef[];
   /** Present for "Make task": the Room message to make a Task from (`text` is then empty). */
   task?: { messageId: string };
+  /** Room v3: a Member's decision on a work card (`text` is then empty); the Owner's Mac applies it as that Member. */
+  card?: {
+    taskId: string;
+    action: "answer" | "allow" | "deny" | "ship" | "changes" | "retry";
+    requestId?: string;
+    choice?: string;
+    text?: string;
+  };
   /** A Member's other asks, which wait in the same queue (`text` is empty): leaving, ending a device, a Duck. */
   act?: MemberAct;
 }
@@ -294,6 +302,25 @@ export function readInboxDoc(v: unknown): RoomInboxDoc | null {
   const k = key ? { key } : {};
   const act = readMemberAct(v);
   if (act) return { v: 1, id: v.id, text: "", at: v.at, ...k, act };
+  if (v.card !== undefined) {
+    const c = v.card;
+    const actions = ["answer", "allow", "deny", "ship", "changes", "retry"];
+    if (!rec(c) || !str(c.taskId, 120) || !c.taskId || !str(c.action, 20) || !actions.includes(c.action)) return null;
+    for (const k of ["requestId", "choice", "text"] as const) {
+      if (c[k] !== undefined && !str(c[k], k === "requestId" ? 120 : 4000)) return null;
+    }
+    // A Member's allow, deny and answer are decisions on a request: without a requestId they would read as the claim's own.
+    if (["answer", "allow", "deny"].includes(c.action) && (typeof c.requestId !== "string" || !c.requestId))
+      return null;
+    const card: NonNullable<RoomInboxDoc["card"]> = {
+      taskId: c.taskId,
+      action: c.action as NonNullable<RoomInboxDoc["card"]>["action"],
+      ...(typeof c.requestId === "string" ? { requestId: c.requestId } : {}),
+      ...(typeof c.choice === "string" ? { choice: c.choice } : {}),
+      ...(typeof c.text === "string" ? { text: c.text } : {}),
+    };
+    return { v: 1, id: v.id, text: "", at: v.at, ...k, card };
+  }
   if (v.task !== undefined) {
     if (!rec(v.task) || !str(v.task.messageId, 80) || !v.task.messageId) return null;
     return { v: 1, id: v.id, text: "", at: v.at, ...k, task: { messageId: v.task.messageId } };

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { SessionHost } from "./host.js";
 import { FINISH_ID_PREFIX, type FinishWriterPort } from "./room-finish.js";
@@ -199,7 +199,10 @@ describe("an @mention that asks for work", () => {
   });
 });
 
-describe("a message typed in the Duck's own chat", () => {
+// With `roomCards` on, work typed in a Duck's chat gets a card (room-outside.test.ts); these cases are the switch off.
+describe("a message typed in the Duck's own chat (roomCards off)", () => {
+  beforeEach(() => void (process.env.SQUEAK_ROOM_CARDS = "off"));
+  afterEach(() => void delete process.env.SQUEAK_ROOM_CARDS);
   it("stays private: no Room post, no Room turn, nothing posted back", async () => {
     const r = await rig();
     const res = await r.call("POST", `/native/sessions/${r.k.id}/messages`, { text: "are you finished?" });

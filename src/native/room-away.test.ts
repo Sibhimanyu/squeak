@@ -1,0 +1,215 @@
+// Room v3 "while you were away": the daemon words and orders the list; the Owner's and a Member's readers feed the same rule.
+import { describe, expect, it } from "vitest";
+
+import { buildAway, memberAway, messagesLine, ownerAway, readSince, type AwayCardFact } from "./room-away.js";
+import type { RoomTaskItem } from "./room-task-types.js";
+import { NativeStore } from "./store.js";
+import type { RoomDoc, RoomTaskDoc } from "../shared/room-documents.js";
+
+const card = (over: Partial<AwayCardFact> & { id: string }): AwayCardFact => ({
+  title: `Job ${over.id}`,
+  status: "done",
+  duckName: "Pip",
+  postId: `p-${over.id}`,
+  changedAt: 1000,
+  ...over,
+});
+
+describe("buildAway", () => {
+  it("is empty when nothing needs the person and nothing happened after the marker", () => {
+    expect(
+      buildAway({
+        since: 5000,
+        cards: [card({ id: "a", changedAt: 4000 })],
+        posts: [{ id: "x", authorName: "Asha", at: 4000 }],
+      }),
+    ).toEqual({
+      since: 5000,
+      items: [],
+    });
+  });
+
+  it("orders needs-you first, then landed and failed newest first, then one messages line", () => {
+    const away = buildAway({
+      since: 1000,
+      cards: [
+        card({ id: "landed-old", changedAt: 2000, outcome: "PR #214 merged", title: "Fix the footer cutoff" }),
+        card({
+          id: "failed",
+          status: "failed",
+          changedAt: 3000,
+          outcome: "Failed: Publishing the appcast",
+          title: "Release 0.2.55",
+        }),
+        card({
+          id: "ask",
+          status: "asking",
+          changedAt: 1500,
+          ask: { kind: "approval", text: "Run a command" },
+          title: "notarising 0.2.55",
+        }),
+        card({
+          id: "ask2",
+          status: "asking",
+          changedAt: 1600,
+          ask: { kind: "question", text: "Wait for #214?" },
+          title: "Merge order",
+        }),
+        card({ id: "quiet", status: "working", changedAt: 9000 }),
+      ],
+      posts: [
+        { id: "m1", authorName: "Asha", at: 2500 },
+        { id: "m2", authorName: "Dev", at: 2600 },
+        { id: "m3", authorName: "Asha", at: 2700 },
+        { id: "old", authorName: "Zed", at: 500 },
+      ],
+    });
+    expect(away.items.map((i) => [i.kind, i.id])).toEqual([
+      ["needs-you", "need:ask2"],
+      ["needs-you", "need:ask"],
+      ["failed", "failed:failed"],
+      ["landed", "landed:landed-old"],
+      ["messages", "messages"],
+    ]);
+    expect(away.items.map((i) => i.text)).toEqual([
+      "Pip has a question · Merge order",
+      "Pip needs your OK to run a command · notarising 0.2.55",
+      "Release 0.2.55 · Failed: Publishing the appcast",
+      "Fix the footer cutoff · PR #214 merged",
+      "Asha and Dev posted 3 messages",
+    ]);
+    expect(away.items[0]).toMatchObject({ cardId: "ask2", postId: "p-ask2" });
+    expect(away.items.at(-1)).toMatchObject({ postId: "m1" });
+  });
+
+  it("a needs-you item stays whenever it was asked (it needs the person now)", () => {
+    const away = buildAway({
+      since: 9000,
+      cards: [card({ id: "a", status: "asking", changedAt: 1, ask: { kind: "approval", text: "Edit Footer.swift" } })],
+      posts: [],
+    });
+    expect(away.items).toHaveLength(1);
+  });
+
+  it("words the messages line without a topic", () => {
+    const post = (authorName: string) => ({ id: authorName, authorName, at: 1 });
+    expect(messagesLine([post("Asha")])).toBe("Asha posted 1 message");
+    expect(messagesLine([post("Asha"), post("Dev"), post("Pip")])).toBe("Asha, Dev and 1 other posted 3 messages");
+    expect(messagesLine([post("Asha"), post("Dev"), post("Pip"), post("Bean")])).toBe(
+      "Asha, Dev and 2 others posted 4 messages",
+    );
+  });
+});
+
+describe("the Owner's away", () => {
+  function pond() {
+    const store = new NativeStore(":memory:");
+    const project = store.createProject({ name: "app", rootPath: "/tmp/app", defaultBranch: "main", kind: "folder" });
+    const post = (text: string, at: number, authorId = "dev", kind: "person" | "agent" = "person") =>
+      store.addRoomPost({
+        projectId: project.id,
+        id: `post-${at}`,
+        authorKind: kind,
+        authorId,
+        authorName: authorId === "owner" ? "Sam" : "Dev",
+        kind: "message",
+        level: "room",
+        text,
+        sessionId: null,
+        toSessionId: null,
+        at,
+      });
+    return { store, project, post };
+  }
+
+  it("has nothing to say with no marker, and the posts after the marker's own time after one", () => {
+    const { store, project, post } = pond();
+    const first = post("one", 1000);
+    post("two", 2000);
+    post("mine", 2500, "owner");
+    post("three", 3000);
+    expect(ownerAway({ store, tasks: () => [] }, project.id).items).toEqual([]);
+    store.advanceRoomMarker(project.id, "read", first.seq);
+    expect(readSince(store, project.id)).toBe(1000);
+    const away = ownerAway({ store, tasks: () => [] }, project.id);
+    expect(away).toMatchObject({
+      since: 1000,
+      items: [{ kind: "messages", text: "Dev posted 2 messages", postId: "post-2000" }],
+    });
+  });
+
+  it("reads the work cards of the Tasks", () => {
+    const { store, project } = pond();
+    const item = {
+      id: "t1",
+      updatedAt: 5000,
+      card: {
+        id: "t1",
+        title: "Fix it",
+        status: "done",
+        postId: "p1",
+        outcome: "PR #9 merged",
+        duck: { duckId: "d", name: "Pip", sessionId: "s1" },
+      },
+    } as unknown as RoomTaskItem;
+    const away = ownerAway({ store, tasks: () => [item] }, project.id, 1000);
+    expect(away.items).toEqual([
+      { id: "landed:t1", kind: "landed", text: "Fix it · PR #9 merged", cardId: "t1", sessionId: "s1", postId: "p1" },
+    ]);
+  });
+});
+
+describe("a Member's away", () => {
+  const task = (over: Partial<RoomTaskDoc>): RoomTaskDoc =>
+    ({
+      v: 1,
+      id: "t",
+      messageId: "p",
+      title: "Fix it",
+      text: "Fix it",
+      state: "working",
+      createdAt: 1,
+      updatedAt: 3000,
+      ...over,
+    }) as RoomTaskDoc;
+  const post = (id: string, name: string, authorId: string, at: number): RoomDoc =>
+    ({
+      v: 1,
+      seq: at,
+      id,
+      author: { kind: "person", id: authorId, name },
+      kind: "message",
+      level: "room",
+      text: "hi",
+      at,
+    }) as RoomDoc;
+
+  it("lists landed, stopped and needs-you Tasks and the others' messages, never their own", () => {
+    const away = memberAway(
+      {
+        tasks: [
+          task({ id: "done", state: "done", title: "Shipped it", updatedAt: 4000 }),
+          task({ id: "stop", state: "blocked", title: "Stuck", updatedAt: 3500 }),
+          task({
+            id: "need",
+            state: "working",
+            title: "Needy",
+            needsYou: { reason: "Pip failed 3 times on this Task", at: 1 },
+          }),
+          task({ id: "old", state: "done", updatedAt: 100 }),
+        ],
+        posts: [post("a", "Asha", "asha", 2000), post("me", "Me", "me-device", 2100), post("b", "Dev", "dev", 2200)],
+      },
+      1000,
+      "me-device",
+    );
+    expect(away.items.map((i) => i.text)).toEqual([
+      "Needy needs you · Pip failed 3 times on this Task",
+      "Shipped it · Done",
+      "Stuck · Stopped before it finished",
+      "Asha and Dev posted 2 messages",
+    ]);
+    expect(buildAway({ since: 1, cards: [], posts: [] }).items).toEqual([]);
+    expect(memberAway({ tasks: [], posts: [] }, 1, "me").items).toEqual([]);
+  });
+});

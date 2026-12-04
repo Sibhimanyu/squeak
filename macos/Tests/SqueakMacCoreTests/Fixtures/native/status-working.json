@@ -22,5 +22,6 @@
     "turnOpen": true,
     "recent": true
   },
-  "busy": true
+  "busy": true,
+  "caption": "now: Working…"
 }

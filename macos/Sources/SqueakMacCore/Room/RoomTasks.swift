@@ -237,14 +237,17 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     public var milestonePoints: [String] = []
     /// 29.1: the older Milestones folded behind Details; nil when none were.
     public var milestoneDetails: String?
+    /// Room v3: the work card of a Task a Duck holds; nil for a Task nobody holds (it keeps the old Task card).
+    public var card: WorkCard?
 
     public init(
         id: String, messageId: String, text: String = "", title: String? = nil, state: RoomTaskState = .waiting, proposed: Bool = false,
         parentTaskId: String? = nil, discussion: [RoomTaskMessage] = [], suggestion: RoomTaskTarget? = nil,
         candidates: [RoomTaskTarget] = [], claim: RoomTaskClaim? = nil, handedTo: RoomTaskHandedTo? = nil, result: String? = nil,
         createdAt: Int64 = 0, updatedAt: Int64 = 0, place: RoomTaskPlace? = nil, routing: RoomTaskRouting? = nil, approvalName: String? = nil,
-        stoppedBy: String? = nil
+        stoppedBy: String? = nil, card: WorkCard? = nil
     ) {
+        self.card = card
         self.stoppedBy = stoppedBy
         self.place = place; self.routing = routing; self.approvalName = approvalName
         self.id = id; self.messageId = messageId; self.text = text; self.title = title ?? RoomTasks.title(of: text)
@@ -257,7 +260,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case id, messageId, text, title, state, proposed, parentTaskId, discussion, suggestion, candidates, routing, place, claim, handedTo, result
         case createdAt, updatedAt, approval, needsApproval, stopped, replyCount, paused, failures, needsYou, files, plan, planMode
-        case milestoneCard
+        case milestoneCard, card
     }
     private struct MilestoneCard: Decodable { var points: [String]; var details: String? }
     private struct Approver: Decodable { var name: String }
@@ -297,6 +300,7 @@ public struct RoomTask: Sendable, Equatable, Decodable, Identifiable {
             milestonePoints = m.points.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             milestoneDetails = m.details.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         }
+        card = try? c.decode(WorkCard.self, forKey: .card)
         createdAt = c.ms(.createdAt) ?? 0
         updatedAt = c.ms(.updatedAt) ?? createdAt
     }
@@ -331,6 +335,17 @@ public enum RoomTaskAction: Sendable, Equatable {
     case approvePlan
     /// 21.14: set whether a waiting Task starts with a plan.
     case planMode(first: Bool)
+    /// Room v3 (work card): answer the card's open question with an option or typed words.
+    case answer(requestId: String, choice: String?, text: String?)
+    /// Room v3: the card's open approval, once, or refused.
+    case allowRequest(requestId: String)
+    case denyRequest(requestId: String)
+    /// Room v3: merge the PR or run the release step the Task proposed.
+    case ship
+    /// Room v3: send the words to the Duck as a new turn.
+    case changes(text: String)
+    /// Room v3: retry from the failed step.
+    case retry
 
     public var body: NativeJSON { body(place: nil) }
 
@@ -356,6 +371,16 @@ public enum RoomTaskAction: Sendable, Equatable {
         case .resume: return .object(["action": .string("resume")])
         case .approvePlan: return .object(["action": .string("approve-plan")])
         case .planMode(let first): return .object(["action": .string("plan-mode"), "planFirst": .bool(first)])
+        case .answer(let requestId, let choice, let text):
+            var a: [String: NativeJSON] = ["action": .string("answer"), "requestId": .string(requestId)]
+            if let choice { a["choice"] = .string(choice) }
+            if let text { a["text"] = .string(text) }
+            return .object(a)
+        case .allowRequest(let requestId): return .object(["action": .string("allow"), "requestId": .string(requestId)])
+        case .denyRequest(let requestId): return .object(["action": .string("deny"), "requestId": .string(requestId)])
+        case .ship: return .object(["action": .string("ship")])
+        case .changes(let text): return .object(["action": .string("changes"), "text": .string(text)])
+        case .retry: return .object(["action": .string("retry")])
         }
         if let place { o["place"] = place.json }
         if let include { o["messageIds"] = .array(include.map { .string($0) }) }
@@ -400,8 +425,15 @@ public struct RoomTaskLocal: Sendable, Equatable {
     public var error: String?
     /// A Member's "Make task" sent to the Owner's Mac and not yet seen as a Task: the message stops offering it.
     public var queued: Bool
-    public init(pending: RoomTaskAction? = nil, pendingTitle: String? = nil, error: String? = nil, queued: Bool = false) {
+    /// A Member's decision taken by the cloud and waiting for the Owner's Mac: when it was sent. The press stays in flight until the
+    /// card's next version arrives (`WorkCardPresentation.memberPressWait` at most).
+    public var sentAt: Date?
+    /// The wait ran out: the button is pressable again with a quiet note.
+    public var notDelivered: Bool
+    public init(pending: RoomTaskAction? = nil, pendingTitle: String? = nil, error: String? = nil, queued: Bool = false,
+                sentAt: Date? = nil, notDelivered: Bool = false) {
         self.pending = pending; self.pendingTitle = pendingTitle; self.error = error; self.queued = queued
+        self.sentAt = sentAt; self.notDelivered = notDelivered
     }
 }
 
@@ -473,7 +505,7 @@ extension RoomTasks {
                 l.targetTitle = local?.pendingTitle ?? job.suggestion?.title
                 return l
             case .newThread: return base(.handing, mark: .working, lead: "Starting a new duck")
-            case .allow, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode: break  // a claim's answer shows on the claim card; the line keeps its words
+            case .allow, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode, .answer, .allowRequest, .denyRequest, .ship, .changes, .retry: break  // a claim's answer shows on the claim card; the line keeps its words
             }
         }
         switch job.state {

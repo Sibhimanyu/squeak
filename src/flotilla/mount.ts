@@ -718,6 +718,19 @@ export class FlotillaRoutes {
       ctx.json(202, { queued: true, ...(await sync.makeTask(pondId, body.messageId)) });
       return true;
     }
+    if (parts.length === 5 && parts[3] === "tasks" && method === "POST") {
+      // Room v3: a Member's decision on a work card (answer, allow, deny, ship, changes, retry).
+      const body = await ctx.body();
+      exact(body, ["action", "requestId", "choice", "text", "key"]);
+      ctx.json(202, { queued: true, ...(await sync.decide(pondId, decodeURIComponent(parts[4]!), body)) });
+      return true;
+    }
+    if (parts.length === 4 && parts[3] === "away" && method === "GET") {
+      const raw = ctx.url.searchParams.get("since");
+      if (raw === null || !/^\d+$/.test(raw)) throw new FlotillaError("since must be a whole number");
+      ctx.json(200, await sync.away(pondId, Number(raw)));
+      return true;
+    }
     if (parts[3] === "stream" && parts.length === 4 && method === "GET") {
       await this.roomStream(ctx, pondId, sync);
       return true;

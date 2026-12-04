@@ -30,6 +30,8 @@ public struct RoomFeed: Sendable, Equatable {
     public private(set) var threads: [RoomThread] = []
     /// The host's Needs-you order from the last page read (13.7b); empty when the host sent none.
     public private(set) var needsYouOrder: [String] = []
+    /// The Shelf from the newest page that carried one: newest first, one item per id (`RoomShelf.ordered`).
+    public private(set) var shelf: [ShelfItem] = []
     /// Room v2 turns, oldest first by start (id breaks a tie); an update replaces in place, so a row never moves.
     public private(set) var turns: [RoomTurn] = []
     /// A host that serves turns says so once (even an empty list); until then the ripples fall back to posts.
@@ -63,6 +65,7 @@ public struct RoomFeed: Sendable, Equatable {
         if page.postThreads { threadsOn = true }
         setThreads(page.threads)
         needsYouOrder = page.needsYouOrder ?? []
+        if let s = page.shelf { shelf = RoomShelf.ordered(s) }
         if let t = page.turns { servesTurns = true; for turn in t { upsert(turn: turn) } }
         if let j = page.tasks { for job in j { upsert(job: job) } }
         for p in page.posts.sorted(by: { $0.seq < $1.seq }) { appendReal(p) }
@@ -111,6 +114,17 @@ public struct RoomFeed: Sendable, Equatable {
     /// place. An older copy never overwrites a newer one; any copy that lands ends the pending action and its refusal.
     public mutating func upsert(job: RoomTask) {
         if let i = jobs.firstIndex(where: { $0.id == job.id }) {
+            // Room v3: a card keeps its newest `version`; an older copy changes nothing (not even the pending action). The version
+            // only grows when the built card changes, so an equal one may still carry newer fields beside the card (replies, files,
+            // plan): the newer updatedAt wins, an identical duplicate changes nothing.
+            if let held = jobs[i].card, let incoming = job.card {
+                if incoming.version < held.version { return }
+                if incoming.version == held.version && job.updatedAt <= jobs[i].updatedAt { return }
+                jobs[i] = job; jobLocal[job.id] = nil
+                // A press on a split card's child moment is kept under the child's id: the parent's next version ends it too.
+                if let child = held.momentTaskId { jobLocal[child] = nil }
+                return
+            }
             if job.updatedAt >= jobs[i].updatedAt {
                 jobs[i] = job; jobLocal[job.id] = nil
                 if job.state != .waiting { jobPlace[job.id] = nil; taskExcluded[job.id] = nil }
@@ -143,7 +157,7 @@ public struct RoomFeed: Sendable, Equatable {
         case .go, .newThread, .allow:
             guard let t = jobs.first(where: { $0.id == taskId }) else { return nil }
             return RoomTasks.messageIdsToSend(for: t, excluded: taskExcluded[taskId] ?? [])
-        case .drop, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode: return nil
+        case .drop, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode, .answer, .allowRequest, .denyRequest, .ship, .changes, .retry: return nil
         }
     }
 
@@ -151,7 +165,7 @@ public struct RoomFeed: Sendable, Equatable {
     public func placeToSend(jobId: String, action: RoomTaskAction) -> RoomTaskPlace? {
         switch action {
         case .go, .newThread, .allow: return jobPlace[jobId] ?? jobs.first { $0.id == jobId }?.place
-        case .drop, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode: return nil
+        case .drop, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode, .answer, .allowRequest, .denyRequest, .ship, .changes, .retry: return nil
         }
     }
 
@@ -166,6 +180,15 @@ public struct RoomFeed: Sendable, Equatable {
     }
 
     public mutating func clearJobLocal(_ id: String) { jobLocal[id] = nil }
+
+    /// A Member's decision reached the cloud: the press stays in flight until the card's next version arrives (`upsert(job:)` clears it).
+    public mutating func sentToOwner(_ id: String, at: Date) { jobLocal[id]?.sentAt = at }
+
+    /// The Owner's Mac did not apply it in time: the button is pressable again, with a quiet note. Only when that press is still waiting.
+    public mutating func expireMemberPress(_ id: String, now: Date) {
+        guard let l = jobLocal[id], l.pending != nil, let at = l.sentAt, now.timeIntervalSince(at) >= WorkCardPresentation.memberPressWait else { return }
+        jobLocal[id] = RoomTaskLocal(notDelivered: true)
+    }
 
     /// A Member's "Make task" is waiting at the Owner's Mac: the message stops offering it until the Task arrives.
     public mutating func queueJob(_ key: String) { jobLocal[key] = RoomTaskLocal(queued: true) }

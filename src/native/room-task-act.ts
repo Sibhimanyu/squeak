@@ -9,6 +9,7 @@ import { duckMentionTokens, mentionedToken } from "./room.js";
 import { AttachmentError } from "./room-attachments.js";
 import { briefingOf, planFirstOn } from "./room-task-briefing.js";
 import type { TaskBook } from "./room-task-book.js";
+import type { TaskActor, TaskDecisions } from "./room-task-decide.js";
 import {
   apply,
   claimRefusal,
@@ -35,10 +36,14 @@ export interface TaskActDeps {
   line: TaskLine;
   router: TaskRouter;
   turns: TaskTurns;
+  decisions: TaskDecisions;
 }
 
 /** The extra body keys the plan-first acts take (21.14). */
 const PLAN_KEYS = ["planFirst", "member"];
+/** Room v3: the decisions on a work card, and the body keys each takes. */
+const CARD_KEYS = ["requestId", "choice", "text"];
+const CARD_ACTIONS = ["answer", "ship", "changes", "retry"];
 
 export class TaskActions {
   private readonly o: RoomTasksOptions;
@@ -47,9 +52,11 @@ export class TaskActions {
   private readonly line: TaskLine;
   private readonly router: TaskRouter;
   private readonly turns: TaskTurns;
+  private readonly decisions: TaskDecisions;
 
   constructor(deps: TaskActDeps) {
     ({
+      decisions: this.decisions,
       o: this.o,
       decider: this.decider,
       book: this.book,
@@ -72,11 +79,26 @@ export class TaskActions {
     }
   }
 
-  async act(projectId: string, taskId: string, body: Record<string, unknown>): Promise<RoomTask> {
+  async act(projectId: string, taskId: string, body: Record<string, unknown>, actor?: TaskActor): Promise<RoomTask> {
     const planActs = flag("planFirst");
+    // Room v3: allow and deny with a requestId are decisions on a Duck's request; without one they are the claim's old allow and deny.
+    const cardAct =
+      CARD_ACTIONS.includes(body.action as string) ||
+      ((body.action === "allow" || body.action === "deny") && body.requestId !== undefined);
+    // A Member comes through the card path only: the claim's own allow and deny (no requestId) are the Owner's.
+    if (actor?.kind === "person" && !cardAct) throw new TaskError("A Member can only decide on a card.", 403);
     const unknown = Object.keys(body).filter(
       (k) =>
-        !["action", "sessionId", "duckId", "place", "messageIds", "role", ...(planActs ? PLAN_KEYS : [])].includes(k),
+        ![
+          "action",
+          "sessionId",
+          "duckId",
+          "place",
+          "messageIds",
+          "role",
+          ...(planActs ? PLAN_KEYS : []),
+          ...(cardAct ? CARD_KEYS : []),
+        ].includes(k),
     );
     if (unknown.length) throw new TaskError(`unknown key: ${unknown[0]}`, 400);
     if (
@@ -98,6 +120,7 @@ export class TaskActions {
         "reroute",
         "approve",
         "continue",
+        ...CARD_ACTIONS,
         "unsplit",
         ...held,
         ...(planActs ? ["approve-plan", "plan-mode"] : []),
@@ -139,7 +162,7 @@ export class TaskActions {
     if (!found || found.projectId !== projectId) throw new TaskError("No such job.", 404);
     const task = found.task;
     if (this.book.busy.has(taskId)) throw new TaskError("That job is being handed over right now.", 409);
-    const refused = refusal(task, action as TaskAction);
+    const refused = cardAct ? null : refusal(task, action as TaskAction);
     if (refused) throw refused;
     const override = body.place !== undefined ? this.cleanPlace(projectId, body.place) : undefined;
     this.book.busy.add(taskId);
@@ -151,6 +174,7 @@ export class TaskActions {
         // A role the person named for the Duck this starts (never checked here: an unknown one starts with none).
         if (typeof body.role === "string" && body.role.trim()) task.role = body.role.trim();
       }
+      if (cardAct) return await this.decide(projectId, task, action as string, body, actor);
       switch (action) {
         case "reroute":
           return this.reroute(projectId, task, body.duckId as string | undefined);
@@ -266,6 +290,29 @@ export class TaskActions {
       }
     } finally {
       this.book.busy.delete(taskId);
+    }
+  }
+
+  /** Room v3: a decision on the work card. Everyone in the Pond may make one; the stamp says who. */
+  private decide(
+    projectId: string,
+    task: RoomTask,
+    action: string,
+    body: Record<string, unknown>,
+    actor: TaskActor | undefined,
+  ): Promise<RoomTask> {
+    const by: TaskActor = actor ?? { id: "owner", name: this.o.room.ownerName(), kind: "owner" };
+    switch (action) {
+      case "answer":
+      case "allow":
+      case "deny":
+        return this.decisions.decideRequest(projectId, task, action, body, by);
+      case "ship":
+        return this.decisions.ship(projectId, task, by);
+      case "changes":
+        return this.decisions.changes(projectId, task, body.text, by);
+      default:
+        return this.decisions.retry(projectId, task, by);
     }
   }
 

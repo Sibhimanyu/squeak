@@ -1,0 +1,583 @@
+[
+  {
+    "id": "working",
+    "messageId": "post-working",
+    "text": "Fix the footer cutoff",
+    "title": "Fix the footer cutoff",
+    "state": "working",
+    "discussion": [],
+    "createdAt": 1700000000000,
+    "updatedAt": 1700000060000,
+    "handedTo": {
+      "sessionId": "s1",
+      "duckId": "d1",
+      "title": "Pip",
+      "newThread": false
+    },
+    "owner": {
+      "duckId": "duck-pip",
+      "name": "Pip",
+      "sessionId": "session-pip"
+    },
+    "open": {
+      "sessionId": "session-pip",
+      "turnId": "turn-1"
+    },
+    "card": {
+      "id": "working",
+      "postId": "post-working",
+      "title": "Fix the footer cutoff",
+      "askedBy": {
+        "kind": "person",
+        "id": "owner",
+        "name": "Sibhi"
+      },
+      "duck": {
+        "duckId": "duck-pip",
+        "name": "Pip",
+        "sessionId": "session-pip"
+      },
+      "status": "working",
+      "stepCount": 6,
+      "currentStep": "Running swift test",
+      "files": [
+        {
+          "path": "Footer.swift",
+          "edited": true
+        }
+      ],
+      "startedAt": 1700000001000,
+      "decisions": [],
+      "version": 1
+    }
+  },
+  {
+    "id": "waiting",
+    "messageId": "post-waiting",
+    "text": "Fix the footer cutoff",
+    "title": "Fix the footer cutoff",
+    "state": "working",
+    "discussion": [],
+    "createdAt": 1700000000000,
+    "updatedAt": 1700000060000,
+    "handedTo": {
+      "sessionId": "s1",
+      "duckId": "d1",
+      "title": "Pip",
+      "newThread": false
+    },
+    "paused": {
+      "at": 1700000005000
+    },
+    "owner": {
+      "duckId": "duck-pip",
+      "name": "Pip",
+      "sessionId": "session-pip"
+    },
+    "open": {
+      "sessionId": "session-pip",
+      "turnId": "turn-1"
+    },
+    "card": {
+      "id": "waiting",
+      "postId": "post-waiting",
+      "title": "Fix the footer cutoff",
+      "askedBy": {
+        "kind": "person",
+        "id": "owner",
+        "name": "Sibhi"
+      },
+      "duck": {
+        "duckId": "duck-pip",
+        "name": "Pip",
+        "sessionId": "session-pip"
+      },
+      "status": "waiting",
+      "stepCount": 4,
+      "files": [
+        {
+          "path": "Footer.swift",
+          "edited": true
+        },
+        {
+          "path": "Tokens.swift",
+          "edited": false
+        }
+      ],
+      "startedAt": 1700000001000,
+      "decisions": [],
+      "version": 1
+    }
+  },
+  {
+    "id": "asking-question",
+    "messageId": "post-asking-question",
+    "text": "Fix the footer cutoff",
+    "title": "Fix the footer cutoff",
+    "state": "working",
+    "discussion": [],
+    "createdAt": 1700000000000,
+    "updatedAt": 1700000060000,
+    "handedTo": {
+      "sessionId": "s1",
+      "duckId": "d1",
+      "title": "Pip",
+      "newThread": false
+    },
+    "owner": {
+      "duckId": "duck-pip",
+      "name": "Pip",
+      "sessionId": "session-pip"
+    },
+    "open": {
+      "sessionId": "session-pip",
+      "turnId": "turn-1"
+    },
+    "card": {
+      "id": "asking-question",
+      "postId": "post-asking-question",
+      "title": "Fix the footer cutoff",
+      "askedBy": {
+        "kind": "person",
+        "id": "owner",
+        "name": "Sibhi"
+      },
+      "duck": {
+        "duckId": "duck-pip",
+        "name": "Pip",
+        "sessionId": "session-pip"
+      },
+      "status": "asking",
+      "stepCount": 4,
+      "files": [
+        {
+          "path": "Footer.swift",
+          "edited": true
+        },
+        {
+          "path": "Tokens.swift",
+          "edited": false
+        }
+      ],
+      "startedAt": 1700000001000,
+      "moment": {
+        "kind": "question",
+        "requestId": "req-q",
+        "text": "Merge now or wait for #214?",
+        "options": [
+          "Merge now",
+          "Wait for #214"
+        ],
+        "freeText": true
+      },
+      "decisions": [],
+      "version": 1
+    }
+  },
+  {
+    "id": "asking-approval",
+    "messageId": "post-asking-approval",
+    "text": "Fix the footer cutoff",
+    "title": "Fix the footer cutoff",
+    "state": "working",
+    "discussion": [],
+    "createdAt": 1700000000000,
+    "updatedAt": 1700000060000,
+    "handedTo": {
+      "sessionId": "s1",
+      "duckId": "d1",
+      "title": "Pip",
+      "newThread": false
+    },
+    "owner": {
+      "duckId": "duck-pip",
+      "name": "Pip",
+      "sessionId": "session-pip"
+    },
+    "open": {
+      "sessionId": "session-pip",
+      "turnId": "turn-1"
+    },
+    "card": {
+      "id": "asking-approval",
+      "postId": "post-asking-approval",
+      "title": "Fix the footer cutoff",
+      "askedBy": {
+        "kind": "person",
+        "id": "owner",
+        "name": "Sibhi"
+      },
+      "duck": {
+        "duckId": "duck-pip",
+        "name": "Pip",
+        "sessionId": "session-pip"
+      },
+      "status": "asking",
+      "stepCount": 4,
+      "files": [
+        {
+          "path": "Footer.swift",
+          "edited": true
+        },
+        {
+          "path": "Tokens.swift",
+          "edited": false
+        }
+      ],
+      "startedAt": 1700000001000,
+      "moment": {
+        "kind": "approval",
+        "requestId": "req-a",
+        "text": "Run a command",
+        "command": "scripts/notarise.sh 0.2.55"
+      },
+      "decisions": [],
+      "version": 1
+    }
+  },
+  {
+    "id": "result-open-pr",
+    "messageId": "post-result-open-pr",
+    "text": "Fix the footer cutoff",
+    "title": "Fix the footer cutoff",
+    "state": "done",
+    "discussion": [],
+    "createdAt": 1700000000000,
+    "updatedAt": 1700000060000,
+    "handedTo": {
+      "sessionId": "s1",
+      "duckId": "d1",
+      "title": "Pip",
+      "newThread": false
+    },
+    "summary": "The footer fits at every width.",
+    "owner": {
+      "duckId": "duck-pip",
+      "name": "Pip",
+      "sessionId": "session-pip"
+    },
+    "open": {
+      "sessionId": "session-pip",
+      "turnId": "turn-1"
+    },
+    "card": {
+      "id": "result-open-pr",
+      "postId": "post-result-open-pr",
+      "title": "Fix the footer cutoff",
+      "askedBy": {
+        "kind": "person",
+        "id": "owner",
+        "name": "Sibhi"
+      },
+      "duck": {
+        "duckId": "duck-pip",
+        "name": "Pip",
+        "sessionId": "session-pip"
+      },
+      "status": "done",
+      "stepCount": 4,
+      "files": [
+        {
+          "path": "Footer.swift",
+          "edited": true
+        },
+        {
+          "path": "Tokens.swift",
+          "edited": false
+        }
+      ],
+      "startedAt": 1700000001000,
+      "endedAt": 1700000060000,
+      "moment": {
+        "kind": "result",
+        "pr": {
+          "number": 214,
+          "url": "https://github.com/example/squeak/pull/214",
+          "state": "open"
+        },
+        "diffstat": {
+          "files": 3,
+          "added": 40,
+          "removed": 9
+        },
+        "tests": {
+          "passed": 42,
+          "failed": 0,
+          "label": "swift test"
+        },
+        "summary": "The footer fits at every width.",
+        "artifacts": [
+          {
+            "id": "a1b2c3d4e5f60718",
+            "kind": "canvas",
+            "title": "Footer options",
+            "openPath": "/Users/sam/app/canvases/footer-options.canvas"
+          },
+          {
+            "id": "0718a1b2c3d4e5f6",
+            "kind": "screenshot",
+            "title": "footer-640",
+            "openPath": "/Users/sam/app/shots/footer-640.png"
+          }
+        ]
+      },
+      "decisions": [],
+      "outcome": "Done",
+      "version": 1
+    }
+  },
+  {
+    "id": "result-merged",
+    "messageId": "post-result-merged",
+    "text": "Fix the footer cutoff",
+    "title": "Fix the footer cutoff",
+    "state": "done",
+    "discussion": [],
+    "createdAt": 1700000000000,
+    "updatedAt": 1700000060000,
+    "handedTo": {
+      "sessionId": "s1",
+      "duckId": "d1",
+      "title": "Pip",
+      "newThread": false
+    },
+    "summary": "Merged and released.",
+    "decisions": [
+      {
+        "kind": "ship",
+        "choice": "Merge",
+        "by": {
+          "id": "owner",
+          "name": "Sibhi"
+        },
+        "at": 1700000050000
+      }
+    ],
+    "owner": {
+      "duckId": "duck-pip",
+      "name": "Pip",
+      "sessionId": "session-pip"
+    },
+    "open": {
+      "sessionId": "session-pip",
+      "turnId": "turn-1"
+    },
+    "card": {
+      "id": "result-merged",
+      "postId": "post-result-merged",
+      "title": "Fix the footer cutoff",
+      "askedBy": {
+        "kind": "person",
+        "id": "owner",
+        "name": "Sibhi"
+      },
+      "duck": {
+        "duckId": "duck-pip",
+        "name": "Pip",
+        "sessionId": "session-pip"
+      },
+      "status": "done",
+      "stepCount": 4,
+      "files": [
+        {
+          "path": "Footer.swift",
+          "edited": true
+        },
+        {
+          "path": "Tokens.swift",
+          "edited": false
+        }
+      ],
+      "startedAt": 1700000001000,
+      "endedAt": 1700000060000,
+      "moment": {
+        "kind": "result",
+        "pr": {
+          "number": 214,
+          "url": "https://github.com/example/squeak/pull/214",
+          "state": "merged"
+        },
+        "summary": "Merged and released.",
+        "shipped": {
+          "kind": "ship",
+          "choice": "Merge",
+          "by": {
+            "id": "owner",
+            "name": "Sibhi"
+          },
+          "at": 1700000050000
+        }
+      },
+      "decisions": [
+        {
+          "kind": "ship",
+          "choice": "Merge",
+          "by": {
+            "id": "owner",
+            "name": "Sibhi"
+          },
+          "at": 1700000050000
+        }
+      ],
+      "outcome": "PR #214 merged",
+      "version": 1
+    }
+  },
+  {
+    "id": "failure",
+    "messageId": "post-failure",
+    "text": "Fix the footer cutoff",
+    "title": "Fix the footer cutoff",
+    "state": "working",
+    "discussion": [],
+    "createdAt": 1700000000000,
+    "updatedAt": 1700000060000,
+    "handedTo": {
+      "sessionId": "s1",
+      "duckId": "d1",
+      "title": "Pip",
+      "newThread": false
+    },
+    "failures": 3,
+    "needsYou": {
+      "reason": "Publishing the appcast",
+      "at": 1700000055000
+    },
+    "owner": {
+      "duckId": "duck-pip",
+      "name": "Pip",
+      "sessionId": "session-pip"
+    },
+    "open": {
+      "sessionId": "session-pip",
+      "turnId": "turn-1"
+    },
+    "card": {
+      "id": "failure",
+      "postId": "post-failure",
+      "title": "Fix the footer cutoff",
+      "askedBy": {
+        "kind": "person",
+        "id": "owner",
+        "name": "Sibhi"
+      },
+      "duck": {
+        "duckId": "duck-pip",
+        "name": "Pip",
+        "sessionId": "session-pip"
+      },
+      "status": "failed",
+      "stepCount": 5,
+      "files": [],
+      "startedAt": 1700000001000,
+      "endedAt": 1700000060000,
+      "moment": {
+        "kind": "failure",
+        "title": "Publishing the appcast",
+        "detail": "gh: 401 Bad credentials",
+        "retryFrom": "Run publish.sh"
+      },
+      "decisions": [],
+      "outcome": "Failed: Publishing the appcast",
+      "version": 1
+    }
+  },
+  {
+    "id": "split",
+    "messageId": "post-split",
+    "text": "Fix the footer cutoff",
+    "title": "Billing, badge and settings",
+    "state": "waiting",
+    "discussion": [],
+    "createdAt": 1700000000000,
+    "updatedAt": 1700000060000,
+    "handedTo": {
+      "sessionId": "s1",
+      "duckId": "d1",
+      "title": "Pip",
+      "newThread": false
+    },
+    "split": {
+      "children": [
+        "k1",
+        "k2",
+        "k3"
+      ],
+      "at": 1700000000000
+    },
+    "card": {
+      "id": "split",
+      "postId": "post-split",
+      "title": "Billing, badge and settings",
+      "askedBy": {
+        "kind": "person",
+        "id": "owner",
+        "name": "Sibhi"
+      },
+      "duck": {
+        "duckId": "duck-k2",
+        "name": "Duck k2",
+        "sessionId": "session-k2"
+      },
+      "status": "asking",
+      "stepCount": 11,
+      "files": [
+        {
+          "path": "k2.swift",
+          "edited": true
+        },
+        {
+          "path": "k3.swift",
+          "edited": true
+        }
+      ],
+      "startedAt": 1700000000000,
+      "moment": {
+        "kind": "approval",
+        "requestId": "req-split",
+        "text": "Run a command",
+        "command": "swift test",
+        "taskId": "k2"
+      },
+      "decisions": [],
+      "version": 1,
+      "children": [
+        {
+          "taskId": "k1",
+          "title": "Fix the badge colours",
+          "duck": {
+            "duckId": "duck-k1",
+            "name": "Duck k1",
+            "sessionId": "session-k1"
+          },
+          "status": "working",
+          "currentStep": "Running swift test",
+          "stepCount": 5
+        },
+        {
+          "taskId": "k2",
+          "title": "Tidy the settings screen",
+          "duck": {
+            "duckId": "duck-k2",
+            "name": "Duck k2",
+            "sessionId": "session-k2"
+          },
+          "status": "asking",
+          "stepCount": 3
+        },
+        {
+          "taskId": "k3",
+          "title": "Move billing to the new api",
+          "duck": {
+            "duckId": "duck-k3",
+            "name": "Duck k3",
+            "sessionId": "session-k3"
+          },
+          "status": "done",
+          "outcome": "PR #214 merged",
+          "stepCount": 3
+        }
+      ]
+    }
+  }
+]

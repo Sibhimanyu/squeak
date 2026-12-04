@@ -155,6 +155,105 @@ export class TimelineLog {
   }
 
   /**
+   * What a work card says of a Task's turns: the tool steps from the Task's own turn on (`fromTurnId`, else events at or
+   * after `sinceIso`), up to `untilIso` for a settled Task. Steps are counted once each (a step is added, then updated).
+   * `files` are the names its Edit, Write and Read steps carried, first-touched order.
+   */
+  cardFacts(
+    sessionId: string,
+    from: { turnId?: string | undefined; sinceIso: string },
+    untilIso?: string,
+  ): {
+    stepCount: number;
+    running?: string;
+    files: Array<{ path: string; edited: boolean }>;
+    startedAt?: string;
+    failedStep?: string;
+  } {
+    const start = from.turnId
+      ? (this.db
+          .prepare(
+            "SELECT seq, at FROM timeline_events WHERE session_id=? AND turn_id=? AND type='turn.started' LIMIT 1",
+          )
+          .get(sessionId, from.turnId) as Row | undefined)
+      : undefined;
+    const fromSeq = start ? (start.seq as number) : 0;
+    // The window every query below reads: this Task's turn on, up to `untilIso` for a settled Task.
+    const window = [sessionId, fromSeq, start ? "" : from.sinceIso, from.sinceIso, untilIso ?? null, untilIso ?? null];
+    const where = `session_id=? AND seq>=? AND (?='' OR at>=?) AND (? IS NULL OR at<=?)`;
+    const toolStep = `type IN ('step.added','step.updated') AND body LIKE '%"kind":"tool"%'`;
+    let startedAt: string | undefined = start ? (start.at as string) : undefined;
+    if (!startedAt) {
+      const first = this.db
+        .prepare(`SELECT body FROM timeline_events WHERE ${where} AND type='turn.started' ORDER BY seq LIMIT 1`)
+        .get(...window) as Row | undefined;
+      if (first) startedAt = (JSON.parse(first.body as string) as { at?: string }).at;
+    }
+    // A long turn has thousands of step rows: the count is a SQL aggregate over all of them, the running and failed
+    // steps are the newest (newest first, capped), and the files are the first touched (Edit, Write, Read rows only).
+    const count = (
+      this.db
+        .prepare(
+          `SELECT COUNT(DISTINCT json_extract(body,'$.stepId')) AS n FROM timeline_events WHERE ${where} AND ${toolStep}`,
+        )
+        .get(...window) as Row
+    ).n as number;
+    const newest = this.db
+      .prepare(`SELECT body FROM timeline_events WHERE ${where} AND ${toolStep} ORDER BY seq DESC LIMIT 400`)
+      .all(...window) as Row[];
+    const latest = new Map<string, { label: string; status: string }>();
+    for (const r of newest) {
+      const b = JSON.parse(r.body as string) as { stepId?: string; label?: unknown; status?: string };
+      if (typeof b.stepId !== "string" || typeof b.label !== "string" || latest.has(b.stepId)) continue;
+      latest.set(b.stepId, { label: b.label, status: b.status ?? "done" });
+    }
+    let running: string | undefined;
+    let failedStep: string | undefined;
+    for (const s of latest.values()) {
+      if (s.status === "running" && running === undefined) running = s.label;
+      if (s.status === "failed" && failedStep === undefined) failedStep = s.label;
+    }
+    const touched = this.db
+      .prepare(
+        `SELECT body FROM timeline_events WHERE ${where} AND ${toolStep}
+           AND (body LIKE '%"label":"Edit %' OR body LIKE '%"label":"Write %' OR body LIKE '%"label":"Read %')
+           ORDER BY seq LIMIT 4000`,
+      )
+      .all(...window) as Row[];
+    const files = new Map<string, boolean>();
+    for (const r of touched) {
+      const b = JSON.parse(r.body as string) as { label?: unknown };
+      const m = typeof b.label === "string" ? b.label.match(/^(Edit|Write|Read) (\S.*)$/) : null;
+      if (m) files.set(m[2]!, (files.get(m[2]!) ?? false) || m[1] !== "Read");
+    }
+    return {
+      stepCount: count,
+      ...(running ? { running } : {}),
+      files: [...files].map(([path, edited]) => ({ path, edited })),
+      ...(startedAt ? { startedAt } : {}),
+      ...(failedStep ? { failedStep } : {}),
+    };
+  }
+
+  /** The newest still-running tool step's label in the chat's open turn, if any (the sidebar caption's "now: ..."). */
+  runningStep(sessionId: string): string | undefined {
+    const rows = this.db
+      .prepare(
+        `SELECT body FROM timeline_events WHERE session_id=? AND type IN ('step.added','step.updated')
+           AND body LIKE '%"kind":"tool"%' ORDER BY seq DESC LIMIT 60`,
+      )
+      .all(sessionId) as Row[];
+    const seen = new Set<string>();
+    for (const r of rows) {
+      const b = JSON.parse(r.body as string) as { stepId?: string; label?: unknown; status?: string };
+      if (typeof b.stepId !== "string" || seen.has(b.stepId)) continue;
+      seen.add(b.stepId);
+      if (b.status === "running" && typeof b.label === "string") return b.label;
+    }
+    return undefined;
+  }
+
+  /**
    * The file names the chat changed at or after `sinceMs`, newest first, each once, with when it last changed (the Board's
    * "recently touched" paths). Names only, like `touchedFiles`.
    */

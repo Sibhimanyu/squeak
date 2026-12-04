@@ -64,6 +64,16 @@ describe("room documents: one definition the daemon and the web read", () => {
     expect(mk).toEqual({ v: 1, id: "r2", text: "", at: 10, task: { messageId: "m1" } });
   });
 
+  it("a Member's card allow, deny or answer without a requestId is not read (it would be the claim's allow)", () => {
+    const doc = (card: Record<string, unknown>) => readInboxDoc({ v: 1, id: "r3", text: "", at: 10, card });
+    for (const action of ["allow", "deny", "answer"]) {
+      expect(doc({ taskId: "task:1", action, ...(action === "answer" ? { choice: "x" } : {}) })).toBeNull();
+      expect(doc({ taskId: "task:1", action, requestId: "" })).toBeNull();
+      expect(doc({ taskId: "task:1", action, requestId: "q1", choice: "x" })).not.toBeNull();
+    }
+    expect(doc({ taskId: "task:1", action: "ship" })).not.toBeNull();
+  });
+
   it("a Task written by taskDocOf reads back equal, and a dropped Task survives", () => {
     for (const state of ["waiting", "working", "blocked", "done", "dropped"] as const) {
       const doc = taskDocOf({ ...task, state });

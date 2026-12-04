@@ -22,6 +22,13 @@ struct RoomComposer: View {
     @State private var focused = false
     @State private var focusToken = 0
     @State private var fieldHandle = ComposerFieldHandle()
+    /// Room v3: the person took the "answering" offer, so Send answers the one open question with these words.
+    @State private var answering = false
+
+    /// Who the words go to, by the rule in Core: the Room, a Duck as new work, or (offered) the one open question's answer.
+    private var recipient: RecipientChip.Plan {
+        RecipientChip.plan(draft: draft, duckNames: room.feed.threads.map(\.duckName), cards: room.feed.jobs.compactMap(\.card))
+    }
 
     private var people: [String] {
         let me = pondsModel.myName
@@ -54,6 +61,7 @@ struct RoomComposer: View {
             focusToken += 1
         }
         .onChange(of: mention?.query) { highlighted = 0 }
+        .onChange(of: recipient.offer) { _, offer in if offer == nil { answering = false } }
         .onChange(of: room.projectId, initial: true) { oldID, newID in
             if oldID != newID { dictation.cancel() }
             // Dictation is the chat composer's: the words land in the field for review, nothing is sent.
@@ -121,7 +129,7 @@ struct RoomComposer: View {
                 Button { chooser.toggle() } label: {
                     HStack(spacing: 6) {
                         if case .thread(let id, _) = to { ThreadDuckView(id: id, agent: room.feed.threads.first { $0.sessionId == id }?.agent, size: 14) }
-                        Text(verbatim: to == .everyone ? RoomChannel.everyone : "To \(to.label)").font(.system(size: 12, weight: .medium))
+                        Text(verbatim: chipText).font(.system(size: 12, weight: .medium))
                             .foregroundStyle(Theme.ink).lineLimit(1)
                         Lucide(.chevronDown, size: 10, color: Theme.muted)
                     }
@@ -129,11 +137,30 @@ struct RoomComposer: View {
                 }
                 .buttonStyle(.squeakPlain)
             }
-            .accessibilityLabel(to == .everyone ? "Sending to everyone in the room. Press to choose who" : "Sending to \(to.label). Press to choose who")
+            .accessibilityLabel(to == .everyone ? "Sending to the room. Press to choose who" : "Sending to \(to.label). Press to choose who")
+            if let offer = recipient.offerLabel, to == .everyone {
+                Button { answering.toggle() } label: {
+                    Text(verbatim: offer).font(.system(size: 12, weight: .medium)).foregroundStyle(answering ? Theme.primaryText : Theme.ink).lineLimit(1)
+                        .padding(.horizontal, 8).frame(height: 28)
+                        .background(answering ? Theme.primaryFill : Theme.selected, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.squeakPlain)
+                .accessibilityLabel(answering ? "\(offer): on. Press to send to the room instead" : "\(offer): offer. Press to answer the open question")
+            }
             if to != .everyone {
                 Button { to = .everyone } label: { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.muted).frame(width: 22, height: 22).contentShape(Circle()) }
                     .buttonStyle(.squeakPlain).accessibilityLabel("Send to the whole pond instead")
             }
+        }
+    }
+
+    /// The chip's words: the picked recipient, else the Room (or the Duck the draft names, as new work).
+    private var chipText: String {
+        switch to {
+        case .everyone: return recipient.label(answering: false)
+        case .thread: return recipient.newWorkFor != nil ? "To \(to.label) \u{00B7} new work" : "To \(to.label)"
+        case .person: return "To \(to.label)"
         }
     }
 
@@ -235,6 +262,12 @@ struct RoomComposer: View {
     private func submit() {
         guard canSend else { return }
         let body = RoomMention.body(draft, to: to)
+        if answering, case .answer(let cardId, let requestId, let text) = RecipientChip.send(recipient, answering: true, text: body.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            Task { await room.act(jobId: cardId, .answer(requestId: requestId, choice: nil, text: text), host: model.nativeHost) }
+            room.draft = ""
+            answering = false
+            return
+        }
         let reply = room.reply
         let text = reply?.messageText(body) ?? body
         let items = tray.items

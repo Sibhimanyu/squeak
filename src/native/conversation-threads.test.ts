@@ -31,6 +31,7 @@ class FakeRunner implements Runner {
 
 afterEach(() => {
   delete process.env.SQUEAK_ROOM_POST_THREADS;
+  delete process.env.SQUEAK_ROOM_CARDS;
 });
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 
@@ -197,7 +198,9 @@ describe("thread replies (21.2)", () => {
     expect(r.room.activeThreadOf(r.pixel.s.id)).toBe(card.id);
   });
 
-  it("a direct message to a Duck with no Task is not mirrored anywhere (21.3)", async () => {
+  it("a direct message to a Duck with no Task is not mirrored anywhere (21.3, roomCards off)", async () => {
+    process.env.SQUEAK_ROOM_CARDS = "off";
+
     const r = await rig();
     await r.host.send(r.pip.s.id, "tidy the readme", { author: { id: "u-asha", name: "Asha", kind: "person" } });
     await tick(20);

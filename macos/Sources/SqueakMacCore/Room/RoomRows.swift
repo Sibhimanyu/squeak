@@ -20,7 +20,7 @@ public enum RoomRowPlan {
     public static func padBottom(first: Bool) -> Double { first ? rowPad : continuationPad }
     /// The widest a message's text runs, so lines keep a readable measure in a wide window (the row itself, its hover and its
     /// divider span the whole channel).
-    public static let readingWidth: Double = 920
+    public static var readingWidth: Double { Tokens.Workbench.contentWidth - textInset }
     /// The hover highlight spans the channel edge to edge: square, no radius.
     public static let rowRadius: Double = 0
     public static let nameSize: Double = 14
@@ -32,9 +32,10 @@ public enum RoomRowPlan {
 
     /// Every inline card the Room draws under a name (question, offer, Task, plan, canvas, hand-off detail) is at most this wide, as
     /// the mock's `.card` (560): one width, so cards line up down the feed.
-    public static let cardWidth: Double = 640
-    /// A Duck update (an unboxed quote with a rule) is a little narrower than a Task, as the mock.
-    public static let updateWidth: Double = 630
+    /// The text column of the one content width (`Tokens.Workbench.contentWidth`): cards end where the feed's text ends.
+    public static var cardWidth: Double { Tokens.Workbench.contentWidth - textInset }
+    /// A Duck update (an unboxed quote with a rule) is the same width; there is one width, not one per card.
+    public static var updateWidth: Double { cardWidth }
     /// A row's own side padding (left and right of the avatar column) in a wide channel; `RoomChannel.sideInset` narrows it.
     public static let rowSidePad: Double = RoomChannel.wideInset
     /// The one left inset of anything not drawn inside a row (a Task card, a system line): the text column, from the feed's edge.
@@ -319,6 +320,7 @@ public enum RoomUnread {
         return switch item {
         case .group(let g): g.author.kind == .me ? 0 : g.messages.filter { isNew($0.at) }.count
         case .system(let s): isNew(s.at) ? 1 : 0
+        case .work(let w): isNew(w.at) ? 1 : 0
         case .day, .unread: 0
         }
     }

@@ -9,8 +9,9 @@ import type { TitleModelCall } from "./auto-title.js";
 import type { FinishWriterPort } from "./room-finish.js";
 import type { Room } from "./room.js";
 import type { DuckRow, NativeStore } from "./store.js";
-import type { SessionRow } from "./types.js";
+import type { MessageAuthor, SessionRow } from "./types.js";
 import type { TaskFileRef, TaskFolders } from "./room-task-folder.js";
+import type { WorkCard, WorkDecision } from "./room-work-card.js";
 import type { TaskDocumentRef, TaskMilestoneCard, TaskState } from "../shared/room-documents.js";
 
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
@@ -51,6 +52,8 @@ export interface RoomTaskItem extends RoomTask {
   files?: TaskFileRef[];
   /** Spec 29: the Task's Milestones as its card draws them (newest last, at most 4 points, "Next: ..." last while a step is open, older ones in `details`). Absent with none. */
   milestoneCard?: TaskMilestoneCard;
+  /** Room v3: the work card (what the Mac draws in the feed); built by `buildWorkCard`. Additive; absent for a Task with no Duck. */
+  card?: WorkCard;
 }
 
 /** What a Task card draws of its Milestones: computed by the daemon, drawn as is by the Mac and the web. */
@@ -150,6 +153,15 @@ export interface RoomTask {
   milestones?: string[];
   /** Spec 29: the plan step still open while this Task works, as its "Next: ..." line. Set by RoomTrace; never sent as is (see `milestoneCard`). */
   nextStep?: string;
+  /** Room v3: what people decided on this Task's card (answers, allow, deny, ship, changes, retry), oldest first. Written by the Task actions; the card only reads it. */
+  decisions?: WorkDecision[];
+  /**
+   * Room v3: the question or approval a person last decided on the card, kept after the request resolves (the request's own
+   * text is not kept) so the answered card still reads "Asha chose Wait for #214". Written by the Task actions only.
+   */
+  asked?: TaskMomentMemo;
+  /** Room v3: a person denied what the Duck asked to run; the card reads as failed with Retry until a retry or changes clears it. */
+  denied?: { requestId: string; title: string; retryFrom?: string; by: string };
   /**
    * Spec 30: the other Ducks working in the same Stream on paths this Task overlaps (set when it is routed, or when its Duck
    * declares a scope). It warns, nothing more: `line` is the card's "Overlaps Cleo in macos/Room/". Additive; absent with none.
@@ -167,6 +179,16 @@ export interface RoomTask {
   resumedAt?: number;
   createdAt: number;
   updatedAt: number;
+}
+
+/** What a decided request looked like, and the decision on it (a question or approval moment, answered). */
+export interface TaskMomentMemo {
+  kind: "question" | "approval";
+  requestId: string;
+  text: string;
+  options?: string[];
+  command?: string;
+  answered: WorkDecision;
 }
 
 /** Who made a Task from a Member's words, and whether they may start things. */
@@ -236,7 +258,7 @@ export interface RoomTasksOptions {
   send: (
     sessionId: string,
     text: string,
-    opts?: { fromRoom?: { postId: string; threadId?: string } },
+    opts?: { fromRoom?: { postId: string; threadId?: string }; author?: MessageAuthor },
   ) => Promise<unknown>;
   /** 21.14: sets a chat's permission mode (the host's `setMode`); absent: a plan-first Task cannot be held and runs straight. */
   setMode?: (sessionId: string, mode: string) => Promise<void>;
@@ -266,6 +288,10 @@ export interface RoomTasksOptions {
   files?: Pick<PondFiles, "list" | "cached">;
   /** 19.16 (flag `taskFolder`): the Tasks' folders (`<support dir>/task-folders`); absent: no Task has one. */
   folders?: TaskFolders;
+  /** Room v3: the chat's pull request as the git cache last knew it (sync, never runs git); absent: the card reads the Task's milestones. */
+  pullRequest?: (sessionId: string) => { number: number; url: string; state: "open" | "merged" | "closed" } | null;
+  /** A private Duck's chat (flotilla owns the flag; main.ts injects this one question): nothing of it reaches the Room or the Shelf. Default: none is. */
+  isPrivate?: (sessionId: string, projectId: string) => boolean;
   /** A Task just finished in this chat (once per finish): the host looks at the chat's title again. */
   onTaskDone?: (sessionId: string) => void;
   /** The decider that routes a new Task; default: local similarity plus `deciderModel`. */

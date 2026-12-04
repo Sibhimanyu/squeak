@@ -255,6 +255,8 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
     public var streams: [RoomStream] = []
     /// A Closed Duck's last summary line, when the host has one.
     public var lastSummary: String?
+    /// The daemon's worded sidebar caption ("now: Running swift test…"); nil when the daemon sends none. Drawn, never composed.
+    public var caption: String?
     public var id: String { sessionId }
 
     /// The duck's name: the chosen one, else the chat's title.
@@ -287,7 +289,7 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
 
     private enum CodingKeys: String, CodingKey {
         case sessionId, title, agent, state, workingOn, workingOnAt, lastState, lastAt, progress, ask, turnStartedAt, filesChanged
-        case name, role, open, lastActiveAt, duckId, colourSeed, place, streams, lastSummary, chatStatus
+        case name, role, open, lastActiveAt, duckId, colourSeed, place, streams, lastSummary, chatStatus, caption
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -313,6 +315,7 @@ public struct RoomThread: Sendable, Equatable, Decodable, Identifiable {
         place = try? c.decode(RoomPlace.self, forKey: .place)
         lastSummary = (try? c.decode(String.self, forKey: .lastSummary)).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 }
         streams = c.streams(forKey: .streams)
+        caption = DuckRowCaption.clean(try? c.decode(String.self, forKey: .caption))
     }
 }
 
@@ -527,14 +530,16 @@ public struct RoomPage: Sendable, Equatable, Decodable {
     public var needsYouOrder: [String]?
     /// 19.5: the host serves replies and reactions (its flag `roomPostThreads` is on); false from a host that says nothing.
     public var postThreads: Bool
+    /// What the Pond's Ducks made, from the host's `shelf[]`; nil when the host sent none (an empty Shelf).
+    public var shelf: [ShelfItem]?
 
-    public init(posts: [RoomPost] = [], latestSeq: Int = 0, threads: [RoomThread] = [], turns: [RoomTurn]? = nil, tasks: [RoomTask]? = nil, ownerOffline: String? = nil, canPost: Bool = true, needsYouOrder: [String]? = nil, postThreads: Bool = false) {
-        self.postThreads = postThreads
+    public init(posts: [RoomPost] = [], latestSeq: Int = 0, threads: [RoomThread] = [], turns: [RoomTurn]? = nil, tasks: [RoomTask]? = nil, ownerOffline: String? = nil, canPost: Bool = true, needsYouOrder: [String]? = nil, postThreads: Bool = false, shelf: [ShelfItem]? = nil) {
+        self.postThreads = postThreads; self.shelf = shelf
         self.posts = posts; self.latestSeq = latestSeq; self.threads = threads; self.turns = turns; self.tasks = tasks
         self.ownerOffline = ownerOffline; self.canPost = canPost; self.needsYouOrder = needsYouOrder
     }
 
-    private enum CodingKeys: String, CodingKey { case posts, latestSeq, threads, turns, tasks, ownerOffline, canPost, needsYouOrder, postThreads }
+    private enum CodingKeys: String, CodingKey { case posts, latestSeq, threads, turns, tasks, ownerOffline, canPost, needsYouOrder, postThreads, shelf }
     private struct OfflineLine: Decodable { var line: String? }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -547,5 +552,6 @@ public struct RoomPage: Sendable, Equatable, Decodable {
         canPost = (try? c.decode(Bool.self, forKey: .canPost)) ?? true
         needsYouOrder = (try? c.decode([Failable<String>].self, forKey: .needsYouOrder)).map { $0.compactMap(\.value) }
         postThreads = (try? c.decode(Bool.self, forKey: .postThreads)) ?? false
+        shelf = (try? c.decode([Failable<ShelfItem>].self, forKey: .shelf)).map { $0.compactMap(\.value) }
     }
 }

@@ -11,7 +11,7 @@ struct RoomTokensTests {
         #expect(all.count == 7)
         #expect(Set(all.map(\.width)) == [RoomRowPlan.cardWidth])
         #expect(Set(all.map(\.inset)) == [RoomRowPlan.cardInset])
-        #expect(RoomRowPlan.cardWidth == 640 && RoomRowPlan.updateWidth == 630)
+        #expect(RoomRowPlan.cardWidth == Tokens.Workbench.contentWidth - RoomRowPlan.textInset && RoomRowPlan.updateWidth == RoomRowPlan.cardWidth)
         #expect(RoomRowPlan.cardInset == 70, "24 side inset, 34 avatar, 12 gap: the text column")
         #expect(RoomRowPlan.cardInset(sideInset: 20) == 66)
     }

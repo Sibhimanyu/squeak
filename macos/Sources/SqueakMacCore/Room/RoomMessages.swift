@@ -195,14 +195,22 @@ public enum RoomItem: Sendable, Equatable, Identifiable {
     case system(RoomSystemLine)
     /// "3 new": drawn once, before the first thing you have not seen (`RoomUnread`).
     case unread(count: Int)
+    /// Room v3: a Task a Duck holds, as its work card; it takes the place of the post it grew from.
+    case work(RoomWorkRow)
 
     public var id: String {
-        switch self { case .day(let id, _): id; case .group(let g): "g:" + g.id; case .system(let s): s.id; case .unread: "unread" }
+        switch self {
+        case .day(let id, _): id
+        case .group(let g): "g:" + g.id
+        case .system(let s): s.id
+        case .unread: "unread"
+        case .work(let w): w.id
+        }
     }
 
     /// When it last changed (ms; a group: its newest message); nil for a separator.
     public var at: Int64? {
-        switch self { case .day, .unread: nil; case .group(let g): g.lastAt; case .system(let s): s.at }
+        switch self { case .day, .unread: nil; case .group(let g): g.lastAt; case .system(let s): s.at; case .work(let w): w.at }
     }
 }
 
@@ -221,12 +229,12 @@ public enum RoomMessages {
     public static let groupGap: Int64 = 5 * 60 * 1000
 
     private struct Entry {
-        enum Content { case message(RoomMessage), system(RoomSystemLine) }
+        enum Content { case message(RoomMessage), system(RoomSystemLine), work(RoomWorkRow) }
         var at: Int64
         var order: Int
         var content: Content
         var id: String {
-            switch content { case .message(let m): m.id; case .system(let s): s.id }
+            switch content { case .message(let m): m.id; case .system(let s): s.id; case .work(let w): w.id }
         }
     }
 
@@ -244,12 +252,27 @@ public enum RoomMessages {
 
         // A turn handed over by a job already has its prompt in the room: the person's message above it.
         let jobTurns = Set(feed.jobs.compactMap { $0.handedTo.flatMap(RoomTasks.turnRowId) })
+        // Room v3: a Task a Duck holds is one card that takes its post's place; the card's own first turn and the Task's old card
+        // line are not drawn beside it.
+        // A sub-Task that arrives with a card of its own (a stale copy) is drawn by its parent's card, not as a second card.
+        let childIds = Set(feed.jobs.flatMap { $0.card?.children.map(\.taskId) ?? [] })
+        let heldJobs = feed.jobs.filter { $0.card != nil && !childIds.contains($0.id) }
+        // A card sits by its own immutable time among the loaded rows, whether or not its post is loaded. One older than the oldest
+        // loaded row (with older pages still to come) waits for them, then appears in place above the viewport.
+        let oldestRowAt = feed.rows.map(\.post.at).filter { $0 > 0 }.min()
+        func cardAt(_ job: RoomTask, _ card: WorkCard) -> Int64 { card.startedAt > 0 ? card.startedAt : job.createdAt }
+        let shownJobs = heldJobs.filter { job in
+            guard let card = job.card, let oldest = oldestRowAt, feed.hasMoreBefore else { return true }
+            return cardAt(job, card) >= oldest
+        }
+        let cardPosts = Set(shownJobs.compactMap { $0.card?.postId })
+        let cardTurns = Set(heldJobs.compactMap { $0.handedTo.flatMap(RoomTasks.turnRowId) })
         // The newest turn of each thread: the one a waiting question belongs to, and the one the app's own file count fits.
         var newest: [String: RoomTurn] = [:]
         for t in feed.turns where (newest[t.sessionId]?.startedAt ?? Int64.min) <= t.startedAt { newest[t.sessionId] = t }
         var askedSessions = Set<String>()
 
-        for t in feed.turns {
+        for t in feed.turns where !cardTurns.contains(t.id) {
             let thread = threads[t.sessionId]
             if !jobTurns.contains(t.id), let text = promptText(t, feed: feed) {
                 let who: RoomMessageAuthor = RoomRipples.isOwner(t.author, owner: owner) ? .me : .person(t.author.name.isEmpty ? "Someone" : t.author.name)
@@ -289,6 +312,7 @@ public enum RoomMessages {
         let postsById = Dictionary(feed.rows.map { ($0.post.id, $0) }, uniquingKeysWith: { a, _ in a })
         for r in feed.rows {
             let p = r.post
+            if cardPosts.contains(p.id) { continue }
             // 19.5: a reply is in its thread's panel, not in the main feed.
             if RoomThreads.isReply(p, threadsOn: feed.threadsOn) { continue }
             if p.kind == .handoff || (p.level == .agents && p.author.kind != .person) || (p.author.kind == .agent && p.toSessionId != nil) {
@@ -363,6 +387,7 @@ public enum RoomMessages {
             let postAt = postsById[job.messageId]?.post.at ?? 0
             let at = max(job.createdAt, postAt)
             let local = feed.jobLocal[job.id]
+            if job.card != nil { continue }
             // Every Task shows with its state; a dropped one leaves.
             if var card = RoomTasks.card(for: job, among: feed.jobs, local: local, excluded: feed.taskExcluded[job.id] ?? [], memberView: memberView) {
                 if memberView { card.canDrop = false }
@@ -389,6 +414,14 @@ public enum RoomMessages {
                     entries.append(Entry(at: at, order: 2, content: .system(noDuckLine(job, local: local, at: at, place: RoomPlaces.chip(for: job, chosen: feed.jobPlace[job.id])))))
                 }
             }
+        }
+        // Room v3 work cards: placed by the card's own start time (else its Task's creation), both immutable, so a card never moves
+        // when its post loads, when older pages load, or when it updates. Its post's own row is not drawn.
+        for job in shownJobs {
+            guard let card = job.card else { continue }
+            let at = cardAt(job, card)
+            let row = RoomWorkRow(card: card, at: at, local: feed.jobLocal[job.id] ?? card.momentTaskId.flatMap { feed.jobLocal[$0] }, folded: false)
+            entries.append(Entry(at: at, order: 1, content: .work(row)))
         }
         // "Make task" refused: no job exists yet, so the line hangs off the message.
         for (key, l) in feed.jobLocal where key.hasPrefix("msg:") {
@@ -456,7 +489,7 @@ public enum RoomMessages {
             switch p {
             case .go: note = "Handing over\u{2026}"; buttons = []
             case .newThread: note = "Starting a new duck\u{2026}"; buttons = []
-            case .drop, .allow, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode: break
+            case .drop, .allow, .deny, .reroute, .approve, .continueTask, .pause, .resume, .approvePlan, .planMode, .answer, .allowRequest, .denyRequest, .ship, .changes, .retry: break
             }
         }
         let others = job.candidates.filter { $0.sessionId != s.sessionId }
@@ -522,6 +555,7 @@ public enum RoomMessages {
             }
             switch e.content {
             case .system(let s): close(); out.append(.system(s))
+            case .work(let w): close(); out.append(.work(w))
             case .message(let m):
                 if var g = open, RoomRowPlan.continuesGroup(sameAuthor: g.author.key == m.author.key, gapMs: m.at - g.messages[g.messages.count - 1].at) {
                     g.messages.append(m); open = g

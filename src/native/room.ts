@@ -49,6 +49,8 @@ import type { TimelineLog } from "./timeline-log.js";
 import type { TimelineEvent } from "./timeline.js";
 import type { MessageAuthor, SessionRow } from "./types.js";
 import { authorOfPost } from "./chat-author.js";
+import { captionOf } from "./room-caption.js";
+import type { StepFacts } from "./room-work-card.js";
 
 /**
  * A pond's room: a time-ordered stream of short posts saying what each agent is working on (intent, not every edit),
@@ -228,6 +230,8 @@ export interface DuckView {
   ducklingsRunning: number;
   /** The one status line every surface shows: "Working · 1 duckling on <task>", "Needs you", "Idle · 4m", "Closed 3d ago". */
   statusLine: string;
+  /** Room v3: the sidebar caption ("now: Running swift test…", "Needs you: approval", "Idle · 2d. Mention to wake"). Additive. */
+  caption?: string;
   /** What the Duck is called: its name, Open or Closed. */
   heading: string;
   /** Members' own ducks (design only, `pondOwnThreads` stays off): which Mac runs this duck. Never set today. */
@@ -261,6 +265,8 @@ export interface RoomThread {
   poweredBy?: string;
   /** The duck's current session; empty for a duck that has not worked yet. */
   sessionId: string;
+  /** Room v3: the sidebar caption (see `captionOf`). Additive; absent only on a thread with no chat to speak of. */
+  caption?: string;
   title: string;
   /** The duck's name, Open or Closed. */
   name: string;
@@ -472,6 +478,8 @@ export class Room extends EventEmitter {
   private readonly streams = new Map<string, number>();
   private readonly sent = new Map<string, number[]>();
   private readonly log: TimelineLog;
+  /** Room v3: RoomTasks sets this; the fold line of the chat's newest settled Task ("PR #214 merged"), for its caption. */
+  settledCaption?: (sessionId: string) => string | undefined;
   private readonly reader: TurnReader;
   /** Per chat: each subagent's state by tool-use id, as the host's tracker last said (a task-notification ends an async one). */
   private readonly helperStates = new Map<string, Map<string, "running" | "done" | "failed">>();
@@ -1577,6 +1585,7 @@ export class Room extends EventEmitter {
       chatStatus: rollup([]),
       lastState: "idle",
       lastAt: at,
+      caption: captionOf({ state: "idle", now: this.now() }),
     };
   }
 
@@ -1638,6 +1647,9 @@ export class Room extends EventEmitter {
       ...(failure ? { failure } : {}),
       ducklingsRunning,
       statusLine: statusLine(activity, duck.state === "open", helpers?.task, lastActiveAt, this.now()),
+      caption: s
+        ? this.captionOfChat(s, activity === "needsYou" ? "waiting" : activity, c, null, false)
+        : captionOf({ state: "idle", now: this.now() }),
       heading: name,
       state: activity === "needsYou" ? "waiting" : activity,
       lastActiveAt,
@@ -1761,7 +1773,9 @@ export class Room extends EventEmitter {
     const duck = this.duckOfSession(s);
     const place = this.placeOf(s);
     const streams = this.streamsOf(duck?.id);
+    const caption = this.captionOfChat(s, state, c, ask, ended?.outcome === "done");
     return {
+      caption,
       ...(duck ? { duckId: duck.id, colourSeed: duck.colourSeed } : {}),
       ...(place ? { place } : {}),
       ...(streams.length ? { streams } : {}),
@@ -1825,6 +1839,46 @@ export class Room extends EventEmitter {
       return askOf(last.reply);
     }
     return null;
+  }
+
+  /** The sidebar caption of one chat (Room v3), from the one rule's classification and the timeline. */
+  captionOfChat(
+    s: SessionRow,
+    state: RoomThread["state"],
+    c: ChatClassification | null,
+    ask: RoomAsk | null,
+    finished: boolean,
+  ): string {
+    const reason = c?.needsYou?.reason;
+    return captionOf({
+      state,
+      ...(state === "working" ? { step: this.log.runningStep(s.id) } : {}),
+      ...(state === "waiting"
+        ? { asking: ask?.requestId || reason === "question" ? "question" : reason === "plan" ? "plan" : "approval" }
+        : {}),
+      ...(state === "error" ? { failure: this.store.latestErrorText(s.id) ?? undefined } : {}),
+      ...(state === "idle"
+        ? { settled: this.settledCaption?.(s.id), finished, idleSince: Date.parse(s.updatedAt) }
+        : {}),
+      now: this.now(),
+    });
+  }
+
+  /** What a work card says of a Task's turns: the Duck's timeline from the Task's own turn (Room v3). Times in ms. */
+  cardSteps(sessionId: string, from: { turnId?: string | undefined; since: number }, until?: number): StepFacts {
+    const f = this.log.cardFacts(
+      sessionId,
+      { turnId: from.turnId, sinceIso: new Date(from.since).toISOString() },
+      until === undefined ? undefined : new Date(until).toISOString(),
+    );
+    const startedAt = f.startedAt ? Date.parse(f.startedAt) : NaN;
+    return {
+      stepCount: f.stepCount,
+      ...(f.running ? { running: f.running } : {}),
+      files: f.files,
+      ...(Number.isFinite(startedAt) ? { startedAt } : {}),
+      ...(f.failedStep ? { failedStep: f.failedStep } : {}),
+    };
   }
 
   /** The duck's name: the person's, else the chat title. */

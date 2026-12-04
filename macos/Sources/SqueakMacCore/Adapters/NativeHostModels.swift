@@ -101,11 +101,13 @@ public struct NativeSession: Sendable, Equatable, Decodable, Identifiable {
     public var errorSeenAt: Date?
     /// The failure's own words (`needsYou.text`, the host's one rule); nil when the host sent none.
     public var failureText: String?
+    /// The daemon's worded sidebar caption for the row; nil when it sends none.
+    public var caption: String?
     /// The host's one rule for the chat's status (`chatStatus`); nil on the reply that creates, forks or hands off a chat.
     public var chatStatus: ChatStatus?
 
     enum CodingKeys: String, CodingKey {
-        case branch, duckId, errorSeenAt, needsYou, chatStatus
+        case branch, duckId, errorSeenAt, needsYou, chatStatus, caption
         case id, workspaceId, cwd, agent, agentSessionId, title, model, effort, permissionMode, status
         case createdAt, updatedAt, lastTurnEndedAt, prunedThrough, background, context, ducklings, archivedAt, helpersWorking, large, retryable, autoCompactAt, streamMissing
     }
@@ -137,6 +139,7 @@ public struct NativeSession: Sendable, Equatable, Decodable, Identifiable {
         errorSeenAt = c.lenient(String.self, .errorSeenAt).flatMap(DaemonDate.parse)
         failureText = c.lenient(NeedsYouNote.self, .needsYou)?.text
         chatStatus = c.lenient(ChatStatus.self, .chatStatus)
+        caption = DuckRowCaption.clean(c.lenient(String.self, .caption))
         backgroundCount = c.lenient(Background.self, .background)?.count
         ducklings = c.lenient(DucklingSet.self, .ducklings)
         helpersWorking = c.lenient(Bool.self, .helpersWorking) ?? false

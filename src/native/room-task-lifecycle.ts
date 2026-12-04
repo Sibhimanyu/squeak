@@ -34,7 +34,12 @@ export type TaskAction =
   | "approve-plan"
   | "plan-mode"
   | "unsplit"
-  | "claim";
+  | "claim"
+  // Room v3: the decisions a person makes on the work card.
+  | "answer"
+  | "ship"
+  | "changes"
+  | "retry";
 
 export type HandedTo = NonNullable<RoomTask["handedTo"]>;
 export type TaskClaim = NonNullable<RoomTask["claim"]>;
@@ -120,6 +125,11 @@ export function refusal(task: RoomTask, action: TaskAction, ctx: { sessionId?: s
       return null;
     case "plan-mode":
       return task.state !== "waiting" ? err("That task has already started.") : null;
+    case "answer":
+    case "ship":
+    case "changes":
+    case "retry":
+      return cardRefusal(task, action);
     case "claim": {
       if (task.state !== "waiting") return err("That task is no longer open.");
       if (task.approval) return err("That task is waiting for the Owner's approval.");
@@ -144,6 +154,29 @@ export function refusal(task: RoomTask, action: TaskAction, ctx: { sessionId?: s
       }
       if (action === "approve" && !task.approval) return err("That task is not waiting for approval.");
       return null;
+  }
+}
+
+/** Why a work-card decision is refused on `task` as it is now (answer/allow/deny on a request check the request itself, in the caller). */
+export function cardRefusal(
+  task: RoomTask,
+  action: "answer" | "allow" | "deny" | "ship" | "changes" | "retry",
+): TaskError | null {
+  if (!task.handedTo) return err("No Duck has this task yet.");
+  if (task.state === "dropped") return err("That task was dropped.");
+  switch (action) {
+    case "answer":
+    case "allow":
+    case "deny":
+      return task.state === "working" || task.state === "blocked"
+        ? null
+        : err("That task is not waiting on an answer.");
+    case "ship":
+      return task.state === "done" ? null : err("That task is not finished yet.");
+    case "changes":
+      return task.state === "waiting" ? err("That task has not started.") : null;
+    case "retry":
+      return task.denied || task.needsYou || task.state === "blocked" ? null : err("That task has not failed.");
   }
 }
 
@@ -208,6 +241,8 @@ export type TaskEvent =
   | { type: "pause"; at: number }
   | { type: "resume"; now: number }
   | { type: "continue"; now: number }
+  /** Room v3: changes asked or a retry: the Duck is on it again (a finished or blocked Task moves back to working). */
+  | { type: "reopen"; now: number }
   | { type: "stop"; by: string; at: number }
   | { type: "approve-plan"; now: number }
   /** A working Task's handed turn never showed up. */
@@ -331,6 +366,19 @@ export function apply(task: RoomTask, event: TaskEvent): TaskEffect[] {
       // 19.17: Continue starts the failure count again.
       delete task.failures;
       delete task.needsYou;
+      if (task.handedTo) delete task.handedTo.turnId;
+      task.resumedAt = event.now;
+      task.updatedAt = event.now;
+      return [];
+    case "reopen":
+      // The one way out of done: a person asked for changes on the finished card (never an agent's move, so not in TASK_MOVES).
+      if (task.state === "done") task.state = "working";
+      else moveTo(task, "working");
+      delete task.stopped;
+      delete task.failures;
+      delete task.needsYou;
+      delete task.paused;
+      delete task.denied;
       if (task.handedTo) delete task.handedTo.turnId;
       task.resumedAt = event.now;
       task.updatedAt = event.now;

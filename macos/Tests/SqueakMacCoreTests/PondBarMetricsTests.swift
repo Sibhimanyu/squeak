@@ -29,7 +29,7 @@ import Testing
     }
 
     @Test func messageTextKeepsAComfortableMeasure() {
-        #expect(RoomRowPlan.readingWidth == 920, "the channel mock: up to 920, never a centred feed-width cap")
+        #expect(RoomRowPlan.readingWidth == Tokens.Workbench.contentWidth - RoomRowPlan.textInset, "one content width, shared with the chat")
     }
 }
 
