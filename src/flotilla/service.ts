@@ -1,4 +1,5 @@
 import { type DirRecord } from "./directory.js";
+import { audienceOf, type Audience } from "./audience.js";
 
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
@@ -197,6 +198,11 @@ export interface LocalPond {
   ending?: EndingRecord;
   /** A share was started and has not finished (PondEnding.share): the Pond reads `sharing`. */
   sharingStarted?: true;
+  /**
+   * The Owner chose "On my devices" (`shareToDevices`): while nobody else is in it, each new chat in the project is shared into
+   * it. Never set by an invite; cleared when the Pond goes back to this Mac.
+   */
+  devices?: true;
   /** The Owner's Mac: accounts removed from this Pond that the relay's account index still lists; settled on the next try. */
   unindexed?: string[];
   /** The Pond policy (docs/adr/0006-pond-policy.md): the Owner's own setting, or a Member's last read of the meta document. */
@@ -254,6 +260,11 @@ export interface LocalPond {
   grants?: OneTimeGrant[];
   /** A Member's Mac: what this person asked for that the Owner has not answered yet. */
   asked?: AskedStart[];
+}
+
+/** What the bridge does for "On my devices": share the project's chats into the Pond, one at a time. */
+export interface DevicesPort {
+  shareChats(pondId: string): Promise<{ shared: number; failed: number }>;
 }
 
 /** What the bridge runs for an allowed request (`FlotillaService.replayRequest`). */
@@ -461,6 +472,8 @@ export interface PondSummary {
   local?: boolean;
   /** `local` until the Pond is shared, `sharing` while a share is unfinished, `shared` after (PondEnding). */
   sharing?: Sharing;
+  /** Where the Pond lives: `mac`, `devices` (the Owner's account only) or `people`. The daemon decides (audience.ts). */
+  audience?: Audience;
   /** What this person may do to end it: Delete, Leave or Remove, in the words to draw (PondEnding.offer). */
   endOffer: EndOffer;
   /** Present while a delete, leave or remove is unfinished: "Deleting…", or what failed and Try again. */
@@ -974,6 +987,11 @@ export class FlotillaService extends EventEmitter {
 
   localThread(pondId: string, threadId: string): LocalThread | null {
     return this.registry.get(pondId)?.threads[threadId] ?? null;
+  }
+
+  /** The threads this Mac recorded in one Pond, by id (newest published first as stored). */
+  ownThreadsOf(pondId: string): Record<string, LocalThread> {
+    return this.registry.get(pondId)?.threads ?? {};
   }
 
   /** Every thread this Mac started, in every pond, for the bridge to resume after a restart. */
@@ -1573,8 +1591,20 @@ export class FlotillaService extends EventEmitter {
       ...(pond.ownerName ? { ownerName: pond.ownerName } : {}),
       ...(pond.status === "pending" && pond.deviceJoin ? { connecting: true as const } : {}),
       ...(pond.local ? { local: true } : {}),
+      audience: this.audienceOfPond(pond, members),
       ...this.endings.view(pond.id, pond.name),
     };
+  }
+
+  /** Where this Pond lives, from what this Mac last read: the people in it and the invites the relay last said are waiting. */
+  private audienceOfPond(pond: LocalPond, members?: number): Audience {
+    return audienceOf({
+      owner: pond.status === "active" && this.standing(pond).owner,
+      local: !!pond.local,
+      sharingStarted: !!pond.sharingStarted,
+      members: members ?? this.registry.snapshot(pond.id)?.counts.members ?? 0,
+      pendingInvites: this.invites.pendingCount(pond),
+    });
   }
 
   /** What needs this person: a question anyone but a viewer may answer, or an approval on their own thread. */
@@ -1931,11 +1961,21 @@ export class FlotillaService extends EventEmitter {
   }
 
   /** Every 30 minutes (and on the first pass after start): the index says exactly the accounts that are members now. */
-  private async reconcileAccountIndex(pond: LocalPond): Promise<void> {
+  private async reconcileAccountIndex(pond: LocalPond, force = false): Promise<void> {
     if (pond.local || !this.options.relay?.indexAccounts) return;
     const at = this.now();
-    if (at - (this.indexChecks.get(pond.id) ?? 0) < NAME_REFRESH_MS) return;
+    if (!force && at - (this.indexChecks.get(pond.id) ?? 0) < NAME_REFRESH_MS) return;
     this.indexChecks.set(pond.id, at);
+    try {
+      await this.reconcileAccountIndexNow(pond);
+    } catch (error) {
+      // A pass that did not finish is not "checked": the next sync pass tries again instead of waiting half an hour.
+      this.indexChecks.delete(pond.id);
+      throw error;
+    }
+  }
+
+  private async reconcileAccountIndexNow(pond: LocalPond): Promise<void> {
     const members = await this.members(pond);
     const ids = [
       ...new Set([...members.values()].filter((m) => !isOwnerMember(m) && m.accountId).map((m) => m.accountId!)),
@@ -2192,6 +2232,52 @@ export class FlotillaService extends EventEmitter {
     return this.endings.sharing(pondId);
   }
 
+  private devicesPort: DevicesPort | null = null;
+
+  /** The bridge's side of "On my devices": publishes the project's chats into the Pond (it owns chats; the service does not). */
+  setDevicesPort(port: DevicesPort | null): void {
+    this.devicesPort = port;
+  }
+
+  /**
+   * "On my devices": shares the Pond (idempotent, resumable), lists it under the Owner's account at once (not at the next
+   * half-hourly pass) so the web shows it, then shares the project's chats into it. Chats go one at a time (the relay limits
+   * how many calls run together) and one that fails never undoes the Pond: it is counted. Only a Pond nobody else is in is
+   * opened to chats; a Pond with people keeps what it shares.
+   */
+  async shareToDevices(pondId: string): Promise<{ chats: { shared: number; failed: number } }> {
+    await this.endings.share(pondId);
+    const pond = this.pond(pondId);
+    await this.reconcileAccountIndex(pond, true).catch((error) =>
+      logger.warn("could not list the pond under the account yet", { pond: pondId, error: String(error) }),
+    );
+    const chats = { shared: 0, failed: 0 };
+    // Read now, not from the last snapshot (a Pond that was local a moment ago has none): only a Pond nobody else is in.
+    const others = [...(await this.members(pond)).values()].filter((m) => m.id !== this.identity.id).length;
+    if (others > 0 || this.invites.pendingCount(pond) > 0) return { chats };
+    pond.devices = true;
+    this.save();
+    if (this.devicesPort) Object.assign(chats, await this.devicesPort.shareChats(pondId));
+    return { chats };
+  }
+
+  /**
+   * The project's Pond when new chats in it should be shared (the Owner chose On my devices and nobody else is in it), else null.
+   * The bridge asks for every chat that starts, so this reads only what is in memory.
+   */
+  devicesPondOf(projectId: string): string | null {
+    const pond = this.registry.ofProject(projectId);
+    if (!pond || !pond.devices || pond.local || pond.status !== "active" || this.endings.busy(pond.id)) return null;
+    return this.audienceOfPond(pond, this.registry.snapshot(pond.id)?.counts.members ?? 1) === "devices"
+      ? pond.id
+      : null;
+  }
+
+  /** Back to "Only on this Mac" (PondEnding.unshare): same id and key, nothing in the cloud. */
+  async unshare(pondId: string): Promise<void> {
+    await this.endings.unshare(pondId);
+  }
+
   /** At start: finishes every end that was half done and every account index left wrong. */
   resumeEndings(): Promise<void> {
     return this.endings.resume((message, error) => logger.warn(message, { error: String(error) }));
@@ -2231,6 +2317,14 @@ export class FlotillaService extends EventEmitter {
         this.emit("changed", id);
       },
       removeMember: (id, memberId) => this.membership.removeAndRotate(id, memberId, (gone) => `removed ${gone.name}`),
+      peopleNow: async (id) => {
+        const p = this.pond(id);
+        const members = await this.members(p);
+        const others = [...members.values()].filter((m) => m.id !== this.identity.id).length;
+        const port = this.options.invites;
+        const invites = port ? await this.invites.viaRelay(() => port.list(p.id)) : [];
+        return { others, pending: invites.filter((i) => i.state === "pending").length };
+      },
       unindexed: (id) => record(id)?.unindexed ?? [],
       settleIndex: (id) => this.settleIndex(id),
       publish: (id) => this.publish(id),
@@ -2342,6 +2436,10 @@ export class FlotillaService extends EventEmitter {
         await store.delete(this.docPath(pond.id, "pond", "meta"));
         return;
       }
+      case "local": {
+        this.makeLocalAgain(pond);
+        return;
+      }
       case "owner": {
         // Told to the Owner's Mac through the cloud queue (it waits there if that Mac is away); the relay's refusal of this
         // account's token is what ends access at once. A token the Owner already ended is the leave done; any other failure
@@ -2354,6 +2452,43 @@ export class FlotillaService extends EventEmitter {
         return;
       }
     }
+  }
+
+  /**
+   * The last step of "Only on this Mac": the Pond keeps its id, key, name, Room and the threads it recorded, and is local again
+   * (no location, nothing to read from the cloud). The threads stay as the Owner's own record of what was shared; their cloud
+   * batches are gone with the documents, so a later share writes them fresh. The Mac's view draws its own chats again, as for
+   * every local Pond.
+   */
+  private makeLocalAgain(pond: LocalPond): void {
+    this.sync.unwatch(pond.id);
+    pond.local = true;
+    pond.location = null;
+    for (const key of [
+      "sharingStarted",
+      "invited",
+      "devices",
+      "issued",
+      "rotationPending",
+      "unindexed",
+      "results",
+      "requests",
+      "grants",
+      "asked",
+    ] as const) {
+      delete pond[key];
+    }
+    for (const t of Object.values(pond.threads)) {
+      t.batches = [];
+      delete t.batchAt;
+      delete t.rippleId;
+    }
+    this.registry.forgetSnapshot(pond.id);
+    this.invites.forget(pond.id);
+    this.indexChecks.delete(pond.id);
+    this.save();
+    this.summaryCache.delete(pond.id);
+    this.emit("changed", pond.id);
   }
 
   /** The relay's account index lists no account this Owner removed; throws a plain sentence when it still does. */

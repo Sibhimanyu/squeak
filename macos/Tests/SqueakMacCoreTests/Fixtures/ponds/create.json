@@ -11,6 +11,7 @@
     "tint": "#E8A33D",
     "status": "active",
     "statusLine": "Shared, and nobody has joined yet.",
+    "audience": "devices",
     "endOffer": {
       "primary": "delete",
       "words": {

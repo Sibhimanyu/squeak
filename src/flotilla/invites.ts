@@ -83,6 +83,21 @@ export class Invites {
 
   // ---- people and invitations (#126): the relay's invite record is the only source of truth ----
 
+  /** Pending invites per Pond as the relay last said (every read of the record refreshes it): what "Shared" is decided from without a relay call. */
+  private readonly pending = new Map<string, number>();
+
+  /**
+   * Invites waiting on an answer. Before the record was read (after a start) a Pond that was ever invited counts as having
+   * one, so it never reads "On your devices" while someone may be about to join; the owner's next pass settles it.
+   */
+  pendingCount(pond: LocalPond): number {
+    return this.pending.get(pond.id) ?? (pond.invited ? 1 : 0);
+  }
+
+  private notePending(pondId: string, invites: InviteRecord[]): void {
+    this.pending.set(pondId, invites.filter((i) => i.state === "pending").length);
+  }
+
   private announcedInvites?: AnnouncedInvites;
   told(): AnnouncedInvites {
     return (this.announcedInvites ??= new AnnouncedInvites(path.join(this.host.supportDir, "flotilla")));
@@ -116,6 +131,8 @@ export class Invites {
     const port = this.invitePort();
     await this.prepareFirstInvite(pondId);
     const results = await this.viaRelay(() => port.create(pond.id, { emails, role }));
+    const sent = results.filter((r) => r.ok).length;
+    if (sent > 0) this.pending.set(pond.id, (this.pending.get(pond.id) ?? 0) + sent);
     this.host.changed(pond.id);
     return { results };
   }
@@ -130,6 +147,7 @@ export class Invites {
     let invites: InviteRecord[] = [];
     if (this.host.isOwner(pond) && !pond.local && this.host.port()) {
       invites = await this.viaRelay(() => this.host.port()!.list(pond.id));
+      this.notePending(pond.id, invites);
       await this.tellInvites(pond, invites);
     }
     return buildPeople(view.members, invites);
@@ -145,6 +163,7 @@ export class Invites {
     const pond = this.host.activePond(pondId);
     this.host.allowInvite(pond);
     const invite = await this.viaRelay(() => this.invitePort().withdraw(pond.id, inviteId));
+    this.pending.set(pond.id, Math.max(0, (this.pending.get(pond.id) ?? 1) - 1));
     this.host.changed(pond.id);
     return { invite };
   }
@@ -154,6 +173,7 @@ export class Invites {
     this.host.allowInvite(pond);
     if (role !== undefined && !isGrantableRole(role)) throw new FlotillaError("An invite is for a member or a viewer.");
     const made = await this.viaRelay(() => this.invitePort().again(pond.id, inviteId, role));
+    this.pending.set(pond.id, (this.pending.get(pond.id) ?? 0) + 1);
     this.host.changed(pond.id);
     return made;
   }
@@ -171,6 +191,9 @@ export class Invites {
   async syncInvites(pond: LocalPond): Promise<InviteRecord[]> {
     if (!this.host.isOwner(pond) || pond.local || !this.host.port()) return [];
     const invites = await this.host.port()!.list(pond.id);
+    const before = this.pending.get(pond.id);
+    this.notePending(pond.id, invites);
+    if (before !== this.pending.get(pond.id)) this.host.changed(pond.id);
     await this.tellInvites(pond, invites);
     await this.openToJoined(pond, invites);
     return invites;
@@ -354,6 +377,7 @@ export class Invites {
   /** The Pond is forgotten here: an invitation read before this must not bring it back as Connecting. */
   forget(pondId: string): void {
     this.expecting.delete(pondId);
+    this.pending.delete(pondId);
     if (this.myInvitations)
       this.myInvitations = { ...this.myInvitations, list: this.myInvitations.list.filter((i) => i.pondId !== pondId) };
   }

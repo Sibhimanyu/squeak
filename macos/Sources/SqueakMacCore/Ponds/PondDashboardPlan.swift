@@ -85,13 +85,21 @@ public struct PondDashboardHeader: Sendable, Equatable {
         public var endOffer: PondEndOffer?
         /// The directory's hidden flag; nil when the directory has no entry for the Pond (Hide is then not offered).
         public var hidden: Bool?
+        /// The Pond's name, for the confirmation words.
+        public var name: String
+        /// The daemon's word on where the Pond lives; nil when the daemon sent none (the chip then reads as it always did).
+        public var audience: PondAudience?
+        /// This Mac is signed in to Squeak: "On my devices" needs the account.
+        public var signedIn: Bool
 
         public init(
             role: PondRole, owns: Bool = false, hasPond: Bool = true, isLocal: Bool = false, plainFolder: Bool = false, isRemote: Bool = false,
             ownerName: String? = nil, people: Int = 1, connection: PondConnection = .live, connectionLine: String? = nil, start: PondChrome.Start = .own,
             canWrite: Bool = true, can: PondCan? = nil, startReason: String? = nil, checkWorkLine: String? = nil,
-            requests: [AccessRequestRow] = [], connectionInfo: PondConnectionInfo? = nil, endOffer: PondEndOffer? = nil, hidden: Bool? = nil
+            requests: [AccessRequestRow] = [], connectionInfo: PondConnectionInfo? = nil, endOffer: PondEndOffer? = nil, hidden: Bool? = nil,
+            audience: PondAudience? = nil, signedIn: Bool = true, name: String = "this Pond"
         ) {
+            self.audience = audience; self.signedIn = signedIn; self.name = name
             self.endOffer = endOffer; self.hidden = hidden
             self.requests = requests; self.connectionInfo = connectionInfo
             self.checkWorkLine = checkWorkLine
@@ -132,6 +140,8 @@ public struct PondDashboardHeader: Sendable, Equatable {
 
     /// The chip under the Pond's name: where it lives, in one phrase.
     public var chip: String
+    /// The Owner's three steps behind the chip (a menu); nil when the chip is only words (a Member, or no word from the daemon).
+    public var placement: PondPlacement?
     /// "Live" only while a shared Pond is connected; any other connection word is `connectionNote`. A Pond only on this Mac has neither.
     public var showsLive: Bool
     public var connectionNote: String?
@@ -161,8 +171,13 @@ public struct PondDashboardHeader: Sendable, Equatable {
         let owns = f.owns && !f.isRemote
         let line: String
         if owns {
-            if f.isLocal { line = "Only on this Mac" }
-            else { line = "Shared with \(people(f.people)) \u{00B7} \(connection)" }
+            switch f.audience {
+            case .mac: line = PondPlacement.macChip
+            case .devices: line = "\(PondPlacement.devicesChip) \u{00B7} \(connection)"
+            case .people, nil:
+                if f.audience == nil, f.isLocal { line = "Only on this Mac" }
+                else { line = "Shared with \(people(f.people)) \u{00B7} \(connection)" }
+            }
         } else {
             line = "\(owner)\u{2019}s Pond \u{00B7} \(f.role.word) \u{00B7} \(connection)"
         }
@@ -189,12 +204,24 @@ public struct PondDashboardHeader: Sendable, Equatable {
         }
         if case .closed(let reason) = start { closedLine = reason }
 
-        let shared = !(owns && f.isLocal)
-        let chip = owns ? (f.isLocal ? "Only on this Mac" : "Shared with \(people(f.people))")
-                        : (f.can.allows(.postRoom) ? "Member of \(owner)\u{2019}s Pond" : "Viewing \(owner)\u{2019}s Pond")
+        // The daemon's word decides where an owned Pond lives; without it (no word from the daemon) the sharing state does, as before.
+        let onMacOnly = owns && (f.audience.map { $0 == .mac } ?? f.isLocal)
+        let shared = !onMacOnly
+        let chip: String
+        if owns {
+            switch f.audience {
+            case .mac: chip = PondPlacement.macChip
+            case .devices: chip = PondPlacement.devicesChip
+            case .people, nil: chip = f.audience == nil && f.isLocal ? "Only on this Mac" : "Shared with \(people(f.people))"
+            }
+        } else {
+            chip = f.can.allows(.postRoom) ? "Member of \(owner)\u{2019}s Pond" : "Viewing \(owner)\u{2019}s Pond"
+        }
+        let placement = PondPlacement.make(audience: f.audience, owns: owns, hasPond: f.hasPond, signedIn: f.signedIn, canWrite: f.canWrite,
+                                           canInvite: f.can.allows(.invite), name: f.name)
 
         return PondDashboardHeader(
-            chip: chip, showsLive: shared && f.connection == .live, connectionNote: shared && f.connection != .live ? connection : nil,
+            chip: chip, placement: placement, showsLive: shared && f.connection == .live, connectionNote: shared && f.connection != .live ? connection : nil,
             stateLine: line, start: start,
             showsInvite: owns && f.hasPond && f.can.allows(.invite),
             inviteDisabledReason: f.canWrite ? nil : "Squeak can\u{2019}t reach the Pond right now. Invite works again when it\u{2019}s back.",
@@ -230,6 +257,8 @@ public struct PondDashboardHeader: Sendable, Equatable {
     }
 
     static let inviteClosed = "Squeak can\u{2019}t reach the Pond right now. Invite works again when it\u{2019}s back."
+    /// What the Shared-with-people row says when Invite is closed (the daemon's own verdict is not worded here).
+    public static let inviteClosedWords = "You can\u{2019}t invite people to this Pond."
 
     /// Why Start a Duck is closed: the daemon's sentence, else the viewer's line (a person who cannot post at all) or the old ask.
     static func closedStartReason(_ f: Facts) -> String {

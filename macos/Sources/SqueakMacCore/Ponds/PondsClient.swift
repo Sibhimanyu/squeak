@@ -95,9 +95,16 @@ public struct PondsClient: Sendable {
         _ = try await host.call("POST", "\(Self.p(pond))/end", body: .object(["kind": .string(kind.rawValue)]), timeout: 120)
     }
 
-    /// Makes the Pond shared (idempotent, resumable). Invite does this by itself; this is for a surface that shares without inviting.
+    /// On my devices: makes the Pond shared (idempotent, resumable), lists it under the account and shares the project's chats. Invite
+    /// shares by itself; this is for choosing "On my devices" without inviting. The chats go one at a time, so it can take a while.
     public func shareNow(pond: String) async throws {
-        _ = try await host.call("POST", "\(Self.p(pond))/sharing", body: .object(["pondId": .string(pond)]), timeout: 60)
+        _ = try await host.call("POST", "\(Self.p(pond))/sharing", body: .object(["pondId": .string(pond)]), timeout: 180)
+    }
+
+    /// Back to Only on this Mac: the daemon ends the cloud copy and keeps the same Pond. Refused (409) with its own sentence while
+    /// anyone else is in the Pond or an invite is waiting ("Remove everyone from Alpha first.").
+    public func unshare(pond: String) async throws {
+        _ = try await host.call("POST", "\(Self.p(pond))/unshare", body: .object(["pondId": .string(pond)]), timeout: 120)
     }
 
     /// A member ends one of their own devices here (409 for the only one: leave the pond instead).

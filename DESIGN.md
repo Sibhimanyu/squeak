@@ -1334,8 +1334,15 @@ Approved mock: Option A, plus Option B's icon rail.
   the Duck's name, the chat title only as secondary text; the Room's header counts open Ducks only. The grey count beside a
   Pond name is not shown in the new layout.
 - **The Dashboard (2026-11-26; mocks in `docs/mocks/2026-11-26/pond-dashboard/`).** One page, the same for every role, drawn for the
-  role (`PondDashboardHeader`, SqueakMacCore). *Header:* the Pond's tile and name, one state line ("Only on this Mac", "Shared
-  with 3 people · Live", "Sibhi's Pond · Member · Live", "Owner's Mac offline"), small avatars (you first, a pending invite an
+  role (`PondDashboardHeader`, SqueakMacCore). *Header:* the Pond's tile and name, one state line ("Only on this Mac", "On your
+  devices · Live", "Shared with 3 people · Live", "Sibhi's Pond · Member · Live", "Owner's Mac offline"), and under the name the
+  **where-it-lives chip**: for the Owner a menu (the chip's words, a small chevron; a `Menu`, never a custom popover) of three rows,
+  "Only on this Mac", "On my devices" and "Shared with people…", a checkmark on the current one (`PondPlacement`, SqueakMacCore).
+  Chip words: "Only on this Mac", "On your devices", "Shared with N people". On my devices is closed while signed out ("Sign in to
+  open this Pond on your other devices"); from Shared both ways back are closed ("Remove everyone first"); Shared with people… opens
+  the Invite sheet; going back from On your devices asks "Take <name> off your other devices? It stays on this Mac." first. While a
+  change runs the chip says so in place ("Putting it on your devices…"), a refusal or failure sits beside it with Try again. A Member
+  or Viewer sees the same chip as plain words. Then the small avatars (you first, a pending invite an
   outlined avatar; a click opens the people), and the buttons the role may press: **Start a duck** (primary; a Member's asks the
   Owner; a Viewer's is drawn closed, a lock and no fill, with the one line "You can view this Pond. Ask Sibhi to make you a
   Member." under the header), **Invite** and, for a folder Pond the Owner holds, **Put on GitHub** (gone once it is a Git Pond);

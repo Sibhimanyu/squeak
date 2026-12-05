@@ -7,6 +7,8 @@ import Foundation
 
 public enum PondActionKind: String, Sendable, Equatable {
     case invite, resend, withdraw, remove, leave, delete
+    /// Where the Pond lives: On my devices, and back to Only on this Mac.
+    case share, unshare
 }
 
 extension PondActionWords {
@@ -19,6 +21,8 @@ extension PondActionWords {
         case .remove: who.map { "Removing \($0)\u{2026}" } ?? "Removing\u{2026}"
         case .leave: "Leaving\u{2026}"
         case .delete: "Deleting\u{2026}"
+        case .share: "Putting it on your devices\u{2026}"
+        case .unshare: "Taking it off your devices\u{2026}"
         }
     }
 
@@ -31,6 +35,8 @@ extension PondActionWords {
         case .remove: "\(who ?? "They") was removed."
         case .leave: "You left."
         case .delete: "Deleted."
+        case .share: "On your devices."
+        case .unshare: "Only on this Mac."
         }
     }
 
@@ -45,6 +51,8 @@ extension PondActionWords {
         case .remove: "remove \(who ?? "them")"
         case .leave: "leave the Pond"
         case .delete: "delete the Pond"
+        case .share: "put the Pond on your devices"
+        case .unshare: "take the Pond off your devices"
         }
         let why = reason?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmptyString
         guard let why else { return "Squeak couldn\u{2019}t \(what). The cloud didn\u{2019}t confirm it." }

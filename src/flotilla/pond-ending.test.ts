@@ -38,6 +38,7 @@ function fakePort(initial: Partial<EndingFacts> = {}) {
   const ran: string[] = [];
   const failing = new Map<string, number>();
   let unindexed: string[] = [];
+  const people = { others: 0, pending: 0 };
   const port: EndingPort = {
     facts: () => (facts ? { ...facts } : null),
     mark: (_id, ending) => {
@@ -53,6 +54,10 @@ function fakePort(initial: Partial<EndingFacts> = {}) {
       }
       ran.push(step);
       if (step === "forget" || step === "remove") facts = null;
+      if (step === "local" && facts) {
+        facts.local = true;
+        facts.people = 1;
+      }
     },
     changed: () => undefined,
     removeMember: async (_id, memberId) => {
@@ -60,6 +65,7 @@ function fakePort(initial: Partial<EndingFacts> = {}) {
       if (ran.filter((r) => r === `member ${memberId}`).length > 1) throw new FlotillaError("No such member.", 404);
       unindexed = ["acct"];
     },
+    peopleNow: async () => ({ ...people }),
     unindexed: () => unindexed,
     settleIndex: async () => {
       const left = failing.get("index") ?? 0;
@@ -96,6 +102,7 @@ function fakePort(initial: Partial<EndingFacts> = {}) {
     port,
     ran,
     fail: (step: string, times = 1) => failing.set(step, times),
+    people,
     facts: () => facts,
     ending: (): EndingRecord | undefined => facts?.ending,
   };
@@ -200,6 +207,86 @@ describe("PondEnding.end: cloud first, progress recorded, nothing swallowed", ()
     const ending = new PondEnding(f.port);
     await Promise.all([ending.end("p1", "delete"), ending.end("p1", "delete")]);
     expect(f.ran.filter((r) => r === "cloud")).toHaveLength(1);
+  });
+});
+
+describe("PondEnding.unshare: back to Only on this Mac", () => {
+  it("runs cloud, documents, then local, and the Pond is local again with nothing recorded", async () => {
+    const f = fakePort({ people: 1 });
+    const ending = new PondEnding(f.port);
+    await ending.unshare("p1");
+    expect(f.ran).toEqual(["cloud", "documents", "local"]);
+    expect(f.facts()).toMatchObject({ local: true });
+    expect(f.ending()).toBeUndefined();
+    expect(ending.sharing("p1")).toBe("local");
+  });
+
+  it("refuses with a plain sentence while anyone else is in the Pond or an invite is waiting, and runs nothing", async () => {
+    const f = fakePort({ people: 2 });
+    const ending = new PondEnding(f.port);
+    f.people.others = 1;
+    await expect(ending.unshare("p1")).rejects.toMatchObject({
+      status: 409,
+      message: "Remove everyone from Alpha first.",
+    });
+    f.people.others = 0;
+    f.people.pending = 1;
+    await expect(ending.unshare("p1")).rejects.toMatchObject({
+      status: 409,
+      message: "Remove everyone from Alpha first.",
+    });
+    expect(f.ran).toEqual([]);
+    expect(f.ending()).toBeUndefined();
+  });
+
+  it("only the Owner may, and an unreadable cloud says so instead of guessing", async () => {
+    await expect(new PondEnding(fakePort({ role: "member" }).port).unshare("p1")).rejects.toMatchObject({
+      status: 403,
+    });
+    const f = fakePort();
+    f.port.peopleNow = async () => {
+      throw new Error("offline");
+    };
+    await expect(new PondEnding(f.port).unshare("p1")).rejects.toMatchObject({
+      status: 503,
+      message: "Squeak can't check who is in Alpha right now. Try again.",
+    });
+    expect(f.ran).toEqual([]);
+  });
+
+  it("a failed step stays recorded with its sentence, the row says so, and the next press resumes at that step", async () => {
+    const f = fakePort({ people: 1 });
+    const ending = new PondEnding(f.port);
+    f.fail("documents");
+    await expect(ending.unshare("p1")).rejects.toThrow("The documents step failed.");
+    expect(f.ran).toEqual(["cloud"]);
+    expect(f.ending()).toEqual({ kind: "unshare", step: "documents", failed: "The documents step failed." });
+    expect(ending.view("p1", "Alpha").ending).toEqual({
+      kind: "unshare",
+      line: "Couldn't finish taking Alpha off your devices.",
+      failed: "The documents step failed.",
+    });
+    // Resumed: the cloud step did not run again, and nobody is asked about again (people may only be checked at the start).
+    f.people.others = 3;
+    await ending.unshare("p1");
+    expect(f.ran).toEqual(["cloud", "documents", "local"]);
+    expect(f.facts()).toMatchObject({ local: true });
+  });
+
+  it("a half-done unshare is resumed at start, as itself", async () => {
+    const f = fakePort({ people: 1, ending: { kind: "unshare", step: "local", failed: "x" } });
+    await new PondEnding(f.port).resume();
+    expect(f.ran).toEqual(["local"]);
+    expect(f.ending()).toBeUndefined();
+  });
+
+  it("a Pond that is only being unshared refuses a delete, and a local Pond has nothing to undo", async () => {
+    const f = fakePort({ people: 1, ending: { kind: "unshare", step: "documents" } });
+    await expect(new PondEnding(f.port).end("p1", "delete")).rejects.toThrow(/being taken off your devices/);
+    const local = fakePort({ local: true, people: 1, sharingStarted: true });
+    await new PondEnding(local.port).unshare("p1");
+    expect(local.ran).toEqual([]);
+    expect(local.facts()?.sharingStarted).toBeUndefined();
   });
 });
 
@@ -578,5 +665,5 @@ describe("Invite shares first (the service)", () => {
 });
 
 // A step is only a step: the names are part of the contract the port is written against.
-const _steps: EndStep[] = ["remove", "tell", "revoke", "cloud", "documents", "owner", "forget"];
+const _steps: EndStep[] = ["remove", "tell", "revoke", "cloud", "documents", "local", "owner", "forget"];
 void _steps;

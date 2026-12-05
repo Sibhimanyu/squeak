@@ -169,7 +169,9 @@ struct PondEndSection: View {
                 Text(verbatim: offer.blockedBy ?? offer.words.message).font(Typo.footnote).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                 Button(busy ? (leaving ? "Leaving\u{2026}" : "Deleting\u{2026}") : offer.words.menu) { confirming = true }
                     .buttonStyle(DestructiveButtonStyle()).disabled(offer.blockedBy != nil || busy)
-                if let failed = ponds.actions.failure(key) ?? pond.ending?.failed {
+                if pond.ending?.unsharing == true {
+                    // The way back to this Mac is shown (and retried) at the chip under the name, never as a delete.
+                } else if let failed = ponds.actions.failure(key) ?? pond.ending?.failed {
                     HStack(alignment: .firstTextBaseline, spacing: Space.s) {
                         Text(verbatim: failed).font(Typo.footnote).foregroundStyle(Theme.negative).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                         Button(PondActionWords.tryAgain) { Task { _ = await ponds.endPond(pond: pond.id) } }.buttonStyle(SecondaryButtonStyle())

@@ -71,7 +71,14 @@ export interface HostPort {
   timelineTail?(id: string): TimelineEvent[];
   /** The chat's Duck: its name (null before it has one) and whether it is Open (an older host says nothing). */
   duck?(id: string): { name: string | null; open: boolean };
+  /** The project a chat belongs to (its stream's, else the folder's); null when none. An older host cannot say. */
+  projectOf?(sessionId: string): string | null;
+  /** The project's chats that are open (not archived, Duck open), newest first. An older host cannot say. */
+  openChats?(projectId: string): string[];
 }
+
+/** Most chats shared at once when a Pond goes onto the Owner's devices (newest first): each is a relay write, one at a time. */
+export const DEVICE_CHATS_MAX = 25;
 
 /** Who changes a queued message: a Member as a person; the Owner's own device as the owner (who may change any). */
 export interface QueuedBy {
@@ -133,6 +140,13 @@ export interface BridgeOptions {
    * returns the unsubscribe. Without it the thread document waits for the next title, mode or status event.
    */
   ducks?: (onChange: (sessionId: string) => void) => () => void;
+  /**
+   * Tells the bridge when a chat has just started on this Mac: subscribes the callback and returns the unsubscribe. A Pond on
+   * "On my devices" shares each new chat of its project. Without it only the chats that exist when the Pond goes there are shared.
+   */
+  chatStarted?: (onStarted: (sessionId: string) => void) => () => void;
+  /** How long a started chat waits before it is shared on its own (the start route shares the chats it makes itself). Default 1500 ms. */
+  autoShareDelayMs?: number;
 }
 
 // "cancelling" is the old name of "stopping", still read for older data.
@@ -219,6 +233,10 @@ export class FlotillaBridge {
       () => this.service.setReplayer(null),
     );
     if (this.options.ducks) this.detach.push(this.options.ducks((sessionId) => this.noteDuck(sessionId)));
+    this.service.setDevicesPort({ shareChats: (pondId) => this.shareChatsToDevices(pondId) });
+    this.detach.push(() => this.service.setDevicesPort(null));
+    if (this.options.chatStarted)
+      this.detach.push(this.options.chatStarted((sessionId) => this.onChatStarted(sessionId)));
     for (const { pondId, threadId } of this.service.ownThreads()) this.track(pondId, threadId);
   }
 
@@ -270,6 +288,82 @@ export class FlotillaBridge {
     this.track(pondId, thread.id);
     if (!thread.private) await this.backfill(pondId, thread.id);
     return thread;
+  }
+
+  // "On my devices": the Owner's Pond has nobody else in it, so the project's chats are shared into it as visible threads.
+
+  /** Device shares and new-chat shares go one after another: the relay limits how many calls run together. */
+  private deviceChain: Promise<void> = Promise.resolve();
+
+  private inDevicesQueue<T>(run: () => Promise<T>): Promise<T> {
+    const next = this.deviceChain.then(run, run);
+    this.deviceChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
+
+  /**
+   * The Pond just went onto the Owner's devices: every thread it recorded is written again (its cloud documents went when it
+   * was last taken off them), then each open chat of the project that has no thread is shared. A Private thread stays private.
+   * Newest first, at most DEVICE_CHATS_MAX; a chat that fails is counted, never thrown.
+   */
+  shareChatsToDevices(pondId: string): Promise<{ shared: number; failed: number }> {
+    return this.inDevicesQueue(async () => {
+      const out = { shared: 0, failed: 0 };
+      const projectId = this.service.projectIdOf(pondId);
+      const kept = Object.entries(this.service.ownThreadsOf(pondId)).filter(
+        ([, t]) => !t.private && !t.requester && this.host.getSession(t.sessionId),
+      );
+      let budget = DEVICE_CHATS_MAX;
+      for (const [threadId, local] of kept) {
+        if (budget-- <= 0) break;
+        const session = this.host.getSession(local.sessionId)!;
+        if (session.archivedAt) continue;
+        try {
+          this.track(pondId, threadId);
+          await this.service.updateThread(pondId, threadId, {
+            state: stateOf(session.status),
+            permissionMode: session.permissionMode,
+            ...this.duckFields(session.id),
+          });
+          await this.backfill(pondId, threadId);
+          out.shared++;
+        } catch {
+          out.failed++;
+        }
+      }
+      const open = projectId ? (this.host.openChats?.(projectId) ?? []) : [];
+      for (const sessionId of open) {
+        if (budget <= 0) break;
+        if (this.service.threadOfSession(pondId, sessionId)) continue;
+        budget--;
+        try {
+          await this.share(pondId, sessionId);
+          out.shared++;
+        } catch {
+          out.failed++;
+        }
+      }
+      return out;
+    });
+  }
+
+  /** A chat started on this Mac: shared into its project's Pond when that Pond is on the Owner's devices. */
+  private onChatStarted(sessionId: string): void {
+    const projectId = this.host.projectOf?.(sessionId);
+    if (!projectId || !this.service.devicesPondOf(projectId)) return;
+    const delay = this.options.autoShareDelayMs ?? 1500;
+    void this.inDevicesQueue(async () => {
+      // The start route shares the chats it makes itself, and the Pond may have changed since: look again, then share once.
+      if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+      const pondId = this.service.devicesPondOf(projectId);
+      if (!pondId || this.service.threadOfSession(pondId, sessionId)) return;
+      const session = this.host.getSession(sessionId);
+      if (!session || session.archivedAt) return;
+      await this.share(pondId, sessionId);
+    }).catch(() => undefined);
   }
 
   /** The newest rows of the chat, as events, so a member who opens the thread sees where it is. */

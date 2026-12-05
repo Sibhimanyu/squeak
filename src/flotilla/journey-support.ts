@@ -20,6 +20,11 @@ export class FakeHost extends EventEmitter implements HostPort {
   getSession = (id: string) => this.sessions.get(id) ?? null;
   messagesAfter = (id: string, seq: number) => this.messages.filter((m) => m.sessionId === id && m.seq > seq);
   openRequests = (id: string) => this.requests.filter((r) => r.sessionId === id && !r.resolvedAt);
+  /** Which project each chat is in (what `projectOf` and `openChats` answer). */
+  projects = new Map<string, string>();
+  projectOf = (id: string) => this.projects.get(id) ?? null;
+  openChats = (projectId: string) =>
+    [...this.sessions.values()].filter((s) => this.projects.get(s.id) === projectId && !s.archivedAt).map((s) => s.id);
   workspace = (id: string) => (id === "w1" ? { name: "ushuaia", branch: "feat/x" } : null);
   async send(id: string, text: string, o: { mode: "queue" | "steer"; author?: { id: string; name: string } }) {
     this.sent.push({ id, text, mode: o.mode, ...(o.author ? { author: o.author } : {}) });

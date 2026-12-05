@@ -13,6 +13,7 @@
       "status": "active",
       "statusLine": "You're a member of Pond.",
       "ownerName": "Me",
+      "audience": "people",
       "endOffer": {
         "primary": "leave",
         "words": {

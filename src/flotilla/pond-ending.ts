@@ -13,6 +13,8 @@ import { FlotillaError, type Role } from "./types.js";
  *   not finish, and the retry settles it.
  * - `share(pondId)`: idempotent and resumable (publish the Pond, then make it exist at the relay). `sharing(pondId)` is the
  *   state every surface draws: `local`, `sharing` (started, not finished) or `shared`.
+ * - `unshare(pondId)`: the way back to "Only on this Mac" for a Pond nobody else is in: the cloud ends, the documents go, the
+ *   Pond is local again with the same id and key. Recorded and resumable like `end`.
  *
  * It knows nothing about documents, tokens or the relay: the service supplies each step through `EndingPort`.
  */
@@ -27,6 +29,7 @@ export type EndStep =
   | "revoke" // every other Member's access ends
   | "cloud" // the relay's people records end (leaving: the account leaves)
   | "documents" // the Pond's sealed documents are deleted
+  | "local" // unsharing: the Pond is local again (same id and key)
   | "owner" // a leaving Member tells the Owner's Mac through the cloud queue
   | "forget"; // this Mac's record, snapshot and files
 
@@ -34,6 +37,7 @@ const PLANS = {
   delete: ["tell", "revoke", "cloud", "documents", "forget"],
   localDelete: ["remove"],
   leave: ["cloud", "owner", "forget"],
+  unshare: ["cloud", "documents", "local"],
   forget: ["forget"],
 } as const;
 
@@ -57,7 +61,7 @@ export interface EndOffer {
 
 /** What is stored in `ponds.json` while an end is not finished. */
 export interface EndingRecord {
-  kind: EndKind;
+  kind: EndKind | "unshare";
   /** The step that runs next (or failed). */
   step: EndStep;
   /** The sentence the last attempt failed with. */
@@ -66,7 +70,7 @@ export interface EndingRecord {
 
 /** What a surface draws for a Pond being ended: "Deleting…", or the failure and Try again. */
 export interface EndingView {
-  kind: EndKind;
+  kind: EndKind | "unshare";
   line: string;
   failed?: string;
 }
@@ -102,6 +106,8 @@ export interface EndingPort {
   unindexed(pondId: string): string[];
   /** Asks the relay to drop the accounts still listed; throws when it cannot. */
   settleIndex(pondId: string): Promise<void>;
+  /** Who else is in the Pond and how many invites wait, read now (not remembered); throws when the cloud cannot say. */
+  peopleNow(pondId: string): Promise<{ others: number; pending: number }>;
   /** The two sharing steps. */
   publish(pondId: string): Promise<void>;
   ensureAtRelay(pondId: string): Promise<void>;
@@ -110,7 +116,8 @@ export interface EndingPort {
   unfinished(): string[];
 }
 
-const verb = (kind: EndKind): string => (kind === "delete" ? "deleting" : kind === "leave" ? "leaving" : "removing");
+const verb = (kind: EndKind | "unshare"): string =>
+  kind === "delete" ? "deleting" : kind === "leave" ? "leaving" : kind === "unshare" ? "unsharing" : "removing";
 
 /** A Pond that is not live (or not known) can only be taken off the list. */
 export function forgetOffer(name: string): EndOffer {
@@ -161,6 +168,12 @@ export function offerFor(f: EndingFacts): EndOffer {
   };
 }
 
+/** Said when something else is already half done on the Pond. */
+const busyLine = (f: EndingFacts): string =>
+  f.ending?.kind === "unshare"
+    ? `${f.name} is being taken off your devices. Try that again in a moment.`
+    : `${f.name} is already ${verb(f.ending!.kind)}. Try that again.`;
+
 export class PondEnding {
   private readonly running = new Map<string, Promise<void>>();
   private readonly sharingRuns = new Map<string, Promise<void>>();
@@ -200,9 +213,17 @@ export class PondEnding {
   private endingView(f: EndingFacts, ending: EndingRecord): EndingView {
     const v = verb(ending.kind);
     const failed = ending.failed && !this.running.has(f.id) ? ending.failed : undefined;
+    const line =
+      ending.kind === "unshare"
+        ? failed
+          ? `Couldn't finish taking ${f.name} off your devices.`
+          : `Taking ${f.name} off your devices…`
+        : failed
+          ? `Couldn't finish ${v} ${f.name}.`
+          : `${v[0]!.toUpperCase()}${v.slice(1)}…`;
     return {
       kind: ending.kind,
-      line: failed ? `Couldn't finish ${v} ${f.name}.` : `${v[0]!.toUpperCase()}${v.slice(1)}…`,
+      line,
       ...(failed ? { failed } : {}),
     };
   }
@@ -240,8 +261,7 @@ export class PondEnding {
     const plan = this.plan(f, kind);
     // A resume continues the recorded kind (a pressed Leave never turns a half-done Delete into something else).
     const resumed = f.ending && f.ending.kind === kind ? f.ending : undefined;
-    if (f.ending && f.ending.kind !== kind)
-      throw new FlotillaError(`${f.name} is already ${verb(f.ending.kind)}. Try that again.`, 409);
+    if (f.ending && f.ending.kind !== kind) throw new FlotillaError(busyLine(f), 409);
     let from = resumed ? plan.indexOf(resumed.step) : 0;
     if (from < 0) from = 0;
     for (const step of plan.slice(from)) {
@@ -302,12 +322,79 @@ export class PondEnding {
     if (f.role !== "owner") throw new FlotillaError("Only an owner can share the pond.", 403);
     if (f.status !== "active") throw new FlotillaError("That pond isn't active.", 409);
     if (f.ending)
-      throw new FlotillaError(`${f.name} is being ${f.ending.kind === "delete" ? "deleted" : "ended"}.`, 409);
+      throw new FlotillaError(
+        f.ending.kind === "unshare"
+          ? `${f.name} is being taken off your devices.`
+          : `${f.name} is being ${f.ending.kind === "delete" ? "deleted" : "ended"}.`,
+        409,
+      );
     this.port.markSharing(pondId, true);
     this.port.changed(pondId);
     await this.port.publish(pondId);
     await this.port.ensureAtRelay(pondId);
     this.port.markSharing(pondId, false);
+  }
+
+  /** Whether a delete, leave, remove or unshare is running on this Pond right now. */
+  busy(pondId: string): boolean {
+    return this.running.has(pondId);
+  }
+
+  /**
+   * Back to "Only on this Mac" (Owner only; nobody else in the Pond and no invite waiting, else 409 "Remove everyone from <name>
+   * first."). Cloud, documents, then local, each recorded before it runs and resumed from the failed step. The Pond keeps its id
+   * and key, so sharing it again is the same Pond. A second press joins the one running.
+   */
+  unshare(pondId: string): Promise<void> {
+    const running = this.running.get(pondId);
+    if (running) return running;
+    const run = this.unshareOnce(pondId).finally(() => {
+      this.running.delete(pondId);
+      this.port.changed(pondId);
+    });
+    this.running.set(pondId, run);
+    return run;
+  }
+
+  private async unshareOnce(pondId: string): Promise<void> {
+    const f = this.facts(pondId);
+    if (f.role !== "owner") throw new FlotillaError("Only an owner can take a pond off other devices.", 403);
+    if (f.status !== "active") throw new FlotillaError("That pond isn't active.", 409);
+    if (f.ending && f.ending.kind !== "unshare") throw new FlotillaError(busyLine(f), 409);
+    if (f.local && !f.ending) {
+      // Nothing was published. A share that never finished is simply dropped.
+      if (f.sharingStarted) this.port.markSharing(pondId, false);
+      return;
+    }
+    const plan = PLANS.unshare;
+    let from = f.ending ? (plan as readonly EndStep[]).indexOf(f.ending.step) : 0;
+    if (from < 0) from = 0;
+    if (from === 0) {
+      let people: { others: number; pending: number };
+      try {
+        people = await this.port.peopleNow(pondId);
+      } catch (error) {
+        if (error instanceof FlotillaError && error.status === 409) throw error;
+        throw new FlotillaError(`Squeak can't check who is in ${f.name} right now. Try again.`, 503);
+      }
+      if (people.others > 0 || people.pending > 0)
+        throw new FlotillaError(`Remove everyone from ${f.name} first.`, 409);
+    }
+    for (const step of plan.slice(from)) {
+      this.port.mark(pondId, { kind: "unshare", step });
+      this.port.changed(pondId);
+      try {
+        await this.port.run(pondId, step);
+      } catch (error) {
+        const sentence =
+          error instanceof FlotillaError && error.message
+            ? error.message
+            : `Couldn't finish taking ${f.name} off your devices. Try again.`;
+        this.port.mark(pondId, { kind: "unshare", step, failed: sentence });
+        throw error instanceof FlotillaError ? error : new FlotillaError(sentence, 503);
+      }
+    }
+    this.port.mark(pondId, null);
   }
 
   /** At start: carries on every end that was half done, and settles every index that was left wrong. Failures wait for the next press. */
@@ -316,7 +403,8 @@ export class PondEnding {
       const f = this.port.facts(id);
       if (!f) continue;
       try {
-        if (f.ending) await this.end(id, f.ending.kind);
+        if (f.ending?.kind === "unshare") await this.unshare(id);
+        else if (f.ending) await this.end(id, f.ending.kind);
         else await this.port.settleIndex(id);
       } catch (error) {
         log(`could not finish ending a pond: ${id}`, error);

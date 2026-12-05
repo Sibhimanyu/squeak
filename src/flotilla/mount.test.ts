@@ -223,6 +223,44 @@ describe("flotilla routes", () => {
     expect((await h.call("GET", "/native/ponds")).json.ponds).toEqual([]);
   });
 
+  it("Where a Pond lives: sharing puts it on my devices with the project's open chats, unshare is token-gated and takes it back", async () => {
+    const h = await boot(true, null, ({ store }) => ({ projects: () => store.listProjects() }));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "where-it-lives-"));
+    cleanups.push(async () => fs.rmSync(dir, { recursive: true, force: true }));
+    const project = h.store.createProject({ name: "Folder", rootPath: dir, defaultBranch: "main" });
+    const mk = (title: string) =>
+      h.store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title });
+    const open = mk("open chat");
+    const archived = mk("archived chat");
+    h.store.setArchivedAt(archived.id, new Date().toISOString());
+    const other = h.store.createProject({ name: "Other", rootPath: os.tmpdir(), defaultBranch: "main" });
+    h.store.createSession({
+      cwd: os.tmpdir(),
+      agent: "claude",
+      model: "m",
+      permissionMode: "default",
+      title: "elsewhere",
+    });
+    void other;
+    const rowOf = async () =>
+      (await h.call("GET", "/native/ponds")).json.ponds.find((p: { projectId?: string }) => p.projectId === project.id);
+    const id = (await rowOf()).id as string;
+    expect(await rowOf()).toMatchObject({ audience: "mac", sharing: "local" });
+
+    const shared = await h.call("POST", `/native/ponds/${id}/sharing`, { pondId: id });
+    expect(shared.status).toBe(200);
+    expect(shared.json).toMatchObject({ sharing: "shared", chats: { shared: 1, failed: 0 } });
+    expect(await rowOf()).toMatchObject({ audience: "devices", sharing: "shared" });
+    expect(h.service.threadOfSession(id, open.id)).toMatchObject({ title: "open chat", private: false });
+    expect(h.service.threadOfSession(id, archived.id)).toBeNull();
+
+    expect((await h.call("POST", `/native/ponds/${id}/unshare`, { pondId: id }, null)).status).toBe(401);
+    const back = await h.call("POST", `/native/ponds/${id}/unshare`, { pondId: id });
+    expect(back.status).toBe(200);
+    expect(back.json).toMatchObject({ sharing: "local" });
+    expect(await rowOf()).toMatchObject({ id, audience: "mac", sharing: "local", local: true });
+  });
+
   it("an own thread needs the project here or the pond's remote, and refuses with the plan's sentence", async () => {
     const h = await boot(true, null);
     const id = (await h.call("POST", "/native/ponds", { name: "NoRemote", projectId: "proj-NoRemote" })).json.pond

@@ -14,6 +14,7 @@
       "status": "active",
       "statusLine": "Shared, and nobody has joined yet.",
       "ownerName": "Me",
+      "audience": "devices",
       "endOffer": {
         "primary": "delete",
         "words": {
