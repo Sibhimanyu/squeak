@@ -6,20 +6,8 @@ import Testing
 // Spec 18 findings 10, 11, 12 and 20 (slice 18.6): Room views use tokens, one card width and inset, and the type scale.
 @Suite("Room tokens")
 struct RoomTokensTests {
-    @Test func everyCardKindHasTheSameWidthAndInset() {
-        let all = RoomRowPlan.CardKind.allCases.map(RoomRowPlan.cardMetrics)
-        #expect(all.count == 7)
-        #expect(Set(all.map(\.width)) == [RoomRowPlan.cardWidth])
-        #expect(Set(all.map(\.inset)) == [RoomRowPlan.cardInset])
-        #expect(RoomRowPlan.cardWidth == Tokens.Workbench.contentWidth - RoomRowPlan.textInset && RoomRowPlan.updateWidth == RoomRowPlan.cardWidth)
-        #expect(RoomRowPlan.cardInset == 70, "24 side inset, 34 avatar, 12 gap: the text column")
-        #expect(RoomRowPlan.cardInset(sideInset: 20) == 66)
-    }
-
-    @Test func theWorkingRowHasOneWorkingSignal() { #expect(RoomRowPlan.workingSignals == 1) }
-
-    @Test func systemLinesUseTheMockMetrics() {
-        #expect(RoomRowPlan.miniAvatar == 18 && RoomRowPlan.systemTextSize == 12 && RoomRowPlan.systemPad == 6)
+    @Test func theCardWidthIsTheTextColumnOfTheOneContentWidth() {
+        #expect(RoomRowPlan.cardWidth == Tokens.Workbench.contentWidth - RoomRowPlan.textInset)
     }
 
     // MARK: Source scans over Sources/SqueakMac/Room/*.swift

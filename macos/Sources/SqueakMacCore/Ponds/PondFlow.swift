@@ -134,7 +134,7 @@ public enum PondClick {
         case .text: target(message: message)
         case .chip(let sessionId, _): .duck(sessionId)
         case .ducklings(let set): message.author.sessionId.map { .ducklings(duck: $0, labels: set.items.map(\.label)) }
-        case .ask, .offer, .card: nil
+        case .ask, .offer: nil
         }
     }
 
@@ -144,10 +144,6 @@ public enum PondClick {
     /// Squeak's quiet line: a handoff opens the duck it went to.
     public static func target(line: RoomSystemLine) -> PondOpenTarget? {
         if let task = line.task, let target = open(task: task) { return target }
-        if let trace = line.trace, !trace.sessionId.isEmpty {
-            guard let turn = trace.turnId, !turn.isEmpty else { return .duck(trace.sessionId) }
-            return .turn(duck: trace.sessionId, turnId: turn)
-        }
         return line.opens.map(PondOpenTarget.duck)
     }
 

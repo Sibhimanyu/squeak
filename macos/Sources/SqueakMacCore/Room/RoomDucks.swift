@@ -35,16 +35,6 @@ public enum RoomDucks {
         return agent.map { $0.prefix(1).uppercased() + $0.dropFirst() }
     }
 
-    /// Newest activity first, closed last; ties by name, so the roster only moves when something real happens.
-    public static func roster(_ threads: [RoomThread], now: Date = Date()) -> [RoomDuck] {
-        func key(_ t: RoomThread) -> Int64 { t.lastActiveAt ?? t.turnStartedAt ?? t.lastAt ?? 0 }
-        return threads.sorted { a, b in
-            if a.isOpen != b.isOpen { return a.isOpen }
-            if key(a) != key(b) { return key(a) > key(b) }
-            return (a.duckName, a.sessionId) < (b.duckName, b.sessionId)
-        }.map { duck($0, now: now) }
-    }
-
     /// The header's avatars: the roster's open Ducks (the host's list), newest first; none when every duck is closed.
     public static func headerDucks(roster ducks: [PondDuck], threads: [RoomThread] = [], now: Date = Date()) -> [RoomDuck] {
         RoomRoster.roster(ducks, threads: threads, now: now).open.map { d in
@@ -99,18 +89,5 @@ public enum RoomDucks {
         let base = subtitle(people: people, ducks: ducks)
         guard let line = connection?.line, !line.isEmpty else { return base }
         return "\(base) \u{00B7} \(line)"
-    }
-
-    /// The duck's name as the host takes it (1 to 32 characters): nil when it cannot be sent.
-    public static func cleanName(_ s: String) -> String? {
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (1...32).contains(t.count) ? t : nil
-    }
-
-    /// The role as the host takes it (0 to 80 characters); empty clears it. Nil when too long.
-    public static func cleanRole(_ s: String) -> RoomDuckField? {
-        let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty { return .clear }
-        return t.count <= 80 ? .set(t) : nil
     }
 }

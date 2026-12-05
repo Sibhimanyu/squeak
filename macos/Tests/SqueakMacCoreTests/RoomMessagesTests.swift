@@ -10,19 +10,14 @@ struct RoomMessagesTests {
     private let base: Int64 = (1_780_000_000_000 / 86_400_000) * 86_400_000 + 3_600_000
     private var now: Date { Date(timeIntervalSince1970: Double(base + 600 * min) / 1000) }
 
-    private func turn(_ id: String, _ s: String = "s1", at: Int64, ended: Int64? = nil, outcome: RoomTurnOutcome? = .finished, prompt: String = "do it", me: Bool = true,
-                      answer: RoomTurnAnswer? = nil, text: String? = "Done.", files: Int? = 2, ducklings: RoomDucklings? = nil) -> RoomTurn {
-        RoomTurn(id: id, sessionId: s, threadTitle: "T-\(s)", agent: "claude", startedAt: at, endedAt: ended ?? (outcome == nil ? nil : at + 4 * min), outcome: outcome, prompt: prompt,
-                 author: RoomTurnAuthor(name: "Sibhi", me: me), answer: answer, outcomeText: text, durationMs: outcome == nil ? nil : 260_000, filesChanged: files, ducklings: ducklings)
-    }
     private func thread(_ s: String, name: String? = nil, state: RoomThreadState = .idle, isOpen: Bool = true, role: String? = nil, ask: RoomAsk? = nil, progress: RoomProgress? = nil,
                         lastActive: Int64? = nil, workingOn: String? = nil, started: Int64? = nil) -> RoomThread {
         RoomThread(sessionId: s, title: "T-\(s)", agent: s == "s2" ? "codex" : "claude", state: state, workingOn: workingOn, progress: progress, ask: ask, turnStartedAt: started,
                    name: name, role: role, isOpen: isOpen, lastActiveAt: lastActive)
     }
-    private func feed(turns: [RoomTurn] = [], posts: [RoomPost] = [], threads: [RoomThread] = [], jobs: [RoomTask]? = nil, serves: Bool = true) -> RoomFeed {
+    private func feed(posts: [RoomPost] = [], threads: [RoomThread] = [], jobs: [RoomTask]? = nil, turns: [RoomTurn]? = nil) -> RoomFeed {
         var f = RoomFeed()
-        f.apply(page: RoomPage(posts: posts, latestSeq: posts.map(\.seq).max() ?? 0, threads: threads, turns: serves ? turns : nil, tasks: jobs))
+        f.apply(page: RoomPage(posts: posts, latestSeq: posts.map(\.seq).max() ?? 0, threads: threads, turns: turns, tasks: jobs))
         return f
     }
     private func post(_ seq: Int, _ text: String, by: RoomAuthor, at: Int64, kind: RoomPostKind = .message, level: RoomLevel = .room, sid: String? = nil, to: String? = nil) -> RoomPost {
@@ -31,85 +26,7 @@ struct RoomMessagesTests {
     private func groups(_ items: [RoomItem]) -> [RoomMessageGroup] { items.compactMap { if case .group(let g) = $0 { g } else { nil } } }
     private func texts(_ m: RoomMessage) -> [String] { m.parts.compactMap { if case .text(let t, _) = $0 { t } else { nil } } }
 
-    // MARK: Turns
-
-    @Test func aTurnIsMyMessageThenTheDucksReplyWithAChipAndDucklings() {
-        let d = RoomDucklings(count: 2, done: 1, items: [RoomDuckling(label: "Probe", state: .done), RoomDuckling(label: "Fix", state: .running)])
-        let f = feed(turns: [turn("s1:1", at: base, prompt: "fix rejoin", text: "Fixed it.", ducklings: d)], threads: [thread("s1", name: "Marlow")])
-        let items = RoomMessages.build(feed: f, now: now, calendar: cal)
-        guard case .day(_, let label) = items[0] else { Issue.record("no day"); return }
-        #expect(label == "Today")
-        let g = groups(items)
-        #expect(g.count == 2)
-        #expect(g[0].author.kind == .me && texts(g[0].messages[0]) == ["fix rejoin"])
-        #expect(g[1].author.kind == .duck && g[1].author.name == "Marlow" && g[1].author.agentLabel == "Claude")
-        let parts = g[1].messages[0].parts
-        #expect(parts.count == 3)
-        #expect(parts[0] == .text("Fixed it.", .normal))
-        #expect(parts[1] == .chip(sessionId: "s1", text: "2 files \u{00B7} 4m 20s"))
-        #expect(parts[2] == .ducklings(d))
-        #expect(RoomMessages.ducklingsLine(d) == "handed 2 pieces to ducklings")
-        #expect(RoomMessages.ducklingsLine(RoomDucklings(count: 1)) == "handed 1 piece to ducklings")
-    }
-
-    @Test func aRunningTurnHasNoReplyYetAndTheSameIdsHoldWhenItEnds() {
-        var f = feed(turns: [turn("s1:1", at: base, outcome: nil, text: nil)], threads: [thread("s1", state: .working)])
-        var items = RoomMessages.build(feed: f, now: now, calendar: cal)
-        #expect(groups(items).count == 1)
-        let before = groups(items).flatMap { $0.messages.map(\.id) }
-        f.upsert(turn: turn("s1:1", at: base))
-        items = RoomMessages.build(feed: f, now: now, calendar: cal)
-        let after = groups(items).flatMap { $0.messages.map(\.id) }
-        #expect(after.count == 2 && after.starts(with: before))
-    }
-
-    @Test func fileCountFallsBackToTheAppsOwnChangesOnlyForTheNewestTurn() {
-        let f = feed(turns: [turn("s1:1", at: base, files: nil), turn("s1:2", at: base + 20 * min, files: nil)], threads: [thread("s1")])
-        let g = groups(RoomMessages.build(feed: f, now: now, calendar: cal, filesFor: { _ in 7 }))
-        let chips = g.flatMap(\.messages).flatMap(\.parts).compactMap { if case .chip(_, let t) = $0 { t } else { nil } }
-        #expect(chips == ["4m 20s", "7 files \u{00B7} 4m 20s"])
-        // Neither files nor a duration: no chip at all.
-        var t = turn("s1:3", at: base + 40 * min, files: nil); t.durationMs = nil; t.endedAt = nil
-        #expect(RoomMessages.chipText(files: nil, ms: nil) == nil)
-        #expect(RoomMessages.chipText(files: 0, ms: nil) == nil)
-        _ = t
-    }
-
-    @Test func aLetteredAnswerShowsTheOptionTextWhenKnown() {
-        let ask = RoomAsk(question: "Which?", options: [RoomAskOption(letter: "A", text: "Fold it in", recommended: true), RoomAskOption(letter: "B", text: "Keep")])
-        var f = feed(threads: [thread("s1", state: .waiting, ask: ask)])
-        f.upsert(turn: turn("s1:2", at: base, answer: RoomTurnAnswer(letter: "A", question: "Which?"), text: "On it."))
-        f.setThreads([thread("s1")])  // answered: the question is gone, but remembered
-        let m = groups(RoomMessages.build(feed: f, now: now, calendar: cal))[0].messages[0]
-        #expect(texts(m) == ["A \u{2014} Fold it in"])
-        var g = feed(turns: [turn("s1:2", at: base, answer: RoomTurnAnswer(letter: "C", question: "Unknown"))])
-        #expect(texts(groups(RoomMessages.build(feed: g, now: now, calendar: cal))[0].messages[0]) == ["C"])
-        g.upsert(turn: turn("s1:3", at: base + 30 * min, me: false))
-        #expect(groups(RoomMessages.build(feed: g, now: now, calendar: cal)).contains { $0.author.kind == .person && $0.author.name == "Sibhi" })
-    }
-
-    @Test func aHostMatchedOptionTextWinsOverWhatWasSeen() {
-        let g = feed(turns: [turn("s1:2", at: base, answer: RoomTurnAnswer(letter: "b", question: "Which?", option: "Keep it"))])
-        #expect(texts(groups(RoomMessages.build(feed: g, now: now, calendar: cal))[0].messages[0]) == ["B \u{2014} Keep it"])
-        let d = try? JSONDecoder().decode(RoomTurnAnswer.self, from: Data(#"{"letter":"A","question":"Q","option":"Fold it in"}"#.utf8))
-        #expect(d?.option == "Fold it in")
-    }
-
-    @Test func aWaitingDucksNewestTurnIsTheAskCardInPlace() {
-        let ask = RoomAsk(question: "Which way?", options: [RoomAskOption(letter: "A", text: "One", recommended: true), RoomAskOption(letter: "B", text: "Two")])
-        var f = feed(turns: [turn("s1:1", at: base, text: "Earlier."), turn("s1:2", at: base + 20 * min, text: "Which way?")], threads: [thread("s1", name: "Marlow", state: .waiting, ask: ask)])
-        let items = RoomMessages.build(feed: f, now: now, calendar: cal)
-        let msgs = groups(items).flatMap(\.messages)
-        let askMsg = msgs.first { $0.id == "t:s1:2:a" }!
-        guard case .ask(let card) = askMsg.parts[0] else { Issue.record("no ask"); return }
-        #expect(card.name == "Marlow" && card.options.count == 2 && card.options[0].recommended)
-        #expect(msgs.first { $0.id == "t:s1:1:a" }?.parts.first == .text("Earlier.", .normal))
-        // Answered: the same message id carries the turn's own words again.
-        f.setThreads([thread("s1", name: "Marlow")])
-        let after = groups(RoomMessages.build(feed: f, now: now, calendar: cal)).flatMap(\.messages)
-        #expect(after.map(\.id) == msgs.map(\.id))
-        #expect(after.first { $0.id == "t:s1:2:a" }?.parts.first == .text("Which way?", .normal))
-    }
+    // MARK: Questions
 
     @Test func aWaitingQuestionWithoutATurnStillShowsAndAFreeTextOneIsAnAttentionBubble() {
         let ask = RoomAsk(question: "Q?", options: [RoomAskOption(letter: "A", text: "x")])
@@ -117,17 +34,6 @@ struct RoomMessagesTests {
         let msgs = groups(RoomMessages.build(feed: f, now: now, calendar: cal)).flatMap(\.messages)
         #expect(msgs.map(\.id) == ["ask:s1", "ask:s2"])
         #expect(msgs[1].parts == [.text("Needs a decision", .attention)])
-    }
-
-    @Test func errorsReadAsFailedAndNoJobTurnRepeatsItsPrompt() {
-        let f = feed(turns: [turn("s1:1", at: base, outcome: .error, text: nil)], threads: [thread("s1")])
-        let m = groups(RoomMessages.build(feed: f, now: now, calendar: cal)).flatMap(\.messages).last!
-        #expect(m.parts.first == .text("Hit an error", .failed))
-        let job = RoomTask(id: "job:1", messageId: "p1", text: "do it", state: .working, handedTo: RoomTaskHandedTo(sessionId: "s1", title: "T", turnId: "1"), createdAt: base, updatedAt: base)
-        let me = RoomAuthor(kind: .person, id: "me", name: "Sibhi")
-        let g = feed(turns: [turn("s1:1", at: base + min)], posts: [post(1, "do it", by: me, at: base)], threads: [thread("s1")], jobs: [job])
-        let ids = groups(RoomMessages.build(feed: g, now: now, calendar: cal)).flatMap(\.messages).map(\.id)
-        #expect(ids == ["p1", "t:s1:1:a"])
     }
 
     // MARK: Grouping and order
@@ -144,7 +50,7 @@ struct RoomMessagesTests {
 
     @Test func aDuckRowsHeadingIsTheDucksNameWhetherOpenOrClosedNeverItsChatTitle() {
         for isOpen in [true, false] {
-            let f = feed(turns: [turn("s1:1", at: base)], threads: [thread("s1", name: "Marlow", isOpen: isOpen)])
+            let f = feed(posts: [post(1, "hi", by: RoomAuthor(kind: .agent, id: "s1", name: "x"), at: base, sid: "s1")], threads: [thread("s1", name: "Marlow", isOpen: isOpen)])
             let duck = groups(RoomMessages.build(feed: f, now: now, calendar: cal)).first { $0.author.kind == .duck }
             #expect(duck?.author.name == "Marlow")
         }
@@ -231,22 +137,17 @@ struct RoomMessagesTests {
         #expect(!RoomRowPlan.clip(h.body).clipped)
     }
 
-    @Test func aDucksStateChangeIsOneLineWhoseDetailOpensOnATap() {
+    @Test func aDucksWorkingPlanAndNeedsPostsDrawAsPlainDuckMessages() {
         let agent = RoomAuthor(kind: .agent, id: "s1", name: "x")
         let took = RoomPost(seq: 1, id: "p1", author: agent, sessionId: "s1", kind: .working, text: "Redoing settings", at: base)
         let plan = RoomPost(seq: 2, id: "p2", author: agent, sessionId: "s1", kind: .plan, text: "Redo settings", detail: "1. Grid\n2. Tests", at: base + min)
         let blocked = RoomPost(seq: 3, id: "p3", author: agent, sessionId: "s1", kind: .needs, text: "Need an API key", at: base + 2 * min)
         let f = feed(posts: [took, plan, blocked], threads: [thread("s1", name: "Pip")])
-        let lines = RoomMessages.build(feed: f, now: now, calendar: cal).compactMap { if case .system(let s) = $0 { s.status } else { nil } }
-        #expect(lines.map(\.kind) == [.took, .plan, .blocked])
-        #expect(lines.map(\.name) == ["Pip", "Pip", "Pip"])
-        #expect(lines[0].verb == "took it" && !lines[0].isExpandable)
-        #expect(lines[1].isExpandable && lines[1].detail == "1. Grid\n2. Tests" && lines[1].commentTarget == "p2")
-        #expect(lines[0].commentTarget == nil)
-        var d = lines[1].disclosure
-        #expect(!d.isOpen)
-        d.toggle()
-        #expect(d.isOpen)
+        let items = RoomMessages.build(feed: f, now: now, calendar: cal)
+        #expect(!items.contains { if case .system = $0 { true } else { false } }, "no status line")
+        let m = groups(items).flatMap(\.messages)
+        #expect(m.map(\.id) == ["p1", "p2", "p3"] && m.allSatisfy { $0.author.kind == .duck && $0.author.name == "Pip" })
+        #expect(m[0].parts == [.text("Redoing settings", .normal)] && m[2].parts == [.text("Need an API key", .attention)])
     }
 
     @Test func postDetailAndCommentTargetDecode() throws {
@@ -255,11 +156,31 @@ struct RoomMessagesTests {
         #expect(p.kind == .plan && p.detail == "D" && p.replyTo == "p0")
     }
 
-    @Test func aHostWithoutTurnsFallsBackToThePostsAsDuckMessages() {
-        let agent = RoomAuthor(kind: .agent, id: "x", name: "Claude")
-        let f = feed(posts: [post(1, "Adding a toggle", by: agent, at: base, kind: .working, sid: "s1")], threads: [thread("s1", name: "Pip")], serves: false)
-        let m = groups(RoomMessages.build(feed: f, now: now, calendar: cal))[0]
-        #expect(m.author.name == "Pip" && texts(m.messages[0]) == ["Adding a toggle"])
+    @Test func aPostWithACardDrawsAsAPlainDuckMessage() throws {
+        // An older host still sends `card` on a Duck's post: it decodes, and the row is the post's own words, not a card.
+        let json = #"{"seq":1,"id":"p1","author":{"kind":"agent","name":"Claude"},"sessionId":"s1","kind":"message","level":"room","text":"Greenroom 1.11.0 is out","card":{"headline":"Greenroom 1.11.0 is out","status":"Done","points":["a"],"forYou":"Update."},"at":\#(base)}"#
+        let p = try JSONDecoder().decode(RoomPost.self, from: Data(json.utf8))
+        #expect(p.card != nil)
+        let m = groups(RoomMessages.build(feed: feed(posts: [p], threads: [thread("s1", name: "Pip")]), now: now, calendar: cal)).flatMap(\.messages)
+        #expect(m.count == 1 && m[0].author.kind == .duck && m[0].author.name == "Pip")
+        #expect(m[0].parts == [.text("Greenroom 1.11.0 is out", .normal)])
+    }
+
+    @Test func aTracePostFromAnOlderHostIsNotDrawn() throws {
+        let json = #"{"seq":1,"id":"fb:trace:s1:t9","author":{"kind":"agent","name":"Upma"},"sessionId":"s1","kind":"message","level":"room","text":"Upma changed the timer for Sibhi","onBehalf":true,"turnId":"s1:t9","at":\#(base)}"#
+        let p = try JSONDecoder().decode(RoomPost.self, from: Data(json.utf8))
+        #expect(p.isTrace)
+        let items = RoomMessages.build(feed: feed(posts: [p], threads: [thread("s1", name: "Upma")]), now: now, calendar: cal)
+        #expect(!items.contains { if case .group = $0 { true } else if case .system = $0 { true } else { false } })
+    }
+
+    @Test func aPageWithTurnsFromAnOlderHostDecodesAndDrawsNoRippleRows() throws {
+        let json = #"{"posts":[],"latestSeq":0,"threads":[{"sessionId":"s1","title":"T","state":"idle"}],"turns":[{"id":"s1:1","sessionId":"s1","threadTitle":"T","startedAt":\#(base),"endedAt":\#(base + 60_000),"outcome":"finished","prompt":"fix it","author":{"name":"Sibhi","me":true},"outcomeText":"Fixed it."},{"bad":true}],"canPost":true}"#
+        let page = try JSONDecoder().decode(RoomPage.self, from: Data(json.utf8))
+        #expect(page.turns?.map(\.id) == ["s1:1"])
+        var f = RoomFeed()
+        f.apply(page: page)
+        #expect(RoomMessages.build(feed: f, now: now, calendar: cal).isEmpty, "no prompt or reply rows from a turn")
     }
 
     // MARK: Jobs
@@ -361,19 +282,19 @@ struct RoomMessagesTests {
         #expect(RoomDucks.headerDucks(roster: mixed, now: now).map(\.sessionId) == ["c"])
     }
 
-    @Test func presenceTextAndRosterOrder() {
+    @Test func presenceText() {
         let hour = now.addingTimeInterval(-7200)
         let ms = Int64(hour.timeIntervalSince1970 * 1000)
-        let ducks = RoomDucks.roster([
+        let ducks = [
             thread("off", name: "Juno", isOpen: false, lastActive: ms),
             thread("idle", name: "Nibs", role: "Control bar", lastActive: ms),
             thread("work", name: "Pip", state: .working, progress: RoomProgress(current: 3, total: 5), lastActive: ms + 3_600_000),
             thread("wait", name: "Marlow", state: .waiting, lastActive: ms + 1_800_000),
-        ], now: now)
-        #expect(ducks.map(\.name) == ["Pip", "Marlow", "Nibs", "Juno"])
-        #expect(ducks.map(\.presenceLine) == ["Working \u{00B7} 3 of 5", "Waiting on you", "Idle \u{00B7} 2h ago", "Closed 2h ago"])
-        #expect(ducks.map(\.presence) == [.working, .waiting, .idle, .off])
-        #expect(ducks[2].roleLine == "Control bar" && ducks[0].roleLine == "T-work" && !ducks[3].isOpen)
+        ].map { RoomDucks.duck($0, now: now) }
+        #expect(ducks.map(\.name) == ["Juno", "Nibs", "Pip", "Marlow"])
+        #expect(ducks.map(\.presenceLine) == ["Closed 2h ago", "Idle \u{00B7} 2h ago", "Working \u{00B7} 3 of 5", "Waiting on you"])
+        #expect(ducks.map(\.presence) == [.off, .idle, .working, .waiting])
+        #expect(ducks[1].roleLine == "Control bar" && ducks[2].roleLine == "T-work" && !ducks[0].isOpen)
         #expect(Words.ago(RoomDucks.seconds(Int64(now.addingTimeInterval(-90_000).timeIntervalSince1970 * 1000), now: now)) == "yesterday")
         #expect(RoomDucks.agentLabel("claude") == "Claude" && RoomDucks.agentLabel("codex") == "Codex" && RoomDucks.agentLabel(nil) == nil)
     }
@@ -382,8 +303,6 @@ struct RoomMessagesTests {
         #expect(RoomDucks.subtitle(people: 2, ducks: 5) == "2 people \u{00B7} 5 ducks open")
         #expect(RoomDucks.subtitle(people: 1, ducks: 1) == "1 person \u{00B7} 1 duck open")
         #expect(RoomDucks.subtitle(people: 1, ducks: 0) == "1 person \u{00B7} no ducks open")
-        #expect(RoomDucks.cleanName("  Pip ") == "Pip" && RoomDucks.cleanName("") == nil && RoomDucks.cleanName(String(repeating: "x", count: 33)) == nil)
-        #expect(RoomDucks.cleanRole("") == .clear && RoomDucks.cleanRole(" Builder ") == .set("Builder") && RoomDucks.cleanRole(String(repeating: "x", count: 81)) == nil)
     }
 
     // MARK: Lenient decode, mentions, routes
@@ -438,19 +357,10 @@ struct RoomMessagesTests {
 
     // MARK: Flat rows: turn ids and the fallback mark
 
-    @Test func messagesCarryTheTurnTheyCameFrom() {
-        let f = feed(turns: [turn("s1:t7", at: base, prompt: "fix rejoin", text: "Fixed it.")], threads: [thread("s1", name: "Marlow")])
-        let g = groups(RoomMessages.build(feed: f, now: now, calendar: cal))
-        #expect(g[0].messages[0].turnId == "t7")
-        #expect(g[1].messages[0].turnId == "t7")
-        #expect(PondClick.target(message: g[1].messages[0]) == .turn(duck: "s1", turnId: "t7"))
-        #expect(PondClick.target(message: g[0].messages[0]) == .turn(duck: "s1", turnId: "t7"))
-    }
-
     @Test func aDuckPostCarriesItsTurnAndTheFallbackFlag() {
         var p = post(1, "Fixed the menus.", by: RoomAuthor(kind: .agent, id: "a", name: "Kit"), at: base + min, sid: "s1")
         p.turnId = "s1:t3"; p.fallback = true
-        let f = feed(posts: [p], threads: [thread("s1", name: "Kit")], serves: false)
+        let f = feed(posts: [p], threads: [thread("s1", name: "Kit")])
         let m = groups(RoomMessages.build(feed: f, now: now, calendar: cal)).flatMap(\.messages)[0]
         #expect(m.turnId == "t3")
         #expect(RoomRowPlan.fallbackMark(for: m) == "written by Squeak")
@@ -458,7 +368,7 @@ struct RoomMessagesTests {
 
     @Test func aHostThatNamesNoTurnOpensTheChatItself() {
         let p = post(1, "Hello.", by: RoomAuthor(kind: .agent, id: "a", name: "Kit"), at: base + min, sid: "s1")
-        let f = feed(posts: [p], threads: [thread("s1", name: "Kit")], serves: false)
+        let f = feed(posts: [p], threads: [thread("s1", name: "Kit")])
         let m = groups(RoomMessages.build(feed: f, now: now, calendar: cal)).flatMap(\.messages)[0]
         #expect(m.turnId == nil && !m.fallback)
         #expect(PondClick.target(message: m) == .duck("s1"))

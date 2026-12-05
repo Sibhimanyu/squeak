@@ -32,10 +32,6 @@ public struct RoomFeed: Sendable, Equatable {
     public private(set) var needsYouOrder: [String] = []
     /// The Shelf from the newest page that carried one: newest first, one item per id (`RoomShelf.ordered`).
     public private(set) var shelf: [ShelfItem] = []
-    /// Room v2 turns, oldest first by start (id breaks a tie); an update replaces in place, so a row never moves.
-    public private(set) var turns: [RoomTurn] = []
-    /// A host that serves turns says so once (even an empty list); until then the ripples fall back to posts.
-    public private(set) var servesTurns = false
     /// 19.5: replies and reactions show (see `RoomThreads.enabled`); never goes back to false within a visit.
     public private(set) var threadsOn = false
     /// Room jobs, oldest first by creation (id breaks a tie); an update replaces in place, so a line never moves.
@@ -66,7 +62,6 @@ public struct RoomFeed: Sendable, Equatable {
         setThreads(page.threads)
         needsYouOrder = page.needsYouOrder ?? []
         if let s = page.shelf { shelf = RoomShelf.ordered(s) }
-        if let t = page.turns { servesTurns = true; for turn in t { upsert(turn: turn) } }
         if let j = page.tasks { for job in j { upsert(job: job) } }
         for p in page.posts.sorted(by: { $0.seq < $1.seq }) { appendReal(p) }
         latestSeq = max(latestSeq, page.latestSeq)
@@ -92,20 +87,11 @@ public struct RoomFeed: Sendable, Equatable {
 
     /// An older page, newest-last. Only rows older than the oldest held are taken, in front.
     public mutating func prepend(page: RoomPage, pageSize: Int) {
-        if let t = page.turns { for turn in t { upsert(turn: turn) } }
         let floor = oldestSeq ?? Int.max
         let older = page.posts.filter { $0.seq < floor && !seen.contains($0.seq) }.sorted { $0.seq < $1.seq }
         for p in older { seen.insert(p.seq) }
         rows.insert(contentsOf: older.map { RoomRow(id: $0.id, post: $0, pending: false, failed: false) }, at: 0)
         hasMoreBefore = page.posts.count >= pageSize
-    }
-
-    /// A turn from the stream or a page: new ones take their place by start time, known ones change in place.
-    public mutating func upsert(turn: RoomTurn) {
-        servesTurns = true
-        if let i = turns.firstIndex(where: { $0.id == turn.id }) { turns[i] = turn; return }
-        let at = turns.lastIndex { ($0.startedAt, $0.id) <= (turn.startedAt, turn.id) }.map { $0 + 1 } ?? 0
-        turns.insert(turn, at: at)
     }
 
     // MARK: Jobs
@@ -278,69 +264,8 @@ public struct RoomFeed: Sendable, Equatable {
     public func pendingRow(_ id: String) -> RoomRow? { rows.first { $0.id == id } }
 }
 
-/// What the person sees: room posts always, agent talk only when asked.
-public struct RoomFilter: Sendable, Equatable {
-    public var showAgentTalk: Bool
-    public init(showAgentTalk: Bool = false) { self.showAgentTalk = showAgentTalk }
-    public func shows(_ row: RoomRow) -> Bool { row.post.level == .room || showAgentTalk }
-}
-
-/// Consecutive posts by one author within three minutes, drawn as one group.
-public struct RoomGroup: Sendable, Equatable, Identifiable {
-    /// The first row's id: a group only grows at its end, so its identity holds.
-    public var id: String { rows[0].id }
-    public var rows: [RoomRow]
-    public var author: RoomAuthor { rows[0].post.author }
-}
-
-public enum RoomGrouping {
-    public static let window: Int64 = 3 * 60 * 1000
-
-    public static func groups(_ rows: [RoomRow], filter: RoomFilter) -> [RoomGroup] {
-        var out: [RoomGroup] = []
-        for row in rows where filter.shows(row) {
-            if var last = out.last, sameAuthor(last.author, row.post.author), last.rows.last!.post.level == row.post.level,
-                abs(row.post.at - last.rows.last!.post.at) <= window {
-                last.rows.append(row)
-                out[out.count - 1] = last
-            } else {
-                out.append(RoomGroup(rows: [row]))
-            }
-        }
-        return out
-    }
-
-    static func sameAuthor(_ a: RoomAuthor, _ b: RoomAuthor) -> Bool {
-        a.kind == b.kind && (a.id ?? a.name) == (b.id ?? b.name)
-    }
-}
-
 /// What the view draws, decided here so a test can pin it.
 public enum RoomPresentation {
-    public struct KindLabel: Sendable, Equatable {
-        public var text: String
-        /// "needs you" takes the attention colour.
-        public var attention: Bool
-    }
-
-    public static func kindLabel(_ post: RoomPost) -> KindLabel? {
-        switch post.kind {
-        case .working: KindLabel(text: "working on", attention: false)
-        case .done: KindLabel(text: "done", attention: false)
-        case .needs: KindLabel(text: "needs you", attention: true)
-        case .handoff: KindLabel(text: "handoff", attention: false)
-        case .plan: KindLabel(text: "plan", attention: false)
-        case .message: nil
-        }
-    }
-
-    /// "to <thread title>", when the post names a recipient the pond knows.
-    public static func recipient(_ post: RoomPost, threads: [RoomThread]) -> String? {
-        guard let to = post.toSessionId, !to.isEmpty else { return nil }
-        let title = threads.first { $0.sessionId == to }?.title
-        return "to \(title.flatMap { $0.isEmpty ? nil : $0 } ?? "a duck")"
-    }
-
     public static func authorName(_ a: RoomAuthor) -> String {
         if !a.name.trimmingCharacters(in: .whitespaces).isEmpty { return a.name }
         switch a.kind {
@@ -356,9 +281,6 @@ public enum RoomPresentation {
         return s.isEmpty ? "?" : s
     }
 
-    /// Own messages sit on the right, like the person's bubbles in a chat.
-    public static func alignsRight(_ a: RoomAuthor) -> Bool { a.kind == .person }
-
     /// "now", "4m", "2h", "3d".
     public static func relativeTime(at: Int64, now: Date) -> String {
         let s = max(0, Int(now.timeIntervalSince1970 - Double(at) / 1000))
@@ -366,35 +288,5 @@ public enum RoomPresentation {
         if s < 3600 { return "\(max(1, s / 60))m" }
         if s < 86_400 { return "\(s / 3600)h" }
         return "\(s / 86_400)d"
-    }
-
-    /// A chip's second line.
-    public static func chipLine(_ t: RoomThread) -> String {
-        t.workingOn ?? (t.state == .waiting ? "Needs you" : "Working")
-    }
-
-    /// The strip shows only threads that are working or waiting.
-    public static func workingNow(_ threads: [RoomThread]) -> [RoomThread] {
-        threads.filter { $0.state == .working || $0.state == .waiting }
-    }
-
-    /// Threads that are not working or waiting, newest end first: the room's quiet "Recent" list.
-    public static func recent(_ threads: [RoomThread]) -> [RoomThread] {
-        threads.filter { $0.state != .working && $0.state != .waiting }
-            .sorted { ($0.lastAt ?? 0) > ($1.lastAt ?? 0) }
-    }
-
-    /// "finished 14m ago", "stopped 2h ago", "hit an error 3h ago"; "idle" when nothing ended.
-    public static func recentLine(_ t: RoomThread, now: Date) -> String {
-        let verb: String
-        switch t.lastState ?? (t.state == .error ? "error" : "idle") {
-        case "finished": verb = "finished"
-        case "stopped": verb = "stopped"
-        case "error": verb = "hit an error"
-        default: return "idle"
-        }
-        guard let at = t.lastAt else { return verb }
-        let age = relativeTime(at: at, now: now)
-        return age == "now" ? "\(verb) just now" : "\(verb) \(age) ago"
     }
 }

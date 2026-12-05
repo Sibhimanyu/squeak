@@ -56,7 +56,6 @@ public enum RoomSearch {
         for part in m.parts {
             switch part {
             case .text(let t, _): if matches(t, needle: n) { return true }
-            case .card(let c, let full): if matches(c.plain, needle: n) || (full.map { matches($0, needle: n) } ?? false) || (c.details.map { matches($0, needle: n) } ?? false) { return true }
             case .chip(_, let t): if matches(t, needle: n) { return true }
             default: break
             }
@@ -75,7 +74,6 @@ public enum RoomSearch {
             var words = [l.text]
             if let h = l.handoff { words += [h.from, h.to ?? "", h.plainBody] }
             if let st = l.status { words += [st.name, st.summary, st.detail ?? ""] }
-            if let tr = l.trace { words += [tr.name, tr.text] }
             if words.contains(where: { matches($0, needle: n) }) { return .line }
         }
         return nil

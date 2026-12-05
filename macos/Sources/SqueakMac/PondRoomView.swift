@@ -28,7 +28,6 @@ final class PondRoomModel {
     private(set) var signals = RoomSignals.empty
     /// The last earlier-page read failed; cleared when it is tried again.
     private(set) var olderFailed = false
-    var filter = RoomFilter()
     static let pageSize = 50
 
     /// Room v3: "While you were away" (nil until read, or from a host without the route), and its state for this visit.
@@ -196,7 +195,6 @@ final class PondRoomModel {
                 feed = f
                 refreshFetched(p)
                 await react(effect, client)
-            case .turn(let t): feed.upsert(turn: t)
             case .task(let j): feed.upsert(job: j)
             case .thread(let t): feed.upsert(thread: t)
             case .owner(let line): ownerOffline = RoomOwnerLine.streamed(line)

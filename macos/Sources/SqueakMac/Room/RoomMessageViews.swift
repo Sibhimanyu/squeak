@@ -369,9 +369,7 @@ private struct RoomSystemView: View {
     @State private var showEarlier = false
 
     var body: some View {
-        if let trace = line.trace {
-            RoomTraceLine(trace: trace, open: open).roomCardInsets()
-        } else if line.earlier.isEmpty { single }
+        if line.earlier.isEmpty { single }
         else {
             // A folded run: one row above the latest line ("Show 4 earlier from Ruby 2"), lined up with the names, that opens
             // the run's older lines right under it. The row never moves and nothing already drawn is replaced (ids are the lines' own).

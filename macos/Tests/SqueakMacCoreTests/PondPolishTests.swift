@@ -60,7 +60,7 @@ import Testing
     }
 
     @Test func nothingFinishedMeansNoLine() {
-        #expect(!PondGitHubLine.firstDuckFinished(turns: [], tasks: []))
+        #expect(!PondGitHubLine.firstDuckFinished(threads: [], tasks: []))
     }
 
     // MARK: Make task
