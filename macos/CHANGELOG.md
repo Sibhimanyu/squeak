@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.44.0
+
+**One place for every Duck: its chat opens inside the Room, wherever you click it.**
+
+- Clicking a Duck anywhere (a Room card, the sidebar, the Dashboard, Search, a notification) takes you to its Pond's Room and opens its chat in place. Esc brings you back to the Room.
+- Duck tabs are gone, along with "Open as tab", ⌘1-9 and ⇧⌘T. Canvas and artifact tabs stay, and ⌃Tab steps through them.
+- The opened chat's header shows the context meter, Stream chips, branch and changes, and the ⋯ menu.
+- Messages your Ducks posted to the Room, and old "finished" lines, are now finished cards named after their chat.
+- The old "Duck update" rows and the "Done…" trace lines are gone from the Room.
+- If a Duck's chat can't open here, a short note says why instead of opening something else.
+
 ## 2.43.2
 
 **In the Room, a Duck always opens right where you are, and your old Duck updates are now cards.**
