@@ -17,6 +17,7 @@ import {
   ROOM_ATTACHMENTS_DDL,
   ROOM_ATTACHMENTS_INDEX_DDL,
   ROOM_BACKFILL_DDL,
+  ROOM_POST_ABSORBED_DDL,
   ROOM_TASKS_DDL,
   ROOM_TASKS_INDEX_DDL,
   SEARCH_FTS_DDL,
@@ -1887,6 +1888,62 @@ export class NativeStore {
       this.recordMigration(key);
     })();
     return changed;
+  }
+
+  /**
+   * The Duck work lines the card migration reads: `working`, `done`, `plan` and `needs` posts a Duck or Squeak wrote at
+   * room level about a chat, not yet inside a card (no `card`, no thread, not deleted, not absorbed), oldest first.
+   */
+  duckUpdatePosts(): RoomPostRow[] {
+    this.absorbedTable();
+    return (
+      this.db
+        .prepare(
+          `SELECT * FROM room_posts WHERE kind IN ('working','done','plan','needs') AND author_kind IN ('agent','squeak')
+             AND level='room' AND session_id IS NOT NULL AND card IS NULL AND thread_of IS NULL AND deleted_at IS NULL
+             AND id NOT IN (SELECT post_id FROM room_post_absorbed) ORDER BY seq ASC`,
+        )
+        .all() as Row[]
+    ).map(roomPostRow);
+  }
+
+  /**
+   * Makes the Task and link tables now. A migration calls it before its transaction: a table created inside one that rolls
+   * back is gone while the store still believes it exists.
+   */
+  ensureRoomCardTables(): void {
+    this.tasksTable();
+    this.absorbedTable();
+  }
+
+  private absorbedReady = false;
+
+  private absorbedTable(): void {
+    if (this.absorbedReady) return;
+    // Created here, not as a migration (like room_backfill): the posts a settled work card replaced stay stored.
+    this.db.exec(ROOM_POST_ABSORBED_DDL);
+    this.absorbedReady = true;
+  }
+
+  /** Marks these posts as replaced by the card of `taskId`: the feed no longer serves them; storage keeps them. */
+  absorbRoomPosts(taskId: string, postIds: string[]): void {
+    this.absorbedTable();
+    const ins = this.db.prepare("INSERT OR IGNORE INTO room_post_absorbed (post_id, task_id) VALUES (?,?)");
+    for (const id of postIds) ins.run(id, taskId);
+  }
+
+  /** Which of these posts a card replaced. */
+  absorbedPostIds(ids: string[]): Set<string> {
+    this.absorbedTable();
+    const out = new Set<string>();
+    for (let i = 0; i < ids.length; i += 500) {
+      const part = ids.slice(i, i + 500);
+      const rows = this.db
+        .prepare(`SELECT post_id FROM room_post_absorbed WHERE post_id IN (${part.map(() => "?").join(",")})`)
+        .all(...part) as Row[];
+      for (const r of rows) out.add(r.post_id as string);
+    }
+    return out;
   }
 
   roomPostById(id: string): RoomPostRow | null {

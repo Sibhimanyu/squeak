@@ -45,6 +45,7 @@ import { splitterOver, type SplitPart, type TaskSplitPort } from "./task-split.j
 import { taskDocuments } from "./room-task-documents.js";
 import type { TaskFolders } from "./room-task-folder.js";
 import { TaskTurns } from "./room-task-turns.js";
+import { isDuckUpdateTask } from "./room-duck-update-cards.js";
 import { firstSentence } from "./room-turns.js";
 import {
   buildSplitCard,
@@ -122,6 +123,9 @@ export {
 
 /** The id prefix of the one Room post an outside turn's card replaces; `onPost` never reads it as a request. */
 export const OUTSIDE_POST_PREFIX = "ot:";
+
+/** At most this many settled cards made from old Duck updates are listed per Pond (the newest). */
+const OLD_CARDS_MAX = 200;
 
 /** Card events for a Task's ambient progress go out at most this often per chat. */
 const AMBIENT_MS = 1000;
@@ -316,13 +320,16 @@ export class RoomTasks extends EventEmitter {
   /** Open Tasks (waiting, working, blocked) plus those updated in the last 24 h, oldest first (newest last). */
   list(projectId: string): RoomTaskItem[] {
     const cutoff = this.now() - TASK_LISTED_MS;
-    return this.o.store
-      .roomTaskRows(projectId)
-      .map((r) => JSON.parse(r.data) as RoomTask)
+    const all = this.o.store.roomTaskRows(projectId).map((r) => JSON.parse(r.data) as RoomTask);
+    const byAge = (a: RoomTask, b: RoomTask): number => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
+    const live = all
+      .filter((j) => !isDuckUpdateTask(j))
       .filter((j) => j.state === "waiting" || j.state === "working" || j.state === "blocked" || j.updatedAt >= cutoff)
-      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
-      .slice(-50)
-      .map((j) => this.item(j.state === "working" ? this.reconcileTask(projectId, j) : j));
+      .sort(byAge)
+      .slice(-50);
+    // A card made from old Duck updates replaced posts older than the window: it is served whatever its age (it never changes).
+    const old = all.filter(isDuckUpdateTask).sort(byAge).slice(-OLD_CARDS_MAX);
+    return [...old, ...live].map((j) => this.item(j.state === "working" ? this.reconcileTask(projectId, j) : j));
   }
 
   /** The feed item of a Task: the Task, its owner Duck by its current name, where to open it, and on done its summary. */
