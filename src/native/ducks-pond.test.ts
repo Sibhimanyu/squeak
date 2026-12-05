@@ -6,19 +6,18 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { SessionHost } from "./host.js";
+import { composeForTest, type TestGraph } from "../test-support/compose.js";
 import { Room } from "./room.js";
-import { TaskError, RoomTasks, type StartSpec } from "./room-tasks.js";
-import { NativeServer } from "./server.js";
+import { TaskError, type StartSpec } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 import { buildThreadContext } from "./thread-context.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 import { rawDbForTests } from "./store-test-support.js";
 
 /** A Duck's briefing without its how-to-work tail, so these tests read the Task text itself. */
-const unbrief = (t: string): string => t.replace(/\n\nHow to work this task:(\n- [^\n]*)+/, "");
+const unbrief = (t: string): string =>
+  t.replace(/\n\nHow to work this task:(\n- [^\n]*)+/, "").replace(/\n\nPond Board \(who is working[^\n]*\n[^\n]*/, "");
 
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -38,61 +37,60 @@ function rig(mode: "routing" | "folder" | "git" = "routing") {
   const kind = mode === "folder" ? "folder" : "git";
   const root = path.join(dir, "root");
   fs.mkdirSync(root);
-  const store = new NativeStore(":memory:");
-  const host = new SessionHost({ store });
   const tokenPath = path.join(dir, "hook-token");
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws"), gitUser: "t" });
-  const room = new Room({ store, ownerName: () => "Sam" });
+  const sent: Array<{ id: string; text: string }> = [];
+  const started: StartSpec[] = [];
+  const g: TestGraph = composeForTest({
+    dir,
+    tokenPath,
+    routines: false,
+    workspaces: { workspacesRoot: path.join(dir, "ws"), gitUser: "t" },
+    room: { ownerName: () => "Sam" },
+    tasks: {
+      settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }), // these tests tap Go
+      send: async (id, text) => void sent.push({ id, text: unbrief(text) }),
+      newThread: async () => {
+        throw new Error("unused");
+      },
+      // The real stream creation, minus the agent: a session in the stream (or Main) mapped to the duck.
+      start: async (spec) => {
+        started.push({ ...spec, text: unbrief(spec.text) });
+        const project = store.getProject(spec.projectId)!;
+        let cwd = project.rootPath;
+        let workspaceId: string | null = null;
+        if (spec.place?.kind === "stream") {
+          workspaceId = spec.place.workspaceId;
+          cwd = store.getWorkspace(workspaceId)!.path;
+        } else if (spec.place?.kind === "new") {
+          const { branch } = spec.place;
+          const ws =
+            mode === "git"
+              ? workspaces.createWorkspace(project.id, undefined, undefined, branch, spec.title)
+              : stream(branch.replaceAll("/", "-"), branch);
+          workspaceId = ws.id;
+          cwd = ws.path;
+        }
+        const s = store.createSession({
+          cwd,
+          agent: "claude",
+          model: "m",
+          permissionMode: "default",
+          title: spec.title,
+          workspaceId,
+        });
+        store.attachSessionToDuck(spec.duck.id, s.id);
+        return s;
+      },
+      newBranch: (p, t) => (mode === "git" ? g.starter.newBranch(p, t) : kind === "git" ? "sq/task" : null),
+      checkBranch: (p, b) => (mode === "git" ? g.starter.checkBranch(p, b) : b),
+      call: async () => '{"job":false,"text":""}',
+    },
+  });
+  const { store, host, workspaces, room, tasks, server: srv } = g;
   const project = store.createProject({ name: "app", rootPath: root, defaultBranch: "main", kind });
   // Routing only needs persisted stream identities. The Git cases below exercise real branch lookup and checkout.
   const stream = (name: string, branch = `sq/${name}`) =>
     store.createWorkspace({ projectId: project.id, name, path: path.join(dir, "ws", name), branch });
-  const started: StartSpec[] = [];
-  const sent: Array<{ id: string; text: string }> = [];
-  let srvRef: NativeServer | null = null;
-  const tasks = new RoomTasks({
-    store,
-    room,
-    settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }), // these tests tap Go
-    send: async (id, text) => void sent.push({ id, text: unbrief(text) }),
-    newThread: async () => {
-      throw new Error("unused");
-    },
-    // The real stream creation, minus the agent: a session in the stream (or Main) mapped to the duck.
-    start: async (spec) => {
-      started.push({ ...spec, text: unbrief(spec.text) });
-      const project = store.getProject(spec.projectId)!;
-      let cwd = project.rootPath;
-      let workspaceId: string | null = null;
-      if (spec.place?.kind === "stream") {
-        workspaceId = spec.place.workspaceId;
-        cwd = store.getWorkspace(workspaceId)!.path;
-      } else if (spec.place?.kind === "new") {
-        const { branch } = spec.place;
-        const ws =
-          mode === "git"
-            ? workspaces.createWorkspace(project.id, undefined, undefined, branch, spec.title)
-            : stream(branch.replaceAll("/", "-"), branch);
-        workspaceId = ws.id;
-        cwd = ws.path;
-      }
-      const s = store.createSession({
-        cwd,
-        agent: "claude",
-        model: "m",
-        permissionMode: "default",
-        title: spec.title,
-        workspaceId,
-      });
-      store.attachSessionToDuck(spec.duck.id, s.id);
-      return s;
-    },
-    newBranch: (p, t) => (mode === "git" ? srvRef!.starter.newBranch(p, t) : kind === "git" ? "sq/task" : null),
-    checkBranch: (p, b) => (mode === "git" ? srvRef!.starter.checkBranch(p, b) : b),
-    call: async () => '{"job":false,"text":""}',
-  });
-  const srv = new NativeServer({ host, store, workspaces, tokenPath, port: 0, routines: false, room, tasks });
-  srvRef = srv;
   open.push(async () => {
     await srv.stop();
     await host.stop();

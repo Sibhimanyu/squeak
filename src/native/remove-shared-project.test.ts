@@ -6,11 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
 import type { Runner } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
 const stops: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -19,28 +16,24 @@ afterEach(async () => {
 
 async function start(endPond: () => Promise<void>) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "remove-shared-")));
-  const store = new NativeStore(":memory:");
-  const host = new SessionHost({
-    store,
-    runnerFactory: (): Runner => ({
-      canSteer: false,
-      send: async () => {},
-      steer: async () => false,
-      interrupt: async () => {},
-      setPermissionMode: async () => {},
-      close: async () => {},
-    }),
-  });
   const events: string[] = [];
   const tokenPath = path.join(dir, "token");
-  const server = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+  const { store, host, server } = composeForTest({
+    dir,
     tokenPath,
-    port: 0,
     routines: false,
-    flotilla: {
+    host: {
+      runnerFactory: (): Runner => ({
+        canSteer: false,
+        send: async () => {},
+        steer: async () => false,
+        interrupt: async () => {},
+        setPermissionMode: async () => {},
+        close: async () => {},
+      }),
+    },
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    flotillaMount: {
       handle: async () => false,
       projectRemovalBlock: () =>
         "It is shared with 2 people. Removing Alpha from Squeak deletes the Pond for everyone.",

@@ -140,7 +140,7 @@ describe("one start answer", () => {
       const B = mac("Aarav");
       const created = await A.createPond({ name: "Site", projectId: "p1", gitRemote: "git@github.com:a/s.git" });
       await admitMember(A, B, created.id, "member");
-      await A.changeRole(created.id, B.me.id, "viewer");
+      await A.membership.changeRole(created.id, B.me.id, "viewer");
       await B.refresh(created.id);
       return { A, B, id: created.id };
     }

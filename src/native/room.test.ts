@@ -8,15 +8,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { handleMcpMessage } from "./agent-tools.js";
 import { classifyAccessRequest, transition } from "../shared/chat-status.js";
-import { SessionHost } from "./host.js";
+import { composeForTest } from "../test-support/compose.js";
+import type { SessionHost } from "./host.js";
 import { attachSqueakPosts, Room, ROOM_AGENT_POSTS_PER_HOUR, toRoomPost } from "./room.js";
 import { RoomSummariser, SUMMARY_QUIET_MS } from "./room-summary.js";
-import { NativeServer } from "./server.js";
+import type { NativeServer } from "./server.js";
 import { TimelineLog } from "./timeline-log.js";
 import { NativeStore, ROOM_KEEP_POSTS } from "./store.js";
 import { MIGRATIONS } from "./store-schema.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 import { rawDbForTests } from "./store-test-support.js";
 
 const open: (() => Promise<void>)[] = [];
@@ -773,30 +773,26 @@ interface Harness {
 
 async function start(): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "room-srv-"));
-  const store = new NativeStore(":memory:");
-  const host = new SessionHost({
-    store,
-    runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
-      canSteer: false,
-      send: async () => {
-        h.onStatus("working");
-      },
-      steer: async () => false,
-      interrupt: async () => {},
-      setPermissionMode: async () => {},
-      close: async () => {},
-    }),
-  });
   const tokenPath = path.join(dir, "hook-token");
-  const server = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
-    // A shared pond: these tests read the Room's status lines (solo ponds drop them).
-    room: new Room({ store, members: () => 1 }),
+  const { store, host, room, server } = composeForTest({
+    dir,
     tokenPath,
-    port: 0,
     heartbeatMs: 40,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    // A shared pond: these tests read the Room's status lines (solo ponds drop them).
+    room: { members: () => 1 },
+    host: {
+      runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
+        canSteer: false,
+        send: async () => {
+          h.onStatus("working");
+        },
+        steer: async () => false,
+        interrupt: async () => {},
+        setPermissionMode: async () => {},
+        close: async () => {},
+      }),
+    },
   });
   const port = await server.start();
   open.push(async () => {
@@ -809,7 +805,7 @@ async function start(): Promise<Harness> {
     store,
     server,
     host,
-    room: server.room,
+    room,
     dir,
   };
 }

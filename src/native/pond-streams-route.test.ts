@@ -5,13 +5,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { NativeHostClient } from "./client.js";
-import { SessionHost } from "./host.js";
-import { Placement } from "./placement.js";
-import { PondStreams } from "./pond-streams.js";
-import { PondStreamsSnapshot } from "./pond-streams-snapshot.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
 const open: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -21,27 +15,21 @@ afterEach(async () => {
 describe("GET /native/pond-streams (11.3a)", () => {
   it("serves every Pond's Streams, Ducks as ids, and a 20-Pond payload stays small", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pond-streams-route-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({ store });
     const tokenPath = path.join(dir, "hook-token");
-    const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws"), gitUser: "t" });
-    const srv = new NativeServer({
-      host,
+    const {
       store,
-      workspaces,
+      host,
+      server: srv,
+    } = composeForTest({
+      dir,
       tokenPath,
-      port: 0,
       routines: false,
-      pondStreams: new PondStreamsSnapshot({
-        store,
-        streams: new PondStreams({
-          store,
-          placement: new Placement({ store, workspaces }),
-          runGit: async () => {
-            throw new Error("no git");
-          },
-        }),
-      }),
+      workspaces: { workspacesRoot: path.join(dir, "ws"), gitUser: "t" },
+      pondStreams: {
+        runGit: async () => {
+          throw new Error("no git");
+        },
+      },
     });
     open.push(async () => {
       await srv.stop();

@@ -8,6 +8,9 @@
 import { looksWeak } from "./auto-title.js";
 import type { WorkArtifact } from "./room-shelf.js";
 import type { RoomTask } from "./room-task-types.js";
+import type { StepFacts } from "./room-turns.js";
+
+export type { StepFacts };
 
 export type { WorkArtifact };
 
@@ -74,6 +77,12 @@ export interface WorkCard {
   outcome?: string;
   /** Bumps on every card change (for "while you were away"). */
   version: number;
+  /**
+   * THE definition of settled, decided here and only drawn by the surfaces (`isSettledCard`): an outcome and nothing
+   * left to decide. A settled card folds into one line; a card with an open question, a failure to retry or an unmerged
+   * pull request never does. Additive: an older daemon omits it and a client falls back to the same rule.
+   */
+  settled: boolean;
   /** Spec 30: a split Task's card lists its sub-Tasks (creation order), one compact line each. Additive; absent on any other card. */
   children?: WorkCardChild[];
 }
@@ -91,19 +100,6 @@ export interface WorkCardChild {
 
 export const CARD_FILES_MAX = 8;
 const STEP_MAX = 80;
-
-/** What the Duck's timeline says about the Task's turns (`Room.cardSteps`). */
-export interface StepFacts {
-  stepCount: number;
-  /** Raw label of the newest still-running tool step, if any. */
-  running?: string;
-  /** Files its Edit / Write / Read steps named, first-touched order (a file edited at all is `edited`). */
-  files: { path: string; edited: boolean }[];
-  /** The first `turn.started` at or after the Task's own turn (ms), when the log has one. */
-  startedAt?: number;
-  /** The label of the newest failed step, for "Retry from ...". */
-  failedStep?: string;
-}
 
 export interface OpenRequestFact {
   kind: "question" | "approval";
@@ -204,6 +200,28 @@ export function cardStatus(task: RoomTask, hasRequest: boolean): WorkCardStatus 
   return "working";
 }
 
+/** Does an open moment still need a person (or can it still be acted on)? Such a card never folds. */
+function hasOpenMoment(c: Pick<WorkCard, "moment" | "status">): boolean {
+  const m = c.moment;
+  if (!m) return c.status === "asking";
+  switch (m.kind) {
+    case "question":
+    case "approval":
+      return !m.answered;
+    case "failure":
+      return true;
+    case "result":
+      return m.pr?.state === "open" && !m.shipped;
+  }
+}
+
+/** The one rule of "settled": an outcome and nothing left to decide. Every surface reads `card.settled`, none re-derives it. */
+export function isSettledCard(c: Pick<WorkCard, "moment" | "status" | "outcome">): boolean {
+  return !!c.outcome && !hasOpenMoment(c);
+}
+
+const withSettled = (c: Omit<WorkCard, "settled">): WorkCard => ({ ...c, settled: isSettledCard(c) });
+
 const failureTitle = (task: RoomTask, errorText: string | null | undefined): string => {
   if (task.state === "dropped") return "Dropped";
   if (task.denied) return task.denied.title;
@@ -216,7 +234,7 @@ const failureTitle = (task: RoomTask, errorText: string | null | undefined): str
 export function buildWorkCard(i: WorkCardInput): WorkCard {
   const { task } = i;
   const status = cardStatus(task, !!i.request);
-  const settled = status === "done" || status === "failed";
+  const ended = status === "done" || status === "failed";
   const decisions = [...(task.decisions ?? [])].sort((a, b) => a.at - b.at);
   const files = i.steps.files.slice(0, CARD_FILES_MAX).map((f) => ({ path: f.path, edited: f.edited }));
   let moment: WorkMoment | undefined;
@@ -284,7 +302,7 @@ export function buildWorkCard(i: WorkCardInput): WorkCard {
           };
   }
   const running = status === "working" && i.steps.running ? plainStep(i.steps.running) : undefined;
-  return {
+  return withSettled({
     id: task.id,
     postId: task.messageId,
     title: cardTitle({ title: task.title, text: task.text, sessionTitle: i.sessionTitle, outside: i.outside }),
@@ -295,12 +313,12 @@ export function buildWorkCard(i: WorkCardInput): WorkCard {
     ...(running ? { currentStep: running } : {}),
     files,
     startedAt: i.steps.startedAt ?? task.createdAt,
-    ...(settled ? { endedAt: task.updatedAt } : {}),
+    ...(ended ? { endedAt: task.updatedAt } : {}),
     ...(moment ? { moment } : {}),
     decisions,
     ...(outcome ? { outcome } : {}),
     version: i.version,
-  };
+  });
 }
 
 /** The PR or release a Task's milestones name, for a Task whose PR is no longer in the git cache (`url` is "" then). */
@@ -350,7 +368,7 @@ export function buildSplitCard(i: {
         : has("failed")
           ? "failed"
           : "done";
-  const settled = status === "done" || status === "failed";
+  const ended = status === "done" || status === "failed";
   const lines: WorkCardChild[] = kids.map(({ task, card, status: st }) => ({
     taskId: task.id,
     title: task.title,
@@ -369,7 +387,7 @@ export function buildSplitCard(i: {
   let outcome: string | undefined;
   const asking = first("asking");
   if (asking?.card?.moment) moment = { ...asking.card.moment, taskId: asking.task.id };
-  else if (settled) {
+  else if (ended) {
     const withPr = cards.filter((c) => c.moment?.kind === "result" && c.moment.pr);
     const prs = new Set(withPr.map((c) => (c.moment as ResultMoment).pr!.number));
     const releases = cards.flatMap((c) => (c.moment?.kind === "result" && c.moment.release ? [c.moment.release] : []));
@@ -399,8 +417,8 @@ export function buildSplitCard(i: {
   const running =
     status === "working" ? cards.find((c) => c.status === "working" && c.currentStep)?.currentStep : undefined;
   const lead = cards.find((c) => c.status === status) ?? cards[0];
-  const ended = settled ? Math.max(i.task.updatedAt, ...cards.map((c) => c.endedAt ?? 0)) : undefined;
-  return {
+  const endedAt = ended ? Math.max(i.task.updatedAt, ...cards.map((c) => c.endedAt ?? 0)) : undefined;
+  return withSettled({
     id: i.task.id,
     postId: i.task.messageId,
     title: i.task.title,
@@ -411,11 +429,11 @@ export function buildSplitCard(i: {
     ...(running ? { currentStep: running } : {}),
     files: [...files].slice(0, CARD_FILES_MAX).map(([path, edited]) => ({ path, edited })),
     startedAt: Math.min(i.task.createdAt, ...cards.map((c) => c.startedAt)),
-    ...(ended ? { endedAt: ended } : {}),
+    ...(endedAt ? { endedAt } : {}),
     ...(moment ? { moment } : {}),
     decisions: cards.flatMap((c) => c.decisions).sort((a, b) => a.at - b.at),
     ...(outcome ? { outcome } : {}),
     version: i.version,
     children: lines,
-  };
+  });
 }

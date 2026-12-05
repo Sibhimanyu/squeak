@@ -33,7 +33,7 @@ extension AppModel {
         }
         await broker.refresh()
         let wasOpen = location == .chat(old) || roomZoomChat == old
-        if wasOpen { openChat(key, from: "duckMove") }
+        if wasOpen { openDuck(key, from: "duckMove") }
     }
 
     func moveDuck(_ s: HostSession, to place: DuckPlace) {
@@ -52,7 +52,7 @@ extension AppModel {
                 }
                 await broker.refresh()
                 let wasOpen = location == .chat(old) || roomZoomChat == old
-                if wasOpen { openChat(key, from: "duckMove") }
+                if wasOpen { openDuck(key, from: "duckMove") }
                 AppLog.info("duck moved")
             } catch let e as NativeHostError {
                 HeresayBridge.trouble()

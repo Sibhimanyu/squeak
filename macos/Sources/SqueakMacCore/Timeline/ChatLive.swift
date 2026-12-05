@@ -140,6 +140,13 @@ public final class ChatLive {
         firstEventLogged = false
     }
 
+    /// A restarted follow starts from what the chat's screens already show, silently (nothing is published): the host's
+    /// reads that follow reconcile it.
+    func resume(info: NativeSession?, card: NativeCard?, pending: NativePendingStack) {
+        guard !closed else { return }
+        self.info = info; self.card = card; self.pending = pending
+    }
+
     /// The host's record was read elsewhere (after a mode or model change): this is what the next status patch starts from.
     public func adopt(info read: NativeSession) {
         guard !closed, info != read else { return }

@@ -31,11 +31,11 @@ import {
   type RoomDucklings,
   type RoomProgress,
   type RoomTurn,
+  type StepFacts,
   type TurnBase,
   TurnReader,
 } from "./room-turns.js";
 import { FINISH_ID_PREFIX } from "./room-finish.js";
-import { absorbDuckPost, migrateDuckPostsToCards, migrateTracesToCards } from "./room-duck-post-cards.js";
 import { readStreamRef, type PostStreamRef } from "./post-stream-ref.js";
 import {
   check as checkVoice,
@@ -51,14 +51,13 @@ import type { TimelineEvent } from "./timeline.js";
 import type { MessageAuthor, SessionRow } from "./types.js";
 import { authorOfPost } from "./chat-author.js";
 import { captionOf } from "./room-caption.js";
-import { migrateDuckUpdatesToCards } from "./room-duck-update-cards.js";
-import type { StepFacts } from "./room-work-card.js";
 
 /**
  * A pond's room: a time-ordered stream of short posts saying what each agent is working on (intent, not every edit),
  * where the person talks too. Two levels: `room` (what a person sees) and `agents` (coordination). This Mac only.
  */
 
+import { readerRows } from "./room-view.js";
 import { artifactWireId } from "./artifacts.js";
 import { summarize as summarizeCanvas } from "./canvases.js";
 import {
@@ -517,12 +516,6 @@ export class Room extends EventEmitter {
       this.store.backfillPostThreads();
       this.store.backfillAuthorKinds();
       this.duckEveryPondChat();
-      const cards = migrateDuckUpdatesToCards(this.store);
-      if (cards) logger.info("duck updates became work cards", { ...cards });
-      const traces = migrateTracesToCards(this.store);
-      if (traces) logger.info("traces became work cards", { ...traces, titles: traces.titles.length });
-      const posts = migrateDuckPostsToCards(this.store, this.now());
-      if (posts) logger.info("duck posts became work cards", { ...posts, titles: posts.titles.length });
     } catch (error) {
       logger.warn("duck migration failed", { error: String(error) });
     }
@@ -633,8 +626,9 @@ export class Room extends EventEmitter {
         throw error;
       }
     }
-    // A Duck's post about its work joins its work card (stored, but the feed no longer serves it); then the post is told.
-    if (!input.taskSource) this.absorbIntoCard(row);
+    // `posting`: about to be told. WorkUnits places a Duck's post about its work on its work card here (stored, but the
+    // feed no longer serves it); a post a Task is made from (`taskSource`) is never placed.
+    this.emit("posting", row, { taskSource: !!input.taskSource });
     this.emit("post", row);
     if (duckToDuck && !summary) this.summariseLater(row);
     // A person's post ends the run of Duck-to-Duck wakes (16.6).
@@ -642,17 +636,6 @@ export class Room extends EventEmitter {
     if (!input.noWake) this.wake(row);
     this.noticeOwnerMention(row);
     return row;
-  }
-
-  /** Flag `roomCards`: a Duck's own post about its work is absorbed into its Task card, or makes a settled one. Never throws. */
-  private absorbIntoCard(row: RoomPostRow): void {
-    if (!flag("roomCards")) return;
-    try {
-      const hit = absorbDuckPost(this.store, row, this.now());
-      if (hit) this.emit("duck-card", hit);
-    } catch (error) {
-      logger.warn("duck post card failed", { error: String(error) });
-    }
   }
 
   /** 19.2 (flag `roomPostThreads`): a Duck's reaction replaces its "took it" or "finished" line. True when it was added. */
@@ -1178,33 +1161,9 @@ export class Room extends EventEmitter {
     return t ? { turnId: t.turnId } : {};
   }
 
-  /**
-   * The rows the Room feed serves: only what a person would read. People's messages, Duck messages, asks, plan cards
-   * and hand-offs (Duck to Duck included) stay; "took it" (`working`), Squeak's own lines (a Stream joined) and
-   * repeated "finished" lines go. An old `done` row is served only when it is its turn's last one, once per Task turn,
-   * and only for a turn sent from the Room. Everything stays in storage for the code that reads it.
-   */
-  feedRows(rows: RoomPostRow[]): RoomPostRow[] {
-    // A line a settled work card replaced (the Duck-update migration) is that card now, not a row.
-    const absorbed = this.store.absorbedPostIds(rows.map((r) => r.id));
-    return rows.filter((r) => {
-      if (absorbed.has(r.id)) return false;
-      if (isSqueakLine(r) || (r.authorKind === "squeak" && !isPondLine(r))) return false;
-      if (r.kind === "working") return false;
-      // 19.2: a Duck's update in a Task's thread is not a main-Room line (the card shows its latest state).
-      if (r.threadOf && r.authorKind === "agent" && flag("roomPostThreads")) return false;
-      if (r.kind !== "done") return true;
-      if (r.authorKind !== "agent" || !r.sessionId) return false;
-      const turn = this.turnAt(r.sessionId, r.at);
-      if (!turn?.room) return false;
-      // The turn owns every done line until the chat's next turn begins (a Duck may post just after its turn ended).
-      const next = this.reader.turns(r.sessionId).find((t) => t.startedAt > turn.startedAt)?.startedAt ?? Infinity;
-      const last = this.store
-        .duckRoomPosts(r.sessionId, turn.startedAt, next - 1)
-        .filter((p) => p.kind === "done")
-        .at(-1);
-      return last?.id === r.id;
-    });
+  /** The turns of a Duck's chat, for the feed rule (`room-view.ts`). */
+  turnsOf(sessionId: string): readonly TurnBase[] {
+    return this.reader.turns(sessionId);
   }
 
   /** A person who left reads "<name> (left)"; once their account is gone, "Former member". */
@@ -1267,15 +1226,41 @@ export class Room extends EventEmitter {
       ...(opts.before !== undefined ? { before: opts.before } : {}),
       limit,
     });
-    const posts = this.toPosts(projectId, opts.all ? rows.filter((r) => !isSqueakLine(r)) : this.feedRows(rows));
-    const threads = this.threads(projectId);
-    const order = this.needsYouOrder(projectId, threads);
-    // `turns` stays in the page for older Macs and iPhones that decode it; the Room draws cards, not turn ripples.
-    if (opts.before !== undefined && posts.length === 0)
-      return { posts, latestSeq: this.store.latestRoomSeq(projectId), threads, turns: [], ...this.orderField(order) };
+    const posts = this.toPosts(
+      projectId,
+      opts.all
+        ? rows.filter((r) => !isSqueakLine(r))
+        : readerRows({ store: this.store, turnsOf: (id) => this.turnsOf(id) }, rows),
+    );
     return {
       posts,
       latestSeq: this.store.latestRoomSeq(projectId),
+      ...this.pageExtras(projectId, {
+        empty: posts.length === 0,
+        ...(opts.before !== undefined ? { before: opts.before } : {}),
+      }),
+    };
+  }
+
+  /**
+   * What the page carries beside its posts: threads, counts, asks and the Needs-you order. `RoomView` reads the page's posts;
+   * this is the rest. An older page that came back empty carries only the threads and the order.
+   */
+  pageExtras(
+    projectId: string,
+    opts: { empty: boolean; before?: number },
+  ): {
+    threads: RoomThread[];
+    turns: RoomTurn[];
+    counts?: PondCounts;
+    accessAsks?: AccessAskItem[];
+    needsYouOrder?: string[];
+  } {
+    const threads = this.threads(projectId);
+    const order = this.needsYouOrder(projectId, threads);
+    // `turns` stays in the page for older Macs and iPhones that decode it; the Room draws cards, not turn ripples.
+    if (opts.before !== undefined && opts.empty) return { threads, turns: [], ...this.orderField(order) };
+    return {
       threads,
       turns: [],
       counts: this.duckCounts(projectId),

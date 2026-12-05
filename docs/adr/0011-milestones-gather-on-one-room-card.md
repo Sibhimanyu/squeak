@@ -14,3 +14,11 @@ The owner decided this on 2026-12-03: a Duck merged three pull requests over hal
 showed only "Cleo is working". The quiet rule, lines written only at a turn's end, and Duckling edits not counting had
 together hidden everything. One card per piece of work was chosen over a line per Milestone so the Room stays short,
 and the card stays put because the feed only appends (no line moves).
+
+## Amendment (2026-12-05): the migrations back-fill
+
+"No back-fill" no longer holds. On 2026-12-05 the owner approved the migrations that fold a Pond's earlier Duck updates,
+Duck posts and step traces into work cards (`duck-updates-to-cards`, `duck-posts-to-cards`, `traces-to-cards`). They run
+once per Host Mac at boot, each under its own `host_migrations` key with a backup first, and never again once recorded.
+The back-fill and the live path are one rule (WorkUnits): the same posts give the same cards whether they arrive live or
+are folded later, and a test holds that.

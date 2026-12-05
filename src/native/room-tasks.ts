@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 
 import { flag } from "../squeak/flags.js";
@@ -40,38 +40,17 @@ import {
   type TaskPlace,
 } from "./room-task-types.js";
 import { TaskLine } from "./room-task-line.js";
+import { OUTSIDE_POST_PREFIX, WorkCards } from "./work-cards.js";
 import { TaskRouter } from "./room-task-routing.js";
 import { splitterOver, type SplitPart, type TaskSplitPort } from "./task-split.js";
 import { taskDocuments } from "./room-task-documents.js";
 import type { TaskFolders } from "./room-task-folder.js";
 import { TaskTurns } from "./room-task-turns.js";
 import { firstSentence } from "./room-turns.js";
-import {
-  buildSplitCard,
-  buildWorkCard,
-  cardTitle,
-  factsFromMilestones,
-  type OpenRequestFact,
-  type StepFacts,
-  type WorkCard,
-} from "./room-work-card.js";
-import {
-  momentOf,
-  OWNER_ID,
-  TaskDecisions,
-  type DecidePorts,
-  type DecideFacts,
-  type TaskActor,
-} from "./room-task-decide.js";
+import { cardTitle } from "./room-work-card.js";
+import { OWNER_ID, TaskDecisions, type TaskActor } from "./room-task-decide.js";
 import { taskMilestoneCard } from "./room-milestones.js";
-import {
-  artifactsOfTask,
-  buildShelf,
-  readShown,
-  type ShelfItem,
-  type ShelfTask,
-  type WorkArtifact,
-} from "./room-shelf.js";
+import type { ShelfItem } from "./room-shelf.js";
 import type { DirectMessage, HostEvent } from "./host.js";
 import { pondOf } from "./pond-of.js";
 import type { BoardOverlap } from "./pond-board.js";
@@ -120,16 +99,11 @@ export {
   wordCount,
 } from "./room-task-text.js";
 
-/** The id prefix of the one Room post an outside turn's card replaces; `onPost` never reads it as a request. */
-export const OUTSIDE_POST_PREFIX = "ot:";
-
-/** At most this many settled cards older than the listing window come with one page of the Room. */
-const SETTLED_CARDS_MAX = 200;
+// The id prefix of the one Room post an outside turn's card replaces; `onPost` never reads it as a request.
+export { OUTSIDE_POST_PREFIX };
 
 /** Card events for a Task's ambient progress go out at most this often per chat. */
 const AMBIENT_MS = 1000;
-/** How long a chat's settled caption is reused when no Task write cleared it (a pull request can merge outside Squeak). */
-const CAPTION_MS = 15_000;
 
 /** What `fromOutside` reads of a `turn.started` event. */
 interface OutsideTurn {
@@ -148,6 +122,11 @@ export class RoomTasks extends EventEmitter {
   private readonly claims = new Map<string, number[]>();
   /** The Tasks, and the work in flight, shared with every helper below. */
   private readonly book: TaskBook;
+
+  /** The one writer of Task rows: WorkUnits commits through it and its ledger follows it. */
+  get taskBook(): TaskBook {
+    return this.book;
+  }
   /** 19.16: the Task folders (flag `taskFolder`); the agent tools read it from here. */
   readonly folders: TaskFolders | undefined;
   private readonly decider: Decider;
@@ -162,19 +141,11 @@ export class RoomTasks extends EventEmitter {
   private readonly router: TaskRouter;
   /** Members' posts being applied right now (post id to who): a Task made from one waits for approval unless they may start. */
   private readonly memberPosts = new Map<string, TaskOrigin>();
-  /** Room v3: per card, its last content and version (a change bumps it); the first version is the clock, so it only grows across restarts. */
-  private readonly cardVersions = new Map<string, { sig: string; version: number }>();
-  /** The sidebar caption's settled outcome per chat (one parse of the Pond's Tasks, not one per idle chat per render). */
-  private readonly captions = new Map<string, { at: number; outcome: string | undefined }>();
+  /** Every work card, the shelf, the sidebar caption and the live window of Tasks come from here (`work-cards.ts`). */
+  private readonly cards: WorkCards;
   /** The card version last sent on the `task` event, so an unchanged card is never sent again. */
   private readonly sentVersions = new Map<string, number>();
-  /** A settled Task's step facts never change: kept by Task id and its last update. */
-  private readonly settledSteps = new Map<string, { at: number; steps: StepFacts }>();
-  /** A settled Task's shown files never change either: kept by Task id and its last update. */
-  private readonly settledArtifacts = new Map<string, { at: number; list: WorkArtifact[] }>();
   /** Ambient progress throttle per chat: when its last card event went out, and the trailing one waiting. */
-  /** Room v3: set by the server once git exists (RoomTasks is made first); falls back to `RoomTasksOptions.pullRequest`. */
-  private prSource: RoomTasksOptions["pullRequest"];
   private readonly ambient = new Map<string, { last: number; timer?: NodeJS.Timeout }>();
 
   constructor(private readonly o: RoomTasksOptions) {
@@ -191,6 +162,13 @@ export class RoomTasks extends EventEmitter {
         onModelError: (error) => logger.warn("decider model failed", { error: String(error) }),
       });
     this.splitter = o.splitter ?? (dm === "haiku" ? splitterOver(() => (this.call ??= defaultTitleCall())) : null);
+    this.cards = new WorkCards({
+      store: o.store,
+      room: o.room,
+      now: this.now,
+      ...(o.pullRequest ? { pullRequest: (sessionId) => o.pullRequest!(sessionId) } : {}),
+      ...(o.isPrivate ? { isPrivate: o.isPrivate } : {}),
+    });
     this.book = new TaskBook(o, this.now, (projectId, task) => {
       this.emitTask(projectId, task);
       if (task.parentTaskId && (task.state === "done" || task.state === "dropped")) {
@@ -208,7 +186,7 @@ export class RoomTasks extends EventEmitter {
       this.splitter,
     );
     this.turns = new TaskTurns(o, this.book);
-    this.decisions = new TaskDecisions(o, this.book, (task) => this.cardFacts(task));
+    this.decisions = new TaskDecisions(o, this.book, (task) => this.cards.decisionFacts(task));
     this.actions = new TaskActions({
       decisions: this.decisions,
       o,
@@ -221,43 +199,6 @@ export class RoomTasks extends EventEmitter {
   }
 
   // ---- reading ----
-
-  /** Where the cards read a chat's pull request from (the git cache). */
-  usePullRequests(source: NonNullable<RoomTasksOptions["pullRequest"]>): void {
-    this.prSource = source;
-  }
-
-  /** Where the card decisions resolve a request and merge a pull request (the server has the host and the repo tools; RoomTasks is made first). */
-  useDecisionPorts(ports: DecidePorts): void {
-    Object.assign(this.decisions.ports, ports);
-  }
-
-  /** The Task's open pull request and failed step, read the way its card reads them. */
-  private cardFacts(task: RoomTask): DecideFacts {
-    const to = task.handedTo;
-    if (!to) return {};
-    const bare = to.turnId?.startsWith(`${to.sessionId}:`) ? to.turnId.slice(to.sessionId.length + 1) : to.turnId;
-    const steps = this.o.room.cardSteps(to.sessionId, { turnId: bare, since: task.createdAt });
-    // Only the chat's newest Task may read the chat's live pull request; an older Task has its own milestones only.
-    const live = (this.prSource ?? this.o.pullRequest)?.(to.sessionId) ?? null;
-    const own = this.isNewestOfChat(task) ? live : null;
-    const pr = own ?? factsFromMilestones(task.milestones ?? []).pr ?? null;
-    return { pr, live, ...(steps.failedStep ? { failedStep: steps.failedStep } : {}) };
-  }
-
-  /** Is this the newest Task its chat holds? (The chat's live pull request belongs to that one alone.) */
-  private isNewestOfChat(task: RoomTask): boolean {
-    const sid = task.handedTo?.sessionId;
-    const row = this.o.store.roomTaskRow(task.id);
-    if (!sid || !row) return true;
-    for (const r of this.o.store.roomTaskRows(row.projectId)) {
-      if (r.id === task.id || !r.data.includes(sid)) continue;
-      const t = JSON.parse(r.data) as RoomTask;
-      if (t.handedTo?.sessionId !== sid || t.proposed) continue;
-      if (t.createdAt > task.createdAt || (t.createdAt === task.createdAt && t.id > task.id)) return false;
-    }
-    return true;
-  }
 
   /** The Owner of this Mac, as the one who decides on a card. */
   ownerActor(): TaskActor {
@@ -277,19 +218,19 @@ export class RoomTasks extends EventEmitter {
   }
 
   private emitTask(projectId: string, task: RoomTask): void {
-    this.captions.clear();
+    this.cards.taskWritten();
     const item = this.item(task);
     if (task.state === "done" || task.state === "dropped") this.pruneSettled(task);
     else if (item.card) this.sentVersions.set(task.id, item.card.version);
     this.emit("task", { projectId, task: item });
     // A sub-Task's change is a change of its parent's one card.
-    if (this.isSubTask(task)) this.emitParentCard(projectId, task.parentTaskId!);
+    if (this.cards.isSubTask(task)) this.emitParentCard(projectId, task.parentTaskId!);
   }
 
   /** A settled or dropped Task takes no more ambient progress: its throttle and last-sent version go (a dropped card's version too). */
   private pruneSettled(task: RoomTask): void {
     this.sentVersions.delete(task.id);
-    if (task.state === "dropped") this.cardVersions.delete(task.id);
+    if (task.state === "dropped") this.cards.taskDropped(task.id);
     const sid = task.handedTo?.sessionId;
     if (sid) this.pruneAmbient(sid);
   }
@@ -303,37 +244,20 @@ export class RoomTasks extends EventEmitter {
   /** The chat ended (archived): nothing of it is kept for ambient progress. */
   private pruneChat(sessionId: string): void {
     this.pruneAmbient(sessionId);
-    this.captions.delete(sessionId);
-    const s = this.o.store.getSession(sessionId);
-    const pond = s ? pondOf(this.o.store, s, { lenient: true }) : null;
-    if (!pond) return;
-    for (const r of this.o.store.roomTaskRows(pond.id)) {
-      if (!r.data.includes(sessionId)) continue;
-      const t = JSON.parse(r.data) as RoomTask;
-      if (t.handedTo?.sessionId !== sessionId) continue;
-      this.sentVersions.delete(t.id);
-      if (t.state === "dropped") this.cardVersions.delete(t.id);
-    }
+    for (const id of this.cards.chatEnded(sessionId)) this.sentVersions.delete(id);
   }
 
-  /** Open Tasks (waiting, working, blocked) plus those updated in the last 24 h, oldest first (newest last). */
+  /**
+   * The Tasks `RoomView` reads (its only production caller): open ones (waiting, working, blocked) plus those updated in the last 24 h,
+   * and every settled card (an outside turn's, a migrated Duck update) that began inside `window` (ms), the newest
+   * `SETTLED_CARDS_MAX` of them. Oldest first (newest last). Without a window only the live slice: production code reads
+   * through `RoomView`, which always passes one; the Task-state tests read the live slice.
+   */
   list(projectId: string, window?: { from: number; to: number }): RoomTaskItem[] {
-    const cutoff = this.now() - TASK_LISTED_MS;
-    const all = this.o.store.roomTaskRows(projectId).map((r) => JSON.parse(r.data) as RoomTask);
-    const byAge = (a: RoomTask, b: RoomTask): number => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
-    const isLive = (j: RoomTask): boolean =>
-      j.state === "waiting" || j.state === "working" || j.state === "blocked" || j.updatedAt >= cutoff;
-    const live = all.filter(isLive).sort(byAge).slice(-50);
-    // One rule for every settled card (an outside turn's, a migrated Duck update): served at any age, so its post never
-    // comes back as a plain message. Only the cards that began inside the page's window (the posts it holds), newest
-    // `SETTLED_CARDS_MAX` of them; the Mac's next older page brings the older ones.
-    const old = window
-      ? all
-          .filter((j) => !isLive(j) && j.handedTo && j.createdAt >= window.from && j.createdAt < window.to)
-          .sort(byAge)
-          .slice(-SETTLED_CARDS_MAX)
-      : [];
-    return [...old, ...live].map((j) => this.item(j.state === "working" ? this.reconcileTask(projectId, j) : j));
+    // The Tasks are the cache's shared, read-only ones; a working one is reconciled, which may change it: it gets a copy.
+    return this.cards
+      .window(projectId, window)
+      .map((j) => this.item(j.state === "working" ? this.reconcileTask(projectId, structuredClone(j)) : j));
   }
 
   /** The feed item of a Task: the Task, its owner Duck by its current name, where to open it, and on done its summary. */
@@ -347,13 +271,9 @@ export class RoomTasks extends EventEmitter {
     const thread = { ...this.threadFields(task), ...(milestoneCard ? { milestoneCard } : {}) };
     const splitCard = this.splitCardOf(task);
     if (splitCard) Object.assign(thread, { splitCard });
-    // Spec 30: a split parent has one card made of its sub-Tasks; a sub-Task has none of its own.
-    const sub = this.isSubTask(task);
-    if (!to) {
-      const parentCard = isSplit(task) ? this.splitParentCard(task) : undefined;
-      return { ...task, ...thread, ...(parentCard ? { card: parentCard } : {}) };
-    }
-    const card = sub ? undefined : this.cardOf(task, to);
+    // Spec 30: a split parent has one card made of its sub-Tasks; a sub-Task has none of its own (`project` knows).
+    const card = this.cards.project(task);
+    if (!to) return { ...task, ...thread, ...(card ? { card } : {}) };
     const documents = this.documentsOf(task);
     const files = flag("taskFolder") ? (this.folders?.list(task.id) ?? []) : [];
     const name = (
@@ -372,60 +292,6 @@ export class RoomTasks extends EventEmitter {
     };
   }
 
-  /** Room v3: the Task's work card, from the Task, its Duck's timeline, its open request and the PR facts. */
-  private cardOf(task: RoomTask, to: NonNullable<RoomTask["handedTo"]>): WorkCard | undefined {
-    const input = this.cardInput(task, to);
-    if (!input) return undefined;
-    return this.versioned(task.id, (version) => buildWorkCard({ ...input, version }));
-  }
-
-  /** A card's version moves only when the card itself changes (the signature of the card at version 0 differs). */
-  private versioned(id: string, build: (version: number) => WorkCard): WorkCard {
-    const sig = createHash("sha1")
-      .update(JSON.stringify(build(0)))
-      .digest("hex");
-    let v = this.cardVersions.get(id);
-    if (!v) this.cardVersions.set(id, (v = { sig, version: this.now() }));
-    else if (v.sig !== sig) {
-      v.sig = sig;
-      v.version += 1;
-    }
-    return build(v.version);
-  }
-
-  /** Who asked: the author of the Room post the Task grew from. */
-  private askedByOf(task: RoomTask): WorkCard["askedBy"] {
-    const post = this.o.store.roomPostById(task.messageId);
-    return post
-      ? {
-          kind: post.authorKind === "person" ? "person" : "duck",
-          id: post.authorId ?? (post.authorKind === "person" ? "owner" : ""),
-          name: post.authorName,
-        }
-      : { kind: "person", id: "owner", name: this.o.room.ownerName() };
-  }
-
-  /** Spec 30: a Task cut into sub-Tasks by a split that was not undone is the parent of each; they share its Room message. */
-  private isSubTask(task: RoomTask): boolean {
-    const parent = task.parentTaskId ? this.book.get(task.parentTaskId)?.task : undefined;
-    return !!parent && isSplit(parent) && !!parent.split?.children.includes(task.id);
-  }
-
-  /** The split parent's one card, from its sub-Tasks' cards (`buildSplitCard`), in sub-Task creation order. */
-  private splitParentCard(task: RoomTask): WorkCard | undefined {
-    const kids = (task.split?.children ?? []).flatMap((id) => {
-      const t = this.book.get(id)?.task;
-      return t ? [t] : [];
-    });
-    if (kids.length === 0) return undefined;
-    const children = kids.map((t) => {
-      const input = t.handedTo ? this.cardInput(t, t.handedTo) : undefined;
-      return { task: t, card: input ? buildWorkCard({ ...input, version: 0 }) : undefined };
-    });
-    const askedBy = this.askedByOf(task);
-    return this.versioned(task.id, (version) => buildSplitCard({ task, askedBy, children, version }));
-  }
-
   /** Re-emits a split parent's card when a sub-Task's progress changed it (same rule as `flushAmbient`: skip equal versions). */
   private emitParentCard(projectId: string, parentId: string): void {
     try {
@@ -440,125 +306,14 @@ export class RoomTasks extends EventEmitter {
     }
   }
 
-  private cardInput(task: RoomTask, to: NonNullable<RoomTask["handedTo"]>) {
-    if (task.proposed) return undefined;
-    const { store, room } = this.o;
-    const duck = to.duckId ? store.duckRow(to.duckId) : store.duckBySession(to.sessionId);
-    const bare = to.turnId?.startsWith(`${to.sessionId}:`) ? to.turnId.slice(to.sessionId.length + 1) : to.turnId;
-    const settled = task.state === "done" || task.state === "dropped";
-    const cached = this.settledSteps.get(task.id);
-    const steps =
-      settled && cached && cached.at === task.updatedAt
-        ? cached.steps
-        : room.cardSteps(to.sessionId, { turnId: bare, since: task.createdAt }, settled ? task.updatedAt : undefined);
-    if (settled) this.settledSteps.set(task.id, { at: task.updatedAt, steps });
-    const askedBy = this.askedByOf(task);
-    const open = task.state === "working" || task.state === "blocked";
-    const request = open ? this.openRequestOf(to.sessionId) : null;
-    const facts = factsFromMilestones(task.milestones ?? []);
-    const live = this.isNewestOfChat(task) ? ((this.prSource ?? this.o.pullRequest)?.(to.sessionId) ?? null) : null;
-    const failed = task.state === "dropped" || task.state === "blocked" || !!task.needsYou;
-    const input = {
-      task,
-      askedBy,
-      duck: { duckId: duck?.id ?? to.duckId ?? "", name: duck?.name?.trim() || to.title, sessionId: to.sessionId },
-      steps,
-      request,
-      pr: live ?? facts.pr ?? null,
-      release: facts.release ?? null,
-      artifacts: task.state === "done" ? this.artifactsOf(task, to.sessionId) : [],
-      errorText: failed ? store.latestErrorText(to.sessionId) : null,
-      sessionTitle: store.getSession(to.sessionId)?.title ?? null,
-      outside: task.messageId.startsWith(OUTSIDE_POST_PREFIX),
-    };
-    return input;
-  }
-
-  /** The files this Task's Duck showed; a settled Task's are kept by its last update. */
-  private artifactsOf(task: RoomTask, sessionId: string): WorkArtifact[] {
-    const cached = this.settledArtifacts.get(task.id);
-    if (cached && cached.at === task.updatedAt) return cached.list;
-    const projectId = this.o.store.roomTaskRow(task.id)?.projectId;
-    if (!projectId || this.o.isPrivate?.(sessionId, projectId)) return [];
-    const list = artifactsOfTask(
-      task.id,
-      readShown(this.o.store.listShownArtifacts(projectId).filter((r) => r.sessionId === sessionId)),
-      this.shelfTasks(projectId),
-    );
-    this.settledArtifacts.set(task.id, { at: task.updatedAt, list });
-    return list;
-  }
-
-  /** The Tasks a Duck holds, as the Shelf reads them (PR and release from the git cache for a chat's newest, else the milestones). */
-  private shelfTasks(projectId: string): ShelfTask[] {
-    const all = this.o.store
-      .roomTaskRows(projectId)
-      .map((r) => JSON.parse(r.data) as RoomTask)
-      .filter((t) => t.handedTo && !t.proposed && !this.o.isPrivate?.(t.handedTo.sessionId, projectId));
-    const newest = new Map<string, string>();
-    for (const t of all) {
-      const sid = t.handedTo!.sessionId;
-      const cur = all.find((x) => x.id === newest.get(sid));
-      if (!cur || t.createdAt > cur.createdAt) newest.set(sid, t.id);
-    }
-    return all.map((t) => {
-      const sid = t.handedTo!.sessionId;
-      const facts = factsFromMilestones(t.milestones ?? []);
-      const live = newest.get(sid) === t.id ? (this.prSource ?? this.o.pullRequest)?.(sid) : null;
-      const pr = live ?? facts.pr;
-      return {
-        id: t.id,
-        title: t.title,
-        sessionId: sid,
-        createdAt: t.createdAt,
-        updatedAt: t.updatedAt,
-        ...(pr ? { pr: { number: pr.number, url: pr.url } } : {}),
-        ...(facts.release ? { release: facts.release } : {}),
-      };
-    });
-  }
-
   /** Room v3: what the Pond's Ducks made, newest first, each linked to its card (`room-shelf.ts`). */
   shelf(projectId: string): ShelfItem[] {
-    const rows = this.o.store.listShownArtifacts(projectId).filter((r) => !this.o.isPrivate?.(r.sessionId, projectId));
-    return buildShelf(readShown(rows), this.shelfTasks(projectId));
-  }
-
-  /** The Duck's newest open question or approval request, as the card shows it. */
-  private openRequestOf(sessionId: string): OpenRequestFact | null {
-    const r = this.o.store.openRequests(sessionId).at(-1);
-    if (!r) return null;
-    const m = momentOf(r);
-    return {
-      kind: m.kind,
-      requestId: r.id,
-      text: m.text,
-      ...(m.kind === "question" ? { options: m.options ?? [] } : {}),
-      ...(m.command ? { command: m.command } : {}),
-    };
+    return this.cards.shelf(projectId);
   }
 
   /** The fold line ("PR #214 merged") of the chat's newest Task when that Task is settled, for its sidebar caption. */
   settledCaption(sessionId: string): string | undefined {
-    const hit = this.captions.get(sessionId);
-    if (hit && this.now() - hit.at < CAPTION_MS) return hit.outcome;
-    const outcome = this.settledOutcome(sessionId);
-    this.captions.set(sessionId, { at: this.now(), outcome });
-    return outcome;
-  }
-
-  private settledOutcome(sessionId: string): string | undefined {
-    const s = this.o.store.getSession(sessionId);
-    const pond = s ? pondOf(this.o.store, s, { lenient: true }) : null;
-    if (!pond) return undefined;
-    const newest = this.o.store
-      .roomTaskRows(pond.id)
-      .filter((r) => r.data.includes(sessionId))
-      .map((r) => JSON.parse(r.data) as RoomTask)
-      .filter((t) => t.handedTo?.sessionId === sessionId)
-      .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-    if (!newest || (newest.state !== "done" && newest.state !== "dropped")) return undefined;
-    return this.item(newest).card?.outcome;
+    return this.cards.caption(sessionId);
   }
 
   /**
@@ -593,12 +348,10 @@ export class RoomTasks extends EventEmitter {
       const s = this.o.store.getSession(sessionId);
       const pond = s ? pondOf(this.o.store, s, { lenient: true }) : null;
       if (!pond) return;
-      for (const r of this.o.store.roomTaskRows(pond.id)) {
-        if (!r.data.includes(sessionId)) continue;
-        const t = JSON.parse(r.data) as RoomTask;
+      for (const t of this.cards.tasks(pond.id)) {
         if (t.state !== "working" || t.handedTo?.sessionId !== sessionId) continue;
         // A sub-Task has no card: its progress re-emits its parent's card, coalesced once per parent.
-        if (this.isSubTask(t)) {
+        if (this.cards.isSubTask(t)) {
           const parentId = t.parentTaskId!;
           this.throttle(parentId, () => this.emitParentCard(pond.id, parentId));
           continue;
@@ -694,17 +447,11 @@ export class RoomTasks extends EventEmitter {
         logger.warn("room direct mirror failed", { error: String(error) });
       }
     };
-    // A Duck's post joined (or made) its work card: the card changed, so the readers hear of it.
-    const onDuckCard = (f: { projectId: string; task: RoomTask }): void => {
-      this.emit("task", { projectId: f.projectId, task: this.item(f.task) });
-    };
     this.o.room.on("post", onPost);
-    this.o.room.on("duck-card", onDuckCard);
     host.on("event", onEvent);
     host.on("direct", onDirect);
     return () => {
       this.o.room.off("post", onPost);
-      this.o.room.off("duck-card", onDuckCard);
       host.off("event", onEvent);
       host.off("direct", onDirect);
     };
@@ -1296,7 +1043,7 @@ export class RoomTasks extends EventEmitter {
     const me = this.o.room.duckCandidates(projectId, TASK_MATCH_WINDOW_MS).find((c) => c.session?.id === session.id);
     if (!me) return [];
     const out: Array<{ task: RoomTask; why: string; score: number }> = [];
-    for (const task of this.list(projectId)) {
+    for (const task of this.cards.window(projectId)) {
       if (!offerable(task, session.id)) continue;
       const hit = this.score(
         me.duck,

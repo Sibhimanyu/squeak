@@ -8,30 +8,37 @@ import SwiftUI
 
 @MainActor @Observable
 final class PondRoomModel {
-    enum Phase: Equatable { case loading, ready, unavailable, failed, engineUpdating }
+    typealias Phase = RoomSession.Phase
 
     let projectId: String
     /// A Member's view of someone else's pond: `projectId` is the pond's id and the host answers from what the Owner's Mac published.
     let member: Bool
-    private(set) var feed = RoomFeed() { didSet { feedRevision &+= 1 } }
+    /// The Room's reads and its loading live in `RoomSession` (SqueakMacCore); the model forwards the state it draws.
+    @ObservationIgnored let session: RoomSession
+    var feed: RoomFeed {
+        get { session.feed }
+        set { session.feed = newValue }
+    }
     /// Bumped on every change to `feed`: the stamp the folded rows (`items`) are kept by.
-    private(set) var feedRevision = 0
+    var feedRevision: Int { session.feedRevision }
     /// The feed folded into rows, once per change of its inputs rather than once per body pass.
     @ObservationIgnored let items = RoomItemsCache()
     /// Member's view: the sentence shown while the Owner's Mac is not running; nil while it is.
-    private(set) var ownerOffline: String?
+    var ownerOffline: String? {
+        get { session.ownerOffline }
+        set { session.ownerOffline = newValue }
+    }
     /// Member's view: false when the Owner turned messaging off for this person.
-    private(set) var canPost = true
-    private(set) var phase: Phase = .loading
-    private(set) var loadingOlder = false
+    var canPost: Bool { session.canPost }
+    var phase: Phase { session.phase }
+    var loadingOlder: Bool { session.loadingOlder }
     /// Who is here and typing (19.6). No source feeds it on the Mac yet, so it stays empty and nothing draws.
     private(set) var signals = RoomSignals.empty
     /// The last earlier-page read failed; cleared when it is tried again.
-    private(set) var olderFailed = false
-    static let pageSize = 50
+    var olderFailed: Bool { session.olderFailed }
 
     /// Room v3: "While you were away" (nil until read, or from a host without the route), and its state for this visit.
-    private(set) var away: AwayDigest?
+    var away: AwayDigest? { session.away }
     var awayState = AwayState()
     /// A request to scroll to a work card and flash it (the Away header, a Duck's avatar, the rail's Shelf); the Room answers it.
     struct CardJump: Equatable { var target: String; var flash: String?; var n: Int }
@@ -60,9 +67,6 @@ final class PondRoomModel {
     private(set) var threadSending = false
     private(set) var threadError: String?
 
-    @ObservationIgnored private var running = false
-    @ObservationIgnored private var warming = false
-    @ObservationIgnored private var retryingLoad = false
     /// What the person is attaching to the next message; survives leaving the room and coming back.
     @ObservationIgnored let tray = RoomAttachmentTray()
     /// The attachments of a message still on its way, kept so Retry sends them again.
@@ -71,7 +75,10 @@ final class PondRoomModel {
     init(projectId: String, member: Bool = false) {
         self.projectId = projectId
         self.member = member
+        self.session = RoomSession(projectId: projectId, member: member)
         self.draft = ContainerDrafts.shared.draft(for: ContainerDrafts.room(projectId))
+        session.onReadState = { [weak self] state in self?.take(readState: state) }
+        session.onPost = { [weak self] post in self?.refreshFetched(post) }
     }
 
     /// When the Room was last read up to (ms), as it was when this visit began: the "3 new" divider sits before the first thing
@@ -106,10 +113,12 @@ final class PondRoomModel {
     }
 
     /// Reads the person's marker from the host; nothing changes where the host does not serve it (a Member, flag off).
-    func loadReadState(host: NativeHostClient) async { await loadReadState(client: client(host)) }
+    func loadReadState(host: NativeHostClient) async {
+        session.use(client(host))
+        await session.loadReadState()
+    }
 
-    private func loadReadState(client: RoomClient) async {
-        guard !member, let state = try? await client.readState(project: projectId) else { return }
+    private func take(readState state: RoomReadState) {
         readServed = true
         if let held = state.readUpTo { readUpTo = max(readUpTo ?? held, held) }
         if visitThroughSeq == nil { visitReadUpTo = readUpTo }
@@ -179,116 +188,32 @@ final class PondRoomModel {
 
     /// Reads the room, then follows its stream until the task is cancelled.
     func run(host: NativeHostClient) async {
-        guard !running else { return }
-        running = true
-        defer { running = false }
-        let client = client(host)
-        await initialRead(client)
-        await loadAway(client)
-        guard phase == .ready || phase == .failed || phase == .engineUpdating else { return }
-        for await event in client.events(project: projectId) {
-            switch event {
-            case .hello(let latest): await react(feed.hello(latestSeq: latest), client)
-            case .post(let p):
-                var f = feed
-                let effect = f.receive(p)
-                feed = f
-                refreshFetched(p)
-                await react(effect, client)
-            case .task(let j): feed.upsert(job: j)
-            case .thread(let t): feed.upsert(thread: t)
-            case .owner(let line): ownerOffline = RoomOwnerLine.streamed(line)
-            case .reconnected: await catchUp(client)
-            }
-        }
-    }
-
-    private func initialRead(_ client: RoomClient) async {
-        do {
-            guard let page = try await client.page(project: projectId, limit: Self.pageSize) else { phase = .unavailable; return }
-            var f = feed
-            f.apply(page: page, pageSize: Self.pageSize)
-            feed = f
-            if member { ownerOffline = page.ownerOffline; canPost = page.canPost }
-            await loadReadState(client: client)
-            phase = .ready
-        } catch {
-            phase = await EngineUpdateState.calmLine(after: error) == nil ? .failed : .engineUpdating
-            try? await Task.sleep(for: .seconds(3))
-            // A Try again may have read the Room while this waited.
-            if feed.loaded { phase = .ready; return }
-            if !Task.isCancelled { await initialRead(client) }
-        }
+        session.use(client(host))
+        await session.run()
     }
 
     /// What happened since the person last read (Room v3); nothing changes where the host does not serve it.
-    func loadAway(host: NativeHostClient) async { await loadAway(client(host)) }
-
-    private func loadAway(_ client: RoomClient) async {
-        guard let digest = try? await client.away(project: projectId) else { return }
-        away = digest
-    }
-
-    private func react(_ effect: RoomFeedEffect, _ client: RoomClient) async {
-        if case .refetch = effect { await catchUp(client) }
-    }
-
-    private func catchUp(_ client: RoomClient) async {
-        guard feed.loaded else { await initialRead(client); return }
-        guard let page = try? await client.page(project: projectId, since: feed.latestSeq) else { return }
-        var f = feed
-        f.apply(page: page)
-        feed = f
-        if member { ownerOffline = page.ownerOffline; canPost = page.canPost }
+    func loadAway(host: NativeHostClient) async {
+        session.use(client(host))
+        await session.loadAway()
     }
 
     /// Reads (or catches up) the room without following its stream, for the rail's Tasks list on a page that is not the Room.
     /// Does nothing while the Room page itself is following, which keeps the same feed current.
     func warm(host: NativeHostClient) async {
-        guard !running, !warming else { return }
-        warming = true
-        defer { warming = false }
-        let client = client(host)
-        if feed.loaded { await catchUp(client); return }
-        guard let page = try? await client.page(project: projectId, limit: Self.pageSize) else { return }
-        guard !running, !feed.loaded else { return }
-        var f = feed
-        f.apply(page: page, pageSize: Self.pageSize)
-        feed = f
-        if member { ownerOffline = page.ownerOffline; canPost = page.canPost }
-        phase = .ready
+        session.use(client(host))
+        await session.warm()
     }
 
-    /// Try again on a Room that failed to load: shows the skeleton and reads once now instead of waiting for the next
-    /// automatic attempt. A failure goes back to the failed state, which keeps retrying on its own.
+    /// Try again on a Room that failed to load (see `RoomSession.retryLoad`).
     func retryLoad(host: NativeHostClient) async {
-        guard phase == .failed || phase == .engineUpdating, !retryingLoad, !feed.loaded else { return }
-        retryingLoad = true
-        defer { retryingLoad = false }
-        let previous = phase
-        phase = .loading
-        do {
-            guard let page = try await client(host).page(project: projectId, limit: Self.pageSize) else { phase = .unavailable; return }
-            guard !feed.loaded else { phase = .ready; return }
-            var f = feed
-            f.apply(page: page, pageSize: Self.pageSize)
-            feed = f
-            if member { ownerOffline = page.ownerOffline; canPost = page.canPost }
-            phase = .ready
-        } catch {
-            phase = previous
-        }
+        session.use(client(host))
+        await session.retryLoad()
     }
 
     func loadOlder(host: NativeHostClient) async {
-        guard feed.hasMoreBefore, !loadingOlder, let before = feed.oldestSeq else { return }
-        loadingOlder = true
-        olderFailed = false
-        defer { loadingOlder = false }
-        guard let page = try? await client(host).page(project: projectId, before: before, limit: Self.pageSize) else { olderFailed = true; return }
-        var f = feed
-        f.prepend(page: page, pageSize: Self.pageSize)
-        feed = f
+        session.use(client(host))
+        await session.loadOlder()
     }
 
     // MARK: Threads and reactions (19.5)

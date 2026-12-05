@@ -5,12 +5,10 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ChatStarter, newestClaude, planStart, type StartAnswer } from "./chat-starter.js";
-import { SessionHost, type CreateSpec } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
+import { newestClaude, planStart, type StartAnswer } from "./chat-starter.js";
+import { composeForTest } from "../test-support/compose.js";
+import type { CreateSpec } from "./host.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 
 // Every git launch can stall ~3 s on this Mac (endpoint security), so these get room.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -42,21 +40,23 @@ async function start() {
   git(repo, "commit", "-q", "-m", "first");
   const notes = path.join(dir, "notes");
   fs.mkdirSync(notes);
-  const store = new NativeStore(":memory:");
-  const host = new SessionHost({
-    store,
-    runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
-      canSteer: false,
-      send: async () => h.onStatus("working"),
-      steer: async () => false,
-      interrupt: async () => {},
-      setPermissionMode: async () => {},
-      close: async () => {},
-    }),
-  });
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") });
   const tokenPath = path.join(dir, "hook-token");
-  const server = new NativeServer({ host, store, workspaces, tokenPath, port: 0, routines: false });
+  const { store, host, workspaces, server } = composeForTest({
+    dir,
+    tokenPath,
+    routines: false,
+    host: {
+      runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
+        canSteer: false,
+        send: async () => h.onStatus("working"),
+        steer: async () => false,
+        interrupt: async () => {},
+        setPermissionMode: async () => {},
+        close: async () => {},
+      }),
+    },
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+  });
   const port = await server.start();
   const token = fs.readFileSync(tokenPath, "utf8").trim();
   stops.push(async () => {
@@ -288,30 +288,24 @@ describe("Duck roles (22.7): a start takes a role", () => {
     const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "roles-start-")));
     const folder = path.join(dir, "notes");
     fs.mkdirSync(path.join(folder, ".squeak", "roles"), { recursive: true });
-    const store = new NativeStore(":memory:");
-    const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") });
+    const { store, workspaces, host, starter } = composeForTest({
+      dir,
+      routines: false,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
+    });
     const pond = workspaces.addProject(folder);
     const created: CreateSpec[] = [];
-    const host = {
-      create: async (spec: CreateSpec) => {
-        created.push(spec);
-        return store.createSession({
-          cwd: spec.cwd,
-          agent: spec.agent,
-          model: spec.model,
-          permissionMode: "default",
-          ...(spec.roleName ? { roleName: spec.roleName, roleTools: spec.roleTools ?? [] } : {}),
-        });
-      },
-    };
-    const starter = new ChatStarter({
-      store,
-      host,
-      workspaces,
-      placement: {} as never,
-      room: { candidates: () => [] },
-      supportDir: dir,
-    });
+    // The starter calls the host lazily: a stand-in `create` records what a start asks for.
+    host.create = (async (spec: CreateSpec) => {
+      created.push(spec);
+      return store.createSession({
+        cwd: spec.cwd,
+        agent: spec.agent,
+        model: spec.model,
+        permissionMode: "default",
+        ...(spec.roleName ? { roleName: spec.roleName, roleTools: spec.roleTools ?? [] } : {}),
+      });
+    }) as never;
     const write = (file: string, text: string) => fs.writeFileSync(path.join(folder, ".squeak", "roles", file), text);
     return { starter, pond, created, write, store };
   }

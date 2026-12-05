@@ -14,10 +14,8 @@ import {
   scanArtifactFolder,
   type ArtifactItem,
 } from "./artifacts.js";
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -238,16 +236,17 @@ describe("Artifacts watching", () => {
 describe("show records and the route", () => {
   it("records a show call and serves it, token-gated with no CORS header", async () => {
     const dir = tmp("art-srv-");
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({ store } as any);
     const tokenPath = path.join(dir, "hook-token");
-    const srv = new NativeServer({
-      host,
+    const {
       store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+      host,
+      server: srv,
+      tools,
+    } = composeForTest({
+      dir,
       tokenPath,
-      port: 0,
       heartbeatMs: 40,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     open.push(async () => {
@@ -258,7 +257,7 @@ describe("show records and the route", () => {
     const project = store.createProject({ name: "app", rootPath: root, defaultBranch: "main", kind: "folder" });
     const s = store.createSession({ cwd: root, agent: "claude", model: "m", permissionMode: "default", title: "A" });
     fs.writeFileSync(path.join(root, "out.html"), "<h1>x</h1>");
-    const res = await handleMcpMessage((srv as any).tools, s.id, {
+    const res = await handleMcpMessage(tools, s.id, {
       jsonrpc: "2.0",
       id: 1,
       method: "tools/call",
@@ -297,7 +296,7 @@ describe("show records and the route", () => {
     })();
     await waitFor(() => text.includes("event: hello"));
     fs.writeFileSync(path.join(root, "second.html"), "<h1>y</h1>");
-    await handleMcpMessage((srv as any).tools, s.id, {
+    await handleMcpMessage(tools, s.id, {
       jsonrpc: "2.0",
       id: 2,
       method: "tools/call",

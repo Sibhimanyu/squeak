@@ -6,11 +6,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { SessionHost, type HostEvent } from "./host.js";
-import { NativeServer } from "./server.js";
+import { composeForTest } from "../test-support/compose.js";
 import { NativeStore } from "./store.js";
 import { TimelineProjector, type TimelineEvent } from "./timeline.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 
 const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
 const spec = { cwd: "/w", agent: "claude" as const, model: "m", permissionMode: "default" };
@@ -451,30 +450,26 @@ afterEach(async () => {
 
 async function start(): Promise<Harness> {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "timeline-srv-"));
-  const store = new NativeStore(":memory:");
   const hooks: RunnerHooks[] = [];
-  const host = new SessionHost({
-    store,
-    runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => {
-      hooks.push(h);
-      return {
-        canSteer: false,
-        send: async () => h.onStatus("working"),
-        steer: async () => false,
-        interrupt: async () => {},
-        setPermissionMode: async () => {},
-        close: async () => {},
-      };
-    },
-  });
   const tokenPath = path.join(dir, "hook-token");
-  const server = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+  const { store, host, server } = composeForTest({
+    dir,
     tokenPath,
-    port: 0,
     heartbeatMs: 50,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    host: {
+      runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => {
+        hooks.push(h);
+        return {
+          canSteer: false,
+          send: async () => h.onStatus("working"),
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        };
+      },
+    },
   });
   const port = await server.start();
   const h: Harness = {

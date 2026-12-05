@@ -8,6 +8,7 @@ import { hasRole, isGrantableRole, isOwnerMember, isViewerMember } from "./pond-
 import type { AnnouncedInvites } from "./pond-people.js";
 import type { InviteRecord } from "./invites-port.js";
 import type { PondRelay, TokenScope } from "./relay.js";
+import { offlineWrite } from "./writes.js";
 import type { HeldToken, Identity, LocalPond } from "./service.js";
 import {
   FlotillaError,
@@ -158,7 +159,11 @@ export class Membership {
   }
 
   /** Removes a member and rotates the pond key: a new key goes only to those who remain. */
-  async removeMember(pondId: string, memberId: string): Promise<void> {
+  removeMember(pondId: string, memberId: string): Promise<void> {
+    return offlineWrite(() => this.removeMemberNow(pondId, memberId));
+  }
+
+  private async removeMemberNow(pondId: string, memberId: string): Promise<void> {
     await this.host.endings.removeMember(pondId, memberId);
   }
 
@@ -167,7 +172,11 @@ export class Membership {
    * stale or guessed id removes nobody. A member's last device is the member: that is `removeMember`. Otherwise the device's
    * token ends, it gets a "removed" note, the member document drops it, and the pond key rotates so it opens nothing new.
    */
-  async removeDevice(pondId: string, memberId: string, deviceKeyId: string): Promise<void> {
+  removeDevice(pondId: string, memberId: string, deviceKeyId: string): Promise<void> {
+    return offlineWrite(() => this.removeDeviceNow(pondId, memberId, deviceKeyId));
+  }
+
+  private async removeDeviceNow(pondId: string, memberId: string, deviceKeyId: string): Promise<void> {
     const pond = this.host.activePond(pondId);
     this.host.allow(pond, "remove-member", {}, "Only an owner can remove a member.");
     const member = (await this.host.members(pond)).get(memberId);
@@ -544,7 +553,11 @@ export class Membership {
   }
 
   /** Owner: a member becomes a viewer or a member. Their member document is signed again; the key does not change. */
-  async changeRole(pondId: string, memberId: string, role: Role): Promise<void> {
+  changeRole(pondId: string, memberId: string, role: Role): Promise<void> {
+    return offlineWrite(() => this.changeRoleNow(pondId, memberId, role));
+  }
+
+  private async changeRoleNow(pondId: string, memberId: string, role: Role): Promise<void> {
     const pond = this.host.activePond(pondId);
     this.host.allow(pond, "change-role", {}, "Only an owner can change a role.");
     if (!isGrantableRole(role)) throw new FlotillaError("A role is member or viewer.");
@@ -564,12 +577,20 @@ export class Membership {
   }
 
   /** A Member leaves; safe from any surface (a Pond already gone is a plain 404, an Owner is refused with a sentence). */
-  async leave(pondId: string): Promise<void> {
+  leave(pondId: string): Promise<void> {
+    return offlineWrite(() => this.leaveNow(pondId));
+  }
+
+  private async leaveNow(pondId: string): Promise<void> {
     await this.host.endings.end(pondId, "leave");
   }
 
   /** Owner only: a new pond key sealed to every current member, whose old tokens are ended and issued again. */
-  async rotateKey(pondId: string): Promise<void> {
+  rotateKey(pondId: string): Promise<void> {
+    return offlineWrite(() => this.rotateKeyNow(pondId));
+  }
+
+  private async rotateKeyNow(pondId: string): Promise<void> {
     const pond = this.host.activePond(pondId);
     if (!this.host.standing(pond).owner) throw new FlotillaError("Only an owner can change the pond key.", 403);
     if (pond.local) throw new FlotillaError(LOCAL_ONLY, 409);

@@ -6,17 +6,12 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TOOLS } from "./agent-tools.js";
-import { SessionHost } from "./host.js";
 import { OnDeviceFinishWriter } from "./on-device.js";
-import { Room } from "./room.js";
 import { cleanFinish, FINISH_ID_PREFIX, writeFinish, type FinishWriterPort } from "./room-finish.js";
-import { RoomTasks } from "./room-tasks.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
 import { TimelineLog } from "./timeline-log.js";
 import { buildThreadContext } from "./thread-context.js";
 import type { SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 import { rawDbForTests } from "./store-test-support.js";
 
 const open: (() => Promise<void>)[] = [];
@@ -29,25 +24,25 @@ const iso = (minAgo: number): string => new Date(Date.now() - minAgo * 60_000).t
 const ms = (minAgo: number): number => Date.now() - minAgo * 60_000;
 
 function rig(writers?: FinishWriterPort[]) {
-  const store = new NativeStore(":memory:");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feed-"));
+  const sent: string[] = [];
+  const { store, room, tasks } = composeForTest({
+    dir,
+    room: { ownerName: () => "Sam" },
+    tasks: {
+      send: async (_id, text) => void sent.push(text),
+      newThread: async (_p, _t, title) => chat(title),
+      settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
+      call: async () => '{"job":false,"text":""}',
+      ...(writers ? { finishWriters: writers } : {}),
+    },
+  });
   const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
-  const room = new Room({ store, ownerName: () => "Sam" });
-  const chat = (title: string): SessionRow => {
+  function chat(title: string): SessionRow {
     const s = store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title });
     store.updateDuck(store.duckForSession(s.id, project.id)!.id, { name: title });
     return s;
-  };
-  const sent: string[] = [];
-  const tasks = new RoomTasks({
-    store,
-    room,
-    send: async (_id, text) => void sent.push(text),
-    newThread: async (_p, _t, title) => chat(title),
-    settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
-    ...(writers ? { finishWriters: writers } : {}),
-  });
+  }
   const log = new TimelineLog(rawDbForTests(store));
   const turn = (s: SessionRow, turnId: string, startMin: number, end?: { min: number; reply: string }) => {
     log.append(s.id, {
@@ -320,15 +315,15 @@ describe("Ducks are told to write their Room message", () => {
 describe("open at turn", () => {
   it("GET /native/sessions/:id/turns/:turnId says where the turn starts in the Duck's timeline", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feed-srv-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({ store } as never);
     const tokenPath = path.join(dir, "hook-token");
-    const srv = new NativeServer({
-      host,
+    const {
       store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+      host,
+      server: srv,
+    } = composeForTest({
+      dir,
       tokenPath,
-      port: 0,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     open.push(async () => {

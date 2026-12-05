@@ -32,6 +32,7 @@ final class AppModel {
     var permissionSheet: PermissionKind?
     let broker: Broker
     /// Squeak's own chats: the session host's client and controls (AppModel+Native.swift).
+    @ObservationIgnored lazy var duckOpener = DuckOpener(host: self, mounts: PondPanStore.mounts)
     @ObservationIgnored lazy var nativeHost = NativeHostClient.beside(client)
     @ObservationIgnored lazy var nativeAdapter = NativeAdapter(host: nativeHost, daemon: client)
     let native = NativeChatModel()
@@ -235,9 +236,10 @@ final class AppModel {
     private(set) var optimistic: [SessionKey: OptimisticWork] = [:] { didSet { overlayCache.invalidate(); inputsChanged() } }
     /// The open chat's transcript without the steers still waiting to be taken in: those are cards in the queue stack.
     var displayMessages: [ChatMessage] {
-        let key = DisplayKey(generation: messagesGeneration, chat: lastChat, native: native.key == lastChat, pending: native.pending)
+        let held = lastChat.flatMap { native.followers[$0] }
+        let key = DisplayKey(generation: messagesGeneration, chat: lastChat, native: held != nil, pending: held?.pending ?? NativePendingStack())
         if let c = displayCache, c.key == key { return c.value }
-        let value = key.native ? native.pending.visible(messages) : messages
+        let value = key.native ? key.pending.visible(messages) : messages
         displayCache = (key, value)
         return value
     }
@@ -678,7 +680,7 @@ final class AppModel {
             guard settings.notificationsEnabled else { return }
             // A Squeak-run chat's needs-you notification: never for the chat in the front window, once per request.
             if session(n.key)?.source == .squeak, n.kind == .blocked || n.kind == .question || n.kind == .plan {
-                let request = (n.key == native.key ? native.card?.id : nil) ?? n.id
+                let request = native.followers[n.key]?.card?.id ?? n.id
                 guard nativeNotifyGate.admit(requestId: request, frontmost: displayed) else { return }
             } else if displayed { return }
             // Off the event loop: a slow transcript read must not hold up the next event.
@@ -759,7 +761,7 @@ final class AppModel {
     /// The session with the host's record of its background work folded in while it is the open Squeak chat: the same
     /// source the composer bar reads, so the sidebar and tabs agree with it.
     func withHostBackground(_ s: HostSession) -> HostSession {
-        guard s.source == .squeak, native.key == s.key, let info = native.info else { return s }
+        guard s.source == .squeak, let info = native.followers[s.key]?.info else { return s }
         var s = s
         if s.ducklings == nil { s.ducklings = info.ducklings }
         if s.backgroundCount == nil { s.backgroundCount = info.backgroundCount }
@@ -1389,7 +1391,7 @@ final class AppModel {
         switch place {
         case .home: WorkbenchNav.goHome(self)
         case .chat(let key):
-            if session(key) != nil { openChat(key, from: "backForward") } else { WorkbenchNav.goHome(self) }
+            if session(key) != nil { openDuck(key, from: "backForward") } else { WorkbenchNav.goHome(self) }
         case .pondHome, .pondThread, .pondSettings, .archived, .usage, .artifact:
             location = place
         case .compose(let page, let pond, let workspace):
@@ -1411,7 +1413,7 @@ final class AppModel {
     /// (the backstop for any call site that still names a Duck's key). Every other chat (a Claude Code or Codex add-on session,
     /// Other) keeps the plain chat page. `nil` shows the Dashboard.
     func select(_ key: SessionKey?) {
-        if let key, let s = session(key), isDuckChat(s) { openDuck(s, from: "select"); return }
+        if let key, let s = session(key), isDuckChat(s) { openDuck(key, from: "select"); return }
         selectChatPage(key)
     }
 
@@ -1484,8 +1486,8 @@ final class AppModel {
         paging = EarlierPaging()
         // A Squeak chat's feed is the host's timeline: what this Mac held of it paints at once, so opening a chat is never a swap.
         if let key, usesTimeline(key) { showCachedTimeline(key) }
-        // A chat some place already follows (mounted hidden under a page, or just zoomed out of) takes what its follow holds now.
-        if let key, usesTimeline(key), !demoMode, let held = native.followers.live(for: key) { adoptFollowed(key, held) }
+        // A chat some place already holds (mounted hidden under a page, or just zoomed out of) shows what its view holds now.
+        if let key, usesTimeline(key), !demoMode, native.followers[key] != nil { showTimeline(key) }
         AppLog.timing("chat load \(Self.openState(self, key ?? SessionKey(provider: "", workspaceId: nil, hostSessionId: "-")))")
         if demoMode {
             transcriptReadKey = key; activityReadKey = key
@@ -2058,21 +2060,22 @@ final class AppModel {
         if !midTurn { beginOptimistic(key, native: target?.source == .squeak, answeringBlocked: target?.isBlockedOnAsk == true) }
         // The watchdog and the timings start at the press, not once the POST has come back.
         let sentAtPress = ContinuousClock.now
-        if target?.source == .squeak, native.key == key {
-            native.live?.sendPressed(at: sentAtPress)
+        let chat = native.followers[key]
+        if target?.source == .squeak, let chat {
+            chat.sendPressed(at: sentAtPress)
             AppLog.timing("send pressed")
         }
         // What this press draws is decided in the core (PressLedger): a timeline row, a local card or an add-on's queue
         // card, each only "just pressed, not confirmed" until the host answers.
-        let onTimeline = usesTimeline(key) && native.key == key
+        let onTimeline = usesTimeline(key) && chat != nil
         let addonWorking = session(key).map { hostProviders.contains($0.key.provider) && $0.isTurnInFlight } ?? false
         let plan = pressLedger.press(
             PressLedger.Context(
-                mode: mode, midTurn: midTurn, isOpenSqueakChat: target?.source == .squeak && native.key == key,
+                mode: mode, midTurn: midTurn, isOpenSqueakChat: target?.source == .squeak && chat != nil,
                 onTimeline: onTimeline, addonHostWorking: addonWorking, clearsDraft: clearsDraft))
         let clientId = plan.nonce
         let localCard: String? = plan.localCard ? UUID().uuidString : nil
-        if let localCard { native.updatePending { $0.beginLocal(id: localCard, text: trimmed, steer: mode == .steer, at: Date()) } }
+        if let localCard { chat?.updatePending { $0.beginLocal(id: localCard, text: trimmed, steer: mode == .steer, at: Date()) } }
         var card: (store: QueueStore, id: String)?
         if plan.queueCard {
             let store = queueStore(for: key.hostSessionId)
@@ -2082,7 +2085,7 @@ final class AppModel {
         let result = await broker.send(trimmed, to: key, clientId: clientId, mode: mode, answersTurn: turn, echoes: plan.echoes, keepsDraft: !clearsDraft)
         let settled = pressLedger.settle(clientId, result)
         if let localCard, case .settle(let accepted, let queued) = settled.localCard {
-            native.updatePending { $0.settleLocal(id: localCard, accepted: accepted, queued: queued) }
+            native.followers[key]?.updatePending { $0.settleLocal(id: localCard, accepted: accepted, queued: queued) }
             if settled.refreshPending, let s = target { await refreshNativePending(s) }
         }
         // A chat that sat in Main moved to its own branch with this message: open the new chat.
@@ -2121,11 +2124,11 @@ final class AppModel {
 
     func beginOptimistic(_ key: SessionKey, native isNative: Bool, answeringBlocked: Bool = false) {
         guard optimistic[key]?.isStarted != true else {
-            noteOptimistic(key) { $0.begin(at: Date(), baselineSeq: isNative && native.key == key ? native.lastSeq : nil, answeringBlocked: answeringBlocked) }
+            noteOptimistic(key) { $0.begin(at: Date(), baselineSeq: isNative ? native.followers[key]?.lastSeq : nil, answeringBlocked: answeringBlocked) }
             return
         }
         var work = OptimisticWork()
-        work.begin(at: Date(), baselineSeq: isNative && native.key == key ? native.lastSeq : nil, answeringBlocked: answeringBlocked)
+        work.begin(at: Date(), baselineSeq: isNative ? native.followers[key]?.lastSeq : nil, answeringBlocked: answeringBlocked)
         optimistic[key] = work
         // Nothing else re-draws at the cap: take it back then.
         Task { [weak self] in
@@ -2308,7 +2311,7 @@ final class AppModel {
 
     func open(_ key: SessionKey) {
         dismissMenuBar?()
-        openChat(key, from: "open")
+        openDuck(key, from: "open")
         showConversationWindow()
     }
 
@@ -2416,7 +2419,7 @@ final class AppModel {
         guard let marker = marker?.usable(currentVersion: current), marker.window != .none else { return }
         let place = marker.restoredLocation
         if let place, !place.isSettings, place.composePage == nil { restoreLocation(place) }
-        else if marker.window == .settings, let raw = marker.session, let key = SessionKey(stringValue: raw) { openChat(key, from: "restore") }
+        else if marker.window == .settings, let raw = marker.session, let key = SessionKey(stringValue: raw) { openDuck(key, from: "restore") }
         // The window action is wired by the menu-bar label a moment after launch.
         for _ in 0..<20 where openConversationWindow == nil { try? await Task.sleep(for: .milliseconds(100)) }
         switch marker.window {
@@ -2431,7 +2434,7 @@ final class AppModel {
     /// Puts a saved location back (a chat, a pond page, Usage); pages that need their own state to exist are not restored.
     private func restoreLocation(_ place: WorkbenchLocation) {
         switch place {
-        case .chat(let key): openChat(key, from: "restore")
+        case .chat(let key): openDuck(key, from: "restore")
         case .home: break
         default: location = place
         }
@@ -2522,10 +2525,8 @@ extension AppModel {
         return session(key)?.source == .squeak
     }
 
-    /// The timeline a chat shows: the live one when it is the open chat, else what this Mac last held.
-    func timeline(for key: SessionKey) -> TurnTimeline {
-        native.key == key ? native.timeline : (native.timelineCache[key] ?? TurnTimeline())
-    }
+    /// The timeline a chat shows: its view's while a place holds it, else what this Mac last held.
+    func timeline(for key: SessionKey) -> TurnTimeline { native.followers.timeline(for: key) }
 
     /// What this Mac last held of a chat's log, shown while the chat opens (nothing is applied to the live timeline).
     func showCachedTimeline(_ key: SessionKey) {
@@ -2538,7 +2539,7 @@ extension AppModel {
     /// Puts the open timeline where the screens read it: messages, each turn's steps and the current turn's, paging.
     /// Every one is written only when it changed, so a refresh with nothing new redraws nothing.
     func showTimeline(_ key: SessionKey, markRead: Bool = true) {
-        guard key == lastChat, native.key == key, let sync = native.sync else { return }
+        guard key == lastChat, let sync = native.followers[key]?.sync else { return }
         let shown = sync.presentation(now: Date())
         _ = publishIfChanged(self, \.messages, shown.messages)
         _ = publishIfChanged(self, \.turnWork, shown.turnWork)
@@ -2551,39 +2552,20 @@ extension AppModel {
         }
     }
 
-    /// What the open chat's `ChatSync` changed, published where the screens read it.
-    func publishTimeline(_ change: ChatSync.Change, of sync: ChatSync) {
-        switch change {
-        case .delta: native.stream.push(sync.streamingText)
-        case .timeline, .event:
-            native.timeline = sync.timeline
-            if native.details != sync.details { native.details = sync.details }
-            if change == .event { native.stream.push(sync.streamingText, force: true) }
-            showTimeline(sync.key)
-        }
-    }
-
     /// A press of Send on an idle chat: its row exists before anything is sent.
     func timelineSendPressed(_ key: SessionKey, nonce: UUID, text: String, midTurn: Bool = false, steer: Bool = false) {
-        guard usesTimeline(key), native.key == key else { return }
-        native.sync?.sendPressed(nonce: nonce, text: text, midTurn: midTurn, steer: steer)
+        guard usesTimeline(key) else { return }
+        native.followers[key]?.rowPressed(nonce: nonce, text: text, midTurn: midTurn, steer: steer)
     }
 
     func timelineSendFailed(_ key: SessionKey, nonce: UUID, reason: String) {
-        guard native.key == key else { return }
-        native.sync?.sendFailed(nonce: nonce, reason: reason)
+        native.followers[key]?.sendFailed(nonce: nonce, reason: reason)
     }
 
-    func timelineDiscard(_ key: SessionKey, id: String) {
-        guard native.key == key else { return }
-        native.sync?.discard(id: id)
-    }
+    func timelineDiscard(_ key: SessionKey, id: String) { native.followers[key]?.discard(id: id) }
 
     /// The next older page of turns, placed above without moving what is shown.
-    func loadEarlierTurns(_ key: SessionKey) {
-        guard native.key == key else { return }
-        native.sync?.loadEarlier()
-    }
+    func loadEarlierTurns(_ key: SessionKey) { native.followers[key]?.loadEarlier() }
 }
 
 /// Resumes a continuation exactly once, from whichever of two tasks gets there first.

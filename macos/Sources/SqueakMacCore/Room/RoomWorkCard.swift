@@ -283,6 +283,8 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
     public var children: [WorkChild]
     /// The child Task the open question or approval belongs to (`moment.taskId`); nil: the card's own Task.
     public var momentTaskId: String?
+    /// The daemon's verdict that the card is settled (an outcome and nothing left to decide); nil from a daemon that does not send it.
+    public var settled: Bool?
 
     /// The Task a press on this card's moment acts on: the child it belongs to, else the card's own.
     public var actTaskId: String { momentTaskId ?? id }
@@ -291,16 +293,16 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
         id: String, postId: String, title: String, askedBy: WorkPerson, duck: WorkDuck, status: WorkCardStatus, stepCount: Int = 0,
         currentStep: String? = nil, files: [WorkFile] = [], startedAt: Int64 = 0, endedAt: Int64? = nil, moment: WorkMoment? = nil,
         decisions: [WorkDecision] = [], outcome: String? = nil, version: Int = 1, artifacts: [WorkArtifact] = [],
-        children: [WorkChild] = [], momentTaskId: String? = nil
+        children: [WorkChild] = [], momentTaskId: String? = nil, settled: Bool? = nil
     ) {
-        self.children = children; self.momentTaskId = momentTaskId
+        self.children = children; self.momentTaskId = momentTaskId; self.settled = settled
         self.id = id; self.postId = postId; self.title = title; self.askedBy = askedBy; self.duck = duck; self.status = status
         self.stepCount = stepCount; self.currentStep = currentStep; self.files = files; self.startedAt = startedAt; self.endedAt = endedAt
         self.moment = moment; self.decisions = decisions; self.outcome = outcome; self.version = version; self.artifacts = artifacts
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, postId, title, askedBy, duck, status, stepCount, currentStep, files, startedAt, endedAt, moment, decisions, outcome, version, children
+        case id, postId, title, askedBy, duck, status, stepCount, currentStep, files, startedAt, endedAt, moment, decisions, outcome, version, children, settled
     }
 
     public init(from decoder: Decoder) throws {
@@ -320,6 +322,7 @@ public struct WorkCard: Sendable, Equatable, Decodable, Identifiable {
         decisions = ((try? c.decode([WorkWire.Lenient<WorkDecision>].self, forKey: .decisions)) ?? []).compactMap(\.value)
         outcome = (try? c.decode(String.self, forKey: .outcome)).flatMap { $0.isEmpty ? nil : $0 }
         version = (try? c.decode(Int.self, forKey: .version)) ?? 0
+        settled = try? c.decode(Bool.self, forKey: .settled)
         children = ((try? c.decode([WorkWire.Lenient<WorkChild>].self, forKey: .children)) ?? []).compactMap(\.value)
         // `moment.taskId` of a question or approval: read apart from the moment so its cases stay as they were.
         if let m = try? c.nestedContainer(keyedBy: ArtifactKeys.self, forKey: .moment) {

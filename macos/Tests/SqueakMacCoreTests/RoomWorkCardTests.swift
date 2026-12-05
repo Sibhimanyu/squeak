@@ -411,6 +411,34 @@ struct WorkCardFoldTests {
         #expect(!WorkCardPresentation.isSettled(failed))
     }
 
+    /// The daemon decides "settled" and sends it: the Mac draws the field, whatever its own rule would say. Only a card with
+    /// no field (an older daemon) falls back to the old rule.
+    @Test func settledIsDrawnFromTheFieldAndFallsBackOnlyWhenAbsent() throws {
+        var openPR = card(status: .done, moment: .result(pr: .init(number: 2, url: "", state: .open), diffstat: nil, tests: nil, release: nil, summary: nil, shipped: nil), outcome: "Done")
+        #expect(!WorkCardPresentation.isSettled(openPR))  // absent: the old rule says it is still open
+        openPR.settled = true
+        #expect(WorkCardPresentation.isSettled(openPR))  // the field wins over the old rule
+        var merged = landed("a", ended: 5)
+        merged.settled = false
+        #expect(!WorkCardPresentation.isSettled(merged))  // and the other way round
+        let base = #"{"id":"t","postId":"p","title":"x","status":"done","duck":{"duckId":"d","name":"Pip","sessionId":"s"},"outcome":"Done","version":3"#
+        let sent = try JSONDecoder().decode(WorkCard.self, from: Data((base + #","settled":false}"#).utf8))
+        #expect(sent.settled == false && !WorkCardPresentation.isSettled(sent))
+        let older = try JSONDecoder().decode(WorkCard.self, from: Data((base + "}").utf8))
+        #expect(older.settled == nil && WorkCardPresentation.isSettled(older))
+    }
+
+    /// The fixture is what the daemon sends: every card carries `settled`, and the old rule agrees with it (one definition, two readers).
+    @Test func theDaemonsSettledAgreesWithTheFallbackRuleOnEveryFixtureCard() throws {
+        for card in try fixtureTasks().compactMap(\.card) {
+            let sent = try #require(card.settled)
+            var bare = card
+            bare.settled = nil
+            #expect(WorkCardPresentation.isSettled(bare) == sent, "\(card.id)")
+            #expect(WorkCardPresentation.isSettled(card) == sent, "\(card.id)")
+        }
+    }
+
     @Test func settledCardsFoldExceptTheNewestUnread() {
         let items = [row(landed("old", ended: 100)), row(landed("mid", ended: 200)), row(landed("new", ended: 300)), row(card("live"))]
         // Seen up to 150: "mid" and "new" are unread; the newest of them stays open, the rest fold.

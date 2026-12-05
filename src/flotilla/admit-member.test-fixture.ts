@@ -11,7 +11,11 @@ import type { MemberDoc, Role } from "./types.js";
  */
 interface Inside {
   pondsFile: { data: { ponds: Record<string, Record<string, unknown>> }; save(): void };
-  prepareFirstInvite(pondId: string): Promise<void>;
+  invites: { prepareFirstInvite(pondId: string): Promise<void> };
+  membership: {
+    tokenFor(pond: unknown, member: MemberDoc): Promise<{ value: string; expiresAt: number } | undefined>;
+    sendKeyTo(pond: unknown, member: MemberDoc): Promise<void>;
+  };
   pond(id: string): Record<string, unknown> & {
     ownerKey: string;
     name: string;
@@ -19,8 +23,6 @@ interface Inside {
     keys: Record<string, string>;
     current: number;
   };
-  tokenFor(pond: unknown, member: MemberDoc): Promise<{ value: string; expiresAt: number } | undefined>;
-  sendKeyTo(pond: unknown, member: MemberDoc): Promise<void>;
   writeMember(pond: unknown, member: MemberDoc): Promise<void>;
   indexAccounts(pond: unknown, add: string[], remove: string[]): Promise<void>;
   accountLabel(): string;
@@ -41,7 +43,7 @@ export async function admitMember(
   // Pond whose Owner set none keeps them here. A test of the Room-first defaults sets its own policy before admitting.
   if (!o.pond(pondId).policy) await owner.setPolicy(pondId, { reachDucks: "direct", startDucks: "members" });
   // The first person in a Pond: it is published and the Ducks shared so far become Private (what the Owner's first invite did).
-  await o.prepareFirstInvite(pondId);
+  await o.invites.prepareFirstInvite(pondId);
   const pond = o.pond(pondId);
   const who = member.me;
   const email = m.accountEmail();
@@ -56,8 +58,8 @@ export async function admitMember(
     ...(who.nest === null ? { client: "web" as const } : {}),
     addedAt: Date.now(),
   };
-  const token = await o.tokenFor(pond, doc);
-  await o.sendKeyTo(pond, doc);
+  const token = await o.membership.tokenFor(pond, doc);
+  await o.membership.sendKeyTo(pond, doc);
   await o.writeMember(pond, doc);
   if (account) await o.indexAccounts(pond, [account.id], []).catch(() => undefined);
   await owner.ripple(pondId, "joined", { id: doc.id, name: doc.name }, "joined").catch(() => undefined);

@@ -7,7 +7,8 @@ import { IDEMPOTENCY_KEY } from "../shared/pond-wire.js";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { Room } from "../native/room.js";
-import { RoomTasks } from "../native/room-tasks.js";
+import type { DecidePorts } from "../native/room-task-decide.js";
+import { RoomTasks, type RoomTask } from "../native/room-tasks.js";
 import { NativeStore } from "../native/store.js";
 import type { SessionRow } from "../native/types.js";
 import { randomId, sealAt, signedText, signText } from "./crypto.js";
@@ -74,6 +75,7 @@ function ownerHost(service: FlotillaService, deliver?: (sessionId: string, text:
   dirs.push(folder);
   const project = store.createProject({ name: "site", rootPath: folder, defaultBranch: "main", kind: "folder" });
   const room = new Room({ store, ownerName: () => "Sibhi", now: () => clock.now, ...(deliver ? { deliver } : {}) });
+  const ports: DecidePorts = {};
   const tasks = new RoomTasks({
     store,
     room,
@@ -83,10 +85,11 @@ function ownerHost(service: FlotillaService, deliver?: (sessionId: string, text:
     call: async () => '{"job":false,"text":""}',
     enabled: () => false,
     now: () => clock.now,
+    decisionPorts: () => ports,
   });
   const sync = new RoomSync({ service, room, tasks, store, now: () => clock.now, debounceMs: 1 });
   sync.start();
-  return { store, project, room, tasks, sync };
+  return { store, project, room, tasks, sync, ports };
 }
 
 async function admit(owner: Mac, pondId: string, who: Mac, role: "member" | "viewer" = "member") {
@@ -288,7 +291,7 @@ describe("the Room reaches Members", () => {
     expect(host.store.roomPosts(host.project.id, { limit: 200 }).some((r) => r.text === "let me in")).toBe(false);
     expect(await new RtdbRest(url).list(`channels/${pondId}/rposts`)).toEqual([]);
 
-    await A.service.changeRole(pondId, B.service.me.id, "viewer");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "viewer");
     await B.service.refresh(pondId);
     await expect(bSync.post(pondId, "muted")).rejects.toThrow(/viewer can only watch/);
     const late = `${clock.now.toString(36).padStart(9, "0")}-${randomId(6)}`;
@@ -297,7 +300,7 @@ describe("the Room reaches Members", () => {
     await host.sync.idle();
     expect(host.store.roomPosts(host.project.id, { limit: 200 }).some((r) => r.text === "sneaked in")).toBe(false);
     expect((await bSync.page(pondId)).canPost).toBe(false);
-    await A.service.changeRole(pondId, B.service.me.id, "member");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "member");
     await B.service.refresh(pondId);
     expect((await bSync.page(pondId)).canPost).toBe(true);
   });
@@ -512,7 +515,7 @@ describe("the Room reaches Members", () => {
     const C = mac("Chris");
     await admit(A, pondId, C);
     const before = (await bSync.page(pondId)).posts.length;
-    await A.service.removeMember(pondId, C.service.me.id);
+    await A.service.membership.removeMember(pondId, C.service.me.id);
     await host.sync.idle();
     await B.service.refresh(pondId);
     const after = await bSync.page(pondId);
@@ -628,13 +631,13 @@ describe("Members see the whole Room: detail, plan cards, canvas cards, comments
     expect(host.store.roomPostById("m-000000001-viewer")).toBeNull();
     // A reply to a post that is not a plan is a thread reply now (roomPostThreads is on): it lands in the Room but reaches no Duck.
     expect(host.store.roomPostById("m-000000002-notplan")).toMatchObject({ threadOf: note.id, replyTo: note.id });
-    await A.service.changeRole(pondId, B.service.me.id, "viewer");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "viewer");
     await B.service.refresh(pondId);
     await rpost(B, "000000003-muted", { v: 1, id: "000000003-muted", text: "hm", at, replyTo: planId });
     await apply();
     expect(delivered).toEqual([]);
     expect(host.store.roomPostById("m-000000003-muted")).toBeNull();
-    await A.service.changeRole(pondId, B.service.me.id, "member");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "member");
     await B.service.refresh(pondId);
   });
 
@@ -1069,7 +1072,7 @@ describe("a Member decides on a work card (Room v3)", () => {
     await admit(A, pondId, B);
     bSync = memberSync(B);
     host.tasks.attach(host.room as never);
-    host.tasks.useDecisionPorts({
+    Object.assign<DecidePorts, DecidePorts>(host.ports, {
       respond: (id, input) => {
         responded.push({ id, approver: (input as { approver?: unknown }).approver });
         host.store.resolveRequest(id, input as never);
@@ -1174,5 +1177,68 @@ describe("a Member decides on a work card (Room v3)", () => {
     expect(away.status).toBe(200);
     expect(away.body).toMatchObject({ since: 0, items: expect.any(Array) });
     expect((await call(["ponds", pondId, "room", "away"], "GET", {})).status).toBe(400);
+  });
+});
+
+describe("the Member publish reads the Room through RoomView", () => {
+  const DAY = 86_400_000;
+  let A: Mac;
+  let host: ReturnType<typeof ownerHost>;
+  let pondId = "";
+
+  beforeAll(async () => {
+    A = mac("Sibhi");
+    host = ownerHost(A.service);
+    pondId = (await A.service.createPond({ name: "View", projectId: host.project.id })).id;
+  });
+
+  const cloud = async (kind: "room" | "rtasks") => (await A.service.roomPort(pondId).list(kind)).map((d) => d.id);
+
+  it("a settled card 3 days old is published as a Task document, so a Member sees it", async () => {
+    const created = clock.now - 3 * DAY;
+    const task: RoomTask = {
+      id: "t-old",
+      messageId: "p-old",
+      text: "Fix the footer links",
+      title: "Fix the footer links",
+      state: "done",
+      discussion: [],
+      createdAt: created,
+      updatedAt: created,
+      handedTo: { sessionId: "s-old", title: "Pip", newThread: false },
+    };
+    host.store.saveRoomTask({
+      id: task.id,
+      projectId: host.project.id,
+      messageId: task.messageId,
+      data: JSON.stringify(task),
+      updatedAt: task.updatedAt,
+    });
+    await host.sync.publish(pondId);
+    expect(await cloud("rtasks")).toHaveLength(1);
+    const [doc] = await A.service.roomPort(pondId).list("rtasks");
+    expect(readRoomTaskDoc(doc!.value)).toMatchObject({ messageId: "p-old", state: "done" });
+  });
+
+  it("an absorbed post is never published, and one published before it was absorbed is deleted from the cloud", async () => {
+    const kept = host.room.personPost(host.project.id, "stays a message");
+    const replaced = host.room.personPost(host.project.id, "a card replaces this");
+    await host.sync.publish(pondId);
+    expect(await cloud("room")).toEqual(expect.arrayContaining([kept.id, replaced.id]));
+    host.store.absorbRoomPosts("t-card", [replaced.id]);
+    await host.sync.publish(pondId);
+    const after = await cloud("room");
+    expect(after).toContain(kept.id);
+    expect(after).not.toContain(replaced.id);
+    // a fresh sync (a restart of the Owner's Mac) does not publish it either
+    const again = new RoomSync({
+      service: A.service,
+      room: host.room,
+      tasks: host.tasks,
+      store: host.store,
+      now: () => clock.now,
+    });
+    await again.publish(pondId);
+    expect(await cloud("room")).not.toContain(replaced.id);
   });
 });

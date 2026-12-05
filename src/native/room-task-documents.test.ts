@@ -1,14 +1,10 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- the host is stubbed in tests */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 import { readRoomTaskDoc, taskDocOf } from "../shared/room-documents.js";
 
 const open: (() => Promise<void>)[] = [];
@@ -20,15 +16,28 @@ afterEach(async () => {
 async function rig(flagOn: boolean) {
   process.env.SQUEAK_ROOM_POST_THREADS = flagOn ? "on" : "off";
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "task-docs-"));
-  const store = new NativeStore(":memory:");
-  const host = new SessionHost({ store } as any);
-  const srv = new NativeServer({
-    host,
+  const {
     store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
-    tokenPath: path.join(dir, "hook-token"),
-    port: 0,
+    host,
+    room,
+    tasks,
+    server: srv,
+  } = composeForTest({
+    dir,
     heartbeatMs: 40,
+    host: {
+      // A pickup sends to the host: a quiet runner, so no real agent starts.
+      runnerFactory: () =>
+        ({
+          canSteer: false,
+          send: async () => {},
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        }) as never,
+    },
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
   });
   await srv.start();
   open.push(async () => {
@@ -43,14 +52,14 @@ async function rig(flagOn: boolean) {
     agent: "claude",
     model: "m",
     permissionMode: "default",
-    title: "Builder",
+    title: "Layout builder",
   });
   store.duckForSession(s.id, project.id);
-  const card = srv.room.personPost(project.id, "fix the layout builder spacing");
-  const task = srv.tasks.fromMessage(project.id, card.id);
-  await srv.tasks.routed(task.id);
-  await srv.tasks.act(project.id, task.id, { action: "go" });
-  const item = () => srv.tasks.item(srv.tasks.get(task.id)!.task);
+  const card = room.personPost(project.id, "fix the layout builder spacing");
+  const task = tasks.fromMessage(project.id, card.id);
+  await tasks.routed(task.id);
+  await tasks.act(project.id, task.id, { action: "go" });
+  const item = () => tasks.item(tasks.get(task.id)!.task);
   const post = (kind: "plan" | "done", text: string, at: number, canvases?: unknown) =>
     store.addRoomPost({
       projectId: project.id,

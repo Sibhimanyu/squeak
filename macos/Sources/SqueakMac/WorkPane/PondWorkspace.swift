@@ -40,7 +40,7 @@ extension AppModel {
     @discardableResult
     func openDuckling(_ ref: DucklingRef) -> Bool {
         guard let parent = session(ref.session), isDuckChat(parent) else { return false }
-        openDuck(parent, from: "duckling")
+        openDuck(parent.key, from: "duckling")
         return true
     }
 

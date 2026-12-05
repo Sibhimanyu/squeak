@@ -229,11 +229,11 @@ describe("Viewer, Member and the Owner", () => {
   it("a Member made Viewer loses their waiting Ducks: they cannot be approved", async () => {
     seedHeld(A, B, pondId, { requestId: "held3", text: "later", agent: "claude" });
     expect((await A.service.view(pondId)).starts).toHaveLength(1);
-    await A.service.changeRole(pondId, B.service.me.id, "viewer");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "viewer");
     expect((await A.service.view(pondId)).starts).toBeUndefined();
     // D4: a Viewer is told the Viewers' sentence (409 stays), not "no longer a member".
     await expect(A.bridge.approveStart(pondId, "held3")).rejects.toThrow(/Viewers can’t start Ducks/);
-    await A.service.changeRole(pondId, B.service.me.id, "member");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "member");
     expect(startedChats).toHaveLength(1);
   });
 
@@ -250,20 +250,20 @@ describe("Viewer, Member and the Owner", () => {
   });
 
   it("only the Owner changes roles; there is no per-Member switch to change", async () => {
-    await expect(B.service.changeRole(pondId, V.service.me.id, "member")).rejects.toThrow(/Only an owner/);
+    await expect(B.service.membership.changeRole(pondId, V.service.me.id, "member")).rejects.toThrow(/Only an owner/);
     expect(await A.service.view(pondId)).toMatchObject({
       members: expect.not.arrayContaining([expect.objectContaining({ canStartTasks: expect.anything() })]),
     });
   });
 
   it("a role change lands on the next read", async () => {
-    await A.service.changeRole(pondId, B.service.me.id, "viewer");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "viewer");
     await B.service.refresh(pondId);
     const asViewer = (await B.service.view(pondId)).me;
     expect(asViewer).not.toHaveProperty("caps");
     expect(asViewer).toMatchObject({ role: "viewer" });
     expect(asViewer.can).toMatchObject({ "message-duck": expect.any(String), "post-room": expect.any(String) });
-    await A.service.changeRole(pondId, B.service.me.id, "member");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "member");
     await B.service.refresh(pondId);
     const asMember = (await B.service.view(pondId)).me;
     expect(asMember).toMatchObject({ role: "member" });

@@ -69,7 +69,7 @@ struct CommandPaletteHost: ViewModifier {
         let c = chat
         return PaletteContext(
             chat: c, chatIsNative: chatIsNative,
-            chatWaitsOnApproval: chatIsNative && model.native.card?.kind == .approval,
+            chatWaitsOnApproval: chatIsNative && c.flatMap { model.chat($0.key) }?.card?.kind == .approval,
             chatIsWorking: c.map { $0.isTurnInFlight && (chatIsNative || $0.hostSessionId != nil) } ?? false,
             canOpenInHost: model.openHostName != nil && model.openURL != nil, hostName: model.openHostName,
             // Squeak's own chats: the host's git actions (enabled as the header's cluster is); a Conductor chat's PR

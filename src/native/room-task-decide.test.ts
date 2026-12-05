@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { Room } from "./room.js";
 import { RoomTasks, type RoomTask } from "./room-tasks.js";
-import type { TaskActor } from "./room-task-decide.js";
+import type { DecidePorts, TaskActor } from "./room-task-decide.js";
 import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
 import { TimelineLog } from "./timeline-log.js";
@@ -27,6 +27,11 @@ function rig() {
   const responded: Array<{ requestId: string; input: Record<string, unknown> }> = [];
   const merged: string[] = [];
   const clock = { at: Date.now() };
+  // What the cards read of git and what a decision calls: the ports every RoomTasks of this rig is built over.
+  const ports: DecidePorts = {};
+  const prRef: {
+    fn: ((sessionId: string) => { number: number; url: string; state: "open" | "merged" | "closed" } | null) | null;
+  } = { fn: null };
   const make = () =>
     new RoomTasks({
       now: () => clock.at,
@@ -36,10 +41,12 @@ function rig() {
       newThread: async (_p, _text, title) => chat(title),
       settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
       call: async () => '{"job":false,"text":""}',
+      pullRequest: (sessionId) => prRef.fn?.(sessionId) ?? null,
+      decisionPorts: () => ports,
     });
   const wire = (t: RoomTasks) => {
     t.attach(room as never);
-    t.useDecisionPorts({
+    Object.assign<DecidePorts, DecidePorts>(ports, {
       respond: (requestId, input) => {
         responded.push({ requestId, input: input as Record<string, unknown> });
         store.resolveRequest(requestId, input as never);
@@ -86,6 +93,8 @@ function rig() {
     tasks,
     make,
     wire,
+    ports,
+    prRef,
     sent,
     responded,
     merged,
@@ -244,7 +253,7 @@ describe("ship", () => {
   it("merges an open pull request, stamps the decision, and the card says it is shipped", async () => {
     const r = rig();
     const { s, id } = await working(r);
-    r.tasks.usePullRequests(() => open);
+    r.prRef.fn = () => open;
     r.turn(s, "done");
     r.reconcile(id);
     expect(cardOf(r, id).moment).toMatchObject({ kind: "result", pr: { number: 214, state: "open" } });
@@ -268,7 +277,7 @@ describe("ship", () => {
     r.turn(s, "done");
     r.reconcile(id);
     await expect(r.tasks.act(r.pid, id, { action: "ship" })).rejects.toThrow("There is no open pull request to ship.");
-    r.tasks.usePullRequests(() => ({ ...open, state: "merged" }));
+    r.prRef.fn = () => ({ ...open, state: "merged" });
     await expect(r.tasks.act(r.pid, id, { action: "ship" })).rejects.toThrow("already merged");
     expect(r.merged).toEqual([]);
     expect(cardOf(r, id).decisions).toEqual([]);
@@ -277,7 +286,7 @@ describe("ship", () => {
   it("refuses a Task that is not finished", async () => {
     const r = rig();
     const { id } = await working(r);
-    r.tasks.usePullRequests(() => open);
+    r.prRef.fn = () => open;
     await expect(r.tasks.act(r.pid, id, { action: "ship" })).rejects.toThrow(/not finished/);
     expect(r.merged).toEqual([]);
   });
@@ -285,10 +294,10 @@ describe("ship", () => {
   it("a refused merge stamps nothing", async () => {
     const r = rig();
     const { s, id } = await working(r);
-    r.tasks.usePullRequests(() => open);
+    r.prRef.fn = () => open;
     r.turn(s, "done");
     r.reconcile(id);
-    r.tasks.useDecisionPorts({
+    Object.assign<DecidePorts, DecidePorts>(r.ports, {
       merge: async () => {
         throw Object.assign(new Error("This pull request has conflicts. Ask the chat to resolve them first."), {
           status: 409,
@@ -403,7 +412,7 @@ describe("review fixes", () => {
   it("an older Task's card does not show the newer Task's live pull request, and shipping it refuses", async () => {
     const r = rig();
     const { a } = await twoTasks(r);
-    r.tasks.usePullRequests(() => open);
+    r.prRef.fn = () => open;
     // (Not a substring search of the card: ids and times can hold "214".)
     const old = cardOf(r, a);
     expect(old.outcome ?? "").not.toContain("214");
@@ -415,10 +424,10 @@ describe("review fixes", () => {
   it("ship stamps the pull request the merge returned", async () => {
     const r = rig();
     const { s, id } = await working(r);
-    r.tasks.usePullRequests(() => open);
+    r.prRef.fn = () => open;
     r.turn(s, "done");
     r.reconcile(id);
-    r.tasks.useDecisionPorts({ merge: async () => ({ pr: { number: 215 } }) });
+    Object.assign<DecidePorts, DecidePorts>(r.ports, { merge: async () => ({ pr: { number: 215 } }) });
     await r.tasks.act(r.pid, id, { action: "ship" });
     expect(cardOf(r, id).decisions).toEqual([expect.objectContaining({ choice: "Merged PR #215" })]);
   });
@@ -470,13 +479,12 @@ describe("review fixes", () => {
     expect(r.tasks.settledCaption(s.id)).toBeUndefined();
   });
 
-  it("a settled or dropped Task's ambient throttle, sent version and (dropped) card version are pruned", async () => {
+  it("a settled or dropped Task's ambient throttle and sent version are pruned", async () => {
     const r = rig();
     const { s, id } = await working(r);
     const priv = r.tasks as never as {
       ambient: Map<string, unknown>;
       sentVersions: Map<string, number>;
-      cardVersions: Map<string, unknown>;
     };
     r.turn(s, "done");
     priv.ambient.set(s.id, { last: 1 });
@@ -492,7 +500,6 @@ describe("review fixes", () => {
     await r.tasks.act(r.pid, w.id, { action: "drop" });
     expect(priv.ambient.has(held)).toBe(false);
     expect(priv.sentVersions.has(w.id)).toBe(false);
-    expect(priv.cardVersions.has(w.id)).toBe(false);
   });
 
   it("a chat that ends drops its ambient throttle and its Tasks' sent versions", async () => {

@@ -5,10 +5,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -20,18 +17,14 @@ function rig() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "archived-closed-"));
   const root = path.join(dir, "root");
   fs.mkdirSync(root);
-  const store = new NativeStore(":memory:");
-  const host = new SessionHost({ store });
-  const project = store.createProject({ name: "app", rootPath: root, defaultBranch: "main", kind: "folder" });
   const tokenPath = path.join(dir, "hook-token");
-  const server = new NativeServer({
-    host,
-    store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+  const { store, host, server } = composeForTest({
+    dir,
     tokenPath,
-    port: 0,
     routines: false,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
   });
+  const project = store.createProject({ name: "app", rootPath: root, defaultBranch: "main", kind: "folder" });
   let port = 0;
   open.push(async () => {
     await server.stop();

@@ -5,17 +5,12 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Room } from "./room.js";
-import {
-  DONE_MERGE_MS,
-  DUCK_UPDATES_TO_CARDS,
-  DUCK_UPDATE_TASK_PREFIX,
-  UNIT_GAP_MS,
-  migrateDuckUpdatesToCards,
-  planDuckUpdateCards,
-} from "./room-duck-update-cards.js";
 import { RoomTasks, type RoomTask } from "./room-tasks.js";
 import { NativeStore, type RoomPostRow } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
+import { startWorkUnits, WorkUnits } from "./work-units.js";
+import { DUCK_UPDATES_TO_CARDS, DUCK_UPDATE_TASK_PREFIX, planDuckUpdateCards } from "./work-units-legacy.js";
+import { DONE_MERGE_MS, UNIT_GAP_MS } from "./work-units-rules.js";
 
 const T0 = Date.parse("2026-11-20T04:00:00Z");
 const MIN = 60_000;
@@ -170,9 +165,25 @@ function rig() {
       },
       call: async () => '{"job":false,"text":""}',
     });
+    // Opening the Room: the legacy migrations owed run (what the Room's constructor used to do).
+    startWorkUnits({ store, room, tasks: list });
     return { room, list };
   };
-  return { dir, file, store, project, chat, post, tasks, make };
+  /** WorkUnits over its own book, to run `backfill()` again without a Room. */
+  const units = () =>
+    new WorkUnits({
+      store,
+      book: new RoomTasks({
+        store,
+        room: new Room({ store }),
+        send: async () => undefined,
+        newThread: async () => {
+          throw new Error("not used");
+        },
+        call: async () => '{"job":false,"text":""}',
+      }).taskBook,
+    });
+  return { dir, file, store, project, chat, post, tasks, make, units };
 }
 
 describe("migrateDuckUpdatesToCards", () => {
@@ -315,7 +326,7 @@ describe("migrateDuckUpdatesToCards", () => {
     r.post({ kind: "done", at: T0 + 6 * MIN, sessionId: session.id, text: "Done again." });
     r.make();
     expect(JSON.stringify(r.tasks())).toBe(first);
-    expect(migrateDuckUpdatesToCards(r.store)).toBeNull();
+    expect(r.units().backfill().updates).toBeNull();
   });
 
   it("is one transaction: a failure part way leaves tasks, links and the key untouched, and the next start retries", () => {
@@ -330,12 +341,13 @@ describe("migrateDuckUpdatesToCards", () => {
       .mockImplementationOnce(() => {
         throw new Error("disk full");
       });
-    expect(() => migrateDuckUpdatesToCards(r.store)).toThrow("disk full");
+    const units = r.units();
+    expect(units.backfill().updates).toBeNull();
     expect(r.tasks()).toEqual([]);
     expect(r.store.migrationDone(DUCK_UPDATES_TO_CARDS)).toBe(false);
     expect(r.store.duckUpdatePosts()).toHaveLength(2);
     spy.mockRestore();
-    expect(migrateDuckUpdatesToCards(r.store)).toMatchObject({ cards: 2, absorbed: 2 });
+    expect(units.backfill().updates).toMatchObject({ cards: 2, absorbed: 2 });
     expect(r.tasks()).toHaveLength(2);
   });
 
@@ -344,7 +356,7 @@ describe("migrateDuckUpdatesToCards", () => {
     const { session } = r.chat("Pip", "Chat");
     r.post({ kind: "done", at: T0, sessionId: session.id, text: "Done." });
     vi.spyOn(r.store, "backupBeforeMigration").mockReturnValue(false);
-    expect(migrateDuckUpdatesToCards(r.store)).toBeNull();
+    expect(r.units().backfill().updates).toBeNull();
     expect(r.tasks()).toEqual([]);
     expect(r.store.migrationDone(DUCK_UPDATES_TO_CARDS)).toBe(false);
   });

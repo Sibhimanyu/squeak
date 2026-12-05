@@ -335,10 +335,10 @@ describe("members are accounts: a second device of the same account joins withou
   });
 
   it("the owner's permissions are the member's, so they hold on every device", async () => {
-    await A.service.changeRole(pondId, memberId, "viewer");
+    await A.service.membership.changeRole(pondId, memberId, "viewer");
     expect(await laptop.bridge.message(pondId, thread, "x")).toMatchObject({ ok: false, state: "refused" });
     expect(await web.bridge.message(pondId, thread, "y")).toMatchObject({ ok: false, state: "refused" });
-    await A.service.changeRole(pondId, memberId, "member");
+    await A.service.membership.changeRole(pondId, memberId, "member");
     expect((await laptop.bridge.message(pondId, thread, "back")).ok).toBe(true);
     await A.bridge.runCommands(pondId);
   });
@@ -351,7 +351,7 @@ describe("members are accounts: a second device of the same account joins withou
   it("removing one device rotates the pond key; the other device keeps working and the removed one is refused for good", async () => {
     const before = pondOf(A, pondId).current as number;
     const laptopToken = pondOf(laptop, pondId).token?.value as string;
-    await A.service.removeDevice(pondId, memberId, laptop.service.me.id);
+    await A.service.membership.removeDevice(pondId, memberId, laptop.service.me.id);
     expect(pondOf(A, pondId).current).toBe(before + 1);
     expect(devicesOf((await membersOf(A, pondId)).get(memberId)).map((d) => d.client)).toEqual(["web"]);
     await web.service.refresh(pondId);
@@ -375,7 +375,7 @@ describe("members are accounts: a second device of the same account joins withou
       }),
     ).rejects.toMatchObject({ status: 403 });
     // a stranger cannot name a device that is not the member's
-    await expect(A.service.removeDevice(pondId, memberId, "nope")).rejects.toThrow("No such device");
+    await expect(A.service.membership.removeDevice(pondId, memberId, "nope")).rejects.toThrow("No such device");
   });
 
   it("a member ends one of their own devices; the owner's Mac does it; the last device is the member", async () => {
@@ -385,7 +385,7 @@ describe("members are accounts: a second device of the same account joins withou
     await second.service.refresh(pondId);
     expect((await second.service.list()).find((p) => p.id === pondId)?.status).toBe("active");
     const before = pondOf(A, pondId).current as number;
-    await web.service.removeOwnDevice(pondId, second.service.me.id);
+    await web.service.membership.removeOwnDevice(pondId, second.service.me.id);
     await A.service.refresh(pondId);
     expect(pondOf(A, pondId).current).toBe(before + 1);
     expect(devicesOf((await membersOf(A, pondId)).get(memberId))).toHaveLength(1);
@@ -394,7 +394,7 @@ describe("members are accounts: a second device of the same account joins withou
       expect((await svc.view(pondId)).ripples.map((r) => r.text).filter((t) => /device/i.test(t))).toEqual([]);
     }
     await web.service.refresh(pondId);
-    await expect(web.service.removeOwnDevice(pondId, web.service.me.id)).rejects.toThrow("only device");
+    await expect(web.service.membership.removeOwnDevice(pondId, web.service.me.id)).rejects.toThrow("only device");
   });
 
   it("removing the first device on its own leaves the others in; the member id stays", async () => {
@@ -402,7 +402,7 @@ describe("members are accounts: a second device of the same account joins withou
     expect(await third.service.syncAccountPonds()).toBe(1);
     await A.service.refresh(pondId);
     await third.service.refresh(pondId);
-    await A.service.removeDevice(pondId, memberId, web.service.me.id);
+    await A.service.membership.removeDevice(pondId, memberId, web.service.me.id);
     const m = (await membersOf(A, pondId)).get(memberId);
     expect(m.primaryRetired).toBe(true);
     expect(devicesOf(m).map((d) => d.id)).toEqual([third.service.me.id]);
@@ -422,7 +422,7 @@ describe("members are accounts: a second device of the same account joins withou
     const devices = devicesOf((await membersOf(A, pondId)).get(memberId));
     expect(devices).toHaveLength(2);
     const before = pondOf(A, pondId).current as number;
-    await A.service.removeMember(pondId, memberId);
+    await A.service.membership.removeMember(pondId, memberId);
     expect(pondOf(A, pondId).current).toBe(before + 1);
     expect((await membersOf(A, pondId)).has(memberId)).toBe(false);
     // every device's token ends at once
@@ -773,7 +773,7 @@ describe("the Owner's own devices (their browser, another Mac) are adopted into 
   });
 
   it("the Owner's browser is let in with every key version; the signing key stays on the one Mac", async () => {
-    await A.service.rotateKey(pondId);
+    await A.service.membership.rotateKey(pondId);
     expect(pondOf(A, pondId).current).toBe(2);
     expect(await web.service.syncAccountPonds()).toBe(1);
     await A.service.refresh(pondId);
@@ -785,7 +785,7 @@ describe("the Owner's own devices (their browser, another Mac) are adopted into 
     expect(owner.primaryRetired).toBeUndefined();
     expect(devicesOf(owner).map((d) => d.id)).toEqual([A.service.me.id, web.service.me.id]);
     // a later rotation reaches the browser too
-    await A.service.rotateKey(pondId);
+    await A.service.membership.rotateKey(pondId);
     await web.service.refresh(pondId);
     expect(pondOf(web, pondId).current).toBe(3);
   });

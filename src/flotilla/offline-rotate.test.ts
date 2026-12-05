@@ -80,7 +80,7 @@ describe("offline pond details", () => {
     const listed = await A.service.list();
     expect(listed[0]).toMatchObject({ id: pond.id, offline: true, memberCount: 1 });
     await expect(A.service.renamePond(pond.id, "nope")).rejects.toThrow(OFFLINE_WRITE);
-    await expect(A.service.rotateKey(pond.id)).rejects.toThrow(OFFLINE_WRITE);
+    await expect(A.service.membership.rotateKey(pond.id)).rejects.toThrow(OFFLINE_WRITE);
 
     A.store.down = false;
     const back = await A.service.view(pond.id);
@@ -138,7 +138,7 @@ describe("offline pond details", () => {
     expect(
       JSON.parse(fs.readFileSync(path.join(B.dir, "flotilla", "snapshot.json"), "utf8")).ponds[p2.id],
     ).toBeTruthy();
-    await A.service.removeMember(p2.id, B.service.me.id);
+    await A.service.membership.removeMember(p2.id, B.service.me.id);
     await B.service.refresh(p2.id);
     expect((await B.service.view(p2.id)).pond.status).toBe("removed");
     expect(
@@ -157,8 +157,8 @@ describe("rotating the pond key", () => {
       JSON.parse(fs.readFileSync(path.join(m.dir, "flotilla", "ponds.json"), "utf8")).ponds[pond.id];
     expect(keysOf(A).current).toBe(1);
 
-    await expect(B.service.rotateKey(pond.id)).rejects.toMatchObject({ status: 403 });
-    await A.service.rotateKey(pond.id);
+    await expect(B.service.membership.rotateKey(pond.id)).rejects.toMatchObject({ status: 403 });
+    await A.service.membership.rotateKey(pond.id);
     expect(keysOf(A).current).toBe(2);
     await B.service.refresh(pond.id);
     expect(keysOf(B).current).toBe(2);
@@ -180,13 +180,13 @@ describe("rotating the pond key", () => {
       "1"
     ];
 
-    await expect(A.service.removeDevice(pond.id, B.service.me.id, "not-the-key")).rejects.toMatchObject({
+    await expect(A.service.membership.removeDevice(pond.id, B.service.me.id, "not-the-key")).rejects.toMatchObject({
       status: 404,
     });
-    await expect(C.service.removeDevice(pond.id, B.service.me.id, B.service.me.id)).rejects.toBeInstanceOf(
+    await expect(C.service.membership.removeDevice(pond.id, B.service.me.id, B.service.me.id)).rejects.toBeInstanceOf(
       FlotillaError,
     );
-    await A.service.removeDevice(pond.id, B.service.me.id, B.service.me.id);
+    await A.service.membership.removeDevice(pond.id, B.service.me.id, B.service.me.id);
 
     await B.service.refresh(pond.id);
     expect((await B.service.view(pond.id)).pond.status).toBe("removed");

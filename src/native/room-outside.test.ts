@@ -11,6 +11,7 @@ import { Room } from "./room.js";
 import { RoomTrace } from "./room-trace.js";
 import { OUTSIDE_POST_PREFIX, RoomTasks, type RoomTask } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
+import { startWorkUnits } from "./work-units.js";
 
 beforeEach(() => vi.useFakeTimers({ now: new Date("2026-12-04T10:00:00Z") }));
 afterEach(() => {
@@ -37,6 +38,7 @@ function rig(isPrivate?: (sessionId: string) => boolean) {
   });
   const host = new EventEmitter();
   tasks.attach(host as any);
+  startWorkUnits({ store, room, tasks });
   let n = 0;
   const turn = (text: string, extra: Record<string, unknown> = {}): string => {
     const turnId = `u${++n}`;
@@ -291,19 +293,6 @@ describe("a private Duck", () => {
     const card = r.tasks.item(r.taskRows()[0]!).card!;
     expect(card.title).toBe("Standardize Interfaces");
     expect(card.outcome).toBe("Done");
-  });
-});
-
-describe("a settled outside-turn card never ages out of the Room page", () => {
-  it("a card 3 days old is listed for a window that holds it; the live list leaves it out", () => {
-    const r = rig();
-    r.turn("Fix the footer cutoff on narrow windows.");
-    r.settle(r.taskRows()[0]!);
-    vi.advanceTimersByTime(3 * 86_400_000);
-    expect(r.tasks.list(r.project.id)).toEqual([]);
-    const [item] = r.tasks.list(r.project.id, { from: 0, to: Infinity });
-    expect(item!.card).toMatchObject({ status: "done", outcome: "Done", postId: r.taskRows()[0]!.messageId });
-    expect(r.tasks.list(r.project.id, { from: Date.now(), to: Infinity })).toEqual([]);
   });
 });
 

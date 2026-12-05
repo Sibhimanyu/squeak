@@ -7,7 +7,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { handleMcpMessage } from "./agent-tools.js";
-import { SessionHost } from "./host.js";
+import { composeForTest } from "../test-support/compose.js";
 import { Room } from "./room.js";
 import { Decider, type DeciderModelPort } from "./decider.js";
 import {
@@ -19,11 +19,9 @@ import {
   type RoomTask,
   type RoomTasksOptions,
 } from "./room-tasks.js";
-import { NativeServer } from "./server.js";
 import { NativeStore, taskFromJobData } from "./store.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 import { rawDbForTests } from "./store-test-support.js";
 
 /** A Duck's briefing without its how-to-work tail, so these tests read the Task text itself. */
@@ -303,17 +301,17 @@ describe("actions", () => {
 describe("tools and routes", () => {
   async function server() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jobs-srv-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({ store } as any);
     const tokenPath = path.join(dir, "hook-token");
-    const srv = new NativeServer({
-      host,
+    const {
       store,
-      // gitUser given: settings never spawn a sync, load-sensitive `git config` for the branch prefix.
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws"), gitUser: "tester" }),
+      host,
+      server: srv,
+    } = composeForTest({
+      dir,
       tokenPath,
-      port: 0,
       heartbeatMs: 40,
+      // gitUser given: settings never spawn a sync, load-sensitive `git config` for the branch prefix.
+      workspaces: { workspacesRoot: path.join(dir, "ws"), gitUser: "tester" },
     });
     const port = await srv.start();
     open.push(async () => {

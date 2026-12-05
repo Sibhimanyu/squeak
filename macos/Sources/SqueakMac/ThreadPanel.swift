@@ -24,7 +24,7 @@ struct ThreadPanel: View {
 
     private func native(_ s: HostSession) -> Bool { s.source == .squeak }
     private func modelName(_ s: HostSession) -> String? {
-        native(s) ? model.native.info.map { ModelNames.label($0.model, in: model.chatModels) } : model.chatExtras?.model
+        native(s) ? model.chat(s.key)?.info.map { ModelNames.label($0.model, in: model.chatModels) } : model.chatExtras?.model
     }
 
     private func pondThread(_ s: HostSession, _ d: PondDetail?) -> PondThread? {
@@ -40,7 +40,7 @@ struct ThreadPanel: View {
             agentName: SessionText.agentName(s.agent), model: modelName(s), state: s.state, you: pondsModel.myName,
             thread: thread, members: detail?.members ?? [], presence: detail?.presence ?? [], meId: detail?.meMember?.id,
             helpers: model.ducklings(for: s)?.items ?? [],
-            queued: native(s) && model.native.key == s.key ? model.native.pending.stackCards.map(\.text) : [],
+            queued: native(s) ? model.chat(s.key)?.pending.stackCards.map(\.text) ?? [] : [],
             files: changes?.files ?? [])
         ScrollView {
             VStack(alignment: .leading, spacing: Space.l) {
@@ -84,7 +84,7 @@ struct ThreadPanel: View {
     @ViewBuilder private func needsYou(_ s: HostSession) -> some View {
         if s.isBlockedOnAsk || s.isLoopingNow {
             section("Needs you") {
-                if native(s), let card = model.native.card {
+                if native(s), let card = model.chat(s.key)?.card {
                     NativeNeedsYouCard(session: s, card: card, focusComposer: {}, compact: true)
                 } else if let display = model.askCardDisplay(for: s.key) {
                     AskCard(
@@ -155,7 +155,7 @@ struct ThreadPanel: View {
                     HStack(spacing: Space.s) {
                         Text("Approvals").font(Typo.body).foregroundStyle(Theme.muted)
                         Spacer(minLength: 0)
-                        if let mode = model.native.mode { ModeChip(mode: mode, onPick: { model.nativeSetMode(s, $0) }) }
+                        if let mode = model.chat(s.key)?.mode { ModeChip(mode: mode, onPick: { model.nativeSetMode(s, $0) }) }
                     }
                     HStack(spacing: Space.s) {
                         Text("Model").font(Typo.body).foregroundStyle(Theme.muted)

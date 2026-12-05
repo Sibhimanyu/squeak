@@ -5,7 +5,7 @@
 
 import type { RoomDoc, RoomTaskDoc } from "../shared/room-documents.js";
 import { countsAsUnread } from "./room-unread.js";
-import type { RoomTaskItem } from "./room-task-types.js";
+import type { RoomView } from "./room-view.js";
 import type { NativeStore, RoomPostRow } from "./store.js";
 import type { WorkCardStatus } from "./room-work-card.js";
 
@@ -122,14 +122,15 @@ export function readSince(store: NativeStore, projectId: string): number | null 
 
 /** The Owner's own Room: the marker, the work cards and the posts after it. `since` overrides the marker (ms). */
 export function ownerAway(
-  d: { store: NativeStore; tasks: (projectId: string) => RoomTaskItem[] },
+  d: { store: NativeStore; view: Pick<RoomView, "read"> },
   projectId: string,
   override?: number,
 ): Away {
   const since = override ?? readSince(d.store, projectId);
   if (since === null) return { since: Date.now(), items: [] };
   const cards: AwayCardFact[] = [];
-  for (const t of d.tasks(projectId)) {
+  const read = d.view.read(projectId, { since: d.store.roomMarker(projectId, "read") ?? 0, limit: 500 });
+  for (const t of read.tasks) {
     const c = t.card;
     if (!c) continue;
     const m = c.moment;
@@ -148,10 +149,7 @@ export function ownerAway(
     });
   }
   // The marker is a seq; the posts after the read time (a post at the same instant is the read one).
-  const marker = d.store.roomMarker(projectId, "read") ?? 0;
-  const rows: RoomPostRow[] = d.store
-    .roomPosts(projectId, { since: marker, limit: 500 })
-    .filter((r) => countsAsUnread(r) && r.at > since);
+  const rows: RoomPostRow[] = read.rows.filter((r) => countsAsUnread(r) && r.at > since);
   return buildAway({
     since,
     cards,

@@ -144,7 +144,7 @@ describe("the multiplayer journey: shared thread, then a member's own thread", (
   });
 
   it("6. the owner restricts the member live: refused at the starter's Mac even if their client sends it", async () => {
-    await A.service.changeRole(pondId, B.service.me.id, "viewer");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "viewer");
     // Their client is stopped early, calmly...
     expect(await B.bridge.message(pondId, shared, "still here")).toMatchObject({ ok: false, state: "refused" });
     // ...and a forged command is refused by the starter's host.
@@ -163,7 +163,7 @@ describe("the multiplayer journey: shared thread, then a member's own thread", (
       "answer-question": expect.any(String),
       "post-room": expect.any(String),
     });
-    await A.service.changeRole(pondId, B.service.me.id, "member");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "member");
     expect((await B.bridge.message(pondId, shared, "back")).ok).toBe(true);
     await A.bridge.runCommands(pondId);
   });
@@ -177,7 +177,7 @@ describe("the multiplayer journey: shared thread, then a member's own thread", (
   });
 
   it("9. the member leaves; the owner's Mac removes them and nothing new reads", async () => {
-    await B.service.leave(pondId);
+    await B.service.membership.leave(pondId);
     await A.service.refresh(pondId);
     expect((await A.service.view(pondId)).members.map((m) => m.name)).toEqual(["Sibhi"]);
     A.host.sessions.set("a2", session("a2", { title: "After" }));

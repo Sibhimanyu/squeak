@@ -1,5 +1,5 @@
 // Dry run of the Room card migrations on a COPY of native.db: `npx tsx scripts/dry-run-room-cards.ts <copy>`.
-// It runs `traces-to-cards` and `duck-posts-to-cards` (the order the Room runs them in) on the copy and says what they
+// It runs `traces-to-cards` and `duck-posts-to-cards` (the order `WorkUnits.backfill` runs them in) on the copy and says what they
 // did. It refuses the live database and anything under the Squeak support folders, so it can never be pointed at the
 // owner's real data by mistake.
 
@@ -7,8 +7,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { migrateDuckPostsToCards, migrateTracesToCards } from "./room-duck-post-cards.js";
+import { TaskBook } from "./room-task-book.js";
 import { NativeStore } from "./store.js";
+import { WorkUnits } from "./work-units.js";
+import { DUCK_UPDATES_TO_CARDS } from "./work-units-legacy.js";
 
 /** The folders the live daemon and app keep their data in, under a home directory (any letter case: the Mac's disk ignores it). */
 export function liveSupportDirs(home: string, env: NodeJS.ProcessEnv = process.env): string[] {
@@ -140,8 +142,12 @@ export function dryRunRoomCards(
       else if (tasks.has(r.id)) a.taskSource += 1;
       else if (replied.has(r.id)) a.repliedTo += 1;
     }
-    const traces = migrateTracesToCards(store);
-    const posts = migrateDuckPostsToCards(store, opts.now ?? Date.now());
+    // This reports the two post migrations; the old update lines' one-shot is marked done on the copy so it is left out.
+    store.recordMigration(DUCK_UPDATES_TO_CARDS);
+    const { traces, posts } = new WorkUnits({
+      store,
+      book: new TaskBook({ store }, opts.now ? () => opts.now! : Date.now),
+    }).backfill();
     a.gone = posts?.left.gone ?? 0;
     a.absorbedIntoTasks = posts?.absorbed ?? 0;
     a.groupedPosts = posts?.grouped ?? 0;

@@ -74,7 +74,7 @@ describe("a local pond publishes once and survives a restart", () => {
     const first = c.mac("Sibhi", { owner: true });
     const made = first.service.ensureLocalPond({ name: "Alpha", projectId: "p1" });
     c.failWrites = true;
-    await expect(first.service.prepareFirstInvite(made.id)).rejects.toThrow(/try again/);
+    await expect(first.service.invites.prepareFirstInvite(made.id)).rejects.toThrow(/try again/);
     expect(c.metaDocs()).toEqual([]);
 
     // Restart: same files, new service. The pond is still local and ensureLocalPond finds it, not a second.
@@ -83,8 +83,8 @@ describe("a local pond publishes once and survives a restart", () => {
     expect(again.service.ensureLocalPond({ name: "Alpha", projectId: "p1" }).id).toBe(made.id);
     expect((await again.service.list()).map((p) => [p.id, p.local])).toEqual([[made.id, true]]);
 
-    await again.service.prepareFirstInvite(made.id);
-    await again.service.prepareFirstInvite(made.id);
+    await again.service.invites.prepareFirstInvite(made.id);
+    await again.service.invites.prepareFirstInvite(made.id);
     expect(c.metaDocs()).toHaveLength(1);
     expect((await again.service.list()).map((p) => [p.id, p.local])).toEqual([[made.id, undefined]]);
     // Once published, ensureLocalPond still returns that same pond.
@@ -103,17 +103,17 @@ describe("a member leaves", () => {
 
     // The cloud refuses the leave note: the pond is not forgotten, so the person can try again.
     c.failWrites = true;
-    await expect(B.service.leave(pond.id)).rejects.toThrow();
+    await expect(B.service.membership.leave(pond.id)).rejects.toThrow();
     c.failWrites = false;
     expect((await B.service.list()).map((p) => p.id)).toEqual([pond.id]);
 
-    await B.service.leave(pond.id);
+    await B.service.membership.leave(pond.id);
     expect(await B.service.list()).toEqual([]);
     await A.service.refresh(pond.id);
     expect((await A.service.view(pond.id)).members.map((m) => m.name)).toEqual(["Sibhi"]);
     // An owner cannot leave, and a pond already forgotten is refused plainly.
-    await expect(A.service.leave(pond.id)).rejects.toThrow(/delete it instead/);
-    await expect(B.service.leave(pond.id)).rejects.toThrow();
+    await expect(A.service.membership.leave(pond.id)).rejects.toThrow(/delete it instead/);
+    await expect(B.service.membership.leave(pond.id)).rejects.toThrow();
   });
 });
 
@@ -125,7 +125,7 @@ describe("a left pond is not asked for again, across a restart", () => {
     const B = c.mac("Aarav");
     await admitMember(A.service, B.service, pond.id, "member");
     await B.service.refresh(pond.id);
-    await B.service.leave(pond.id);
+    await B.service.membership.leave(pond.id);
 
     let clock = 1_000_000;
     const asked: string[] = [];
@@ -188,7 +188,7 @@ describe("a left pond is not asked for again, across a restart", () => {
     expect((await other.service.directoryRecords()).map((r) => r.id)).not.toContain(pond.id);
     expect(asked).toEqual([]);
     // The leaving device writes the leave at account level; an older relay refusing it changes nothing.
-    await B.service.leave(pond.id);
+    await B.service.membership.leave(pond.id);
     expect(left).toEqual([pond.id]);
   });
 
@@ -229,7 +229,7 @@ describe("a left pond is not asked for again, across a restart", () => {
     });
     await admitMember(A.service, B.service, pond.id, "member");
     await B.service.refresh(pond.id);
-    await expect(B.service.leave(pond.id)).resolves.toBeUndefined();
+    await expect(B.service.membership.leave(pond.id)).resolves.toBeUndefined();
   });
 
   it("a leave the cloud did not confirm leaves the Member in the Pond with one sentence, and works on the next try (#130)", async () => {
@@ -246,10 +246,10 @@ describe("a left pond is not asked for again, across a restart", () => {
     });
     await admitMember(A.service, B.service, pond.id, "member");
     await B.service.refresh(pond.id);
-    await expect(B.service.leave(pond.id)).rejects.toThrow(/couldn't confirm leaving/);
+    await expect(B.service.membership.leave(pond.id)).rejects.toThrow(/couldn't confirm leaving/);
     expect((await B.service.list()).map((p) => p.id)).toContain(pond.id);
     down = false;
-    await B.service.leave(pond.id);
+    await B.service.membership.leave(pond.id);
     expect((await B.service.list()).map((p) => p.id)).not.toContain(pond.id);
   });
 
@@ -260,7 +260,7 @@ describe("a left pond is not asked for again, across a restart", () => {
     const B = c.mac("Aarav");
     await admitMember(A.service, B.service, pond.id, "member");
     await B.service.refresh(pond.id);
-    await B.service.leave(pond.id);
+    await B.service.membership.leave(pond.id);
     const store = c.store();
     const service = new FlotillaService({
       store,

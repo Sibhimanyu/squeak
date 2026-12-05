@@ -24,7 +24,7 @@ struct NativeQueueStack: View {
     private func draftKey(_ id: String) -> String { ContainerDrafts.native(session.key.stringValue, item: id) }
 
     var body: some View {
-        let all = model.native.key == session.key ? model.native.pending.stackCards : []
+        let all = model.chat(session.key)?.pending.stackCards ?? []
         let cards = transcriptHoldsQueue ? [] : all.filter { !($0.kind == .queued && inTranscript.contains($0.id)) }
         let waiting = transcriptHoldsQueue ? max(inTranscript.count, all.filter { $0.kind == .queued }.count) : all.count - cards.count
         Group {
@@ -188,7 +188,7 @@ struct NativeQueuedRow: View {
     @State private var steering = false
 
     /// The host has not refused this person Withdraw, Edit and Send now on the message (403 hides them for good).
-    private var mayAct: Bool { queuedId.map { model.native.key != session.key || model.native.pending.mayAct(on: $0) } ?? true }
+    private var mayAct: Bool { queuedId.map { id in model.chat(session.key).map { $0.pending.mayAct(on: id) } ?? true } ?? true }
 
     var body: some View {
         let summary = QueuedSummary(text)
@@ -368,7 +368,7 @@ struct NativeModelMenu: View {
     }
 
     @ViewBuilder private var picker: some View {
-        let info = model.native.key == session.key ? model.native.info : nil
+        let info = model.chat(session.key)?.info
         let choices = model.chatModels.filter { $0.agent == session.agent }
         let current = ModelNames.match(info?.model, in: choices)
         let label = Self.label(info: info, current: current)

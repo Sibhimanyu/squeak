@@ -6,12 +6,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { Room } from "./room.js";
-import { RoomTasks } from "./room-tasks.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
+import type { NativeStore } from "./store.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a test reads whatever shape the route sent
 type Json = any;
@@ -23,31 +19,29 @@ afterEach(async () => {
 
 async function rig() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "card-routes-"));
-  const store = new NativeStore(":memory:");
-  const host = new SessionHost({ store } as unknown as ConstructorParameters<typeof SessionHost>[0]);
-  const room = new Room({ store, ownerName: () => "Sam" });
   const sent: string[] = [];
-  const tasks = new RoomTasks({
-    store,
-    room,
-    send: async (_id, text) => void sent.push(text),
-    newThread: async (_p, _t, title) =>
-      store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title }),
-    settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    call: async () => '{"job":false,"text":""}',
-  });
-  tasks.attach(room as never);
   const tokenPath = path.join(dir, "hook-token");
-  const srv = new NativeServer({
-    host,
+  const {
     store,
+    host,
     room,
     tasks,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+    server: srv,
+  } = composeForTest({
+    dir,
     tokenPath,
-    port: 0,
     heartbeatMs: 40,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    room: { ownerName: () => "Sam" },
+    tasks: {
+      send: async (_id, text) => void sent.push(text),
+      newThread: async (_p, _t, title) =>
+        store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title }),
+      settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
+      call: async () => '{"job":false,"text":""}',
+    },
   });
+  tasks.attach(room as never);
   const port = await srv.start();
   open.push(async () => {
     await srv.stop();

@@ -114,7 +114,7 @@ describe("a removed member is told", () => {
     expect((await A.service.view(pondId)).holds).toEqual([
       expect.objectContaining({ requestId: "q1", heldBy: B!.service.me.id, heldByName: "Aarav" }),
     ]);
-    await A.service.removeMember(pondId, B!.service.me.id);
+    await A.service.membership.removeMember(pondId, B!.service.me.id);
     const view = await A.service.view(pondId);
     expect(view.offline).toBeUndefined();
     expect(view.holds).toEqual([]);
@@ -127,7 +127,7 @@ describe("a removed member is told", () => {
     await others[0]!.service.hold(pondId, "q1");
     // The owner's removal is interrupted before it can clean up the hold.
     const hold = w.docs.get(`channels/${pondId}/holds/q1`)!;
-    await A.service.removeMember(pondId, others[0]!.service.me.id);
+    await A.service.membership.removeMember(pondId, others[0]!.service.me.id);
     w.docs.set(`channels/${pondId}/holds/q1`, hold);
     const view = await A.service.view(pondId);
     expect(view.offline).toBeUndefined();
@@ -138,7 +138,7 @@ describe("a removed member is told", () => {
     const w = world();
     const { A, pondId, others } = await flock(w, [{ name: "Aarav", role: "member" }]);
     const B = others[0]!;
-    await A.service.removeMember(pondId, B.service.me.id);
+    await A.service.membership.removeMember(pondId, B.service.me.id);
     // On Catalyst the revoked token is refused by every call.
     w.failing.set(B.store, "catalyst list failed: 401");
     const [row] = await B.service.list();
@@ -152,7 +152,7 @@ describe("a removed member is told", () => {
     const w = world();
     const { A, pondId, others } = await flock(w, [{ name: "Aarav", role: "member" }]);
     const B = others[0]!;
-    await A.service.removeMember(pondId, B.service.me.id);
+    await A.service.membership.removeMember(pondId, B.service.me.id);
     await B.service.refresh(pondId);
     expect((await B.service.list()).map((p) => p.status)).toEqual(["removed"]);
     await B.service.forget(pondId);
@@ -168,7 +168,7 @@ describe("a removed member is told", () => {
     ]);
     const [B, C] = others;
     // Remove B; C has not refreshed. C's old key reads nothing, but the new key is waiting for it in its keys document.
-    await A.service.removeMember(pondId, B!.service.me.id);
+    await A.service.membership.removeMember(pondId, B!.service.me.id);
     const view = await C!.service.view(pondId);
     expect(view.pond.status).toBe("active");
     expect(view.members.map((m) => m.name).sort()).toEqual(["Chitra", "Sibhi"]);
@@ -205,10 +205,10 @@ describe("the relay is slow or gone", () => {
     expect(stale.pond.offlineLine).toBe(row!.offlineLine);
     await expect(A.service.renamePond(pondId, "x")).rejects.toMatchObject({ status: 503 });
     // The relay is back: a write goes through with no read first.
-    await expect(A.service.removeMember(pondId, "none")).rejects.toThrow(/read-only/);
+    await expect(A.service.membership.removeMember(pondId, "none")).rejects.toThrow(/read-only/);
     // The relay is back: any write goes through at once, with no read first and no waiting for a flag to clear.
     w.failing.delete(A.store);
-    await expect(A.service.removeMember(pondId, "none")).rejects.toMatchObject({ status: 404 });
+    await expect(A.service.membership.removeMember(pondId, "none")).rejects.toMatchObject({ status: 404 });
     await expect(A.service.ripple(pondId, "back")).resolves.toBeTypeOf("string");
   });
 
@@ -258,11 +258,13 @@ describe("the pond's people", () => {
     members = (await A.service.view(pondId)).members;
     expect(members.find((m) => m.name === "Aarav")!.online).toBe(false);
     expect(members.find((m) => m.you)!.online).toBe(true);
-    await A.service.changeRole(pondId, B.service.me.id, "viewer");
+    await A.service.membership.changeRole(pondId, B.service.me.id, "viewer");
     await B.service.refresh(pondId);
     expect((await B.service.view(pondId)).me.role).toBe("viewer");
-    await expect(B.service.changeRole(pondId, A.service.me.id, "member")).rejects.toThrow(/Only an owner/);
-    await expect(A.service.changeRole(pondId, A.service.me.id, "viewer")).rejects.toThrow(/can't be changed/);
+    await expect(B.service.membership.changeRole(pondId, A.service.me.id, "member")).rejects.toThrow(/Only an owner/);
+    await expect(A.service.membership.changeRole(pondId, A.service.me.id, "viewer")).rejects.toThrow(
+      /can't be changed/,
+    );
     expect((await A.service.view(pondId)).ripples[0]).toMatchObject({
       text: "made Aarav a viewer",
       actorName: "Sibhi",
@@ -273,11 +275,11 @@ describe("the pond's people", () => {
     const w = world();
     const { A, pondId, others } = await flock(w, [{ name: "Aarav", role: "member" }]);
     const B = others[0]!;
-    await B.service.leave(pondId);
+    await B.service.membership.leave(pondId);
     expect(await B.service.list()).toEqual([]);
     await A.service.refresh(pondId);
     expect((await A.service.view(pondId)).members.map((m) => m.name)).toEqual(["Sibhi"]);
-    await expect(A.service.leave(pondId)).rejects.toThrow(/delete it instead/);
+    await expect(A.service.membership.leave(pondId)).rejects.toThrow(/delete it instead/);
   });
 
   it("the owner renames the pond for everyone", async () => {

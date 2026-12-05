@@ -6,11 +6,9 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { PondChangesReader } from "./pond-changes.js";
-import { NativeServer } from "./server.js";
+import { composeForTest } from "../test-support/compose.js";
 import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { PondChangesReader } from "./pond-changes.js";
 
 // Every case spawns real git (init, worktrees, commits), which takes seconds on a loaded Mac: the 20 s default flaked
 // under the full CI run (#659, #669, #678), so this file gets a longer budget. Nothing else is slowed.
@@ -37,16 +35,14 @@ function rig(kind: "git" | "folder" = "git", maxFiles?: number) {
     git(root, "add", ".");
     git(root, "commit", "-m", "init");
   }
-  const store = new NativeStore(":memory:");
-  const host = new SessionHost({ store });
   const tokenPath = path.join(dir, "hook-token");
-  const srv = new NativeServer({
-    host,
+  const store = new NativeStore(":memory:");
+  const { host, server: srv } = composeForTest({
     store,
-    workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws"), gitUser: "t" }),
+    dir,
     tokenPath,
-    port: 0,
     routines: false,
+    workspaces: { workspacesRoot: path.join(dir, "ws"), gitUser: "t" },
     ...(maxFiles ? { pondChanges: (room) => new PondChangesReader({ store, room, maxFiles }) } : {}),
   });
   open.push(async () => {

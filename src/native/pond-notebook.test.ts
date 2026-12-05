@@ -4,21 +4,11 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { AgentTools, TOOLS, ToolError } from "./agent-tools.js";
+import { TOOLS, ToolError } from "./agent-tools.js";
 import { check } from "./room-voice.js";
-import { NativeServer } from "./server.js";
-import { SessionHost } from "./host.js";
-import { WorkspaceManager } from "./workspaces.js";
-import {
-  NOTEBOOK_MAX_CHARS,
-  NOTEBOOK_MAX_ENTRIES,
-  NOTEBOOK_PER_TASK,
-  NotebookError,
-  PondNotebook,
-} from "./pond-notebook.js";
-import { Room } from "./room.js";
-import { RoomTasks } from "./room-tasks.js";
+import { NOTEBOOK_MAX_CHARS, NOTEBOOK_MAX_ENTRIES, NOTEBOOK_PER_TASK, NotebookError } from "./pond-notebook.js";
 import { NativeStore } from "./store.js";
+import { composeForTest } from "../test-support/compose.js";
 
 /** The Pond Notebook: caps and trimming, written at Task end only, in the briefing, owner edits, migration. */
 
@@ -28,35 +18,26 @@ function rig() {
   const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
   let t = 1000;
   const now = () => ++t;
-  const notebook = new PondNotebook(store, now);
-  const room = new Room({ store, ownerName: () => "Sam", members: () => 1, deliver: async () => undefined });
   const chat = (title: string) =>
     store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title });
+  const { notebook, room, tasks, tools } = composeForTest({
+    store,
+    dir,
+    notebookClock: now,
+    room: { ownerName: () => "Sam", members: () => 1, deliver: async () => undefined },
+    tasks: {
+      settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
+      send: async () => undefined,
+      newThread: async (_p, _t, title) => chat(title),
+    },
+  });
+  // The notebook has no clock override: tie-breaking in these tests needs a strictly increasing one.
   const duck = (name: string) => {
     const s = chat(name);
     const d = store.createDuck({ projectId: project.id, name });
     store.attachSessionToDuck(d.id, s.id);
     return { s, d: store.duckRow(d.id)! };
   };
-  const tasks = new RoomTasks({
-    store,
-    room,
-    settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
-    send: async () => undefined,
-    newThread: async (_p, _t, title) => chat(title),
-    notebook: (id) => notebook.forBriefing(id),
-  });
-  const tools = new AgentTools({
-    store,
-    room,
-    tasks,
-    notebook,
-    send: async () => ({ queued: false }),
-    create: async () => {
-      throw new Error("unused");
-    },
-    post: () => {},
-  } as never);
   const pid = project.id;
   /** A Duck holding a working Task from the Room. */
   const working = async (name: string, text = "please redo the settings page") => {
@@ -290,16 +271,16 @@ describe("migration of per-duck notebooks", () => {
 describe("the Notebook route", () => {
   it("serves and edits the Notebook, token-gated with no CORS header", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pond-notebook-srv-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({ store } as never);
     const tokenPath = path.join(dir, "hook-token");
-    const srv = new NativeServer({
-      host,
+    const {
       store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+      host,
+      server: srv,
+    } = composeForTest({
+      dir,
       tokenPath,
-      port: 0,
       heartbeatMs: 40,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     try {

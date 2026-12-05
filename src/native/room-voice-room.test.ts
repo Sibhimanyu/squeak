@@ -6,19 +6,16 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TOOLS } from "./agent-tools.js";
-import { SessionHost } from "./host.js";
-import { agentName, Room, RoomError } from "./room.js";
+import { composeForTest } from "../test-support/compose.js";
+import { agentName, RoomError } from "./room.js";
 import { FINISH_SYSTEM, writeFinish } from "./room-finish.js";
 import { SUMMARY_SYSTEM as HANDOFF_SUMMARY_SYSTEM } from "./room-handoff-summary.js";
 import { SUMMARY_SYSTEM as WORKING_SUMMARY_SYSTEM } from "./room-summary.js";
 import { askOfRequest } from "./room-turns.js";
 import { RULE } from "./room-voice.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
 import { CODEX_SQUEAK_GUIDE, buildThreadContext } from "./thread-context.js";
 import { TimelineLog } from "./timeline-log.js";
 import type { Resolution, Runner, RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 import { rawDbForTests } from "./store-test-support.js";
 
 const open: (() => Promise<void>)[] = [];
@@ -36,35 +33,37 @@ const PLAIN_ONE =
 
 function rig() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "room-voice-"));
-  const store = new NativeStore(":memory:");
-  const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
   const hooks = new Map<string, RunnerHooks>();
   const sent: { session: string; text: string }[] = [];
-  const host = new SessionHost({
-    store,
-    runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => {
-      hooks.set(s.id, h);
-      return {
-        canSteer: false,
-        send: async (t) => {
-          sent.push({ session: s.id, text: t });
-          h.onStatus("working");
-        },
-        steer: async () => false,
-        interrupt: async () => {},
-        setPermissionMode: async () => {},
-        close: async () => {},
-      };
+  const { store, host, room, server } = composeForTest({
+    dir,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    room: { members: () => 1 },
+    host: {
+      runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => {
+        hooks.set(s.id, h);
+        return {
+          canSteer: false,
+          send: async (t) => {
+            sent.push({ session: s.id, text: t });
+            h.onStatus("working");
+          },
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        };
+      },
     },
   });
-  const room = new Room({ store, members: () => 1 });
+  const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
   const chat = (title: string, duckName?: string): SessionRow => {
     const s = store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title });
     const duck = store.duckForSession(s.id, project.id)!;
     if (duckName) store.updateDuck(duck.id, { name: duckName });
     return s;
   };
-  return { dir, store, project, host, room, hooks, sent, chat, log: new TimelineLog(rawDbForTests(store)) };
+  return { dir, store, project, host, room, server, hooks, sent, chat, log: new TimelineLog(rawDbForTests(store)) };
 }
 
 describe("RoomVoice at Room.post", () => {
@@ -297,15 +296,7 @@ describe("post_to_room refusal", () => {
   afterEach(() => vi.unstubAllEnvs());
   async function server() {
     const r = rig();
-    const tokenPath = path.join(r.dir, "hook-token");
-    const srv = new NativeServer({
-      host: r.host,
-      store: r.store,
-      workspaces: new WorkspaceManager({ store: r.store, workspacesRoot: path.join(r.dir, "ws") }),
-      room: r.room,
-      tokenPath,
-      port: 0,
-    });
+    const srv = r.server;
     await srv.start();
     open.push(async () => {
       await srv.stop();

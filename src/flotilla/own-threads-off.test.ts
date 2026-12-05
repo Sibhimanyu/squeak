@@ -121,9 +121,9 @@ describe("own threads off (the default)", () => {
   it("leaving is safe from any surface: gone from the directory at once, twice is a plain 404, an owner is refused", async () => {
     const { A, B, pondId } = await pond();
     expect((await B.service.directoryRecords()).map((r) => r.id)).toContain(pondId);
-    await B.service.leave(pondId);
+    await B.service.membership.leave(pondId);
     expect((await B.service.directoryRecords()).map((r) => r.id)).not.toContain(pondId);
-    await expect(B.service.leave(pondId)).rejects.toMatchObject({ status: 404 });
-    await expect(A.service.leave(pondId)).rejects.toMatchObject({ status: 409 });
+    await expect(B.service.membership.leave(pondId)).rejects.toMatchObject({ status: 404 });
+    await expect(A.service.membership.leave(pondId)).rejects.toMatchObject({ status: 409 });
   });
 });

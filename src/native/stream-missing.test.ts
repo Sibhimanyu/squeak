@@ -5,13 +5,10 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { SessionHost } from "./host.js";
+import { composeForTest } from "../test-support/compose.js";
 import { mainReadOnlyRoot } from "./placement.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
 import { claudeProjectFolder, streamMissingText } from "./stream-missing.js";
 import { ResumeFailedError, type Runner, type RunnerHooks, type SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 
 // Every git launch can stall ~3 s on this Mac (endpoint security), so these get room.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
@@ -45,31 +42,33 @@ async function start() {
   git(repo, "commit", "-q", "-m", "first");
   const projectsDir = path.join(dir, "claude-projects");
   fs.mkdirSync(projectsDir);
-  const store = new NativeStore(":memory:");
   const sent: { session: string; cwd: string; text: string }[] = [];
   const started: RunnerHooks[] = [];
-  const host = new SessionHost({
-    store,
-    checkFolders: true,
-    projectsDir,
-    runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => {
-      started.push(h);
-      return {
-        canSteer: false,
-        send: async (t) => {
-          sent.push({ session: s.id, cwd: s.cwd, text: t });
-          h.onStatus("working");
-        },
-        steer: async () => false,
-        interrupt: async () => {},
-        setPermissionMode: async () => {},
-        close: async () => {},
-      };
+  const tokenPath = path.join(dir, "hook-token");
+  const { store, host, workspaces, server } = composeForTest({
+    dir,
+    tokenPath,
+    routines: false,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    host: {
+      checkFolders: true,
+      projectsDir,
+      runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => {
+        started.push(h);
+        return {
+          canSteer: false,
+          send: async (t) => {
+            sent.push({ session: s.id, cwd: s.cwd, text: t });
+            h.onStatus("working");
+          },
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        };
+      },
     },
   });
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") });
-  const tokenPath = path.join(dir, "hook-token");
-  const server = new NativeServer({ host, store, workspaces, tokenPath, port: 0, routines: false });
   const port = await server.start();
   const token = fs.readFileSync(tokenPath, "utf8").trim();
   stops.push(async () => {
