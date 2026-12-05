@@ -1,24 +1,19 @@
 import Foundation
 
-/// One tab of a Pond's strip, by identity: a Duck (its Duck id, so the tab follows the Duck to its newest chat), a file,
-/// a canvas or artifact, or a duckling the person clicked. Never a chat key, except for a chat no Duck owns (`chat:<key>`).
+/// One tab of a Pond's strip, by identity: a file, a canvas or artifact, a diff, the Notebook or an expanded rail tool. A Duck
+/// or a Duckling is never a tab: a Duck is shown zoomed in its Pond's Room (`DuckOpenRoute`).
 public struct TabItem: Codable, Hashable, Sendable {
-    public enum Kind: String, Codable, Sendable { case duck, file, artifact, duckling, diff, reviewAll, notebook, tool, task }
+    public enum Kind: String, Codable, Sendable { case file, artifact, diff, reviewAll, notebook, tool, task }
     public var kind: Kind
     public var id: String
     /// The Stream a diff or review tab reads (ADR 0003: a Duck runs in the Pond's folder and edits in joined Streams, so its
     /// chat's folder says nothing about a Stream's files). Absent on a tab saved before Streams, or for a Duck outside any
     /// Stream: that tab reads through the Duck's chat as it always did.
     public var stream: TabStream?
-    /// A duckling tab's parent Duck (its Duck id, else the parent chat's key), which places the pill right after that Duck's
-    /// tab and is where Esc and close go back to. Absent on every other tab, and on a duckling tab saved without it.
-    public var parentDuck: String?
-    public init(_ kind: Kind, _ id: String, stream: TabStream? = nil, parentDuck: String? = nil) {
-        self.kind = kind; self.id = id; self.stream = stream; self.parentDuck = parentDuck
+    public init(_ kind: Kind, _ id: String, stream: TabStream? = nil) {
+        self.kind = kind; self.id = id; self.stream = stream
     }
 
-    /// A Duck's tab, by its Duck id (or `chat:<key>`, see `duckID(of:)`).
-    public static func duck(_ id: String) -> TabItem { TabItem(.duck, id) }
     public static func file(_ id: String) -> TabItem { TabItem(.file, id) }
     /// A file in a Pond may belong to any of its Streams, or be shown from outside the Stream.
     public static func pondFile(root: String, path: String) -> TabItem { .file(ScopedTabID.make(root, path)) }
@@ -50,42 +45,20 @@ public struct TabItem: Codable, Hashable, Sendable {
 
     var isPondItem: Bool {
         switch kind {
-        case .file, .artifact, .diff, .reviewAll, .notebook, .duckling, .tool: true
-        case .duck, .task: false
+        case .file, .artifact, .diff, .reviewAll, .notebook, .tool: true
+        case .task: false
         }
     }
     /// An artifact or canvas opened as a tab; `id` is `ArtifactTabID.make`.
     public static func artifact(pond: String, path: String) -> TabItem { TabItem(.artifact, ArtifactTabID.make(pond: pond, path: path)) }
-    /// A duckling the person clicked: its parent chat, its task and the parent's Duck.
-    public static func duckling(session: String, task: String, parentDuck: String? = nil) -> TabItem {
-        TabItem(.duckling, ScopedTabID.make(session, task), parentDuck: parentDuck)
-    }
-    /// The parent chat and task of a duckling tab.
-    public var ducklingSource: (session: String, task: String)? {
-        guard kind == .duckling else { return nil }
-        return ScopedTabID.parse(id).map { ($0.scope, $0.path) }
-    }
-
-    public static let chatPrefix = "chat:"
-    /// The identity of the Duck a chat belongs to: its Duck id, else the chat itself (a session no Duck owns).
-    public static func duckID(of session: HostSession) -> String { session.duckId ?? chatPrefix + session.key.stringValue }
-    /// The tab of a chat: its Duck's.
-    public static func of(_ session: HostSession) -> TabItem { .duck(duckID(of: session)) }
-    /// The chat key behind a `chat:<key>` Duck identity; nil for a real Duck id.
-    public var chatKey: String? { kind == .duck && id.hasPrefix(Self.chatPrefix) ? String(id.dropFirst(Self.chatPrefix.count)) : nil }
-
-    /// The tab a dragged dock item is (a chat or a file); nil for panels, shells and ducklings, which are not in the strip.
-    /// `duck` says which Duck identity a chat key stands for.
-    public static func of(_ item: DockItem?, duck: (String) -> String = { chatPrefix + $0 }) -> TabItem? {
-        switch item {
-        case .thread(let k)?: return .duck(duck(k))
-        case .file(let p)?: return .file(p)
-        default: return nil
-        }
+    /// The tab a dragged dock item is (a file); nil for every other item, which is not in the strip.
+    public static func of(_ item: DockItem?) -> TabItem? {
+        if case .file(let p)? = item { return .file(p) }
+        return nil
     }
 }
 
-/// A Stream by its host workspace id, with its branch for the header. What a diff or review tab carries beside the Duck.
+/// A Stream by its host workspace id, with its branch for the header. What a diff or review tab carries.
 public struct TabStream: Codable, Hashable, Sendable {
     public var workspaceId: String
     public var branch: String

@@ -334,7 +334,6 @@ struct WorkbenchSidebar: View {
         if let open = model.focus.chat, workspace.chats.contains(where: { $0.key == open }) {
             model.openDuck(open, from: "sidebarWorkspace")
         } else if let chat = workspace.chats.first {
-            WorkbenchPrefs.shared.forgetClosed(chat.key, in: workspace.id)
             model.openDuck(chat.key, from: "sidebarWorkspace")
         }
     }

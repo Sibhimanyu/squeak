@@ -15,9 +15,7 @@ public enum FocusRegion: String, CaseIterable, Sendable, Hashable {
 public enum FocusChord: Hashable, Sendable {
     case newTab            // ⌘T: always a chat tab
     case newTerminalTab    // ⌃⇧`: a terminal tab, from anywhere
-    case reopenTab         // ⇧⌘T
     case close             // ⌘W
-    case session(Int)      // ⌘1–9
     case palette           // ⌘K
     case focusComposer     // ⌘L
     case back, forward     // ⌘[ ⌘]
@@ -27,9 +25,7 @@ public enum FocusChord: Hashable, Sendable {
 
 public enum FocusAction: Hashable, Sendable {
     case newThread, newTerminal
-    case reopenChatTab
     case closeChatTab, closeFileTab, closeReview, closeTerminalTab, closeWindow
-    case openSession(Int)
     case openPalette, clearTerminal
     case focusComposer
     case navigateBack, navigateForward
@@ -44,9 +40,7 @@ public enum ShortcutFocus {
     /// |-------|----------------------------------|----------|-------------|--------|----------------|
     /// | ⌘T    | new thread                       | new thread (the owner: ⌘T is a chat tab everywhere) | new thread | new thread | pass |
     /// | ⌃⇧`   | new terminal                     | new terminal | new terminal | new terminal | pass |
-    /// | ⇧⌘T   | reopen chat tab                  | reopen chat tab | same | same | pass |
     /// | ⌘W    | close chat tab                   | **close terminal tab** (last one hides the panel) | close file tab | close review | close window |
-    /// | ⌘1–9  | open session                     | same | same | same | pass |
     /// | ⌘K    | palette                          | **clear terminal** | palette | palette | pass |
     /// | ⌘L    | focus message field              | focus message field (leaves terminal) | same | same | pass |
     /// | ⌘[ ⌘] | back / forward                   | same | pass (editor indent) | same | pass |
@@ -60,7 +54,6 @@ public enum ShortcutFocus {
         switch chord {
         case .newTab: return .newThread
         case .newTerminalTab: return .newTerminal
-        case .reopenTab: return .reopenChatTab
         case .close:
             switch r {
             case .terminal: return .closeTerminalTab
@@ -68,7 +61,6 @@ public enum ShortcutFocus {
             case .review: return .closeReview
             default: return .closeChatTab
             }
-        case .session(let n): return (1...9).contains(n) ? .openSession(n) : .passThrough
         case .palette: return r == .terminal ? .clearTerminal : .openPalette
         case .focusComposer: return .focusComposer
         case .back: return r == .fileViewer ? .passThrough : .navigateBack

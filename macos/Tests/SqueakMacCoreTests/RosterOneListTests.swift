@@ -50,16 +50,13 @@ struct RosterOneListTests {
         #expect(l.filtered(query: "", scope: .open).duckCount == r.counts.open)
     }
 
-    @Test func aDuckWithDucklingsWorkingIsWorkingInTheListAndOnItsTab() throws {
+    @Test func aDuckWithDucklingsWorkingIsWorkingInTheList() throws {
         let r = try reply()
         let roster = RoomRoster.roster(r.ducks)
         let pickle = try #require(roster.open.first { $0.id == "d-pickle" })
         #expect(pickle.presence == .working && pickle.presenceLine == "Working \u{00B7} 1 duckling on audit")
-        let tab = DuckAvatarRow.build(roster: roster, place: .dashboard).ducks.first { $0.id == "d-pickle" }
-        #expect(tab?.presence == .working)
-        // The tab says what the session's daemon status says: Ducklings alone leave the Duck Ready, not Working.
-        let ducklingsOnly = ChatStatus(working: false, busy: true, recent: true, turnOpen: false, ducklingsRunning: 1)
-        #expect(PondTabStatus.line(for: try #require(tab), status: ducklingsOnly) == "Ready \u{00B7} 1 duckling running")
+        let avatar = DuckAvatarRow.build(roster: roster, place: .dashboard).ducks.first { $0.id == "d-pickle" }
+        #expect(avatar?.presence == .working)
         let l = PondHomeLayout.buildRoster(ducks: r.ducks, sessions: [chat("s-pickle")], detail: nil, me: "Me", hostIdFor: { $0.key.hostSessionId })
         let row = try #require(l.threads.first { $0.duckId == "d-pickle" })
         #expect(row.state == .working && PondDashboardScope.working.includes(row))

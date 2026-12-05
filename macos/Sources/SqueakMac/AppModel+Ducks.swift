@@ -132,32 +132,18 @@ extension AppModel {
         return RoomRosterStore.shared.model(for: r.project).list.first { $0.currentSessionId == r.id }?.isOpen ?? true
     }
 
-    /// Closes or opens a Duck's tab by its open flag (`NativeHostClient.setDuckOpen`, through `DuckTabPolicy`). Only the Host Mac
-    /// sends it: on a joined Pond the tab just hides here and the Duck's flag stays. A host that refuses brings the tab back.
+    /// Closes or opens a Duck by its open flag (`NativeHostClient.setDuckOpen`, through `DuckOpenFlag`): Closed Ducks rest, Open
+    /// ones are present in the Room. Only the Host Mac sends it: on a joined Pond the Owner decides and nothing is sent. The roster
+    /// is read again after, and it is what the Room and the Dashboard draw.
     func setOpen(_ s: HostSession, open: Bool) {
         let ref = duckHostRef(s)
-        let tab = TabItem.duckID(of: s)
-        if open { showTab(ofDuck: tab) } else { closeTabs(ofDuck: tab) }
         Task { [nativeHost] in
-            let out = await DuckTabPolicy.setOpen(duckId: s.duckId, open: open, isHostMac: ref != nil, via: nativeHost)
-            if out == .failed { showTab(ofDuck: tab) }
+            _ = await DuckOpenFlag.set(duckId: s.duckId, open: open, isHostMac: ref != nil, via: nativeHost)
             if let ref { await RoomRosterStore.shared.model(for: ref.project).refresh(host: nativeHost) }
-            // The daemon answered and the roster was read after: that read decides, even if the Duck already woke again.
-            if !open, out == .sent { closeAnswered(ofDuck: tab) }
         }
     }
 
-    /// Opening a Duck's chat from anywhere opens the Duck (08.4, `DuckTabPolicy.opensOnShow`): run by `select`, the one way a
-    /// chat reaches the screen. A Closed Duck of this Mac's own Pond is set Open and its tab shows once the roster says so; a
-    /// joined Pond stays as its Owner has it.
-    func openDuckOnShow(_ s: HostSession) {
-        let ref = duckHostRef(s)
-        let isOpen = ref.flatMap { r in RoomRosterStore.shared.model(for: r.project).ducks?.first { $0.id == s.duckId }?.isOpen }
-        guard DuckTabPolicy.opensOnShow(duckId: s.duckId, isOpen: isOpen, isHostMac: ref != nil) else { return }
-        setOpen(s, open: true)
-    }
-
-    /// "Delete Duck\u{2026}": asks once, then removes the duck for good and closes its tab.
+    /// "Delete Duck\u{2026}": asks once, then removes the duck for good.
     func confirmDeleteDuck(_ s: HostSession) {
         guard let r = duckHostRef(s), let duckId = s.duckId else { return }
         let name = RoomRosterStore.shared.model(for: r.project).list.first { $0.currentSessionId == r.id }?.name ?? workbenchTitle(s)
@@ -173,7 +159,6 @@ extension AppModel {
             guard let self else { return }
             do {
                 try await nativeHost.deleteDuck(id: duckId)
-                closeTabs(ofDuck: duckId)
                 if lastChat == s.key { if let pond { WorkbenchNav.openProject(self, key: pond, resuming: false) } else { WorkbenchNav.goHome(self) } }
                 await broker.refresh()
             } catch let e as NativeHostError {

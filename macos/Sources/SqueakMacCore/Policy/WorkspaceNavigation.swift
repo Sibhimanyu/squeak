@@ -22,39 +22,6 @@ public struct WorkspacePins: Codable, Equatable, Sendable {
     }
 }
 
-/// Tabs the person closed, per workspace, most recent last: ⇧⌘T brings the latest back. Closing hides the tab only;
-/// the chat itself is untouched.
-public struct ClosedTabs: Codable, Equatable, Sendable {
-    public static let capacity = 20
-    private var stacks: [String: [String]] = [:]
-    public init() {}
-
-    public func hasClosed(in workspace: String) -> Bool { !(stacks[workspace]?.isEmpty ?? true) }
-
-    public func isClosed(_ chat: String, in workspace: String) -> Bool { stacks[workspace]?.contains(chat) ?? false }
-
-    public mutating func close(_ chat: String, in workspace: String) {
-        var s = stacks[workspace] ?? []
-        s.removeAll { $0 == chat }
-        s.append(chat)
-        if s.count > Self.capacity { s.removeFirst(s.count - Self.capacity) }
-        stacks[workspace] = s
-    }
-
-    /// The most recently closed tab that is still there (`available` = the workspace's chats now), removed from the stack.
-    public mutating func reopen(in workspace: String, available: Set<String>) -> String? {
-        var s = stacks[workspace] ?? []
-        while let last = s.popLast() {
-            if available.contains(last) { stacks[workspace] = s; return last }
-        }
-        stacks[workspace] = s
-        return nil
-    }
-
-    /// A tab opened some other way (the sidebar, a notification) is no longer closed.
-    public mutating func forget(_ chat: String, in workspace: String) { stacks[workspace]?.removeAll { $0 == chat } }
-}
-
 public enum WorkspaceNavigation {
     /// Pinned workspaces first, each group keeping the tree's newest-first order.
     public static func pinnedFirst(_ list: [SidebarWorkspace], pins: Set<String>) -> [SidebarWorkspace] {

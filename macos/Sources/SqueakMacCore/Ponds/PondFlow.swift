@@ -155,45 +155,6 @@ public enum PondClick {
     public static func target(job: RoomTask) -> PondOpenTarget? { job.handedTo.map { .duck($0.sessionId) } }
 }
 
-/// Where a tab opened from a pond came from, so closing the last of them comes back. One pond at a time: opening from
-/// another pond, or opening a pond by itself, starts over.
-public struct PondOriginStack: Sendable, Equatable {
-    public struct Origin: Sendable, Equatable { public var pond: String; public var page: PondPage }
-
-    public private(set) var origin: Origin?
-    /// The tabs opened from `origin`, by their ids.
-    public private(set) var tabs: [String] = []
-
-    public init() {}
-
-    /// A tab was opened from `page` of `pond`.
-    public mutating func opened(tab: String, pond: String, page: PondPage) {
-        if let o = origin, o.pond != pond { tabs = [] }
-        origin = Origin(pond: pond, page: page)
-        if !tabs.contains(tab) { tabs.append(tab) }
-    }
-
-    /// A tab was closed: where to go back to when it was the last one opened from the pond, else nil. A tab not opened from
-    /// the pond changes nothing.
-    public mutating func closed(tab: String) -> Origin? {
-        guard let o = origin, let i = tabs.firstIndex(of: tab) else { return nil }
-        tabs.remove(at: i)
-        guard tabs.isEmpty else { return nil }
-        origin = nil
-        return o
-    }
-
-    /// A pond opened on its own (the sidebar, the pond picker): nothing is waiting to come back to.
-    public mutating func clear() { origin = nil; tabs = [] }
-
-    /// A pond was opened; a different one forgets the old.
-    public mutating func pondOpened(_ pond: String) {
-        if let o = origin, o.pond != pond { clear() }
-    }
-
-    public func has(tab: String) -> Bool { tabs.contains(tab) }
-}
-
 /// What stays the same while a pond's Dashboard and Room swap (DESIGN.md 7, 8.12): the header, its height and the Dashboard |
 /// Room switch are one view above both pages, and the Duck row is one row whose only change is which item is selected.
 /// Only the content below moves. Pure, so the choice is tested rather than drawn twice.

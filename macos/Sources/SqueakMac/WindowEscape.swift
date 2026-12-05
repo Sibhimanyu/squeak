@@ -37,7 +37,6 @@ enum WindowEscape {
         var page = EscapeRule.Page.other
         switch screen.shows {
         case .pondPage(let p) where screen.pagePond != nil: page = p == .room ? .room : .dashboard
-        case .duck: page = .duckChat
         default: break
         }
         // A card zoomed into its Duck's chat closes before Esc leaves the Room (`RoomZoom.escape` says how).

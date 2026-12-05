@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-/// Source scans (the house pattern, see `DuckTabCloseTests`): a Duck is opened one way, `AppModel.openDuck` (zoomed in its own Pond's
+/// Source scans (the house pattern, see `DuckTabsGoneScanTests`): a Duck is opened one way, `AppModel.openDuck` (zoomed in its own Pond's
 /// Room), so the tab-opening paths and the click route that fell back to a tab stay gone, and the rows that list Ducks call it.
 @Suite("A Duck opens one way: source scan")
 struct DuckOpenScanTests {
@@ -42,6 +42,6 @@ struct DuckOpenScanTests {
         #expect(model.contains("openDuck(s, from: \"select\")"))
         var bypass: [String] = []
         for f in try Self.swiftFiles() where try String(contentsOf: f, encoding: .utf8).contains("selectChatPage(") { bypass.append(f.lastPathComponent) }
-        #expect(Set(bypass) == ["AppModel.swift", "AppModel+Canvas.swift", "AppModel+RoomZoom.swift"])
+        #expect(Set(bypass) == ["AppModel.swift", "AppModel+RoomZoom.swift"])
     }
 }

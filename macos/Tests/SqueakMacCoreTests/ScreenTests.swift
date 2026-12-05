@@ -8,8 +8,8 @@ import Testing
     private let a = "pond-a"
     private let b = "pond-b"
     private func chatKey(_ id: String) -> SessionKey { SessionKey(provider: "claude-squeak", workspaceId: nil, hostSessionId: NativeAdapter.keyPrefix + id) }
-    private func chat(_ id: String, pond: String?, duck: Bool = true) -> ScreenInputs.Chat {
-        ScreenInputs.Chat(key: chatKey(id), duck: id, pond: pond, isDuckView: duck)
+    private func chat(_ id: String, pond: String?) -> ScreenInputs.Chat {
+        ScreenInputs.Chat(key: chatKey(id), pond: pond)
     }
     private func facts(page: PondPage = .dashboard, item: TabItem? = nil, workspace: Bool = true) -> ScreenInputs.PondFacts {
         ScreenInputs.PondFacts(hasWorkspace: workspace, hasDuckRow: workspace, page: page, item: item)
@@ -18,29 +18,32 @@ import Testing
     @Test func dashboardHasNoPondAndNoBar() {
         let s = Screen.resolve(ScreenInputs(base: .home))
         #expect(s.pond == nil && s.workspacePond == nil && s.washPond == nil)
-        #expect(s.bar == .none && s.shows == .other && s.switchSelection == nil && !s.showsDuckSubheader)
+        #expect(s.bar == .none && s.shows == .other && s.switchSelection == nil)
     }
 
     @Test func aPondsRoomShowsThePageWithTheSwitchOnIt() {
         let s = Screen.resolve(ScreenInputs(base: .pondHome(pond: a), focusPond: a, facts: facts(page: .room)))
         #expect(s.shows == .pondPage(.room) && s.switchSelection == .room)
-        #expect(s.bar == .pond && s.workspacePond == a && s.pagePond == a && s.washPond == a && !s.showsDuckSubheader)
+        #expect(s.bar == .pond && s.workspacePond == a && s.pagePond == a && s.washPond == a)
     }
 
-    @Test func aDuckShowsItsChatWithTheSubheader() {
+    /// A Duck's chat is never a page of its own (it zooms in its Pond's Room): a chat page has no Pond bar, no Duck shown by the centre.
+    @Test func aChatPageHasNoPondBarAndNoDuck() {
         let s = Screen.resolve(ScreenInputs(base: .chat(chatKey("d1")), focusPond: a, chat: chat("d1", pond: a), facts: facts(page: .room)))
-        #expect(s.shows == .duck("d1") && s.bar == .duck && s.showsDuckSubheader)
-        #expect(s.workspacePond == a && s.pagePond == nil && s.switchSelection == nil && s.shellChat == chatKey("d1"))
+        #expect(s.shows == .chat && s.bar == .none && s.workspacePond == nil && s.pagePond == nil && s.switchSelection == nil)
+        #expect(s.centre == nil)
     }
 
-    @Test func anItemOverADuckKeepsTheDuckBarAndSubheader() {
+    /// An item shows over the Pond's own page, with the Pond bar (and its strip), whether or not a Duck was the chat selected before.
+    @Test func anItemOverThePondPageKeepsThePondBar() {
         let item = TabItem.notebook
-        let s = Screen.resolve(ScreenInputs(base: .chat(chatKey("d1")), focusPond: a, chat: chat("d1", pond: a), facts: facts(item: item)))
-        #expect(s.shows == .item(item) && s.bar == .duck && s.showsDuckSubheader && s.switchSelection == nil)
+        let s = Screen.resolve(ScreenInputs(base: .pondHome(pond: a), focusPond: a, chat: chat("d1", pond: a), facts: facts(page: .room, item: item)))
+        #expect(s.shows == .item(item) && s.bar == .pond && s.workspacePond == a && s.pagePond == a && s.switchSelection == nil)
+        #expect(s.centre?.page == .room && s.centre?.selectedTab == item)
     }
 
     @Test func aChatThatIsNotADuckHasNoPondBar() {
-        let s = Screen.resolve(ScreenInputs(base: .chat(chatKey("c")), focusPond: a, chat: chat("c", pond: a, duck: false), facts: facts(workspace: false)))
+        let s = Screen.resolve(ScreenInputs(base: .chat(chatKey("c")), focusPond: a, chat: chat("c", pond: a), facts: facts(workspace: false)))
         #expect(s.shows == .chat && s.bar == .none && s.workspacePond == nil && s.washPond == a)
     }
 
@@ -49,7 +52,7 @@ import Testing
         let s = Screen.resolve(ScreenInputs(
             base: .compose(.newThread, pond: a, workspace: nil), focusPond: a, chat: chat("in-b", pond: b), facts: facts(page: .room)))
         #expect(s.pond == a && s.workspacePond == a && s.pagePond == a && s.washPond == a)
-        #expect(s.bar == .newDuck && s.shows == .newDuck && s.switchSelection == nil && !s.showsDuckSubheader)
+        #expect(s.bar == .newDuck && s.shows == .newDuck && s.switchSelection == nil)
         #expect(s.centre?.newDuck == true)
         #expect(s.shellChat == nil, "the chat in Pond B is not Pond A's shell")
     }
@@ -77,7 +80,7 @@ import Testing
         let s = Screen.resolve(ScreenInputs(base: .pondHome(pond: a), artifactLayer: true, focusPond: a, facts: facts(page: .room)))
         #expect(s.artifactLayer && s.workspacePond == a && s.bar == .pond && s.shows == .pondPage(.room))
         let over = Screen.resolve(ScreenInputs(base: .chat(chatKey("d1")), artifactLayer: true, focusPond: a, chat: chat("d1", pond: a), facts: facts()))
-        #expect(over.workspacePond == a && over.bar == .duck)
+        #expect(over.workspacePond == nil && over.bar == .none)
     }
 
     @Test func settingsOverAChatKeepsTheChatsWashButNoBar() {
@@ -98,6 +101,6 @@ import Testing
 
     @Test func aStaleSelectedDuckIsNotShownUnderAPondPage() {
         let s = Screen.resolve(ScreenInputs(base: .pondHome(pond: a), focusPond: a, chat: chat("d1", pond: a), facts: facts()))
-        #expect(s.shows == .pondPage(.dashboard) && !s.showsDuckSubheader)
+        #expect(s.shows == .pondPage(.dashboard))
     }
 }

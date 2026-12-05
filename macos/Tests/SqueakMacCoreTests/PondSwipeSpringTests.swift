@@ -80,17 +80,16 @@ struct PondSwipeSpringTests {
         let cancelled = c
         #expect(cancelled.switchSelection == .room)
         c.switchTo(.dashboard); #expect(c.switchSelection == .dashboard)
-        // Esc from the Room, a deep link and the way back from the Duck, a pond reopen from the remembered page.
+        // Esc from the Room, a pond reopen from the remembered page.
         c.switchTo(.room); c.escape(); #expect(c.switchSelection == .dashboard)
-        c.switchTo(.room); c.deepLink(duck: "d"); #expect(c.switchSelection == nil)
-        c.escape(); #expect(c.switchSelection == .room)
+        c.switchTo(.room)
         let reopened = PondCentre(page: c.page); #expect(reopened.switchSelection == .room && reopened.stripPage == .room)
         // An item over the Room hides the pill; closing it brings the same page back.
         var item = PondCentre(page: .room, item: notebook); #expect(item.switchSelection == nil)
         item.escape(); #expect(item.switchSelection == .room)
-        // Opening a Duck from the Room and coming back by the switch lands on the page picked.
-        var duck = PondCentre(page: .room); duck.selectDuck("d"); duck.switchTo(.dashboard)
-        #expect(duck.switchSelection == .dashboard && duck.effects(from: PondCentre(page: .room, duck: "d")).leaveDuck)
+        // Opening an item from the Room and coming back by the switch lands on the page picked.
+        var opened = PondCentre(page: .room); opened.selectItem(notebook); opened.switchTo(.dashboard)
+        #expect(opened.switchSelection == .dashboard && opened.effects(from: PondCentre(page: .room, item: notebook)).deselectItem)
     }
 
     @Test func theScrimAndStackingFollowThePageThatMoves() {

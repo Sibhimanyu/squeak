@@ -24,12 +24,6 @@ import Testing
         #expect(g.now[0].localKey == key(hostId))   // opens the chat tab, not the pond thread page
     }
 
-    @Test func clickOnAnOlderChatOpensTheDucksCurrentChat() {
-        let old = chat("old", duck: "D", ago: 500), cur = chat("cur", duck: "D", ago: 5)
-        #expect(DuckOpen.target(old, ducksMode: true, pool: [old, cur]).key == cur.key)
-        #expect(DuckOpen.target(old, ducksMode: false, pool: [old, cur]).key == old.key)
-    }
-
     @Test func openIsWorkingOrNeedingYouWithBranchAndNeedsFirst() {
         let a = chat("a", duck: "A", state: .working, branch: "feat/a", ago: 5)
         let b = chat("b", duck: "B", state: .blocked, branch: "feat/b", ago: 50)
