@@ -4,12 +4,10 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
 import { RepoStates } from "./repo-state.js";
-import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
 const stops: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -33,26 +31,24 @@ describe("GET /native/repo-events/stream", () => {
       branch: "sq/pip",
     });
     const repoStates = new RepoStates();
-    const host = new SessionHost({
-      store,
-      repoStates,
-      runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
-        canSteer: false,
-        send: async () => h.onStatus("working"),
-        steer: async () => false,
-        interrupt: async () => {},
-        setPermissionMode: async () => {},
-        close: async () => {},
-      }),
-    });
     const tokenPath = path.join(dir, "hook-token");
-    const server = new NativeServer({
-      host,
+    const { host, server } = composeForTest({
       store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+      dir,
       tokenPath,
-      port: 0,
       heartbeatMs: 50,
+      host: {
+        repoStates,
+        runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
+          canSteer: false,
+          send: async () => h.onStatus("working"),
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        }),
+      },
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
     });
     const port = await server.start();
     const controller = new AbortController();

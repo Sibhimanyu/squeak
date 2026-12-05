@@ -133,7 +133,7 @@ Grouped by concern. "Deep" and "shallow" follow the codebase-design vocabulary.
   `call()` switch (:559) and a handler per tool: workspace diff, terminal output, post_to_room, hand off, notebook,
   claim task, read/list/send/start chat, show file, canvas, stream placement. HMAC token per chat (`mcpTokenFor`, :43).
   Wide interface with inlined logic. God file that duplicates Room and Task rules at the edges (L6).
-- `shared-tools.ts` (27): builds the tools for the daemon's shared use. `show-relay.ts` above.
+- `show-relay.ts` above.
 
 ### 2.9 Content surfaces the server exposes
 

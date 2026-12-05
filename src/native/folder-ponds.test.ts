@@ -8,17 +8,12 @@ import { vi, afterEach, describe, expect, it } from "vitest";
 // Every git launch can stall ~3 s on this Mac (endpoint security), so these git-heavy tests get room.
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
-import { AgentTools } from "./agent-tools.js";
-import { GitActions } from "./git-actions.js";
-import { SessionHost } from "./host.js";
+import { composeForTest } from "../test-support/compose.js";
 import type { GitHubAdapter, GitHubStatus, RepoVisibility } from "./git-pond.js";
 import { GH_NOT_INSTALLED, GH_NOT_SIGNED_IN } from "./git-pond.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
 import { HISTORY_LIMITS, NO_CHANGES, NO_PULL_REQUESTS, NO_STREAMS, VersionHistory } from "./version-history.js";
-import { RepoPickers, WorkspaceSources } from "./workspace-sources.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { RepoPickers } from "./workspace-sources.js";
 
 const git = (cwd: string, ...args: string[]) =>
   execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -35,32 +30,35 @@ async function start(github?: GitHubAdapter) {
   fs.writeFileSync(path.join(folder, "todo.txt"), "milk\n");
   fs.mkdirSync(path.join(folder, "node_modules"));
   fs.writeFileSync(path.join(folder, "node_modules", "big.js"), "x".repeat(5000));
-  const store = new NativeStore(":memory:");
   const sent: string[] = [];
-  const host = new SessionHost({
-    store,
-    runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
-      canSteer: false,
-      send: async (t) => {
-        sent.push(t);
-        h.onStatus("working");
-      },
-      steer: async () => false,
-      interrupt: async () => {},
-      setPermissionMode: async () => {},
-      close: async () => {},
-    }),
-  });
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") });
   const tokenPath = path.join(dir, "hook-token");
-  const server = new NativeServer({
-    host,
+  const {
     store,
+    host,
     workspaces,
+    sources,
+    git: gitActions,
+    tools,
+    server,
+  } = composeForTest({
+    dir,
     tokenPath,
-    port: 0,
     routines: false,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
     ...(github ? { github } : {}),
+    host: {
+      runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
+        canSteer: false,
+        send: async (t) => {
+          sent.push(t);
+          h.onStatus("working");
+        },
+        steer: async () => false,
+        interrupt: async () => {},
+        setPermissionMode: async () => {},
+        close: async () => {},
+      }),
+    },
   });
   const port = await server.start();
   const token = fs.readFileSync(tokenPath, "utf8").trim();
@@ -81,7 +79,7 @@ async function start(github?: GitHubAdapter) {
     return { status: res.status, json: text ? JSON.parse(text) : null };
   };
   const pond = workspaces.addProject(folder);
-  return { dir, folder, store, host, workspaces, call, pond, sent };
+  return { dir, folder, store, host, workspaces, sources, git: gitActions, tools, call, pond, sent };
 }
 
 describe("a pond in a plain folder", () => {
@@ -119,7 +117,7 @@ describe("a pond in a plain folder", () => {
     expect((await h.call("GET", `/native/projects/${h.pond.id}/branches`)).json).toEqual({ branches: [] });
     expect((await h.call("GET", `/native/projects/${h.pond.id}/pulls`)).json.available).toBe(false);
     await expect(
-      new WorkspaceSources({ store: h.store, workspaces: h.workspaces }).create(h.pond.id, {
+      h.sources.create(h.pond.id, {
         kind: "branch",
         branch: "x",
       }),
@@ -138,18 +136,10 @@ describe("a pond in a plain folder", () => {
       expect(r.status).toBe(409);
       expect(r.json.error).toBe(NO_PULL_REQUESTS);
     }
-    const tools = new AgentTools({
-      store: h.store,
-      workspaces: h.workspaces,
-      send: async () => ({ queued: false }),
-      create: async () => s,
-      post: () => undefined,
-    });
+    const tools = h.tools;
     expect(await tools.call(s.id, "stream_changes", {})).toBe(NO_CHANGES);
     await expect(tools.call(s.id, "set_merge_branch", { branch: "main" })).rejects.toThrow(NO_STREAMS);
-    expect(
-      new GitActions({ store: h.store, workspaces: h.workspaces, send: async () => ({ queued: false }) }),
-    ).toBeTruthy();
+    expect(h.git).toBeTruthy();
   });
 
   it("keeps no checkpoints, even when the folder sits inside some other repository", async () => {

@@ -5,8 +5,7 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { Room, RoomError } from "./room.js";
+import { RoomError } from "./room.js";
 import {
   checkAttachments,
   cleanFileName,
@@ -15,14 +14,12 @@ import {
   ROOM_IMAGE_MAX_BYTES,
   stripAttachmentLines,
 } from "./room-attachments.js";
-import { RoomTasks } from "./room-tasks.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 import { rawDbForTests } from "./store-test-support.js";
 
-/** A Duck's briefing without its how-to-work tail, so these tests read the Task text itself. */
-const unbrief = (t: string): string => t.replace(/\n\nHow to work this task:(\n- [^\n]*)+/, "");
+/** A Duck's briefing without its how-to-work and Pond Board tails, so these tests read the Task text itself. */
+const unbrief = (t: string): string =>
+  t.replace(/\n\nHow to work this task:(\n- [^\n]*)+/, "").replace(/\n\nPond Board \([^\n]*(\n[^\n]+)*/, "");
 
 const open: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -36,30 +33,34 @@ const img = (b = PNG) => ({ name: "shot.png", data: b64(b) });
 const doc = (name = "notes.pdf", body = "hello") => ({ name, data: b64(body) });
 
 function rig() {
-  const store = new NativeStore(":memory:");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "attach-"));
-  const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
-  const room = new Room({ store, ownerName: () => "Sam", attachmentsDir: path.join(dir, "store") });
   const sent: Array<{ id: string; text: string }> = [];
   const started: string[] = [];
   const duckDir = dir;
-  const chat = (title: string) =>
-    store.createSession({ cwd: duckDir, agent: "claude", model: "m", permissionMode: "default", title });
   const checks: string[] = [];
-  const tasks = new RoomTasks({
-    store,
-    room,
-    settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }), // these tests tap Go
-    send: async (id, text) => void sent.push({ id, text: unbrief(text) }),
-    newThread: async (_p, text, title, attach) => {
-      started.push(unbrief(text) + (attach?.(duckDir) ?? ""));
-      return chat(title);
-    },
-    call: async (i) => {
-      checks.push(i.prompt);
-      return '{"job":false,"text":""}';
+  const graph = composeForTest({
+    dir,
+    room: { ownerName: () => "Sam", attachmentsDir: path.join(dir, "store") },
+    tasks: {
+      settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }), // these tests tap Go
+      send: async (id, text) => void sent.push({ id, text: unbrief(text) }),
+      // The composed Tasks hatch through the starter; these tests watch the legacy newThread path.
+      start: undefined as never,
+      newThread: async (_p, text, title, attach) => {
+        started.push(unbrief(text) + (attach?.(duckDir) ?? ""));
+        return chat(title);
+      },
+      call: async (i) => {
+        checks.push(i.prompt);
+        return '{"job":false,"text":""}';
+      },
     },
   });
+  const { store, room, tasks } = graph;
+  const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
+  function chat(title: string) {
+    return store.createSession({ cwd: duckDir, agent: "claude", model: "m", permissionMode: "default", title });
+  }
   return { store, room, tasks, project, pid: project.id, sent, started, chat, duckDir, checks, dir };
 }
 
@@ -252,17 +253,16 @@ describe("attachments travel into a duck's turn", () => {
 describe("the room routes", () => {
   async function server() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "attach-srv-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({ store } as any);
     const tokenPath = path.join(dir, "hook-token");
-    const srv = new NativeServer({
-      host,
+    const {
       store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+      host,
+      server: srv,
+    } = composeForTest({
+      dir,
       tokenPath,
-      supportDir: dir,
-      port: 0,
       heartbeatMs: 40,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     open.push(async () => {

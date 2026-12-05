@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NoticeLog } from "../fleet/notice-log.js";
 import type { FleetSession } from "../fleet/types.js";
 import { Room } from "./room.js";
-import { SessionHost } from "./host.js";
+import { composeForTest } from "../test-support/compose.js";
 import {
   DEFAULT_NOTIFICATION_CHOICES,
   NotificationChoicesStore,
@@ -15,9 +15,7 @@ import {
   type NotificationChoices,
 } from "./notification-choices.js";
 import type { MentionNoticePort } from "./room-notified.js";
-import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
 
 // 19.14: per-person notification choices; the daemon drops the notices a person turned off (flag `notificationChoices`).
 
@@ -171,16 +169,12 @@ describe("the Room's mention notice under choices", () => {
 describe("the notification-choices routes", () => {
   it("round-trip, validate (unknown key is 400) and need the token", async () => {
     const dir = tmp();
-    const store = new NativeStore(":memory:");
     const tokenPath = path.join(dir, "hook-token");
-    const srv = new NativeServer({
-      host: new SessionHost({ store } as never),
-      store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+    const { server: srv } = composeForTest({
+      dir,
       tokenPath,
-      supportDir: dir,
-      port: 0,
       heartbeatMs: 40,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     try {

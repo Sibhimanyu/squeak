@@ -4,9 +4,7 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 import { MemorySeen } from "./memory-seen.js";
 import { PondNotebook } from "./pond-notebook.js";
 import { NativeStore } from "./store.js";
@@ -67,19 +65,17 @@ describe("memory.unseen", () => {
 describe("the unseen routes", () => {
   it("count Duck entries per Pond and clear when Memory is opened", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "memory-seen-srv-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({ store } as never);
     const tokenPath = path.join(dir, "hook-token");
-    const notebook = new PondNotebook(store);
-    const srv = new NativeServer({
-      host,
+    const {
       store,
+      host,
       notebook,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+      server: srv,
+    } = composeForTest({
+      dir,
       tokenPath,
-      supportDir: dir,
-      port: 0,
       heartbeatMs: 40,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     try {

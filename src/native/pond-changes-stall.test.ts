@@ -5,11 +5,9 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { PondChangesReader, countUntrackedLines, createGate } from "./pond-changes.js";
-import { NativeServer } from "./server.js";
+import { composeForTest } from "../test-support/compose.js";
 import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { PondChangesReader, countUntrackedLines, createGate } from "./pond-changes.js";
 
 const open: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -19,8 +17,6 @@ afterEach(async () => {
 describe("a slow Pond changes read cannot stall other routes", () => {
   it("answers /native/sessions while /native/projects/:id/changes waits on git, and shares one read", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pond-stall-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({ store });
     const tokenPath = path.join(dir, "hook-token");
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
@@ -30,13 +26,13 @@ describe("a slow Pond changes read cannot stall other routes", () => {
       await gate; // git hangs until the test lets it go
       return args[0] === "rev-parse" ? "abc\nindex\n" : "";
     };
-    const srv = new NativeServer({
-      host,
+    const store = new NativeStore(":memory:");
+    const { host, server: srv } = composeForTest({
       store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws"), gitUser: "t" }),
+      dir,
       tokenPath,
-      port: 0,
       routines: false,
+      workspaces: { workspacesRoot: path.join(dir, "ws"), gitUser: "t" },
       pondChanges: (room) => new PondChangesReader({ store, room, runGit }),
     });
     open.push(async () => {

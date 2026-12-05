@@ -4,12 +4,10 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
+import { composeForTest } from "../test-support/compose.js";
 import { NOTEBOOK_MAX_CHARS, NOTEBOOK_MAX_ENTRIES, NotebookError, PondNotebook } from "./pond-notebook.js";
-import { NativeServer } from "./server.js";
 import { NativeStore } from "./store.js";
 import { MIGRATIONS } from "./store-schema.js";
-import { WorkspaceManager } from "./workspaces.js";
 import { rawDbForTests } from "./store-test-support.js";
 
 /** Memory entries (10.1): who wrote what, the pinned rule at the caps, per-entry writes, the migration and the routes. */
@@ -178,16 +176,16 @@ describe("migration to Memory entries", () => {
 describe("the Memory routes", () => {
   it("lists, adds, edits and deletes per entry; the old whole-text routes still round-trip", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "memory-srv-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({ store } as never);
     const tokenPath = path.join(dir, "hook-token");
-    const srv = new NativeServer({
-      host,
+    const {
       store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
+      host,
+      server: srv,
+    } = composeForTest({
+      dir,
       tokenPath,
-      port: 0,
       heartbeatMs: 40,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
     });
     const port = await srv.start();
     try {

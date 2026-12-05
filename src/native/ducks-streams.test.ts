@@ -6,12 +6,10 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { READ_ONLY_ROOT_REASON, readOnlyDenial } from "./claude-runner.js";
-import { SessionHost } from "./host.js";
-import { mainReadOnlyRoot, Placement } from "./placement.js";
-import { NativeServer } from "./server.js";
+import { composeForTest } from "../test-support/compose.js";
+import { mainReadOnlyRoot } from "./placement.js";
 import { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
 import { rawDbForTests } from "./store-test-support.js";
 
 // Every git launch can stall ~3 s on this Mac (endpoint security), so these get room.
@@ -44,25 +42,27 @@ async function start() {
   git(repo, "commit", "-q", "-m", "first");
   const notes = path.join(dir, "notes");
   fs.mkdirSync(notes);
-  const store = new NativeStore(":memory:");
   const sent: { session: string; text: string }[] = [];
-  const host = new SessionHost({
-    store,
-    runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => ({
-      canSteer: false,
-      send: async (t) => {
-        sent.push({ session: s.id, text: t });
-        h.onStatus("working");
-      },
-      steer: async () => false,
-      interrupt: async () => {},
-      setPermissionMode: async () => {},
-      close: async () => {},
-    }),
-  });
-  const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") });
   const tokenPath = path.join(dir, "hook-token");
-  const server = new NativeServer({ host, store, workspaces, tokenPath, port: 0, routines: false });
+  const { store, host, workspaces, placement, server } = composeForTest({
+    dir,
+    tokenPath,
+    routines: false,
+    workspaces: { workspacesRoot: path.join(dir, "ws") },
+    host: {
+      runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => ({
+        canSteer: false,
+        send: async (t) => {
+          sent.push({ session: s.id, text: t });
+          h.onStatus("working");
+        },
+        steer: async () => false,
+        interrupt: async () => {},
+        setPermissionMode: async () => {},
+        close: async () => {},
+      }),
+    },
+  });
   const port = await server.start();
   const token = fs.readFileSync(tokenPath, "utf8").trim();
   stops.push(async () => {
@@ -100,7 +100,7 @@ async function start() {
       method: "tools/call",
       params: { name, arguments: args },
     });
-  return { dir, repo, store, host, workspaces, call, pond, folderPond, sent, rpc, tool };
+  return { dir, repo, store, host, workspaces, placement, call, pond, folderPond, sent, rpc, tool };
 }
 
 /** A chat sitting in the pond's Main (what an older chat looks like; a new chat can no longer start there). */
@@ -621,7 +621,7 @@ describe("Streams and the Duck's record", () => {
     await h.tool(a.id, "open_stream", { name: "Kept" });
     const stream = h.store.duckStreams(h.store.duckBySession(a.id)!.id)[0]!;
     // Branch merged and folder clean: only the joined Duck keeps it.
-    const placement = new Placement({ store: h.store, workspaces: h.workspaces });
+    const placement = h.placement;
     expect(await placement.cleanup(h.pond.id)).toEqual([]);
     await h.tool(a.id, "leave_stream");
     // Leaving also starts a clean-up pass of its own; either way the folder is gone once the passes finish.

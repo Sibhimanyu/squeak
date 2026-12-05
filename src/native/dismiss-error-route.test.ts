@@ -5,23 +5,19 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
 /** The Mac's "Dismiss" on a failed chat, and opening one: POST /native/sessions/:id/dismiss-error. */
 describe("POST /native/sessions/:id/dismiss-error", () => {
   it("lets go of a failed chat's Needs-you mark, tells a chat that is not failed so, and 404s an unknown chat", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dismiss-error-"));
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({
-      store,
-      runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never,
-    });
-    const workspaces = new WorkspaceManager({ store, root: path.join(dir, "ws") } as never);
     const tokenPath = path.join(dir, "token");
-    const server = new NativeServer({ host, store, workspaces, tokenPath, port: 0, routines: false, supportDir: dir });
+    const { store, host, server } = composeForTest({
+      dir,
+      tokenPath,
+      routines: false,
+      host: { runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never },
+    });
     const port = await server.start();
     const token = fs.readFileSync(tokenPath, "utf8").trim();
     const post = (url: string, withToken = true): Promise<{ status: number; body: string }> =>

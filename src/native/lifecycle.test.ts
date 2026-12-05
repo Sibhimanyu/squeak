@@ -5,10 +5,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { GitActions } from "./git-actions.js";
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
+import { composeForTest } from "../test-support/compose.js";
+import type { NativeStore } from "./store.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
 import { WorkspaceManager } from "./workspaces.js";
 
@@ -83,46 +81,44 @@ async function start(opts: { gh?: boolean | "missing"; ghTimeoutMs?: number } = 
   git(repo, "push", "-q", "origin", "trunk");
   git(repo, "remote", "set-head", "origin", "trunk");
 
-  const store = new NativeStore(":memory:");
   const sent: string[] = [];
   const hooks = new Map<string, RunnerHooks>();
-  const host = new SessionHost({
-    store,
-    runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => {
-      hooks.set(s.id, h);
-      return {
-        canSteer: false,
-        send: async (t) => {
-          sent.push(t);
-          h.onStatus("working");
-        },
-        steer: async () => false,
-        interrupt: async () => {},
-        setPermissionMode: async () => {},
-        close: async () => {},
-      };
-    },
-  });
-  const mgr = new WorkspaceManager({
-    store,
-    workspacesRoot: path.join(dir, "ws"),
-    gitUser: "Test User",
-    killGraceMs: 500,
-    setupTimeoutMs: 5000,
-  });
   const ghDir = path.join(dir, "ghbin");
   fs.mkdirSync(ghDir);
   const ghBin = opts.gh === "missing" ? null : fakeGh(ghDir);
-  const gitActions = new GitActions({
-    store,
-    workspaces: mgr,
-    send: (id, text) => host.send(id, text),
-    create: (spec) => host.create(spec),
-    ghBin,
-    ...(opts.ghTimeoutMs ? { ghTimeoutMs: opts.ghTimeoutMs } : {}),
-  });
   const tokenPath = path.join(dir, "hook-token");
-  const server = new NativeServer({ host, store, workspaces: mgr, tokenPath, port: 0, git: gitActions });
+  const {
+    store,
+    host,
+    workspaces: mgr,
+    server,
+  } = composeForTest({
+    dir,
+    tokenPath,
+    host: {
+      runnerFactory: (s: SessionRow, h: RunnerHooks): Runner => {
+        hooks.set(s.id, h);
+        return {
+          canSteer: false,
+          send: async (t) => {
+            sent.push(t);
+            h.onStatus("working");
+          },
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        };
+      },
+    },
+    workspaces: {
+      workspacesRoot: path.join(dir, "ws"),
+      gitUser: "Test User",
+      killGraceMs: 500,
+      setupTimeoutMs: 5000,
+    },
+    git: { ghBin, ...(opts.ghTimeoutMs ? { ghTimeoutMs: opts.ghTimeoutMs } : {}) },
+  });
   const port = await server.start();
   const project = mgr.addProject(repo);
   const h: Harness = {

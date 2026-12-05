@@ -4,29 +4,17 @@ import path from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { SessionHost } from "./host.js";
-import { NativeServer } from "./server.js";
-import { NativeStore } from "./store.js";
-import { WorkspaceManager } from "./workspaces.js";
+import { composeForTest } from "../test-support/compose.js";
 
-function make(records: () => Promise<unknown[]>): NativeServer {
+function make(records: () => Promise<unknown[]>) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "directory-cache-"));
-  const store = new NativeStore(":memory:");
-  const host = new SessionHost({
-    store,
-    runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never,
-  });
-  const workspaces = new WorkspaceManager({ store, root: path.join(dir, "ws") } as never);
-  return new NativeServer({
-    host,
-    store,
-    workspaces,
+  return composeForTest({
+    dir,
     tokenPath: path.join(dir, "token"),
-    port: 0,
     routines: false,
-    supportDir: dir,
-    flotilla: { handle: async () => false, records: records as never },
-  });
+    host: { runnerFactory: () => ({ canSteer: false, send: async () => {}, close: async () => {} }) as never },
+    flotillaMount: { handle: async () => false, records: records as never },
+  }).server;
 }
 
 describe("directory cache", () => {

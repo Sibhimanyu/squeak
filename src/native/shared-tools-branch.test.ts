@@ -5,18 +5,8 @@ import path from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { Artifacts } from "./artifacts.js";
-import { ChatStarter } from "./chat-starter.js";
-import { SessionHost } from "./host.js";
-import { Placement } from "./placement.js";
-import { Room } from "./room.js";
-import { NativeServer } from "./server.js";
-import { ShowRelay } from "./show-relay.js";
-import { createSharedTools } from "./shared-tools.js";
-import { NativeStore } from "./store.js";
+import { composeForTest } from "../test-support/compose.js";
 import type { Runner, RunnerHooks, SessionRow } from "./types.js";
-import { WorkspaceManager } from "./workspaces.js";
-import { WorkspaceSources } from "./workspace-sources.js";
 
 vi.setConfig({ testTimeout: 90_000, hookTimeout: 90_000 });
 
@@ -34,7 +24,7 @@ afterEach(async () => {
 /**
  * Regression: a Duck in a Git Pond's Main was told "Placement is unavailable here" by open_stream and leave_stream all
  * session (greenroom, 2026-11-23), so it could not edit at all. The host wires the server the way main.ts does when
- * Flotilla is on: one Placement and one ChatStarter, and the agent tools from createSharedTools.
+ * Flotilla is on: one Placement and one ChatStarter, and the agent tools, all from composeNative.
  */
 describe("open_stream through the host's real wiring (as main.ts builds it)", () => {
   it("a Duck in Main gets its own branch; never 'Placement is unavailable here'", async () => {
@@ -48,44 +38,20 @@ describe("open_stream through the host's real wiring (as main.ts builds it)", ()
     fs.writeFileSync(path.join(repo, "a.txt"), "one\n");
     git(repo, "add", "-A");
     git(repo, "commit", "-q", "-m", "first");
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({
-      store,
-      runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
-        canSteer: false,
-        send: async () => h.onStatus("working"),
-        steer: async () => false,
-        interrupt: async () => {},
-        setPermissionMode: async () => {},
-        close: async () => {},
-      }),
-    });
-    const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") });
-    const room = new Room({ store, deliver: (id, text) => host.send(id, text, { room: true }) });
-    const sources = new WorkspaceSources({ store, workspaces });
-    const placement = new Placement({ store, workspaces, sources });
-    const starter = new ChatStarter({ store, host, workspaces, placement, room });
-    const shared = createSharedTools({
-      store,
-      workspaces,
-      send: (id, text) => host.send(id, text),
-      create: (spec) => starter.create(spec),
-      sources,
-      placement,
-      post: (id, kind, payload) => host.post(id, kind, payload),
-    });
-    const tokenPath = path.join(dir, "hook-token");
-    const server = new NativeServer({
-      host,
-      store,
-      workspaces,
-      ...shared,
-      placement,
-      starter,
-      room,
-      tokenPath,
-      port: 0,
+    const { store, host, workspaces, server } = composeForTest({
+      dir,
       routines: false,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      host: {
+        runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
+          canSteer: false,
+          send: async () => h.onStatus("working"),
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        }),
+      },
     });
     await server.start();
     stops.push(async () => {
@@ -131,50 +97,22 @@ describe("show through the host's real wiring (as main.ts builds it)", () => {
     const repo = path.join(dir, "app");
     fs.mkdirSync(repo);
     fs.writeFileSync(path.join(repo, "page.html"), "<h1>hi</h1>");
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({
-      store,
-      runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
-        canSteer: false,
-        send: async () => h.onStatus("working"),
-        steer: async () => false,
-        interrupt: async () => {},
-        setPermissionMode: async () => {},
-        close: async () => {},
-      }),
-    });
-    const workspaces = new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") });
-    const room = new Room({ store, deliver: (id, text) => host.send(id, text, { room: true }) });
-    const sources = new WorkspaceSources({ store, workspaces });
-    const placement = new Placement({ store, workspaces, sources });
-    const starter = new ChatStarter({ store, host, workspaces, placement, room });
-    const artifacts = new Artifacts({ store });
-    const showRelay = new ShowRelay();
-    const shared = createSharedTools({
-      store,
-      workspaces,
-      send: (id, text) => host.send(id, text),
-      create: (spec) => starter.create(spec),
-      sources,
-      placement,
-      post: (id, kind, payload) => host.post(id, kind, payload),
-      artifactShown: (projectId) => artifacts.changed(projectId),
-      openShown: (req) => showRelay.request(req),
-    });
     const tokenPath = path.join(dir, "hook-token");
-    const server = new NativeServer({
-      host,
-      store,
-      workspaces,
-      ...shared,
-      placement,
-      starter,
-      room,
-      artifacts,
-      showRelay,
+    const { host, workspaces, server } = composeForTest({
+      dir,
       tokenPath,
-      port: 0,
       routines: false,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      host: {
+        runnerFactory: (_s: SessionRow, h: RunnerHooks): Runner => ({
+          canSteer: false,
+          send: async () => h.onStatus("working"),
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        }),
+      },
     });
     const port = await server.start();
     const controller = new AbortController();

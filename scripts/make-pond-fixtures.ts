@@ -24,11 +24,8 @@ import { FlotillaBridge } from "../src/flotilla/bridge.js";
 import { hostPortFor } from "../src/flotilla/index.js";
 import { FlotillaRoutes } from "../src/flotilla/mount.js";
 import { FlotillaService, type AccountPort } from "../src/flotilla/service.js";
-import { SessionHost } from "../src/native/host.js";
-import { NativeServer } from "../src/native/server.js";
-import { NativeStore } from "../src/native/store.js";
+import { composeForTest } from "../src/test-support/compose.js";
 import type { Runner, RunnerHooks } from "../src/native/types.js";
-import { WorkspaceManager } from "../src/native/workspaces.js";
 import { FakeRtdb } from "../src/remote/fake-rtdb.js";
 import { RtdbRest } from "../src/remote/rtdb-rest.js";
 
@@ -141,18 +138,27 @@ async function build(): Promise<Map<string, string>> {
   async function mac(name: string, nest: string) {
     const dir = path.join(tmp, name);
     fs.mkdirSync(dir, { recursive: true });
-    const store = new NativeStore(":memory:");
-    const host = new SessionHost({
-      store,
-      runnerFactory: (_s, h: RunnerHooks): Runner => ({
-        canSteer: false,
-        send: async () => h.onStatus("working"),
-        steer: async () => false,
-        interrupt: async () => {},
-        setPermissionMode: async () => {},
-        close: async () => {},
-      }),
+    const tokenPath = path.join(dir, "token");
+    // The daemon's own graph (`composeNative`); the pond routes mount once they exist, since they need its host.
+    let routes: FlotillaRoutes | undefined;
+    const graph = composeForTest({
+      dir,
+      tokenPath,
+      routines: false,
+      workspaces: { workspacesRoot: path.join(dir, "ws") },
+      host: {
+        runnerFactory: (_s, h: RunnerHooks): Runner => ({
+          canSteer: false,
+          send: async () => h.onStatus("working"),
+          steer: async () => false,
+          interrupt: async () => {},
+          setPermissionMode: async () => {},
+          close: async () => {},
+        }),
+      },
+      flotillaMount: { handle: (ctx) => routes!.handle(ctx) },
     });
+    const { store, host, server } = graph;
     const service = new FlotillaService({
       store: new RtdbRest(dbUrl),
       supportDir: dir,
@@ -165,7 +171,7 @@ async function build(): Promise<Map<string, string>> {
       now,
     });
     bridge.start();
-    const routes = new FlotillaRoutes({
+    routes = new FlotillaRoutes({
       service,
       bridge,
       remoteOf: async () => "git@github.com:acme/orchard.git",
@@ -173,16 +179,6 @@ async function build(): Promise<Map<string, string>> {
         throw new Error("unused");
       },
       heartbeatMs: 50,
-    });
-    const tokenPath = path.join(dir, "token");
-    const server = new NativeServer({
-      host,
-      store,
-      workspaces: new WorkspaceManager({ store, workspacesRoot: path.join(dir, "ws") }),
-      tokenPath,
-      port: 0,
-      routines: false,
-      flotilla: routes,
     });
     const port = await server.start();
     const token = fs.readFileSync(tokenPath, "utf8").trim();
