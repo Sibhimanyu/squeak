@@ -58,8 +58,6 @@ public enum RoomPart: Sendable, Equatable {
     case ducklings(RoomDucklings)
     case ask(RoomAskCard)
     case offer(RoomOffer)
-    /// A Duck's post as a card (spec 17): drawn by `RoomCardView`; `fullBody` is what Details opens when the card has no write-up.
-    case card(RoomCard, fullBody: String?)
 }
 
 public struct RoomMessage: Sendable, Equatable, Identifiable {
@@ -120,19 +118,6 @@ public struct RoomSystemLine: Sendable, Equatable, Identifiable {
     public var status: RoomStatusLine? = nil
     /// The same duck's earlier state lines this row folded (oldest first); see `RoomFold`.
     public var earlier: [RoomSystemLine] = []
-    /// Squeak's one-line trace of a Duck's direct-chat turn (`RoomPost.isTrace`): a system line with the Duck's tiny avatar and no header.
-    public var trace: RoomTrace? = nil
-}
-
-/// "Upma changed the timer for Sibhi": a trace of a turn. It is a system line (left aligned, a mini avatar, no name or time header),
-/// never part of the Duck's message group; Details opens the Duck's chat at `turnId`.
-public struct RoomTrace: Sendable, Equatable {
-    public var sessionId: String
-    public var name: String
-    public var agent: String?
-    public var text: String
-    /// The host's bare turn id Details goes to; nil when the post names none.
-    public var turnId: String?
 }
 
 /// A line that opens and closes: closed by default, one tap opens it. Pure state so the drawing is testable.
@@ -164,10 +149,6 @@ public struct RoomStatusLine: Sendable, Equatable {
     public var verb: String {
         switch kind { case .took: "took it"; case .blocked: "is blocked"; case .done: "finished"; case .plan: "posted a plan"; case .stream: phrase ?? "joined a Stream" }
     }
-    public static func kind(of post: RoomPostKind) -> Kind? {
-        switch post { case .working: .took; case .needs: .blocked; case .done: .done; case .plan: .plan; case .message, .handoff: nil }
-    }
-
     /// Squeak's own Stream lines ("created Stream Login", "joined Stream Login", "left Stream Login") that the host posts under the
     /// Duck's name when it opens, joins or leaves a Stream. Anything else Squeak says stays out of the Room.
     public static func isStreamLine(_ text: String) -> Bool {
@@ -250,8 +231,6 @@ public enum RoomMessages {
         }
         func add(_ m: RoomMessage, order: Int) { entries.append(Entry(at: m.at, order: order, content: .message(m))) }
 
-        // A turn handed over by a job already has its prompt in the room: the person's message above it.
-        let jobTurns = Set(feed.jobs.compactMap { $0.handedTo.flatMap(RoomTasks.turnRowId) })
         // Room v3: a Task a Duck holds is one card that takes its post's place; the card's own first turn and the Task's old card
         // line are not drawn beside it.
         // A sub-Task that arrives with a card of its own (a stale copy) is drawn by its parent's card, not as a second card.
@@ -266,46 +245,11 @@ public enum RoomMessages {
             return cardAt(job, card) >= oldest
         }
         let cardPosts = Set(shownJobs.compactMap { $0.card?.postId })
-        let cardTurns = Set(heldJobs.compactMap { $0.handedTo.flatMap(RoomTasks.turnRowId) })
-        // The newest turn of each thread: the one a waiting question belongs to, and the one the app's own file count fits.
-        var newest: [String: RoomTurn] = [:]
-        for t in feed.turns where (newest[t.sessionId]?.startedAt ?? Int64.min) <= t.startedAt { newest[t.sessionId] = t }
-        var askedSessions = Set<String>()
-
-        for t in feed.turns where !cardTurns.contains(t.id) {
-            let thread = threads[t.sessionId]
-            if !jobTurns.contains(t.id), let text = promptText(t, feed: feed) {
-                let who: RoomMessageAuthor = RoomRipples.isOwner(t.author, owner: owner) ? .me : .person(t.author.name.isEmpty ? "Someone" : t.author.name)
-                var asked = RoomMessage(id: "t:\(t.id):q", at: t.startedAt, author: who, parts: [.text(text, .normal)])
-                asked.goesTo = t.sessionId
-                asked.turnId = RoomTurnId.bare(t.id, session: t.sessionId)
-                add(asked, order: 0)
-            }
-            // A Duck's question shows in the Room whether it is waiting on it or ended its turn on it (a question card in the chat).
-            let asking = (thread?.state == .waiting || thread?.ask != nil) && newest[t.sessionId]?.id == t.id
-            let a = author(t.sessionId, t.threadTitle, t.agent)
-            if asking {
-                askedSessions.insert(t.sessionId)
-                var ask = RoomMessage(id: "t:\(t.id):a", at: t.endedAt ?? t.startedAt, author: a, parts: [askPart(thread!, fallback: t)])
-                ask.turnId = RoomTurnId.bare(t.id, session: t.sessionId)
-                add(ask, order: 1)
-            } else if let o = t.outcome {
-                var parts: [RoomPart] = []
-                let line = RoomRipples.outcomeLine(t, asking: false)
-                parts.append(.text(line.text, o == .error ? .failed : .normal))
-                let files = t.filesChanged ?? (newest[t.sessionId]?.id == t.id ? filesFor(t.sessionId) : nil)
-                if let chip = chipText(files: files, ms: t.durationMs ?? t.endedAt.map { $0 - t.startedAt }) { parts.append(.chip(sessionId: t.sessionId, text: chip)) }
-                if let d = t.ducklings, d.count > 0 { parts.append(.ducklings(d)) }
-                var reply = RoomMessage(id: "t:\(t.id):a", at: t.endedAt ?? t.startedAt, author: a, parts: parts)
-                reply.turnId = RoomTurnId.bare(t.id, session: t.sessionId)
-                add(reply, order: 1)
-            }
-        }
-        // A waiting question with no turn (a host that serves none, or a turn off the page).
-        for th in feed.threads where (th.state == .waiting || th.ask != nil) && !askedSessions.contains(th.sessionId) {
+        // A Duck's question shows in the Room whether it is waiting on it or ended its turn on it (a question card in the chat).
+        for th in feed.threads where th.state == .waiting || th.ask != nil {
             let at = th.turnStartedAt ?? th.workingOnAt ?? th.lastAt ?? 0
             let a = author(th.sessionId, th.title, th.agent)
-            let part: RoomPart = th.ask.map { _ in askPart(th, fallback: nil) } ?? .text(th.workingOn ?? "Waiting on you", .attention)
+            let part: RoomPart = th.ask.map { _ in askPart(th) } ?? .text(th.workingOn ?? "Waiting on you", .attention)
             add(RoomMessage(id: "ask:\(th.sessionId)", at: at, author: a, parts: [part]), order: 1)
         }
 
@@ -326,15 +270,6 @@ public enum RoomMessages {
                         id: r.id, at: p.at, text: note.spoken, jobId: nil, buttons: [],
                         opens: p.toSessionId ?? p.sessionId, handoff: note))))
                 }
-            } else if feed.servesTurns, p.level == .room, p.author.kind == .agent, let kind = RoomStatusLine.kind(of: p.kind) {
-                // A duck's state change (took it, blocked, finished) or plan card: one line, detail on a tap.
-                let sid = p.sessionId
-                let name = sid.flatMap { threads[$0]?.duckName } ?? RoomPresentation.authorName(p.author)
-                let status = RoomStatusLine(
-                    kind: kind, sessionId: sid, name: name, agent: sid.flatMap { threads[$0]?.agent }, summary: p.text,
-                    detail: p.detail, commentTarget: kind == .plan && (!memberView || canMakeMemberTask) ? p.id : nil, canvases: kind == .done ? p.canvases : [])
-                entries.append(Entry(at: p.at, order: 1, content: .system(RoomSystemLine(
-                    id: r.id, at: p.at, text: "\(name) \(status.verb): \(p.text)", jobId: nil, buttons: [], opens: sid, status: status))))
             } else if p.author.kind == .squeak, p.level == .room, p.kind == .message, let sid = p.sessionId, RoomStatusLine.isStreamLine(p.text) {
                 // A Duck opened, joined or left a Stream: a quiet moment line under the Duck's name, like its other state lines.
                 let name = threads[sid]?.duckName ?? RoomPresentation.authorName(p.author)
@@ -359,22 +294,13 @@ public enum RoomMessages {
                 m.goesTo = feed.jobs.first { $0.messageId == p.id && $0.handedTo != nil }?.handedTo?.sessionId ?? p.toSessionId
                 m.turnId = p.turnId.map { RoomTurnId.bare($0, session: m.goesTo ?? "") }
                 add(m, order: 0)
-            } else if p.level == .room, p.author.kind == .agent, p.kind == .message || !feed.servesTurns {
-                // A duck speaking in the room (or, from a host without turns, its working / done / needs line).
+            } else if p.level == .room, p.author.kind == .agent, !p.isTrace {
+                // A duck speaking in the room. A retired trace post is skipped; its card, working, done or plan post draws as
+                // its plain words (the Mac no longer draws those specially).
                 let sid = p.sessionId ?? ""
                 let a = author(sid, p.author.name, nil)
                 let tone: RoomPart.Tone = p.kind == .needs ? .attention : .normal
-                if p.isTrace {
-                    // A trace is a system line, not the Duck's own message: it never joins (or breaks) the Duck's group.
-                    let name = threads[sid]?.duckName ?? (p.author.name.isEmpty ? "Duck" : p.author.name)
-                    let trace = RoomTrace(sessionId: sid, name: name, agent: threads[sid]?.agent ?? a.agent, text: p.text,
-                                          turnId: p.turnId.map { RoomTurnId.bare($0, session: sid) })
-                    entries.append(Entry(at: p.at, order: 1, content: .system(RoomSystemLine(
-                        id: r.id, at: p.at, text: p.text, jobId: nil, buttons: [], opens: sid.isEmpty ? nil : sid, trace: trace))))
-                    continue
-                }
-                let part: RoomPart = p.card.map { .card($0, fullBody: p.fullBody) } ?? .text(p.text, tone)
-                var said = RoomMessage(id: r.id, at: p.at, author: a, parts: [part])
+                var said = RoomMessage(id: r.id, at: p.at, author: a, parts: [.text(p.text, tone)])
                 said.turnId = p.turnId.map { RoomTurnId.bare($0, session: sid) }
                 said.fallback = p.fallback
                 said.postRef = p.id; said.reactions = p.reactions; said.seq = p.seq
@@ -437,22 +363,9 @@ public enum RoomMessages {
 
     // MARK: Pieces
 
-    static func promptText(_ t: RoomTurn, feed: RoomFeed) -> String? {
-        if let a = t.answer {
-            if let o = a.option?.trimmingCharacters(in: .whitespacesAndNewlines), !o.isEmpty { return "\(a.letter.uppercased()) \u{2014} \(o)" }
-            let opts = feed.askOptions[t.sessionId + "|" + a.question]
-            if let text = opts?.first(where: { $0.letter.caseInsensitiveCompare(a.letter) == .orderedSame })?.text, !text.isEmpty {
-                return "\(a.letter.uppercased()) \u{2014} \(text)"
-            }
-            return a.letter.uppercased()
-        }
-        let p = t.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
-        return p.isEmpty ? nil : p
-    }
-
-    static func askPart(_ th: RoomThread, fallback: RoomTurn?) -> RoomPart {
+    static func askPart(_ th: RoomThread) -> RoomPart {
         let q = th.ask?.question ?? ""
-        let text = q.isEmpty ? (fallback?.outcomeText ?? th.workingOn ?? "Waiting on you") : q
+        let text = q.isEmpty ? (th.workingOn ?? "Waiting on you") : q
         if let a = th.ask, !a.options.isEmpty || !q.isEmpty {
             return .ask(RoomAskCard(sessionId: th.sessionId, name: th.duckName, question: text, options: a.options, requestId: a.requestId, format: a.format, urgency: a.urgency))
         }

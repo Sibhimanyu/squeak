@@ -143,33 +143,6 @@ import Testing
     }
 }
 
-@Suite struct PondInspectorSectionsTests {
-    @Test func orderIsNeedsYouDucksPeople() {
-        #expect(PondInspectorSections.sections(needsYou: 2, ducks: 3) == [.needsYou, .ducks, .people])
-        #expect(PondInspectorSections.sections(needsYou: 0, ducks: 3) == [.ducks, .people])
-    }
-
-    @Test func emptySectionsHide() {
-        #expect(PondInspectorSections.sections(needsYou: 0, ducks: 0, canAddDuck: false) == [.people])
-        #expect(PondInspectorSections.sections(needsYou: 0, ducks: 0) == [.ducks, .people])
-    }
-
-    @Test func needsYouRows() {
-        let ask = RoomAsk(question: "\n Use Postgres or SQLite?\nMore detail")
-        let threads = [
-            RoomThread(sessionId: "a", title: "A", state: .waiting, ask: ask, name: "Ada", lastActiveAt: 10),
-            RoomThread(sessionId: "b", title: "B", state: .waiting, name: "Bo", lastActiveAt: 20),
-            RoomThread(sessionId: "c", title: "C", state: .working),
-            RoomThread(sessionId: "d", title: "D", state: .waiting, isOpen: false),
-        ]
-        let rows = PondInspectorSections.needsYou(threads)
-        #expect(rows.map(\.sessionId) == ["b", "a"])
-        #expect(rows[0].text == "wants approval" && rows[1].text == "asks: Use Postgres or SQLite?")
-        #expect(rows[1].name == "Ada")
-        #expect(PondInspectorSections.needsYou([]).isEmpty)
-    }
-}
-
 @Suite struct SettingsPondsTests {
     private func pond(_ id: String, _ name: String, _ at: String?) -> PondDirectory.Pond {
         PondDirectory.Pond(id: id, name: name, lastActivityAt: at)

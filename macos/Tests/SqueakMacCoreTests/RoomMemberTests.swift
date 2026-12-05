@@ -204,22 +204,6 @@ struct RoomMemberTests {
         #expect(reply.replyTo == plan.id && reply.author.name == "Aarav")
     }
 
-    @Test func aMemberSeesPlanCardsAndCanvasCardsAndMayCommentOnAPlanWhenMessagingIsOn() async throws {
-        let page = try #require(try await member(try Replay().serve("room-member-page-plan")).page(project: "pond-1"))
-        var feed = RoomFeed()
-        feed.apply(page: page)
-        func lines(canPost: Bool) -> [RoomStatusLine] {
-            RoomMessages.build(feed: feed, memberView: true, selfId: "someone", canMakeMemberTask: canPost)
-                .compactMap { if case .system(let s) = $0 { s.status } else { nil } }
-        }
-        let on = lines(canPost: true)
-        let plan = try #require(on.first { $0.kind == .plan })
-        #expect(plan.isExpandable && plan.commentTarget == page.posts.first { $0.kind == .plan }?.id)
-        #expect(on.first { $0.kind == .done }?.canvases.map(\.title) == ["Timer sketch"])
-        // Messaging switched off: the card is read-only.
-        #expect(lines(canPost: false).first { $0.kind == .plan }?.commentTarget == nil)
-    }
-
     @Test func aMembersCommentOnAPlanIsQueuedWithItsCard() async throws {
         let t = try Replay().serve("room-member-comment-queued", status: 202)
         let queued = try await member(t).queue(pond: "pond-1", text: "Keep the manual override.", replyTo: "card-1")

@@ -84,47 +84,12 @@ struct RoomFeedTests {
         #expect(f.rows.count == 2)
     }
 
-    @Test func groupsByAuthorWithinThreeMinutes() {
-        let rows = [post(1, at: 0), post(2, at: 60_000), post(3, at: 60_000 + 200_000), post(4, by: me, at: 300_000)]
-            .map { RoomRow(id: $0.id, post: $0, pending: false, failed: false) }
-        let g = RoomGrouping.groups(rows, filter: RoomFilter())
-        #expect(g.map { $0.rows.count } == [2, 1, 1])
-        #expect(g.first?.id == "p1")
-    }
-
-    @Test func filterHidesAgentTalkByDefault() {
-        let rows = [post(1), post(2, level: .agents), post(3)].map { RoomRow(id: $0.id, post: $0, pending: false, failed: false) }
-        #expect(RoomGrouping.groups(rows, filter: RoomFilter()).flatMap(\.rows).map(\.id) == ["p1", "p3"])
-        #expect(RoomGrouping.groups(rows, filter: RoomFilter(showAgentTalk: true)).flatMap(\.rows).count == 3)
-    }
-
     @Test func presentation() {
-        #expect(RoomPresentation.kindLabel(post(1, kind: .needs)) == .init(text: "needs you", attention: true))
-        #expect(RoomPresentation.kindLabel(post(1, kind: .message)) == nil)
-        let t = RoomThread(sessionId: "s", title: "Fix login", state: .working)
-        #expect(RoomPresentation.recipient(post(1, to: "s"), threads: [t]) == "to Fix login")
         #expect(RoomPresentation.initials("Sibhi M") == "SM")
         #expect(RoomPresentation.relativeTime(at: 0, now: Date(timeIntervalSince1970: 300)) == "5m")
-        #expect(RoomPresentation.chipLine(t) == "Working")
-        #expect(RoomPresentation.workingNow([t, RoomThread(sessionId: "i", title: "x", state: .idle)]).count == 1)
     }
 
     @Test func queryString() {
         #expect(RoomClient.query(since: 4, before: nil, limit: 50) == "?since=4&limit=50")
-    }
-
-    @Test func recentList() {
-        let now = Date(timeIntervalSince1970: 100_000)
-        let ms = { (s: Int) in Int64((100_000 - s) * 1000) }
-        let a = RoomThread(sessionId: "a", title: "A", state: .idle, lastState: "finished", lastAt: ms(840))
-        let b = RoomThread(sessionId: "b", title: "B", state: .idle, lastState: "stopped", lastAt: ms(7_300))
-        let c = RoomThread(sessionId: "c", title: "C", state: .error, lastState: "error", lastAt: ms(20))
-        let w = RoomThread(sessionId: "w", title: "W", state: .working, lastState: "finished", lastAt: ms(1))
-        let n = RoomThread(sessionId: "n", title: "N", state: .idle)
-        #expect(RoomPresentation.recent([b, w, a, c, n]).map(\.sessionId) == ["c", "a", "b", "n"])
-        #expect(RoomPresentation.recentLine(a, now: now) == "finished 14m ago")
-        #expect(RoomPresentation.recentLine(b, now: now) == "stopped 2h ago")
-        #expect(RoomPresentation.recentLine(c, now: now) == "hit an error just now")
-        #expect(RoomPresentation.recentLine(n, now: now) == "idle")
     }
 }

@@ -3,21 +3,14 @@ import Testing
 
 @testable import SqueakMacCore
 
-// Spec 17.5. The fixture (Fixtures/room-cards/posts.json) is the shape the daemon serves in `RoomPost.card` while the
-// `roomCards` flag is on: one full card, one old prose post (no `card`), one card with a status this Mac does not know.
+// Spec 17.5. The fixture (Fixtures/room-cards/posts.json) is the shape an older daemon served in `RoomPost.card`: one full card,
+// one prose post (no `card`), one card with a status this Mac does not know. The Mac decodes them (the dashboard feed reads
+// `RoomCard`) but the Room no longer draws a post as a card: see `RoomMessagesTests.aPostWithACardDrawsAsAPlainDuckMessage`.
 @Suite("Room cards")
 struct RoomCardTests {
     private func posts() throws -> [RoomPost] {
         let url = try #require(Bundle.module.url(forResource: "posts", withExtension: "json", subdirectory: "room-cards"))
         return try JSONDecoder().decode([RoomPost].self, from: Data(contentsOf: url))
-    }
-
-    private func parts(_ posts: [RoomPost]) -> [[RoomPart]] {
-        var f = RoomFeed()
-        f.apply(page: RoomPage(posts: posts, latestSeq: posts.map(\.seq).max() ?? 0, threads: [], turns: nil, tasks: nil))
-        let cal = Calendar(identifier: .gregorian)
-        let items = RoomMessages.build(feed: f, now: Date(timeIntervalSince1970: 1_780_000_300), calendar: cal)
-        return items.compactMap { if case .group(let g) = $0 { g } else { nil } }.flatMap(\.messages).map(\.parts)
     }
 
     @Test func aPostWithACardDecodesIt() throws {
@@ -58,15 +51,6 @@ struct RoomCardTests {
         #expect(p[0].card?.detailsText(fullBody: p[0].fullBody) == "The longer write-up.")
         #expect(p[2].card?.detailsText(fullBody: p[2].fullBody) == "Whole message.")
         #expect(RoomCard(headline: "H", status: .done).detailsText(fullBody: nil) == nil)
-    }
-
-    @Test func aCardPostChoosesTheCardRowAndAnOldPostStaysText() throws {
-        let rows = parts(try posts())
-        #expect(rows.count == 3)
-        guard case .card(let card, let full) = rows[0][0] else { Issue.record("no card row"); return }
-        #expect(card.headline == "Greenroom 1.11.0 is out" && full == "The whole original message.")
-        #expect(rows[1] == [.text("Plain old prose post from before cards.", .normal)])
-        guard case .card = rows[2][0] else { Issue.record("unknown status should still be a card"); return }
     }
 
     @Test func theCardHasAPlainRenderingForCopyAndVoiceOver() throws {

@@ -21,8 +21,6 @@ public enum RoomRowPlan {
     /// The widest a message's text runs, so lines keep a readable measure in a wide window (the row itself, its hover and its
     /// divider span the whole channel).
     public static var readingWidth: Double { Tokens.Workbench.contentWidth - textInset }
-    /// The hover highlight spans the channel edge to edge: square, no radius.
-    public static let rowRadius: Double = 0
     public static let nameSize: Double = 14
     public static let timeSize: Double = 12
     /// Where every inline card (Task, question, canvas) starts: under the name, in the text column.
@@ -34,25 +32,6 @@ public enum RoomRowPlan {
     /// the mock's `.card` (560): one width, so cards line up down the feed.
     /// The text column of the one content width (`Tokens.Workbench.contentWidth`): cards end where the feed's text ends.
     public static var cardWidth: Double { Tokens.Workbench.contentWidth - textInset }
-    /// A Duck update (an unboxed quote with a rule) is the same width; there is one width, not one per card.
-    public static var updateWidth: Double { cardWidth }
-    /// A row's own side padding (left and right of the avatar column) in a wide channel; `RoomChannel.sideInset` narrows it.
-    public static let rowSidePad: Double = RoomChannel.wideInset
-    /// The one left inset of anything not drawn inside a row (a Task card, a system line): the text column, from the feed's edge.
-    public static var cardInset: Double { cardInset(sideInset: rowSidePad) }
-    public static func cardInset(sideInset: Double) -> Double { sideInset + textInset }
-
-    public enum CardKind: String, CaseIterable, Sendable { case question, offer, task, plan, canvas, detail, systemLine }
-    /// Width and inset a card of `kind` takes; the same for every kind (tested).
-    public static func cardMetrics(_ kind: CardKind) -> (width: Double, inset: Double) { (cardWidth, cardInset) }
-
-    /// The working row shows one working signal: the pixel glyph (animated). The avatar beside it is static identity.
-    public static let workingSignals = 1
-    /// A system line's mini avatar (the mock's `.sl .mini .av`), its text size and side padding, and minimum height.
-    public static let miniAvatar: Double = 18
-    public static let systemTextSize: Double = 12
-    public static let systemPad: Double = 6
-    public static let systemMinHeight: Double = 26
 
     // MARK: Who gets what
 
@@ -139,7 +118,6 @@ public enum RoomRowPlan {
     public static let barHeight: Double = 20
     /// Padding between the pill's border and its buttons.
     public static let pillPad: Double = 2
-    public static var pillHeight: Double { barHeight + pillPad * 2 }
     /// Mock-up radius (DESIGN.md 8.12).
     public static let pillRadius: Double = 9
     /// How far the pill's top edge sits above the row's top edge. At most `rowPad`, so it reaches only into the gap above (the
@@ -147,17 +125,6 @@ public enum RoomRowPlan {
     public static let pillRaise: Double = 3
     /// The pill's offset from the row's top edge (negative is up); the same hovered or not.
     public static var pillOffsetY: Double { -pillRaise }
-    /// The pill's distance from the row's right edge.
-    public static let pillTrailing: Double = 12
-    /// What the pill adds to a row's height, hovered or not: nothing, it is drawn over the row.
-    public static let barLayoutHeight: Double = 0
-    /// A row's height from its content's: padding and content only; hover and the pill never enter it.
-    public static func rowHeight(content: Double, first: Bool, hover _: Bool, pill _: Bool) -> Double {
-        padTop(first: first) + padBottom(first: first) + content + barLayoutHeight
-    }
-    /// The pill overlaps the row's own top by this much (the rest of its height is the raise above).
-    public static var pillIntoRow: Double { pillHeight - pillRaise }
-    public static var pillClearsPreviousRow: Bool { pillRaise <= min(rowPad, continuationPad) }
     public static let glyphSize: Double = 11
     /// Pressable text in the pill is 12 points, the minimum.
     public static let pillTextSize: Double = 12
@@ -167,17 +134,14 @@ public enum RoomRowPlan {
     public static let gutterTimeTop: Double = 8
     /// The time shows on hover for a continuation row; the first row of a group shows it beside the name always.
     public static func timeOpacity(first: Bool, hover: Bool) -> Double { first ? 0 : (hover ? 1 : 0) }
-    public static func showsTimeBesideName(index: Int) -> Bool { showsHeader(index: index) }
 
     // MARK: Grouping
 
     /// Messages by one author within five minutes are one run: the avatar and name once, the rest tighter.
     /// Exactly five minutes still groups; one millisecond more starts a new group.
     public static func continuesGroup(sameAuthor: Bool, gapMs: Int64) -> Bool { sameAuthor && gapMs <= RoomMessages.groupGap }
-    /// Space above a row: a group's first row has extra lead, the rest of the run none (rows of a run sit `rowGap` apart).
+    /// Space above a row: a group's first row has extra lead, the rest of the run none.
     public static func leadAbove(index: Int) -> Double { index == 0 ? groupLead : 0 }
-    /// The gap between two rows of one run (one row's bottom padding plus the next one's top padding).
-    public static var rowGap: Double { continuationPad * 2 }
     /// The bar is drawn on hover or keyboard focus only; it takes no layout, so the feed never changes height as the pointer passes.
     public static func barOpacity(hover: Bool, focusWithin: Bool) -> Double { hover || focusWithin ? 1 : 0 }
 
@@ -289,14 +253,7 @@ public enum RoomRowPlan {
         return body.isEmpty ? head : "\(head): \(body)"
     }
 
-    // MARK: Delivery
-
-    /// Under your own row: nothing once sent, "Sending…" while it goes, "Not sent" with Retry when it failed.
-    public enum OwnState: Equatable, Sendable { case sent, sending, failed }
-    public static func ownState(pending: Bool, failed: Bool) -> OwnState { failed ? .failed : (pending ? .sending : .sent) }
-    public static func words(_ state: OwnState) -> String? {
-        switch state { case .sent: nil; case .sending: "Sending\u{2026}"; case .failed: "Not sent" }
-    }
+    // MARK: Replying
 
     /// Reply to someone else's message with one excerpt and an editable @mention in the Room draft.
     public static func reply(to author: RoomMessageAuthor, quoting text: String) -> RoomReply? {

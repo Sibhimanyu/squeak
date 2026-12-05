@@ -345,7 +345,7 @@ struct RoomGroupView: View {
 
     private func plainText(_ m: RoomMessage) -> String {
         m.parts.compactMap { part -> String? in
-            switch part { case .text(let t, _): t; case .card(let c, _): c.plain; default: nil }
+            switch part { case .text(let t, _): t; default: nil }
         }.joined(separator: "\n\n")
     }
 
@@ -454,7 +454,6 @@ struct RoomGroupView: View {
                                 openOne: { item in m.author.sessionId.map { id in { openTarget(PondClick.target(duckling: item, of: id)) } } })
         case .ask(let card): AskCardView(card: card, answer: answer, open: open).padding(.top, 6)
         case .offer(let o): OfferView(offer: o, ducks: ducks, act: act).padding(.top, 6)
-        case .card(let c, let full): RoomCardView(card: c, fullBody: full)
         }
     }
 }

@@ -31,17 +31,4 @@ import Testing
         #expect(c.openPath(memberView: false) == "/Users/sam/app/canvases/pitch.canvas")
         #expect(c.openPath(memberView: true) == "abc123")
     }
-
-    @Test func onlyADoneLineCarriesItsCards() throws {
-        let done = try JSONDecoder().decode(RoomPost.self, from: Data(json.utf8))
-        var working = done; working.kind = .working; working.id = "p2"; working.seq = 2
-        var feed = RoomFeed()
-        feed.apply(page: RoomPage(posts: [done, working], latestSeq: 2, turns: []))
-        let lines = RoomMessages.build(feed: feed, owner: "Sam", filesFor: { _ in nil }).compactMap { item -> RoomStatusLine? in
-            if case .system(let s) = item { s.status } else { nil }
-        }
-        #expect(lines.map(\.kind) == [.done, .took])
-        #expect(lines[0].canvases.map(\.title) == ["Pitch"])
-        #expect(lines[1].canvases.isEmpty)
-    }
 }

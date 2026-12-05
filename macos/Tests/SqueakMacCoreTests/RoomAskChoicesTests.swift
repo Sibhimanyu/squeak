@@ -69,16 +69,6 @@ import Testing
         #expect(NeedsYouOrder.apply(items, order: [], key: { $0 }) == items)
     }
 
-    @Test func inspectorKeepsTheHostsOrderAndSortsOnlyWithout() {
-        let quiet = RoomAsk(question: "later?", urgency: .whenever)
-        let threads = [
-            RoomThread(sessionId: "w", title: "W", state: .waiting, ask: quiet, name: "Wren", lastActiveAt: 99),
-            RoomThread(sessionId: "n", title: "N", state: .waiting, name: "Nox", lastActiveAt: 1),
-        ]
-        #expect(PondInspectorSections.needsYou(threads, order: ["n", "w"]).map(\.sessionId) == ["n", "w"])
-        #expect(PondInspectorSections.needsYou(threads, order: ["w", "n"]).map(\.sessionId) == ["w", "n"])
-    }
-
     @Test func chatStatusReadsUrgencyAndQuietIsNotCounted() throws {
         let s = try JSONDecoder().decode(ChatStatus.self, from: Data(#"{"working":false,"busy":false,"recent":true,"needsYou":{"reason":"question","urgency":"whenever"}}"#.utf8))
         #expect(s.needsYou?.isQuiet == true)

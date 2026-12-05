@@ -3,9 +3,10 @@ import Testing
 
 @testable import SqueakMacCore
 
-// Spec 16.5a. The fixture (Fixtures/room-cards/trace-posts.json) is the Room wire as the daemon serves it: `onBehalf` on a
-// finish line and on a trace line (its id starts `fb:trace:`), a Duck-to-Duck post (`toSessionId`), and an ordinary post.
-@Suite("Room trace lines")
+// Spec 16.5a. The fixture (Fixtures/room-cards/trace-posts.json) is the Room wire as an older daemon served it: `onBehalf` on a
+// finish line and on a trace line (its id starts `fb:trace:`), a Duck-to-Duck post (`toSessionId`), and an ordinary post. A trace
+// is no longer drawn (Squeak's work cards replace it); every other post draws as before.
+@Suite("Room trace posts")
 struct RoomTraceTests {
     private func posts() throws -> [RoomPost] {
         let url = try #require(Bundle.module.url(forResource: "trace-posts", withExtension: "json", subdirectory: "room-cards"))
@@ -29,17 +30,10 @@ struct RoomTraceTests {
         #expect(p[1].isTrace && !p[1].fallback)
     }
 
-    private func systemLines(_ posts: [RoomPost]) -> [RoomSystemLine] {
-        items(posts).compactMap { if case .system(let s) = $0 { s } else { nil } }
-    }
-
-    @Test func aTracePostBecomesASystemLineWithAMiniAvatarAndNoGroup() throws {
-        let line = try #require(systemLines(try posts()).first { $0.id == "fb:trace:s1:t9" })
-        let trace = try #require(line.trace)
-        #expect(trace.text == "Upma changed the timer for Sibhi")
-        #expect(trace.turnId == "t9", "Details goes to the turn")
-        #expect(PondClick.target(line: line) == .turn(duck: trace.sessionId, turnId: "t9"))
-        #expect(!messages(try posts()).contains { $0.id == "fb:trace:s1:t9" }, "a trace is not in the Duck's message group")
+    @Test func aTracePostIsNotDrawnAtAll() throws {
+        let all = items(try posts())
+        #expect(!messages(try posts()).contains { $0.id == "fb:trace:s1:t9" })
+        #expect(!all.contains { if case .system(let s) = $0 { s.id == "fb:trace:s1:t9" } else { false } })
     }
 
     @Test func aFinishLineIsNotATrace() throws {

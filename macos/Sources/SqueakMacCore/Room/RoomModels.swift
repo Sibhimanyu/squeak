@@ -141,7 +141,7 @@ public struct RoomPost: Sendable, Equatable, Decodable, Identifiable {
     public var summary: String?
     /// The whole original message of a Duck-to-Duck post (`text` may be clipped); nil from a host that sends none.
     public var fullBody: String?
-    /// The post as a short card (flag `roomCards`); nil from a host that serves none, a post then draws as its text.
+    /// The retired "Duck update" card. Decoded so a page never fails; the post draws as its plain text.
     public var card: RoomCard?
     /// The spec+plan card a person's comment is on.
     public var replyTo: String?
@@ -517,7 +517,7 @@ public struct RoomPage: Sendable, Equatable, Decodable {
     public var posts: [RoomPost]
     public var latestSeq: Int
     public var threads: [RoomThread]
-    /// Room v2: nil when the host does not serve turns (the feed then falls back to posts).
+    /// Decoded so a page that still carries turns never fails; the Mac no longer draws turns (the Room reads Ducks from `threads` and cards).
     public var turns: [RoomTurn]?
     /// Room jobs: nil when the host does not serve them (the room then shows nothing new).
     public var tasks: [RoomTask]?

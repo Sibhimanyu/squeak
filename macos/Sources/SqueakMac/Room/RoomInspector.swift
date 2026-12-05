@@ -37,23 +37,7 @@ struct RoomPeopleView: View {
     }
 }
 
-/// Shelf: what the Pond's Ducks made, newest first. A click goes to its card; a pull request or release also has Open.
-struct ShelfSection: View {
-    let items: [ShelfItem]
-    let openCard: (String) -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: RoomShelf.header(items.count)).font(.system(size: 12)).foregroundStyle(Theme.subtle).padding(.horizontal, 6)
-                .accessibilityAddTraits(.isHeader)
-            if items.isEmpty {
-                Text(verbatim: RoomShelf.emptyLine).font(.system(size: 12)).foregroundStyle(Theme.muted).padding(.horizontal, 6)
-            }
-            ForEach(items) { item in ShelfRow(item: item, openCard: openCard) }
-        }
-    }
-}
-
+/// One item of the Shelf (what the Pond's Ducks made): a click goes to its card; a pull request or release also has Open.
 struct ShelfRow: View {
     let item: ShelfItem
     let openCard: (String) -> Void

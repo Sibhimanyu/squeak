@@ -151,11 +151,10 @@ struct PondFlowTests {
         #expect(PondClick.target(job: job) == .duck("s4"))
     }
 
-    @Test func aPersonsTurnMessageRecordsTheDuckItWentTo() {
+    @Test func aPersonsMessageToADuckRecordsTheDuckItWentTo() {
         var f = RoomFeed()
-        let turn = RoomTurn(id: "s1:1", sessionId: "s1", threadTitle: "T", agent: "claude", startedAt: 1_780_000_000_000, endedAt: 1_780_000_100_000, outcome: .finished,
-                            prompt: "fix it", author: RoomTurnAuthor(name: "Sibhi", me: true), outcomeText: "ok")
-        f.apply(page: RoomPage(posts: [], latestSeq: 0, threads: [], turns: [turn], tasks: []))
+        let post = RoomPost(seq: 1, id: "p1", author: RoomAuthor(kind: .person, id: "me", name: "Sibhi"), text: "fix it", toSessionId: "s1", at: 1_780_000_000_000)
+        f.apply(page: RoomPage(posts: [post], latestSeq: 1, threads: [], turns: nil, tasks: []))
         let items = RoomMessages.build(feed: f)
         // Typed step by step: older Swift (CI's runner) could not infer the one-line chain.
         let groups: [RoomMessageGroup] = items.compactMap { item -> RoomMessageGroup? in

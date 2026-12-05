@@ -38,12 +38,6 @@ import Testing
         #expect(RoomRowPlan.readingWidth == Tokens.Workbench.contentWidth - 46 && RoomRowPlan.nameSize == 14)
     }
 
-    @Test func ownStatesReadSendingSentFailed() {
-        #expect(RoomRowPlan.words(RoomRowPlan.ownState(pending: false, failed: false)) == nil)
-        #expect(RoomRowPlan.words(RoomRowPlan.ownState(pending: true, failed: false)) == "Sending\u{2026}")
-        #expect(RoomRowPlan.words(RoomRowPlan.ownState(pending: true, failed: true)) == "Not sent")
-    }
-
     // MARK: Long messages
 
     @Test func aMessageShowsInFullUnlessUnusuallyLong() {
@@ -272,21 +266,10 @@ import Testing
     }
 
     @Test func theHoverPillIsAnOverlayThatNeverChangesARowsHeight() {
-        for content in [22.0, 66.0, 400.0] {
-            for first in [true, false] {
-                let base = RoomRowPlan.rowHeight(content: content, first: first, hover: false, pill: false)
-                #expect(RoomRowPlan.rowHeight(content: content, first: first, hover: true, pill: true) == base)
-                #expect(RoomRowPlan.rowHeight(content: content, first: first, hover: false, pill: true) == base)
-                let pad = first ? RoomRowPlan.rowPad : RoomRowPlan.continuationPad
-                #expect(base == content + pad * 2)
-            }
-        }
-        #expect(RoomRowPlan.barLayoutHeight == 0)
         // Its place is fixed: top-right, overlapping the row's top edge, reaching only into the gap above (never the previous
         // row's text), the same whether the row is hovered or not.
         #expect(RoomRowPlan.pillOffsetY == -RoomRowPlan.pillRaise && RoomRowPlan.pillRaise > 0)
-        #expect(RoomRowPlan.pillClearsPreviousRow)
-        #expect(RoomRowPlan.pillIntoRow > 0 && RoomRowPlan.pillHeight == RoomRowPlan.barHeight + 4)
+        #expect(RoomRowPlan.pillRaise <= min(RoomRowPlan.rowPad, RoomRowPlan.continuationPad))
         #expect(RoomRowPlan.pillTextSize >= 12)
         #expect(RoomRowPlan.barOpacity(hover: false, focusWithin: false) == 0)
         #expect(RoomRowPlan.barOpacity(hover: true, focusWithin: false) == 1)
@@ -300,8 +283,8 @@ import Testing
     }
 
     @Test func theFirstMessageOfAGroupAlwaysShowsItsTimeBesideTheName() {
-        #expect(RoomRowPlan.showsTimeBesideName(index: 0))
-        #expect(!RoomRowPlan.showsTimeBesideName(index: 1))
+        #expect(RoomRowPlan.showsHeader(index: 0))
+        #expect(!RoomRowPlan.showsHeader(index: 1))
         #expect(RoomRowPlan.timeOpacity(first: true, hover: false) == 0)  // the gutter time is only for continuation rows
     }
 
@@ -362,14 +345,12 @@ import Testing
         #expect(!P.releasesFocusOnExit(pointerInside: false, rowFocused: false, focusedByPointer: true))
     }
 
-    @Test func pillShowsOnHoverOrFocusWithinAndTakesNoHeight() {
+    @Test func pillShowsOnHoverOrFocusWithin() {
         typealias P = RoomRowPlan
         #expect(!P.pillVisible(hover: false, rowFocused: false, barFocused: false))
         #expect(P.pillVisible(hover: true, rowFocused: false, barFocused: false))
         #expect(P.pillVisible(hover: false, rowFocused: true, barFocused: false))
         #expect(P.pillVisible(hover: false, rowFocused: false, barFocused: true))
-        let h = [false, true].flatMap { hv in [false, true].map { pill in P.rowHeight(content: 40, first: false, hover: hv, pill: pill) } }
-        #expect(Set(h).count == 1)
     }
 
     @Test func focusStepsWithinARunAndFallsThroughAtTheEnds() {

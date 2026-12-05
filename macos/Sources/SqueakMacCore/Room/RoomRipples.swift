@@ -3,13 +3,6 @@ import Foundation
 // Helpers the room shares: durations, day labels, the owner check, today's totals, @ mentions. The room itself is
 // `RoomMessages` (draft A: a group chat with the ducks); these are the words it is made of.
 
-/// What a turn's reply says in ink.
-public struct RoomOutcomeLine: Sendable, Equatable {
-    public enum Mark: Sendable, Equatable { case none, working, attention, failed }
-    public var mark: Mark
-    public var text: String
-}
-
 public enum RoomRipples {
     /// The person's own words say "You", never their full name: the host's `me` flag, or a name that is the owner's.
     public static func isOwner(_ a: RoomTurnAuthor, owner: String?) -> Bool {
@@ -17,20 +10,6 @@ public enum RoomRipples {
         let n = a.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !n.isEmpty, let o = owner?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !o.isEmpty else { return false }
         return n == o || n == "you"
-    }
-
-    public static func outcomeLine(_ t: RoomTurn, asking: Bool) -> RoomOutcomeLine {
-        if asking {
-            let lead = t.outcomeText ?? t.intent ?? ""
-            let text = lead.lowercased().hasSuffix("waiting on you.") || lead.lowercased().hasSuffix("waiting on you") ? lead : (lead.isEmpty ? "Waiting on you" : lead + " Waiting on you.")
-            return RoomOutcomeLine(mark: .attention, text: text)
-        }
-        switch t.outcome {
-        case nil: return RoomOutcomeLine(mark: .working, text: t.intent ?? t.outcomeText ?? "Working")
-        case .finished: return RoomOutcomeLine(mark: .none, text: t.outcomeText ?? "Finished")
-        case .stopped: return RoomOutcomeLine(mark: .none, text: t.outcomeText ?? "Stopped")
-        case .error: return RoomOutcomeLine(mark: .failed, text: t.outcomeText ?? "Hit an error")
-        }
     }
 
     public static func fileCount(_ n: Int) -> String { n == 1 ? "1 file" : "\(n) files" }
@@ -41,14 +20,6 @@ public enum RoomRipples {
         if s < 60 { return "\(s) s" }
         if s < 3600 { return String(format: "%dm %02ds", s / 60, s % 60) }
         return String(format: "%dh %02dm", s / 3600, (s % 3600) / 60)
-    }
-
-    /// "4 min", "just started".
-    public static func elapsed(ms: Int64, running: Bool) -> String {
-        let m = max(0, Int(ms / 60_000))
-        if m < 1 { return "just started" }
-        if m < 60 { return "\(m) min" }
-        return "\(m / 60) h \(m % 60) min"
     }
 
     public static func dayLabel(_ at: Int64, now: Date, calendar: Calendar, locale: Locale = .current) -> String {
