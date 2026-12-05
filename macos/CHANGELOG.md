@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.43.1
+
+**Duck chats that are open in more than one place stay live, and Room cards keep proper names.**
+
+- A chat shown in two places at once (behind the Room, zoomed from a card, docked) now stays live in every place. Closing one of them no longer freezes the others.
+- A card for work started in a Duck's own chat is named after the chat, not after a one-word answer like "A".
+
 ## 2.43.0
 
 **The Room is rebuilt around the work: ask a Duck and the request becomes a live card you can open into its chat.**
