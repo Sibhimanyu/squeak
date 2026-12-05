@@ -78,3 +78,20 @@ _Avoid_: Owner (when you mean the machine), server
 **Pond policy**:
 The two settings the Owner sets for what Members may do with Ducks, with per-person overrides. `reachDucks`: Members talk to Ducks in the Room (the default) or directly. `startDucks`: the Room's decider starts Ducks for them (the default) or a Member starts them. Anyone refused can ask the Owner (Allow once, Always allow, Decline). Approving edits, shell and pushes, and Stop, are never in it: they stay the Owner's.
 _Avoid_: Switches, presets
+
+## Code modules
+
+Code terms (never user-facing), each the one module that owns its rule.
+
+**DuckOpener** (Mac Core):
+Opens a Duck from any click: decides, goes to its Pond, waits for the Room page to mount, decides again and zooms. The
+only way a Duck is shown.
+_Avoid_: openChat, zoom helper
+
+**RoomSession** (Mac Core):
+One Pond Room's reads on the Mac: first load with retry, catch-up, older pages, the live stream.
+_Avoid_: PondRoomModel (now view state only)
+
+**ChatView** (Mac Core):
+The one observable per followed chat that every place showing it reads; claimed per place through ChatFollowers.
+_Avoid_: native slot, NativeChatModel (now cross-chat state only)
