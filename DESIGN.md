@@ -1299,11 +1299,15 @@ Approved mock: Option A, plus Option B's icon rail.
     appears after them while its chat shows and closes (to the Room) with the hover close control; closing never opens or closes the
     Duck. Items follow. An item opened from the Dashboard, the Room or a Duck goes first among the items, right after the
     Duck tabs; one opened from an item tab goes right after that tab.
-- **Duck subheader.** Inside a Duck, under the bar, one 40pt row (`DuckSubheader`) holds the Duck's Stream or branch chips (a
-  chip opens the rail's Changes list narrowed to it), then at the right the Git actions (commit and push, create PR,
-  merge: the existing Git cluster), the rules shield (only when the chat has rules) and the ⋯ menu (Open in, Share this
-  duck's chat… when allowed, Closed, Delete Duck…). Below it, the Pond-coloured wash fades out, then the chat. There is
-  no separate Duck header.
+- **Zoom header.** A Duck's chat is never a tab: it is shown zoomed in its Pond's Room (from a card, or as a bare session), and
+  the layer carries one compact row above the chat (`RoomZoomLayer`, `ZoomHeaderTrail`; what shows is `ZoomHeaderPlan`). It is the
+  Room column's width (`.roomColumn`, 780pt plus the side inset, centred), with a hairline under it spanning the layer. Left: a
+  "Room" back button (Esc too) and the Duck's avatar and title. Then the Duck's Stream or branch chips (a chip opens the rail's
+  Changes list narrowed to it; "+N" for those that do not fit), the context meter ("context 72%" in `Typo.meta`, only while the
+  percent is known, `subtle`, `warning` from 80%, `negative` from 95%), the Git cluster (commit and push, create PR, merge) for a
+  Squeak chat with code, the rules shield (only when the chat has rules) and the ⋯ menu (Copy branch name, Reveal folder, Share
+  this duck's chat… when allowed, Open in, Close or Bring back, Delete Duck…). Close folds the zoom back first, then rests the
+  Duck. A card zoom and a bare-session zoom draw the same row. A remote Pond keeps no chips and no Git.
 - **Item tabs.** Files, diffs, review-all, artifacts and the Notebook open in the centre. A click either selects the
   existing tab or opens one (first among the items, or right after the current item tab). A Duck showing a file adds its tab in the
   background. Order is saved by project id. ⌘W closes the selected item, ⌘1–9 select strip tabs and ⌃Tab cycles them.

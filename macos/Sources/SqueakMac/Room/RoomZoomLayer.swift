@@ -190,9 +190,12 @@ struct RoomZoomLayer: View {
                     Text(verbatim: status).font(.system(size: 12)).foregroundStyle(Theme.subtle).lineLimit(1)
                 }
             }
-            Spacer(minLength: 8)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 6)
+            // The Duck's Streams, context meter, Git, rules and ⋯ (DESIGN.md "Zoom header"); the same words for a card and a bare session.
+            ZoomHeaderTrail(room: room, session: session, target: room.zoom.target == .session ? .session : .card)        }
+        .padding(.vertical, 6)
+        // The Room's own column width (780 plus the side inset), centred; the hairline below spans the layer.
+        .roomColumn(padded: true)
+        .frame(maxWidth: .infinity)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
     }
 }

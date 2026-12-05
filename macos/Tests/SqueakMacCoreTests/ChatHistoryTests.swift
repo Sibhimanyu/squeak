@@ -46,7 +46,9 @@ final class ChatHistoryTests: XCTestCase {
         XCTAssertEqual(ChatHistory.move(from: rows[0].key, in: rows, by: -1), rows[0].key)
         XCTAssertNil(ChatHistory.move(from: nil, in: [], by: 1))
         XCTAssertEqual(ChatHistory.reselect(rows[2].key, in: [rows[0]]), rows[0].key)
-        XCTAssertEqual(ChatHistory.action(selected: rows[1].key, command: true), .open(rows[1].key, stay: true))
+        // ⌘Return does the same as Return: there are no tabs to bring the chat back as.
+        XCTAssertEqual(ChatHistory.action(selected: rows[1].key, command: true), .open(rows[1].key))
+        XCTAssertEqual(ChatHistory.action(selected: rows[1].key, command: false), .open(rows[1].key))
         XCTAssertEqual(ChatHistory.action(selected: nil, command: false), .none)
     }
 }
