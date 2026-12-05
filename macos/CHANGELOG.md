@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.45.0
+
+**Under the hood: the Room and Duck chats are rebuilt on sturdier foundations, with fixes for missing cards.**
+
+- Finished cards older than a day now show everywhere: "While you were away", Moments, and for Members of a shared Pond.
+- Posts that became part of a card no longer show up again as plain messages for Members.
+- Opening a Duck is one checked sequence. If the Room can't load, you get a note instead of a half-open chat.
+- A Duck chat shown in more than one place stays live in each place.
+- The Room loads through one path, so it never loads twice at once.
+- Per-project settings ("ask before starting", the working-Duck limit) are now honoured everywhere.
+
 ## 2.44.0
 
 **One place for every Duck: its chat opens inside the Room, wherever you click it.**
