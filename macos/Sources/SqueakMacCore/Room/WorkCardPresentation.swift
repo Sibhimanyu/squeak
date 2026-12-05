@@ -336,8 +336,9 @@ public struct WorkCardPresentation: Sendable, Equatable {
         }
     }
 
-    /// Outcome set and nothing left to decide.
-    public static func isSettled(_ c: WorkCard) -> Bool { c.outcome != nil && !hasOpenMoment(c) }
+    /// Settled: drawn from the daemon's `settled` field. Only a card from a daemon that does not send it falls back to the old
+    /// rule (an outcome and nothing left to decide).
+    public static func isSettled(_ c: WorkCard) -> Bool { c.settled ?? (c.outcome != nil && !hasOpenMoment(c)) }
 
     /// "Fix the footer cutoff \u{00B7} PR #214 merged".
     public static func foldLine(_ c: WorkCard) -> String {

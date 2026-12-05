@@ -12,6 +12,7 @@ import type { DuckRow, NativeStore } from "./store.js";
 import type { MessageAuthor, SessionRow } from "./types.js";
 import type { TaskFileRef, TaskFolders } from "./room-task-folder.js";
 import type { WorkCard, WorkDecision } from "./room-work-card.js";
+import type { DecidePorts } from "./room-task-decide.js";
 import type { TaskDocumentRef, TaskMilestoneCard, TaskState } from "../shared/room-documents.js";
 
 /** A Task's state: waiting (not taken up yet), working (a Duck has it), blocked (its turn did not finish), done, dropped. */
@@ -288,8 +289,14 @@ export interface RoomTasksOptions {
   files?: Pick<PondFiles, "list" | "cached">;
   /** 19.16 (flag `taskFolder`): the Tasks' folders (`<support dir>/task-folders`); absent: no Task has one. */
   folders?: TaskFolders;
-  /** Room v3: the chat's pull request as the git cache last knew it (sync, never runs git); absent: the card reads the Task's milestones. */
+  /** Room v3: the chat's pull request as the git cache last knew it (sync, never runs git); absent: the card reads the Task's milestones. Lazy for the same cycle as `decisionPorts`. */
   pullRequest?: (sessionId: string) => { number: number; url: string; state: "open" | "merged" | "closed" } | null;
+  /**
+   * Room v3: what a card's decisions call on the host (answer a request) and git (merge). A lazy getter, read at each
+   * decision: the server that owns both is built after the Tasks it is given (a true cycle), so the getter, not the
+   * ports, is given at construction. Absent or empty: answering and merging answer 409.
+   */
+  decisionPorts?: () => DecidePorts;
   /** A private Duck's chat (flotilla owns the flag; main.ts injects this one question): nothing of it reaches the Room or the Shelf. Default: none is. */
   isPrivate?: (sessionId: string, projectId: string) => boolean;
   /** A Task just finished in this chat (once per finish): the host looks at the chat's title again. */

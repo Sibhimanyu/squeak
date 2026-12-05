@@ -48,7 +48,8 @@
       ],
       "startedAt": 1700000001000,
       "decisions": [],
-      "version": 1
+      "version": 1,
+      "settled": false
     }
   },
   {
@@ -106,7 +107,8 @@
       ],
       "startedAt": 1700000001000,
       "decisions": [],
-      "version": 1
+      "version": 1,
+      "settled": false
     }
   },
   {
@@ -171,7 +173,8 @@
         "freeText": true
       },
       "decisions": [],
-      "version": 1
+      "version": 1,
+      "settled": false
     }
   },
   {
@@ -232,7 +235,8 @@
         "command": "scripts/notarise.sh 0.2.55"
       },
       "decisions": [],
-      "version": 1
+      "version": 1,
+      "settled": false
     }
   },
   {
@@ -323,7 +327,8 @@
       },
       "decisions": [],
       "outcome": "Done",
-      "version": 1
+      "version": 1,
+      "settled": false
     }
   },
   {
@@ -420,7 +425,8 @@
         }
       ],
       "outcome": "PR #214 merged",
-      "version": 1
+      "version": 1,
+      "settled": true
     }
   },
   {
@@ -479,7 +485,8 @@
       },
       "decisions": [],
       "outcome": "Failed: Publishing the appcast",
-      "version": 1
+      "version": 1,
+      "settled": false
     }
   },
   {
@@ -577,7 +584,8 @@
           "outcome": "PR #214 merged",
           "stepCount": 3
         }
-      ]
+      ],
+      "settled": false
     }
   }
 ]
