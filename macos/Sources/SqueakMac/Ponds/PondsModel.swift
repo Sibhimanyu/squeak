@@ -536,6 +536,8 @@ final class PondsModel {
             await inviteAction(parts[0] == "resend" ? .resend : parts[0] == "withdraw" ? .withdraw : .inviteAgain, pond: parts[1], invite: invite)
         case "leave": _ = await leave(pond: pond)
         case "delete": _ = await deletePond(pond: pond)
+        case "share": _ = await putOnMyDevices(pond: pond)
+        case "unshare": _ = await takeOffMyDevices(pond: pond)
         default: break
         }
     }
@@ -697,6 +699,24 @@ final class PondsModel {
     func syncAccount() {
         guard let client else { return }
         Task { if let n = try? await client.syncAccount(), n > 0 { await self.refresh() } }
+    }
+
+    /// This Mac can reach Squeak's cloud with an account: what "On my devices" needs (the same test the Invite button makes).
+    var signedIn: Bool {
+        PondInviteStart.decide(cloud: cloud, linked: AppModel.shared.account.state?.linked == true,
+                               hostedReady: AppModel.shared.cloud.hosted?.phase == .ready) == .invite
+    }
+
+    /// On my devices: the daemon shares the Pond, lists it under the account and shares the project's chats (it says why when it cannot).
+    @discardableResult
+    func putOnMyDevices(pond: String) async -> Bool {
+        await act("share:\(pond)", pond: pond, success: nil, kind: .share) { try await self.client!.shareNow(pond: pond) }
+    }
+
+    /// Back to Only on this Mac. The daemon refuses with a plain sentence while anyone is in the Pond or an invite is waiting.
+    @discardableResult
+    func takeOffMyDevices(pond: String) async -> Bool {
+        await act("unshare:\(pond)", pond: pond, success: nil, kind: .unshare) { try await self.client!.unshare(pond: pond) }
     }
 
     func deletePond(pond: String) async -> Bool {

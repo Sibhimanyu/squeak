@@ -14,6 +14,7 @@
       "status": "active",
       "statusLine": "You're a viewer of Pond.",
       "ownerName": "Me",
+      "audience": "people",
       "endOffer": {
         "primary": "leave",
         "words": {

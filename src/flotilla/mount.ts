@@ -394,10 +394,18 @@ export class FlotillaRoutes {
       ctx.json(200, { ok: true });
       return true;
     }
-    // Makes the Pond itself shared (PondEnding.share); `/share` below is a chat shared into it.
+    // "On my devices": makes the Pond itself shared (PondEnding.share), lists it under the account and shares the project's chats
+    // into it; `/share` below is a chat shared into it.
     if (b === "sharing" && parts.length === 3 && method === "POST") {
       this.pondBody(await ctx.body(), pondId);
-      await service.share(pondId);
+      const { chats } = await service.shareToDevices(pondId);
+      ctx.json(200, { ok: true, sharing: service.sharingOf(pondId), chats });
+      return true;
+    }
+    // "Only on this Mac": the way back for a Pond nobody else is in (PondEnding.unshare). 409 with a sentence while anyone is in it.
+    if (b === "unshare" && parts.length === 3 && method === "POST") {
+      this.pondBody(await ctx.body(), pondId);
+      await service.unshare(pondId);
       ctx.json(200, { ok: true, sharing: service.sharingOf(pondId) });
       return true;
     }

@@ -22,6 +22,38 @@ control; `warning` is additive. Things a person asks for on purpose (change role
 
 Use [GLOSSARY.md](../GLOSSARY.md) for product terms. The wire and source still use names such as `project` and `thread`.
 
+## Where a Pond lives
+
+The Owner picks one of three steps for each Pond, from the chip under its name on the Mac (`PondPlacement`, SqueakMacCore):
+
+1. **Only on this Mac** (`audience: "mac"`): a local Pond, today's default. New Ponds start here.
+2. **On my devices** (`audience: "devices"`): published to the Owner's account, so it opens on the web and on the Owner's other
+   signed-in Macs. Nobody else is in it.
+3. **Shared** (`audience: "people"`): other people are in it or an invite is waiting. Reached only through Invite.
+
+`audience` is on every Pond row, next to `sharing`, and the daemon alone decides it (`src/flotilla/audience.ts`, pure): `mac` while
+local or a share is unfinished; `devices` for an Owner's published Pond with one member and no pending invite; `people` otherwise,
+and always for anyone but the Owner. Pending invites are what the relay last said (`Invites.pendingCount`, refreshed by every read
+of the invite record; a Pond that was ever invited counts as having one until the first read). The Mac without the word draws as before.
+
+**On my devices** (`POST /native/ponds/<id>/sharing`, `FlotillaService.shareToDevices`): `PondEnding.share` first, then the account
+index runs at once (not at the half-hourly pass) so the web lists the Pond right away, then the project's chats are shared into it
+as visible threads: the threads the Pond already recorded are written again, then each open chat (not archived, Duck open) of the
+project, newest first, at most 25, **one at a time** (the relay limits calls that run together). A chat that fails is counted in the
+answer (`chats: { shared, failed }`) and never undoes the Pond. While the Pond stays on "devices" (`pond.devices`, set only by this
+route) each new chat started in its project is shared too: `ChatStarter.onCreated` tells the bridge, which waits 1.5 s (the start
+route shares the chats it makes itself, `mode: own`) and then shares the chat once. Forked or continued chats are not announced by
+`ChatStarter`; they join at the next "On my devices". The first invite still sets every Duck shared so far Private when the Owner is alone.
+
+**Only on this Mac** (`POST /native/ponds/<id>/unshare`, `PondEnding.unshare`, Owner only): refused with 409 and "Remove everyone from
+<name> first." while anyone else is in the Pond or an invite is waiting (read from the relay now, not remembered). Steps, recorded
+in `ponds.json` as `ending: { kind: "unshare", step }` and resumed like `end` (a failed step shows its sentence and Try again; start
+resumes it): `cloud` (the relay's people records), `documents` (the Pond's sealed documents), `local` (`local: true`, `location: null`,
+`sharingStarted`, `invited`, `devices` and the Owner-side state cleared; the threads stay recorded with their cloud batches reset). The
+Pond keeps its **id and key**, so sharing it again is the same Pond: the relay's `deletePond` removes the owner's account pointer
+(only other members' pointers are kept as a week-long `deleted` tombstone) and `POST /ponds/<id>/share` recreates the row.
+Other signed-in devices of the Owner read it as ended ("<name> was deleted") until the Pond goes back on their account.
+
 ## Who can do what
 
 A Pond can use any folder. Members see the Ducks that are not Private. By default,
@@ -158,6 +190,8 @@ up to 64 KB on request through `tcmds` `diff`).
 - Removed: `POST /ponds/join`, `POST /ponds/<id>/cancel-join`, `POST /ponds/<id>/invites`, `POST /ponds/<id>/invites/email`, `DELETE /ponds/<id>/invites/<inviteId>` and `POST /ponds/<id>/joins/<requestId>` answer 404 on the host. Invites are email only and live in the relay (docs/cloud-layer.md, "Invitations").
 - `POST /ponds/<id>/threads` with `{ text, agent, model }` → own thread on this Nest; needs a git remote
 - `POST /ponds/<id>/share` with `{ sessionId, private? }` → publishes a host chat as a thread
+- `POST /ponds/<id>/sharing` with `{ pondId }` → On my devices (publish, list under the account, share the chats): `{ ok, sharing, chats: { shared, failed } }`
+- `POST /ponds/<id>/unshare` with `{ pondId }` → back to Only on this Mac; 409 "Remove everyone from <name> first." while anyone is in or invited
 - `POST /ponds/<id>/threads/<tid>/visibility` with `{ private }` → starter only
 - `GET /ponds/<id>/threads/<tid>/events?after=<seq>` → `{ events, lastSeq }`
 - `POST /ponds/<id>/threads/<tid>/messages` with `{ text, mode?: "queue"|"steer" }` → `{ ok, queued }` (on someone else's thread `queued` is true: it waits for the starter's Mac)

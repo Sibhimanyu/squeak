@@ -20,7 +20,8 @@ extension PondsModel {
             isRemote: chrome.isRemote, ownerName: pond?.ownerName, people: detail(key: key)?.members.count ?? pond?.memberCount ?? 1,
             connection: PondConnection.resolve(pond?.connection, freshness: freshness, owner: chrome.ownsPond), connectionLine: pond?.connection?.line, start: chrome.start, canWrite: freshness.canWrite,
             can: can, startReason: chrome.startReason, checkWorkLine: entry(key)?.checkWork?.line,
-            requests: detail(key: key)?.requests ?? [], connectionInfo: pond?.connection, endOffer: pond?.endOffer, hidden: entry(key)?.hidden))
+            requests: detail(key: key)?.requests ?? [], connectionInfo: pond?.connection, endOffer: pond?.endOffer, hidden: entry(key)?.hidden,
+            audience: pond?.audience, signedIn: signedIn, name: name(key: key)))
     }
 }
 
@@ -202,17 +203,23 @@ struct PondHomeView: View {
         }
     }
 
-    /// One sharing chip, then Live (a dot and the word) only while connected; any other connection word stands in its place, and
-    /// a read that failed offers Try again beside it.
+    /// One sharing chip (for the Owner a menu of where the Pond lives), then Live (a dot and the word) only while connected; any other
+    /// connection word stands in its place, and a read that failed offers Try again beside it.
     private func chipRow(_ plan: PondDashboardHeader) -> some View {
         let freshness = ponds.freshness(pond)
         return HStack(spacing: 10) {
-            HStack(spacing: 5) {
-                Lucide(.users, size: 11, color: Theme.ink.opacity(0.8))
-                Text(verbatim: plan.chip).font(Typo.meta).foregroundStyle(Theme.ink).lineLimit(1)
+            if let placement = plan.placement, let pond {
+                PondPlacementChip(chip: plan.chip, placement: placement, pond: pond, name: project)
+            } else {
+                HStack(spacing: 5) {
+                    Lucide(.users, size: 11, color: Theme.ink.opacity(0.8))
+                    Text(verbatim: plan.chip).font(Typo.meta).foregroundStyle(Theme.ink).lineLimit(1)
+                }
+                .padding(.horizontal, 8).frame(height: 22).background(Theme.surface.opacity(0.55), in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
             }
-            .padding(.horizontal, 8).frame(height: 22).background(Theme.surface.opacity(0.55), in: RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
-            if plan.showsLive {
+            if let ending = pond?.ending, ending.unsharing, ponds.actions.failure("unshare:\(pond!.id)") == nil {
+                PondUnshareProgress(ending: ending, pond: pond!)
+            } else if plan.showsLive {
                 HStack(spacing: 5) {
                     Circle().fill(Theme.success).frame(width: 6, height: 6)
                     Text("Live").font(Typo.meta).foregroundStyle(Theme.ink.opacity(0.85))

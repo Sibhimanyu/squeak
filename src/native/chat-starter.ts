@@ -89,6 +89,14 @@ function optionalBranch(v: unknown): string | undefined {
 export class ChatStarter {
   constructor(private readonly o: ChatStarterOptions) {}
 
+  private readonly created = new Set<(sessionId: string) => void>();
+
+  /** Told of every chat this starter makes, once it exists (a Pond on the owner's devices shares each new chat). Returns the unsubscribe. */
+  onCreated(listener: (sessionId: string) => void): () => void {
+    this.created.add(listener);
+    return () => void this.created.delete(listener);
+  }
+
   /**
    * Starts a chat in a folder the caller already chose. When Ducks choose their Streams the chat gets its Duck at once
    * (unless the spec names one), and a chat that starts inside a Stream's folder counts as that Duck joining it.
@@ -102,6 +110,13 @@ export class ChatStarter {
     if (ducksOwnBranch() && done.workspaceId) {
       const duck = this.o.store.duckBySession(done.id);
       if (duck) this.o.store.joinDuckStream(duck.id, done.workspaceId, "place");
+    }
+    for (const listener of this.created) {
+      try {
+        listener(done.id);
+      } catch {
+        // A listener never stops a chat from starting.
+      }
     }
     return done;
   }

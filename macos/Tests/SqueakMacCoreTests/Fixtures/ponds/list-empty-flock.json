@@ -13,6 +13,7 @@
       "status": "active",
       "statusLine": "Shared, and nobody has joined yet.",
       "ownerName": "Sibhi",
+      "audience": "devices",
       "endOffer": {
         "primary": "delete",
         "words": {

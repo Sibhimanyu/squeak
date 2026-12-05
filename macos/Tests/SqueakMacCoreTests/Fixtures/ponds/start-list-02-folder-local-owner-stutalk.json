@@ -13,6 +13,7 @@
       "status": "local",
       "statusLine": "Only on this Mac. Invite someone to share it.",
       "local": true,
+      "audience": "mac",
       "endOffer": {
         "primary": "delete",
         "words": {

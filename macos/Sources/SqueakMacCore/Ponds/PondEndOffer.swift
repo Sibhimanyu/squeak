@@ -48,9 +48,27 @@ public struct PondEndOffer: Sendable, Equatable, Decodable {
 
 /// An end that has not finished: "Deleting…", or "Couldn't finish deleting Alpha." with the daemon's reason and Try again.
 public struct PondEndingProgress: Sendable, Equatable, Decodable {
-    public var kind: PondEndKind
+    /// Which end: nil for the way back to this Mac (`unsharing`), which is not one of the three ends and must never be retried as one.
+    public var kind: PondEndKind?
+    /// "Taking Alpha off your devices\u{2026}": the Pond is going back to Only on this Mac.
+    public var unsharing: Bool
     public var line: String
     public var failed: String?
+
+    enum CodingKeys: String, CodingKey { case kind, line, failed }
+
+    public init(kind: PondEndKind?, line: String, failed: String? = nil, unsharing: Bool = false) {
+        self.kind = kind; self.line = line; self.failed = failed; self.unsharing = unsharing
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let raw = c.lenient(String.self, .kind)
+        unsharing = raw == "unshare"
+        kind = raw.flatMap(PondEndKind.init(rawValue:))
+        line = try c.decode(String.self, forKey: .line)
+        failed = c.lenient(String.self, .failed)
+    }
 }
 
 /// The three states of sharing, as the daemon computes them.

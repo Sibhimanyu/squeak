@@ -108,6 +108,9 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
     public var connecting: Bool
     /// The daemon's word on sharing (`local`, `sharing`, `shared`); nil on a row that never started sharing (`sharingState` reads `local`).
     public var sharing: String?
+    /// The daemon's word on where the Pond lives (`mac`, `devices`, `people`); nil when the daemon sent none or a word this app does
+    /// not know. `audience` reads it.
+    public var audienceWord: String?
     /// What the daemon offers to end this Pond, in the words to draw. Always sent.
     public var endOffer: PondEndOffer
     /// Present while a delete, leave or remove has not finished.
@@ -120,7 +123,7 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
 
     enum CodingKeys: String, CodingKey {
         case status, requestedRole, requestedAt, statusLine, ownerName, offline, asOf, offlineLine, words, connection, connecting, deleted
-        case sharing, endOffer, ending
+        case sharing, endOffer, ending, audience
         case id, name, role, memberCount, threadCount, needsYou, gitRemote, tint, projectId, local, canStartHere, start
     }
 
@@ -153,13 +156,14 @@ public struct PondSummary: Sendable, Equatable, Identifiable, Decodable {
         connecting = c.lenient(Bool.self, .connecting) ?? false
         deleted = c.lenient(Bool.self, .deleted) ?? false
         sharing = c.lenient(String.self, .sharing)
+        audienceWord = c.lenient(String.self, .audience)
         ending = c.lenient(PondEndingProgress.self, .ending)
     }
 
     public init(id: String, name: String, role: PondRole = .owner, memberCount: Int = 1, threadCount: Int = 0, needsYou: Int = 0, gitRemote: String? = nil, tint: String? = nil, projectId: String? = nil, local: Bool = false, canStartHere: Bool? = nil, start: PondStartAnswer? = nil, status: String = "active", requestedRole: PondRole? = nil,
                 statusLine: String = "", ownerName: String? = nil, offline: Bool = false, asOf: Date? = nil, offlineLine: String? = nil, requestedAt: Date? = nil, connection: PondConnectionInfo? = nil, connecting: Bool = false, deleted: Bool = false,
-                sharing: String? = nil, endOffer: PondEndOffer? = nil, ending: PondEndingProgress? = nil) {
-        self.sharing = sharing; self.ending = ending
+                sharing: String? = nil, endOffer: PondEndOffer? = nil, ending: PondEndingProgress? = nil, audience: String? = nil) {
+        self.sharing = sharing; self.ending = ending; self.audienceWord = audience
         // Hand-built rows (tests) only: the daemon always sends the real offer.
         self.endOffer = endOffer ?? (role == .owner ? .placeholderOwner : .placeholder)
         self.connection = connection; self.connecting = connecting; self.deleted = deleted

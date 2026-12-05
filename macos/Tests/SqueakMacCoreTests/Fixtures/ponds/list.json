@@ -13,6 +13,7 @@
       "status": "active",
       "statusLine": "Shared with 2 people.",
       "ownerName": "Sibhi",
+      "audience": "people",
       "endOffer": {
         "primary": "delete",
         "words": {

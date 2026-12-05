@@ -7,6 +7,7 @@ import { updateGate } from "../cloud/client-version.js";
 import { activeLocation, createCloudStore, liveOptionsFor, readCloudConfig } from "../cloud/config.js";
 import type { CloudLocation } from "../cloud/location.js";
 import { Artifacts } from "../native/artifacts.js";
+import { pondOf } from "../native/pond-of.js";
 import { repoStates } from "../native/repo-state.js";
 import type { HostEvent } from "../native/host.js";
 import type { SessionHost } from "../native/host.js";
@@ -60,7 +61,7 @@ export interface Flotilla {
 export interface FlotillaDeps {
   host: SessionHost;
   /** The one way a chat starts (placement, Duck link); the host's own create is never called from here. */
-  starter: Pick<ChatStarter, "create" | "startInPond"> & Partial<Pick<ChatStarter, "defaultsFor">>;
+  starter: Pick<ChatStarter, "create" | "startInPond"> & Partial<Pick<ChatStarter, "defaultsFor" | "onCreated">>;
   store: NativeStore;
   workspaces: WorkspaceManager;
   sources: WorkspaceSources;
@@ -98,6 +99,15 @@ export function hostPortFor(deps: Pick<FlotillaDeps, "host" | "store" | "tools">
       return () => host.off("event", listener as (e: HostEvent) => void);
     },
     getSession: (id) => store.getSession(id),
+    projectOf: (id) => {
+      const s = store.getSession(id);
+      return s ? (pondOf(store, s)?.id ?? null) : null;
+    },
+    openChats: (projectId) =>
+      store
+        .listSessions()
+        .filter((s) => !s.archivedAt && store.duckOf(s.id).state === "open" && pondOf(store, s)?.id === projectId)
+        .map((s) => s.id),
     duck: (id) => {
       const d = store.duckOf(id);
       return { name: d.name, open: d.state === "open" };
@@ -230,6 +240,10 @@ export function createFlotilla(deps: FlotillaDeps, location?: CloudLocation | nu
             return () => void room.off("thread", onThread);
           },
         }
+      : {}),
+    // A chat started here: a Pond on the owner's devices shares it (the ChatStarter is the one way a chat starts).
+    ...(deps.starter.onCreated
+      ? { chatStarted: (onStarted: (sessionId: string) => void) => deps.starter.onCreated!(onStarted) }
       : {}),
     // A member's thread on this Mac: in the pond's folder (Main for a git pond), always asking first.
     startChat: (projectId, spec) => startInPond(deps.starter, projectId, spec),

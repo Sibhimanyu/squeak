@@ -11,6 +11,7 @@
     "status": "active",
     "statusLine": "You're a member of Orchard.",
     "ownerName": "Sibhi",
+    "audience": "people",
     "endOffer": {
       "primary": "leave",
       "words": {
