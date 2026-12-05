@@ -80,9 +80,3 @@ public enum RoomShelf {
 
     public static func header(_ count: Int) -> String { "Shelf \u{00B7} \(count)" }
 }
-
-/// The Room's right rail: People and Shelf. Needs you and Ducks live in the feed and the sidebar, not here.
-public enum RoomRailSections {
-    public enum Section: String, Sendable, Equatable, CaseIterable { case people, shelf }
-    public static let sections: [Section] = [.people, .shelf]
-}

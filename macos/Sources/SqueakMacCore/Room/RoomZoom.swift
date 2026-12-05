@@ -213,17 +213,3 @@ public enum RailContext: Sendable, Equatable {
         return onPondPage ? .pond : .none
     }
 }
-
-/// The Room's own right column (People and Shelf): closed by default, opened by the window's inspector toggle, away while a card is
-/// zoomed (the zoomed Duck has its rail instead) and back, as it was, afterwards.
-public enum RoomRailColumn {
-    public static func shows(roomShown: Bool, wanted: Bool, zoom: RoomZoom) -> Bool { roomShown && wanted && !zoom.isActive }
-    /// The toggle is there on the Room, not while zoomed.
-    public static func hasToggle(roomShown: Bool, zoom: RoomZoom) -> Bool { roomShown && !zoom.isActive }
-
-    /// How far from the window's right edge the Room's toggle sits: clear of the icon rail, and while the column is closed also clear
-    /// of the Pond bar's \u{22EF} menu (the open column carries the toggle at its own leading edge, beside the rail).
-    public static func toggleInset(open: Bool) -> Double {
-        open ? WorkPaneMetrics.railWidth : WorkPaneMetrics.railWidth + PondBarMetrics.endInset + 28
-    }
-}

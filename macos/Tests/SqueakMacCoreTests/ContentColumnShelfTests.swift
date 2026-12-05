@@ -107,8 +107,4 @@ struct RoomShelfTests {
         #expect(item(.canvas, "https://example.com").openURL == nil)
         #expect(item(.pr, "file:///etc/passwd").openURL == nil)
     }
-
-    @Test func theRailHasPeopleAndShelfOnly() {
-        #expect(RoomRailSections.sections == [.people, .shelf])
-    }
 }

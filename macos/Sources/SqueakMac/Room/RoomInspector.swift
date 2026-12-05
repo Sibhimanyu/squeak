@@ -3,60 +3,42 @@ import SqueakIcons
 import SqueakMacCore
 import SwiftUI
 
-// The Room's right rail: People (members, presence, invite) and Shelf (what the Pond's Ducks made). Needs you and the Ducks
-// live in the feed and the sidebar. Pond settings (colour, invites) live in the header's "Pond settings\u{2026}" sheet.
+// People (members, presence, invite) and Shelf (what the Pond's Ducks made), drawn inside the icon rail's popouts: People is the
+// rail's People icon, the Shelf is a section of its Artifacts list. The Room itself has no right panel.
 
-/// The Room's rail: one column, the sections in `RoomRailSections` order, so nothing moves with the page.
-struct RoomInspector: View {
-    @Environment(PondsModel.self) private var pondsModel
+/// People: the Pond's members with role, presence and, for those who may, role changes and removal, with Invite. The rail's People icon
+/// opens it in its popout (the Room has no right panel of its own).
+struct RoomPeopleView: View {
     let key: String
-    let room: PondRoomModel
     @Environment(AppModel.self) private var model
     @Environment(PondsModel.self) private var ponds
     private var pond: PondSummary? { ponds.pond(key: key) }
     private var detail: PondDetail? { ponds.detail(key: key) }
-    private var chrome: PondChrome { pondsModel.chrome(key: key) }
+    private var chrome: PondChrome { ponds.chrome(key: key) }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                ForEach(RoomRailSections.sections, id: \.self) { section in
-                    switch section {
-                    case .people: flock
-                    case .shelf: ShelfSection(items: room.feed.shelf, openCard: { room.requestJump(to: $0) })
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(verbatim: "People \u{00B7} \(detail?.members.count ?? 1)").font(.system(size: 12)).foregroundStyle(Theme.subtle).padding(.horizontal, 6)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if chrome.can.allows(.invite), let pond {
+                        Button("Invite") { ponds.startInvite(pondId: pond.id, account: model.account) }
+                            .buttonStyle(SecondaryButtonStyle()).controlSize(.small)
+                            .disabled(!ponds.freshness(pond).canWrite)
+                            .help(ponds.freshness(pond).writesDisabledReason ?? "Invite someone to this pond")
                     }
                 }
+                PondFlockSection(key: key, dashboard: true, showsHeading: false)
             }
-            .padding(.horizontal, Space.xl).padding(.vertical, Space.xl)
-        }
-    }
-
-    private func label(_ t: String, _ n: Int) -> some View {
-        Text(verbatim: "\(t) \u{00B7} \(n)").font(.system(size: 12)).foregroundStyle(Theme.subtle).padding(.horizontal, 6)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    /// People: the pond's members with role, presence and, for those who may, role changes and removal.
-    private var flock: some View {
-        let count = detail?.members.count ?? 1
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                label("People", count)
-                Spacer()
-                if chrome.can.allows(.invite), let pond {
-                    Button("Invite") { ponds.startInvite(pondId: pond.id, account: model.account) }
-                        .buttonStyle(SecondaryButtonStyle()).controlSize(.small)
-                        .disabled(!ponds.freshness(pond).canWrite)
-                        .help(ponds.freshness(pond).writesDisabledReason ?? "Invite someone to this pond")
-                }
-            }
-            PondFlockSection(key: key, dashboard: true, showsHeading: false)
+            .padding(.horizontal, Space.l).padding(.vertical, Space.l)
         }
     }
 }
 
 /// Shelf: what the Pond's Ducks made, newest first. A click goes to its card; a pull request or release also has Open.
-private struct ShelfSection: View {
+struct ShelfSection: View {
     let items: [ShelfItem]
     let openCard: (String) -> Void
 
@@ -72,7 +54,7 @@ private struct ShelfSection: View {
     }
 }
 
-private struct ShelfRow: View {
+struct ShelfRow: View {
     let item: ShelfItem
     let openCard: (String) -> Void
     @State private var hover = false
@@ -124,13 +106,4 @@ private struct ShelfRow: View {
         .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
         .accessibilityHidden(true)
     }
-}
-
-/// The right zone while a pond page shows: the always-there tab strip (Pond pinned first), then the selected tab.
-struct RoomRightColumn: View {
-    let projectId: String
-    let key: String
-    let width: CGFloat
-
-    var body: some View { PondInspectorZone(projectId: projectId, key: key, width: width) }
 }

@@ -166,32 +166,6 @@ struct RailContextTests {
         #expect(RailContext.for(roomZoom: zoomed(), duckView: key("tab"), onPondPage: false) == .duck(key("tab")))
         #expect(RailContext.for(roomZoom: zoomed(), duckView: nil, onPondPage: false) == .none)
     }
-
-    @Test func theRoomsOwnColumnIsAwayWhileZoomedAndBackAfter() {
-        var z = RoomZoom()
-        #expect(RoomRailColumn.shows(roomShown: true, wanted: true, zoom: z))
-        #expect(!RoomRailColumn.shows(roomShown: true, wanted: false, zoom: z))
-        #expect(!RoomRailColumn.shows(roomShown: false, wanted: true, zoom: z))
-        z = zoomed()
-        #expect(!RoomRailColumn.shows(roomShown: true, wanted: true, zoom: z))
-        #expect(!RoomRailColumn.hasToggle(roomShown: true, zoom: z))
-        z.zoomOut(); z.settle()
-        #expect(RoomRailColumn.shows(roomShown: true, wanted: true, zoom: z))
-        #expect(RoomRailColumn.hasToggle(roomShown: true, zoom: z))
-    }
-}
-
-@Suite("Room rail column: toggle placement")
-struct RoomRailToggleTests {
-    @Test func theToggleClearsTheIconRailAndTheHeaderMenuWhileClosed() {
-        #expect(RoomRailColumn.toggleInset(open: true) == WorkPaneMetrics.railWidth)
-        #expect(RoomRailColumn.toggleInset(open: false) > RoomRailColumn.toggleInset(open: true))
-        // The closed toggle's right edge stays left of the bar's menu (28 wide, endInset from the centre's edge).
-        let window = 1400.0
-        let x = PaneToggle.x(.right, open: false, window: window - RoomRailColumn.toggleInset(open: false), inspectorWidth: 0)
-        let menuLeft = window - WorkPaneMetrics.railWidth - PondBarMetrics.endInset - 28
-        #expect(x + PaneToggle.size <= menuLeft)
-    }
 }
 
 @Suite("Room zoom: a session target")
@@ -217,7 +191,6 @@ struct RoomZoomSessionTargetTests {
         var z = RoomZoom()
         z.zoomIn(target: .session, sessionKey: key("s-idle"), feed: feed); z.settle()
         #expect(RailContext.for(roomZoom: z, duckView: nil, onPondPage: true) == .duck(key("s-idle")))
-        #expect(!RoomRailColumn.shows(roomShown: true, wanted: true, zoom: z))
     }
 
     @Test func switchingDucksLeavesThenZoomsTheOther() {

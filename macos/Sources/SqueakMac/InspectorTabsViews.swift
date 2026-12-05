@@ -165,7 +165,7 @@ struct PondInspectorZone: View {
     @ViewBuilder private func content(_ tab: RightTab) -> some View {
         switch tab {
         case .pond, .panel:
-            RoomInspector(key: key, room: roomStore.model(for: projectId))
+            RoomPeopleView(key: key)
         case .code:
             CodePanelView(session: model.selectedSession, fixedTab: .changes)
         case .files:
