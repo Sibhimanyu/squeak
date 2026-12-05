@@ -59,6 +59,8 @@ public final class RoomSession {
     private enum Outcome { case applied, absent, superseded }
 
     @ObservationIgnored private var inFlight: Operation?
+    /// Followers waiting for the warm read in flight to end.
+    @ObservationIgnored private var warmWaiters: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private var port: (any RoomPort)?
     @ObservationIgnored private let clock: any BrokerClock
     @ObservationIgnored private let engineUpdating: @Sendable (Error) async -> Bool
@@ -80,11 +82,14 @@ public final class RoomSession {
     // MARK: Operations
 
     /// Reads the room, then follows its stream until the task is cancelled. A second call while one follows does nothing.
+    /// A warm read in flight is joined, not repeated: when it landed, the follower goes straight to the stream; when it
+    /// failed, the follower does its own first read with retries.
     public func run() async {
+        if inFlight == .warming { await withCheckedContinuation { warmWaiters.append($0) } }
         guard inFlight != .following else { return }
         inFlight = .following
         defer { if inFlight == .following { inFlight = nil } }
-        await load()
+        if !feed.loaded { await load() }
         await loadAway()
         guard phase == .ready || phase == .failed || phase == .engineUpdating, let port else { return }
         for await event in port.stream(project: projectId) {
@@ -109,7 +114,12 @@ public final class RoomSession {
     public func warm() async {
         guard inFlight == nil else { return }
         inFlight = .warming
-        defer { if inFlight == .warming { inFlight = nil } }
+        defer {
+            if inFlight == .warming { inFlight = nil }
+            let waiting = warmWaiters
+            warmWaiters = []
+            for w in waiting { w.resume() }
+        }
         if feed.loaded { await catchUp(); return }
         // Quiet on a failure or a missing route; gives way when the Room was read meanwhile.
         _ = try? await read(.first(readState: false, yieldIfLoaded: true))

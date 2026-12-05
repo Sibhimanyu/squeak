@@ -180,6 +180,46 @@ struct RoomSessionTests {
         #expect(fake.pageCalls.count == 1)
     }
 
+    @Test func aRunArrivingDuringAWarmJoinsItsRead() async {
+        let fake = FakeRoomClient()
+        fake.answerPages(page(1...2))
+        let s = session(fake)
+        fake.holdNextPage()
+        let warm = Task { await s.warm() }
+        await until { fake.isHolding }
+        let run = Task { await s.run() }
+        for _ in 0..<50 { await Task.yield() }
+        #expect(fake.pageCalls.count == 1)
+        fake.release()
+        await warm.value
+        // The follower is on the stream now: a post that arrives is taken, and no second first read happened.
+        fake.yield(.post(post(3)))
+        await until { s.feed.latestSeq == 3 }
+        #expect(fake.pageCalls.count == 1)
+        #expect(s.phase == .ready)
+        fake.endStream()
+        await run.value
+        #expect(ids(s) == ["p1", "p2", "p3"])
+    }
+
+    @Test func aRunAfterAFailedWarmReadsForItself() async {
+        let fake = FakeRoomClient()
+        fake.answer(.failure(Boom()), .success(page(1...2)))
+        let s = session(fake)
+        fake.holdNextPage()
+        let warm = Task { await s.warm() }
+        await until { fake.isHolding }
+        let run = Task { await s.run() }
+        for _ in 0..<50 { await Task.yield() }
+        fake.release()
+        await warm.value
+        await until { s.phase == .ready }
+        fake.endStream()
+        await run.value
+        #expect(fake.pageCalls.count == 2)
+        #expect(ids(s) == ["p1", "p2"])
+    }
+
     @Test func twoWarmsReadOnce() async {
         let fake = FakeRoomClient()
         fake.answerPages(page(1...2))
