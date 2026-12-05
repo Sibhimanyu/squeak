@@ -71,12 +71,11 @@ enum WorkbenchNav {
         model.dashboardFilter = filter
     }
 
-    /// A pond: with `resuming`, the chat last open in it when that still exists, else its home (every project is one);
-    /// without, its home, as the breadcrumb and a closed last tab ask.
+    /// A pond: its page. A Duck's chat is never resumed here (a Duck is shown zoomed in the Room, only by clicking it), so `resuming`
+    /// changes nothing and stays for the callers that pass it.
     static func openProject(_ model: AppModel, key: String, resuming: Bool = true) {
         Signposts.interval(Signposts.Name.pondOpen) {
-            if resuming, let chat = model.resumableOpenChat(pond: key) { model.select(chat) }
-            else { model.location = .pondHome(pond: key) }
+            model.location = .pondHome(pond: key)
         }
     }
 
@@ -91,7 +90,7 @@ enum WorkbenchNav {
         let tree = model.sidebarTree
         guard let ws = WorkspaceNavigation.step(from: model.focus.chat, by: delta, in: tree, pins: WorkbenchPrefs.shared.pins.ids),
               let chat = ws.chats.first else { return }
-        model.select(chat.key)
+        model.openDuck(chat.key, from: "stepWorkspace")
     }
 
     static func attention(_ model: AppModel) -> AttentionJump? {
@@ -114,7 +113,7 @@ struct WorkbenchShortcuts: View {
         Button("Dashboard") { WorkbenchNav.goHome(model) }.keyboardShortcut("h", modifiers: [.command, .shift])
         Button("Previous stream") { WorkbenchNav.stepWorkspace(model, by: -1) }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
         Button("Next stream") { WorkbenchNav.stepWorkspace(model, by: 1) }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
-        Button("Next chat that needs you") { if let j = WorkbenchNav.attention(model) { model.select(j.key) } }
+        Button("Next chat that needs you") { if let j = WorkbenchNav.attention(model) { model.openDuck(j.key, from: "needsYouNext") } }
             .keyboardShortcut("l", modifiers: [.command, .option])
         Button("Reopen closed tab") { WorkbenchNav.reopenTab(model) }.keyboardShortcut("t", modifiers: [.command, .shift])
         Button("Expand or fold every step") { WorkbenchPrefs.shared.toggleExpandAll() }.keyboardShortcut("o", modifiers: .control)
@@ -129,7 +128,7 @@ struct NextAttentionPill: View {
 
     var body: some View {
         if let jump = WorkbenchNav.attention(model) {
-            Button { model.select(jump.key) } label: {
+            Button { model.openDuck(jump.key, from: "needsYouPill") } label: {
                 HStack(spacing: 6) {
                     Text(verbatim: jump.label).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.ink)
                     Lucide(.chevronRight, size: 12, color: Theme.muted)

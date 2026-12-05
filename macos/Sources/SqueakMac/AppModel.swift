@@ -217,7 +217,7 @@ final class AppModel {
         derivedRevision &+= 1
     }
     /// Retained when Dashboard clears the selection, so its Continue action returns to the same work.
-    private(set) var lastWorkspaceSession: SessionKey?
+    var lastWorkspaceSession: SessionKey?
 
     var dashboardResumeSession: HostSession? {
         session(lastWorkspaceSession) ?? visibleSessions.min(by: HomeProjects.before)
@@ -441,8 +441,11 @@ final class AppModel {
     /// menu-bar panel, a new thread's result): its Duck's tab opens (or is switched to) and is selected.
     func openInStream(_ key: SessionKey) {
         // Ducks mode: a duck's tab is its current chat, so a click on any of its chats opens that one.
-        if ducksMode, let s = session(key) { select(DuckOpen.target(s, ducksMode: true, pool: allSessions).key); return }
-        select(key)
+        if ducksMode, let s = session(key) {
+            let current = DuckOpen.target(s, ducksMode: true, pool: allSessions)
+            openChat(current.key, from: "openInStream"); return
+        }
+        openChat(key, from: "openInStream")
     }
 
     /// Opens the tab of the chat the person chose: a Duck closed this run shows again, and a Closed Duck of this Mac's own Pond
@@ -1345,7 +1348,7 @@ final class AppModel {
                 if let replaced, replaced.kind == .file { files?.close(replaced.id, force: true) }
             }
             saveTabs(pondTabs)
-            if lastChat != ctx.key { select(ctx.key) }
+            if lastChat != ctx.key { selectChatPage(ctx.key) }
             // Nothing else is the shown tab, so clicking any of them is a change the strip can see.
             for f in filesModels.values { f.showChat() }
             DockStore.shared.deselectTerminals(.centre); DockStore.shared.deselectDucklings(.centre)
@@ -1426,7 +1429,7 @@ final class AppModel {
             let files = filesModel(root: cwd)
             tabStore.open(.file(tab), in: pondTabs)
             saveTabs(pondTabs)
-            select(chat.key)
+            selectChatPage(chat.key)
             DockStore.shared.deselectTerminals(.centre); DockStore.shared.deselectDucklings(.centre)
             DockStore.shared.update { $0.selectChats() }
             if tab.hasPrefix("/") { files.openOutside(URL(fileURLWithPath: tab)) } else { files.openFile(tab) }
@@ -1445,7 +1448,7 @@ final class AppModel {
     /// Leaves the artifact on screen for the chat whose strip holds it (else the page under the layer).
     func leaveArtifact() {
         guard case .artifact(let pond, _) = location else { return }
-        if let ctx = artifactContext(pond: pond) { select(ctx.key) } else { location = artifactBase }
+        if let ctx = artifactContext(pond: pond) { selectChatPage(ctx.key) } else { location = artifactBase }
     }
 
     /// Closes the artifact viewer, back to the page or chat under it.
@@ -1520,7 +1523,7 @@ final class AppModel {
         switch place {
         case .home: WorkbenchNav.goHome(self)
         case .chat(let key):
-            if session(key) != nil { select(key) } else { WorkbenchNav.goHome(self) }
+            if session(key) != nil { openChat(key, from: "backForward") } else { WorkbenchNav.goHome(self) }
         case .pondHome, .pondThread, .pondSettings, .archived, .usage, .artifact:
             location = place
         case .compose(let page, let pond, let workspace):
@@ -1538,8 +1541,34 @@ final class AppModel {
 
     // MARK: Selection
 
+    /// Puts a chat on screen. A Duck's chat is shown one way, zoomed in its own Pond's Room, so a Duck key is handed to `openDuck`
+    /// (the backstop for any call site that still names a Duck's key). Every other chat (a Claude Code or Codex add-on session,
+    /// Other) keeps the plain chat page. `nil` shows the Dashboard.
     func select(_ key: SessionKey?) {
+        if let key, let s = session(key), isDuckChat(s) { openDuck(s, from: "select"); return }
+        selectChatPage(key)
+    }
+
+    /// The chat page for `key`, never the Room zoom: for the artifact and file flows that hold their item strip on a chat, and
+    /// for `select` itself once it knows the chat is not a Duck.
+    func selectChatPage(_ key: SessionKey?) {
         Signposts.interval(Signposts.Name.tabSwitch) { selectUnmeasured(key) }
+    }
+
+    /// A Duck's chat: a Squeak chat the directory places in a Pond.
+    func isDuckChat(_ s: HostSession) -> Bool { s.source == .squeak && PondsModel.shared.key(of: s) != nil }
+
+    /// The short line a Duck click that cannot zoom shows over the centre; it clears itself.
+    private(set) var duckOpenNote: String?
+    @ObservationIgnored private var duckOpenNoteTask: Task<Void, Never>?
+
+    func showDuckOpenNote(_ text: String) {
+        duckOpenNote = text
+        duckOpenNoteTask?.cancel()
+        duckOpenNoteTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled { self?.duckOpenNote = nil }
+        }
     }
 
     private func selectUnmeasured(_ key: SessionKey?) {
@@ -1626,7 +1655,7 @@ final class AppModel {
     func selectIndex(_ i: Int) {
         let list = ordered.flattened
         guard list.indices.contains(i) else { return }
-        select(list[i].key)
+        openChat(list[i].key, from: "selectIndex")
     }
 
     /// The open chat's step feed: one append-only merge of the transcript read and the stream's live step, so a read that
@@ -2417,7 +2446,7 @@ final class AppModel {
 
     func open(_ key: SessionKey) {
         dismissMenuBar?()
-        select(key)
+        openChat(key, from: "open")
         showConversationWindow()
     }
 
@@ -2525,7 +2554,7 @@ final class AppModel {
         guard let marker = marker?.usable(currentVersion: current), marker.window != .none else { return }
         let place = marker.restoredLocation
         if let place, !place.isSettings, place.composePage == nil { restoreLocation(place) }
-        else if marker.window == .settings, let raw = marker.session, let key = SessionKey(stringValue: raw) { select(key) }
+        else if marker.window == .settings, let raw = marker.session, let key = SessionKey(stringValue: raw) { openChat(key, from: "restore") }
         // The window action is wired by the menu-bar label a moment after launch.
         for _ in 0..<20 where openConversationWindow == nil { try? await Task.sleep(for: .milliseconds(100)) }
         switch marker.window {
@@ -2540,7 +2569,7 @@ final class AppModel {
     /// Puts a saved location back (a chat, a pond page, Usage); pages that need their own state to exist are not restored.
     private func restoreLocation(_ place: WorkbenchLocation) {
         switch place {
-        case .chat(let key): select(key)
+        case .chat(let key): openChat(key, from: "restore")
         case .home: break
         default: location = place
         }

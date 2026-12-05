@@ -199,7 +199,7 @@ struct PopupSessionFooter: View {
         VStack(spacing: 0) {
             PopupDivider()
             HStack(spacing: 8) {
-                Button { model.dismissMenuBar?(); model.showConversationWindow(); model.openInStream(key) } label: {
+                Button { model.dismissMenuBar?(); model.showConversationWindow(); model.openDuck(key, from: "menuBarPopup") } label: {
                     HStack(spacing: 7) {
                         Lucide(.externalLink, size: 14, color: Theme.ink)
                         Text("Open chat").font(.popup(12, .medium)).foregroundStyle(Theme.ink)

@@ -163,6 +163,7 @@ struct WorkbenchCentre: View {
         .modifier(FileCloseGuard(files: files))
         .modifier(TerminalDockSync(cwd: shell?.cwd))
         .modifier(PathToast(files: files))
+        .modifier(DuckOpenNoteToast())
         .modifier(ChatPathLinks(files: files, cwd: shell?.cwd))
         .onReceive(NotificationCenter.default.publisher(for: .squeakShowAllChanges)) { _ in if !focus.isPondPage { files?.showReview() } }
     }

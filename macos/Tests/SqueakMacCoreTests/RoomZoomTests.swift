@@ -229,25 +229,18 @@ struct RoomZoomSessionTargetTests {
     }
 }
 
-@Suite("Room zoom: a Duck clicked")
-struct DuckClickRouteTests {
-    @Test func zoomsItsCardWhenTheRoomShows() {
+@Suite("Room zoom: what a Duck zooms onto")
+struct DuckCurrentTargetTests {
+    @Test func itsOwnCard() {
         let cards = [card("t1", session: "s-pip", status: .working, started: 100), card("t2", session: "s-bean", started: 200)]
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: cards) == .zoom(.card("t1")))
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-bean", cards: cards) == .zoom(.card("t2")))
+        #expect(DuckOpenRoute.currentTarget(sessionId: "s-pip", cards: cards) == .card("t1"))
+        #expect(DuckOpenRoute.currentTarget(sessionId: "s-bean", cards: cards) == .card("t2"))
     }
 
-    @Test func zoomsTheBareSessionWhenItHoldsNoCard() {
+    @Test func theBareSessionWhenItHoldsNoCard() {
         let cards = [card("t1", session: "s-pip")]
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-other", cards: cards) == .zoom(.session))
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: []) == .zoom(.session))
-    }
-
-    @Test func opensItsTabOutsideTheRoom() {
-        let cards = [card("t1", session: "s-pip")]
-        #expect(DuckClickRoute.decide(roomShown: false, sessionId: "s-pip", cards: cards) == .openTab)
-        #expect(DuckClickRoute.decide(roomShown: false, sessionId: "s-other", cards: []) == .openTab)
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "", cards: cards) == .openTab)
+        #expect(DuckOpenRoute.currentTarget(sessionId: "s-other", cards: cards) == .session)
+        #expect(DuckOpenRoute.currentTarget(sessionId: "s-pip", cards: []) == .session)
     }
 
     @Test func prefersOpenWorkOverASettledCard() {
@@ -255,9 +248,9 @@ struct DuckClickRouteTests {
             card("old", session: "s-pip", status: .working, started: 100),
             card("new", session: "s-pip", status: .done, started: 900, ended: 950, outcome: "PR #1 merged"),
         ]
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: cards) == .zoom(.card("old")))
+        #expect(DuckOpenRoute.currentTarget(sessionId: "s-pip", cards: cards) == .card("old"))
         let settledOnly = [card("a", session: "s-pip", status: .done, started: 100, ended: 150, outcome: "Done"), card("b", session: "s-pip", status: .done, started: 300, ended: 350, outcome: "Done")]
-        #expect(DuckClickRoute.decide(roomShown: true, sessionId: "s-pip", cards: settledOnly) == .zoom(.card("b")))
+        #expect(DuckOpenRoute.currentTarget(sessionId: "s-pip", cards: settledOnly) == .card("b"))
     }
 }
 

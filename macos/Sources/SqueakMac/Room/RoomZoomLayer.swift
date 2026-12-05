@@ -100,7 +100,6 @@ struct RoomZoomLayer: View {
     let namespace: Namespace.ID
     /// The card the layer grew from (its title and Duck); nil if the feed no longer has it.
     let card: WorkCard?
-    let openAsTab: () -> Void
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The chat's own fade: in once the frame is growing, out as it shrinks. The frame itself is the namespace's.
@@ -160,11 +159,11 @@ struct RoomZoomLayer: View {
         guard room.zoom.target == .session else { return }
         let sessionId = NativeAdapter.nativeId(session) ?? session.key.hostSessionId
         let mine = room.feed.jobs.compactMap(\.card).filter { $0.duck.sessionId == sessionId }
-        guard case .zoom(.card(let id)) = DuckClickRoute.decide(roomShown: true, sessionId: sessionId, cards: mine) else { return }
+        guard case .card(let id) = DuckOpenRoute.currentTarget(sessionId: sessionId, cards: mine) else { return }
         _ = room.zoom.adoptCard(id, forSession: session.key)
     }
 
-    /// The only chrome the zoom adds to the chat: a way back and "Open as tab".
+    /// The only chrome the zoom adds to the chat: a way back.
     private func bar(session: HostSession) -> some View {
         HStack(spacing: 10) {
             Button { room.zoomOut(app: model) } label: {
@@ -192,9 +191,6 @@ struct RoomZoomLayer: View {
                 }
             }
             Spacer(minLength: 8)
-            Button(action: openAsTab) { Text("Open as tab") }
-                .buttonStyle(WorkButtonStyle(role: .secondary))
-                .help("Pin this chat as a tab").accessibilityLabel("Open as tab")
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }

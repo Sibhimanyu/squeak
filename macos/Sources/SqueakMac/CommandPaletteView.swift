@@ -103,7 +103,7 @@ struct CommandPaletteHost: ViewModifier {
         paletteOpen = false
         switch item.target {
         case .chat(let key), .workspace(let key):
-            model.select(key)
+            model.openDuck(key, from: "commandPalette")
         case .action(let a):
             perform(a)
         }

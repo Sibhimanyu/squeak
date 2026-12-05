@@ -12,7 +12,7 @@ extension AppModel {
     func openDuckChat(_ daemonKey: String) {
         guard let s = deskSession(daemonKey) else { return }
         showConversationWindow()
-        openInStream(s.key)
+        openDuck(s.key, from: "deskGlance")
     }
 
     // MARK: Needs you
@@ -22,7 +22,7 @@ extension AppModel {
         pinNeedsYouQuestion(daemonKey)
         guard let s = deskSession(daemonKey) else { return }
         showConversationWindow()
-        openInStream(s.key)
+        openDuck(s.key, from: "deskNeedsYou")
     }
 
     /// Pins what the row asked, so the chat shows it above the composer. A row with no question pins nothing.

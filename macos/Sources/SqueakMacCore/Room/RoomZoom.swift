@@ -233,37 +233,23 @@ public enum DuckOpenRoute: Sendable, Equatable {
     case zoom(pond: String, target: RoomZoom.Target, navigate: Bool, setsOpen: Bool)
     case cannot(DuckOpenRefusal)
 
+    /// What a Duck zooms onto: its current card (open work first, newest; else the latest it had), and the bare session when it
+    /// holds none.
+    public static func currentTarget(sessionId: String, cards: [WorkCard]) -> RoomZoom.Target {
+        let mine = cards.filter { $0.duck.sessionId == sessionId }
+        let open = mine.filter { !WorkCardPresentation.isSettled($0) }
+        let pick = (open.isEmpty ? mine : open).max { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
+        return pick.map { .card($0.id) } ?? .session
+    }
+
     public static func decide(_ i: DuckOpenInputs) -> DuckOpenRoute {
         guard !i.sessionId.isEmpty else { return .cannot(.notOnThisMac(name: i.duckName)) }
         guard let pond = i.duckPond, !pond.isEmpty else { return .cannot(.noPond(name: i.duckName)) }
         guard i.pondIsNative else { return .cannot(.ownerMacOnly(name: i.duckName)) }
         guard i.chatOnThisMac else { return .cannot(.notOnThisMac(name: i.duckName)) }
-        let mine = i.cards.filter { $0.duck.sessionId == i.sessionId }
-        // Its current card: open work first (newest), else the latest it had; no card: the bare session.
-        let open = mine.filter { !WorkCardPresentation.isSettled($0) }
-        let pick = (open.isEmpty ? mine : open).max { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
-        let target: RoomZoom.Target = pick.map { .card($0.id) } ?? .session
+        let target = currentTarget(sessionId: i.sessionId, cards: i.cards)
         let there = i.roomShown && i.shownPond == pond
         return .zoom(pond: pond, target: target, navigate: !there, setsOpen: i.isClosed)
-    }
-}
-
-/// Deprecated: use `DuckOpenRoute` (every Duck click zooms in its own pond's Room, never a tab); this goes when the app target stops
-/// calling it.
-///
-/// A Duck clicked (sidebar, Room avatar or name, profile popover, People rail): with the Room showing it zooms in place into the Duck's
-/// chat, onto its card when it holds one and as a bare session when it does not; anywhere else its tab opens as it always did.
-public enum DuckClickRoute: Sendable, Equatable {
-    case zoom(RoomZoom.Target)
-    case openTab
-
-    public static func decide(roomShown: Bool, sessionId: String, cards: [WorkCard]) -> DuckClickRoute {
-        guard roomShown, !sessionId.isEmpty else { return .openTab }
-        let mine = cards.filter { $0.duck.sessionId == sessionId }
-        // Its current card: open work first (newest), else the latest it had.
-        let open = mine.filter { !WorkCardPresentation.isSettled($0) }
-        let pick = (open.isEmpty ? mine : open).max { ($0.startedAt, $0.id) < ($1.startedAt, $1.id) }
-        return .zoom(pick.map { .card($0.id) } ?? .session)
     }
 }
 

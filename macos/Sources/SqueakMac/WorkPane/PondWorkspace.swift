@@ -47,7 +47,7 @@ extension AppModel {
     /// Closing a Duckling's tab shows its parent Duck's chat again.
     func returnToParent(of item: TabItem, pond: String) {
         guard let source = item.ducklingSource, let key = SessionKey(stringValue: source.session), session(key) != nil else { return }
-        openFromPond(key, pond: pond, page: Navigator.shared.page(of: pond))
+        openChat(key, from: "ducklingBack")
     }
 
     /// Opens a Duckling as a tab right after its parent Duck's, over the parent's chat. False when the new layout has no Pond
@@ -56,15 +56,9 @@ extension AppModel {
     func openDuckling(_ ref: DucklingRef) -> Bool {
         guard let parent = session(ref.session), let pond = PondsModel.shared.key(of: parent), let workspace = PondWorkspace(pond: pond),
               WorkPaneActions.isDuckView(parent) else { return false }
-        let page = Navigator.shared.page(of: pond)
         let tab = TabItem.duckling(session: ref.session.stringValue, task: ref.taskId, parentDuck: parent.duckId ?? parent.key.stringValue)
-        // The parent's chat first (the Centre event opens it), then the pill over it; the chat is opened once, by whichever applies.
-        var opened = false
-        Navigator.shared.send(.deepLink(duck: tab.parentDuck ?? ""), pond: pond, openDuck: { _ in
-            opened = true
-            openFromPond(ref.session, pond: pond, page: page)
-        })
-        if !opened, selectedSession?.key != ref.session { openFromPond(ref.session, pond: pond, page: page) }
+        // The parent Duck zooms in its Pond's Room first, then the pill is added.
+        openDuck(parent, from: "duckling")
         Navigator.shared.openDucklingItem(tab, pond: workspace.project.id)
         return true
     }
@@ -98,7 +92,7 @@ extension AppModel {
     func selectPondTab(_ tab: TabItem, in workspace: PondWorkspace, strip: PondWorkspaceStrip) {
         if tab.kind == .duck {
             guard let duck = strip.row.ducks.first(where: { $0.id == tab.id }), let sessionId = duck.sessionId else { return }
-            openFromPond(.duck(sessionId), pond: workspace.pond, page: Navigator.shared.page(of: workspace.pond))
+            openFromPond(.duck(sessionId), pond: workspace.pond, page: Navigator.shared.page(of: workspace.pond), from: "tabStrip")
         } else {
             openPondItem(tab)
         }
