@@ -8,6 +8,7 @@ import { isSqueakLine, RoomError, type Room } from "../room.js";
 import { ROOM_ATTACH_BODY_BYTES } from "../room-attachments.js";
 import { ownerAway } from "../room-away.js";
 import { roomMoments } from "../room-moments.js";
+import type { RoomView } from "../room-view.js";
 import { pondUnread } from "../room-unread.js";
 import type { RoomTasks } from "../room-tasks.js";
 import type { NativeStore, RoomPostRow } from "../store.js";
@@ -17,12 +18,14 @@ export interface RoomRouteDeps {
   store: NativeStore;
   room: Room;
   tasks: RoomTasks;
+  /** What is in a Room: the page, the moments and the away list all read it. */
+  view: RoomView;
   /** The names of the pond's members as the last directory read held them (none before the first read). */
   memberNames(projectId: string): string[];
 }
 
 export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void {
-  const { store, room, tasks } = d;
+  const { store, room, tasks, view } = d;
 
   routes.route("GET", "/native/projects/:id/room/moments", (c) => {
     // The Room moments that need a person (Telegram and Cliq read these; room-moments.ts). Read-only: it does not
@@ -39,7 +42,7 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
         projectId: id,
         pondName: project.name,
         since: raw === null ? 0 : Number(raw),
-        tasks: tasks.list(id),
+        view,
         people: d.memberNames(id),
       }),
     );
@@ -82,7 +85,7 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
     if (!store.getProject(id)) throw new HttpError(404, "no such project");
     const raw = c.query.get("since");
     if (raw !== null && !/^\d+$/.test(raw)) throw new HttpError(400, "since must be a whole number");
-    return json(ownerAway({ store, tasks: (p) => tasks.list(p) }, id, raw === null ? undefined : Number(raw)));
+    return json(ownerAway({ store, view }, id, raw === null ? undefined : Number(raw)));
   });
 
   routes.route("GET", "/native/projects/:id/room", (c) => {
@@ -99,22 +102,20 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
     const before = num("before");
     const limit = num("limit");
     room.markViewed(id);
-    const page = room.page(id, {
-      ...(since !== undefined ? { since } : {}),
-      ...(before !== undefined ? { before } : {}),
-      ...(limit !== undefined ? { limit: Math.min(200, Math.max(1, limit)) } : {}),
+    const read = view.read(id, {
+      page: {
+        ...(since !== undefined ? { since } : {}),
+        ...(before !== undefined ? { before } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+      },
     });
-    // Settled cards follow the posts' window (by seq, like the posts): this page covers from its oldest post (or the very
-    // start when nothing older exists) up to the page after it (`before`'s post), or on to now.
-    const first = page.posts[0];
-    const older = first ? store.roomPosts(id, { before: first.seq, limit: 1 }).length > 0 : since === undefined;
-    const from = since !== undefined ? (store.roomPostAtSeq(id, since) ?? 0) : first && older ? first.at : 0;
-    const to = before !== undefined ? (store.roomPostAtSeq(id, before) ?? Infinity) : Infinity;
     return json({
       // 19.5: a Mac that reads this knows replies and reactions are served (it draws them even before the first one).
       ...(flag("roomPostThreads") ? { postThreads: true } : {}),
-      ...page,
-      tasks: tasks.list(id, { from, to }),
+      posts: room.toPosts(id, read.rows),
+      latestSeq: read.latestSeq,
+      ...room.pageExtras(id, { empty: read.rows.length === 0, ...(before !== undefined ? { before } : {}) }),
+      tasks: read.tasks,
       shelf: tasks.shelf(id),
     });
   });

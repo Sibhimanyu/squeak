@@ -10,6 +10,8 @@ import { authorKindOf, type Runner, type RunnerHooks, type SessionRow } from "./
 
 import { NEUTRAL_DUCK_NAME, Room } from "./room.js";
 import { roomMoments } from "./room-moments.js";
+import { RoomTasks } from "./room-tasks.js";
+import { RoomView } from "./room-view.js";
 import { NativeStore } from "./store.js";
 import { rawDbForTests } from "./store-test-support.js";
 
@@ -82,7 +84,17 @@ describe("room sender names", () => {
     const s = chat("Rebuild and Improve Website Content");
     store.updateDuck(store.duckForSession(s.id, project.id)!.id, { name: "Quill 2" });
     room.agentPost(s, { kind: "needs", text: "Which database?" });
-    const m = roomMoments({ store, room, projectId: project.id, pondName: "Shop", since: 0, tasks: [] });
+    const tasks = new RoomTasks({
+      store,
+      room,
+      settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
+      send: async () => undefined,
+      newThread: async () => ({}) as SessionRow,
+      call: async () => '{"job":false,"text":""}',
+      enabled: () => false,
+    });
+    const view = new RoomView({ store, room, tasks });
+    const m = roomMoments({ store, room, projectId: project.id, pondName: "Shop", since: 0, view });
     // A Duck name never shows a digit.
     expect(m.asks[0]!.duck).toBe("Quill");
   });

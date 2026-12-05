@@ -294,19 +294,6 @@ describe("a private Duck", () => {
   });
 });
 
-describe("a settled outside-turn card never ages out of the Room page", () => {
-  it("a card 3 days old is listed for a window that holds it; the live list leaves it out", () => {
-    const r = rig();
-    r.turn("Fix the footer cutoff on narrow windows.");
-    r.settle(r.taskRows()[0]!);
-    vi.advanceTimersByTime(3 * 86_400_000);
-    expect(r.tasks.list(r.project.id)).toEqual([]);
-    const [item] = r.tasks.list(r.project.id, { from: 0, to: Infinity });
-    expect(item!.card).toMatchObject({ status: "done", outcome: "Done", postId: r.taskRows()[0]!.messageId });
-    expect(r.tasks.list(r.project.id, { from: Date.now(), to: Infinity })).toEqual([]);
-  });
-});
-
 describe("what a Duck posts or reaches while an outside turn's card is open lands on that card", () => {
   it("a Milestone goes on the card and no standalone `fb:trace:` post or finish line is made", async () => {
     const r = rig();
