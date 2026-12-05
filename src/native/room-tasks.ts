@@ -694,11 +694,17 @@ export class RoomTasks extends EventEmitter {
         logger.warn("room direct mirror failed", { error: String(error) });
       }
     };
+    // A Duck's post joined (or made) its work card: the card changed, so the readers hear of it.
+    const onDuckCard = (f: { projectId: string; task: RoomTask }): void => {
+      this.emit("task", { projectId: f.projectId, task: this.item(f.task) });
+    };
     this.o.room.on("post", onPost);
+    this.o.room.on("duck-card", onDuckCard);
     host.on("event", onEvent);
     host.on("direct", onDirect);
     return () => {
       this.o.room.off("post", onPost);
+      this.o.room.off("duck-card", onDuckCard);
       host.off("event", onEvent);
       host.off("direct", onDirect);
     };

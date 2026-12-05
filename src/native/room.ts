@@ -1,4 +1,4 @@
-import { legacyRoomCard, readEmoji, readRoomCard, type RoomCard } from "../shared/pond-documents.js";
+import { readEmoji, readRoomCard, type RoomCard } from "../shared/pond-documents.js";
 import { ASK_DEFAULT_URGENCY, type AskFormat, type AskUrgency } from "../shared/pond-wire.js";
 import { EventEmitter } from "node:events";
 import { flag } from "../squeak/flags.js";
@@ -35,6 +35,7 @@ import {
   TurnReader,
 } from "./room-turns.js";
 import { FINISH_ID_PREFIX } from "./room-finish.js";
+import { absorbDuckPost, migrateDuckPostsToCards, migrateTracesToCards } from "./room-duck-post-cards.js";
 import { readStreamRef, type PostStreamRef } from "./post-stream-ref.js";
 import {
   check as checkVoice,
@@ -80,6 +81,7 @@ import {
 
 export { ROOM_MAX_TEXT, ROOM_DETAIL_MAX, ROOM_CANVAS_CARDS_MAX };
 export const ROOM_AGENT_POSTS_PER_HOUR = 30;
+export const ROOM_TURNS_MAX = 100;
 export const ROOM_THREAD_WINDOW_MS = 24 * 3_600_000;
 export const ROOM_VIEWED_MS = 10 * 60_000;
 
@@ -347,7 +349,6 @@ export const NEUTRAL_DUCK_NAME = NEUTRAL_DUCK;
 export const plainDuckName = stripNumberSuffix;
 export const DUCK_ROLE_MAX = 80;
 
-export const ROOM_TURNS_MAX = 100;
 export const ROOM_TURN_FRAME_MS = 500;
 
 /** A stored card read back: bad JSON or a shape the reader refuses is no card (the post reads as text), never an error. */
@@ -362,8 +363,8 @@ export function cardOfRow(raw: string | null): RoomCard | null {
 
 export function toRoomPost(r: RoomPostRow): RoomPost {
   const gone = flag("roomPostThreads") && r.deletedAt !== null;
-  // 17.7: a Duck's post written before cards is drawn as one too (headline from its summary, Details from its full body).
-  const card = flag("roomCards") ? (cardOfRow(r.card) ?? legacyRoomCard(r)) : null;
+  // A post's card is its own stored card; a Duck's plain post is no card (it belongs to its work card: `absorbDuckPost`).
+  const card = flag("roomCards") ? cardOfRow(r.card) : null;
   const streamRef = readStreamRef(r.streamRef);
   return {
     seq: r.seq,
@@ -423,6 +424,8 @@ export interface NewRoomPost {
   at?: number;
   /** Skip the @mention wake (the post is a hand-off the Task carries to that Duck). */
   noWake?: boolean;
+  /** Host-set: a Task is about to be made from this post (a Duck's hand-off), so it stays a post and is not absorbed into a card. */
+  taskSource?: boolean;
   /** Host-set (19.2, flag `roomPostThreads`): post as a reply in the thread of this Task card post; never read from a request. */
   threadOf?: string;
 }
@@ -516,6 +519,10 @@ export class Room extends EventEmitter {
       this.duckEveryPondChat();
       const cards = migrateDuckUpdatesToCards(this.store);
       if (cards) logger.info("duck updates became work cards", { ...cards });
+      const traces = migrateTracesToCards(this.store);
+      if (traces) logger.info("traces became work cards", { ...traces, titles: traces.titles.length });
+      const posts = migrateDuckPostsToCards(this.store, this.now());
+      if (posts) logger.info("duck posts became work cards", { ...posts, titles: posts.titles.length });
     } catch (error) {
       logger.warn("duck migration failed", { error: String(error) });
     }
@@ -626,6 +633,8 @@ export class Room extends EventEmitter {
         throw error;
       }
     }
+    // A Duck's post about its work joins its work card (stored, but the feed no longer serves it); then the post is told.
+    if (!input.taskSource) this.absorbIntoCard(row);
     this.emit("post", row);
     if (duckToDuck && !summary) this.summariseLater(row);
     // A person's post ends the run of Duck-to-Duck wakes (16.6).
@@ -633,6 +642,17 @@ export class Room extends EventEmitter {
     if (!input.noWake) this.wake(row);
     this.noticeOwnerMention(row);
     return row;
+  }
+
+  /** Flag `roomCards`: a Duck's own post about its work is absorbed into its Task card, or makes a settled one. Never throws. */
+  private absorbIntoCard(row: RoomPostRow): void {
+    if (!flag("roomCards")) return;
+    try {
+      const hit = absorbDuckPost(this.store, row, this.now());
+      if (hit) this.emit("duck-card", hit);
+    } catch (error) {
+      logger.warn("duck post card failed", { error: String(error) });
+    }
   }
 
   /** 19.2 (flag `roomPostThreads`): a Duck's reaction replaces its "took it" or "finished" line. True when it was added. */
@@ -1021,6 +1041,8 @@ export class Room extends EventEmitter {
       ask?: { format: AskFormat; urgency: AskUrgency; choices: string[] };
       /** The post is a hand-off the Task carries to the Duck: do not also wake it with an @mention. */
       noWake?: boolean;
+      /** A Task is about to be made from this post (a hand-off): it is not absorbed into a Duck's card. */
+      taskSource?: boolean;
       /** 19.2: the Task card post whose thread this update joins (flag `roomPostThreads`). */
       threadOf?: string;
     },
@@ -1246,24 +1268,16 @@ export class Room extends EventEmitter {
       limit,
     });
     const posts = this.toPosts(projectId, opts.all ? rows.filter((r) => !isSqueakLine(r)) : this.feedRows(rows));
-    // The turns that started inside the posts' time window: the newest page covers the last 24 h.
-    let from = this.now() - ROOM_THREAD_WINDOW_MS;
-    let to = Infinity;
     const threads = this.threads(projectId);
     const order = this.needsYouOrder(projectId, threads);
-    if (opts.since !== undefined) {
-      from = this.store.roomPostAtSeq(projectId, opts.since) ?? posts[0]?.at ?? from;
-    } else if (opts.before !== undefined) {
-      if (posts.length === 0)
-        return { posts, latestSeq: this.store.latestRoomSeq(projectId), threads, turns: [], ...this.orderField(order) };
-      from = posts[0]!.at;
-      to = posts[posts.length - 1]!.at;
-    }
+    // `turns` stays in the page for older Macs and iPhones that decode it; the Room draws cards, not turn ripples.
+    if (opts.before !== undefined && posts.length === 0)
+      return { posts, latestSeq: this.store.latestRoomSeq(projectId), threads, turns: [], ...this.orderField(order) };
     return {
       posts,
       latestSeq: this.store.latestRoomSeq(projectId),
       threads,
-      turns: this.turns(projectId, from, to),
+      turns: [],
       counts: this.duckCounts(projectId),
       ...this.accessAsksField(projectId),
       ...this.orderField(order),
@@ -1290,7 +1304,7 @@ export class Room extends EventEmitter {
     })).map((i) => i.id);
   }
 
-  /** Turns that started in `[from, to]`, oldest to newest, at most the newest 100. */
+  /** Turns that started in `[from, to]`, oldest to newest, at most the newest 100. No longer on the Room page (live frames and tests read it). */
   turns(projectId: string, from: number, to = Infinity): RoomTurn[] {
     const out: RoomTurn[] = [];
     for (const s of this.sessionsOf(projectId)) {

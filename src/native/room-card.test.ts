@@ -100,14 +100,14 @@ describe("old Room history (17.7)", () => {
     expect(legacyRoomCard({ ...OLD, text: "  " })).toBeNull();
   });
 
-  it("served: an old stored post gets a card with the flag on and none with it off; the Members' document too", () => {
+  it("served: an old stored post with no card of its own is a plain message in the Room; only the Members' document still dresses it up", () => {
     process.env.SQUEAK_ROOM_CARDS = "on";
     const r = rig();
     r.old();
     const [row] = r.store.roomPosts(r.pid, { limit: 5 });
     expect(row!.card).toBeNull();
-    expect(toRoomPost(row!).card?.headline).toBe("Greenroom 1.11.0 is out.");
-    expect(r.room.page(r.pid, {}).posts[0]!.card?.status).toBe("Done");
+    expect(toRoomPost(row!)).not.toHaveProperty("card");
+    expect(r.room.page(r.pid, {}).posts[0]!.card).toBeUndefined();
     expect(roomDocOf(row!, undefined, { cards: true })!.card?.headline).toBe("Greenroom 1.11.0 is out.");
     expect(roomDocOf(row!, undefined, {})).not.toHaveProperty("card");
     process.env.SQUEAK_ROOM_CARDS = "off";

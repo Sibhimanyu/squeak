@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createCanvas } from "./canvases.js";
 import { Room } from "./room.js";
+import { RoomTrace } from "./room-trace.js";
 import { OUTSIDE_POST_PREFIX, RoomTasks, type RoomTask } from "./room-tasks.js";
 import { NativeStore } from "./store.js";
 
@@ -303,5 +304,67 @@ describe("a settled outside-turn card never ages out of the Room page", () => {
     const [item] = r.tasks.list(r.project.id, { from: 0, to: Infinity });
     expect(item!.card).toMatchObject({ status: "done", outcome: "Done", postId: r.taskRows()[0]!.messageId });
     expect(r.tasks.list(r.project.id, { from: Date.now(), to: Infinity })).toEqual([]);
+  });
+});
+
+describe("what a Duck posts or reaches while an outside turn's card is open lands on that card", () => {
+  it("a Milestone goes on the card and no standalone `fb:trace:` post or finish line is made", async () => {
+    const r = rig();
+    const trace = new RoomTrace({
+      store: r.store,
+      room: r.room,
+      task: {
+        has: (sid) => r.tasks.workingTaskOf(sid) !== null,
+        add: (sid, line) => r.tasks.addMilestone(sid, line),
+      },
+    });
+    trace.attach(r.host as any);
+    r.turn("Fix the footer cutoff on narrow windows.");
+    const send = (e: any) => r.host.emit("event", e);
+    send({
+      type: "message",
+      sessionId: r.session.id,
+      seq: 1,
+      role: "agent",
+      kind: "assistant",
+      createdAt: new Date().toISOString(),
+      payload: {
+        type: "assistant",
+        message: {
+          content: [{ type: "tool_use", id: "tu1", name: "Bash", input: { command: "gh pr merge 153 --squash" } }],
+        },
+      },
+    });
+    send({
+      type: "message",
+      sessionId: r.session.id,
+      seq: 2,
+      role: "agent",
+      kind: "user",
+      createdAt: new Date().toISOString(),
+      payload: { type: "user", message: { content: [{ type: "tool_result", tool_use_id: "tu1", is_error: false }] } },
+    });
+    await trace.idle();
+    expect(r.taskRows()[0]!.milestones).toEqual(["Pull request #153 is merged"]);
+    expect(r.posts().filter((p) => p.id.startsWith("fb:trace:"))).toEqual([]);
+    expect(r.posts()).toHaveLength(1);
+  });
+
+  it("a Duck's room post joins the card, and the readers hear the card changed", () => {
+    const r = rig();
+    r.turn("Fix the footer cutoff on narrow windows.");
+    const events: any[] = [];
+    r.tasks.on("task", (e) => events.push(e));
+    const said = r.room.post({
+      projectId: r.project.id,
+      author: { kind: "agent", id: r.session.id, name: "Pip" },
+      sessionId: r.session.id,
+      kind: "message",
+      text: "Footer fixed. It no longer cuts off.",
+    });
+    expect(r.taskRows()).toHaveLength(1);
+    expect(r.taskRows()[0]!.summary).toBe("Footer fixed. It no longer cuts off.");
+    expect(r.store.absorbedPostIds([said.id]).has(said.id)).toBe(true);
+    expect(events.at(-1)!.task.id).toBe(r.taskRows()[0]!.id);
   });
 });
