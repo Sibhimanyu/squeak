@@ -3,37 +3,6 @@ import Foundation
 import Observation
 import SqueakMacCore
 
-/// The agent's message as it is being written, in an observable of its own that only the streaming leaf view reads, so
-/// a token never invalidates the detail view around it. Text reaches it at most ~15 times a second (`PublishGate`); a
-/// push that is held back is published by a trailing flush, so the last words always arrive.
-@MainActor @Observable
-final class StreamingTextBuffer {
-    private(set) var text = ""
-    @ObservationIgnored private var latest = ""
-    @ObservationIgnored private var gate = PublishGate()
-    @ObservationIgnored private var trailing: Task<Void, Never>?
-
-    func push(_ full: String, force: Bool = false) {
-        latest = full
-        let now = Date()
-        if gate.admit(now: now, force: force || full.isEmpty) {
-            trailing?.cancel(); trailing = nil
-            if text != full { text = full }
-        } else if trailing == nil {
-            let delay = gate.wait(now: now)
-            trailing = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled, let self else { return }
-                trailing = nil
-                _ = gate.admit(now: Date(), force: true)
-                if text != latest { text = latest }
-            }
-        }
-    }
-
-    func clear() { trailing?.cancel(); trailing = nil; latest = ""; if !text.isEmpty { text = "" } }
-}
-
 /// The summary of a chat being continued in a new thread, while the person edits it.
 struct NativeHandoffDraft: Equatable {
     var text: String
@@ -41,19 +10,11 @@ struct NativeHandoffDraft: Equatable {
     var failed = false
 }
 
-/// What the open Squeak-run chat shows beyond its transcript: the host's record of it, the card that waits on
-/// the person, the text being written, the queue. One chat at a time (the one on screen).
+/// What the Squeak-run chats share across chats: the host's projects, the window's one-line notes, the handoff draft,
+/// the warm gate. Everything about one chat (its record, card, queue, timeline) is that chat's `ChatView`, held by
+/// `followers`.
 @MainActor @Observable
 final class NativeChatModel {
-    var key: SessionKey?
-    var info: NativeSession?
-    var card: NativeCard?
-    @ObservationIgnored let stream = StreamingTextBuffer()
-    /// Runs the action that failed again; set only for a failure on the host's side.
-    var retry: (() -> Void)?
-    /// The queue stack above the composer: the host's queued messages and steers in flight, and this Mac's own sends
-    /// that it has not listed yet (NativePending.swift). `live` owns it; this is the observable copy the views read.
-    var pending = NativePendingStack()
     /// A queued message being edited (held on the host), so it is released if the chat is left.
     var editingPendingId: String?
     /// A quiet line under the composer: a refusal in the host's own words, never a raw error.
@@ -61,67 +22,22 @@ final class NativeChatModel {
     var queueNote: String?
     /// "Continue in a new thread": the summary the person edits before the new thread starts; nil when not open.
     var handoff: NativeHandoffDraft?
-    var busy = false
-    var flow: NativeQuestionFlow?
-    /// The chat's allow rules ("Allow for this session"); nil when the host has no rules route, so the inspector hides the section.
     /// The host's projects, for the sidebar's "+" (a project row gets it only when the host runs chats there).
     var projects: [NativeProject] = [] { didSet { if projects != oldValue { onProjectsChanged?() } } }
     @ObservationIgnored var onProjectsChanged: (() -> Void)?
     /// The project a workspace is being made in (its "+" shows a spinner).
     var makingWorkspaceIn: String?
-    var rules: [NativeRule]?
-    var rulesNote: String?
     /// The host rejected `allowEditsForChat`: the button stays hidden (kept across chats, cleared when the app restarts).
     var editsForChatUnsupported = false
     /// The chats warmed since this window opened them, once each per opening (`WarmGate`).
     @ObservationIgnored var warmGate = WarmGate()
-    /// A deny's reason is typed into the composer; this is the last mode the person picked, shown at once.
-    var modeOverride: ComposerMode?
     /// Bumped when a preset is recorded for the chat, so the model menu re-reads which preset it is on.
     var presetTick = 0
-    /// What follows the open chat: the stream, the host's record, the card, the queue, the timeline (SqueakMacCore `ChatLive`).
-    /// `info`, `card`, `pending`, `timeline` and `details` are the observable copies the views read; `live` publishes them
-    /// on every change.
-    /// One follow per chat, shared by every place that shows it (`ChatFollowers`); the app model never starts or ends one itself.
-    @ObservationIgnored let followers = ChatFollowers(log: { AppLog.timing($0) })
-    /// The follow of the open chat, if it is followed.
-    var live: ChatLive? { key.flatMap { followers.live(for: $0) } }
-    var timeline = TurnTimeline()
-    var details: [String: ToolDetail] = [:]
-    /// What this Mac last held of each chat's log, so reopening a chat paints at once and the stream only catches up.
-    @ObservationIgnored let timelineCache = ChatTimelineCache()
-    /// The open chat's timeline sync (the one `live` drives).
-    var sync: ChatSync? { live?.sync }
-    /// Newest message seq the stream delivered for the open chat.
-    var lastSeq: Int { live?.lastSeq ?? 0 }
-
-    /// The chat that opens paints what it already holds (its follow's timeline, else what this Mac last held of it). The
-    /// chat that was open keeps its follow: only its own places ending their claims end it.
-    func restoreTimeline(for key: SessionKey) {
-        timeline = followers.live(for: key)?.sync.timeline ?? timelineCache[key] ?? TurnTimeline()
-        details = followers.live(for: key)?.sync.details ?? [:]
-    }
-
-    /// Changes the queue stack through `live` (which owns it), or directly when no chat is being followed.
-    func updatePending(_ body: (inout NativePendingStack) -> Void) {
-        if let live { live.updatePending(body) } else { body(&pending) }
-    }
-
-    var mode: ComposerMode? {
-        modeOverride ?? info.map { NativeModes.composerMode($0.permissionMode) }
-    }
-
-    func reset(_ key: SessionKey?) {
-        if self.key != key, let key { restoreTimeline(for: key) }
-        self.key = key; info = nil; card = nil; stream.clear(); retry = nil; pending.reset(); editingPendingId = nil; note = nil; queueNote = nil
-        busy = false; flow = nil; modeOverride = nil; rules = nil; rulesNote = nil
-    }
-
-    /// What `live` says its card is now: a new request opens its question flow; a card that went leaves the flow as it was.
-    func take(card next: NativeCard?) {
-        card = next
-        if let next { flow = next.kind == .question ? NativeQuestionFlow(texts: next.questionTexts) : nil }
-    }
+    /// One follow and one `ChatView` per chat, shared by every place that shows it; the app model never starts or ends one
+    /// itself, and the first frame of a chat falls back to the cache it holds.
+    let followers = ChatFollowers(log: { AppLog.timing($0) })
+    /// What this Mac last held of each chat's log.
+    var timelineCache: ChatTimelineCache { followers.cache }
 }
 
 extension AppModel {
@@ -134,26 +50,23 @@ extension AppModel {
 
     // MARK: Live
 
-    /// Runs while a native chat is on screen (the view's `.task`): follows the chat through `ChatLive` (reads what the host
-    /// knows, then the stream) and publishes what it says. It ends with the task, so a chat that is not visible holds no
-    /// connection.
+    /// Runs while a native chat is on screen (the `.chatView` modifier's task): claims the chat from `ChatFollowers`, which
+    /// follows it through `ChatLive` (reads what the host knows, then the stream) into the chat's one `ChatView`. It ends
+    /// with the task, so a chat that is not visible holds no connection.
     func runNativeChat(_ s: HostSession) async {
         let key = s.key
         AppLog.timing("chat mount \(Self.openState(self, key))")
         defer { AppLog.timing("chat unmount \(Self.openState(self, key))") }
         if demoMode {
-            native.reset(key)
-            native.info = DemoData.nativeInfo(for: s)
-            native.card = DemoData.nativeCard(for: s)
-            if native.card?.kind == .question { native.flow = NativeQuestionFlow(texts: native.card?.questionTexts ?? []) }
+            let claim = native.followers.claimStatic(
+                key, info: DemoData.nativeInfo(for: s), card: DemoData.nativeCard(for: s), make: { Self.deadLive(s) })
+            defer { claim.release() }
             if chatModels.isEmpty { chatModels = DemoData.chatModels }
+            while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
             return
         }
-        // A chat another place already follows is shared, not read again: this place takes over what the screens show.
-        if let held = native.followers.live(for: key) { adoptFollowed(key, held) } else {
-            native.reset(key)
-            if let hid = Self.hostId(key) { nativeAdapter.invalidateRows(hostId: hid) }
-        }
+        // A chat another place already follows is shared, not read again.
+        if native.followers.live(for: key) == nil, let hid = Self.hostId(key) { nativeAdapter.invalidateRows(hostId: hid) }
         // Opening the chat warms its agent, once per opening; a host without the route (404) is ignored.
         if native.warmGate.shouldWarm(key) { Task { await nativeAdapter.warm(s) } }
         // A keep-alive every 30 minutes while the chat stays on screen (this task ends with it).
@@ -165,8 +78,10 @@ extension AppModel {
             }
         }
         defer { keepAlive.cancel() }
-        let claim = native.followers.claim(key, make: { [weak self] in self?.makeLive(for: s) ?? Self.deadLive(s) })
-        defer { native.followers.release(claim.claim) }
+        let claim = native.followers.claim(
+            key, effect: { [weak self] change in self?.chatEffect(change, for: s) },
+            make: { [weak self] in self?.makeLive(for: s) ?? Self.deadLive(s) })
+        defer { claim.release() }
         if claim.fresh {
             Task { await refreshNativeRules(s) }
             Task { if chatModels.isEmpty { chatModels = await client.chatModels() } }
@@ -175,21 +90,16 @@ extension AppModel {
         while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
     }
 
-    /// The one follow of a chat: it publishes only while its chat is the open one.
+    /// The one follow of a chat (`ChatFollowers` runs it and routes what it says into the chat's `ChatView`).
     private func makeLive(for s: HostSession) -> ChatLive {
         let key = s.key
-        let live = ChatLive(
+        return ChatLive(
             key: key, agent: agentName(s), source: NativeChatLiveSource(adapter: nativeAdapter, host: nativeHost, session: s),
             sync: ChatSync(key: key, source: NativeChatSyncSource(adapter: nativeAdapter, host: nativeHost, session: s), cache: native.timelineCache),
             log: { AppLog.timing($0) })
-        live.onChange = { [weak self, weak live] change in
-            guard let self, let live, native.key == key, native.followers.live(for: key) === live else { return }
-            publish(change, of: live, for: s)
-        }
-        return live
     }
 
-    /// Only for a model that is gone: a follow that never runs.
+    /// Only for a model that is gone, or a demo run: a follow that never runs.
     private static func deadLive(_ s: HostSession) -> ChatLive {
         let host = NativeHostClient(baseURL: URL(string: "http://127.0.0.1:1")!, tokenProvider: { nil })
         let adapter = NativeAdapter(host: host)
@@ -200,32 +110,23 @@ extension AppModel {
         return live
     }
 
-    /// The open chat is one that is already followed (another place holds it): the screens take what the follow holds now.
-    func adoptFollowed(_ key: SessionKey, _ live: ChatLive) {
-        if native.key != key { native.reset(key) }
-        native.info = live.info
-        native.take(card: live.card)
-        native.pending = live.pending
-        publishTimeline(.event, of: live.sync)
-        AppLog.timing("chat adopt \(Self.openState(self, key))")
-    }
+    /// The chat's view for `key`, while any place holds the chat.
+    func chat(_ key: SessionKey) -> ChatView? { native.followers[key] }
 
     /// What the log needs to read an open path: the chat, its follow, what is held and shown, the window gate, the first read.
     static func openState(_ m: AppModel, _ key: SessionKey) -> String {
         let live = m.native.followers.live(for: key)
         let tag = live.map(ChatFollowers.tag) ?? "-"
-        return "key=\(key.hostSessionId.suffix(8)) live=\(tag) refs=\(m.native.followers.claimCount(for: key)) open=\(m.native.key == key) last=\(m.lastChat == key) "
+        return "key=\(key.hostSessionId.suffix(8)) live=\(tag) refs=\(m.native.followers.claimCount(for: key)) held=\(m.native.followers[key] != nil) last=\(m.lastChat == key) "
             + "turns=\(live?.sync.timeline.turns.count ?? m.timeline(for: key).turns.count) messages=\(m.messages.count) "
             + "windowVisible=\(m.windowVisible) ready=\(live?.sync.ready.description ?? "-")"
     }
 
-    /// Puts what `ChatLive` changed where the screens read it.
-    private func publish(_ change: ChatLive.Change, of live: ChatLive, for s: HostSession) {
+    /// What a follow says beyond what its `ChatView` now holds: the timeline is mirrored for the open chat's page, and the
+    /// rest are things only the app can do.
+    private func chatEffect(_ change: ChatLive.Change, for s: HostSession) {
         switch change {
-        case .info: if let info = live.info { native.info = info }
-        case .card: native.take(card: live.card)
-        case .pending: native.pending = live.pending
-        case .timeline(let c): publishTimeline(c, of: live.sync)
+        case .timeline: showTimeline(s.key)
         case .nudgeBroker: Task { await broker.nudge() }
         case .observe(let o):
             switch o {
@@ -233,6 +134,7 @@ extension AppModel {
             case .status(let state): noteOptimistic(s.key) { $0.observe(status: state) }
             }
         case .reconnected: Task { await refreshNativeRules(s) }
+        case .info, .card, .pending: break
         }
     }
 
@@ -242,8 +144,8 @@ extension AppModel {
 
     func refreshNative(_ s: HostSession) async {
         guard let c = nativeControls(for: s) else { return }
-        if let info = try? await c.info(for: s), native.key == s.key { native.info = info; native.live?.adopt(info: info) }
-        if let requests = try? await c.openRequests(for: s), native.key == s.key { native.live?.show(requests: requests) }
+        if let info = try? await c.info(for: s) { native.followers[s.key]?.adopt(info: info) }
+        if let requests = try? await c.openRequests(for: s) { native.followers[s.key]?.show(requests: requests) }
         await refreshNativePending(s)
         await refreshNativeRules(s)
     }
@@ -253,54 +155,53 @@ extension AppModel {
         // nil (the host has no rules route, 404) hides the section; a failed read keeps what was last shown.
         do {
             let rules = try await c.rules(for: s)
-            if native.key == s.key, rules != native.rules { native.rules = rules }
+            if let chat = native.followers[s.key], rules != chat.rules { chat.rules = rules }
         } catch {}
     }
 
     func nativeRemoveRule(_ s: HostSession, _ rule: NativeRule) {
-        if demoMode { native.rulesNote = "Demo data: nothing is removed."; return }
+        if demoMode { native.followers[s.key]?.rulesNote = "Demo data: nothing is removed."; return }
         guard let c = nativeControls(for: s) else { return }
-        native.rulesNote = nil
+        native.followers[s.key]?.rulesNote = nil
         Task { [weak self] in
             guard let self else { return }
             let r = await c.removeRule(s, ruleId: rule.id)
             switch r {
             case .done: break
-            case .refused(let why), .failed(let why): native.rulesNote = why
+            case .refused(let why), .failed(let why): native.followers[s.key]?.rulesNote = why
             }
             await refreshNativeRules(s)
         }
     }
 
     func refreshNativePending(_ s: HostSession) async {
-        guard native.key == s.key else { return }
-        await native.live?.refreshPending()
+        await native.followers[s.key]?.refreshPending()
     }
 
     // MARK: Cards
 
     func nativeCardAction(_ s: HostSession, _ work: @escaping (any NativeChatControls, NativeCard) async -> NativeActionResult) {
-        guard !native.busy, let card = native.card else { return }
+        guard let chat = native.followers[s.key], !chat.busy, let card = chat.card else { return }
         if demoMode { native.note = "Demo data: nothing is sent."; return }
         guard let c = nativeControls(for: s) else { return }
-        native.busy = true
+        chat.busy = true
         native.note = nil
-        native.retry = nil
+        chat.retry = nil
         Task { [weak self] in
             guard let self else { return }
             let result = await work(c, card)
-            native.busy = false
+            chat.busy = false
             switch result {
             case .done:
                 beginOptimistic(s.key, native: true, answeringBlocked: true)
                 // The stream's request-resolved clears the card; clear it now too so a double press can't answer twice.
-                if native.card?.id == card.id { native.live?.clearCard() }
+                if chat.card?.id == card.id { chat.clearCard() }
             case .refused(let reason):
                 native.note = reason
                 await refreshNative(s)
             case .failed(let reason):
                 native.note = reason
-                native.retry = { [weak self] in self?.native.retry = nil; self?.nativeCardAction(s, work) }
+                chat.retry = { [weak self, weak chat] in chat?.retry = nil; self?.nativeCardAction(s, work) }
                 await refreshNative(s)
             }
         }
@@ -342,12 +243,12 @@ extension AppModel {
 
     /// Approve = allow, then leave plan mode for Accept edits unless the chat was already moved elsewhere.
     func nativeApprovePlan(_ s: HostSession) {
-        let current = native.info?.permissionMode ?? "plan"
+        let current = native.followers[s.key]?.info?.permissionMode ?? "plan"
         nativeCardAction(s) { c, card in
             let result = await c.respond(requestId: card.id, allow: true, message: nil, answers: nil)
             if result == .done, let next = NativeModes.modeAfterPlanApproval(current: current) {
                 _ = await c.setMode(s, to: next)
-                await MainActor.run { self.native.modeOverride = NativeModes.composerMode(next) }
+                await MainActor.run { self.native.followers[s.key]?.modeOverride = NativeModes.composerMode(next) }
             }
             return result
         }
@@ -363,14 +264,14 @@ extension AppModel {
 
     /// An option (or, with `other`, the person's own words) answers the current question; the last answer sends.
     func nativeAnswer(_ s: HostSession, option index: Int?, other: String? = nil) {
-        guard var flow = native.flow, let card = native.card, !flow.isComplete else { return }
+        guard let chat = native.followers[s.key], var flow = chat.flow, let card = chat.card, !flow.isComplete else { return }
         let q = card.questionModels.indices.contains(flow.index) ? card.questionModels[flow.index] : card.question ?? QuestionCardModel(question: "", options: [])
         let value: String
         if let other, !other.isEmpty { value = other }
         else if let index, q.options.indices.contains(index) { value = q.options[index].title }
         else { return }
-        if !flow.answer(value) { native.flow = flow; return }
-        native.flow = flow
+        if !flow.answer(value) { chat.flow = flow; return }
+        chat.flow = flow
         let answers = flow.json
         nativeCardAction(s) { c, card in await c.respond(requestId: card.id, allow: true, message: nil, answers: answers) }
     }
@@ -378,16 +279,16 @@ extension AppModel {
     // MARK: Controls
 
     func nativeSetMode(_ s: HostSession, _ mode: ComposerMode) {
-        if demoMode { native.modeOverride = mode; return }
+        if demoMode { native.followers[s.key]?.modeOverride = mode; return }
         guard let c = nativeControls(for: s) else { return }
-        native.modeOverride = mode
+        native.followers[s.key]?.modeOverride = mode
         native.note = nil
         Task { [weak self] in
             guard let self else { return }
             let r = await c.setMode(s, to: NativeModes.permissionMode(mode))
             switch r {
-            case .done: await refreshNative(s); native.modeOverride = nil
-            case .refused(let why), .failed(let why): native.note = why; native.modeOverride = nil
+            case .done: await refreshNative(s); native.followers[s.key]?.modeOverride = nil
+            case .refused(let why), .failed(let why): native.note = why; native.followers[s.key]?.modeOverride = nil
             }
         }
     }
@@ -443,7 +344,7 @@ extension AppModel {
         guard let c = nativeControls(for: s) else { return }
         native.handoff = NativeHandoffDraft(text: "", loading: true)
         let text = await c.handoffDraft(s)
-        guard native.key == s.key, native.handoff != nil else { return }
+        guard native.followers[s.key] != nil, native.handoff != nil else { return }
         native.handoff = NativeHandoffDraft(text: text ?? "", loading: false, failed: text == nil)
     }
 
@@ -479,7 +380,7 @@ extension AppModel {
         let r = await c.removeQueued(s, queueId: id)
         await refreshNativePending(s)
         if case .done = r { return true }
-        if case .refused(let why) = r, !hideRefusedControls(why, id: id) { native.queueNote = why }
+        if case .refused(let why) = r, !hideRefusedControls(why, id: id, in: s) { native.queueNote = why }
         if case .failed(let why) = r { native.queueNote = why }
         return false
     }
@@ -490,7 +391,7 @@ extension AppModel {
         native.queueNote = nil
         let r = await c.holdQueued(s, queueId: id, held: true, text: nil)
         if case .done = r { native.editingPendingId = id; await refreshNativePending(s); return true }
-        if case .refused(let why) = r, !hideRefusedControls(why, id: id) { native.queueNote = why }
+        if case .refused(let why) = r, !hideRefusedControls(why, id: id, in: s) { native.queueNote = why }
         if case .failed(let why) = r { native.queueNote = why }
         return false
     }
@@ -502,16 +403,16 @@ extension AppModel {
         if native.editingPendingId == id { native.editingPendingId = nil }
         await refreshNativePending(s)
         if case .done = r { return true }
-        if case .refused(let why) = r, !hideRefusedControls(why, id: id) { native.queueNote = why }
+        if case .refused(let why) = r, !hideRefusedControls(why, id: id, in: s) { native.queueNote = why }
         if case .failed(let why) = r { native.queueNote = why }
         return false
     }
 
     /// The host said the card is not this person's to change (403): its Withdraw, Edit and Send now go and stay gone,
     /// with no note, so nothing repeats an error. True when that was the answer.
-    private func hideRefusedControls(_ why: String, id: String) -> Bool {
+    private func hideRefusedControls(_ why: String, id: String, in s: HostSession) -> Bool {
         guard NativeQueueNote.isNotYours(why) else { return false }
-        native.updatePending { $0.hideControls(id: id) }
+        native.followers[s.key]?.updatePending { $0.hideControls(id: id) }
         return true
     }
 
@@ -519,7 +420,7 @@ extension AppModel {
         guard let c = nativeControls(for: s) else { return }
         native.queueNote = nil
         let r = await c.steerQueued(s, queueId: id)
-        if case .refused(let why) = r, !hideRefusedControls(why, id: id) { native.queueNote = NativeQueueNote.steerRefused(why, agent: agentName(s)) }
+        if case .refused(let why) = r, !hideRefusedControls(why, id: id, in: s) { native.queueNote = NativeQueueNote.steerRefused(why, agent: agentName(s)) }
         if case .failed(let why) = r { native.queueNote = why }
         await refreshNativePending(s)
     }

@@ -75,7 +75,18 @@ struct ConnectionNotice: View {
     }
 }
 
+/// One chat's page. This is the claim site: `.chatView` holds the chat's `ChatView` for as long as the page is mounted, and
+/// every reader below it takes the chat from the environment.
 struct SessionDetail: View {
+    let session: HostSession
+
+    var body: some View {
+        SessionDetailContent(session: session).chatView(session)
+    }
+}
+
+private struct SessionDetailContent: View {
+    @Environment(\.chatView) private var chat
     @Environment(PondsModel.self) private var pondsModel
     let session: HostSession
     @Environment(AppModel.self) private var model
@@ -128,7 +139,7 @@ struct SessionDetail: View {
     private var rowCache: TranscriptRowCache { model.chatCaches.caches(for: session.key).rowCache }
     /// The dock's one line, the working row and Stop (`ChatDock`: one rule the replay tests read too).
     private var dock: ChatDock.Resolved {
-        let info = isNative && model.native.key == session.key ? model.native.info : nil
+        let info = chat?.info
         return ChatDock.resolve(
             drawnState: shownState, messages: model.displayMessages,
             awaitingApproval: session.awaitingApproval == true || nativeCard?.kind == .approval,
@@ -146,12 +157,12 @@ struct SessionDetail: View {
     }
     /// The chat's background helpers: what the session carries, else the host's record while the chat is open.
     private var ducklings: DucklingSet? {
-        session.ducklings ?? (isNative && model.native.key == session.key ? model.native.info?.ducklings : nil)
+        session.ducklings ?? chat?.info?.ducklings
     }
     private var indicator: ChatIndicator { dock.indicator }
     /// The model this chat runs, named: Squeak's own chat from its host, any other from the daemon's session (nil when unknown).
     private var chatModelName: String? {
-        let name = isNative ? model.native.info.map { ModelNames.label($0.model, in: model.chatModels) } : model.chatExtras?.model
+        let name = isNative ? chat?.info.map { ModelNames.label($0.model, in: model.chatModels) } : model.chatExtras?.model
         return name.flatMap { $0.isEmpty ? nil : $0 }
     }
     /// What the turn's steps derive (listed steps, tracker, block, clock start): once per change of the steps, not per body pass.
@@ -179,7 +190,7 @@ struct SessionDetail: View {
     private func foldedTurns(in rows: [ChatTimeline.Row]) -> [Int: (id: String, steps: [ActivityStep])] {
         guard isNative else { return [:] }
         return TurnFolding.folds(
-            rows: derivedCache.derived(rows: rows, generation: rowsCache.generation).foldRows, newestTurn: newestTurnId, working: isWorking || model.native.pending.hasSteer, turnWork: model.turnWork, activity: model.activity)
+            rows: derivedCache.derived(rows: rows, generation: rowsCache.generation).foldRows, newestTurn: newestTurnId, working: isWorking || chat?.pending.hasSteer == true, turnWork: model.turnWork, activity: model.activity)
     }
     private var isNative: Bool { session.source == .squeak }
     /// A Squeak chat's transcript is drawn from the host's timeline (`NativeTurnsContent`); the transcript and activity reads
@@ -204,7 +215,7 @@ struct SessionDetail: View {
     }
     private func stop() { Task { if isNative { await model.nativeInterrupt(session) } else { await model.stopChat(session) } } }
     /// The card a Squeak-run chat waits on, once the host has said what it is.
-    private var nativeCard: NativeCard? { isNative && model.native.key == session.key ? model.native.card : nil }
+    private var nativeCard: NativeCard? { isNative ? chat?.card : nil }
     /// Cheap stand-in for the row ids (count, first, last): O(1) per body pass where `rows.map(\.id)` was O(n).
     private var rowsToken: RowsToken {
         let m = model.displayMessages
@@ -241,19 +252,13 @@ struct SessionDetail: View {
                 try? await Task.sleep(for: .seconds(3))
             }
         }
-        // A Squeak-run chat: its host record, open request, queue, and the live stream, while the chat is open. Hiding and
-        // showing the window never restarts it (no re-read, no reconnect gap): the id carries the chat and nothing else.
-        .task(id: "native-\(session.key.stringValue)") {
-            guard isNative else { return }
-            await model.runNativeChat(session)
-        }
         // A Squeak chat's turns and what each changed (Edit, Fork, Restore, "N files changed"); read again when a turn ends.
         .task(id: "turns-\(session.key.stringValue)-\(isWorking)") {
             guard isNative else { return }
             await model.loadTurns(session)
         }
         .sheet(item: Bindable(historyModel).restoreAsk) { RestoreSheet(ask: $0) }
-        .sheet(isPresented: Binding(get: { model.native.handoff != nil && model.native.key == session.key },
+        .sheet(isPresented: Binding(get: { model.native.handoff != nil && chat != nil },
                                     set: { if !$0 { model.native.handoff = nil } })) {
             if let draft = model.native.handoff {
                 HandoffSheet(draft: draft,
@@ -476,16 +481,16 @@ struct SessionDetail: View {
         }
         if insert == rows.count { TurnBlockView(block: liveBlock, filesLine: turnFilesLine).padding(.top, ChatSpacing.turnToMessage).environment(\.attachedPictures, attached) }
         // Steers the agent has not taken in yet: dimmed at the bottom; the transcript's row draws them solid once it has.
-        if isNative, model.native.key == session.key {
-            ForEach(model.native.pending.inlineSteers) { card in
+        if isNative, let chat {
+            ForEach(chat.pending.inlineSteers) { card in
                 SteerCard(text: card.text, state: .waiting(helper: card.waitingForHelper ? (card.helper ?? "helper") : nil), cwd: nil,
                           sendNow: card.canSendNow ? { await model.nativeSendSteerNow(session, card.id) } : nil)
                     .padding(.top, ChatSpacing.messageToMessage).id("steer-\(card.id)")
             }
         }
         // What the agent is writing right now; the persisted message replaces it.
-        if isNative, model.native.key == session.key {
-            StreamingRow(buffer: model.native.stream) { text in
+        if isNative, let chat {
+            StreamingRow(buffer: chat.stream) { text in
                 rowView(.message(ChatMessage(id: "native-streaming", role: .assistant, text: text), muted: false))
             }
             .id("native-streaming")
@@ -495,16 +500,15 @@ struct SessionDetail: View {
     /// The open Squeak chat: one block per turn of the host's timeline, then what is not a turn yet (steers waiting, the text being written).
     @ViewBuilder private func timelineTurns() -> some View {
         let timeline = model.timeline(for: session.key)
-        let live = model.native.key == session.key
-        let feed = ChatFeed(timeline, pending: live ? model.native.pending : NativePendingStack())
+        let feed = ChatFeed(timeline, pending: chat?.pending ?? NativePendingStack())
         let footers = footers
         let newestReply = MessageActionBarState.newestID(in: model.displayMessages, footers: footers)
         let attached = PictureLayout.attachedPaths(inTexts: timeline.turns.map(\.prompt))
         NativeTurnsContent(
-            feed: feed, details: model.native.details, me: nil, fadeFrom: liveTurnFloor, followsEnd: atBottom,
+            feed: feed, details: chat?.details ?? [:], me: nil, fadeFrom: liveTurnFloor, followsEnd: atBottom,
             renderKey: "\(needsYouMessageID ?? "-")|\(model.askCardDisplay(for: session.key) == nil)|\(sendBlock == nil && model.isReachable(session))",
             filesLine: { t in t.turnId != nil && t.turnId == timeline.turns.last?.turnId && !isWorking ? turnFilesLine : nil },
-            stream: live ? model.native.stream : nil,
+            stream: chat?.stream,
             message: { m in rowView(.message(m, muted: false), footers: footers, newest: newestReply) },
             queuedActions: { t in
                 NativeQueuedRow(session: session, queuedId: t.queuedId, text: t.prompt, author: TimelineLabels.author(t.author, me: nil))
@@ -736,7 +740,7 @@ struct SessionDetail: View {
             if isNative, let note = model.native.note {
                 HStack(spacing: 8) {
                     Text(verbatim: note).font(Typo.meta).foregroundStyle(Theme.muted)
-                    if let retry = model.native.retry { Button("Retry", action: retry).buttonStyle(.squeakPlain).font(Typo.meta.weight(.semibold)).foregroundStyle(Theme.ink) }
+                    if let retry = chat?.retry { Button("Retry", action: retry).buttonStyle(.squeakPlain).font(Typo.meta.weight(.semibold)).foregroundStyle(Theme.ink) }
                 }
                 .padding(.leading, 4)
             }
@@ -905,7 +909,7 @@ struct SessionDetail: View {
             sendDefault: model.sendDefault,
             onSend: { send($0) },
             phase: composerPhase, canStop: canStop, onStop: stop,
-            mode: ComposerMode.chip(source: session.source, mode: isNative && model.native.key == session.key ? model.native.mode : nil),
+            mode: ComposerMode.chip(source: session.source, mode: isNative ? chat?.mode : nil),
             onMode: isNative ? { model.nativeSetMode(session, $0) } : nil,
             cardReply: nativeCard == nil ? nil : { cardReply($0) },
             contextText: session.contextTokens.flatMap { t in session.contextLimit.flatMap { ContextFormat.tooltip(tokens: t, limit: $0) } } ?? ContextLeft.text(used: session.contextPercent),
@@ -913,7 +917,7 @@ struct SessionDetail: View {
             contextUsed: session.contextPercent,
             contextPopover: session.contextPercent == nil ? nil : ContextFormat.Popover.make(
                 tokens: session.contextTokens, limit: session.contextLimit, percent: session.contextPercent,
-                canCompact: isNative && model.native.key == session.key, working: working,
+                canCompact: isNative && chat != nil, working: working,
                 autoCompactAt: session.autoCompactAt),
             onCompact: isNative ? { Task { await model.nativeCompact(session) } } : nil,
             picker: pickerSource,
