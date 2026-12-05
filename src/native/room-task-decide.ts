@@ -22,7 +22,7 @@ export interface TaskActor {
 
 export const OWNER_ID = "owner";
 
-/** The ports the decisions need from the host and git, set once the server has them (RoomTasks is made first). */
+/** The ports the decisions need from the host and git (`RoomTasksOptions.decisionPorts` gives them lazily). */
 export interface DecidePorts {
   /** The host's `respond`: resolves a chat's open request. */
   respond?: (requestId: string, input: Omit<Resolution, "decision"> & { decision: ResponseDecision }) => unknown;
@@ -87,8 +87,6 @@ export function momentOf(
 }
 
 export class TaskDecisions {
-  readonly ports: DecidePorts = {};
-
   constructor(
     private readonly o: RoomTasksOptions,
     private readonly book: TaskBook,
@@ -143,7 +141,7 @@ export class TaskDecisions {
     if (kind === "answer" && req.kind !== "question")
       throw new TaskError("That is an approval: allow or deny it.", 409);
     if (kind !== "answer" && req.kind === "question") throw new TaskError("That is a question: answer it.", 409);
-    const respond = this.ports.respond;
+    const respond = this.o.decisionPorts?.().respond;
     if (!respond) throw new TaskError("Answering is not available right now.", 409);
     const said = text || choice;
     const approver = authorOf(actor);
@@ -252,7 +250,7 @@ export class TaskDecisions {
     if (live && live.number !== pr.number) {
       throw new TaskError("That pull request is not the one open now: ship from the newest card.", 409);
     }
-    const merge = this.ports.merge;
+    const merge = this.o.decisionPorts?.().merge;
     if (!merge) throw new TaskError("Merging is not available right now.", 409);
     let merged: number;
     try {

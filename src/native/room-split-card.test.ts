@@ -23,7 +23,16 @@ function rig() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "split-card-"));
   const project = store.createProject({ name: "app", rootPath: dir, defaultBranch: "main", kind: "folder" });
   const room = new Room({ store, ownerName: () => "Sam" });
+  const responded: Array<{ requestId: string; input: Record<string, unknown> }> = [];
   const tasks = new RoomTasks({
+    decisionPorts: () => ({
+      respond: (requestId, input) => {
+        responded.push({ requestId, input: input as Record<string, unknown> });
+        store.resolveRequest(requestId, input as never);
+        return null;
+      },
+      merge: async () => ({ pr: { number: 214 } }),
+    }),
     store,
     room,
     send: async () => undefined,
@@ -35,15 +44,6 @@ function rig() {
   });
   const host = new EventEmitter();
   tasks.attach(host as any);
-  const responded: Array<{ requestId: string; input: Record<string, unknown> }> = [];
-  tasks.useDecisionPorts({
-    respond: (requestId, input) => {
-      responded.push({ requestId, input: input as Record<string, unknown> });
-      store.resolveRequest(requestId, input as never);
-      return null;
-    },
-    merge: async () => ({ pr: { number: 214 } }),
-  });
   const log = new TimelineLog(rawDbForTests(store));
   const post = room.personPost(project.id, "move billing to the new api and tidy the badge and settings");
   const put = (t: RoomTask): RoomTask => {

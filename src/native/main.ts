@@ -200,6 +200,9 @@ export async function runHost(supportDir: string): Promise<void> {
     // A Duck that finishes a Task without posting gets its Room message written: on-device, else Haiku.
     finishWriters,
     contextPercent: (s) => host.contextOf(s)?.percent ?? null,
+    // The server (and its git) is built after the Tasks it serves, so the cards read these lazily (a true cycle).
+    pullRequest: (sessionId) => server?.cardPullRequest(sessionId) ?? null,
+    decisionPorts: () => server?.decisionPorts() ?? {},
     beforeHandOff: (sessionId) => {
       handover.write(sessionId, "handoff");
       lessons.write(sessionId);

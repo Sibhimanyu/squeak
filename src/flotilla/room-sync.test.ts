@@ -7,6 +7,7 @@ import { IDEMPOTENCY_KEY } from "../shared/pond-wire.js";
 import { FakeRtdb } from "../remote/fake-rtdb.js";
 import { RtdbRest } from "../remote/rtdb-rest.js";
 import { Room } from "../native/room.js";
+import type { DecidePorts } from "../native/room-task-decide.js";
 import { RoomTasks, type RoomTask } from "../native/room-tasks.js";
 import { NativeStore } from "../native/store.js";
 import type { SessionRow } from "../native/types.js";
@@ -74,6 +75,7 @@ function ownerHost(service: FlotillaService, deliver?: (sessionId: string, text:
   dirs.push(folder);
   const project = store.createProject({ name: "site", rootPath: folder, defaultBranch: "main", kind: "folder" });
   const room = new Room({ store, ownerName: () => "Sibhi", now: () => clock.now, ...(deliver ? { deliver } : {}) });
+  const ports: DecidePorts = {};
   const tasks = new RoomTasks({
     store,
     room,
@@ -83,10 +85,11 @@ function ownerHost(service: FlotillaService, deliver?: (sessionId: string, text:
     call: async () => '{"job":false,"text":""}',
     enabled: () => false,
     now: () => clock.now,
+    decisionPorts: () => ports,
   });
   const sync = new RoomSync({ service, room, tasks, store, now: () => clock.now, debounceMs: 1 });
   sync.start();
-  return { store, project, room, tasks, sync };
+  return { store, project, room, tasks, sync, ports };
 }
 
 async function admit(owner: Mac, pondId: string, who: Mac, role: "member" | "viewer" = "member") {
@@ -1069,7 +1072,7 @@ describe("a Member decides on a work card (Room v3)", () => {
     await admit(A, pondId, B);
     bSync = memberSync(B);
     host.tasks.attach(host.room as never);
-    host.tasks.useDecisionPorts({
+    Object.assign<DecidePorts, DecidePorts>(host.ports, {
       respond: (id, input) => {
         responded.push({ id, approver: (input as { approver?: unknown }).approver });
         host.store.resolveRequest(id, input as never);

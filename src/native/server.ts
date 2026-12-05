@@ -1,4 +1,5 @@
 import { flag } from "../squeak/flags.js";
+import type { DecidePorts } from "./room-task-decide.js";
 import { TaskFolders } from "./room-task-folder.js";
 import { classify, isBusyStatus, isWaitingStatus } from "../shared/chat-status.js";
 import { buildDirectory, type DirSession, type PondDirectory } from "../flotilla/directory.js";
@@ -279,6 +280,9 @@ export class NativeServer {
           return { askBeforeStarting: e?.askBeforeStarting ?? false, maxWorkingDucks: e?.maxWorkingDucks ?? 4 };
         },
         contextPercent: (s) => host.contextOf(s)?.percent ?? null,
+        // Git and the server's own routes are built after the Tasks they serve: the cards read them lazily.
+        pullRequest: (sessionId) => this.cardPullRequest(sessionId),
+        decisionPorts: () => this.decisionPorts(),
       });
     // main.ts wires WorkUnits for the daemon's own Room and Tasks; a server that made its own wires its own.
     if (!options.tasks) startWorkUnits({ store: options.store, room: this.room, tasks: this.tasks });
@@ -297,16 +301,6 @@ export class NativeServer {
         onPullRequest: (workspaceId, state) => this.pondStreams.pullRequest(workspaceId, state),
       });
     host.settledCaption = (sessionId) => this.tasks.settledCaption(sessionId);
-    // Room v3: a Task card's pull request comes from the same cache, read without running anything.
-    this.tasks.usePullRequests((sessionId) => {
-      const cwd = options.store.getSession(sessionId)?.cwd;
-      return cwd ? this.git.cachedPullRequest(cwd) : null;
-    });
-    // Room v3: a card's answer resolves the chat's request through the host; Ship merges through the git actions.
-    this.tasks.useDecisionPorts({
-      respond: (requestId, input) => host.respond(requestId, input),
-      merge: (sessionId) => this.git.merge(sessionId),
-    });
     // The Pond Dashboard's per-Stream pull request comes from the same cache the git routes read.
     this.defaultStreams.setPullRequestReader(async (folder, workspaceId) => {
       const pr = await this.git.pullRequestOf(folder, workspaceId);
@@ -489,6 +483,20 @@ export class NativeServer {
       this.placementTimer.unref();
     }
     return (this.server.address() as { port: number }).port;
+  }
+
+  /** Room v3: a Task card's pull request, from the git cache the git routes read (sync, never runs git). */
+  cardPullRequest(sessionId: string): { number: number; url: string; state: "open" | "merged" | "closed" } | null {
+    const cwd = this.options.store.getSession(sessionId)?.cwd;
+    return cwd ? this.git.cachedPullRequest(cwd) : null;
+  }
+
+  /** Room v3: a card's answer resolves the chat's request through the host; Ship merges through the git actions. */
+  decisionPorts(): DecidePorts {
+    return {
+      respond: (requestId, input) => this.options.host.respond(requestId, input),
+      merge: (sessionId) => this.git.merge(sessionId),
+    };
   }
 
   /** Every route the shared router serves; the route-coverage test pins it against the full list. */

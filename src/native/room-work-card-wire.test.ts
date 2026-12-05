@@ -27,7 +27,11 @@ function rig() {
     title: "Pip",
   });
   const room = new Room({ store, ownerName: () => "Sam" });
+  const prRef: { fn: (() => { number: number; url: string; state: "open" | "merged" | "closed" } | null) | null } = {
+    fn: null,
+  };
   const tasks = new RoomTasks({
+    pullRequest: () => prRef.fn?.() ?? null,
     store,
     room,
     send: async () => undefined,
@@ -77,7 +81,7 @@ function rig() {
     host.emit("event", { type: "timeline", sessionId: session.id, event: ev });
   };
   const posts = (): number => store.roomPosts(project.id, { limit: 1000 }).length;
-  return { store, project, session, room, tasks, host, log, save, start, step, posts, post };
+  return { store, project, session, room, tasks, prRef, host, log, save, start, step, posts, post };
 }
 
 const cardOf = (r: ReturnType<typeof rig>, t: RoomTask) => r.tasks.item(t).card!;
@@ -163,7 +167,7 @@ describe("RoomTasks.item card", () => {
     const r = rig();
     const t = r.save({ state: "done", milestones: ["Pull request #214 is merged"], summary: "Fixed." });
     expect(cardOf(r, t)).toMatchObject({ status: "done", outcome: "PR #214 merged" });
-    r.tasks.usePullRequests(() => ({ number: 9, url: "https://x/pull/9", state: "open" }));
+    r.prRef.fn = () => ({ number: 9, url: "https://x/pull/9", state: "open" });
     const open = r.save({ id: "t2", state: "done" });
     expect(cardOf(r, open).moment).toMatchObject({ kind: "result", pr: { number: 9, state: "open" } });
     expect(cardOf(r, open).outcome).toBe("Done");

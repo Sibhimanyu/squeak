@@ -35,6 +35,10 @@ async function rig() {
       store.createSession({ cwd: dir, agent: "claude", model: "m", permissionMode: "default", title }),
     settings: () => ({ askBeforeStarting: true, maxWorkingDucks: 4 }),
     call: async () => '{"job":false,"text":""}',
+    decisionPorts: () => ({
+      respond: (id, input) =>
+        (host as never as { respond: (id: string, input: never) => unknown }).respond(id, input as never),
+    }),
   });
   tasks.attach(room as never);
   const tokenPath = path.join(dir, "hook-token");
