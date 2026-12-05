@@ -53,6 +53,7 @@ import { registerPondDataRoutes } from "./routes/pond-data.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { registerRoomRoutes } from "./routes/room.js";
 import { RoomView } from "./room-view.js";
+import { startWorkUnits } from "./work-units.js";
 import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerSettingsRoutes } from "./routes/settings.js";
 import { registerStreamRoutes } from "./routes/streams.js";
@@ -279,6 +280,8 @@ export class NativeServer {
         },
         contextPercent: (s) => host.contextOf(s)?.percent ?? null,
       });
+    // main.ts wires WorkUnits for the daemon's own Room and Tasks; a server that made its own wires its own.
+    if (!options.tasks) startWorkUnits({ store: options.store, room: this.room, tasks: this.tasks });
     this.view = options.view ?? new RoomView({ store: options.store, room: this.room, tasks: this.tasks });
     this.cleanup =
       options.cleanup ?? new DiskCleanup({ store: options.store, workspacesRoot: workspaces.workspacesRoot });

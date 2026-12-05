@@ -576,7 +576,7 @@ function clipHeadline(line: string): string {
 /**
  * 17.7: an old Duck post (written before cards, so it has none stored) as a card. Only the Members' document
  * (`room-documents.ts`) still uses it: this Mac's own Room serves a post's stored card and nothing else (a Duck's plain
- * post belongs to its work card, `room-duck-post-cards.ts`). The headline is the post's summary (else its first sentence), Details is its `full_body` (else the whole text when
+ * post belongs to its work card, `work-units.ts`). The headline is the post's summary (else its first sentence), Details is its `full_body` (else the whole text when
  * the headline cut it short). Points and For you stay empty: nothing is invented. Null for anything that is not a Duck's
  * own message or hand-off in the Room, or has no words.
  */
