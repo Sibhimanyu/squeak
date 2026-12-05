@@ -252,7 +252,7 @@ describe("migrateDuckUpdatesToCards", () => {
     );
 
     // The Room page's tasks carry the settled card, whatever its age.
-    const item = list.list(r.project.id).find((t) => t.id === task!.id)!;
+    const item = list.list(r.project.id, { from: 0, to: Infinity }).find((t) => t.id === task!.id)!;
     expect(item.card).toMatchObject({
       status: "done",
       outcome: "Done",
@@ -381,7 +381,7 @@ describe("migrateDuckUpdatesToCards", () => {
     const { session } = r.chat("Pip", "Chat");
     r.post({ kind: "done", at: T0, sessionId: session.id, text: "Long ago." });
     const { list } = r.make();
-    const items = list.list(r.project.id);
+    const items = list.list(r.project.id, { from: 0, to: Infinity });
     expect(items.map((t) => t.id)).toEqual([expect.stringMatching(/^task:duck-update:/)]);
     expect(items[0]!.card?.status).toBe("done");
   });

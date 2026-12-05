@@ -170,3 +170,50 @@ describe("GET .../room/away", () => {
     expect(away.body.items[0].text).toMatch(/needs your OK to .* · /);
   });
 });
+
+describe("GET .../room: settled cards of any age follow the posts' window", () => {
+  it("a 3-day-old settled card is served with the page that holds its time, not with a newer page", async () => {
+    const h = await rig();
+    const day = 86_400_000;
+    const now = Date.now();
+    const live = h.tasks.get(h.taskId)!.task;
+    const old = {
+      ...live,
+      id: "task:old",
+      messageId: "ot:old",
+      state: "done",
+      createdAt: now - 3 * day,
+      updatedAt: now - 3 * day,
+    };
+    h.store.saveRoomTask({
+      id: old.id,
+      projectId: h.project.id,
+      messageId: old.messageId,
+      data: JSON.stringify(old),
+      updatedAt: old.updatedAt,
+    });
+    const add = (text: string, at: number) =>
+      h.store.addRoomPost({
+        projectId: h.project.id,
+        authorKind: "person",
+        authorId: "owner",
+        authorName: "Sam",
+        sessionId: null,
+        kind: "message",
+        level: "room",
+        text,
+        toSessionId: null,
+        at,
+      });
+    add("four days ago", now - 4 * day);
+    add("two days ago", now - 2 * day);
+    const ids = (page: Json) => page.tasks.map((t: { id: string }) => t.id);
+    expect(ids((await h.call("GET", h.base)).body)).toContain("task:old");
+    // The newest page only (one post, older ones exist): the 3-day-old card waits for the older page.
+    const newest = (await h.call("GET", `${h.base}?limit=1`)).body;
+    expect(ids(newest)).toEqual([h.taskId]);
+    // The page before it holds the card's time.
+    const before = (await h.call("GET", `${h.base}?before=${newest.posts[0].seq}`)).body;
+    expect(ids(before)).toContain("task:old");
+  });
+});

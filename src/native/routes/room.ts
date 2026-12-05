@@ -99,15 +99,22 @@ export function registerRoomRoutes(routes: NativeRoutes, d: RoomRouteDeps): void
     const before = num("before");
     const limit = num("limit");
     room.markViewed(id);
+    const page = room.page(id, {
+      ...(since !== undefined ? { since } : {}),
+      ...(before !== undefined ? { before } : {}),
+      ...(limit !== undefined ? { limit: Math.min(200, Math.max(1, limit)) } : {}),
+    });
+    // Settled cards follow the posts' window (by seq, like the posts): this page covers from its oldest post (or the very
+    // start when nothing older exists) up to the page after it (`before`'s post), or on to now.
+    const first = page.posts[0];
+    const older = first ? store.roomPosts(id, { before: first.seq, limit: 1 }).length > 0 : since === undefined;
+    const from = since !== undefined ? (store.roomPostAtSeq(id, since) ?? 0) : first && older ? first.at : 0;
+    const to = before !== undefined ? (store.roomPostAtSeq(id, before) ?? Infinity) : Infinity;
     return json({
       // 19.5: a Mac that reads this knows replies and reactions are served (it draws them even before the first one).
       ...(flag("roomPostThreads") ? { postThreads: true } : {}),
-      ...room.page(id, {
-        ...(since !== undefined ? { since } : {}),
-        ...(before !== undefined ? { before } : {}),
-        ...(limit !== undefined ? { limit: Math.min(200, Math.max(1, limit)) } : {}),
-      }),
-      tasks: tasks.list(id),
+      ...page,
+      tasks: tasks.list(id, { from, to }),
       shelf: tasks.shelf(id),
     });
   });

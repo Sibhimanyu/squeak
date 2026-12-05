@@ -20,9 +20,6 @@ export const DUCK_UPDATES_TO_CARDS = "duck-updates-to-cards";
 /** The id prefix of a migrated Task (the id is that of its first post, so a rerun makes the same Task). */
 export const DUCK_UPDATE_TASK_PREFIX = "task:duck-update:";
 
-/** A Task the migration made: settled, served whatever its age. */
-export const isDuckUpdateTask = (t: Pick<RoomTask, "id">): boolean => t.id.startsWith(DUCK_UPDATE_TASK_PREFIX);
-
 /** A `done` line within this long of the unit it follows, with no new `working` line between, is the same unit's. */
 export const DONE_MERGE_MS = 10 * 60_000;
 /** Lines of one chat further apart than this, with no `done` between, are not one piece of work. */
