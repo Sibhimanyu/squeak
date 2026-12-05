@@ -75,6 +75,14 @@ export interface WorkCard {
   decisions: WorkDecision[];
   /** The settled fold line: "PR #214 merged", "Released 0.2.55", "Failed: Publishing the appcast", "Done". */
   outcome?: string;
+  /**
+   * Phase B1: what a settled card says as a chat message: the first sentence of the result or summary, plain text, at most
+   * `OUTCOME_TEXT_MAX` characters. Absent while the card is open and when the Task left no words (the Mac then draws the
+   * title). Additive: older clients ignore it.
+   */
+  outcomeText?: string;
+  /** Phase B1: how long the Task took (ms), only when it ended and the time is known and above zero. Additive. */
+  durationMs?: number;
   /** Bumps on every card change (for "while you were away"). */
   version: number;
   /**
@@ -99,6 +107,34 @@ export interface WorkCardChild {
 }
 
 export const CARD_FILES_MAX = 8;
+export const OUTCOME_TEXT_MAX = 240;
+
+/** Markdown and decoration out, so the outcome reads as plain words. */
+function plainWords(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/^\s{0,3}(#{1,6}|[-*+>]|\d+[.)])\s+/gm, "")
+    .replace(/(\*\*|__|\*|`|~~)/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** The first sentence of a result or summary, plain, capped; undefined when there is none. */
+export function outcomeSentence(text: string | null | undefined): string | undefined {
+  const flat = plainWords(text ?? "");
+  if (!flat) return undefined;
+  const first = flat.match(/^(.+?[.!?])(?:\s|$)/)?.[1] ?? flat;
+  return first.length > OUTCOME_TEXT_MAX ? `${first.slice(0, OUTCOME_TEXT_MAX - 1).trimEnd()}…` : first;
+}
+
+/** The asker as the card says it: a Duck that asked itself (a migrated card) names no one, so no surface words "X asked X". */
+function normalizeAsker(askedBy: WorkCard["askedBy"], duck: WorkCard["duck"]): WorkCard["askedBy"] {
+  const same =
+    (!!askedBy.id && askedBy.id === duck.duckId) ||
+    (!!askedBy.name.trim() && askedBy.name.trim().toLowerCase() === duck.name.trim().toLowerCase());
+  return same ? { kind: "duck", id: askedBy.id, name: "" } : askedBy;
+}
 const STEP_MAX = 80;
 
 export interface OpenRequestFact {
@@ -239,6 +275,7 @@ export function buildWorkCard(i: WorkCardInput): WorkCard {
   const files = i.steps.files.slice(0, CARD_FILES_MAX).map((f) => ({ path: f.path, edited: f.edited }));
   let moment: WorkMoment | undefined;
   let outcome: string | undefined;
+  let outcomeText: string | undefined;
   if (status === "asking" && i.request) {
     const r = i.request;
     moment =
@@ -269,6 +306,7 @@ export function buildWorkCard(i: WorkCardInput): WorkCard {
       ...(shipped ? { shipped } : {}),
       ...(i.artifacts?.length ? { artifacts: i.artifacts } : {}),
     };
+    outcomeText = outcomeSentence(summary);
     outcome = i.release ? `Released ${i.release.version}` : pr?.state === "merged" ? `PR #${pr.number} merged` : "Done";
   } else if (status === "failed") {
     const title = failureTitle(task, i.errorText);
@@ -302,21 +340,25 @@ export function buildWorkCard(i: WorkCardInput): WorkCard {
           };
   }
   const running = status === "working" && i.steps.running ? plainStep(i.steps.running) : undefined;
+  const startedAt = i.steps.startedAt ?? task.createdAt;
+  const durationMs = ended && task.updatedAt - startedAt > 0 ? task.updatedAt - startedAt : undefined;
   return withSettled({
     id: task.id,
     postId: task.messageId,
     title: cardTitle({ title: task.title, text: task.text, sessionTitle: i.sessionTitle, outside: i.outside }),
-    askedBy: i.askedBy,
+    askedBy: normalizeAsker(i.askedBy, i.duck),
     duck: i.duck,
     status,
     stepCount: i.steps.stepCount,
     ...(running ? { currentStep: running } : {}),
     files,
-    startedAt: i.steps.startedAt ?? task.createdAt,
+    startedAt,
     ...(ended ? { endedAt: task.updatedAt } : {}),
+    ...(durationMs ? { durationMs } : {}),
     ...(moment ? { moment } : {}),
     decisions,
     ...(outcome ? { outcome } : {}),
+    ...(outcomeText ? { outcomeText } : {}),
     version: i.version,
   });
 }
@@ -422,7 +464,7 @@ export function buildSplitCard(i: {
     id: i.task.id,
     postId: i.task.messageId,
     title: i.task.title,
-    askedBy: i.askedBy,
+    askedBy: lead ? normalizeAsker(i.askedBy, lead.duck) : i.askedBy,
     duck: lead?.duck ?? { duckId: "", name: "", sessionId: "" },
     status,
     stepCount: lines.reduce((n, l) => n + l.stepCount, 0),
