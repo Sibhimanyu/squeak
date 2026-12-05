@@ -62,6 +62,24 @@ function world() {
     toSessionId: null,
     at: at + 3 * 3_600_000,
   });
+  const own = {
+    projectId: project.id,
+    authorKind: "agent" as const,
+    authorId: null,
+    authorName: "Mithu",
+    sessionId: session.id,
+    kind: "message" as const,
+    level: "room" as const,
+    toSessionId: null,
+  };
+  const person = store.addRoomPost({ ...own, authorKind: "person", sessionId: null, text: "status?", at: at - 1 });
+  store.addRoomPost({ ...own, text: "All good.", replyTo: person.id, at: at + 4 * 3_600_000 });
+  store.addRoomPost({
+    ...own,
+    text: "Shipped",
+    card: JSON.stringify({ headline: "Shipped", status: "Done", points: [] }),
+    at: at + 5 * 3_600_000,
+  });
   store.close();
   const copy = path.join(temp(), "native-copy.db");
   fs.copyFileSync(liveDb, copy);
@@ -113,17 +131,26 @@ describe("dryRunRoomCards", () => {
     const report = dryRunRoomCards(w.copy, { home: w.home, env: {}, now: Date.parse("2026-12-05T00:00:00Z") });
     expect(report).toMatchObject({
       tracesConverted: 1,
-      newCards: 1,
-      absorbedIntoTasks: 0,
-      repliesLeft: 0,
       titles: ["Standardize Interfaces", "Standardize Interfaces"],
+      accounts: {
+        total: 4,
+        traces: 1,
+        groupedPosts: 1,
+        groupedCards: 1,
+        replyToOrThread: 1,
+        ownCard: 1,
+        absorbedIntoTasks: 0,
+        unaccounted: 0,
+      },
     });
     expect(fs.existsSync(`${w.copy}.backup-before-traces-to-cards`)).toBe(true);
     expect(fs.existsSync(`${w.copy}.backup-before-duck-posts-to-cards`)).toBe(true);
     expect(fs.readdirSync(w.live).sort()).toEqual(liveBefore);
     expect(fs.readFileSync(w.liveDb).equals(bytes)).toBe(true);
     const text = formatDryRun(report);
-    expect(text).toContain("traces converted: 1");
+    expect(text).toContain("1 turns converted");
+    expect(text).toContain("1 posts into 1 cards");
+    expect(text).toContain("not accounted for: 0");
     expect(text).toContain("- Standardize Interfaces");
   });
 

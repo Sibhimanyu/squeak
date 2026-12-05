@@ -56,16 +56,42 @@ export function assertNotLiveDb(dbPath: string, opts: { home?: string; env?: Nod
   return resolved;
 }
 
+/** Where every agent `message` row of the database went. The counts add up to `total`. */
+export interface RowAccounts {
+  total: number;
+  /** Already linked to a card before this run. */
+  alreadyAbsorbed: number;
+  /** Deleted (a tombstone). */
+  deleted: number;
+  /** Not at room level (the agents level). */
+  notRoomLevel: number;
+  /** Trace cards and their finish lines (`fb:trace:`), turned into one card per turn (or left when the chat is gone). */
+  traces: number;
+  /** Kept: it has a card of its own stored. */
+  ownCard: number;
+  /** Kept: a reply, a post to another Duck, or a post in a thread. */
+  replyToOrThread: number;
+  /** Kept: it is a Task's source post. */
+  taskSource: number;
+  /** Kept: people replied to it. */
+  repliedTo: number;
+  /** Kept: it has no chat. */
+  noChat: number;
+  /** Kept: its chat or Duck is gone. */
+  gone: number;
+  /** Absorbed into a Task that already existed. */
+  absorbedIntoTasks: number;
+  /** Grouped into new cards. */
+  groupedPosts: number;
+  /** The new cards those were grouped into. */
+  groupedCards: number;
+  /** Rows no category took (always 0 when the accounting is right). */
+  unaccounted: number;
+}
+
 export interface DryRunReport {
   dbPath: string;
-  /** Duck posts absorbed into a Task that already existed. */
-  absorbedIntoTasks: number;
-  /** New settled cards made from Duck posts. */
-  newCards: number;
-  /** Duck posts left as messages (replies, posts to another Duck, posts in a thread, posts with replies). */
-  repliesLeft: number;
-  /** Candidates left for another reason, by why. */
-  otherLeft: Record<string, number>;
+  accounts: RowAccounts;
   /** Turns whose trace cards became (or joined) a card. */
   tracesConverted: number;
   /** Titles of every new card, traces first. */
@@ -80,15 +106,63 @@ export function dryRunRoomCards(
   const resolved = assertNotLiveDb(dbPath, opts);
   const store = new NativeStore(resolved);
   try {
+    // Classify the rows by what they are BEFORE the migrations touch them.
+    const rows = store.agentMessagePosts();
+    const absorbedBefore = store.absorbedPostIds(rows.map((r) => r.id));
+    const tasks = new Map<string, string>();
+    for (const r of rows) for (const t of store.roomTaskRows(r.projectId)) tasks.set(t.messageId, t.id);
+    const replied = store.repliedToPostIds();
+    const a: RowAccounts = {
+      total: rows.length,
+      alreadyAbsorbed: 0,
+      deleted: 0,
+      notRoomLevel: 0,
+      traces: 0,
+      ownCard: 0,
+      replyToOrThread: 0,
+      taskSource: 0,
+      repliedTo: 0,
+      noChat: 0,
+      gone: 0,
+      absorbedIntoTasks: 0,
+      groupedPosts: 0,
+      groupedCards: 0,
+      unaccounted: 0,
+    };
+    for (const r of rows) {
+      if (absorbedBefore.has(r.id)) a.alreadyAbsorbed += 1;
+      else if (r.deletedAt !== null) a.deleted += 1;
+      else if (r.level !== "room") a.notRoomLevel += 1;
+      else if (r.id.startsWith("fb:trace:")) a.traces += 1;
+      else if (r.card !== null) a.ownCard += 1;
+      else if (!r.sessionId) a.noChat += 1;
+      else if (r.replyTo || r.toSessionId || r.threadOf) a.replyToOrThread += 1;
+      else if (tasks.has(r.id)) a.taskSource += 1;
+      else if (replied.has(r.id)) a.repliedTo += 1;
+    }
     const traces = migrateTracesToCards(store);
     const posts = migrateDuckPostsToCards(store, opts.now ?? Date.now());
-    const { reply = 0, "replied-to": repliedTo = 0, ...other } = posts?.left ?? {};
+    a.gone = posts?.left.gone ?? 0;
+    a.absorbedIntoTasks = posts?.absorbed ?? 0;
+    a.groupedPosts = posts?.grouped ?? 0;
+    a.groupedCards = posts?.created ?? 0;
+    a.unaccounted =
+      a.total -
+      (a.alreadyAbsorbed +
+        a.deleted +
+        a.notRoomLevel +
+        a.traces +
+        a.ownCard +
+        a.replyToOrThread +
+        a.taskSource +
+        a.repliedTo +
+        a.noChat +
+        a.gone +
+        a.absorbedIntoTasks +
+        a.groupedPosts);
     return {
       dbPath: resolved,
-      absorbedIntoTasks: posts?.absorbed ?? 0,
-      newCards: posts?.created ?? 0,
-      repliesLeft: reply + repliedTo,
-      otherLeft: other,
+      accounts: a,
       tracesConverted: (traces?.created ?? 0) + (traces?.joined ?? 0),
       titles: [...(traces?.titles ?? []), ...(posts?.titles ?? [])],
     };
@@ -98,14 +172,23 @@ export function dryRunRoomCards(
 }
 
 export function formatDryRun(r: DryRunReport): string {
+  const a = r.accounts;
   return [
     `Dry run on ${r.dbPath}`,
-    `  absorbed into existing Tasks: ${r.absorbedIntoTasks}`,
-    `  new settled cards from Duck posts: ${r.newCards}`,
-    `  replies left as messages: ${r.repliesLeft}`,
-    ...(Object.keys(r.otherLeft).length ? [`  left for other reasons: ${JSON.stringify(r.otherLeft)}`] : []),
-    `  traces converted: ${r.tracesConverted}`,
-    `  titles of the new cards (${r.titles.length}):`,
-    ...r.titles.map((t) => `    - ${t}`),
+    `Where the ${a.total} agent message rows went:`,
+    `  absorbed into an existing Task: ${a.absorbedIntoTasks}`,
+    `  grouped into new cards: ${a.groupedPosts} posts into ${a.groupedCards} cards`,
+    `  trace cards and finish lines (${r.tracesConverted} turns converted): ${a.traces}`,
+    `  kept, a reply / to another Duck / in a thread: ${a.replyToOrThread}`,
+    `  kept, it has its own stored card: ${a.ownCard}`,
+    `  kept, it is a Task's source post: ${a.taskSource}`,
+    `  kept, people replied to it: ${a.repliedTo}`,
+    `  kept, no chat or its Duck is gone: ${a.noChat + a.gone}`,
+    `  not room level: ${a.notRoomLevel}`,
+    `  deleted: ${a.deleted}`,
+    `  already linked to a card before: ${a.alreadyAbsorbed}`,
+    `  not accounted for: ${a.unaccounted}`,
+    `Titles of the new cards (${r.titles.length}):`,
+    ...r.titles.map((t) => `  - ${t}`),
   ].join("\n");
 }

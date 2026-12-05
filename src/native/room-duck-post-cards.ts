@@ -19,7 +19,7 @@ import { firstSentence } from "./room-turns.js";
 import { cardTitle } from "./room-work-card.js";
 import { readRoomCard, type RoomCard } from "../shared/pond-documents.js";
 import { TRACE_POST_PREFIX } from "../shared/room-documents.js";
-import { DONE_MERGE_MS } from "./room-duck-update-cards.js";
+import { DONE_MERGE_MS, UNIT_GAP_MS } from "./room-duck-update-cards.js";
 import type { NativeStore, RoomPostRow } from "./store.js";
 
 /** `host_migrations` keys; the copies of native.db are `native.db.backup-before-<key>`. */
@@ -66,6 +66,8 @@ export interface CoverTask {
 
 export function coverOf(task: RoomTask): CoverTask | null {
   const sessionId = task.handedTo?.sessionId;
+  // A card this migration made covers by its own rule (a unit of one Duck's posts), not by a window.
+  if (task.id.startsWith(DUCK_POST_TASK_PREFIX)) return null;
   if (!sessionId || task.proposed || task.state === "dropped" || task.state === "waiting") return null;
   return {
     id: task.id,
@@ -95,8 +97,10 @@ export function coveringTask(
 export interface DuckPostStep {
   post: RoomPostRow;
   taskId: string;
-  /** The post makes this Task (a settled card of its own). */
+  /** The post makes this Task (the first post of a unit: a settled card of its own). */
   create: boolean;
+  /** The post belongs to a card this migration makes (it made it, or joined its unit), not to an existing Task. */
+  unit: boolean;
 }
 
 export interface DuckPostPlan {
@@ -117,16 +121,19 @@ export interface DuckPostContext {
 }
 
 /**
- * Walks the candidates oldest first. A post inside a Task's window is absorbed into it; otherwise it makes a settled Task,
- * and that Task covers the posts that follow it within `DONE_MERGE_MS` (two lines of one Duck are one card).
+ * Walks the candidates oldest first. A post inside a Task's window is absorbed into that Task. Otherwise it belongs to a
+ * UNIT of that Duck's work: its consecutive posts with no gap over `UNIT_GAP_MS`, ended where a Task of the Duck starts.
+ * A unit is ONE settled card (id from its first post); every post of it is absorbed.
  */
 export function planDuckPostCards(posts: readonly RoomPostRow[], ctx: DuckPostContext): DuckPostPlan {
-  const pool: CoverTask[] = [...ctx.tasks];
   const steps: DuckPostStep[] = [];
   const left: Record<string, number> = {};
   const leave = (why: string): void => {
     left[why] = (left[why] ?? 0) + 1;
   };
+  const open = new Map<string, { id: string; startAt: number; lastAt: number }>();
+  const taskStartedBetween = (sessionId: string, from: number, to: number): boolean =>
+    ctx.tasks.some((t) => t.sessionId === sessionId && t.createdAt > from && t.createdAt <= to);
   for (const p of [...posts].sort((a, b) => a.seq - b.seq)) {
     if (p.authorKind !== "agent" || p.level !== "room" || p.kind !== "message" || !p.sessionId || p.card !== null)
       continue;
@@ -143,9 +150,15 @@ export function planDuckPostCards(posts: readonly RoomPostRow[], ctx: DuckPostCo
       leave("replied-to");
       continue;
     }
-    const cover = coveringTask(pool, p.sessionId, p.at, ctx.now);
+    const cover = coveringTask(ctx.tasks, p.sessionId, p.at, ctx.now);
     if (cover) {
-      steps.push({ post: p, taskId: cover.id, create: false });
+      steps.push({ post: p, taskId: cover.id, create: false, unit: false });
+      continue;
+    }
+    const unit = open.get(p.sessionId);
+    if (unit && p.at - unit.lastAt <= UNIT_GAP_MS && !taskStartedBetween(p.sessionId, unit.startAt, p.at)) {
+      unit.lastAt = Math.max(unit.lastAt, p.at);
+      steps.push({ post: p, taskId: unit.id, create: false, unit: true });
       continue;
     }
     if (!ctx.canHold(p)) {
@@ -153,8 +166,8 @@ export function planDuckPostCards(posts: readonly RoomPostRow[], ctx: DuckPostCo
       continue;
     }
     const id = `${DUCK_POST_TASK_PREFIX}${p.id}`;
-    pool.push({ id, sessionId: p.sessionId, createdAt: p.at, settledAt: p.at });
-    steps.push({ post: p, taskId: id, create: true });
+    open.set(p.sessionId, { id, startAt: p.at, lastAt: p.at });
+    steps.push({ post: p, taskId: id, create: true, unit: true });
   }
   return { steps, left };
 }
@@ -204,6 +217,22 @@ export function foldPostIntoTask(task: RoomTask, post: RoomPostRow): void {
   const body = bodyOf(post);
   if (!(task.summary ?? "").includes(body)) task.summary = task.summary ? `${task.summary}\n\n${body}` : body;
   if (task.state === "done" && !task.result) task.result = post.summary?.trim() || textOf(post);
+}
+
+/** The outcome line a post gives a card: its own summary, else its first sentence. */
+const outcomeOf = (p: RoomPostRow): string => p.summary?.trim() || textOf(p);
+
+/**
+ * Adds a later post of the same unit to its card: the card's details keep every post, oldest first, and its outcome line
+ * and settled time are the latest post's.
+ */
+export function foldUnitPost(task: RoomTask, post: RoomPostRow): void {
+  const body = bodyOf(post);
+  if (!(task.summary ?? "").includes(body)) task.summary = task.summary ? `${task.summary}\n\n${body}` : body;
+  if (post.at >= task.updatedAt) {
+    task.result = outcomeOf(post);
+    task.updatedAt = post.at;
+  }
 }
 
 /** The Tasks of a pond, loaded once and written back only when changed. */
@@ -259,9 +288,11 @@ class TaskSet {
 // ---- duck-posts-to-cards: run ----
 
 export interface DuckPostReport {
-  /** Posts absorbed into a Task that already existed (or one an earlier post just made). */
+  /** Posts absorbed into a Task that already existed. */
   absorbed: number;
-  /** Settled cards made. */
+  /** Posts that went into a new card (the first of a unit and the rest of it). */
+  grouped: number;
+  /** New settled cards made (one per unit of a Duck's work). */
   created: number;
   /** Titles of the cards made, oldest first. */
   titles: string[];
@@ -295,7 +326,7 @@ export function migrateDuckPostsToCards(store: NativeStore, now = Date.now()): D
     taskMessages,
     canHold: (p) => !!p.sessionId && !!store.getSession(p.sessionId) && !!store.duckBySession(p.sessionId),
   });
-  const report: DuckPostReport = { absorbed: 0, created: 0, titles: [], left: { ...plan.left } };
+  const report: DuckPostReport = { absorbed: 0, grouped: 0, created: 0, titles: [], left: { ...plan.left } };
   store.transaction(() => {
     for (const step of plan.steps) {
       let task = set.get(step.taskId);
@@ -307,7 +338,12 @@ export function migrateDuckPostsToCards(store: NativeStore, now = Date.now()): D
         }
         set.add(step.post.projectId, task);
         report.created += 1;
+        report.grouped += 1;
         report.titles.push(task.title);
+      } else if (task && step.unit) {
+        foldUnitPost(task, step.post);
+        set.touch(task.id);
+        report.grouped += 1;
       } else if (task) {
         foldPostIntoTask(task, step.post);
         set.touch(task.id);
@@ -480,6 +516,31 @@ export function migrateTracesToCards(store: NativeStore): TraceReport | null {
 
 // ---- the forward rule ----
 
+/** The Duck's newest `task:duck-post:` card that this post continues: within `UNIT_GAP_MS` of its last post, no Task of the Duck started since. */
+function latestUnitCard(tasks: readonly RoomTask[], post: RoomPostRow): RoomTask | undefined {
+  const mine = (t: RoomTask): boolean => t.handedTo?.sessionId === post.sessionId;
+  const unit = tasks
+    .filter(
+      (t) =>
+        t.id.startsWith(DUCK_POST_TASK_PREFIX) &&
+        mine(t) &&
+        t.state === "done" &&
+        t.createdAt <= post.at &&
+        post.at - t.updatedAt <= UNIT_GAP_MS,
+    )
+    .sort((a, b) => b.createdAt - a.createdAt)[0];
+  if (!unit) return undefined;
+  const taskSince = tasks.some(
+    (t) =>
+      !t.id.startsWith(DUCK_POST_TASK_PREFIX) &&
+      !t.proposed &&
+      mine(t) &&
+      t.createdAt > unit.createdAt &&
+      t.createdAt <= post.at,
+  );
+  return taskSince ? undefined : unit;
+}
+
 /**
  * A Duck's room post, made now: absorbed into the Duck's current Task card (its details and, once settled, its outcome),
  * or a settled card of its own. The post stays stored, linked to the card; the feed does not serve it. Returns the Task
@@ -498,8 +559,13 @@ export function absorbDuckPost(
   let task = cover ? tasks.find((t) => t.id === cover.id) : undefined;
   if (task) foldPostIntoTask(task, post);
   else {
-    task = settledTaskOfPost(post, store) ?? undefined;
-    if (!task) return null;
+    // The Duck's latest card of its own posts, still within one unit: this post is more of it.
+    task = latestUnitCard(tasks, post);
+    if (task) foldUnitPost(task, post);
+    else {
+      task = settledTaskOfPost(post, store) ?? undefined;
+      if (!task) return null;
+    }
   }
   store.transaction(() => {
     store.saveRoomTask({
