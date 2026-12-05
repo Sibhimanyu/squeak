@@ -115,6 +115,9 @@ public final class ChatLive {
         sync.onChange = { [weak self] change in self?.emit(.timeline(change)) }
     }
 
+    /// This follow has ended (`close`, or its `run` returned): it takes nothing more in.
+    public var isClosed: Bool { closed }
+
     /// How many stream events have been handled in full (for a caller that must see the end state).
     public var eventsHandled: Int { handled }
 
